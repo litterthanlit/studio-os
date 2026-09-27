@@ -10,7 +10,7 @@ import { StudioConvexProvider } from "./convex-provider";
 
 export const metadata: Metadata = {
   title: {
-    default: "Studio OS — The Operating System for Creative Studios",
+    default: "Studio OS",
     template: "%s | Studio OS",
   },
   description:

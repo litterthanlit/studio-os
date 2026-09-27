@@ -3,7 +3,7 @@ import { Preloader } from "@/components/marketing/preloader";
 import { ScrollReveal } from "@/components/marketing/scroll-reveal";
 
 export const metadata: Metadata = {
-  title: "Studio OS — AI that designs like you",
+  title: { absolute: "Studio OS" },
   description:
     "Feed Studio OS your references. It extracts your design sensibility and generates pages that look like yours — not like everyone else's.",
   openGraph: {

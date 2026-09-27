@@ -1,7 +1,8 @@
+import type { Metadata } from "next";
 import { CursorSite } from "@/components/marketing-cursor/cursor-site";
 
-export const metadata = {
-  title: "Studio OS — Cursor",
+export const metadata: Metadata = {
+  title: { absolute: "Studio OS" },
   description:
     "References to taste to canvas to code — a single Studio OS story.",
 };

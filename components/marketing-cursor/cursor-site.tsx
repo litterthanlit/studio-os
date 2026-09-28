@@ -22,6 +22,7 @@ import {
 } from "lucide-react";
 import { LogoMark } from "@/components/marketing-v2/logo-mark";
 import { TasteMoodboardGallery } from "@/components/marketing-cursor/taste-moodboard-gallery";
+import { WaitlistProvider, useWaitlist } from "@/components/marketing-cursor/waitlist-dialog";
 import { cn } from "@/lib/utils";
 
 const ease = [0.22, 1, 0.36, 1] as const;
@@ -36,6 +37,7 @@ const ctaSecondaryOnDark =
   "rounded-[6px] border border-white/[0.18] bg-transparent px-5 py-3 text-[14px] font-medium text-white/85 transition-colors hover:border-[#D1E2F6]/35 hover:bg-[#3A48B5]/15";
 
 function Nav() {
+  const { openWaitlist } = useWaitlist();
   const links = [
     { href: "#harness", label: "Harness" },
     { href: "#editor", label: "Editor" },
@@ -75,7 +77,7 @@ function Nav() {
                 </a>
               ))}
             </nav>
-            <button type="button" className={`ml-1 ${ctaPrimaryOnDarkNav}`}>
+            <button type="button" onClick={openWaitlist} className={`ml-1 ${ctaPrimaryOnDarkNav}`}>
               Join waitlist
             </button>
           </div>
@@ -1080,6 +1082,7 @@ function PricingCard({
 }
 
 function PricingSection() {
+  const { openWaitlist } = useWaitlist();
   return (
     <section id="pricing" className="scroll-mt-24 border-t border-[#3A48B5]/10 bg-[#FAFAFA] py-20 md:py-28">
       <div className="mx-auto max-w-[1200px] px-5 md:px-10">
@@ -1104,6 +1107,7 @@ function PricingSection() {
             cta={
               <button
                 type="button"
+                onClick={openWaitlist}
                 className="w-full rounded-[4px] border border-[#3A48B5]/25 bg-white py-3 text-[14px] font-medium text-[#1B283D] transition-colors hover:border-[#3A48B5]/45 hover:bg-[#FAFAFA]"
               >
                 Join waitlist
@@ -1125,6 +1129,7 @@ function PricingSection() {
             cta={
               <button
                 type="button"
+                onClick={openWaitlist}
                 className="w-full rounded-[4px] bg-[#FC8162] py-3 text-[14px] font-medium text-[#FAFAFA] transition-colors hover:bg-[#EE7351]"
               >
                 Join waitlist
@@ -1245,6 +1250,15 @@ function ExportPanel() {
 
 export function CursorSite() {
   return (
+    <WaitlistProvider>
+      <CursorSiteContent />
+    </WaitlistProvider>
+  );
+}
+
+function CursorSiteContent() {
+  const { openWaitlist } = useWaitlist();
+  return (
     <div className="min-h-screen bg-[#FAFAFA] text-[#1B283D] selection:bg-[#D1E2F6] selection:text-[#1B283D]">
       {/* Hero — Linear-like: short headline, one-line subcopy, tight mockup */}
       <section className="relative flex min-h-[100vh] flex-col overflow-hidden bg-[#010206]">
@@ -1269,7 +1283,7 @@ export function CursorSite() {
                 Purpose-built for design-led teams. Taste, canvas, and handoff — in one calm system.
               </p>
               <div className="flex flex-wrap items-center gap-3">
-                <button type="button" className={ctaPrimaryOnDark}>
+                <button type="button" onClick={openWaitlist} className={ctaPrimaryOnDark}>
                   Join waitlist
                 </button>
                 <a href="#editor" className={ctaSecondaryOnDark}>
@@ -1376,6 +1390,7 @@ export function CursorSite() {
             </p>
             <button
               type="button"
+              onClick={openWaitlist}
               className="rounded-[4px] bg-[#FAFAFA] px-6 py-3 text-[14px] font-medium text-[#1B283D] transition-colors hover:bg-[#D1E2F6]"
             >
               Join waitlist

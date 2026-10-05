@@ -52,6 +52,8 @@ Generating a screen is table stakes:
 
 Taste for agents is taken too. **Taste** (Taste Labs) learns a personal taste vector from swipes and ratings and exports it to Claude Code, Codex and Cursor over MCP. The **Taste Labs Brand API** extracts, searches and verifies brand systems.
 
+Generic design review for agents is taken as well. **Rams** (rams.ai) scores UI code 0–100 against 348 fixed rules and posts patch-ready fixes. It ships as a free skill, an MCP server (`review_files`, `verify_fixes`), a GitHub App that can block merges, and a CI Action. It does not generate designs or learn a team's taste.
+
 What nobody owns is this: **knowing what every state of your product should look like, seeing what it actually looks like, and making the two match, whichever agent writes the code.** That needs everything in the target architecture at once: intent memory, calibrated verification, a semantic IR, an app/state model, and a code bridge. That combination is why it is hard to copy.
 
 ### 1.2 The hero: **Studio OS Atlas** — "Every screen. Every state. On taste."
@@ -84,18 +86,20 @@ What nobody owns is this: **knowing what every state of your product should look
 
 ### 1.5 Competitive position
 
-Public information as of September 2026. "—" means not found publicly, not proven absent. Re-verify before any marketing claim.
+Public information as of September 2026; the Rams column was added on 2026-10-05. "—" means not found publicly, not proven absent. Re-verify before any marketing claim.
 
-| Capability | Framer | Paper | MagicPath | Taste / Taste Labs | pen.dev | Figma | Studio OS target |
-|---|---|---|---|---|---|---|---|
-| AI generation on canvas | Agents | via MCP agents | multi-agent | — | via agents | `use_figma` | M1 (pipeline + Live Build) |
-| Agents read/write design | CLI | 24 MCP tools | repo sync | profile via MCP | MCP | MCP | M5 (typed, visual, long-running) |
-| Personal taste learning | — | — | — | swipes/ratings | — | — | M1, learned from in-canvas actions with scope |
-| Visible reference understanding | — | — | canvas as context | profile extraction | — | — | M1 X-ray + roles + conflicts |
-| Design every app state | — | — | — | — | — | — | M3 Stress Test + App Model |
-| Capture the real app | — | — | page capture | brand from URL | — | code → canvas | M4 route × state × viewport |
-| Verify implementation vs intent | — | — | — | brand verification | — | — | M5 per state, pre-merge |
-| Guard every PR | — | — | — | — | — | — | M5 Atlas check |
+| Capability | Framer | Paper | MagicPath | Taste / Taste Labs | pen.dev | Figma | Rams | Studio OS target |
+|---|---|---|---|---|---|---|---|---|
+| AI generation on canvas | Agents | via MCP agents | multi-agent | — | via agents | `use_figma` | — | M1 (pipeline + Live Build) |
+| Agents read/write design | CLI | 24 MCP tools | repo sync | profile via MCP | MCP | MCP | reviews UI code via MCP | M5 (typed, visual, long-running) |
+| Personal taste learning | — | — | — | swipes/ratings | — | — | — (one fixed rulebook) | M1, learned from in-canvas actions with scope |
+| Visible reference understanding | — | — | canvas as context | profile extraction | — | — | — | M1 X-ray + roles + conflicts |
+| Design every app state | — | — | — | — | — | — | — | M3 Stress Test + App Model |
+| Capture the real app | — | — | page capture | brand from URL | — | code → canvas | before/after renders (top tier) | M4 route × state × viewport |
+| Verify implementation vs intent | — | — | — | brand verification | — | — | vs fixed rules and your tokens, not intent | M5 per state, pre-merge |
+| Guard every PR | — | — | — | — | — | — | GitHub App + CI gate, fixed rules | M5 Atlas check against approved design and taste |
+
+**Read:** Rams already guards PRs and keeps a public board of scored repos, so "Guard every PR" is no longer open. What is still open is guarding against **your** approved design and taste. Task 2.2 should reach parity on objective checks (contrast, tokens, spacing, touch targets), so our taste score has a credible floor.
 
 ### 1.6 New surfaces and one design-system amendment (need approval)
 
@@ -130,6 +134,7 @@ Status colors are never decorative, and always pair with an icon and text so col
 - GPU shaders and image generation (Paper).
 - A standalone taste-profile file format (Taste). **Interoperate** instead: import/export DTCG tokens plus the knob vector (6.5).
 - Hosting coding agents (ACP).
+- Generic, rule-count design review (Rams). Match its objective checks in 2.2; differentiate on checks against intent (2.8, 5.10, 5.11).
 
 ---
 

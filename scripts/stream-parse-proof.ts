@@ -189,6 +189,7 @@ async function testStreamedCallAndEngine() {
     },
   });
   delete process.env.OPENROUTER_API_KEY;
+  delete process.env.ANTHROPIC_API_KEY;
   const input: EngineInput = { projectId: "proj_live", mode: "screen", target: "editor", prompt: "Portfolio for a ceramicist", references: [] };
   const runId = await store.create({ projectId: "proj_live", kind: "screen", input: input as any, stepKeys: [...ENGINE_STEPS] });
   const outcome = await executePipeline({ runId, input, deps });

@@ -8,13 +8,15 @@ This repo has no external project-memory service. Continuity for the next coding
 
 2026-09-24: milestones M0 (Phase 0, tasks 0.1–0.10) and M1 (Phase 1, tasks 1.1–1.10) implemented on branch `claude/vigilant-einstein-6zi4no`, [draft PR #23](https://github.com/litterthanlit/studio-os/pull/23). One commit per task; every Phase 0 and Phase 1 gate passes, plus `proof:multi-ref-fusion` and `proof:section-regen`. Not merged yet.
 
+2026-11-04: on top of PR #23, branch `claude/vigilant-brown-03rxap` moves model calls off OpenRouter: Claude models go to Anthropic directly, and Haiku 5.5 replaces Gemini for measuring, classifying, tagging and judging. Merge it after PR #23.
+
 ## Resume point
 
 **Current program:** `docs/superpowers/plans/2026-09-23-master-plan-design-brain-atlas.md`, built on the evidence in `docs/superpowers/plans/2026-09-22-architecture-review-design-brain.md`.
 - **M0 + M1 code is done on PR #23.** It is waiting on Nick's review and merge. The M1 UI surfaces (1.7 sliders, 1.8 X-ray / role chips / lasso / Intent Card / Taste Memory, 1.9 Live Build skeletons) were approved by Nick before they were built; the PR carries a manual QA checklist.
 - **Open items, all needing a deployment and keys:**
   1. The live half of 0.6 (`npm run proof:convex-canvas-limits` against a Convex dev deployment). Offline, a 12-level tree measures depth 27 (limit 16). If the live run confirms this, Phase 3 moves to the front (Nick decides).
-  2. The §2 M0 demo and the §1.4 M1 demo (0–10 s: X-ray, roles, Intent Card, Live Build) need a deployment plus `OPENROUTER_API_KEY`.
+  2. The §2 M0 demo and the §1.4 M1 demo (0–10 s: X-ray, roles, Intent Card, Live Build) need a deployment plus `ANTHROPIC_API_KEY`.
   3. `proof:model-routes` checks cached tokens > 0 on a second live call only when a key is present; it has not run live yet.
 - **Next:** M2 (Phase 2: renderer parity, deterministic checks, calibrated judge, benchmark v2). It needs Nick's sign-off.
 
@@ -25,7 +27,7 @@ This repo has no external project-memory service. Continuity for the next coding
 - **Intent Engine (1.3, 1.4).** Pixels are measured (OKLab palette, projection-profile grid, type ratio from vision text boxes), and one labelled vision call perceives qualities with evidence bboxes. The brief assigns roles per reference (explicit > annotation > inferred), records conflicts and at most 3 questions, and derives directives with provenance. `briefCacheKey` invalidates derived taste. Every image in every model call is labelled "Image N · id · weight · role".
 - **Layered taste compile (1.5).** `lib/taste/compile.ts` layers derived ← explicit ← learned (in scope) plus measured brief directives. HARD numeric directives come only from measured values ≥ 0.7 or explicit overrides, and the archetype is a weighted hint. Legacy profiles produce byte-identical directive text.
 - **Preferences (1.6).** Variant picks, section regenerations, edits at approve / regenerate / idle boundaries, and reverts become scoped `proposed` preferences (content edits are ignored). A headless `PreferenceLearning` hook at the canvas root writes them. Accepted ones feed the learned layer.
-- **Models (1.10).** Call sites use `modelFor(route)` (`MODEL_ROUTES`, env `MODEL_ROUTE_*`). The judge defaults to a different family (Gemini 2.5 Pro) from the generator (Sonnet). The design prompt is a stable cacheable prefix (schema, rules) plus a per-request suffix.
+- **Models (1.10).** Call sites use `modelFor(route)` (`MODEL_ROUTES`, env `MODEL_ROUTE_*`). Claude models call Anthropic directly (`lib/ai/anthropic-chat.ts`, `ANTHROPIC_API_KEY`); OpenRouter serves only non-Claude overrides. Sonnet 4.6 runs perceive / generate / variant; Haiku 5.5 runs measure, classify, tag and both judges, so the judge is a different model but the same family as the generator (`MODEL_ROUTE_JUDGE` can move it). Proof: `proof:anthropic-chat`. The design prompt is a stable cacheable prefix (schema, rules) plus a per-request suffix.
 - **Live Build (1.9).** The base generation streams. `lib/engine/stream-parse.ts` emits each completed top-level section onto the run, and desktop artboards render them with flat skeletons. The final tree is validated as before.
 - **UI (1.7, 1.8).** The prompt panel has Intent sliders (explicit knobs + Restyle), the Intent Card and Taste Memory. References have role chips (keys 1–7), the X-ray overlay (X toggles, Esc exits) and a region lasso.
 - **Agent writes.** They go through `writeCanvasWithRebase`: on `CANVAS_REVISION_CONFLICT` it reloads, re-applies the operations and retries (up to 3). `select_on_canvas` reports `selection.persisted: false` until presence ships (3.4).

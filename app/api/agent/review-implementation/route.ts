@@ -12,6 +12,7 @@ import { createVisualReviewFromBenchmarkScore } from "@/lib/agent/visual-review-
 import { normalizeRemoteCanvasState } from "@/lib/canvas/canvas-convex-sync";
 import type { TasteProfile } from "@/types/taste-profile";
 import { API_LIMITS, readGuardedJson } from "@/lib/security/api-guard";
+import { hasModelKeyFor, MISSING_MODEL_KEY } from "@/lib/ai/model-router";
 
 /**
  * POST /api/agent/review-implementation
@@ -65,9 +66,9 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    if (!process.env.OPENROUTER_API_KEY) {
+    if (!hasModelKeyFor("judgeRealtime")) {
       return NextResponse.json(
-        { error: "OPENROUTER_API_KEY is required for screenshot scoring" },
+        { error: `${MISSING_MODEL_KEY} for screenshot scoring` },
         { status: 400 },
       );
     }

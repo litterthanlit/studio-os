@@ -1,5 +1,5 @@
 import type OpenAI from "openai";
-import { imageUrlBlock, tracedCompletion, modelFor } from "@/lib/ai/model-router";
+import { imageUrlBlock, tracedCompletion, hasModelKeyFor, modelFor, type ChatClient } from "@/lib/ai/model-router";
 import type { TasteProfile } from "@/types/taste-profile";
 import type { DesignNode } from "./design-node";
 import { renderDesignNodeScreenshotDataUrl } from "./design-node-screenshot";
@@ -32,7 +32,7 @@ export type VisualRefineLoopArgs = {
   referenceUrls: string[];
   designPrompt: string;
   referenceImageBlocks: OpenAI.Chat.Completions.ChatCompletionContentPart[];
-  router: OpenAI;
+  router: ChatClient;
   retryMaxTokens: number;
   fidelityMode: FidelityMode;
   parseDesignNodeResponse: (raw: string, finishReason?: string | null) => unknown;
@@ -159,7 +159,7 @@ async function regenerateTreeFromCritique(args: {
   referenceImageBlocks: OpenAI.Chat.Completions.ChatCompletionContentPart[];
   screenshotDataUrl: string;
   referenceUrls: string[];
-  router: OpenAI;
+  router: ChatClient;
   retryMaxTokens: number;
   parseDesignNodeResponse: VisualRefineLoopArgs["parseDesignNodeResponse"];
   regenerateFromCritique?: VisualRefineLoopArgs["regenerateFromCritique"];
@@ -234,7 +234,7 @@ export async function runVisualRefineLoop(
   });
 
   // The key is only needed for real vision scoring; injected scorers (proofs) run without it.
-  if (referenceUrls.length === 0 || (!process.env.OPENROUTER_API_KEY && !scoreScreenshot)) {
+  if (referenceUrls.length === 0 || (!hasModelKeyFor("judgeRealtime") && !scoreScreenshot)) {
     return emptyResult(tree);
   }
 
@@ -336,7 +336,7 @@ export async function scoreDesignNodeVisualFidelity(args: {
   tasteProfile: TasteProfile;
   viewportWidth?: number;
 }): Promise<TasteFidelityScore | null> {
-  if (args.referenceUrls.length === 0 || !process.env.OPENROUTER_API_KEY) {
+  if (args.referenceUrls.length === 0 || !hasModelKeyFor("judgeRealtime")) {
     return null;
   }
 

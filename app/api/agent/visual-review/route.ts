@@ -10,6 +10,7 @@ import type { TasteProfile } from "@/types/taste-profile";
 import type { ProjectContext } from "@/types/agent-design-harness";
 import { authorizeAgentRequest } from "@/lib/agent/agent-api-auth";
 import { API_LIMITS, capStringArray, readGuardedJson } from "@/lib/security/api-guard";
+import { hasModelKeyFor, MISSING_MODEL_KEY } from "@/lib/ai/model-router";
 
 /**
  * POST /api/agent/visual-review
@@ -78,7 +79,7 @@ export async function POST(req: NextRequest) {
 
   const refs = capStringArray(referenceUrls, API_LIMITS.maxReferenceUrls);
   let benchmarkScore = null;
-  if (refs.length > 0 && process.env.OPENROUTER_API_KEY) {
+  if (refs.length > 0 && hasModelKeyFor("judgeRealtime")) {
     try {
       benchmarkScore = await scoreDesignBenchmarkFidelity(
         refs,
@@ -91,7 +92,7 @@ export async function POST(req: NextRequest) {
     }
   } else {
     return NextResponse.json(
-      { error: "referenceUrls and OPENROUTER_API_KEY are required for screenshot scoring" },
+      { error: `referenceUrls and a model API key are required for screenshot scoring (${MISSING_MODEL_KEY})` },
       { status: 400 },
     );
   }

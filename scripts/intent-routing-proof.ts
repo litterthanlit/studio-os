@@ -8,7 +8,7 @@
  *    low confidence (model mocked).
  * 3. A pre-routed classification is reused so editor routing and generation agree.
  * 4. Reference roles use real ids / weights / annotations — never the image URL.
- * 5. Live model check runs only when OPENROUTER_API_KEY is set.
+ * 5. Live model check runs only when ANTHROPIC_API_KEY or OPENROUTER_API_KEY is set.
  *
  * Run: npm run proof:intent-routing
  */
@@ -95,10 +95,12 @@ async function checkModelClassifier() {
   assert.equal(lowConfidence.classifiedBy, "heuristic", "low confidence falls back");
   assert.equal(lowConfidence.outputType, "marketing-site");
 
-  const noKey = process.env.OPENROUTER_API_KEY;
+  const saved = { openrouter: process.env.OPENROUTER_API_KEY, anthropic: process.env.ANTHROPIC_API_KEY };
   delete process.env.OPENROUTER_API_KEY;
+  delete process.env.ANTHROPIC_API_KEY;
   const keyless = await classifyIntent({ prompt: "Onboarding flow for an iOS habit tracker" });
-  if (noKey) process.env.OPENROUTER_API_KEY = noKey;
+  if (saved.openrouter) process.env.OPENROUTER_API_KEY = saved.openrouter;
+  if (saved.anthropic) process.env.ANTHROPIC_API_KEY = saved.anthropic;
   assert.equal(keyless.classifiedBy, "heuristic");
   assert.equal(keyless.outputType, "mobile-app-ui");
 
@@ -173,8 +175,8 @@ function checkReferenceRoles() {
 }
 
 async function checkLive() {
-  if (!process.env.OPENROUTER_API_KEY) {
-    console.log("[proof] SKIP live model classification (OPENROUTER_API_KEY not set)");
+  if (!process.env.ANTHROPIC_API_KEY && !process.env.OPENROUTER_API_KEY) {
+    console.log("[proof] SKIP live model classification (no ANTHROPIC_API_KEY or OPENROUTER_API_KEY)");
     return;
   }
   for (const c of REVIEW_CASES) {

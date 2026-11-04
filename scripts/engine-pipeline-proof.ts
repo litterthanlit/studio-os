@@ -123,6 +123,7 @@ function comparable(input: GenerateV6DesignVariantsInput) {
 
 async function testEditorAndAgentMatch() {
   delete process.env.OPENROUTER_API_KEY; // intent classifier → deterministic heuristic
+  delete process.env.ANTHROPIC_API_KEY;
   const state = canvasWithReferences();
 
   // Editor entrypoint: what POST /api/engine/runs does for a signed-in editor.

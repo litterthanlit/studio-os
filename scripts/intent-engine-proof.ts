@@ -265,6 +265,7 @@ async function runPipeline(deps: EngineDeps, references: EngineInput["references
 
 async function testBriefEditInvalidates() {
   delete process.env.OPENROUTER_API_KEY; // intent classifier → deterministic heuristic
+  delete process.env.ANTHROPIC_API_KEY;
   const memory: Memory = { derived: null, extractions: 0 };
   const deps = pipelineDeps({ memory });
   const refs = (lightRole: "typography" | "color"): EngineInput["references"] => [
@@ -327,6 +328,7 @@ async function testModeQuestion() {
 
   // Through the pipeline: questions surface as a progress event and on the brief.
   delete process.env.OPENROUTER_API_KEY;
+  delete process.env.ANTHROPIC_API_KEY;
   const piped = await runPipeline(pipelineDeps({}), [
     { ...REFS.dark, weight: "primary", roles: ["layout"] },
     { ...REFS.light, weight: "primary", roles: ["typography"] },
@@ -366,6 +368,7 @@ async function testLabels() {
   } finally {
     setRouterForTesting(null);
     delete process.env.OPENROUTER_API_KEY;
+    delete process.env.ANTHROPIC_API_KEY;
   }
   for (const file of ["lib/canvas/generate-design-core.ts", "lib/canvas/generate-screen-set-core.ts", "lib/canvas/design-taste-evaluator.ts", "lib/canvas/taste-evaluator.ts"]) {
     assert.match(readFileSync(file, "utf8"), /labeledReferenceBlocks\(/, `${file} labels its reference images`);

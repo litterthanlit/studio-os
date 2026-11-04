@@ -215,6 +215,7 @@ async function testTokensAndEngine() {
 
   // Engine: compileTaste checkpoints the layered input with learned rules; generate receives it.
   delete process.env.OPENROUTER_API_KEY;
+  delete process.env.ANTHROPIC_API_KEY;
   const captured: any[] = [];
   const deps = createEngineDeps({
     auth: {},

@@ -2,7 +2,8 @@
  * Proof gate 1.10 — cacheable prompt prefix and per-step model routing.
  *
  * 1. Routes resolve: every route names a model, env overrides win, and the
- *    judge defaults to a different model family from the generator.
+ *    judge defaults to a different model from the generator (Haiku judges
+ *    Sonnet; MODEL_ROUTE_JUDGE can move it to another family).
  * 2. No hard-coded model constants at call sites (lib/, app/).
  * 3. The design prompt's prefix is stable (same hash across briefs, taste,
  *    tokens, knobs and layered directives) per prompt frame, long enough to
@@ -10,7 +11,8 @@
  * 4. Generation sends the prefix first with a cache breakpoint on the routed
  *    model; hints are stripped for families that do not take them; cached
  *    tokens reach telemetry.
- * 5. With OPENROUTER_API_KEY: cached tokens > 0 on the second call (live).
+ * 5. With ANTHROPIC_API_KEY or OPENROUTER_API_KEY: cached tokens > 0 on the
+ *    second call (live).
  *
  * Run: npm run proof:model-routes
  */
@@ -22,7 +24,6 @@ import { join } from "node:path";
 import {
   cacheablePromptParts,
   MODEL_ROUTES,
-  modelFamily,
   modelFor,
   setRouterForTesting,
   tracedCompletion,
@@ -35,7 +36,8 @@ import { defaultDesignTokens } from "../lib/agent/default-design-tokens";
 import { compileLayeredTaste } from "../lib/taste/compile";
 import { LEGACY_PROFILES } from "./fixtures/legacy-taste-profiles";
 
-const LIVE_KEY = process.env.OPENROUTER_API_KEY;
+const LIVE_KEY = process.env.ANTHROPIC_API_KEY || process.env.OPENROUTER_API_KEY;
+const SAVED_OPENROUTER_KEY = process.env.OPENROUTER_API_KEY;
 setModelTelemetrySink(null);
 
 const sha = (text: string) => createHash("sha256").update(text).digest("hex").slice(0, 16);
@@ -51,8 +53,8 @@ function testRoutes() {
     assert.equal(modelFor(route), "openai/gpt-override", `${entry.env} overrides ${route}`);
     delete process.env[entry.env];
   }
-  assert.notEqual(modelFamily(modelFor("judge")), modelFamily(modelFor("generate")), "judge family ≠ generator family");
-  assert.notEqual(modelFamily(modelFor("judge")), modelFamily(modelFor("variant")), "judge family ≠ variant family");
+  assert.notEqual(modelFor("judge"), modelFor("generate"), "judge model ≠ generator model");
+  assert.notEqual(modelFor("judge"), modelFor("variant"), "judge model ≠ variant model");
   console.log(`[proof] 1. routes: ${routes.map((r) => `${r}=${modelFor(r)}`).join(" · ")}`);
 }
 
@@ -65,12 +67,12 @@ function walk(dir: string): string[] {
 }
 
 function testNoHardcodedModels() {
-  const allowed = new Set(["lib/ai/model-router.ts", "lib/ai/model-prices.ts"]);
+  const allowed = new Set(["lib/ai/model-router.ts", "lib/ai/anthropic-chat.ts", "lib/ai/model-prices.ts"]);
   const offenders: string[] = [];
   for (const file of [...walk("lib"), ...walk("app")]) {
     if (allowed.has(file)) continue;
     const source = readFileSync(file, "utf8");
-    if (/\b(SONNET_4_6|GEMINI_FLASH|GEMINI_PRO|KIMI_K25)\b|model:\s*["'`](anthropic|google|openai|moonshotai)\//.test(source)) offenders.push(file);
+    if (/\b(SONNET_4_6|HAIKU_5_5|GEMINI_FLASH|GEMINI_PRO|KIMI_K25)\b|model:\s*["'`](anthropic|google|openai|moonshotai)\//.test(source)) offenders.push(file);
   }
   assert.deepEqual(offenders, [], "call sites use modelFor(route)");
   console.log("[proof] 2. no hard-coded model constants at call sites in lib/ and app/");
@@ -124,7 +126,7 @@ async function testCacheHintsSent() {
       },
     },
   } as never);
-  process.env.OPENROUTER_API_KEY = LIVE_KEY ?? "proof-key";
+  process.env.OPENROUTER_API_KEY = SAVED_OPENROUTER_KEY ?? "proof-key";
   try {
     const { prefix, suffix } = buildDesignTreePromptParts(defaultDesignTokens(), "Landing page", "Press", {});
     const { generateV6DesignVariants } = await import("../lib/canvas/generate-design-core");
@@ -152,14 +154,14 @@ async function testCacheHintsSent() {
     assert.equal(record.cachedInputTokens, 4200);
   } finally {
     setRouterForTesting(null);
-    if (!LIVE_KEY) delete process.env.OPENROUTER_API_KEY;
+    if (SAVED_OPENROUTER_KEY === undefined) delete process.env.OPENROUTER_API_KEY;
   }
   console.log("[proof] 4. generation sends [prefix + cache_control, suffix] on the routed model; hints stripped where unsupported; cached tokens reach telemetry");
 }
 
 async function testLiveCache() {
   if (!LIVE_KEY) {
-    console.log("[proof] 5. live cache check skipped (no OPENROUTER_API_KEY)");
+    console.log("[proof] 5. live cache check skipped (no ANTHROPIC_API_KEY or OPENROUTER_API_KEY)");
     return;
   }
   const { prefix } = buildDesignTreePromptParts(defaultDesignTokens(), "Landing page", "Press", {});

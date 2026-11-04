@@ -13,6 +13,8 @@ import {
   type ModelFailureInfo,
   tracedCompletion,
   tracedStreamCompletion,
+  hasModelKeyFor,
+  MISSING_MODEL_KEY,
   modelFor,
   cacheablePromptParts,
 } from "@/lib/ai/model-router";
@@ -309,10 +311,10 @@ export async function generateV6DesignVariants(
 
   let v6Failure: ModelFailureInfo | null = null;
 
-  if (!process.env.OPENROUTER_API_KEY) {
+  if (!hasModelKeyFor("generate")) {
     v6Failure = {
       kind: "missing-key",
-      message: "OPENROUTER_API_KEY is not configured; V6 generation was not attempted.",
+      message: `${MISSING_MODEL_KEY}; V6 generation was not attempted.`,
     };
     v6Debug.failureKind = v6Failure.kind;
     v6Debug.fallbackReason = v6Failure.message;

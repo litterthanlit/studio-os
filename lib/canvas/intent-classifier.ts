@@ -3,7 +3,7 @@
 // confidence / alternatives against a closed schema; the word-boundary heuristic in
 // `types/intent-profile.ts` is the fallback (no key, model error, invalid output).
 
-import { tracedCompletion, modelFor } from "@/lib/ai/model-router";
+import { tracedCompletion, hasModelKeyFor, modelFor } from "@/lib/ai/model-router";
 import {
   extractIntentProfile,
   INTENT_BUSINESS_GOALS,
@@ -127,7 +127,7 @@ async function classifyWithModel(
   input: { prompt: string; siteType?: string; projectBrief?: string },
   timeoutMs: number,
 ): Promise<unknown> {
-  if (!process.env.OPENROUTER_API_KEY) return null;
+  if (!hasModelKeyFor("classify")) return null;
   const user = [
     `Request: ${input.prompt}`,
     input.siteType && input.siteType !== "auto" ? `Site type hint: ${input.siteType}` : "",

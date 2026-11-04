@@ -3,7 +3,7 @@ import {
   DESIGN_DIRECTOR_SYSTEM_PROMPT,
   type ImageAnalysis,
 } from "@/lib/canvas/analyze-images";
-import { imageUrlBlock, tracedCompletion, modelFor } from "@/lib/ai/model-router";
+import { imageUrlBlock, tracedCompletion, hasModelKeyFor, modelFor } from "@/lib/ai/model-router";
 import { API_LIMITS, capStringArray, logSafe, warnSafe } from "@/lib/security/api-guard";
 
 export function fallbackAnalysis(images: string[]): ImageAnalysis {
@@ -69,7 +69,7 @@ export type ReferenceImageAnalysisResult =
 export async function analyzeReferenceImages(input: string[]): Promise<ReferenceImageAnalysisResult> {
   const images = capStringArray(input, API_LIMITS.maxAnalysisImages);
   if (images.length === 0) return { ok: false, status: 400, error: "No images provided" };
-  if (!process.env.OPENROUTER_API_KEY) {
+  if (!hasModelKeyFor("measure")) {
     return { ok: true, analysis: fallbackAnalysis(images), fallback: true };
   }
 

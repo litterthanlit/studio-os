@@ -28,7 +28,9 @@ import {
   getRouter,
   getV6TokenBudgets,
   imageUrlBlock,
+  hasModelKeyFor,
   type ModelFailureInfo,
+  MISSING_MODEL_KEY,
   modelFor,
 } from "@/lib/ai/model-router";
 import { scoreRealtimeFidelity, type TasteFidelityScore } from "@/lib/canvas/taste-evaluator";
@@ -285,7 +287,7 @@ export async function POST(req: NextRequest) {
       hasPrompt: Boolean(prompt),
       hasTasteProfile: Boolean(tasteProfile),
       referenceCount: cappedReferenceUrls.length,
-      hasOpenRouterKey: Boolean(process.env.OPENROUTER_API_KEY),
+      hasModelKey: hasModelKeyFor("generate"),
       authBypass: guarded.devBypass,
       strictV6: strictV6Mode,
       v6TokenBudgets: v6Budgets,
@@ -407,7 +409,7 @@ export async function POST(req: NextRequest) {
       // Total: 3-4 Sonnet calls (down from 6)
       // TSX generation eliminated — on-demand export only
 
-      const apiKey = process.env.OPENROUTER_API_KEY;
+      const apiKey = hasModelKeyFor("generate");
       let baseTree: PageNode = fallbackTrees[0];
       let baseTreeSource: "ai" | "template" | "repaired" = "template";
       let baseValidationScore: number | undefined;
@@ -874,9 +876,9 @@ export async function POST(req: NextRequest) {
 
     // ── V6 single-tree path (section regen) ──────────────────────────────────
     if (useDesignNode) {
-      if (!process.env.OPENROUTER_API_KEY) {
+      if (!hasModelKeyFor("generate")) {
         return NextResponse.json(
-          { error: "OPENROUTER_API_KEY not configured. Add it to your .env.local file." },
+          { error: `${MISSING_MODEL_KEY}. Add it to your .env.local file.` },
           { status: 500 }
         );
       }
@@ -1061,10 +1063,9 @@ export async function POST(req: NextRequest) {
     }
 
     // ── Legacy TSX single section / full-page generation ─────────────────────
-    const apiKey = process.env.OPENROUTER_API_KEY;
-    if (!apiKey) {
+    if (!hasModelKeyFor("generate")) {
       return NextResponse.json(
-        { error: "OPENROUTER_API_KEY not configured. Add it to your .env.local file." },
+        { error: `${MISSING_MODEL_KEY}. Add it to your .env.local file.` },
         { status: 500 }
       );
     }

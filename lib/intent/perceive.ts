@@ -4,7 +4,7 @@
 // vocabulary and the legacy CompositionAnalysis (the "derived legacy view"),
 // combined with pixel measurements from 1.3 (palette, grid, type scale).
 
-import { tracedCompletion, modelFor } from "@/lib/ai/model-router";
+import { tracedCompletion, hasModelKeyFor, modelFor } from "@/lib/ai/model-router";
 import { COMPOSITION_SYSTEM_PROMPT, validateCompositionAnalysis } from "@/lib/taste/analyze-composition-core";
 import type { AppUiComposition, CompositionAnalysis } from "@/types/composition-analysis";
 import { labeledImageBlocks, type LabeledImageRef } from "./labels";
@@ -161,13 +161,13 @@ export async function perceiveReference(
   options: { measureType?: boolean } = {},
   deps: PerceiveDeps = {},
 ): Promise<ReferencePerception> {
-  const vision = deps.vision ?? (process.env.OPENROUTER_API_KEY ? defaultVision : null);
+  const vision = deps.vision ?? (hasModelKeyFor("perceive") ? defaultVision : null);
   const [visionRaw, palette, grid, type] = await Promise.all([
     vision ? vision(ref).catch(() => "") : Promise.resolve(""),
     (deps.measurePalette ?? measurePalette)(ref.url).catch(() => undefined),
     (deps.measureGrid ?? measureGrid)(ref.url).catch(() => null),
     options.measureType
-      ? (deps.measureType ?? (process.env.OPENROUTER_API_KEY ? (url: string) => measureTypeScale(url) : async () => null))(ref.url).catch(() => null)
+      ? (deps.measureType ?? (hasModelKeyFor("measure") ? (url: string) => measureTypeScale(url) : async () => null))(ref.url).catch(() => null)
       : Promise.resolve(null),
   ]);
   const perceived = parsePerception(visionRaw);

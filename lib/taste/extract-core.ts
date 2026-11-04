@@ -1,6 +1,6 @@
 // lib/taste/extract-core.ts
 // Taste extraction (moved from app/api/taste/extract/route.ts so the engine pipeline can call it).
-import { tracedCompletion, modelFor } from "@/lib/ai/model-router";
+import { tracedCompletion, hasModelKeyFor, modelFor } from "@/lib/ai/model-router";
 import {
   buildTasteImageContent,
   buildTasteSignature,
@@ -709,7 +709,7 @@ export type TasteExtractResult =
 export async function extractTasteProfile(body: TasteExtractBody): Promise<TasteExtractResult> {
   try {
     logSafe("[taste/extract] request", {
-      hasOpenRouterKey: Boolean(process.env.OPENROUTER_API_KEY),
+      hasModelKey: hasModelKeyFor("perceive"),
       contextVersion: TASTE_CONTEXT_VERSION,
     });
 
@@ -777,8 +777,7 @@ export async function extractTasteProfile(body: TasteExtractBody): Promise<Taste
     const derivedConfidence = computeConfidence(referenceUrls.length, scoredImages);
     const fallback = fallbackTasteProfile(derivedConfidence);
 
-    const apiKey = process.env.OPENROUTER_API_KEY;
-    if (!apiKey) {
+    if (!hasModelKeyFor("perceive")) {
       tasteCache.set(projectId, { signature, profile: fallback });
       return { ok: true, profile: fallback, cached: false };
     }

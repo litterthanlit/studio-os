@@ -12,6 +12,8 @@ import {
   getV6TokenBudgets,
   type ModelFailureInfo,
   tracedCompletion,
+  hasModelKeyFor,
+  MISSING_MODEL_KEY,
   modelFor,
   cacheablePromptParts,
 } from "@/lib/ai/model-router";
@@ -188,14 +190,14 @@ export async function generateAppScreenSet(
   } = input;
   const tasteProfile = layeredTaste?.tasteProfile ?? requestTaste;
 
-  if (!process.env.OPENROUTER_API_KEY) {
+  if (!hasModelKeyFor("generate")) {
     return {
       ok: false,
       failure: {
         kind: "missing-key",
-        message: "OPENROUTER_API_KEY is not configured",
+        message: MISSING_MODEL_KEY,
       },
-      error: "OPENROUTER_API_KEY is not configured",
+      error: MISSING_MODEL_KEY,
     };
   }
 

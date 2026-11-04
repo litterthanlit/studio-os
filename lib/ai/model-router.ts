@@ -1,30 +1,37 @@
 // lib/ai/model-router.ts
-// Unified model client via OpenRouter — one SDK, one key, all models.
+// Unified model client. Claude models go straight to Anthropic when
+// ANTHROPIC_API_KEY is set; everything else (and Claude without that key) goes
+// through OpenRouter. Call sites see one chat-completions shape either way.
 
+import Anthropic from "@anthropic-ai/sdk";
 import OpenAI from "openai";
+import { anthropicChatClient, type ChatClient, type ChatRequestOptions } from "./anthropic-chat";
 import { buildModelCallRecord, recordModelCall } from "./model-telemetry";
 
 // ── Model strings ─────────────────────────────────────────────
 export const SONNET_4_6 = "anthropic/claude-sonnet-4-6";
-export const GEMINI_FLASH = "google/gemini-2.5-flash";
-export const KIMI_K25 = "moonshotai/kimi-k2.5";
-export const GEMINI_PRO = "google/gemini-2.5-pro";
+export const HAIKU_5_5 = "anthropic/claude-haiku-5-5";
+
+export type { ChatClient } from "./anthropic-chat";
 
 // ── Per-step model routes (master plan 1.10) ──────────────────
 // Call sites ask for a route, never a model string. Each route has an env
-// override (MODEL_ROUTE_<NAME>, e.g. MODEL_ROUTE_JUDGE=openai/gpt-5). The judge
-// defaults to a different model family from the generator, so evaluation is
-// not the generator grading itself.
-export type ModelRoute = "perceive" | "measure" | "classify" | "generate" | "variant" | "judge" | "judgeRealtime";
+// override (MODEL_ROUTE_<NAME>, e.g. MODEL_ROUTE_JUDGE=google/gemini-2.5-pro,
+// which needs OPENROUTER_API_KEY). Sonnet does the design work; Haiku does the
+// high-volume jobs, including judging. The judge is a different model from the
+// generator, though the same family: set MODEL_ROUTE_JUDGE to another family
+// for fully independent benchmark judging.
+export type ModelRoute = "perceive" | "measure" | "classify" | "tag" | "generate" | "variant" | "judge" | "judgeRealtime";
 
 export const MODEL_ROUTES: Readonly<Record<ModelRoute, { model: string; env: string; purpose: string }>> = {
   perceive: { model: SONNET_4_6, env: "MODEL_ROUTE_PERCEIVE", purpose: "Reference perception, taste extraction, composition analysis" },
-  measure: { model: GEMINI_FLASH, env: "MODEL_ROUTE_MEASURE", purpose: "Cheap vision measurement (type boxes, token colors)" },
-  classify: { model: GEMINI_FLASH, env: "MODEL_ROUTE_CLASSIFY", purpose: "Intent classification and small text utilities" },
+  measure: { model: HAIKU_5_5, env: "MODEL_ROUTE_MEASURE", purpose: "Cheap vision measurement (type boxes, token colors)" },
+  classify: { model: HAIKU_5_5, env: "MODEL_ROUTE_CLASSIFY", purpose: "Intent classification and small text utilities" },
+  tag: { model: HAIKU_5_5, env: "MODEL_ROUTE_TAG", purpose: "Reference auto-tagging (style, mood, colors)" },
   generate: { model: SONNET_4_6, env: "MODEL_ROUTE_GENERATE", purpose: "Base design / screen generation, planning, refine" },
   variant: { model: SONNET_4_6, env: "MODEL_ROUTE_VARIANT", purpose: "Pushed / restructured variant derivation" },
-  judge: { model: GEMINI_PRO, env: "MODEL_ROUTE_JUDGE", purpose: "Benchmark taste judging (different family from generate)" },
-  judgeRealtime: { model: GEMINI_FLASH, env: "MODEL_ROUTE_JUDGE_REALTIME", purpose: "In-loop scoring (images, realtime taste checks)" },
+  judge: { model: HAIKU_5_5, env: "MODEL_ROUTE_JUDGE", purpose: "Benchmark taste judging (a different model from generate)" },
+  judgeRealtime: { model: HAIKU_5_5, env: "MODEL_ROUTE_JUDGE_REALTIME", purpose: "In-loop scoring (images, realtime taste checks)" },
 };
 
 /** The model for a route: env override, else the default. */
@@ -37,6 +44,18 @@ export function modelFor(route: ModelRoute): string {
 /** Provider family of an OpenRouter model id ("anthropic/claude-…" → "anthropic"). */
 export function modelFamily(model: string): string {
   return model.split("/")[0] ?? model;
+}
+
+export const MISSING_MODEL_KEY = "No model API key configured: set ANTHROPIC_API_KEY (Claude models) or OPENROUTER_API_KEY";
+
+/** Whether a key that can reach this model is configured. */
+export function hasModelKey(model: string): boolean {
+  if (process.env.OPENROUTER_API_KEY) return true;
+  return modelFamily(model) === "anthropic" && Boolean(process.env.ANTHROPIC_API_KEY);
+}
+
+export function hasModelKeyFor(route: ModelRoute): boolean {
+  return hasModelKey(modelFor(route));
 }
 
 // ── Prompt caching ────────────────────────────────────────────
@@ -107,37 +126,62 @@ export function describeModelFailure(error: unknown): ModelFailureInfo {
   if (status === 402 || /credit|afford|insufficient|quota|balance/i.test(message)) {
     return { status, message, kind: "credit-exhaustion" };
   }
-  if (/OPENROUTER_API_KEY/i.test(message)) {
+  if (/OPENROUTER_API_KEY|ANTHROPIC_API_KEY/i.test(message)) {
     return { status, message, kind: "missing-key" };
   }
   return { status, message, kind: "model-error" };
 }
 
-// ── OpenRouter client ─────────────────────────────────────────
-let _router: OpenAI | null = null;
+// ── Provider clients ──────────────────────────────────────────
+let _openRouter: OpenAI | null = null;
+let _anthropic: ChatClient | null = null;
+let _testRouter: ChatClient | null = null;
 
-export function getRouter(): OpenAI {
-  if (!_router) {
-    const apiKey = process.env.OPENROUTER_API_KEY;
-    if (!apiKey) throw new Error("OPENROUTER_API_KEY is not configured");
-    _router = new OpenAI({
-      apiKey,
-      baseURL: "https://openrouter.ai/api/v1",
-      defaultHeaders: {
-        "HTTP-Referer": process.env.OPENROUTER_SITE_URL || process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3000",
-        "X-Title": process.env.OPENROUTER_APP_TITLE || "Studio OS",
-      },
-    });
+function openRouter(): OpenAI {
+  _openRouter ??= new OpenAI({
+    apiKey: process.env.OPENROUTER_API_KEY,
+    baseURL: "https://openrouter.ai/api/v1",
+    defaultHeaders: {
+      "HTTP-Referer": process.env.OPENROUTER_SITE_URL || process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3000",
+      "X-Title": process.env.OPENROUTER_APP_TITLE || "Studio OS",
+    },
+  });
+  return _openRouter;
+}
+
+function clientFor(model: string): ChatClient {
+  if (modelFamily(model) === "anthropic" && process.env.ANTHROPIC_API_KEY) {
+    _anthropic ??= anthropicChatClient(new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY }));
+    return _anthropic;
   }
-  return _router;
+  if (process.env.OPENROUTER_API_KEY) return openRouter();
+  throw new Error(`${MISSING_MODEL_KEY} (model ${model})`);
+}
+
+type AnyChatParams =
+  | OpenAI.Chat.Completions.ChatCompletionCreateParamsNonStreaming
+  | OpenAI.Chat.Completions.ChatCompletionCreateParamsStreaming;
+
+function routedCreate(body: OpenAI.Chat.Completions.ChatCompletionCreateParamsNonStreaming, options?: ChatRequestOptions): Promise<OpenAI.Chat.Completions.ChatCompletion>;
+function routedCreate(body: OpenAI.Chat.Completions.ChatCompletionCreateParamsStreaming, options?: ChatRequestOptions): Promise<AsyncIterable<OpenAI.Chat.Completions.ChatCompletionChunk>>;
+async function routedCreate(body: AnyChatParams, options?: ChatRequestOptions): Promise<unknown> {
+  const create = clientFor(body.model).chat.completions.create as (body: AnyChatParams, options?: ChatRequestOptions) => Promise<unknown>;
+  return create(body, options);
+}
+
+const routingClient: ChatClient = { chat: { completions: { create: routedCreate } } };
+
+/** The chat client every call site uses; it picks the provider per model. */
+export function getRouter(): ChatClient {
+  return _testRouter ?? routingClient;
 }
 
 /**
  * Proof/test seam: route every model call through a stand-in client (mocked
- * completions). Pass null to restore the real OpenRouter client.
+ * completions). Pass null to restore the real providers.
  */
-export function setRouterForTesting(router: OpenAI | null): void {
-  _router = router;
+export function setRouterForTesting(router: ChatClient | null): void {
+  _testRouter = router;
 }
 
 // ── Traced completion ─────────────────────────────────────────
@@ -149,7 +193,7 @@ export function setRouterForTesting(router: OpenAI | null): void {
 export async function tracedCompletion(
   step: string,
   params: OpenAI.Chat.Completions.ChatCompletionCreateParamsNonStreaming,
-  options?: { router?: OpenAI; timeout?: number },
+  options?: { router?: ChatClient; timeout?: number },
 ): Promise<OpenAI.Chat.Completions.ChatCompletion> {
   const startedAt = Date.now();
   try {
@@ -184,7 +228,7 @@ export async function tracedStreamCompletion(
   step: string,
   params: OpenAI.Chat.Completions.ChatCompletionCreateParamsNonStreaming,
   onDelta: (text: string) => void,
-  options?: { router?: OpenAI; timeout?: number },
+  options?: { router?: ChatClient; timeout?: number },
 ): Promise<OpenAI.Chat.Completions.ChatCompletion> {
   const startedAt = Date.now();
   try {

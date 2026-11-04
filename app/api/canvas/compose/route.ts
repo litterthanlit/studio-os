@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import type { PageNode, PageNodeStyle } from "@/lib/canvas/compose";
 import type { DesignSystemTokens } from "@/lib/canvas/generate-system";
-import { getRouter, modelFor } from "@/lib/ai/model-router";
+import { getRouter, hasModelKeyFor, modelFor } from "@/lib/ai/model-router";
 import { API_LIMITS, readGuardedJson } from "@/lib/security/api-guard";
 
 type ComposeAction =
@@ -107,8 +107,7 @@ async function geminiEdit(
   prompt: string,
   tokens: DesignSystemTokens
 ) {
-  const apiKey = process.env.OPENROUTER_API_KEY;
-  if (!apiKey) return null;
+  if (!hasModelKeyFor("classify")) return null;
 
   const router = getRouter();
   const response = await router.chat.completions.create({

@@ -23,7 +23,7 @@ CONVEX_ADMIN_EMAILS=
 PROVIDER_TOKEN_ENCRYPTION_KEY=
 ```
 
-Convex is the backend boundary for user data, admin functions, public shares, and durable provider limits. Optional keys for full features: `OPENROUTER_API_KEY` (AI generation), `LUMMI_API_KEY` (stock photos), `OPENAI_API_KEY` (embeddings), `RESEND_API_KEY` (waitlist email).
+Convex is the backend boundary for user data, admin functions, public shares, and durable provider limits. Optional keys for full features: `ANTHROPIC_API_KEY` (AI generation; `OPENROUTER_API_KEY` only for non-Claude model routes), `LUMMI_API_KEY` (stock photos), `OPENAI_API_KEY` (embeddings), `RESEND_API_KEY` (waitlist email).
 
 ## For AI Agents
 
@@ -41,7 +41,7 @@ Read these before writing code. Do not start from `extensions/cursor/` — that 
 - **Canvas:** Infinite canvas with V6 DesignNode renderer (5 node types, live HTML/CSS)
 - **State:** `useReducer` with 50+ actions, snapshot undo/redo
 - **Storage:** Convex for backend data and durable limits; localStorage is only a local cache/draft fallback
-- **AI:** Multi-model via OpenRouter — models configured via model routes (`lib/ai/model-router.ts`)
+- **AI:** Claude via the Anthropic SDK (OpenRouter for non-Claude overrides) — models configured via model routes (`lib/ai/model-router.ts`)
 - **Taste Engine:** Reference extraction → directive compilation → constrained generation → feedback loop
 
 ## Marketing Images

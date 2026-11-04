@@ -1,4 +1,4 @@
-import { imageUrlBlock, tracedCompletion, modelFor } from "@/lib/ai/model-router";
+import { imageUrlBlock, tracedCompletion, hasModelKeyFor, modelFor, MISSING_MODEL_KEY } from "@/lib/ai/model-router";
 import { logSafe, warnSafe } from "@/lib/security/api-guard";
 import type { CompositionAnalysis, ReferenceType } from "@/types/composition-analysis";
 
@@ -135,8 +135,8 @@ export type AnalyzeCompositionResult =
 export async function analyzeCompositionImage(imageUrl: string): Promise<AnalyzeCompositionResult> {
   if (!imageUrl?.trim()) return { ok: false, status: 400, error: "imageUrl is required" };
   if (imageUrl.length > 4096) return { ok: false, status: 413, error: "imageUrl is too long" };
-  if (!process.env.OPENROUTER_API_KEY) {
-    return { ok: false, status: 500, error: "OPENROUTER_API_KEY is not configured" };
+  if (!hasModelKeyFor("perceive")) {
+    return { ok: false, status: 500, error: MISSING_MODEL_KEY };
   }
 
   logSafe("[taste/analyze-composition] Calling vision model", { imageUrlLength: imageUrl.length });

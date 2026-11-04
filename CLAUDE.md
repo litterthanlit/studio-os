@@ -15,6 +15,7 @@ Benchmark proven: Raw 5/10, Harnessed 9/10, **Delta +4**.
 ```bash
 npm run dev                        # Dev server on port 3000
 npm run build                      # Production build (TS errors ignored via next.config.ts)
+npm run vercel-build               # Vercel build: deploys Convex first when CONVEX_DEPLOY_KEY is set
 npm run lint                       # ESLint 9 flat config
 npx convex dev                     # Run Convex backend in development
 npm run generate:marketing-images  # Fetch + crop Lummi images into public/marketing/

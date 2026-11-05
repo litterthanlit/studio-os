@@ -169,9 +169,17 @@ Rules:
   return parseScreenPlan(raw);
 }
 
+/**
+ * Screens are generated one at a time (each sees the earlier ones), about a
+ * minute each. A run is one serverless call capped at 300 s, so no new screen
+ * starts after this; the run ends "partial" with the rest listed as missing.
+ */
+const SCREEN_START_BUDGET_MS = 180_000;
+
 export async function generateAppScreenSet(
   input: GenerateAppScreenSetInput,
 ): Promise<GenerateAppScreenSetResult> {
+  const startedAt = Date.now();
   const {
     prompt,
     tokens,
@@ -262,6 +270,10 @@ export async function generateAppScreenSet(
 
   for (let index = 0; index < plan.length; index++) {
     const screenPlan = plan[index];
+    if (index > 0 && Date.now() - startedAt > SCREEN_START_BUDGET_MS) {
+      logSafe("[SCREEN-SET] Time budget reached", { generated: screens.length, skipped: plan.length - index });
+      break;
+    }
     const screenContext = buildScreenSetContext({
       plan,
       currentIndex: index,

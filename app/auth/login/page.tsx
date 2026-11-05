@@ -117,7 +117,8 @@ function LoginContent() {
   const [state, setState] = React.useState<State>("idle");
   const [errorMsg, setErrorMsg] = React.useState("");
   const inputRef = React.useRef<HTMLInputElement>(null);
-  const isDev = process.env.NODE_ENV !== "production";
+  // Local dev and Vercel preview builds (test copies) get one-click guest sign-in.
+  const isDev = process.env.NODE_ENV !== "production" || process.env.NEXT_PUBLIC_VERCEL_ENV === "preview";
 
   React.useEffect(() => {
     inputRef.current?.focus();

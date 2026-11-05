@@ -58,12 +58,14 @@ export const { auth, signIn, signOut, store, isAuthenticated } = convexAuth({
   callbacks: {
     async redirect({ redirectTo }) {
       const site = (process.env.SITE_URL ?? "").replace(/\/$/, "");
-      if (!redirectTo) return site || "/home";
+      // Without SITE_URL the auth library crashes on a relative URL with an unreadable error.
+      if (!site) throw new Error("SITE_URL is not set on this Convex deployment. Set it to the site's address.");
+      if (!redirectTo) return site;
       if (redirectTo.startsWith("/") && !redirectTo.startsWith("//") && !redirectTo.includes("://")) {
-        return site ? `${site}${redirectTo}` : redirectTo;
+        return `${site}${redirectTo}`;
       }
-      if (site && redirectTo.startsWith(site)) return redirectTo;
-      return site || "/home";
+      if (redirectTo.startsWith(site)) return redirectTo;
+      return site;
     },
     async afterUserCreatedOrUpdated(ctx, { userId, profile }) {
       await syncStudioUserRecord(ctx, userId, {

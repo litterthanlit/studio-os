@@ -4,6 +4,11 @@ const distDir = process.env.NEXT_DIST_DIR?.trim();
 
 const nextConfig: NextConfig = {
   distDir: distDir || ".next",
+  // Vercel only sets VERCEL_ENV at build time; the login page reads the public copy
+  // to show guest sign-in on preview builds.
+  env: {
+    NEXT_PUBLIC_VERCEL_ENV: process.env.NEXT_PUBLIC_VERCEL_ENV ?? process.env.VERCEL_ENV ?? "",
+  },
   // @react-pdf/renderer requires transpilation in Next.js App Router
   transpilePackages: ["@react-pdf/renderer"],
   images: {

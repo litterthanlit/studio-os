@@ -782,6 +782,7 @@ export function PromptComposerV2({
           siteId,
           label: `${variants.length} screens — ${prompt.value.trim().slice(0, 30)}`,
           artboards: snapshotArtboards(artboards),
+          ...(payload.brief ? { brief: payload.brief } : {}),
         };
 
         dispatch({ type: "REPLACE_SITE", artboards: withGenerationBaselines(artboards), promptEntry });
@@ -836,6 +837,7 @@ export function PromptComposerV2({
           ? prompt.value.trim().slice(0, 40) + "..."
           : prompt.value.trim(),
         artboards: snapshotArtboards(artboards),
+        ...(payload.brief ? { brief: payload.brief } : {}),
       };
 
       // Generated artboards carry a persisted baseline for taste feedback tracking.
@@ -982,12 +984,14 @@ export function PromptComposerV2({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once per answer
   }, [briefAnswers]);
   const intentCard = React.useMemo(() => {
-    if (!lastBrief) return null;
+    // After a reload, the newest generation in the persisted history carries the brief.
+    const brief = lastBrief ?? [...prompt.history].reverse().find((run) => run.brief)?.brief ?? null;
+    if (!brief) return null;
     const names = Object.fromEntries(
       referenceItems.map((item, index) => [item.id, item.title?.trim() || `Reference ${String.fromCharCode(65 + (index % 26))}`]),
     );
-    return intentCardModel(lastBrief, names);
-  }, [lastBrief, referenceItems]);
+    return intentCardModel(brief, names);
+  }, [lastBrief, prompt.history, referenceItems]);
 
   const appOutput = React.useMemo(
     () => items.some((item) => item.kind === "artboard" && Boolean(item.screenRole)),

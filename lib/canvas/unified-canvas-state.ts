@@ -279,6 +279,8 @@ export type PromptRun = {
   siteId: string;
   label: string;
   artboards?: PromptRunArtboard[];
+  /** What the run understood, so the Intent Card survives a reload. */
+  brief?: import("@/lib/intent/reference-actions").IntentCardBrief;
 };
 
 export type PromptRunArtboard = Pick<

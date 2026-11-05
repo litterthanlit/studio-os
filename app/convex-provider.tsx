@@ -3,6 +3,7 @@
 import { ConvexAuthProvider } from "@convex-dev/auth/react";
 import { ConvexProvider, ConvexReactClient } from "convex/react";
 import { ReactNode, useMemo } from "react";
+import { ApiAuthFetch } from "@/components/api-auth-fetch";
 import { ConvexUserSync } from "@/components/convex-user-sync";
 import { getPublicConvexUrl } from "@/lib/convex/is-configured";
 
@@ -20,6 +21,7 @@ export function StudioConvexProvider({ children }: { children: ReactNode }) {
   return (
     <ConvexAuthProvider client={client}>
       <ConvexUserSync />
+      <ApiAuthFetch />
       {children}
     </ConvexAuthProvider>
   );

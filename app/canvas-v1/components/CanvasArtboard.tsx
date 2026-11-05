@@ -49,7 +49,9 @@ export function CanvasArtboard({ item, tokens, activeTool = "select", isDragging
   const usesV6Renderer = isDesignNodeTree(displayTree);
   const rendererMode = usesV6Renderer ? "v6" : tokens ? "legacy" : "no-tokens";
 
-  const activeBreakpoint = state.activeBreakpoint ?? "desktop";
+  // Mobile artboards (app screen sets) are mobile-native: they keep their own
+  // width and label. Desktop artboards follow the editor's breakpoint toggle.
+  const activeBreakpoint = item.breakpoint === "mobile" ? "mobile" : state.activeBreakpoint ?? "desktop";
   const breakpointWidth = BREAKPOINT_WIDTHS[activeBreakpoint];
   const label = `${activeBreakpoint.toUpperCase()} · ${breakpointWidth}PX`;
   const isDesktop = activeBreakpoint === "desktop";

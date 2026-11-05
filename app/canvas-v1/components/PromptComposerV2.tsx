@@ -1235,7 +1235,7 @@ export function PromptComposerV2({
         {isGenerating && (
           <div className="py-2">
             <span style={{ fontSize: 11, color: "#A0A0A0" }}>
-              {getGenerationStageLabel(getGenerationStage(agentSteps))}
+              {agentSteps[agentSteps.length - 1]?.replace(/\.\.\.$/, "\u2026") || getGenerationStageLabel(getGenerationStage(agentSteps))}
             </span>
           </div>
         )}

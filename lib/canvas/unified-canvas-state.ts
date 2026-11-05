@@ -313,6 +313,10 @@ export function getGenerationStage(agentSteps: string[]): GenerationStage {
   if (last === "Building artboards...") return "building";
   if (last === "Creating variations...") return "creating";
   if (last === "Composing layout...") return "composing";
+  // Engine run labels (lib/engine/client.ts STEP_LABELS).
+  if (last === "Generating design...") return "composing";
+  if (last === "Building sections..." || last === "Planning screens..." || last === "Building screens...") return "building";
+  if (last === "Checking the output..." || last === "Writing to canvas..." || last === "Merging with your latest edits...") return "building";
   // "Preparing generation...", "Analyzing references...", "Extracting design tokens...",
   // "Extracting taste profile...", "Using local design defaults..."
   return "analyzing";

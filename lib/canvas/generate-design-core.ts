@@ -264,6 +264,11 @@ export type GenerateV6DesignVariantsResult =
       generationResult?: ModelFailureInfo["kind"] | "v6-failed";
     };
 
+/** Past this, a taste retry (a second full generation) would risk the 300 s cap. */
+const TASTE_RETRY_BUDGET_MS = 100_000;
+/** Past this, deriving variants (another model call or two) would risk the 300 s cap. */
+const VARIANT_BUDGET_MS = 190_000;
+
 export async function generateV6DesignVariants(
   input: GenerateV6DesignVariantsInput
 ): Promise<GenerateV6DesignVariantsResult> {
@@ -283,6 +288,11 @@ export async function generateV6DesignVariants(
     intentClassification,
   } = input;
   const tasteProfile = layeredTaste?.tasteProfile ?? requestTaste;
+  // The editor's engine run is one serverless call capped at 300 s. Optional
+  // passes are skipped once the run is slow, so it returns a design instead of
+  // being killed with nothing saved.
+  const startedAt = Date.now();
+  const elapsedMs = () => Date.now() - startedAt;
 
   const resolvedSiteName = siteName || inferSiteName(prompt);
   const cappedReferenceUrls = capStringArray(referenceUrls, API_LIMITS.maxReferenceUrls);
@@ -458,7 +468,9 @@ export async function generateV6DesignVariants(
       }
     }
 
-    if (!gate.passed) {
+    if (!gate.passed && elapsedMs() > TASTE_RETRY_BUDGET_MS) {
+      logSafe(`[V6-GEN] Taste retry skipped: ${Math.round(elapsedMs() / 1000)}s elapsed`);
+    } else if (!gate.passed) {
       attempts = 2;
       v6Debug.retryAttempted = true;
       const retryResponse = await tracedCompletion("design.taste-retry", {
@@ -602,7 +614,9 @@ export async function generateV6DesignVariants(
   let pushedTree: DesignNode = JSON.parse(JSON.stringify(baseTree));
   let restructuredTree: DesignNode = JSON.parse(JSON.stringify(baseTree));
 
-  if (tasteProfile) {
+  if (tasteProfile && elapsedMs() > VARIANT_BUDGET_MS) {
+    logSafe(`[V6-GEN] Variant derivation skipped: ${Math.round(elapsedMs() / 1000)}s elapsed`);
+  } else if (tasteProfile) {
     const [pushedResult, restructuredResult] = await Promise.allSettled([
       callModel({
         step: "design.variant-pushed",

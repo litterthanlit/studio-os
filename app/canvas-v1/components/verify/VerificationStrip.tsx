@@ -22,6 +22,8 @@ type VerificationStripProps = {
   /** The element that contains the rendered tree (its root has data-node-id = tree.id). */
   contentRef: React.RefObject<HTMLElement | null>;
   dispatch: (action: CanvasAction) => void;
+  /** Fixes edit the committed tree, so they wait while variants are being compared. */
+  fixesDisabledReason?: string | null;
 };
 
 type ScanState = { report: ScanReport; metrics: RenderMetrics; treeAtScan: DesignNode };
@@ -63,7 +65,8 @@ export function VerificationStrip(props: VerificationStripProps) {
   }, [tree, scanned, runScan]);
 
   const issues = scan?.report.issues ?? [];
-  const fixable = issues.filter((issue) => issue.fix);
+  const fixesDisabled = Boolean(props.fixesDisabledReason);
+  const fixable = fixesDisabled ? [] : issues.filter((issue) => issue.fix);
   const counts = scan?.report.counts ?? { error: 0, warning: 0 };
 
   const applyFixes = (targets: ScanIssue[]) => {
@@ -104,7 +107,7 @@ export function VerificationStrip(props: VerificationStripProps) {
                           {issue.check} · {node?.name ?? issue.nodeId}
                         </span>
                       </button>
-                      {issue.fix ? (
+                      {issue.fix && !fixesDisabled ? (
                         <button
                           type="button"
                           onClick={() => applyFixes([issue])}
@@ -121,6 +124,9 @@ export function VerificationStrip(props: VerificationStripProps) {
             </ul>
           ) : null}
 
+          {fixesDisabled && scan ? (
+            <p className="border-b border-[#EFEFEC] px-3 py-1.5 text-[11px] text-[#6B6B6B] dark:border-[#333333]">{props.fixesDisabledReason}</p>
+          ) : null}
           <div className="flex h-10 items-center gap-2 px-3">
             <span className="font-mono text-[10px] uppercase tracking-[1px] text-[#A0A0A0]">Checks</span>
             {scan ? (

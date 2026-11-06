@@ -21,8 +21,21 @@ export const verifyStrip: QaFlow = {
     if (run.status !== "complete") return;
     await page.waitForTimeout(3000);
     await zoomToFit(session);
-    await page.locator("[data-canvas-item-id]").first().locator("[data-node-id]").first().click();
+    // The strip sits above the artboard's top edge: pan the canvas down a little.
+    await page.mouse.move(900, 500);
+    await page.mouse.wheel(0, -160);
+    await page.waitForTimeout(400);
+    const artboard = page.locator("[data-canvas-item-id]").filter({ hasText: /DESKTOP/ }).first();
+    await artboard.locator("[data-node-id]").first().click();
     await page.waitForTimeout(500);
+    // Variant comparison is open after generation; fixes apply once a variant is picked.
+    const useThis = page.getByRole("button", { name: /use this/i });
+    if (await useThis.isVisible().catch(() => false)) {
+      await useThis.click();
+      await page.waitForTimeout(800);
+      await artboard.locator("[data-node-id]").first().click();
+      await page.waitForTimeout(500);
+    }
 
     const scan = page.getByRole("button", { name: "Scan" });
     await scan.waitFor({ state: "visible", timeout: 15_000 });
@@ -51,7 +64,7 @@ export const verifyStrip: QaFlow = {
       await page.locator('[data-canvas-surface="true"]').first().click({ position: { x: 20, y: 20 } });
       await page.keyboard.press("Control+z");
       await page.waitForTimeout(1200);
-      await page.locator("[data-canvas-item-id]").first().locator("[data-node-id]").first().click();
+      await artboard.locator("[data-node-id]").first().click();
       await page.waitForTimeout(800);
       const rescan = page.getByRole("button", { name: /Scan|Rescan/ });
       await rescan.click();

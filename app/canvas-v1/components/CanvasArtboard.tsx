@@ -278,7 +278,7 @@ export function CanvasArtboard({ item, tokens, activeTool = "select", isDragging
           }
         }}
       >
-        {usesV6Renderer && !isGenerating && !variantPreview && (isSelected || isActiveArtboard) ? (
+        {usesV6Renderer && !isGenerating && (isSelected || isActiveArtboard) ? (
           <VerificationStrip
             itemId={item.id}
             tree={displayTree as import("@/lib/canvas/design-node").DesignNode}
@@ -288,6 +288,7 @@ export function CanvasArtboard({ item, tokens, activeTool = "select", isDragging
             tokens={tokens}
             contentRef={contentRef}
             dispatch={dispatch}
+            fixesDisabledReason={variantPreview ? "Pick a variant to apply fixes" : null}
           />
         ) : null}
 

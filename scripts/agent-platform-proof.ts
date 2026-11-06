@@ -23,6 +23,7 @@ import {
   buildCursorPluginSymlinkCommand,
 } from "../lib/agent/mcp-config-snippets";
 import { isAgentPersonalAccessToken } from "../lib/agent/agent-token";
+import { agentConvexAuthFromResult } from "../lib/agent/agent-api-auth";
 import { validateAndNormalizeDesignTree } from "../lib/canvas/design-tree-validator";
 import { createEmptyCanvas } from "../lib/canvas/unified-canvas-state";
 import type { DesignNode } from "../lib/canvas/design-node";
@@ -619,6 +620,13 @@ async function main() {
   await testDevBypassGenerateScreen();
   await testDesignStateResolution();
   await testAgentGenerateUsesStoredTaste();
+  // A signed-in user's Convex token reaches Convex; a PAT acts through the service secret.
+  const signedIn = agentConvexAuthFromResult({ ok: true, userId: "u1" as never, actingUserId: "u1" as never, devBypass: false, bearerToken: "jwt" } as never);
+  assert.deepEqual(signedIn, { bearerToken: "jwt", serviceSecret: null, actingUserId: "u1" }, "signed-in users keep their token");
+  const pat = agentConvexAuthFromResult({ ok: true, userId: "u1" as never, actingUserId: "u1" as never, devBypass: false, bearerToken: "sos_pat", serviceSecret: "secret" } as never);
+  assert.deepEqual(pat, { bearerToken: null, serviceSecret: "secret", actingUserId: "u1" }, "PAT calls act through the service secret");
+  console.log("[proof] agent auth: signed-in token forwarded; PAT uses the service secret");
+
   console.log("proof:agent-platform passed");
 }
 

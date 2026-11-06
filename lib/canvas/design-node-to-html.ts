@@ -10,6 +10,7 @@ import {
   TEXT_KICKER_STYLE,
   TEXT_SUBTEXT_STYLE,
   buttonLabel,
+  buttonReset,
   dividerRuleStyle,
   textBlockStyle,
   withoutBorder,
@@ -116,6 +117,17 @@ function isLightColor(hex?: string): boolean {
   return (r * 299 + g * 587 + b * 114) / 1000 > 160;
 }
 
+/**
+ * Links look like the canvas draws the node: no browser underline or link blue unless the
+ * design asks for them.
+ */
+function linkReset(node: DesignNode): CSSProperties {
+  return {
+    textDecoration: node.style.textDecoration ?? "none",
+    ...(node.style.foreground ? {} : { color: "inherit" }),
+  };
+}
+
 // ── Tree-to-HTML walk ──────────────────────────────────────────────────────
 
 type RenderContext = {
@@ -212,7 +224,7 @@ function renderNode(
     case "text": {
       const lines: string[] = [];
       const href = node.content?.href;
-      const textStyleAttr = ` style="${escapeHtml(serializeInlineStyle({ ...css, margin: 0 }))}"`;
+      const textStyleAttr = ` style="${escapeHtml(serializeInlineStyle({ ...css, margin: 0, ...(href ? { ...linkReset(node), display: css.display ?? "block" } : {}) }))}"`;
       const openTag = href
         ? `<a href="${escapeHtml(href)}"${classAttr}${textStyleAttr}>`
         : `<p${classAttr}${textStyleAttr}>`;
@@ -255,9 +267,11 @@ function renderNode(
 
       // href on button → <a role="button"> (valid HTML, no button-in-anchor nesting)
       if (href) {
-        return `${pad}<a href="${escapeHtml(href)}" role="button"${classAttr}${styleAttr}>${escapeHtml(label)}</a>`;
+        const linkStyle = serializeInlineStyle({ ...buttonReset(node), ...css, ...linkReset(node), display: css.display ?? "inline-block" });
+        return `${pad}<a href="${escapeHtml(href)}" role="button"${classAttr} style="${escapeHtml(linkStyle)}">${escapeHtml(label)}</a>`;
       }
-      return `${pad}<button${classAttr}${styleAttr}>${escapeHtml(label)}</button>`;
+      const buttonStyle = serializeInlineStyle({ ...buttonReset(node), ...css });
+      return `${pad}<button${classAttr} style="${escapeHtml(buttonStyle)}">${escapeHtml(label)}</button>`;
     }
 
     case "divider": {

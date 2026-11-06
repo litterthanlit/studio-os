@@ -48,8 +48,8 @@ const editorialHero: DesignNode = {
       name: "Actions",
       style: { display: "flex", flexDirection: "row", gap: 12, alignItems: "center" },
       children: [
-        { id: "cta", type: "button", name: "CTA", style: { background: "#1A1A1A", foreground: "#FFFFFF", padding: { top: 14, right: 22, bottom: 14, left: 22 }, borderRadius: 4, fontFamily: "Geist", fontSize: 15 }, content: { text: "See the work" } },
-        { id: "link", type: "text", name: "Link", style: { fontFamily: "Geist", fontSize: 15, foreground: "#1A1A1A", textDecoration: "underline" }, content: { text: "Studio notes" } },
+        { id: "cta", type: "button", name: "CTA", style: { background: "#1A1A1A", foreground: "#FFFFFF", padding: { top: 14, right: 22, bottom: 14, left: 22 }, borderRadius: 4, fontFamily: "Geist", fontSize: 15 }, content: { text: "See the work", href: "#work" } },
+        { id: "link", type: "text", name: "Link", style: { fontFamily: "Geist", fontSize: 15, foreground: "#1A1A1A", textDecoration: "underline" }, content: { text: "Studio notes", href: "#notes" } },
       ],
     },
     { id: "rule", type: "divider", name: "Rule", style: { borderColor: "#D9D4C7", borderWidth: 1 } },

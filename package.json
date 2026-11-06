@@ -58,8 +58,9 @@
     "qa:canvas-trust": "npx tsx scripts/canvas-trust-smoke.ts",
     "qa:launch-benchmark": "npx tsx scripts/launch-benchmark-preflight.ts",
     "qa:launch-benchmark:strict": "npx tsx scripts/launch-benchmark-preflight.ts --strict",
-    "qa:preview": "npx tsx scripts/qa/preview.ts",
-    "proof:all": "npx tsx scripts/run-all-proofs.ts"
+"qa:preview": "npx tsx scripts/qa/preview.ts",
+    "proof:all": "npx tsx scripts/run-all-proofs.ts",
+    "proof:responsive-canvas": "npx tsx scripts/responsive-canvas-proof.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.78.0",

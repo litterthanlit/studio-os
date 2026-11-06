@@ -5,6 +5,7 @@
  * History is managed via the snapshot-based history engine (history.ts).
  */
 
+import { artboardBreakpoint } from "./responsive-tree";
 import type { PageNode, Breakpoint } from "./compose";
 import type { DesignNode, DesignNodeStyle } from "./design-node";
 import {
@@ -1189,7 +1190,7 @@ export function canvasReducer(
     }
 
     case "UPDATE_NODE_STYLE": {
-      const breakpoint = getActiveBreakpoint(state);
+      const breakpoint = artboardBreakpoint(state.items.find((i) => i.id === action.itemId && i.kind === "artboard") as { breakpoint?: string } | undefined, getActiveBreakpoint(state));
       const treeUpdater = <T extends TreeNode>(tree: T): T =>
         updateNodeInTree(tree, action.nodeId, (node) => {
           if (breakpoint === "desktop") {
@@ -1228,7 +1229,7 @@ export function canvasReducer(
     }
 
     case "UPDATE_NODE_STYLE_BATCH": {
-      const breakpoint = getActiveBreakpoint(state);
+      const breakpoint = artboardBreakpoint(state.items.find((i) => i.id === action.itemId && i.kind === "artboard") as { breakpoint?: string } | undefined, getActiveBreakpoint(state));
       const { nodeIds } = action;
 
       const treeUpdater = <T extends TreeNode>(pageTree: T): T => {

@@ -1,4 +1,5 @@
 import type { DesignSystemTokens } from "@/lib/canvas/generate-system";
+import { runVisualLoopV3, type LoopV3Round, type LoopV3Stop } from "./visual-loop-v3";
 import { compileTasteToDirectives, type FidelityMode } from "@/lib/canvas/directive-compiler";
 import { BREAKPOINT_WIDTHS, inferSiteName, type VariantMode } from "@/lib/canvas/compose";
 import type { SiteType } from "@/lib/canvas/templates";
@@ -24,6 +25,7 @@ import { compileLayeredDirectives, layeredKnobOptions, type LayeredTaste } from 
 import type { DesignNode } from "@/lib/canvas/design-node";
 import {
   buildDesignTreePromptParts,
+  buildDesignTreeSectionPrompt,
   buildDesignPushedVariantPrompt,
   buildDesignRestructuredVariantPrompt,
 } from "@/lib/canvas/design-tree-prompt";
@@ -117,6 +119,8 @@ export type V6GenerationDebug = {
   visualRefineApplied?: boolean;
   visualScore?: number;
   visualRefineIterations?: VisualRefineIteration[];
+  /** Visual loop v3: rounds of auto-fix + judged region repair, and why it stopped. */
+  visualLoop?: { version: 3; stopped: LoopV3Stop; rounds: LoopV3Round[] };
   variantVisualScores?: Array<{
     variant: "pushed" | "restructured";
     score: number | null;
@@ -528,20 +532,58 @@ export async function generateV6DesignVariants(
 
     if (baseTree && tasteProfile && cappedReferenceUrls.length > 0) {
       v6Debug.visualRefineAttempted = true;
-      const visualRefine = await runVisualRefineLoop({
-        tree: baseTree,
-        tasteProfile,
-        referenceUrls: cappedReferenceUrls,
-        designPrompt,
-        referenceImageBlocks,
-        router,
-        retryMaxTokens: v6Budgets.retryMaxTokens,
-        fidelityMode: resolvedFidelityMode,
-        parseDesignNodeResponse,
-        // Generated trees are desktop artboards.
-        viewportWidth: BREAKPOINT_WIDTHS.desktop,
-        deadlineAtMs,
-      });
+      // v3 (judged region repair) when the independent judge is configured; v2 otherwise.
+      const visualRefine = hasModelKeyFor("pairwiseJudge")
+        ? await (async () => {
+            const loop = await runVisualLoopV3({
+              tree: baseTree!,
+              prompt,
+              references: cappedReferenceUrls.map((url, index) => ({ url, label: `Reference ${index + 1}` })),
+              generatorModel: modelFor("generate"),
+              viewportWidth: BREAKPOINT_WIDTHS.desktop,
+              deadlineAtMs,
+              regenerateSection: async (section, critique, siblings) => {
+                const summary = (node: DesignNode | null) => (node ? `${node.name ?? node.id}` : "none");
+                const sectionPrompt = buildDesignTreeSectionPrompt(tokens, section.name ?? "Section", { above: summary(siblings.above), below: summary(siblings.below) }, {
+                  intent: "more-like-this",
+                  direction: critique,
+                  tasteProfile,
+                  fidelityMode: resolvedFidelityMode,
+                });
+                const raw = await callModel({
+                  step: "design.section-repair",
+                  model: modelFor("generate"),
+                  messages: [{ role: "user", content: `${sectionPrompt}\n\nCurrent section JSON:\n${JSON.stringify(section)}` }],
+                  maxTokens: v6Budgets.variantMaxTokens,
+                  temperature: 0.4,
+                  jsonMode: true,
+                });
+                try {
+                  const validated = validateAndNormalizeDesignTree(parseDesignNodeResponse(raw));
+                  return validated.ok ? await resolveDesignMediaUrls(validated.tree) : null;
+                } catch {
+                  return null;
+                }
+              },
+            });
+            v6Debug.visualLoop = { version: 3, stopped: loop.stopped, rounds: loop.rounds };
+            v6Debug.visualRefineIterations = loop.rounds.map((round) => ({ iteration: round.round, score: round.judge?.confidence ?? 0, applied: round.accepted }));
+            return { tree: loop.tree, refined: loop.tree !== baseTree, visualScore: null, iterations: [] as VisualRefineIteration[] };
+          })()
+        : await runVisualRefineLoop({
+            tree: baseTree,
+            tasteProfile,
+            referenceUrls: cappedReferenceUrls,
+            designPrompt,
+            referenceImageBlocks,
+            router,
+            retryMaxTokens: v6Budgets.retryMaxTokens,
+            fidelityMode: resolvedFidelityMode,
+            parseDesignNodeResponse,
+            // Generated trees are desktop artboards.
+            viewportWidth: BREAKPOINT_WIDTHS.desktop,
+            deadlineAtMs,
+          });
       if (visualRefine.iterations.length > 0) {
         v6Debug.visualRefineIterations = visualRefine.iterations;
       }

@@ -8,7 +8,7 @@ import { summarizeCompositionsForTaste } from "../lib/canvas/composition-bluepri
 import type { CompositionAnalysis } from "../types/composition-analysis";
 import { buildDesignTreePrompt } from "../lib/canvas/design-tree-prompt";
 import type { DesignSystemTokens } from "../lib/canvas/generate-system";
-import { renderDesignNodeScreenshotDataUrl } from "../lib/canvas/design-node-screenshot";
+import { tryRenderDesignTree } from "../lib/render/render";
 import type { DesignNode } from "../lib/canvas/design-node";
 import { benchmarkScoreToObservedIssues } from "../lib/agent/visual-review-from-score";
 import type { TasteFidelityScore } from "../lib/canvas/taste-evaluator";
@@ -128,7 +128,7 @@ const sampleTree: DesignNode = {
 };
 
 async function main() {
-const screenshot = await renderDesignNodeScreenshotDataUrl(sampleTree);
+const screenshot = (await tryRenderDesignTree(sampleTree))?.png ?? null;
 if (screenshot) {
   assert.match(screenshot, /^data:image\/png;base64,/);
   console.log("[proof] Screenshot captured:", Math.round(screenshot.length / 1024), "KB data URL");

@@ -21,7 +21,19 @@ export type { ChatClient } from "./anthropic-chat";
 // high-volume jobs, including judging. The judge is a different model from the
 // generator, though the same family: set MODEL_ROUTE_JUDGE to another family
 // for fully independent benchmark judging.
-export type ModelRoute = "perceive" | "measure" | "classify" | "tag" | "generate" | "variant" | "judge" | "judgeRealtime";
+export type ModelRoute =
+  | "perceive"
+  | "measure"
+  | "classify"
+  | "tag"
+  | "generate"
+  | "variant"
+  | "judge"
+  | "judgeRealtime"
+  | "pairwiseJudge";
+
+/** A vision model from another family than the generator (OpenAI direct, OPENAI_API_KEY). */
+export const GPT_5 = "openai/gpt-5";
 
 export const MODEL_ROUTES: Readonly<Record<ModelRoute, { model: string; env: string; purpose: string }>> = {
   perceive: { model: SONNET_4_6, env: "MODEL_ROUTE_PERCEIVE", purpose: "Reference perception, taste extraction, composition analysis" },
@@ -32,6 +44,7 @@ export const MODEL_ROUTES: Readonly<Record<ModelRoute, { model: string; env: str
   variant: { model: SONNET_4_6, env: "MODEL_ROUTE_VARIANT", purpose: "Pushed / restructured variant derivation" },
   judge: { model: HAIKU_5_5, env: "MODEL_ROUTE_JUDGE", purpose: "Benchmark taste judging (a different model from generate)" },
   judgeRealtime: { model: HAIKU_5_5, env: "MODEL_ROUTE_JUDGE_REALTIME", purpose: "In-loop scoring (images, realtime taste checks)" },
+  pairwiseJudge: { model: GPT_5, env: "MODEL_ROUTE_PAIRWISE_JUDGE", purpose: "Independent pairwise judge (2.3): must not share the generator's family" },
 };
 
 /** The model for a route: env override, else the default. */
@@ -46,12 +59,15 @@ export function modelFamily(model: string): string {
   return model.split("/")[0] ?? model;
 }
 
-export const MISSING_MODEL_KEY = "No model API key configured: set ANTHROPIC_API_KEY (Claude models) or OPENROUTER_API_KEY";
+export const MISSING_MODEL_KEY =
+  "No model API key configured: set ANTHROPIC_API_KEY (Claude models), OPENAI_API_KEY (OpenAI models) or OPENROUTER_API_KEY";
 
 /** Whether a key that can reach this model is configured. */
 export function hasModelKey(model: string): boolean {
   if (process.env.OPENROUTER_API_KEY) return true;
-  return modelFamily(model) === "anthropic" && Boolean(process.env.ANTHROPIC_API_KEY);
+  if (modelFamily(model) === "anthropic") return Boolean(process.env.ANTHROPIC_API_KEY);
+  if (modelFamily(model) === "openai") return Boolean(process.env.OPENAI_API_KEY);
+  return false;
 }
 
 export function hasModelKeyFor(route: ModelRoute): boolean {
@@ -154,8 +170,33 @@ function clientFor(model: string): ChatClient {
     _anthropic ??= anthropicChatClient(new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY }));
     return _anthropic;
   }
+  if (modelFamily(model) === "openai" && process.env.OPENAI_API_KEY) return openAIDirect();
   if (process.env.OPENROUTER_API_KEY) return openRouter();
   throw new Error(`${MISSING_MODEL_KEY} (model ${model})`);
+}
+
+let _openAIDirect: ChatClient | null = null;
+
+/**
+ * OpenAI models called on OpenAI directly: strips the "openai/" prefix, and for reasoning
+ * models (gpt-5, o-series) sends max_completion_tokens and drops temperature, which they reject.
+ */
+function openAIDirect(): ChatClient {
+  if (_openAIDirect) return _openAIDirect;
+  const client = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
+  const create = (body: AnyChatParams, options?: ChatRequestOptions) => {
+    const model = body.model.replace(/^openai\//, "");
+    const reasoning = /^(gpt-5|o\d)/.test(model);
+    const { max_tokens, temperature, ...rest } = body as AnyChatParams & { max_tokens?: number | null; temperature?: number | null };
+    const adapted = {
+      ...rest,
+      model,
+      ...(reasoning ? (max_tokens != null ? { max_completion_tokens: max_tokens } : {}) : { max_tokens, temperature }),
+    } as AnyChatParams;
+    return client.chat.completions.create(adapted as never, options as never) as Promise<unknown>;
+  };
+  _openAIDirect = { chat: { completions: { create } } } as unknown as ChatClient;
+  return _openAIDirect;
 }
 
 type AnyChatParams =

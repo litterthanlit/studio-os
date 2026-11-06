@@ -275,6 +275,35 @@ export default defineSchema({
     updatedAt: timestamp,
   }).index("by_project", ["projectId"]),
 
+  // Judge calibration (master plan 2.4): design pairs and human A / B / tie labels.
+  evalPairs: defineTable({
+    pairId: v.string(),
+    set: v.string(),
+    category: v.string(),
+    prompt: v.string(),
+    aImage: v.string(),
+    bImage: v.string(),
+    /** What produced each side (e.g. "raw", "harnessed"); hidden from labelers. */
+    aSource: v.string(),
+    bSource: v.string(),
+    judge: v.optional(
+      v.object({ winner: v.union(v.literal("a"), v.literal("b"), v.literal("tie")), confidence: v.number(), model: v.string() }),
+    ),
+    createdAt: timestamp,
+  })
+    .index("by_pair", ["pairId"])
+    .index("by_set", ["set"]),
+
+  evalLabels: defineTable({
+    pairId: v.string(),
+    labelerId: v.id("users"),
+    choice: v.union(v.literal("a"), v.literal("b"), v.literal("tie")),
+    reason: v.string(),
+    createdAt: timestamp,
+  })
+    .index("by_pair", ["pairId"])
+    .index("by_labeler_pair", ["labelerId", "pairId"]),
+
   // Model-call telemetry (tokens, latency, cost estimate), batched from the server.
   modelCalls: defineTable({
     step: v.string(),

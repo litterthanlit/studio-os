@@ -10,6 +10,15 @@ import { findDesignNodeById, findDesignNodeParent } from "@/lib/canvas/design-no
 import { getParent } from "@/lib/canvas/nested-selection";
 import { resolveTree, computeComponentsResolveEpoch } from "@/lib/canvas/component-resolver";
 import { designStyleToCSS } from "@/lib/canvas/design-style-to-css";
+import {
+  TEXT_KICKER_STYLE,
+  TEXT_SUBTEXT_STYLE,
+  buttonLabel,
+  buttonReset,
+  dividerRuleStyle,
+  textBlockStyle,
+  withoutBorder,
+} from "@/lib/canvas/node-content-style";
 import { useDragDesignNode } from "@/app/canvas-v1/hooks/useDragDesignNode";
 import { useSnapGuides } from "@/app/canvas-v1/hooks/useSnapGuides";
 import { ENTER_TEXT_EDIT_MODE_EVENT } from "@/app/canvas-v1/hooks/useCanvasKeyboard";
@@ -161,15 +170,9 @@ type ComposeDocumentViewV6Props = {
 const LEGACY_TEXT_PLACEHOLDER = "Type something";
 
 function textEditableSurfaceStyle(node: DesignNode, isEditing: boolean): React.CSSProperties {
-  const fontSizePx = typeof node.style.fontSize === "number" ? node.style.fontSize : 16;
-  const lh = node.style.lineHeight;
-  const lineHeightMult =
-    typeof lh === "number" && lh > 0 && lh < 8 ? lh : 1.4;
   return {
-    minHeight: fontSizePx * lineHeightMult,
+    ...textBlockStyle(node),
     minWidth: "0.6ch",
-    whiteSpace: "pre-wrap",
-    wordBreak: "break-word",
     outline: "none",
     ...(isEditing ? { caretColor: CANVAS_SEL_CARET } : {}),
   };
@@ -567,15 +570,7 @@ function TextContent({ node, isEditing, isSelected = false, onStartEdit, onCommi
         </div>
       )}
       {content.kicker && (
-        <span style={{
-          display: "block",
-          fontSize: 11,
-          fontWeight: 500,
-          textTransform: "uppercase",
-          letterSpacing: "0.08em",
-          opacity: 0.5,
-          marginBottom: 8,
-        }}>
+        <span style={TEXT_KICKER_STYLE}>
           {content.kicker}
         </span>
       )}
@@ -591,13 +586,13 @@ function TextContent({ node, isEditing, isSelected = false, onStartEdit, onCommi
             onStartEdit();
           }}
           suppressContentEditableWarning
-          style={{ display: "block", ...textEditableSurfaceStyle(node, isEditing) }}
+          style={textEditableSurfaceStyle(node, isEditing)}
         >
           {content.text}
         </div>
       )}
       {content.subtext && (
-        <span style={{ display: "block", marginTop: 8, fontSize: "0.85em", opacity: 0.7 }}>
+        <span style={TEXT_SUBTEXT_STYLE}>
           {content.subtext}
         </span>
       )}
@@ -908,6 +903,7 @@ function RenderDesignNode({ node, selectedNodeId, selectedNodeIds, editingNodeId
 
     case "button": {
       const btnStyle: React.CSSProperties = {
+        ...buttonReset(node),
         ...cssStyle,
         cursor: interactive ? "default" : "pointer",
         boxSizing: "border-box",
@@ -933,14 +929,14 @@ function RenderDesignNode({ node, selectedNodeId, selectedNodeIds, editingNodeId
           {...hoverHandlers}
         >
           {showBreakoutBadge && <BreakoutBadge />}
-          {node.content?.text || "Button"}
+          {buttonLabel(node) || "Button"}
         </button>
       );
     }
 
     case "divider": {
       const wrapperStyle: React.CSSProperties = {
-        ...cssStyle,
+        ...withoutBorder(cssStyle),
         boxSizing: "border-box",
         ...selectionOutlineStyle(selLevel, isLiveHit),
       };
@@ -949,13 +945,7 @@ function RenderDesignNode({ node, selectedNodeId, selectedNodeIds, editingNodeId
         wrapperStyle.position = "relative";
       }
 
-      const hrStyle: React.CSSProperties = {
-        border: "none",
-        borderTop: `${node.style.borderWidth ?? 1}px solid ${node.style.borderColor || "rgba(0,0,0,0.1)"}`,
-        width: "100%",
-        margin: 0,
-        pointerEvents: "none",
-      };
+      const hrStyle: React.CSSProperties = { ...dividerRuleStyle(node), pointerEvents: "none" };
 
       return (
         <div

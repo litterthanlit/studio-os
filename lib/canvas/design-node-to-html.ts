@@ -6,6 +6,15 @@ import { designStyleToCSS } from "./design-style-to-css";
 import { BREAKPOINT_WIDTHS } from "./compose";
 import { designFontLinkTags } from "./font-links";
 import type { CSSProperties } from "react";
+import {
+  TEXT_KICKER_STYLE,
+  TEXT_SUBTEXT_STYLE,
+  buttonLabel,
+  buttonReset,
+  dividerRuleStyle,
+  textBlockStyle,
+  withoutBorder,
+} from "./node-content-style";
 
 // ── Style serialization ────────────────────────────────────────────────────
 
@@ -108,18 +117,37 @@ function isLightColor(hex?: string): boolean {
   return (r * 299 + g * 587 + b * 114) / 1000 > 160;
 }
 
+/**
+ * Links look like the canvas draws the node: no browser underline or link blue unless the
+ * design asks for them.
+ */
+function linkReset(node: DesignNode): CSSProperties {
+  return {
+    textDecoration: node.style.textDecoration ?? "none",
+    ...(node.style.foreground ? {} : { color: "inherit" }),
+  };
+}
+
 // ── Tree-to-HTML walk ──────────────────────────────────────────────────────
+
+type RenderContext = {
+  hasOverrides: (id: string) => boolean;
+  nodeIdAttributes: boolean;
+};
 
 function renderNode(
   node: DesignNode,
   depth: number,
   isExportRoot: boolean,
-  hasOverrides: (id: string) => boolean,
+  ctx: RenderContext,
 ): string {
   const pad = indent(depth);
-  const css = designStyleToCSS(node.style);
+  // Same box model as the canvas: padding and borders sit inside the designed width.
+  const css: CSSProperties = { ...designStyleToCSS(node.style), boxSizing: "border-box" };
   const styleStr = serializeInlineStyle(css);
-  const classAttr = hasOverrides(node.id) ? ` class="dn-${node.id}"` : "";
+  const classAttr =
+    (ctx.hasOverrides(node.id) ? ` class="dn-${node.id}"` : "") +
+    (ctx.nodeIdAttributes ? ` data-node-id="${escapeHtml(node.id)}" data-node-type="${node.type}"` : "");
   const styleAttr = styleStr ? ` style="${escapeHtml(styleStr)}"` : "";
 
   switch (node.type) {
@@ -177,18 +205,16 @@ function renderNode(
         lines.push(`${indent(depth + 1)}<div style="${scrimStyle}"></div>`);
       }
 
-      // Children — wrap in relative div when cover image present
-      if (hasCover && node.children?.length) {
-        const wrapStyle = serializeInlineStyle({ position: "relative", zIndex: 1 });
-        lines.push(`${indent(depth + 1)}<div style="${wrapStyle}">`);
-        for (const child of node.children) {
-          lines.push(renderNode(child, depth + 2, false, hasOverrides));
-        }
+      // Every child sits in its own block wrapper, as on the canvas (ComposeDocumentViewV6):
+      // the wrapper is the flex/grid item, so exported layout matches what the designer saw.
+      // Over a cover image the wrapper also lifts the child above it.
+      const childWrapper = hasCover
+        ? `<div style="${serializeInlineStyle({ position: "relative", zIndex: 1 })}">`
+        : "<div>";
+      for (const child of node.children ?? []) {
+        lines.push(`${indent(depth + 1)}${childWrapper}`);
+        lines.push(renderNode(child, depth + 2, false, ctx));
         lines.push(`${indent(depth + 1)}</div>`);
-      } else {
-        for (const child of node.children ?? []) {
-          lines.push(renderNode(child, depth + 1, false, hasOverrides));
-        }
       }
 
       lines.push(`${pad}</${tag}>`);
@@ -198,37 +224,24 @@ function renderNode(
     case "text": {
       const lines: string[] = [];
       const href = node.content?.href;
+      const textStyleAttr = ` style="${escapeHtml(serializeInlineStyle({ ...css, margin: 0, ...(href ? { ...linkReset(node), display: css.display ?? "block" } : {}) }))}"`;
       const openTag = href
-        ? `<a href="${escapeHtml(href)}"${classAttr}${styleAttr}>`
-        : `<p${classAttr}${styleAttr}>`;
+        ? `<a href="${escapeHtml(href)}"${classAttr}${textStyleAttr}>`
+        : `<p${classAttr}${textStyleAttr}>`;
       const closeTag = href ? "</a>" : "</p>";
 
       lines.push(`${pad}${openTag}`);
 
       if (node.content?.kicker) {
-        const kickerStyle = serializeInlineStyle({
-          display: "block",
-          fontSize: 11,
-          textTransform: "uppercase" as CSSProperties["textTransform"],
-          letterSpacing: "0.05em",
-          opacity: 0.5,
-          marginBottom: 8,
-        });
-        lines.push(`${indent(depth + 1)}<span style="${kickerStyle}">${escapeHtml(node.content.kicker)}</span>`);
+        lines.push(`${indent(depth + 1)}<span style="${serializeInlineStyle(TEXT_KICKER_STYLE)}">${escapeHtml(node.content.kicker)}</span>`);
       }
 
-      if (node.content?.text) {
-        lines.push(`${indent(depth + 1)}${escapeHtml(node.content.text)}`);
+      if (typeof node.content?.text === "string") {
+        lines.push(`${indent(depth + 1)}<span style="${serializeInlineStyle(textBlockStyle(node))}">${escapeHtml(node.content.text)}</span>`);
       }
 
       if (node.content?.subtext) {
-        const subtextStyle = serializeInlineStyle({
-          display: "block",
-          fontSize: "0.85em",
-          opacity: 0.7,
-          marginTop: 8,
-        });
-        lines.push(`${indent(depth + 1)}<span style="${subtextStyle}">${escapeHtml(node.content.subtext)}</span>`);
+        lines.push(`${indent(depth + 1)}<span style="${serializeInlineStyle(TEXT_SUBTEXT_STYLE)}">${escapeHtml(node.content.subtext)}</span>`);
       }
 
       lines.push(`${pad}${closeTag}`);
@@ -249,25 +262,22 @@ function renderNode(
     }
 
     case "button": {
-      const label = node.content?.label || node.content?.text || "";
+      const label = buttonLabel(node);
       const href = node.content?.href;
 
       // href on button → <a role="button"> (valid HTML, no button-in-anchor nesting)
       if (href) {
-        return `${pad}<a href="${escapeHtml(href)}" role="button"${classAttr}${styleAttr}>${escapeHtml(label)}</a>`;
+        const linkStyle = serializeInlineStyle({ ...buttonReset(node), ...css, ...linkReset(node), display: css.display ?? "inline-block" });
+        return `${pad}<a href="${escapeHtml(href)}" role="button"${classAttr} style="${escapeHtml(linkStyle)}">${escapeHtml(label)}</a>`;
       }
-      return `${pad}<button${classAttr}${styleAttr}>${escapeHtml(label)}</button>`;
+      const buttonStyle = serializeInlineStyle({ ...buttonReset(node), ...css });
+      return `${pad}<button${classAttr} style="${escapeHtml(buttonStyle)}">${escapeHtml(label)}</button>`;
     }
 
     case "divider": {
-      const hrCss = designStyleToCSS(node.style);
-      const hrStyle = serializeInlineStyle({
-        border: "none",
-        borderTop: `${hrCss.borderWidth || 1}px solid ${hrCss.borderColor || "rgba(0,0,0,0.1)"}`,
-        width: "100%",
-        margin: "0",
-      });
-      return `${pad}<hr${classAttr} style="${escapeHtml(hrStyle)}" />`;
+      const wrapperStyle = serializeInlineStyle(withoutBorder(css));
+      const ruleStyle = serializeInlineStyle(dividerRuleStyle(node));
+      return `${pad}<div${classAttr}${wrapperStyle ? ` style="${escapeHtml(wrapperStyle)}"` : ""}><hr style="${escapeHtml(ruleStyle)}" /></div>`;
     }
 
     default:
@@ -282,10 +292,15 @@ export type DesignNodeToHTMLOptions = {
   scope?: "selection" | "full";
   /** Fragment: no doctype (default). Document: wrap in HTML5 shell with viewport meta. */
   outputMode?: "fragment" | "document";
+  /** Emit `data-node-id` on every node element so a renderer can measure per-node boxes. */
+  nodeIdAttributes?: boolean;
 };
 
 /** @deprecated Use DesignNodeToHTMLOptions */
 export type ExportHTMLOptions = DesignNodeToHTMLOptions;
+
+/** Text without its own fontFamily renders in this, as on the canvas and in the renderer. */
+const EXPORT_BASE_FONT = "Geist";
 
 function wrapHtmlDocument(fragment: string, fontLinkTags: string): string {
   const fontLinks = fontLinkTags ? `\n${fontLinkTags}` : "";
@@ -295,6 +310,10 @@ function wrapHtmlDocument(fragment: string, fontLinkTags: string): string {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Export</title>${fontLinks}
+<style>
+  html, body { margin: 0; padding: 0; }
+  body { font-family: "${EXPORT_BASE_FONT}", system-ui, sans-serif; }
+</style>
 </head>
 <body>
 ${fragment}
@@ -318,7 +337,7 @@ export function designNodeToHTML(
   const hasOverrides = (id: string) => overrideIds.has(id);
 
   // The passed node is always the export root
-  let html = renderNode(node, 0, true, hasOverrides);
+  let html = renderNode(node, 0, true, { hasOverrides, nodeIdAttributes: options?.nodeIdAttributes ?? false });
 
   // Prepend responsive style block if any overrides exist
   if (overrideRules.length > 0) {
@@ -335,7 +354,7 @@ export function designNodeToHTML(
 
   const outputMode = options?.outputMode ?? "fragment";
   if (outputMode === "document") {
-    return wrapHtmlDocument(html, designFontLinkTags(node));
+    return wrapHtmlDocument(html, designFontLinkTags(node, [EXPORT_BASE_FONT]));
   }
 
   return html;

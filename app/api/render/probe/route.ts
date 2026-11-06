@@ -2,8 +2,10 @@ import { NextRequest, NextResponse } from "next/server";
 import { guardRequest } from "@/lib/security/api-guard";
 import { renderDesignTree } from "@/lib/render/render";
 import type { DesignNode } from "@/lib/canvas/design-node";
+import { modelFor } from "@/lib/ai/model-router";
+import { compare } from "@/lib/verify/judge";
 
-export const maxDuration = 60;
+export const maxDuration = 120;
 
 const PROBE_TREE: DesignNode = {
   id: "probe-root",
@@ -28,6 +30,13 @@ const PROBE_TREE: DesignNode = {
   ],
 };
 
+const BROKEN_PROBE_TREE: DesignNode = {
+  ...PROBE_TREE,
+  id: "probe-broken",
+  style: { ...PROBE_TREE.style, gap: 0, padding: { top: 6, right: 6, bottom: 6, left: 6 } },
+  children: PROBE_TREE.children!.map((child) => ({ ...child, style: { ...child.style, foreground: "#E4E4E4" } })),
+};
+
 /** Signed-in health check for server-side rendering: renders a fixture and reports the exact failure. */
 export async function GET(req: NextRequest) {
   const guarded = await guardRequest(req, { requireAuth: true });
@@ -49,6 +58,7 @@ export async function GET(req: NextRequest) {
     const failures = settled.flatMap((entry) => (entry.status === "rejected" ? [String(entry.reason?.message ?? entry.reason)] : []));
     if (failures.length > 0) throw new Error(`${failures.length}/${concurrency} renders failed: ${failures[0]}`);
     const result = (settled[0] as PromiseFulfilledResult<Awaited<ReturnType<typeof renderDesignTree>>>).value;
+    if (req.nextUrl.searchParams.get("judge") === "1") return judgeProbe(result.png, runtime);
     const includeImage = req.nextUrl.searchParams.get("image") === "1";
     return NextResponse.json({
       ok: true,
@@ -66,4 +76,35 @@ export async function GET(req: NextRequest) {
       { status: 503 },
     );
   }
+}
+
+/**
+ * ?judge=1: the pairwise judge compares the probe with a broken copy (low contrast, cramped).
+ * The judge takes longer than idle-connection limits on some proxies, so the response streams a
+ * space every 5 s and then the JSON (leading whitespace is valid JSON).
+ */
+function judgeProbe(probePng: string, runtime: Record<string, unknown>): Response {
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      const keepAlive = setInterval(() => controller.enqueue(encoder.encode(" ")), 5_000);
+      const started = Date.now();
+      let body: Record<string, unknown>;
+      try {
+        const broken = await renderDesignTree(BROKEN_PROBE_TREE, { width: 1440, height: 400 });
+        const verdict = await compare(
+          { id: "probe", image: probePng },
+          { id: "broken", image: broken.png },
+          { prompt: "A clean editorial heading block", generatorModel: modelFor("generate") },
+        );
+        body = { ok: true, runtime, judge: { ...verdict, ms: Date.now() - started } };
+      } catch (error) {
+        body = { ok: false, runtime, error: error instanceof Error ? error.message : String(error), ms: Date.now() - started };
+      }
+      clearInterval(keepAlive);
+      controller.enqueue(encoder.encode(JSON.stringify(body)));
+      controller.close();
+    },
+  });
+  return new Response(stream, { headers: { "content-type": "application/json", "cache-control": "no-store" } });
 }

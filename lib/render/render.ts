@@ -4,6 +4,7 @@ import { designNodeToHTML } from "@/lib/canvas/design-node-to-html";
 import { BREAKPOINT_WIDTHS } from "@/lib/canvas/compose";
 import { collectDesignFontFamilies, designFontLinkTags } from "@/lib/canvas/font-links";
 import { launchRenderBrowser } from "./browser";
+import { measureRenderedNodes } from "./measure";
 import type { FontCheck, RenderResult, RenderViewport, RenderedNode } from "./types";
 
 export type { FontCheck, NodeBox, RenderResult, RenderViewport, RenderedNode } from "./types";
@@ -126,52 +127,12 @@ export async function renderDocument(args: {
 }
 
 /**
- * Runs inside the page: boxes and computed metrics for every `[data-node-id]` element.
- * A string, not a function: transpilers add helpers (e.g. `__name`) to functions that do
- * not exist inside the page.
+ * `measureRenderedNodes` serialized into the page, measuring from <body>. Transpilers may wrap
+ * named functions in a `__name` helper, so the page gets a no-op one first.
  */
 const MEASURE_IN_PAGE = `(() => {
-  const transparent = (color) => color === "transparent" || /rgba\\([^)]*,\\s*0\\)$/.test(color);
-  const nodes = {};
-  for (const element of Array.from(document.querySelectorAll("[data-node-id]"))) {
-    const id = element.dataset.nodeId;
-    const rect = element.getBoundingClientRect();
-    const style = getComputedStyle(element);
-    let backgroundColor = "rgba(250, 250, 248, 1)";
-    let overImage = false;
-    for (let current = element; current; current = current.parentElement) {
-      const currentStyle = getComputedStyle(current);
-      if (current !== element && current.querySelector(":scope > img[alt='']")) overImage = true;
-      if (currentStyle.backgroundImage !== "none") overImage = true;
-      if (!transparent(currentStyle.backgroundColor)) {
-        backgroundColor = currentStyle.backgroundColor;
-        break;
-      }
-    }
-    const type = element.dataset.nodeType
-      || (element.tagName === "IMG" ? "image"
-        : element.tagName === "HR" ? "divider"
-        : element.tagName === "BUTTON" || element.getAttribute("role") === "button" ? "button"
-        : element.tagName === "P" || element.tagName === "A" ? "text"
-        : "frame");
-    nodes[id] = {
-      id,
-      type,
-      box: { x: rect.left + window.scrollX, y: rect.top + window.scrollY, width: rect.width, height: rect.height },
-      overflowX: Math.max(0, element.scrollWidth - element.clientWidth),
-      overflowY: Math.max(0, element.scrollHeight - element.clientHeight),
-      color: style.color,
-      backgroundColor,
-      overImage,
-      fontSize: parseFloat(style.fontSize) || 0,
-      fontWeight: Number(style.fontWeight) || 400,
-      textLength: type === "frame" ? 0 : (element.innerText || "").trim().length,
-    };
-  }
-  return {
-    nodes,
-    document: { width: document.documentElement.scrollWidth, height: document.documentElement.scrollHeight },
-  };
+  globalThis.__name = globalThis.__name || ((fn) => fn);
+  return (${measureRenderedNodes.toString()})(document.body, 1);
 })()`;
 
 /**

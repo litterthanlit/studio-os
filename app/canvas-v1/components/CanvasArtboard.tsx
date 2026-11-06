@@ -14,6 +14,7 @@ import { getGenerationStage } from "@/lib/canvas/unified-canvas-state";
 import type { DesignSystemTokens } from "@/lib/canvas/generate-system";
 import { GenerationAnimation } from "./GenerationAnimation";
 import { VariantCarousel } from "./VariantCarousel";
+import { VerificationStrip } from "./verify/VerificationStrip";
 
 type CanvasArtboardProps = {
   item: ArtboardItem;
@@ -38,6 +39,7 @@ export function CanvasArtboard({ item, tokens, activeTool = "select", isDragging
   const { state, dispatch } = useCanvas();
   const isSelected = state.selection.selectedItemIds.includes(item.id);
   const isActiveArtboard = state.selection.activeItemId === item.id;
+  const contentRef = React.useRef<HTMLDivElement>(null);
 
   // Variant preview: if this artboard is showing variants, display the active variant tree
   const variantPreview = state.variantPreview?.itemId === item.id ? state.variantPreview : null;
@@ -276,6 +278,19 @@ export function CanvasArtboard({ item, tokens, activeTool = "select", isDragging
           }
         }}
       >
+        {usesV6Renderer && !isGenerating && !variantPreview && (isSelected || isActiveArtboard) ? (
+          <VerificationStrip
+            itemId={item.id}
+            tree={displayTree as import("@/lib/canvas/design-node").DesignNode}
+            breakpoint={activeBreakpoint}
+            width={breakpointWidth}
+            zoom={state.viewport.zoom}
+            tokens={tokens}
+            contentRef={contentRef}
+            dispatch={dispatch}
+          />
+        ) : null}
+
         {/* Template fallback badge */}
         {isTemplateFallback && !isGenerating && (
           <div
@@ -296,6 +311,7 @@ export function CanvasArtboard({ item, tokens, activeTool = "select", isDragging
 
         {/* Click-intercepting overlay for point-and-edit selection */}
         <div
+          ref={contentRef}
           className="relative"
           onClickCapture={(e) => {
             const target = e.target as HTMLElement;

@@ -1,6 +1,6 @@
 import type { DesignNode, DesignNodeStyle } from "@/lib/canvas/design-node";
 import type { DesignSystemTokens } from "@/lib/canvas/generate-system";
-import type { RenderResult } from "@/lib/render/types";
+import type { RenderMetrics } from "@/lib/render/measure";
 
 export type CheckId =
   | "contrast"
@@ -43,7 +43,7 @@ export type CheckContext = {
   tree: DesignNode;
   breakpoint: Breakpoint;
   /** Boxes and computed styles from `lib/render`; checks that need them skip without. */
-  render?: RenderResult | null;
+  render?: RenderMetrics | null;
   tokens?: DesignSystemTokens | null;
 };
 

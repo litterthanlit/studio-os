@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { resolveAgentDesignState } from "@/lib/agent/agent-design-state";
 import {
   agentConvexAuthFromResult,
   authorizeAgentProjectAccess,
@@ -11,6 +12,7 @@ import { createVisualReviewFromBenchmarkScore } from "@/lib/agent/visual-review-
 import { normalizeRemoteCanvasState } from "@/lib/canvas/canvas-convex-sync";
 import type { TasteProfile } from "@/types/taste-profile";
 import { API_LIMITS, readGuardedJson } from "@/lib/security/api-guard";
+import { hasModelKeyFor, MISSING_MODEL_KEY } from "@/lib/ai/model-router";
 
 /**
  * POST /api/agent/review-implementation
@@ -64,16 +66,23 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    if (!process.env.OPENROUTER_API_KEY) {
+    if (!hasModelKeyFor("judgeRealtime")) {
       return NextResponse.json(
-        { error: "OPENROUTER_API_KEY is required for screenshot scoring" },
+        { error: `${MISSING_MODEL_KEY} for screenshot scoring` },
         { status: 400 },
       );
     }
 
-    if (!tasteProfile) {
+    // Taste: request body, else the project's stored design state.
+    const design = await resolveAgentDesignState({
+      auth: agentConvexAuthFromResult(auth),
+      projectId: auth.projectId!,
+      tasteProfile,
+    });
+    const resolvedTaste = design.tasteProfile;
+    if (!resolvedTaste) {
       return NextResponse.json(
-        { error: "tasteProfile is required for screenshot scoring" },
+        { error: "No taste profile: pass tasteProfile or extract taste in the project first" },
         { status: 400 },
       );
     }
@@ -82,13 +91,13 @@ export async function POST(req: NextRequest) {
       projectId,
       projectName: projectName ?? projectId,
       state: canvasState,
-      tasteProfile,
+      tasteProfile: resolvedTaste,
     });
 
     const benchmarkScore = await scoreDesignBenchmarkFidelity(
       referenceUrls,
       screenshotDataUrl,
-      tasteProfile,
+      resolvedTaste,
     );
 
     const result = createVisualReviewFromBenchmarkScore({

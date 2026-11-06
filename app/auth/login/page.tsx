@@ -7,6 +7,12 @@ import { motion, AnimatePresence } from "framer-motion";
 import { isConvexConfigured } from "@/lib/convex/is-configured";
 import { cn, safeRedirectPath } from "@/lib/utils";
 
+// Branch preview aliases look like <project>-git-<branch>-<team>.vercel.app.
+// main's alias serves production, so it is excluded.
+function isPreviewHost(hostname: string): boolean {
+  return hostname.endsWith(".vercel.app") && hostname.includes("-git-") && !hostname.includes("-git-main-");
+}
+
 type State = "idle" | "loading" | "sent" | "error";
 type GoogleState = "idle" | "loading" | "error";
 type PasswordFlow = "signIn" | "signUp";
@@ -117,7 +123,13 @@ function LoginContent() {
   const [state, setState] = React.useState<State>("idle");
   const [errorMsg, setErrorMsg] = React.useState("");
   const inputRef = React.useRef<HTMLInputElement>(null);
-  const isDev = process.env.NODE_ENV !== "production";
+  // Local dev and Vercel branch previews (test copies) get one-click guest sign-in.
+  // Decided from the hostname at runtime: this Vercel project exposes no VERCEL_ENV
+  // at build time, so a build-time check is always false.
+  const [isDev, setIsDev] = React.useState(process.env.NODE_ENV !== "production");
+  React.useEffect(() => {
+    if (isPreviewHost(window.location.hostname)) setIsDev(true);
+  }, []);
 
   React.useEffect(() => {
     inputRef.current?.focus();

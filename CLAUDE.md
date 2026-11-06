@@ -15,6 +15,7 @@ Benchmark proven: Raw 5/10, Harnessed 9/10, **Delta +4**.
 ```bash
 npm run dev                        # Dev server on port 3000
 npm run build                      # Production build (TS errors ignored via next.config.ts)
+npm run vercel-build               # Vercel build: deploys Convex first when CONVEX_DEPLOY_KEY is set
 npm run lint                       # ESLint 9 flat config
 npx convex dev                     # Run Convex backend in development
 npm run generate:marketing-images  # Fetch + crop Lummi images into public/marketing/
@@ -37,7 +38,7 @@ PROVIDER_TOKEN_ENCRYPTION_KEY=
 
 Convex auth/provider configuration is deployment-specific. Local UI work can use `STUDIO_OS_DEV_AUTH_BYPASS=true`; protected Convex functions still require a real identity.
 
-External features degrade gracefully: `OPENROUTER_API_KEY` (AI generation), `OPENAI_API_KEY` (embeddings), `LUMMI_API_KEY` (stock photos), `RESEND_API_KEY` (waitlist emails).
+External features degrade gracefully: `ANTHROPIC_API_KEY` (AI generation; `OPENROUTER_API_KEY` only for non-Claude model routes), `OPENAI_API_KEY` (embeddings), `LUMMI_API_KEY` (stock photos), `RESEND_API_KEY` (waitlist emails).
 
 ## Architecture
 

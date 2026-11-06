@@ -20,15 +20,18 @@ import {
 import type { SiteType } from "@/lib/canvas/templates";
 import { resolveMediaUrls } from "@/lib/canvas/media-resolver";
 import type { TasteProfile } from "@/types/taste-profile";
-import { extractIntentProfile } from "@/types/intent-profile";
+import type { IntentReferenceInput } from "@/types/intent-profile";
+import { buildIntentReferences, resolveIntentProfile } from "@/lib/canvas/intent-classifier";
 import {
   callModel,
   describeModelFailure,
   getRouter,
   getV6TokenBudgets,
-  SONNET_4_6,
   imageUrlBlock,
+  hasModelKeyFor,
   type ModelFailureInfo,
+  MISSING_MODEL_KEY,
+  modelFor,
 } from "@/lib/ai/model-router";
 import { scoreRealtimeFidelity, type TasteFidelityScore } from "@/lib/canvas/taste-evaluator";
 import { validateAndNormalizeDesignSectionTree } from "@/lib/canvas/design-tree-validator";
@@ -236,6 +239,12 @@ export async function POST(req: NextRequest) {
         referenceIndex: number;
       }>;
       compositionContext?: string;
+      /** Real reference ids / weights / annotations, index-aligned with referenceUrls. */
+      references?: IntentReferenceInput[];
+      /** Classification the editor routed on (screens vs variants). */
+      intentClassification?: unknown;
+      /** Artboard breakpoint for screen sets (mobile for mobile-app-ui). */
+      breakpoint?: "desktop" | "mobile";
     }>(req, {
       requireAuth: true,
       maxBytes: API_LIMITS.aiRequestBytes,
@@ -261,6 +270,9 @@ export async function POST(req: NextRequest) {
       strictV6,
       compositionData,
       compositionContext,
+      references,
+      intentClassification,
+      breakpoint,
     } = body;
 
     const cappedReferenceUrls = capStringArray(referenceUrls, API_LIMITS.maxReferenceUrls);
@@ -275,7 +287,7 @@ export async function POST(req: NextRequest) {
       hasPrompt: Boolean(prompt),
       hasTasteProfile: Boolean(tasteProfile),
       referenceCount: cappedReferenceUrls.length,
-      hasOpenRouterKey: Boolean(process.env.OPENROUTER_API_KEY),
+      hasModelKey: hasModelKeyFor("generate"),
       authBypass: guarded.devBypass,
       strictV6: strictV6Mode,
       v6TokenBudgets: v6Budgets,
@@ -331,6 +343,8 @@ export async function POST(req: NextRequest) {
           strictV6,
           compositionData,
           compositionContext,
+          references,
+          intentClassification,
         });
 
         if (v6Result.ok) {
@@ -395,7 +409,7 @@ export async function POST(req: NextRequest) {
       // Total: 3-4 Sonnet calls (down from 6)
       // TSX generation eliminated — on-demand export only
 
-      const apiKey = process.env.OPENROUTER_API_KEY;
+      const apiKey = hasModelKeyFor("generate");
       let baseTree: PageNode = fallbackTrees[0];
       let baseTreeSource: "ai" | "template" | "repaired" = "template";
       let baseValidationScore: number | undefined;
@@ -436,7 +450,7 @@ export async function POST(req: NextRequest) {
 
             const router = getRouter();
             const response = await router.chat.completions.create({
-              model: SONNET_4_6,
+              model: modelFor("generate"),
               messages: [{
                 role: "user",
                 content: [
@@ -621,14 +635,14 @@ export async function POST(req: NextRequest) {
 
           const [pushedResult, restructuredResult] = await Promise.allSettled([
             callModel({
-              model: SONNET_4_6,
+              model: modelFor("variant"),
               messages: [{ role: "user", content: pushedPrompt }],
               maxTokens: 16000,
               temperature: 0.4,
               jsonMode: true,
             }),
             callModel({
-              model: SONNET_4_6,
+              model: modelFor("variant"),
               messages: [{ role: "user", content: restructuredPrompt }],
               maxTokens: 16000,
               temperature: 0.5,
@@ -814,8 +828,11 @@ export async function POST(req: NextRequest) {
         tasteProfile,
         referenceUrls: cappedReferenceUrls,
         fidelityMode,
+        breakpoint: breakpoint === "mobile" ? "mobile" : "desktop",
         compositionData: cappedCompositionData,
         compositionContext,
+        references,
+        intentClassification,
       });
 
       if (!screenSetResult.ok) {
@@ -859,21 +876,23 @@ export async function POST(req: NextRequest) {
 
     // ── V6 single-tree path (section regen) ──────────────────────────────────
     if (useDesignNode) {
-      if (!process.env.OPENROUTER_API_KEY) {
+      if (!hasModelKeyFor("generate")) {
         return NextResponse.json(
-          { error: "OPENROUTER_API_KEY not configured. Add it to your .env.local file." },
+          { error: `${MISSING_MODEL_KEY}. Add it to your .env.local file.` },
           { status: 500 }
         );
       }
 
       const resolvedFidelityMode = fidelityMode ?? "balanced";
-      const intentProfile = extractIntentProfile({
+      const intentProfile = await resolveIntentProfile({
         prompt,
         siteType,
-        references: cappedReferenceUrls.map((url, index) => ({
-          id: `reference-${index + 1}`,
-          annotation: url,
-        })),
+        classification: intentClassification,
+        references: buildIntentReferences({
+          references,
+          referenceUrls: cappedReferenceUrls,
+          compositionData: cappedCompositionData,
+        }),
       });
       let compositionBlueprint = "";
       if (cappedCompositionData && cappedCompositionData.length > 0) {
@@ -904,7 +923,7 @@ export async function POST(req: NextRequest) {
       try {
         const router = getRouter();
         const response = await router.chat.completions.create({
-          model: SONNET_4_6,
+          model: modelFor("generate"),
           messages: [{
             role: "user",
             content: [
@@ -959,7 +978,7 @@ export async function POST(req: NextRequest) {
             attempts = 2;
             const retryPrompt = `${designPrompt}\n\n${buildTasteRetryPrompt(gate.validation)}`;
             const retryResponse = await router.chat.completions.create({
-              model: SONNET_4_6,
+              model: modelFor("generate"),
               messages: [{
                 role: "user",
                 content: [
@@ -1044,10 +1063,9 @@ export async function POST(req: NextRequest) {
     }
 
     // ── Legacy TSX single section / full-page generation ─────────────────────
-    const apiKey = process.env.OPENROUTER_API_KEY;
-    if (!apiKey) {
+    if (!hasModelKeyFor("generate")) {
       return NextResponse.json(
-        { error: "OPENROUTER_API_KEY not configured. Add it to your .env.local file." },
+        { error: `${MISSING_MODEL_KEY}. Add it to your .env.local file.` },
         { status: 500 }
       );
     }
@@ -1062,7 +1080,7 @@ export async function POST(req: NextRequest) {
       .map((url) => imageUrlBlock(url, "low"));
 
     const response = await router.chat.completions.create({
-      model: SONNET_4_6,
+      model: modelFor("generate"),
       messages: [
         {
           role: "user",

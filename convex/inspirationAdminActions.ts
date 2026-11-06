@@ -1,14 +1,14 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 "use node";
 
-import OpenAI from "openai";
+import Anthropic from "@anthropic-ai/sdk";
 import { v } from "convex/values";
 import { action } from "./_generated/server";
 import { internal } from "./_generated/api";
 
 const PINTEREST_API = "https://api.pinterest.com/v5";
 const LUMMI_API = "https://api.lummi.ai/v1";
-const GEMINI_FLASH = "google/gemini-2.5-flash";
+const SCORING_MODEL = "claude-haiku-5-5";
 
 export const listPinterestBoards = action({
   args: {},
@@ -222,31 +222,22 @@ async function scoreAndStoreImages(
 }
 
 async function scoreImage(imageUrl: string) {
-  const apiKey = requireEnv("OPENROUTER_API_KEY");
-  const client = new OpenAI({
-    apiKey,
-    baseURL: "https://openrouter.ai/api/v1",
-    defaultHeaders: {
-      "HTTP-Referer": process.env.OPENROUTER_SITE_URL || process.env.NEXT_PUBLIC_SITE_URL || "https://studio-os.io",
-      "X-Title": process.env.OPENROUTER_APP_TITLE || "Studio OS",
-    },
-  });
-  const response = await client.chat.completions.create({
-    model: GEMINI_FLASH,
-    max_tokens: 500,
-    temperature: 0.3,
-    response_format: { type: "json_object" },
+  const client = new Anthropic({ apiKey: requireEnv("ANTHROPIC_API_KEY") });
+  const response = await client.messages.create({
+    model: SCORING_MODEL,
+    max_tokens: 4096,
+    output_config: { effort: "low" },
     messages: [
       {
         role: "user",
         content: [
           { type: "text", text: SCORING_PROMPT },
-          { type: "image_url", image_url: { url: imageUrl, detail: "low" } },
+          { type: "image", source: { type: "url", url: imageUrl } },
         ],
       },
     ],
   });
-  const content = response.choices[0]?.message?.content ?? "";
+  const content = response.content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("");
   const raw = JSON.parse(content.match(/\{[\s\S]*\}/)?.[0] ?? content) as Record<string, unknown>;
   return normalizeScore(raw);
 }

@@ -1,4 +1,4 @@
-import { GoogleGenerativeAI } from "@google/generative-ai";
+import { hasModelKeyFor, imageUrlBlock, modelFor, tracedCompletion } from "./model-router";
 
 export type TagTiers = {
   confirmed: string[];  // high confidence — shown as primary
@@ -97,21 +97,17 @@ const ARCHETYPE_BOOST: Record<string, string> = {
 };
 
 export async function tagReference(imageUrl: string, archetype?: string): Promise<TagResult> {
-  const apiKey = process.env.GOOGLE_GEMINI_API_KEY;
-  if (!apiKey || apiKey === "your_gemini_api_key_here") {
+  if (!hasModelKeyFor("tag")) {
     return FALLBACK;
   }
 
   try {
-    const genAI = new GoogleGenerativeAI(apiKey);
-    const model = genAI.getGenerativeModel({ model: "gemini-2.0-flash" });
-
     const imageRes = await fetch(imageUrl);
     if (!imageRes.ok) {
       throw new Error(`Failed to fetch image: ${imageRes.status}`);
     }
 
-    const contentType = imageRes.headers.get("content-type") ?? "image/jpeg";
+    const contentType = (imageRes.headers.get("content-type") ?? "image/jpeg").split(";")[0].trim();
     const buffer = await imageRes.arrayBuffer();
     const base64 = Buffer.from(buffer).toString("base64");
 
@@ -119,17 +115,21 @@ export async function tagReference(imageUrl: string, archetype?: string): Promis
       ? `${PROMPT}\n\n${ARCHETYPE_BOOST[archetype]}`
       : PROMPT;
 
-    const result = await model.generateContent([
-      fullPrompt,
-      {
-        inlineData: {
-          data: base64,
-          mimeType: contentType as "image/jpeg" | "image/png" | "image/webp",
+    const result = await tracedCompletion("tag.reference", {
+      model: modelFor("tag"),
+      max_tokens: 1500,
+      messages: [
+        {
+          role: "user",
+          content: [
+            { type: "text", text: fullPrompt },
+            imageUrlBlock(`data:${contentType};base64,${base64}`),
+          ],
         },
-      },
-    ]);
+      ],
+    });
 
-    const text = result.response.text().trim();
+    const text = (result.choices[0]?.message?.content ?? "").trim();
     const cleaned = text.replace(/^```(?:json)?\n?/, "").replace(/\n?```$/, "").trim();
 
     type RawResponse = {

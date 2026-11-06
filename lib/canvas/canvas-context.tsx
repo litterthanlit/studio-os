@@ -26,6 +26,7 @@ import React, {
 } from "react";
 import { useMutation, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
+import { encodeStoredCanvasState, withDecodedCanvasState } from "@/lib/canvas/canvas-state-codec";
 import {
   canvasReducer,
   createInitialReducerState,
@@ -116,10 +117,11 @@ export function CanvasProvider({
   const currentUser = useQuery(api.users.current, isConvexCanvasSyncConfigured() ? {} : "skip");
   const convexSyncEnabled = isConvexCanvasSyncConfigured() && Boolean(currentUser);
   const convexProjectId = useConvexProjectId(projectId, convexSyncEnabled);
-  const remoteDoc = useQuery(
+  const storedRemoteDoc = useQuery(
     api.projects.loadCanvas,
     convexSyncEnabled && convexProjectId ? { projectId: convexProjectId } : "skip"
   );
+  const remoteDoc = useMemo(() => withDecodedCanvasState(storedRemoteDoc), [storedRemoteDoc]);
   const saveCanvasMutation = useMutation(api.projects.saveCanvas);
 
   useEffect(() => {
@@ -194,7 +196,7 @@ export function CanvasProvider({
     try {
       const result = await saveCanvasMutation({
         projectId: convexProjectId,
-        state: payload.state,
+        state: encodeStoredCanvasState(payload.state),
         expectedRevision: convexRevisionRef.current ?? undefined,
         schemaVersion: payload.schemaVersion,
       });

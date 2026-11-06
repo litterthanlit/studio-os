@@ -22,6 +22,14 @@ export function migrateToSingleArtboard(state: UnifiedCanvasState): UnifiedCanva
     siteGroups.set(item.siteId, group);
   }
 
+  // App screen sets also share one siteId across several artboards, by design.
+  // The old model is one desktop + one mobile artboard, so a group with a
+  // repeated breakpoint or screen roles is a screen set and is left alone.
+  for (const [siteId, group] of siteGroups) {
+    const breakpoints = new Set(group.map((a) => a.breakpoint));
+    if (breakpoints.size < group.length || group.some((a) => a.screenRole || a.screenPurpose)) siteGroups.delete(siteId);
+  }
+
   // Check whether any site has multiple artboards (old model)
   const hasMultiArtboardSites = Array.from(siteGroups.values()).some((g) => g.length > 1);
   if (!hasMultiArtboardSites) return state;

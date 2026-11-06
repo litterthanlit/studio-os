@@ -52,6 +52,7 @@ async function runCase(session: QaSession, entry: V2Case): Promise<CaseRecord> {
     // The harness produced nothing a user could use: a loss to raw, reported as such.
     return { caseId: entry.id, category: entry.category, outcome: "raw", confidence: 1, swapConsistent: true, prompt: entry.prompt, rationale: "", harnessFailed: `${run.status}: ${run.error ?? "no tree"}`.slice(0, 200), ms: Date.now() - started };
   }
+  writeFileSync(path.join(outDir, `${entry.id}-harnessed.json`), `${JSON.stringify(harnessedTree, null, 1)}\n`);
   const references = (((run.input as { references?: Array<{ url: string }> } | undefined)?.references) ?? []).map((ref) => ref.url);
 
   const raw = await session.apiFetch<{ ok: boolean; html?: string; error?: string }>("/api/benchmark/raw", { body: { prompt: entry.prompt, references, breakpoint: entry.breakpoint } });

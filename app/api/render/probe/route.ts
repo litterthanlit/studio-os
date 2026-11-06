@@ -40,12 +40,20 @@ export async function GET(req: NextRequest) {
     awsExecutionEnv: process.env.AWS_EXECUTION_ENV ?? null,
     screenshotsDisabled: process.env.STUDIO_OS_DISABLE_SCREENSHOT === "true",
   };
+  // Parallel renders in one invocation, as generation does for variants on a cold instance.
+  const concurrency = Math.min(4, Math.max(1, Number(req.nextUrl.searchParams.get("concurrency")) || 1));
   try {
-    const result = await renderDesignNodeScreenshotOrThrow(PROBE_TREE, { width: 1440, height: 400 });
+    const settled = await Promise.allSettled(
+      Array.from({ length: concurrency }, () => renderDesignNodeScreenshotOrThrow(PROBE_TREE, { width: 1440, height: 400 })),
+    );
+    const failures = settled.flatMap((entry) => (entry.status === "rejected" ? [String(entry.reason?.message ?? entry.reason)] : []));
+    if (failures.length > 0) throw new Error(`${failures.length}/${concurrency} renders failed: ${failures[0]}`);
+    const result = (settled[0] as PromiseFulfilledResult<Awaited<ReturnType<typeof renderDesignNodeScreenshotOrThrow>>>).value;
     const includeImage = req.nextUrl.searchParams.get("image") === "1";
     return NextResponse.json({
       ok: true,
       ms: Date.now() - started,
+      concurrency,
       runtime,
       fonts: result.fonts,
       pngBytes: Math.round((result.dataUrl.length - "data:image/png;base64,".length) * 0.75),

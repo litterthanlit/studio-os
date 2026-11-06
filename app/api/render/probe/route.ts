@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { guardRequest } from "@/lib/security/api-guard";
-import { renderDesignNodeScreenshotOrThrow } from "@/lib/canvas/design-node-screenshot";
+import { renderDesignTree } from "@/lib/render/render";
 import type { DesignNode } from "@/lib/canvas/design-node";
 
 export const maxDuration = 60;
@@ -44,11 +44,11 @@ export async function GET(req: NextRequest) {
   const concurrency = Math.min(4, Math.max(1, Number(req.nextUrl.searchParams.get("concurrency")) || 1));
   try {
     const settled = await Promise.allSettled(
-      Array.from({ length: concurrency }, () => renderDesignNodeScreenshotOrThrow(PROBE_TREE, { width: 1440, height: 400 })),
+      Array.from({ length: concurrency }, (_, index) => renderDesignTree({ ...PROBE_TREE, id: `probe-root-${index}` }, { width: 1440, height: 400 })),
     );
     const failures = settled.flatMap((entry) => (entry.status === "rejected" ? [String(entry.reason?.message ?? entry.reason)] : []));
     if (failures.length > 0) throw new Error(`${failures.length}/${concurrency} renders failed: ${failures[0]}`);
-    const result = (settled[0] as PromiseFulfilledResult<Awaited<ReturnType<typeof renderDesignNodeScreenshotOrThrow>>>).value;
+    const result = (settled[0] as PromiseFulfilledResult<Awaited<ReturnType<typeof renderDesignTree>>>).value;
     const includeImage = req.nextUrl.searchParams.get("image") === "1";
     return NextResponse.json({
       ok: true,
@@ -56,8 +56,9 @@ export async function GET(req: NextRequest) {
       concurrency,
       runtime,
       fonts: result.fonts,
-      pngBytes: Math.round((result.dataUrl.length - "data:image/png;base64,".length) * 0.75),
-      ...(includeImage ? { dataUrl: result.dataUrl } : {}),
+      pngBytes: Math.round((result.png.length - "data:image/png;base64,".length) * 0.75),
+      nodes: Object.keys(result.nodes).length,
+      ...(includeImage ? { dataUrl: result.png } : {}),
     });
   } catch (error) {
     return NextResponse.json(

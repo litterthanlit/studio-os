@@ -2,7 +2,7 @@ import type OpenAI from "openai";
 import { imageUrlBlock, tracedCompletion, hasModelKeyFor, modelFor, type ChatClient } from "@/lib/ai/model-router";
 import type { TasteProfile } from "@/types/taste-profile";
 import type { DesignNode } from "./design-node";
-import { renderDesignNodeScreenshotDataUrl } from "./design-node-screenshot";
+import { tryRenderDesignTree } from "@/lib/render/render";
 import {
   scoreDesignBenchmarkFidelity,
   type TasteFidelityScore,
@@ -148,7 +148,7 @@ async function scoreTreeScreenshot(
 ): Promise<ScoredTree | null> {
   const screenshotDataUrl = scoreScreenshot
     ? `data:image/png;base64,mock-${tree.id}`
-    : await renderDesignNodeScreenshotDataUrl(tree, { width: viewportWidth });
+    : (await tryRenderDesignTree(tree, { width: viewportWidth }))?.png ?? null;
   if (!screenshotDataUrl) return null;
 
   try {

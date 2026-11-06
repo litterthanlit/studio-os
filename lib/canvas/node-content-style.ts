@@ -53,6 +53,10 @@ export function dividerRuleStyle(node: DesignNode): CSSProperties {
 
 /** Border props a divider's wrapper must not draw (they belong to the rule). */
 export function withoutBorder(style: CSSProperties): CSSProperties {
-  const { border: _border, borderWidth: _width, borderColor: _color, borderStyle: _style, ...rest } = style;
+  const rest = { ...style };
+  delete rest.border;
+  delete rest.borderWidth;
+  delete rest.borderColor;
+  delete rest.borderStyle;
   return rest;
 }

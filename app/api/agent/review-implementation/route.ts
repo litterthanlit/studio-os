@@ -17,6 +17,7 @@ import { getNodeTree } from "@/lib/canvas/canvas-item-conversion";
 import { BREAKPOINT_WIDTHS, isDesignNodeTree } from "@/lib/canvas/compose";
 import type { DesignNode } from "@/lib/canvas/design-node";
 import { reviewImplementation } from "@/lib/verify/impl-review";
+import { keepAliveJson } from "@/lib/http/keep-alive-json";
 
 /**
  * POST /api/agent/review-implementation
@@ -81,51 +82,54 @@ export async function POST(req: NextRequest) {
       Math.min(2560, Math.max(320, viewportWidth ?? BREAKPOINT_WIDTHS[(artboard as { breakpoint?: "desktop" | "mobile" }).breakpoint ?? "desktop"])),
     );
 
-    const implementationReview = await reviewImplementation({
-      approvedTree: approvedTree as DesignNode,
-      screenshot: screenshotDataUrl,
-      viewportWidth: width,
-      expectedArtboardHash,
-      references: referenceUrls.slice(0, 4).map((url, index) => ({ url, label: `Reference ${index + 1}` })),
-      generatorModel: modelFor("generate"),
-      judge: hasModelKeyFor("pairwiseJudge") ? undefined : null,
-    });
+    // Rendering plus the judge outlasts some proxies' idle limits: stream keep-alive bytes.
+    return keepAliveJson(async () => {
+      const implementationReview = await reviewImplementation({
+        approvedTree: approvedTree as DesignNode,
+        screenshot: screenshotDataUrl,
+        viewportWidth: width,
+        expectedArtboardHash,
+        references: referenceUrls.slice(0, 4).map((url, index) => ({ url, label: `Reference ${index + 1}` })),
+        generatorModel: modelFor("generate"),
+        judge: hasModelKeyFor("pairwiseJudge") ? undefined : null,
+      });
 
-    // Legacy taste score: only when the project has references and a taste profile.
-    const design = referenceUrls.length > 0 && hasModelKeyFor("judgeRealtime")
-      ? await resolveAgentDesignState({ auth: agentConvexAuthFromResult(auth), projectId: auth.projectId!, tasteProfile })
-      : null;
-    const resolvedTaste = design?.tasteProfile ?? null;
-    let legacy: Record<string, unknown> = {};
-    if (resolvedTaste) {
-      const contract = buildDesignContract({
+      // Legacy taste score: only when the project has references and a taste profile.
+      const design = referenceUrls.length > 0 && hasModelKeyFor("judgeRealtime")
+        ? await resolveAgentDesignState({ auth: agentConvexAuthFromResult(auth), projectId: auth.projectId!, tasteProfile })
+        : null;
+      const resolvedTaste = design?.tasteProfile ?? null;
+      let legacy: Record<string, unknown> = {};
+      if (resolvedTaste) {
+        const contract = buildDesignContract({
+          projectId,
+          projectName: projectName ?? projectId,
+          state: canvasState,
+          tasteProfile: resolvedTaste,
+        });
+        const benchmarkScore = await scoreDesignBenchmarkFidelity(referenceUrls, screenshotDataUrl, resolvedTaste);
+        const result = createVisualReviewFromBenchmarkScore({
+          contract,
+          screenId: artboardId,
+          sourceScreenshot: screenshotDataUrl,
+          comparedAgainstArtboard: artboardId,
+          score: benchmarkScore,
+        });
+        legacy = {
+          benchmarkScore,
+          visualReview: result.review,
+          observedIssues: result.observedIssues,
+          recommendedAgentPrompt: result.review.recommendedAgentPrompt,
+        };
+      }
+
+      return {
+        mode: "approved-artboard",
         projectId,
-        projectName: projectName ?? projectId,
-        state: canvasState,
-        tasteProfile: resolvedTaste,
-      });
-      const benchmarkScore = await scoreDesignBenchmarkFidelity(referenceUrls, screenshotDataUrl, resolvedTaste);
-      const result = createVisualReviewFromBenchmarkScore({
-        contract,
-        screenId: artboardId,
-        sourceScreenshot: screenshotDataUrl,
-        comparedAgainstArtboard: artboardId,
-        score: benchmarkScore,
-      });
-      legacy = {
-        benchmarkScore,
-        visualReview: result.review,
-        observedIssues: result.observedIssues,
-        recommendedAgentPrompt: result.review.recommendedAgentPrompt,
+        artboardId,
+        implementationReview,
+        ...legacy,
       };
-    }
-
-    return NextResponse.json({
-      mode: "approved-artboard",
-      projectId,
-      artboardId,
-      implementationReview,
-      ...legacy,
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Visual review failed";

@@ -1,0 +1,270 @@
+/**
+ * Proof — harness fix 1: app screens are reliable.
+ *
+ * Screen sets used to run inside one 300 s serverless call and end `partial` (benchmark v2:
+ * DD-1/DD-2 produced nothing, CC-1 shipped a header over an empty body). Now:
+ *
+ * 1. Each serverless invocation of an engine run attempts at most one screen, checkpoints into
+ *    the run, and hands the rest to a fresh invocation with a one-time token.
+ * 2. A duplicate hand-off (same token) is refused.
+ * 3. A screen whose body is empty is rejected and retried with the reason; one that fails twice
+ *    is reported missing (run `partial`) with why.
+ * 4. Without a continuation (agents), the set still finishes in one call within the deadline.
+ * 5. The verify step fails a run whose only tree has an empty body; the scan check flags it.
+ * 6. The editor's wait gives up only when the run row stops changing, not after a fixed 320 s.
+ *
+ * Runs the real screen-set generator and pipeline; the Anthropic endpoint is stubbed with fetch.
+ *
+ * Run: npm run proof:screen-set-continuation
+ */
+/* eslint-disable @typescript-eslint/no-explicit-any */
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { createEngineDeps } from "../lib/engine/deps";
+import { claimContinuation, executePipeline, pendingContinuation } from "../lib/engine/pipeline";
+import { createMemoryRunStore, type RunRecord } from "../lib/engine/run-store";
+import { ENGINE_STEPS, type EngineDeps, type EngineInput } from "../lib/engine/types";
+import { emptyBodyReason } from "../lib/verify/empty-body";
+import { runChecks } from "../lib/verify/scan";
+import type { DesignNode } from "../lib/canvas/design-node";
+
+process.env.ANTHROPIC_API_KEY = "proof-key";
+delete process.env.OPENROUTER_API_KEY;
+
+const PLAN = {
+  screens: [
+    { id: "cart", name: "Cart", screenRole: "cart", purpose: "Review items", keyElements: ["line items", "subtotal", "checkout button"] },
+    { id: "shipping", name: "Shipping", screenRole: "shipping", purpose: "Address and delivery", keyElements: ["address form", "delivery options"] },
+    { id: "payment", name: "Payment", screenRole: "payment", purpose: "Pay", keyElements: ["card form", "pay button"] },
+  ],
+};
+
+function header(): DesignNode {
+  return {
+    id: "header",
+    type: "frame",
+    name: "Header",
+    style: { display: "flex", flexDirection: "row", width: "fill" },
+    children: [
+      { id: "logo", type: "text", name: "Logo", style: { fontSize: 18 }, content: { text: "Grounds & Glory" } },
+      { id: "step", type: "text", name: "Step", style: { fontSize: 14 }, content: { text: "Shipping" } },
+    ],
+  };
+}
+
+function screenTree(name: string, withBody: boolean): DesignNode {
+  return {
+    id: `root-${name}`,
+    type: "frame",
+    name: `${name} Screen`,
+    style: { display: "flex", flexDirection: "column", width: 1440, minHeight: 900, background: "#FAFAF8" },
+    children: [
+      header(),
+      {
+        id: `main-${name}`,
+        type: "frame",
+        name: "Main",
+        style: { display: "flex", flexDirection: "column", gap: 16, padding: { top: 48, right: 48, bottom: 48, left: 48 } },
+        children: withBody
+          ? [
+              { id: `h-${name}`, type: "text", name: "Heading", style: { fontSize: 32 }, content: { text: `${name} details` } },
+              { id: `p-${name}`, type: "text", name: "Body", style: { fontSize: 16 }, content: { text: "Everything you need for this step." } },
+              { id: `b-${name}`, type: "button", name: "Continue", style: { background: "#1A1A1A", foreground: "#FFFFFF" }, content: { text: "Continue" } },
+            ]
+          : [],
+      },
+    ],
+  };
+}
+
+type Behaviour = "ok" | "empty-then-ok" | "always-invalid";
+const calls: string[] = [];
+let behaviour: Record<string, Behaviour> = {};
+const attemptsByScreen = new Map<string, number>();
+
+function anthropicMessage(text: string) {
+  return {
+    id: `msg_${calls.length}`,
+    type: "message",
+    role: "assistant",
+    model: "claude-proof",
+    content: [{ type: "text", text }],
+    stop_reason: "end_turn",
+    stop_sequence: null,
+    usage: { input_tokens: 10, output_tokens: 10 },
+  };
+}
+
+const realFetch = globalThis.fetch;
+globalThis.fetch = (async (input: any, init?: any) => {
+  const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+  if (!url.includes("/v1/messages")) return realFetch(input, init);
+  const body = JSON.parse(String(init?.body ?? "{}"));
+  const text = JSON.stringify(body.messages ?? body);
+  let reply: string;
+  if (text.includes("planning a multi-screen app UI flow")) {
+    calls.push("plan");
+    reply = JSON.stringify(PLAN);
+  } else if (!/Generate ONLY the complete DesignNode tree for/.test(text)) {
+    // The intent classifier: an unparseable answer makes it fall back to its heuristic.
+    calls.push("other");
+    reply = "{}";
+  } else {
+    const match = text.match(/Generate ONLY the complete DesignNode tree for: \\"([^\\]+)\\"/);
+    const name = match?.[1] ?? "unknown";
+    const attempt = (attemptsByScreen.get(name) ?? 0) + 1;
+    attemptsByScreen.set(name, attempt);
+    calls.push(`screen:${name}:${attempt}${text.includes("A previous attempt at this screen was rejected") ? ":retry-note" : ""}`);
+    const mode = behaviour[name] ?? "ok";
+    if (mode === "always-invalid") reply = "{\"not\":\"a tree\"}";
+    else reply = JSON.stringify(screenTree(name, !(mode === "empty-then-ok" && attempt === 1)));
+  }
+  return new Response(JSON.stringify(anthropicMessage(reply)), { status: 200, headers: { "content-type": "application/json" } });
+}) as typeof fetch;
+
+function overrides(): Partial<EngineDeps> {
+  return {
+    loadProjectState: async () => null,
+    perceiveReference: async () => {
+      throw new Error("no references in this proof");
+    },
+    analyzeImages: async () => ({ ok: false, status: 500, error: "not needed" }),
+    extractTaste: async () => ({ ok: false, status: 500, error: "not needed" }),
+  };
+}
+
+const input: EngineInput = {
+  projectId: "proj_screen_set_proof",
+  mode: "screen-set",
+  target: "benchmark",
+  prompt: "A checkout flow for a specialty coffee shop: cart, shipping, payment.",
+  breakpoint: "desktop",
+  references: [],
+};
+
+function reset(next: Record<string, Behaviour>) {
+  behaviour = next;
+  calls.length = 0;
+  attemptsByScreen.clear();
+}
+
+/** Runs a set the way the routes do: each hand-off claims its token and starts a new "invocation". */
+async function runWithContinuations(runs: Map<string, RunRecord>) {
+  const store = createMemoryRunStore(runs);
+  const deps = createEngineDeps({ auth: {}, projectId: input.projectId, store, overrides: overrides() });
+  const runId = await store.create({ projectId: input.projectId, kind: "screen-set", input: input as any, stepKeys: [...ENGINE_STEPS] });
+  const invocations: Array<{ screens: number }> = [];
+  const tokens: string[] = [];
+  let queued: string | null = null;
+  const continueRun = async (token: string) => {
+    tokens.push(token);
+    queued = token;
+  };
+  let before = calls.filter((c) => c.startsWith("screen:")).length;
+  await executePipeline({ runId, input, deps, continueRun });
+  invocations.push({ screens: calls.filter((c) => c.startsWith("screen:")).length - before });
+  while (queued) {
+    const token: string = queued;
+    queued = null;
+    const run = (await store.get(runId))!;
+    assert.equal(run.status, "running", "a handed-off run stays running between invocations");
+    assert.equal(run.progress.at(-1)?.step, "continuing", "the hand-off is a progress row");
+    assert.ok(await claimContinuation(store, run, token), "the next invocation claims its token");
+    assert.equal(await claimContinuation(store, (await store.get(runId))!, token), false, "a duplicate hand-off is refused");
+    before = calls.filter((c) => c.startsWith("screen:")).length;
+    await executePipeline({ runId, input, deps, continueRun });
+    invocations.push({ screens: calls.filter((c) => c.startsWith("screen:")).length - before });
+  }
+  return { run: (await store.get(runId))!, invocations, tokens };
+}
+
+async function testContinuationCompletes() {
+  reset({ Shipping: "empty-then-ok" });
+  const { run, invocations, tokens } = await runWithContinuations(new Map());
+  assert.equal(run.status, "complete", `run completes (${run.error ?? ""})`);
+  assert.equal(pendingContinuation(run), null, "no continuation is left pending");
+  for (const [index, invocation] of invocations.entries()) {
+    assert.ok(invocation.screens <= 1, `invocation ${index + 1} attempted ${invocation.screens} screens (at most one)`);
+  }
+  assert.equal(invocations.length, 4, "3 screens + 1 retry → 4 invocations");
+  assert.equal(new Set(tokens).size, tokens.length, "every hand-off has its own token");
+  assert.deepEqual(calls.filter((c) => c !== "other"), ["plan", "screen:Cart:1", "screen:Shipping:1", "screen:Shipping:2:retry-note", "screen:Payment:1"], "the empty Shipping screen is retried once, with the reason");
+  const result = JSON.parse((run.result as any).json);
+  assert.deepEqual(result.variants.map((v: any) => v.id), ["cart", "shipping", "payment"], "screens come back in plan order");
+  for (const variant of result.variants) assert.equal(emptyBodyReason(variant.pageTree), null, `${variant.id} has a body`);
+  console.log(`[proof] 1-3. ${invocations.length} invocations (${invocations.map((i) => i.screens).join("/")} screens each); empty Shipping retried; duplicate token refused`);
+}
+
+async function testMissingScreenReported() {
+  reset({ Payment: "always-invalid" });
+  const { run, invocations } = await runWithContinuations(new Map());
+  assert.equal(run.status, "partial", "a screen that fails twice leaves the set partial");
+  assert.deepEqual(run.missingScreenIds, ["payment"], "the missing screen is named");
+  assert.match(run.error ?? "", /Missing screens: payment/);
+  assert.equal(calls.filter((c) => c.startsWith("screen:Payment")).length, 2, "Payment gets two attempts");
+  const generate = run.steps.find((step) => step.key === "generate")!;
+  const saved = JSON.parse((generate.checkpoint as any).json);
+  assert.match(saved.result.failures.payment, /invalid tree/, "why it failed is kept on the checkpoint");
+  console.log(`[proof] 3. Payment failed twice → partial, missing [payment] (${saved.result.failures.payment}); ${invocations.length} invocations`);
+}
+
+async function testWithoutContinuation() {
+  reset({});
+  const store = createMemoryRunStore(new Map());
+  const deps = createEngineDeps({ auth: {}, projectId: input.projectId, store, overrides: overrides() });
+  const runId = await store.create({ projectId: input.projectId, kind: "screen-set", input: input as any, stepKeys: [...ENGINE_STEPS] });
+  const outcome = await executePipeline({ runId, input, deps });
+  assert.equal(outcome.status, "complete", "agents (no continuation) still finish the set in one call");
+  assert.equal(calls.filter((c) => c.startsWith("screen:")).length, 3);
+  console.log("[proof] 4. without a continuation the set finishes in one invocation");
+}
+
+async function testVerifyRejectsEmptyBody() {
+  const empty = screenTree("Checkout", false);
+  assert.match(emptyBodyReason(empty) ?? "", /body is empty/);
+  assert.equal(emptyBodyReason(screenTree("Checkout", true)), null);
+  const scan = runChecks({ tree: empty, breakpoint: "desktop" }, ["empty-body"]);
+  assert.equal(scan.counts.error, 1, "the scan reports the empty body as an error");
+  assert.equal(emptyBodyReason({ ...empty, name: "Navigation Settings" }), emptyBodyReason(empty), "the root's own name never counts as shell");
+
+  const store = createMemoryRunStore(new Map());
+  const deps = createEngineDeps({
+    auth: {},
+    projectId: input.projectId,
+    store,
+    overrides: {
+      ...overrides(),
+      generateScreen: async () => ({ ok: true, siteName: "Shop", generationResult: "v6", v6Debug: {} as any, variants: [{ id: "base", name: "Base", description: "", strategy: "safe", pageTree: empty } as any] }),
+    },
+  });
+  const screenInput: EngineInput = { ...input, mode: "screen" };
+  const runId = await store.create({ projectId: input.projectId, kind: "screen", input: screenInput as any, stepKeys: [...ENGINE_STEPS] });
+  const outcome = await executePipeline({ runId, input: screenInput, deps });
+  assert.equal(outcome.status, "failed");
+  assert.equal(outcome.failedStep, "verify");
+  assert.match(outcome.error ?? "", /body is empty/);
+  console.log(`[proof] 5. verify fails an empty-body screen: ${outcome.error}`);
+}
+
+function testIdleWait() {
+  const client = readFileSync("lib/engine/client.ts", "utf8");
+  assert.match(client, /RUN_IDLE_MS/, "the editor waits on an idle timer");
+  assert.match(client, /run\.updatedAt !== lastUpdatedAt/, "every row change resets the timer");
+  const qa = readFileSync("scripts/qa/editor.ts", "utf8");
+  assert.match(qa, /run\.status === "partial"/, "QA/benchmark stop polling on partial runs");
+  console.log("[proof] 6. the editor and benchmark wait while the row keeps changing");
+}
+
+async function main() {
+  await testContinuationCompletes();
+  await testMissingScreenReported();
+  await testWithoutContinuation();
+  await testVerifyRejectsEmptyBody();
+  testIdleWait();
+  console.log("screen-set-continuation proof passed");
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});

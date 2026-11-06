@@ -58,6 +58,7 @@ const STEP_LABELS: Record<string, string> = {
   "writing-canvas": "Writing to canvas...",
   rebased: "Merging with your latest edits...",
   resumed: "Resuming...",
+  continuing: "Building screens...",
 };
 
 /** Progress labels from the run's real events (deduplicated, in order). */
@@ -94,11 +95,14 @@ export async function startEngineRun(body: {
 }
 
 const TERMINAL = new Set(["complete", "partial", "failed"]);
-const RUN_WAIT_MS = 320_000;
+/** Longest a live run goes without writing to its row: one invocation (300 s) plus slack. */
+const RUN_IDLE_MS = 320_000;
 
 /**
  * Follow a run to a terminal status. Signed in: subscribe to the Convex row
  * (watchQuery). Otherwise poll the run route. `onUpdate` fires on every change.
+ * Screen sets span several invocations, so the wait only gives up when the row
+ * stops changing for longer than one invocation can run.
  */
 export function waitForEngineRun(args: {
   runId: string;
@@ -109,9 +113,10 @@ export function waitForEngineRun(args: {
   timeoutMs?: number;
 }): Promise<RunRecord> {
   const { runId, projectId, onUpdate } = args;
-  // The run executes inside one 300 s serverless call. A row still running after that was
-  // stopped by the platform and will never update, so stop waiting shortly after the cap.
-  const timeoutMs = args.timeoutMs ?? RUN_WAIT_MS;
+  // Each invocation is capped at 300 s and writes progress as it goes. A row that has not changed
+  // for longer than that was stopped by the platform and will never update.
+  const timeoutMs = args.timeoutMs ?? RUN_IDLE_MS;
+  let lastUpdatedAt = -1;
 
   return new Promise<RunRecord>((resolve, reject) => {
     let settled = false;
@@ -124,15 +129,18 @@ export function waitForEngineRun(args: {
       if (error || !run) reject(error ?? new Error("Run not found"));
       else resolve(run);
     };
+    const stalled = () => finish(null, new Error("Generation stopped responding (a server step ran past its 300-second limit). Try again."));
+    let timer = setTimeout(stalled, timeoutMs);
     const handle = (run: RunRecord | null | undefined) => {
       if (!run) return;
+      if (run.updatedAt !== lastUpdatedAt) {
+        lastUpdatedAt = run.updatedAt;
+        clearTimeout(timer);
+        timer = setTimeout(stalled, timeoutMs);
+      }
       onUpdate?.(run);
       if (TERMINAL.has(run.status)) finish(run);
     };
-    const timer = setTimeout(
-      () => finish(null, new Error("Generation ran past the 300-second server limit and stopped. Try again.")),
-      timeoutMs,
-    );
 
     if (args.serverBacked && args.convex) {
       const watch = args.convex.watchQuery(api.generationRuns.get, { runId: runId as Id<"generationRuns"> });

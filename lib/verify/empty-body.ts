@@ -1,0 +1,50 @@
+// lib/verify/empty-body.ts
+// A screen whose body is empty: the shell (header, navigation, tab bar) has
+// content and the area it frames has almost none. Benchmark v2 case CC-1
+// shipped exactly this: a checkout header over a blank page.
+
+import type { DesignNode } from "@/lib/canvas/design-node";
+import type { Breakpoint } from "./types";
+
+/** Shell parts that frame a screen; their content does not count as body content. */
+const CHROME_NAME = /\b(header|nav|navbar|navigation|top ?bar|app ?bar|tab ?bar|bottom ?bar|footer|sidebar|side ?nav|toolbar|status ?bar|breadcrumbs?)\b/i;
+
+/** A body needs at least this many content nodes (text with words, images, buttons). */
+export const MIN_BODY_CONTENT = 3;
+
+function visible(node: DesignNode, breakpoint: Breakpoint): boolean {
+  return !node.hidden?.[breakpoint];
+}
+
+function isChrome(node: DesignNode): boolean {
+  return CHROME_NAME.test(node.name.replace(/[-_]/g, " "));
+}
+
+/** Shell parts sit near the top of the tree; deeper nodes named "nav…" are content. */
+const CHROME_MAX_DEPTH = 3;
+
+/**
+ * Text with words, images and buttons under `node`, skipping hidden subtrees and, when asked,
+ * shell parts (never the root itself).
+ */
+export function contentCount(node: DesignNode, breakpoint: Breakpoint, skipChrome: boolean, depth = 0): number {
+  if (!visible(node, breakpoint)) return 0;
+  if (skipChrome && depth > 0 && depth <= CHROME_MAX_DEPTH && isChrome(node)) return 0;
+  let own = 0;
+  if (node.type === "image") own = 1;
+  else if (node.type === "button") own = 1;
+  else if (node.type === "text") own = (node.content?.text ?? "").trim().length > 0 ? 1 : 0;
+  return own + (node.children ?? []).reduce((sum, child) => sum + contentCount(child, breakpoint, skipChrome, depth + 1), 0);
+}
+
+/**
+ * Why this screen's body is empty, or null when it has one. Counts content outside the shell
+ * (nodes named like headers, navigation, tab bars, footers, sidebars).
+ */
+export function emptyBodyReason(tree: DesignNode, breakpoint: Breakpoint = "desktop"): string | null {
+  const total = contentCount(tree, breakpoint, false);
+  const body = contentCount(tree, breakpoint, true);
+  if (body >= MIN_BODY_CONTENT) return null;
+  if (total === 0) return "the screen has no content";
+  return `the screen body is empty (${body} content node${body === 1 ? "" : "s"} outside the header and navigation)`;
+}

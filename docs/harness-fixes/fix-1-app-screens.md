@@ -1,0 +1,19 @@
+# Harness fix 1: app screens are reliable
+
+Benchmark v2 (2026-11-06) lost most app cases to raw Sonnet for reasons that had nothing to do with taste: DD-1 and DD-2 produced no screens on the first pass, most app prompts ended `partial` at the 300 s cap, and CC-1 shipped a header over an empty body.
+
+## What changed
+
+- **One screen per serverless invocation.** An engine run that generates a screen set now plans, generates one screen, saves its progress on the `generate` step (`ScreenSetProgress`: plan, screens, attempts, failure reasons) and hands the rest to a fresh invocation: `POST /api/engine/runs/:id { action: "continue", token }`. The request carries the caller's own `Authorization` and cookies (plus the Vercel protection bypass when present), so the next invocation acts as the same user. The token is one-time: a duplicate hand-off gets 409. No Convex schema change: the run row already stores a checkpoint on a running step.
+- **Retries with a reason.** A screen gets two attempts. Invalid trees, empty bodies and model errors are retried once with the rejection reason in the prompt; a screen that fails twice is listed in `missingScreenIds` and its reason is kept on the checkpoint.
+- **Empty bodies fail.** `lib/verify/empty-body.ts` counts content (text with words, images, buttons) outside the shell (nodes named header, nav, tab bar, sidebar, footer…, depth 1–3). Fewer than 3 is an empty body. The generator rejects such screens, the engine's verify step fails a run with no usable tree, and the scan has an `empty-body` check (error) for the verification strip.
+- **Waits follow the row, not the clock.** The editor (`waitForEngineRun`) and QA/benchmark polling (`scripts/qa/editor.ts`) give up only when the run row stops changing for longer than one invocation (320 s / 330 s). QA polling also stops on `partial` (it used to wait out the full 330 s).
+- **Agents unchanged in shape.** MCP runs execute the pipeline in-process with no continuation, so they still generate until the deadline and report the rest missing (now with retries). Moving them onto continuations is a follow-up.
+
+## Proof
+
+`npm run proof:screen-set-continuation` runs the real generator and pipeline against a stubbed Anthropic endpoint: four invocations for three screens plus one retry (at most one screen each), the empty screen retried with its reason, duplicate token refused, a twice-failed screen reported missing with why, agents finishing in one call, verify failing an empty-body page.
+
+## Reproduction note
+
+The CC-1 tree from the original run was never saved. The rerun on 2026-11-06 did **not** reproduce the empty body: it produced a full Cart screen and still lost (intent 3.5 vs 9.5), because the brief "a checkout page" was routed to a multi-screen set and the benchmark judges only the first screen. That routing question is recorded for a later fix; this fix guards the empty-body shape with the synthetic tree in the proof.

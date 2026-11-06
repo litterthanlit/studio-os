@@ -4,6 +4,7 @@ import { renderDesignTree } from "@/lib/render/render";
 import type { DesignNode } from "@/lib/canvas/design-node";
 import { modelFor } from "@/lib/ai/model-router";
 import { compare } from "@/lib/verify/judge";
+import { keepAliveJson } from "@/lib/http/keep-alive-json";
 
 export const maxDuration = 120;
 
@@ -78,33 +79,16 @@ export async function GET(req: NextRequest) {
   }
 }
 
-/**
- * ?judge=1: the pairwise judge compares the probe with a broken copy (low contrast, cramped).
- * The judge takes longer than idle-connection limits on some proxies, so the response streams a
- * space every 5 s and then the JSON (leading whitespace is valid JSON).
- */
+/** ?judge=1: the pairwise judge compares the probe with a broken copy (low contrast, cramped). */
 function judgeProbe(probePng: string, runtime: Record<string, unknown>): Response {
-  const encoder = new TextEncoder();
-  const stream = new ReadableStream<Uint8Array>({
-    async start(controller) {
-      const keepAlive = setInterval(() => controller.enqueue(encoder.encode(" ")), 5_000);
-      const started = Date.now();
-      let body: Record<string, unknown>;
-      try {
-        const broken = await renderDesignTree(BROKEN_PROBE_TREE, { width: 1440, height: 400 });
-        const verdict = await compare(
-          { id: "probe", image: probePng },
-          { id: "broken", image: broken.png },
-          { prompt: "A clean editorial heading block", generatorModel: modelFor("generate") },
-        );
-        body = { ok: true, runtime, judge: { ...verdict, ms: Date.now() - started } };
-      } catch (error) {
-        body = { ok: false, runtime, error: error instanceof Error ? error.message : String(error), ms: Date.now() - started };
-      }
-      clearInterval(keepAlive);
-      controller.enqueue(encoder.encode(JSON.stringify(body)));
-      controller.close();
-    },
+  return keepAliveJson(async () => {
+    const started = Date.now();
+    const broken = await renderDesignTree(BROKEN_PROBE_TREE, { width: 1440, height: 400 });
+    const verdict = await compare(
+      { id: "probe", image: probePng },
+      { id: "broken", image: broken.png },
+      { prompt: "A clean editorial heading block", generatorModel: modelFor("generate") },
+    );
+    return { ok: true, runtime, judge: { ...verdict, ms: Date.now() - started } };
   });
-  return new Response(stream, { headers: { "content-type": "application/json", "cache-control": "no-store" } });
 }

@@ -263,8 +263,10 @@ export async function runVisualRefineLoop(
   let refined = false;
 
   for (let iteration = 0; iteration < maxIterations; iteration++) {
-    if (Date.now() - startedAtMs > VISUAL_REFINE_MAX_ELAPSED_MS || remainingMs() < SCORE_MIN_REMAINING_MS) {
-      console.warn("[visual-refine] Time budget reached; returning best tree");
+    // The elapsed cap limits starting a regeneration (below), not scoring one that already ran:
+    // an unscored regeneration is discarded, wasting the 60-80 s it took.
+    if (remainingMs() < SCORE_MIN_REMAINING_MS) {
+      console.warn("[visual-refine] Run deadline near; returning best tree");
       break;
     }
 

@@ -97,10 +97,12 @@ async function runMockedLoop(args: {
   scores: number[];
   refinedTrees: DesignNode[];
   deadlineAtMs?: number;
+  startedAtMs?: number;
+  regenerateDelayMs?: number;
 }) {
   let scoreIndex = 0;
   let treeIndex = 0;
-  const startedAtMs = Date.now();
+  const startedAtMs = args.startedAtMs ?? Date.now();
 
   return runVisualRefineLoop({
     tree: frame("base"),
@@ -120,6 +122,7 @@ async function runMockedLoop(args: {
       return mockScore(overall);
     },
     regenerateFromCritique: async () => {
+      if (args.regenerateDelayMs) await new Promise((resolve) => setTimeout(resolve, args.regenerateDelayMs));
       const next = args.refinedTrees[treeIndex];
       treeIndex += 1;
       return next ?? null;
@@ -189,6 +192,17 @@ async function main() {
   });
   assert.equal(bestTreeWins.tree.id, "better");
   assert.equal(bestTreeWins.visualScore?.overall, 7);
+
+  // A regeneration that ends past the 40 s refine cap is still scored and kept when better
+  // (on Vercel a regeneration alone takes 60-80 s, so this is the common case).
+  const slowRegeneration = await runMockedLoop({
+    scores: [5, 8],
+    refinedTrees: [frame("slow-but-better")],
+    startedAtMs: Date.now() - 39_950,
+    regenerateDelayMs: 100,
+  });
+  assert.equal(slowRegeneration.iterations.length, 2, "the regenerated tree is scored");
+  assert.equal(slowRegeneration.tree.id, "slow-but-better", "and kept when it scores higher");
 
   // Run deadline: with 50 s left the loop scores but does not start a 60-80 s regeneration.
   const nearDeadline = await runMockedLoop({

@@ -65,11 +65,12 @@ export async function POST(req: NextRequest) {
     );
     const [harnessedThumb, rawThumb] = await Promise.all([thumbnail(harnessed.png), thumbnail(raw.png)]);
 
-    let filed = false;
+    let filed: true | string = "Convex is not configured";
     const client = getConvexClient();
     const serviceSecret = process.env.CONVEX_INTERNAL_API_SECRET;
     if (client && serviceSecret) {
-      await client.mutation(api.evals.importPairs, {
+      // Filing for labeling must not cost the verdict (e.g. a deployment without evals functions).
+      filed = await client.mutation(api.evals.importPairs, {
         serviceSecret,
         pairs: [
           {
@@ -88,8 +89,7 @@ export async function POST(req: NextRequest) {
             },
           },
         ],
-      });
-      filed = true;
+      }).then(() => true as const, (error: unknown) => (error instanceof Error ? error.message : String(error)).slice(0, 200));
     }
 
     return {
@@ -103,7 +103,8 @@ export async function POST(req: NextRequest) {
         rationale: verdict.rationale,
         judgeModel: verdict.judgeModel,
       },
-      filedForLabeling: filed,
+      filedForLabeling: filed === true,
+      ...(filed === true ? {} : { filingError: filed }),
       images: { harnessed: harnessedThumb, raw: rawThumb },
     };
   });

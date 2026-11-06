@@ -2,9 +2,11 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Make benchmark v2 measure what the harness is for, remove the two ways a harnessed screen ships broken, stop prompt-only runs from defaulting to the Studio OS kit, and re-measure, so the next number says whether the harness or the format is losing.
+**Goal:** Make the harness beat raw Sonnet on benchmark v2, with and without user-supplied references, by using the four advantages raw does not have (a reference library it picks from itself, a content plan, chart and table bricks, and judged iteration), after first making the benchmark measure honestly and removing the two ways a harnessed screen ships broken.
 
-**Architecture:** Every task is one PR from `main`, and each ends with a dry-run proof plus a live re-run of `benchmark:v2` on a Vercel test copy. The benchmark gains references per case and a third arm (the raw model writing DesignNode with no harness). The generation core gains two tree-only checks (`content`, `media`) with a media fallback and one content retry. The prompt stops carrying the default kit tokens when nothing set them. Judge calibration becomes possible by re-filing the pairs that were judged while the Convex functions were missing.
+**Architecture:** Every task is one PR from `main`, and each ends with a dry-run proof plus a live re-run of `benchmark:v2` on a Vercel test copy. The benchmark gains references per case, a third arm (the raw model writing DesignNode with no harness), a pass gate, seeds, and cost columns. The generation core gains two tree-only checks (`content`, `media`) with a media fallback and one content retry, a judged pick between its own variants, two new node types (`chart`, `table`), a content-plan step, and auto-references retrieved from the curated inspiration library when the user gives none. The prompt stops carrying the default kit tokens when nothing set them. Judge calibration becomes possible by re-filing the pairs that were judged while the Convex functions were missing.
+
+**Companion spec:** `docs/superpowers/specs/2026-11-07-design-files-in-repo.md` (design files in the repository, agent connect, deep links). Not implemented by this plan; it is the architecture decision to make before M4 and M5.
 
 **Tech Stack:** Next.js route handlers, `lib/engine` pipeline, `lib/verify` checks, `lib/render` (headless Chromium), Convex (`evals`), Playwright QA scripts under `scripts/qa`, `tsx` proof scripts.
 
@@ -19,7 +21,11 @@ The handoff lists: app screens reliable, media never missing, brief wins conflic
 3. Two of ten losses (CC-1 empty body, CR-1 broken hero) are breakage, not taste. They are fixed by checks, not prompts.
 4. The judge has no human agreement number yet, and the pairs were never filed because the dev deployment lacked `evals:*`. Until that is fixed, every win rate is unanchored.
 
-**Out of scope, deliberately:** the screen-set split per screen (plan task 4.10, handoff fix 1a). Every benchmark case is one screen, and `EngineInput.mode: "screen"` already generates one app screen inside the budget; Task 2 makes the benchmark use it. The product bug (sets end `partial` at 300 s) is real and gets its own plan after this re-measure. Also out of scope: icons, chart and table primitives (M3 4.1, 4.4). Dashboards will keep losing on richness until those land; this plan makes that visible as "format cost" rather than guessing.
+5. Raw gets one shot. The harness can pick the better of its own two variants with the judge, iterate with loop v3, plan content before layout, and retrieve references from a curated library when the user gives none. None of that runs in today's benchmark. Tasks 2b, 3b, 4b and 5b add them, each measured.
+
+**Out of scope, deliberately:** the screen-set split per screen (plan task 4.10, handoff fix 1a). Every benchmark case is one screen, and `EngineInput.mode: "screen"` already generates one app screen inside the budget; Task 2 makes the benchmark use it. The product bug (sets end `partial` at 300 s) is real and gets its own plan after this re-measure. Icons (4.1) stay in M3; chart and table nodes are pulled forward here (Task 3b) because dense screens cannot win without them. The repo-file architecture is specified, not built.
+
+**Pass gate, decided before any run (Task 6b encodes it):** `harness-vs-html` win rate at or above 60 % with the bootstrap CI floor above 50 %, over at least 30 cases and 2 seeds, with judge agreement at or above the VERIFY.md threshold. Below that, no public claim.
 
 ## Global Constraints
 
@@ -33,6 +39,9 @@ The handoff lists: app screens reliable, media never missing, brief wins conflic
 - Design-system rules hold for any UI touched: `#4B57DB` only accent, no `rounded-xl`, Lucide icons only.
 - Ask Nick before changing Vercel or Convex production settings or data. Never promote a preview to production.
 - Container restarts kill background jobs: `benchmark:v2` journals to `records.jsonl` and resumes; never start it without the journal path on disk.
+- `ENGINE_STEPS` is the checkpoint contract: a step added to it (Task 5b) must run on resumed runs that predate it (`checkpointsFromRun` returns no checkpoint for it, so it executes), and `proof:engine-pipeline` must cover that resume.
+- New node types (Task 3b) must render identically on the canvas, in the server renderer and in HTML export (`proof:render-parity` covers all three), and must be rejected by the validator with a reason, never silently dropped, when their spec is malformed.
+- Auto-references (Task 4b) come only from `inspirationImages` rows with `curationStatus` approved. Never from other users' uploads.
 
 ## Review Focus
 
@@ -253,6 +262,61 @@ git commit -m "feat(benchmark): third arm, raw DesignNode without the harness; s
 
 ---
 
+### Task 2b: Judged pick between the harness's own variants, and loop evidence per case
+
+**Files:**
+- Create: `lib/verify/pick.ts`
+- Modify: `lib/engine/steps/verify.ts`, `lib/engine/types.ts` (`VerifyCheckpoint`), `lib/engine/pipeline.ts` (`buildRunResult` carries `v6Debug` and `pick`)
+- Modify: `scripts/benchmark-v2.ts` (save `${id}-harnessed.debug.json`; report columns)
+- Create: `scripts/variant-pick-proof.ts`, add `proof:variant-pick`
+
+**Interfaces:**
+- Consumes: `compare(a, b, ctx, complete?)` from `lib/verify/judge.ts`, `hasModelKeyFor("pairwiseJudge")` from `lib/ai/model-router.ts`, `tryRenderDesignTree(tree, viewport)`.
+- Produces:
+  - `pickBestVariant(args: { variants: Array<{ name: string; tree: DesignNode }>; prompt: string; references: Array<{ url: string; label?: string }>; viewportWidth: number; generatorModel: string; deadlineAtMs?: number; render?; judge? }): Promise<{ index: number; verdict: JudgeVerdict | null; reason: "judged" | "single" | "no-judge" | "no-render" | "deadline" }>`. With two or more variants, a judge key and at least 60 s left, it renders each and judges base against pushed; the winner moves to index 0. Ties keep the base.
+  - `VerifyCheckpoint` gains `pick?: { index: number; reason: string; confidence?: number }`; `buildRunResult` reorders `variants` so the pick is first and copies `v6Debug` (including `visualLoop`) into `result`.
+  - Benchmark records gain `loopRounds: number`, `loopStopped: string`, `pick: string`.
+
+- [ ] **Step 1: Write the failing proof**
+
+`scripts/variant-pick-proof.ts` with a mocked `render` (returns a 1×1 PNG and empty nodes) and a mocked `judge` that prefers the candidate whose id is `"pushed"`:
+
+```ts
+const picked = await pickBestVariant({ variants: [{ name: "base", tree: base }, { name: "pushed", tree: pushed }], prompt: "p", references: [], viewportWidth: 1440, generatorModel: "anthropic/claude-sonnet-4-6", render, judge });
+assert.equal(picked.index, 1); assert.equal(picked.reason, "judged");
+const single = await pickBestVariant({ variants: [{ name: "base", tree: base }], prompt: "p", references: [], viewportWidth: 1440, generatorModel: "anthropic/claude-sonnet-4-6", render, judge });
+assert.deepEqual([single.index, single.reason], [0, "single"]);
+const late = await pickBestVariant({ ...twoVariants, deadlineAtMs: Date.now() + 10_000 });
+assert.deepEqual([late.index, late.reason], [0, "deadline"]);
+const tie = await pickBestVariant({ ...twoVariants, judge: tieJudge });
+assert.equal(tie.index, 0, "ties keep the base");
+```
+
+- [ ] **Step 2: Run it to make sure it fails, implement `pickBestVariant`, run again**
+
+Run: `npx tsx scripts/variant-pick-proof.ts`
+Expected: FAIL with `Cannot find module`, then `variant-pick proof passed`
+
+- [ ] **Step 3: Call it from the engine verify step**
+
+For `generated.kind === "screen"` with ≥ 2 variants: render with `tryRenderDesignTree`, judge, reorder in the checkpoint, set `pick`. Extend `scripts/engine-pipeline-proof.ts`: with a mocked judge that prefers `pushed`, `result.variants[0].name === "pushed"` and `result.pick.reason === "judged"`.
+
+- [ ] **Step 4: Save the debug record per benchmark case and add the columns**
+
+`scripts/benchmark-v2.ts`: write `${id}-harnessed.debug.json` from `payload.v6Debug` and `payload.pick`; the per-case table gets `loop` (`<rounds>/<stopped>`) and `pick` columns. If `visualLoop` is missing on every case, the run prints `WARNING: visual loop v3 did not run (pairwise judge key?)`.
+
+- [ ] **Step 5: Live run, commit**
+
+Run: `npm run proof:variant-pick && npm run proof:engine-pipeline && npm run benchmark:v2 -- <test-copy-url>`
+Expected: every case has a `loop` cell with rounds ≥ 1 and a `pick` cell.
+
+```bash
+git add lib/verify/pick.ts lib/engine scripts/variant-pick-proof.ts scripts/engine-pipeline-proof.ts scripts/benchmark-v2.ts package.json benchmark-results
+git commit -m "feat(verify): judged pick between variants; loop rounds and pick recorded per benchmark case"
+```
+
+---
+
 ### Task 3: Content and media checks, media fallback, one content retry
 
 **Files:**
@@ -352,6 +416,57 @@ git commit -m "feat(verify): content and media checks; media fallback and one co
 
 ---
 
+### Task 3b: `chart` and `table` nodes (M3 4.4 and 4.8 pulled forward, declarative, not SVG escape hatches)
+
+**Files:**
+- Modify: `lib/canvas/design-node.ts` (`DesignNodeType`, `content.chart`, `content.table`)
+- Create: `lib/canvas/chart-svg.ts`, `lib/canvas/table-html.ts`
+- Modify: `lib/canvas/design-tree-validator.ts`, `lib/canvas/design-tree-prompt.ts` (schema section and the "5 types" mental model become 7), `lib/canvas/design-node-to-html.ts`, `app/canvas-v1/components/ComposeDocumentViewV6.tsx`, `app/canvas-v1/components/inspector/DesignNodeInspector.tsx`
+- Modify: `scripts/render-parity-proof.ts`, `scripts/design-node-taste-proof.ts`
+- Create: `scripts/chart-table-proof.ts`, add `proof:chart-table`
+
+**Interfaces:**
+- Produces:
+  - `DesignNodeType` gains `"chart" | "table"`.
+  - `content.chart?: { kind: "line" | "bar" | "area" | "donut"; series: Array<{ name: string; values: number[]; color?: string }>; labels?: string[]; valueFormat?: "number" | "currency" | "percent" }` (at most 4 series, 60 points each).
+  - `content.table?: { columns: Array<{ key: string; label: string; align?: "left" | "right"; width?: number }>; rows: Array<Record<string, string | number>>; status?: { key: string; map: Record<string, "success" | "warning" | "danger" | "info"> } }` (at most 8 columns, 50 rows).
+  - `renderChartSvg(chart: ChartContent, box: { width: number; height: number }, palette: { accent: string; text: string; textMuted: string; border: string }): string` in `chart-svg.ts`: deterministic inline SVG, no fonts beyond the node's, no randomness. `renderTableHtml(table: TableContent, style: DesignNodeStyle, palette): string` in `table-html.ts`: semantic `<table>` with `data-node-id` on the table element only.
+  - Validator: a `chart` without `content.chart` or over the caps fails with reason `"chart: <field>"`; same for `table`. Normalization clamps nothing silently.
+  - Prompt: the schema section lists both types with one compact example each, and the app frame (`buildFrameForArchetype` for app archetypes) says "Use `table` for lists of records and `chart` for trends; never draw charts out of frames."
+  - Canvas and HTML export both render the SVG string for `chart` and the table HTML for `table`; the inspector shows a read-only summary (series count, rows) plus the normal style sections. Editing the data lives in 4.8, not here.
+
+- [ ] **Step 1: Write the failing proof**
+
+`scripts/chart-table-proof.ts`: a fixture tree with one `chart` (two series, 12 points) and one `table` (5 columns, 6 rows, a status column). Assert the validator accepts it; a chart with 5 series is rejected with `/chart: series/`; `renderChartSvg` output is byte-identical across two calls and contains `<svg` and exactly 2 `<path` or `<rect` groups; `renderTableHtml` contains 6 `<tr` in `<tbody>`; `designNodeToHtml(tree)` contains both; `tryRenderDesignTree(tree)` (skip without Chromium) returns a box for both nodes with height > 0.
+
+- [ ] **Step 2: Run it to make sure it fails, implement the types, validator and renderers, run again**
+
+Run: `npx tsx scripts/chart-table-proof.ts`
+Expected: FAIL on type errors, then `chart-table proof passed`
+
+- [ ] **Step 3: Extend `proof:render-parity` with the fixture**
+
+Run: `npm run proof:render-parity`
+Expected: canvas-equivalent HTML and the server render stay within the pixel-diff threshold on the chart and table fixture.
+
+- [ ] **Step 4: Teach the prompt and the validator proofs**
+
+Update the schema and mental-model text, then run `npm run proof:design-node-taste && npm run proof:app-ui-capability` to show app prompts mention `table` and `chart` and the validator proof still passes.
+
+- [ ] **Step 5: Live re-run the dense cases, then everything**
+
+Run: `npm run benchmark:v2 -- <test-copy-url> --cases DD-1,DD-2,DD-3,SM-2,CC-2 --merge benchmark-results/v2-<task-3-date>/report.json`
+Expected: `DD-*-harnessed.jpg` show a drawn chart and a real table, no empty gray boxes.
+
+- [ ] **Step 6: Commit**
+
+```bash
+git add lib/canvas app/canvas-v1 scripts/chart-table-proof.ts scripts/render-parity-proof.ts scripts/design-node-taste-proof.ts package.json benchmark-results
+git commit -m "feat(design-node): chart and table nodes rendered on canvas, server and export"
+```
+
+---
+
 ### Task 4: Prompt-only runs stop defaulting to the Studio OS kit
 
 **Files:**
@@ -418,6 +533,55 @@ git commit -m "feat(generation): prompt-only runs choose a domain palette instea
 
 ---
 
+### Task 4b: Auto-references from the curated inspiration library
+
+**Files:**
+- Modify: `convex/schema.ts` (`inspirationImages.embedding` with a `vectorIndex("by_embedding", { vectorField: "embedding", dimensions: <what generateEmbedding returns>, filterFields: ["curationStatus"] })`)
+- Create: `convex/inspirationSearch.ts` (`searchForBrief` action, service secret), `convex/inspirationEmbed.ts` (backfill action)
+- Modify: `lib/engine/types.ts` (`EngineInput.autoReferences?: boolean`, `ResolvedAsset.origin: "user" | "library"`), `lib/engine/deps.ts` (`findLibraryReferences`), `lib/engine/steps/resolveAssets.ts`, `lib/engine/request.ts`
+- Modify: `lib/intent/brief.ts` (`constraints` gets "References picked from the library: <titles>"), `app/canvas-v1/components/intent/IntentCard.tsx` (row "From the library")
+- Modify: `scripts/benchmark-v2.ts` (column `refs: user|library|none`), `scripts/engine-pipeline-proof.ts`
+- Create: `scripts/auto-references-proof.ts`, add `proof:auto-references`
+
+**Interfaces:**
+- Consumes: `generateEmbedding(text)` and `buildEmbeddingText(fields)` (`lib/ai/embeddings.ts`), `inspirationImages` rows (`imageUrl`, `title`, `tags`, `colors`, `mood`, `style`, `curationStatus`, `scoreOverall`).
+- Produces:
+  - `searchForBrief(args: { serviceSecret: string; text: string; outputType: string; limit: number }): Promise<Array<{ id: string; imageUrl: string; title?: string; mood?: string; score: number }>>`: embeds `text`, vector-searches approved rows, returns the top `limit` after dropping any two whose `mood` differ from the brief's tone words (reuse `detectPromptToneConflict` lexicon from Task 5; Task 4b runs after Task 5 lands or inlines the lexicon). Deterministic for the same inputs.
+  - `EngineDeps.findLibraryReferences(args: { prompt: string; outputType?: string; limit: number }): Promise<EngineReference[]>`; the Convex implementation calls `searchForBrief`; the memory implementation returns `[]`.
+  - `resolveAssets`: when `input.references` is empty and `input.autoReferences !== false`, call `findLibraryReferences({ prompt, limit: 3 })`; each becomes a `ResolvedAsset` with `weight: "default"`, `origin: "library"`, `annotation: "library"`. Progress detail: `"3 reference(s) from the library"`.
+  - `parseEngineInput` reads `autoReferences` (default true). The editor sends `autoReferences: true`; the benchmark sends it as the case says (`noReference` cases send true, so "no user reference" is what the arm means from now on; a `--no-library` flag sends false for the ablation).
+
+- [ ] **Step 1: Write the failing proof**
+
+`scripts/auto-references-proof.ts` runs the pipeline with the memory store and a mocked `findLibraryReferences` returning 3 assets. Assert: `checkpoints.resolveAssets.assets` has 3 with `origin: "library"`; `checkpoints.buildBrief.brief.constraints` includes "References picked from the library"; with `autoReferences: false` the assets are `[]`; with one user reference the library is not consulted (mock throws if called).
+
+- [ ] **Step 2: Run it to make sure it fails, implement, run again**
+
+Run: `npx tsx scripts/auto-references-proof.ts`
+Expected: FAIL, then `auto-references proof passed`
+
+- [ ] **Step 3: Backfill embeddings**
+
+`convex/inspirationEmbed.ts` `backfill` action embeds approved rows without `embedding` in batches of 50 using `buildEmbeddingText({ title, tags, colors, mood, style })`. Human step: Nick runs it once against dev (`npx convex run inspirationEmbed:backfill`) and tells you the count. Assert in the PR description: count embedded, count approved.
+
+- [ ] **Step 4: Intent Card and benchmark column**
+
+The Intent Card shows "From the library: <3 titles>" as a row, not a question. Benchmark records carry `refs`.
+
+- [ ] **Step 5: Live run twice: with the library and the ablation**
+
+Run: `npm run benchmark:v2 -- <test-copy-url>` then `npm run benchmark:v2 -- <test-copy-url> --no-library --cases <noReference ids>`
+Expected: the report shows the no-user-reference cases with and without the library side by side.
+
+- [ ] **Step 6: Commit**
+
+```bash
+git add convex lib/engine lib/intent/brief.ts app/canvas-v1/components/intent/IntentCard.tsx scripts/auto-references-proof.ts scripts/engine-pipeline-proof.ts scripts/benchmark-v2.ts package.json benchmark-results
+git commit -m "feat(engine): auto-references from the curated library when the user gives none"
+```
+
+---
+
 ### Task 5: The brief wins tone conflicts with references
 
 **Files:**
@@ -464,6 +628,48 @@ git commit -m "feat(intent): the brief wins tone conflicts; references keep layo
 
 ---
 
+### Task 5b: A content plan before layout
+
+**Files:**
+- Modify: `lib/engine/types.ts` (`ENGINE_STEPS` gains `"planContent"` between `compileTaste` and `generate`; `ContentPlanCheckpoint`; `EngineCheckpoints.planContent`)
+- Create: `lib/engine/steps/planContent.ts`, `lib/content/plan.ts`
+- Modify: `lib/engine/pipeline.ts` (`STEPS`), `lib/engine/steps/generate.ts` (pass `contentPlan`), `lib/canvas/generate-design-core.ts` and `generate-screen-set-core.ts` (`contentPlan?` input), `lib/canvas/design-tree-prompt.ts` (suffix `## Content Plan`)
+- Modify: `lib/ai/model-router.ts` (`MODEL_ROUTES.plan`, default Haiku 5.5, env `MODEL_ROUTE_PLAN`)
+- Modify: `scripts/engine-pipeline-proof.ts`, `scripts/model-routes-proof.ts`
+- Create: `scripts/content-plan-proof.ts`, add `proof:content-plan`
+
+**Interfaces:**
+- Produces:
+  - `type ContentPlan = { sections: Array<{ name: string; purpose: string; copy: { headline?: string; body?: string; cta?: string }; data?: { kind: "list" | "table" | "metrics" | "chart"; rows?: Array<Record<string, string | number>>; metrics?: Array<{ label: string; value: string; delta?: string }>; series?: Array<{ name: string; values: number[] }> } }>; voice: string; mustInclude: string[] }`.
+  - `planContent(args: { prompt: string; outputType: string; breakpoint: "desktop" | "mobile"; goal: string; tone?: string; complete: (system: string, user: string) => Promise<string> }): Promise<ContentPlan>` in `lib/content/plan.ts`. Prompt rule copied into the system text: "Write real content, not placeholders: names, amounts, dates, plausible numbers. No lorem ipsum. Every item the brief names becomes a section or a row." Output is parsed and clamped: at most 12 sections, 20 rows, 6 metrics.
+  - The engine step stores the plan; `generate` passes it; the prompt suffix renders it as `## Content Plan` with one line per section and the data inline as compact JSON, before `## Design Tokens`.
+  - On a model failure the step returns `{ plan: null, error }` and generation proceeds without a plan (the plan is an aid, never a blocker).
+
+- [ ] **Step 1: Write the failing proof**
+
+`scripts/content-plan-proof.ts` with a mocked `complete` returning a 4-section plan for the checkout prompt. Assert the parsed plan has 4 sections, the cart section has 3 rows, and `buildDesignTreePromptParts(..., { contentPlan })` suffix contains `## Content Plan` and the row's product name. A malformed answer yields `plan: null`.
+
+- [ ] **Step 2: Run it to make sure it fails, implement, run again**
+
+Run: `npx tsx scripts/content-plan-proof.ts`
+Expected: FAIL, then `content-plan proof passed`
+
+- [ ] **Step 3: Register the step and prove resume across the contract change**
+
+`scripts/engine-pipeline-proof.ts`: a run record saved with the six old steps done resumes by executing only `planContent`, `generate`, `verify`, `persist`. `npm run proof:model-routes` shows the `plan` route resolves.
+
+- [ ] **Step 4: Live run, commit**
+
+Run: `npm run benchmark:v2 -- <test-copy-url>`
+Expected: SM-2's harnessed screen now has three plans, a comparison table and an FAQ; CC-1 has cart rows with product names and prices.
+
+```bash
+git add lib/engine lib/content lib/canvas lib/ai/model-router.ts scripts/content-plan-proof.ts scripts/engine-pipeline-proof.ts scripts/model-routes-proof.ts package.json benchmark-results
+git commit -m "feat(engine): a content plan step before layout; real copy and data in every section"
+```
+
+---
+
 ### Task 6: File the judged pairs and calibrate the judge
 
 **Files:**
@@ -504,6 +710,53 @@ git commit -m "feat(evals): file benchmark pairs from a committed run; record ju
 
 ---
 
+### Task 6b: Thirty cases, two seeds, a pass gate, cost columns, and a completeness criterion
+
+**Files:**
+- Modify: `benchmark-sets.v2.json` (to 30 cases: 4 per category for the six categories, plus 3 conflicting-reference and 3 adverse-state), `benchmark-refs/` (Nick curates for the new cases)
+- Modify: `lib/benchmark/v2-stats.ts` (`passesGate`, seeds), `scripts/benchmark-v2.ts` (`--seeds 2`, cost and latency columns), `scripts/benchmark-v2-proof.ts`
+- Modify: `lib/verify/judge.ts` (`JUDGE_RUBRIC` gains `"completeness"`; archetype weights), `scripts/judge-contract-proof.ts`
+- Modify: `app/api/benchmark/raw/route.ts` (return `usage` and `costUsd` from the traced call), `app/api/engine/runs/[id]/route.ts` (sum `modelCalls.costUsd` and latency for the run into `result.cost`)
+- Modify: `docs/VERIFY.md` (gate text)
+
+**Interfaces:**
+- Produces:
+  - `V2CaseResult` gains `seed: number`, `costUsd?: { a: number; b: number }`, `latencyMs?: { a: number; b: number }`.
+  - `passesGate(report: V2Report, agreement: { agreement: number; kappa: number } | null): { pass: boolean; reasons: string[] }`: pass when `n >= 30`, `winRate >= 0.6`, `ci95[0] > 0.5`, and agreement at or above the VERIFY.md threshold; every failed condition is a reason.
+  - `--seeds N` runs each case N times for the `harness-vs-html` pairing only (journal key `caseId + pairing + seed`); the other pairings run once.
+  - `JUDGE_RUBRIC = ["intent", "completeness", "craft", "hierarchy", "originality"]`; the system prompt defines completeness as "every element the brief names is present and usable". The winner is still the model's call; scores stay informational. For app output types the prompt says "weight completeness and craft above originality".
+  - Report tables gain `cost (a / b)` and `latency (a / b)` columns and a footer `Gate: PASS|FAIL (<reasons>)`.
+
+- [ ] **Step 1: Write the failing proofs**
+
+`scripts/benchmark-v2-proof.ts`: `passesGate` on 29 cases fails with reason `n < 30`; on 30 cases at 0.7 with CI floor 0.52 and agreement `{ 0.75, 0.45 }` passes; with agreement `null` fails with reason `judge agreement missing`. `scripts/judge-contract-proof.ts`: the parsed sample has five criteria and rejects a four-criterion answer.
+
+- [ ] **Step 2: Run them to make sure they fail, implement, run again**
+
+Run: `npm run proof:benchmark-v2 && npm run proof:judge-contract`
+Expected: PASS
+
+- [ ] **Step 3: Extend the case set to 30 and validate**
+
+Run: `npm run proof:benchmark-v2`
+Expected: the Task 1 validation accepts all 30.
+
+- [ ] **Step 4: Cost and latency**
+
+The raw route returns `usage` and `costUsd` from `tracedCompletion`; the run route sums the run's `modelCalls`. `scripts/benchmark-v2.ts` fills the columns. Dry run shows the columns with zeros.
+
+- [ ] **Step 5: Live run with seeds, commit**
+
+Run: `npm run benchmark:v2 -- <test-copy-url> --seeds 2 --workers 2`
+Expected: 60 headline comparisons, 30 each for the other two pairings, a gate line, cost per arm.
+
+```bash
+git add benchmark-sets.v2.json benchmark-refs lib/benchmark lib/verify/judge.ts scripts app/api/benchmark/raw/route.ts "app/api/engine/runs/[id]/route.ts" docs/VERIFY.md package.json benchmark-results
+git commit -m "feat(benchmark): 30 cases, seeds, a pass gate, cost and latency per arm, completeness in the rubric"
+```
+
+---
+
 ### Task 7: Re-measure, publish, and hand off
 
 **Files:**
@@ -515,9 +768,9 @@ git commit -m "feat(evals): file benchmark pairs from a committed run; record ju
 Run: `npm run benchmark:v2 -- <test-copy-url> --workers 2`
 Expected: three tables; every case has three pairings; no `error` rows (rerun any with `--cases` and `--merge`).
 
-- [ ] **Step 2: Read the three numbers against each other**
+- [ ] **Step 2: Read the numbers against each other and against the gate**
 
-Write one paragraph in `report.md` under the tables answering: does the harness beat raw DesignNode (harness value), does raw DesignNode lose to raw HTML (format cost), and which categories carry each. If `harness-vs-tree` is under 50 %, the taste and directive layers are the problem and the next plan is tuning. If `tree-vs-html` is under 50 % while `harness-vs-tree` is over, the next plan is M3 primitives (icons, charts, tables).
+Write one paragraph in `report.md` under the tables answering: does the gate pass; does the harness beat raw DesignNode (harness value); does raw DesignNode lose to raw HTML (format cost); what the library ablation shows on no-user-reference cases; what each arm costs. If `harness-vs-tree` is under 50 %, the taste, plan and directive layers are the problem and the next plan is tuning. If `tree-vs-html` is still under 50 % after Task 3b, the next plan is the rest of M3's primitives (icons, components). If the gate passes, the next plan is the companion spec: design files in the repo and one-command agent connect.
 
 - [ ] **Step 3: Update the AGENTS.md lesson with the real numbers, whatever they are**
 

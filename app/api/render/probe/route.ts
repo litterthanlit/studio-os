@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { guardRequest } from "@/lib/security/api-guard";
 import { renderDesignTree } from "@/lib/render/render";
 import type { DesignNode } from "@/lib/canvas/design-node";
+import { modelFor } from "@/lib/ai/model-router";
+import { compare } from "@/lib/verify/judge";
 
 export const maxDuration = 60;
 
@@ -28,6 +30,13 @@ const PROBE_TREE: DesignNode = {
   ],
 };
 
+const BROKEN_PROBE_TREE: DesignNode = {
+  ...PROBE_TREE,
+  id: "probe-broken",
+  style: { ...PROBE_TREE.style, gap: 0, padding: { top: 6, right: 6, bottom: 6, left: 6 } },
+  children: PROBE_TREE.children!.map((child) => ({ ...child, style: { ...child.style, foreground: "#E4E4E4" } })),
+};
+
 /** Signed-in health check for server-side rendering: renders a fixture and reports the exact failure. */
 export async function GET(req: NextRequest) {
   const guarded = await guardRequest(req, { requireAuth: true });
@@ -49,6 +58,20 @@ export async function GET(req: NextRequest) {
     const failures = settled.flatMap((entry) => (entry.status === "rejected" ? [String(entry.reason?.message ?? entry.reason)] : []));
     if (failures.length > 0) throw new Error(`${failures.length}/${concurrency} renders failed: ${failures[0]}`);
     const result = (settled[0] as PromiseFulfilledResult<Awaited<ReturnType<typeof renderDesignTree>>>).value;
+    // ?judge=1: the pairwise judge compares the probe with a broken copy (low contrast, cramped).
+    const judge =
+      req.nextUrl.searchParams.get("judge") === "1"
+        ? await (async () => {
+            const broken = await renderDesignTree(BROKEN_PROBE_TREE, { width: 1440, height: 400 });
+            const judgeStarted = Date.now();
+            const verdict = await compare(
+              { id: "probe", image: result.png },
+              { id: "broken", image: broken.png },
+              { prompt: "A clean editorial heading block", generatorModel: modelFor("generate") },
+            );
+            return { ...verdict, ms: Date.now() - judgeStarted };
+          })()
+        : undefined;
     const includeImage = req.nextUrl.searchParams.get("image") === "1";
     return NextResponse.json({
       ok: true,
@@ -58,6 +81,7 @@ export async function GET(req: NextRequest) {
       fonts: result.fonts,
       pngBytes: Math.round((result.png.length - "data:image/png;base64,".length) * 0.75),
       nodes: Object.keys(result.nodes).length,
+      ...(judge ? { judge } : {}),
       ...(includeImage ? { dataUrl: result.png } : {}),
     });
   } catch (error) {

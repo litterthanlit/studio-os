@@ -20,10 +20,7 @@ import {
   googleFontHref,
   primaryFontFamily,
 } from "../lib/canvas/font-links";
-import {
-  buildScreenshotDocument,
-  renderDesignNodeScreenshot,
-} from "../lib/canvas/design-node-screenshot";
+import { buildRenderDocument, tryRenderDesignTree } from "../lib/render/render";
 
 const SERIF_DISPLAY = "Playfair Display";
 
@@ -86,7 +83,7 @@ function checkCollection() {
   assert.equal(bySource["Bespoke Serif"]!.source, "fontshare");
   assert.match(bySource["Bespoke Serif"]!.href, /api\.fontshare\.com\/v2\/css\?f\[\]=bespoke-serif@/);
 
-  const screenshotDoc = buildScreenshotDocument(sampleTree);
+  const screenshotDoc = buildRenderDocument(sampleTree);
   assert.ok(!screenshotDoc.includes("Geist+Sans"), "screenshot wrapper must not request `Geist Sans` (HTTP 400)");
   assert.match(screenshotDoc, /fonts\.googleapis\.com\/css2\?family=Geist:wght@/, "screenshot wrapper loads the Geist base font");
   assert.ok(screenshotDoc.includes("Playfair+Display"), "screenshot wrapper links the design serif");
@@ -134,8 +131,14 @@ function fontCdnReachable(): boolean {
 
 function ensureLocalChromium() {
   if (process.env.PUPPETEER_EXECUTABLE_PATH) return;
-  const playwrightChrome = "/opt/pw-browsers/chromium-1194/chrome-linux/chrome";
-  if (existsSync(playwrightChrome)) process.env.PUPPETEER_EXECUTABLE_PATH = playwrightChrome;
+  try {
+    const playwrightChrome = execFileSync(process.execPath, ["-p", "require('playwright').chromium.executablePath()"], {
+      encoding: "utf8",
+    }).trim();
+    if (existsSync(playwrightChrome)) process.env.PUPPETEER_EXECUTABLE_PATH = playwrightChrome;
+  } catch {
+    // no Playwright browser here; the renderer falls back to system Chrome
+  }
 }
 
 async function checkScreenshotFonts() {
@@ -150,12 +153,12 @@ async function checkScreenshotFonts() {
   ensureLocalChromium();
 
   // Desktop artboard width, as threaded from the visual refine loop.
-  const result = await renderDesignNodeScreenshot(sampleTree, { width: 1440 });
+  const result = await tryRenderDesignTree(sampleTree, { width: 1440 });
   if (!result) {
     console.log("[proof] SKIP screenshot font check (no Chromium available)");
     return;
   }
-  assert.match(result.dataUrl, /^data:image\/png;base64,/);
+  assert.match(result.png, /^data:image\/png;base64,/);
   const serif = result.fonts.find((f) => f.family === SERIF_DISPLAY);
   assert.ok(serif, "screenshot reports the serif display font");
   assert.equal(serif.loaded, true, `${SERIF_DISPLAY} must pass document.fonts.check in the screenshot page`);

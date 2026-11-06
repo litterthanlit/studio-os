@@ -1,0 +1,257 @@
+/**
+ * Proof gate 2.1 — the renderer matches the canvas.
+ *
+ * For three fixtures (editorial hero, app dashboard, mobile form), render the tree two ways
+ * in the same headless Chromium:
+ *   A. `renderDesignTree` (export HTML: what the checks, judge and visual loop see)
+ *   B. the canvas renderer (`ComposeDocumentViewV6`, server-rendered, non-interactive)
+ * and require per-node boxes within 2 px and at most 2% of pixels differing.
+ * Also: boxes come back for every node, a second render is a cache hit, and two uncached
+ * renders are pixel-identical (determinism).
+ *
+ * Skips cleanly without Chromium (set PUPPETEER_EXECUTABLE_PATH, or install Playwright's).
+ *
+ * Run: npm run proof:render-parity
+ */
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import sharp from "sharp";
+import type { DesignNode } from "../lib/canvas/design-node";
+import { walkDesignTree } from "../lib/canvas/design-node";
+import { collectDesignFontFamilies, designFontLinkTags } from "../lib/canvas/font-links";
+import { ComposeDocumentViewV6 } from "../app/canvas-v1/components/ComposeDocumentViewV6";
+import { renderDesignTree, renderDocument, type DocumentRender } from "../lib/render/render";
+
+const BOX_TOLERANCE_PX = 2;
+const MAX_DIFF_PIXEL_SHARE = 0.02;
+/** A pixel differs when any channel differs by more than this (anti-aliasing stays under it). */
+const CHANNEL_TOLERANCE = 48;
+
+const pad = (all: number) => ({ top: all, right: all, bottom: all, left: all });
+
+const editorialHero: DesignNode = {
+  id: "hero",
+  type: "frame",
+  name: "Hero",
+  style: { display: "flex", flexDirection: "column", gap: 24, padding: pad(96), background: "#F4F1EA", width: 1440 },
+  children: [
+    { id: "kicker", type: "text", name: "Kicker", style: { fontFamily: "IBM Plex Mono", fontSize: 12, letterSpacing: 1, foreground: "#6B6B6B" }, content: { text: "INDEPENDENT ARCHITECTURE" } },
+    { id: "headline", type: "text", name: "Headline", style: { fontFamily: "Instrument Serif", fontSize: 96, lineHeight: 1, foreground: "#1A1A1A", maxWidth: 880 }, content: { text: "Space made with intention." } },
+    { id: "lede", type: "text", name: "Lede", style: { fontFamily: "Geist", fontSize: 18, lineHeight: 1.5, foreground: "#4A4A4A", maxWidth: 560 }, content: { text: "We design homes, studios and civic spaces for people who value quiet and craft." } },
+    {
+      id: "actions",
+      type: "frame",
+      name: "Actions",
+      style: { display: "flex", flexDirection: "row", gap: 12, alignItems: "center" },
+      children: [
+        { id: "cta", type: "button", name: "CTA", style: { background: "#1A1A1A", foreground: "#FFFFFF", padding: { top: 14, right: 22, bottom: 14, left: 22 }, borderRadius: 4, fontFamily: "Geist", fontSize: 15 }, content: { text: "See the work" } },
+        { id: "link", type: "text", name: "Link", style: { fontFamily: "Geist", fontSize: 15, foreground: "#1A1A1A", textDecoration: "underline" }, content: { text: "Studio notes" } },
+      ],
+    },
+    { id: "rule", type: "divider", name: "Rule", style: { borderColor: "#D9D4C7", borderWidth: 1 } },
+  ],
+};
+
+const statCard = (id: string, label: string, value: string): DesignNode => ({
+  id,
+  type: "frame",
+  name: label,
+  style: { display: "flex", flexDirection: "column", gap: 6, padding: pad(20), background: "#FFFFFF", borderColor: "#E5E5E0", borderWidth: 1, borderRadius: 6 },
+  children: [
+    { id: `${id}-label`, type: "text", name: "Label", style: { fontFamily: "Inter", fontSize: 12, foreground: "#6B6B6B" }, content: { text: label } },
+    { id: `${id}-value`, type: "text", name: "Value", style: { fontFamily: "Inter", fontSize: 28, fontWeight: 600, foreground: "#1A1A1A" }, content: { text: value } },
+  ],
+});
+
+const appDashboard: DesignNode = {
+  id: "dashboard",
+  type: "frame",
+  name: "Dashboard",
+  style: { display: "flex", flexDirection: "column", gap: 24, padding: pad(32), background: "#FAFAF8", width: 1440 },
+  children: [
+    { id: "title", type: "text", name: "Title", style: { fontFamily: "Inter", fontSize: 24, fontWeight: 600, foreground: "#1A1A1A" }, content: { text: "Billing" } },
+    {
+      id: "stats",
+      type: "frame",
+      name: "Stats",
+      style: { display: "grid", gridTemplate: "repeat(3, 1fr)", gap: 16 },
+      children: [statCard("mrr", "Monthly revenue", "$48,210"), statCard("seats", "Active seats", "1,284"), statCard("churn", "Churn", "1.8%")],
+    },
+    {
+      id: "table",
+      type: "frame",
+      name: "Invoices",
+      style: { display: "flex", flexDirection: "column", background: "#FFFFFF", borderColor: "#E5E5E0", borderWidth: 1, borderRadius: 6 },
+      children: ["Oct", "Sep", "Aug"].map((month) => ({
+        id: `row-${month}`,
+        type: "frame" as const,
+        name: `Row ${month}`,
+        style: { display: "flex" as const, flexDirection: "row" as const, justifyContent: "space-between" as const, padding: { top: 14, right: 20, bottom: 14, left: 20 } },
+        children: [
+          { id: `row-${month}-name`, type: "text" as const, name: "Invoice", style: { fontFamily: "Inter", fontSize: 14, foreground: "#1A1A1A" }, content: { text: `${month} 2026 invoice` } },
+          { id: `row-${month}-amount`, type: "text" as const, name: "Amount", style: { fontFamily: "Inter", fontSize: 14, foreground: "#1A1A1A" }, content: { text: "$4,120.00" } },
+        ],
+      })),
+    },
+  ],
+};
+
+const mobileForm: DesignNode = {
+  id: "signup",
+  type: "frame",
+  name: "Sign up",
+  style: { display: "flex", flexDirection: "column", gap: 16, padding: pad(24), background: "#FFFFFF", width: 375 },
+  children: [
+    { id: "form-title", type: "text", name: "Title", style: { fontFamily: "DM Sans", fontSize: 28, fontWeight: 700, foreground: "#111111" }, content: { text: "Create your account" } },
+    ...["Name", "Email"].map((label) => ({
+      id: `field-${label.toLowerCase()}`,
+      type: "frame" as const,
+      name: label,
+      style: { display: "flex" as const, flexDirection: "column" as const, gap: 6 },
+      children: [
+        { id: `field-${label.toLowerCase()}-label`, type: "text" as const, name: "Label", style: { fontFamily: "DM Sans", fontSize: 13, foreground: "#555555" }, content: { text: label } },
+        { id: `field-${label.toLowerCase()}-box`, type: "frame" as const, name: "Input", style: { height: 44, borderColor: "#D0D0D0", borderWidth: 1, borderRadius: 6, background: "#FAFAFA" } },
+      ],
+    })),
+    { id: "submit", type: "button", name: "Submit", style: { background: "#4B57DB", foreground: "#FFFFFF", padding: { top: 14, right: 16, bottom: 14, left: 16 }, borderRadius: 6, fontFamily: "DM Sans", fontSize: 16 }, content: { text: "Continue" } },
+  ],
+};
+
+const FIXTURES: { name: string; tree: DesignNode; width: number }[] = [
+  { name: "editorial hero", tree: editorialHero, width: 1440 },
+  { name: "app dashboard", tree: appDashboard, width: 1440 },
+  { name: "mobile form", tree: mobileForm, width: 375 },
+];
+
+/** The canvas renderer's markup for a tree, in the same page shell the renderer uses. */
+function canvasDocument(tree: DesignNode): string {
+  const markup = renderToStaticMarkup(React.createElement(ComposeDocumentViewV6, { tree, interactive: false }));
+  return `<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+${designFontLinkTags(tree, ["Geist"])}
+<style>html, body { margin: 0; padding: 0; background: #FAFAF8; } body { font-family: "Geist", system-ui, sans-serif; }
+*, *::before, *::after { animation: none !important; transition: none !important; caret-color: transparent !important; }</style>
+</head><body>${markup}</body></html>`;
+}
+
+async function pixels(dataUrl: string) {
+  const { data, info } = await sharp(Buffer.from(dataUrl.split(",")[1]!, "base64")).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  return { data, width: info.width, height: info.height };
+}
+
+async function diffShare(a: string, b: string): Promise<{ share: number; sizeA: string; sizeB: string }> {
+  const [pa, pb] = await Promise.all([pixels(a), pixels(b)]);
+  const width = Math.min(pa.width, pb.width);
+  const height = Math.min(pa.height, pb.height);
+  let differing = 0;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const ia = (y * pa.width + x) * 4;
+      const ib = (y * pb.width + x) * 4;
+      if (
+        Math.abs(pa.data[ia]! - pb.data[ib]!) > CHANNEL_TOLERANCE ||
+        Math.abs(pa.data[ia + 1]! - pb.data[ib + 1]!) > CHANNEL_TOLERANCE ||
+        Math.abs(pa.data[ia + 2]! - pb.data[ib + 2]!) > CHANNEL_TOLERANCE
+      ) differing++;
+    }
+  }
+  // Area outside the overlap counts as differing: a size mismatch is a parity failure.
+  const union = Math.max(pa.width, pb.width) * Math.max(pa.height, pb.height);
+  return { share: (differing + union - width * height) / union, sizeA: `${pa.width}x${pa.height}`, sizeB: `${pb.width}x${pb.height}` };
+}
+
+function boxMismatches(tree: DesignNode, a: DocumentRender, b: DocumentRender): string[] {
+  const rootA = a.nodes[tree.id]!.box;
+  const rootB = b.nodes[tree.id]!.box;
+  const mismatches: string[] = [];
+  walkDesignTree(tree, (node) => {
+    const boxA = a.nodes[node.id]?.box;
+    const boxB = b.nodes[node.id]?.box;
+    if (!boxA || !boxB) {
+      mismatches.push(`${node.id}: missing in ${boxA ? "canvas" : "renderer"}`);
+      return;
+    }
+    const deltas = [boxA.x - rootA.x - (boxB.x - rootB.x), boxA.y - rootA.y - (boxB.y - rootB.y), boxA.width - boxB.width, boxA.height - boxB.height];
+    if (deltas.some((delta) => Math.abs(delta) > BOX_TOLERANCE_PX)) {
+      mismatches.push(`${node.id}: renderer ${JSON.stringify(boxA)} vs canvas ${JSON.stringify(boxB)}`);
+    }
+  });
+  return mismatches;
+}
+
+function chromiumAvailable(): boolean {
+  if (process.env.PUPPETEER_EXECUTABLE_PATH) return true;
+  try {
+    const path = execFileSync(process.execPath, ["-p", "require('playwright').chromium.executablePath()"], { encoding: "utf8" }).trim();
+    if (existsSync(path)) {
+      process.env.PUPPETEER_EXECUTABLE_PATH = path;
+      return true;
+    }
+  } catch {
+    // no Playwright browser
+  }
+  return ["/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser"].some(existsSync);
+}
+
+async function main() {
+  if (process.env.STUDIO_OS_DISABLE_SCREENSHOT === "true" || !chromiumAvailable()) {
+    console.log("[proof] SKIP render parity (no Chromium)");
+    return;
+  }
+
+  for (const fixture of FIXTURES) {
+    const viewport = { width: fixture.width, height: 720 };
+    const rendered = await renderDesignTree(fixture.tree, viewport);
+    let nodeCount = 0;
+    walkDesignTree(fixture.tree, (node) => {
+      nodeCount++;
+      assert.ok(rendered.nodes[node.id], `${fixture.name}: renderer returns a box for ${node.id}`);
+    });
+
+    const canvas = await renderDocument({
+      html: canvasDocument(fixture.tree),
+      fontFamilies: collectDesignFontFamilies(fixture.tree),
+      viewport,
+      clipSelector: `[data-node-id="${fixture.tree.id}"]`,
+    });
+    const rendererClip = await renderDocument({
+      html: (await import("../lib/render/render")).buildRenderDocument(fixture.tree),
+      fontFamilies: collectDesignFontFamilies(fixture.tree),
+      viewport,
+      clipSelector: `[data-node-id="${fixture.tree.id}"]`,
+    });
+
+    const mismatches = boxMismatches(fixture.tree, rendered, canvas);
+    assert.deepEqual(mismatches, [], `${fixture.name}: node boxes within ${BOX_TOLERANCE_PX}px of the canvas`);
+    const diff = await diffShare(rendererClip.png, canvas.png);
+    assert.ok(
+      diff.share <= MAX_DIFF_PIXEL_SHARE,
+      `${fixture.name}: ${(diff.share * 100).toFixed(2)}% of pixels differ from the canvas (renderer ${diff.sizeA}, canvas ${diff.sizeB}; max ${MAX_DIFF_PIXEL_SHARE * 100}%)`,
+    );
+    const unloaded = rendered.fonts.filter((font) => !font.loaded).map((font) => font.family);
+    console.log(
+      `[proof] ${fixture.name}: ${nodeCount} node boxes match the canvas; ${(diff.share * 100).toFixed(2)}% pixels differ; ${rendered.ms} ms${unloaded.length ? `; fonts not loaded: ${unloaded.join(", ")}` : ""}`,
+    );
+  }
+
+  const first = await renderDesignTree(appDashboard, { width: 1440, height: 720 });
+  const again = await renderDesignTree(structuredClone(appDashboard), { width: 1440, height: 720 });
+  assert.equal(again, first, "same tree + viewport is a cache hit");
+  const uncached = await renderDocument({
+    html: (await import("../lib/render/render")).buildRenderDocument(appDashboard),
+    fontFamilies: collectDesignFontFamilies(appDashboard),
+    viewport: { width: 1440, height: 720 },
+  });
+  assert.equal((await diffShare(first.png, uncached.png)).share, 0, "two renders of one tree are pixel-identical");
+  console.log("[proof] cache hit on the same (tree, viewport); two uncached renders are pixel-identical");
+
+  console.log("render-parity proof passed");
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});

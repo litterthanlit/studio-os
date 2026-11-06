@@ -11,8 +11,9 @@ import { openPreview, signInAsLocalUser } from "./session";
 import type { QaFlow } from "./types";
 import { renderProbe } from "./flows/render-probe";
 import { generate } from "./flows/generate";
+import { exportZip } from "./flows/export";
 
-const FLOWS: QaFlow[] = [renderProbe, generate];
+const FLOWS: QaFlow[] = [renderProbe, generate, exportZip];
 
 async function main() {
   const [baseUrl, ...requested] = process.argv.slice(2);

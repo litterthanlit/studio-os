@@ -59,7 +59,9 @@
     "qa:launch-benchmark": "npx tsx scripts/launch-benchmark-preflight.ts",
     "qa:launch-benchmark:strict": "npx tsx scripts/launch-benchmark-preflight.ts --strict",
     "qa:preview": "npx tsx scripts/qa/preview.ts",
-    "proof:all": "npx tsx scripts/run-all-proofs.ts"
+"proof:all": "npx tsx scripts/run-all-proofs.ts",
+    "proof:render-parity": "npx tsx scripts/render-parity-proof.ts",
+    "proof:verify-checks": "npx tsx scripts/verify-checks-proof.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.78.0",

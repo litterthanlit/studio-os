@@ -96,10 +96,13 @@ const referenceBlocks = [
 async function runMockedLoop(args: {
   scores: number[];
   refinedTrees: DesignNode[];
+  deadlineAtMs?: number;
+  startedAtMs?: number;
+  regenerateDelayMs?: number;
 }) {
   let scoreIndex = 0;
   let treeIndex = 0;
-  const startedAtMs = Date.now();
+  const startedAtMs = args.startedAtMs ?? Date.now();
 
   return runVisualRefineLoop({
     tree: frame("base"),
@@ -112,12 +115,14 @@ async function runMockedLoop(args: {
     fidelityMode: "balanced",
     parseDesignNodeResponse: () => frame("unused"),
     startedAtMs,
+    deadlineAtMs: args.deadlineAtMs,
     scoreScreenshot: async () => {
       const overall = args.scores[scoreIndex] ?? args.scores[args.scores.length - 1] ?? 0;
       scoreIndex += 1;
       return mockScore(overall);
     },
     regenerateFromCritique: async () => {
+      if (args.regenerateDelayMs) await new Promise((resolve) => setTimeout(resolve, args.regenerateDelayMs));
       const next = args.refinedTrees[treeIndex];
       treeIndex += 1;
       return next ?? null;
@@ -187,6 +192,38 @@ async function main() {
   });
   assert.equal(bestTreeWins.tree.id, "better");
   assert.equal(bestTreeWins.visualScore?.overall, 7);
+
+  // A regeneration that ends past the 40 s refine cap is still scored and kept when better
+  // (on Vercel a regeneration alone takes 60-80 s, so this is the common case).
+  const slowRegeneration = await runMockedLoop({
+    scores: [5, 8],
+    refinedTrees: [frame("slow-but-better")],
+    startedAtMs: Date.now() - 39_950,
+    regenerateDelayMs: 100,
+  });
+  assert.equal(slowRegeneration.iterations.length, 2, "the regenerated tree is scored");
+  assert.equal(slowRegeneration.tree.id, "slow-but-better", "and kept when it scores higher");
+
+  // Run deadline: with 110 s left the loop scores but does not start a regeneration it could
+  // not also score (60-80 s regeneration + 30 s score).
+  const nearDeadline = await runMockedLoop({
+    scores: [5, 9],
+    refinedTrees: [frame("would-overrun")],
+    deadlineAtMs: Date.now() + 110_000,
+  });
+  assert.equal(nearDeadline.iterations.length, 1, "scored once");
+  assert.equal(nearDeadline.refined, false, "no regeneration near the run deadline");
+  assert.equal(nearDeadline.tree.id, "base");
+  assert.equal(nearDeadline.visualScore?.overall, 5);
+
+  // With 20 s left there is no time to render and score.
+  const pastBudget = await runMockedLoop({
+    scores: [5],
+    refinedTrees: [],
+    deadlineAtMs: Date.now() + 20_000,
+  });
+  assert.equal(pastBudget.iterations.length, 0, "no score without time to render");
+  assert.equal(pastBudget.visualScore, null);
 
   console.log("visual-loop-v2 proof passed");
 }

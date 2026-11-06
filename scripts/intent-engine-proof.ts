@@ -203,7 +203,7 @@ async function testMutedZeroInfluence() {
     const capture: GenerateV6DesignVariantsInput[] = [];
     const deps = pipelineDeps({ capture });
     await runPipeline(deps, references);
-    return { calls: [...perceiveCalls], gen: JSON.parse(JSON.stringify(capture[0]!, (key, value) => (key === "analyzedAt" ? undefined : value))) };
+    return { calls: [...perceiveCalls], gen: JSON.parse(JSON.stringify(capture[0]!, (key, value) => (key === "analyzedAt" || key === "deadlineAtMs" ? undefined : value))) };
   };
   const refs: EngineInput["references"] = [
     { ...REFS.light, weight: "primary" },

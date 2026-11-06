@@ -57,7 +57,9 @@
     "benchmark:compare": "npx tsx scripts/benchmark-harness.ts --compare",
     "qa:canvas-trust": "npx tsx scripts/canvas-trust-smoke.ts",
     "qa:launch-benchmark": "npx tsx scripts/launch-benchmark-preflight.ts",
-    "qa:launch-benchmark:strict": "npx tsx scripts/launch-benchmark-preflight.ts --strict"
+    "qa:launch-benchmark:strict": "npx tsx scripts/launch-benchmark-preflight.ts --strict",
+    "qa:preview": "npx tsx scripts/qa/preview.ts",
+    "proof:all": "npx tsx scripts/run-all-proofs.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.78.0",
@@ -100,6 +102,7 @@
     "agentation": "^3.0.1",
     "eslint": "^9",
     "eslint-config-next": "16.2.6",
+    "playwright": "1.63.0",
     "tailwindcss": "^4",
     "tsx": "^4.21.0",
     "typescript": "^5"

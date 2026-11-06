@@ -245,6 +245,11 @@ export type GenerateV6DesignVariantsInput = {
   layeredTaste?: LayeredTaste | null;
   /** Live Build (1.9): stream the base generation and report each top-level section as it completes. */
   onSection?: (section: StreamedSection) => void;
+  /**
+   * Epoch ms by which generation must return (the engine passes run start + its step budget).
+   * Defaults to 280 s after generation starts.
+   */
+  deadlineAtMs?: number;
 };
 
 export type GenerateV6DesignVariantsResult =
@@ -264,10 +269,11 @@ export type GenerateV6DesignVariantsResult =
       generationResult?: ModelFailureInfo["kind"] | "v6-failed";
     };
 
-/** Past this, a taste retry (a second full generation) would risk the 300 s cap. */
-const TASTE_RETRY_BUDGET_MS = 100_000;
-/** Past this, deriving variants (another model call or two) would risk the 300 s cap. */
-const VARIANT_BUDGET_MS = 190_000;
+/** A taste retry is a second full generation: start it only with this much time left. */
+const TASTE_RETRY_MIN_REMAINING_MS = 180_000;
+/** Deriving variants is two parallel model calls: start them only with this much time left. */
+const VARIANT_MIN_REMAINING_MS = 90_000;
+const DEFAULT_GENERATION_BUDGET_MS = 280_000;
 
 export async function generateV6DesignVariants(
   input: GenerateV6DesignVariantsInput
@@ -293,6 +299,8 @@ export async function generateV6DesignVariants(
   // being killed with nothing saved.
   const startedAt = Date.now();
   const elapsedMs = () => Date.now() - startedAt;
+  const deadlineAtMs = input.deadlineAtMs ?? startedAt + DEFAULT_GENERATION_BUDGET_MS;
+  const remainingMs = () => deadlineAtMs - Date.now();
 
   const resolvedSiteName = siteName || inferSiteName(prompt);
   const cappedReferenceUrls = capStringArray(referenceUrls, API_LIMITS.maxReferenceUrls);
@@ -468,8 +476,8 @@ export async function generateV6DesignVariants(
       }
     }
 
-    if (!gate.passed && elapsedMs() > TASTE_RETRY_BUDGET_MS) {
-      logSafe(`[V6-GEN] Taste retry skipped: ${Math.round(elapsedMs() / 1000)}s elapsed`);
+    if (!gate.passed && remainingMs() < TASTE_RETRY_MIN_REMAINING_MS) {
+      console.warn(`[V6-GEN] Taste retry skipped: ${Math.round(elapsedMs() / 1000)}s elapsed`);
     } else if (!gate.passed) {
       attempts = 2;
       v6Debug.retryAttempted = true;
@@ -532,6 +540,7 @@ export async function generateV6DesignVariants(
         parseDesignNodeResponse,
         // Generated trees are desktop artboards.
         viewportWidth: BREAKPOINT_WIDTHS.desktop,
+        deadlineAtMs,
       });
       if (visualRefine.iterations.length > 0) {
         v6Debug.visualRefineIterations = visualRefine.iterations;
@@ -614,8 +623,8 @@ export async function generateV6DesignVariants(
   let pushedTree: DesignNode = JSON.parse(JSON.stringify(baseTree));
   let restructuredTree: DesignNode = JSON.parse(JSON.stringify(baseTree));
 
-  if (tasteProfile && elapsedMs() > VARIANT_BUDGET_MS) {
-    logSafe(`[V6-GEN] Variant derivation skipped: ${Math.round(elapsedMs() / 1000)}s elapsed`);
+  if (tasteProfile && remainingMs() < VARIANT_MIN_REMAINING_MS) {
+    console.warn(`[V6-GEN] Variant derivation skipped: ${Math.round(elapsedMs() / 1000)}s elapsed`);
   } else if (tasteProfile) {
     const [pushedResult, restructuredResult] = await Promise.allSettled([
       callModel({
@@ -697,6 +706,7 @@ export async function generateV6DesignVariants(
           baseVisualScore,
           referenceUrls: cappedReferenceUrls,
           tasteProfile,
+          deadlineAtMs,
           rederive: async () => {
             const raw = await callModel({
               step: "design.variant-pushed.rederive",
@@ -715,6 +725,7 @@ export async function generateV6DesignVariants(
           baseVisualScore,
           referenceUrls: cappedReferenceUrls,
           tasteProfile,
+          deadlineAtMs,
           rederive: async () => {
             const raw = await callModel({
               step: "design.variant-restructured.rederive",

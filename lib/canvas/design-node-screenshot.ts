@@ -66,6 +66,21 @@ async function resolveExecutablePath(): Promise<string | null> {
     }
   }
 
+  serverlessChromium ??= unpackServerlessChromium();
+  const path = await serverlessChromium;
+  if (!path) serverlessChromium = null;
+  return path;
+}
+
+/**
+ * One unpack per process. `executablePath()` reports `/tmp/chromium` as soon as that file
+ * exists, but the file appears when unpacking starts, before the AL2023 libraries
+ * (libnss3.so) are extracted. Concurrent renders on a cold instance (variants render in
+ * parallel) would launch a half-written browser, so every caller awaits the same unpack.
+ */
+let serverlessChromium: Promise<string | null> | null = null;
+
+async function unpackServerlessChromium(): Promise<string | null> {
   try {
     const chromium = await import("@sparticuz/chromium");
     return await chromium.default.executablePath();
@@ -102,7 +117,20 @@ export async function renderDesignNodeScreenshot(
   if (process.env.STUDIO_OS_DISABLE_SCREENSHOT === "true") {
     return null;
   }
+  try {
+    return await renderDesignNodeScreenshotOrThrow(tree, options);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    console.warn("[design-node-screenshot] Screenshot failed:", message);
+    return null;
+  }
+}
 
+/** Same render, but failures throw so a health probe can report the exact cause. */
+export async function renderDesignNodeScreenshotOrThrow(
+  tree: DesignNode,
+  options?: DesignNodeScreenshotOptions,
+): Promise<DesignNodeScreenshotResult> {
   const width = options?.width ?? DEFAULT_WIDTH;
   const height = options?.height ?? DEFAULT_HEIGHT;
   const deviceScaleFactor = options?.deviceScaleFactor ?? 1;
@@ -111,8 +139,7 @@ export async function renderDesignNodeScreenshot(
   const families = collectDesignFontFamilies(tree);
   const executablePath = await resolveExecutablePath();
   if (!executablePath) {
-    console.warn("[design-node-screenshot] No Chromium executable found; skipping screenshot");
-    return null;
+    throw new Error("No Chromium executable found");
   }
 
   let browser: Awaited<ReturnType<(typeof import("puppeteer-core"))["default"]["launch"]>> | null = null;
@@ -173,10 +200,6 @@ export async function renderDesignNodeScreenshot(
 
     const base64 = Buffer.from(buffer).toString("base64");
     return { dataUrl: `data:image/png;base64,${base64}`, fonts };
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    console.warn("[design-node-screenshot] Screenshot failed:", message);
-    return null;
   } finally {
     await browser?.close().catch(() => undefined);
   }

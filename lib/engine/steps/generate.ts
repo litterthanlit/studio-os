@@ -14,7 +14,7 @@ export class GenerationFailedError extends Error {
 /** Screen (V6 variants) or screen set, with the brief's classification and the compiled taste. */
 export const generate: EngineStep<"generate"> = {
   key: "generate",
-  async run({ runId, input, deps, checkpoints, progress }) {
+  async run({ runId, input, deps, checkpoints, progress, deadlineAtMs }) {
     const brief = checkpoints.buildBrief!;
     const taste = checkpoints.compileTaste!;
     const assets = (checkpoints.resolveAssets?.assets ?? []).filter((asset) => asset.weight !== "muted");
@@ -70,6 +70,7 @@ export const generate: EngineStep<"generate"> = {
       ...common,
       siteName: input.siteName ?? input.artboardName ?? inferSiteName(input.prompt),
       onSection,
+      deadlineAtMs,
     });
     await landed;
     if (!result.ok || !result.variants?.[0]?.pageTree) {

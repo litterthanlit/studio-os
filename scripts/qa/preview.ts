@@ -16,8 +16,9 @@ import { judge } from "./flows/judge";
 import { mobileArtboard } from "./flows/mobile-artboard";
 import { verifyStrip } from "./flows/verify-strip";
 import { implReview } from "./flows/impl-review";
+import { screenSet } from "./flows/screen-set";
 
-const FLOWS: QaFlow[] = [renderProbe, generate, exportZip, judge, mobileArtboard, verifyStrip, implReview];
+const FLOWS: QaFlow[] = [renderProbe, generate, exportZip, judge, mobileArtboard, verifyStrip, implReview, screenSet];
 
 async function main() {
   const [baseUrl, ...requested] = process.argv.slice(2);

@@ -2,7 +2,8 @@ import { summarizeCompositionsForTaste } from "@/lib/canvas/composition-blueprin
 import { inferSiteName } from "@/lib/canvas/compose";
 import type { SiteType } from "@/lib/canvas/templates";
 import type { StreamedSection } from "../stream-parse";
-import { intentReferencesFor, type EngineStep, type GenerateCheckpoint } from "../types";
+import type { ScreenSetProgress } from "@/lib/canvas/generate-screen-set-core";
+import { ContinueRunError, intentReferencesFor, type EngineStep, type GenerateCheckpoint } from "../types";
 
 export class GenerationFailedError extends Error {
   constructor(message: string, readonly kind: string, readonly debug?: unknown) {
@@ -14,7 +15,7 @@ export class GenerationFailedError extends Error {
 /** Screen (V6 variants) or screen set, with the brief's classification and the compiled taste. */
 export const generate: EngineStep<"generate"> = {
   key: "generate",
-  async run({ runId, input, deps, checkpoints, progress, deadlineAtMs }) {
+  async run({ runId, input, deps, checkpoints, progress, deadlineAtMs, partial, saveProgress, continuable }) {
     const brief = checkpoints.buildBrief!;
     const taste = checkpoints.compileTaste!;
     const assets = (checkpoints.resolveAssets?.assets ?? []).filter((asset) => asset.weight !== "muted");
@@ -46,8 +47,18 @@ export const generate: EngineStep<"generate"> = {
         siteName: input.siteName ?? inferSiteName(input.prompt),
         breakpoint: brief.breakpoint,
         onProgress: progress,
+        // One screen per serverless invocation: progress is checkpointed after every attempt.
+        resume: (partial as ScreenSetProgress | undefined) ?? null,
+        onCheckpoint: saveProgress,
+        continuable,
+        deadlineAtMs,
       });
       if (!result.ok) throw new GenerationFailedError(result.error, result.failure?.kind ?? "v6-failed");
+      if (result.pendingScreenIds.length > 0) {
+        throw new ContinueRunError(
+          `${result.screens.length} of ${result.plan.length} screens · next: ${result.pendingScreenIds[0]}`,
+        );
+      }
       return { kind: "screen-set", result } satisfies GenerateCheckpoint;
     }
 

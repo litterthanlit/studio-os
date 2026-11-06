@@ -1,6 +1,7 @@
 import { after, NextRequest, NextResponse } from "next/server";
 import { createEngineDeps } from "@/lib/engine/deps";
-import { executePipeline } from "@/lib/engine/pipeline";
+import { continuationFor } from "@/lib/engine/continuation";
+import { claimContinuation, executePipeline } from "@/lib/engine/pipeline";
 import { engineAuthFor } from "@/lib/engine/request";
 import { runStoreFor } from "@/lib/engine/run-store";
 import type { EngineInput } from "@/lib/engine/types";
@@ -34,19 +35,33 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
   }
 }
 
-/** POST /api/engine/runs/:id?projectId= { action: "resume" } — resume a failed run from its last checkpoint. */
+/**
+ * POST /api/engine/runs/:id?projectId=
+ * - { action: "resume" }: resume a failed run from its last checkpoint.
+ * - { action: "continue", token }: the run's previous invocation handing over the rest of a
+ *   step (one screen per invocation). The one-time token makes a duplicate hand-off a 409.
+ */
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const ctx = await context(req, params);
   if ("error" in ctx) return ctx.error;
+  const body = (await req.json().catch(() => ({}))) as { action?: string; token?: string };
   const store = runStoreFor(ctx.auth);
   const run = await store.get(ctx.id).catch(() => null);
   if (!run || !run.input) return NextResponse.json({ error: "Run not found" }, { status: 404 });
-  if (run.status !== "failed") return NextResponse.json({ error: `Run is ${run.status}` }, { status: 409 });
+
+  if (body.action === "continue") {
+    if (typeof body.token !== "string" || !(await claimContinuation(store, run, body.token))) {
+      return NextResponse.json({ error: "No continuation pending for this token" }, { status: 409 });
+    }
+  } else if (run.status !== "failed") {
+    return NextResponse.json({ error: `Run is ${run.status}` }, { status: 409 });
+  }
 
   const input = run.input as unknown as EngineInput;
   const deps = createEngineDeps({ auth: ctx.auth, projectId: input.projectId, store });
+  const continueRun = continuationFor(req, input.projectId)(ctx.id);
   after(async () => {
-    await executePipeline({ runId: ctx.id, input, deps });
+    await executePipeline({ runId: ctx.id, input, deps, continueRun });
   });
-  return NextResponse.json({ runId: ctx.id, status: "resuming" }, { status: 202 });
+  return NextResponse.json({ runId: ctx.id, status: body.action === "continue" ? "continuing" : "resuming" }, { status: 202 });
 }

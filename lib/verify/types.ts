@@ -11,7 +11,8 @@ export type CheckId =
   | "alignment"
   | "headings"
   | "alt"
-  | "consistency";
+  | "consistency"
+  | "empty-body";
 
 export type IssueSeverity = "error" | "warning";
 

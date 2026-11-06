@@ -6,6 +6,8 @@ This repo has no external project-memory service. Continuity for the next coding
 
 ## Last updated
 
+2026-11-06 (evening): **handoff → `docs/superpowers/plans/2026-11-06-handoff-harness-fixes.md`.** #29 and #32 merged; #33 (M2 parts 1+2 + export fixes) open and green; M2c and M2d on branches. Benchmark v2: harnessed ~21% win rate vs raw on 12 cases. Nick: do harness fixes 1–5 before M3.
+
 2026-11-06: **PR #23 (M0 + M1) and every follow-up fix are merged to `main` and live on studio-os.io** ([PR #28](https://github.com/litterthanlit/studio-os/pull/28), merged 2026-11-06). The notes below are the history of how that landed; where they say "not merged" or "on this branch", read "on `main`".
 
 2026-09-24: milestones M0 (Phase 0, tasks 0.1–0.10) and M1 (Phase 1, tasks 1.1–1.10) implemented on branch `claude/vigilant-einstein-6zi4no`, [draft PR #23](https://github.com/litterthanlit/studio-os/pull/23). One commit per task; every Phase 0 and Phase 1 gate passes, plus `proof:multi-ref-fusion` and `proof:section-regen`. Not merged yet.
@@ -30,17 +32,9 @@ This repo has no external project-memory service. Continuity for the next coding
 
 ## Resume point
 
-**Current program:** `docs/superpowers/plans/2026-09-23-master-plan-design-brain-atlas.md`, built on the evidence in `docs/superpowers/plans/2026-09-22-architecture-review-design-brain.md`.
-- **M0 + M1 are merged and live** (PR #23 plus the follow-ups in PR #28, merged 2026-11-06). The production build deploys Convex itself (`CONVEX_DEPLOY_KEY` + `npm run vercel-build`), so going live means merging to `main`. Never promote a test copy.
-- **Nick's go-ahead (2026-11-06):** finish M2 through M6 in plan order, one PR per milestone (split smaller where needed), each branched from `main`, each passing `npm run verify` plus every `proof:*` script, each QA'd on its Vercel test copy in a headless browser with screenshots before Nick merges. Gate the Anonymous auth provider off on production before launch. Ask Nick before changing production settings or data.
-- **Open items:**
-  1. **Fixed on `claude/fervent-hamilton-c2dm6k` (2026-11-06):** server-side Chromium on Vercel. Root cause: concurrent renders on a cold instance raced `@sparticuz/chromium`'s one-time unpack (2/3 parallel renders failed with `spawn ETXTBSY` on the test copy; `libnss3.so` is the same race a moment later). One unpack per process now. With screenshots working the visual-refine pass ran again and pushed runs past 300 s, so the pipeline passes a run deadline (start + 270 s) to every optional pass, and the refine loop now scores its regeneration instead of discarding it (QA: 4 → 6, kept). `GET /api/render/probe` (signed in) renders a fixture and reports the exact failure; `npm run qa:preview -- <url> render-probe generate` checks both on a test copy.
-  2. The live half of 0.6. The 2026-11-05 QA hit Convex's 16-level nesting limit on a real save, which confirms (a). `canvasDocuments.state` is now a JSON string, so depth no longer limits saves; the 1 MiB document size still does. Phase 3 stays in plan order unless Nick says otherwise.
-  3. `proof:model-routes` live cached-token check, the §2 M0 and §1.4 M1 demos: need `ANTHROPIC_API_KEY` in the proof environment.
-  4. Still unexplained from the 2026-11-05 QA: one section-regeneration 500, runs killed at 300 s stay `running`, Restyle reuses the prompt box text.
-- **QA tooling:** `npm run qa:preview -- <test-copy-url> [flow…]` (Playwright; adds the bypass header only for the test copy's origin; signs in as a local user; screenshots in `qa-screenshots/`). `npm run proof:all` runs every `proof:*` script plus `security:regression`.
-- **Seen in QA, not yet fixed:** a generated desktop hero rendered empty, and the mobile artboard broke a headline letter by letter. M2's overflow checks should flag both.
-- **Next:** M2 (Phase 2), starting with 2.1 renderer parity and 2.2 deterministic checks.
+**Start here:** `docs/superpowers/plans/2026-11-06-handoff-harness-fixes.md` (PR states, benchmark v2 findings, fixes 1–5 in order, open items, rules).
+- M0, M1 and the Vercel rendering fixes are on `main` (#28, #29, #32). #33 brings M2 parts 1+2; M2c (strip, loop v3, impl review) and M2d (benchmark v2) follow as separate PRs against `main`.
+- Benchmark v2 says the harness loses to raw Sonnet on most cases (app-screen failures, missing media, references overriding the brief, generic output). Nick's call: fix those (fixes 1–5) before M3.
 
 **Platform state:**
 - **Shared document.** The signed-in editor and agents still share one `canvasDocuments` row and `revision` counter. The live canvas route is `UnifiedCanvasPage` → `UnifiedCanvasView` only.

@@ -23,6 +23,7 @@ import type { DesignNode } from "../lib/canvas/design-node";
 import { walkDesignTree } from "../lib/canvas/design-node";
 import { collectDesignFontFamilies, designFontLinkTags } from "../lib/canvas/font-links";
 import { ComposeDocumentViewV6 } from "../app/canvas-v1/components/ComposeDocumentViewV6";
+import { designNodeToHTML } from "../lib/canvas/design-node-to-html";
 import { renderDesignTree, renderDocument, type DocumentRender } from "../lib/render/render";
 
 const BOX_TOLERANCE_PX = 2;
@@ -47,8 +48,8 @@ const editorialHero: DesignNode = {
       name: "Actions",
       style: { display: "flex", flexDirection: "row", gap: 12, alignItems: "center" },
       children: [
-        { id: "cta", type: "button", name: "CTA", style: { background: "#1A1A1A", foreground: "#FFFFFF", padding: { top: 14, right: 22, bottom: 14, left: 22 }, borderRadius: 4, fontFamily: "Geist", fontSize: 15 }, content: { text: "See the work" } },
-        { id: "link", type: "text", name: "Link", style: { fontFamily: "Geist", fontSize: 15, foreground: "#1A1A1A", textDecoration: "underline" }, content: { text: "Studio notes" } },
+        { id: "cta", type: "button", name: "CTA", style: { background: "#1A1A1A", foreground: "#FFFFFF", padding: { top: 14, right: 22, bottom: 14, left: 22 }, borderRadius: 4, fontFamily: "Geist", fontSize: 15 }, content: { text: "See the work", href: "#work" } },
+        { id: "link", type: "text", name: "Link", style: { fontFamily: "Geist", fontSize: 15, foreground: "#1A1A1A", textDecoration: "underline" }, content: { text: "Studio notes", href: "#notes" } },
       ],
     },
     { id: "rule", type: "divider", name: "Rule", style: { borderColor: "#D9D4C7", borderWidth: 1 } },
@@ -236,6 +237,21 @@ async function main() {
       `[proof] ${fixture.name}: ${nodeCount} node boxes match the canvas; ${(diff.share * 100).toFixed(2)}% pixels differ; ${rendered.ms} ms${unloaded.length ? `; fonts not loaded: ${unloaded.join(", ")}` : ""}`,
     );
   }
+
+  // The exported document (ZIP and publish) renders exactly like the renderer: no default body
+  // margin, the same base font for text without a fontFamily.
+  for (const fixture of FIXTURES) {
+    const viewport = { width: fixture.width, height: 720 };
+    const exported = await renderDocument({
+      html: designNodeToHTML(fixture.tree, { outputMode: "document" }),
+      fontFamilies: collectDesignFontFamilies(fixture.tree),
+      viewport,
+    });
+    const reference = await renderDesignTree(fixture.tree, viewport);
+    const diff = await diffShare(exported.png, reference.png);
+    assert.equal(diff.share, 0, `${fixture.name}: exported document matches the renderer (${(diff.share * 100).toFixed(2)}% differ, ${diff.sizeA} vs ${diff.sizeB})`);
+  }
+  console.log("[proof] exported documents (ZIP/publish) render pixel-identical to the renderer");
 
   const first = await renderDesignTree(appDashboard, { width: 1440, height: 720 });
   const again = await renderDesignTree(structuredClone(appDashboard), { width: 1440, height: 720 });

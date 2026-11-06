@@ -14,6 +14,7 @@ import {
   TEXT_KICKER_STYLE,
   TEXT_SUBTEXT_STYLE,
   buttonLabel,
+  buttonReset,
   dividerRuleStyle,
   textBlockStyle,
   withoutBorder,
@@ -902,6 +903,7 @@ function RenderDesignNode({ node, selectedNodeId, selectedNodeIds, editingNodeId
 
     case "button": {
       const btnStyle: React.CSSProperties = {
+        ...buttonReset(node),
         ...cssStyle,
         cursor: interactive ? "default" : "pointer",
         boxSizing: "border-box",

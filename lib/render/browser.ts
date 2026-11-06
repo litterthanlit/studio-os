@@ -28,10 +28,20 @@ async function resolveExecutablePath(): Promise<string | null> {
  */
 let serverlessChromium: Promise<string | null> | null = null;
 
+/**
+ * `@sparticuz/chromium-min` ships no browser, keeping ~63 MB out of every function that renders.
+ * The pack is downloaded to /tmp on a cold start; its version must match the package version.
+ * Set CHROMIUM_PACK_URL to a copy on Vercel Blob for a faster, same-region download.
+ */
+const DEFAULT_CHROMIUM_PACK_URL =
+  "https://github.com/Sparticuz/chromium/releases/download/v133.0.0/chromium-v133.0.0-pack.tar";
+
 async function unpackServerlessChromium(): Promise<string | null> {
   try {
-    const chromium = await import("@sparticuz/chromium");
-    return await chromium.default.executablePath();
+    const chromium = await import("@sparticuz/chromium-min");
+    return await chromium.default.executablePath(
+      process.env.CHROMIUM_PACK_URL?.trim() || DEFAULT_CHROMIUM_PACK_URL,
+    );
   } catch {
     return null;
   }
@@ -58,7 +68,7 @@ export async function launchRenderBrowser(): Promise<Browser> {
     ...proxyLaunchArgs(),
   ];
   if (executablePath.startsWith("/tmp/")) {
-    const chromium = await import("@sparticuz/chromium");
+    const chromium = await import("@sparticuz/chromium-min");
     args.unshift(...chromium.default.args);
   }
   return puppeteer.default.launch({

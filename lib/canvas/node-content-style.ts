@@ -41,6 +41,18 @@ export function buttonLabel(node: DesignNode): string {
   return node.content?.label || node.content?.text || "";
 }
 
+/**
+ * Browser defaults a button would otherwise add: a 2 px border and its own UI font. A button
+ * gets a border or font only when the design sets one, on the canvas and in exports alike.
+ */
+export function buttonReset(node: DesignNode): CSSProperties {
+  return {
+    ...(node.style.borderWidth == null ? { border: "none" } : {}),
+    ...(node.style.fontFamily ? {} : { fontFamily: "inherit" }),
+    ...(node.style.fontSize == null ? { fontSize: "inherit" } : {}),
+  };
+}
+
 /** A divider draws one rule; its border props style the rule, not a box around it. */
 export function dividerRuleStyle(node: DesignNode): CSSProperties {
   return {

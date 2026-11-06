@@ -35,6 +35,7 @@ This repo has no external project-memory service. Continuity for the next coding
 **Start here:** `docs/superpowers/plans/2026-11-06-handoff-harness-fixes.md` (PR states, benchmark v2 findings, fixes 1–5 in order, open items, rules).
 - M0, M1 and the Vercel rendering fixes are on `main` (#28, #29, #32). #33 brings M2 parts 1+2; M2c (strip, loop v3, impl review) and M2d (benchmark v2) follow as separate PRs against `main`.
 - Benchmark v2 says the harness loses to raw Sonnet on most cases (app-screen failures, missing media, references overriding the brief, generic output). Nick's call: fix those (fixes 1–5) before M3.
+- **Previews are manual** (`vercel.json` deploys only `main`, #34): create a branch deployment (Vercel → Deployments → Create Deployment, or the Vercel API with `gitSource`), then `npm run qa:preview -- <url> render-probe generate`. Screenshots use `@sparticuz/chromium-min` and download the pack on cold start (`CHROMIUM_PACK_URL`).
 
 **Platform state:**
 - **Shared document.** The signed-in editor and agents still share one `canvasDocuments` row and `revision` counter. The live canvas route is `UnifiedCanvasPage` → `UnifiedCanvasView` only.

@@ -18,7 +18,8 @@ export const implReview: QaFlow = {
     const { run, projectId } = await generateFromPrompt(session, "A one-page site for a neighbourhood bakery that opens at 7am");
     check(run.status === "complete", `generation completes (${run.status})`);
     if (run.status !== "complete") return;
-    await page.waitForTimeout(2500);
+    // The editor saves the canvas to Convex on an 8 s debounce; the review reads the saved artboard.
+    await page.waitForTimeout(12_000);
 
     // 100% zoom so the screenshot is the artboard at its real size.
     const zoom = page.locator('input[type="number"]').first();
@@ -30,13 +31,18 @@ export const implReview: QaFlow = {
     const root = artboard.locator("[data-node-id]").first();
     await root.scrollIntoViewIfNeeded();
 
-    const shoot = async () => `data:image/png;base64,${(await root.screenshot()).toString("base64")}`;
+    // 1x JPEG, like an agent would send (a 2x full-page PNG exceeds the request limit).
+    const shoot = async () => `data:image/jpeg;base64,${(await root.screenshot({ scale: "css", type: "jpeg", quality: 85 })).toString("base64")}`;
     const review = (screenshotDataUrl: string, expectedArtboardHash?: string) =>
       session.apiFetch<Review>("/api/agent/review-implementation", {
         body: { projectId, artboardId, screenshotDataUrl, viewportWidth: 1440, ...(expectedArtboardHash ? { expectedArtboardHash } : {}) },
       });
 
-    const faithful = await review(await shoot());
+    let faithful = await review(await shoot());
+    for (let attempt = 0; faithful.status === 404 && attempt < 3; attempt++) {
+      await page.waitForTimeout(6_000);
+      faithful = await review(await shoot());
+    }
     const first = faithful.body.implementationReview;
     console.log(`  faithful: ${faithful.status} ${first ? `${first.verdict}, drift ${(first.diffShare * 100).toFixed(1)}%, judge ${first.judge ? `${first.judge.winner} (${first.judge.confidence})` : "—"}; ${first.issues.map((i) => i.kind).join(", ") || "no issues"}` : faithful.body.error}`);
     check(faithful.status === 200 && first?.verdict === "pass", "the artboard itself passes review");

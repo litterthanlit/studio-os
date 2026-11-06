@@ -9,20 +9,20 @@ const PROBE_TREE: DesignNode = {
   id: "probe-root",
   type: "frame",
   name: "Render probe",
-  style: { display: "flex", flexDirection: "column", gap: 16, padding: 48, background: "#FFFFFF", width: 1440 },
+  style: { display: "flex", flexDirection: "column", gap: 16, padding: { top: 48, right: 48, bottom: 48, left: 48 }, background: "#FFFFFF", width: 1440 },
   children: [
     {
       id: "probe-heading",
       type: "text",
       name: "Heading",
-      style: { fontFamily: "Instrument Serif", fontSize: 64, color: "#1A1A1A" },
+      style: { fontFamily: "Instrument Serif", fontSize: 64, foreground: "#1A1A1A" },
       content: { text: "Renderer probe" },
     },
     {
       id: "probe-body",
       type: "text",
       name: "Body",
-      style: { fontFamily: "Geist", fontSize: 16, color: "#6B6B6B" },
+      style: { fontFamily: "Geist", fontSize: 16, foreground: "#6B6B6B" },
       content: { text: "Server-side Chromium is rendering this tree." },
     },
   ],

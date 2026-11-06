@@ -1,0 +1,30 @@
+import path from "node:path";
+import type { QaFlow } from "../types";
+import { createProject, dropReferences, generateFromPrompt } from "../editor";
+
+const REFERENCE = path.resolve("benchmark-refs/BS-01/ref-01.jpg");
+
+/** A designer's first generation: new project, one reference, a prompt; the visual-refine pass runs. */
+export const generate: QaFlow = {
+  name: "generate",
+  async run(session, check) {
+    const { page } = session;
+    await createProject(session, `QA generate ${new Date().toISOString().slice(11, 19)}`);
+    await dropReferences(session, [REFERENCE]);
+    await page.locator('[data-canvas-surface="true"] img').first().waitFor({ state: "visible", timeout: 60_000 });
+    await page.waitForTimeout(1500);
+    await session.shot("reference-dropped");
+
+    const { run, payload, runId } = await generateFromPrompt(session, "A calm landing page for an independent architecture studio");
+    const debug = (payload.v6Debug ?? {}) as Record<string, unknown>;
+    console.log(`  run ${runId}: ${run.status} · refine attempted=${debug.visualRefineAttempted} applied=${debug.visualRefineApplied} score=${debug.visualScore ?? "none"} iterations=${JSON.stringify(debug.visualRefineIterations ?? [])}`);
+    check(run.status === "complete" || run.status === "completed", `generation run completes (${run.status}${run.error ? `: ${run.error}` : ""})`);
+    check(debug.visualRefineAttempted === true, "the visual-refine pass is attempted");
+    check(typeof debug.visualScore === "number", "the visual-refine pass scores a server screenshot");
+
+    await page.waitForTimeout(4000);
+    await page.getByRole("button", { name: "Fit to View" }).click().catch(() => undefined);
+    await page.waitForTimeout(1500);
+    await session.shot("generated");
+  },
+};

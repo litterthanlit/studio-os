@@ -175,6 +175,11 @@ export type StepContext = {
   deps: EngineDeps;
   checkpoints: EngineCheckpoints;
   progress: (step: string, detail?: string) => Promise<void>;
+  /**
+   * Epoch ms by which this invocation must have finished its steps. A run executes inside one
+   * serverless call capped at 300 s; optional passes start only when they fit before this.
+   */
+  deadlineAtMs: number;
 };
 
 export type EngineStep<K extends EngineStepKey> = {

@@ -94,6 +94,7 @@ export async function startEngineRun(body: {
 }
 
 const TERMINAL = new Set(["complete", "partial", "failed"]);
+const RUN_WAIT_MS = 320_000;
 
 /**
  * Follow a run to a terminal status. Signed in: subscribe to the Convex row
@@ -108,7 +109,9 @@ export function waitForEngineRun(args: {
   timeoutMs?: number;
 }): Promise<RunRecord> {
   const { runId, projectId, onUpdate } = args;
-  const timeoutMs = args.timeoutMs ?? 6 * 60_000;
+  // The run executes inside one 300 s serverless call. A row still running after that was
+  // stopped by the platform and will never update, so stop waiting shortly after the cap.
+  const timeoutMs = args.timeoutMs ?? RUN_WAIT_MS;
 
   return new Promise<RunRecord>((resolve, reject) => {
     let settled = false;
@@ -126,7 +129,10 @@ export function waitForEngineRun(args: {
       onUpdate?.(run);
       if (TERMINAL.has(run.status)) finish(run);
     };
-    const timer = setTimeout(() => finish(null, new Error("Generation timed out")), timeoutMs);
+    const timer = setTimeout(
+      () => finish(null, new Error("Generation ran past the 300-second server limit and stopped. Try again.")),
+      timeoutMs,
+    );
 
     if (args.serverBacked && args.convex) {
       const watch = args.convex.watchQuery(api.generationRuns.get, { runId: runId as Id<"generationRuns"> });

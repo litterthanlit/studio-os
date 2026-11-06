@@ -96,6 +96,7 @@ const referenceBlocks = [
 async function runMockedLoop(args: {
   scores: number[];
   refinedTrees: DesignNode[];
+  deadlineAtMs?: number;
 }) {
   let scoreIndex = 0;
   let treeIndex = 0;
@@ -112,6 +113,7 @@ async function runMockedLoop(args: {
     fidelityMode: "balanced",
     parseDesignNodeResponse: () => frame("unused"),
     startedAtMs,
+    deadlineAtMs: args.deadlineAtMs,
     scoreScreenshot: async () => {
       const overall = args.scores[scoreIndex] ?? args.scores[args.scores.length - 1] ?? 0;
       scoreIndex += 1;
@@ -187,6 +189,26 @@ async function main() {
   });
   assert.equal(bestTreeWins.tree.id, "better");
   assert.equal(bestTreeWins.visualScore?.overall, 7);
+
+  // Run deadline: with 50 s left the loop scores but does not start a 60-80 s regeneration.
+  const nearDeadline = await runMockedLoop({
+    scores: [5, 9],
+    refinedTrees: [frame("would-overrun")],
+    deadlineAtMs: Date.now() + 50_000,
+  });
+  assert.equal(nearDeadline.iterations.length, 1, "scored once");
+  assert.equal(nearDeadline.refined, false, "no regeneration near the run deadline");
+  assert.equal(nearDeadline.tree.id, "base");
+  assert.equal(nearDeadline.visualScore?.overall, 5);
+
+  // With 20 s left there is no time to render and score.
+  const pastBudget = await runMockedLoop({
+    scores: [5],
+    refinedTrees: [],
+    deadlineAtMs: Date.now() + 20_000,
+  });
+  assert.equal(pastBudget.iterations.length, 0, "no score without time to render");
+  assert.equal(pastBudget.visualScore, null);
 
   console.log("visual-loop-v2 proof passed");
 }

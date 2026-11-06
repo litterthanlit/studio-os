@@ -45,9 +45,20 @@ export type VisualRefineLoopArgs = {
   startedAtMs?: number;
   /** Artboard width for the screenshot viewport (1440 desktop / 375 mobile). */
   viewportWidth?: number;
+  /**
+   * Epoch ms the caller must return by. A screenshot score starts only with
+   * SCORE_MIN_REMAINING_MS left, a critique regeneration only with REGENERATE_MIN_REMAINING_MS.
+   */
+  deadlineAtMs?: number;
 };
 
 const VISUAL_REFINE_MAX_ELAPSED_MS = 40_000;
+/** Render + vision score. */
+const SCORE_MIN_REMAINING_MS = 30_000;
+/** A full design regeneration (60–80 s measured on Vercel), plus room to finish the run. */
+const REGENERATE_MIN_REMAINING_MS = 100_000;
+/** One variant model call plus a re-score. */
+const VARIANT_REDERIVE_MIN_REMAINING_MS = 75_000;
 const CATASTROPHIC_VARIANT_GAP = 2.0;
 
 export function getVisualRefineMaxIterations(): number {
@@ -223,7 +234,9 @@ export async function runVisualRefineLoop(
     regenerateFromCritique,
     startedAtMs = Date.now(),
     viewportWidth = BREAKPOINT_WIDTHS.desktop,
+    deadlineAtMs = Number.POSITIVE_INFINITY,
   } = args;
+  const remainingMs = () => deadlineAtMs - Date.now();
 
   const emptyResult = (current: DesignNode): VisualRefineLoopResult => ({
     tree: current,
@@ -250,8 +263,8 @@ export async function runVisualRefineLoop(
   let refined = false;
 
   for (let iteration = 0; iteration < maxIterations; iteration++) {
-    if (Date.now() - startedAtMs > VISUAL_REFINE_MAX_ELAPSED_MS) {
-      console.warn("[visual-refine] Elapsed time cap reached; returning best tree");
+    if (Date.now() - startedAtMs > VISUAL_REFINE_MAX_ELAPSED_MS || remainingMs() < SCORE_MIN_REMAINING_MS) {
+      console.warn("[visual-refine] Time budget reached; returning best tree");
       break;
     }
 
@@ -293,7 +306,7 @@ export async function runVisualRefineLoop(
       break;
     }
 
-    if (Date.now() - startedAtMs > VISUAL_REFINE_MAX_ELAPSED_MS) {
+    if (Date.now() - startedAtMs > VISUAL_REFINE_MAX_ELAPSED_MS || remainingMs() < REGENERATE_MIN_REMAINING_MS) {
       break;
     }
 
@@ -357,12 +370,16 @@ export async function guardDerivedVariantVisualScore(args: {
   referenceUrls: string[];
   tasteProfile: TasteProfile;
   rederive: () => Promise<DesignNode | null>;
+  /** Epoch ms the caller must return by; the guard skips work that would not fit. */
+  deadlineAtMs?: number;
 }): Promise<{
   tree: DesignNode;
   visualScore: number | null;
   rederived: boolean;
 }> {
   let tree = args.tree;
+  const remainingMs = () => (args.deadlineAtMs ?? Number.POSITIVE_INFINITY) - Date.now();
+  if (remainingMs() < SCORE_MIN_REMAINING_MS) return { tree, visualScore: null, rederived: false };
   let visualScore = (await scoreDesignNodeVisualFidelity({
     tree,
     referenceUrls: args.referenceUrls,
@@ -372,7 +389,8 @@ export async function guardDerivedVariantVisualScore(args: {
   let rederived = false;
   if (
     visualScore !== null &&
-    args.baseVisualScore - visualScore > CATASTROPHIC_VARIANT_GAP
+    args.baseVisualScore - visualScore > CATASTROPHIC_VARIANT_GAP &&
+    remainingMs() >= VARIANT_REDERIVE_MIN_REMAINING_MS
   ) {
     const replacement = await args.rederive();
     if (replacement) {

@@ -158,6 +158,12 @@ export function buildRunResult(input: EngineInput, checkpoints: EngineCheckpoint
   };
 }
 
+/**
+ * Time the steps of one invocation may use. The route's maxDuration is 300 s; the rest is
+ * left for the final run update and the response flush.
+ */
+export const RUN_STEP_BUDGET_MS = 270_000;
+
 export type PipelineOutcome = {
   status: RunStatus;
   result: Record<string, unknown> | null;
@@ -180,6 +186,7 @@ export async function executePipeline(args: {
 }): Promise<PipelineOutcome> {
   const { runId, input, deps } = args;
   const store: RunStore = deps.store;
+  const deadlineAtMs = Date.now() + RUN_STEP_BUDGET_MS;
   const executed: EngineStepKey[] = [];
   const progress = async (step: string, detail?: string) => {
     await store.update(runId, { step, ...(detail ? { detail } : {}) }).catch(() => undefined);
@@ -198,7 +205,7 @@ export async function executePipeline(args: {
         await store.update(runId, { stepKey: step.key, stepStatus: "running" });
         executed.push(step.key);
         try {
-          const output = await step.run({ runId, input, deps, checkpoints, progress });
+          const output = await step.run({ runId, input, deps, checkpoints, progress, deadlineAtMs });
           (checkpoints as Record<string, unknown>)[step.key] = output;
           await store.update(runId, { stepKey: step.key, stepStatus: "done", checkpoint: encodeCheckpoint(output) });
         } catch (error) {

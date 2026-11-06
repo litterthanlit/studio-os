@@ -10,8 +10,9 @@ import path from "node:path";
 import { openPreview, signInAsLocalUser } from "./session";
 import type { QaFlow } from "./types";
 import { renderProbe } from "./flows/render-probe";
+import { generate } from "./flows/generate";
 
-const FLOWS: QaFlow[] = [renderProbe];
+const FLOWS: QaFlow[] = [renderProbe, generate];
 
 async function main() {
   const [baseUrl, ...requested] = process.argv.slice(2);

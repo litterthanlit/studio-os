@@ -100,6 +100,8 @@ function mockedOverrides(count: ReturnType<typeof counters>, capture: GenerateV6
     generateScreen: async (input) => {
       count.generate++;
       capture.push(input);
+      const remaining = (input.deadlineAtMs ?? 0) - Date.now();
+      assert.ok(remaining > 200_000 && remaining <= 270_000, `generation gets the run deadline (${remaining} ms left)`);
       if (opts.failGenerateOnce && !failed) {
         failed = true;
         throw new Error("injected failure: model 529 overloaded");

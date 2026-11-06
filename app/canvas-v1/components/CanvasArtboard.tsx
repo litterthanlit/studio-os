@@ -287,7 +287,7 @@ export function CanvasArtboard({ item, tokens, activeTool = "select", isDragging
         {usesV6Renderer && !isGenerating && (isSelected || isActiveArtboard) ? (
           <VerificationStrip
             itemId={item.id}
-            tree={displayTree as import("@/lib/canvas/design-node").DesignNode}
+            tree={renderTree as DesignNode}
             breakpoint={activeBreakpoint}
             width={breakpointWidth}
             zoom={state.viewport.zoom}

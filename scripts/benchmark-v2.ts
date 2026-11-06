@@ -11,7 +11,7 @@
  * labeling at /admin/evals. Results: benchmark-results/v2-<date>/{report.json,report.md,*.jpg}.
  * Needs VERCEL_AUTOMATION_BYPASS_SECRET for live runs.
  */
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { v2Report, type V2CaseResult, type V2Outcome } from "../lib/benchmark/v2-stats";
 import { openPreview, signInAsLocalUser, type QaSession } from "./qa/session";
@@ -114,8 +114,14 @@ async function main() {
   }
   if (!baseUrl) throw new Error("usage: npm run benchmark:v2 -- <test-copy-url> | --dry-run");
   const workers = Math.max(1, Math.min(3, Number(flag("workers") ?? 2)));
-  const queue = [...cases];
-  const records: CaseRecord[] = [];
+  // Every finished case is appended to records.jsonl, so a restarted run skips what is done.
+  const journal = path.join(outDir, "records.jsonl");
+  const done = existsSync(journal)
+    ? readFileSync(journal, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as CaseRecord).filter((record) => !record.error)
+    : [];
+  const records: CaseRecord[] = [...done];
+  const queue = cases.filter((entry) => !done.some((record) => record.caseId === entry.id));
+  if (done.length) console.log(`resuming: ${done.length} cases already recorded`);
   await Promise.all(
     Array.from({ length: workers }, async (_, worker) => {
       const session = await openPreview(baseUrl, path.join(outDir, `worker-${worker}`));
@@ -125,6 +131,7 @@ async function main() {
           console.log(`[${entry.id}] ${entry.category} …`);
           const record = await runCase(session, entry).catch((error) => ({ caseId: entry!.id, category: entry!.category, outcome: "tie" as const, confidence: 0, swapConsistent: false, prompt: entry!.prompt, rationale: "", error: String(error instanceof Error ? error.message : error).slice(0, 300), ms: 0 }));
           records.push(record);
+          appendFileSync(journal, `${JSON.stringify(record)}\n`);
           console.log(`[${entry.id}] ${record.error ? `error: ${record.error}` : `${record.outcome} (confidence ${record.confidence}, ${Math.round(record.ms / 1000)} s)`}`);
         }
       } finally {

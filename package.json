@@ -60,6 +60,7 @@
     "qa:launch-benchmark:strict": "npx tsx scripts/launch-benchmark-preflight.ts --strict",
 "qa:preview": "npx tsx scripts/qa/preview.ts",
     "proof:all": "npx tsx scripts/run-all-proofs.ts",
+    "proof:media-fallback": "npx tsx scripts/media-fallback-proof.ts",
     "proof:render-parity": "npx tsx scripts/render-parity-proof.ts",
     "proof:verify-checks": "npx tsx scripts/verify-checks-proof.ts",
     "proof:judge-contract": "npx tsx scripts/judge-contract-proof.ts",

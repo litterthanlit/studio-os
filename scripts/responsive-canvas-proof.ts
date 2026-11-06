@@ -61,16 +61,16 @@ async function main() {
   console.log("[proof] 2. canvas markup for the mobile artboard uses the override values");
 
   // 3. Edits land where the artboard reads them.
-  const { canvasReducer } = await import("../lib/canvas/canvas-reducer");
+  const { canvasReducer, createInitialReducerState } = await import("../lib/canvas/canvas-reducer");
   const base = createEmptyCanvas();
-  let state: UnifiedCanvasState = {
+  let state = createInitialReducerState({
     ...base,
     activeBreakpoint: "desktop",
     items: [
       { id: "ab-desktop", kind: "artboard", siteId: "site-1", name: "Home", breakpoint: "desktop", pageTree: structuredClone(page), x: 0, y: 0, width: 1440, height: 900, zIndex: 0, locked: false },
       { id: "ab-mobile", kind: "artboard", siteId: "site-1", name: "Home", breakpoint: "mobile", pageTree: structuredClone(page), x: 1600, y: 0, width: 375, height: 900, zIndex: 1, locked: false },
     ] as UnifiedCanvasState["items"],
-  } as UnifiedCanvasState;
+  });
   state = canvasReducer(state, { type: "UPDATE_NODE_STYLE", itemId: "ab-mobile", nodeId: "card-body", style: { fontSize: 14 } });
   const mobileTree = (state.items.find((item) => item.id === "ab-mobile") as { pageTree: DesignNode }).pageTree;
   const mobileBody = mobileTree.children![1]!.children![1]!;

@@ -111,3 +111,23 @@ Calibration loop:
 npm run proof:judge-contract
 npm run judge:agreement -- --file pairs.json
 ```
+
+## Verification stack (master plan 2.1, 2.2, 2.6–2.8)
+
+- **Renderer** (`lib/render/render.ts`): PNG, per-node boxes and DOM metrics in headless Chromium; fixed locale, timezone and motion; cached by (tree hash, viewport). `proof:render-parity` holds it to the canvas pixel for pixel. `GET /api/render/probe` (signed in) checks server Chromium on a deployment; `?concurrency=3` reproduces cold-start renders, `?judge=1` runs the live judge.
+- **Checks** (`lib/verify`): contrast, tokens, spacing, overflow, touch targets, alignment, headings, alt text, consistency. `proof:verify-checks`.
+- **Verification strip** (editor): select an artboard → Scan. The strip measures the artboard as drawn (`lib/render/measure.ts`, shared with the server), lists issues, applies fixes as one undoable step (`proof:verify-fix-history`) and outlines issue nodes. During Base/Pushed comparison it scans the shown variant and waits for a pick before fixing.
+- **Visual loop v3** (`lib/canvas/visual-loop-v3.ts`): auto-fixes, then regenerates only flagged sections and keeps a repair only when the independent judge prefers it. Runs inside generation when `MODEL_ROUTE_PAIRWISE_JUDGE`'s key is configured, bounded by the run deadline. `proof:visual-loop-v3`.
+- **Implementation review** (`POST /api/agent/review-implementation`, MCP `review_implementation`): renders the approved artboard at the screenshot's viewport; fails on a missing approved control, overall drift above 30 % or a confident judge preference for the design; flags stale reviews by artboard hash. `proof:impl-review`.
+
+Manual QA (automated in `npm run qa:preview -- <test-copy-url> <flow>`): `render-probe`, `generate`, `export`, `judge`, `mobile-artboard`, `verify-strip`, `impl-review`.
+
+## Benchmark v2 (master plan 2.5)
+
+```bash
+npm run proof:benchmark-v2                                   # offline statistics and raw-HTML handling
+npm run benchmark:v2 -- --dry-run                            # report path with synthetic verdicts
+npm run benchmark:v2 -- <test-copy-url> [--cases ED-1,DD-1]  # live: ~6 min per case, model spend on the deployment's keys
+```
+
+Raw = the generation model with no harness writing one HTML page; harnessed = the engine pipeline through the editor. The independent judge compares rendered pages in both orders; ties count half. Reports land in `benchmark-results/v2-<date>/` and every pair is filed for labeling at `/admin/evals`.

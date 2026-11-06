@@ -26,6 +26,7 @@ import type { DesignSystemTokens } from "@/lib/canvas/generate-system";
 import type { Preference, Provenance } from "@/lib/design-memory/types";
 import type { BriefDirective } from "@/lib/intent/brief";
 import type { TasteProfile } from "@/types/taste-profile";
+import { hexToRgb, oklabToRgb, rgbToHex, rgbToOklab } from "@/lib/intent/measure/color";
 
 /** Measured values at or above this confidence may be HARD. */
 export const HARD_CONFIDENCE = 0.7;
@@ -97,7 +98,39 @@ export function compileLayeredTaste(args: {
       typeScaleSource: type.provenance.confidence >= HARD_CONFIDENCE ? "measured" : "fallback",
     };
   }
+  // The brief wins on tone (harness fix 3): references keep form, the prompt sets the mood.
+  const tone = measured.find((d) => d.dimension === "tone" && d.provenance.source === "explicit");
+  if (tasteProfile && tone) tasteProfile = applyBriefTone(tasteProfile, tone.value as BriefTone);
   return { tasteProfile, measured, learned };
+}
+
+type BriefTone = { energy?: string; saturation?: string; mode?: "light" | "dark"; words: string[] };
+
+const COLORFUL_WORDS = /\b(colou?rful|vibrant|vivid|saturated|bright|bold colou?r|neon|playful)/i;
+const MUTED_WORDS = /\b(muted|monochrome|desaturated|greyscale|grayscale|black[- ]and[- ]white|restrained)/i;
+
+/** Tone fields of a reference-derived profile replaced by the brief's tone; form fields untouched. */
+export function applyBriefTone(profile: TasteProfile, tone: BriefTone): TasteProfile {
+  const next: TasteProfile = { ...profile, colorBehavior: { ...profile.colorBehavior }, imageTreatment: { ...profile.imageTreatment } };
+  if (tone.energy && tone.words.length > 0) {
+    next.adjectives = [...new Set(tone.words)];
+  }
+  if (tone.saturation === "colorful") {
+    next.colorBehavior.saturation = "vivid";
+    if (next.colorBehavior.accentStrategy === "no-accent") next.colorBehavior.accentStrategy = "multi-accent";
+    if (next.colorBehavior.palette === "monochromatic" || next.colorBehavior.palette === "restrained") next.colorBehavior.palette = "complementary";
+    if (next.imageTreatment.treatment === "desaturated" || next.imageTreatment.treatment === "duotone") next.imageTreatment.treatment = "raw";
+    next.avoid = (next.avoid ?? []).filter((rule) => !COLORFUL_WORDS.test(rule));
+  } else if (tone.saturation === "muted") {
+    next.colorBehavior.saturation = "muted";
+    next.avoid = (next.avoid ?? []).filter((rule) => !MUTED_WORDS.test(rule));
+  }
+  if (tone.energy === "playful") {
+    next.avoid = (next.avoid ?? []).filter((rule) => !/\b(playful|whimsical|fun|bright)/i.test(rule));
+    if (next.imageTreatment.treatment === "high-contrast") next.imageTreatment.treatment = "raw";
+  }
+  if (tone.mode) next.colorBehavior.mode = tone.mode;
+  return next;
 }
 
 function isLayered(layered: LayeredTaste): boolean {
@@ -121,7 +154,8 @@ function measuredToDirective(d: BriefDirective): { directive: Directive; dimensi
       : d.dimension === "typography" ? "typeScale"
         : d.dimension === "color" ? "palette"
           : d.dimension === "mode" ? "colorMode"
-            : d.dimension;
+            : d.dimension === "tone" ? "mood"
+              : d.dimension;
   const hardEligible = d.provenance.source === "explicit" || (d.provenance.source === "measured" && d.provenance.confidence >= HARD_CONFIDENCE);
   const value = Array.isArray(d.value)
     ? (d.value as unknown[]).map((v) => (typeof v === "string" ? v : typeof v === "object" && v && "hex" in v ? String((v as { hex: string }).hex) : JSON.stringify(v)))
@@ -220,8 +254,25 @@ export function layeredKnobOptions(layered: LayeredTaste | null | undefined): { 
   };
 }
 
+/** A muted accent brought up to the chroma a "colorful" brief asks for, keeping its hue. */
+const COLORFUL_ACCENT_CHROMA = 0.16;
+function vividAccent(hex: string): string {
+  if (!/^#[0-9a-f]{6}$/i.test(hex)) return hex;
+  const [L, a, b] = rgbToOklab(...hexToRgb(hex));
+  const c = Math.hypot(a, b);
+  if (c >= 0.08) return hex;
+  // A neutral accent has no hue to keep: use a warm orange-red, readable on light and dark.
+  const hue = c < 0.01 ? (35 * Math.PI) / 180 : Math.atan2(b, a);
+  const lightness = Math.min(0.72, Math.max(0.55, L));
+  return rgbToHex(oklabToRgb([lightness, COLORFUL_ACCENT_CHROMA * Math.cos(hue), COLORFUL_ACCENT_CHROMA * Math.sin(hue)]).map((v) => Math.max(0, Math.min(255, v))) as [number, number, number]);
+}
+
 /** Tokens with HARD measured colors applied by role (explicit palette overrides stay in directives). */
 export function layeredTokens(tokens: DesignSystemTokens, layered: LayeredTaste): DesignSystemTokens {
+  const tone = layered.measured.find((d) => d.dimension === "tone" && d.provenance.source === "explicit")?.value as BriefTone | undefined;
+  if (tone?.saturation === "colorful" && !explicitDimensions(layered.tasteProfile).has("palette")) {
+    tokens = { ...tokens, colors: { ...tokens.colors, accent: vividAccent(tokens.colors.accent) } };
+  }
   const color = layered.measured.find((d) => d.dimension === "color" && d.provenance.source === "measured");
   if (!color || color.hardness !== "hard" || color.provenance.confidence < HARD_CONFIDENCE) return tokens;
   if (explicitDimensions(layered.tasteProfile).has("palette")) return tokens;

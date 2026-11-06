@@ -9,6 +9,7 @@
  * Supports both single-select and multi-select modes via the `nodes` prop.
  */
 
+import { artboardBreakpoint } from "@/lib/canvas/responsive-tree";
 import * as React from "react";
 import {
   AlignLeft,
@@ -544,7 +545,7 @@ export function DesignNodeInspector({
     isInsideInstance && !ALLOWED_STYLE_FIELDS.has(field);
 
   // ── Breakpoint override helpers ──
-  const breakpoint: Breakpoint = canvasState.activeBreakpoint ?? "desktop";
+  const breakpoint: Breakpoint = artboardBreakpoint(artboard, canvasState.activeBreakpoint);
   const isNonDesktop = breakpoint !== "desktop";
   const overrides = primaryNode.responsiveOverrides?.[breakpoint];
 

@@ -1,6 +1,6 @@
 import path from "node:path";
 import type { QaFlow } from "../types";
-import { createProject, dropReferences, generateFromPrompt } from "../editor";
+import { createProject, dropReferences, generateFromPrompt, zoomToFit } from "../editor";
 
 const REFERENCE = path.resolve("benchmark-refs/BS-01/ref-01.jpg");
 
@@ -21,10 +21,13 @@ export const generate: QaFlow = {
     check(run.status === "complete" || run.status === "completed", `generation run completes (${run.status}${run.error ? `: ${run.error}` : ""})`);
     check(debug.visualRefineAttempted === true, "the visual-refine pass is attempted");
     check(typeof debug.visualScore === "number", "the visual-refine pass scores a server screenshot");
+    const iterations = (debug.visualRefineIterations ?? []) as { applied: boolean }[];
+    if (iterations.some((iteration) => iteration.applied)) {
+      check(iterations.length >= 2, "a regenerated tree is scored, not discarded");
+    }
 
     await page.waitForTimeout(4000);
-    await page.getByRole("button", { name: "Fit to View" }).click().catch(() => undefined);
-    await page.waitForTimeout(1500);
+    await zoomToFit(session);
     await session.shot("generated");
   },
 };

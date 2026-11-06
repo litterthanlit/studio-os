@@ -94,3 +94,20 @@ Live check (signed-in project with `convexProjectId`, editor tab open):
 5. Agent writes still send `expectedRevision`; mismatch returns 409 `CANVAS_REVISION_CONFLICT`.
 
 Chrome preview (dev only, no Convex required): open `/canvas?project=starter-canvas&agentPresence=1` for the presence chip, or `agentPresence=conflict` for the agent toast. Live authorship still comes from `loadCanvas`.
+
+## Judge calibration (master plan 2.3, 2.4)
+
+The pairwise judge (`lib/verify/judge.ts`) compares two rendered designs on intent, craft, hierarchy and originality, once in each image order. It runs on `MODEL_ROUTE_PAIRWISE_JUDGE` (default `openai/gpt-5`, needs `OPENAI_API_KEY`) and refuses to judge output from its own model family.
+
+Calibration loop:
+
+1. Benchmark v2 imports pairs with judge verdicts (`evals:importPairs`).
+2. An admin labels pairs at `/admin/evals`: Design 1 / Tie / Design 2, plus a one-line reason. Which side is raw and which is harnessed stays hidden, and the display order is shuffled per pair.
+3. `npm run judge:agreement` (or `-- --set benchmark-v2`) prints agreement, Cohen's kappa and per-category agreement, and writes `docs/proofs/judge-agreement.json`.
+
+**Threshold: pending Nick (CEO).** Proposed: trust the judge for benchmark claims at ≥ 70% agreement and kappa ≥ 0.4 over at least 40 labelled pairs, with no category below 60%. Until Nick sets the threshold, benchmark reports show the agreement next to every judge-based number.
+
+```bash
+npm run proof:judge-contract
+npm run judge:agreement -- --file pairs.json
+```

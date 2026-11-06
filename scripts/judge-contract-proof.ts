@@ -13,6 +13,7 @@
 import assert from "node:assert/strict";
 import type OpenAI from "openai";
 import { modelFamily, modelFor, SONNET_4_6 } from "../lib/ai/model-router";
+import { humanVerdict, judgeAgreement } from "../lib/verify/agreement";
 import { assertIndependentJudge, compare, JUDGE_RUBRIC, JudgeFamilyError, JudgeOutputError, parseJudgeSample, type JudgeComplete } from "../lib/verify/judge";
 
 const GOOD = { id: "variant-good", image: "data:image/png;base64,R09PRA==" };
@@ -89,6 +90,25 @@ async function main() {
   const labels = (firstCall![1]!.content as OpenAI.Chat.Completions.ChatCompletionContentPart[]).flatMap((part) => (part.type === "text" ? [part.text] : []));
   assert.ok(labels.includes("Reference 1 · ref-1 · primary · role: layout"), "references are labelled");
   console.log("[proof] 4. both orders sent (A,B then B,A), designs at high detail, references labelled");
+
+  // 5. Agreement math (2.4): 4 pairs, judge matches the human majority on 3.
+  const report = judgeAgreement([
+    { pairId: "p1", category: "editorial", judge: { winner: "a" }, labels: [{ choice: "a" }, { choice: "a" }, { choice: "b" }] },
+    { pairId: "p2", category: "editorial", judge: { winner: "b" }, labels: [{ choice: "b" }] },
+    { pairId: "p3", category: "dashboard", judge: { winner: "tie" }, labels: [{ choice: "a" }, { choice: "b" }] },
+    { pairId: "p4", category: "dashboard", judge: { winner: "a" }, labels: [{ choice: "b" }] },
+    { pairId: "p5", category: "dashboard", judge: null, labels: [{ choice: "a" }] },
+    { pairId: "p6", category: "dashboard", judge: { winner: "a" }, labels: [] },
+  ]);
+  assert.equal(humanVerdict([{ choice: "a" }, { choice: "b" }]), "tie", "a split vote is a tie");
+  assert.equal(report.compared, 4, "pairs without a judge verdict or labels are not compared");
+  assert.equal(report.agreement, 0.75);
+  assert.equal(report.decisiveAgreement, 0.667);
+  // Observed 0.75; expected = P(a)·P(a) + P(b)·P(b) + P(tie)·P(tie) = 0.5·0.25 + 0.25·0.5 + 0.25·0.25 = 0.3125.
+  assert.equal(report.kappa, Number(((0.75 - 0.3125) / (1 - 0.3125)).toFixed(3)));
+  assert.deepEqual(report.byCategory, { editorial: { compared: 2, agreement: 1 }, dashboard: { compared: 2, agreement: 0.5 } });
+  assert.deepEqual(report.disagreements, [{ pairId: "p4", judge: "a", human: "b" }]);
+  console.log(`[proof] 5. agreement math: 75% agreement, kappa ${report.kappa}, per-category and disagreements exact`);
 
   console.log("judge-contract proof passed");
 }

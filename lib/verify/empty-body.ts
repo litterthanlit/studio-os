@@ -37,14 +37,24 @@ export function contentCount(node: DesignNode, breakpoint: Breakpoint, skipChrom
   return own + (node.children ?? []).reduce((sum, child) => sum + contentCount(child, breakpoint, skipChrome, depth + 1), 0);
 }
 
+/** True when the tree has a shell part (header, navigation, tab bar…) near its top. */
+export function hasShell(tree: DesignNode): boolean {
+  const visit = (node: DesignNode, depth: number): boolean =>
+    (depth > 0 && isChrome(node)) || (depth < CHROME_MAX_DEPTH && (node.children ?? []).some((child) => visit(child, depth + 1)));
+  return visit(tree, 0);
+}
+
 /**
- * Why this screen's body is empty, or null when it has one. Counts content outside the shell
- * (nodes named like headers, navigation, tab bars, footers, sidebars).
+ * Why this screen's body is empty, or null when it has one: no content at all, or a shell
+ * (nodes named like headers, navigation, tab bars, footers, sidebars) framing fewer than
+ * MIN_BODY_CONTENT content nodes.
  */
 export function emptyBodyReason(tree: DesignNode, breakpoint: Breakpoint = "desktop"): string | null {
   const total = contentCount(tree, breakpoint, false);
+  if (total === 0) return "the screen has no content";
+  // Without a shell there is no "body" to be empty: a sparse page is a design choice.
+  if (!hasShell(tree)) return null;
   const body = contentCount(tree, breakpoint, true);
   if (body >= MIN_BODY_CONTENT) return null;
-  if (total === 0) return "the screen has no content";
   return `the screen body is empty (${body} content node${body === 1 ? "" : "s"} outside the header and navigation)`;
 }

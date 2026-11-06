@@ -102,7 +102,20 @@ export async function renderDesignNodeScreenshot(
   if (process.env.STUDIO_OS_DISABLE_SCREENSHOT === "true") {
     return null;
   }
+  try {
+    return await renderDesignNodeScreenshotOrThrow(tree, options);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    console.warn("[design-node-screenshot] Screenshot failed:", message);
+    return null;
+  }
+}
 
+/** Same render, but failures throw so a health probe can report the exact cause. */
+export async function renderDesignNodeScreenshotOrThrow(
+  tree: DesignNode,
+  options?: DesignNodeScreenshotOptions,
+): Promise<DesignNodeScreenshotResult> {
   const width = options?.width ?? DEFAULT_WIDTH;
   const height = options?.height ?? DEFAULT_HEIGHT;
   const deviceScaleFactor = options?.deviceScaleFactor ?? 1;
@@ -111,8 +124,7 @@ export async function renderDesignNodeScreenshot(
   const families = collectDesignFontFamilies(tree);
   const executablePath = await resolveExecutablePath();
   if (!executablePath) {
-    console.warn("[design-node-screenshot] No Chromium executable found; skipping screenshot");
-    return null;
+    throw new Error("No Chromium executable found");
   }
 
   let browser: Awaited<ReturnType<(typeof import("puppeteer-core"))["default"]["launch"]>> | null = null;
@@ -173,10 +185,6 @@ export async function renderDesignNodeScreenshot(
 
     const base64 = Buffer.from(buffer).toString("base64");
     return { dataUrl: `data:image/png;base64,${base64}`, fonts };
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    console.warn("[design-node-screenshot] Screenshot failed:", message);
-    return null;
   } finally {
     await browser?.close().catch(() => undefined);
   }

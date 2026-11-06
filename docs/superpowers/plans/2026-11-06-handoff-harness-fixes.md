@@ -24,9 +24,9 @@ Local worktrees (may not exist in a new container): `../studio-os-m2` (#33), `..
 
 ## Benchmark v2 result (the reason for fixes 1–5)
 
-`npm run benchmark:v2 -- <test-copy-url>` (M2d branch). Results in `benchmark-results/v2-2026-11-06/` (`records.jsonl` journal, `report.json`, `report.md`, `*-raw.jpg`, `*-harnessed.jpg`, `*-harnessed.json`). The run journals each case; rerun the same command to resume. Last two cases (MA-2, AS-1) were running at handoff; after they finish, regenerate the report (rerun the command; it skips recorded cases) and commit `benchmark-results/v2-2026-11-06/` with the M2d PR.
+`npm run benchmark:v2 -- <test-copy-url>` (M2d branch). Results in `benchmark-results/v2-2026-11-06/` (`records.jsonl` journal, `report.json`, `report.md`, `*-raw.jpg`, `*-harnessed.jpg`, `*-harnessed.json`). The run journals each case; rerun the same command to resume. The run is complete and committed (MA-2 tie, AS-1 raw).
 
-12 judged cases: **harnessed 2, raw 9, tie 1 → ~21% harnessed win rate** (ties half; n small, judge not yet calibrated).
+Final, 14 cases: **harnessed 2, raw 10, ties 2 → 21% harnessed win rate (95% bootstrap CI 4–43%)**, swap-consistent 86% (ties half; judge not yet calibrated against human labels).
 - Harnessed won ED-1 (editorial with references: intent 9 vs 5) and CF-2.
 - Raw won ED-2, SM-1, SM-2, CC-1, CR-1, DD-1, DD-2, CF-1, MA-1. Raw wins originality almost everywhere.
 - Failure causes seen: CC-1 harnessed screen = header over an empty body; DD-1/DD-2 first pass "No screens generated successfully"; most app prompts end `partial` at the 300 s cap; CR-1 broken hero image and references overrode a contradictory brief; judge calls harnessed output "clean but generic/template-like".

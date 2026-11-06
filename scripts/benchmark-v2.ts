@@ -3,6 +3,7 @@
  * an independent model family, across the categories in benchmark-sets.v2.json.
  *
  *   npm run benchmark:v2 -- <test-copy-url> [--cases ED-1,DD-1] [--workers 2]
+ *   npm run benchmark:v2 -- <url> --cases CF-1 --merge benchmark-results/v2-<date>/report.json
  *   npm run benchmark:v2 -- --dry-run          # offline: synthetic verdicts through the report path
  *
  * Live runs drive a Vercel test copy like a designer (new project, drop references, generate),
@@ -17,7 +18,7 @@ import { openPreview, signInAsLocalUser, type QaSession } from "./qa/session";
 import { createProject, dropReferences, generateFromPrompt } from "./qa/editor";
 
 type V2Case = { id: string; category: string; breakpoint: "desktop" | "mobile"; references: string[]; prompt: string };
-type CaseRecord = V2CaseResult & { prompt: string; rationale: string; scores?: unknown; error?: string; ms: number };
+type CaseRecord = V2CaseResult & { prompt: string; rationale: string; scores?: unknown; error?: string; harnessFailed?: string; ms: number };
 
 const SET = "benchmark-v2";
 const args = process.argv.slice(2);
@@ -44,10 +45,13 @@ async function runCase(session: QaSession, entry: V2Case): Promise<CaseRecord> {
     await session.page.waitForTimeout(1500);
   }
   const { run, payload } = await generateFromPrompt(session, entry.prompt);
-  if (run.status !== "complete") return fail(`harnessed run ${run.status}: ${run.error ?? ""}`);
+  // A partial screen set is judged on the first screen it produced.
   const variants = (payload.variants ?? []) as Array<{ pageTree?: unknown }>;
-  const harnessedTree = variants[0]?.pageTree;
-  if (!harnessedTree) return fail("harnessed run returned no tree");
+  const harnessedTree = run.status === "complete" || run.status === "partial" ? variants[0]?.pageTree : undefined;
+  if (!harnessedTree) {
+    // The harness produced nothing a user could use: a loss to raw, reported as such.
+    return { caseId: entry.id, category: entry.category, outcome: "raw", confidence: 1, swapConsistent: true, prompt: entry.prompt, rationale: "", harnessFailed: `${run.status}: ${run.error ?? "no tree"}`.slice(0, 200), ms: Date.now() - started };
+  }
   const references = (((run.input as { references?: Array<{ url: string }> } | undefined)?.references) ?? []).map((ref) => ref.url);
 
   const raw = await session.apiFetch<{ ok: boolean; html?: string; error?: string }>("/api/benchmark/raw", { body: { prompt: entry.prompt, references, breakpoint: entry.breakpoint } });
@@ -81,6 +85,7 @@ function writeReport(records: CaseRecord[]) {
     "",
     `Raw frontier model (no harness, one HTML page) vs Studio OS (engine pipeline), judged pairwise by an independent model family in both image orders. Ties count half.`,
     "",
+    ...(records.some((record) => record.harnessFailed) ? [`Harness failures (counted as raw wins): ${records.filter((r) => r.harnessFailed).map((r) => r.caseId).join(", ")}.`, ""] : []),
     `**Harnessed win rate: ${pct(report.overall.winRate)}** (95% bootstrap CI ${pct(report.overall.ci95[0])}–${pct(report.overall.ci95[1])}), n = ${report.overall.n}: ${report.overall.harnessed} harnessed, ${report.overall.raw} raw, ${report.overall.ties} ties. Swap-consistent: ${pct(report.swapConsistency)}.`,
     "",
     "| Category | n | Harnessed | Raw | Ties | Win rate | 95% CI |",
@@ -89,7 +94,7 @@ function writeReport(records: CaseRecord[]) {
     "",
     "| Case | Outcome | Confidence | Note |",
     "|---|---|---|---|",
-    ...records.map((record) => `| ${record.caseId} | ${record.error ? "error" : record.outcome} | ${record.confidence} | ${(record.error ?? record.rationale).replace(/\|/g, "/").slice(0, 160)} |`),
+    ...records.map((record) => `| ${record.caseId} | ${record.error ? "error" : record.harnessFailed ? "raw (harness failed)" : record.outcome} | ${record.confidence} | ${(record.error ?? (record.harnessFailed ? `Harness produced no screen: ${record.harnessFailed}` : record.rationale)).replace(/\|/g, "/").slice(0, 160)} |`),
     "",
     "Judge–human agreement is not yet established (docs/VERIFY.md); read these numbers next to the agreement report once pairs are labelled.",
   ];
@@ -126,7 +131,15 @@ async function main() {
       }
     }),
   );
-  records.sort((a, b) => cases.findIndex((c) => c.id === a.caseId) - cases.findIndex((c) => c.id === b.caseId));
+  // --merge <report.json>: rerun cases replace their rows in an earlier report.
+  const mergeFrom = flag("merge");
+  if (mergeFrom) {
+    const earlier = (JSON.parse(readFileSync(mergeFrom, "utf8")) as { cases: CaseRecord[] }).cases;
+    const rerun = new Set(records.map((record) => record.caseId));
+    records.unshift(...earlier.filter((record) => !rerun.has(record.caseId)));
+  }
+  const order = (id: string) => allCases.findIndex((c) => c.id === id);
+  records.sort((a, b) => order(a.caseId) - order(b.caseId));
   writeReport(records);
   console.log(`results: ${outDir}`);
 }

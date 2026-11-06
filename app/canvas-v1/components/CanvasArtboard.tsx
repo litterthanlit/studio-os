@@ -6,6 +6,7 @@ import * as React from "react";
 import { cn } from "@/lib/utils";
 import { useCanvas } from "@/lib/canvas/canvas-context";
 import { ComposeDocumentView, exitAnyActiveTextEditing } from "./ComposeDocumentView";
+import { artboardBreakpoint, resolveBreakpointTree } from "@/lib/canvas/responsive-tree";
 import { ComposeDocumentViewV6, exitAnyActiveTextEditingV6 } from "./ComposeDocumentViewV6";
 import { BREAKPOINT_WIDTHS, findNodeById, isDesignNodeTree } from "@/lib/canvas/compose";
 import type { ArtboardItem, GenerationResult } from "@/lib/canvas/unified-canvas-state";
@@ -51,9 +52,14 @@ export function CanvasArtboard({ item, tokens, activeTool = "select", isDragging
   const usesV6Renderer = isDesignNodeTree(displayTree);
   const rendererMode = usesV6Renderer ? "v6" : tokens ? "legacy" : "no-tokens";
 
-  // Mobile artboards (app screen sets) are mobile-native: they keep their own
-  // width and label. Desktop artboards follow the editor's breakpoint toggle.
-  const activeBreakpoint = item.breakpoint === "mobile" ? "mobile" : state.activeBreakpoint ?? "desktop";
+  // Mobile artboards are mobile-native: they keep their own width and label.
+  // Desktop artboards follow the editor's breakpoint toggle.
+  const activeBreakpoint = artboardBreakpoint(item, state.activeBreakpoint);
+  // What the artboard shows at this breakpoint: mobile overrides applied, as in the export.
+  const renderTree = React.useMemo(
+    () => (isDesignNodeTree(displayTree) ? resolveBreakpointTree(displayTree as DesignNode, activeBreakpoint) : displayTree),
+    [displayTree, activeBreakpoint],
+  );
   const breakpointWidth = BREAKPOINT_WIDTHS[activeBreakpoint];
   const label = `${activeBreakpoint.toUpperCase()} · ${breakpointWidth}PX`;
   const isDesktop = activeBreakpoint === "desktop";
@@ -346,7 +352,7 @@ export function CanvasArtboard({ item, tokens, activeTool = "select", isDragging
             >
               {isDesignNodeTree(displayTree) ? (
                 <ComposeDocumentViewV6
-                  tree={displayTree as import("@/lib/canvas/design-node").DesignNode}
+                  tree={renderTree as DesignNode}
                   components={state.components}
                   masterEditDirty={Boolean(state.masterEditSession?.dirty)}
                   selectedNodeId={isActiveArtboard && !variantPreview ? state.selection.selectedNodeId : null}

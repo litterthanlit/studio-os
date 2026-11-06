@@ -23,6 +23,7 @@ import type { DesignNode } from "../lib/canvas/design-node";
 import { walkDesignTree } from "../lib/canvas/design-node";
 import { collectDesignFontFamilies, designFontLinkTags } from "../lib/canvas/font-links";
 import { ComposeDocumentViewV6 } from "../app/canvas-v1/components/ComposeDocumentViewV6";
+import { designNodeToHTML } from "../lib/canvas/design-node-to-html";
 import { renderDesignTree, renderDocument, type DocumentRender } from "../lib/render/render";
 
 const BOX_TOLERANCE_PX = 2;
@@ -236,6 +237,21 @@ async function main() {
       `[proof] ${fixture.name}: ${nodeCount} node boxes match the canvas; ${(diff.share * 100).toFixed(2)}% pixels differ; ${rendered.ms} ms${unloaded.length ? `; fonts not loaded: ${unloaded.join(", ")}` : ""}`,
     );
   }
+
+  // The exported document (ZIP and publish) renders exactly like the renderer: no default body
+  // margin, the same base font for text without a fontFamily.
+  for (const fixture of FIXTURES) {
+    const viewport = { width: fixture.width, height: 720 };
+    const exported = await renderDocument({
+      html: designNodeToHTML(fixture.tree, { outputMode: "document" }),
+      fontFamilies: collectDesignFontFamilies(fixture.tree),
+      viewport,
+    });
+    const reference = await renderDesignTree(fixture.tree, viewport);
+    const diff = await diffShare(exported.png, reference.png);
+    assert.equal(diff.share, 0, `${fixture.name}: exported document matches the renderer (${(diff.share * 100).toFixed(2)}% differ, ${diff.sizeA} vs ${diff.sizeB})`);
+  }
+  console.log("[proof] exported documents (ZIP/publish) render pixel-identical to the renderer");
 
   const first = await renderDesignTree(appDashboard, { width: 1440, height: 720 });
   const again = await renderDesignTree(structuredClone(appDashboard), { width: 1440, height: 720 });

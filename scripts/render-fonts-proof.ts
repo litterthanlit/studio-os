@@ -104,7 +104,9 @@ function checkExports() {
     { id: "plain", type: "frame", name: "Plain", style: {}, children: [] },
     { outputMode: "document" },
   );
-  assert.ok(!noFonts.includes("<link"), "trees without web fonts emit no links");
+  const links = noFonts.match(/<link[^>]+rel="stylesheet"[^>]*>/g) ?? [];
+  assert.ok(links.length >= 1 && links.every((link) => /family=Geist[&:"]/.test(link)), "a tree without web fonts links only the base font (Geist)");
+  assert.match(noFonts, /html, body \{ margin: 0; padding: 0; \}/, "exported documents reset the body margin");
 
   // ZIP + publish always export document mode, and the published CSP must let the stylesheets load.
   const exportTab = readFileSync("app/canvas-v1/components/inspector/ExportTab.tsx", "utf8");

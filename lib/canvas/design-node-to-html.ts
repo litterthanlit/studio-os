@@ -285,6 +285,9 @@ export type DesignNodeToHTMLOptions = {
 /** @deprecated Use DesignNodeToHTMLOptions */
 export type ExportHTMLOptions = DesignNodeToHTMLOptions;
 
+/** Text without its own fontFamily renders in this, as on the canvas and in the renderer. */
+const EXPORT_BASE_FONT = "Geist";
+
 function wrapHtmlDocument(fragment: string, fontLinkTags: string): string {
   const fontLinks = fontLinkTags ? `\n${fontLinkTags}` : "";
   return `<!DOCTYPE html>
@@ -293,6 +296,10 @@ function wrapHtmlDocument(fragment: string, fontLinkTags: string): string {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Export</title>${fontLinks}
+<style>
+  html, body { margin: 0; padding: 0; }
+  body { font-family: "${EXPORT_BASE_FONT}", system-ui, sans-serif; }
+</style>
 </head>
 <body>
 ${fragment}
@@ -333,7 +340,7 @@ export function designNodeToHTML(
 
   const outputMode = options?.outputMode ?? "fragment";
   if (outputMode === "document") {
-    return wrapHtmlDocument(html, designFontLinkTags(node));
+    return wrapHtmlDocument(html, designFontLinkTags(node, [EXPORT_BASE_FONT]));
   }
 
   return html;

@@ -55,8 +55,12 @@ export type VisualRefineLoopArgs = {
 const VISUAL_REFINE_MAX_ELAPSED_MS = 40_000;
 /** Render + vision score. */
 const SCORE_MIN_REMAINING_MS = 30_000;
-/** A full design regeneration (60–80 s measured on Vercel), plus room to finish the run. */
-const REGENERATE_MIN_REMAINING_MS = 100_000;
+/**
+ * A regeneration (60-80 s measured on Vercel) plus the score that decides whether to keep it
+ * (SCORE_MIN_REMAINING_MS). Starting one with less left wastes it: QA saw a 77 s regeneration
+ * start with 106 s left and finish with 29 s, too late to score, so the base was kept.
+ */
+const REGENERATE_MIN_REMAINING_MS = 120_000;
 /** One variant model call plus a re-score. */
 const VARIANT_REDERIVE_MIN_REMAINING_MS = 75_000;
 const CATASTROPHIC_VARIANT_GAP = 2.0;

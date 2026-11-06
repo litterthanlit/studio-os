@@ -204,11 +204,12 @@ async function main() {
   assert.equal(slowRegeneration.iterations.length, 2, "the regenerated tree is scored");
   assert.equal(slowRegeneration.tree.id, "slow-but-better", "and kept when it scores higher");
 
-  // Run deadline: with 50 s left the loop scores but does not start a 60-80 s regeneration.
+  // Run deadline: with 110 s left the loop scores but does not start a regeneration it could
+  // not also score (60-80 s regeneration + 30 s score).
   const nearDeadline = await runMockedLoop({
     scores: [5, 9],
     refinedTrees: [frame("would-overrun")],
-    deadlineAtMs: Date.now() + 50_000,
+    deadlineAtMs: Date.now() + 110_000,
   });
   assert.equal(nearDeadline.iterations.length, 1, "scored once");
   assert.equal(nearDeadline.refined, false, "no regeneration near the run deadline");

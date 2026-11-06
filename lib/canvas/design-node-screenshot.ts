@@ -66,6 +66,21 @@ async function resolveExecutablePath(): Promise<string | null> {
     }
   }
 
+  serverlessChromium ??= unpackServerlessChromium();
+  const path = await serverlessChromium;
+  if (!path) serverlessChromium = null;
+  return path;
+}
+
+/**
+ * One unpack per process. `executablePath()` reports `/tmp/chromium` as soon as that file
+ * exists, but the file appears when unpacking starts, before the AL2023 libraries
+ * (libnss3.so) are extracted. Concurrent renders on a cold instance (variants render in
+ * parallel) would launch a half-written browser, so every caller awaits the same unpack.
+ */
+let serverlessChromium: Promise<string | null> | null = null;
+
+async function unpackServerlessChromium(): Promise<string | null> {
   try {
     const chromium = await import("@sparticuz/chromium");
     return await chromium.default.executablePath();

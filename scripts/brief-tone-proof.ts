@@ -70,8 +70,10 @@ const derivedTaste: any = {
 
 const intentProfile: any = { outputType: "marketing-site", confidence: 0.9, mustInclude: [], mustAvoid: [] };
 
-function brief(prompt: string) {
-  const perceptions = { "ref-1": moodyReference("ref-1"), "ref-2": moodyReference("ref-2") };
+function brief(prompt: string, options: { unlabeled?: boolean } = {}) {
+  // Unlabeled: the vision pass returned no mood words (energy unread); palette and mode stay measured.
+  const reference = (id: string) => (options.unlabeled ? { ...moodyReference(id), qualities: [] } : moodyReference(id));
+  const perceptions = { "ref-1": reference("ref-1"), "ref-2": reference("ref-2") };
   const draft = buildDesignBrief({
     prompt,
     intentProfile,
@@ -171,7 +173,13 @@ function testNoConflict() {
   assert.equal(silent.draft.conflicts.filter((c) => c.source === "brief").length, 0, "no stated tone → references keep it");
   const layered = compileLayeredTaste({ derived: derivedTaste, briefDirectives: silent.directives });
   assert.deepEqual(layered.tasteProfile!.adjectives, derivedTaste.adjectives);
-  console.log("[proof] 7. agreeing or tone-less prompts keep the references' tone");
+  // References whose labels say nothing about energy (QA: vision labels vary run to run): the
+  // brief's playful still applies, without inventing a conflict row.
+  const unlabeled = brief("A playful, colorful landing page for a children's science museum", { unlabeled: true });
+  assert.ok(!unlabeled.draft.conflicts.some((c) => c.dimension === "tone-energy"), "no energy conflict without a reading");
+  const unlabeledTone = unlabeled.directives.find((d) => d.dimension === "tone");
+  assert.ok(unlabeledTone && /playful/.test(unlabeledTone.rule) && (unlabeledTone.value as { energy?: string }).energy === "playful", `the stated playful still applies (${unlabeledTone?.rule ?? "no tone rule"})`);
+  console.log("[proof] 7. agreeing or tone-less prompts keep the references' tone; a stated tone the references don't read still applies");
 }
 
 const { draft, directives } = (testReadings(), testBrief());

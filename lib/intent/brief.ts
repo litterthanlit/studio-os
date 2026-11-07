@@ -191,13 +191,24 @@ export function briefToDirectives(
   perceptions: Record<string, ReferencePerception | undefined>,
 ): BriefDirective[] {
   const directives: BriefDirective[] = [];
-  const tone = toneConflictsOf(brief);
+  const conflicts = toneConflictsOf(brief);
+  const stated = readPromptTone(brief.goal);
+  const shown = brief.references.filter((ref) => ref.weight !== "muted").flatMap((ref) => (perceptions[ref.assetId] ? [perceptions[ref.assetId]!] : []));
+  const shownTone = shown.length > 0 ? readReferenceTone(shown) : {};
+  // The brief wins on every tone it states, not only where the references' labels happen to
+  // contradict it (vision labels vary run to run). An axis the references agree with keeps their mood.
+  const unopposed: ToneConflict[] = shown.length === 0
+    ? []
+    : (["energy", "saturation", "mode"] as const)
+        .filter((axis) => stated[axis] && shownTone[axis] !== stated[axis] && !conflicts.some((c) => c.axis === axis))
+        .map((axis) => ({ axis, brief: stated[axis]!, references: shownTone[axis] ?? "unstated" }));
+  const tone = [...conflicts, ...unopposed];
   const toneAxis = (axis: ToneConflict["axis"]) => tone.find((c) => c.axis === axis);
   if (tone.length > 0) {
-    const words = readPromptTone(brief.goal).words;
+    const words = stated.words;
     directives.push({
       dimension: "tone",
-      rule: `The brief sets the tone: ${tone.map((c) => `${c.brief} (references look ${c.references})`).join(", ")}. References set layout, type scale and grid only; do not take their mood, imagery mood or copy.${tone.map((c) => TONE_MEANS[c.brief] ?? "").join("")}`,
+      rule: `The brief sets the tone: ${tone.map((c) => (conflicts.includes(c) ? `${c.brief} (references look ${c.references})` : c.brief)).join(", ")}. References set layout, type scale and grid only; do not take their mood, imagery mood or copy.${tone.map((c) => TONE_MEANS[c.brief] ?? "").join("")}`,
       value: toneOverrides(tone, words),
       hardness: "hard",
       provenance: { source: "explicit", confidence: 1 },
@@ -248,14 +259,15 @@ export function briefToDirectives(
 
   const modeConflict = brief.conflicts.find((c) => c.dimension === "mode") ?? brief.conflicts.find((c) => c.dimension === "tone-mode");
   const modeSource = colorRef ?? ownerFor(brief, "mood") ?? brief.references.find((r) => r.weight === "primary");
-  const mode = modeConflict?.resolution ?? (modeSource ? perceptions[modeSource.assetId]?.mode : undefined);
+  const statedMode = modeConflict?.resolution ?? toneAxis("mode")?.brief;
+  const mode = statedMode ?? (modeSource ? perceptions[modeSource.assetId]?.mode : undefined);
   if (mode && mode !== "unknown") {
     directives.push({
       dimension: "mode",
       rule: `Color mode: ${mode}`,
       value: mode,
-      hardness: modeConflict?.resolution ? "hard" : "soft",
-      provenance: modeConflict?.resolution
+      hardness: statedMode ? "hard" : "soft",
+      provenance: statedMode
         ? { source: "explicit", confidence: 1 }
         : { source: "measured", refIds: modeSource ? [modeSource.assetId] : [], confidence: 0.8 },
     });

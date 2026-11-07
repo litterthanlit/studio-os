@@ -127,6 +127,8 @@ export type V6GenerationDebug = {
     rederived?: boolean;
   }>;
   retryAttempted: boolean;
+  /** The first base answer was malformed and a second base generation ran. */
+  baseRetried?: boolean;
   retryFinishReason?: string | null;
   fallbackUsed: boolean;
   fallbackReason?: string;
@@ -272,6 +274,9 @@ export type GenerateV6DesignVariantsResult =
       strictStatus?: number;
       generationResult?: ModelFailureInfo["kind"] | "v6-failed";
     };
+
+/** A base retry is a second full generation: start it only with this much of the run left. */
+const BASE_RETRY_MIN_REMAINING_MS = 120_000;
 
 /** A taste retry is a second full generation: start it only with this much time left. */
 const TASTE_RETRY_MIN_REMAINING_MS = 180_000;
@@ -428,27 +433,43 @@ export async function generateV6DesignVariants(
       temperature: 0.5,
       response_format: { type: "json_object" },
     };
-    const liveParser = input.onSection ? createSectionStreamParser({ onSection: input.onSection }) : null;
-    const response = liveParser
-      ? await tracedStreamCompletion("design.base", baseParams, (delta) => void liveParser.push(delta))
-      : await tracedCompletion("design.base", baseParams);
+    // One unparseable answer used to fail the whole run (benchmark v2 rerun: ED-1, "JSON parse
+    // failed"). A malformed, empty or invalid base is retried once when a full generation fits.
+    const generateBase = async (attempt: number) => {
+      const liveParser = input.onSection && attempt === 1 ? createSectionStreamParser({ onSection: input.onSection }) : null;
+      const response = liveParser
+        ? await tracedStreamCompletion("design.base", baseParams, (delta) => void liveParser.push(delta))
+        : await tracedCompletion(attempt === 1 ? "design.base" : "design.base-retry", attempt === 1 ? baseParams : { ...baseParams, temperature: 0.4 });
 
-    const raw = response.choices[0]?.message?.content ?? "";
-    const finishReason = response.choices[0]?.finish_reason;
-    v6Debug.baseFinishReason = finishReason;
-    logSafe(`[V6-GEN] Response: ${raw.length} chars, finish_reason: ${finishReason}`);
+      const raw = response.choices[0]?.message?.content ?? "";
+      const finishReason = response.choices[0]?.finish_reason;
+      v6Debug.baseFinishReason = finishReason;
+      logSafe(`[V6-GEN] Response: ${raw.length} chars, finish_reason: ${finishReason}`);
 
-    if (raw.length === 0) throw new Error("Empty response");
+      if (raw.length === 0) throw new Error("Empty response");
 
-    if (finishReason === "length") console.warn(`[V6-GEN] Truncated — attempting recovery`);
-    // A truncated stream recovers from its last complete section (exact), else the generic repair.
-    const streamRecovered = finishReason === "length" ? liveParser?.recover() : null;
-    const parsed = streamRecovered ? JSON.parse(streamRecovered) : parseDesignNodeResponse(raw, finishReason);
+      if (finishReason === "length") console.warn(`[V6-GEN] Truncated — attempting recovery`);
+      // A truncated stream recovers from its last complete section (exact), else the generic repair.
+      const streamRecovered = finishReason === "length" ? liveParser?.recover() : null;
+      const parsed = streamRecovered ? JSON.parse(streamRecovered) : parseDesignNodeResponse(raw, finishReason);
 
-    const validated = validateAndNormalizeDesignTree(parsed);
-    if (!validated.ok) throw new Error(`Validation failed: ${validated.reason}`);
+      const validated = validateAndNormalizeDesignTree(parsed);
+      if (!validated.ok) throw new Error(`Validation failed: ${validated.reason}`);
+      return validated.tree;
+    };
+    let validatedTree: DesignNode;
+    try {
+      validatedTree = await generateBase(1);
+    } catch (firstError) {
+      const kind = describeModelFailure(firstError).kind;
+      const malformed = /JSON|Truncated|Empty response|Validation failed|No JSON/i.test(firstError instanceof Error ? firstError.message : String(firstError));
+      if (!malformed || kind === "credit-exhaustion" || kind === "missing-key" || remainingMs() < BASE_RETRY_MIN_REMAINING_MS) throw firstError;
+      console.warn(`[V6-GEN] Base answer unusable (${firstError instanceof Error ? firstError.message : String(firstError)}); retrying once`);
+      v6Debug.baseRetried = true;
+      validatedTree = await generateBase(2);
+    }
 
-    baseTree = await resolveDesignMediaUrls(validated.tree);
+    baseTree = await resolveDesignMediaUrls(validatedTree);
     logSafe(`[V6-GEN] Base tree validated: ${baseTree.children?.length ?? 0} sections`);
 
     let gate = evaluateV6TasteGate({

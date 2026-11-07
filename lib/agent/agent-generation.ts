@@ -19,15 +19,13 @@ import {
   type GenerateAppScreenSetResult,
 } from "@/lib/canvas/generate-screen-set-core";
 import type { DesignSystemTokens } from "@/lib/canvas/generate-system";
-import type { ReferenceItem, UnifiedCanvasState } from "@/lib/canvas/unified-canvas-state";
-import { getEffectiveReferenceWeight } from "@/lib/canvas/unified-canvas-state";
+import type { ReferenceItem } from "@/lib/canvas/unified-canvas-state";
 import { createEngineDeps } from "@/lib/engine/deps";
 import { executePipeline, engineInputHash } from "@/lib/engine/pipeline";
 import { createMemoryRunStore, type RunPatch, type RunStore } from "@/lib/engine/run-store";
-import { ENGINE_STEPS, type EngineDeps, type EngineInput, type EngineReference } from "@/lib/engine/types";
+import { ENGINE_STEPS, type EngineDeps, type EngineInput } from "@/lib/engine/types";
 import { engineReferencesFromItems } from "@/lib/engine/references";
 import type { TasteProfile } from "@/types/taste-profile";
-import type { IntentReferenceInput } from "@/types/intent-profile";
 import { resolveAgentDesignState } from "./agent-design-state";
 import {
   agentLoadCanvas,
@@ -77,38 +75,6 @@ export type AgentGenerateScreenInput = {
 
 export type AgentGenerateScreenSetInput = Omit<AgentGenerateScreenInput, "name">;
 
-function nonMutedReferences(state: UnifiedCanvasState): ReferenceItem[] {
-  return state.items
-    .filter((item): item is ReferenceItem => item.kind === "reference" && Boolean(item.imageUrl))
-    .filter((item) => getEffectiveReferenceWeight(item) !== "muted")
-    .sort(
-      (a, b) =>
-        (getEffectiveReferenceWeight(a) === "primary" ? 0 : 1) -
-        (getEffectiveReferenceWeight(b) === "primary" ? 0 : 1),
-    );
-}
-
-/** Non-muted references, primary first — the same ordering the editor sends. */
-export function extractReferenceInputs(state: UnifiedCanvasState): {
-  referenceUrls: string[];
-  references: IntentReferenceInput[];
-} {
-  const refs = nonMutedReferences(state);
-  return {
-    referenceUrls: refs.map((ref) => ref.imageUrl),
-    references: refs.map((ref) => ({
-      id: ref.id,
-      weight: getEffectiveReferenceWeight(ref),
-      annotation: ref.annotation?.trim() || undefined,
-    })),
-  };
-}
-
-/** Canvas references as engine references (the editor builds its list with the same helper). */
-export function engineReferencesFromCanvas(state: UnifiedCanvasState): EngineReference[] {
-  return engineReferencesFromItems(state.items.filter((item): item is ReferenceItem => item.kind === "reference"));
-}
-
 /** Progress events worth forwarding to an enclosing run (terminal / status rows are its own). */
 const STATUS_ROWS = new Set(["queued", "running", "resumed", "complete", "partial", "failed"]);
 
@@ -139,7 +105,9 @@ async function runAgentPipeline(
     ...(input.name ? { artboardName: input.name, siteName: input.name } : {}),
     fidelityMode: input.fidelityMode ?? "balanced",
     breakpoint: input.breakpoint ?? "desktop",
-    references: engineReferencesFromCanvas(state),
+    references: engineReferencesFromItems(
+      state.items.filter((item): item is ReferenceItem => item.kind === "reference"),
+    ),
     ...(input.tasteProfile ? { tasteProfile: input.tasteProfile } : {}),
     ...(input.designTokens ? { designTokens: input.designTokens } : {}),
   };

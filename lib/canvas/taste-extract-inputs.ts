@@ -2,7 +2,7 @@
 // Inputs for /api/taste/extract: the reference list (identity, weight, role), the
 // cache signature over everything that shapes the result, and labelled vision blocks.
 
-import { imageLabel, labeledImageBlocks } from "@/lib/intent/labels";
+import { labeledImageBlocks } from "@/lib/intent/labels";
 import type { CompositionInput } from "@/lib/canvas/composition-blueprint";
 import { inferReferenceRole, type IntentReferenceRole } from "@/types/intent-profile";
 
@@ -108,10 +108,6 @@ export function buildTasteSignature(args: {
       density: entry.analysis.density,
     })) ?? null,
   });
-}
-
-export function tasteImageLabel(ref: TasteExtractReference, index: number): string {
-  return imageLabel({ id: ref.id, weight: ref.weight, roles: ref.role ? [ref.role] : [] }, index);
 }
 
 /**

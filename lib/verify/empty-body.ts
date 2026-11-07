@@ -6,8 +6,8 @@
 import type { DesignNode } from "@/lib/canvas/design-node";
 import type { Breakpoint } from "./types";
 
-/** Shell parts that frame a screen; their content does not count as body content. */
-const CHROME_NAME = /\b(header|nav|navbar|navigation|top ?bar|app ?bar|tab ?bar|bottom ?bar|footer|sidebar|side ?nav|toolbar|status ?bar|breadcrumbs?)\b/i;
+/** Shell parts that frame a screen (a checkout's progress steps included); their content is not body content. */
+const CHROME_NAME = /\b(header|nav|navbar|navigation|top ?bar|app ?bar|tab ?bar|bottom ?bar|footer|sidebar|side ?nav|toolbar|status ?bar|breadcrumbs?|progress ?(bar|steps|tracker|indicator)|stepper|step ?indicator|checkout ?steps)\b/i;
 
 /** A body needs at least this many content nodes (text with words, images, buttons). */
 export const MIN_BODY_CONTENT = 3;

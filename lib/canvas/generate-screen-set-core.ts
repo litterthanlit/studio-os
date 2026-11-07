@@ -415,10 +415,14 @@ Keep the tree within the output budget: tables and lists show 5-8 representative
       });
 
       const raw = response.choices[0]?.message?.content ?? "";
-      const parsed = parseDesignNodeResponse(raw, response.choices[0]?.finish_reason);
+      const finishReason = response.choices[0]?.finish_reason;
+      const parsed = parseDesignNodeResponse(raw, finishReason);
       const validated = validateAndNormalizeDesignTree(parsed);
       if (!validated.ok) {
         await fail(`invalid tree (${validated.reason})`);
+      } else if (finishReason === "length" && progress.attempts[nextId]! < MAX_SCREEN_ATTEMPTS) {
+        // A cut-off screen lost an unknown share of its body: retry it compact. The last attempt keeps what it finished.
+        await fail(`Truncated: the answer was cut off after ${validated.tree.children?.length ?? 0} sections`);
       } else {
         const tree = await resolveDesignMediaUrls(validated.tree);
         const empty = emptyBodyReason(tree);

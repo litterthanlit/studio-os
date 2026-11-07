@@ -51,7 +51,7 @@ export async function POST(req: NextRequest) {
         parsed = parseDesignNodeResponse(answer, finishReason);
       } catch (error) {
         const why = error instanceof Error ? error.message : String(error);
-        return { ok: false, error: `The model returned no DesignNode JSON (${why}; finish ${finishReason}, ${answer.length} chars)`.slice(0, 300), ms: Date.now() - started };
+        return { ok: false, error: `The model returned no DesignNode JSON (${why}; finish ${finishReason}, ${answer.length} chars)`.slice(0, 300), parseError: describeParseError(answer), ms: Date.now() - started };
       }
       const validated = validateAndNormalizeDesignTree(parsed);
       if (!validated.ok) return { ok: false, error: `Invalid DesignNode tree: ${validated.reason}`.slice(0, 300), ms: Date.now() - started };
@@ -85,4 +85,26 @@ export async function POST(req: NextRequest) {
     if (!html) return { ok: false, error: "The model returned no HTML document", ms: Date.now() - started };
     return { ok: true, html, model, ms: Date.now() - started };
   });
+}
+
+/** Where a model answer stops being JSON: the parser's message and the text around that position. */
+function describeParseError(answer: string): { message: string; excerpt: string; head: string; tail: string } {
+  const start = answer.indexOf("{");
+  const end = answer.lastIndexOf("}");
+  const body = start >= 0 && end > start ? answer.slice(start, end + 1) : answer;
+  let message = "no JSON object";
+  let position = -1;
+  try {
+    JSON.parse(body);
+    message = "parses when trimmed to its outer braces";
+  } catch (error) {
+    message = error instanceof Error ? error.message : String(error);
+    position = Number(/position (\d+)/.exec(message)?.[1] ?? -1);
+  }
+  return {
+    message: message.slice(0, 200),
+    excerpt: position >= 0 ? body.slice(Math.max(0, position - 160), position + 160) : "",
+    head: answer.slice(0, 160),
+    tail: answer.slice(-160),
+  };
 }

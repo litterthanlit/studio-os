@@ -122,8 +122,9 @@ async function redoDesignNodeArms(baseUrl: string, journal: string): Promise<Cas
 
 /** Harnessed vs the raw model writing DesignNode. A raw arm that produces no tree is a harness win. */
 async function runDesignNodeArm(session: QaSession, entry: V2Case, references: string[], harnessedTree: unknown): Promise<DesignNodePairing> {
-  const raw = await session.apiFetch<{ ok: boolean; tree?: unknown; error?: string }>("/api/benchmark/raw", { body: { prompt: entry.prompt, references, breakpoint: entry.breakpoint, mode: "designnode" } });
+  const raw = await session.apiFetch<{ ok: boolean; tree?: unknown; error?: string; parseError?: unknown }>("/api/benchmark/raw", { body: { prompt: entry.prompt, references, breakpoint: entry.breakpoint, mode: "designnode" } });
   if (!raw.body.ok || !raw.body.tree) {
+    if (raw.body.parseError) writeFileSync(path.join(outDir, `${entry.id}-raw-designnode-error.json`), `${JSON.stringify(raw.body.parseError, null, 1)}\n`);
     return { outcome: "harnessed", confidence: 1, swapConsistent: true, rationale: "", rawFailed: `${raw.status} ${raw.body.error ?? ""}`.slice(0, 200) };
   }
   writeFileSync(path.join(outDir, `${entry.id}-raw-designnode.json`), `${JSON.stringify(raw.body.tree, null, 1)}\n`);

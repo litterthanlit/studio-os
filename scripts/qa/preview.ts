@@ -18,7 +18,8 @@ import { verifyStrip } from "./flows/verify-strip";
 import { implReview } from "./flows/impl-review";
 import { screenSet } from "./flows/screen-set";
 
-const FLOWS: QaFlow[] = [renderProbe, generate, exportZip, judge, mobileArtboard, verifyStrip, implReview, screenSet];
+import { toneConflict } from "./flows/tone-conflict";
+const FLOWS: QaFlow[] = [renderProbe, generate, exportZip, judge, mobileArtboard, verifyStrip, implReview, screenSet, toneConflict];
 
 async function main() {
   const [baseUrl, ...requested] = process.argv.slice(2);

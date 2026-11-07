@@ -40,7 +40,11 @@ export type DesignBrief = {
   outputTypeConfidence: number;
   references: BriefReference[];
   constraints: string[];
-  conflicts: Array<{ dimension: string; options: string[]; resolution?: string }>;
+  /**
+   * `source: "brief"`: the prompt stated a tone the references contradict; the brief's option
+   * (options[0]) wins and references keep form only (harness fix 3).
+   */
+  conflicts: Array<{ dimension: string; options: string[]; resolution?: string; source?: "brief" | "references" }>;
   /** At most 3. */
   questions: BriefQuestion[];
 };

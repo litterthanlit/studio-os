@@ -41,6 +41,8 @@ Another agent is implementing the handoff's fixes 1 to 5 on these branches, inte
 
 Unaffected by their work and fully owned here: Tasks 0, 1, 2b, 3b, 4b, 5b, 6, 6b, 7. Task 0 now also waits for their PRs to land after #35 and #36; branch each remaining task from `main` at that point.
 
+**Status from that agent's report, 2026-11-07.** PRs in merge order: #35, #36, #42 (fix 1), #39 (fix 2), #41 (fix 4), #43 (fix 5, after #36); **#40 (fix 3) is held open**: the brief wins on tone and the Intent Card shows it, but a "colorful" brief still gets one accent (`#3B5EFC`), likely because reference-analysis colors outweigh the tone palette in the prompt. That color delta is now Task 5's delta. Their 14-case score: 21 % before, 43 % with all five fixes (5 wins, 7 losses, 2 ties), before two later fixes (cut-off pages retried, which was CC-1; colorful briefs get color, which was CR-1). Their first third-arm number (75 %) was void: a bug counted 10 raw-DesignNode failures as harness wins, which is this plan's Review Focus 4, now fixed on #43. **Blocker:** the judge's OpenAI account has no credits (`429 no credits remaining`); no re-run, no third-arm score, and no judged pick (2b) until it is topped up. Flaky proofs seen: `proof:render-parity` fails under load and passes alone; the `generate` QA flow's "a regenerated tree is scored" check failed once. Run a failed proof alone before calling it red; if it fails alone, it is red.
+
 ## Global Constraints
 
 - One PR per task, branched from `main`, opened against `main`. No stacked PRs (handoff rule). Until M2d (`claude/atlas-m2-benchmark`) is merged, branch from it and open the PR only after it lands.

@@ -25,6 +25,7 @@ import { claimContinuation, executePipeline, pendingContinuation } from "../lib/
 import { createMemoryRunStore, type RunRecord } from "../lib/engine/run-store";
 import { ENGINE_STEPS, type EngineDeps, type EngineInput } from "../lib/engine/types";
 import { emptyBodyReason } from "../lib/verify/empty-body";
+import { retryNoteFor } from "../lib/canvas/generate-screen-set-core";
 import { runChecks } from "../lib/verify/scan";
 import type { DesignNode } from "../lib/canvas/design-node";
 
@@ -115,6 +116,7 @@ globalThis.fetch = (async (input: any, init?: any) => {
     const attempt = (attemptsByScreen.get(name) ?? 0) + 1;
     attemptsByScreen.set(name, attempt);
     calls.push(`screen:${name}:${attempt}${text.includes("A previous attempt at this screen was rejected") ? ":retry-note" : ""}`);
+    if (!text.includes("tables and lists show 5-8 representative rows")) calls.push(`screen:${name}:no-row-cap`);
     const mode = behaviour[name] ?? "ok";
     if (mode === "always-invalid") reply = "{\"not\":\"a tree\"}";
     else reply = JSON.stringify(screenTree(name, !(mode === "empty-then-ok" && attempt === 1)));
@@ -246,6 +248,14 @@ async function testVerifyRejectsEmptyBody() {
   console.log(`[proof] 5. verify fails an empty-body screen: ${outcome.error}`);
 }
 
+function testTruncationRetry() {
+  assert.match(retryNoteFor("Truncated and recovery failed"), /ran past the output limit[\s\S]*at most 5 rows/, "a cut-off tree is retried compact");
+  assert.match(retryNoteFor("invalid tree (no root)"), /was rejected: invalid tree/);
+  assert.equal(retryNoteFor(undefined), "");
+  assert.ok(!calls.some((c) => c.endsWith(":no-row-cap")), "every screen prompt caps table rows");
+  console.log("[proof] 3b. truncated screens retry with a compact-tree note; every screen prompt caps rows (QA: a members table hit the 16k output cap twice)");
+}
+
 function testIdleWait() {
   const client = readFileSync("lib/engine/client.ts", "utf8");
   assert.match(client, /RUN_IDLE_MS/, "the editor waits on an idle timer");
@@ -260,6 +270,7 @@ async function main() {
   await testMissingScreenReported();
   await testWithoutContinuation();
   await testVerifyRejectsEmptyBody();
+  testTruncationRetry();
   testIdleWait();
   console.log("screen-set-continuation proof passed");
 }

@@ -206,6 +206,18 @@ export const MAX_SCREEN_ATTEMPTS = 2;
 const SCREEN_RESERVE_MS = 100_000;
 const DEFAULT_CALL_BUDGET_MS = 270_000;
 
+/**
+ * What the retry of a failed screen is told. A tree cut off at the output limit (benchmark and
+ * QA: data-heavy screens such as a members table) needs a smaller tree, not the same request.
+ */
+export function retryNoteFor(failure: string | undefined): string {
+  if (!failure) return "";
+  if (/truncat/i.test(failure)) {
+    return "\n\nA previous attempt at this screen ran past the output limit and was cut off. Make this tree compact: at most 5 rows in any table or list, at most about 120 nodes, short ids, and omit styles that match the defaults.";
+  }
+  return `\n\nA previous attempt at this screen was rejected: ${failure}. Fill the screen body with the required elements.`;
+}
+
 /** Planned screens not produced yet that still have attempts left, in plan order. */
 export function pendingScreenIds(progress: Pick<ScreenSetProgress, "plan" | "screens" | "attempts">): string[] {
   const produced = new Set(progress.screens.map((screen) => screen.id));
@@ -366,9 +378,7 @@ export async function generateAppScreenSet(
       compositionContext,
       breakpoint,
     });
-    const retryNote = progress.failures[nextId]
-      ? `\n\nA previous attempt at this screen was rejected: ${progress.failures[nextId]}. Fill the screen body with the required elements.`
-      : "";
+    const retryNote = retryNoteFor(progress.failures[nextId]);
     const screenSuffix = `${screenPromptParts.suffix}
 
 ${screenContext}
@@ -379,7 +389,8 @@ Screen role: ${screenPlan.screenRole}
 Purpose: ${screenPlan.purpose}
 Required elements: ${screenPlan.keyElements.join(", ")}
 
-Return one root frame representing this single app screen (with full shell if desktop/mobile grammar requires it).${retryNote}`;
+Return one root frame representing this single app screen (with full shell if desktop/mobile grammar requires it).
+Keep the tree within the output budget: tables and lists show 5-8 representative rows, not every record.${retryNote}`;
 
     const fail = async (reason: string) => {
       progress.failures[nextId] = reason;

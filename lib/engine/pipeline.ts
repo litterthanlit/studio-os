@@ -9,6 +9,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { currentModelTelemetryContext, flushModelTelemetry, withModelTelemetryContext } from "@/lib/ai/model-telemetry";
 import { screenSetRunStatus } from "@/lib/agent/agent-runs";
 import type { RunRecord, RunStatus, RunStore } from "./run-store";
+import { pendingContinuation } from "./continuation-token";
 import { analyzeReferences } from "./steps/analyzeReferences";
 import { buildBrief } from "./steps/buildBrief";
 import { compileTaste } from "./steps/compileTaste";
@@ -64,15 +65,7 @@ export function engineInputHash(input: EngineInput): string {
   return createHash("sha256").update(stableStringify(input)).digest("hex");
 }
 
-/** The step a run is waiting to continue, when its next invocation must present `token`. */
-export function pendingContinuation(run: Pick<RunRecord, "steps" | "status">): { stepKey: string; token: string } | null {
-  if (run.status !== "running") return null;
-  for (const step of run.steps ?? []) {
-    const stored = step.checkpoint as StoredCheckpoint | undefined;
-    if (step.status === "running" && typeof stored?.token === "string") return { stepKey: step.key, token: stored.token };
-  }
-  return null;
-}
+export { pendingContinuation } from "./continuation-token";
 
 /** Consume the continuation token (so a duplicate hand-off is refused) and keep the saved progress. */
 export async function claimContinuation(store: RunStore, run: RunRecord, token: string): Promise<boolean> {
@@ -297,6 +290,7 @@ export async function executePipeline(args: {
         // Hand the rest to a fresh invocation; the token makes a duplicate hand-off a no-op.
         const { stepKey, stored } = lastProgress;
         const token = randomUUID();
+        let saved = false;
         try {
           await store.update(runId, {
             stepKey,
@@ -305,13 +299,18 @@ export async function executePipeline(args: {
             step: "continuing",
             detail: thrown.detail,
           });
+          saved = true;
           await continueRun(token);
           return { status: "running", result: null, error: null, failedStep: null, errorKind: null, executed };
         } catch (handoff) {
-          error = Object.assign(
-            new Error(`Could not start the next invocation (${handoff instanceof Error ? handoff.message : String(handoff)}); resume the run to continue`),
-            { failedStep: stepKey },
-          );
+          const reason = handoff instanceof Error ? handoff.message : String(handoff);
+          if (saved) {
+            // The token is saved: the editor following the run continues it (e.g. Vercel's
+            // 508 on deep self-invocation chains). It is not a failure yet.
+            await store.update(runId, { step: "continuation-waiting", detail: reason.split("\n")[0]!.slice(0, 200) }).catch(() => undefined);
+            return { status: "running", result: null, error: null, failedStep: null, errorKind: null, executed };
+          }
+          error = Object.assign(new Error(`Could not save progress for the next invocation (${reason}); resume the run to continue`), { failedStep: stepKey });
           await store.update(runId, { stepKey, stepStatus: "failed", error: (error as Error).message }).catch(() => undefined);
         }
       }

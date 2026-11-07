@@ -14,6 +14,7 @@ import type { CompositionAnalysis } from "@/types/composition-analysis";
 import type { TasteProfile } from "@/types/taste-profile";
 import type { IntentCardBrief, PerceptionSummary } from "@/lib/intent/reference-actions";
 import type { RunRecord } from "./run-store";
+import { CONTINUATION_PICKUP_MS, pendingContinuation } from "./continuation-token";
 import type { EngineReference } from "./types";
 
 export type EngineEditorPayload = {
@@ -95,6 +96,8 @@ export async function startEngineRun(body: {
 }
 
 const TERMINAL = new Set(["complete", "partial", "failed"]);
+/** How often the editor checks whether a waiting run needs it to post the continuation. */
+const CONTINUATION_CHECK_MS = 5_000;
 /** Longest a live run goes without writing to its row: one invocation (300 s) plus slack. */
 const RUN_IDLE_MS = 320_000;
 
@@ -126,15 +129,32 @@ export function waitForEngineRun(args: {
       settled = true;
       unsubscribe?.();
       clearTimeout(timer);
+      clearInterval(pickup);
       if (error || !run) reject(error ?? new Error("Run not found"));
       else resolve(run);
     };
     const stalled = () => finish(null, new Error("Generation stopped responding (a server step ran past its 300-second limit). Try again."));
     let timer = setTimeout(stalled, timeoutMs);
+    // A screen set the server could not hand to its next invocation waits for us to do it.
+    let latest: RunRecord | null = null;
+    let lastChangeAt = Date.now();
+    const posted = new Set<string>();
+    const pickup = setInterval(() => {
+      const pending = latest ? pendingContinuation(latest) : null;
+      if (!pending || posted.has(pending.token) || Date.now() - lastChangeAt < CONTINUATION_PICKUP_MS) return;
+      posted.add(pending.token);
+      void fetch(`/api/engine/runs/${encodeURIComponent(runId)}?projectId=${encodeURIComponent(projectId)}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "continue", token: pending.token }),
+      }).catch(() => posted.delete(pending.token));
+    }, CONTINUATION_CHECK_MS);
     const handle = (run: RunRecord | null | undefined) => {
       if (!run) return;
+      latest = run;
       if (run.updatedAt !== lastUpdatedAt) {
         lastUpdatedAt = run.updatedAt;
+        lastChangeAt = Date.now();
         clearTimeout(timer);
         timer = setTimeout(stalled, timeoutMs);
       }

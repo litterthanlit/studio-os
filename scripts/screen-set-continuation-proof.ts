@@ -81,6 +81,8 @@ function screenTree(name: string, withBody: boolean): DesignNode {
 type Behaviour = "ok" | "empty-then-ok" | "always-invalid";
 const calls: string[] = [];
 let behaviour: Record<string, Behaviour> = {};
+/** Answers for single-page base calls, in order (the last one repeats). */
+let singlePageReplies: string[] | null = null;
 const attemptsByScreen = new Map<string, number>();
 
 function anthropicMessage(text: string) {
@@ -106,6 +108,9 @@ globalThis.fetch = (async (input: any, init?: any) => {
   if (text.includes("planning a multi-screen app UI flow")) {
     calls.push("plan");
     reply = JSON.stringify(PLAN);
+  } else if (singlePageReplies && !/Generate ONLY the complete DesignNode tree for/.test(text) && String(init?.body ?? "").includes("Creative Brief")) {
+    calls.push("single-page");
+    reply = singlePageReplies.length > 1 ? singlePageReplies.shift()! : singlePageReplies[0]!;
   } else if (!/Generate ONLY the complete DesignNode tree for/.test(text)) {
     // The intent classifier: an unparseable answer makes it fall back to its heuristic.
     calls.push("other");
@@ -280,6 +285,20 @@ async function testRefusedHandoffWaitsForTheEditor() {
   console.log(`[proof] 7. a 508 hand-off leaves the run waiting; ${editorPosts} editor continuations finish it`);
 }
 
+/** Single pages: one malformed base answer is retried instead of failing the run (ED-1). */
+async function testSinglePageBaseRetry() {
+  reset({});
+  singlePageReplies = ["{\"id\": \"root\", \"type\": \"frame\", oops not json", JSON.stringify(screenTree("Landing", true))];
+  const { generateV6DesignVariants } = await import("../lib/canvas/generate-design-core");
+  const { defaultDesignTokens } = await import("../lib/agent/default-design-tokens");
+  const result = await generateV6DesignVariants({ prompt: "A landing page for a small press", tokens: defaultDesignTokens(), siteName: "Press", referenceUrls: [], fidelityMode: "balanced", deadlineAtMs: Date.now() + 270_000 } as any);
+  const baseCalls = calls.filter((c) => c === "single-page").length;
+  singlePageReplies = null;
+  assert.ok(result.ok && result.variants?.[0]?.pageTree, `a malformed first answer is retried (${result.ok ? "" : result.v6Failure?.message})`);
+  assert.equal((result as any).v6Debug?.baseRetried, true);
+  console.log(`[proof] 8. single page: a malformed base answer is retried once (${baseCalls} base calls)`);
+}
+
 function testTruncationRetry() {
   assert.match(retryNoteFor("Truncated and recovery failed"), /ran past the output limit[\s\S]*at most 5 rows/, "a cut-off tree is retried compact");
   assert.match(retryNoteFor("invalid tree (no root)"), /was rejected: invalid tree/);
@@ -303,6 +322,7 @@ async function main() {
   await testWithoutContinuation();
   await testVerifyRejectsEmptyBody();
   await testRefusedHandoffWaitsForTheEditor();
+  await testSinglePageBaseRetry();
   testTruncationRetry();
   testIdleWait();
   console.log("screen-set-continuation proof passed");

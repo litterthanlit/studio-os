@@ -375,7 +375,8 @@ function applyCompositionSignal(knobs: DesignKnobVector, args: {
 
 export function serializeDesignKnobsForPrompt(
   knobs: DesignKnobVector,
-  options: { omitSectionCount?: boolean } = {},
+  /** Prompt-only runs: the knobs are a guess from the brief, not targets. */
+  options: { omitSectionCount?: boolean; loose?: boolean } = {},
 ): string {
   return [
     "## Design Knob Vector",
@@ -388,7 +389,9 @@ export function serializeDesignKnobsForPrompt(
     `- radius ${n(knobs.components.radius)}, shadow ${n(knobs.components.shadowDepth)}, CTA prominence ${n(knobs.components.ctaProminence)}, card-grid likelihood ${n(knobs.components.cardGridLikelihood)}`,
     `- copy density ${n(knobs.content.copyDensity)}, conversion pressure ${n(knobs.content.conversionPressure)}, narrative depth ${n(knobs.content.narrativeDepth)}, tone ${knobs.content.tone}`,
     "",
-    "Use these as continuous targets. Do not treat archetype examples as fixed templates.",
+    options.loose
+      ? "These knobs are a starting guess from the brief alone. Depart from them wherever the brief is better served."
+      : "Use these as continuous targets. Do not treat archetype examples as fixed templates.",
   ].join("\n");
 }
 

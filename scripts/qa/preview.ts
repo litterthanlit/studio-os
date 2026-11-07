@@ -19,7 +19,8 @@ import { implReview } from "./flows/impl-review";
 import { screenSet } from "./flows/screen-set";
 
 import { toneConflict } from "./flows/tone-conflict";
-const FLOWS: QaFlow[] = [renderProbe, generate, exportZip, judge, mobileArtboard, verifyStrip, implReview, screenSet, toneConflict];
+import { promptOnly } from "./flows/prompt-only";
+const FLOWS: QaFlow[] = [renderProbe, generate, exportZip, judge, mobileArtboard, verifyStrip, implReview, screenSet, toneConflict, promptOnly];
 
 async function main() {
   const [baseUrl, ...requested] = process.argv.slice(2);

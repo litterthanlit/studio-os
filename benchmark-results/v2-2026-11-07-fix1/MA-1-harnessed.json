@@ -1,0 +1,1646 @@
+{
+ "id": "frame-root",
+ "type": "frame",
+ "name": "Home Screen",
+ "style": {
+  "width": 375,
+  "height": 812,
+  "display": "flex",
+  "flexDirection": "column",
+  "background": "#FAFAF8",
+  "overflow": "hidden"
+ },
+ "children": [
+  {
+   "id": "frame-header",
+   "type": "frame",
+   "name": "Header",
+   "style": {
+    "width": "fill",
+    "display": "flex",
+    "flexDirection": "row",
+    "alignItems": "center",
+    "justifyContent": "space-between",
+    "padding": {
+     "top": 52,
+     "right": 16,
+     "bottom": 12,
+     "left": 16
+    }
+   },
+   "children": [
+    {
+     "id": "frame-greeting",
+     "type": "frame",
+     "name": "Greeting Group",
+     "style": {
+      "display": "flex",
+      "flexDirection": "column",
+      "gap": 2
+     },
+     "children": [
+      {
+       "id": "text-hello",
+       "type": "text",
+       "name": "Hello Label",
+       "style": {
+        "fontSize": 13,
+        "fontWeight": 400,
+        "foreground": "#6B6B6B",
+        "fontFamily": "Geist Sans"
+       },
+       "content": {
+        "text": "Good morning,"
+       }
+      },
+      {
+       "id": "text-username",
+       "type": "text",
+       "name": "User Name",
+       "style": {
+        "fontSize": 17,
+        "fontWeight": 600,
+        "foreground": "#111111",
+        "fontFamily": "Geist Sans"
+       },
+       "content": {
+        "text": "Marcus Hale"
+       }
+      }
+     ]
+    },
+    {
+     "id": "frame-header-actions",
+     "type": "frame",
+     "name": "Header Actions",
+     "style": {
+      "display": "flex",
+      "flexDirection": "row",
+      "alignItems": "center",
+      "gap": 8
+     },
+     "children": [
+      {
+       "id": "frame-notif",
+       "type": "frame",
+       "name": "Notification Bell",
+       "style": {
+        "width": 40,
+        "height": 40,
+        "borderRadius": 20,
+        "background": "#FFFFFF",
+        "display": "flex",
+        "alignItems": "center",
+        "justifyContent": "center",
+        "borderColor": "#E5E5E0",
+        "borderWidth": 1,
+        "effects": [
+         {
+          "id": "eff-notif-shadow",
+          "type": "dropShadow",
+          "enabled": true,
+          "x": 0,
+          "y": 2,
+          "blur": 6,
+          "spread": 0,
+          "color": "rgba(0,0,0,0.06)"
+         }
+        ]
+       },
+       "children": [
+        {
+         "id": "text-bell",
+         "type": "text",
+         "name": "Bell Icon",
+         "style": {
+          "fontSize": 18,
+          "textAlign": "center"
+         },
+         "content": {
+          "text": "🔔"
+         }
+        }
+       ]
+      },
+      {
+       "id": "image-avatar",
+       "type": "image",
+       "name": "User Avatar",
+       "style": {
+        "width": 40,
+        "height": 40,
+        "borderRadius": 20,
+        "objectFit": "cover"
+       },
+       "content": {
+        "src": "https://assets.lummi.ai/assets/QmPSZd8mNG94b9qATcxueUipADHZ7KBNBzmMHcwCofoVJC?auto=format&w=1500&h=1500",
+        "alt": "Marcus Hale avatar"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "frame-body",
+   "type": "frame",
+   "name": "Scrollable Body",
+   "style": {
+    "width": "fill",
+    "display": "flex",
+    "flexDirection": "column",
+    "gap": 20,
+    "padding": {
+     "top": 4,
+     "right": 16,
+     "bottom": 16,
+     "left": 16
+    },
+    "flexGrow": 1,
+    "overflow": "hidden"
+   },
+   "children": [
+    {
+     "id": "frame-balance-card",
+     "type": "frame",
+     "name": "Balance Card",
+     "style": {
+      "width": "fill",
+      "borderRadius": 16,
+      "overflow": "hidden",
+      "padding": {
+       "top": 28,
+       "right": 24,
+       "bottom": 28,
+       "left": 24
+      },
+      "display": "flex",
+      "flexDirection": "column",
+      "gap": 20,
+      "background": "#1A1F6E",
+      "effects": [
+       {
+        "id": "eff-card-shadow",
+        "type": "dropShadow",
+        "enabled": true,
+        "x": 0,
+        "y": 8,
+        "blur": 24,
+        "spread": 0,
+        "color": "rgba(75,87,219,0.28)"
+       }
+      ]
+     },
+     "children": [
+      {
+       "id": "frame-balance-top",
+       "type": "frame",
+       "name": "Balance Top Row",
+       "style": {
+        "display": "flex",
+        "flexDirection": "row",
+        "alignItems": "flex-start",
+        "justifyContent": "space-between"
+       },
+       "children": [
+        {
+         "id": "frame-balance-info",
+         "type": "frame",
+         "name": "Balance Info",
+         "style": {
+          "display": "flex",
+          "flexDirection": "column",
+          "gap": 6
+         },
+         "children": [
+          {
+           "id": "text-balance-label",
+           "type": "text",
+           "name": "Balance Label",
+           "style": {
+            "fontSize": 12,
+            "fontWeight": 500,
+            "foreground": "rgba(255,255,255,0.6)",
+            "letterSpacing": 0.08,
+            "fontFamily": "Geist Sans"
+           },
+           "content": {
+            "text": "TOTAL BALANCE"
+           }
+          },
+          {
+           "id": "text-balance-amount",
+           "type": "text",
+           "name": "Balance Amount",
+           "style": {
+            "fontSize": 34,
+            "fontWeight": 700,
+            "foreground": "#FFFFFF",
+            "fontFamily": "Geist Sans",
+            "letterSpacing": -0.02
+           },
+           "content": {
+            "text": "$24,830.50"
+           }
+          }
+         ]
+        },
+        {
+         "id": "frame-card-logo",
+         "type": "frame",
+         "name": "Card Logo",
+         "style": {
+          "display": "flex",
+          "flexDirection": "column",
+          "alignItems": "flex-end",
+          "gap": 4
+         },
+         "children": [
+          {
+           "id": "text-card-brand",
+           "type": "text",
+           "name": "Card Brand",
+           "style": {
+            "fontSize": 13,
+            "fontWeight": 700,
+            "foreground": "rgba(255,255,255,0.85)",
+            "fontFamily": "Geist Sans",
+            "letterSpacing": 0.06
+           },
+           "content": {
+            "text": "NOVA"
+           }
+          },
+          {
+           "id": "text-card-type",
+           "type": "text",
+           "name": "Card Type",
+           "style": {
+            "fontSize": 10,
+            "fontWeight": 400,
+            "foreground": "rgba(255,255,255,0.5)",
+            "fontFamily": "Geist Sans"
+           },
+           "content": {
+            "text": "Checking"
+           }
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "id": "frame-balance-bottom",
+       "type": "frame",
+       "name": "Balance Bottom Row",
+       "style": {
+        "display": "flex",
+        "flexDirection": "row",
+        "alignItems": "center",
+        "justifyContent": "space-between"
+       },
+       "children": [
+        {
+         "id": "text-card-number",
+         "type": "text",
+         "name": "Card Number Masked",
+         "style": {
+          "fontSize": 14,
+          "fontWeight": 500,
+          "foreground": "rgba(255,255,255,0.65)",
+          "fontFamily": "Geist Sans",
+          "letterSpacing": 0.12
+         },
+         "content": {
+          "text": "•••• •••• •••• 4821"
+         }
+        },
+        {
+         "id": "frame-change-badge",
+         "type": "frame",
+         "name": "Status: success · Balance Change",
+         "style": {
+          "display": "flex",
+          "flexDirection": "row",
+          "alignItems": "center",
+          "gap": 4,
+          "padding": {
+           "top": 4,
+           "right": 10,
+           "bottom": 4,
+           "left": 10
+          },
+          "background": "rgba(46,154,99,0.22)",
+          "borderRadius": 20
+         },
+         "children": [
+          {
+           "id": "text-change-arrow",
+           "type": "text",
+           "name": "Change Arrow",
+           "style": {
+            "fontSize": 11,
+            "foreground": "#4FD49A"
+           },
+           "content": {
+            "text": "↑"
+           }
+          },
+          {
+           "id": "text-change-value",
+           "type": "text",
+           "name": "Change Value",
+           "style": {
+            "fontSize": 12,
+            "fontWeight": 600,
+            "foreground": "#4FD49A",
+            "fontFamily": "Geist Sans"
+           },
+           "content": {
+            "text": "+2.4% this month"
+           }
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "id": "frame-quick-actions",
+     "type": "frame",
+     "name": "Quick Actions",
+     "style": {
+      "width": "fill",
+      "display": "flex",
+      "flexDirection": "column",
+      "gap": 12
+     },
+     "children": [
+      {
+       "id": "text-qa-label",
+       "type": "text",
+       "name": "Section Label",
+       "style": {
+        "fontSize": 13,
+        "fontWeight": 600,
+        "foreground": "#6B6B6B",
+        "letterSpacing": 0.08,
+        "fontFamily": "Geist Sans"
+       },
+       "content": {
+        "text": "QUICK ACTIONS"
+       }
+      },
+      {
+       "id": "frame-qa-row",
+       "type": "frame",
+       "name": "Quick Actions Row",
+       "style": {
+        "width": "fill",
+        "display": "grid",
+        "gridTemplate": "repeat(4, 1fr)",
+        "gap": 10
+       },
+       "children": [
+        {
+         "id": "frame-qa-send",
+         "type": "frame",
+         "name": "Quick Action: Send",
+         "style": {
+          "display": "flex",
+          "flexDirection": "column",
+          "alignItems": "center",
+          "gap": 8,
+          "padding": {
+           "top": 16,
+           "right": 8,
+           "bottom": 14,
+           "left": 8
+          },
+          "background": "#FFFFFF",
+          "borderRadius": 12,
+          "borderColor": "#E5E5E0",
+          "borderWidth": 1,
+          "effects": [
+           {
+            "id": "eff-qa1",
+            "type": "dropShadow",
+            "enabled": true,
+            "x": 0,
+            "y": 2,
+            "blur": 8,
+            "spread": 0,
+            "color": "rgba(0,0,0,0.06)"
+           }
+          ]
+         },
+         "children": [
+          {
+           "id": "frame-qa-send-icon",
+           "type": "frame",
+           "name": "Icon Container",
+           "style": {
+            "width": 36,
+            "height": 36,
+            "borderRadius": 10,
+            "background": "#EEF0FC",
+            "display": "flex",
+            "alignItems": "center",
+            "justifyContent": "center"
+           },
+           "children": [
+            {
+             "id": "text-qa-send-icon",
+             "type": "text",
+             "name": "Icon",
+             "style": {
+              "fontSize": 16,
+              "textAlign": "center"
+             },
+             "content": {
+              "text": "↗"
+             }
+            }
+           ]
+          },
+          {
+           "id": "text-qa-send-label",
+           "type": "text",
+           "name": "Action Label",
+           "style": {
+            "fontSize": 11,
+            "fontWeight": 500,
+            "foreground": "#111111",
+            "textAlign": "center",
+            "fontFamily": "Geist Sans"
+           },
+           "content": {
+            "text": "Send"
+           }
+          }
+         ]
+        },
+        {
+         "id": "frame-qa-receive",
+         "type": "frame",
+         "name": "Quick Action: Receive",
+         "style": {
+          "display": "flex",
+          "flexDirection": "column",
+          "alignItems": "center",
+          "gap": 8,
+          "padding": {
+           "top": 16,
+           "right": 8,
+           "bottom": 14,
+           "left": 8
+          },
+          "background": "#FFFFFF",
+          "borderRadius": 12,
+          "borderColor": "#E5E5E0",
+          "borderWidth": 1,
+          "effects": [
+           {
+            "id": "eff-qa2",
+            "type": "dropShadow",
+            "enabled": true,
+            "x": 0,
+            "y": 2,
+            "blur": 8,
+            "spread": 0,
+            "color": "rgba(0,0,0,0.06)"
+           }
+          ]
+         },
+         "children": [
+          {
+           "id": "frame-qa-receive-icon",
+           "type": "frame",
+           "name": "Icon Container",
+           "style": {
+            "width": 36,
+            "height": 36,
+            "borderRadius": 10,
+            "background": "#EEF0FC",
+            "display": "flex",
+            "alignItems": "center",
+            "justifyContent": "center"
+           },
+           "children": [
+            {
+             "id": "text-qa-receive-icon",
+             "type": "text",
+             "name": "Icon",
+             "style": {
+              "fontSize": 16,
+              "textAlign": "center"
+             },
+             "content": {
+              "text": "↙"
+             }
+            }
+           ]
+          },
+          {
+           "id": "text-qa-receive-label",
+           "type": "text",
+           "name": "Action Label",
+           "style": {
+            "fontSize": 11,
+            "fontWeight": 500,
+            "foreground": "#111111",
+            "textAlign": "center",
+            "fontFamily": "Geist Sans"
+           },
+           "content": {
+            "text": "Receive"
+           }
+          }
+         ]
+        },
+        {
+         "id": "frame-qa-pay",
+         "type": "frame",
+         "name": "Quick Action: Pay",
+         "style": {
+          "display": "flex",
+          "flexDirection": "column",
+          "alignItems": "center",
+          "gap": 8,
+          "padding": {
+           "top": 16,
+           "right": 8,
+           "bottom": 14,
+           "left": 8
+          },
+          "background": "#FFFFFF",
+          "borderRadius": 12,
+          "borderColor": "#E5E5E0",
+          "borderWidth": 1,
+          "effects": [
+           {
+            "id": "eff-qa3",
+            "type": "dropShadow",
+            "enabled": true,
+            "x": 0,
+            "y": 2,
+            "blur": 8,
+            "spread": 0,
+            "color": "rgba(0,0,0,0.06)"
+           }
+          ]
+         },
+         "children": [
+          {
+           "id": "frame-qa-pay-icon",
+           "type": "frame",
+           "name": "Icon Container",
+           "style": {
+            "width": 36,
+            "height": 36,
+            "borderRadius": 10,
+            "background": "#EEF0FC",
+            "display": "flex",
+            "alignItems": "center",
+            "justifyContent": "center"
+           },
+           "children": [
+            {
+             "id": "text-qa-pay-icon",
+             "type": "text",
+             "name": "Icon",
+             "style": {
+              "fontSize": 16,
+              "textAlign": "center"
+             },
+             "content": {
+              "text": "💳"
+             }
+            }
+           ]
+          },
+          {
+           "id": "text-qa-pay-label",
+           "type": "text",
+           "name": "Action Label",
+           "style": {
+            "fontSize": 11,
+            "fontWeight": 500,
+            "foreground": "#111111",
+            "textAlign": "center",
+            "fontFamily": "Geist Sans"
+           },
+           "content": {
+            "text": "Pay"
+           }
+          }
+         ]
+        },
+        {
+         "id": "frame-qa-more",
+         "type": "frame",
+         "name": "Quick Action: More",
+         "style": {
+          "display": "flex",
+          "flexDirection": "column",
+          "alignItems": "center",
+          "gap": 8,
+          "padding": {
+           "top": 16,
+           "right": 8,
+           "bottom": 14,
+           "left": 8
+          },
+          "background": "#FFFFFF",
+          "borderRadius": 12,
+          "borderColor": "#E5E5E0",
+          "borderWidth": 1,
+          "effects": [
+           {
+            "id": "eff-qa4",
+            "type": "dropShadow",
+            "enabled": true,
+            "x": 0,
+            "y": 2,
+            "blur": 8,
+            "spread": 0,
+            "color": "rgba(0,0,0,0.06)"
+           }
+          ]
+         },
+         "children": [
+          {
+           "id": "frame-qa-more-icon",
+           "type": "frame",
+           "name": "Icon Container",
+           "style": {
+            "width": 36,
+            "height": 36,
+            "borderRadius": 10,
+            "background": "#EEF0FC",
+            "display": "flex",
+            "alignItems": "center",
+            "justifyContent": "center"
+           },
+           "children": [
+            {
+             "id": "text-qa-more-icon",
+             "type": "text",
+             "name": "Icon",
+             "style": {
+              "fontSize": 16,
+              "textAlign": "center"
+             },
+             "content": {
+              "text": "⋯"
+             }
+            }
+           ]
+          },
+          {
+           "id": "text-qa-more-label",
+           "type": "text",
+           "name": "Action Label",
+           "style": {
+            "fontSize": 11,
+            "fontWeight": 500,
+            "foreground": "#111111",
+            "textAlign": "center",
+            "fontFamily": "Geist Sans"
+           },
+           "content": {
+            "text": "More"
+           }
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "id": "frame-transactions",
+     "type": "frame",
+     "name": "Recent Transactions",
+     "style": {
+      "width": "fill",
+      "display": "flex",
+      "flexDirection": "column",
+      "gap": 12
+     },
+     "children": [
+      {
+       "id": "frame-txn-header",
+       "type": "frame",
+       "name": "Transactions Header Row",
+       "style": {
+        "display": "flex",
+        "flexDirection": "row",
+        "alignItems": "center",
+        "justifyContent": "space-between"
+       },
+       "children": [
+        {
+         "id": "text-txn-title",
+         "type": "text",
+         "name": "Section Label",
+         "style": {
+          "fontSize": 13,
+          "fontWeight": 600,
+          "foreground": "#6B6B6B",
+          "letterSpacing": 0.08,
+          "fontFamily": "Geist Sans"
+         },
+         "content": {
+          "text": "RECENT TRANSACTIONS"
+         }
+        },
+        {
+         "id": "text-txn-see-all",
+         "type": "text",
+         "name": "See All Link",
+         "style": {
+          "fontSize": 13,
+          "fontWeight": 500,
+          "foreground": "#4B57DB",
+          "fontFamily": "Geist Sans"
+         },
+         "content": {
+          "text": "See all"
+         }
+        }
+       ]
+      },
+      {
+       "id": "frame-txn-list",
+       "type": "frame",
+       "name": "Transaction List",
+       "style": {
+        "width": "fill",
+        "display": "flex",
+        "flexDirection": "column",
+        "background": "#FFFFFF",
+        "borderRadius": 12,
+        "borderColor": "#E5E5E0",
+        "borderWidth": 1,
+        "overflow": "hidden",
+        "effects": [
+         {
+          "id": "eff-txn-shadow",
+          "type": "dropShadow",
+          "enabled": true,
+          "x": 0,
+          "y": 2,
+          "blur": 8,
+          "spread": 0,
+          "color": "rgba(0,0,0,0.06)"
+         }
+        ]
+       },
+       "children": [
+        {
+         "id": "frame-txn-1",
+         "type": "frame",
+         "name": "Transaction Row: Netflix",
+         "style": {
+          "display": "flex",
+          "flexDirection": "row",
+          "alignItems": "center",
+          "gap": 12,
+          "padding": {
+           "top": 14,
+           "right": 16,
+           "bottom": 14,
+           "left": 16
+          },
+          "borderColor": "#E5E5E0",
+          "borderWidth": 1
+         },
+         "children": [
+          {
+           "id": "frame-txn1-icon",
+           "type": "frame",
+           "name": "Merchant Icon",
+           "style": {
+            "width": 40,
+            "height": 40,
+            "borderRadius": 10,
+            "background": "#F0F0EE",
+            "display": "flex",
+            "alignItems": "center",
+            "justifyContent": "center"
+           },
+           "children": [
+            {
+             "id": "text-txn1-emoji",
+             "type": "text",
+             "name": "Merchant Emoji",
+             "style": {
+              "fontSize": 18
+             },
+             "content": {
+              "text": "🎬"
+             }
+            }
+           ]
+          },
+          {
+           "id": "frame-txn1-info",
+           "type": "frame",
+           "name": "Transaction Info",
+           "style": {
+            "display": "flex",
+            "flexDirection": "column",
+            "gap": 3,
+            "flexGrow": 1
+           },
+           "children": [
+            {
+             "id": "text-txn1-name",
+             "type": "text",
+             "name": "Merchant Name",
+             "style": {
+              "fontSize": 14,
+              "fontWeight": 500,
+              "foreground": "#111111",
+              "fontFamily": "Geist Sans"
+             },
+             "content": {
+              "text": "Netflix"
+             }
+            },
+            {
+             "id": "text-txn1-date",
+             "type": "text",
+             "name": "Transaction Date",
+             "style": {
+              "fontSize": 12,
+              "foreground": "#6B6B6B",
+              "fontFamily": "Geist Sans"
+             },
+             "content": {
+              "text": "Today, 9:14 AM"
+             }
+            }
+           ]
+          },
+          {
+           "id": "text-txn1-amount",
+           "type": "text",
+           "name": "Transaction Amount",
+           "style": {
+            "fontSize": 14,
+            "fontWeight": 600,
+            "foreground": "#D14343",
+            "textAlign": "right",
+            "fontFamily": "Geist Sans"
+           },
+           "content": {
+            "text": "−$15.99"
+           }
+          }
+         ]
+        },
+        {
+         "id": "frame-txn-2",
+         "type": "frame",
+         "name": "Transaction Row: Salary",
+         "style": {
+          "display": "flex",
+          "flexDirection": "row",
+          "alignItems": "center",
+          "gap": 12,
+          "padding": {
+           "top": 14,
+           "right": 16,
+           "bottom": 14,
+           "left": 16
+          },
+          "borderColor": "#E5E5E0",
+          "borderWidth": 1
+         },
+         "children": [
+          {
+           "id": "frame-txn2-icon",
+           "type": "frame",
+           "name": "Merchant Icon",
+           "style": {
+            "width": 40,
+            "height": 40,
+            "borderRadius": 10,
+            "background": "#F0F0EE",
+            "display": "flex",
+            "alignItems": "center",
+            "justifyContent": "center"
+           },
+           "children": [
+            {
+             "id": "text-txn2-emoji",
+             "type": "text",
+             "name": "Merchant Emoji",
+             "style": {
+              "fontSize": 18
+             },
+             "content": {
+              "text": "🏢"
+             }
+            }
+           ]
+          },
+          {
+           "id": "frame-txn2-info",
+           "type": "frame",
+           "name": "Transaction Info",
+           "style": {
+            "display": "flex",
+            "flexDirection": "column",
+            "gap": 3,
+            "flexGrow": 1
+           },
+           "children": [
+            {
+             "id": "text-txn2-name",
+             "type": "text",
+             "name": "Merchant Name",
+             "style": {
+              "fontSize": 14,
+              "fontWeight": 500,
+              "foreground": "#111111",
+              "fontFamily": "Geist Sans"
+             },
+             "content": {
+              "text": "Salary Deposit"
+             }
+            },
+            {
+             "id": "text-txn2-date",
+             "type": "text",
+             "name": "Transaction Date",
+             "style": {
+              "fontSize": 12,
+              "foreground": "#6B6B6B",
+              "fontFamily": "Geist Sans"
+             },
+             "content": {
+              "text": "Yesterday, 12:00 PM"
+             }
+            }
+           ]
+          },
+          {
+           "id": "text-txn2-amount",
+           "type": "text",
+           "name": "Transaction Amount",
+           "style": {
+            "fontSize": 14,
+            "fontWeight": 600,
+            "foreground": "#2E9A63",
+            "textAlign": "right",
+            "fontFamily": "Geist Sans"
+           },
+           "content": {
+            "text": "+$4,200.00"
+           }
+          }
+         ]
+        },
+        {
+         "id": "frame-txn-3",
+         "type": "frame",
+         "name": "Transaction Row: Whole Foods",
+         "style": {
+          "display": "flex",
+          "flexDirection": "row",
+          "alignItems": "center",
+          "gap": 12,
+          "padding": {
+           "top": 14,
+           "right": 16,
+           "bottom": 14,
+           "left": 16
+          },
+          "borderColor": "#E5E5E0",
+          "borderWidth": 1
+         },
+         "children": [
+          {
+           "id": "frame-txn3-icon",
+           "type": "frame",
+           "name": "Merchant Icon",
+           "style": {
+            "width": 40,
+            "height": 40,
+            "borderRadius": 10,
+            "background": "#F0F0EE",
+            "display": "flex",
+            "alignItems": "center",
+            "justifyContent": "center"
+           },
+           "children": [
+            {
+             "id": "text-txn3-emoji",
+             "type": "text",
+             "name": "Merchant Emoji",
+             "style": {
+              "fontSize": 18
+             },
+             "content": {
+              "text": "🛒"
+             }
+            }
+           ]
+          },
+          {
+           "id": "frame-txn3-info",
+           "type": "frame",
+           "name": "Transaction Info",
+           "style": {
+            "display": "flex",
+            "flexDirection": "column",
+            "gap": 3,
+            "flexGrow": 1
+           },
+           "children": [
+            {
+             "id": "text-txn3-name",
+             "type": "text",
+             "name": "Merchant Name",
+             "style": {
+              "fontSize": 14,
+              "fontWeight": 500,
+              "foreground": "#111111",
+              "fontFamily": "Geist Sans"
+             },
+             "content": {
+              "text": "Whole Foods"
+             }
+            },
+            {
+             "id": "text-txn3-date",
+             "type": "text",
+             "name": "Transaction Date",
+             "style": {
+              "fontSize": 12,
+              "foreground": "#6B6B6B",
+              "fontFamily": "Geist Sans"
+             },
+             "content": {
+              "text": "Dec 18, 6:42 PM"
+             }
+            }
+           ]
+          },
+          {
+           "id": "text-txn3-amount",
+           "type": "text",
+           "name": "Transaction Amount",
+           "style": {
+            "fontSize": 14,
+            "fontWeight": 600,
+            "foreground": "#D14343",
+            "textAlign": "right",
+            "fontFamily": "Geist Sans"
+           },
+           "content": {
+            "text": "−$87.34"
+           }
+          }
+         ]
+        },
+        {
+         "id": "frame-txn-4",
+         "type": "frame",
+         "name": "Transaction Row: Uber",
+         "style": {
+          "display": "flex",
+          "flexDirection": "row",
+          "alignItems": "center",
+          "gap": 12,
+          "padding": {
+           "top": 14,
+           "right": 16,
+           "bottom": 14,
+           "left": 16
+          },
+          "borderColor": "#E5E5E0",
+          "borderWidth": 1
+         },
+         "children": [
+          {
+           "id": "frame-txn4-icon",
+           "type": "frame",
+           "name": "Merchant Icon",
+           "style": {
+            "width": 40,
+            "height": 40,
+            "borderRadius": 10,
+            "background": "#F0F0EE",
+            "display": "flex",
+            "alignItems": "center",
+            "justifyContent": "center"
+           },
+           "children": [
+            {
+             "id": "text-txn4-emoji",
+             "type": "text",
+             "name": "Merchant Emoji",
+             "style": {
+              "fontSize": 18
+             },
+             "content": {
+              "text": "🚗"
+             }
+            }
+           ]
+          },
+          {
+           "id": "frame-txn4-info",
+           "type": "frame",
+           "name": "Transaction Info",
+           "style": {
+            "display": "flex",
+            "flexDirection": "column",
+            "gap": 3,
+            "flexGrow": 1
+           },
+           "children": [
+            {
+             "id": "text-txn4-name",
+             "type": "text",
+             "name": "Merchant Name",
+             "style": {
+              "fontSize": 14,
+              "fontWeight": 500,
+              "foreground": "#111111",
+              "fontFamily": "Geist Sans"
+             },
+             "content": {
+              "text": "Uber"
+             }
+            },
+            {
+             "id": "text-txn4-date",
+             "type": "text",
+             "name": "Transaction Date",
+             "style": {
+              "fontSize": 12,
+              "foreground": "#6B6B6B",
+              "fontFamily": "Geist Sans"
+             },
+             "content": {
+              "text": "Dec 18, 2:15 PM"
+             }
+            }
+           ]
+          },
+          {
+           "id": "text-txn4-amount",
+           "type": "text",
+           "name": "Transaction Amount",
+           "style": {
+            "fontSize": 14,
+            "fontWeight": 600,
+            "foreground": "#D14343",
+            "textAlign": "right",
+            "fontFamily": "Geist Sans"
+           },
+           "content": {
+            "text": "−$12.50"
+           }
+          }
+         ]
+        },
+        {
+         "id": "frame-txn-5",
+         "type": "frame",
+         "name": "Transaction Row: Spotify",
+         "style": {
+          "display": "flex",
+          "flexDirection": "row",
+          "alignItems": "center",
+          "gap": 12,
+          "padding": {
+           "top": 14,
+           "right": 16,
+           "bottom": 14,
+           "left": 16
+          }
+         },
+         "children": [
+          {
+           "id": "frame-txn5-icon",
+           "type": "frame",
+           "name": "Merchant Icon",
+           "style": {
+            "width": 40,
+            "height": 40,
+            "borderRadius": 10,
+            "background": "#F0F0EE",
+            "display": "flex",
+            "alignItems": "center",
+            "justifyContent": "center"
+           },
+           "children": [
+            {
+             "id": "text-txn5-emoji",
+             "type": "text",
+             "name": "Merchant Emoji",
+             "style": {
+              "fontSize": 18
+             },
+             "content": {
+              "text": "🎵"
+             }
+            }
+           ]
+          },
+          {
+           "id": "frame-txn5-info",
+           "type": "frame",
+           "name": "Transaction Info",
+           "style": {
+            "display": "flex",
+            "flexDirection": "column",
+            "gap": 3,
+            "flexGrow": 1
+           },
+           "children": [
+            {
+             "id": "text-txn5-name",
+             "type": "text",
+             "name": "Merchant Name",
+             "style": {
+              "fontSize": 14,
+              "fontWeight": 500,
+              "foreground": "#111111",
+              "fontFamily": "Geist Sans"
+             },
+             "content": {
+              "text": "Spotify Premium"
+             }
+            },
+            {
+             "id": "text-txn5-date",
+             "type": "text",
+             "name": "Transaction Date",
+             "style": {
+              "fontSize": 12,
+              "foreground": "#6B6B6B",
+              "fontFamily": "Geist Sans"
+             },
+             "content": {
+              "text": "Dec 17, 8:00 AM"
+             }
+            }
+           ]
+          },
+          {
+           "id": "text-txn5-amount",
+           "type": "text",
+           "name": "Transaction Amount",
+           "style": {
+            "fontSize": 14,
+            "fontWeight": 600,
+            "foreground": "#D14343",
+            "textAlign": "right",
+            "fontFamily": "Geist Sans"
+           },
+           "content": {
+            "text": "−$9.99"
+           }
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "frame-tabbar",
+   "type": "frame",
+   "name": "Tab Bar",
+   "style": {
+    "width": "fill",
+    "height": 56,
+    "display": "flex",
+    "flexDirection": "row",
+    "justifyContent": "space-around",
+    "alignItems": "center",
+    "padding": {
+     "top": 0,
+     "right": 0,
+     "bottom": 0,
+     "left": 0
+    },
+    "background": "#FFFFFF",
+    "borderColor": "#E5E5E0",
+    "borderWidth": 1
+   },
+   "children": [
+    {
+     "id": "frame-tab-home",
+     "type": "frame",
+     "name": "Tab: Home (Active)",
+     "style": {
+      "display": "flex",
+      "flexDirection": "column",
+      "alignItems": "center",
+      "gap": 4,
+      "padding": {
+       "top": 8,
+       "right": 16,
+       "bottom": 8,
+       "left": 16
+      }
+     },
+     "children": [
+      {
+       "id": "frame-tab-home-icon",
+       "type": "frame",
+       "name": "Tab Icon",
+       "style": {
+        "width": 24,
+        "height": 24,
+        "borderRadius": 6,
+        "background": "#EEF0FC",
+        "display": "flex",
+        "alignItems": "center",
+        "justifyContent": "center"
+       },
+       "children": [
+        {
+         "id": "text-tab-home-icon",
+         "type": "text",
+         "name": "Icon",
+         "style": {
+          "fontSize": 13
+         },
+         "content": {
+          "text": "⌂"
+         }
+        }
+       ]
+      },
+      {
+       "id": "text-tab-home-label",
+       "type": "text",
+       "name": "Tab Label",
+       "style": {
+        "fontSize": 10,
+        "fontWeight": 600,
+        "foreground": "#4B57DB",
+        "fontFamily": "Geist Sans"
+       },
+       "content": {
+        "text": "Home"
+       }
+      }
+     ]
+    },
+    {
+     "id": "frame-tab-txn",
+     "type": "frame",
+     "name": "Tab: Transactions",
+     "style": {
+      "display": "flex",
+      "flexDirection": "column",
+      "alignItems": "center",
+      "gap": 4,
+      "padding": {
+       "top": 8,
+       "right": 16,
+       "bottom": 8,
+       "left": 16
+      }
+     },
+     "children": [
+      {
+       "id": "frame-tab-txn-icon",
+       "type": "frame",
+       "name": "Tab Icon",
+       "style": {
+        "width": 24,
+        "height": 24,
+        "borderRadius": 6,
+        "background": "#F0F0EE",
+        "display": "flex",
+        "alignItems": "center",
+        "justifyContent": "center"
+       },
+       "children": [
+        {
+         "id": "text-tab-txn-icon",
+         "type": "text",
+         "name": "Icon",
+         "style": {
+          "fontSize": 13
+         },
+         "content": {
+          "text": "↕"
+         }
+        }
+       ]
+      },
+      {
+       "id": "text-tab-txn-label",
+       "type": "text",
+       "name": "Tab Label",
+       "style": {
+        "fontSize": 10,
+        "fontWeight": 400,
+        "foreground": "#6B6B6B",
+        "fontFamily": "Geist Sans"
+       },
+       "content": {
+        "text": "Transactions"
+       }
+      }
+     ]
+    },
+    {
+     "id": "frame-tab-transfer",
+     "type": "frame",
+     "name": "Tab: Transfer",
+     "style": {
+      "display": "flex",
+      "flexDirection": "column",
+      "alignItems": "center",
+      "gap": 4,
+      "padding": {
+       "top": 8,
+       "right": 16,
+       "bottom": 8,
+       "left": 16
+      }
+     },
+     "children": [
+      {
+       "id": "frame-tab-transfer-icon",
+       "type": "frame",
+       "name": "Tab Icon",
+       "style": {
+        "width": 24,
+        "height": 24,
+        "borderRadius": 6,
+        "background": "#F0F0EE",
+        "display": "flex",
+        "alignItems": "center",
+        "justifyContent": "center"
+       },
+       "children": [
+        {
+         "id": "text-tab-transfer-icon",
+         "type": "text",
+         "name": "Icon",
+         "style": {
+          "fontSize": 13
+         },
+         "content": {
+          "text": "⇄"
+         }
+        }
+       ]
+      },
+      {
+       "id": "text-tab-transfer-label",
+       "type": "text",
+       "name": "Tab Label",
+       "style": {
+        "fontSize": 10,
+        "fontWeight": 400,
+        "foreground": "#6B6B6B",
+        "fontFamily": "Geist Sans"
+       },
+       "content": {
+        "text": "Transfer"
+       }
+      }
+     ]
+    },
+    {
+     "id": "frame-tab-cards",
+     "type": "frame",
+     "name": "Tab: Cards",
+     "style": {
+      "display": "flex",
+      "flexDirection": "column",
+      "alignItems": "center",
+      "gap": 4,
+      "padding": {
+       "top": 8,
+       "right": 16,
+       "bottom": 8,
+       "left": 16
+      }
+     },
+     "children": [
+      {
+       "id": "frame-tab-cards-icon",
+       "type": "frame",
+       "name": "Tab Icon",
+       "style": {
+        "width": 24,
+        "height": 24,
+        "borderRadius": 6,
+        "background": "#F0F0EE",
+        "display": "flex",
+        "alignItems": "center",
+        "justifyContent": "center"
+       },
+       "children": [
+        {
+         "id": "text-tab-cards-icon",
+         "type": "text",
+         "name": "Icon",
+         "style": {
+          "fontSize": 13
+         },
+         "content": {
+          "text": "▭"
+         }
+        }
+       ]
+      },
+      {
+       "id": "text-tab-cards-label",
+       "type": "text",
+       "name": "Tab Label",
+       "style": {
+        "fontSize": 10,
+        "fontWeight": 400,
+        "foreground": "#6B6B6B",
+        "fontFamily": "Geist Sans"
+       },
+       "content": {
+        "text": "Cards"
+       }
+      }
+     ]
+    },
+    {
+     "id": "frame-tab-settings",
+     "type": "frame",
+     "name": "Tab: Settings",
+     "style": {
+      "display": "flex",
+      "flexDirection": "column",
+      "alignItems": "center",
+      "gap": 4,
+      "padding": {
+       "top": 8,
+       "right": 16,
+       "bottom": 8,
+       "left": 16
+      }
+     },
+     "children": [
+      {
+       "id": "frame-tab-settings-icon",
+       "type": "frame",
+       "name": "Tab Icon",
+       "style": {
+        "width": 24,
+        "height": 24,
+        "borderRadius": 6,
+        "background": "#F0F0EE",
+        "display": "flex",
+        "alignItems": "center",
+        "justifyContent": "center"
+       },
+       "children": [
+        {
+         "id": "text-tab-settings-icon",
+         "type": "text",
+         "name": "Icon",
+         "style": {
+          "fontSize": 13
+         },
+         "content": {
+          "text": "⚙"
+         }
+        }
+       ]
+      },
+      {
+       "id": "text-tab-settings-label",
+       "type": "text",
+       "name": "Tab Label",
+       "style": {
+        "fontSize": 10,
+        "fontWeight": 400,
+        "foreground": "#6B6B6B",
+        "fontFamily": "Geist Sans"
+       },
+       "content": {
+        "text": "Settings"
+       }
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

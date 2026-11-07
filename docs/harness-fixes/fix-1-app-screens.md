@@ -9,6 +9,7 @@ Benchmark v2 (2026-11-06) lost most app cases to raw Sonnet for reasons that had
 - **Retries with a reason.** A screen gets two attempts. Invalid trees, empty bodies and model errors are retried once with the rejection reason in the prompt; a screen that fails twice is listed in `missingScreenIds` and its reason is kept on the checkpoint (and logged in production as a warning: reason only).
 - **Output budget.** Live QA showed a members-table screen cut off at the 16k output-token cap on both attempts. Every screen prompt now caps tables and lists at 5–8 representative rows, and a truncated screen is retried with a compact-tree note (≤ 5 rows, ~120 nodes, short ids, no default styles).
 - **Single pages retry a malformed answer.** The single-page generator failed the run on one unparseable model answer (the first fix-1 benchmark rerun lost ED-1 to "JSON parse failed"). An empty, malformed, truncated-beyond-repair or invalid base answer is now retried once when at least 120 s of the run remain.
+- **Single pages retry an empty body too.** The fix-1 benchmark rerun reproduced CC-1's shape on the single-page path: both variants were a header over an empty body. The verify step caught it, so it was recorded as a harness failure instead of shipping a blank page. The likely cause: the checkout page runs past the 16k output cap, and truncation recovery keeps only the sections that completed, which is the header. A base answer with an empty body is now retried once and told why. When the answer was cut off, the retry is also told to be compact.
 - **Empty bodies fail.** `lib/verify/empty-body.ts`: a screen with no content at all, or a shell (nodes named header, nav, tab bar, sidebar, footer…, depth 1–3) framing fewer than 3 content nodes (text with words, images, buttons), has an empty body. A page with no shell is never flagged: sparse is a design choice. The generator rejects such screens, the engine's verify step fails a run with no usable tree, and the scan has an `empty-body` check (error) for the verification strip.
 - **Proof fixtures.** The agent-runs and model-telemetry proofs used stub screens that were exactly this shape (a sidebar over an empty or one-title body); they now have real bodies. agent-runs expects 4 `screen-failed` rows for 2 failed screens (two attempts each).
 - **Waits follow the row, not the clock.** The editor (`waitForEngineRun`) and QA/benchmark polling (`scripts/qa/editor.ts`) give up only when the run row stops changing for longer than one invocation (320 s / 330 s). QA polling also stops on `partial` (it used to wait out the full 330 s).
@@ -21,3 +22,20 @@ Benchmark v2 (2026-11-06) lost most app cases to raw Sonnet for reasons that had
 ## Reproduction note
 
 The CC-1 tree from the original run was never saved. The rerun on 2026-11-06 did **not** reproduce the empty body: it produced a full Cart screen and still lost (intent 3.5 vs 9.5), because the brief "a checkout page" was routed to a multi-screen set and the benchmark judges only the first screen. That routing question is recorded for a later fix; this fix guards the empty-body shape with the synthetic tree in the proof.
+
+## Benchmark rerun (2026-11-07, main + #35 + #36 + this fix at 512a770)
+
+Results are in `benchmark-results/v2-2026-11-07-fix1/`: 13 judged cases. DD-2 is missing because its judge call returned no JSON.
+
+| | Baseline (2026-11-06) | With fix 1 |
+|---|---|---|
+| Harnessed / raw / ties | 2 / 10 / 2 (n = 14) | 2 / 10 / 1 (n = 13) |
+| Harnessed win rate | 21% (CI 4–43%) | 19% (CI 0–42%) |
+| Swap-consistent | 86% | 92% |
+| Cases where the harness produced nothing usable | DD-1, DD-2 (no screens) | CC-1 (header over empty body, caught by verify) |
+
+What changed and what didn't:
+- **Reliability improved.** DD-1 and DD-2 now produce full screen sets that are judged on their merits instead of producing nothing. DD-1 still lost, at confidence 0.75. The cost is time: DD-1 took 27 minutes, because table screens truncate on the first attempt and each truncation costs a retry.
+- **Quality didn't move.** Raw still wins on originality in every case (harnessed 4.5–7.5, raw 7–9). Fixes 3 and 4 target that.
+- **CC-1** reproduced the empty body on the single-page path. The verify check stopped it from shipping. The single-page retry above is the follow-up, and it isn't in this run.
+- **The win-rate difference is noise.** With n = 13–14, the confidence intervals overlap almost completely.

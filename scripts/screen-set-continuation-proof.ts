@@ -83,6 +83,7 @@ const calls: string[] = [];
 let behaviour: Record<string, Behaviour> = {};
 /** Answers for single-page base calls, in order (the last one repeats). */
 let singlePageReplies: string[] | null = null;
+const singlePageRetryNotes: string[] = [];
 const attemptsByScreen = new Map<string, number>();
 
 function anthropicMessage(text: string) {
@@ -110,6 +111,8 @@ globalThis.fetch = (async (input: any, init?: any) => {
     reply = JSON.stringify(PLAN);
   } else if (singlePageReplies && !/Generate ONLY the complete DesignNode tree for/.test(text) && String(init?.body ?? "").includes("Creative Brief")) {
     calls.push("single-page");
+    const note = text.match(/Your previous answer[^"]{0,200}/)?.[0];
+    if (note) singlePageRetryNotes.push(note);
     reply = singlePageReplies.length > 1 ? singlePageReplies.shift()! : singlePageReplies[0]!;
   } else if (!/Generate ONLY the complete DesignNode tree for/.test(text)) {
     // The intent classifier: an unparseable answer makes it fall back to its heuristic.
@@ -297,6 +300,17 @@ async function testSinglePageBaseRetry() {
   assert.ok(result.ok && result.variants?.[0]?.pageTree, `a malformed first answer is retried (${result.ok ? "" : result.v6Failure?.message})`);
   assert.equal((result as any).v6Debug?.baseRetried, true);
   console.log(`[proof] 8. single page: a malformed base answer is retried once (${baseCalls} base calls)`);
+
+  // CC-1: a cut-off page recovers to just its header. It is retried, told to be compact.
+  reset({});
+  const headerOnly = { ...screenTree("Checkout", false) };
+  singlePageReplies = [JSON.stringify(headerOnly), JSON.stringify(screenTree("Checkout", true))];
+  const second = await generateV6DesignVariants({ prompt: "A checkout page for a coffee shop", tokens: defaultDesignTokens(), siteName: "Grounds", referenceUrls: [], fidelityMode: "balanced", deadlineAtMs: Date.now() + 270_000 } as any);
+  singlePageReplies = null;
+  assert.ok(second.ok && second.variants?.[0]?.pageTree && !emptyBodyReason(second.variants[0].pageTree), "a header-only page is retried and the retry ships");
+  assert.ok(calls.filter((c) => c === "single-page").length >= 2);
+  assert.ok(singlePageRetryNotes.some((note) => /rejected: Empty body/.test(note)), "the retry says why");
+  console.log("[proof] 8b. single page: a header-over-empty-body answer (CC-1) is retried with the reason");
 }
 
 function testTruncationRetry() {

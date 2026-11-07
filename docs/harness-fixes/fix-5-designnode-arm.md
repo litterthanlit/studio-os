@@ -30,3 +30,31 @@ How to read the two pairings together:
 - the raw route calls no brief, taste or verify code.
 
 The `--dry-run` report path renders both pairings.
+
+## Results: all five fixes together (2026-11-07)
+
+Run on the integration test copy (main + #35 + #36 + fixes 1–5, commit cc4fe66). Results: `benchmark-results/v2-2026-11-07-all/`.
+
+### Harness vs raw HTML (headline)
+
+| Run | Harnessed win rate | 95% CI | Wins / losses / ties | Swap-consistent |
+|---|---|---|---|---|
+| Baseline (M2d) | 21% | 4–43% | — | — |
+| Fix 1 only | 19% | 0–42% | 2 / 10 / 1 (1 judge error) | 92% |
+| **Fixes 1–5** | **43%** | **18–68%** | **5 / 7 / 2** | 86% |
+
+Cases that moved compared with the fix-1 run: DD-1, CF-1 and CF-2 went from raw to harnessed, ED-2 went from raw to a tie, and DD-2 went from judge error to raw. The other cases kept their outcome. With n = 14 the CIs overlap, so treat this as direction, not proof.
+
+Two losses are harness bugs, fixed after this run:
+- **CC-1 (raw, confidence 1.0):** a header over a checkout progress bar and nothing else. The answer was cut off at the token cap, and recovery shipped the two sections the model had finished. Fixed in fix 1 (8e79d13): cut-off answers are now retried compact, and the JSON repair works.
+- **CR-1 (raw):** "playful, colorful" came out as a neutral page with the editor's blue accent. Fixed in fix 3 (d15e715): the tone now applies after the reference colors, and the palette gets a second saturated hue.
+
+### Harness vs raw DesignNode: void, rerun pending
+
+The first pass reported 75%, but 10 of 14 raw-DesignNode answers produced no tree and were counted as harness wins. That number is not a measurement. The causes:
+1. The route dropped `finish_reason`, so cut-off answers skipped truncation recovery (670657c).
+2. The generic JSON repair cannot recover cut-off pretty-printed JSON. The harness avoids it by streaming through the section parser, so the raw arm now uses that parser too (a6f3b6f).
+
+A probe of six raw answers on the fixed route (no judging) produced valid trees for five, up from zero. The one failure (CC-2) was malformed JSON before the cut (`"gap": 4"`), which the harness would also reject. `npm run benchmark:v2 -- <url> --redo-designnode` reruns only these arms against the journaled harnessed trees.
+
+**The rerun is blocked.** The judge's OpenAI account returned `429 You have no credits remaining` partway through the redo.

@@ -1,0 +1,1791 @@
+{
+ "id": "frame-root",
+ "type": "frame",
+ "name": "App Shell",
+ "style": {
+  "display": "flex",
+  "flexDirection": "row",
+  "width": 1440,
+  "height": 900,
+  "background": "#F5F4F0",
+  "overflow": "hidden"
+ },
+ "children": [
+  {
+   "id": "frame-sidebar",
+   "type": "frame",
+   "name": "Sidebar",
+   "style": {
+    "width": 232,
+    "height": "fill",
+    "background": "#FFFFFF",
+    "borderColor": "#E2E1DC",
+    "borderWidth": 1,
+    "display": "flex",
+    "flexDirection": "column",
+    "gap": 4,
+    "padding": {
+     "top": 24,
+     "right": 12,
+     "bottom": 24,
+     "left": 12
+    }
+   },
+   "children": [
+    {
+     "id": "frame-logo",
+     "type": "frame",
+     "name": "Logo",
+     "style": {
+      "display": "flex",
+      "flexDirection": "row",
+      "alignItems": "center",
+      "gap": 8,
+      "padding": {
+       "top": 0,
+       "right": 8,
+       "bottom": 16,
+       "left": 8
+      }
+     },
+     "children": [
+      {
+       "id": "frame-logomark",
+       "type": "frame",
+       "name": "Logomark",
+       "style": {
+        "width": 28,
+        "height": 28,
+        "background": "#2C5F4A",
+        "borderRadius": 6
+       },
+       "children": []
+      },
+      {
+       "id": "text-logoname",
+       "type": "text",
+       "name": "Product Name",
+       "content": {
+        "text": "Fieldwork"
+       },
+       "style": {
+        "fontFamily": "Georgia, serif",
+        "fontSize": 16,
+        "fontWeight": 700,
+        "foreground": "#1A1A18"
+       }
+      }
+     ]
+    },
+    {
+     "id": "frame-nav",
+     "type": "frame",
+     "name": "Nav Items",
+     "style": {
+      "display": "flex",
+      "flexDirection": "column",
+      "gap": 2,
+      "width": "fill"
+     },
+     "children": [
+      {
+       "id": "frame-nav1",
+       "type": "frame",
+       "name": "Nav: Overview",
+       "style": {
+        "display": "flex",
+        "flexDirection": "row",
+        "alignItems": "center",
+        "gap": 10,
+        "padding": {
+         "top": 8,
+         "right": 10,
+         "bottom": 8,
+         "left": 10
+        },
+        "borderRadius": 6,
+        "width": "fill"
+       },
+       "children": [
+        {
+         "id": "frame-ico1",
+         "type": "frame",
+         "name": "Icon",
+         "style": {
+          "width": 16,
+          "height": 16,
+          "background": "#9B9A94",
+          "borderRadius": 3
+         },
+         "children": []
+        },
+        {
+         "id": "text-nav1",
+         "type": "text",
+         "name": "Label",
+         "content": {
+          "text": "Overview"
+         },
+         "style": {
+          "fontSize": 13,
+          "fontWeight": 500,
+          "foreground": "#6B6A64"
+         }
+        }
+       ]
+      },
+      {
+       "id": "frame-nav2",
+       "type": "frame",
+       "name": "Nav: Projects (active)",
+       "style": {
+        "display": "flex",
+        "flexDirection": "row",
+        "alignItems": "center",
+        "gap": 10,
+        "padding": {
+         "top": 8,
+         "right": 10,
+         "bottom": 8,
+         "left": 10
+        },
+        "borderRadius": 6,
+        "background": "#E8F0EB",
+        "width": "fill"
+       },
+       "children": [
+        {
+         "id": "frame-ico2",
+         "type": "frame",
+         "name": "Icon",
+         "style": {
+          "width": 16,
+          "height": 16,
+          "background": "#2C5F4A",
+          "borderRadius": 3
+         },
+         "children": []
+        },
+        {
+         "id": "text-nav2",
+         "type": "text",
+         "name": "Label",
+         "content": {
+          "text": "Projects"
+         },
+         "style": {
+          "fontSize": 13,
+          "fontWeight": 600,
+          "foreground": "#2C5F4A"
+         }
+        }
+       ]
+      },
+      {
+       "id": "frame-nav3",
+       "type": "frame",
+       "name": "Nav: Clients",
+       "style": {
+        "display": "flex",
+        "flexDirection": "row",
+        "alignItems": "center",
+        "gap": 10,
+        "padding": {
+         "top": 8,
+         "right": 10,
+         "bottom": 8,
+         "left": 10
+        },
+        "borderRadius": 6,
+        "width": "fill"
+       },
+       "children": [
+        {
+         "id": "frame-ico3",
+         "type": "frame",
+         "name": "Icon",
+         "style": {
+          "width": 16,
+          "height": 16,
+          "background": "#9B9A94",
+          "borderRadius": 3
+         },
+         "children": []
+        },
+        {
+         "id": "text-nav3",
+         "type": "text",
+         "name": "Label",
+         "content": {
+          "text": "Clients"
+         },
+         "style": {
+          "fontSize": 13,
+          "fontWeight": 500,
+          "foreground": "#6B6A64"
+         }
+        }
+       ]
+      },
+      {
+       "id": "frame-nav4",
+       "type": "frame",
+       "name": "Nav: Team",
+       "style": {
+        "display": "flex",
+        "flexDirection": "row",
+        "alignItems": "center",
+        "gap": 10,
+        "padding": {
+         "top": 8,
+         "right": 10,
+         "bottom": 8,
+         "left": 10
+        },
+        "borderRadius": 6,
+        "width": "fill"
+       },
+       "children": [
+        {
+         "id": "frame-ico4",
+         "type": "frame",
+         "name": "Icon",
+         "style": {
+          "width": 16,
+          "height": 16,
+          "background": "#9B9A94",
+          "borderRadius": 3
+         },
+         "children": []
+        },
+        {
+         "id": "text-nav4",
+         "type": "text",
+         "name": "Label",
+         "content": {
+          "text": "Team"
+         },
+         "style": {
+          "fontSize": 13,
+          "fontWeight": 500,
+          "foreground": "#6B6A64"
+         }
+        }
+       ]
+      },
+      {
+       "id": "frame-nav5",
+       "type": "frame",
+       "name": "Nav: Invoices",
+       "style": {
+        "display": "flex",
+        "flexDirection": "row",
+        "alignItems": "center",
+        "gap": 10,
+        "padding": {
+         "top": 8,
+         "right": 10,
+         "bottom": 8,
+         "left": 10
+        },
+        "borderRadius": 6,
+        "width": "fill"
+       },
+       "children": [
+        {
+         "id": "frame-ico5",
+         "type": "frame",
+         "name": "Icon",
+         "style": {
+          "width": 16,
+          "height": 16,
+          "background": "#9B9A94",
+          "borderRadius": 3
+         },
+         "children": []
+        },
+        {
+         "id": "text-nav5",
+         "type": "text",
+         "name": "Label",
+         "content": {
+          "text": "Invoices"
+         },
+         "style": {
+          "fontSize": 13,
+          "fontWeight": 500,
+          "foreground": "#6B6A64"
+         }
+        }
+       ]
+      },
+      {
+       "id": "frame-nav6",
+       "type": "frame",
+       "name": "Nav: Reports",
+       "style": {
+        "display": "flex",
+        "flexDirection": "row",
+        "alignItems": "center",
+        "gap": 10,
+        "padding": {
+         "top": 8,
+         "right": 10,
+         "bottom": 8,
+         "left": 10
+        },
+        "borderRadius": 6,
+        "width": "fill"
+       },
+       "children": [
+        {
+         "id": "frame-ico6",
+         "type": "frame",
+         "name": "Icon",
+         "style": {
+          "width": 16,
+          "height": 16,
+          "background": "#9B9A94",
+          "borderRadius": 3
+         },
+         "children": []
+        },
+        {
+         "id": "text-nav6",
+         "type": "text",
+         "name": "Label",
+         "content": {
+          "text": "Reports"
+         },
+         "style": {
+          "fontSize": 13,
+          "fontWeight": 500,
+          "foreground": "#6B6A64"
+         }
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "id": "frame-navbottom",
+     "type": "frame",
+     "name": "Nav Bottom",
+     "style": {
+      "display": "flex",
+      "flexDirection": "row",
+      "alignItems": "flex-end",
+      "gap": 10,
+      "padding": {
+       "top": 8,
+       "right": 10,
+       "bottom": 8,
+       "left": 10
+      },
+      "borderRadius": 6,
+      "width": "fill",
+      "flexGrow": 1,
+      "justifyContent": "flex-end"
+     },
+     "children": [
+      {
+       "id": "frame-avatar",
+       "type": "frame",
+       "name": "User Avatar",
+       "style": {
+        "display": "flex",
+        "flexDirection": "row",
+        "alignItems": "center",
+        "gap": 8,
+        "padding": {
+         "top": 8,
+         "right": 8,
+         "bottom": 8,
+         "left": 8
+        },
+        "borderRadius": 6,
+        "width": "fill"
+       },
+       "children": [
+        {
+         "id": "frame-avatarimg",
+         "type": "frame",
+         "name": "Avatar Circle",
+         "style": {
+          "width": 28,
+          "height": 28,
+          "background": "#2C5F4A",
+          "borderRadius": 14
+         },
+         "children": [
+          {
+           "id": "text-avatarinit",
+           "type": "text",
+           "name": "Initials",
+           "content": {
+            "text": "MR"
+           },
+           "style": {
+            "fontSize": 11,
+            "fontWeight": 700,
+            "foreground": "#FFFFFF",
+            "textAlign": "center"
+           }
+          }
+         ]
+        },
+        {
+         "id": "text-username",
+         "type": "text",
+         "name": "User Name",
+         "content": {
+          "text": "Maya Reyes"
+         },
+         "style": {
+          "fontSize": 13,
+          "fontWeight": 500,
+          "foreground": "#3A3A36"
+         }
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "frame-main",
+   "type": "frame",
+   "name": "Main Column",
+   "style": {
+    "display": "flex",
+    "flexDirection": "column",
+    "flexGrow": 1,
+    "height": "fill",
+    "overflow": "hidden"
+   },
+   "children": [
+    {
+     "id": "frame-topbar",
+     "type": "frame",
+     "name": "Top Bar",
+     "style": {
+      "display": "flex",
+      "flexDirection": "row",
+      "alignItems": "center",
+      "justifyContent": "space-between",
+      "width": "fill",
+      "height": 56,
+      "background": "#FFFFFF",
+      "borderColor": "#E2E1DC",
+      "borderWidth": 1,
+      "padding": {
+       "top": 0,
+       "right": 24,
+       "bottom": 0,
+       "left": 24
+      }
+     },
+     "children": [
+      {
+       "id": "frame-breadcrumb",
+       "type": "frame",
+       "name": "Breadcrumb",
+       "style": {
+        "display": "flex",
+        "flexDirection": "row",
+        "alignItems": "center",
+        "gap": 6
+       },
+       "children": [
+        {
+         "id": "text-bc1",
+         "type": "text",
+         "name": "BC: Projects",
+         "content": {
+          "text": "Projects"
+         },
+         "style": {
+          "fontSize": 13,
+          "fontWeight": 500,
+          "foreground": "#6B6A64"
+         }
+        },
+        {
+         "id": "text-bcsep",
+         "type": "text",
+         "name": "Separator",
+         "content": {
+          "text": "/"
+         },
+         "style": {
+          "fontSize": 13,
+          "foreground": "#B0AFA9"
+         }
+        },
+        {
+         "id": "text-bc2",
+         "type": "text",
+         "name": "BC: New Project",
+         "content": {
+          "text": "New Project"
+         },
+         "style": {
+          "fontSize": 13,
+          "fontWeight": 600,
+          "foreground": "#1A1A18"
+         }
+        }
+       ]
+      },
+      {
+       "id": "frame-topactions",
+       "type": "frame",
+       "name": "Top Actions",
+       "style": {
+        "display": "flex",
+        "flexDirection": "row",
+        "alignItems": "center",
+        "gap": 8
+       },
+       "children": [
+        {
+         "id": "btn-discard",
+         "type": "button",
+         "name": "Discard",
+         "content": {
+          "text": "Discard"
+         },
+         "style": {
+          "height": 36,
+          "padding": {
+           "top": 0,
+           "right": 16,
+           "bottom": 0,
+           "left": 16
+          },
+          "background": "#FFFFFF",
+          "foreground": "#3A3A36",
+          "borderColor": "#D4D3CD",
+          "borderWidth": 1,
+          "borderRadius": 6,
+          "fontSize": 13,
+          "fontWeight": 500
+         }
+        },
+        {
+         "id": "btn-save",
+         "type": "button",
+         "name": "Save Project",
+         "content": {
+          "text": "Save Project"
+         },
+         "style": {
+          "height": 36,
+          "padding": {
+           "top": 0,
+           "right": 16,
+           "bottom": 0,
+           "left": 16
+          },
+          "background": "#2C5F4A",
+          "foreground": "#FFFFFF",
+          "borderRadius": 6,
+          "fontSize": 13,
+          "fontWeight": 600
+         }
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "id": "frame-content",
+     "type": "frame",
+     "name": "Content Area",
+     "style": {
+      "display": "flex",
+      "flexDirection": "column",
+      "flexGrow": 1,
+      "overflow": "hidden",
+      "padding": {
+       "top": 32,
+       "right": 48,
+       "bottom": 32,
+       "left": 48
+      },
+      "gap": 24
+     },
+     "children": [
+      {
+       "id": "frame-pagetitle",
+       "type": "frame",
+       "name": "Page Title",
+       "style": {
+        "display": "flex",
+        "flexDirection": "column",
+        "gap": 4
+       },
+       "children": [
+        {
+         "id": "text-pagetitle",
+         "type": "text",
+         "name": "Page Title",
+         "content": {
+          "text": "Create New Project"
+         },
+         "style": {
+          "fontFamily": "Georgia, serif",
+          "fontSize": 22,
+          "fontWeight": 700,
+          "foreground": "#1A1A18"
+         }
+        },
+        {
+         "id": "text-pagesub",
+         "type": "text",
+         "name": "Page Subtitle",
+         "content": {
+          "text": "Fill in the details below. All fields marked with * are required."
+         },
+         "style": {
+          "fontSize": 13,
+          "foreground": "#6B6A64"
+         }
+        }
+       ]
+      },
+      {
+       "id": "frame-formcard",
+       "type": "frame",
+       "name": "Form Card",
+       "style": {
+        "display": "flex",
+        "flexDirection": "column",
+        "gap": 0,
+        "background": "#FFFFFF",
+        "borderRadius": 10,
+        "borderColor": "#E2E1DC",
+        "borderWidth": 1,
+        "overflow": "hidden",
+        "effects": [
+         {
+          "id": "eff-card",
+          "type": "dropShadow",
+          "enabled": true,
+          "x": 0,
+          "y": 2,
+          "blur": 8,
+          "spread": 0,
+          "color": "rgba(0,0,0,0.06)"
+         }
+        ]
+       },
+       "children": [
+        {
+         "id": "frame-section1",
+         "type": "frame",
+         "name": "Section: Project Basics",
+         "style": {
+          "display": "flex",
+          "flexDirection": "column",
+          "gap": 20,
+          "padding": {
+           "top": 28,
+           "right": 32,
+           "bottom": 28,
+           "left": 32
+          }
+         },
+         "children": [
+          {
+           "id": "text-sec1head",
+           "type": "text",
+           "name": "Section Heading",
+           "content": {
+            "text": "Project Basics"
+           },
+           "style": {
+            "fontSize": 11,
+            "fontWeight": 700,
+            "letterSpacing": 0.1,
+            "foreground": "#9B9A94"
+           }
+          },
+          {
+           "id": "frame-row1",
+           "type": "frame",
+           "name": "Row: Name + Client",
+           "style": {
+            "display": "grid",
+            "gridTemplate": "repeat(2, 1fr)",
+            "gap": 20,
+            "width": "fill"
+           },
+           "children": [
+            {
+             "id": "frame-fieldname",
+             "type": "frame",
+             "name": "Field: Project Name",
+             "style": {
+              "display": "flex",
+              "flexDirection": "column",
+              "gap": 6
+             },
+             "children": [
+              {
+               "id": "text-lbl-name",
+               "type": "text",
+               "name": "Label",
+               "content": {
+                "text": "Project Name *"
+               },
+               "style": {
+                "fontSize": 12,
+                "fontWeight": 600,
+                "foreground": "#3A3A36"
+               }
+              },
+              {
+               "id": "frame-input-name",
+               "type": "frame",
+               "name": "Input: Project Name (error)",
+               "style": {
+                "height": 40,
+                "width": "fill",
+                "background": "#FFF8F8",
+                "borderColor": "#D14343",
+                "borderWidth": 1,
+                "borderRadius": 6,
+                "display": "flex",
+                "flexDirection": "row",
+                "alignItems": "center",
+                "padding": {
+                 "top": 0,
+                 "right": 12,
+                 "bottom": 0,
+                 "left": 12
+                }
+               },
+               "children": [
+                {
+                 "id": "text-input-name",
+                 "type": "text",
+                 "name": "Input Value",
+                 "content": {
+                  "text": "Brand Refresh 2024"
+                 },
+                 "style": {
+                  "fontSize": 13,
+                  "foreground": "#1A1A18"
+                 }
+                }
+               ]
+              },
+              {
+               "id": "frame-err-name",
+               "type": "frame",
+               "name": "Status: danger · Name too short",
+               "style": {
+                "display": "flex",
+                "flexDirection": "row",
+                "alignItems": "center",
+                "gap": 4
+               },
+               "children": [
+                {
+                 "id": "text-err-name",
+                 "type": "text",
+                 "name": "Error Message",
+                 "content": {
+                  "text": "Project name must be at least 5 characters."
+                 },
+                 "style": {
+                  "fontSize": 12,
+                  "foreground": "#D14343"
+                 }
+                }
+               ]
+              }
+             ]
+            },
+            {
+             "id": "frame-fieldclient",
+             "type": "frame",
+             "name": "Field: Client",
+             "style": {
+              "display": "flex",
+              "flexDirection": "column",
+              "gap": 6
+             },
+             "children": [
+              {
+               "id": "text-lbl-client",
+               "type": "text",
+               "name": "Label",
+               "content": {
+                "text": "Client *"
+               },
+               "style": {
+                "fontSize": 12,
+                "fontWeight": 600,
+                "foreground": "#3A3A36"
+               }
+              },
+              {
+               "id": "frame-input-client",
+               "type": "frame",
+               "name": "Input: Client Dropdown",
+               "style": {
+                "height": 40,
+                "width": "fill",
+                "background": "#FFFFFF",
+                "borderColor": "#D4D3CD",
+                "borderWidth": 1,
+                "borderRadius": 6,
+                "display": "flex",
+                "flexDirection": "row",
+                "alignItems": "center",
+                "justifyContent": "space-between",
+                "padding": {
+                 "top": 0,
+                 "right": 12,
+                 "bottom": 0,
+                 "left": 12
+                }
+               },
+               "children": [
+                {
+                 "id": "text-client-val",
+                 "type": "text",
+                 "name": "Selected Client",
+                 "content": {
+                  "text": "Meridian & Co."
+                 },
+                 "style": {
+                  "fontSize": 13,
+                  "foreground": "#1A1A18"
+                 }
+                },
+                {
+                 "id": "text-chevron",
+                 "type": "text",
+                 "name": "Chevron",
+                 "content": {
+                  "text": "▾"
+                 },
+                 "style": {
+                  "fontSize": 12,
+                  "foreground": "#9B9A94"
+                 }
+                }
+               ]
+              },
+              {
+               "id": "text-client-hint",
+               "type": "text",
+               "name": "Hint",
+               "content": {
+                "text": "Select an existing client or create new."
+               },
+               "style": {
+                "fontSize": 12,
+                "foreground": "#9B9A94"
+               }
+              }
+             ]
+            }
+           ]
+          }
+         ]
+        },
+        {
+         "id": "div-sec1",
+         "type": "divider",
+         "name": "Divider",
+         "style": {
+          "width": "fill",
+          "borderColor": "#E2E1DC",
+          "borderWidth": 1
+         }
+        },
+        {
+         "id": "frame-section2",
+         "type": "frame",
+         "name": "Section: Budget & Dates",
+         "style": {
+          "display": "flex",
+          "flexDirection": "column",
+          "gap": 20,
+          "padding": {
+           "top": 28,
+           "right": 32,
+           "bottom": 28,
+           "left": 32
+          }
+         },
+         "children": [
+          {
+           "id": "text-sec2head",
+           "type": "text",
+           "name": "Section Heading",
+           "content": {
+            "text": "Budget & Timeline"
+           },
+           "style": {
+            "fontSize": 11,
+            "fontWeight": 700,
+            "letterSpacing": 0.1,
+            "foreground": "#9B9A94"
+           }
+          },
+          {
+           "id": "frame-row2",
+           "type": "frame",
+           "name": "Row: Budget + Dates",
+           "style": {
+            "display": "grid",
+            "gridTemplate": "repeat(3, 1fr)",
+            "gap": 20,
+            "width": "fill"
+           },
+           "children": [
+            {
+             "id": "frame-fieldbudget",
+             "type": "frame",
+             "name": "Field: Budget",
+             "style": {
+              "display": "flex",
+              "flexDirection": "column",
+              "gap": 6
+             },
+             "children": [
+              {
+               "id": "text-lbl-budget",
+               "type": "text",
+               "name": "Label",
+               "content": {
+                "text": "Budget *"
+               },
+               "style": {
+                "fontSize": 12,
+                "fontWeight": 600,
+                "foreground": "#3A3A36"
+               }
+              },
+              {
+               "id": "frame-input-budget",
+               "type": "frame",
+               "name": "Input: Budget",
+               "style": {
+                "height": 40,
+                "width": "fill",
+                "background": "#FFFFFF",
+                "borderColor": "#D4D3CD",
+                "borderWidth": 1,
+                "borderRadius": 6,
+                "display": "flex",
+                "flexDirection": "row",
+                "alignItems": "center",
+                "overflow": "hidden"
+               },
+               "children": [
+                {
+                 "id": "frame-currprefix",
+                 "type": "frame",
+                 "name": "Currency Prefix",
+                 "style": {
+                  "height": "fill",
+                  "width": 36,
+                  "background": "#F5F4F0",
+                  "borderColor": "#D4D3CD",
+                  "borderWidth": 1,
+                  "display": "flex",
+                  "alignItems": "center",
+                  "justifyContent": "center"
+                 },
+                 "children": [
+                  {
+                   "id": "text-curr",
+                   "type": "text",
+                   "name": "Currency Symbol",
+                   "content": {
+                    "text": "$"
+                   },
+                   "style": {
+                    "fontSize": 13,
+                    "fontWeight": 600,
+                    "foreground": "#6B6A64"
+                   }
+                  }
+                 ]
+                },
+                {
+                 "id": "text-budget-val",
+                 "type": "text",
+                 "name": "Budget Value",
+                 "content": {
+                  "text": "24,000"
+                 },
+                 "style": {
+                  "fontSize": 13,
+                  "foreground": "#1A1A18",
+                  "padding": {
+                   "top": 0,
+                   "right": 12,
+                   "bottom": 0,
+                   "left": 10
+                  }
+                 }
+                }
+               ]
+              },
+              {
+               "id": "text-budget-hint",
+               "type": "text",
+               "name": "Hint",
+               "content": {
+                "text": "Total project budget in USD."
+               },
+               "style": {
+                "fontSize": 12,
+                "foreground": "#9B9A94"
+               }
+              }
+             ]
+            },
+            {
+             "id": "frame-fieldstart",
+             "type": "frame",
+             "name": "Field: Start Date",
+             "style": {
+              "display": "flex",
+              "flexDirection": "column",
+              "gap": 6
+             },
+             "children": [
+              {
+               "id": "text-lbl-start",
+               "type": "text",
+               "name": "Label",
+               "content": {
+                "text": "Start Date *"
+               },
+               "style": {
+                "fontSize": 12,
+                "fontWeight": 600,
+                "foreground": "#3A3A36"
+               }
+              },
+              {
+               "id": "frame-input-start",
+               "type": "frame",
+               "name": "Input: Start Date",
+               "style": {
+                "height": 40,
+                "width": "fill",
+                "background": "#FFFFFF",
+                "borderColor": "#D4D3CD",
+                "borderWidth": 1,
+                "borderRadius": 6,
+                "display": "flex",
+                "flexDirection": "row",
+                "alignItems": "center",
+                "justifyContent": "space-between",
+                "padding": {
+                 "top": 0,
+                 "right": 12,
+                 "bottom": 0,
+                 "left": 12
+                }
+               },
+               "children": [
+                {
+                 "id": "text-start-val",
+                 "type": "text",
+                 "name": "Date Value",
+                 "content": {
+                  "text": "Jul 15, 2025"
+                 },
+                 "style": {
+                  "fontSize": 13,
+                  "foreground": "#1A1A18"
+                 }
+                },
+                {
+                 "id": "text-calico1",
+                 "type": "text",
+                 "name": "Calendar Icon",
+                 "content": {
+                  "text": "📅"
+                 },
+                 "style": {
+                  "fontSize": 12
+                 }
+                }
+               ]
+              }
+             ]
+            },
+            {
+             "id": "frame-fieldend",
+             "type": "frame",
+             "name": "Field: End Date",
+             "style": {
+              "display": "flex",
+              "flexDirection": "column",
+              "gap": 6
+             },
+             "children": [
+              {
+               "id": "text-lbl-end",
+               "type": "text",
+               "name": "Label",
+               "content": {
+                "text": "End Date *"
+               },
+               "style": {
+                "fontSize": 12,
+                "fontWeight": 600,
+                "foreground": "#3A3A36"
+               }
+              },
+              {
+               "id": "frame-input-end",
+               "type": "frame",
+               "name": "Input: End Date (error)",
+               "style": {
+                "height": 40,
+                "width": "fill",
+                "background": "#FFF8F8",
+                "borderColor": "#D14343",
+                "borderWidth": 1,
+                "borderRadius": 6,
+                "display": "flex",
+                "flexDirection": "row",
+                "alignItems": "center",
+                "justifyContent": "space-between",
+                "padding": {
+                 "top": 0,
+                 "right": 12,
+                 "bottom": 0,
+                 "left": 12
+                }
+               },
+               "children": [
+                {
+                 "id": "text-end-val",
+                 "type": "text",
+                 "name": "Date Value",
+                 "content": {
+                  "text": "Select date"
+                 },
+                 "style": {
+                  "fontSize": 13,
+                  "foreground": "#B0AFA9"
+                 }
+                },
+                {
+                 "id": "text-calico2",
+                 "type": "text",
+                 "name": "Calendar Icon",
+                 "content": {
+                  "text": "📅"
+                 },
+                 "style": {
+                  "fontSize": 12
+                 }
+                }
+               ]
+              },
+              {
+               "id": "frame-err-end",
+               "type": "frame",
+               "name": "Status: danger · End date required",
+               "style": {
+                "display": "flex",
+                "flexDirection": "row",
+                "alignItems": "center",
+                "gap": 4
+               },
+               "children": [
+                {
+                 "id": "text-err-end",
+                 "type": "text",
+                 "name": "Error Message",
+                 "content": {
+                  "text": "End date is required."
+                 },
+                 "style": {
+                  "fontSize": 12,
+                  "foreground": "#D14343"
+                 }
+                }
+               ]
+              }
+             ]
+            }
+           ]
+          }
+         ]
+        },
+        {
+         "id": "div-sec2",
+         "type": "divider",
+         "name": "Divider",
+         "style": {
+          "width": "fill",
+          "borderColor": "#E2E1DC",
+          "borderWidth": 1
+         }
+        },
+        {
+         "id": "frame-section3",
+         "type": "frame",
+         "name": "Section: Team Assignment",
+         "style": {
+          "display": "flex",
+          "flexDirection": "column",
+          "gap": 16,
+          "padding": {
+           "top": 28,
+           "right": 32,
+           "bottom": 28,
+           "left": 32
+          }
+         },
+         "children": [
+          {
+           "id": "frame-teamheader",
+           "type": "frame",
+           "name": "Team Section Header",
+           "style": {
+            "display": "flex",
+            "flexDirection": "row",
+            "justifyContent": "space-between",
+            "alignItems": "center"
+           },
+           "children": [
+            {
+             "id": "text-sec3head",
+             "type": "text",
+             "name": "Section Heading",
+             "content": {
+              "text": "Team Assignment"
+             },
+             "style": {
+              "fontSize": 11,
+              "fontWeight": 700,
+              "letterSpacing": 0.1,
+              "foreground": "#9B9A94"
+             }
+            },
+            {
+             "id": "btn-addmember",
+             "type": "button",
+             "name": "Add Member",
+             "content": {
+              "text": "+ Add Member"
+             },
+             "style": {
+              "height": 30,
+              "padding": {
+               "top": 0,
+               "right": 12,
+               "bottom": 0,
+               "left": 12
+              },
+              "background": "#F5F4F0",
+              "foreground": "#2C5F4A",
+              "borderColor": "#C8D8CF",
+              "borderWidth": 1,
+              "borderRadius": 6,
+              "fontSize": 12,
+              "fontWeight": 600
+             }
+            }
+           ]
+          },
+          {
+           "id": "frame-teamchips",
+           "type": "frame",
+           "name": "Team Member Chips",
+           "style": {
+            "display": "flex",
+            "flexDirection": "row",
+            "gap": 10,
+            "alignItems": "center",
+            "flexWrap": "wrap"
+           },
+           "children": [
+            {
+             "id": "frame-chip1",
+             "type": "frame",
+             "name": "Chip: Lena Park",
+             "style": {
+              "display": "flex",
+              "flexDirection": "row",
+              "alignItems": "center",
+              "gap": 8,
+              "padding": {
+               "top": 6,
+               "right": 10,
+               "bottom": 6,
+               "left": 6
+              },
+              "background": "#F0F5F2",
+              "borderColor": "#C8D8CF",
+              "borderWidth": 1,
+              "borderRadius": 20
+             },
+             "children": [
+              {
+               "id": "frame-chip1av",
+               "type": "frame",
+               "name": "Avatar",
+               "style": {
+                "width": 22,
+                "height": 22,
+                "borderRadius": 11,
+                "background": "#4A7C68"
+               },
+               "children": [
+                {
+                 "id": "text-chip1init",
+                 "type": "text",
+                 "name": "Initials",
+                 "content": {
+                  "text": "LP"
+                 },
+                 "style": {
+                  "fontSize": 9,
+                  "fontWeight": 700,
+                  "foreground": "#FFFFFF",
+                  "textAlign": "center"
+                 }
+                }
+               ]
+              },
+              {
+               "id": "text-chip1name",
+               "type": "text",
+               "name": "Name",
+               "content": {
+                "text": "Lena Park"
+               },
+               "style": {
+                "fontSize": 12,
+                "fontWeight": 500,
+                "foreground": "#2C5F4A"
+               }
+              },
+              {
+               "id": "text-chip1role",
+               "type": "text",
+               "name": "Role",
+               "content": {
+                "text": "Lead"
+               },
+               "style": {
+                "fontSize": 11,
+                "foreground": "#6B9E8A"
+               }
+              },
+              {
+               "id": "text-chip1x",
+               "type": "text",
+               "name": "Remove",
+               "content": {
+                "text": "×"
+               },
+               "style": {
+                "fontSize": 14,
+                "foreground": "#9B9A94"
+               }
+              }
+             ]
+            },
+            {
+             "id": "frame-chip2",
+             "type": "frame",
+             "name": "Chip: Omar Diaz",
+             "style": {
+              "display": "flex",
+              "flexDirection": "row",
+              "alignItems": "center",
+              "gap": 8,
+              "padding": {
+               "top": 6,
+               "right": 10,
+               "bottom": 6,
+               "left": 6
+              },
+              "background": "#F0F5F2",
+              "borderColor": "#C8D8CF",
+              "borderWidth": 1,
+              "borderRadius": 20
+             },
+             "children": [
+              {
+               "id": "frame-chip2av",
+               "type": "frame",
+               "name": "Avatar",
+               "style": {
+                "width": 22,
+                "height": 22,
+                "borderRadius": 11,
+                "background": "#7A5C3A"
+               },
+               "children": [
+                {
+                 "id": "text-chip2init",
+                 "type": "text",
+                 "name": "Initials",
+                 "content": {
+                  "text": "OD"
+                 },
+                 "style": {
+                  "fontSize": 9,
+                  "fontWeight": 700,
+                  "foreground": "#FFFFFF",
+                  "textAlign": "center"
+                 }
+                }
+               ]
+              },
+              {
+               "id": "text-chip2name",
+               "type": "text",
+               "name": "Name",
+               "content": {
+                "text": "Omar Diaz"
+               },
+               "style": {
+                "fontSize": 12,
+                "fontWeight": 500,
+                "foreground": "#2C5F4A"
+               }
+              },
+              {
+               "id": "text-chip2role",
+               "type": "text",
+               "name": "Role",
+               "content": {
+                "text": "Designer"
+               },
+               "style": {
+                "fontSize": 11,
+                "foreground": "#6B9E8A"
+               }
+              },
+              {
+               "id": "text-chip2x",
+               "type": "text",
+               "name": "Remove",
+               "content": {
+                "text": "×"
+               },
+               "style": {
+                "fontSize": 14,
+                "foreground": "#9B9A94"
+               }
+              }
+             ]
+            },
+            {
+             "id": "frame-chip3",
+             "type": "frame",
+             "name": "Chip: Priya Nair",
+             "style": {
+              "display": "flex",
+              "flexDirection": "row",
+              "alignItems": "center",
+              "gap": 8,
+              "padding": {
+               "top": 6,
+               "right": 10,
+               "bottom": 6,
+               "left": 6
+              },
+              "background": "#F0F5F2",
+              "borderColor": "#C8D8CF",
+              "borderWidth": 1,
+              "borderRadius": 20
+             },
+             "children": [
+              {
+               "id": "frame-chip3av",
+               "type": "frame",
+               "name": "Avatar",
+               "style": {
+                "width": 22,
+                "height": 22,
+                "borderRadius": 11,
+                "background": "#5A3A7A"
+               },
+               "children": [
+                {
+                 "id": "text-chip3init",
+                 "type": "text",
+                 "name": "Initials",
+                 "content": {
+                  "text": "PN"
+                 },
+                 "style": {
+                  "fontSize": 9,
+                  "fontWeight": 700,
+                  "foreground": "#FFFFFF",
+                  "textAlign": "center"
+                 }
+                }
+               ]
+              },
+              {
+               "id": "text-chip3name",
+               "type": "text",
+               "name": "Name",
+               "content": {
+                "text": "Priya Nair"
+               },
+               "style": {
+                "fontSize": 12,
+                "fontWeight": 500,
+                "foreground": "#2C5F4A"
+               }
+              },
+              {
+               "id": "text-chip3role",
+               "type": "text",
+               "name": "Role",
+               "content": {
+                "text": "Dev"
+               },
+               "style": {
+                "fontSize": 11,
+                "foreground": "#6B9E8A"
+               }
+              },
+              {
+               "id": "text-chip3x",
+               "type": "text",
+               "name": "Remove",
+               "content": {
+                "text": "×"
+               },
+               "style": {
+                "fontSize": 14,
+                "foreground": "#9B9A94"
+               }
+              }
+             ]
+            },
+            {
+             "id": "frame-addchip",
+             "type": "frame",
+             "name": "Add Team Member Input",
+             "style": {
+              "display": "flex",
+              "flexDirection": "row",
+              "alignItems": "center",
+              "gap": 6,
+              "padding": {
+               "top": 6,
+               "right": 12,
+               "bottom": 6,
+               "left": 10
+              },
+              "background": "#FFFFFF",
+              "borderColor": "#D4D3CD",
+              "borderWidth": 1,
+              "borderRadius": 20
+             },
+             "children": [
+              {
+               "id": "text-addchip",
+               "type": "text",
+               "name": "Placeholder",
+               "content": {
+                "text": "Search team members…"
+               },
+               "style": {
+                "fontSize": 12,
+                "foreground": "#B0AFA9"
+               }
+              }
+             ]
+            }
+           ]
+          },
+          {
+           "id": "frame-err-team",
+           "type": "frame",
+           "name": "Status: warning · No lead assigned",
+           "style": {
+            "display": "flex",
+            "flexDirection": "row",
+            "alignItems": "center",
+            "gap": 8,
+            "padding": {
+             "top": 10,
+             "right": 14,
+             "bottom": 10,
+             "left": 14
+            },
+            "background": "#FEF9EC",
+            "borderColor": "#E8C96A",
+            "borderWidth": 1,
+            "borderRadius": 6
+           },
+           "children": [
+            {
+             "id": "text-warn-team",
+             "type": "text",
+             "name": "Warning Message",
+             "content": {
+              "text": "⚠ Assign at least one team member as Project Lead before saving."
+             },
+             "style": {
+              "fontSize": 12,
+              "fontWeight": 500,
+              "foreground": "#8A6200"
+             }
+            }
+           ]
+          }
+         ]
+        },
+        {
+         "id": "div-sec3",
+         "type": "divider",
+         "name": "Divider",
+         "style": {
+          "width": "fill",
+          "borderColor": "#E2E1DC",
+          "borderWidth": 1
+         }
+        },
+        {
+         "id": "frame-formfooter",
+         "type": "frame",
+         "name": "Form Footer",
+         "style": {
+          "display": "flex",
+          "flexDirection": "row",
+          "justifyContent": "space-between",
+          "alignItems": "center",
+          "padding": {
+           "top": 20,
+           "right": 32,
+           "bottom": 20,
+           "left": 32
+          },
+          "background": "#FAFAF8"
+         },
+         "children": [
+          {
+           "id": "frame-err-summary",
+           "type": "frame",
+           "name": "Status: danger · Form errors",
+           "style": {
+            "display": "flex",
+            "flexDirection": "row",
+            "alignItems": "center",
+            "gap": 6
+           },
+           "children": [
+            {
+             "id": "text-err-summary",
+             "type": "text",
+             "name": "Error Summary",
+             "content": {
+              "text": "2 errors need to be fixed before saving."
+             },
+             "style": {
+              "fontSize": 12,
+              "fontWeight": 500,
+              "foreground": "#D14343"
+             }
+            }
+           ]
+          },
+          {
+           "id": "frame-footerbtns",
+           "type": "frame",
+           "name": "Footer Buttons",
+           "style": {
+            "display": "flex",
+            "flexDirection": "row",
+            "gap": 10,
+            "alignItems": "center"
+           },
+           "children": [
+            {
+             "id": "btn-cancel",
+             "type": "button",
+             "name": "Cancel",
+             "content": {
+              "text": "Cancel"
+             },
+             "style": {
+              "height": 40,
+              "padding": {
+               "top": 0,
+               "right": 20,
+               "bottom": 0,
+               "left": 20
+              },
+              "background": "#FFFFFF",
+              "foreground": "#3A3A36",
+              "borderColor": "#D4D3CD",
+              "borderWidth": 1,
+              "borderRadius": 6,
+              "fontSize": 13,
+              "fontWeight": 500
+             }
+            },
+            {
+             "id": "btn-submit",
+             "type": "button",
+             "name": "Save Project",
+             "content": {
+              "text": "Save Project"
+             },
+             "style": {
+              "height": 40,
+              "padding": {
+               "top": 0,
+               "right": 24,
+               "bottom": 0,
+               "left": 24
+              },
+              "background": "#2C5F4A",
+              "foreground": "#FFFFFF",
+              "borderRadius": 6,
+              "fontSize": 13,
+              "fontWeight": 600,
+              "effects": [
+               {
+                "id": "eff-btn",
+                "type": "dropShadow",
+                "enabled": true,
+                "x": 0,
+                "y": 2,
+                "blur": 6,
+                "spread": 0,
+                "color": "rgba(44,95,74,0.25)"
+               }
+              ]
+             }
+            }
+           ]
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

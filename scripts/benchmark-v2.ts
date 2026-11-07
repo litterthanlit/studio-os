@@ -5,10 +5,15 @@
  *   npm run benchmark:v2 -- <test-copy-url> [--cases ED-1,DD-1] [--workers 2]
  *   npm run benchmark:v2 -- <url> --cases CF-1 --merge benchmark-results/v2-<date>/report.json
  *   npm run benchmark:v2 -- --dry-run          # offline: synthetic verdicts through the report path
+ *   npm run benchmark:v2 -- <url> --arms html  # skip the raw-DesignNode arm
  *
  * Live runs drive a Vercel test copy like a designer (new project, drop references, generate),
  * then call /api/benchmark/raw and /api/benchmark/judge, which also files each pair for human
  * labeling at /admin/evals. Results: benchmark-results/v2-<date>/{report.json,report.md,*.jpg}.
+ *
+ * Two pairings per case (harness fix 5): harnessed vs raw HTML (the headline), and harnessed vs
+ * the raw model writing DesignNode from the same schema prompt with no brief, taste or verify.
+ * The second separates what the harness adds from what the DesignNode format costs.
  * Needs VERCEL_AUTOMATION_BYPASS_SECRET for live runs.
  */
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -18,7 +23,9 @@ import { openPreview, signInAsLocalUser, type QaSession } from "./qa/session";
 import { createProject, dropReferences, generateFromPrompt } from "./qa/editor";
 
 type V2Case = { id: string; category: string; breakpoint: "desktop" | "mobile"; references: string[]; prompt: string };
-type CaseRecord = V2CaseResult & { prompt: string; rationale: string; scores?: unknown; error?: string; harnessFailed?: string; ms: number };
+/** Harnessed vs the raw model writing DesignNode (no brief, taste or verify). */
+type DesignNodePairing = { outcome: V2Outcome; confidence: number; swapConsistent: boolean; rationale: string; scores?: unknown; rawFailed?: string; error?: string };
+type CaseRecord = V2CaseResult & { prompt: string; rationale: string; scores?: unknown; error?: string; harnessFailed?: string; ms: number; designnode?: DesignNodePairing };
 
 const SET = "benchmark-v2";
 const args = process.argv.slice(2);
@@ -27,6 +34,7 @@ const flag = (name: string) => {
   return index >= 0 ? args[index + 1] : undefined;
 };
 const dryRun = args.includes("--dry-run");
+const arms = new Set((flag("arms") ?? "html,designnode").split(","));
 const baseUrl = args.find((arg) => /^https?:\/\//.test(arg));
 
 const allCases = (JSON.parse(readFileSync("benchmark-sets.v2.json", "utf8")) as { cases: V2Case[] }).cases;
@@ -68,19 +76,59 @@ async function runCase(session: QaSession, entry: V2Case): Promise<CaseRecord> {
     if (image) writeFileSync(path.join(outDir, `${entry.id}-${side}.jpg`), Buffer.from(image.split(",")[1]!, "base64"));
   }
   const { winner, confidence, swapConsistent, rationale, scores } = judged.body.verdict;
-  return { caseId: entry.id, category: entry.category, outcome: (winner === "harnessed" || winner === "raw" ? winner : "tie") as V2Outcome, confidence, swapConsistent, prompt: entry.prompt, rationale, scores, ms: Date.now() - started };
+  const designnode = arms.has("designnode") ? await runDesignNodeArm(session, entry, references, harnessedTree) : undefined;
+  return { caseId: entry.id, category: entry.category, outcome: (winner === "harnessed" || winner === "raw" ? winner : "tie") as V2Outcome, confidence, swapConsistent, prompt: entry.prompt, rationale, scores, ms: Date.now() - started, ...(designnode ? { designnode } : {}) };
+}
+
+/** Harnessed vs the raw model writing DesignNode. A raw arm that produces no tree is a harness win. */
+async function runDesignNodeArm(session: QaSession, entry: V2Case, references: string[], harnessedTree: unknown): Promise<DesignNodePairing> {
+  const raw = await session.apiFetch<{ ok: boolean; tree?: unknown; error?: string }>("/api/benchmark/raw", { body: { prompt: entry.prompt, references, breakpoint: entry.breakpoint, mode: "designnode" } });
+  if (!raw.body.ok || !raw.body.tree) {
+    return { outcome: "harnessed", confidence: 1, swapConsistent: true, rationale: "", rawFailed: `${raw.status} ${raw.body.error ?? ""}`.slice(0, 200) };
+  }
+  writeFileSync(path.join(outDir, `${entry.id}-raw-designnode.json`), `${JSON.stringify(raw.body.tree, null, 1)}\n`);
+  const judged = await session.apiFetch<{ ok: boolean; error?: string; verdict?: { winner: string; confidence: number; swapConsistent: boolean; rationale: string; scores: unknown }; images?: { raw: string } }>(
+    "/api/benchmark/judge",
+    { body: { caseId: entry.id, set: SET, category: entry.category, prompt: entry.prompt, references, breakpoint: entry.breakpoint, rawTree: raw.body.tree, pairing: "raw-designnode", harnessedTree } },
+  );
+  if (!judged.body.ok || !judged.body.verdict) return { outcome: "tie", confidence: 0, swapConsistent: false, rationale: "", error: `judge: ${judged.status} ${judged.body.error ?? ""}`.slice(0, 200) };
+  if (judged.body.images?.raw) writeFileSync(path.join(outDir, `${entry.id}-raw-designnode.jpg`), Buffer.from(judged.body.images.raw.split(",")[1]!, "base64"));
+  const { winner, confidence, swapConsistent, rationale, scores } = judged.body.verdict;
+  return { outcome: (winner === "harnessed" || winner === "raw" ? winner : "tie") as V2Outcome, confidence, swapConsistent, rationale, scores };
 }
 
 function syntheticResults(): CaseRecord[] {
   const outcomes: V2Outcome[] = ["harnessed", "harnessed", "raw", "tie", "harnessed"];
-  return cases.map((entry, index) => ({ caseId: entry.id, category: entry.category, outcome: outcomes[index % outcomes.length]!, confidence: 0.8, swapConsistent: index % 4 !== 3, prompt: entry.prompt, rationale: "synthetic", ms: 0 }));
+  const designnode: V2Outcome[] = ["harnessed", "raw", "harnessed", "harnessed", "tie"];
+  return cases.map((entry, index) => ({
+    caseId: entry.id,
+    category: entry.category,
+    outcome: outcomes[index % outcomes.length]!,
+    confidence: 0.8,
+    swapConsistent: index % 4 !== 3,
+    prompt: entry.prompt,
+    rationale: "synthetic",
+    ms: 0,
+    designnode: { outcome: designnode[index % designnode.length]!, confidence: 0.7, swapConsistent: index % 3 !== 2, rationale: "synthetic" },
+  }));
+}
+
+/** Harnessed vs raw-DesignNode results, for cases where that pairing ran and was judged. */
+function designNodeResults(records: CaseRecord[]): V2CaseResult[] {
+  return records.flatMap((record) =>
+    record.designnode && !record.designnode.error && !record.error
+      ? [{ caseId: record.caseId, category: record.category, outcome: record.designnode.outcome, confidence: record.designnode.confidence, swapConsistent: record.designnode.swapConsistent }]
+      : [],
+  );
 }
 
 function writeReport(records: CaseRecord[]) {
   const scored = records.filter((record) => !record.error);
   const report = v2Report(scored);
+  const dnResults = designNodeResults(records);
+  const designNodeReport = dnResults.length > 0 ? v2Report(dnResults) : null;
   const pct = (value: number) => `${Math.round(value * 100)}%`;
-  writeFileSync(path.join(outDir, "report.json"), `${JSON.stringify({ set: SET, generatedAt: new Date().toISOString(), dryRun, report, cases: records }, null, 2)}\n`);
+  writeFileSync(path.join(outDir, "report.json"), `${JSON.stringify({ set: SET, generatedAt: new Date().toISOString(), dryRun, report, designNodeReport, cases: records }, null, 2)}\n`);
   const lines = [
     `# Benchmark v2${dryRun ? " (dry run, synthetic verdicts)" : ""}`,
     "",
@@ -97,11 +145,26 @@ function writeReport(records: CaseRecord[]) {
     "|---|---|---|---|",
     ...records.map((record) => `| ${record.caseId} | ${record.error ? "error" : record.harnessFailed ? "raw (harness failed)" : record.outcome} | ${record.confidence} | ${(record.error ?? (record.harnessFailed ? `Harness produced no screen: ${record.harnessFailed}` : record.rationale)).replace(/\|/g, "/").slice(0, 160)} |`),
     "",
+    ...(designNodeReport
+      ? [
+          "## Harness vs raw DesignNode",
+          "",
+          "The same model writing DesignNode from the same schema prompt, with no brief, taste compile, knobs, grammar or verify step. This pairing prices the harness; the gap between it and the headline prices the format.",
+          "",
+          `**Harnessed win rate vs raw DesignNode: ${pct(designNodeReport.overall.winRate)}** (95% CI ${pct(designNodeReport.overall.ci95[0])}–${pct(designNodeReport.overall.ci95[1])}), n = ${designNodeReport.overall.n}: ${designNodeReport.overall.harnessed} harnessed, ${designNodeReport.overall.raw} raw DesignNode, ${designNodeReport.overall.ties} ties. Swap-consistent: ${pct(designNodeReport.swapConsistency)}.`,
+          ...(records.some((record) => record.designnode?.rawFailed) ? ["", `Raw DesignNode produced no valid tree (counted as harness wins): ${records.filter((r) => r.designnode?.rawFailed).map((r) => r.caseId).join(", ")}.`] : []),
+          "",
+          "| Case | vs raw HTML | vs raw DesignNode | Note |",
+          "|---|---|---|---|",
+          ...records.map((record) => `| ${record.caseId} | ${record.error ? "error" : record.outcome} | ${record.designnode ? (record.designnode.error ? "error" : record.designnode.rawFailed ? "harnessed (raw failed)" : record.designnode.outcome) : "—"} | ${(record.designnode?.error ?? record.designnode?.rawFailed ?? record.designnode?.rationale ?? "").replace(/\|/g, "/").slice(0, 140)} |`),
+          "",
+        ]
+      : []),
     "Judge–human agreement is not yet established (docs/VERIFY.md); read these numbers next to the agreement report once pairs are labelled.",
   ];
   writeFileSync(path.join(outDir, "report.md"), `${lines.join("\n")}\n`);
   console.log(lines.slice(0, 4).join("\n"));
-  return report;
+  return { ...report, designNodeReport };
 }
 
 async function main() {
@@ -109,6 +172,8 @@ async function main() {
   if (dryRun) {
     const report = writeReport(syntheticResults());
     if (report.overall.n !== cases.length) throw new Error("dry run lost cases");
+    const written = readFileSync(path.join(outDir, "report.md"), "utf8");
+    if (!written.includes("## Harness vs raw DesignNode") || !/vs raw DesignNode: \d+%/.test(written)) throw new Error("dry run lost the raw-DesignNode pairing");
     console.log(`benchmark v2 dry run passed (${outDir})`);
     return;
   }

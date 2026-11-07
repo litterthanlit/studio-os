@@ -7,6 +7,10 @@
 import assert from "node:assert/strict";
 import { extractHtmlDocument, stripScripts } from "../lib/benchmark/raw-html";
 import { v2Report, winRate, type V2CaseResult } from "../lib/benchmark/v2-stats";
+import { readFileSync } from "node:fs";
+import { HARNESS_ONLY_SECTIONS, rawDesignNodePrompt } from "../lib/benchmark/raw-designnode";
+import { buildDesignTreePromptParts } from "../lib/canvas/design-tree-prompt";
+import { defaultDesignTokens } from "../lib/agent/default-design-tokens";
 
 const result = (category: string, outcome: V2CaseResult["outcome"], swapConsistent = true): V2CaseResult => ({ caseId: `${category}-${Math.random()}`, category, outcome, confidence: 0.8, swapConsistent });
 
@@ -35,5 +39,18 @@ assert.equal(extractHtmlDocument("I cannot do that."), null);
 const stripped = stripScripts('<html><body onload="steal()"><script>alert(1)</script><a href="javascript:x()">a</a><script src="x.js"/></body></html>');
 assert.ok(!/script|onload|javascript:/i.test(stripped), stripped);
 console.log("[proof] 2. raw HTML: fenced or bare documents extracted; scripts, handlers and javascript: URLs removed before rendering");
+
+// 3. Harness fix 5: the raw-DesignNode arm gets the harness's schema prefix and nothing else.
+for (const breakpoint of ["desktop", "mobile"] as const) {
+  const prompt = "A checkout page for a specialty coffee shop";
+  const raw = rawDesignNodePrompt({ prompt, breakpoint, hasReferences: true });
+  const harness = buildDesignTreePromptParts(defaultDesignTokens(), prompt, "Site", { breakpoint });
+  assert.equal(raw.prefix, harness.prefix, `${breakpoint}: the same schema prefix as the harness`);
+  for (const section of HARNESS_ONLY_SECTIONS) assert.ok(!raw.suffix.includes(section) && !raw.prefix.includes(section), `${breakpoint}: no "${section}"`);
+  assert.ok(raw.suffix.includes(prompt) && raw.suffix.includes(breakpoint === "mobile" ? "375px" : "1440px"), `${breakpoint}: brief and viewport only`);
+}
+const routeSource = readFileSync("app/api/benchmark/raw/route.ts", "utf8");
+assert.ok(!/compileTaste|buildDesignBrief|executePipeline|runChecks/.test(routeSource), "the raw route runs no brief, taste or verify step");
+console.log("[proof] 3. raw DesignNode: same schema prefix, suffix is only the brief and viewport; no brief/taste/verify in the route");
 
 console.log("benchmark-v2 proof passed");

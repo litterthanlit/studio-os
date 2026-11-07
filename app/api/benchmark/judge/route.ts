@@ -20,7 +20,10 @@ type JudgeBody = {
   prompt: string;
   references?: string[];
   breakpoint?: "desktop" | "mobile";
-  rawHtml: string;
+  /** The raw arm: an HTML page (default pairing) or a DesignNode tree (pairing "raw-designnode"). */
+  rawHtml?: string;
+  rawTree?: DesignNode;
+  pairing?: "raw-html" | "raw-designnode";
   harnessedTree: DesignNode;
 };
 
@@ -46,8 +49,11 @@ export async function POST(req: NextRequest) {
   if (!guarded.ok) return guarded.response;
   const body = guarded.body;
   const validated = validateAndNormalizeDesignTree(structuredClone(body.harnessedTree));
-  if (!body.caseId || !body.prompt || !body.rawHtml || !validated.ok) {
-    return NextResponse.json({ error: "caseId, prompt, rawHtml and a valid harnessedTree are required" }, { status: 400 });
+  const pairing = body.pairing === "raw-designnode" ? "raw-designnode" : "raw-html";
+  const rawTree = pairing === "raw-designnode" && body.rawTree ? validateAndNormalizeDesignTree(structuredClone(body.rawTree)) : null;
+  const rawReady = pairing === "raw-designnode" ? Boolean(rawTree?.ok) : Boolean(body.rawHtml);
+  if (!body.caseId || !body.prompt || !rawReady || !validated.ok) {
+    return NextResponse.json({ error: "caseId, prompt, a valid harnessedTree and the raw arm (rawHtml, or a valid rawTree for raw-designnode) are required" }, { status: 400 });
   }
   const width = body.breakpoint === "mobile" ? 375 : 1440;
   const references = (body.references ?? []).slice(0, 6).map((url, index) => ({ url, label: `Reference ${index + 1}` }));
@@ -55,7 +61,9 @@ export async function POST(req: NextRequest) {
   return keepAliveJson(async () => {
     const started = Date.now();
     const [raw, harnessed] = await Promise.all([
-      renderDocument({ html: stripScripts(body.rawHtml), fontFamilies: [], viewport: { width, height: 900 } }),
+      rawTree?.ok
+        ? renderDesignTree(rawTree.tree, { width, height: 900 })
+        : renderDocument({ html: stripScripts(body.rawHtml!), fontFamilies: [], viewport: { width, height: 900 } }),
       renderDesignTree(validated.tree, { width, height: 900 }),
     ]);
     const verdict = await compare(
@@ -74,14 +82,14 @@ export async function POST(req: NextRequest) {
         serviceSecret,
         pairs: [
           {
-            pairId: `${body.set}:${body.caseId}`,
+            pairId: pairing === "raw-designnode" ? `${body.set}:${body.caseId}:designnode` : `${body.set}:${body.caseId}`,
             set: body.set,
             category: body.category,
             prompt: body.prompt,
             aImage: harnessedThumb,
             bImage: rawThumb,
             aSource: "harnessed",
-            bSource: "raw",
+            bSource: pairing === "raw-designnode" ? "raw-designnode" : "raw",
             judge: {
               winner: verdict.winner === "harnessed" ? "a" : verdict.winner === "raw" ? "b" : "tie",
               confidence: verdict.confidence,

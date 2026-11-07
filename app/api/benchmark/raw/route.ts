@@ -1,16 +1,23 @@
 import { NextRequest, NextResponse } from "next/server";
-import { callModel, imageUrlBlock, modelFor } from "@/lib/ai/model-router";
+import { cacheablePromptParts, callModel, imageUrlBlock, modelFor } from "@/lib/ai/model-router";
 import { extractHtmlDocument } from "@/lib/benchmark/raw-html";
+import { rawDesignNodePrompt } from "@/lib/benchmark/raw-designnode";
+import { resolveDesignMediaUrls } from "@/lib/canvas/design-media-resolver";
+import { parseDesignNodeResponse } from "@/lib/canvas/generate-design-core";
+import { validateAndNormalizeDesignTree } from "@/lib/canvas/design-tree-validator";
 import { keepAliveJson } from "@/lib/http/keep-alive-json";
 import { readGuardedJson } from "@/lib/security/api-guard";
 
 export const maxDuration = 300;
 
-type RawBody = { prompt: string; references?: string[]; breakpoint?: "desktop" | "mobile" };
+type RawBody = { prompt: string; references?: string[]; breakpoint?: "desktop" | "mobile"; mode?: "html" | "designnode" };
 
 /**
- * Benchmark v2 baseline: the same frontier model with no harness (no brief, taste compile,
- * DesignNode schema or verification) writes one HTML page for the prompt and references.
+ * Benchmark v2 baselines: the same frontier model with no harness.
+ * - mode "html" (default): writes one HTML page for the prompt and references.
+ * - mode "designnode": writes a DesignNode tree from the same schema prompt the harness uses,
+ *   with only the brief (no intent brief, taste, knobs, grammar or verify). The tree is only
+ *   validated and its photo intents resolved, so it renders like a harnessed tree.
  */
 export async function POST(req: NextRequest) {
   const guarded = await readGuardedJson<RawBody>(req, {
@@ -22,6 +29,33 @@ export async function POST(req: NextRequest) {
   if (!prompt) return NextResponse.json({ error: "prompt is required" }, { status: 400 });
   const references = (guarded.body.references ?? []).filter((url) => typeof url === "string").slice(0, 6);
   const width = guarded.body.breakpoint === "mobile" ? 375 : 1440;
+
+  if (guarded.body.mode === "designnode") {
+    const breakpoint = guarded.body.breakpoint === "mobile" ? "mobile" : "desktop";
+    return keepAliveJson(async () => {
+      const started = Date.now();
+      const model = modelFor("generate");
+      const { prefix, suffix } = rawDesignNodePrompt({ prompt, breakpoint, hasReferences: references.length > 0 });
+      const answer = await callModel({
+        step: "benchmark.raw-designnode",
+        model,
+        maxTokens: 16_000,
+        temperature: 0.7,
+        jsonMode: true,
+        messages: [{ role: "user", content: [...cacheablePromptParts(prefix, suffix), ...references.map((url) => imageUrlBlock(url, "low"))] }],
+      });
+      let parsed: unknown;
+      try {
+        parsed = parseDesignNodeResponse(answer);
+      } catch (error) {
+        return { ok: false, error: `The model returned no DesignNode JSON (${error instanceof Error ? error.message : String(error)})`.slice(0, 300), ms: Date.now() - started };
+      }
+      const validated = validateAndNormalizeDesignTree(parsed);
+      if (!validated.ok) return { ok: false, error: `Invalid DesignNode tree: ${validated.reason}`.slice(0, 300), ms: Date.now() - started };
+      const tree = await resolveDesignMediaUrls(validated.tree);
+      return { ok: true, tree, model, ms: Date.now() - started };
+    });
+  }
 
   return keepAliveJson(async () => {
     const started = Date.now();

@@ -116,6 +116,8 @@ function testBrief() {
   return { draft, directives };
 }
 
+const toneRuleOf = (directives: ReturnType<typeof briefToDirectives>) => directives.find((d) => d.dimension === "tone")?.rule ?? "";
+
 function testCompile(directives: ReturnType<typeof briefToDirectives>) {
   const layered = compileLayeredTaste({ derived: derivedTaste, briefDirectives: directives });
   const taste = layered.tasteProfile!;
@@ -137,7 +139,19 @@ function testCompile(directives: ReturnType<typeof briefToDirectives>) {
   const before = chroma(rgbToOklab(...hexToRgb(tokens.colors.accent)));
   const after = chroma(rgbToOklab(...hexToRgb(out.colors.accent)));
   assert.ok(after >= 0.12 && after > before * 3, `accent chroma ${before.toFixed(3)} → ${after.toFixed(3)}`);
-  console.log(`[proof] 4-5. compile: adjectives ${JSON.stringify(taste.adjectives)}, saturation vivid, form untouched; accent ${tokens.colors.accent} → ${out.colors.accent}`);
+  // A colorful page has a second saturated hue, not one accent on grey (benchmark CR-1).
+  const hue = (hex: string) => { const [, a, b] = rgbToOklab(...hexToRgb(hex)); return Math.atan2(b, a); };
+  assert.ok(chroma(rgbToOklab(...hexToRgb(out.colors.secondary))) >= 0.1, `secondary is saturated (${out.colors.secondary})`);
+  const gap = Math.abs(((hue(out.colors.secondary) - hue(out.colors.accent) + 3 * Math.PI) % (2 * Math.PI)) - Math.PI);
+  assert.ok(gap > Math.PI / 3, "the secondary is a different hue from the accent");
+  assert.match(toneRuleOf(directives), /at least three bold hues/, "the tone rule says what colorful means");
+  // The editor's own accent never ships for a colorful brief (CR-1 shipped #4B57DB-blue).
+  const fromDefault = layeredTokens({ ...tokens, colors: { ...tokens.colors, accent: "#4B57DB" } }, layered);
+  assert.notEqual(fromDefault.colors.accent.toUpperCase(), "#4B57DB", "the editor accent is replaced");
+  // Measured reference colors apply first; the brief's tone is not undone by a muted measured accent.
+  const withMeasured = { ...layered, measured: [...layered.measured, { dimension: "color", rule: "", value: [{ hex: "#6B6660", role: "accent" }], hardness: "hard", provenance: { source: "measured", confidence: 0.95 } }] } as typeof layered;
+  assert.ok(chroma(rgbToOklab(...hexToRgb(layeredTokens(tokens, withMeasured).colors.accent))) >= 0.12, "a muted measured accent cannot undo a colorful brief");
+  console.log(`[proof] 4-5. compile: adjectives ${JSON.stringify(taste.adjectives)}, saturation vivid, form untouched; accent ${tokens.colors.accent} → ${out.colors.accent}, secondary ${out.colors.secondary}; editor accent replaced; tone applied after measured colors`);
 }
 
 function testIntentCard(draft: ReturnType<typeof brief>["draft"], directives: ReturnType<typeof briefToDirectives>) {

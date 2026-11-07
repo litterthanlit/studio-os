@@ -1,7 +1,8 @@
 import { after, NextRequest, NextResponse } from "next/server";
 import { createEngineDeps } from "@/lib/engine/deps";
 import { continuationFor } from "@/lib/engine/continuation";
-import { claimContinuation, executePipeline } from "@/lib/engine/pipeline";
+import { claimContinuation, executePipeline, pendingContinuation } from "@/lib/engine/pipeline";
+import { CONTINUATION_STALE_MS } from "@/lib/engine/continuation-token";
 import { engineAuthFor } from "@/lib/engine/request";
 import { runStoreFor } from "@/lib/engine/run-store";
 import type { EngineInput } from "@/lib/engine/types";
@@ -28,8 +29,17 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
   const ctx = await context(req, params);
   if ("error" in ctx) return ctx.error;
   try {
-    const run = await runStoreFor(ctx.auth).get(ctx.id);
-    return run ? NextResponse.json(run) : NextResponse.json({ error: "Run not found" }, { status: 404 });
+    const store = runStoreFor(ctx.auth);
+    const run = await store.get(ctx.id);
+    if (!run) return NextResponse.json({ error: "Run not found" }, { status: 404 });
+    const pending = pendingContinuation(run);
+    if (pending && Date.now() - run.updatedAt > CONTINUATION_STALE_MS) {
+      // Nobody continued it: report it as failed so the editor can resume from the saved progress.
+      const error = "The run stopped between screens and nobody continued it; resume to finish the remaining screens";
+      await store.update(ctx.id, { stepKey: pending.stepKey, stepStatus: "failed", status: "failed", step: "failed", error }).catch(() => undefined);
+      return NextResponse.json((await store.get(ctx.id)) ?? run);
+    }
+    return NextResponse.json(run);
   } catch {
     return NextResponse.json({ error: "Run not found" }, { status: 404 });
   }

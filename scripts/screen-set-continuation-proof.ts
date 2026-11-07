@@ -25,6 +25,7 @@ import { claimContinuation, executePipeline, pendingContinuation } from "../lib/
 import { createMemoryRunStore, type RunRecord } from "../lib/engine/run-store";
 import { ENGINE_STEPS, type EngineDeps, type EngineInput } from "../lib/engine/types";
 import { emptyBodyReason } from "../lib/verify/empty-body";
+import { retryNoteFor } from "../lib/canvas/generate-screen-set-core";
 import { runChecks } from "../lib/verify/scan";
 import type { DesignNode } from "../lib/canvas/design-node";
 
@@ -115,6 +116,7 @@ globalThis.fetch = (async (input: any, init?: any) => {
     const attempt = (attemptsByScreen.get(name) ?? 0) + 1;
     attemptsByScreen.set(name, attempt);
     calls.push(`screen:${name}:${attempt}${text.includes("A previous attempt at this screen was rejected") ? ":retry-note" : ""}`);
+    if (!text.includes("tables and lists show 5-8 representative rows")) calls.push(`screen:${name}:no-row-cap`);
     const mode = behaviour[name] ?? "ok";
     if (mode === "always-invalid") reply = "{\"not\":\"a tree\"}";
     else reply = JSON.stringify(screenTree(name, !(mode === "empty-then-ok" && attempt === 1)));
@@ -246,6 +248,46 @@ async function testVerifyRejectsEmptyBody() {
   console.log(`[proof] 5. verify fails an empty-body screen: ${outcome.error}`);
 }
 
+/** Vercel refuses deep self-invocation chains (508): the run waits and the editor continues it. */
+async function testRefusedHandoffWaitsForTheEditor() {
+  reset({});
+  const store = createMemoryRunStore(new Map());
+  const deps = createEngineDeps({ auth: {}, projectId: input.projectId, store, overrides: overrides() });
+  const runId = await store.create({ projectId: input.projectId, kind: "screen-set", input: input as any, stepKeys: [...ENGINE_STEPS] });
+  const refuse = async () => {
+    throw new Error("continue answered 508: Infinite loop detected\n\nINFINITE_LOOP_DETECTED");
+  };
+  const first = await executePipeline({ runId, input, deps, continueRun: refuse });
+  assert.equal(first.status, "running", "a refused hand-off is not a failure");
+  let run = (await store.get(runId))!;
+  assert.equal(run.status, "running");
+  assert.equal(run.progress.at(-1)?.step, "continuation-waiting");
+  assert.match(run.progress.at(-1)?.detail ?? "", /508/);
+  let editorPosts = 0;
+  // The editor (lib/engine/client.ts) posts { action: "continue", token } for a waiting run.
+  for (let pending = pendingContinuation(run); pending; pending = pendingContinuation(run)) {
+    editorPosts++;
+    assert.ok(await claimContinuation(store, run, pending.token));
+    await executePipeline({ runId, input, deps, continueRun: refuse });
+    run = (await store.get(runId))!;
+  }
+  assert.equal(run.status, "complete", `the editor's continuations finish the set (${run.error ?? ""})`);
+  assert.equal(editorPosts, 2, "three screens: two continuations after the first invocation");
+  const client = readFileSync("lib/engine/client.ts", "utf8");
+  assert.match(client, /action: "continue", token: pending\.token/, "the editor posts the waiting run's token");
+  const route = readFileSync("app/api/engine/runs/[id]/route.ts", "utf8");
+  assert.match(route, /CONTINUATION_STALE_MS/, "a run nobody continues is marked failed (resumable)");
+  console.log(`[proof] 7. a 508 hand-off leaves the run waiting; ${editorPosts} editor continuations finish it`);
+}
+
+function testTruncationRetry() {
+  assert.match(retryNoteFor("Truncated and recovery failed"), /ran past the output limit[\s\S]*at most 5 rows/, "a cut-off tree is retried compact");
+  assert.match(retryNoteFor("invalid tree (no root)"), /was rejected: invalid tree/);
+  assert.equal(retryNoteFor(undefined), "");
+  assert.ok(!calls.some((c) => c.endsWith(":no-row-cap")), "every screen prompt caps table rows");
+  console.log("[proof] 3b. truncated screens retry with a compact-tree note; every screen prompt caps rows (QA: a members table hit the 16k output cap twice)");
+}
+
 function testIdleWait() {
   const client = readFileSync("lib/engine/client.ts", "utf8");
   assert.match(client, /RUN_IDLE_MS/, "the editor waits on an idle timer");
@@ -260,6 +302,8 @@ async function main() {
   await testMissingScreenReported();
   await testWithoutContinuation();
   await testVerifyRejectsEmptyBody();
+  await testRefusedHandoffWaitsForTheEditor();
+  testTruncationRetry();
   testIdleWait();
   console.log("screen-set-continuation proof passed");
 }

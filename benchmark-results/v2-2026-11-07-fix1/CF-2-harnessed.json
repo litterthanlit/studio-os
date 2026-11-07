@@ -1,0 +1,1777 @@
+{
+ "id": "frame-root",
+ "type": "frame",
+ "name": "App Shell",
+ "style": {
+  "width": 1440,
+  "height": 900,
+  "display": "flex",
+  "flexDirection": "row",
+  "background": "#FAFAF8"
+ },
+ "children": [
+  {
+   "id": "frame-sidebar",
+   "type": "frame",
+   "name": "Sidebar",
+   "style": {
+    "width": 240,
+    "height": "fill",
+    "display": "flex",
+    "flexDirection": "column",
+    "gap": 4,
+    "padding": {
+     "top": 20,
+     "right": 12,
+     "bottom": 20,
+     "left": 12
+    },
+    "background": "#FFFFFF",
+    "borderColor": "#E5E5E0",
+    "borderWidth": 1
+   },
+   "children": [
+    {
+     "id": "text-logo",
+     "type": "text",
+     "name": "Logo",
+     "style": {
+      "fontSize": 15,
+      "fontWeight": 700,
+      "fontFamily": "Geist Sans",
+      "padding": {
+       "top": 0,
+       "right": 0,
+       "bottom": 16,
+       "left": 8
+      }
+     },
+     "content": {
+      "text": "Arcflow"
+     }
+    },
+    {
+     "id": "frame-nav1",
+     "type": "frame",
+     "name": "Nav Projects (active)",
+     "style": {
+      "display": "flex",
+      "flexDirection": "row",
+      "alignItems": "center",
+      "gap": 10,
+      "padding": {
+       "top": 8,
+       "right": 8,
+       "bottom": 8,
+       "left": 8
+      },
+      "borderRadius": 4,
+      "background": "#D1E4FC"
+     },
+     "children": [
+      {
+       "id": "frame-nav1-icon",
+       "type": "frame",
+       "name": "Icon",
+       "style": {
+        "width": 22,
+        "height": 22,
+        "borderRadius": 4,
+        "background": "#4B57DB"
+       }
+      },
+      {
+       "id": "text-nav1",
+       "type": "text",
+       "name": "Label",
+       "style": {
+        "fontSize": 14,
+        "fontWeight": 500,
+        "foreground": "#1A1A1A"
+       },
+       "content": {
+        "text": "Projects"
+       }
+      }
+     ]
+    },
+    {
+     "id": "frame-nav2",
+     "type": "frame",
+     "name": "Nav Team",
+     "style": {
+      "display": "flex",
+      "flexDirection": "row",
+      "alignItems": "center",
+      "gap": 10,
+      "padding": {
+       "top": 8,
+       "right": 8,
+       "bottom": 8,
+       "left": 8
+      },
+      "borderRadius": 4
+     },
+     "children": [
+      {
+       "id": "frame-nav2-icon",
+       "type": "frame",
+       "name": "Icon",
+       "style": {
+        "width": 22,
+        "height": 22,
+        "borderRadius": 4,
+        "background": "#EFEFEC"
+       }
+      },
+      {
+       "id": "text-nav2",
+       "type": "text",
+       "name": "Label",
+       "style": {
+        "fontSize": 14,
+        "fontWeight": 500,
+        "foreground": "#6B6B6B"
+       },
+       "content": {
+        "text": "Team"
+       }
+      }
+     ]
+    },
+    {
+     "id": "frame-nav3",
+     "type": "frame",
+     "name": "Nav Clients",
+     "style": {
+      "display": "flex",
+      "flexDirection": "row",
+      "alignItems": "center",
+      "gap": 10,
+      "padding": {
+       "top": 8,
+       "right": 8,
+       "bottom": 8,
+       "left": 8
+      },
+      "borderRadius": 4
+     },
+     "children": [
+      {
+       "id": "frame-nav3-icon",
+       "type": "frame",
+       "name": "Icon",
+       "style": {
+        "width": 22,
+        "height": 22,
+        "borderRadius": 4,
+        "background": "#EFEFEC"
+       }
+      },
+      {
+       "id": "text-nav3",
+       "type": "text",
+       "name": "Label",
+       "style": {
+        "fontSize": 14,
+        "fontWeight": 500,
+        "foreground": "#6B6B6B"
+       },
+       "content": {
+        "text": "Clients"
+       }
+      }
+     ]
+    },
+    {
+     "id": "frame-nav4",
+     "type": "frame",
+     "name": "Nav Budget",
+     "style": {
+      "display": "flex",
+      "flexDirection": "row",
+      "alignItems": "center",
+      "gap": 10,
+      "padding": {
+       "top": 8,
+       "right": 8,
+       "bottom": 8,
+       "left": 8
+      },
+      "borderRadius": 4
+     },
+     "children": [
+      {
+       "id": "frame-nav4-icon",
+       "type": "frame",
+       "name": "Icon",
+       "style": {
+        "width": 22,
+        "height": 22,
+        "borderRadius": 4,
+        "background": "#EFEFEC"
+       }
+      },
+      {
+       "id": "text-nav4",
+       "type": "text",
+       "name": "Label",
+       "style": {
+        "fontSize": 14,
+        "fontWeight": 500,
+        "foreground": "#6B6B6B"
+       },
+       "content": {
+        "text": "Budget"
+       }
+      }
+     ]
+    },
+    {
+     "id": "frame-nav5",
+     "type": "frame",
+     "name": "Nav Reports",
+     "style": {
+      "display": "flex",
+      "flexDirection": "row",
+      "alignItems": "center",
+      "gap": 10,
+      "padding": {
+       "top": 8,
+       "right": 8,
+       "bottom": 8,
+       "left": 8
+      },
+      "borderRadius": 4
+     },
+     "children": [
+      {
+       "id": "frame-nav5-icon",
+       "type": "frame",
+       "name": "Icon",
+       "style": {
+        "width": 22,
+        "height": 22,
+        "borderRadius": 4,
+        "background": "#EFEFEC"
+       }
+      },
+      {
+       "id": "text-nav5",
+       "type": "text",
+       "name": "Label",
+       "style": {
+        "fontSize": 14,
+        "fontWeight": 500,
+        "foreground": "#6B6B6B"
+       },
+       "content": {
+        "text": "Reports"
+       }
+      }
+     ]
+    },
+    {
+     "id": "frame-nav6",
+     "type": "frame",
+     "name": "Nav Settings",
+     "style": {
+      "display": "flex",
+      "flexDirection": "row",
+      "alignItems": "center",
+      "gap": 10,
+      "padding": {
+       "top": 8,
+       "right": 8,
+       "bottom": 8,
+       "left": 8
+      },
+      "borderRadius": 4
+     },
+     "children": [
+      {
+       "id": "frame-nav6-icon",
+       "type": "frame",
+       "name": "Icon",
+       "style": {
+        "width": 22,
+        "height": 22,
+        "borderRadius": 4,
+        "background": "#EFEFEC"
+       }
+      },
+      {
+       "id": "text-nav6",
+       "type": "text",
+       "name": "Label",
+       "style": {
+        "fontSize": 14,
+        "fontWeight": 500,
+        "foreground": "#6B6B6B"
+       },
+       "content": {
+        "text": "Settings"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "frame-main",
+   "type": "frame",
+   "name": "Main",
+   "style": {
+    "width": "fill",
+    "height": "fill",
+    "display": "flex",
+    "flexDirection": "column"
+   },
+   "children": [
+    {
+     "id": "frame-topbar",
+     "type": "frame",
+     "name": "Top Bar",
+     "style": {
+      "width": "fill",
+      "height": 56,
+      "display": "flex",
+      "flexDirection": "row",
+      "justifyContent": "space-between",
+      "alignItems": "center",
+      "padding": {
+       "top": 0,
+       "right": 24,
+       "bottom": 0,
+       "left": 24
+      },
+      "background": "#FFFFFF",
+      "borderColor": "#E5E5E0",
+      "borderWidth": 1
+     },
+     "children": [
+      {
+       "id": "text-pagetitle",
+       "type": "text",
+       "name": "Page Title",
+       "style": {
+        "fontSize": 18,
+        "fontWeight": 600,
+        "fontFamily": "Geist Sans"
+       },
+       "content": {
+        "text": "Projects"
+       }
+      },
+      {
+       "id": "frame-topactions",
+       "type": "frame",
+       "name": "Top Actions",
+       "style": {
+        "display": "flex",
+        "flexDirection": "row",
+        "alignItems": "center",
+        "gap": 8
+       },
+       "children": [
+        {
+         "id": "btn-import",
+         "type": "button",
+         "name": "Import",
+         "style": {
+          "fontSize": 14,
+          "fontWeight": 500,
+          "background": "transparent",
+          "foreground": "#6B6B6B",
+          "borderColor": "#E5E5E0",
+          "borderWidth": 1,
+          "borderRadius": 6,
+          "padding": {
+           "top": 8,
+           "right": 14,
+           "bottom": 8,
+           "left": 14
+          }
+         },
+         "content": {
+          "text": "Import"
+         }
+        },
+        {
+         "id": "btn-newproject",
+         "type": "button",
+         "name": "New Project CTA",
+         "style": {
+          "fontSize": 14,
+          "fontWeight": 600,
+          "background": "#4B57DB",
+          "foreground": "#FFFFFF",
+          "borderRadius": 6,
+          "padding": {
+           "top": 8,
+           "right": 16,
+           "bottom": 8,
+           "left": 16
+          }
+         },
+         "content": {
+          "text": "+ New Project"
+         }
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "id": "frame-content",
+     "type": "frame",
+     "name": "Content Area",
+     "style": {
+      "width": "fill",
+      "height": "fill",
+      "display": "flex",
+      "flexDirection": "column",
+      "gap": 24,
+      "padding": {
+       "top": 28,
+       "right": 32,
+       "bottom": 28,
+       "left": 32
+      },
+      "overflow": "hidden"
+     },
+     "children": [
+      {
+       "id": "frame-filterbar",
+       "type": "frame",
+       "name": "Search and Filter Bar",
+       "style": {
+        "width": "fill",
+        "display": "flex",
+        "flexDirection": "row",
+        "alignItems": "center",
+        "gap": 12
+       },
+       "children": [
+        {
+         "id": "frame-search",
+         "type": "frame",
+         "name": "Search Input",
+         "style": {
+          "width": 280,
+          "height": 38,
+          "display": "flex",
+          "flexDirection": "row",
+          "alignItems": "center",
+          "gap": 8,
+          "padding": {
+           "top": 0,
+           "right": 12,
+           "bottom": 0,
+           "left": 12
+          },
+          "background": "#FFFFFF",
+          "borderColor": "#E5E5E0",
+          "borderWidth": 1,
+          "borderRadius": 6
+         },
+         "children": [
+          {
+           "id": "frame-searchicon",
+           "type": "frame",
+           "name": "Search Icon",
+           "style": {
+            "width": 16,
+            "height": 16,
+            "borderRadius": 2,
+            "background": "#CFCFCA"
+           }
+          },
+          {
+           "id": "text-searchph",
+           "type": "text",
+           "name": "Search Placeholder",
+           "style": {
+            "fontSize": 14,
+            "foreground": "#ADADAD"
+           },
+           "content": {
+            "text": "Search projects…"
+           }
+          }
+         ]
+        },
+        {
+         "id": "frame-filterstatus",
+         "type": "frame",
+         "name": "Filter Status",
+         "style": {
+          "height": 38,
+          "display": "flex",
+          "flexDirection": "row",
+          "alignItems": "center",
+          "gap": 8,
+          "padding": {
+           "top": 0,
+           "right": 12,
+           "bottom": 0,
+           "left": 12
+          },
+          "background": "#FFFFFF",
+          "borderColor": "#E5E5E0",
+          "borderWidth": 1,
+          "borderRadius": 6
+         },
+         "children": [
+          {
+           "id": "text-filterstatus",
+           "type": "text",
+           "name": "Filter Label",
+           "style": {
+            "fontSize": 14,
+            "foreground": "#6B6B6B"
+           },
+           "content": {
+            "text": "Status: All"
+           }
+          }
+         ]
+        },
+        {
+         "id": "frame-filterclient",
+         "type": "frame",
+         "name": "Filter Client",
+         "style": {
+          "height": 38,
+          "display": "flex",
+          "flexDirection": "row",
+          "alignItems": "center",
+          "gap": 8,
+          "padding": {
+           "top": 0,
+           "right": 12,
+           "bottom": 0,
+           "left": 12
+          },
+          "background": "#FFFFFF",
+          "borderColor": "#E5E5E0",
+          "borderWidth": 1,
+          "borderRadius": 6
+         },
+         "children": [
+          {
+           "id": "text-filterclient",
+           "type": "text",
+           "name": "Filter Label",
+           "style": {
+            "fontSize": 14,
+            "foreground": "#6B6B6B"
+           },
+           "content": {
+            "text": "Client: All"
+           }
+          }
+         ]
+        },
+        {
+         "id": "frame-sortby",
+         "type": "frame",
+         "name": "Sort By",
+         "style": {
+          "height": 38,
+          "display": "flex",
+          "flexDirection": "row",
+          "alignItems": "center",
+          "gap": 8,
+          "padding": {
+           "top": 0,
+           "right": 12,
+           "bottom": 0,
+           "left": 12
+          },
+          "background": "#FFFFFF",
+          "borderColor": "#E5E5E0",
+          "borderWidth": 1,
+          "borderRadius": 6
+         },
+         "children": [
+          {
+           "id": "text-sortby",
+           "type": "text",
+           "name": "Sort Label",
+           "style": {
+            "fontSize": 14,
+            "foreground": "#6B6B6B"
+           },
+           "content": {
+            "text": "Sort: Due date"
+           }
+          }
+         ]
+        },
+        {
+         "id": "text-resultcount",
+         "type": "text",
+         "name": "Result Count",
+         "style": {
+          "fontSize": 13,
+          "foreground": "#6B6B6B",
+          "flexGrow": 1,
+          "textAlign": "right"
+         },
+         "content": {
+          "text": "18 projects"
+         }
+        }
+       ]
+      },
+      {
+       "id": "frame-cardgrid",
+       "type": "frame",
+       "name": "Project Cards Grid",
+       "style": {
+        "width": "fill",
+        "display": "grid",
+        "gridTemplate": "repeat(3, 1fr)",
+        "gap": 16
+       },
+       "children": [
+        {
+         "id": "frame-card1",
+         "type": "frame",
+         "name": "Project Card — Meridian HQ",
+         "style": {
+          "display": "flex",
+          "flexDirection": "column",
+          "gap": 12,
+          "padding": {
+           "top": 20,
+           "right": 20,
+           "bottom": 20,
+           "left": 20
+          },
+          "background": "#FFFFFF",
+          "borderColor": "#E5E5E0",
+          "borderWidth": 1,
+          "borderRadius": 8,
+          "effects": [
+           {
+            "id": "sh-c1",
+            "type": "dropShadow",
+            "enabled": true,
+            "x": 0,
+            "y": 2,
+            "blur": 8,
+            "spread": 0,
+            "color": "rgba(0,0,0,0.06)"
+           }
+          ]
+         },
+         "children": [
+          {
+           "id": "frame-c1-header",
+           "type": "frame",
+           "name": "Card Header",
+           "style": {
+            "display": "flex",
+            "flexDirection": "row",
+            "justifyContent": "space-between",
+            "alignItems": "flex-start"
+           },
+           "children": [
+            {
+             "id": "text-c1-name",
+             "type": "text",
+             "name": "Project Name",
+             "style": {
+              "fontSize": 15,
+              "fontWeight": 600,
+              "foreground": "#111111"
+             },
+             "content": {
+              "text": "Meridian HQ Rebrand"
+             }
+            },
+            {
+             "id": "frame-c1-badge",
+             "type": "frame",
+             "name": "Status: success · Active",
+             "style": {
+              "padding": {
+               "top": 3,
+               "right": 8,
+               "bottom": 3,
+               "left": 8
+              },
+              "background": "#E6F5EE",
+              "borderRadius": 4
+             },
+             "children": [
+              {
+               "id": "text-c1-badge",
+               "type": "text",
+               "name": "Badge Label",
+               "style": {
+                "fontSize": 12,
+                "fontWeight": 600,
+                "foreground": "#2E9A63"
+               },
+               "content": {
+                "text": "Active"
+               }
+              }
+             ]
+            }
+           ]
+          },
+          {
+           "id": "text-c1-client",
+           "type": "text",
+           "name": "Client",
+           "style": {
+            "fontSize": 13,
+            "foreground": "#6B6B6B"
+           },
+           "content": {
+            "text": "Meridian Group"
+           }
+          },
+          {
+           "id": "frame-c1-progress",
+           "type": "frame",
+           "name": "Progress Bar Track",
+           "style": {
+            "width": "fill",
+            "height": 4,
+            "background": "#EFEFEC",
+            "borderRadius": 4
+           },
+           "children": [
+            {
+             "id": "frame-c1-fill",
+             "type": "frame",
+             "name": "Progress Fill",
+             "style": {
+              "width": "fill",
+              "height": 4,
+              "background": "#4B57DB",
+              "borderRadius": 4,
+              "opacity": 1
+             }
+            }
+           ]
+          },
+          {
+           "id": "frame-c1-meta",
+           "type": "frame",
+           "name": "Card Meta",
+           "style": {
+            "display": "flex",
+            "flexDirection": "row",
+            "justifyContent": "space-between",
+            "alignItems": "center"
+           },
+           "children": [
+            {
+             "id": "text-c1-due",
+             "type": "text",
+             "name": "Due Date",
+             "style": {
+              "fontSize": 12,
+              "foreground": "#6B6B6B"
+             },
+             "content": {
+              "text": "Due Aug 15, 2025"
+             }
+            },
+            {
+             "id": "text-c1-budget",
+             "type": "text",
+             "name": "Budget",
+             "style": {
+              "fontSize": 12,
+              "foreground": "#6B6B6B"
+             },
+             "content": {
+              "text": "$48,000"
+             }
+            }
+           ]
+          }
+         ]
+        },
+        {
+         "id": "frame-card2",
+         "type": "frame",
+         "name": "Project Card — Vanta Retail",
+         "style": {
+          "display": "flex",
+          "flexDirection": "column",
+          "gap": 12,
+          "padding": {
+           "top": 20,
+           "right": 20,
+           "bottom": 20,
+           "left": 20
+          },
+          "background": "#FFFFFF",
+          "borderColor": "#E5E5E0",
+          "borderWidth": 1,
+          "borderRadius": 8,
+          "effects": [
+           {
+            "id": "sh-c2",
+            "type": "dropShadow",
+            "enabled": true,
+            "x": 0,
+            "y": 2,
+            "blur": 8,
+            "spread": 0,
+            "color": "rgba(0,0,0,0.06)"
+           }
+          ]
+         },
+         "children": [
+          {
+           "id": "frame-c2-header",
+           "type": "frame",
+           "name": "Card Header",
+           "style": {
+            "display": "flex",
+            "flexDirection": "row",
+            "justifyContent": "space-between",
+            "alignItems": "flex-start"
+           },
+           "children": [
+            {
+             "id": "text-c2-name",
+             "type": "text",
+             "name": "Project Name",
+             "style": {
+              "fontSize": 15,
+              "fontWeight": 600,
+              "foreground": "#111111"
+             },
+             "content": {
+              "text": "Vanta Retail Fit-out"
+             }
+            },
+            {
+             "id": "frame-c2-badge",
+             "type": "frame",
+             "name": "Status: warning · On Hold",
+             "style": {
+              "padding": {
+               "top": 3,
+               "right": 8,
+               "bottom": 3,
+               "left": 8
+              },
+              "background": "#FDF3E0",
+              "borderRadius": 4
+             },
+             "children": [
+              {
+               "id": "text-c2-badge",
+               "type": "text",
+               "name": "Badge Label",
+               "style": {
+                "fontSize": 12,
+                "fontWeight": 600,
+                "foreground": "#E09B1A"
+               },
+               "content": {
+                "text": "On Hold"
+               }
+              }
+             ]
+            }
+           ]
+          },
+          {
+           "id": "text-c2-client",
+           "type": "text",
+           "name": "Client",
+           "style": {
+            "fontSize": 13,
+            "foreground": "#6B6B6B"
+           },
+           "content": {
+            "text": "Vanta Interiors Ltd."
+           }
+          },
+          {
+           "id": "frame-c2-progress",
+           "type": "frame",
+           "name": "Progress Bar Track",
+           "style": {
+            "width": "fill",
+            "height": 4,
+            "background": "#EFEFEC",
+            "borderRadius": 4
+           },
+           "children": [
+            {
+             "id": "frame-c2-fill",
+             "type": "frame",
+             "name": "Progress Fill",
+             "style": {
+              "width": "fill",
+              "height": 4,
+              "background": "#E09B1A",
+              "borderRadius": 4
+             }
+            }
+           ]
+          },
+          {
+           "id": "frame-c2-meta",
+           "type": "frame",
+           "name": "Card Meta",
+           "style": {
+            "display": "flex",
+            "flexDirection": "row",
+            "justifyContent": "space-between",
+            "alignItems": "center"
+           },
+           "children": [
+            {
+             "id": "text-c2-due",
+             "type": "text",
+             "name": "Due Date",
+             "style": {
+              "fontSize": 12,
+              "foreground": "#6B6B6B"
+             },
+             "content": {
+              "text": "Due Sep 30, 2025"
+             }
+            },
+            {
+             "id": "text-c2-budget",
+             "type": "text",
+             "name": "Budget",
+             "style": {
+              "fontSize": 12,
+              "foreground": "#6B6B6B"
+             },
+             "content": {
+              "text": "$120,000"
+             }
+            }
+           ]
+          }
+         ]
+        },
+        {
+         "id": "frame-card3",
+         "type": "frame",
+         "name": "Project Card — Solace Residences",
+         "style": {
+          "display": "flex",
+          "flexDirection": "column",
+          "gap": 12,
+          "padding": {
+           "top": 20,
+           "right": 20,
+           "bottom": 20,
+           "left": 20
+          },
+          "background": "#FFFFFF",
+          "borderColor": "#E5E5E0",
+          "borderWidth": 1,
+          "borderRadius": 8,
+          "effects": [
+           {
+            "id": "sh-c3",
+            "type": "dropShadow",
+            "enabled": true,
+            "x": 0,
+            "y": 2,
+            "blur": 8,
+            "spread": 0,
+            "color": "rgba(0,0,0,0.06)"
+           }
+          ]
+         },
+         "children": [
+          {
+           "id": "frame-c3-header",
+           "type": "frame",
+           "name": "Card Header",
+           "style": {
+            "display": "flex",
+            "flexDirection": "row",
+            "justifyContent": "space-between",
+            "alignItems": "flex-start"
+           },
+           "children": [
+            {
+             "id": "text-c3-name",
+             "type": "text",
+             "name": "Project Name",
+             "style": {
+              "fontSize": 15,
+              "fontWeight": 600,
+              "foreground": "#111111"
+             },
+             "content": {
+              "text": "Solace Residences"
+             }
+            },
+            {
+             "id": "frame-c3-badge",
+             "type": "frame",
+             "name": "Status: success · Active",
+             "style": {
+              "padding": {
+               "top": 3,
+               "right": 8,
+               "bottom": 3,
+               "left": 8
+              },
+              "background": "#E6F5EE",
+              "borderRadius": 4
+             },
+             "children": [
+              {
+               "id": "text-c3-badge",
+               "type": "text",
+               "name": "Badge Label",
+               "style": {
+                "fontSize": 12,
+                "fontWeight": 600,
+                "foreground": "#2E9A63"
+               },
+               "content": {
+                "text": "Active"
+               }
+              }
+             ]
+            }
+           ]
+          },
+          {
+           "id": "text-c3-client",
+           "type": "text",
+           "name": "Client",
+           "style": {
+            "fontSize": 13,
+            "foreground": "#6B6B6B"
+           },
+           "content": {
+            "text": "Solace Developments"
+           }
+          },
+          {
+           "id": "frame-c3-progress",
+           "type": "frame",
+           "name": "Progress Bar Track",
+           "style": {
+            "width": "fill",
+            "height": 4,
+            "background": "#EFEFEC",
+            "borderRadius": 4
+           },
+           "children": [
+            {
+             "id": "frame-c3-fill",
+             "type": "frame",
+             "name": "Progress Fill",
+             "style": {
+              "width": "fill",
+              "height": 4,
+              "background": "#4B57DB",
+              "borderRadius": 4
+             }
+            }
+           ]
+          },
+          {
+           "id": "frame-c3-meta",
+           "type": "frame",
+           "name": "Card Meta",
+           "style": {
+            "display": "flex",
+            "flexDirection": "row",
+            "justifyContent": "space-between",
+            "alignItems": "center"
+           },
+           "children": [
+            {
+             "id": "text-c3-due",
+             "type": "text",
+             "name": "Due Date",
+             "style": {
+              "fontSize": 12,
+              "foreground": "#6B6B6B"
+             },
+             "content": {
+              "text": "Due Nov 1, 2025"
+             }
+            },
+            {
+             "id": "text-c3-budget",
+             "type": "text",
+             "name": "Budget",
+             "style": {
+              "fontSize": 12,
+              "foreground": "#6B6B6B"
+             },
+             "content": {
+              "text": "$310,000"
+             }
+            }
+           ]
+          }
+         ]
+        },
+        {
+         "id": "frame-card4",
+         "type": "frame",
+         "name": "Project Card — Kova Offices",
+         "style": {
+          "display": "flex",
+          "flexDirection": "column",
+          "gap": 12,
+          "padding": {
+           "top": 20,
+           "right": 20,
+           "bottom": 20,
+           "left": 20
+          },
+          "background": "#FFFFFF",
+          "borderColor": "#E5E5E0",
+          "borderWidth": 1,
+          "borderRadius": 8,
+          "effects": [
+           {
+            "id": "sh-c4",
+            "type": "dropShadow",
+            "enabled": true,
+            "x": 0,
+            "y": 2,
+            "blur": 8,
+            "spread": 0,
+            "color": "rgba(0,0,0,0.06)"
+           }
+          ]
+         },
+         "children": [
+          {
+           "id": "frame-c4-header",
+           "type": "frame",
+           "name": "Card Header",
+           "style": {
+            "display": "flex",
+            "flexDirection": "row",
+            "justifyContent": "space-between",
+            "alignItems": "flex-start"
+           },
+           "children": [
+            {
+             "id": "text-c4-name",
+             "type": "text",
+             "name": "Project Name",
+             "style": {
+              "fontSize": 15,
+              "fontWeight": 600,
+              "foreground": "#111111"
+             },
+             "content": {
+              "text": "Kova Offices Phase 2"
+             }
+            },
+            {
+             "id": "frame-c4-badge",
+             "type": "frame",
+             "name": "Status: info · Planning",
+             "style": {
+              "padding": {
+               "top": 3,
+               "right": 8,
+               "bottom": 3,
+               "left": 8
+              },
+              "background": "#E8EEFB",
+              "borderRadius": 4
+             },
+             "children": [
+              {
+               "id": "text-c4-badge",
+               "type": "text",
+               "name": "Badge Label",
+               "style": {
+                "fontSize": 12,
+                "fontWeight": 600,
+                "foreground": "#3A72C8"
+               },
+               "content": {
+                "text": "Planning"
+               }
+              }
+             ]
+            }
+           ]
+          },
+          {
+           "id": "text-c4-client",
+           "type": "text",
+           "name": "Client",
+           "style": {
+            "fontSize": 13,
+            "foreground": "#6B6B6B"
+           },
+           "content": {
+            "text": "Kova Properties"
+           }
+          },
+          {
+           "id": "frame-c4-progress",
+           "type": "frame",
+           "name": "Progress Bar Track",
+           "style": {
+            "width": "fill",
+            "height": 4,
+            "background": "#EFEFEC",
+            "borderRadius": 4
+           },
+           "children": [
+            {
+             "id": "frame-c4-fill",
+             "type": "frame",
+             "name": "Progress Fill",
+             "style": {
+              "width": "fill",
+              "height": 4,
+              "background": "#3A72C8",
+              "borderRadius": 4
+             }
+            }
+           ]
+          },
+          {
+           "id": "frame-c4-meta",
+           "type": "frame",
+           "name": "Card Meta",
+           "style": {
+            "display": "flex",
+            "flexDirection": "row",
+            "justifyContent": "space-between",
+            "alignItems": "center"
+           },
+           "children": [
+            {
+             "id": "text-c4-due",
+             "type": "text",
+             "name": "Due Date",
+             "style": {
+              "fontSize": 12,
+              "foreground": "#6B6B6B"
+             },
+             "content": {
+              "text": "Due Jan 20, 2026"
+             }
+            },
+            {
+             "id": "text-c4-budget",
+             "type": "text",
+             "name": "Budget",
+             "style": {
+              "fontSize": 12,
+              "foreground": "#6B6B6B"
+             },
+             "content": {
+              "text": "$85,500"
+             }
+            }
+           ]
+          }
+         ]
+        },
+        {
+         "id": "frame-card5",
+         "type": "frame",
+         "name": "Project Card — Halcyon Spa",
+         "style": {
+          "display": "flex",
+          "flexDirection": "column",
+          "gap": 12,
+          "padding": {
+           "top": 20,
+           "right": 20,
+           "bottom": 20,
+           "left": 20
+          },
+          "background": "#FFFFFF",
+          "borderColor": "#E5E5E0",
+          "borderWidth": 1,
+          "borderRadius": 8,
+          "effects": [
+           {
+            "id": "sh-c5",
+            "type": "dropShadow",
+            "enabled": true,
+            "x": 0,
+            "y": 2,
+            "blur": 8,
+            "spread": 0,
+            "color": "rgba(0,0,0,0.06)"
+           }
+          ]
+         },
+         "children": [
+          {
+           "id": "frame-c5-header",
+           "type": "frame",
+           "name": "Card Header",
+           "style": {
+            "display": "flex",
+            "flexDirection": "row",
+            "justifyContent": "space-between",
+            "alignItems": "flex-start"
+           },
+           "children": [
+            {
+             "id": "text-c5-name",
+             "type": "text",
+             "name": "Project Name",
+             "style": {
+              "fontSize": 15,
+              "fontWeight": 600,
+              "foreground": "#111111"
+             },
+             "content": {
+              "text": "Halcyon Spa & Wellness"
+             }
+            },
+            {
+             "id": "frame-c5-badge",
+             "type": "frame",
+             "name": "Status: danger · Overdue",
+             "style": {
+              "padding": {
+               "top": 3,
+               "right": 8,
+               "bottom": 3,
+               "left": 8
+              },
+              "background": "#FBEAEA",
+              "borderRadius": 4
+             },
+             "children": [
+              {
+               "id": "text-c5-badge",
+               "type": "text",
+               "name": "Badge Label",
+               "style": {
+                "fontSize": 12,
+                "fontWeight": 600,
+                "foreground": "#D14343"
+               },
+               "content": {
+                "text": "Overdue"
+               }
+              }
+             ]
+            }
+           ]
+          },
+          {
+           "id": "text-c5-client",
+           "type": "text",
+           "name": "Client",
+           "style": {
+            "fontSize": 13,
+            "foreground": "#6B6B6B"
+           },
+           "content": {
+            "text": "Halcyon Wellness Co."
+           }
+          },
+          {
+           "id": "frame-c5-progress",
+           "type": "frame",
+           "name": "Progress Bar Track",
+           "style": {
+            "width": "fill",
+            "height": 4,
+            "background": "#EFEFEC",
+            "borderRadius": 4
+           },
+           "children": [
+            {
+             "id": "frame-c5-fill",
+             "type": "frame",
+             "name": "Progress Fill",
+             "style": {
+              "width": "fill",
+              "height": 4,
+              "background": "#D14343",
+              "borderRadius": 4
+             }
+            }
+           ]
+          },
+          {
+           "id": "frame-c5-meta",
+           "type": "frame",
+           "name": "Card Meta",
+           "style": {
+            "display": "flex",
+            "flexDirection": "row",
+            "justifyContent": "space-between",
+            "alignItems": "center"
+           },
+           "children": [
+            {
+             "id": "text-c5-due",
+             "type": "text",
+             "name": "Due Date",
+             "style": {
+              "fontSize": 12,
+              "foreground": "#D14343"
+             },
+             "content": {
+              "text": "Was Jun 1, 2025"
+             }
+            },
+            {
+             "id": "text-c5-budget",
+             "type": "text",
+             "name": "Budget",
+             "style": {
+              "fontSize": 12,
+              "foreground": "#6B6B6B"
+             },
+             "content": {
+              "text": "$62,000"
+             }
+            }
+           ]
+          }
+         ]
+        },
+        {
+         "id": "frame-card6",
+         "type": "frame",
+         "name": "Project Card — Tern Cultural Centre",
+         "style": {
+          "display": "flex",
+          "flexDirection": "column",
+          "gap": 12,
+          "padding": {
+           "top": 20,
+           "right": 20,
+           "bottom": 20,
+           "left": 20
+          },
+          "background": "#FFFFFF",
+          "borderColor": "#E5E5E0",
+          "borderWidth": 1,
+          "borderRadius": 8,
+          "effects": [
+           {
+            "id": "sh-c6",
+            "type": "dropShadow",
+            "enabled": true,
+            "x": 0,
+            "y": 2,
+            "blur": 8,
+            "spread": 0,
+            "color": "rgba(0,0,0,0.06)"
+           }
+          ]
+         },
+         "children": [
+          {
+           "id": "frame-c6-header",
+           "type": "frame",
+           "name": "Card Header",
+           "style": {
+            "display": "flex",
+            "flexDirection": "row",
+            "justifyContent": "space-between",
+            "alignItems": "flex-start"
+           },
+           "children": [
+            {
+             "id": "text-c6-name",
+             "type": "text",
+             "name": "Project Name",
+             "style": {
+              "fontSize": 15,
+              "fontWeight": 600,
+              "foreground": "#111111"
+             },
+             "content": {
+              "text": "Tern Cultural Centre"
+             }
+            },
+            {
+             "id": "frame-c6-badge",
+             "type": "frame",
+             "name": "Status: success · Active",
+             "style": {
+              "padding": {
+               "top": 3,
+               "right": 8,
+               "bottom": 3,
+               "left": 8
+              },
+              "background": "#E6F5EE",
+              "borderRadius": 4
+             },
+             "children": [
+              {
+               "id": "text-c6-badge",
+               "type": "text",
+               "name": "Badge Label",
+               "style": {
+                "fontSize": 12,
+                "fontWeight": 600,
+                "foreground": "#2E9A63"
+               },
+               "content": {
+                "text": "Active"
+               }
+              }
+             ]
+            }
+           ]
+          },
+          {
+           "id": "text-c6-client",
+           "type": "text",
+           "name": "Client",
+           "style": {
+            "fontSize": 13,
+            "foreground": "#6B6B6B"
+           },
+           "content": {
+            "text": "City of Tern Council"
+           }
+          },
+          {
+           "id": "frame-c6-progress",
+           "type": "frame",
+           "name": "Progress Bar Track",
+           "style": {
+            "width": "fill",
+            "height": 4,
+            "background": "#EFEFEC",
+            "borderRadius": 4
+           },
+           "children": [
+            {
+             "id": "frame-c6-fill",
+             "type": "frame",
+             "name": "Progress Fill",
+             "style": {
+              "width": "fill",
+              "height": 4,
+              "background": "#4B57DB",
+              "borderRadius": 4
+             }
+            }
+           ]
+          },
+          {
+           "id": "frame-c6-meta",
+           "type": "frame",
+           "name": "Card Meta",
+           "style": {
+            "display": "flex",
+            "flexDirection": "row",
+            "justifyContent": "space-between",
+            "alignItems": "center"
+           },
+           "children": [
+            {
+             "id": "text-c6-due",
+             "type": "text",
+             "name": "Due Date",
+             "style": {
+              "fontSize": 12,
+              "foreground": "#6B6B6B"
+             },
+             "content": {
+              "text": "Due Mar 10, 2026"
+             }
+            },
+            {
+             "id": "text-c6-budget",
+             "type": "text",
+             "name": "Budget",
+             "style": {
+              "fontSize": 12,
+              "foreground": "#6B6B6B"
+             },
+             "content": {
+              "text": "$540,000"
+             }
+            }
+           ]
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "id": "frame-pagination",
+       "type": "frame",
+       "name": "Pagination Controls",
+       "style": {
+        "width": "fill",
+        "display": "flex",
+        "flexDirection": "row",
+        "justifyContent": "space-between",
+        "alignItems": "center"
+       },
+       "children": [
+        {
+         "id": "text-pageinfo",
+         "type": "text",
+         "name": "Page Info",
+         "style": {
+          "fontSize": 13,
+          "foreground": "#6B6B6B"
+         },
+         "content": {
+          "text": "Showing 1–6 of 18 projects"
+         }
+        },
+        {
+         "id": "frame-pagectrl",
+         "type": "frame",
+         "name": "Page Controls",
+         "style": {
+          "display": "flex",
+          "flexDirection": "row",
+          "alignItems": "center",
+          "gap": 4
+         },
+         "children": [
+          {
+           "id": "btn-prev",
+           "type": "button",
+           "name": "Previous Page",
+           "style": {
+            "fontSize": 13,
+            "fontWeight": 500,
+            "background": "#FFFFFF",
+            "foreground": "#6B6B6B",
+            "borderColor": "#E5E5E0",
+            "borderWidth": 1,
+            "borderRadius": 6,
+            "padding": {
+             "top": 6,
+             "right": 12,
+             "bottom": 6,
+             "left": 12
+            }
+           },
+           "content": {
+            "text": "← Prev"
+           }
+          },
+          {
+           "id": "btn-p1",
+           "type": "button",
+           "name": "Page 1 (active)",
+           "style": {
+            "fontSize": 13,
+            "fontWeight": 600,
+            "background": "#4B57DB",
+            "foreground": "#FFFFFF",
+            "borderRadius": 6,
+            "padding": {
+             "top": 6,
+             "right": 12,
+             "bottom": 6,
+             "left": 12
+            }
+           },
+           "content": {
+            "text": "1"
+           }
+          },
+          {
+           "id": "btn-p2",
+           "type": "button",
+           "name": "Page 2",
+           "style": {
+            "fontSize": 13,
+            "fontWeight": 500,
+            "background": "#FFFFFF",
+            "foreground": "#6B6B6B",
+            "borderColor": "#E5E5E0",
+            "borderWidth": 1,
+            "borderRadius": 6,
+            "padding": {
+             "top": 6,
+             "right": 12,
+             "bottom": 6,
+             "left": 12
+            }
+           },
+           "content": {
+            "text": "2"
+           }
+          },
+          {
+           "id": "btn-p3",
+           "type": "button",
+           "name": "Page 3",
+           "style": {
+            "fontSize": 13,
+            "fontWeight": 500,
+            "background": "#FFFFFF",
+            "foreground": "#6B6B6B",
+            "borderColor": "#E5E5E0",
+            "borderWidth": 1,
+            "borderRadius": 6,
+            "padding": {
+             "top": 6,
+             "right": 12,
+             "bottom": 6,
+             "left": 12
+            }
+           },
+           "content": {
+            "text": "3"
+           }
+          },
+          {
+           "id": "btn-next",
+           "type": "button",
+           "name": "Next Page",
+           "style": {
+            "fontSize": 13,
+            "fontWeight": 500,
+            "background": "#FFFFFF",
+            "foreground": "#6B6B6B",
+            "borderColor": "#E5E5E0",
+            "borderWidth": 1,
+            "borderRadius": 6,
+            "padding": {
+             "top": 6,
+             "right": 12,
+             "bottom": 6,
+             "left": 12
+            }
+           },
+           "content": {
+            "text": "Next →"
+           }
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

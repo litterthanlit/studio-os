@@ -31,6 +31,7 @@ import {
 } from "@/lib/canvas/design-tree-prompt";
 import { validateAndNormalizeDesignTree } from "@/lib/canvas/design-tree-validator";
 import { resolveDesignMediaUrls } from "@/lib/canvas/design-media-resolver";
+import { emptyBodyReason } from "@/lib/verify/empty-body";
 import type { CompositionAnalysis } from "@/types/composition-analysis";
 import { buildCompositionBlueprint } from "@/lib/canvas/composition-blueprint";
 import { deriveDesignKnobs, type DesignKnobVector } from "@/lib/canvas/design-knobs";
@@ -435,11 +436,18 @@ export async function generateV6DesignVariants(
     };
     // One unparseable answer used to fail the whole run (benchmark v2 rerun: ED-1, "JSON parse
     // failed"). A malformed, empty or invalid base is retried once when a full generation fits.
-    const generateBase = async (attempt: number) => {
+    const generateBase = async (attempt: number, retryNote?: string) => {
       const liveParser = input.onSection && attempt === 1 ? createSectionStreamParser({ onSection: input.onSection }) : null;
+      const retryParams = retryNote
+        ? {
+            ...baseParams,
+            temperature: 0.4,
+            messages: [{ role: "user" as const, content: [...cacheablePromptParts(designPromptParts.prefix, `${designPromptParts.suffix}\n\n${retryNote}`), ...referenceImageBlocks] }],
+          }
+        : { ...baseParams, temperature: 0.4 };
       const response = liveParser
         ? await tracedStreamCompletion("design.base", baseParams, (delta) => void liveParser.push(delta))
-        : await tracedCompletion(attempt === 1 ? "design.base" : "design.base-retry", attempt === 1 ? baseParams : { ...baseParams, temperature: 0.4 });
+        : await tracedCompletion(attempt === 1 ? "design.base" : "design.base-retry", attempt === 1 ? baseParams : retryParams);
 
       const raw = response.choices[0]?.message?.content ?? "";
       const finishReason = response.choices[0]?.finish_reason;
@@ -455,6 +463,9 @@ export async function generateV6DesignVariants(
 
       const validated = validateAndNormalizeDesignTree(parsed);
       if (!validated.ok) throw new Error(`Validation failed: ${validated.reason}`);
+      // A tree recovered from a cut-off answer can be just its header (benchmark v2 CC-1).
+      const empty = emptyBodyReason(validated.tree);
+      if (empty) throw new Error(`Empty body${finishReason === "length" ? " (truncated)" : ""}: ${empty}`);
       return validated.tree;
     };
     let validatedTree: DesignNode;
@@ -462,11 +473,18 @@ export async function generateV6DesignVariants(
       validatedTree = await generateBase(1);
     } catch (firstError) {
       const kind = describeModelFailure(firstError).kind;
-      const malformed = /JSON|Truncated|Empty response|Validation failed|No JSON/i.test(firstError instanceof Error ? firstError.message : String(firstError));
+      const firstMessage = firstError instanceof Error ? firstError.message : String(firstError);
+      const malformed = /JSON|Truncated|Empty response|Empty body|Validation failed|No JSON/i.test(firstMessage);
       if (!malformed || kind === "credit-exhaustion" || kind === "missing-key" || remainingMs() < BASE_RETRY_MIN_REMAINING_MS) throw firstError;
       console.warn(`[V6-GEN] Base answer unusable (${firstError instanceof Error ? firstError.message : String(firstError)}); retrying once`);
       v6Debug.baseRetried = true;
-      validatedTree = await generateBase(2);
+      // A cut-off answer needs a smaller page, not the same request.
+      const compact = /truncat/i.test(firstMessage)
+        ? "Your previous answer ran past the output limit and was cut off after the first sections. Keep this page compact: fewer, denser sections, at most 5 items in any list, short ids, and omit styles that match the defaults."
+        : /Empty body/.test(firstMessage)
+          ? `Your previous answer was rejected: ${firstMessage}. Put the brief's content in the page body.`
+          : undefined;
+      validatedTree = await generateBase(2, compact);
     }
 
     baseTree = await resolveDesignMediaUrls(validatedTree);

@@ -1,9 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { cacheablePromptParts, callModel, imageUrlBlock, modelFor, tracedCompletion } from "@/lib/ai/model-router";
 import { extractHtmlDocument } from "@/lib/benchmark/raw-html";
-import { rawDesignNodePrompt } from "@/lib/benchmark/raw-designnode";
+import { parseRawDesignNodeAnswer, rawDesignNodePrompt } from "@/lib/benchmark/raw-designnode";
 import { resolveDesignMediaUrls } from "@/lib/canvas/design-media-resolver";
-import { parseDesignNodeResponse } from "@/lib/canvas/generate-design-core";
 import { validateAndNormalizeDesignTree } from "@/lib/canvas/design-tree-validator";
 import { keepAliveJson } from "@/lib/http/keep-alive-json";
 import { readGuardedJson } from "@/lib/security/api-guard";
@@ -44,11 +43,10 @@ export async function POST(req: NextRequest) {
         messages: [{ role: "user", content: [...cacheablePromptParts(prefix, suffix), ...references.map((url) => imageUrlBlock(url, "low"))] }],
       });
       const answer = response.choices[0]?.message?.content ?? "";
-      // Same parse as the harness's base call: a truncated answer is recovered, not discarded.
       const finishReason = response.choices[0]?.finish_reason ?? null;
       let parsed: unknown;
       try {
-        parsed = parseDesignNodeResponse(answer, finishReason);
+        parsed = parseRawDesignNodeAnswer(answer, finishReason);
       } catch (error) {
         const why = error instanceof Error ? error.message : String(error);
         return { ok: false, error: `The model returned no DesignNode JSON (${why}; finish ${finishReason}, ${answer.length} chars)`.slice(0, 300), parseError: describeParseError(answer), ms: Date.now() - started };

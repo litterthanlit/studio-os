@@ -7,6 +7,8 @@
 
 import { defaultDesignTokens } from "@/lib/agent/default-design-tokens";
 import { buildDesignTreePromptParts } from "@/lib/canvas/design-tree-prompt";
+import { parseDesignNodeResponse } from "@/lib/canvas/generate-design-core";
+import { createSectionStreamParser } from "@/lib/engine/stream-parse";
 
 /** The schema prefix plus a suffix that holds nothing but the brief and the viewport. */
 export function rawDesignNodePrompt(args: { prompt: string; breakpoint: "desktop" | "mobile"; hasReferences: boolean }): { prefix: string; suffix: string } {
@@ -32,3 +34,18 @@ export const HARNESS_ONLY_SECTIONS = [
   "## BANNED STRUCTURAL PATTERNS",
   "COMPOSITION EXAMPLE",
 ] as const;
+
+/**
+ * Parses the raw arm's answer the way the harness's base call does. A truncated answer keeps its
+ * complete top-level sections (the section parser the harness streams through), else the generic
+ * repair; the generic repair alone fails on pretty-printed trees cut mid-property.
+ */
+export function parseRawDesignNodeAnswer(answer: string, finishReason: string | null): unknown {
+  if (finishReason === "length") {
+    const sections = createSectionStreamParser();
+    sections.push(answer);
+    const recovered = sections.recover();
+    if (recovered) return JSON.parse(recovered);
+  }
+  return parseDesignNodeResponse(answer, finishReason);
+}

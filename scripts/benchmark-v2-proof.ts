@@ -8,7 +8,8 @@ import assert from "node:assert/strict";
 import { extractHtmlDocument, stripScripts } from "../lib/benchmark/raw-html";
 import { v2Report, winRate, type V2CaseResult } from "../lib/benchmark/v2-stats";
 import { readFileSync } from "node:fs";
-import { HARNESS_ONLY_SECTIONS, rawDesignNodePrompt } from "../lib/benchmark/raw-designnode";
+import { HARNESS_ONLY_SECTIONS, parseRawDesignNodeAnswer, rawDesignNodePrompt } from "../lib/benchmark/raw-designnode";
+import { tryRecoverTruncatedJSON } from "../lib/canvas/generate-design-core";
 import { buildDesignTreePromptParts } from "../lib/canvas/design-tree-prompt";
 import { defaultDesignTokens } from "../lib/agent/default-design-tokens";
 
@@ -52,5 +53,17 @@ for (const breakpoint of ["desktop", "mobile"] as const) {
 const routeSource = readFileSync("app/api/benchmark/raw/route.ts", "utf8");
 assert.ok(!/compileTaste|buildDesignBrief|executePipeline|runChecks/.test(routeSource), "the raw route runs no brief, taste or verify step");
 console.log("[proof] 3. raw DesignNode: same schema prefix, suffix is only the brief and viewport; no brief/taste/verify in the route");
+
+// 4. A raw answer cut at the token cap keeps its complete sections, as the harness's does.
+{
+  const section = (i: number) => ({ id: `frame-s${i}xx`, type: "frame", name: `Section ${i}`, style: { padding: { top: 48, right: 24, bottom: 48, left: 24 } }, children: [{ id: `text-t${i}xx`, type: "text", name: "Heading", content: { text: `Heading ${i}` } }] });
+  const pretty = JSON.stringify({ id: "frame-root", type: "frame", name: "Page", children: [0, 1, 2, 3, 4].map(section) }, null, 2);
+  const cut = pretty.slice(0, Math.floor(pretty.length * 0.85));
+  assert.equal(tryRecoverTruncatedJSON(cut), null, "the generic repair alone fails on a pretty tree cut mid-property");
+  const recovered = parseRawDesignNodeAnswer(cut, "length") as { children: unknown[] };
+  assert.ok(recovered.children.length >= 3 && recovered.children.length < 5, `kept the complete sections (${recovered.children.length})`);
+  assert.throws(() => parseRawDesignNodeAnswer(cut, "stop"), "a cut answer that claims to be complete is not repaired");
+}
+console.log("[proof] 4. raw DesignNode: a truncated pretty-printed tree keeps its complete sections (generic repair alone: none)");
 
 console.log("benchmark-v2 proof passed");

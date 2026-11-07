@@ -27,6 +27,20 @@ The handoff lists: app screens reliable, media never missing, brief wins conflic
 
 **Pass gate, decided before any run (Task 6b encodes it):** `harness-vs-html` win rate at or above 60 % with the bootstrap CI floor above 50 %, over at least 30 cases and 2 seeds, with judge agreement at or above the VERIFY.md threshold. Below that, no public claim.
 
+## Coordination with the harness-fixes agent (read before starting any task)
+
+Another agent is implementing the handoff's fixes 1 to 5 on these branches, integrated on `claude/m2-verify-harness-fixes-uwgm2v` (on top of M2d). Their work covers most of Tasks 2 to 5 here. **Do not redo it.** Before each of those tasks, read the branch diff against `claude/atlas-m2-benchmark`, keep only the delta listed below, and if the delta is already there, mark the task done and move on.
+
+| Their branch | What it contains (commit subjects, 2026-11-06/07) | Plan task | Delta this plan still owns |
+|---|---|---|---|
+| `claude/harness-fix-1-app-screens` | screen sets run one screen per invocation and reject empty bodies; empty-body check with shell screens; retry a malformed base answer once; output-budget guard; failure-reason logging | Task 3 (content check and retry) | Confirm the empty-body rule is a `lib/verify` check named `content` runnable from `runChecks` and from the engine `verify` step; add it there if it lives only in generation. The `media` check stays Task 3. |
+| `claude/harness-fix-2-media` | every image resolves or gets a deliberate fallback surface | Task 3 (media fallback) | Confirm `applyMediaFallback` (or their name) runs on both base and retry paths and in screen sets; add the `media` check and the Review Focus 3 contrast test. |
+| `claude/harness-fix-3-brief-wins` | the brief wins tone conflicts; restraint words read as serious tone; live QA flow | Task 5 | None expected. Verify the Intent Card row and the negative case in `proof:intent-engine`. |
+| `claude/harness-fix-4-loose-directives` | prompt-only runs get patterns, not a template or editor tokens; live QA flow | Task 4 | Verify `tokensSource: "project"` still wins (Review Focus 5) and that app prompts keep the app frame; add the `"neutral"` archetype only if their change still falls back to `premium-saas` grammar. |
+| `claude/harness-fix-5-designnode-arm` | third arm: raw model writing DesignNode, no harness | Task 2 (third arm) | Pairing-aware stats (`V2Pairing`, three tables), single-screen engine runs through the API, `rawFailed` handling (Review Focus 4). |
+
+Unaffected by their work and fully owned here: Tasks 0, 1, 2b, 3b, 4b, 5b, 6, 6b, 7. Task 0 now also waits for their PRs to land after #35 and #36; branch each remaining task from `main` at that point.
+
 ## Global Constraints
 
 - One PR per task, branched from `main`, opened against `main`. No stacked PRs (handoff rule). Until M2d (`claude/atlas-m2-benchmark`) is merged, branch from it and open the PR only after it lands.

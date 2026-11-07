@@ -38,7 +38,7 @@ import {
   summarizeScreenTree,
   type AppScreenPlanItem,
 } from "@/lib/canvas/screen-context-builder";
-import { API_LIMITS, capStringArray, logSafe } from "@/lib/security/api-guard";
+import { API_LIMITS, capStringArray, logSafe, warnSafe } from "@/lib/security/api-guard";
 import type { Breakpoint } from "@/lib/canvas/unified-canvas-state";
 
 export type { AppScreenPlanItem } from "@/lib/canvas/screen-context-builder";
@@ -383,7 +383,8 @@ Return one root frame representing this single app screen (with full shell if de
 
     const fail = async (reason: string) => {
       progress.failures[nextId] = reason;
-      logSafe("[SCREEN-SET] Screen attempt failed", { screen: screenPlan.name, attempt: progress.attempts[nextId], reason });
+      // Production logs keep why a screen failed (a reason, never the tree or the prompt).
+      warnSafe("[SCREEN-SET] Screen attempt failed", { screen: screenPlan.id, attempt: progress.attempts[nextId], reason: reason.slice(0, 200) });
       await onProgress?.("screen-failed", `${screenPlan.id} (attempt ${progress.attempts[nextId]}): ${reason}`.slice(0, 200));
     };
 

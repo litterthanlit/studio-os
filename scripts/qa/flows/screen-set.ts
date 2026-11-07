@@ -22,7 +22,9 @@ export const screenSet: QaFlow = {
     const handoffs = progress.filter((row) => row.step === "continuing");
     const variants = (payload.variants ?? []) as Array<{ id: string; name: string; pageTree?: DesignNode }>;
     console.log(`  run ${runId}: ${run.status} in ${seconds}s · ${variants.length} screens · ${handoffs.length} hand-offs · missing ${JSON.stringify(run.missingScreenIds ?? [])}`);
-    for (const row of handoffs) console.log(`    continuing: ${row.detail ?? ""}`);
+    for (const row of progress.filter((r) => r.step === "continuing" || r.step === "screen-failed" || r.step === "screen-complete")) {
+      console.log(`    ${row.step}: ${row.detail ?? ""}`);
+    }
 
     check(payload.kind === "screen-set", `the prompt routes to a screen set (${String(payload.kind)})`);
     check(run.status === "complete", `the screen set completes (${run.status}${run.error ? `: ${run.error}` : ""})`);

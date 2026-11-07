@@ -20,6 +20,7 @@ export const toneConflict: QaFlow = {
     const brief = (payload.brief ?? {}) as { conflicts?: Array<{ dimension: string; options: string[]; resolution?: string; source?: string }>; directives?: Array<{ dimension: string; rule: string }> };
     const tone = (brief.conflicts ?? []).filter((c) => c.source === "brief");
     console.log(`  run ${runId}: ${run.status} · tone conflicts ${JSON.stringify(tone.map((c) => `${c.dimension}: ${c.options.join(" vs ")}`))}`);
+    for (const p of (payload.perceptions ?? []) as Array<{ referenceId: string; summary: unknown }>) console.log(`    perceived ${p.referenceId}: ${JSON.stringify(p.summary).slice(0, 300)}`);
     check(run.status === "complete", `generation completes (${run.status}${run.error ? `: ${run.error}` : ""})`);
     check(tone.some((c) => c.dimension === "tone-energy" && c.resolution === "playful"), "the brief's playful tone wins over the moody references");
     check((brief.directives ?? []).some((d) => d.dimension === "tone"), "a tone directive is sent to generation");

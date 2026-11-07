@@ -112,7 +112,8 @@ const MUTED_WORDS = /\b(muted|monochrome|desaturated|greyscale|grayscale|black[-
 /** Tone fields of a reference-derived profile replaced by the brief's tone; form fields untouched. */
 export function applyBriefTone(profile: TasteProfile, tone: BriefTone): TasteProfile {
   const next: TasteProfile = { ...profile, colorBehavior: { ...profile.colorBehavior }, imageTreatment: { ...profile.imageTreatment } };
-  if (tone.energy && tone.words.length > 0) {
+  // Any tone conflict means the references' mood words are not the brief's: use the prompt's.
+  if (tone.words.length > 0) {
     next.adjectives = [...new Set(tone.words)];
   }
   if (tone.saturation === "colorful") {

@@ -20,7 +20,8 @@ const AXES: Axis[] = [
     axis: "energy",
     poles: [
       { value: "playful", words: /\b(playful|fun|whimsical|joyful|cheerful|lively|energetic|bubbly|quirky|kids?|children'?s?|toy|party|festive)\b/i },
-      { value: "serious", words: /\b(moody|somber|sombre|serious|austere|brooding|melanchol\w*|solemn|severe|stark|dramatic|noir|gloomy)\b/i },
+      // Vision labels for editorial references lean on restraint words, not just "moody".
+      { value: "serious", words: /\b(moody|somber|sombre|serious|austere|brooding|melanchol\w*|solemn|severe|stark|dramatic|noir|gloomy|refined|elegant|sophisticated|understated|restrained|quiet|subdued|muted mood|luxur\w*|formal|contemplative|cinematic|high-fashion|editorial mood)\b/i },
     ],
   },
   {

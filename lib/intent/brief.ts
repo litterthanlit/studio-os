@@ -119,6 +119,16 @@ export function buildDesignBrief(args: {
 }
 
 /** Tone axes where the prompt contradicts the non-muted references. */
+/** What each brief tone asks of the page, so the model is told what to do and not only what to avoid. */
+const TONE_MEANS: Record<string, string> = {
+  colorful: " Colorful: the accent and secondary are both saturated; use them as large color fields (section and card backgrounds, shapes, buttons) so the page shows at least three bold hues, not a neutral page with one accent.",
+  muted: " Muted: low-saturation color throughout; one restrained accent at most.",
+  playful: " Playful: friendly rounded shapes, big energetic display type, lively short copy and bright, joyful photography.",
+  serious: " Serious: restrained composition, quiet type and photography, measured copy.",
+  light: " Light: light backgrounds with dark text.",
+  dark: " Dark: dark backgrounds with light text.",
+};
+
 export function briefToneConflicts(
   prompt: string,
   references: Array<Pick<BriefReference, "assetId" | "weight">>,
@@ -187,7 +197,7 @@ export function briefToDirectives(
     const words = readPromptTone(brief.goal).words;
     directives.push({
       dimension: "tone",
-      rule: `The brief sets the tone: ${tone.map((c) => `${c.brief} (references look ${c.references})`).join(", ")}. References set layout, type scale and grid only; do not take their mood, imagery mood or copy`,
+      rule: `The brief sets the tone: ${tone.map((c) => `${c.brief} (references look ${c.references})`).join(", ")}. References set layout, type scale and grid only; do not take their mood, imagery mood or copy.${tone.map((c) => TONE_MEANS[c.brief] ?? "").join("")}`,
       value: toneOverrides(tone, words),
       hardness: "hard",
       provenance: { source: "explicit", confidence: 1 },

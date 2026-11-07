@@ -257,26 +257,46 @@ export function layeredKnobOptions(layered: LayeredTaste | null | undefined): { 
 
 /** A muted accent brought up to the chroma a "colorful" brief asks for, keeping its hue. */
 const COLORFUL_ACCENT_CHROMA = 0.16;
+/** The editor's own accent: a colorful brief never ships Studio OS's chrome color. */
+const EDITOR_ACCENT = "#4B57DB";
+const WARM_HUE = (35 * Math.PI) / 180;
+
+function vividAt(lightness: number, hue: number): string {
+  const L = Math.min(0.72, Math.max(0.55, lightness));
+  return rgbToHex(oklabToRgb([L, COLORFUL_ACCENT_CHROMA * Math.cos(hue), COLORFUL_ACCENT_CHROMA * Math.sin(hue)]).map((v) => Math.max(0, Math.min(255, v))) as [number, number, number]);
+}
+
 function vividAccent(hex: string): string {
   if (!/^#[0-9a-f]{6}$/i.test(hex)) return hex;
+  if (hex.toUpperCase() === EDITOR_ACCENT) return vividAt(0.66, WARM_HUE);
   const [L, a, b] = rgbToOklab(...hexToRgb(hex));
   const c = Math.hypot(a, b);
   if (c >= 0.08) return hex;
   // A neutral accent has no hue to keep: use a warm orange-red, readable on light and dark.
-  const hue = c < 0.01 ? (35 * Math.PI) / 180 : Math.atan2(b, a);
-  const lightness = Math.min(0.72, Math.max(0.55, L));
-  return rgbToHex(oklabToRgb([lightness, COLORFUL_ACCENT_CHROMA * Math.cos(hue), COLORFUL_ACCENT_CHROMA * Math.sin(hue)]).map((v) => Math.max(0, Math.min(255, v))) as [number, number, number]);
+  return vividAt(L, c < 0.01 ? WARM_HUE : Math.atan2(b, a));
+}
+
+/** A second saturated hue a third of the way round the wheel, so a colorful page is not one accent on grey. */
+function vividCompanion(accent: string): string {
+  if (!/^#[0-9a-f]{6}$/i.test(accent)) return accent;
+  const [L, a, b] = rgbToOklab(...hexToRgb(accent));
+  return vividAt(L, Math.atan2(b, a) + (2 * Math.PI) / 3);
 }
 
 /** Tokens with HARD measured colors applied by role (explicit palette overrides stay in directives). */
 export function layeredTokens(tokens: DesignSystemTokens, layered: LayeredTaste): DesignSystemTokens {
+  if (explicitDimensions(layered.tasteProfile).has("palette")) return tokens;
+  const measured = measuredColorTokens(tokens, layered);
+  // The brief's tone is applied last, so a muted reference accent cannot undo it.
   const tone = layered.measured.find((d) => d.dimension === "tone" && d.provenance.source === "explicit")?.value as BriefTone | undefined;
-  if (tone?.saturation === "colorful" && !explicitDimensions(layered.tasteProfile).has("palette")) {
-    tokens = { ...tokens, colors: { ...tokens.colors, accent: vividAccent(tokens.colors.accent) } };
-  }
+  if (tone?.saturation !== "colorful") return measured;
+  const accent = vividAccent(measured.colors.accent);
+  return { ...measured, colors: { ...measured.colors, accent, secondary: vividCompanion(accent) } };
+}
+
+function measuredColorTokens(tokens: DesignSystemTokens, layered: LayeredTaste): DesignSystemTokens {
   const color = layered.measured.find((d) => d.dimension === "color" && d.provenance.source === "measured");
   if (!color || color.hardness !== "hard" || color.provenance.confidence < HARD_CONFIDENCE) return tokens;
-  if (explicitDimensions(layered.tasteProfile).has("palette")) return tokens;
   const swatches = (color.value as Array<{ hex: string; role: string }>) ?? [];
   const byRole = (role: string) => swatches.find((s) => s.role === role)?.hex;
   return {

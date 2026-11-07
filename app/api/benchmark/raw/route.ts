@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { cacheablePromptParts, callModel, imageUrlBlock, modelFor } from "@/lib/ai/model-router";
+import { cacheablePromptParts, callModel, imageUrlBlock, modelFor, tracedCompletion } from "@/lib/ai/model-router";
 import { extractHtmlDocument } from "@/lib/benchmark/raw-html";
 import { rawDesignNodePrompt } from "@/lib/benchmark/raw-designnode";
 import { resolveDesignMediaUrls } from "@/lib/canvas/design-media-resolver";
@@ -36,19 +36,22 @@ export async function POST(req: NextRequest) {
       const started = Date.now();
       const model = modelFor("generate");
       const { prefix, suffix } = rawDesignNodePrompt({ prompt, breakpoint, hasReferences: references.length > 0 });
-      const answer = await callModel({
-        step: "benchmark.raw-designnode",
+      const response = await tracedCompletion("benchmark.raw-designnode", {
         model,
-        maxTokens: 16_000,
+        max_tokens: 16_000,
         temperature: 0.7,
-        jsonMode: true,
+        response_format: { type: "json_object" },
         messages: [{ role: "user", content: [...cacheablePromptParts(prefix, suffix), ...references.map((url) => imageUrlBlock(url, "low"))] }],
       });
+      const answer = response.choices[0]?.message?.content ?? "";
+      // Same parse as the harness's base call: a truncated answer is recovered, not discarded.
+      const finishReason = response.choices[0]?.finish_reason ?? null;
       let parsed: unknown;
       try {
-        parsed = parseDesignNodeResponse(answer);
+        parsed = parseDesignNodeResponse(answer, finishReason);
       } catch (error) {
-        return { ok: false, error: `The model returned no DesignNode JSON (${error instanceof Error ? error.message : String(error)})`.slice(0, 300), ms: Date.now() - started };
+        const why = error instanceof Error ? error.message : String(error);
+        return { ok: false, error: `The model returned no DesignNode JSON (${why}; finish ${finishReason}, ${answer.length} chars)`.slice(0, 300), ms: Date.now() - started };
       }
       const validated = validateAndNormalizeDesignTree(parsed);
       if (!validated.ok) return { ok: false, error: `Invalid DesignNode tree: ${validated.reason}`.slice(0, 300), ms: Date.now() - started };

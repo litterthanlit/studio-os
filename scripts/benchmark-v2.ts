@@ -6,6 +6,7 @@
  *   npm run benchmark:v2 -- <url> --cases CF-1 --merge benchmark-results/v2-<date>/report.json
  *   npm run benchmark:v2 -- --dry-run          # offline: synthetic verdicts through the report path
  *   npm run benchmark:v2 -- <url> --arms html  # skip the raw-DesignNode arm
+ *   npm run benchmark:v2 -- <url> --redo-designnode  # rerun only failed raw-DesignNode arms of today's run
  *
  * Live runs drive a Vercel test copy like a designer (new project, drop references, generate),
  * then call /api/benchmark/raw and /api/benchmark/judge, which also files each pair for human
@@ -25,7 +26,7 @@ import { createProject, dropReferences, generateFromPrompt } from "./qa/editor";
 type V2Case = { id: string; category: string; breakpoint: "desktop" | "mobile"; references: string[]; prompt: string };
 /** Harnessed vs the raw model writing DesignNode (no brief, taste or verify). */
 type DesignNodePairing = { outcome: V2Outcome; confidence: number; swapConsistent: boolean; rationale: string; scores?: unknown; rawFailed?: string; error?: string };
-type CaseRecord = V2CaseResult & { prompt: string; rationale: string; scores?: unknown; error?: string; harnessFailed?: string; ms: number; designnode?: DesignNodePairing };
+type CaseRecord = V2CaseResult & { prompt: string; rationale: string; scores?: unknown; error?: string; harnessFailed?: string; ms: number; references?: string[]; designnode?: DesignNodePairing };
 
 const SET = "benchmark-v2";
 const args = process.argv.slice(2);
@@ -34,6 +35,7 @@ const flag = (name: string) => {
   return index >= 0 ? args[index + 1] : undefined;
 };
 const dryRun = args.includes("--dry-run");
+const redoDesignNode = args.includes("--redo-designnode");
 const arms = new Set((flag("arms") ?? "html,designnode").split(","));
 const baseUrl = args.find((arg) => /^https?:\/\//.test(arg));
 
@@ -77,7 +79,45 @@ async function runCase(session: QaSession, entry: V2Case): Promise<CaseRecord> {
   }
   const { winner, confidence, swapConsistent, rationale, scores } = judged.body.verdict;
   const designnode = arms.has("designnode") ? await runDesignNodeArm(session, entry, references, harnessedTree) : undefined;
-  return { caseId: entry.id, category: entry.category, outcome: (winner === "harnessed" || winner === "raw" ? winner : "tie") as V2Outcome, confidence, swapConsistent, prompt: entry.prompt, rationale, scores, ms: Date.now() - started, ...(designnode ? { designnode } : {}) };
+  return { caseId: entry.id, category: entry.category, outcome: (winner === "harnessed" || winner === "raw" ? winner : "tie") as V2Outcome, confidence, swapConsistent, prompt: entry.prompt, rationale, scores, ms: Date.now() - started, references, ...(designnode ? { designnode } : {}) };
+}
+
+/** Uploads a case's references into a fresh project and returns their stored URLs (records written before URLs were journaled). */
+async function uploadReferences(session: QaSession, entry: V2Case): Promise<string[]> {
+  await createProject(session, `Benchmark ${entry.id} references`);
+  await dropReferences(session, entry.references.map((file) => path.resolve(file)));
+  const selector = '[data-canvas-surface="true"] img';
+  await session.page.waitForFunction(
+    ({ selector, count }) => [...document.querySelectorAll<HTMLImageElement>(selector)].filter((img) => /^https?:/.test(img.src)).length >= count,
+    { selector, count: entry.references.length },
+    { timeout: 120_000 },
+  );
+  return session.page.$$eval(selector, (imgs) => (imgs as HTMLImageElement[]).map((img) => img.src).filter((src) => /^https?:/.test(src)));
+}
+
+/** --redo-designnode: rerun the raw-DesignNode arm where it failed or errored, against the journaled harnessed tree. */
+async function redoDesignNodeArms(baseUrl: string, journal: string): Promise<CaseRecord[]> {
+  const records = readFileSync(journal, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as CaseRecord);
+  const latest = new Map(records.map((record) => [record.caseId, record]));
+  const redo = [...latest.values()].filter((record) => !record.error && !record.harnessFailed && (record.designnode?.rawFailed || record.designnode?.error) && (!wanted || wanted.includes(record.caseId)));
+  console.log(`redoing the raw-DesignNode arm for ${redo.map((record) => record.caseId).join(", ") || "no cases"}`);
+  const session = await openPreview(baseUrl, path.join(outDir, "worker-redo"));
+  try {
+    await signInAsLocalUser(session);
+    for (const record of redo) {
+      const entry = allCases.find((c) => c.id === record.caseId)!;
+      const harnessedTree = JSON.parse(readFileSync(path.join(outDir, `${entry.id}-harnessed.json`), "utf8"));
+      const references = record.references ?? (entry.references.length ? await uploadReferences(session, entry) : []);
+      const designnode = await runDesignNodeArm(session, entry, references, harnessedTree).catch((error): DesignNodePairing => ({ outcome: "tie", confidence: 0, swapConsistent: false, rationale: "", error: String(error instanceof Error ? error.message : error).slice(0, 200) }));
+      const updated = { ...record, references, designnode };
+      latest.set(record.caseId, updated);
+      appendFileSync(journal, `${JSON.stringify(updated)}\n`);
+      console.log(`[${entry.id}] vs raw DesignNode: ${designnode.error ? `error: ${designnode.error}` : designnode.rawFailed ? `raw failed: ${designnode.rawFailed}` : designnode.outcome}`);
+    }
+  } finally {
+    await session.close();
+  }
+  return [...latest.values()];
 }
 
 /** Harnessed vs the raw model writing DesignNode. A raw arm that produces no tree is a harness win. */
@@ -181,8 +221,14 @@ async function main() {
   const workers = Math.max(1, Math.min(3, Number(flag("workers") ?? 2)));
   // Every finished case is appended to records.jsonl, so a restarted run skips what is done.
   const journal = path.join(outDir, "records.jsonl");
+  if (redoDesignNode) {
+    const order = (id: string) => allCases.findIndex((c) => c.id === id);
+    writeReport((await redoDesignNodeArms(baseUrl, journal)).sort((a, b) => order(a.caseId) - order(b.caseId)));
+    console.log(`results: ${outDir}`);
+    return;
+  }
   const done = existsSync(journal)
-    ? readFileSync(journal, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as CaseRecord).filter((record) => !record.error)
+    ? [...new Map(readFileSync(journal, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as CaseRecord).map((record) => [record.caseId, record])).values()].filter((record) => !record.error)
     : [];
   const records: CaseRecord[] = [...done];
   const queue = cases.filter((entry) => !done.some((record) => record.caseId === entry.id));

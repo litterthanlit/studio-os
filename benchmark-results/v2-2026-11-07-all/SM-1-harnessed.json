@@ -1,0 +1,1873 @@
+{
+ "id": "frame-root",
+ "type": "frame",
+ "name": "Root",
+ "style": {
+  "display": "flex",
+  "flexDirection": "column",
+  "width": "fill",
+  "background": "#F7F5F0",
+  "foreground": "#1A1814",
+  "fontFamily": "Inter, sans-serif"
+ },
+ "children": [
+  {
+   "id": "frame-nav01",
+   "type": "frame",
+   "name": "Navigation",
+   "style": {
+    "display": "flex",
+    "flexDirection": "row",
+    "alignItems": "center",
+    "justifyContent": "space-between",
+    "width": "fill",
+    "padding": {
+     "top": 20,
+     "right": 64,
+     "bottom": 20,
+     "left": 64
+    },
+    "background": "#F7F5F0",
+    "borderColor": "#E2DDD5",
+    "borderWidth": 1
+   },
+   "responsiveOverrides": {
+    "mobile": {
+     "padding": {
+      "top": 16,
+      "right": 20,
+      "bottom": 16,
+      "left": 20
+     }
+    }
+   },
+   "children": [
+    {
+     "id": "text-logo01",
+     "type": "text",
+     "name": "Logo",
+     "content": {
+      "text": "Billr"
+     },
+     "style": {
+      "fontFamily": "Georgia, serif",
+      "fontSize": 22,
+      "fontWeight": 700,
+      "letterSpacing": -0.02,
+      "foreground": "#1A1814"
+     }
+    },
+    {
+     "id": "frame-navlinks",
+     "type": "frame",
+     "name": "Nav Links",
+     "style": {
+      "display": "flex",
+      "flexDirection": "row",
+      "gap": 36,
+      "alignItems": "center"
+     },
+     "hidden": {
+      "mobile": true
+     },
+     "children": [
+      {
+       "id": "text-navfeatures",
+       "type": "text",
+       "name": "Nav Features",
+       "content": {
+        "text": "Features"
+       },
+       "style": {
+        "fontSize": 14,
+        "fontWeight": 500,
+        "foreground": "#6B6558"
+       }
+      },
+      {
+       "id": "text-navpricing",
+       "type": "text",
+       "name": "Nav Pricing",
+       "content": {
+        "text": "Pricing"
+       },
+       "style": {
+        "fontSize": 14,
+        "fontWeight": 500,
+        "foreground": "#6B6558"
+       }
+      },
+      {
+       "id": "text-navblog",
+       "type": "text",
+       "name": "Nav Blog",
+       "content": {
+        "text": "Blog"
+       },
+       "style": {
+        "fontSize": 14,
+        "fontWeight": 500,
+        "foreground": "#6B6558"
+       }
+      }
+     ]
+    },
+    {
+     "id": "frame-navactions",
+     "type": "frame",
+     "name": "Nav Actions",
+     "style": {
+      "display": "flex",
+      "flexDirection": "row",
+      "gap": 12,
+      "alignItems": "center"
+     },
+     "children": [
+      {
+       "id": "text-signin",
+       "type": "text",
+       "name": "Sign In",
+       "content": {
+        "text": "Sign in"
+       },
+       "style": {
+        "fontSize": 14,
+        "fontWeight": 500,
+        "foreground": "#6B6558"
+       },
+       "hidden": {
+        "mobile": true
+       }
+      },
+      {
+       "id": "button-navstart",
+       "type": "button",
+       "name": "Nav CTA",
+       "content": {
+        "text": "Start free",
+        "href": "#signup"
+       },
+       "style": {
+        "background": "#2D5A3D",
+        "foreground": "#FFFFFF",
+        "fontSize": 13,
+        "fontWeight": 600,
+        "borderRadius": 6,
+        "padding": {
+         "top": 9,
+         "right": 18,
+         "bottom": 9,
+         "left": 18
+        }
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "frame-hero01",
+   "type": "frame",
+   "name": "Hero",
+   "style": {
+    "display": "flex",
+    "flexDirection": "column",
+    "alignItems": "center",
+    "justifyContent": "center",
+    "width": "fill",
+    "padding": {
+     "top": 96,
+     "right": 64,
+     "bottom": 0,
+     "left": 64
+    },
+    "gap": 0,
+    "background": "#F7F5F0"
+   },
+   "responsiveOverrides": {
+    "mobile": {
+     "padding": {
+      "top": 56,
+      "right": 20,
+      "bottom": 0,
+      "left": 20
+     }
+    }
+   },
+   "children": [
+    {
+     "id": "frame-herobadge",
+     "type": "frame",
+     "name": "Hero Badge",
+     "style": {
+      "display": "flex",
+      "flexDirection": "row",
+      "alignItems": "center",
+      "gap": 6,
+      "background": "#EAF2EC",
+      "borderRadius": 8,
+      "padding": {
+       "top": 6,
+       "right": 14,
+       "bottom": 6,
+       "left": 14
+      },
+      "marginBottom": 28
+     },
+     "children": [
+      {
+       "id": "text-badgedot",
+       "type": "text",
+       "name": "Badge Dot",
+       "content": {
+        "text": "●"
+       },
+       "style": {
+        "fontSize": 8,
+        "foreground": "#2D5A3D"
+       }
+      },
+      {
+       "id": "text-badgelabel",
+       "type": "text",
+       "name": "Badge Label",
+       "content": {
+        "text": "Built for freelancers, not accountants"
+       },
+       "style": {
+        "fontSize": 12,
+        "fontWeight": 600,
+        "letterSpacing": 0.04,
+        "foreground": "#2D5A3D"
+       }
+      }
+     ]
+    },
+    {
+     "id": "text-heroheadline",
+     "type": "text",
+     "name": "Hero Headline",
+     "content": {
+      "text": "Get paid faster.\nStop chasing invoices."
+     },
+     "style": {
+      "fontFamily": "Georgia, serif",
+      "fontSize": 64,
+      "fontWeight": 700,
+      "lineHeight": 1.1,
+      "letterSpacing": -0.02,
+      "textAlign": "center",
+      "foreground": "#1A1814",
+      "maxWidth": 760
+     },
+     "responsiveOverrides": {
+      "mobile": {
+       "fontSize": 38,
+       "lineHeight": 1.15
+      }
+     }
+    },
+    {
+     "id": "text-herosubtext",
+     "type": "text",
+     "name": "Hero Subtext",
+     "content": {
+      "text": "Billr turns your projects into professional invoices in under a minute — with automatic reminders, payment tracking, and a client portal that makes you look like a studio of ten."
+     },
+     "style": {
+      "fontSize": 17,
+      "fontWeight": 400,
+      "lineHeight": 1.65,
+      "textAlign": "center",
+      "foreground": "#6B6558",
+      "maxWidth": 560,
+      "padding": {
+       "top": 24,
+       "right": 0,
+       "bottom": 0,
+       "left": 0
+      }
+     },
+     "responsiveOverrides": {
+      "mobile": {
+       "fontSize": 15,
+       "padding": {
+        "top": 16,
+        "right": 0,
+        "bottom": 0,
+        "left": 0
+       }
+      }
+     }
+    },
+    {
+     "id": "frame-heroctarow",
+     "type": "frame",
+     "name": "Hero CTA Row",
+     "style": {
+      "display": "flex",
+      "flexDirection": "row",
+      "gap": 12,
+      "alignItems": "center",
+      "padding": {
+       "top": 36,
+       "right": 0,
+       "bottom": 0,
+       "left": 0
+      }
+     },
+     "responsiveOverrides": {
+      "mobile": {
+       "flexDirection": "column",
+       "gap": 10,
+       "padding": {
+        "top": 28,
+        "right": 0,
+        "bottom": 0,
+        "left": 0
+       }
+      }
+     },
+     "children": [
+      {
+       "id": "button-heroprimary",
+       "type": "button",
+       "name": "Hero Primary CTA",
+       "content": {
+        "text": "Start free — no credit card",
+        "href": "#signup"
+       },
+       "style": {
+        "background": "#2D5A3D",
+        "foreground": "#FFFFFF",
+        "fontSize": 15,
+        "fontWeight": 600,
+        "borderRadius": 8,
+        "padding": {
+         "top": 14,
+         "right": 28,
+         "bottom": 14,
+         "left": 28
+        },
+        "effects": []
+       }
+      },
+      {
+       "id": "button-herosecondary",
+       "type": "button",
+       "name": "Hero Secondary CTA",
+       "content": {
+        "text": "See how it works →",
+        "href": "#demo"
+       },
+       "style": {
+        "background": "transparent",
+        "foreground": "#2D5A3D",
+        "fontSize": 15,
+        "fontWeight": 600,
+        "borderRadius": 8,
+        "padding": {
+         "top": 14,
+         "right": 20,
+         "bottom": 14,
+         "left": 20
+        }
+       }
+      }
+     ]
+    },
+    {
+     "id": "frame-herosocialproof",
+     "type": "frame",
+     "name": "Hero Social Proof",
+     "style": {
+      "display": "flex",
+      "flexDirection": "row",
+      "alignItems": "center",
+      "gap": 8,
+      "padding": {
+       "top": 20,
+       "right": 0,
+       "bottom": 48,
+       "left": 0
+      }
+     },
+     "children": [
+      {
+       "id": "text-herorating",
+       "type": "text",
+       "name": "Rating Stars",
+       "content": {
+        "text": "★★★★★"
+       },
+       "style": {
+        "fontSize": 13,
+        "foreground": "#D4A843"
+       }
+      },
+      {
+       "id": "text-heroratinglabel",
+       "type": "text",
+       "name": "Rating Label",
+       "content": {
+        "text": "Loved by 12,000+ freelancers worldwide"
+       },
+       "style": {
+        "fontSize": 13,
+        "fontWeight": 400,
+        "foreground": "#6B6558"
+       }
+      }
+     ]
+    },
+    {
+     "id": "frame-screenshotwrap",
+     "type": "frame",
+     "name": "Screenshot Wrapper",
+     "style": {
+      "width": "fill",
+      "height": 480,
+      "overflow": "hidden",
+      "borderRadius": 8,
+      "borderColor": "#E2DDD5",
+      "borderWidth": 1,
+      "background": "#FFFFFF",
+      "effects": []
+     },
+     "responsiveOverrides": {
+      "mobile": {
+       "height": 220
+      }
+     },
+     "children": [
+      {
+       "id": "image-screenshot",
+       "type": "image",
+       "name": "Product Screenshot",
+       "content": {
+        "src": "https://assets.lummi.ai/assets/QmSDb3jRxrArJNfJuRhqVLUfaFmXLS9PDPxn75rD4e5FHX?auto=format&w=1500&h=1500",
+        "alt": "Billr dashboard showing invoice management interface"
+       },
+       "style": {
+        "width": "fill",
+        "height": 480,
+        "objectFit": "cover"
+       },
+       "responsiveOverrides": {
+        "mobile": {
+         "height": 220
+        }
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "frame-features01",
+   "type": "frame",
+   "name": "Features Section",
+   "style": {
+    "display": "flex",
+    "flexDirection": "column",
+    "width": "fill",
+    "padding": {
+     "top": 96,
+     "right": 64,
+     "bottom": 96,
+     "left": 64
+    },
+    "gap": 56,
+    "background": "#FFFFFF"
+   },
+   "responsiveOverrides": {
+    "mobile": {
+     "padding": {
+      "top": 56,
+      "right": 20,
+      "bottom": 56,
+      "left": 20
+     },
+     "gap": 40
+    }
+   },
+   "children": [
+    {
+     "id": "frame-featureheader",
+     "type": "frame",
+     "name": "Feature Header",
+     "style": {
+      "display": "flex",
+      "flexDirection": "column",
+      "alignItems": "center",
+      "gap": 12
+     },
+     "children": [
+      {
+       "id": "text-featurekicker",
+       "type": "text",
+       "name": "Feature Kicker",
+       "content": {
+        "text": "EVERYTHING YOU NEED"
+       },
+       "style": {
+        "fontSize": 11,
+        "fontWeight": 700,
+        "letterSpacing": 0.12,
+        "foreground": "#2D5A3D",
+        "textAlign": "center"
+       }
+      },
+      {
+       "id": "text-featureheadline",
+       "type": "text",
+       "name": "Feature Headline",
+       "content": {
+        "text": "Invoicing that works as hard as you do"
+       },
+       "style": {
+        "fontFamily": "Georgia, serif",
+        "fontSize": 40,
+        "fontWeight": 700,
+        "lineHeight": 1.2,
+        "letterSpacing": -0.01,
+        "textAlign": "center",
+        "foreground": "#1A1814",
+        "maxWidth": 540
+       },
+       "responsiveOverrides": {
+        "mobile": {
+         "fontSize": 28
+        }
+       }
+      }
+     ]
+    },
+    {
+     "id": "frame-featuregrid",
+     "type": "frame",
+     "name": "Feature Grid",
+     "style": {
+      "display": "grid",
+      "gridTemplate": "repeat(3, 1fr)",
+      "gap": 24,
+      "width": "fill"
+     },
+     "responsiveOverrides": {
+      "mobile": {
+       "gridTemplate": "repeat(2, 1fr)",
+       "gap": 16
+      }
+     },
+     "children": [
+      {
+       "id": "frame-feat01",
+       "type": "frame",
+       "name": "Feature Card 1",
+       "style": {
+        "display": "flex",
+        "flexDirection": "column",
+        "gap": 12,
+        "background": "#F7F5F0",
+        "borderRadius": 8,
+        "padding": {
+         "top": 28,
+         "right": 28,
+         "bottom": 28,
+         "left": 28
+        }
+       },
+       "children": [
+        {
+         "id": "text-feat01icon",
+         "type": "text",
+         "name": "Feature 1 Icon",
+         "content": {
+          "text": "⚡"
+         },
+         "style": {
+          "fontSize": 24
+         }
+        },
+        {
+         "id": "text-feat01title",
+         "type": "text",
+         "name": "Feature 1 Title",
+         "content": {
+          "text": "One-minute invoices"
+         },
+         "style": {
+          "fontSize": 16,
+          "fontWeight": 700,
+          "lineHeight": 1.3,
+          "foreground": "#1A1814"
+         }
+        },
+        {
+         "id": "text-feat01body",
+         "type": "text",
+         "name": "Feature 1 Body",
+         "content": {
+          "text": "Pick a client, add line items, send. Billr remembers your rates and services so you never start from scratch."
+         },
+         "style": {
+          "fontSize": 14,
+          "lineHeight": 1.6,
+          "foreground": "#6B6558"
+         }
+        }
+       ]
+      },
+      {
+       "id": "frame-feat02",
+       "type": "frame",
+       "name": "Feature Card 2",
+       "style": {
+        "display": "flex",
+        "flexDirection": "column",
+        "gap": 12,
+        "background": "#F7F5F0",
+        "borderRadius": 8,
+        "padding": {
+         "top": 28,
+         "right": 28,
+         "bottom": 28,
+         "left": 28
+        }
+       },
+       "children": [
+        {
+         "id": "text-feat02icon",
+         "type": "text",
+         "name": "Feature 2 Icon",
+         "content": {
+          "text": "🔔"
+         },
+         "style": {
+          "fontSize": 24
+         }
+        },
+        {
+         "id": "text-feat02title",
+         "type": "text",
+         "name": "Feature 2 Title",
+         "content": {
+          "text": "Automatic reminders"
+         },
+         "style": {
+          "fontSize": 16,
+          "fontWeight": 700,
+          "lineHeight": 1.3,
+          "foreground": "#1A1814"
+         }
+        },
+        {
+         "id": "text-feat02body",
+         "type": "text",
+         "name": "Feature 2 Body",
+         "content": {
+          "text": "Set it once. Billr nudges overdue clients on your behalf — politely, on schedule, without you lifting a finger."
+         },
+         "style": {
+          "fontSize": 14,
+          "lineHeight": 1.6,
+          "foreground": "#6B6558"
+         }
+        }
+       ]
+      },
+      {
+       "id": "frame-feat03",
+       "type": "frame",
+       "name": "Feature Card 3",
+       "style": {
+        "display": "flex",
+        "flexDirection": "column",
+        "gap": 12,
+        "background": "#F7F5F0",
+        "borderRadius": 8,
+        "padding": {
+         "top": 28,
+         "right": 28,
+         "bottom": 28,
+         "left": 28
+        }
+       },
+       "children": [
+        {
+         "id": "text-feat03icon",
+         "type": "text",
+         "name": "Feature 3 Icon",
+         "content": {
+          "text": "💳"
+         },
+         "style": {
+          "fontSize": 24
+         }
+        },
+        {
+         "id": "text-feat03title",
+         "type": "text",
+         "name": "Feature 3 Title",
+         "content": {
+          "text": "Online payments"
+         },
+         "style": {
+          "fontSize": 16,
+          "fontWeight": 700,
+          "lineHeight": 1.3,
+          "foreground": "#1A1814"
+         }
+        },
+        {
+         "id": "text-feat03body",
+         "type": "text",
+         "name": "Feature 3 Body",
+         "content": {
+          "text": "Clients pay by card or bank transfer directly from the invoice. No back-and-forth, no wire details in email."
+         },
+         "style": {
+          "fontSize": 14,
+          "lineHeight": 1.6,
+          "foreground": "#6B6558"
+         }
+        }
+       ]
+      },
+      {
+       "id": "frame-feat04",
+       "type": "frame",
+       "name": "Feature Card 4",
+       "style": {
+        "display": "flex",
+        "flexDirection": "column",
+        "gap": 12,
+        "background": "#F7F5F0",
+        "borderRadius": 8,
+        "padding": {
+         "top": 28,
+         "right": 28,
+         "bottom": 28,
+         "left": 28
+        }
+       },
+       "children": [
+        {
+         "id": "text-feat04icon",
+         "type": "text",
+         "name": "Feature 4 Icon",
+         "content": {
+          "text": "📊"
+         },
+         "style": {
+          "fontSize": 24
+         }
+        },
+        {
+         "id": "text-feat04title",
+         "type": "text",
+         "name": "Feature 4 Title",
+         "content": {
+          "text": "Earnings dashboard"
+         },
+         "style": {
+          "fontSize": 16,
+          "fontWeight": 700,
+          "lineHeight": 1.3,
+          "foreground": "#1A1814"
+         }
+        },
+        {
+         "id": "text-feat04body",
+         "type": "text",
+         "name": "Feature 4 Body",
+         "content": {
+          "text": "See what you've earned, what's pending, and what's overdue — at a glance, every morning."
+         },
+         "style": {
+          "fontSize": 14,
+          "lineHeight": 1.6,
+          "foreground": "#6B6558"
+         }
+        }
+       ]
+      },
+      {
+       "id": "frame-feat05",
+       "type": "frame",
+       "name": "Feature Card 5",
+       "style": {
+        "display": "flex",
+        "flexDirection": "column",
+        "gap": 12,
+        "background": "#F7F5F0",
+        "borderRadius": 8,
+        "padding": {
+         "top": 28,
+         "right": 28,
+         "bottom": 28,
+         "left": 28
+        }
+       },
+       "children": [
+        {
+         "id": "text-feat05icon",
+         "type": "text",
+         "name": "Feature 5 Icon",
+         "content": {
+          "text": "🎨"
+         },
+         "style": {
+          "fontSize": 24
+         }
+        },
+        {
+         "id": "text-feat05title",
+         "type": "text",
+         "name": "Feature 5 Title",
+         "content": {
+          "text": "Branded invoices"
+         },
+         "style": {
+          "fontSize": 16,
+          "fontWeight": 700,
+          "lineHeight": 1.3,
+          "foreground": "#1A1814"
+         }
+        },
+        {
+         "id": "text-feat05body",
+         "type": "text",
+         "name": "Feature 5 Body",
+         "content": {
+          "text": "Upload your logo, choose your accent color. Every invoice you send looks like it came from a proper studio."
+         },
+         "style": {
+          "fontSize": 14,
+          "lineHeight": 1.6,
+          "foreground": "#6B6558"
+         }
+        }
+       ]
+      },
+      {
+       "id": "frame-feat06",
+       "type": "frame",
+       "name": "Feature Card 6",
+       "style": {
+        "display": "flex",
+        "flexDirection": "column",
+        "gap": 12,
+        "background": "#F7F5F0",
+        "borderRadius": 8,
+        "padding": {
+         "top": 28,
+         "right": 28,
+         "bottom": 28,
+         "left": 28
+        }
+       },
+       "children": [
+        {
+         "id": "text-feat06icon",
+         "type": "text",
+         "name": "Feature 6 Icon",
+         "content": {
+          "text": "🔒"
+         },
+         "style": {
+          "fontSize": 24
+         }
+        },
+        {
+         "id": "text-feat06title",
+         "type": "text",
+         "name": "Feature 6 Title",
+         "content": {
+          "text": "Tax-ready exports"
+         },
+         "style": {
+          "fontSize": 16,
+          "fontWeight": 700,
+          "lineHeight": 1.3,
+          "foreground": "#1A1814"
+         }
+        },
+        {
+         "id": "text-feat06body",
+         "type": "text",
+         "name": "Feature 6 Body",
+         "content": {
+          "text": "Export your full year as a clean PDF or CSV. Hand it to your accountant and never dread tax season again."
+         },
+         "style": {
+          "fontSize": 14,
+          "lineHeight": 1.6,
+          "foreground": "#6B6558"
+         }
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "frame-pullquote01",
+   "type": "frame",
+   "name": "Pullquote",
+   "style": {
+    "display": "flex",
+    "flexDirection": "column",
+    "alignItems": "center",
+    "justifyContent": "center",
+    "width": "fill",
+    "padding": {
+     "top": 80,
+     "right": 120,
+     "bottom": 80,
+     "left": 120
+    },
+    "gap": 24,
+    "background": "#1A1814"
+   },
+   "responsiveOverrides": {
+    "mobile": {
+     "padding": {
+      "top": 56,
+      "right": 24,
+      "bottom": 56,
+      "left": 24
+     },
+     "gap": 16
+    }
+   },
+   "children": [
+    {
+     "id": "text-quotemarks",
+     "type": "text",
+     "name": "Quote Marks",
+     "content": {
+      "text": "“"
+     },
+     "style": {
+      "fontFamily": "Georgia, serif",
+      "fontSize": 72,
+      "fontWeight": 700,
+      "lineHeight": 0.8,
+      "foreground": "#2D5A3D"
+     }
+    },
+    {
+     "id": "text-quotetext",
+     "type": "text",
+     "name": "Quote Text",
+     "content": {
+      "text": "I used to spend half a day every month chasing payments. Now I send an invoice in two minutes and the money just arrives. Billr paid for itself in the first week."
+     },
+     "style": {
+      "fontFamily": "Georgia, serif",
+      "fontSize": 26,
+      "fontWeight": 400,
+      "fontStyle": "italic",
+      "lineHeight": 1.55,
+      "textAlign": "center",
+      "foreground": "#F7F5F0",
+      "maxWidth": 680
+     },
+     "responsiveOverrides": {
+      "mobile": {
+       "fontSize": 19
+      }
+     }
+    },
+    {
+     "id": "frame-quoteattrib",
+     "type": "frame",
+     "name": "Quote Attribution",
+     "style": {
+      "display": "flex",
+      "flexDirection": "row",
+      "alignItems": "center",
+      "gap": 12
+     },
+     "children": [
+      {
+       "id": "image-quoteavatar",
+       "type": "image",
+       "name": "Quote Avatar",
+       "content": {
+        "src": "https://assets.lummi.ai/assets/QmPmghUjStRRpwBUeREyNWwj4FRymsmyjdTthen4mTs2eX?auto=format&w=1500&h=1500",
+        "alt": "Mara Solis, freelance brand designer"
+       },
+       "style": {
+        "width": 40,
+        "height": 40,
+        "borderRadius": 8,
+        "objectFit": "cover"
+       }
+      },
+      {
+       "id": "frame-quoteattribtext",
+       "type": "frame",
+       "name": "Quote Attribution Text",
+       "style": {
+        "display": "flex",
+        "flexDirection": "column",
+        "gap": 2
+       },
+       "children": [
+        {
+         "id": "text-quotename",
+         "type": "text",
+         "name": "Quote Name",
+         "content": {
+          "text": "Mara Solis"
+         },
+         "style": {
+          "fontSize": 14,
+          "fontWeight": 600,
+          "foreground": "#F7F5F0"
+         }
+        },
+        {
+         "id": "text-quoterole",
+         "type": "text",
+         "name": "Quote Role",
+         "content": {
+          "text": "Freelance brand designer, Madrid"
+         },
+         "style": {
+          "fontSize": 12,
+          "foreground": "#8A8578"
+         }
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "frame-pricing01",
+   "type": "frame",
+   "name": "Pricing Section",
+   "style": {
+    "display": "flex",
+    "flexDirection": "column",
+    "alignItems": "center",
+    "width": "fill",
+    "padding": {
+     "top": 96,
+     "right": 64,
+     "bottom": 96,
+     "left": 64
+    },
+    "gap": 48,
+    "background": "#F7F5F0"
+   },
+   "responsiveOverrides": {
+    "mobile": {
+     "padding": {
+      "top": 56,
+      "right": 20,
+      "bottom": 56,
+      "left": 20
+     },
+     "gap": 32
+    }
+   },
+   "children": [
+    {
+     "id": "frame-pricingheader",
+     "type": "frame",
+     "name": "Pricing Header",
+     "style": {
+      "display": "flex",
+      "flexDirection": "column",
+      "alignItems": "center",
+      "gap": 12
+     },
+     "children": [
+      {
+       "id": "text-pricingkicker",
+       "type": "text",
+       "name": "Pricing Kicker",
+       "content": {
+        "text": "SIMPLE PRICING"
+       },
+       "style": {
+        "fontSize": 11,
+        "fontWeight": 700,
+        "letterSpacing": 0.12,
+        "foreground": "#2D5A3D",
+        "textAlign": "center"
+       }
+      },
+      {
+       "id": "text-pricingheadline",
+       "type": "text",
+       "name": "Pricing Headline",
+       "content": {
+        "text": "One plan. No surprises."
+       },
+       "style": {
+        "fontFamily": "Georgia, serif",
+        "fontSize": 40,
+        "fontWeight": 700,
+        "lineHeight": 1.2,
+        "letterSpacing": -0.01,
+        "textAlign": "center",
+        "foreground": "#1A1814"
+       },
+       "responsiveOverrides": {
+        "mobile": {
+         "fontSize": 28
+        }
+       }
+      },
+      {
+       "id": "text-pricingsubtext",
+       "type": "text",
+       "name": "Pricing Subtext",
+       "content": {
+        "text": "Start free forever. Upgrade when you're ready to unlock unlimited invoices and advanced features."
+       },
+       "style": {
+        "fontSize": 16,
+        "lineHeight": 1.6,
+        "textAlign": "center",
+        "foreground": "#6B6558",
+        "maxWidth": 480
+       },
+       "responsiveOverrides": {
+        "mobile": {
+         "fontSize": 14
+        }
+       }
+      }
+     ]
+    },
+    {
+     "id": "frame-pricinggrid",
+     "type": "frame",
+     "name": "Pricing Grid",
+     "style": {
+      "display": "grid",
+      "gridTemplate": "repeat(2, 1fr)",
+      "gap": 20,
+      "width": "fill"
+     },
+     "responsiveOverrides": {
+      "mobile": {
+       "gap": 12
+      }
+     },
+     "children": [
+      {
+       "id": "frame-planfree",
+       "type": "frame",
+       "name": "Free Plan Card",
+       "style": {
+        "display": "flex",
+        "flexDirection": "column",
+        "gap": 20,
+        "background": "#FFFFFF",
+        "borderRadius": 8,
+        "borderColor": "#E2DDD5",
+        "borderWidth": 1,
+        "padding": {
+         "top": 36,
+         "right": 36,
+         "bottom": 36,
+         "left": 36
+        }
+       },
+       "responsiveOverrides": {
+        "mobile": {
+         "padding": {
+          "top": 24,
+          "right": 20,
+          "bottom": 24,
+          "left": 20
+         }
+        }
+       },
+       "children": [
+        {
+         "id": "text-freeplanlabel",
+         "type": "text",
+         "name": "Free Plan Label",
+         "content": {
+          "text": "Free"
+         },
+         "style": {
+          "fontSize": 13,
+          "fontWeight": 700,
+          "letterSpacing": 0.06,
+          "foreground": "#6B6558"
+         }
+        },
+        {
+         "id": "frame-freeprice",
+         "type": "frame",
+         "name": "Free Price",
+         "style": {
+          "display": "flex",
+          "flexDirection": "row",
+          "alignItems": "flex-end",
+          "gap": 4
+         },
+         "children": [
+          {
+           "id": "text-freepriceamt",
+           "type": "text",
+           "name": "Free Price Amount",
+           "content": {
+            "text": "$0"
+           },
+           "style": {
+            "fontFamily": "Georgia, serif",
+            "fontSize": 48,
+            "fontWeight": 700,
+            "lineHeight": 1,
+            "foreground": "#1A1814"
+           },
+           "responsiveOverrides": {
+            "mobile": {
+             "fontSize": 36
+            }
+           }
+          },
+          {
+           "id": "text-freepriceper",
+           "type": "text",
+           "name": "Free Price Per",
+           "content": {
+            "text": "/ month"
+           },
+           "style": {
+            "fontSize": 14,
+            "foreground": "#6B6558",
+            "padding": {
+             "top": 0,
+             "right": 0,
+             "bottom": 8,
+             "left": 0
+            }
+           }
+          }
+         ]
+        },
+        {
+         "id": "divider-freeplandiv",
+         "type": "divider",
+         "name": "Free Plan Divider",
+         "style": {
+          "width": "fill",
+          "borderColor": "#E2DDD5",
+          "borderWidth": 1
+         }
+        },
+        {
+         "id": "frame-freefeatures",
+         "type": "frame",
+         "name": "Free Features",
+         "style": {
+          "display": "flex",
+          "flexDirection": "column",
+          "gap": 10
+         },
+         "children": [
+          {
+           "id": "text-freefeat01",
+           "type": "text",
+           "name": "Free Feature 1",
+           "content": {
+            "text": "✓  Up to 3 invoices/month"
+           },
+           "style": {
+            "fontSize": 14,
+            "lineHeight": 1.5,
+            "foreground": "#1A1814"
+           }
+          },
+          {
+           "id": "text-freefeat02",
+           "type": "text",
+           "name": "Free Feature 2",
+           "content": {
+            "text": "✓  Client portal"
+           },
+           "style": {
+            "fontSize": 14,
+            "lineHeight": 1.5,
+            "foreground": "#1A1814"
+           }
+          },
+          {
+           "id": "text-freefeat03",
+           "type": "text",
+           "name": "Free Feature 3",
+           "content": {
+            "text": "✓  Basic branding"
+           },
+           "style": {
+            "fontSize": 14,
+            "lineHeight": 1.5,
+            "foreground": "#1A1814"
+           }
+          },
+          {
+           "id": "text-freefeat04",
+           "type": "text",
+           "name": "Free Feature 4",
+           "content": {
+            "text": "✗  Automatic reminders"
+           },
+           "style": {
+            "fontSize": 14,
+            "lineHeight": 1.5,
+            "foreground": "#AEAA9F"
+           }
+          },
+          {
+           "id": "text-freefeat05",
+           "type": "text",
+           "name": "Free Feature 5",
+           "content": {
+            "text": "✗  Online payments"
+           },
+           "style": {
+            "fontSize": 14,
+            "lineHeight": 1.5,
+            "foreground": "#AEAA9F"
+           }
+          }
+         ]
+        },
+        {
+         "id": "button-freecta",
+         "type": "button",
+         "name": "Free CTA",
+         "content": {
+          "text": "Get started free",
+          "href": "#signup"
+         },
+         "style": {
+          "background": "#F7F5F0",
+          "foreground": "#1A1814",
+          "fontSize": 14,
+          "fontWeight": 600,
+          "borderRadius": 8,
+          "borderColor": "#E2DDD5",
+          "borderWidth": 1,
+          "padding": {
+           "top": 12,
+           "right": 20,
+           "bottom": 12,
+           "left": 20
+          },
+          "width": "fill",
+          "textAlign": "center"
+         }
+        }
+       ]
+      },
+      {
+       "id": "frame-planpro",
+       "type": "frame",
+       "name": "Pro Plan Card",
+       "style": {
+        "display": "flex",
+        "flexDirection": "column",
+        "gap": 20,
+        "background": "#2D5A3D",
+        "borderRadius": 8,
+        "padding": {
+         "top": 36,
+         "right": 36,
+         "bottom": 36,
+         "left": 36
+        },
+        "effects": []
+       },
+       "responsiveOverrides": {
+        "mobile": {
+         "padding": {
+          "top": 24,
+          "right": 20,
+          "bottom": 24,
+          "left": 20
+         }
+        }
+       },
+       "children": [
+        {
+         "id": "frame-probadgerow",
+         "type": "frame",
+         "name": "Pro Badge Row",
+         "style": {
+          "display": "flex",
+          "flexDirection": "row",
+          "justifyContent": "space-between",
+          "alignItems": "center"
+         },
+         "children": [
+          {
+           "id": "text-proplanlabel",
+           "type": "text",
+           "name": "Pro Plan Label",
+           "content": {
+            "text": "Pro"
+           },
+           "style": {
+            "fontSize": 13,
+            "fontWeight": 700,
+            "letterSpacing": 0.06,
+            "foreground": "#A8D4B4"
+           }
+          },
+          {
+           "id": "frame-popularbadge",
+           "type": "frame",
+           "name": "Popular Badge",
+           "style": {
+            "background": "#D4A843",
+            "borderRadius": 8,
+            "padding": {
+             "top": 4,
+             "right": 10,
+             "bottom": 4,
+             "left": 10
+            }
+           },
+           "children": [
+            {
+             "id": "text-popularlabel",
+             "type": "text",
+             "name": "Popular Label",
+             "content": {
+              "text": "Most popular"
+             },
+             "style": {
+              "fontSize": 11,
+              "fontWeight": 700,
+              "foreground": "#1A1814"
+             }
+            }
+           ]
+          }
+         ]
+        },
+        {
+         "id": "frame-proprice",
+         "type": "frame",
+         "name": "Pro Price",
+         "style": {
+          "display": "flex",
+          "flexDirection": "row",
+          "alignItems": "flex-end",
+          "gap": 4
+         },
+         "children": [
+          {
+           "id": "text-propriceamt",
+           "type": "text",
+           "name": "Pro Price Amount",
+           "content": {
+            "text": "$12"
+           },
+           "style": {
+            "fontFamily": "Georgia, serif",
+            "fontSize": 48,
+            "fontWeight": 700,
+            "lineHeight": 1,
+            "foreground": "#FFFFFF"
+           },
+           "responsiveOverrides": {
+            "mobile": {
+             "fontSize": 36
+            }
+           }
+          },
+          {
+           "id": "text-propriceper",
+           "type": "text",
+           "name": "Pro Price Per",
+           "content": {
+            "text": "/ month"
+           },
+           "style": {
+            "fontSize": 14,
+            "foreground": "#A8D4B4",
+            "padding": {
+             "top": 0,
+             "right": 0,
+             "bottom": 8,
+             "left": 0
+            }
+           }
+          }
+         ]
+        },
+        {
+         "id": "divider-proplandiv",
+         "type": "divider",
+         "name": "Pro Plan Divider",
+         "style": {
+          "width": "fill",
+          "borderColor": "rgba(255,255,255,0.15)",
+          "borderWidth": 1
+         }
+        },
+        {
+         "id": "frame-profeatures",
+         "type": "frame",
+         "name": "Pro Features",
+         "style": {
+          "display": "flex",
+          "flexDirection": "column",
+          "gap": 10
+         },
+         "children": [
+          {
+           "id": "text-profeat01",
+           "type": "text",
+           "name": "Pro Feature 1",
+           "content": {
+            "text": "✓  Unlimited invoices"
+           },
+           "style": {
+            "fontSize": 14,
+            "lineHeight": 1.5,
+            "foreground": "#FFFFFF"
+           }
+          },
+          {
+           "id": "text-profeat02",
+           "type": "text",
+           "name": "Pro Feature 2",
+           "content": {
+            "text": "✓  Automatic reminders"
+           },
+           "style": {
+            "fontSize": 14,
+            "lineHeight": 1.5,
+            "foreground": "#FFFFFF"
+           }
+          },
+          {
+           "id": "text-profeat03",
+           "type": "text",
+           "name": "Pro Feature 3",
+           "content": {
+            "text": "✓  Online payments (Stripe)"
+           },
+           "style": {
+            "fontSize": 14,
+            "lineHeight": 1.5,
+            "foreground": "#FFFFFF"
+           }
+          },
+          {
+           "id": "text-profeat04",
+           "type": "text",
+           "name": "Pro Feature 4",
+           "content": {
+            "text": "✓  Full branding control"
+           },
+           "style": {
+            "fontSize": 14,
+            "lineHeight": 1.5,
+            "foreground": "#FFFFFF"
+           }
+          },
+          {
+           "id": "text-profeat05",
+           "type": "text",
+           "name": "Pro Feature 5",
+           "content": {
+            "text": "✓  Tax-ready exports"
+           },
+           "style": {
+            "fontSize": 14,
+            "lineHeight": 1.5,
+            "foreground": "#FFFFFF"
+           }
+          }
+         ]
+        },
+        {
+         "id": "button-procta",
+         "type": "button",
+         "name": "Pro CTA",
+         "content": {
+          "text": "Start 14-day free trial",
+          "href": "#signup-pro"
+         },
+         "style": {
+          "background": "#FFFFFF",
+          "foreground": "#2D5A3D",
+          "fontSize": 14,
+          "fontWeight": 700,
+          "borderRadius": 8,
+          "padding": {
+           "top": 12,
+           "right": 20,
+           "bottom": 12,
+           "left": 20
+          },
+          "width": "fill",
+          "textAlign": "center"
+         }
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "id": "text-pricingnote",
+     "type": "text",
+     "name": "Pricing Note",
+     "content": {
+      "text": "No contracts. Cancel anytime. All plans include 256-bit encryption and SOC 2 compliance."
+     },
+     "style": {
+      "fontSize": 13,
+      "textAlign": "center",
+      "foreground": "#8A8578"
+     }
+    }
+   ]
+  },
+  {
+   "id": "frame-finalcta",
+   "type": "frame",
+   "name": "Final CTA",
+   "style": {
+    "display": "flex",
+    "flexDirection": "column",
+    "alignItems": "center",
+    "justifyContent": "center",
+    "width": "fill",
+    "height": 400,
+    "padding": {
+     "top": 0,
+     "right": 64,
+     "bottom": 0,
+     "left": 64
+    },
+    "gap": 24,
+    "coverImage": "https://assets.lummi.ai/assets/QmZvcNVx2NeK91cGQSueAFMSMqh8tMixRDBxxUB1vmqu3H?auto=format&w=1500&h=1500",
+    "coverPosition": "center 40%",
+    "coverScrim": "linear-gradient(to bottom, rgba(26,24,20,0.55), rgba(26,24,20,0.70))",
+    "foreground": "#FFFFFF"
+   },
+   "responsiveOverrides": {
+    "mobile": {
+     "height": 360,
+     "padding": {
+      "top": 0,
+      "right": 24,
+      "bottom": 0,
+      "left": 24
+     },
+     "gap": 16
+    }
+   },
+   "children": [
+    {
+     "id": "text-finalctaheadline",
+     "type": "text",
+     "name": "Final CTA Headline",
+     "content": {
+      "text": "Your next invoice is two minutes away."
+     },
+     "style": {
+      "fontFamily": "Georgia, serif",
+      "fontSize": 44,
+      "fontWeight": 700,
+      "lineHeight": 1.15,
+      "letterSpacing": -0.01,
+      "textAlign": "center",
+      "foreground": "#FFFFFF",
+      "maxWidth": 600
+     },
+     "responsiveOverrides": {
+      "mobile": {
+       "fontSize": 28
+      }
+     }
+    },
+    {
+     "id": "text-finalctasub",
+     "type": "text",
+     "name": "Final CTA Sub",
+     "content": {
+      "text": "Join 12,000+ freelancers who get paid on time, every time."
+     },
+     "style": {
+      "fontSize": 16,
+      "lineHeight": 1.6,
+      "textAlign": "center",
+      "foreground": "rgba(247,245,240,0.80)",
+      "maxWidth": 420
+     },
+     "responsiveOverrides": {
+      "mobile": {
+       "fontSize": 14
+      }
+     }
+    },
+    {
+     "id": "button-finalctabtn",
+     "type": "button",
+     "name": "Final CTA Button",
+     "content": {
+      "text": "Create your free account →",
+      "href": "#signup"
+     },
+     "style": {
+      "background": "#2D5A3D",
+      "foreground": "#FFFFFF",
+      "fontSize": 15,
+      "fontWeight": 700,
+      "borderRadius": 8,
+      "padding": {
+       "top": 15,
+       "right": 32,
+       "bottom": 15,
+       "left": 32
+      },
+      "effects": []
+     }
+    }
+   ]
+  },
+  {
+   "id": "frame-footer01",
+   "type": "frame",
+   "name": "Footer",
+   "style": {
+    "display": "flex",
+    "flexDirection": "row",
+    "alignItems": "center",
+    "justifyContent": "space-between",
+    "width": "fill",
+    "padding": {
+     "top": 28,
+     "right": 64,
+     "bottom": 28,
+     "left": 64
+    },
+    "background": "#1A1814",
+    "borderColor": "#2E2B26",
+    "borderWidth": 1
+   },
+   "responsiveOverrides": {
+    "mobile": {
+     "flexDirection": "column",
+     "alignItems": "flex-start",
+     "gap": 16,
+     "padding": {
+      "top": 24,
+      "right": 20,
+      "bottom": 24,
+      "left": 20
+     }
+    }
+   },
+   "children": [
+    {
+     "id": "frame-footerleft",
+     "type": "frame",
+     "name": "Footer Left",
+     "style": {
+      "display": "flex",
+      "flexDirection": "row",
+      "alignItems": "center",
+      "gap": 20
+     },
+     "children": [
+      {
+       "id": "text-footerlogo",
+       "type": "text",
+       "name": "Footer Logo",
+       "content": {
+        "text": "Billr"
+       },
+       "style": {
+        "fontFamily": "Georgia, serif",
+        "fontSize": 18,
+        "fontWeight": 700,
+        "foreground": "#F7F5F0"
+       }
+      },
+      {
+       "id": "text-footercopy",
+       "type": "text",
+       "name": "Footer Copy",
+       "content": {
+        "text": "© 2025 Billr Inc."
+       },
+       "style": {
+        "fontSize": 13,
+        "foreground": "#6B6558"
+       }
+      }
+     ]
+    },
+    {
+     "id": "frame-footerlinks",
+     "type": "frame",
+     "name": "Footer Links",
+     "style": {
+      "display": "flex",
+      "flexDirection": "row",
+      "gap": 28,
+      "alignItems": "center"
+     },
+     "children": [
+      {
+       "id": "text-footerprivacy",
+       "type": "text",
+       "name": "Footer Privacy",
+       "content": {
+        "text": "Privacy"
+       },
+       "style": {
+        "fontSize": 13,
+        "foreground": "#6B6558"
+       }
+      },
+      {
+       "id": "text-footerterms",
+       "type": "text",
+       "name": "Footer Terms",
+       "content": {
+        "text": "Terms"
+       },
+       "style": {
+        "fontSize": 13,
+        "foreground": "#6B6558"
+       }
+      },
+      {
+       "id": "text-footercontact",
+       "type": "text",
+       "name": "Footer Contact",
+       "content": {
+        "text": "Contact"
+       },
+       "style": {
+        "fontSize": 13,
+        "foreground": "#6B6558"
+       }
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

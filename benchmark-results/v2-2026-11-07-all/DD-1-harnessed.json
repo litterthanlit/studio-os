@@ -1,0 +1,2308 @@
+{
+ "id": "frame-root",
+ "type": "frame",
+ "name": "App Shell",
+ "style": {
+  "display": "flex",
+  "flexDirection": "row",
+  "width": 1440,
+  "height": 900,
+  "background": "#F4F3EF",
+  "overflow": "hidden"
+ },
+ "children": [
+  {
+   "id": "frame-sidebar",
+   "type": "frame",
+   "name": "Sidebar",
+   "style": {
+    "width": 232,
+    "height": "fill",
+    "background": "#1C2B2B",
+    "display": "flex",
+    "flexDirection": "column",
+    "gap": 4,
+    "padding": {
+     "top": 24,
+     "right": 12,
+     "bottom": 24,
+     "left": 12
+    },
+    "borderColor": "#243333",
+    "borderWidth": 1
+   },
+   "children": [
+    {
+     "id": "frame-logo",
+     "type": "frame",
+     "name": "Logo",
+     "style": {
+      "display": "flex",
+      "flexDirection": "row",
+      "alignItems": "center",
+      "gap": 10,
+      "padding": {
+       "top": 0,
+       "right": 8,
+       "bottom": 16,
+       "left": 8
+      }
+     },
+     "children": [
+      {
+       "id": "frame-logomark",
+       "type": "frame",
+       "name": "Logomark",
+       "style": {
+        "width": 32,
+        "height": 32,
+        "background": "#E8A838",
+        "borderRadius": 6,
+        "display": "flex",
+        "alignItems": "center",
+        "justifyContent": "center"
+       },
+       "children": [
+        {
+         "id": "text-logoicon",
+         "type": "text",
+         "name": "Logo Icon",
+         "content": {
+          "text": "▲"
+         },
+         "style": {
+          "fontSize": 14,
+          "fontWeight": 700,
+          "foreground": "#1C2B2B"
+         }
+        }
+       ]
+      },
+      {
+       "id": "text-productname",
+       "type": "text",
+       "name": "Product Name",
+       "content": {
+        "text": "FreightOS"
+       },
+       "style": {
+        "fontSize": 16,
+        "fontWeight": 700,
+        "foreground": "#F4F3EF",
+        "letterSpacing": 0.02
+       }
+      }
+     ]
+    },
+    {
+     "id": "frame-nav",
+     "type": "frame",
+     "name": "Nav Items",
+     "style": {
+      "display": "flex",
+      "flexDirection": "column",
+      "gap": 2,
+      "width": "fill"
+     },
+     "children": [
+      {
+       "id": "frame-nav1",
+       "type": "frame",
+       "name": "Nav: Dashboard (active)",
+       "style": {
+        "display": "flex",
+        "flexDirection": "row",
+        "alignItems": "center",
+        "gap": 10,
+        "padding": {
+         "top": 9,
+         "right": 12,
+         "bottom": 9,
+         "left": 12
+        },
+        "background": "#2E4A4A",
+        "borderRadius": 6,
+        "width": "fill"
+       },
+       "children": [
+        {
+         "id": "text-ni1i",
+         "type": "text",
+         "name": "Icon",
+         "content": {
+          "text": "⊞"
+         },
+         "style": {
+          "fontSize": 14,
+          "foreground": "#E8A838"
+         }
+        },
+        {
+         "id": "text-ni1l",
+         "type": "text",
+         "name": "Label",
+         "content": {
+          "text": "Dashboard"
+         },
+         "style": {
+          "fontSize": 13,
+          "fontWeight": 600,
+          "foreground": "#F4F3EF"
+         }
+        }
+       ]
+      },
+      {
+       "id": "frame-nav2",
+       "type": "frame",
+       "name": "Nav: Shipments",
+       "style": {
+        "display": "flex",
+        "flexDirection": "row",
+        "alignItems": "center",
+        "gap": 10,
+        "padding": {
+         "top": 9,
+         "right": 12,
+         "bottom": 9,
+         "left": 12
+        },
+        "borderRadius": 6,
+        "width": "fill"
+       },
+       "children": [
+        {
+         "id": "text-ni2i",
+         "type": "text",
+         "name": "Icon",
+         "content": {
+          "text": "⬡"
+         },
+         "style": {
+          "fontSize": 14,
+          "foreground": "#7A9A9A"
+         }
+        },
+        {
+         "id": "text-ni2l",
+         "type": "text",
+         "name": "Label",
+         "content": {
+          "text": "Shipments"
+         },
+         "style": {
+          "fontSize": 13,
+          "fontWeight": 500,
+          "foreground": "#9BBABA"
+         }
+        }
+       ]
+      },
+      {
+       "id": "frame-nav3",
+       "type": "frame",
+       "name": "Nav: Alerts",
+       "style": {
+        "display": "flex",
+        "flexDirection": "row",
+        "alignItems": "center",
+        "gap": 10,
+        "padding": {
+         "top": 9,
+         "right": 12,
+         "bottom": 9,
+         "left": 12
+        },
+        "borderRadius": 6,
+        "width": "fill"
+       },
+       "children": [
+        {
+         "id": "text-ni3i",
+         "type": "text",
+         "name": "Icon",
+         "content": {
+          "text": "◎"
+         },
+         "style": {
+          "fontSize": 14,
+          "foreground": "#7A9A9A"
+         }
+        },
+        {
+         "id": "text-ni3l",
+         "type": "text",
+         "name": "Label",
+         "content": {
+          "text": "Alerts & Notifications"
+         },
+         "style": {
+          "fontSize": 13,
+          "fontWeight": 500,
+          "foreground": "#9BBABA"
+         }
+        }
+       ]
+      },
+      {
+       "id": "frame-nav4",
+       "type": "frame",
+       "name": "Nav: Settings",
+       "style": {
+        "display": "flex",
+        "flexDirection": "row",
+        "alignItems": "center",
+        "gap": 10,
+        "padding": {
+         "top": 9,
+         "right": 12,
+         "bottom": 9,
+         "left": 12
+        },
+        "borderRadius": 6,
+        "width": "fill"
+       },
+       "children": [
+        {
+         "id": "text-ni4i",
+         "type": "text",
+         "name": "Icon",
+         "content": {
+          "text": "⚙"
+         },
+         "style": {
+          "fontSize": 14,
+          "foreground": "#7A9A9A"
+         }
+        },
+        {
+         "id": "text-ni4l",
+         "type": "text",
+         "name": "Label",
+         "content": {
+          "text": "Settings"
+         },
+         "style": {
+          "fontSize": 13,
+          "fontWeight": 500,
+          "foreground": "#9BBABA"
+         }
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "id": "frame-navbottom",
+     "type": "frame",
+     "name": "Nav Bottom",
+     "style": {
+      "display": "flex",
+      "flexDirection": "row",
+      "alignItems": "center",
+      "gap": 10,
+      "padding": {
+       "top": 9,
+       "right": 12,
+       "bottom": 9,
+       "left": 12
+      },
+      "width": "fill",
+      "flexGrow": 1
+     },
+     "children": []
+    },
+    {
+     "id": "frame-useravatar",
+     "type": "frame",
+     "name": "User Row",
+     "style": {
+      "display": "flex",
+      "flexDirection": "row",
+      "alignItems": "center",
+      "gap": 10,
+      "padding": {
+       "top": 12,
+       "right": 8,
+       "bottom": 0,
+       "left": 8
+      },
+      "borderColor": "#2E4A4A",
+      "borderWidth": 1
+     },
+     "children": [
+      {
+       "id": "frame-avatar",
+       "type": "frame",
+       "name": "Avatar",
+       "style": {
+        "width": 32,
+        "height": 32,
+        "borderRadius": 16,
+        "background": "#3D6060",
+        "display": "flex",
+        "alignItems": "center",
+        "justifyContent": "center"
+       },
+       "children": [
+        {
+         "id": "text-avini",
+         "type": "text",
+         "name": "Initials",
+         "content": {
+          "text": "MR"
+         },
+         "style": {
+          "fontSize": 11,
+          "fontWeight": 700,
+          "foreground": "#E8A838"
+         }
+        }
+       ]
+      },
+      {
+       "id": "frame-userinfo",
+       "type": "frame",
+       "name": "User Info",
+       "style": {
+        "display": "flex",
+        "flexDirection": "column",
+        "gap": 1
+       },
+       "children": [
+        {
+         "id": "text-uname",
+         "type": "text",
+         "name": "User Name",
+         "content": {
+          "text": "Marcus Reid"
+         },
+         "style": {
+          "fontSize": 12,
+          "fontWeight": 600,
+          "foreground": "#F4F3EF"
+         }
+        },
+        {
+         "id": "text-urole",
+         "type": "text",
+         "name": "User Role",
+         "content": {
+          "text": "Ops Manager"
+         },
+         "style": {
+          "fontSize": 11,
+          "foreground": "#7A9A9A"
+         }
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "frame-main",
+   "type": "frame",
+   "name": "Main Column",
+   "style": {
+    "display": "flex",
+    "flexDirection": "column",
+    "flexGrow": 1,
+    "height": "fill",
+    "overflow": "hidden"
+   },
+   "children": [
+    {
+     "id": "frame-topbar",
+     "type": "frame",
+     "name": "Top Bar",
+     "style": {
+      "display": "flex",
+      "flexDirection": "row",
+      "alignItems": "center",
+      "justifyContent": "space-between",
+      "width": "fill",
+      "height": 56,
+      "padding": {
+       "top": 0,
+       "right": 24,
+       "bottom": 0,
+       "left": 24
+      },
+      "background": "#FFFFFF",
+      "borderColor": "#E2E0D8",
+      "borderWidth": 1
+     },
+     "children": [
+      {
+       "id": "frame-pagetitle",
+       "type": "frame",
+       "name": "Page Title Group",
+       "style": {
+        "display": "flex",
+        "flexDirection": "column",
+        "gap": 1
+       },
+       "children": [
+        {
+         "id": "text-ptitle",
+         "type": "text",
+         "name": "Page Title",
+         "content": {
+          "text": "Operations Dashboard"
+         },
+         "style": {
+          "fontSize": 16,
+          "fontWeight": 700,
+          "foreground": "#1C2B2B"
+         }
+        },
+        {
+         "id": "text-pdate",
+         "type": "text",
+         "name": "Date",
+         "content": {
+          "text": "Thursday, 12 June 2025"
+         },
+         "style": {
+          "fontSize": 11,
+          "foreground": "#7A9A9A"
+         }
+        }
+       ]
+      },
+      {
+       "id": "frame-topactions",
+       "type": "frame",
+       "name": "Top Actions",
+       "style": {
+        "display": "flex",
+        "flexDirection": "row",
+        "alignItems": "center",
+        "gap": 8
+       },
+       "children": [
+        {
+         "id": "frame-datefilter",
+         "type": "frame",
+         "name": "Date Range Filter",
+         "style": {
+          "display": "flex",
+          "flexDirection": "row",
+          "alignItems": "center",
+          "gap": 6,
+          "padding": {
+           "top": 6,
+           "right": 12,
+           "bottom": 6,
+           "left": 12
+          },
+          "background": "#F4F3EF",
+          "borderColor": "#E2E0D8",
+          "borderWidth": 1,
+          "borderRadius": 6
+         },
+         "children": [
+          {
+           "id": "text-dficon",
+           "type": "text",
+           "name": "Calendar Icon",
+           "content": {
+            "text": "📅"
+           },
+           "style": {
+            "fontSize": 12
+           }
+          },
+          {
+           "id": "text-dfval",
+           "type": "text",
+           "name": "Date Value",
+           "content": {
+            "text": "Jun 1 – Jun 12, 2025"
+           },
+           "style": {
+            "fontSize": 12,
+            "fontWeight": 500,
+            "foreground": "#3D5050"
+           }
+          }
+         ]
+        },
+        {
+         "id": "btn-export",
+         "type": "button",
+         "name": "Export Button",
+         "content": {
+          "text": "Export"
+         },
+         "style": {
+          "fontSize": 13,
+          "fontWeight": 600,
+          "foreground": "#3D5050",
+          "background": "#FFFFFF",
+          "borderColor": "#C8C5BA",
+          "borderWidth": 1,
+          "borderRadius": 6,
+          "padding": {
+           "top": 7,
+           "right": 14,
+           "bottom": 7,
+           "left": 14
+          }
+         }
+        },
+        {
+         "id": "btn-newshipment",
+         "type": "button",
+         "name": "New Shipment Button",
+         "content": {
+          "text": "+ New Shipment"
+         },
+         "style": {
+          "fontSize": 13,
+          "fontWeight": 600,
+          "foreground": "#FFFFFF",
+          "background": "#E8A838",
+          "borderRadius": 6,
+          "padding": {
+           "top": 7,
+           "right": 14,
+           "bottom": 7,
+           "left": 14
+          }
+         }
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "id": "frame-body",
+     "type": "frame",
+     "name": "Body",
+     "style": {
+      "display": "flex",
+      "flexDirection": "row",
+      "flexGrow": 1,
+      "overflow": "hidden",
+      "gap": 0
+     },
+     "children": [
+      {
+       "id": "frame-content",
+       "type": "frame",
+       "name": "Content Area",
+       "style": {
+        "display": "flex",
+        "flexDirection": "column",
+        "flexGrow": 1,
+        "gap": 20,
+        "padding": {
+         "top": 24,
+         "right": 24,
+         "bottom": 24,
+         "left": 24
+        },
+        "overflow": "hidden"
+       },
+       "children": [
+        {
+         "id": "frame-kpirow",
+         "type": "frame",
+         "name": "KPI Cards Row",
+         "style": {
+          "display": "grid",
+          "gridTemplate": "repeat(4, 1fr)",
+          "gap": 16,
+          "width": "fill"
+         },
+         "children": [
+          {
+           "id": "frame-kpi1",
+           "type": "frame",
+           "name": "KPI: Total Deliveries",
+           "style": {
+            "display": "flex",
+            "flexDirection": "column",
+            "gap": 6,
+            "padding": {
+             "top": 16,
+             "right": 20,
+             "bottom": 16,
+             "left": 20
+            },
+            "background": "#FFFFFF",
+            "borderRadius": 8,
+            "borderColor": "#E2E0D8",
+            "borderWidth": 1,
+            "effects": [
+             {
+              "id": "sh-kpi1",
+              "type": "dropShadow",
+              "enabled": true,
+              "x": 0,
+              "y": 2,
+              "blur": 6,
+              "spread": 0,
+              "color": "rgba(0,0,0,0.05)"
+             }
+            ]
+           },
+           "children": [
+            {
+             "id": "text-kpi1l",
+             "type": "text",
+             "name": "Label",
+             "content": {
+              "text": "Total Deliveries"
+             },
+             "style": {
+              "fontSize": 11,
+              "fontWeight": 600,
+              "foreground": "#7A9A9A",
+              "letterSpacing": 0.08
+             }
+            },
+            {
+             "id": "text-kpi1v",
+             "type": "text",
+             "name": "Value",
+             "content": {
+              "text": "3,847"
+             },
+             "style": {
+              "fontSize": 28,
+              "fontWeight": 700,
+              "foreground": "#1C2B2B"
+             }
+            },
+            {
+             "id": "text-kpi1t",
+             "type": "text",
+             "name": "Trend",
+             "content": {
+              "text": "↑ 12% vs last period"
+             },
+             "style": {
+              "fontSize": 11,
+              "foreground": "#2E9A63"
+             }
+            }
+           ]
+          },
+          {
+           "id": "frame-kpi2",
+           "type": "frame",
+           "name": "KPI: On-Time Rate",
+           "style": {
+            "display": "flex",
+            "flexDirection": "column",
+            "gap": 6,
+            "padding": {
+             "top": 16,
+             "right": 20,
+             "bottom": 16,
+             "left": 20
+            },
+            "background": "#FFFFFF",
+            "borderRadius": 8,
+            "borderColor": "#E2E0D8",
+            "borderWidth": 1,
+            "effects": [
+             {
+              "id": "sh-kpi2",
+              "type": "dropShadow",
+              "enabled": true,
+              "x": 0,
+              "y": 2,
+              "blur": 6,
+              "spread": 0,
+              "color": "rgba(0,0,0,0.05)"
+             }
+            ]
+           },
+           "children": [
+            {
+             "id": "text-kpi2l",
+             "type": "text",
+             "name": "Label",
+             "content": {
+              "text": "On-Time Rate"
+             },
+             "style": {
+              "fontSize": 11,
+              "fontWeight": 600,
+              "foreground": "#7A9A9A",
+              "letterSpacing": 0.08
+             }
+            },
+            {
+             "id": "text-kpi2v",
+             "type": "text",
+             "name": "Value",
+             "content": {
+              "text": "91.4%"
+             },
+             "style": {
+              "fontSize": 28,
+              "fontWeight": 700,
+              "foreground": "#1C2B2B"
+             }
+            },
+            {
+             "id": "text-kpi2t",
+             "type": "text",
+             "name": "Trend",
+             "content": {
+              "text": "↓ 2.1% vs last period"
+             },
+             "style": {
+              "fontSize": 11,
+              "foreground": "#D14343"
+             }
+            }
+           ]
+          },
+          {
+           "id": "frame-kpi3",
+           "type": "frame",
+           "name": "KPI: Active Delays",
+           "style": {
+            "display": "flex",
+            "flexDirection": "column",
+            "gap": 6,
+            "padding": {
+             "top": 16,
+             "right": 20,
+             "bottom": 16,
+             "left": 20
+            },
+            "background": "#FFFFFF",
+            "borderRadius": 8,
+            "borderColor": "#E2E0D8",
+            "borderWidth": 1,
+            "effects": [
+             {
+              "id": "sh-kpi3",
+              "type": "dropShadow",
+              "enabled": true,
+              "x": 0,
+              "y": 2,
+              "blur": 6,
+              "spread": 0,
+              "color": "rgba(0,0,0,0.05)"
+             }
+            ]
+           },
+           "children": [
+            {
+             "id": "text-kpi3l",
+             "type": "text",
+             "name": "Label",
+             "content": {
+              "text": "Active Delays"
+             },
+             "style": {
+              "fontSize": 11,
+              "fontWeight": 600,
+              "foreground": "#7A9A9A",
+              "letterSpacing": 0.08
+             }
+            },
+            {
+             "id": "text-kpi3v",
+             "type": "text",
+             "name": "Value",
+             "content": {
+              "text": "38"
+             },
+             "style": {
+              "fontSize": 28,
+              "fontWeight": 700,
+              "foreground": "#D14343"
+             }
+            },
+            {
+             "id": "text-kpi3t",
+             "type": "text",
+             "name": "Trend",
+             "content": {
+              "text": "↑ 5 since yesterday"
+             },
+             "style": {
+              "fontSize": 11,
+              "foreground": "#E09B1A"
+             }
+            }
+           ]
+          },
+          {
+           "id": "frame-kpi4",
+           "type": "frame",
+           "name": "KPI: Revenue",
+           "style": {
+            "display": "flex",
+            "flexDirection": "column",
+            "gap": 6,
+            "padding": {
+             "top": 16,
+             "right": 20,
+             "bottom": 16,
+             "left": 20
+            },
+            "background": "#FFFFFF",
+            "borderRadius": 8,
+            "borderColor": "#E2E0D8",
+            "borderWidth": 1,
+            "effects": [
+             {
+              "id": "sh-kpi4",
+              "type": "dropShadow",
+              "enabled": true,
+              "x": 0,
+              "y": 2,
+              "blur": 6,
+              "spread": 0,
+              "color": "rgba(0,0,0,0.05)"
+             }
+            ]
+           },
+           "children": [
+            {
+             "id": "text-kpi4l",
+             "type": "text",
+             "name": "Label",
+             "content": {
+              "text": "Revenue (MTD)"
+             },
+             "style": {
+              "fontSize": 11,
+              "fontWeight": 600,
+              "foreground": "#7A9A9A",
+              "letterSpacing": 0.08
+             }
+            },
+            {
+             "id": "text-kpi4v",
+             "type": "text",
+             "name": "Value",
+             "content": {
+              "text": "$2.14M"
+             },
+             "style": {
+              "fontSize": 28,
+              "fontWeight": 700,
+              "foreground": "#1C2B2B"
+             }
+            },
+            {
+             "id": "text-kpi4t",
+             "type": "text",
+             "name": "Trend",
+             "content": {
+              "text": "↑ 8.3% vs last period"
+             },
+             "style": {
+              "fontSize": 11,
+              "foreground": "#2E9A63"
+             }
+            }
+           ]
+          }
+         ]
+        },
+        {
+         "id": "frame-midrow",
+         "type": "frame",
+         "name": "Mid Row",
+         "style": {
+          "display": "flex",
+          "flexDirection": "row",
+          "gap": 16,
+          "width": "fill",
+          "flexGrow": 1
+         },
+         "children": [
+          {
+           "id": "frame-mapleft",
+           "type": "frame",
+           "name": "Map Widget",
+           "style": {
+            "display": "flex",
+            "flexDirection": "column",
+            "width": 340,
+            "background": "#FFFFFF",
+            "borderRadius": 8,
+            "borderColor": "#E2E0D8",
+            "borderWidth": 1,
+            "overflow": "hidden",
+            "effects": [
+             {
+              "id": "sh-map",
+              "type": "dropShadow",
+              "enabled": true,
+              "x": 0,
+              "y": 2,
+              "blur": 6,
+              "spread": 0,
+              "color": "rgba(0,0,0,0.05)"
+             }
+            ]
+           },
+           "children": [
+            {
+             "id": "frame-maphead",
+             "type": "frame",
+             "name": "Map Header",
+             "style": {
+              "display": "flex",
+              "flexDirection": "row",
+              "alignItems": "center",
+              "justifyContent": "space-between",
+              "padding": {
+               "top": 14,
+               "right": 16,
+               "bottom": 14,
+               "left": 16
+              },
+              "borderColor": "#E2E0D8",
+              "borderWidth": 1
+             },
+             "children": [
+              {
+               "id": "text-mapttl",
+               "type": "text",
+               "name": "Map Title",
+               "content": {
+                "text": "Active Routes"
+               },
+               "style": {
+                "fontSize": 13,
+                "fontWeight": 700,
+                "foreground": "#1C2B2B"
+               }
+              },
+              {
+               "id": "text-maplive",
+               "type": "text",
+               "name": "Live Badge",
+               "content": {
+                "text": "● LIVE"
+               },
+               "style": {
+                "fontSize": 10,
+                "fontWeight": 700,
+                "foreground": "#2E9A63",
+                "letterSpacing": 0.1
+               }
+              }
+             ]
+            },
+            {
+             "id": "img-map",
+             "type": "image",
+             "name": "Route Map",
+             "content": {
+              "src": "https://www.lummi.ai/api/pro/image/0a2e2b55-4130-483c-9030-74342ebad9c7?asset=original&auto=format&w=1500&h=1500&cb=E2v9ga",
+              "alt": "Active shipment routes map"
+             },
+             "style": {
+              "width": "fill",
+              "flexGrow": 1,
+              "objectFit": "cover"
+             }
+            },
+            {
+             "id": "frame-mapfooter",
+             "type": "frame",
+             "name": "Map Footer",
+             "style": {
+              "display": "flex",
+              "flexDirection": "row",
+              "gap": 16,
+              "padding": {
+               "top": 10,
+               "right": 16,
+               "bottom": 10,
+               "left": 16
+              },
+              "borderColor": "#E2E0D8",
+              "borderWidth": 1
+             },
+             "children": [
+              {
+               "id": "frame-mf1",
+               "type": "frame",
+               "name": "Map Stat 1",
+               "style": {
+                "display": "flex",
+                "flexDirection": "column",
+                "gap": 2
+               },
+               "children": [
+                {
+                 "id": "text-mf1v",
+                 "type": "text",
+                 "name": "Value",
+                 "content": {
+                  "text": "214"
+                 },
+                 "style": {
+                  "fontSize": 16,
+                  "fontWeight": 700,
+                  "foreground": "#1C2B2B"
+                 }
+                },
+                {
+                 "id": "text-mf1l",
+                 "type": "text",
+                 "name": "Label",
+                 "content": {
+                  "text": "In Transit"
+                 },
+                 "style": {
+                  "fontSize": 10,
+                  "foreground": "#7A9A9A"
+                 }
+                }
+               ]
+              },
+              {
+               "id": "frame-mf2",
+               "type": "frame",
+               "name": "Map Stat 2",
+               "style": {
+                "display": "flex",
+                "flexDirection": "column",
+                "gap": 2
+               },
+               "children": [
+                {
+                 "id": "text-mf2v",
+                 "type": "text",
+                 "name": "Value",
+                 "content": {
+                  "text": "47"
+                 },
+                 "style": {
+                  "fontSize": 16,
+                  "fontWeight": 700,
+                  "foreground": "#1C2B2B"
+                 }
+                },
+                {
+                 "id": "text-mf2l",
+                 "type": "text",
+                 "name": "Label",
+                 "content": {
+                  "text": "Out for Delivery"
+                 },
+                 "style": {
+                  "fontSize": 10,
+                  "foreground": "#7A9A9A"
+                 }
+                }
+               ]
+              },
+              {
+               "id": "frame-mf3",
+               "type": "frame",
+               "name": "Map Stat 3",
+               "style": {
+                "display": "flex",
+                "flexDirection": "column",
+                "gap": 2
+               },
+               "children": [
+                {
+                 "id": "text-mf3v",
+                 "type": "text",
+                 "name": "Value",
+                 "content": {
+                  "text": "12"
+                 },
+                 "style": {
+                  "fontSize": 16,
+                  "fontWeight": 700,
+                  "foreground": "#D14343"
+                 }
+                },
+                {
+                 "id": "text-mf3l",
+                 "type": "text",
+                 "name": "Label",
+                 "content": {
+                  "text": "Exceptions"
+                 },
+                 "style": {
+                  "fontSize": 10,
+                  "foreground": "#7A9A9A"
+                 }
+                }
+               ]
+              }
+             ]
+            }
+           ]
+          },
+          {
+           "id": "frame-table",
+           "type": "frame",
+           "name": "Shipments Table",
+           "style": {
+            "display": "flex",
+            "flexDirection": "column",
+            "flexGrow": 1,
+            "background": "#FFFFFF",
+            "borderRadius": 8,
+            "borderColor": "#E2E0D8",
+            "borderWidth": 1,
+            "overflow": "hidden",
+            "effects": [
+             {
+              "id": "sh-tbl",
+              "type": "dropShadow",
+              "enabled": true,
+              "x": 0,
+              "y": 2,
+              "blur": 6,
+              "spread": 0,
+              "color": "rgba(0,0,0,0.05)"
+             }
+            ]
+           },
+           "children": [
+            {
+             "id": "frame-tblhead",
+             "type": "frame",
+             "name": "Table Header Bar",
+             "style": {
+              "display": "flex",
+              "flexDirection": "row",
+              "alignItems": "center",
+              "justifyContent": "space-between",
+              "padding": {
+               "top": 14,
+               "right": 16,
+               "bottom": 14,
+               "left": 16
+              },
+              "borderColor": "#E2E0D8",
+              "borderWidth": 1
+             },
+             "children": [
+              {
+               "id": "text-tblttl",
+               "type": "text",
+               "name": "Table Title",
+               "content": {
+                "text": "Recent Shipments"
+               },
+               "style": {
+                "fontSize": 13,
+                "fontWeight": 700,
+                "foreground": "#1C2B2B"
+               }
+              },
+              {
+               "id": "btn-viewall",
+               "type": "button",
+               "name": "View All Button",
+               "content": {
+                "text": "View all →"
+               },
+               "style": {
+                "fontSize": 12,
+                "fontWeight": 600,
+                "foreground": "#E8A838",
+                "background": "transparent"
+               }
+              }
+             ]
+            },
+            {
+             "id": "frame-tblcolhdr",
+             "type": "frame",
+             "name": "Column Headers",
+             "style": {
+              "display": "grid",
+              "gridTemplate": "2fr 1fr 1fr 1fr 1fr",
+              "width": "fill",
+              "padding": {
+               "top": 8,
+               "right": 16,
+               "bottom": 8,
+               "left": 16
+              },
+              "background": "#F8F7F3",
+              "borderColor": "#E2E0D8",
+              "borderWidth": 1
+             },
+             "children": [
+              {
+               "id": "text-ch1",
+               "type": "text",
+               "name": "Col: Shipment",
+               "content": {
+                "text": "SHIPMENT ID"
+               },
+               "style": {
+                "fontSize": 11,
+                "fontWeight": 600,
+                "foreground": "#7A9A9A",
+                "letterSpacing": 0.08
+               }
+              },
+              {
+               "id": "text-ch2",
+               "type": "text",
+               "name": "Col: Origin",
+               "content": {
+                "text": "ORIGIN"
+               },
+               "style": {
+                "fontSize": 11,
+                "fontWeight": 600,
+                "foreground": "#7A9A9A",
+                "letterSpacing": 0.08
+               }
+              },
+              {
+               "id": "text-ch3",
+               "type": "text",
+               "name": "Col: Destination",
+               "content": {
+                "text": "DESTINATION"
+               },
+               "style": {
+                "fontSize": 11,
+                "fontWeight": 600,
+                "foreground": "#7A9A9A",
+                "letterSpacing": 0.08
+               }
+              },
+              {
+               "id": "text-ch4",
+               "type": "text",
+               "name": "Col: ETA",
+               "content": {
+                "text": "ETA"
+               },
+               "style": {
+                "fontSize": 11,
+                "fontWeight": 600,
+                "foreground": "#7A9A9A",
+                "letterSpacing": 0.08
+               }
+              },
+              {
+               "id": "text-ch5",
+               "type": "text",
+               "name": "Col: Status",
+               "content": {
+                "text": "STATUS"
+               },
+               "style": {
+                "fontSize": 11,
+                "fontWeight": 600,
+                "foreground": "#7A9A9A",
+                "letterSpacing": 0.08
+               }
+              }
+             ]
+            },
+            {
+             "id": "frame-row1",
+             "type": "frame",
+             "name": "Row 1",
+             "style": {
+              "display": "grid",
+              "gridTemplate": "2fr 1fr 1fr 1fr 1fr",
+              "width": "fill",
+              "padding": {
+               "top": 12,
+               "right": 16,
+               "bottom": 12,
+               "left": 16
+              },
+              "borderColor": "#E2E0D8",
+              "borderWidth": 1,
+              "alignItems": "center"
+             },
+             "children": [
+              {
+               "id": "text-r1id",
+               "type": "text",
+               "name": "ID",
+               "content": {
+                "text": "SHP-20481"
+               },
+               "style": {
+                "fontSize": 13,
+                "fontWeight": 600,
+                "foreground": "#1C2B2B"
+               }
+              },
+              {
+               "id": "text-r1or",
+               "type": "text",
+               "name": "Origin",
+               "content": {
+                "text": "Chicago, IL"
+               },
+               "style": {
+                "fontSize": 12,
+                "foreground": "#3D5050"
+               }
+              },
+              {
+               "id": "text-r1de",
+               "type": "text",
+               "name": "Destination",
+               "content": {
+                "text": "Atlanta, GA"
+               },
+               "style": {
+                "fontSize": 12,
+                "foreground": "#3D5050"
+               }
+              },
+              {
+               "id": "text-r1et",
+               "type": "text",
+               "name": "ETA",
+               "content": {
+                "text": "Jun 13"
+               },
+               "style": {
+                "fontSize": 12,
+                "foreground": "#3D5050"
+               }
+              },
+              {
+               "id": "frame-r1st",
+               "type": "frame",
+               "name": "Status: success · Delivered",
+               "style": {
+                "background": "#E6F5EE",
+                "borderRadius": 4,
+                "padding": {
+                 "top": 3,
+                 "right": 8,
+                 "bottom": 3,
+                 "left": 8
+                },
+                "display": "flex",
+                "alignItems": "center"
+               },
+               "children": [
+                {
+                 "id": "text-r1stl",
+                 "type": "text",
+                 "name": "Badge Label",
+                 "content": {
+                  "text": "Delivered"
+                 },
+                 "style": {
+                  "fontSize": 11,
+                  "fontWeight": 600,
+                  "foreground": "#2E9A63"
+                 }
+                }
+               ]
+              }
+             ]
+            },
+            {
+             "id": "frame-row2",
+             "type": "frame",
+             "name": "Row 2",
+             "style": {
+              "display": "grid",
+              "gridTemplate": "2fr 1fr 1fr 1fr 1fr",
+              "width": "fill",
+              "padding": {
+               "top": 12,
+               "right": 16,
+               "bottom": 12,
+               "left": 16
+              },
+              "borderColor": "#E2E0D8",
+              "borderWidth": 1,
+              "alignItems": "center"
+             },
+             "children": [
+              {
+               "id": "text-r2id",
+               "type": "text",
+               "name": "ID",
+               "content": {
+                "text": "SHP-20480"
+               },
+               "style": {
+                "fontSize": 13,
+                "fontWeight": 600,
+                "foreground": "#1C2B2B"
+               }
+              },
+              {
+               "id": "text-r2or",
+               "type": "text",
+               "name": "Origin",
+               "content": {
+                "text": "Dallas, TX"
+               },
+               "style": {
+                "fontSize": 12,
+                "foreground": "#3D5050"
+               }
+              },
+              {
+               "id": "text-r2de",
+               "type": "text",
+               "name": "Destination",
+               "content": {
+                "text": "Phoenix, AZ"
+               },
+               "style": {
+                "fontSize": 12,
+                "foreground": "#3D5050"
+               }
+              },
+              {
+               "id": "text-r2et",
+               "type": "text",
+               "name": "ETA",
+               "content": {
+                "text": "Jun 14"
+               },
+               "style": {
+                "fontSize": 12,
+                "foreground": "#3D5050"
+               }
+              },
+              {
+               "id": "frame-r2st",
+               "type": "frame",
+               "name": "Status: info · In Transit",
+               "style": {
+                "background": "#EAF0FB",
+                "borderRadius": 4,
+                "padding": {
+                 "top": 3,
+                 "right": 8,
+                 "bottom": 3,
+                 "left": 8
+                },
+                "display": "flex",
+                "alignItems": "center"
+               },
+               "children": [
+                {
+                 "id": "text-r2stl",
+                 "type": "text",
+                 "name": "Badge Label",
+                 "content": {
+                  "text": "In Transit"
+                 },
+                 "style": {
+                  "fontSize": 11,
+                  "fontWeight": 600,
+                  "foreground": "#3A72C8"
+                 }
+                }
+               ]
+              }
+             ]
+            },
+            {
+             "id": "frame-row3",
+             "type": "frame",
+             "name": "Row 3",
+             "style": {
+              "display": "grid",
+              "gridTemplate": "2fr 1fr 1fr 1fr 1fr",
+              "width": "fill",
+              "padding": {
+               "top": 12,
+               "right": 16,
+               "bottom": 12,
+               "left": 16
+              },
+              "borderColor": "#E2E0D8",
+              "borderWidth": 1,
+              "alignItems": "center"
+             },
+             "children": [
+              {
+               "id": "text-r3id",
+               "type": "text",
+               "name": "ID",
+               "content": {
+                "text": "SHP-20479"
+               },
+               "style": {
+                "fontSize": 13,
+                "fontWeight": 600,
+                "foreground": "#1C2B2B"
+               }
+              },
+              {
+               "id": "text-r3or",
+               "type": "text",
+               "name": "Origin",
+               "content": {
+                "text": "Seattle, WA"
+               },
+               "style": {
+                "fontSize": 12,
+                "foreground": "#3D5050"
+               }
+              },
+              {
+               "id": "text-r3de",
+               "type": "text",
+               "name": "Destination",
+               "content": {
+                "text": "Denver, CO"
+               },
+               "style": {
+                "fontSize": 12,
+                "foreground": "#3D5050"
+               }
+              },
+              {
+               "id": "text-r3et",
+               "type": "text",
+               "name": "ETA",
+               "content": {
+                "text": "Jun 12"
+               },
+               "style": {
+                "fontSize": 12,
+                "foreground": "#D14343"
+               }
+              },
+              {
+               "id": "frame-r3st",
+               "type": "frame",
+               "name": "Status: danger · Delayed",
+               "style": {
+                "background": "#FBEAEA",
+                "borderRadius": 4,
+                "padding": {
+                 "top": 3,
+                 "right": 8,
+                 "bottom": 3,
+                 "left": 8
+                },
+                "display": "flex",
+                "alignItems": "center"
+               },
+               "children": [
+                {
+                 "id": "text-r3stl",
+                 "type": "text",
+                 "name": "Badge Label",
+                 "content": {
+                  "text": "Delayed"
+                 },
+                 "style": {
+                  "fontSize": 11,
+                  "fontWeight": 600,
+                  "foreground": "#D14343"
+                 }
+                }
+               ]
+              }
+             ]
+            },
+            {
+             "id": "frame-row4",
+             "type": "frame",
+             "name": "Row 4",
+             "style": {
+              "display": "grid",
+              "gridTemplate": "2fr 1fr 1fr 1fr 1fr",
+              "width": "fill",
+              "padding": {
+               "top": 12,
+               "right": 16,
+               "bottom": 12,
+               "left": 16
+              },
+              "borderColor": "#E2E0D8",
+              "borderWidth": 1,
+              "alignItems": "center"
+             },
+             "children": [
+              {
+               "id": "text-r4id",
+               "type": "text",
+               "name": "ID",
+               "content": {
+                "text": "SHP-20478"
+               },
+               "style": {
+                "fontSize": 13,
+                "fontWeight": 600,
+                "foreground": "#1C2B2B"
+               }
+              },
+              {
+               "id": "text-r4or",
+               "type": "text",
+               "name": "Origin",
+               "content": {
+                "text": "Miami, FL"
+               },
+               "style": {
+                "fontSize": 12,
+                "foreground": "#3D5050"
+               }
+              },
+              {
+               "id": "text-r4de",
+               "type": "text",
+               "name": "Destination",
+               "content": {
+                "text": "New York, NY"
+               },
+               "style": {
+                "fontSize": 12,
+                "foreground": "#3D5050"
+               }
+              },
+              {
+               "id": "text-r4et",
+               "type": "text",
+               "name": "ETA",
+               "content": {
+                "text": "Jun 15"
+               },
+               "style": {
+                "fontSize": 12,
+                "foreground": "#3D5050"
+               }
+              },
+              {
+               "id": "frame-r4st",
+               "type": "frame",
+               "name": "Status: warning · Pending",
+               "style": {
+                "background": "#FDF3E0",
+                "borderRadius": 4,
+                "padding": {
+                 "top": 3,
+                 "right": 8,
+                 "bottom": 3,
+                 "left": 8
+                },
+                "display": "flex",
+                "alignItems": "center"
+               },
+               "children": [
+                {
+                 "id": "text-r4stl",
+                 "type": "text",
+                 "name": "Badge Label",
+                 "content": {
+                  "text": "Pending"
+                 },
+                 "style": {
+                  "fontSize": 11,
+                  "fontWeight": 600,
+                  "foreground": "#E09B1A"
+                 }
+                }
+               ]
+              }
+             ]
+            },
+            {
+             "id": "frame-row5",
+             "type": "frame",
+             "name": "Row 5",
+             "style": {
+              "display": "grid",
+              "gridTemplate": "2fr 1fr 1fr 1fr 1fr",
+              "width": "fill",
+              "padding": {
+               "top": 12,
+               "right": 16,
+               "bottom": 12,
+               "left": 16
+              },
+              "borderColor": "#E2E0D8",
+              "borderWidth": 1,
+              "alignItems": "center"
+             },
+             "children": [
+              {
+               "id": "text-r5id",
+               "type": "text",
+               "name": "ID",
+               "content": {
+                "text": "SHP-20477"
+               },
+               "style": {
+                "fontSize": 13,
+                "fontWeight": 600,
+                "foreground": "#1C2B2B"
+               }
+              },
+              {
+               "id": "text-r5or",
+               "type": "text",
+               "name": "Origin",
+               "content": {
+                "text": "Portland, OR"
+               },
+               "style": {
+                "fontSize": 12,
+                "foreground": "#3D5050"
+               }
+              },
+              {
+               "id": "text-r5de",
+               "type": "text",
+               "name": "Destination",
+               "content": {
+                "text": "Las Vegas, NV"
+               },
+               "style": {
+                "fontSize": 12,
+                "foreground": "#3D5050"
+               }
+              },
+              {
+               "id": "text-r5et",
+               "type": "text",
+               "name": "ETA",
+               "content": {
+                "text": "Jun 13"
+               },
+               "style": {
+                "fontSize": 12,
+                "foreground": "#3D5050"
+               }
+              },
+              {
+               "id": "frame-r5st",
+               "type": "frame",
+               "name": "Status: success · Delivered",
+               "style": {
+                "background": "#E6F5EE",
+                "borderRadius": 4,
+                "padding": {
+                 "top": 3,
+                 "right": 8,
+                 "bottom": 3,
+                 "left": 8
+                },
+                "display": "flex",
+                "alignItems": "center"
+               },
+               "children": [
+                {
+                 "id": "text-r5stl",
+                 "type": "text",
+                 "name": "Badge Label",
+                 "content": {
+                  "text": "Delivered"
+                 },
+                 "style": {
+                  "fontSize": 11,
+                  "fontWeight": 600,
+                  "foreground": "#2E9A63"
+                 }
+                }
+               ]
+              }
+             ]
+            }
+           ]
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "id": "frame-alertspanel",
+       "type": "frame",
+       "name": "Alerts Sidebar Panel",
+       "style": {
+        "display": "flex",
+        "flexDirection": "column",
+        "width": 280,
+        "height": "fill",
+        "background": "#FFFFFF",
+        "borderColor": "#E2E0D8",
+        "borderWidth": 1,
+        "overflow": "hidden"
+       },
+       "children": [
+        {
+         "id": "frame-alertshdr",
+         "type": "frame",
+         "name": "Alerts Header",
+         "style": {
+          "display": "flex",
+          "flexDirection": "row",
+          "alignItems": "center",
+          "justifyContent": "space-between",
+          "padding": {
+           "top": 16,
+           "right": 16,
+           "bottom": 16,
+           "left": 16
+          },
+          "borderColor": "#E2E0D8",
+          "borderWidth": 1
+         },
+         "children": [
+          {
+           "id": "text-alertstitle",
+           "type": "text",
+           "name": "Alerts Title",
+           "content": {
+            "text": "Alerts"
+           },
+           "style": {
+            "fontSize": 13,
+            "fontWeight": 700,
+            "foreground": "#1C2B2B"
+           }
+          },
+          {
+           "id": "frame-alertsbadge",
+           "type": "frame",
+           "name": "Status: danger · Count",
+           "style": {
+            "background": "#D14343",
+            "borderRadius": 10,
+            "padding": {
+             "top": 2,
+             "right": 7,
+             "bottom": 2,
+             "left": 7
+            },
+            "display": "flex",
+            "alignItems": "center"
+           },
+           "children": [
+            {
+             "id": "text-alertscount",
+             "type": "text",
+             "name": "Count",
+             "content": {
+              "text": "7"
+             },
+             "style": {
+              "fontSize": 11,
+              "fontWeight": 700,
+              "foreground": "#FFFFFF"
+             }
+            }
+           ]
+          }
+         ]
+        },
+        {
+         "id": "frame-alertslist",
+         "type": "frame",
+         "name": "Alerts List",
+         "style": {
+          "display": "flex",
+          "flexDirection": "column",
+          "flexGrow": 1,
+          "overflow": "hidden"
+         },
+         "children": [
+          {
+           "id": "frame-alert1",
+           "type": "frame",
+           "name": "Status: danger · Customs Hold",
+           "style": {
+            "display": "flex",
+            "flexDirection": "column",
+            "gap": 4,
+            "padding": {
+             "top": 12,
+             "right": 16,
+             "bottom": 12,
+             "left": 16
+            },
+            "borderColor": "#E2E0D8",
+            "borderWidth": 1,
+            "background": "#FFFAF8"
+           },
+           "children": [
+            {
+             "id": "frame-a1top",
+             "type": "frame",
+             "name": "Alert 1 Top",
+             "style": {
+              "display": "flex",
+              "flexDirection": "row",
+              "alignItems": "center",
+              "justifyContent": "space-between"
+             },
+             "children": [
+              {
+               "id": "text-a1tag",
+               "type": "text",
+               "name": "Tag",
+               "content": {
+                "text": "⚠ Customs Hold"
+               },
+               "style": {
+                "fontSize": 11,
+                "fontWeight": 700,
+                "foreground": "#D14343"
+               }
+              },
+              {
+               "id": "text-a1time",
+               "type": "text",
+               "name": "Time",
+               "content": {
+                "text": "14 min ago"
+               },
+               "style": {
+                "fontSize": 10,
+                "foreground": "#7A9A9A"
+               }
+              }
+             ]
+            },
+            {
+             "id": "text-a1msg",
+             "type": "text",
+             "name": "Message",
+             "content": {
+              "text": "SHP-20476 held at LAX customs. Documentation required."
+             },
+             "style": {
+              "fontSize": 12,
+              "foreground": "#3D5050",
+              "lineHeight": 1.5
+             }
+            },
+            {
+             "id": "btn-a1act",
+             "type": "button",
+             "name": "Resolve Button",
+             "content": {
+              "text": "Resolve →"
+             },
+             "style": {
+              "fontSize": 11,
+              "fontWeight": 600,
+              "foreground": "#D14343",
+              "background": "transparent"
+             }
+            }
+           ]
+          },
+          {
+           "id": "frame-alert2",
+           "type": "frame",
+           "name": "Status: warning · Weather Delay",
+           "style": {
+            "display": "flex",
+            "flexDirection": "column",
+            "gap": 4,
+            "padding": {
+             "top": 12,
+             "right": 16,
+             "bottom": 12,
+             "left": 16
+            },
+            "borderColor": "#E2E0D8",
+            "borderWidth": 1
+           },
+           "children": [
+            {
+             "id": "frame-a2top",
+             "type": "frame",
+             "name": "Alert 2 Top",
+             "style": {
+              "display": "flex",
+              "flexDirection": "row",
+              "alignItems": "center",
+              "justifyContent": "space-between"
+             },
+             "children": [
+              {
+               "id": "text-a2tag",
+               "type": "text",
+               "name": "Tag",
+               "content": {
+                "text": "◈ Weather Delay"
+               },
+               "style": {
+                "fontSize": 11,
+                "fontWeight": 700,
+                "foreground": "#E09B1A"
+               }
+              },
+              {
+               "id": "text-a2time",
+               "type": "text",
+               "name": "Time",
+               "content": {
+                "text": "1 hr ago"
+               },
+               "style": {
+                "fontSize": 10,
+                "foreground": "#7A9A9A"
+               }
+              }
+             ]
+            },
+            {
+             "id": "text-a2msg",
+             "type": "text",
+             "name": "Message",
+             "content": {
+              "text": "Storm system affecting I-70 corridor. 6 shipments impacted."
+             },
+             "style": {
+              "fontSize": 12,
+              "foreground": "#3D5050",
+              "lineHeight": 1.5
+             }
+            },
+            {
+             "id": "btn-a2act",
+             "type": "button",
+             "name": "View Routes Button",
+             "content": {
+              "text": "View routes →"
+             },
+             "style": {
+              "fontSize": 11,
+              "fontWeight": 600,
+              "foreground": "#E09B1A",
+              "background": "transparent"
+             }
+            }
+           ]
+          },
+          {
+           "id": "frame-alert3",
+           "type": "frame",
+           "name": "Status: warning · Driver ETA",
+           "style": {
+            "display": "flex",
+            "flexDirection": "column",
+            "gap": 4,
+            "padding": {
+             "top": 12,
+             "right": 16,
+             "bottom": 12,
+             "left": 16
+            },
+            "borderColor": "#E2E0D8",
+            "borderWidth": 1
+           },
+           "children": [
+            {
+             "id": "frame-a3top",
+             "type": "frame",
+             "name": "Alert 3 Top",
+             "style": {
+              "display": "flex",
+              "flexDirection": "row",
+              "alignItems": "center",
+              "justifyContent": "space-between"
+             },
+             "children": [
+              {
+               "id": "text-a3tag",
+               "type": "text",
+               "name": "Tag",
+               "content": {
+                "text": "◈ ETA Variance"
+               },
+               "style": {
+                "fontSize": 11,
+                "fontWeight": 700,
+                "foreground": "#E09B1A"
+               }
+              },
+              {
+               "id": "text-a3time",
+               "type": "text",
+               "name": "Time",
+               "content": {
+                "text": "2 hr ago"
+               },
+               "style": {
+                "fontSize": 10,
+                "foreground": "#7A9A9A"
+               }
+              }
+             ]
+            },
+            {
+             "id": "text-a3msg",
+             "type": "text",
+             "name": "Message",
+             "content": {
+              "text": "SHP-20479 running 4 hrs behind schedule. Notify recipient?"
+             },
+             "style": {
+              "fontSize": 12,
+              "foreground": "#3D5050",
+              "lineHeight": 1.5
+             }
+            },
+            {
+             "id": "btn-a3act",
+             "type": "button",
+             "name": "Notify Button",
+             "content": {
+              "text": "Send notification →"
+             },
+             "style": {
+              "fontSize": 11,
+              "fontWeight": 600,
+              "foreground": "#E09B1A",
+              "background": "transparent"
+             }
+            }
+           ]
+          },
+          {
+           "id": "frame-alert4",
+           "type": "frame",
+           "name": "Status: info · Carrier Update",
+           "style": {
+            "display": "flex",
+            "flexDirection": "column",
+            "gap": 4,
+            "padding": {
+             "top": 12,
+             "right": 16,
+             "bottom": 12,
+             "left": 16
+            },
+            "borderColor": "#E2E0D8",
+            "borderWidth": 1
+           },
+           "children": [
+            {
+             "id": "frame-a4top",
+             "type": "frame",
+             "name": "Alert 4 Top",
+             "style": {
+              "display": "flex",
+              "flexDirection": "row",
+              "alignItems": "center",
+              "justifyContent": "space-between"
+             },
+             "children": [
+              {
+               "id": "text-a4tag",
+               "type": "text",
+               "name": "Tag",
+               "content": {
+                "text": "ℹ Carrier Update"
+               },
+               "style": {
+                "fontSize": 11,
+                "fontWeight": 700,
+                "foreground": "#3A72C8"
+               }
+              },
+              {
+               "id": "text-a4time",
+               "type": "text",
+               "name": "Time",
+               "content": {
+                "text": "3 hr ago"
+               },
+               "style": {
+                "fontSize": 10,
+                "foreground": "#7A9A9A"
+               }
+              }
+             ]
+            },
+            {
+             "id": "text-a4msg",
+             "type": "text",
+             "name": "Message",
+             "content": {
+              "text": "FastFreight updated rate schedule effective Jun 15."
+             },
+             "style": {
+              "fontSize": 12,
+              "foreground": "#3D5050",
+              "lineHeight": 1.5
+             }
+            },
+            {
+             "id": "btn-a4act",
+             "type": "button",
+             "name": "Review Button",
+             "content": {
+              "text": "Review →"
+             },
+             "style": {
+              "fontSize": 11,
+              "fontWeight": 600,
+              "foreground": "#3A72C8",
+              "background": "transparent"
+             }
+            }
+           ]
+          },
+          {
+           "id": "frame-alertsfooter",
+           "type": "frame",
+           "name": "Alerts Footer",
+           "style": {
+            "padding": {
+             "top": 12,
+             "right": 16,
+             "bottom": 12,
+             "left": 16
+            },
+            "borderColor": "#E2E0D8",
+            "borderWidth": 1,
+            "display": "flex",
+            "alignItems": "center",
+            "justifyContent": "center"
+           },
+           "children": [
+            {
+             "id": "btn-viewalerts",
+             "type": "button",
+             "name": "View All Alerts",
+             "content": {
+              "text": "View all 7 alerts →"
+             },
+             "style": {
+              "fontSize": 12,
+              "fontWeight": 600,
+              "foreground": "#7A9A9A",
+              "background": "transparent"
+             }
+            }
+           ]
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

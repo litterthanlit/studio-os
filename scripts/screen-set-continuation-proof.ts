@@ -26,6 +26,7 @@ import { createMemoryRunStore, type RunRecord } from "../lib/engine/run-store";
 import { ENGINE_STEPS, type EngineDeps, type EngineInput } from "../lib/engine/types";
 import { emptyBodyReason } from "../lib/verify/empty-body";
 import { retryNoteFor } from "../lib/canvas/generate-screen-set-core";
+import { tryRecoverTruncatedJSON } from "../lib/canvas/generate-design-core";
 import { runChecks } from "../lib/verify/scan";
 import type { DesignNode } from "../lib/canvas/design-node";
 
@@ -78,22 +79,22 @@ function screenTree(name: string, withBody: boolean): DesignNode {
   };
 }
 
-type Behaviour = "ok" | "empty-then-ok" | "always-invalid";
+type Behaviour = "ok" | "empty-then-ok" | "always-invalid" | "cut-then-ok" | "always-cut";
 const calls: string[] = [];
 let behaviour: Record<string, Behaviour> = {};
-/** Answers for single-page base calls, in order (the last one repeats). */
-let singlePageReplies: string[] | null = null;
+/** Answers for single-page base calls, in order (the last one repeats). `{ cut }` ends at the token cap. */
+let singlePageReplies: Array<string | { cut: string }> | null = null;
 const singlePageRetryNotes: string[] = [];
 const attemptsByScreen = new Map<string, number>();
 
-function anthropicMessage(text: string) {
+function anthropicMessage(text: string, stopReason = "end_turn") {
   return {
     id: `msg_${calls.length}`,
     type: "message",
     role: "assistant",
     model: "claude-proof",
     content: [{ type: "text", text }],
-    stop_reason: "end_turn",
+    stop_reason: stopReason,
     stop_sequence: null,
     usage: { input_tokens: 10, output_tokens: 10 },
   };
@@ -106,6 +107,7 @@ globalThis.fetch = (async (input: any, init?: any) => {
   const body = JSON.parse(String(init?.body ?? "{}"));
   const text = JSON.stringify(body.messages ?? body);
   let reply: string;
+  let stopReason = "end_turn";
   if (text.includes("planning a multi-screen app UI flow")) {
     calls.push("plan");
     reply = JSON.stringify(PLAN);
@@ -113,7 +115,12 @@ globalThis.fetch = (async (input: any, init?: any) => {
     calls.push("single-page");
     const note = text.match(/Your previous answer[^"]{0,200}/)?.[0];
     if (note) singlePageRetryNotes.push(note);
-    reply = singlePageReplies.length > 1 ? singlePageReplies.shift()! : singlePageReplies[0]!;
+    const next = singlePageReplies.length > 1 ? singlePageReplies.shift()! : singlePageReplies[0]!;
+    if (typeof next === "string") reply = next;
+    else {
+      reply = next.cut;
+      stopReason = "max_tokens";
+    }
   } else if (!/Generate ONLY the complete DesignNode tree for/.test(text)) {
     // The intent classifier: an unparseable answer makes it fall back to its heuristic.
     calls.push("other");
@@ -123,13 +130,18 @@ globalThis.fetch = (async (input: any, init?: any) => {
     const name = match?.[1] ?? "unknown";
     const attempt = (attemptsByScreen.get(name) ?? 0) + 1;
     attemptsByScreen.set(name, attempt);
-    calls.push(`screen:${name}:${attempt}${text.includes("A previous attempt at this screen was rejected") ? ":retry-note" : ""}`);
+    calls.push(`screen:${name}:${attempt}${text.includes("A previous attempt at this screen was rejected") ? ":retry-note" : ""}${text.includes("ran past the output limit") ? ":cut-note" : ""}`);
     if (!text.includes("tables and lists show 5-8 representative rows")) calls.push(`screen:${name}:no-row-cap`);
     const mode = behaviour[name] ?? "ok";
     if (mode === "always-invalid") reply = "{\"not\":\"a tree\"}";
+    else if (mode === "always-cut" || (mode === "cut-then-ok" && attempt === 1)) {
+      // Cut at the token cap after the body's last complete child.
+      reply = JSON.stringify(screenTree(name, true)).replace(/\]\}\]\}$/, "");
+      stopReason = "max_tokens";
+    }
     else reply = JSON.stringify(screenTree(name, !(mode === "empty-then-ok" && attempt === 1)));
   }
-  return new Response(JSON.stringify(anthropicMessage(reply)), { status: 200, headers: { "content-type": "application/json" } });
+  return new Response(JSON.stringify(anthropicMessage(reply, stopReason)), { status: 200, headers: { "content-type": "application/json" } });
 }) as typeof fetch;
 
 function overrides(): Partial<EngineDeps> {
@@ -227,6 +239,17 @@ async function testWithoutContinuation() {
   assert.equal(outcome.status, "complete", "agents (no continuation) still finish the set in one call");
   assert.equal(calls.filter((c) => c.startsWith("screen:")).length, 3);
   console.log("[proof] 4. without a continuation the set finishes in one invocation");
+
+  // A screen cut at the token cap is retried compact; on its last attempt it keeps what it finished.
+  reset({ Cart: "cut-then-ok", Payment: "always-cut" });
+  const cutStore = createMemoryRunStore(new Map());
+  const cutDeps = createEngineDeps({ auth: {}, projectId: input.projectId, store: cutStore, overrides: overrides() });
+  const cutRunId = await cutStore.create({ projectId: input.projectId, kind: "screen-set", input: input as any, stepKeys: [...ENGINE_STEPS] });
+  const cutOutcome = await executePipeline({ runId: cutRunId, input, deps: cutDeps });
+  assert.equal(cutOutcome.status, "complete", `cut-off screens still complete the set (${(await cutStore.get(cutRunId))?.error ?? ""})`);
+  assert.ok(calls.includes("screen:Cart:2:cut-note") && calls.includes("screen:Payment:2:cut-note"), `cut-off screens are retried compact (${calls.filter((c) => c.startsWith("screen:")).join(", ")})`);
+  assert.ok(!calls.some((c) => c.startsWith("screen:Payment:3")), "the last attempt keeps the recovered tree");
+  console.log("[proof] 4b. a screen cut at the token cap is retried compact; its last attempt keeps the sections it finished");
 }
 
 async function testVerifyRejectsEmptyBody() {
@@ -311,9 +334,46 @@ async function testSinglePageBaseRetry() {
   assert.ok(calls.filter((c) => c === "single-page").length >= 2);
   assert.ok(singlePageRetryNotes.some((note) => /rejected: Empty body/.test(note)), "the retry says why");
   console.log("[proof] 8b. single page: a header-over-empty-body answer (CC-1) is retried with the reason");
+
+  // The CC-1 tree the three-arm benchmark shipped: a header and a checkout progress bar, nothing else.
+  const step = (n: number, label: string) => ({ id: `step-${n}`, type: "frame", name: `Step ${n}`, children: [{ id: `dot-${n}`, type: "frame", name: `Step ${n} Dot`, children: [{ id: `num-${n}`, type: "text", name: `Step ${n} Number`, content: { text: String(n) } }] }, { id: `label-${n}`, type: "text", name: `Step ${n} Label`, content: { text: label } }] });
+  const progressOnly = {
+    id: "root-cc1",
+    type: "frame",
+    name: "Checkout Page Root",
+    children: [
+      { id: "nav-cc1", type: "frame", name: "Nav Bar", children: [{ id: "logo-cc1", type: "text", name: "Logo", content: { text: "GROVE & GRIND" } }, { id: "secure-cc1", type: "text", name: "Step Indicator", content: { text: "Secure Checkout" } }] },
+      { id: "progress-cc1", type: "frame", name: "Progress Bar", children: [step(1, "Cart"), step(2, "Shipping"), step(3, "Payment")] },
+    ],
+  } as unknown as DesignNode;
+  assert.ok(emptyBodyReason(progressOnly), "a header over a progress bar is an empty body");
+
+  // A first answer cut at the token cap is retried compact, even when what it finished has a body.
+  reset({});
+  const full = screenTree("Checkout", true) as { children: unknown[] };
+  const cutAfterHeader = JSON.stringify({ ...full, children: [full.children[0], { ...(full.children[1] as object), name: "Order Summary" }] }).replace(/\]\}$/, "");
+  singlePageReplies = [{ cut: cutAfterHeader }, JSON.stringify(screenTree("Checkout", true))];
+  const third = await generateV6DesignVariants({ prompt: "A checkout page for a coffee shop", tokens: defaultDesignTokens(), siteName: "Grounds", referenceUrls: [], fidelityMode: "balanced", deadlineAtMs: Date.now() + 270_000 } as any);
+  assert.ok(third.ok && (third as any).v6Debug?.baseRetried === true, "a cut-off first answer is retried");
+  assert.ok(singlePageRetryNotes.some((note) => /ran past the output limit/.test(note)), "told to be compact");
+
+  // The retry fails: the sections the first answer finished still ship.
+  reset({});
+  singlePageReplies = [{ cut: cutAfterHeader }, "{\"id\": \"root\", oops"];
+  const fourth = await generateV6DesignVariants({ prompt: "A checkout page for a coffee shop", tokens: defaultDesignTokens(), siteName: "Grounds", referenceUrls: [], fidelityMode: "balanced", deadlineAtMs: Date.now() + 270_000 } as any);
+  singlePageReplies = null;
+  const kept = fourth.ok ? (fourth.variants?.[0]?.pageTree as DesignNode | undefined) : undefined;
+  assert.ok(kept && JSON.stringify(kept).includes("Order Summary"), `a failed retry keeps the recovered sections (${fourth.ok ? "" : fourth.v6Failure?.message})`);
+  console.log("[proof] 8c. single page: a progress-bar-only page (CC-1) is empty; a cut-off answer is retried compact, its sections kept if the retry fails");
 }
 
 function testTruncationRetry() {
+  // The repair keeps everything up to the last complete value; the old one assumed a cut inside a string.
+  const pretty = JSON.stringify(screenTree("Members", true), null, 2);
+  for (const fraction of [0.4, 0.6, 0.8, 0.95]) {
+    const recovered = tryRecoverTruncatedJSON(pretty.slice(0, Math.floor(pretty.length * fraction)));
+    assert.ok(recovered && (JSON.parse(recovered) as { id: string }).id === "root-Members", `a pretty tree cut at ${fraction} is repaired`);
+  }
   assert.match(retryNoteFor("Truncated and recovery failed"), /ran past the output limit[\s\S]*at most 5 rows/, "a cut-off tree is retried compact");
   assert.match(retryNoteFor("invalid tree (no root)"), /was rejected: invalid tree/);
   assert.equal(retryNoteFor(undefined), "");

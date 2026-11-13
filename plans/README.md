@@ -31,6 +31,8 @@ not run. Every plan starts by establishing that baseline.
 | [011](011-measured-type-and-grid-in-css-pixels.md) | Measured type sizes and grid spacing reach the prompt in CSS pixels | P1 | M | integration branch merged | TODO |
 | [012](012-unowned-measurements-reach-the-prompt.md) | Unowned measurements reach the generator as soft hints | P1 | M | 011 | TODO |
 | [013](013-lasso-regions-are-measured-and-used.md) | Lasso regions are measured and decide what a reference contributes | P1 | M | 009, 011, 012 | TODO |
+| [014](014-entry-docs-match-the-code.md) | CLAUDE.md, AGENTS.md, SESSION.md and the plugin skill match the code | P1 | S | none | TODO |
+| [015](015-master-plan-agent-fluency-before-m3.md) | The master plan has an agent-fluency milestone (M2A) ahead of M3 | P1 | S | 014 | TODO |
 
 Status values: TODO | IN PROGRESS | DONE | BLOCKED (with one-line reason) | REJECTED (with one-line rationale)
 
@@ -52,11 +54,17 @@ second, deeper audit pass.
 - **008, 009 and 010 can run on `main` today**, in any order. The files they
   edit are the same on `main` and on the pending integration branch, apart
   from `lib/engine/client.ts`, where plan 010 adds one optional field.
-- **011, 012 and 013 wait for the integration branch**
-  (`claude/m2-verify-harness-fixes-uwgm2v`, `ac4cb16`) to merge. That branch
-  rewrites parts of `lib/intent/brief.ts` and `lib/taste/compile.ts`, and
-  these plans are written against its version. Each starts with a
-  content-based precondition, so running one too early stops at once.
+- **011, 012 and 013 wait for pull request #40** (harness fix 3, "the brief
+  wins tone conflicts"). It rewrites parts of `lib/intent/brief.ts` and
+  `lib/taste/compile.ts`, and these plans are written against that version,
+  as it appears on the branch `claude/m2-verify-harness-fixes-uwgm2v` at
+  `ac4cb16`. Each starts with a content-based precondition, so running one
+  too early stops at once. On 2026-11-14, #40 was open and held back. If it
+  is closed without merging, the three plans need their excerpts refreshed
+  against `main`; ask for that.
+- **014 and 015 are documentation only**, written against `main` at
+  `25127c3`. Run 014 first; both edit the "Next" line of `SESSION.md`. They
+  can run today, before any code plan.
 - **011, then 012, then 013, strictly in that order.** All three edit
   `briefToDirectives` in `lib/intent/brief.ts`. 013 also needs 009, because
   both edit `lib/engine/steps/analyzeReferences.ts`.
@@ -67,7 +75,33 @@ second, deeper audit pass.
   code. They cannot check design quality. Re-run the benchmark on a test copy
   after they land and before making any claim.
 
+## Milestone M2A, "With the agent" (decided 2026-11-14)
+
+The owner moved agent fluency ahead of M3. Plan 015 writes the milestone
+into the master plan as section 6A. This table shows where each part stands.
+
+| M2A item | What it is | Plan |
+|---|---|---|
+| Prerequisite | No-op agent writes keep their revision; unsaved designer edits survive an agent write | 002, 003 |
+| Prerequisite | Agent and MCP limits count per user | 005 |
+| Prerequisite | Ignore chip, failed analyses and learned preferences behave as expected | 008, 009, 010 |
+| Prerequisite | Agent-written trees are sanitised; the server renderer is locked down | **Not written.** Finding S-12 |
+| A.1 | Presence and selection, both ways | **Not written** |
+| A.2 | The agent gets a render and a canvas link | **Not written.** Needs S-12 first |
+| A.3 | The brief out, a checked design in | 007 (spike). The build plan follows the spike |
+| A.4 | HTML in | **Not written.** Starts with a spike |
+| A.5 | Designer and agent edit one artboard together | **Not written.** Extends 003 |
+| A.6 | One command to connect | **Not written** |
+
+Recommended order for writing the missing plans: S-12, A.1, A.2, A.6, A.5,
+then the A.4 spike. Each needs a short spec in `docs/superpowers/specs/`
+first, under the master plan's own rule.
+
 ## Read this before executing: unmerged work
+
+On 2026-11-14 the open pull requests were #35 (M2c), #36 (M2d) and the
+harness fixes #39 to #43, with #40 held back. The integration branch in the
+first row below combines them and had no pull request of its own.
 
 At the time of writing, these branches are ahead of `main` and touch files
 the plans read or modify. Run each plan's drift check. If one of these has

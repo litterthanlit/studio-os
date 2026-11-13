@@ -20,6 +20,11 @@
 >
 > If any prints `0`, STOP and report which one.
 >
+> The `brief.ts` and `compile.ts` changes this plan builds on come from pull
+> request #40 (harness fix 3, "the brief wins tone conflicts"), which was open
+> and held back on 2026-11-14. If #40 is closed without merging, report back:
+> the excerpts need refreshing against `main`.
+>
 > **Drift check**: compare the "Current state" excerpts against the live
 > code by hand. `brief.ts` and `analyzeReferences.ts` will differ from the
 > excerpts in the ways plans 009, 011 and 012 describe. Any other difference

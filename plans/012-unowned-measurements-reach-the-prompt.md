@@ -14,6 +14,11 @@
 > If either prints `0`, STOP: the integration branch or plan 011 has not
 > landed in your checkout.
 >
+> The `brief.ts` and `compile.ts` changes this plan builds on come from pull
+> request #40 (harness fix 3, "the brief wins tone conflicts"), which was open
+> and held back on 2026-11-14. If #40 is closed without merging, report back:
+> the excerpts need refreshing against `main`.
+>
 > **Drift check**: compare the "Current state" excerpts against the live
 > code by hand. Plan 011 rewrites the layout directive and adds `cssSizes`
 > to the typography directive, so those two blocks will differ from the

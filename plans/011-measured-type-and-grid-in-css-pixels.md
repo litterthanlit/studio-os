@@ -14,6 +14,11 @@
 > `grep -c "briefToneConflicts" lib/intent/brief.ts`. It must print `1` or
 > more. If it prints `0`, that work has not merged into your checkout: STOP.
 >
+> The `brief.ts` and `compile.ts` changes this plan builds on come from pull
+> request #40 (harness fix 3, "the brief wins tone conflicts"), which was open
+> and held back on 2026-11-14. If #40 is closed without merging, report back:
+> the excerpts need refreshing against `main`.
+>
 > **Drift check**: `git diff --stat ac4cb16..HEAD -- lib/intent/brief.ts lib/taste/compile.ts lib/intent/measure/type.ts lib/engine/steps/buildBrief.ts scripts/taste-compile-proof.ts scripts/intent-measure-proof.ts`
 > If `ac4cb16` is unknown to your checkout, skip the command and compare the
 > "Current state" excerpts against the live code by hand. On a mismatch,

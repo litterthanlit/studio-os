@@ -33,6 +33,9 @@ not run. Every plan starts by establishing that baseline.
 | [013](013-lasso-regions-are-measured-and-used.md) | Lasso regions are measured and decide what a reference contributes | P1 | M | 009, 011, 012 | TODO |
 | [014](014-entry-docs-match-the-code.md) | CLAUDE.md, AGENTS.md, SESSION.md and the plugin skill match the code | P1 | S | none | TODO |
 | [015](015-master-plan-agent-fluency-before-m3.md) | The master plan has an agent-fluency milestone (M2A) ahead of M3 | P1 | S | 014 | TODO |
+| [016](016-lock-down-rendering-of-agent-content.md) | Agent-written designs cannot run script or reach private addresses when rendered or exported | P1 | M | none | TODO |
+| [017](017-presence-and-selection-both-ways.md) | M2A A.1: the agent reads the designer's selection, and the designer sees the agent's | P1 | M | none | TODO |
+| [018](018-agent-render-and-canvas-link.md) | M2A A.2: the agent gets a picture of the canvas and a link that opens it | P1 | M | 016 | TODO |
 
 Status values: TODO | IN PROGRESS | DONE | BLOCKED (with one-line reason) | REJECTED (with one-line rationale)
 
@@ -62,6 +65,15 @@ second, deeper audit pass.
   too early stops at once. On 2026-11-14, #40 was open and held back. If it
   is closed without merging, the three plans need their excerpts refreshed
   against `main`; ask for that.
+- **016 needs a Chromium binary** to run its proofs. It has no code
+  dependency and can run on `main` today. 018 waits for it, because 018
+  renders trees that agents wrote.
+- **017 and 018 both add a tool to `lib/agent/mcp-tool-registry.ts`**, a
+  hotspot file that open pull requests #35 and #43 also add to. Run them one
+  at a time. Both also add their tool name to the plugin skill, which plan
+  014's proof check requires.
+- **017 adds a Convex table.** It reaches production when `main` builds. A
+  test copy needs the dev deployment updated by the operator.
 - **014 and 015 are documentation only**, written against `main` at
   `25127c3`. Run 014 first; both edit the "Next" line of `SESSION.md`. They
   can run today, before any code plan.
@@ -85,16 +97,16 @@ into the master plan as section 6A. This table shows where each part stands.
 | Prerequisite | No-op agent writes keep their revision; unsaved designer edits survive an agent write | 002, 003 |
 | Prerequisite | Agent and MCP limits count per user | 005 |
 | Prerequisite | Ignore chip, failed analyses and learned preferences behave as expected | 008, 009, 010 |
-| Prerequisite | Agent-written trees are sanitised; the server renderer is locked down | **Not written.** Finding S-12 |
-| A.1 | Presence and selection, both ways | **Not written** |
-| A.2 | The agent gets a render and a canvas link | **Not written.** Needs S-12 first |
+| Prerequisite | Agent-written trees are sanitised; the server renderer is locked down | 016 |
+| A.1 | Presence and selection, both ways | 017 |
+| A.2 | The agent gets a render and a canvas link | 018, after 016 |
 | A.3 | The brief out, a checked design in | 007 (spike). The build plan follows the spike |
 | A.4 | HTML in | **Not written.** Starts with a spike |
 | A.5 | Designer and agent edit one artboard together | **Not written.** Extends 003 |
 | A.6 | One command to connect | **Not written** |
 
-Recommended order for writing the missing plans: S-12, A.1, A.2, A.6, A.5,
-then the A.4 spike. Each needs a short spec in `docs/superpowers/specs/`
+Recommended order for writing the missing plans: A.6, A.5, then the A.4
+spike. Each needs a short spec in `docs/superpowers/specs/`
 first, under the master plan's own rule.
 
 ## Read this before executing: unmerged work
@@ -172,7 +184,6 @@ a plan by its id.
 | Id | Finding | Effort | Evidence |
 |---|---|---|---|
 | S-11 | Server fetches user-supplied image URLs with no private-address check | M | `lib/ai/tagger.ts:105`, `lib/intent/measure/image.ts:16` |
-| S-12 | Export HTML is not fully escaped; agent-written trees skip style sanitising; server Chromium runs them with JavaScript on and no request interception | M | `lib/canvas/design-node-to-html.ts:177-190`, `lib/agent/canvas-agent-ops.ts:249`, `lib/render/browser.ts:62` |
 | S-14 | Agent tokens never expire and have no scopes; a project-bound token lists every project | M | `convex/schema.ts:534-545`, `app/api/agent/projects/route.ts:41-50` |
 | S-15 | `generate-component` accepts a browser-built prompt and calls the model with no telemetry | M | `app/api/canvas/generate-component/route.ts:452`, `:925`, `:980`, `:1082` |
 | S-16 | No response-hardening headers; `*.cloudfront.net` allowed for the image optimiser | S | `next.config.ts` |

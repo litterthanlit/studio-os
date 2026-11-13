@@ -20,8 +20,18 @@ not run. Every plan starts by establishing that baseline.
 | [005](005-agent-rate-limits-per-user-and-daily-caps.md) | Agent and MCP rate limits per user, with daily caps on generation | P1 | M | none | TODO |
 | [006](006-upgrade-vulnerable-dependencies.md) | Upgrade dependencies with critical and high advisories | P1 | M | 001 for its last step | TODO |
 | [007](007-spike-agent-authored-designs.md) | Design spike: agent-authored designs (brief out, tree in) | P2 | M | none | TODO |
+| [008](008-ignore-chip-excludes-reference.md) | A reference marked Ignore is excluded from analysis, taste and generation | P1 | S | none | TODO |
+| [009](009-failed-analysis-is-not-served-as-understanding.md) | A failed reference analysis is not stored or used as understanding | P1 | S | none | TODO |
+| [010](010-screen-preferences-reach-regeneration.md) | A preference learned on a page applies when that page is regenerated | P1 | S | none | TODO |
+| [011](011-measured-type-and-grid-in-css-pixels.md) | Measured type sizes and grid spacing reach the prompt in CSS pixels | P1 | M | integration branch merged | TODO |
+| [012](012-unowned-measurements-reach-the-prompt.md) | Unowned measurements reach the generator as soft hints | P1 | M | 011 | TODO |
+| [013](013-lasso-regions-are-measured-and-used.md) | Lasso regions are measured and decide what a reference contributes | P1 | M | 009, 011, 012 | TODO |
 
 Status values: TODO | IN PROGRESS | DONE | BLOCKED (with one-line reason) | REJECTED (with one-line rationale)
+
+Plans 001 to 007 were written on 2026-11-13 from the first audit. Plans 008
+to 013 (the reference-understanding batch) were written the same day after a
+second, deeper audit pass.
 
 ## Dependency notes
 
@@ -34,6 +44,23 @@ Status values: TODO | IN PROGRESS | DONE | BLOCKED (with one-line reason) | REJE
   with 002. They touch different files.
 - **007 changes no product code.** Building the feature it specifies should
   wait for 005 and for sanitising agent-written trees (backlog item S-12).
+- **008, 009 and 010 can run on `main` today**, in any order. The files they
+  edit are the same on `main` and on the pending integration branch, apart
+  from `lib/engine/client.ts`, where plan 010 adds one optional field.
+- **011, 012 and 013 wait for the integration branch**
+  (`claude/m2-verify-harness-fixes-uwgm2v`, `ac4cb16`) to merge. That branch
+  rewrites parts of `lib/intent/brief.ts` and `lib/taste/compile.ts`, and
+  these plans are written against its version. Each starts with a
+  content-based precondition, so running one too early stops at once.
+- **011, then 012, then 013, strictly in that order.** All three edit
+  `briefToDirectives` in `lib/intent/brief.ts`. 013 also needs 009, because
+  both edit `lib/engine/steps/analyzeReferences.ts`.
+- **010 edits `PromptComposerV2.tsx` and 003 edits `canvas-context.tsx`.**
+  Both are hotspot files in the master plan: one change in flight at a time
+  on each.
+- **011, 012 and 013 change the generation prompt.** Their proofs check the
+  code. They cannot check design quality. Re-run the benchmark on a test copy
+  after they land and before making any claim.
 
 ## Read this before executing: unmerged work
 
@@ -81,10 +108,8 @@ a plan by its id.
 | B-16 | The validator drops invalid nodes and renames ids without telling the agent | S | `lib/canvas/design-tree-validator.ts:58-64`, `lib/agent/canvas-agent-ops.ts:295-302` |
 | B-17 | A remote apply overwrites the designer's selection, camera and prompt draft | S | `lib/canvas/canvas-reducer.ts:3282-3295` |
 | B-18 | Restyle appends to whatever is in the prompt box | S | `app/canvas-v1/components/PromptComposerV2.tsx:947-957` |
-| G-01 | Truncated-JSON recovery closes brackets in the wrong order, so it fails on every nested tree | S | `lib/canvas/generate-design-core.ts:59-90` |
 | G-02 | An error in the taste retry skips the visual refine pass and marks a good run as failed | S | `lib/canvas/generate-design-core.ts:484-499`, `:578` (reported, not re-read) |
 | G-05 | Taste repair turns secondary buttons into text nodes without moving the label, so they render empty | S | `lib/canvas/design-node-taste-validator.ts:306-311` |
-| G-07 | The deterministic checks in `lib/verify/` have no caller outside their proof; there is no empty-section check | M | `runChecks` is imported only by `scripts/verify-checks-proof.ts` |
 | G-09 | Variants identical to the base are labelled Pushed and Restructured, and picking one is recorded as a preference | S | `lib/canvas/generate-design-core.ts:623-682` (reported) |
 | U-03 | Onboarding shows "Link sent" without sending anything; server writes fail silently | S | `app/onboarding/onboarding-client.tsx:119-131`, `:1109-1121` |
 | U-04 | `/projects` reads only localStorage, so a second device shows an empty list; the default profile name is the literal "Nick" | M | `app/(dashboard)/projects/projects-client.tsx:270-276`, `lib/profile-store.ts:11-18` |
@@ -96,16 +121,10 @@ a plan by its id.
 
 | Id | Finding | Effort | Evidence |
 |---|---|---|---|
-| R-01 | Lasso regions are stored and change the cache key, and nothing else reads them | M | `lib/intent/brief.ts:95`, `:135`; no other consumer under `lib/intent`, `lib/taste`, `lib/engine/steps` |
-| R-02 | Measured facts are dropped unless a reference "owns" the role; palette is measured and then discarded when no reference owns colour | M | `lib/intent/brief.ts:54-60`, `:144-147`, `:183` (reported) |
-| R-03 | The analysis cache ignores what was measured, and caches a failed vision call permanently | S | `lib/engine/steps/analyzeReferences.ts:20-33` (reported) |
+| R-03 | A cached analysis made when a reference was not primary has no type-scale measurement, and starring the reference later still returns it. (The "failed vision call is cached" half is fixed by plan 009.) | S | `lib/engine/steps/analyzeReferences.ts:20-30` |
 | R-04 | The taste gate and its repair use the model's guessed palette, not the measured or learned one | S | `lib/canvas/design-node-taste-validator.ts:186`, `lib/canvas/design-knobs.ts:133-140` (reported) |
-| R-05 | Measured cap heights are written as font sizes; grid pixels are in upload pixels, not CSS pixels | M | `lib/intent/measure/type.ts:111`, `lib/taste/compile.ts:96` |
-| R-06 | Accepted preferences default to screen scope, and editor runs never send a screen id, so they are never applied | S | `lib/taste/preferences.ts:89`, `lib/taste/compile.ts:65-66` (reported) |
-| R-07 | The "Ignore" chip is ignored: only `weight === "muted"` is filtered | S | `lib/engine/steps/analyzeReferences.ts:15`, `compileTaste.ts:26`, `generate.ts:20` |
 | R-08 | Inferred conflict resolutions are labelled as explicit HARD constraints | S | `lib/intent/conflicts.ts:68-72`, `lib/intent/brief.ts:206-209` (reported) |
 | R-09 | Answers to the brief's questions change the cache key and not the output, except light or dark mode | S | `lib/intent/brief.ts:198` (reported) |
-| R-10 | A failed analysis returns Studio OS's own brand colours as if derived from the references | S | `lib/canvas/analyze-images-core.ts:13-16`, `:123-126` |
 | R-12 | At most four reference images reach the generator; three separate model readings of the same images can disagree | L | `lib/canvas/generate-design-core.ts:406` |
 | R-13 | Nothing checks the output against each reference; variants are derived with no images | M | `lib/engine/steps/verify.ts` (reported) |
 
@@ -162,6 +181,21 @@ are decisions for the owner, not executor work.
 | P-06 | About 48 tasks remain, about 14 of them large, with no estimates | master plan sections 6 to 10 |
 | P-07 | Security, metering, CI and data deletion are in no task. Scoped tokens, the brief tools and a render tool for agents are all deferred to M5 | master plan task 5.9 |
 | P-08 | The handoff document and benchmark v2 results the plans cite exist only on unmerged branches | `docs/superpowers/plans/2026-11-06-handoff-harness-fixes.md` is absent on `main` |
+
+## Findings that need no plan: already fixed on the integration branch
+
+Checked on 2026-11-13 against `claude/m2-verify-harness-fixes-uwgm2v` at
+`ac4cb16`. Both were real on `main` at `3ccda8b`.
+
+- **G-01, truncated-output recovery.** `tryRecoverTruncatedJSON` in
+  `lib/canvas/generate-design-core.ts` is rewritten there to close open
+  containers innermost first.
+- **G-07, checks in the pipeline.** That branch adds an empty-body check
+  (`lib/verify/empty-body.ts`, `lib/verify/checks/empty-body.ts`), runs it in
+  the engine's verify step, and calls `runChecks` from a new repair loop
+  (`lib/canvas/visual-loop-v3.ts`) and the verification strip.
+
+If that branch is abandoned, ask for plans for both.
 
 ## Findings considered and rejected
 

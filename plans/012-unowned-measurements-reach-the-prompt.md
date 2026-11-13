@@ -404,6 +404,14 @@ In `scripts/taste-compile-proof.ts`, add cases:
     typography directive and a derived profile whose `typeScaleSource` is
     `"fallback"`, the compiled profile's `typeScale` and `typeScaleSource`
     are unchanged.
+12. **A fallback alone switches on the layered compile, and that is all it
+    does.** Compile a derived profile with exactly one brief directive, a
+    fallback `color` directive, and no learned rules. Compare with the same
+    profile compiled with no brief directives. Assert: every directive that
+    was HARD without the fallback is still present with the fallback, either
+    HARD or SOFT, and the fallback's rule text is in `soft`. Print which
+    dimensions moved from HARD to SOFT. This documents the side effect
+    described under Maintenance notes; it must not remove any directive.
 
 **Verify**: `npm run proof:intent-engine` and `npm run proof:taste-compile`
 exit 0.
@@ -414,7 +422,7 @@ exit 0.
 
 ## Test plan
 
-- Eleven new cases across two existing proofs, listed in Step 5.
+- Twelve new cases across two existing proofs, listed in Step 5.
 - Regression: `proof:intent-ui` (the Intent Card lists measured directives),
   `proof:multi-ref-fusion`, `proof:engine-pipeline`.
 - Not testable offline: whether the output improves. This plan adds soft
@@ -457,6 +465,15 @@ Stop and report back (do not improvise) if:
   (soft). They can disagree. Making the measured palette win outright is the
   larger change tracked as R-12 in `plans/README.md`; it needs a benchmark
   comparison first.
+- **Side effect when the fallback is the only brief directive.** The compile
+  treats a brief with any directive as "layered"
+  (`isLayered` in `lib/taste/compile.ts`: `layered.measured.length > 0 || layered.learned.length > 0`).
+  On that path, perceived numeric rules (type scale, spacing, radius, density,
+  grid) are demoted from HARD to SOFT and the archetype's banned node types
+  become a soft hint. A brief with references almost always has a `mode`
+  directive already, so this path is normally on. In the rare run where the
+  fallback is the only directive, it now switches on. Nothing is removed.
+  Proof case 12 records which dimensions move.
 - **Promotion.** If the designer adds a colour chip to the reference, it
   becomes the owner and the existing owner path applies, including the
   chance of a hard rule.

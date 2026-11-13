@@ -466,35 +466,42 @@ from `./regions`.
 2. **Layout.** Where the owner's grid is read, prefer the region's. A grid
    measured inside a crop is in the image's own pixels, so it must be scaled
    by the whole image's width, and its margins are distances to the crop
-   edge, which mean nothing for the page:
+   edge, which mean nothing for the page.
+
+   Plan 011 declares `targetWidth`, `scale`, `comparable`, `gutter` and
+   `margin` inside the block `if (layoutRef && grid) { ... }`. The region
+   branch must run even when the whole-image `grid` is null, so restructure
+   the layout section into this shape. Move plan 011's `targetWidth` line up
+   to the top, and keep the body of plan 011's whole-image block exactly as
+   it is inside the `else if`:
 
    ```ts
+   const targetWidth = options.targetWidth ?? 1440;
    const layoutRegion = layoutRef ? measuredRegionFor(perceptions[layoutRef.assetId]?.measured.regions, "layout") : undefined;
+   const grid = layoutRef ? perceptions[layoutRef.assetId]?.measured.grid : null;
+   if (layoutRef && layoutRegion?.grid) {
+     const g = layoutRegion.grid;
+     const scale = layoutRegion.imageWidth > 0 ? targetWidth / layoutRegion.imageWidth : 1;
+     const comparable = scale >= 0.4 && scale <= 2.5;
+     const gutter = Math.round(g.gutter * scale);
+     directives.push({
+       dimension: "layout",
+       rule: comparable
+         ? `Use a ${g.columns}-column grid with ${gutter}px gutters at ${targetWidth}px, from the marked region of ${layoutRef.assetId} (measured at ${layoutRegion.imageWidth}px)`
+         : `Use a ${g.columns}-column grid, from the marked region of ${layoutRef.assetId} (measured at ${layoutRegion.imageWidth}px)`,
+       value: comparable
+         ? { columns: g.columns, gutter, width: targetWidth, measuredWidth: layoutRegion.imageWidth, region: layoutRegion.bbox }
+         : { columns: g.columns, measuredWidth: layoutRegion.imageWidth, region: layoutRegion.bbox },
+       hardness: g.confidence >= 0.7 && comparable ? "hard" : "soft",
+       provenance: { source: "measured", refIds: [layoutRef.assetId], confidence: g.confidence },
+     });
+   } else if (layoutRef && grid) {
+     // ...plan 011's whole-image directive, unchanged, minus its own `targetWidth` line...
+   }
    ```
 
-   When `layoutRegion?.grid` exists, emit this directive in place of the
-   whole-image one (use the same `targetWidth`, `comparable` window and
-   hardness rule plan 011 introduced):
-
-   ```ts
-   const g = layoutRegion.grid;
-   const scale = layoutRegion.imageWidth > 0 ? targetWidth / layoutRegion.imageWidth : 1;
-   const comparable = scale >= 0.4 && scale <= 2.5;
-   const gutter = Math.round(g.gutter * scale);
-   directives.push({
-     dimension: "layout",
-     rule: comparable
-       ? `Use a ${g.columns}-column grid with ${gutter}px gutters at ${targetWidth}px, from the marked region of ${layoutRef.assetId} (measured at ${layoutRegion.imageWidth}px)`
-       : `Use a ${g.columns}-column grid, from the marked region of ${layoutRef.assetId} (measured at ${layoutRegion.imageWidth}px)`,
-     value: comparable
-       ? { columns: g.columns, gutter, width: targetWidth, measuredWidth: layoutRegion.imageWidth, region: layoutRegion.bbox }
-       : { columns: g.columns, measuredWidth: layoutRegion.imageWidth, region: layoutRegion.bbox },
-     hardness: g.confidence >= 0.7 && comparable ? "hard" : "soft",
-     provenance: { source: "measured", refIds: [layoutRef.assetId], confidence: g.confidence },
-   });
-   ```
-
-   Otherwise the existing whole-image block runs unchanged.
+   Plan 012's `if (!layoutRef) { ... }` fallback block stays after this, as
+   it is.
 
 3. **Imagery, components, mood.** In the loop over those roles, after
    `perception` is known, limit the qualities to the reference's regions for
@@ -575,9 +582,12 @@ light image at `left: 200`), encoded as PNG. Make a data URL from it.
 12. **The step attaches and never caches regions.** Run `analyzeReferences`
     directly, as plan 009's proof does, with one asset that has a region, a
     fake `deps.measureRegions` returning one entry, and a fake
-    `analysisCache`. For a fresh perception: the returned analysis has
-    `perception.measured.regions` with one entry, and the object passed to
-    `analysisCache.save` has no `regions` key under `measured`. For a cached
+    `analysisCache`. The fake `perceiveReference` must return a non-null
+    `composition` (any object cast to the type), because plan 009 saves to
+    the cache only then. For a fresh perception: the returned analysis has
+    `perception.measured.regions` with one entry, `analysisCache.save` was
+    called exactly once, and the object passed to it has no `regions` key
+    under `measured`. For a cached
     perception: `measured.regions` is attached as well, and a stale
     `regions` value stored in the cached object is replaced, not kept.
 

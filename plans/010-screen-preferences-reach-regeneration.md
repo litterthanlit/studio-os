@@ -288,8 +288,12 @@ returns no matches.
 
 ### Step 4: Prove it
 
-In `scripts/preferences-proof.ts`, add a block that imports
-`regenerationTarget` and `screenIdForArtboard` and asserts:
+`scripts/preferences-proof.ts` loads its modules with dynamic imports inside
+`main()` (lines 28-34), for example
+`const { classifyEdit, createPreferenceRecorder, proposalsFromSignal, screenIdForArtboard } = await import("../lib/taste/preferences");`.
+Add `regenerationTarget` to that destructuring, and add `inScope` to the one
+from `../lib/taste/compile` on the next line. Do not add top-level imports of
+those modules. Then add a block inside `main()` that asserts:
 
 1. **Empty canvas.** `regenerationTarget([])` is `null`. A list with only a
    note item is `null`.
@@ -303,8 +307,7 @@ In `scripts/preferences-proof.ts`, add a block that imports
    (`assert.equal("screenId" in result, false)`).
 5. **Same id as the learning side.** For the single-page case,
    `result.screenId === screenIdForArtboard({ siteId: "site-1", name: "Desktop 1440" })`.
-6. **The scope check accepts it.** Import `inScope` from
-   `../lib/taste/compile`. A rule with
+6. **The scope check accepts it.** Using `inScope`, a rule with
    `scope: { level: "screen", targetId: "site-1:Desktop 1440" }` is in scope
    for `{ projectId: "p", screenId: "site-1:Desktop 1440" }` and out of scope
    for `{ projectId: "p" }`.

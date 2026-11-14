@@ -42,6 +42,7 @@ not run. Every plan starts by establishing that baseline.
 | [022](022-undo-and-view-survive-agent-writes.md) | M2A A.5, part 2: an agent write keeps the designer's undo history, selection and camera, and waits for the pointer | P1 | M | 021 | TODO |
 | [023](023-spike-html-import.md) | M2A A.4 (spike): measure whether agent-written HTML can become an editable design, and decide go or kill | P1 | M | 016 | TODO |
 | [024](024-flex-grow-takes-effect.md) | A node's Grow setting takes effect on the canvas, in the renderer and in exports (finding G-13) | P1 | S | none; not in parallel with 016 | TODO |
+| [025](025-mobile-edits-reach-exports.md) | Mobile edits reach exported and published pages (finding G-14) | P1 | M | none; after 016 and 024, never in parallel with them | TODO |
 
 Status values: TODO | IN PROGRESS | DONE | BLOCKED (with one-line reason) | REJECTED (with one-line rationale)
 
@@ -110,6 +111,10 @@ second, deeper audit pass.
   time. Re-run the benchmark after it lands and before quoting numbers,
   because generated app screens use Grow. The fix was measured on a scratch
   copy before the plan was written.
+- **016, 024 and 025 all edit `lib/canvas/design-node-to-html.ts`.** Run
+  them in that order, one at a time. 025 says what to keep from the other
+  two. 025's change was built and measured on a scratch copy: at 375 px the
+  fixed export matched the canvas's tree on 22 of 22 nodes, today's on 0.
 - **023 is a spike.** It changes no product code and ends in a decision
   against thresholds written in the plan. It needs a Chromium binary and
   it requires 016: without the renderer lockdown its out-of-range fixtures
@@ -218,7 +223,8 @@ a plan by its id.
 | G-05 | Taste repair turns secondary buttons into text nodes without moving the label, so they render empty | S | `lib/canvas/design-node-taste-validator.ts:306-311` |
 | G-09 | Variants identical to the base are labelled Pushed and Restructured, and picking one is recorded as a preference | S | `lib/canvas/generate-design-core.ts:623-682` (reported) |
 | G-13 | **Planned as 024.** `flexGrow` on a node has no effect, on the canvas and in exports, because every child sits in a plain wrapper `div` that is the real flex item. The generation prompt teaches `flexGrow` for app screens (tab bar pinned to the bottom, a label pushing a chevron right). Measured 2026-11-14 with the prompt's own mobile example rendered through `designNodeToHTML`: a body with `flexGrow: 1` in an 812 px screen was 79 px tall and the tab bar sat at 163 px | S to M | `lib/canvas/design-node-to-html.ts:207-221`, `app/canvas-v1/components/ComposeDocumentViewV6.tsx:696-718`, `lib/canvas/design-tree-prompt.ts:419`, `:432` |
-| G-14 | In exported and published HTML, a mobile override of a property the base style also sets has no effect: overrides are written as a CSS class in a media query, and the element's inline style wins. The canvas merges overrides before drawing, so a mobile artboard shows the edit and the export does not. Measured 2026-11-14: base `fontSize` 40 with a mobile override of 20 rendered at 40 px in a 375 px wide page | M | `lib/canvas/design-node-to-html.ts:95-105`, `:345-349`, `lib/canvas/canvas-reducer.ts:1192-1207`, `lib/canvas/responsive-tree.ts:18-32` |
+| G-14 | **Planned as 025.** In exported and published HTML, a mobile override of a property the base style also sets has no effect: overrides are written as a CSS class in a media query, and the element's inline style wins. The canvas merges overrides before drawing, so a mobile artboard shows the edit and the export does not. Measured 2026-11-14: base `fontSize` 40 with a mobile override of 20 rendered at 40 px in a 375 px wide page | M | `lib/canvas/design-node-to-html.ts:95-105`, `:345-349`, `lib/canvas/canvas-reducer.ts:1192-1207`, `lib/canvas/responsive-tree.ts:18-32` |
+| G-15 | The mobile rules in exported and published pages apply only at 375 px wide or less. Current phones are mostly 390 to 430 px wide, so they get the desktop design. The threshold is the mobile artboard's width used as a media query limit. Not measured on a phone; read from the code | S, and an owner decision on the width | `lib/canvas/design-node-to-html.ts:345-347`, `lib/canvas/compose.ts:151-154` |
 | U-03 | Onboarding shows "Link sent" without sending anything; server writes fail silently | S | `app/onboarding/onboarding-client.tsx:119-131`, `:1109-1121` |
 | U-04 | `/projects` reads only localStorage, so a second device shows an empty list; the default profile name is the literal "Nick" | M | `app/(dashboard)/projects/projects-client.tsx:270-276`, `lib/profile-store.ts:11-18` |
 | U-05 | Duplicate, paste, group and ungroup do not keep desktop and mobile artboards of a site in step | M | `lib/canvas/canvas-reducer.ts:1630`, `:1731`, `:2280`, `:2348` (reported) |

@@ -28,7 +28,7 @@ not run. Every plan starts by establishing that baseline.
 | [008](008-ignore-chip-excludes-reference.md) | A reference marked Ignore is excluded from analysis, taste and generation | P1 | S | none | TODO |
 | [009](009-failed-analysis-is-not-served-as-understanding.md) | A failed reference analysis is not stored or used as understanding | P1 | S | none | TODO |
 | [010](010-screen-preferences-reach-regeneration.md) | A preference learned on a page applies when that page is regenerated | P1 | S | none | TODO |
-| [011](011-measured-type-and-grid-in-css-pixels.md) | Measured type sizes and grid spacing reach the prompt in CSS pixels | P1 | M | integration branch merged | TODO |
+| [011](011-measured-type-and-grid-in-css-pixels.md) | Measured type sizes and grid spacing reach the prompt in CSS pixels | P1 | M | pull request #40 merged | TODO |
 | [012](012-unowned-measurements-reach-the-prompt.md) | Unowned measurements reach the generator as soft hints | P1 | M | 011 | TODO |
 | [013](013-lasso-regions-are-measured-and-used.md) | Lasso regions are measured and decide what a reference contributes | P1 | M | 009, 011, 012 | TODO |
 | [014](014-entry-docs-match-the-code.md) | CLAUDE.md, AGENTS.md, SESSION.md and the plugin skill match the code | P1 | S | none | TODO |
@@ -36,6 +36,8 @@ not run. Every plan starts by establishing that baseline.
 | [016](016-lock-down-rendering-of-agent-content.md) | Agent-written designs cannot run script or reach private addresses when rendered or exported | P1 | M | none | TODO |
 | [017](017-presence-and-selection-both-ways.md) | M2A A.1: the agent reads the designer's selection, and the designer sees the agent's | P1 | M | none | TODO |
 | [018](018-agent-render-and-canvas-link.md) | M2A A.2: the agent gets a picture of the canvas and a link that opens it | P1 | M | 016 | TODO |
+| [019](019-agent-tokens-expire.md) | M2A A.6, part 1: new agent tokens expire, and an expired token is refused with a clear message | P1 | S | none | TODO |
+| [020](020-studio-os-connect-command.md) | M2A A.6, part 2: one command connects Claude Code, Codex and Cursor, checks the connection and removes it | P1 | M | 019 recommended | TODO |
 
 Status values: TODO | IN PROGRESS | DONE | BLOCKED (with one-line reason) | REJECTED (with one-line rationale)
 
@@ -74,6 +76,15 @@ second, deeper audit pass.
   014's proof check requires.
 - **017 adds a Convex table.** It reaches production when `main` builds. A
   test copy needs the dev deployment updated by the operator.
+- **019 adds an optional field to the `agentTokens` table.** Existing tokens
+  are unchanged and keep working with no expiry. It edits
+  `lib/agent/agent-api-auth.ts`, which plan 005 and the open pull requests
+  also edit: one at a time.
+- **020 creates the first `packages/` folder** and changes no app behaviour
+  apart from one string the MCP server sends to clients. Its proof runs
+  against temporary folders and a local fake server. It never touches a real
+  home directory. 019 first is recommended, so the tokens the command writes
+  into configuration files expire.
 - **014 and 015 are documentation only**, written against `main` at
   `25127c3`. Run 014 first; both edit the "Next" line of `SESSION.md`. They
   can run today, before any code plan.
@@ -103,11 +114,11 @@ into the master plan as section 6A. This table shows where each part stands.
 | A.3 | The brief out, a checked design in | 007 (spike). The build plan follows the spike |
 | A.4 | HTML in | **Not written.** Starts with a spike |
 | A.5 | Designer and agent edit one artboard together | **Not written.** Extends 003 |
-| A.6 | One command to connect | **Not written** |
+| A.6 | One command to connect | 019, then 020. Version 1 takes a pasted token. Browser sign-in is a follow-up, **not written** |
 
-Recommended order for writing the missing plans: A.6, A.5, then the A.4
-spike. Each needs a short spec in `docs/superpowers/specs/`
-first, under the master plan's own rule.
+Recommended order for writing the missing plans: A.5, then the A.4 spike,
+then the browser sign-in for A.6. Each needs a short spec in
+`docs/superpowers/specs/` first, under the master plan's own rule.
 
 ## Read this before executing: unmerged work
 
@@ -143,6 +154,10 @@ These need the owner, because they change production settings or data.
   deployment and review the rows.
 - **Set the judge-agreement threshold** in `docs/VERIFY.md` (still "pending
   Nick"). The milestone M2 gate cannot be evaluated without it.
+- **After plan 020 lands, publish `packages/connect` to npm** under a name
+  the owner controls. Whether the name `studio-os` is free on npm was not
+  checked. Until it is published, `npx studio-os connect` does not exist,
+  and the app should not show that command.
 
 ## Findings not yet planned
 

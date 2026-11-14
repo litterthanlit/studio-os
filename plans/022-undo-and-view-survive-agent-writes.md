@@ -48,8 +48,9 @@ After this plan:
 
 1. Undo keeps working across agent writes. Each undo step takes back one of
    the designer's own edits and leaves everything the agent did in place.
-2. The designer's selection, camera, prompt panel state and open variant
-   comparison stay as they were when an agent write is applied.
+2. The designer's selection, camera and prompt panel state stay as they
+   were when an agent write is applied. An open variant comparison stays
+   open unless the agent changed that same artboard.
 3. A remote change waits until the pointer is released, then applies.
 
 The undo approach was prototyped against the repository's real
@@ -118,7 +119,29 @@ exist at that commit, so it is described by its contract.
   `variantPreview: null`. That is the selection jump and the closed variant
   comparison.
 
-- **A proof asserts the reset** (`scripts/agent-presence-proof.ts:140-155`):
+- **Why a variant comparison cannot always stay open.** While a comparison
+  is open, the artboard shows the variant's tree, not its own
+  (`app/canvas-v1/components/CanvasArtboard.tsx:43-47`), and `PICK_VARIANT`
+  replaces the artboard's tree with the chosen variant's
+  (`lib/canvas/canvas-reducer.ts`, `case "PICK_VARIANT"`). The variant
+  trees were made before the agent's write. If the agent changed that
+  artboard, picking a variant would erase the agent's change. So the
+  comparison is kept only when the remote change left that artboard alone.
+
+- **The reducer ignores this action during a master-edit session**
+  (`lib/canvas/canvas-reducer.ts:759-770`): `APPLY_REMOTE_STATE` is not in
+  `ALLOWED_DURING_MASTER_EDIT`, so the reducer returns the state unchanged.
+  Plan 003 handles this in the provider: `applyNewerRemote` returns `false`
+  while `latestStateRef.current.masterEditSession` is set, and applies what
+  was waiting when the session ends. Everything this plan adds goes through
+  `applyNewerRemote`, so it is covered. Do not add the action to that list.
+
+- **Ids of nodes inside a component instance.** A node shown inside an
+  instance has the id `<instance id>::<master node id>`
+  (`lib/canvas/component-resolver.ts:13`, `:90-98`). Only the instance
+  itself is in the stored tree. The inspector can select such a node.
+
+- **A proof asserts the reset** (`scripts/agent-presence-proof.ts:141-156`, first part):
 
   ```ts
   function testRemoteApplyResetsHistory() {
@@ -140,14 +163,14 @@ exist at that commit, so it is described by its contract.
   so it keeps passing. Do not edit it.
 
 - **What a remote state carries**
-  (`lib/canvas/canvas-convex-sync.ts:50-75`, `normalizeRemoteCanvasState`):
+  (`lib/canvas/canvas-convex-sync.ts:50-84`, `normalizeRemoteCanvasState`):
   the stored `selection` and `viewport` of whoever saved last, and a
   `prompt` whose `isGenerating`, `agentSteps`, `generationResult` and
   `liveSections` are reset.
 
 - **The provider** (`lib/canvas/canvas-context.tsx`):
   - `latestStateRef` holds the current reducer state and is updated in an
-    effect after each render (lines 308-310).
+    effect after each render (lines 308-311).
   - `dispatchGuarded` (lines 511-525) blocks saving after an undo or redo
     while a newer remote revision has not been applied yet. Leave it.
   - After plan 003 there is one function, `applyNewerRemote`, that applies a
@@ -251,17 +274,20 @@ export function sanitizeSelection(
   const activeItem = selection.activeItemId ? byId.get(selection.activeItemId) : undefined;
   const lostActiveItem = selection.activeItemId !== null && !activeItem;
   const tree = activeItem ? getNodeTree(activeItem) : null;
-  const nodeExists = (nodeId: string) => !!tree && findDesignNodeById(tree, nodeId) !== null;
-  const selectedNodeIds = selection.selectedNodeIds ?? [];
+  // A node inside a component instance has the id "<instance id>::<master node id>".
+  // Only the instance is in the stored tree, so look that up. With no tree to check, keep the id.
+  const nodeExists = (nodeId: string) =>
+    !tree || findDesignNodeById(tree, nodeId.split("::")[0] ?? nodeId) !== null;
+  const selectedNodeIds = lostActiveItem ? [] : (selection.selectedNodeIds ?? []).filter(nodeExists);
+  const primary = lostActiveItem ? null : selection.selectedNodeId;
   return {
     ...selection,
     selectedItemIds: selection.selectedItemIds.filter((id) => byId.has(id)),
     activeItemId: activeItem ? selection.activeItemId : null,
-    selectedNodeId:
-      lostActiveItem || (activeItem && selection.selectedNodeId && !nodeExists(selection.selectedNodeId))
-        ? null
-        : selection.selectedNodeId,
-    selectedNodeIds: lostActiveItem ? [] : activeItem ? selectedNodeIds.filter(nodeExists) : selectedNodeIds,
+    // When the primary node is gone and others survive, the first survivor becomes the primary,
+    // so the primary is always inside the list, as every reducer path keeps it.
+    selectedNodeId: primary !== null && !nodeExists(primary) ? (selectedNodeIds[0] ?? null) : primary,
+    selectedNodeIds,
   };
 }
 
@@ -312,7 +338,8 @@ export type RemoteRebase = {
  * remote side wins, including deletions.
  */
 export function rebaseHistoryStack(stack: HistoryStack, rebase: RemoteRebase): HistoryStack {
-  const baseComponents = stableSerialize(rebase.baseComponents);
+  const remoteChangedComponents =
+    stableSerialize(rebase.remoteComponents) !== stableSerialize(rebase.baseComponents);
   return {
     ...stack,
     entries: stack.entries.map((entry) => {
@@ -326,8 +353,8 @@ export function rebaseHistoryStack(stack: HistoryStack, rebase: RemoteRebase): H
         ...entry,
         stateBefore: items,
         selectionBefore: sanitizeSelection(entry.selectionBefore, items),
-        componentsBefore:
-          stableSerialize(entry.componentsBefore) === baseComponents ? rebase.remoteComponents : entry.componentsBefore,
+        // Remote wins: when the remote change touched the components, every snapshot takes them.
+        componentsBefore: remoteChangedComponents ? rebase.remoteComponents : entry.componentsBefore,
       };
     }),
   };
@@ -349,7 +376,8 @@ In `lib/canvas/canvas-reducer.ts`:
    ```
 
    and import `rebaseHistoryStack` and the type `RemoteRebase` from
-   `@/lib/sync/history-rebase`.
+   `@/lib/sync/history-rebase`, and `stableSerialize` from
+   `./canvas-content-hash` if the file does not import it yet.
 
 2. Replace the `APPLY_REMOTE_STATE` case with:
 
@@ -359,9 +387,18 @@ In `lib/canvas/canvas-reducer.ts`:
      // With `rebase`, the remote change is applied to every undo snapshot, so Cmd+Z steps through
      // the designer's own edits and cannot restore pre-remote items over the new revision.
      // Without it there is nothing to rebase against, so undo is reset, as before.
+     // An open variant comparison shows trees made before this remote change. Keep it open only
+     // when the remote change left that artboard alone. Otherwise picking a variant would erase it.
      const variantItemId = state.variantPreview?.itemId;
+     const untouchedByRemote = (itemId: string) => {
+       const before = action.rebase?.baseItems.find((item) => item.id === itemId);
+       const after = action.rebase?.remoteItems.find((item) => item.id === itemId);
+       return !!before && !!after && stableSerialize(before) === stableSerialize(after);
+     };
      const keepVariantPreview =
-       variantItemId != null && action.state.items.some((item) => item.id === variantItemId);
+       variantItemId != null &&
+       untouchedByRemote(variantItemId) &&
+       action.state.items.some((item) => item.id === variantItemId);
      return {
        ...action.state,
        selection: {
@@ -398,7 +435,15 @@ export function createGestureHold(options: { now: () => number; maxHoldMs?: numb
     press() {
       downAt = options.now();
     },
-    /** True while a pointer is down. A pointer down for longer than the limit no longer counts, in case its release was missed. */
+    /** The pointer moved with a button still held. The gesture is alive, so the limit starts again. */
+    touch() {
+      if (downAt !== null) downAt = options.now();
+    },
+    /** True when a press was seen and no release yet. */
+    isDown() {
+      return downAt !== null;
+    },
+    /** True while a pointer is down and was pressed or moved within the limit. */
     active() {
       return downAt !== null && options.now() - downAt < maxHoldMs;
     },
@@ -406,7 +451,7 @@ export function createGestureHold(options: { now: () => number; maxHoldMs?: numb
     hold() {
       waiting = true;
     },
-    /** The pointer went up. Returns true when a remote change was waiting. */
+    /** The gesture ended. Returns true when a remote change was waiting. */
     release() {
       downAt = null;
       const wasWaiting = waiting;
@@ -429,23 +474,45 @@ In `lib/canvas/canvas-context.tsx`:
 
    ```ts
    const gestureHoldRef = useRef<GestureHold>(createGestureHold({ now: () => Date.now() }));
+   const heldApplyTimerRef = useRef<number | null>(null);
    ```
 
    and import `createGestureHold` and the type `GestureHold` from
    `@/lib/sync/gesture-hold`, and `keepLocalViewState` from `./canvas-merge`.
 
-2. In `applyNewerRemote`:
-   - Directly after the line that returns `false` when the remote document
-     has no state, add:
+2. Above `applyNewerRemote`, add one callback. It uses only refs, so its
+   dependency list is empty:
+
+   ```ts
+   // A gesture ended, or its release was missed. Apply a remote change that was waiting for it.
+   const applyHeldRemote = useCallback(() => {
+     if (!gestureHoldRef.current.release()) return;
+     if (heldApplyTimerRef.current != null) window.clearTimeout(heldApplyTimerRef.current);
+     // Let the gesture's own pointer-up handler, and the render it causes, finish first.
+     heldApplyTimerRef.current = window.setTimeout(() => {
+       heldApplyTimerRef.current = null;
+       // Another path may have applied it meanwhile. Applying twice would hide a conflict toast.
+       if (shouldPromptExternalReload(appliedRemoteRevisionRef.current, remoteRevisionRef.current)) {
+         applyNewerRemoteRef.current();
+       }
+     }, 50);
+   }, []);
+   ```
+
+3. In `applyNewerRemote`:
+   - After the two early `return false` lines at its top (no remote state;
+     a master-edit session is open), add:
 
      ```ts
-     // Never apply in the middle of a drag, resize or marquee. The pointer-up listener applies it.
+     // Never apply in the middle of a drag, resize or marquee. applyHeldRemote applies it afterwards.
      if (gestureHoldRef.current.active()) {
        gestureHoldRef.current.hold();
        return true;
      }
      ```
 
+     Returning `true` here means "handled": every caller then leaves the
+     tab as it is, and the change is applied when the gesture ends.
    - After `nextState` has its final value (merged, or the remote state),
      and before it is hashed or dispatched, add:
 
@@ -474,32 +541,43 @@ In `lib/canvas/canvas-context.tsx`:
      });
      ```
 
-3. Add one effect, after `applyNewerRemoteRef` is defined:
+4. Add one effect, after `applyNewerRemoteRef` is defined:
 
    ```ts
-   // Feed pointer events to the gesture hold, and apply a waiting remote change when the pointer is released.
+   // Feed pointer events to the gesture hold, and apply a waiting remote change when the gesture ends.
    useEffect(() => {
      const hold = gestureHoldRef.current;
      const press = () => hold.press();
-     const release = () => {
-       if (!hold.release()) return;
-       // Let the gesture's own pointer-up handler, and the render it causes, finish first.
-       window.setTimeout(() => {
-         applyNewerRemoteRef.current();
-       }, 50);
+     const move = (event: PointerEvent) => {
+       if (!hold.isDown()) return;
+       // Moving with no button held means the release happened where this window could not see it.
+       if (event.buttons === 0) applyHeldRemote();
+       else hold.touch();
      };
+     const release = () => applyHeldRemote();
      window.addEventListener("pointerdown", press, true);
+     window.addEventListener("pointermove", move, true);
      window.addEventListener("pointerup", release, true);
      window.addEventListener("pointercancel", release, true);
      window.addEventListener("blur", release);
+     // A release that was never seen and no pointer movement since: once the hold has gone quiet, apply.
+     const quietCheck = window.setInterval(() => {
+       if (hold.isDown() && !hold.active()) applyHeldRemote();
+     }, 2000);
      return () => {
        window.removeEventListener("pointerdown", press, true);
+       window.removeEventListener("pointermove", move, true);
        window.removeEventListener("pointerup", release, true);
        window.removeEventListener("pointercancel", release, true);
        window.removeEventListener("blur", release);
+       window.clearInterval(quietCheck);
+       if (heldApplyTimerRef.current != null) window.clearTimeout(heldApplyTimerRef.current);
      };
-   }, []);
+   }, [applyHeldRemote]);
    ```
+
+   The cleanup clears the pending timer, so nothing is applied after the
+   provider has unmounted.
 
 Change nothing else in this file. Leave `dispatchGuarded` as it is.
 
@@ -568,17 +646,23 @@ Cases:
    not contain the note's id. To make such an entry, set
    `state = { ...state, selection: { ...state.selection, activeItemId: noteId, selectedItemIds: [noteId] } }`
    before the `PUSH_HISTORY`. Read the entry from `state.history.entries`.
-7. **Components.** Call `rebaseHistoryStack` directly with one entry whose
-   `componentsBefore` equals `baseComponents`: it becomes
-   `remoteComponents`. With an entry whose `componentsBefore` differs from
-   `baseComponents`: it is unchanged.
+7. **Components.** Call `rebaseHistoryStack` directly. When
+   `remoteComponents` differs from `baseComponents`, every entry's
+   `componentsBefore` becomes `remoteComponents`, whatever it held. When
+   `remoteComponents` equals `baseComponents`, every entry's
+   `componentsBefore` is unchanged.
 8. **Shape.** After `rebaseHistoryStack`, the number of entries, `cursor`
    and `maxEntries` equal those of the input, and the input stack was not
    mutated (serialise before and after).
-9. **The variant comparison stays open.** Put a reducer state into variant
-   preview with `{ type: "SET_VARIANT_PREVIEW", itemId: <artboard id>, variants: [] }`.
-   Apply a remote state that still has the artboard: `variantPreview` is
-   not `null`. Apply one without the artboard: it is `null`.
+9. **The variant comparison.** Put a reducer state into variant preview
+   with `{ type: "SET_VARIANT_PREVIEW", itemId: <artboard id>, variants: [] }`.
+   Then, each from that same starting state:
+   - a remote change that only adds a note, applied with `rebase`:
+     `variantPreview` is not `null`;
+   - a remote change that patches a node in that artboard, with `rebase`:
+     `variantPreview` is `null`;
+   - a remote change that removes the artboard, with `rebase`: `null`;
+   - any apply without `rebase`: `null`.
 10. **The designer's view is kept.** `keepLocalViewState(next, local)` where
     `local` has a viewport `{ pan: { x: 5, y: 6 }, zoom: 2 }`, the artboard
     active with `selectedNodeId: "h1"`, and `prompt.isOpen` different from
@@ -587,14 +671,31 @@ Cases:
     `activeItemId` is `null`, `selectedNodeId` is `null`,
     `selectedNodeIds` is `[]`. When `next` has the artboard without the
     node `h1`: `activeItemId` is still the artboard and `selectedNodeId` is
-    `null`.
-11. **The gesture hold.** With a fake clock: before `press`, `active()` is
-    false. After `press`, it is true. `hold()` then `release()` returns
-    true, and a second `release()` returns false. After `press` and
-    advancing the clock past `maxHoldMs`, `active()` is false.
+    `null`. Also, calling `sanitizeSelection` directly:
+    - `selectedNodeId: "h1"`, `selectedNodeIds: ["h1", "sub"]`, and items
+      whose artboard has no `h1`: the result is `selectedNodeId: "sub"`,
+      `selectedNodeIds: ["sub"]`;
+    - a selected id `"hero::title"` (a node inside a component instance
+      whose instance node is `hero`): the selection is unchanged;
+    - `selectedNodeId` equal to the tree's root id: unchanged.
+11. **The gesture hold.** With a fake clock and `maxHoldMs: 100`: before
+    `press`, `active()` and `isDown()` are false. After `press`, both are
+    true. `hold()` then `release()` returns true, a second `release()`
+    returns false, and `isDown()` is false. After `press` at time 0,
+    `touch()` at time 90 and the clock at 150: `active()` is still true. At
+    time 300 with no further `touch()`: `active()` is false and `isDown()`
+    is true.
 12. **Wiring.** Read as text: `lib/canvas/canvas-context.tsx` matches
-    `/rebase:/`, `/keepLocalViewState\(/` and `/gestureHoldRef\.current\.active\(\)/`.
+    `/rebase:/`, `/keepLocalViewState\(/`, `/gestureHoldRef\.current\.active\(\)/`
+    and `/window\.clearTimeout\(heldApplyTimerRef\.current\)/`.
     `lib/canvas/canvas-reducer.ts` matches `/rebaseHistoryStack\(state\.history, action\.rebase\)/`.
+
+13. **Master edit.** A reducer state with `masterEditSession` set (build
+    one with `{ ...state, masterEditSession: { masterId: "m", snapshotTree: <any node>, historyBoundaryIndex: 0, dirty: false, returnTo: null } }`):
+    dispatching `APPLY_REMOTE_STATE` returns the very same state object.
+    This records why the provider must not apply during a session. And
+    `lib/canvas/canvas-context.tsx`, read as text, matches
+    `/masterEditSession\) return false/`.
 
 End with `console.log("[proof:undo-own-ops] ok");`.
 
@@ -614,7 +715,14 @@ End with `console.log("[proof:undo-own-ops] ok");`.
    4. Open a variant comparison on an artboard. Send an agent write to another artboard. Expected: the comparison stays open.
    ```
 
-2. In `docs/superpowers/specs/2026-11-14-co-editing-one-artboard.md`, add a
+2. Also in `docs/VERIFY.md`, find the sentence
+   ``History is reset on `APPLY_REMOTE_STATE`.`` (in the agent presence live
+   check, item 4, which starts with "Human undo"). Replace that one
+   sentence with:
+   ``On `APPLY_REMOTE_STATE` the undo history is rebased onto the remote change (`rebaseHistoryStack`), so every undo step still contains the agent's work; it is reset only when no saved base is known.``
+   Keep the words "Human undo" at the start of the item. A proof asserts on
+   them.
+3. In `docs/superpowers/specs/2026-11-14-co-editing-one-artboard.md`, add a
    section "Undo, view and gestures" with three short paragraphs taken from
    "Why this matters" in this plan.
 
@@ -627,7 +735,7 @@ End with `console.log("[proof:undo-own-ops] ok");`.
 
 ## Test plan
 
-- New `scripts/undo-own-ops-proof.ts`, twelve cases.
+- New `scripts/undo-own-ops-proof.ts`, thirteen cases.
 - Regression: `proof:agent-presence` (its history-reset test must still
   pass unchanged), `proof:canvas-merge`, `proof:node-merge`,
   `proof:convex-canvas-sync`, `proof:canvas-save-throttle`,
@@ -659,6 +767,11 @@ Stop and report back (do not improvise) if:
   `lib/canvas/canvas-reducer.ts`.
 - `applyNewerRemote` does not have a `base`, a `remoteState`, a `localState`
   and a `nextState` as described under "Current state". Report what it has.
+- `applyNewerRemote` does not return `false` while a master-edit session is
+  open (`grep -c "masterEditSession) return false" lib/canvas/canvas-context.tsx`
+  prints `0`). Plan 003 was amended to add that. Without it, the pointer
+  release added here could record a remote revision as applied while the
+  reducer ignored it.
 - `APPLY_REMOTE_STATE` is dispatched from more than one place.
 - `proof:agent-presence` fails.
 - A case in Step 6 cannot be made to pass. Report the case and the values.
@@ -676,9 +789,16 @@ Stop and report back (do not improvise) if:
   many large artboards that the designer has edited many times is the slow
   case. If it shows up as a pause when an agent writes, measure
   `rebaseHistoryStack` first.
-- **A long pointer hold.** A pointer down for more than 10 seconds no longer
-  holds a remote change back, so a missed pointer-up event cannot block
-  applies for ever. The next pointer release or remote revision applies it.
+- **A long pointer hold.** The 10-second limit starts again each time the
+  pointer moves with a button held, so a long drag keeps holding. A pointer
+  held perfectly still for 10 seconds no longer holds a remote change back.
+  A release the window never saw is noticed at the next pointer movement,
+  or within about 2 seconds after the limit. With two touch points, the
+  first one lifted ends the hold.
+- **Undo entries from before the first load are now kept.** `LOAD_STATE`
+  keeps the undo history, and until now the first agent write wiped it.
+  After this plan those entries are rebased and stay. That was already the
+  behaviour whenever no agent wrote.
 - **Not covered: text editing.** A remote change is applied while a text
   node is being edited. Typed text that is not committed yet lives in the
   page, not in the state, and survives as long as the agent did not change

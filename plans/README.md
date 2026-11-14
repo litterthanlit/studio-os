@@ -89,10 +89,18 @@ second, deeper audit pass.
   in flight at a time. 021 and 022 are written against plan 003's contract,
   because 003's code does not exist yet. Each starts with a precondition
   command and stops if 003 came out differently.
-- **021's merge code was run before the plan was written**: 23 tree cases
+- **021's merge code was run before the plan was written**: 26 tree cases
   including 3,000 random merges, 7 item cases, and 3 undo scenarios against
-  the real `lib/canvas/history.ts`. The executor copies it and the proof
-  re-checks it inside the repository.
+  the real `lib/canvas/history.ts`. A separate reviewer then ran 20,000
+  random merges against it and found no change lost without a conflict
+  being recorded. The executor copies the code and the proof re-checks it
+  inside the repository.
+- **003 was amended on 2026-11-14.** The review of 021 and 022 found that
+  the reducer ignores a remote apply while a component master is being
+  edited, and that the Reload button already records the revision as
+  applied in that case, so the next save overwrites the agent's write. 003
+  now makes remote changes wait until the master edit ends. If 003 was
+  executed from an earlier copy, re-read its Step 4 and Step 5 item 6.
 - **020 creates the first `packages/` folder** and changes no app behaviour
   apart from one string the MCP server sends to clients. Its proof runs
   against temporary folders and a local fake server. It never touches a real

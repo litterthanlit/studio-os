@@ -196,6 +196,31 @@ All line numbers are for commit `3ccda8b`.
   (`lib/canvas/canvas-reducer.ts:3282-3296`) replaces the state and resets
   undo history. That reset is intentional and stays.
 
+- **The reducer ignores a remote apply during a master-edit session**
+  (`lib/canvas/canvas-reducer.ts:759-770`):
+
+  ```ts
+  if (state.masterEditSession) {
+    const ALLOWED_DURING_MASTER_EDIT = new Set([
+      "SET_VIEWPORT", "UNDO", "REDO", "PUSH_HISTORY",
+      "SELECT_NODE", "DESELECT_ALL", "ESCAPE",
+      "UPDATE_MASTER_NODE", "UPDATE_MASTER_NODE_STYLE",
+      "COMMIT_MASTER_EDIT", "CANCEL_MASTER_EDIT",
+      "ENTER_MASTER_EDIT",
+    ]);
+    if (!ALLOWED_DURING_MASTER_EDIT.has(action.type)) {
+      return state;
+    }
+  }
+  ```
+
+  `APPLY_REMOTE_STATE` is not in the list. So while a designer is editing a
+  component master, dispatching it changes nothing. The provider must not
+  record a remote revision as applied in that situation, or the next save
+  would overwrite the agent's write with a canvas that never included it.
+  The Reload button has this hole today
+  (`lib/canvas/canvas-context.tsx:483-509`). Step 4 closes it.
+
 - `app/canvas-v1/components/ExternalCanvasUpdateToast.tsx` takes
   `visible`, `message`, `onReload`, `onDismiss` and renders a fixed "Reload"
   button.
@@ -333,7 +358,8 @@ The function must not mutate its inputs.
 Create `scripts/canvas-merge-proof.ts`. Build states from `createEmptyCanvas()`
 and add items by hand. Use minimal items; a note-like object with
 `{ id, kind: "note", x, y, ... }` is enough as long as the type checks, and an
-artboard fixture can be copied from `scripts/convex-canvas-sync-proof.ts`.
+artboard fixture can be copied from the artboard literal in
+`scripts/canvas-save-throttle-proof.ts` (around line 51).
 
 Assert each of these, one named block per case:
 
@@ -401,6 +427,9 @@ replaces the duplicated block in the auto-apply effect and in
 const applyNewerRemote = useCallback((): boolean => {
   const doc = remoteDocRef.current;
   if (!doc?.state) return false;
+  // The reducer ignores APPLY_REMOTE_STATE during a master-edit session. Recording the revision
+  // as applied here would let the next save overwrite the agent's write. Wait for the session to end.
+  if (latestStateRef.current.masterEditSession) return false;
 
   const remoteState = normalizeRemoteCanvasState(doc.state);
   const localState = extractCanvasState(latestStateRef.current);
@@ -523,6 +552,9 @@ Supporting pieces:
 4. **`handleExternalReload` (lines 483-509).** Replace the body with:
 
    ```ts
+   // Nothing can be applied during a master-edit session. Keep the toast, so the designer
+   // still sees that a change is waiting. It is applied when the session ends (item 6).
+   if (latestStateRef.current.masterEditSession) return;
    if (!applyNewerRemote()) setExternalUpdateVisible(false);
    ```
 
@@ -532,10 +564,29 @@ Supporting pieces:
    `ExternalCanvasUpdateToast`, also call `setMergeConflictCount(0)`. If
    `convexWriteBlockedRef.current` is still true when Dismiss is clicked, call
    `applyNewerRemote()` first, so a dismissed toast can never leave the tab
-   unable to save.
+   unable to save. During a master-edit session that call returns `false`
+   and the tab stays blocked until the session ends, which item 6 handles.
+
+6. **When a master-edit session ends, apply what was waiting.** Add this
+   below the effect that keeps `latestStateRef` current and below the
+   effect that keeps `applyNewerRemoteRef` current. Effects run in the
+   order they are declared, so both refs are fresh when this one runs.
+   `reducerState` is the provider's reducer state variable.
+
+   ```ts
+   const masterEditActive = reducerState.masterEditSession != null;
+   useEffect(() => {
+     if (masterEditActive || !hasInitialReconciledRef.current) return;
+     if (shouldPromptExternalReload(appliedRemoteRevisionRef.current, remoteRevisionRef.current)) {
+       applyNewerRemoteRef.current();
+     }
+   }, [masterEditActive]);
+   ```
 
 **Verify**: `npm run typecheck` and `npm run lint` exit 0.
 `grep -c "APPLY_REMOTE_STATE" lib/canvas/canvas-context.tsx` prints `1`.
+`grep -c "masterEditSession) return false" lib/canvas/canvas-context.tsx`
+prints `1`.
 
 ### Step 6: Tell the designer what happened
 
@@ -581,6 +632,7 @@ In `docs/VERIFY.md`:
    2. Expected: the new artboard appears, artboard A stays where you moved it, no toast. After about 8 seconds the Convex `revision` increases by one more and holds both changes.
    3. Repeat, but have the agent patch artboard A itself. Expected: the agent's version of A is shown, a toast says one item now shows the agent's version, and `studio-os:canvas-conflict-backup:<projectId>` exists in localStorage.
    4. Reload the page after each case. Expected: nothing changes.
+   5. Enter master edit on a component. Send an agent write. Expected: a toast says the agent updated the canvas, and nothing changes while you edit, also if you click Reload. Finish or cancel the master edit. Expected: the agent's change appears, and the Convex `revision` still holds it after your next save.
    ````
 
 **Verify**: `npm run proof:session-continuity` and `npm run proof:all` exit 0.
@@ -634,6 +686,13 @@ Stop and report back (do not improvise) if:
   merge. That is master plan task 3.1 (flat node maps and operations) and 3.3
   (client sync engine). `mergeCanvasStates` is the place to extend: add a
   node-level merge for the `both-edited` case on artboards.
+- **During a master-edit session, remote changes wait.** The reducer
+  ignores a remote apply while a component master is being edited, so
+  `applyNewerRemote` refuses to run then, saving stays blocked, and the
+  waiting change is applied when the session ends. Clicking Reload during
+  the session does nothing except keep the toast. Applying during the
+  session would need the reducer to accept the action and a decision on
+  what happens to uncommitted master edits.
 - **No restore button yet.** The backup is written, and nothing reads it. A
   small follow-up can add "Restore my version" to the toast. It must push
   history before changing items (`PUSH_HISTORY` before the mutation is a rule

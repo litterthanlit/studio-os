@@ -50,8 +50,10 @@ node by node and property by property:
   rules for every case where the two sides disagree.
 
 The merge code in this plan was prototyped and run before the plan was
-written: 23 cases including 3,000 random merges for the tree merge, and 7
-for the item merge. Copy it as given. The proof in Step 5 is the judge.
+written, on the cases listed in Step 5 and on several thousand random
+merges. An independent reviewer then ran 20,000 more random merges against
+it and found no lost change. Copy it as given. The proof in Step 5 is the
+judge.
 
 ## Current state
 
@@ -99,7 +101,7 @@ that commit, so its part is described by its contract.
   plan treats each of those as one value.
 
 - **Reading and writing an item's tree**
-  (`lib/canvas/canvas-item-conversion.ts:91-102`, `:107-154`):
+  (`lib/canvas/canvas-item-conversion.ts:91-100`, `:107-155`):
   `getNodeTree(item)` returns the tree of an artboard (its `pageTree`, when
   it is in the current format), of a canvas frame or of a canvas text item
   (built from the item's own fields, with the item's id as the root id), and
@@ -108,8 +110,9 @@ that commit, so its part is described by its contract.
   read `.pageTree` directly.
 
 - **Equality.** `lib/canvas/canvas-content-hash.ts:50` exports
-  `stableSerialize(value)`, a JSON serialisation with sorted keys in which
-  `undefined` and `null` are the same.
+  `stableSerialize(value)`, a JSON serialisation with sorted keys. A key
+  whose value is `undefined` is left out, so it compares equal to a missing
+  key. A key whose value is `null` is kept.
 
 - **The server already applies agent edits as operations.** The header of
   `lib/agent/canvas-write-rebase.ts` (lines 2-6):
@@ -130,9 +133,12 @@ that commit, so its part is described by its contract.
 - **Node ids are stable.** `patch_node`
   (`lib/agent/canvas-agent-ops.ts:377-422`) changes a node's `style`,
   `content` or `name` and keeps its id. A merge by node id is therefore
-  possible. `replace_artboard_tree` (lines 286-302) can replace a tree with
-  one that has new ids; the merge then sees old nodes removed and new nodes
-  added, which the rules below handle.
+  possible. `replace_artboard_tree` (lines 285-304) can replace a tree with
+  one that has new ids. When the root keeps its id, the merge sees old
+  nodes removed and new nodes added, which the rules below handle. When the
+  root id changes too, the tree merge gives up and the whole item falls
+  back to plan 003's rule: the agent's item is taken and a conflict is
+  recorded.
 
 - **`lib/sync/` does not exist yet.** The master plan names
   `lib/sync/node-map.ts` for this work (task A.5, and task 3.1 in Phase 3).
@@ -410,7 +416,8 @@ export function mergeNodeTrees(args: { base: DesignNode; local: DesignNode; remo
   }
 
   // 4. A node the designer deleted came back because of the agent's work. Bring back the rest of
-  //    what the agent has under it too, so a section never returns half empty.
+  //    what the agent has under it too, so a deleted section does not return half empty. Nodes the
+  //    designer moved out of it before deleting it stay where the designer put them.
   //    R.nodes is in parent-first order, so one pass is enough.
   for (const [id, remote] of R.nodes) {
     if (members.has(id) || L.nodes.has(id) || !B.nodes.has(id)) continue;
@@ -476,11 +483,14 @@ export function mergeNodeTrees(args: { base: DesignNode; local: DesignNode; remo
     }
     if (useLocal && localChanged) counters.localKept += 1;
     if (localChanged && remoteChanged) {
-      // Both sides changed this list. If the designer's order of the surviving children was not kept, say so.
+      // Both sides changed this list. It is a conflict only when the designer had reordered children
+      // that were already there and that order was not kept. Adding or removing a child is not a reorder.
+      const inBase = new Set(baseOrder ?? []);
       const inLocal = new Set(localOrder);
-      const kept = out.filter((id) => inLocal.has(id));
-      const asked = localOrder!.filter((id) => placed.has(id) && parentOf.get(id) === parentId);
-      if (!equal(kept, asked)) counters.conflicts += 1;
+      const shared = (order: string[]) =>
+        order.filter((id) => inBase.has(id) && inLocal.has(id) && placed.has(id) && parentOf.get(id) === parentId);
+      const designerReordered = !equal(shared(localOrder!), shared(baseOrder ?? []));
+      if (designerReordered && !equal(shared(out), shared(localOrder!))) counters.conflicts += 1;
     }
     orderedChildren.set(parentId, out);
   }
@@ -520,14 +530,15 @@ designer" is the local, unsaved side. "The agent" is the remote side.
 | Both changed a property to different values | The agent's value | yes |
 | One side added a node | The node is kept | no |
 | The designer deleted a node the agent did not touch | It stays deleted | no |
-| The designer deleted a node the agent changed | The agent's node stays, with everything the agent has under it | yes |
+| The designer deleted a node, and the agent changed it or something under it | The agent's node stays, with what the agent has under it. Nodes the designer had moved out of it stay where the designer put them | yes |
 | The agent deleted a node the designer did not touch | It stays deleted | no |
 | The agent deleted a node the designer changed | It stays deleted | yes |
 | The designer added a node under a node the agent deleted | The new node goes | yes |
+| The designer moved a node under a node the agent deleted | The node goes back to where the agent has it | yes |
 | Only one side moved a node to another parent | That side's parent | no |
 | Both moved a node to different parents | The agent's parent | yes |
 | Only one side changed the order of a parent's children | That side's order | no |
-| Both changed the order of the same parent's children | The agent's order; nodes the designer added are placed after their left neighbour | yes, if the designer's order of the surviving children was lost |
+| Both changed the child list of one parent (order, an addition or a removal) | The agent's order; nodes the designer added are placed after their left neighbour | only when the designer had reordered children that were already there and that order was lost |
 | The moves would make a node its own ancestor, two nodes share an id, or the root differs | No merge: the function returns `null` | handled by the caller |
 
 "A property" means one key of `style`, one key of `content`, one key of
@@ -546,7 +557,9 @@ In `lib/canvas/canvas-merge.ts`:
 2. Add the code below. It needs `stableSerialize`, `CanvasItem` and
    `CanvasMergeConflict`, which the file already imports or defines. If the
    file already has a helper that compares two items while ignoring
-   `compiledCode`, keep one of the two and delete the other.
+   `compiledCode`, keep one of the two and delete the other. If
+   `scripts/canvas-merge-proof.ts` imports plan 003's helper by name, keep
+   that name.
 
 ```ts
 import { getNodeTree, withUpdatedTree } from "./canvas-item-conversion";
@@ -700,7 +713,7 @@ export function describeMergeConflicts(conflicts: CanvasMergeConflict[]): string
     return `Agent changes applied. ${total} of your changes ${total === 1 ? "was" : "were"} replaced by the agent's. ${backup}`;
   }
   const count = conflicts.length;
-  return `Agent changes applied. ${count} item${count === 1 ? "" : "s"} you were editing now show${count === 1 ? "s" : ""} the agent's version. ${backup}`;
+  return `Agent changes applied. ${count} item${count === 1 ? "" : "s"} you were editing ${count === 1 ? "was" : "were"} also changed by the agent. ${backup}`;
 }
 ```
 
@@ -798,6 +811,15 @@ before and after the call.
     has the agent's text, 0 conflicts.
 16. **Both change one list.** Designer reverses `features`. Agent appends
     `f4`. Order is `["f1", "f2", "f3", "f4"]`. 1 conflict.
+16a. **A removal is not a reorder.** Designer removes `features` from
+    `root`. Agent reverses `root`'s children. Root's children are
+    `["footer", "hero"]`. 0 conflicts.
+16b. **An addition is not a reorder.** Designer inserts `mine` at index 1 of
+    `features`. Agent reverses `features`. `mine` is among the children,
+    the others are in the order `["f3", "f2", "f1"]`, 0 conflicts.
+16c. **Both reorder differently.** Designer reverses `features`. Agent
+    swaps its first two children. Order is `["f2", "f1", "f3"]`. 1
+    conflict.
 17. **A cycle.** Designer moves `hero` under `footer`. Agent moves `footer`
     under `hero`. The result is `null`.
 18. **Duplicate ids and a different root.** A `local` with a second node
@@ -849,8 +871,9 @@ before and after the call.
 `describeMergeConflicts` from `../lib/canvas/canvas-merge`. Build an
 artboard item whose `pageTree` is a small tree, a note item, and a canvas
 frame item (`kind: "frame"` with `style`, `children`, `width`, `height`).
-Copy an artboard fixture from `scripts/convex-canvas-sync-proof.ts` or
-`scripts/canvas-merge-proof.ts` so the types check.
+Copy an artboard fixture from `scripts/canvas-merge-proof.ts`, or from the
+artboard literal in `scripts/canvas-save-throttle-proof.ts` (around line
+51), so the types check.
 
 24. **One artboard, everything kept.** Designer changes a text node and the
     artboard's `x`. Agent changes another node's color and the artboard's
@@ -881,7 +904,7 @@ Copy an artboard fixture from `scripts/convex-canvas-sync-proof.ts` or
     with `propertyConflicts: 1` gives a sentence containing
     `1 of your changes was replaced`. Two conflicts with `propertyConflicts`
     2 and 1 give `3 of your changes were replaced`. One conflict without
-    `propertyConflicts` gives `1 item you were editing now shows the agent's version`.
+    `propertyConflicts` gives `1 item you were editing was also changed by the agent`.
 
 End with `console.log("[proof:node-merge] ok");`.
 
@@ -925,7 +948,12 @@ In `docs/VERIFY.md`:
 
 2. Next to the `proof:canvas-merge` line that plan 003 added, add
    `npm run proof:node-merge`.
-3. After plan 003's live check, add:
+3. Plan 003's live check has an item that says the agent patches artboard
+   A while the designer has moved it, and expects "the agent's version of A
+   is shown, a toast says one item now shows the agent's version". That is
+   no longer what happens. Replace that item's expectation with:
+   `Expected: A stays where you moved it and shows the agent's patch. No toast, and no backup is written.`
+4. After plan 003's live check, add:
 
    ```
    Live check for editing one artboard together:
@@ -945,7 +973,7 @@ In `docs/VERIFY.md`:
 
 ## Test plan
 
-- New `scripts/node-merge-proof.ts`, 31 cases.
+- New `scripts/node-merge-proof.ts`, 34 cases.
 - Changed: case 3 of `scripts/canvas-merge-proof.ts`.
 - Regression: `proof:canvas-merge`, `proof:convex-canvas-sync`,
   `proof:canvas-save-throttle`, `proof:agent-presence`,
@@ -991,6 +1019,14 @@ Stop and report back (do not improvise) if:
   agent's version when it fails.
 - **Desktop and mobile artboards of one site are merged separately.** Each
   is its own canvas item.
+- **Two rules inherited from plan 003 at item level.** When the designer
+  deleted a whole item and the agent edited it, the item comes back and no
+  conflict is recorded. The same case one level down, for a node, is
+  recorded. And a canvas frame keeps its width in two places (the item and
+  its `style`), so a resize that conflicts is counted as two changes in the
+  toast.
+- **`localKept` from `mergeNodeTrees` is a rough count.** Nothing reads it
+  except to check it is zero or not. Do not show it to anyone.
 - **Property granularity.** A gradient, a transform or a list of effects is
   one value. Two sides editing different stops of one gradient is a
   conflict. Going finer means adding entries to `FIELD_MERGE_DEPTH` or a

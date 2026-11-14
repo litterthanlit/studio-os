@@ -271,6 +271,8 @@ a plan by its id.
 | S-15 | `generate-component` accepts a browser-built prompt and calls the model with no telemetry | M | `app/api/canvas/generate-component/route.ts:452`, `:925`, `:980`, `:1082` |
 | S-16 | No response-hardening headers; `*.cloudfront.net` allowed for the image optimiser | S | `next.config.ts` |
 | S-17 | 38 public Convex functions are gated only by the shared secret, with nine copies of the check | M | `convex/projects.ts:133`, `convex/designMemory.ts:28` and seven more (reported) |
+| S-18 | After plan 016, a host name that answers with a public address and then a private one (DNS rebinding) can still make the server's browser request an internal address: the address is checked in Node and the browser resolves the name again. Closing it means fetching allowed images and fonts in Node with the connection pinned to the checked address. Found by the security review of plan 016; not tested live | M | `lib/render/browser.ts` (`lockDownPage`, after plan 016) |
+| S-19 | The style filter for agent-written trees (`sanitizeUserStyle`) only removes top-level strings containing `url(`, `expression(` or `javascript:`. `image-set(...)`, CSS escapes and extra declarations after a `;` pass it and appear in exported and published pages. The server render is protected by the page lockdown; exports are not. Decide whether an agent may put arbitrary CSS and images from any https host into a page the owner publishes | S to M | `lib/canvas/design-tree-validator.ts` (`sanitizeUserStyle`) |
 
 ### Backend and data
 
@@ -298,6 +300,8 @@ a plan by its id.
 | T-19 | Several proofs only match source text; `api-guard` and `agent-api-auth` have no behavioural check | M | `scripts/security-regression-check.ts:13-99` |
 | D-20 | Entry docs contradict the code: benchmark claim, `ignoreBuildErrors`, "no test suite", "1+1 variants", stale resume point, tool list | S | `CLAUDE.md:11`, `:26`, `:213`; `AGENTS.md:286`; `SESSION.md:44` |
 | X-21 | Four unused dependencies and about 1,200 lines of dead UI | S | `@google/genai`, `react-dropzone`, `react-syntax-highlighter`, `agentation`; `project-room.tsx`, `PromptPanel.tsx`, `FloatingPromptPanel.tsx`, `NodeFormatToolbar.tsx` |
+| T-22 | `proof:render-parity` fails about one run in ten, with about 20 of 1,036,800 pixels differing on its "app dashboard" fixture, where it requires exactly zero. It fails on `main`'s code too (1 of 15 runs on `25127c3`), in both its "exported document matches the renderer" and "two renders are pixel-identical" checks, so the renderer is not fully deterministic inside a full proof run. Cause unknown. Saving both images on failure would locate the pixels | S | `scripts/render-parity-proof.ts:252`, `:264` |
+| T-23 | Two things make local verification noisy. `docs/proofs/convex-canvas-limits.json` is tracked and gets a new timestamp on every proof run. ESLint scans `.claude/worktrees/`, so `npm run lint` reports hundreds of errors from the copy of the repo inside an agent worktree; CI is not affected | S | `scripts/convex-canvas-limits-proof.ts`, `eslint.config.mjs:9-17` |
 
 ### About the existing plans
 

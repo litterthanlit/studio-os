@@ -43,7 +43,7 @@ A coding agent works well when it can check its own output. After this
 plan, a new tool `get_render` returns a picture of an artboard, or of one
 node inside it, small enough for an agent to read. Every canvas read and
 write result carries `canvasUrl`, and opening that link in a browser
-selects the node and brings it into view.
+selects the node and brings its artboard into view.
 
 This is task A.2 of milestone M2A in the master plan. It delivers a slice of
 task 5.9 (`get_state_render`, image content) and the deep link from section
@@ -274,8 +274,9 @@ const ID = /^[A-Za-z0-9_.:-]{1,120}$/;
 export function buildCanvasUrl(args: { origin: string; projectSlug: string } & CanvasTarget): string {
   const url = new URL("/canvas", args.origin);
   url.searchParams.set("project", args.projectSlug);
-  if (args.itemId && ID.test(args.itemId)) url.searchParams.set("item", args.itemId);
-  if (args.itemId && args.nodeId && ID.test(args.nodeId)) url.searchParams.set("node", args.nodeId);
+  const itemOk = Boolean(args.itemId) && ID.test(args.itemId!);
+  if (itemOk) url.searchParams.set("item", args.itemId!);
+  if (itemOk && args.nodeId && ID.test(args.nodeId)) url.searchParams.set("node", args.nodeId);
   return url.toString();
 }
 
@@ -324,12 +325,19 @@ export async function resolveProjectSlug(auth: AgentConvexAuth, projectId: strin
 2. `app/canvas-v1/canvas-client.tsx`: accept an optional
    `focusTarget?: CanvasTarget` prop and pass it to `UnifiedCanvasView`.
 3. `app/canvas-v1/components/UnifiedCanvasView.tsx`: accept an optional
-   `focusTarget?: CanvasTarget` prop. Add one effect near the code that
-   assigns `zoomToSelectionRef.current` (line 645):
+   `focusTarget?: CanvasTarget` prop. Add two effects. Both must be placed
+   **after** the existing effect that assigns
+   `zoomToSelectionRef.current = zoomToSelection` (line 645). React runs a
+   component's effects in the order they are written, so by the time the
+   second effect below runs, the ref holds the zoom function for the new
+   selection. Calling the ref in the same effect that dispatches would use
+   the function for the old selection.
 
    ```ts
-   // A deep link (?item=&node=) selects its target once the canvas has loaded it.
+   // A deep link (?item=&node=) selects its target once the canvas has loaded it,
+   // then brings the item into view on the render that follows.
    const focusedTargetRef = React.useRef<string | null>(null);
+   const pendingFocusZoomRef = React.useRef<string | null>(null);
    React.useEffect(() => {
      const itemId = focusTarget?.itemId;
      if (!itemId) return;
@@ -337,16 +345,26 @@ export async function resolveProjectSlug(auth: AgentConvexAuth, projectId: strin
      if (focusedTargetRef.current === key) return;
      if (!items.some((item) => item.id === itemId)) return;
      focusedTargetRef.current = key;
+     pendingFocusZoomRef.current = itemId;
      if (focusTarget?.nodeId) dispatch({ type: "SELECT_NODE", itemId, nodeId: focusTarget.nodeId });
      else dispatch({ type: "SELECT_ITEM", itemId });
-     const frame = requestAnimationFrame(() => zoomToSelectionRef.current?.());
-     return () => cancelAnimationFrame(frame);
    }, [focusTarget?.itemId, focusTarget?.nodeId, items, dispatch]);
+
+   React.useEffect(() => {
+     const itemId = pendingFocusZoomRef.current;
+     if (!itemId || state.selection.selectedItemIds[0] !== itemId) return;
+     pendingFocusZoomRef.current = null;
+     zoomToSelectionRef.current?.();
+   }, [state.selection]);
    ```
 
-   Use the names this component already has for its items array and
-   dispatch function. Selection is view state, so do not push a history
-   entry.
+   `items`, `dispatch` and `state` are the names this component already uses
+   (lines 115-120). Selection is view state, so do not push a history entry.
+
+   `zoomToSelection` fits the selected **item** in view. `SELECT_NODE` also
+   sets `selectedItemIds` to the node's item, so a link to a node selects
+   the node and fits its whole artboard. That is the intended behaviour for
+   this plan.
 
 **Verify**: `npm run typecheck`, `npm run lint` and `npm run build` exit 0.
 
@@ -391,7 +409,8 @@ Rules:
    was cut.
 4. `sharp(buffer).extract({ left, top, width, height }).resize({ width: MAX_WIDTH, withoutEnlargement: true }).flatten({ background: "#FFFFFF" }).jpeg({ quality: 80 }).toBuffer({ resolveWithObject: true })`.
 5. If the result is larger than `MAX_BYTES`, encode again at width 768 and
-   quality 65. Return whichever is smaller.
+   quality 65. If that is still larger, encode at width 512 and quality 50.
+   Return the first result that fits, or the last one when none does.
 6. Return the base64 string and the final `info.width` and `info.height`.
 
 **Verify**: `npm run typecheck` exits 0.
@@ -521,6 +540,10 @@ Pure cases:
 
 Image cases (no browser needed; build PNGs with `sharp`):
 
+   Build the test PNGs as flat colour with a few flat rectangles
+   composited on top. Do not use random noise: it does not compress, and
+   these cases are about geometry.
+
 6. A 1440 by 3000 PNG with no box gives a JPEG 1024 wide and about 2133
    high (within 2 pixels), `truncated: false`, and under 900,000 bytes of
    base64-decoded data.
@@ -547,8 +570,10 @@ Chromium case (must run; fail the proof if no browser is found):
 
 14. Render `PROBE_TREE` (copy it from `app/api/render/probe/route.ts`) with
     `renderDesignTree(tree, { width: 1440 })`, pass the result's `png` and
-    the box of `probe-heading` to `prepareAgentImage`, and assert the image
-    is a JPEG whose width and height match that box (within 1 pixel).
+    the box of `probe-heading` to `prepareAgentImage`. The heading is a block
+    about 1344 pixels wide, so the image is scaled down. Assert it is a JPEG
+    whose width is `Math.min(1024, Math.round(box.width))` and whose height is
+    `box.height * width / box.width`, each within 2 pixels.
 
 End with `console.log("[proof:agent-render] ok");`.
 
@@ -572,7 +597,8 @@ End with `console.log("[proof:agent-render] ok");`.
      describe, and a `canvasUrl`.
   2. Call `get_render` with a section's node id. Expected: only that section.
   3. Open the `canvasUrl` in a browser where you are signed in. Expected:
-     the canvas opens with that node selected and in view.
+     the canvas opens with that node selected and its artboard fitted in
+     view.
   4. Note how long the first `get_render` takes on a cold instance. It must
      be well under 60 seconds.
 
@@ -617,6 +643,9 @@ Stop and report back (do not improvise) if:
   (`generate_screen`, `get_run`); rendering states and themes
   (`get_state_render`, master plan task 5.9); typed `structuredContent`
   results.
-- Reviewer: check the JPEG never exceeds the byte limit for a dense,
-  full-colour 1440 by 6000 page, and that the deep-link effect runs once per
-  target and does not fight the designer's later selections.
+- **A very dense page can still exceed the byte target** after all three
+  encodes. The last, smallest encode is returned. If agents report oversized
+  results, lower `MAX_SOURCE_HEIGHT`.
+- Reviewer: check that the deep-link effects run once per target and do not
+  fight the designer's later selections, and that the second effect sits
+  after the one that assigns `zoomToSelectionRef.current`.

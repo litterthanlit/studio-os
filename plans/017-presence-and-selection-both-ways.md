@@ -375,11 +375,15 @@ export const DESIGNER_TTL_MS = 45_000;
 export const AGENT_TTL_MS = 5 * 60_000;
 ```
 
+In every mutation, read the clock once (`const time = now();`) and use
+`time` for both `updatedAt` and `expiresAt`. Two separate `now()` calls can
+differ by a millisecond.
+
 - `publish` (mutation): args `{ projectId, selection }`. Calls
   `canWriteProject(ctx, args.projectId)`, then upserts the row with
   `actorKey: \`designer:${user._id}\``, `actorKind: "designer"`,
-  `ownerId: project.ownerId`, `updatedAt: now()`,
-  `expiresAt: now() + DESIGNER_TTL_MS`.
+  `ownerId: project.ownerId`, `updatedAt: time`,
+  `expiresAt: time + DESIGNER_TTL_MS`.
 - `listForProject` (query): args `{ projectId }`. Calls
   `canReadProject(ctx, args.projectId)` and returns every row for the
   project through the `by_project` index, as
@@ -390,9 +394,10 @@ export const AGENT_TTL_MS = 5 * 60_000;
   `{ projectId, actingUserId, serviceSecret, selection: v.optional(selection), note: v.optional(v.string()) }`.
   Calls `assertServiceSecret` then `requireOwnedProjectForUserAgent`, then
   upserts the row with `actorKey: \`agent:${args.actingUserId}\``,
-  `actorKind: "agent"`, `expiresAt: now() + AGENT_TTL_MS`. When `selection`
-  is omitted, keep the row's existing selection. Cap `note` at 200
-  characters. Cap `itemIds` and `nodeIds` at 50 entries each.
+  `actorKind: "agent"`, `expiresAt: time + AGENT_TTL_MS`. When `selection`
+  is omitted, keep the row's existing selection: build the patch object
+  without a `selection` key. Patching a field with `undefined` deletes it.
+  The same applies to `note`. Cap `note` at 200 characters. Cap `itemIds` and `nodeIds` at 50 entries each.
 - `listForUserAgent` (query): args `{ projectId, actingUserId, serviceSecret }`,
   same checks, same return shape as `listForProject`.
 
@@ -512,15 +517,18 @@ for `select`.
 5. Otherwise load the canvas (as `screen-design/route.ts` does) and respond:
 
    ```ts
-   {
+   const selected = row.selection ?? { activeItemId: null, itemIds: [], nodeIds: [] };
+   return NextResponse.json({
      designerOnline: true,
      ageMs: Date.now() - row.updatedAt,
      revision: doc?.revision ?? null,
      selection: {
-       activeItemId, itemIds, nodeIds,
-       ...describeSelection(canvasState, row.selection ?? { activeItemId: null, itemIds: [], nodeIds: [] }),
+       activeItemId: selected.activeItemId,
+       itemIds: selected.itemIds,
+       nodeIds: selected.nodeIds,
+       ...describeSelection(canvasState, selected),
      },
-   }
+   });
    ```
 
 `select`: build the selection from `activeItemId` and
@@ -670,8 +678,10 @@ Create `scripts/presence-proof.ts` and register
 `"proof:presence": "npx tsx scripts/presence-proof.ts",`. Follow
 `scripts/preferences-proof.ts` for the fake Convex setup, and set
 `process.env.CONVEX_INTERNAL_API_SECRET = "proof-secret"` before importing
-`convex/presence`. Functions are invoked as that proof invokes them (through
-the handler on the exported function).
+`convex/presence`. Invoke functions the way that proof does: `db.as(userId)`
+sets the signed-in user, then `await db.run(presence.publish, { ... })` runs
+the function. For the `...ForUserAgent` functions no signed-in user is
+needed; pass `actingUserId` and `serviceSecret` in the arguments.
 
 Convex cases:
 
@@ -753,7 +763,7 @@ ALL must hold:
 
 - [ ] `npm run typecheck`, `npm run lint`, `npm run build` exit 0
 - [ ] `npm run proof:all` exits 0, including `proof:presence`
-- [ ] `grep -c '"get_selection"' lib/agent/mcp-tool-registry.ts` prints `1`
+- [ ] `grep -c '"get_selection"' lib/agent/mcp-tool-registry.ts` prints `2` (the tool name and the action it posts)
 - [ ] `grep -c "/api/agent/presence" lib/agent/mcp-tool-registry.ts` prints `2`
 - [ ] `grep -c "canvasDocuments" convex/presence.ts` prints `0`
 - [ ] `git diff --stat main -- lib/canvas/canvas-context.tsx lib/canvas/canvas-reducer.ts app/canvas-v1/components/ComposeDocumentViewV6.tsx` is empty

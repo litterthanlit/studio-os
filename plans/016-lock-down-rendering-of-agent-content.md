@@ -393,12 +393,18 @@ In `lib/canvas/design-node-to-html.ts`:
    }
    ```
 
-   Replace each `style="${serializeInlineStyle(X)}"` with
-   `style="${styleAttrValue(X)}"`, including the cover image (line 190,
-   where `coverStyle` is built earlier: escape it at the point of use), the
-   scrim (205), the child wrapper (212), and the three text spans (236, 240,
-   244). Sites that already wrap with `escapeHtml(...)` may stay as they
-   are.
+   Four sites have the literal form `style="${serializeInlineStyle(X)}"`:
+   the child wrapper (line 212) and the three text spans (236, 240, 244).
+   Replace each with `style="${styleAttrValue(X)}"`.
+
+   Two more sites interpolate a variable built earlier. Wrap both in
+   `escapeHtml(...)` at the point of use:
+   - line 190: `style="${coverStyle}"` becomes `style="${escapeHtml(coverStyle)}"`.
+     This one matters most: `coverStyle` contains `coverSize` and
+     `coverPosition` from the node.
+   - line 205: `style="${scrimStyle}"` becomes `style="${escapeHtml(scrimStyle)}"`.
+
+   Sites that already wrap with `escapeHtml(...)` stay as they are.
 4. Class names. In `collectOverrides`, build the rule with
    `className: \`dn-${safeClassToken(node.id)}\``. In `renderNode`, write
    `class="dn-${safeClassToken(node.id)}"`. `designNodeToHTML` computes

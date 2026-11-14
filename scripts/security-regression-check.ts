@@ -92,6 +92,27 @@ const checks: Array<[string, () => void]> = [
       }
     },
   ],
+  [
+    "server renders lock down the page before loading content",
+    () => {
+      assert.match(source("lib/render/render.ts"), /lockDownPage\(page/);
+    },
+  ],
+  [
+    "the exporter checks link schemes and escapes every inline style",
+    () => {
+      const src = source("lib/canvas/design-node-to-html.ts");
+      assert.match(src, /safeLinkHref\(/);
+      assert.doesNotMatch(src, /style="\$\{serializeInlineStyle/);
+    },
+  ],
+  [
+    "agent-written trees go through the style filter",
+    () => {
+      const matches = source("lib/agent/canvas-agent-ops.ts").match(/sanitizeTreeStyles\(/g) ?? [];
+      assert.ok(matches.length >= 2, `expected sanitizeTreeStyles( at least twice, found ${matches.length}`);
+    },
+  ],
 ];
 
 for (const [name, check] of checks) {

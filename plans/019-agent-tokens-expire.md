@@ -327,10 +327,11 @@ Change nothing else in the file.
 
 1. `app/(dashboard)/settings/AgentConnectionsSection.tsx`:
    - Add `expiresAt?: number;` to the row type near line 277.
-   - Near the component's other hooks, add
-     `const [nowMs] = useState(() => Date.now());` (import `useState` if the
-     file does not already). Do not call `Date.now()` directly while
-     rendering. `lib/canvas/canvas-context.tsx:114` uses the same pattern.
+   - Near the component's other hooks (lines 87-93), add
+     `const [nowMs] = React.useState(() => Date.now());`. The file imports
+     React as `import * as React from "react"` and calls `React.useState`.
+     Do not call `Date.now()` directly while rendering.
+     `lib/canvas/canvas-context.tsx:114` uses the same pattern.
    - In the row's small text line (lines 285-287, quoted under Current
      state), append one more part after the project part:
      - no `expiresAt`: ` · No expiry`

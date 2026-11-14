@@ -50,6 +50,25 @@ Plans 001 to 007 were written on 2026-11-13 from the first audit. Plans 008
 to 013 (the reference-understanding batch) were written the same day after a
 second, deeper audit pass.
 
+## Which model runs which plan
+
+`CLAUDE.md` on `main` sets the split (section "Agent roles"): the session
+that owns a plan orchestrates and never writes code; Opus implements
+anything that changes a shared type, an engine step, a hotspot file or
+something later tasks build on; Sonnet implements contained tasks; Haiku
+does mechanical work; every task is reviewed by Opus. Applied to these
+plans:
+
+| Implementer | Plans |
+|---|---|
+| Opus | 002, 003, 004, 005, 008, 009, 010, 011, 012, 013, 016, 017, 018, 019, 021, 022, 024, 025, and the two spikes 007 and 023 |
+| Sonnet | 001, 006, 014, 020 |
+| Haiku | 015 |
+| Reviewer for every plan | Opus |
+
+020 is large but contained: a new package with no shared contract. 014 is
+a doc sync with one proof edit, which is why it is not Haiku.
+
 ## Dependency notes
 
 - **001 first.** It gives every later plan an automatic gate.

@@ -40,6 +40,7 @@ not run. Every plan starts by establishing that baseline.
 | [020](020-studio-os-connect-command.md) | M2A A.6, part 2: one command connects Claude Code, Codex and Cursor, checks the connection and removes it | P1 | M | 019 recommended | TODO |
 | [021](021-merge-edits-inside-one-artboard.md) | M2A A.5, part 1: designer and agent edits to the same artboard are merged node by node | P1 | M | 003 | TODO |
 | [022](022-undo-and-view-survive-agent-writes.md) | M2A A.5, part 2: an agent write keeps the designer's undo history, selection and camera, and waits for the pointer | P1 | M | 021 | TODO |
+| [023](023-spike-html-import.md) | M2A A.4 (spike): measure whether agent-written HTML can become an editable design, and decide go or kill | P1 | M | 016 recommended | TODO |
 
 Status values: TODO | IN PROGRESS | DONE | BLOCKED (with one-line reason) | REJECTED (with one-line rationale)
 
@@ -101,6 +102,11 @@ second, deeper audit pass.
   applied in that case, so the next save overwrites the agent's write. 003
   now makes remote changes wait until the master edit ends. If 003 was
   executed from an earlier copy, re-read its Step 4 and Step 5 item 6.
+- **023 is a spike.** It changes no product code and ends in a go or kill
+  decision against thresholds written in the plan. It needs a Chromium
+  binary. Run 016 first if you can, so it measures under the renderer
+  lockdown. A short probe was run before the plan was written; its numbers
+  are in the plan and are a starting point, not the result.
 - **020 creates the first `packages/` folder** and changes no app behaviour
   apart from one string the MCP server sends to clients. Its proof runs
   against temporary folders and a local fake server. It never touches a real
@@ -133,12 +139,12 @@ into the master plan as section 6A. This table shows where each part stands.
 | A.1 | Presence and selection, both ways | 017 |
 | A.2 | The agent gets a render and a canvas link | 018, after 016 |
 | A.3 | The brief out, a checked design in | 007 (spike). The build plan follows the spike |
-| A.4 | HTML in | **Not written.** Starts with a spike |
+| A.4 | HTML in | 023 (spike, ends in go or kill). The build plan follows the spike's decision |
 | A.5 | Designer and agent edit one artboard together | 021, then 022, after 003. The server already re-applies agent operations on the newest canvas, so no server work |
 | A.6 | One command to connect | 019, then 020. Version 1 takes a pasted token. Browser sign-in is a follow-up, **not written** |
 
-Still to write: the A.4 spike (HTML in), the build plan for A.3 once spike
-007 has run, and the browser sign-in for A.6. Each needs a short spec in
+Still to write: the build plans for A.3 and A.4 once spikes 007 and 023
+have run, and the browser sign-in for A.6. Each needs a short spec in
 `docs/superpowers/specs/` first, under the master plan's own rule.
 
 Known gaps in agent fluency that no plan covers yet: an agent write during
@@ -202,6 +208,7 @@ a plan by its id.
 | G-02 | An error in the taste retry skips the visual refine pass and marks a good run as failed | S | `lib/canvas/generate-design-core.ts:484-499`, `:578` (reported, not re-read) |
 | G-05 | Taste repair turns secondary buttons into text nodes without moving the label, so they render empty | S | `lib/canvas/design-node-taste-validator.ts:306-311` |
 | G-09 | Variants identical to the base are labelled Pushed and Restructured, and picking one is recorded as a preference | S | `lib/canvas/generate-design-core.ts:623-682` (reported) |
+| G-10 | `flexGrow` on a node has no effect, on the canvas and in exports, because every child sits in a plain wrapper `div` that is the real flex item. The generation prompt teaches `flexGrow` for app screens (tab bar pinned to the bottom, a label pushing a chevron right). Measured 2026-11-14 with the prompt's own mobile example rendered through `designNodeToHTML`: a body with `flexGrow: 1` in an 812 px screen was 79 px tall and the tab bar sat at 163 px | S to M | `lib/canvas/design-node-to-html.ts:207-221`, `app/canvas-v1/components/ComposeDocumentViewV6.tsx:696-718`, `lib/canvas/design-tree-prompt.ts:419`, `:432` |
 | U-03 | Onboarding shows "Link sent" without sending anything; server writes fail silently | S | `app/onboarding/onboarding-client.tsx:119-131`, `:1109-1121` |
 | U-04 | `/projects` reads only localStorage, so a second device shows an empty list; the default profile name is the literal "Nick" | M | `app/(dashboard)/projects/projects-client.tsx:270-276`, `lib/profile-store.ts:11-18` |
 | U-05 | Duplicate, paste, group and ungroup do not keep desktop and mobile artboards of a site in step | M | `lib/canvas/canvas-reducer.ts:1630`, `:1731`, `:2280`, `:2348` (reported) |

@@ -38,7 +38,7 @@ After:
 
 - **Dirty-only:** Convex save runs only when the persist fingerprint changes (items / components / export / authored prompt). Viewport, selection, `updatedAt`, and prompt chrome do not count.
 - **Debounce:** 8s trailing after the last meaningful change. Drag/pan bursts collapse to one save. Idle editor with no edits → **zero** Convex writes.
-- **No echo:** remote `APPLY_REMOTE_STATE` / load adopt the hash and must not schedule `saveCanvas`. Server no-ops when `contentHash` matches (no revision bump, so `loadCanvas` does not re-fire).
+- **No echo:** remote `APPLY_REMOTE_STATE` / load adopt the hash and must not schedule `saveCanvas`. Server no-ops when `contentHash` matches (no revision bump, so `loadCanvas` does not re-fire). The server hashes the decoded state with `hashStoredCanvasState`, so the stored JSON string and the browser's object produce the same hash (`npm run proof:canvas-hash-stored`).
 - **Snapshots:** agent writes always; user writes every 20 revisions or 10 minutes, whichever first. Keep newest 20 per document; prune older rows in batches. First snapshot write on a bloated document continues pruning in the background.
 
 ```bash

@@ -166,7 +166,7 @@ function testSchemaAndPersistWiring() {
   assert.match(projects, /parseCanvasWriter\(args\.writer\) \?\? "user"/);
   assert.match(projects, /persistCanvasState\(ctx, project, args, writer\)/);
   assert.match(projects, /persistCanvasState\(ctx, project, args, "agent"\)/);
-  assert.match(projects, /hashCanvasPersistState/);
+  assert.match(projects, /hashStoredCanvasState/);
   assert.match(projects, /unchanged: true/);
   assert.equal(
     (projects.match(/return await persistCanvasState/g) ?? []).length,

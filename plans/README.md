@@ -19,7 +19,7 @@ not run. Every plan starts by establishing that baseline.
 | Plan | Title | Priority | Effort | Depends on | Status |
 |------|-------|----------|--------|------------|--------|
 | [001](001-ci-verify-and-proofs.md) | CI runs lint, typecheck, proofs and build on every pull request | P1 | S | none | DONE (commits `e5a7a79` and the fix after review; not yet run on GitHub) |
-| [002](002-canvas-hash-decodes-stored-state.md) | Server hashes the decoded canvas, so no-op writes keep their revision | P1 | S | none | TODO |
+| [002](002-canvas-hash-decodes-stored-state.md) | Server hashes the decoded canvas, so no-op writes keep their revision | P1 | S | none | DONE (the proof also runs the real save mutation; `convex/projects.ts` now imports its auth helpers from `./authHelpers`) |
 | [003](003-merge-agent-writes-with-unsaved-edits.md) | An agent write never discards a designer's unsaved edits to other items | P1 | M | 002 | TODO |
 | [004](004-admin-role-and-auth-redirect.md) | Admin role needs a verified email; sign-in redirects only to the site's origin | P1 | S | none | TODO |
 | [005](005-agent-rate-limits-per-user-and-daily-caps.md) | Agent and MCP rate limits per user, with daily caps on generation | P1 | M | none | TODO |

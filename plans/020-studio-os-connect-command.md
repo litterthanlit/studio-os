@@ -36,11 +36,11 @@ tells them afterwards whether it worked, and nothing removes it.
 
 After this plan there is one command. `studio-os connect` takes a token,
 checks it against the server, and writes the right configuration for every
-agent tool it finds on the machine. `studio-os doctor` says what is
-connected and what is wrong. `studio-os uninstall` removes exactly what
-`connect` added. The MCP server also starts telling every client how to
-work with Studio OS, so the agent knows the loop without a tool-specific
-plugin.
+agent tool it finds on the machine. All three tools work as soon as they
+restart, with no further step. `studio-os doctor` says what is connected and
+what is wrong. `studio-os uninstall` removes what `connect` added. The MCP
+server also starts telling every client how to work with Studio OS, so the
+agent knows the loop without a tool-specific plugin.
 
 This is task A.6 of milestone M2A in the master plan and section 7 of the
 design-files spec. The spec describes a browser sign-in in place of a pasted
@@ -98,7 +98,23 @@ Line numbers are for commit `25127c3`.
 
   The Settings page shows these as snippets to copy
   (`app/(dashboard)/settings/AgentConnectionsSection.tsx:101-103`). The MCP
-  URL is the site origin plus `/api/mcp`.
+  URL is the site origin plus `/api/mcp`. A designer who followed the
+  Settings page already has an entry named `studio-os` in one of these
+  files. The command must cope with that.
+
+- **What the three tools document** (checked against their documentation on
+  2026-11-14; see Maintenance notes for the sources):
+  - Claude Code keeps personal MCP servers in `~/.claude.json`, and a
+    project's servers in `.mcp.json` at the repository root. A remote
+    server is `{ "type": "http", "url": "...", "headers": { ... } }`. Values
+    in `url` and `headers` may use `${NAME}` to read an environment
+    variable. Claude Code rewrites `~/.claude.json` itself while it runs.
+  - Codex reads `~/.codex/config.toml`. A remote server is a
+    `[mcp_servers.<name>]` table with `url`, and either
+    `bearer_token_env_var = "NAME"` or `http_headers`, a table of fixed
+    header values.
+  - Cursor reads `~/.cursor/mcp.json`, with `mcpServers.<name>` holding
+    `url` and `headers`. Its environment variable syntax is `${env:NAME}`.
 
 - **The spec** (`docs/superpowers/specs/2026-11-07-design-files-in-repo.md`,
   section 7) says connect "writes the MCP configuration for every tool it
@@ -108,9 +124,10 @@ Line numbers are for commit `25127c3`.
   what is not reachable. `studio-os uninstall` removes only what connect
   added."
 
-- **Tokens.** A token looks like `sos_live_` followed by 48 hex characters
-  (`lib/agent/agent-token.ts:5-9`). The app shows a token's first 16
-  characters as its public prefix (`agentTokenDisplayPrefix`, line 17).
+- **Tokens.** A token is `sos_live_` followed by 48 hex characters
+  (`convex/agentTokens.ts:30-35`, `generatePlaintextToken`). The app shows a
+  token's first 16 characters as its public prefix
+  (`lib/agent/agent-token.ts:17`, `agentTokenDisplayPrefix`).
 
 - **A route that validates a token.** `POST /api/agent/projects` with an
   empty JSON body and `Authorization: Bearer <token>`
@@ -120,9 +137,17 @@ Line numbers are for commit `25127c3`.
   starts "Token expired".
 
 - **The MCP endpoint** answers JSON-RPC over HTTP POST at `/api/mcp`.
-  `scripts/agent-platform-proof.ts` lines 365-403 show the call sequence: an
-  `initialize` request, a `notifications/initialized` notification, then
-  `tools/list`, whose result has `tools: [{ name }]`.
+  `scripts/agent-platform-proof.ts` shows how to call it:
+  - `mcpRpc` (lines 294-315) sends the headers
+    `Content-Type: application/json`,
+    `Accept: application/json, text/event-stream` and
+    `MCP-Protocol-Version: 2024-11-05`.
+  - `parseMcpJson` (lines 317-347) reads the answer. The body is either
+    plain JSON or event-stream text, in which case the JSON is on the last
+    line that starts with `data:`.
+  - `testMcpInitializeAndToolsList` (lines 349-407) sends `initialize`, then
+    `notifications/initialized`, then `tools/list`, whose result has
+    `tools: [{ name }]`.
 
 - **The MCP server is built in two places**, both without instructions:
 
@@ -142,6 +167,9 @@ Line numbers are for commit `25127c3`.
     version: "0.3.0",
   });
   ```
+
+  `mcp-server/` has no `tsconfig.json` of its own and already imports
+  `../lib/agent/mcp-tool-registry`.
 
 - **Repository layout rules.** The root `package.json` is named `studio-os`,
   is private, and has no `bin`. There is no `packages/` folder. The master
@@ -172,11 +200,12 @@ Line numbers are for commit `25127c3`.
 
 - **The plugin skill** `extensions/cursor/skills/studio-canvas/SKILL.md`
   lists rules and tool names for Cursor. Claude Code and Codex users do not
-  get it.
+  get it. Existing proofs only check that it contains certain tool names.
 
 - Proof convention: `scripts/<name>-proof.ts`, `node:assert/strict`, offline,
   registered in `package.json` as `proof:<name>` with
-  `npx tsx scripts/<name>-proof.ts`.
+  `npx tsx scripts/<name>-proof.ts`. `scripts/run-all-proofs.ts` picks up
+  every `proof:*` script on its own.
 
 ## Commands you will need
 
@@ -195,7 +224,7 @@ Line numbers are for commit `25127c3`.
 
 **In scope** (the only files you should modify):
 - `packages/connect/package.json`, `packages/connect/tsconfig.json`, `packages/connect/README.md` (create)
-- `packages/connect/src/cli.ts`, `args.ts`, `clients.ts`, `files.ts`, `api.ts`, `state.ts`, `commands.ts` (create)
+- `packages/connect/src/types.ts`, `files.ts`, `state.ts`, `clients.ts`, `api.ts`, `commands.ts`, `args.ts`, `cli.ts` (create)
 - `tsconfig.json` (one entry in `exclude`)
 - `eslint.config.mjs` (one ignore entry)
 - `.gitignore` (one line: `packages/connect/dist/`)
@@ -204,15 +233,21 @@ Line numbers are for commit `25127c3`.
 - `extensions/cursor/skills/studio-canvas/SKILL.md` (the working loop)
 - `scripts/connect-proof.ts` (create)
 - `package.json` (three script lines)
+- `plans/README.md` (this plan's status row only)
 
 **Out of scope** (do NOT touch, even though they look related):
 - Publishing the package to npm. The owner does that.
 - `app/canvas-v1/components/AgentConnectPanel.tsx` and the Settings page.
   They should show the command only after the package is published.
+- `lib/agent/mcp-config-snippets.ts`. The snippets the Settings page shows
+  stay as they are.
 - A browser sign-in or device grant. See Maintenance notes.
 - `extensions/cursor/mcp.json` and the Cursor plugin install flow. They stay
   as the manual fallback.
 - Shell profile files (`.zshrc`, `.bashrc`). The command never edits them.
+- Running the `claude`, `codex` or `cursor` programs to register the
+  server. The command edits files. It runs those programs only to read
+  their version.
 - `lib/agent/mcp-tool-registry.ts`.
 
 ## Git workflow
@@ -221,6 +256,32 @@ Line numbers are for commit `25127c3`.
 - Commits: `feat(connect): studio-os connect, doctor and uninstall`,
   `feat(mcp): the server tells every client how to work with Studio OS`.
 - Do NOT push or open a pull request unless the operator instructed it.
+
+## The design in one page
+
+Read this before the steps. The steps implement it.
+
+- **Two ways to hold the token.**
+  - Default (`file` mode): the token is written into each tool's own
+    configuration file in the home directory. Every tool works after a
+    restart with nothing else to do.
+  - `--token-in-env` (`env` mode): no file holds the token. Each
+    configuration refers to the environment variable `STUDIO_OS_API_TOKEN`,
+    and the designer sets that variable themselves. This is for people who
+    keep their configuration files in a git repository.
+- **A token is never written into a git repository.** In `file` mode, a
+  target file that sits inside a git repository is refused, with a message
+  that points to `--token-in-env`.
+- **Nothing is written until the token has been checked against the
+  server.**
+- **Other content in the files is kept.** JSON files are merged by key. The
+  Codex TOML file gets one marked block.
+- **A backup is taken once, and only of a file that held no Studio OS entry
+  yet.** That way a backup can never hold a token.
+- **File modes are kept.** A new file that holds a token is created private
+  to the user (`0600`).
+- **The command remembers what it wrote** in `~/.studio-os/connect.json`,
+  never the token itself, so `doctor` and `uninstall` know where to look.
 
 ## Steps
 
@@ -241,7 +302,7 @@ Create `packages/connect/package.json`:
 }
 ```
 
-It has no `dependencies`. The command uses only Node built-ins.
+It has no `dependencies` key. The command uses only Node built-ins.
 
 Create `packages/connect/tsconfig.json`:
 
@@ -249,8 +310,8 @@ Create `packages/connect/tsconfig.json`:
 {
   "compilerOptions": {
     "target": "ES2022",
-    "module": "CommonJS",
-    "moduleResolution": "Node",
+    "module": "Node16",
+    "moduleResolution": "Node16",
     "lib": ["ES2022", "DOM"],
     "strict": true,
     "esModuleInterop": true,
@@ -262,6 +323,9 @@ Create `packages/connect/tsconfig.json`:
   "include": ["src/**/*.ts"]
 }
 ```
+
+The package has no `"type"` field, so the output is CommonJS and relative
+imports are written without a file extension (`from "./files"`).
 
 In the root `tsconfig.json`, add `"packages"` to `exclude`. In
 `eslint.config.mjs`, add `"packages/**",` to `globalIgnores`. Add
@@ -275,19 +339,22 @@ In the root `package.json` scripts, add:
 "proof:connect": "npx tsx scripts/connect-proof.ts",
 ```
 
-**Verify**: `npm run typecheck` and `npm run lint` exit 0 (the folder has no
-source yet).
+**Verify**: `npm run typecheck` and `npm run lint` exit 0.
 
-### Step 2: The environment the command runs in
+### Step 2: Shared types and file helpers
 
-Every function takes an explicit environment, so tests can point it at a
-temporary directory and a fake server. Create `packages/connect/src/files.ts`
-with the type and the file helpers:
+Create `packages/connect/src/types.ts`:
 
 ```ts
-import { promises as fs } from "node:fs";
-import path from "node:path";
+export type ClientId = "claude" | "codex" | "cursor";
+export const CLIENT_IDS: ClientId[] = ["claude", "codex", "cursor"];
 
+/** "file": the token is written into the tool's configuration. "env": the configuration refers to an environment variable. */
+export type TokenMode = "file" | "env";
+
+export type WriteOutcome = "created" | "updated" | "unchanged";
+
+/** Everything the commands touch, passed in so tests can use a temporary folder and a fake server. */
 export type ConnectEnv = {
   /** The user's home directory. Tests pass a temporary directory. */
   home: string;
@@ -296,80 +363,123 @@ export type ConnectEnv = {
   fetch: typeof fetch;
   /** Run a program and capture its output. Used only to read a tool's version. */
   run: (command: string, args: string[]) => Promise<{ code: number; stdout: string }>;
+  /** Read an environment variable. */
+  getEnv: (name: string) => string | undefined;
   now: () => number;
   log: (line: string) => void;
   platform: NodeJS.Platform;
 };
-
-export type WriteOutcome = "created" | "updated" | "unchanged";
 ```
 
-Helpers, all exported:
+Create `packages/connect/src/files.ts`, importing from `node:fs` (`promises
+as fs`), `node:path` and `./types`. Export:
 
 - `readTextIfExists(file): Promise<string | null>`.
-- `writeFileAtomic(file, contents, options: { privateIfNew: boolean }): Promise<WriteOutcome>`
-  - Returns `"unchanged"` without writing when the file already has exactly
-    `contents`.
-  - Creates the parent directory if needed.
-  - When the file exists and no backup exists yet, copies it to
-    `<file>.studio-os-backup` first.
-  - Writes to `<file>.tmp-<process.pid>` and renames it over `<file>`.
-  - A new file is created with mode `0o600` when `privateIfNew` is true. An
-    existing file keeps its mode.
-- `mergeJsonServer(file, serverName, server, options): Promise<WriteOutcome | "invalid-json">`
-  - Reads the file. A missing file is treated as `{}`.
-  - If the file exists and is not a JSON object, returns `"invalid-json"`
-    and writes nothing.
-  - Sets `root.mcpServers[serverName] = server`, keeping every other key at
-    every level, and writes with two-space indentation and a trailing
+- `resolveTarget(file): Promise<string>`: when the file exists, return
+  `fs.realpath(file)`, so a symbolic link is followed to the real file.
+  Otherwise return `file` unchanged. Every write below goes to the resolved
+  path, so a symbolic link stays a symbolic link.
+- `findGitRoot(file): Promise<string | null>`: starting at the directory
+  that holds `file`, walk up parent by parent. Return the first directory
+  that contains an entry named `.git` (a folder or a file). Return `null`
+  at the filesystem root.
+- `writeFileAtomic(file, contents, options: { privateIfNew: boolean; backup: boolean }): Promise<WriteOutcome>`
+  1. If the file exists and already has exactly `contents`, return
+     `"unchanged"` and write nothing.
+  2. Create the parent directory if needed (`recursive: true`).
+  3. Work out the mode. For an existing file: its current mode
+     (`(await fs.stat(file)).mode & 0o777`). For a new file: `0o600` when
+     `privateIfNew` is true, otherwise `0o644`.
+  4. When the file exists, `options.backup` is true, and
+     `<file>.studio-os-backup` does not exist: copy the file there, then
+     `fs.chmod` the backup to the mode from item 3.
+  5. Write `contents` to `<file>.tmp-<process.pid>` with that mode, call
+     `fs.chmod` on the temporary file with the same mode (the process's
+     umask can loosen or tighten the mode given to `writeFile`), then
+     `fs.rename` it over `file`.
+  6. Return `"created"` for a new file, `"updated"` otherwise.
+- `mergeJsonServer(file, serverName, server, options: { privateIfNew: boolean; allowBackup: boolean }): Promise<{ outcome: WriteOutcome; replacedExisting: boolean } | "invalid-json">`
+  - Read the file. A missing or empty file is treated as `{}`.
+  - Return `"invalid-json"` and write nothing when the text does not parse,
+    when the parsed value is not a plain object, or when it has an
+    `mcpServers` key whose value is not a plain object.
+  - `replacedExisting` is true when `mcpServers[serverName]` already existed
+    and `JSON.stringify` of it differs from `JSON.stringify(server)`.
+  - Set `root.mcpServers[serverName] = server`, keeping every other key at
+    every level. Serialise with two-space indentation and a trailing
     newline.
+  - Call `writeFileAtomic` with `backup` set to true only when
+    `options.allowBackup` is true, the file existed, and it had no
+    `mcpServers[serverName]` entry.
 - `removeJsonServer(file, serverName, matches: (server: unknown) => boolean): Promise<"removed" | "absent" | "kept" | "invalid-json">`
+  - `"absent"` when the file or the entry does not exist.
   - Removes `root.mcpServers[serverName]` only when `matches` returns true
     for it. Returns `"kept"` when the entry exists and does not match.
-  - Leaves an empty `mcpServers` object in place.
-- `isInside(parent, child): boolean`, using `path.resolve` and
-  `path.relative`.
-
-Create `packages/connect/src/state.ts`:
-
-```ts
-export type ConnectState = {
-  version: 1;
-  apiUrl: string;
-  mcpUrl: string;
-  /** The token's first 16 characters. Never the whole token. */
-  tokenPrefix: string;
-  connectedAt: number;
-  clients: Array<{ id: ClientId; path: string; outcome: WriteOutcome; clientVersion: string | null }>;
-  /** Set when `--repo` wrote a project file. */
-  repoFile: string | null;
-};
-```
-
-with `statePath(env)` returning `<home>/.studio-os/connect.json`,
-`readState(env)` and `writeState(env, state)` (written with
-`privateIfNew: true`), and `deleteState(env)`.
+  - Leaves an empty `mcpServers` object in place. Writes with
+    `backup: false`.
 
 **Verify**: `npm run typecheck:connect` exits 0.
 
-### Step 3: The clients
+### Step 3: The state file and the clients
+
+Create `packages/connect/src/state.ts` (imports `./types` and `./files`):
+
+```ts
+export type ConnectedClient = {
+  id: ClientId;
+  /** The file that was written, after symbolic links were resolved. */
+  path: string;
+  mcpUrl: string;
+  tokenMode: TokenMode;
+  outcome: WriteOutcome;
+  /** True when an entry named studio-os was already there and was replaced. */
+  replacedExisting: boolean;
+  clientVersion: string | null;
+  connectedAt: number;
+};
+
+export type ConnectState = {
+  version: 1;
+  /** The address of the most recent connect. */
+  apiUrl: string;
+  mcpUrl: string;
+  /** The token's first 16 characters, or null in env mode. Never the whole token. */
+  tokenPrefix: string | null;
+  clients: ConnectedClient[];
+  /** Project files written with --repo. */
+  repoFiles: string[];
+};
+```
+
+- `statePath(env)`: `<home>/.studio-os/connect.json`.
+- `readState(env): Promise<ConnectState | null>`: `null` when the file is
+  missing, does not parse, or has a `version` other than 1.
+- `writeState(env, state)`: through `writeFileAtomic` with
+  `{ privateIfNew: true, backup: false }`.
+- `deleteState(env)`: removes the file if it exists.
+- `mergeState(previous: ConnectState | null, next: ConnectState): ConnectState`:
+  `next`'s top-level fields win. `clients` is the union by `id`, with
+  `next`'s record winning for an id present in both. `repoFiles` is the
+  union without duplicates.
 
 Create `packages/connect/src/clients.ts`:
 
 ```ts
-export type ClientId = "claude" | "codex" | "cursor";
 export const SERVER_NAME = "studio-os";
 export const TOKEN_ENV = "STUDIO_OS_API_TOKEN";
 
 export const CODEX_BLOCK_START = "# >>> studio-os connect (managed: change it with `studio-os connect` or `studio-os uninstall`)";
 export const CODEX_BLOCK_END = "# <<< studio-os connect";
+
+export type TokenSource = { mode: "file"; token: string } | { mode: "env" };
 ```
 
 - `clientPaths(env)` returns:
   - `claude`: `<home>/.claude.json`
   - `codex`: `<home>/.codex/config.toml`
   - `cursor`: `<home>/.cursor/mcp.json`
-- `detectClients(env): Promise<ClientId[]>`:
+- `detectClients(env): Promise<ClientId[]>`, in the order `claude`,
+  `codex`, `cursor`:
   - `claude` when `<home>/.claude` or `<home>/.claude.json` exists
   - `codex` when `<home>/.codex` exists
   - `cursor` when `<home>/.cursor` exists
@@ -377,33 +487,51 @@ export const CODEX_BLOCK_END = "# <<< studio-os connect";
   `codex --version` or `cursor --version` through `env.run`. Returns the
   first line of the output when the exit code is 0, trimmed and cut to 60
   characters. Returns `null` on any failure. It must never throw.
-- `serverEntry(id, mcpUrl, token)`:
-  - `cursor`: `{ url: mcpUrl, headers: { Authorization: \`Bearer ${token}\` } }`
-  - `claude`: `{ type: "http", url: mcpUrl, headers: { Authorization: \`Bearer ${token}\` } }`
-  These match `buildCursorMcpConfig` and `buildClaudeCodeMcpConfig` in
-  `lib/agent/mcp-config-snippets.ts`.
-- `codexBlock(mcpUrl)` returns
+- `jsonServerEntry(id: "claude" | "cursor", mcpUrl: string, source: TokenSource)`:
+
+  | Client | `file` mode | `env` mode |
+  |---|---|---|
+  | `claude` | `{ type: "http", url, headers: { Authorization: "Bearer <token>" } }` | `{ type: "http", url, headers: { Authorization: "Bearer ${STUDIO_OS_API_TOKEN}" } }` |
+  | `cursor` | `{ url, headers: { Authorization: "Bearer <token>" } }` | `{ url, headers: { Authorization: "Bearer ${env:STUDIO_OS_API_TOKEN}" } }` |
+
+  In `env` mode the `${...}` text is written literally. Note the two
+  different spellings: Claude Code uses `${NAME}`, Cursor uses
+  `${env:NAME}`.
+- `codexBlock(mcpUrl: string, source: TokenSource): string`. In `file` mode:
 
   ```
   # >>> studio-os connect (managed: ...)
   [mcp_servers.studio-os]
   url = "<mcpUrl>"
-  bearer_token_env_var = "STUDIO_OS_API_TOKEN"
+  http_headers = { "Authorization" = "Bearer <token>" }
   # <<< studio-os connect
   ```
 
-- `writeCodexBlock(file, mcpUrl): Promise<WriteOutcome | "hand-written">`:
-  - If the file has a line matching `/^\[mcp_servers\.studio-os\]\s*$/m`
-    outside the managed block, return `"hand-written"` and write nothing. A
-    duplicate table would break the file.
-  - If the managed block exists, replace it. Otherwise append it, with one
-    blank line before it when the file is not empty.
-- `removeCodexBlock(file): Promise<"removed" | "absent">` removes the block
-  and the blank line before it.
-- `repoEntry(mcpUrl)` for `--repo`:
+  In `env` mode the fourth line is
+  `bearer_token_env_var = "STUDIO_OS_API_TOKEN"`.
+- `writeCodexBlock(file, block, options: { privateIfNew: boolean }): Promise<WriteOutcome | "hand-written">`
+  - Find the managed block: the text from a line equal to
+    `CODEX_BLOCK_START` to the next line equal to `CODEX_BLOCK_END`.
+  - If, outside that block, the file has a line matching
+    `/^\[mcp_servers\.studio-os\]\s*$/m`, return `"hand-written"` and write
+    nothing. A second table with the same name would make the file
+    invalid, and this command does not parse TOML well enough to edit a
+    table someone wrote.
+  - If the managed block exists, replace it. Otherwise append it: when the
+    file is not empty, make sure the existing text ends with a newline,
+    then add one blank line, then the block.
+  - The result always ends with exactly one newline.
+  - Call `writeFileAtomic` with `backup` true only when the file existed
+    and had no managed block.
+- `readCodexBlock(file): Promise<{ url: string | null; token: string | null } | null>`:
+  `null` when there is no managed block. Otherwise the `url` value, and the
+  token from the `http_headers` line when there is one (the text after
+  `Bearer ` up to the closing quote).
+- `removeCodexBlock(file): Promise<"removed" | "absent">`: removes the block
+  and one blank line before it. Writes with `backup: false`.
+- `repoEntry(mcpUrl)`, for `--repo`:
   `{ type: "http", url: mcpUrl, headers: { Authorization: "Bearer ${STUDIO_OS_API_TOKEN}" } }`.
-  The text `${STUDIO_OS_API_TOKEN}` is written literally. The project file
-  never holds a token.
+  The project file never holds a token.
 
 **Verify**: `npm run typecheck:connect` exits 0.
 
@@ -412,29 +540,36 @@ export const CODEX_BLOCK_END = "# <<< studio-os connect";
 Create `packages/connect/src/api.ts`:
 
 - `normalizeApiUrl(value: string | undefined): string`: default
-  `https://studio-os.io`. Removes a trailing slash. Requires `https:`,
-  except that `http:` is allowed for `localhost` and `127.0.0.1`. Throws
-  `new Error("The Studio OS address must be https")` otherwise.
+  `https://studio-os.io`. Parse with `new URL` and return its `origin`, so
+  any path, query or trailing slash is dropped. Require `https:`, except
+  that `http:` is allowed when the host name is `localhost` or `127.0.0.1`.
+  Throw `new Error("The Studio OS address must be an https address")` for
+  anything else, including text that does not parse.
 - `mcpUrlFor(apiUrl)`: `${apiUrl}/api/mcp`.
-- `looksLikeToken(value)`: starts with `sos_live_` and is at least 25
-  characters long.
-- `checkToken(env, apiUrl, token): Promise<{ ok: true; projects: Array<{ name: string; slug: string }> } | { ok: false; reason: "rejected" | "expired" | "unreachable"; detail: string }>`
+- `looksLikeToken(value: string): boolean`:
+  `/^sos_live_[A-Za-z0-9_-]{16,}$/.test(value)`. The character set also
+  guarantees the token can be placed inside a JSON or TOML string without
+  escaping.
+- `checkToken(env, apiUrl, token): Promise<{ ok: true; projects: number } | { ok: false; reason: "rejected" | "expired" | "unreachable"; detail: string }>`
   - `POST ${apiUrl}/api/agent/projects` with body `{}`,
     `Content-Type: application/json` and the bearer token.
-  - 200: `ok: true` with the projects.
-  - 401: `reason: "expired"` when the response's `error` starts with
+  - 200: `ok: true`, with the length of the `projects` array.
+  - 401: `reason: "expired"` when the response's `error` text starts with
     "Token expired", otherwise `"rejected"`.
-  - Any other status, or a thrown fetch: `"unreachable"`, with the status or
-    the error message as `detail`.
+  - Any other status, or a thrown fetch: `"unreachable"`, with the status
+    code or the error's message as `detail`.
 - `listTools(env, mcpUrl, token): Promise<string[] | null>`: sends
-  `initialize`, then `notifications/initialized`, then `tools/list`, as
-  `scripts/agent-platform-proof.ts` lines 365-403 do, with the headers
-  `Content-Type: application/json`,
-  `Accept: application/json, text/event-stream` and the bearer token. Passes
-  on an `mcp-session-id` response header when there is one. Returns the tool
-  names, or `null` on any failure. It must never throw.
+  `initialize` (protocol version `2024-11-05`, empty capabilities, client
+  name `studio-os-connect`), then the notification
+  `notifications/initialized`, then `tools/list`. Use the headers that
+  `mcpRpc` in `scripts/agent-platform-proof.ts` uses, plus the bearer
+  token, and pass on an `mcp-session-id` response header when the server
+  sends one. Read each answer the way `parseMcpJson` does: plain JSON, or
+  the last `data:` line of event-stream text. Return the tool names, or
+  `null` on any failure. It must never throw.
 
-No function in this file logs the token or includes it in an error message.
+No function in this file logs the token or puts it in an error message or a
+`detail`.
 
 **Verify**: `npm run typecheck:connect` exits 0.
 
@@ -442,105 +577,241 @@ No function in this file logs the token or includes it in an error message.
 
 Create `packages/connect/src/commands.ts` exporting `connect`, `doctor` and
 `uninstall`. Each returns a result object and reports progress through
-`env.log`. None calls `process.exit`.
+`env.log`. None calls `process.exit`. None throws for bad input: bad input
+comes back as `{ ok: false, error }`.
 
-`connect(env, options: { apiUrl?: string; token: string; clients?: ClientId[]; repo?: boolean })`
-returns
-`{ ok: boolean; written: ConnectState["clients"]; failed: Array<{ id: ClientId | "repo"; reason: string }>; projects: number }`:
+#### `connect`
 
-1. Normalize the address. Reject a token that fails `looksLikeToken`.
-2. `checkToken`. When it is not ok, write nothing and return `ok: false`
-   with a reason the designer can act on:
-   - rejected: "Studio OS did not accept this token."
-   - expired: "This token has expired. Create a new one in Studio OS, Settings, Agent connections."
-   - unreachable: "Could not reach Studio OS at <address>."
-3. Choose the clients: `options.clients` when given, otherwise
-   `detectClients(env)`. With none, return `ok: false` with
-   "No supported agent tool was found. Looked for Claude Code, Codex and Cursor."
-4. For each client, in the order `claude`, `codex`, `cursor`:
-   - **Refuse to put a token inside the current project.** If the client's
-     path is inside `env.cwd` (`isInside`), record a failure
-     "Refusing to write a token inside the current folder" and continue.
-   - `claude` and `cursor`: `mergeJsonServer(path, SERVER_NAME, serverEntry(...), { privateIfNew: true })`.
-     On `"invalid-json"`, record a failure
-     "<path> is not valid JSON. Left untouched." and continue.
-   - `codex`: `writeCodexBlock`. On `"hand-written"`, record a failure
-     "<path> already has a studio-os server written by hand. Left untouched."
-     and continue.
-   - On success, record `{ id, path, outcome, clientVersion }`.
-5. With `options.repo`: `mergeJsonServer(<cwd>/.mcp.json, SERVER_NAME, repoEntry(mcpUrl), { privateIfNew: false })`.
-6. Write the state file when at least one client was written. Store
-   `tokenPrefix: token.slice(0, 16)`.
-7. Log one line per client, then:
-   - when Codex was configured: "Codex reads the token from the environment
-     variable STUDIO_OS_API_TOKEN. Set it in the shell you start Codex from."
-   - when `--repo` was used: "The project file refers to the environment
-     variable STUDIO_OS_API_TOKEN and holds no token."
-   - "Restart the tools you connected. Then run `studio-os doctor`."
-8. `ok` is true when there were no failures.
+```ts
+export type ConnectOptions = {
+  apiUrl?: string;
+  token: string;
+  clients?: ClientId[];
+  repo?: boolean;
+  tokenInEnv?: boolean;
+};
 
-`doctor(env)` returns `{ ok: boolean; checks: Array<{ name: string; ok: boolean; detail: string }> }`:
+export type ConnectResult = {
+  ok: boolean;
+  /** Set when nothing could be attempted: a bad address, a bad token, no tools found. */
+  error?: string;
+  written: ConnectedClient[];
+  failed: Array<{ id: ClientId | "repo"; reason: string }>;
+  projects: number;
+};
+```
 
-1. No state file: one failed check, "Not connected. Run `studio-os connect`."
-2. For each client in the state:
-   - `claude` and `cursor`: the file parses, has
-     `mcpServers["studio-os"]`, and its `url` equals the state's `mcpUrl`.
-   - `codex`: the managed block is present with the same URL.
-3. Find a token to test with: the `Authorization` header of the Claude Code
-   or Cursor entry (strip `Bearer `), else `process.env.STUDIO_OS_API_TOKEN`.
-   With none, add a failed check "No token available to test".
-4. `checkToken`: one check named "Token", with the detail from Step 5 item 2
-   of `connect` on failure and "<n> project(s) reachable" on success.
-5. `listTools`: one check named "Tools". Passes when the list is non-empty,
-   with the detail "<n> tools". Fails with "The MCP endpoint did not answer"
-   on `null`.
-6. For Codex, one check named "Codex token": passes when
-   `process.env.STUDIO_OS_API_TOKEN` is set in the current shell.
+1. Normalize the address inside a `try`. On a throw, return
+   `{ ok: false, error: <the message>, written: [], failed: [], projects: 0 }`.
+2. If `looksLikeToken(options.token)` is false, return the same shape with
+   `error: "That does not look like a Studio OS token. It starts with sos_live_."`.
+3. `checkToken`. When it is not ok, write nothing and return `error`:
+   - rejected: `Studio OS did not accept this token.`
+   - expired: `This token has expired. Create a new one in Studio OS, Settings, Agent connections.`
+   - unreachable: `Could not reach Studio OS at <address>.`
+4. Choose the clients: `options.clients` when given, otherwise
+   `detectClients(env)`. With none, return `error`:
+   `No supported agent tool was found. Looked for Claude Code, Codex and Cursor.`
+5. The token source is `{ mode: "env" }` when `options.tokenInEnv` is true,
+   otherwise `{ mode: "file", token }`. For each client, in the order
+   `claude`, `codex`, `cursor`:
+   - `target = await resolveTarget(clientPaths(env)[id])`.
+   - **In `file` mode, never write into a git repository.** If
+     `findGitRoot(target)` returns a directory, add to `failed`:
+     `<target> is inside a git repository (<root>). A token is never written there. Run again with --token-in-env.`
+     and continue with the next client.
+   - `claude` and `cursor`: `mergeJsonServer(target, SERVER_NAME, jsonServerEntry(...), { privateIfNew: true, allowBackup: true })`.
+     On `"invalid-json"`, add to `failed`:
+     `<target> is not valid JSON. Left untouched.` and continue.
+   - `codex`: `writeCodexBlock(target, codexBlock(...), { privateIfNew: true })`.
+     On `"hand-written"`, add to `failed`:
+     `<target> already has a studio-os server written by hand. Left untouched. Remove that table and run again.`
+     and continue. For Codex, `replacedExisting` is always false.
+   - On success, add a `ConnectedClient` to `written`, with
+     `clientVersion` from `clientVersion(env, id)` and `connectedAt`
+     from `env.now()`.
+6. With `options.repo`: `mergeJsonServer(path.join(env.cwd, ".mcp.json"), SERVER_NAME, repoEntry(mcpUrl), { privateIfNew: false, allowBackup: false })`.
+   On `"invalid-json"` add a `failed` entry with id `"repo"`. No backup is
+   taken here, so no backup file lands in the repository.
+7. When at least one client or the project file was written, save the
+   state: `mergeState(await readState(env), next)`, where `next` holds this
+   run's `apiUrl`, `mcpUrl`, `tokenPrefix` (`token.slice(0, 16)` in `file`
+   mode, `null` in `env` mode), `written` as `clients`, and the project
+   file path in `repoFiles` when it was written.
+8. Log, in this order:
+   - one line per written client: `<name>: <outcome> <path>`, with the
+     names `Claude Code`, `Codex`, `Cursor`;
+   - for each client with `replacedExisting`:
+     `Replaced an existing studio-os entry in <path>.`;
+   - one line per failure;
+   - when Claude Code was written:
+     `Claude Code rewrites ~/.claude.json while it runs. If it is open, restart it, then run studio-os doctor.`;
+   - in `env` mode, or when `--repo` was used:
+     `Set the environment variable STUDIO_OS_API_TOKEN to your token in the shell you start your tools from.`;
+   - `Restart the tools you connected. Then run studio-os doctor.`
+9. `ok` is true when `failed` is empty.
+
+#### `doctor`
+
+Returns `{ ok: boolean; checks: Array<{ name: string; ok: boolean; detail: string }> }`.
+
+1. No state: one failed check named `Connection` with the detail
+   `Not connected. Run studio-os connect.`
+2. One check per client in the state, named `Claude Code config`,
+   `Codex config` or `Cursor config`:
+   - `claude` and `cursor`: the file parses, has `mcpServers["studio-os"]`,
+     and its `url` equals that client's `mcpUrl`.
+   - `codex`: `readCodexBlock` returns a block whose `url` equals that
+     client's `mcpUrl`.
+   - Failure details: `Missing from <path>.` or
+     `Points at a different address.` For Claude Code, a missing entry adds
+     `Claude Code may have rewritten the file. Close it and run studio-os connect again.`
+3. Find a token to test with. Go through the state's clients in order and
+   take the first one that qualifies:
+   - the client's check in item 2 passed, and its `mcpUrl` equals the
+     state's top-level `mcpUrl`;
+   - the value found (the `Authorization` header with `Bearer ` removed,
+     or the token from `readCodexBlock`) passes `looksLikeToken`.
+
+   If none qualifies, use `env.getEnv("STUDIO_OS_API_TOKEN")` when it passes
+   `looksLikeToken`. If there is still none, add a failed check named
+   `Token` with the detail `No token available to test.` and skip items 4
+   and 5. A token is only ever sent to the state's `apiUrl`, and only when
+   it came from an entry that points at that same address or from the
+   environment variable.
+4. `checkToken`: one check named `Token`. On success the detail is
+   `<n> project(s) reachable`. On failure it is the matching sentence from
+   `connect` item 3.
+5. `listTools`: one check named `Tools`. Passes when the list is not empty,
+   with the detail `<n> tools`. Fails with `The MCP endpoint did not answer.`
+6. When any client in the state has `tokenMode: "env"`, or `repoFiles` is
+   not empty: one check named `Environment variable`, which passes when
+   `env.getEnv("STUDIO_OS_API_TOKEN")` is set, with the detail
+   `STUDIO_OS_API_TOKEN is set in this shell.` or
+   `STUDIO_OS_API_TOKEN is not set in this shell.`
 7. Log each check as `ok    <name>: <detail>` or `FAIL  <name>: <detail>`.
+   `ok` is true when every check passed.
 
-`uninstall(env)` returns `{ ok: boolean; removed: string[]; kept: string[] }`:
+#### `uninstall`
 
-1. No state file: log "Nothing to remove." and return `ok: true`.
+Returns `{ ok: boolean; removed: string[]; kept: string[] }`. Both lists
+hold file paths.
+
+1. No state: log `Nothing to remove.` and return `ok: true`.
 2. `claude` and `cursor`: `removeJsonServer` with a `matches` function that
-   is true only when the entry's `url` equals the state's `mcpUrl`. An entry
-   that points somewhere else is kept and listed in `kept`.
-3. `codex`: `removeCodexBlock`.
-4. When the state has a `repoFile`: remove its `studio-os` entry with the
-   same URL test.
-5. Delete the state file. Leave the `.studio-os-backup` files.
-6. Log: "Removed. The token itself is still valid: revoke it in Studio OS,
-   Settings, Agent connections."
+   is true only when the entry's `url` equals that client's `mcpUrl`.
+   - `"removed"`: add the path to `removed`.
+   - `"kept"` (someone pointed the entry somewhere else): add the path to
+     `kept`. It is no longer this command's entry.
+   - `"invalid-json"`: add the path to `kept`, set `ok` to false, and keep
+     this client in the state.
+3. `codex`: `removeCodexBlock`. `"removed"` adds the path to `removed`.
+4. Each path in `repoFiles`: `removeJsonServer` with the same URL test
+   against the state's top-level `mcpUrl`.
+5. If a client was kept in the state by item 2, write the state back with
+   only those clients. Otherwise delete the state file.
+6. Log one line per removed path, one per kept path with the reason, then:
+   `The token itself is still valid. Revoke it in Studio OS, Settings, Agent connections.`
+
+`uninstall` leaves the `.studio-os-backup` files, any file it emptied (for
+example `{ "mcpServers": {} }`), and any folder `connect` created. Say so in
+the README.
 
 **Verify**: `npm run typecheck:connect` exits 0.
 
 ### Step 6: The entry point
 
-Create `packages/connect/src/args.ts` with
-`parseArgs(argv: string[]): { command: "connect" | "doctor" | "uninstall" | "help"; apiUrl?: string; token?: string; clients?: ClientId[]; repo: boolean }`:
+Create `packages/connect/src/args.ts`:
 
-- The first non-flag word is the command. No command, `--help` or `-h`
-  gives `"help"`.
-- `--url <address>`, `--token <token>`, `--client <comma list>`, `--repo`.
-- An unknown client name or an unknown flag throws an error naming it.
+```ts
+export type ParsedArgs = {
+  command: "connect" | "doctor" | "uninstall" | "help";
+  apiUrl?: string;
+  token?: string;
+  clients?: ClientId[];
+  repo: boolean;
+  tokenInEnv: boolean;
+};
+export function parseArgs(argv: string[]): ParsedArgs
+```
+
+- Flags may come before or after the command.
+- `--url <address>`, `--token <token>`, `--client <comma list>`, `--repo`,
+  `--token-in-env`, `--help`, `-h`.
+- The first word that is not a flag or a flag's value is the command. No
+  command, `--help` or `-h` gives `"help"`.
+- Errors, all thrown as `Error`. **No error message may contain a value the
+  user typed**, because a token typed in the wrong place would be printed:
+  - a command that is not one of the four: `Unknown command. Run studio-os --help.`
+  - a second word that is not a flag: `Unexpected argument. Run studio-os --help.`
+  - an unknown flag: `Unknown option: <flag>`, where `<flag>` is the text
+    before any `=` sign and nothing else
+  - a flag that needs a value and has none: `Missing value for <flag>`
+  - a client name that is not `claude`, `codex` or `cursor`:
+    `Unknown client. Use claude, codex or cursor.`
 
 Create `packages/connect/src/cli.ts`, starting with `#!/usr/bin/env node`:
 
 - Build the real environment: `os.homedir()`, `process.cwd()`,
-  `globalThis.fetch`, a `run` built on `child_process.execFile` with a 3
-  second timeout, `Date.now`, `console.log`, `process.platform`.
-- `connect`: take the token from `--token`, else the environment variable
-  `STUDIO_OS_API_TOKEN`, else ask for it. Ask with `node:readline` on
-  standard input, with the typed characters hidden, and the prompt
-  "Paste your Studio OS token (create one in Studio OS, Settings, Agent connections): ".
-  When standard input is not a terminal and no token was given, print how to
-  pass one and exit with code 2.
-- Exit code 0 when the command's result is `ok`, otherwise 1. Code 2 for a
-  usage error.
-- `help` prints the three commands and the flags.
+  `globalThis.fetch`, a `run` built on `child_process.execFile` with a
+  3-second timeout that resolves with `{ code: 1, stdout: "" }` on any
+  error, `getEnv: (name) => process.env[name]`, `Date.now`, `console.log`,
+  `process.platform`.
+- A `parseArgs` error prints the message and the help text, and exits with
+  code 2.
+- `connect`: take the token from `--token`, else from the environment
+  variable `STUDIO_OS_API_TOKEN`, else ask for it with this function, which
+  reads the keyboard without showing what is typed or pasted:
+
+  ```ts
+  function readHidden(prompt: string): Promise<string> {
+    return new Promise((resolve, reject) => {
+      const stdin = process.stdin;
+      process.stdout.write(prompt);
+      stdin.setRawMode(true);
+      stdin.resume();
+      stdin.setEncoding("utf8");
+      let value = "";
+      const finish = () => {
+        stdin.setRawMode(false);
+        stdin.pause();
+        stdin.off("data", onData);
+        process.stdout.write("\n");
+      };
+      const onData = (chunk: string) => {
+        for (const ch of chunk) {
+          if (ch === "\r" || ch === "\n") {
+            finish();
+            resolve(value.trim());
+            return;
+          }
+          if (ch === "\u0003") {
+            finish();
+            reject(new Error("Cancelled"));
+            return;
+          }
+          if (ch === "\u007f" || ch === "\b") value = value.slice(0, -1);
+          else value += ch;
+        }
+      };
+      stdin.on("data", onData);
+    });
+  }
+  ```
+
+  The prompt is
+  `Paste your Studio OS token (create one in Studio OS, Settings, Agent connections): `.
+  When `process.stdin.isTTY` is false and no token was given, print
+  `No token given. Pass --token or set STUDIO_OS_API_TOKEN.` and exit with
+  code 2. A cancelled prompt exits with code 130.
+- When a result has `error`, print it.
+- Exit code 0 when the command's result is `ok`, otherwise 1.
+- `help` prints the three commands and the flags, one line each.
 
 Create `packages/connect/README.md` with: what it does in two sentences; the
-three commands; which file each client's configuration is written to; that a
-token is never written inside the current project; how to remove it.
+three commands; which file each tool's configuration is written to; the two
+ways to hold the token and when to use `--token-in-env`; that a token is
+never written into a git repository; what `uninstall` leaves behind.
 
 **Verify**: `npm run typecheck:connect` and `npm run build:connect` exit 0,
 and `node packages/connect/dist/cli.js --help` prints the help and exits 0.
@@ -550,16 +821,22 @@ and `node packages/connect/dist/cli.js --help` prints the help and exits 0.
 Create `lib/agent/mcp-instructions.ts`:
 
 ```ts
-/** Sent to every MCP client when it connects. Names only tools every version of the server has, or says "when available". */
+/**
+ * Sent to every MCP client when it connects. Claude Code cuts this off at 4,096 characters,
+ * so keep it short. Tools that not every version of the server has are named with "when available".
+ */
 export const STUDIO_OS_MCP_INSTRUCTIONS = [
   "Studio OS is a design canvas. The designer sees the canvas in a browser while you work.",
   "Start with list_projects (unless your token is bound to one project), then get_canvas for a compact summary. Ask for the full state only when you need it.",
-  "When the designer says \\"this\\" or \\"the selected one\\", call get_selection first, when that tool is available.",
+  'When the designer says "this" or "the selected one", call get_selection first, when that tool is available.',
   "Change the design with patch_node for small edits and write_canvas for larger ones. Never invent node ids: read them with get_canvas or get_node.",
-  "After a write, look at the result with get_render, when that tool is available, and give the designer the canvasUrl.",
+  "After a write, look at the result with get_render, when that tool is available. When a result includes a canvasUrl, give it to the designer.",
   "generate_screen and generate_screen_set run on the server and take minutes. They return a runId: poll get_run, and do not start the same generation twice.",
 ].join("\n");
 ```
+
+The third line uses single quotes around the string because it contains
+double quotes.
 
 Pass it as the second constructor argument in both places:
 
@@ -571,109 +848,169 @@ const server = new McpServer(
 ```
 
 in `lib/agent/mcp-http-server.ts` (import from `@/lib/agent/mcp-instructions`)
-and in `mcp-server/index.ts` (import from `../lib/agent/mcp-instructions`).
+and in `mcp-server/index.ts` (import from `../lib/agent/mcp-instructions`,
+and keep the variable name `mcpServer` there).
 
 In `extensions/cursor/skills/studio-canvas/SKILL.md`, add a short section
-titled "The working loop" with the same six points as a list.
+titled "The working loop" with the same six points as a list. Do not remove
+anything from the file.
 
 **Verify**: `npm run typecheck` exits 0. `npm run proof:agent-platform` and
 `npm run proof:session-continuity` exit 0.
 
 ### Step 8: Prove it
 
-Create `scripts/connect-proof.ts`. Import the command functions from
-`../packages/connect/src/commands` and the helpers they need.
+Create `scripts/connect-proof.ts`. Import from
+`../packages/connect/src/commands`, `../packages/connect/src/args`,
+`../packages/connect/src/api` and the helpers the cases need.
 
 Set-up used by every case:
 
 - A fresh temporary directory per case from `fs.mkdtemp`, with a `home`
-  subfolder and a `work` subfolder used as `cwd`.
-- A local HTTP server on `127.0.0.1` (`node:http`) that answers:
+  subfolder and a `work` subfolder used as `cwd`. Neither is a git
+  repository unless the case says so.
+- A local HTTP server on `127.0.0.1` (`node:http`) that keeps a list of
+  every `Authorization` header it receives, and answers:
   - `POST /api/agent/projects`: 200 with two projects when the bearer token
-    equals the good test token; 401 `{ error: "Token expired. ..." }` for a
-    second token; 401 `{ error: "Invalid auth token" }` otherwise.
+    is token A or token B; 401 `{ error: "Token expired. Create a new one." }`
+    for the expired token; 401 `{ error: "Invalid auth token" }` otherwise.
   - `POST /api/mcp`: for `initialize` a JSON-RPC result with
     `serverInfo.name: "studio-os"`; for `tools/list` a result with three
-    tools; 202 with an empty body for the notification.
+    tools; status 202 with an empty body for the notification.
 - `apiUrl` is `http://127.0.0.1:<port>`.
-- The good token is `"sos_live_" + "a".repeat(48)`.
+- Token A is `"sos_live_" + "a".repeat(48)`, token B uses `"b"`, the expired
+  token uses `"e"`, and a token the server does not know uses `"f"`.
 - `env.run` is a fake that returns `{ code: 0, stdout: "1.2.3\n" }`.
-- `env.log` collects lines into an array.
+- `env.getEnv` reads from a plain object the case controls. It starts
+  empty.
+- `env.log` collects lines into one array shared by all cases.
+
+"Unless stated", a case creates empty `home/.claude`, `home/.codex` and
+`home/.cursor` folders and connects with token A.
 
 Cases:
 
-1. **Writes all three.** With `home/.claude`, `home/.codex` and
-   `home/.cursor` created empty, `connect` returns `ok: true`.
-   `home/.claude.json` and `home/.cursor/mcp.json` each have
-   `mcpServers["studio-os"]` with the right URL and the token in the
-   `Authorization` header. `home/.codex/config.toml` has the managed block
-   and does not contain the token.
-2. **State holds a prefix, not the token.** `home/.studio-os/connect.json`
-   has `tokenPrefix` of 16 characters, three clients with
-   `clientVersion: "1.2.3"`, and the file's text does not contain the full
-   token.
-3. **Other content is kept.** Before connecting, write
-   `home/.claude.json` with `{ "theme": "dark", "mcpServers": { "other": { "url": "https://x.test" } } }`,
+1. **Writes all three.** `connect` returns `ok: true`. `home/.claude.json`
+   and `home/.cursor/mcp.json` each have `mcpServers["studio-os"]` with the
+   right URL and `Bearer <token A>`. The Claude Code entry has
+   `type: "http"`. `home/.codex/config.toml` has the managed block with the
+   URL and an `http_headers` line holding `Bearer <token A>`.
+2. **The state holds a prefix, not the token.**
+   `home/.studio-os/connect.json` has `tokenPrefix` of 16 characters and
+   three clients with `clientVersion: "1.2.3"`. The file's text does not
+   contain token A.
+3. **Other content is kept.** Before connecting, write `home/.claude.json`
+   with `{ "theme": "dark", "mcpServers": { "other": { "url": "https://x.test" } } }`,
    `home/.cursor/mcp.json` with another server, and
-   `home/.codex/config.toml` with `model = "x"` and another
+   `home/.codex/config.toml` with `model = "x"` and a
    `[mcp_servers.other]` table. After connecting, all of that is still
-   there.
+   there, and the TOML ends with exactly one newline.
 4. **Running twice changes nothing.** A second `connect` leaves the three
    files byte-for-byte identical, reports `"unchanged"` for each, and the
    TOML has exactly one managed block.
-5. **Backups.** For a file that existed before, `<file>.studio-os-backup`
-   exists and holds the original content. A second `connect` does not
-   overwrite the backup.
+5. **A backup never holds a token.** Using the files from case 3: after the
+   first `connect`, each `<file>.studio-os-backup` exists and holds the
+   original content. Then `connect` with token B. No backup changed, and no
+   backup file contains token A or token B. Separately, starting from
+   empty folders: after `connect` with token A and then with token B, no
+   `.studio-os-backup` file exists anywhere under `home`.
 6. **Invalid JSON is left alone.** With `home/.cursor/mcp.json` containing
    `{ not json`, `connect` returns `ok: false`, lists Cursor under `failed`,
-   leaves that file's content unchanged, and still writes Claude Code and
-   Codex.
-7. **A rejected token writes nothing.** With a wrong token, `ok` is false
-   and none of the three files or the state file exists.
-8. **An expired token is named as expired.** With the second token, the
-   failure reason contains "expired".
-9. **A token never lands in the project.** With `cwd` set to `home` itself,
-   every client is refused and no file holds the token.
-10. **`--repo` holds no token.** `work/.mcp.json` has the `studio-os` entry,
-    contains the literal text `${STUDIO_OS_API_TOKEN}`, and does not contain
-    the token.
-11. **New files are private.** On a platform other than `win32`, a newly
-    created `home/.cursor/mcp.json` has mode `0o600`
-    (`(await fs.stat(file)).mode & 0o777`). A file that existed with mode
-    `0o644` keeps `0o644`.
+   leaves that file unchanged, and still writes Claude Code and Codex. The
+   same holds for a file containing `{ "mcpServers": [] }`.
+7. **A rejected token writes nothing.** With the unknown token, `ok` is
+   false, `error` is set, and none of the three files or the state file
+   exists. With the text `not-a-token`, `error` is set and the fake server
+   received no request.
+8. **An expired token is named as expired.** `error` contains "expired".
+9. **A token is never written into a git repository.** With an empty folder
+   `home/.git` created first: `connect` returns `ok: false`, all three
+   clients are under `failed` with a reason that mentions
+   `--token-in-env`, and no file under `home` contains token A. Then
+   `connect` with `tokenInEnv: true` in the same folder returns `ok: true`
+   and still no file under `home` contains token A.
+10. **`--repo` holds no token.** With `repo: true`, `work/.mcp.json` has the
+    `studio-os` entry, contains the literal text `${STUDIO_OS_API_TOKEN}`,
+    and does not contain token A. `work/.mcp.json.studio-os-backup` does not
+    exist, also when `work/.mcp.json` existed before with another server in
+    it.
+11. **File modes** (skip when `env.platform` is `win32`). A newly created
+    `home/.cursor/mcp.json` has mode `0o600`
+    (`(await fs.stat(file)).mode & 0o777`). A file that existed and was set
+    to `0o644` with `fs.chmod` keeps `0o644`. A file that existed and was
+    set to `0o600` with `fs.chmod` keeps `0o600`, and its backup also has
+    `0o600`.
 12. **A hand-written Codex server is left alone.** With
     `[mcp_servers.studio-os]` already in the TOML outside a managed block,
     Codex is listed under `failed` and the file is unchanged.
 13. **Detection.** With only `home/.cursor` present, only Cursor is written.
     With `clients: ["codex"]` given and no `home/.codex`, Codex is written
-    anyway (the folder is created).
-14. **`doctor` passes after `connect`.** Set
-    `process.env.STUDIO_OS_API_TOKEN` to the good token for this case and
-    restore it afterwards. Every check is ok, and the "Tools" detail says
-    "3 tools".
-15. **`doctor` names what is wrong.** After deleting
+    anyway.
+14. **An entry pasted by hand is replaced, and the command says so.** With
+    `home/.cursor/mcp.json` already holding `mcpServers["studio-os"]` with
+    the same URL and `Bearer <token B>`: after `connect` with token A the
+    entry holds token A, the client's record has `replacedExisting: true`,
+    a log line starts with `Replaced an existing studio-os entry`, and no
+    backup of that file exists.
+15. **The state remembers earlier runs.** `connect` for all three, then
+    `connect` with `clients: ["cursor"]`. The state lists three clients.
+    `uninstall` then removes all three entries.
+16. **Token in the environment.** With `tokenInEnv: true`: the Claude Code
+    header is exactly `Bearer ${STUDIO_OS_API_TOKEN}`, the Cursor header is
+    exactly `Bearer ${env:STUDIO_OS_API_TOKEN}`, the Codex block has
+    `bearer_token_env_var = "STUDIO_OS_API_TOKEN"` and no `http_headers`
+    line, the state has `tokenPrefix: null`, and no file under `home`
+    contains token A.
+17. **`doctor` passes after `connect`.** With the environment object empty,
+    every check is ok, and the `Tools` detail is `3 tools`.
+18. **`doctor` names what is wrong.** After deleting
     `mcpServers["studio-os"]` from `home/.cursor/mcp.json` by hand, the
-    Cursor check fails and `ok` is false. With no state file, the single
-    check says "Not connected".
-16. **`uninstall` removes only its own entries.** After `connect`,
-    `uninstall` removes the three entries and the state file, and the other
-    content from case 3 is still there. If, before uninstalling, the Cursor
-    entry's `url` is changed by hand to another address, that entry is kept
-    and listed under `kept`.
-17. **Arguments.** `parseArgs(["connect", "--client", "cursor,codex", "--repo"])`
+    `Cursor config` check fails and `ok` is false. With no state file, the
+    single check's detail starts with `Not connected`.
+19. **`doctor` never sends a token to another address.** After `connect`,
+    edit the Claude Code and Cursor entries by hand so their `url` is
+    `https://elsewhere.test/api/mcp` and their header holds token B, and
+    remove the Codex block. Clear the fake server's list of received
+    headers. `doctor` reports `No token available to test.`, and the fake
+    server received no request.
+20. **`doctor` in environment mode.** After `connect` with
+    `tokenInEnv: true`: with the environment object empty, the
+    `Environment variable` check fails and the `Token` check says no token
+    is available. With `STUDIO_OS_API_TOKEN` set to token A in the
+    environment object, every check passes.
+21. **`uninstall` removes only matching entries.** After `connect` on the
+    files from case 3, `uninstall` removes the three entries and the state
+    file, and the other content is still there. In a second run of the
+    case, change the Cursor entry's `url` by hand before uninstalling: that
+    file is listed under `kept` and its entry is still there.
+22. **A symbolic link stays a link** (skip on `win32`). With
+    `home/.cursor/mcp.json` a symbolic link to `home/dotfiles/cursor.json`
+    (which holds `{}`): after `connect`, `home/.cursor/mcp.json` is still a
+    symbolic link (`fs.lstat`) and `home/dotfiles/cursor.json` holds the
+    entry. With `home/dotfiles/.git` present, Cursor is refused as in
+    case 9.
+23. **Arguments.** `parseArgs(["connect", "--client", "cursor,codex", "--repo"])`
     gives `command: "connect"`, `clients: ["cursor", "codex"]`,
-    `repo: true`. `parseArgs([])` gives `"help"`.
+    `repo: true`, `tokenInEnv: false`.
+    `parseArgs(["--token-in-env", "connect"])` gives `tokenInEnv: true`.
+    `parseArgs([])` gives `"help"`.
     `parseArgs(["connect", "--client", "vim"])` throws.
-18. **Addresses.** `normalizeApiUrl(undefined)` is `https://studio-os.io`.
-    `http://example.test` throws. `http://localhost:3000/` gives
-    `http://localhost:3000`.
-19. **No output line contains the token.** Across all cases, no collected
-    log line includes the good token.
-20. **Server instructions.** `lib/agent/mcp-http-server.ts` and
+    `parseArgs(["connect", tokenA])` and `parseArgs([tokenA])` throw errors
+    whose message does not contain token A.
+    `parseArgs(["connect", "--token=" + tokenA])` throws an error whose
+    message does not contain token A.
+24. **Addresses.** `normalizeApiUrl(undefined)` is `https://studio-os.io`.
+    `http://example.test` throws. `not a url` throws.
+    `http://localhost:3000/` gives `http://localhost:3000`.
+    `https://studio-os.io/some/path?x=1` gives `https://studio-os.io`.
+25. **Nothing printed contains a token.** The shared log array is not
+    empty, and no line in it contains token A, token B, the expired token
+    or the unknown token.
+26. **Server instructions.** `lib/agent/mcp-http-server.ts` and
     `mcp-server/index.ts`, read as text, each contain
-    `instructions: STUDIO_OS_MCP_INSTRUCTIONS`, and the constant mentions
-    `get_canvas`.
-21. **The package has no dependencies.** `packages/connect/package.json` has
+    `instructions: STUDIO_OS_MCP_INSTRUCTIONS`. The constant mentions
+    `get_canvas` and is shorter than 2,000 characters.
+27. **The package has no dependencies.** `packages/connect/package.json` has
     a `bin` entry `studio-os` and no `dependencies` key.
 
 Close the HTTP server and remove the temporary directories at the end. End
@@ -689,7 +1026,7 @@ with `console.log("[proof:connect] ok");`.
 
 ## Test plan
 
-- New `scripts/connect-proof.ts`, twenty-one cases, all against temporary
+- New `scripts/connect-proof.ts`, twenty-seven cases, all against temporary
   directories and a local fake server.
 - Regression: `proof:agent-platform`, `proof:session-continuity`.
 - Not testable here: the real tools reading what was written. Give the
@@ -700,7 +1037,14 @@ with `console.log("[proof:connect] ok");`.
      server is listed and `get_canvas` works. For Claude Code, run
      `claude mcp list` and confirm `studio-os` appears.
   3. `node packages/connect/dist/cli.js doctor`. Every line starts with `ok`.
-  4. `node packages/connect/dist/cli.js uninstall`, restart the tools, and
+  4. Run `connect` again while a Claude Code session is open. Close the
+     session, then run `doctor`. Note whether the Claude Code entry
+     survived. This is the one behaviour the plan could not confirm from
+     documentation.
+  5. `node packages/connect/dist/cli.js connect --token-in-env`, set
+     `STUDIO_OS_API_TOKEN` in a shell, start each tool from that shell, and
+     confirm the server works in each.
+  6. `node packages/connect/dist/cli.js uninstall`, restart the tools, and
      confirm the server is gone and other servers are intact.
 
 ## Done criteria
@@ -710,8 +1054,8 @@ ALL must hold:
 - [ ] `npm run typecheck`, `npm run typecheck:connect`, `npm run build:connect`, `npm run lint` exit 0
 - [ ] `npm run proof:all` exits 0, including `proof:connect`
 - [ ] `node packages/connect/dist/cli.js --help` exits 0
-- [ ] `grep -c '"dependencies"' packages/connect/package.json` prints `0`
-- [ ] `grep -rn "process.exit" packages/connect/src/commands.ts` returns no matches
+- [ ] `grep -c '"dependencies"' packages/connect/package.json` prints `0` (grep's own exit code is 1 when the count is 0; that is expected)
+- [ ] `grep -rn "process.exit" packages/connect/src/commands.ts` prints nothing
 - [ ] `git status --short` lists only the in-scope files, and nothing under `packages/connect/dist`
 - [ ] The report includes the live check, marked as not run
 - [ ] `plans/README.md` status row updated
@@ -725,21 +1069,42 @@ Stop and report back (do not improvise) if:
   `{ instructions }` as its second argument at typecheck. Report the type.
 - Excluding `packages` in the root `tsconfig.json` makes an existing file
   fail to typecheck.
+- `npm run typecheck` fails inside `packages/connect/src` because the root
+  configuration reads those files through `scripts/connect-proof.ts`. Report
+  the error. Do not loosen either configuration.
 - You find yourself about to run the command against your real home
   directory, or to edit a shell profile.
-- A test needs a real `claude`, `codex` or `cursor` binary.
+- A test needs a real `claude`, `codex` or `cursor` program.
 
 ## Maintenance notes
 
-- **Where Claude Code keeps user-level servers is taken on trust.** This
-  plan writes `mcpServers` at the top level of `~/.claude.json`, the same
-  shape the Settings page already tells designers to paste. The operator's
-  live check (`claude mcp list`) is what confirms it. If a Claude Code
-  version moves that setting, change `clientPaths` and `serverEntry` in
-  `packages/connect/src/clients.ts`; nothing else needs to change.
-- **Codex needs an environment variable.** Its configuration names the
-  variable and does not hold the token. `doctor` says when it is not set.
-  The command never edits a shell profile.
+- **Sources for the file formats**, read on 2026-11-14:
+  `code.claude.com/docs/en/mcp` (Claude Code: `~/.claude.json`, `.mcp.json`,
+  the `http` shape, `${NAME}` expansion, and that server instructions are
+  loaded at session start and cut at 4,096 characters),
+  `learn.chatgpt.com/docs/extend/mcp` (Codex: `url`,
+  `bearer_token_env_var`, `http_headers`), and
+  `cursor.com/docs/context/mcp` (Cursor: `~/.cursor/mcp.json`,
+  `${env:NAME}`). If a tool changes its format, the only code to change is
+  `clientPaths`, `jsonServerEntry` and `codexBlock` in
+  `packages/connect/src/clients.ts`.
+- **Two things the documentation did not settle.** The exact key under
+  which Claude Code stores personal servers inside `~/.claude.json` (this
+  plan uses a top-level `mcpServers`, the shape the Settings page already
+  tells designers to paste). And whether a running Claude Code session
+  overwrites an entry written while it is open. The operator's live check
+  covers both. If either fails, the alternative is Claude Code's own
+  command, `claude mcp add-json studio-os '<json>'` with its scope option
+  set to the user. That passes the token on a command line, where other
+  programs on the machine can read it for a moment, which is why this plan
+  does not start there.
+- **Codex and a hand-written table.** JSON files are merged, so an existing
+  `studio-os` entry is replaced and the command says so. The Codex file is
+  TOML and is only edited inside the command's own marked block, so a table
+  someone wrote is refused instead. That difference is deliberate.
+- **`uninstall` removes by name and address.** It removes an entry named
+  `studio-os` whose address is the one `connect` recorded, including an
+  entry `connect` replaced. It does not restore what was replaced.
 - **Publishing.** `npx studio-os connect` works only after the owner
   publishes `packages/connect` to npm under a name they control. The name
   `studio-os` in `packages/connect/package.json` is a placeholder until
@@ -756,6 +1121,7 @@ Stop and report back (do not improvise) if:
 - **Renewal.** When a token expires (plan 019), `doctor` says so. The
   designer mints a new one and runs `connect` again, which replaces the
   entries.
-- Reviewer: check that no code path writes the token to a file inside
-  `cwd`, to the state file, or to a log line, and that `uninstall` cannot
-  remove an entry it did not write.
+- Reviewer: check that no code path writes a token into a git repository,
+  the state file, a backup file, a project file or a log line, and that
+  `doctor` cannot send a token to an address other than the one it was
+  connected to.

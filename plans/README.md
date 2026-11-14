@@ -36,7 +36,7 @@ not run. Every plan starts by establishing that baseline.
 | [016](016-lock-down-rendering-of-agent-content.md) | Agent-written designs cannot run script or reach private addresses when rendered or exported | P1 | M | none | TODO |
 | [017](017-presence-and-selection-both-ways.md) | M2A A.1: the agent reads the designer's selection, and the designer sees the agent's | P1 | M | none | TODO |
 | [018](018-agent-render-and-canvas-link.md) | M2A A.2: the agent gets a picture of the canvas and a link that opens it | P1 | M | 016 | TODO |
-| [019](019-agent-tokens-expire.md) | M2A A.6, part 1: new agent tokens expire, and an expired token is refused with a clear message | P1 | S | none | TODO |
+| [019](019-agent-tokens-expire.md) | M2A A.6, part 1: new agent tokens expire, and the agent API says so when one has expired | P1 | S | none | TODO |
 | [020](020-studio-os-connect-command.md) | M2A A.6, part 2: one command connects Claude Code, Codex and Cursor, checks the connection and removes it | P1 | M | 019 recommended | TODO |
 
 Status values: TODO | IN PROGRESS | DONE | BLOCKED (with one-line reason) | REJECTED (with one-line rationale)

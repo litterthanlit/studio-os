@@ -1,4 +1,4 @@
-# Plan 019 (M2A task A.6, part 1): New agent tokens expire, and an expired token is refused with a clear message
+# Plan 019 (M2A task A.6, part 1): New agent tokens expire, and the agent API says so when one has expired
 
 > **Executor instructions**: Follow this plan step by step. Run every
 > verification command and confirm the expected result before moving to the
@@ -34,9 +34,12 @@ projects.
 Milestone M2A adds a command that writes these tokens into several files at
 once (plan 020). Before making that easier, new tokens should expire. After
 this plan, a new token lasts 90 days unless the caller asks for another
-length, an expired token is refused with a message that says it expired,
-and the Settings page shows when each token ends. Tokens that already exist
-are not changed.
+length, an expired token is refused, the agent API (`/api/agent/*`) answers
+with a message that says it expired, and the Settings page shows when each
+token ends. Tokens that already exist are not changed.
+
+One limit, stated up front: the MCP endpoint (`/api/mcp`) refuses an expired
+token with the same plain 401 it gives any bad token. See Maintenance notes.
 
 ## Current state
 
@@ -97,6 +100,20 @@ Line numbers are for commit `25127c3`.
       return { id, token, prefix, name, projectId: args.projectId };
   ```
 
+- **The module imports its helpers from `./auth`**
+  (`convex/agentTokens.ts:4`):
+
+  ```ts
+  import { now, requireUser, writeAuditLog } from "./auth";
+  ```
+
+  `convex/auth.ts` builds the sign-in providers when it loads, which an
+  offline proof cannot do (`scripts/lib/convex-auth-server-stub.ts:14-15`
+  throws "convexAuth is not available in proofs"). The same three functions
+  are exported by `convex/authHelpers.ts` (lines 43, 114, 118), and other
+  modules import them from there, for example `convex/assets.ts:4`. Step 2
+  changes this import so the proof in Step 5 can load the module.
+
 - **Listing** (`convex/agentTokens.ts:10-17`, `:37-58`): `tokenListItem` has
   `_id`, `name`, `prefix`, `projectId`, `createdAt`, `lastUsedAt`.
   `listMine` returns rows where `revokedAt == null`.
@@ -153,8 +170,20 @@ Line numbers are for commit `25127c3`.
 
 - **Where tokens are shown.**
   `app/(dashboard)/settings/AgentConnectionsSection.tsx` lists tokens from
-  `api.agentTokens.listMine` (line 82) and types each row with `createdAt`
-  and `lastUsedAt` (lines 277-278).
+  `api.agentTokens.listMine` (line 82) under the label "Active tokens"
+  (line 267) and types each row with `createdAt` and `lastUsedAt` (lines
+  277-278). It does not render either date. Each row shows one line of
+  small text:
+
+  ```tsx
+  // app/(dashboard)/settings/AgentConnectionsSection.tsx:285-287
+  <div className="mt-0.5 font-mono text-[11px] text-text-muted">
+    {token.prefix}…{bound ? ` · ${bound.name}` : " · all projects"}
+  </div>
+  ```
+
+  After a token is created, line 259 shows the hint
+  "Copy this now. It cannot be shown again. Set it as `{STUDIO_OS_API_TOKEN_ENV}`."
   `app/canvas-v1/components/AgentConnectPanel.tsx` mints a project-bound
   token (line 71, `useMutation(api.agentTokens.create)`) and shows it once
   with the text "Copy this token now. It cannot be shown again." (line 179).
@@ -195,6 +224,7 @@ Line numbers are for commit `25127c3`.
 - `scripts/agent-token-expiry-proof.ts` (create)
 - `scripts/security-regression-check.ts` (one check)
 - `package.json` (one script line)
+- `plans/README.md` (this plan's status row only)
 
 **Out of scope** (do NOT touch, even though they look related):
 - Tokens that already exist. They have no `expiresAt` and keep working.
@@ -202,6 +232,9 @@ Line numbers are for commit `25127c3`.
 - Token scopes (read, write, generate). Master plan task 5.9 owns those.
 - The project list a project-bound token can see (finding S-14).
 - Any control in the UI for choosing the lifetime. The default applies.
+- `app/api/mcp/route.ts`. It drops the reason a token was refused (line 41,
+  `if (!auth.ok) return undefined;`). Passing the reason through the MCP
+  library is a separate change. See Maintenance notes.
 - Any Convex deploy.
 
 ## Git workflow
@@ -227,6 +260,9 @@ expiresAt: v.optional(timestamp),
 
 In `convex/agentTokens.ts`:
 
+0. Change line 4 to
+   `import { now, requireUser, writeAuditLog } from "./authHelpers";`.
+   Nothing else about the three functions changes.
 1. Add constants near the top:
 
    ```ts
@@ -248,7 +284,12 @@ In `convex/agentTokens.ts`:
    - Compute the lifetime:
 
      ```ts
-     const days = Math.min(MAX_TOKEN_DAYS, Math.max(1, Math.round(args.expiresInDays ?? DEFAULT_TOKEN_DAYS)));
+     // A value that is not a finite number (NaN, Infinity) falls back to the default. Without this
+     // check NaN would produce a token whose expiry comparison is always false, so it would never expire.
+     const requestedDays = typeof args.expiresInDays === "number" && Number.isFinite(args.expiresInDays)
+       ? args.expiresInDays
+       : DEFAULT_TOKEN_DAYS;
+     const days = Math.min(MAX_TOKEN_DAYS, Math.max(1, Math.round(requestedDays)));
      const expiresAt = time + days * DAY_MS;
      ```
 
@@ -284,16 +325,27 @@ Change nothing else in the file.
 
 ### Step 4: Show the expiry
 
-1. `app/(dashboard)/settings/AgentConnectionsSection.tsx`: add
-   `expiresAt?: number;` to the row type near line 277. Where each token's
-   created and last-used dates are rendered, add the expiry in the same
-   element and the same text style:
-   - no `expiresAt`: `No expiry`
-   - `expiresAt` in the future: `Expires <date>`, formatted with the same
-     date formatter the file already uses for `createdAt`
-   - `expiresAt` in the past: `Expired <date>`
+1. `app/(dashboard)/settings/AgentConnectionsSection.tsx`:
+   - Add `expiresAt?: number;` to the row type near line 277.
+   - Near the component's other hooks, add
+     `const [nowMs] = useState(() => Date.now());` (import `useState` if the
+     file does not already). Do not call `Date.now()` directly while
+     rendering. `lib/canvas/canvas-context.tsx:114` uses the same pattern.
+   - In the row's small text line (lines 285-287, quoted under Current
+     state), append one more part after the project part:
+     - no `expiresAt`: ` · No expiry`
+     - `expiresAt > nowMs`: ` · Expires <date>`
+     - otherwise: ` · Expired <date>`
 
-   Do not add a colour. The word "Expired" carries the meaning.
+     where `<date>` is `new Date(token.expiresAt).toLocaleDateString()`.
+   - Change the label on line 267 from `Active tokens` to `Tokens`, because
+     the list now also shows expired ones.
+   - Change the hint on line 259 to
+     ``Copy this now. It cannot be shown again. It expires in 90 days. Set it as `{STUDIO_OS_API_TOKEN_ENV}`.``
+     keeping the JSX expression as it is.
+
+   Do not add a colour. The word "Expired" carries the meaning, which also
+   keeps it readable for people who cannot tell colours apart.
 2. `app/canvas-v1/components/AgentConnectPanel.tsx`: change the sentence on
    line 179 to
    `Copy this token now. It cannot be shown again. It expires in 90 days.`
@@ -306,9 +358,13 @@ Create `scripts/agent-token-expiry-proof.ts` and register
 `"proof:agent-token-expiry": "npx tsx scripts/agent-token-expiry-proof.ts",`.
 Follow `scripts/preferences-proof.ts` for the fake Convex setup. Set
 `process.env.CONVEX_INTERNAL_API_SECRET = "proof-secret"` before importing
-`convex/agentTokens`. `resolve` requires the token's user to have
-`status: "active"`; if `seedOwner` does not set that, patch the seeded user
-row before the cases.
+`convex/agentTokens`. `seedOwner` creates a user with `status: "active"`,
+which `resolve` requires.
+
+Every row you insert with `db.insertRaw("agentTokens", ...)` needs `userId`,
+`name`, `prefix`, `createdAt` and its own distinct `tokenHash`. `listMine`
+filters by `userId` and sorts by `createdAt`, and `resolve` looks a row up
+by `tokenHash` and expects exactly one.
 
 To test `resolve`, compute a token's hash with `hashAgentAccessToken` from
 `../lib/agent/agent-token`.
@@ -318,6 +374,8 @@ To test `resolve`, compute a token's hash with `hashAgentAccessToken` from
    has the same value.
 2. **Requested lifetime.** `expiresInDays: 7` gives about 7 days.
    `expiresInDays: 0` gives 1 day. `expiresInDays: 9999` gives 365 days.
+   `expiresInDays: NaN` gives 90 days, and the stored `expiresAt` is a
+   finite number (`Number.isFinite`).
 3. **A live token resolves.** `resolve` with the new token's hash and the
    right secret returns the owner's `userId`, and the row's `lastUsedAt` is
    set.
@@ -331,9 +389,11 @@ To test `resolve`, compute a token's hash with `hashAgentAccessToken` from
    returns `null`, whether or not it is also expired.
 7. **The list shows expiry.** `listMine` includes `expiresAt` for the created
    token, and includes the expired token from case 4.
-8. **Expired tokens do not count against the limit.** With 20 expired rows
-   inserted for a second seeded user, `create` succeeds for that user. With
-   20 live rows it throws `TOKEN_LIMIT_REACHED`.
+8. **Expired tokens do not count against the limit.** Seed a second user
+   who has no tokens. Insert 20 expired rows for that user: `create`
+   succeeds. Seed a third user who has no tokens. Insert 20 rows with
+   `expiresAt` in the future for that user: `create` throws
+   `TOKEN_LIMIT_REACHED`.
 9. **Wiring.** `lib/agent/agent-api-auth.ts` read as text matches
    `/Token expired/`.
 
@@ -367,6 +427,7 @@ ALL must hold:
 - [ ] `npm run proof:all` exits 0, including `proof:agent-token-expiry`
 - [ ] `grep -c "expiresAt" convex/agentTokens.ts` prints at least `6`
 - [ ] `grep -c "Token expired" lib/agent/agent-api-auth.ts` prints `1`
+- [ ] `grep -c 'from "./authHelpers"' convex/agentTokens.ts` prints `1`
 - [ ] `git status --short` lists only the in-scope files
 - [ ] `plans/README.md` status row updated
 
@@ -395,6 +456,13 @@ Stop and report back (do not improvise) if:
 - **Renewal.** There is no "extend" action. A designer mints a new token and
   runs the connect command again (plan 020).
 - **Plan 020's `doctor` command** reads the "Token expired" message to tell
-  the designer why a connection stopped working.
+  the designer why a connection stopped working. It calls
+  `/api/agent/projects`, which carries the message.
+- **The MCP endpoint does not say why.** `app/api/mcp/route.ts:40-41` turns
+  any refused token into `undefined`, and the MCP library answers with its
+  own 401. So Claude Code, Codex and Cursor show a plain authentication
+  failure for an expired token. `studio-os doctor` (plan 020) is how the
+  designer learns the reason. Whether the MCP library can carry a custom
+  message was not checked; that is the follow-up.
 - Reviewer: confirm that a token with no `expiresAt` still resolves, so
   nothing connected today breaks on deploy.

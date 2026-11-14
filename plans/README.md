@@ -38,6 +38,8 @@ not run. Every plan starts by establishing that baseline.
 | [018](018-agent-render-and-canvas-link.md) | M2A A.2: the agent gets a picture of the canvas and a link that opens it | P1 | M | 016 | TODO |
 | [019](019-agent-tokens-expire.md) | M2A A.6, part 1: new agent tokens expire, and the agent API says so when one has expired | P1 | S | none | TODO |
 | [020](020-studio-os-connect-command.md) | M2A A.6, part 2: one command connects Claude Code, Codex and Cursor, checks the connection and removes it | P1 | M | 019 recommended | TODO |
+| [021](021-merge-edits-inside-one-artboard.md) | M2A A.5, part 1: designer and agent edits to the same artboard are merged node by node | P1 | M | 003 | TODO |
+| [022](022-undo-and-view-survive-agent-writes.md) | M2A A.5, part 2: an agent write keeps the designer's undo history, selection and camera, and waits for the pointer | P1 | M | 021 | TODO |
 
 Status values: TODO | IN PROGRESS | DONE | BLOCKED (with one-line reason) | REJECTED (with one-line rationale)
 
@@ -80,6 +82,17 @@ second, deeper audit pass.
   are unchanged and keep working with no expiry. It edits
   `lib/agent/agent-api-auth.ts`, which plan 005 and the open pull requests
   also edit: one at a time.
+- **002, then 003, then 021, then 022, strictly in that order.** 021 extends
+  the merge that 003 creates, and 022 uses 021's merge on the undo history.
+  003, 021 and 022 all edit `lib/canvas/canvas-context.tsx`, and 022 also
+  edits `lib/canvas/canvas-reducer.ts`. Both are hotspot files: one change
+  in flight at a time. 021 and 022 are written against plan 003's contract,
+  because 003's code does not exist yet. Each starts with a precondition
+  command and stops if 003 came out differently.
+- **021's merge code was run before the plan was written**: 23 tree cases
+  including 3,000 random merges, 7 item cases, and 3 undo scenarios against
+  the real `lib/canvas/history.ts`. The executor copies it and the proof
+  re-checks it inside the repository.
 - **020 creates the first `packages/` folder** and changes no app behaviour
   apart from one string the MCP server sends to clients. Its proof runs
   against temporary folders and a local fake server. It never touches a real
@@ -113,12 +126,16 @@ into the master plan as section 6A. This table shows where each part stands.
 | A.2 | The agent gets a render and a canvas link | 018, after 016 |
 | A.3 | The brief out, a checked design in | 007 (spike). The build plan follows the spike |
 | A.4 | HTML in | **Not written.** Starts with a spike |
-| A.5 | Designer and agent edit one artboard together | **Not written.** Extends 003 |
+| A.5 | Designer and agent edit one artboard together | 021, then 022, after 003. The server already re-applies agent operations on the newest canvas, so no server work |
 | A.6 | One command to connect | 019, then 020. Version 1 takes a pasted token. Browser sign-in is a follow-up, **not written** |
 
-Recommended order for writing the missing plans: A.5, then the A.4 spike,
-then the browser sign-in for A.6. Each needs a short spec in
+Still to write: the A.4 spike (HTML in), the build plan for A.3 once spike
+007 has run, and the browser sign-in for A.6. Each needs a short spec in
 `docs/superpowers/specs/` first, under the master plan's own rule.
+
+Known gaps in agent fluency that no plan covers yet: an agent write during
+the designer's own generation may reset the progress display (noted in plan
+022), and a remote change is applied while a text node is being edited.
 
 ## Read this before executing: unmerged work
 

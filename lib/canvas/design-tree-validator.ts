@@ -504,3 +504,19 @@ export function sanitizeUserStyle(style: Partial<DesignNodeStyle>): Partial<Desi
   }
   return sanitized;
 }
+
+/** `sanitizeUserStyle` applied to every node's style and mobile overrides. Returns a new tree. */
+export function sanitizeTreeStyles<T extends { style?: unknown; responsiveOverrides?: { mobile?: unknown }; children?: T[] }>(node: T): T {
+  const next: T = { ...node };
+  if (next.style && typeof next.style === "object") {
+    next.style = sanitizeUserStyle(next.style as Partial<DesignNodeStyle>);
+  }
+  if (next.responsiveOverrides?.mobile && typeof next.responsiveOverrides.mobile === "object") {
+    next.responsiveOverrides = {
+      ...next.responsiveOverrides,
+      mobile: sanitizeUserStyle(next.responsiveOverrides.mobile as Partial<DesignNodeStyle>),
+    };
+  }
+  if (Array.isArray(next.children)) next.children = next.children.map((child) => sanitizeTreeStyles(child));
+  return next;
+}

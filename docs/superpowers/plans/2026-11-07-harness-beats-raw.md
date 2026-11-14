@@ -25,7 +25,9 @@ The handoff lists: app screens reliable, media never missing, brief wins conflic
 
 **Out of scope, deliberately:** the screen-set split per screen (plan task 4.10, handoff fix 1a). Every benchmark case is one screen, and `EngineInput.mode: "screen"` already generates one app screen inside the budget; Task 2 makes the benchmark use it. The product bug (sets end `partial` at 300 s) is real and gets its own plan after this re-measure. Icons (4.1) stay in M3; chart and table nodes are pulled forward here (Task 3b) because dense screens cannot win without them. The repo-file architecture is specified, not built.
 
-**Pass gate, decided before any run (Task 6b encodes it):** `harness-vs-html` win rate at or above 60 % with the bootstrap CI floor above 50 %, over at least 30 cases and 2 seeds, with judge agreement at or above the VERIFY.md threshold. Below that, no public claim.
+**Pass gate, decided before any run (Task 6b encodes it):** the `harness-vs-html` bootstrap 95 % CI floor is above 50 %, over at least 60 comparisons (30 cases × 2 seeds), with judge agreement at or above the VERIFY.md threshold. The floor is the gate; an observed win rate is not. With 60 comparisons the floor clears 50 % at roughly 68 % observed; at 60 % observed it takes about 100 comparisons. If the first full run lands between 55 % and 68 %, add a third seed rather than lowering the bar. (Corrected 2026-11-13 after the audit's finding P-01: the earlier "≥ 60 % and floor > 50 %" was two conditions where only the second decided.)
+
+**If the gate is never passed:** it blocks public claims and the AGENTS.md benchmark lesson, not the roadmap. After Task 7 the next plan starts regardless, with the measured number published as measured. M3 to M6 wait on the gate for marketing copy only. (Added 2026-11-13 after finding P-02.)
 
 ## Coordination with the harness-fixes agent (read before starting any task)
 
@@ -40,6 +42,8 @@ Another agent is implementing the handoff's fixes 1 to 5 on these branches, inte
 | `claude/harness-fix-5-designnode-arm` | third arm: raw model writing DesignNode, no harness | Task 2 (third arm) | Pairing-aware stats (`V2Pairing`, three tables), single-screen engine runs through the API, `rawFailed` handling (Review Focus 4). |
 
 Unaffected by their work and fully owned here: Tasks 0, 1, 2b, 3b, 4b, 5b, 6, 6b, 7. Task 0 now also waits for their PRs to land after #35 and #36; branch each remaining task from `main` at that point.
+
+**Status from that agent's report, 2026-11-07.** PRs in merge order: #35, #36, #42 (fix 1), #39 (fix 2), #41 (fix 4), #43 (fix 5, after #36); **#40 (fix 3) is held open**: the brief wins on tone and the Intent Card shows it, but a "colorful" brief still gets one accent (`#3B5EFC`), likely because reference-analysis colors outweigh the tone palette in the prompt. That color delta is now Task 5's delta. Their 14-case score: 21 % before, 43 % with all five fixes (5 wins, 7 losses, 2 ties), before two later fixes (cut-off pages retried, which was CC-1; colorful briefs get color, which was CR-1). Their first third-arm number (75 %) was void: a bug counted 10 raw-DesignNode failures as harness wins, which is this plan's Review Focus 4, now fixed on #43. **Blocker:** the judge's OpenAI account has no credits (`429 no credits remaining`); no re-run, no third-arm score, and no judged pick (2b) until it is topped up. Flaky proofs seen: `proof:render-parity` fails under load and passes alone; the `generate` QA flow's "a regenerated tree is scored" check failed once. Run a failed proof alone before calling it red; if it fails alone, it is red.
 
 ## Global Constraints
 
@@ -736,14 +740,14 @@ git commit -m "feat(evals): file benchmark pairs from a committed run; record ju
 **Interfaces:**
 - Produces:
   - `V2CaseResult` gains `seed: number`, `costUsd?: { a: number; b: number }`, `latencyMs?: { a: number; b: number }`.
-  - `passesGate(report: V2Report, agreement: { agreement: number; kappa: number } | null): { pass: boolean; reasons: string[] }`: pass when `n >= 30`, `winRate >= 0.6`, `ci95[0] > 0.5`, and agreement at or above the VERIFY.md threshold; every failed condition is a reason.
+  - `passesGate(report: V2Report, agreement: { agreement: number; kappa: number } | null): { pass: boolean; reasons: string[] }`: pass when `n >= 60` comparisons on the `harness-vs-html` pairing, `ci95[0] > 0.5`, and agreement at or above the VERIFY.md threshold; every failed condition is a reason, and the report prints `observed <winRate>, floor <ci95[0]>` next to the verdict so nobody reads the observed rate as the gate.
   - `--seeds N` runs each case N times for the `harness-vs-html` pairing only (journal key `caseId + pairing + seed`); the other pairings run once.
   - `JUDGE_RUBRIC = ["intent", "completeness", "craft", "hierarchy", "originality"]`; the system prompt defines completeness as "every element the brief names is present and usable". The winner is still the model's call; scores stay informational. For app output types the prompt says "weight completeness and craft above originality".
   - Report tables gain `cost (a / b)` and `latency (a / b)` columns and a footer `Gate: PASS|FAIL (<reasons>)`.
 
 - [ ] **Step 1: Write the failing proofs**
 
-`scripts/benchmark-v2-proof.ts`: `passesGate` on 29 cases fails with reason `n < 30`; on 30 cases at 0.7 with CI floor 0.52 and agreement `{ 0.75, 0.45 }` passes; with agreement `null` fails with reason `judge agreement missing`. `scripts/judge-contract-proof.ts`: the parsed sample has five criteria and rejects a four-criterion answer.
+`scripts/benchmark-v2-proof.ts`: `passesGate` on 59 comparisons fails with reason `n < 60`; on 60 at 0.7 observed with CI floor 0.52 and agreement `{ 0.75, 0.45 }` passes; on 60 at 0.6 observed (floor about 0.47) fails with reason `ci floor 0.47 <= 0.5`; with agreement `null` fails with reason `judge agreement missing`. `scripts/judge-contract-proof.ts`: the parsed sample has five criteria and rejects a four-criterion answer.
 
 - [ ] **Step 2: Run them to make sure they fail, implement, run again**
 

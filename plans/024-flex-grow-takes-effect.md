@@ -39,9 +39,10 @@ put inside a plain wrapper element, and the wrapper, not the child, is the
 flex item of the parent. The child's Grow lands on an element that is not
 a flex item, where browsers ignore it.
 
-Measured on 2026-11-14 with the mobile example from the generation prompt
-(`lib/canvas/design-tree-prompt.ts:432`), rendered through
-`designNodeToHTML` in headless Chromium:
+Measured on 2026-11-14 with a reduced copy of the mobile example from the
+generation prompt (`lib/canvas/design-tree-prompt.ts:432`), with its
+paddings written as objects, rendered through `designNodeToHTML` in
+headless Chromium:
 
 | | Today | With this plan's change |
 |---|---|---|
@@ -151,7 +152,7 @@ Line numbers are for commit `25127c3`.
   (`lib/canvas/design-node-to-html.ts:95-105`), and a class rule does not
   override a property the element sets inline. So in exported HTML a mobile
   override of a property the base style also sets has no effect. That is a
-  separate bug that exists today (finding G-11 in `plans/README.md`). It
+  separate bug that exists today (finding G-14 in `plans/README.md`). It
   shapes this plan's operator check and one of its maintenance notes.
 
 - **A proof that the canvas and the renderer agree**
@@ -203,7 +204,7 @@ be accepted on string checks alone.
 - `app/canvas-v1/components/MasterEditOverlay.tsx` and
   `lib/canvas/design-node-to-tsx.ts`. Neither wraps each child, so Grow
   already works in them.
-- Mobile overrides in the export (finding G-11).
+- Mobile overrides in the export (finding G-14).
 - The generation prompt and the inspector. Neither needs to change.
 
 ## Git workflow
@@ -458,7 +459,7 @@ for the new fixture.
 
   Do the Grow edit on a desktop artboard, not a mobile one. On a mobile
   artboard the edit is stored as an override, which the canvas honours and
-  the export does not (finding G-11). That mismatch exists today for every
+  the export does not (finding G-14). That mismatch exists today for every
   property and is not caused by this plan.
 
 ## Done criteria
@@ -519,7 +520,7 @@ Stop and report back (do not improvise) if:
   `responsiveOverrides.mobile`. The canvas merges overrides before drawing,
   so the wrapper there follows the mobile value. The export does not: it
   decides the wrapper from the base style, and its override class cannot
-  beat an inline style anyway (finding G-11). Until G-11 is fixed, Grow
+  beat an inline style anyway (finding G-14). Until G-14 is fixed, Grow
   changed on a mobile artboard shows on the canvas and not in exported or
   published HTML. Before this plan both ignored Grow, so they agreed by
   accident.

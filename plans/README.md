@@ -40,8 +40,8 @@ not run. Every plan starts by establishing that baseline.
 | [020](020-studio-os-connect-command.md) | M2A A.6, part 2: one command connects Claude Code, Codex and Cursor, checks the connection and removes it | P1 | M | 019 recommended | TODO |
 | [021](021-merge-edits-inside-one-artboard.md) | M2A A.5, part 1: designer and agent edits to the same artboard are merged node by node | P1 | M | 003 | TODO |
 | [022](022-undo-and-view-survive-agent-writes.md) | M2A A.5, part 2: an agent write keeps the designer's undo history, selection and camera, and waits for the pointer | P1 | M | 021 | TODO |
-| [023](023-spike-html-import.md) | M2A A.4 (spike): measure whether agent-written HTML can become an editable design, and decide go or kill | P1 | M | 016 recommended | TODO |
-| [024](024-flex-grow-takes-effect.md) | A node's Grow setting takes effect on the canvas, in the renderer and in exports (finding G-10) | P1 | S | none; not in parallel with 016 | TODO |
+| [023](023-spike-html-import.md) | M2A A.4 (spike): measure whether agent-written HTML can become an editable design, and decide go or kill | P1 | M | 016 | TODO |
+| [024](024-flex-grow-takes-effect.md) | A node's Grow setting takes effect on the canvas, in the renderer and in exports (finding G-13) | P1 | S | none; not in parallel with 016 | TODO |
 
 Status values: TODO | IN PROGRESS | DONE | BLOCKED (with one-line reason) | REJECTED (with one-line rationale)
 
@@ -110,11 +110,12 @@ second, deeper audit pass.
   time. Re-run the benchmark after it lands and before quoting numbers,
   because generated app screens use Grow. The fix was measured on a scratch
   copy before the plan was written.
-- **023 is a spike.** It changes no product code and ends in a go or kill
-  decision against thresholds written in the plan. It needs a Chromium
-  binary. Run 016 first if you can, so it measures under the renderer
-  lockdown. A short probe was run before the plan was written; its numbers
-  are in the plan and are a starting point, not the result.
+- **023 is a spike.** It changes no product code and ends in a decision
+  against thresholds written in the plan. It needs a Chromium binary and
+  it requires 016: without the renderer lockdown its out-of-range fixtures
+  reach the network. A short probe was run before the plan was written and
+  repeated by a reviewer; its numbers and the converter's known gaps are in
+  the plan as a starting point, not as the result.
 - **020 creates the first `packages/` folder** and changes no app behaviour
   apart from one string the MCP server sends to clients. Its proof runs
   against temporary folders and a local fake server. It never touches a real
@@ -216,8 +217,8 @@ a plan by its id.
 | G-02 | An error in the taste retry skips the visual refine pass and marks a good run as failed | S | `lib/canvas/generate-design-core.ts:484-499`, `:578` (reported, not re-read) |
 | G-05 | Taste repair turns secondary buttons into text nodes without moving the label, so they render empty | S | `lib/canvas/design-node-taste-validator.ts:306-311` |
 | G-09 | Variants identical to the base are labelled Pushed and Restructured, and picking one is recorded as a preference | S | `lib/canvas/generate-design-core.ts:623-682` (reported) |
-| G-10 | **Planned as 024.** `flexGrow` on a node has no effect, on the canvas and in exports, because every child sits in a plain wrapper `div` that is the real flex item. The generation prompt teaches `flexGrow` for app screens (tab bar pinned to the bottom, a label pushing a chevron right). Measured 2026-11-14 with the prompt's own mobile example rendered through `designNodeToHTML`: a body with `flexGrow: 1` in an 812 px screen was 79 px tall and the tab bar sat at 163 px | S to M | `lib/canvas/design-node-to-html.ts:207-221`, `app/canvas-v1/components/ComposeDocumentViewV6.tsx:696-718`, `lib/canvas/design-tree-prompt.ts:419`, `:432` |
-| G-11 | In exported and published HTML, a mobile override of a property the base style also sets has no effect: overrides are written as a CSS class in a media query, and the element's inline style wins. The canvas merges overrides before drawing, so a mobile artboard shows the edit and the export does not. Measured 2026-11-14: base `fontSize` 40 with a mobile override of 20 rendered at 40 px in a 375 px wide page | M | `lib/canvas/design-node-to-html.ts:95-105`, `:345-349`, `lib/canvas/canvas-reducer.ts:1192-1207`, `lib/canvas/responsive-tree.ts:18-32` |
+| G-13 | **Planned as 024.** `flexGrow` on a node has no effect, on the canvas and in exports, because every child sits in a plain wrapper `div` that is the real flex item. The generation prompt teaches `flexGrow` for app screens (tab bar pinned to the bottom, a label pushing a chevron right). Measured 2026-11-14 with the prompt's own mobile example rendered through `designNodeToHTML`: a body with `flexGrow: 1` in an 812 px screen was 79 px tall and the tab bar sat at 163 px | S to M | `lib/canvas/design-node-to-html.ts:207-221`, `app/canvas-v1/components/ComposeDocumentViewV6.tsx:696-718`, `lib/canvas/design-tree-prompt.ts:419`, `:432` |
+| G-14 | In exported and published HTML, a mobile override of a property the base style also sets has no effect: overrides are written as a CSS class in a media query, and the element's inline style wins. The canvas merges overrides before drawing, so a mobile artboard shows the edit and the export does not. Measured 2026-11-14: base `fontSize` 40 with a mobile override of 20 rendered at 40 px in a 375 px wide page | M | `lib/canvas/design-node-to-html.ts:95-105`, `:345-349`, `lib/canvas/canvas-reducer.ts:1192-1207`, `lib/canvas/responsive-tree.ts:18-32` |
 | U-03 | Onboarding shows "Link sent" without sending anything; server writes fail silently | S | `app/onboarding/onboarding-client.tsx:119-131`, `:1109-1121` |
 | U-04 | `/projects` reads only localStorage, so a second device shows an empty list; the default profile name is the literal "Nick" | M | `app/(dashboard)/projects/projects-client.tsx:270-276`, `lib/profile-store.ts:11-18` |
 | U-05 | Duplicate, paste, group and ungroup do not keep desktop and mobile artboards of a site in step | M | `lib/canvas/canvas-reducer.ts:1630`, `:1731`, `:2280`, `:2348` (reported) |

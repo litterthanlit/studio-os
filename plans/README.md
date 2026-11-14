@@ -42,7 +42,7 @@ not run. Every plan starts by establishing that baseline.
 | [022](022-undo-and-view-survive-agent-writes.md) | M2A A.5, part 2: an agent write keeps the designer's undo history, selection and camera, and waits for the pointer | P1 | M | 021 | TODO |
 | [023](023-spike-html-import.md) | M2A A.4 (spike): measure whether agent-written HTML can become an editable design, and decide go or kill | P1 | M | 016 | TODO |
 | [024](024-flex-grow-takes-effect.md) | A node's Grow setting takes effect on the canvas, in the renderer and in exports (finding G-13) | P1 | S | none; not in parallel with 016 | TODO |
-| [025](025-mobile-edits-reach-exports.md) | Mobile edits reach exported and published pages (finding G-14) | P1 | M | none; after 016 and 024, never in parallel with them | TODO |
+| [025](025-mobile-edits-reach-exports.md) | Mobile edits reach exported and published pages (finding G-14) | P1 | M | 016 and 024 each done or rejected | TODO |
 
 Status values: TODO | IN PROGRESS | DONE | BLOCKED (with one-line reason) | REJECTED (with one-line rationale)
 
@@ -131,8 +131,9 @@ a doc sync with one proof edit, which is why it is not Haiku.
   because generated app screens use Grow. The fix was measured on a scratch
   copy before the plan was written.
 - **016, 024 and 025 all edit `lib/canvas/design-node-to-html.ts`.** Run
-  them in that order, one at a time. 025 says what to keep from the other
-  two. 025's change was built and measured on a scratch copy: at 375 px the
+  them in that order, one at a time. 025 removes code that 016 and 024
+  quote, so it must be last, and it stops if either is still open. It says
+  what to keep from the other two. 025's change was built and measured on a scratch copy: at 375 px the
   fixed export matched the canvas's tree on 22 of 22 nodes, today's on 0.
 - **023 is a spike.** It changes no product code and ends in a decision
   against thresholds written in the plan. It needs a Chromium binary and

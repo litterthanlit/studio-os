@@ -7,9 +7,11 @@
 > in `plans/README.md`, unless a reviewer dispatched you and told you they
 > maintain the index.
 >
-> **Order**: run this after plans 016 and 024 if they are going to run.
-> All three edit `lib/canvas/design-node-to-html.ts`. Never run two of them
-> at the same time. This plan's steps say what to keep from each.
+> **Order (check first)**: plans 016 and 024 edit the same function as this
+> plan, and their instructions quote code this plan removes. Look at their
+> rows in `plans/README.md`. Each must be DONE or REJECTED. If either is
+> TODO or IN PROGRESS, STOP and tell the operator: this plan runs last of
+> the three. This plan's steps say what to keep from each.
 >
 > **Drift check (run first)**: `git diff --stat 25127c3..HEAD -- lib/canvas/design-node-to-html.ts lib/canvas/responsive-tree.ts lib/canvas/design-style-to-css.ts app/canvas-v1/components/inspector/ExportTab.tsx package.json`
 > Changes from plans 016 and 024 in `design-node-to-html.ts` are expected.
@@ -20,7 +22,7 @@
 - **Priority**: P1
 - **Effort**: M
 - **Risk**: MED (rewrites how the exporter attaches styles; output for designs without mobile edits must not change)
-- **Depends on**: none. Run after 016 and 024 when they are scheduled.
+- **Depends on**: plans 016 and 024 must each be DONE or REJECTED first.
 - **Category**: bug
 - **Planned at**: commit `25127c3` on `main`, 2026-11-14
 
@@ -48,7 +50,11 @@ padding, a divider, a button, a cover image, absolute badges):
 At 1440 px both match. For designs with no mobile overrides, the changed
 exporter produced byte-for-byte the same HTML as today's on nine outputs.
 The change was built and measured on a scratch copy of the file before
-this plan was written.
+this plan was written. A reviewer then applied the plan word for word and
+ran about fifty further override cases. Two were drawn wrong (a value
+removed on mobile, and a colour changed under a gradient) and one
+malformed value could disable later rules. The code in Step 1 handles all
+three, and the proof has a case for each.
 
 There is a second, smaller problem with the same symptom. A mobile artboard
 is always shown with its overrides applied, at any zoom. Exported, its
@@ -129,7 +135,7 @@ Line numbers are for commit `25127c3`.
   | divider wrapper `<div>` | `withoutBorder(css)` |
   | divider `<hr>` | `dividerRuleStyle(node)` |
 
-- **The export tab** (`app/canvas-v1/components/inspector/ExportTab.tsx:65-80`):
+- **The export tab** (`app/canvas-v1/components/inspector/ExportTab.tsx:66-81`):
 
   ```tsx
   const sourceArtboard = React.useMemo(() => {
@@ -150,8 +156,11 @@ Line numbers are for commit `25127c3`.
   );
   ```
 
-  `resolvedTree` feeds the HTML preview, the ZIP and Publish. The source
-  can be a mobile artboard.
+  `resolvedTree` feeds the HTML preview, the ZIP, Publish, the React
+  export and the export preflight. The source can be a mobile artboard.
+  The canvas resolves the breakpoint first
+  (`app/canvas-v1/components/CanvasArtboard.tsx:58`) and component
+  instances afterwards, inside the renderer.
 
 - **The server renderer** builds its page with `designNodeToHTML`
   (`lib/render/render.ts:25`), so it gets the same rules. A render 375 px
@@ -182,7 +191,7 @@ set `PUPPETEER_EXECUTABLE_PATH` and run it again. Without one, STOP.
 
 **In scope** (the only files you should modify):
 - `lib/canvas/design-node-to-html.ts`
-- `app/canvas-v1/components/inspector/ExportTab.tsx` (one line and one import)
+- `app/canvas-v1/components/inspector/ExportTab.tsx` (the `resolvedTree` memo and one import)
 - `scripts/responsive-export-proof.ts` (create)
 - `package.json` (one script line)
 - `plans/README.md` (this plan's status row only)
@@ -236,21 +245,36 @@ function createResponsiveRules(): ResponsiveRules {
   return { attrs, rules };
 }
 
+/**
+ * One CSS declaration for a rule in the style block, or "" when the value cannot be written safely.
+ * `<>{}` could close the rule or the block and are removed. A value with a comment opener, a
+ * backslash, or an unbalanced quote or parenthesis would swallow the rules after it, so it is dropped.
+ */
+function ruleDeclaration(key: string, value: unknown): string {
+  const text = serializeInlineStyle({ [key]: value } as CSSProperties).replace(/[<>{}]/g, "");
+  const count = (char: string) => text.split(char).length - 1;
+  const unbalanced = count('"') % 2 !== 0 || count("'") % 2 !== 0 || count("(") !== count(")");
+  return text.includes("/*") || text.includes("\\") || unbalanced ? "" : text;
+}
+
 /** The declarations that turn an element's desktop style into its mobile style. */
 function mobileDeclarations(desktop: CSSProperties, mobile: CSSProperties): string[] {
-  // One declaration, with the characters removed that could close the rule or the style block.
-  const one = (key: string, value: unknown) =>
-    serializeInlineStyle({ [key]: value } as CSSProperties).replace(/[<>{}]/g, "");
   const desktopEntries = desktop as Record<string, unknown>;
   const mobileEntries = mobile as Record<string, unknown>;
-  const removed = Object.keys(desktopEntries).filter((key) => one(key, desktopEntries[key]) && !one(key, mobileEntries[key]));
-  const changed = Object.keys(mobileEntries).filter((key) => one(key, mobileEntries[key]) && one(key, mobileEntries[key]) !== one(key, desktopEntries[key]));
+  const written = (entries: Record<string, unknown>) => Object.keys(entries).filter((key) => ruleDeclaration(key, entries[key]));
+  const removed = written(desktopEntries).filter((key) => !ruleDeclaration(key, mobileEntries[key]));
+  const changed = written(mobileEntries).filter((key) => ruleDeclaration(key, mobileEntries[key]) !== ruleDeclaration(key, desktopEntries[key]));
   if (removed.length === 0 && changed.length === 0) return [];
-  // A property that exists only on desktop is reset first. A reset of a shorthand (background)
-  // can clear a longhand the mobile style still needs, so in that case every mobile property is written.
-  const resets = removed.map((key) => `${camelToKebab(key)}: initial !important`);
-  const keys = removed.length > 0 ? Object.keys(mobileEntries).filter((key) => one(key, mobileEntries[key])) : changed;
-  return [...resets, ...keys.map((key) => `${one(key, mobileEntries[key])} !important`)];
+  // A property that exists only on desktop is taken back first. `revert` returns it to what the
+  // element would have without the inline style: the inherited value, or the browser's default.
+  const resets = removed.map((key) => `${camelToKebab(key)}: revert !important`);
+  // Normally only the changed properties are written. Every mobile property is written, in order,
+  // when one was taken back (a reset of a shorthand can clear a longhand that is still needed), and
+  // when the element has a `background` shorthand (it must keep overriding the background colour,
+  // as it does inline).
+  const writeAll = removed.length > 0 || Boolean(ruleDeclaration("background", mobileEntries.background));
+  const keys = writeAll ? written(mobileEntries) : changed;
+  return [...resets, ...keys.map((key) => `${ruleDeclaration(key, mobileEntries[key])} !important`)];
 }
 ```
 
@@ -260,8 +284,10 @@ file's imports.
 What this does: each element is still written with its desktop style
 inline. `attrs(desktop, mobile)` compares that with the same element's
 style at the mobile breakpoint. If they differ, the element gets a class
-and the rule gets only the declarations that differ, each marked
-`!important` so it beats the inline style.
+and the rule gets the declarations that differ, each marked `!important`
+so it beats the inline style. A property the mobile style no longer has is
+taken back with `revert`, which returns it to the inherited value or the
+browser's default, as if the inline style had never set it.
 
 **Verify**: nothing yet; the file does not compile until Step 2 is done.
 
@@ -319,9 +345,10 @@ the `childWrapperStyle` call from 024.
    | frame element | `` `${pad}<${tag}${own(css, mobileCss)}>` ``. Delete the `finalStyleAttr` block above it: `designStyleToCSS` always sets `position`, so it never did anything |
    | cover `<img>` | turn `coverStyle` into a function of a node, `const coverStyle = (source: DesignNode): CSSProperties => ({ ... objectFit: source.style.coverSize \|\| "cover", objectPosition: source.style.coverPosition \|\| "center", ... })`, and write `` alt=""${plain(coverStyle(node), coverStyle(mobile))} /> `` |
    | scrim | unchanged |
-   | child wrapper | compute the wrapper's style as an object, for the child and for its mobile twin, and write `` `<div${plain(desktopWrapper, mobileWrapper)}>` ``. Before plan 024 both are `hasCover ? { position: "relative", zIndex: 1 } : {}`. After plan 024 they are `childWrapperStyle(node, child, hasCover)` and `childWrapperStyle(mobile, mobileChild, hasCover)` |
-   | recursion | iterate with an index, `const mobileChild = mobile.children?.[index] ?? child;`, and call `renderNode(child, mobileChild, depth + 2, false, ctx)` |
-   | text `<p>` or `<a>` | make the style a function, `const textStyle = (source: DesignNode, sourceCss: CSSProperties): CSSProperties => ({ ...sourceCss, margin: 0, ...(href ? { ...linkReset(source), display: sourceCss.display ?? "block" } : {}) })`, and use `own(textStyle(node, css), textStyle(mobile, mobileCss))` in both the `<a ...>` and the `<p ...>` tag |
+   | children loop | iterate with an index, and first compute `const mobileChild = mobile.children?.[index] ?? child;` |
+   | child wrapper | compute the wrapper's style as an object, for the child and for its mobile twin, and write `` `<div${plain(desktopWrapper, mobileWrapper)}>` ``. If plan 024 was rejected, both are `hasCover ? { position: "relative", zIndex: 1 } : {}`. If plan 024 landed, they are `childWrapperStyle(node, child, hasCover)` and `childWrapperStyle(mobile, mobileChild, hasCover)`, and 024's two string variables in the loop (`wrapperStyle` and `childWrapper`) go away |
+   | recursion | `renderNode(child, mobileChild, depth + 2, false, ctx)` |
+   | text `<p>` or `<a>` | make the style a function, `const textStyle = (source: DesignNode, sourceCss: CSSProperties): CSSProperties => ({ ...sourceCss, margin: 0, ...(href ? { ...linkReset(source), display: sourceCss.display ?? "block" } : {}) })`. Call `own(textStyle(node, css), textStyle(mobile, mobileCss))` **once**, keep the result in a variable, and use that variable in whichever of the `<a ...>` and `<p ...>` tags is written. Each call registers a rule, so a second call would leave a rule nothing uses |
    | text block `<span>` | `` `<span${plain(textBlockStyle(node), textBlockStyle(mobile))}>` `` |
    | kicker and subtext | unchanged |
    | image `<img>` | `` `<img src="..." alt="..."${own(css, mobileCss)} />` `` |
@@ -358,9 +385,29 @@ the `childWrapperStyle` call from 024.
    }
    ```
 
-6. **Leftovers.** If plan 016 has landed, its `safeClassToken` import is no
-   longer used here, because class names no longer contain node ids.
-   Remove the import from this file. Remove any other import or helper the
+6. **What stays from plan 016, if it landed.**
+   - `const href = safeLinkHref(node.content?.href);` at the text, image
+     and button sites. The new `textStyle` and `linkStyle` functions read
+     that `href`.
+   - `safeImageSrc(...)` for the image node's `src`, and `coverSrc` with
+     `hasCover = Boolean(coverSrc)` for the cover image. The cover `<img>`
+     keeps `src="${escapeHtml(coverSrc)}"`.
+   - The scrim's `escapeHtml(scrimStyle)`, and `styleAttrValue(...)` on the
+     kicker and subtext spans. Keep the `styleAttrValue` helper.
+   - The extra quote escape in `escapeHtml`.
+   - 016's rule that the file contains no `style="${serializeInlineStyle`.
+     It must still hold when you are done.
+
+   **What goes from plan 016.** Its class names built from node ids
+   (`safeClassToken`, `hasOverrides`) and its clean-up of the old style
+   block are removed by item 5, on purpose: class names no longer contain
+   node ids, and `ruleDeclaration` cleans each declaration. In 016's
+   import line, remove `safeClassToken` and keep `safeImageSrc` and
+   `safeLinkHref`.
+
+7. **Leftovers.** `DesignNodeStyle` in the `./design-node` import is no
+   longer used once `collectOverrides` is gone. Remove it from the import
+   if nothing else in the file uses it, along with anything else the
    compiler or the linter reports as unused.
 
 **Verify**: `npm run typecheck` and `npm run lint` exit 0.
@@ -377,9 +424,10 @@ In `app/canvas-v1/components/inspector/ExportTab.tsx`, import
 ```tsx
 // A mobile artboard is always drawn with its mobile overrides applied. Export it the same way,
 // at any page width. A desktop artboard keeps them as rules for narrow screens.
+// Breakpoint first, then component instances: the same order as the canvas.
 const sourceIsMobile = sourceArtboard?.breakpoint === "mobile";
 const resolvedTree = React.useMemo(
-  () => (rawTree ? resolveBreakpointTree(resolveTree(rawTree, components), sourceIsMobile ? "mobile" : "desktop") : null),
+  () => (rawTree ? resolveTree(resolveBreakpointTree(rawTree, sourceIsMobile ? "mobile" : "desktop"), components) : null),
   [rawTree, components, sourceIsMobile]
 );
 ```
@@ -387,6 +435,13 @@ const resolvedTree = React.useMemo(
 The resolved tree's nodes still carry their overrides. The exporter then
 finds no difference between the desktop and mobile style of any element,
 and writes no rules.
+
+`resolvedTree` also feeds the React export and the export preflight. For a
+mobile artboard both now see the mobile design: the React export's base
+classes come from the merged style (it still adds its own narrow-screen
+classes, which now repeat the base), and the preflight counts breakout
+layers at their mobile positions. That is the intended result, and
+`lib/canvas/design-node-to-tsx.ts` itself is not changed.
 
 **Verify**: `npm run typecheck` and `npm run lint` exit 0.
 
@@ -415,11 +470,20 @@ Two helpers: `strip(tree)` returns a copy of a tree with every
    only: its rule contains `background-color` and does not contain
    `position`.
 5. A frame with `gap: 48` and a mobile override `gap: "8 20"`: its rule
-   contains `gap: initial !important`, `row-gap: 8px !important` and
+   contains `gap: revert !important`, `row-gap: 8px !important` and
    `column-gap: 20px !important`, with the reset first.
 6. A frame with `position: "absolute", x: 10, y: 10` and a mobile override
-   `position: "relative"`: its rule contains `left: initial !important`,
-   `top: initial !important` and `position: relative !important`.
+   `position: "relative"`: its rule contains `left: revert !important`,
+   `top: revert !important` and `position: relative !important`.
+6a. A frame with `background: "#00ff00"` and a `gradient`, and a mobile
+   override of `background` only: its rule contains both
+   `background-color` and, after it, `background: linear-gradient`. The
+   gradient must keep covering the colour, as it does inline.
+6b. Two sibling texts with `fontSize: 20`. The first has a mobile override
+   `fontFamily: "red /*"`, the second `fontSize: 10`. The style block does
+   not contain `/*`, and it contains `font-size: 10px !important`. A value
+   that cannot be written safely is dropped, and the rules after it
+   survive.
 7. A divider with a mobile override of `borderColor` and `borderWidth`:
    the `<hr` tag has a `class="dn-m` attribute.
 8. A frame with a cover image and a mobile override of `coverPosition`:
@@ -433,7 +497,7 @@ Two helpers: `strip(tree)` returns a copy of a tree with every
 11. **A mobile artboard's tree writes no rules.** For the test design below,
     `html(resolveBreakpointTree(design, "mobile"))` contains no `<style>`.
 12. `app/canvas-v1/components/inspector/ExportTab.tsx`, read as text,
-    matches `/resolveBreakpointTree\(resolveTree\(rawTree, components\)/`.
+    matches `/resolveTree\(resolveBreakpointTree\(rawTree/`.
 
 **The test design** for case 11 and Part B: a page frame (flex column,
 `width: 1440`, padding and gap, with mobile overrides `width: 375`, smaller
@@ -457,9 +521,20 @@ padding and gap) holding at least:
   `data:image/gif;base64,R0lGODlhAQABAAAAACw=`) whose height, padding,
   `coverPosition` and `coverSize` are overridden, holding a text;
 - a frame with a gradient whose height, opacity and `maxWidth` are
-  overridden.
+  overridden;
+- a frame with `background: "#00ff00"` and a gradient whose stops are
+  partly transparent, with a mobile override of `background` to
+  `"#ff0000"`;
+- a frame that sets `foreground`, `fontSize`, `lineHeight` and `textAlign`,
+  holding a text with its own `foreground` and `fontSize` and a mobile
+  override that sets both to `undefined`. Build this one in code, not from
+  JSON: the override must have the keys with the value `undefined`. On
+  mobile the text must take its parent's colour and size;
+- a frame with `display: "flex"`, `flexDirection: "row"` and a height, with
+  a mobile override that sets `display` and `flexDirection` to `null`.
 
-Give every text a `fontFamily` of `"Inter"`.
+Give every text a `fontFamily` of `"Inter"`, except the text in the frame
+that tests removed values, which sets none.
 
 **Part B, in Chromium.** Find a browser the way
 `scripts/render-parity-proof.ts` does. Without one, print
@@ -472,7 +547,10 @@ the final `ok` line. Use `renderDocument` and `buildRenderDocument` from
     `buildRenderDocument(strip(resolveBreakpointTree(design, "mobile")))`,
     both with `viewport: { width: 375, height: 800 }`. For every node id,
     the two `nodes[id]` entries are deeply equal (box, colours, font size,
-    font weight), and the two `png` strings are equal.
+    font weight). Compare the two PNGs with `pixels` and `diffShare` copied
+    from `scripts/render-parity-proof.ts`, and require a share of exactly
+    0. Do not compare the PNG strings: each render is a separate browser
+    launch.
 14. **At 1440 px it is the desktop design.** The same with
     `buildRenderDocument(strip(design))` at width 1440.
 
@@ -487,7 +565,7 @@ End with `console.log("[proof:responsive-export] ok");`.
 
 ## Test plan
 
-- New `scripts/responsive-export-proof.ts`: twelve cases without a browser,
+- New `scripts/responsive-export-proof.ts`: fourteen cases without a browser,
   two in Chromium. Cases 13 and 14 are the ones that matter: they compare
   the export with the tree the canvas draws
   (`resolveBreakpointTree`, used at
@@ -547,7 +625,16 @@ Stop and report back (do not improvise) if:
 - **What still cannot follow a mobile override**: anything that is not a
   style. A cover image that exists only on mobile or only on desktop, and
   the scrim that depends on the foreground colour, are written once, from
-  the desktop style.
+  the desktop style. Removing a cover image on mobile is a real action in
+  the inspector, so this gap is reachable.
+- **Class names restart at `dn-m1` on every call.** Two exported fragments
+  pasted into one page would share names. Nothing in the repository
+  combines fragments today.
+- **The agent route `app/api/agent/screen-design/route.ts`** exports a tree
+  with `designNodeToHTML` and does not resolve a mobile artboard first, as
+  the export tab now does. It gets working rules from this plan, and it
+  still has the "mobile artboard seen at full width" problem that Step 3
+  fixes for the export tab.
 - **Why `!important`.** The alternative is to stop writing inline styles
   and give every element a class. That changes every exported page and
   every proof that reads the HTML. Marking only the mobile differences

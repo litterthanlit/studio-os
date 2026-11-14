@@ -18,9 +18,9 @@ not run. Every plan starts by establishing that baseline.
 
 | Plan | Title | Priority | Effort | Depends on | Status |
 |------|-------|----------|--------|------------|--------|
-| [001](001-ci-verify-and-proofs.md) | CI runs lint, typecheck, proofs and build on every pull request | P1 | S | none | DONE (commits `e5a7a79` and the fix after review; not yet run on GitHub) |
+| [001](001-ci-verify-and-proofs.md) | CI runs lint, typecheck, proofs and build on every pull request | P1 | S | none | DONE (commits `e5a7a79` and the fix after review; first run on GitHub passed in 2m37s) |
 | [002](002-canvas-hash-decodes-stored-state.md) | Server hashes the decoded canvas, so no-op writes keep their revision | P1 | S | none | DONE (the proof also runs the real save mutation; `convex/projects.ts` now imports its auth helpers from `./authHelpers`) |
-| [003](003-merge-agent-writes-with-unsaved-edits.md) | An agent write never discards a designer's unsaved edits to other items | P1 | M | 002 | TODO |
+| [003](003-merge-agent-writes-with-unsaved-edits.md) | An agent write never discards a designer's unsaved edits to other items | P1 | M | 002 | DONE (commits `178f24f` and `96af977`; two review rounds; 29 proof cases. Not verified live: the manual check in `docs/VERIFY.md` needs a signed-in Convex project. Follow-ups: B-19 to B-22, T-24) |
 | [004](004-admin-role-and-auth-redirect.md) | Admin role needs a verified email; sign-in redirects only to the site's origin | P1 | S | none | TODO |
 | [005](005-agent-rate-limits-per-user-and-daily-caps.md) | Agent and MCP rate limits per user, with daily caps on generation | P1 | M | none | TODO |
 | [006](006-upgrade-vulnerable-dependencies.md) | Upgrade dependencies with critical and high advisories | P1 | M | 001 for its last step | TODO |
@@ -239,6 +239,10 @@ a plan by its id.
 | B-16 | The validator drops invalid nodes and renames ids without telling the agent | S | `lib/canvas/design-tree-validator.ts:58-64`, `lib/agent/canvas-agent-ops.ts:295-302` |
 | B-17 | A remote apply overwrites the designer's selection, camera and prompt draft | S | `lib/canvas/canvas-reducer.ts:3282-3295` |
 | B-18 | Restyle appends to whatever is in the prompt box | S | `app/canvas-v1/components/PromptComposerV2.tsx:947-957` |
+| B-19 | Changing `/canvas?project=` keeps the same `CanvasProvider`, and the Convex project id lags by one render. The reconcile can compare the new project's cache with the old project's document, and a save still on the wire writes its result into the new project's sync state. Low likelihood today: every link into the canvas does a full page load. Found by the review of plan 003; not reproduced live | S | `app/canvas-v1/canvas-client.tsx:13` (give the provider `key={projectId}`), `lib/canvas/canvas-context.tsx` (`flushConvexSave` result path) |
+| B-20 | After plan 003, when the designer and an agent both changed any component master, the agent's whole top-level `components` array is taken. No conflict is reported and nothing is backed up, so a committed master edit can disappear without a notice. Plan 003 specifies this; plan 021 does not cover masters | S to M | `lib/canvas/canvas-merge.ts` (`mergeCanvasStates`, the `components` rule) |
+| B-21 | A draft cached at revision N is discarded on load when Convex is already at N+1, for example when the tab closed before its last save landed. The load adopts the remote, and the cache does not hold the base needed to merge. Fixing it means storing the last synced state next to the draft | M | `lib/canvas/canvas-convex-sync.ts` (reconcile, the adopt-remote rule), `lib/project-store.ts` |
+| B-22 | If this browser still holds the Convex id of a project the signed-in user cannot write, the seed save on load fails and the existing 1.5 s retry repeats without end and without any edit. Read from the code; not reproduced | S | `lib/canvas/canvas-context.tsx` (`flushConvexSave` retry, seed on load) |
 | G-02 | An error in the taste retry skips the visual refine pass and marks a good run as failed | S | `lib/canvas/generate-design-core.ts:484-499`, `:578` (reported, not re-read) |
 | G-05 | Taste repair turns secondary buttons into text nodes without moving the label, so they render empty | S | `lib/canvas/design-node-taste-validator.ts:306-311` |
 | G-09 | Variants identical to the base are labelled Pushed and Restructured, and picking one is recorded as a preference | S | `lib/canvas/generate-design-core.ts:623-682` (reported) |
@@ -302,6 +306,7 @@ a plan by its id.
 | X-21 | Four unused dependencies and about 1,200 lines of dead UI | S | `@google/genai`, `react-dropzone`, `react-syntax-highlighter`, `agentation`; `project-room.tsx`, `PromptPanel.tsx`, `FloatingPromptPanel.tsx`, `NodeFormatToolbar.tsx` |
 | T-22 | `proof:render-parity` fails about one run in ten, with about 20 of 1,036,800 pixels differing on its "app dashboard" fixture, where it requires exactly zero. It fails on `main`'s code too (1 of 15 runs on `25127c3`), in both its "exported document matches the renderer" and "two renders are pixel-identical" checks, so the renderer is not fully deterministic inside a full proof run. Cause unknown. Saving both images on failure would locate the pixels | S | `scripts/render-parity-proof.ts:252`, `:264` |
 | T-23 | Two things make local verification noisy. `docs/proofs/convex-canvas-limits.json` is tracked and gets a new timestamp on every proof run. ESLint scans `.claude/worktrees/`, so `npm run lint` reports hundreds of errors from the copy of the repo inside an agent worktree; CI is not affected | S | `scripts/convex-canvas-limits-proof.ts`, `eslint.config.mjs:9-17` |
+| T-24 | Four save decisions in the canvas provider are still inline, with no pure function and no proof case: the three-way choice in the save-conflict branch (its middle case is not reachable in normal operation), the rule for what the notice's OK button does, the rule that skips a save, and the re-apply after a successful save. Plan 003 extracted the others into `lib/canvas/canvas-merge.ts` | S | `lib/canvas/canvas-context.tsx` (`flushConvexSave`, the notice handlers) |
 
 ### About the existing plans
 

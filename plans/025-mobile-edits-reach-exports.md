@@ -405,6 +405,22 @@ the `childWrapperStyle` call from 024.
    import line, remove `safeClassToken` and keep `safeImageSrc` and
    `safeLinkHref`.
 
+   **Plan 016's proof asserts on those class names.** After 016,
+   `scripts/render-lockdown-proof.ts` checks class names built from node
+   ids in two places: case 3 (two nodes with ids `a.b` and `a_b`, where
+   only `a.b` has a mobile override; it expects the selector `dn-a_2e_b`
+   and that class on the `a.b` element) and case 6c (it expects
+   `class="dn-5"` and `class="dn-_5b_object_20_Object_5d_"` for ids that
+   are not strings). Rewrite those assertions to say the same thing with
+   the new class names: the mobile rule for `a.b` selects exactly one
+   element, that element is the `a.b` node, the `a_b` node is not
+   selected, and ids that are not strings export without throwing and
+   without adding markup. Keep the direct checks of `safeClassToken`
+   itself if the function still exists in `lib/security/safe-url.ts`;
+   delete them with the function if nothing else uses it. Add
+   `npm run proof:render-lockdown` to the commands you run after this
+   step.
+
 7. **Leftovers.** `DesignNodeStyle` in the `./design-node` import is no
    longer used once `collectOverrides` is gone. Remove it from the import
    if nothing else in the file uses it, along with anything else the

@@ -111,3 +111,12 @@ Calibration loop:
 npm run proof:judge-contract
 npm run judge:agreement -- --file pairs.json
 ```
+
+## CI
+
+`.github/workflows/ci.yml` runs on every pull request and on pushes to `main`:
+`npm ci`, `npm run lint`, `npm run typecheck`, `npm run proof:all`, `npm run build`.
+It uses no secrets. Render proofs skip their Chromium checks in CI
+(`STUDIO_OS_DISABLE_SCREENSHOT=true`); run them locally with Chromium before
+merging render changes. `npm run proof:all -- --strict` fails when any proof
+skipped a check.

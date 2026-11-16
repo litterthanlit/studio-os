@@ -23,6 +23,7 @@ import { buildCompositionBlueprint } from "@/lib/canvas/composition-blueprint";
 import { deriveDesignKnobs, type DesignKnobVector } from "@/lib/canvas/design-knobs";
 import { validateAndNormalizeDesignTree } from "@/lib/canvas/design-tree-validator";
 import { resolveDesignMediaUrls } from "@/lib/canvas/design-media-resolver";
+import { emptyBodyReason } from "@/lib/verify/empty-body";
 import {
   buildDesignTreePromptParts,
   resolveEffectiveArchetype,
@@ -37,7 +38,7 @@ import {
   summarizeScreenTree,
   type AppScreenPlanItem,
 } from "@/lib/canvas/screen-context-builder";
-import { API_LIMITS, capStringArray, logSafe } from "@/lib/security/api-guard";
+import { API_LIMITS, capStringArray, logSafe, warnSafe } from "@/lib/security/api-guard";
 import type { Breakpoint } from "@/lib/canvas/unified-canvas-state";
 
 export type { AppScreenPlanItem } from "@/lib/canvas/screen-context-builder";
@@ -74,6 +75,32 @@ export type GenerateAppScreenSetInput = {
   layeredTaste?: LayeredTaste | null;
   /** Step events for async runs: "planned", "screen-complete", "screen-failed". */
   onProgress?: (step: string, detail?: string) => void | Promise<void>;
+  /** Progress saved by an earlier invocation of the same run: the plan is reused and done screens are kept. */
+  resume?: ScreenSetProgress | null;
+  /** Called after the plan and after every screen attempt, so the next invocation can resume from it. */
+  onCheckpoint?: (progress: ScreenSetProgress) => Promise<void>;
+  /**
+   * Set when a later invocation can pick up the remaining screens (engine runs). This call then
+   * attempts at most one screen and returns the rest as pending. Without it, screens run until
+   * the deadline and the rest are reported missing.
+   */
+  continuable?: boolean;
+  /** Epoch ms by which this call must return; defaults to start + 270 s. */
+  deadlineAtMs?: number;
+};
+
+/** Everything a later invocation needs to carry on with the same screen set. */
+export type ScreenSetProgress = {
+  siteName: string;
+  plan: AppScreenPlanItem[];
+  intentProfile: IntentProfile;
+  designKnobs: DesignKnobVector;
+  effectiveArchetype: string;
+  screens: GeneratedAppScreen[];
+  /** Attempts per plan id (a screen gets MAX_SCREEN_ATTEMPTS). */
+  attempts: Record<string, number>;
+  /** Why the last attempt of each failed screen failed. */
+  failures: Record<string, string>;
 };
 
 export type GenerateAppScreenSetResult =
@@ -85,6 +112,10 @@ export type GenerateAppScreenSetResult =
       intentProfile: IntentProfile;
       designKnobs: DesignKnobVector;
       effectiveArchetype: string;
+      /** Planned screens not produced yet that still have attempts left (continuable calls only). */
+      pendingScreenIds: string[];
+      /** Why each missing screen failed. */
+      failures: Record<string, string>;
     }
   | {
       ok: false;
@@ -169,17 +200,43 @@ Rules:
   return parseScreenPlan(raw);
 }
 
-/**
- * Screens are generated one at a time (each sees the earlier ones), about a
- * minute each. A run is one serverless call capped at 300 s, so no new screen
- * starts after this; the run ends "partial" with the rest listed as missing.
- */
-const SCREEN_START_BUDGET_MS = 180_000;
+/** A screen gets this many tries (validation failures, empty bodies, model errors) before it is reported missing. */
+export const MAX_SCREEN_ATTEMPTS = 2;
+/** A screen call takes about a minute, sometimes two; none starts with less time than this left. */
+const SCREEN_RESERVE_MS = 100_000;
+const DEFAULT_CALL_BUDGET_MS = 270_000;
 
+/**
+ * What the retry of a failed screen is told. A tree cut off at the output limit (benchmark and
+ * QA: data-heavy screens such as a members table) needs a smaller tree, not the same request.
+ */
+export function retryNoteFor(failure: string | undefined): string {
+  if (!failure) return "";
+  if (/truncat/i.test(failure)) {
+    return "\n\nA previous attempt at this screen ran past the output limit and was cut off. Make this tree compact: at most 5 rows in any table or list, at most about 120 nodes, short ids, and omit styles that match the defaults.";
+  }
+  return `\n\nA previous attempt at this screen was rejected: ${failure}. Fill the screen body with the required elements.`;
+}
+
+/** Planned screens not produced yet that still have attempts left, in plan order. */
+export function pendingScreenIds(progress: Pick<ScreenSetProgress, "plan" | "screens" | "attempts">): string[] {
+  const produced = new Set(progress.screens.map((screen) => screen.id));
+  return progress.plan
+    .map((item) => item.id)
+    .filter((id) => !produced.has(id) && (progress.attempts[id] ?? 0) < MAX_SCREEN_ATTEMPTS);
+}
+
+/**
+ * Screens are generated one at a time (each sees the earlier ones). Engine runs are
+ * `continuable`: each call attempts one screen and checkpoints, and the run's next serverless
+ * invocation carries on, so a set never races the 300 s cap. Other callers generate until the
+ * deadline and report the rest missing.
+ */
 export async function generateAppScreenSet(
   input: GenerateAppScreenSetInput,
 ): Promise<GenerateAppScreenSetResult> {
   const startedAt = Date.now();
+  const deadlineAtMs = input.deadlineAtMs ?? startedAt + DEFAULT_CALL_BUDGET_MS;
   const {
     prompt,
     tokens,
@@ -195,6 +252,8 @@ export async function generateAppScreenSet(
     references,
     intentClassification,
     onProgress,
+    onCheckpoint,
+    continuable = false,
   } = input;
   const tasteProfile = layeredTaste?.tasteProfile ?? requestTaste;
 
@@ -209,26 +268,8 @@ export async function generateAppScreenSet(
     };
   }
 
-  const resolvedSiteName = siteName ?? (prompt.trim().slice(0, 40) || "App");
   const cappedReferenceUrls = capStringArray(referenceUrls, API_LIMITS.maxReferenceUrls);
   const resolvedFidelityMode = fidelityMode ?? "balanced";
-  const intentProfile = await resolveIntentProfile({
-    prompt,
-    siteType,
-    classification: intentClassification,
-    references: buildIntentReferences({
-      references,
-      referenceUrls: cappedReferenceUrls,
-      compositionData: compositionData,
-    }),
-  });
-
-  const effectiveArchetype = resolveEffectiveArchetype({
-    tasteArchetype: tasteProfile?.archetypeMatch,
-    intentProfile,
-    prompt,
-    breakpoint,
-  });
 
   let compositionBlueprint = "";
   if (compositionData && compositionData.length > 0) {
@@ -238,42 +279,89 @@ export async function generateAppScreenSet(
     });
   }
 
-  const knobVector = deriveDesignKnobs({
-    tasteProfile: tasteProfile ?? null,
-    ...layeredKnobOptions(layeredTaste),
-    intentProfile,
-    compositionData,
-    compositionBlueprint,
-    fidelityMode: resolvedFidelityMode,
-  });
-
-  let plan: AppScreenPlanItem[];
-  try {
-    plan = await planAppScreens({
+  let progress: ScreenSetProgress;
+  if (input.resume) {
+    progress = structuredClone(input.resume);
+  } else {
+    const resolvedSiteName = siteName ?? (prompt.trim().slice(0, 40) || "App");
+    const intentProfile = await resolveIntentProfile({
       prompt,
-      siteName: resolvedSiteName,
-      intentProfile,
-      effectiveArchetype,
+      siteType,
+      classification: intentClassification,
+      references: buildIntentReferences({
+        references,
+        referenceUrls: cappedReferenceUrls,
+        compositionData: compositionData,
+      }),
     });
-  } catch (err) {
-    const failure = describeModelFailure(err);
-    return { ok: false, failure, error: failure.message };
+
+    const effectiveArchetype = resolveEffectiveArchetype({
+      tasteArchetype: tasteProfile?.archetypeMatch,
+      intentProfile,
+      prompt,
+      breakpoint,
+    });
+
+    const knobVector = deriveDesignKnobs({
+      tasteProfile: tasteProfile ?? null,
+      ...layeredKnobOptions(layeredTaste),
+      intentProfile,
+      compositionData,
+      compositionBlueprint,
+      fidelityMode: resolvedFidelityMode,
+    });
+
+    let plan: AppScreenPlanItem[];
+    try {
+      plan = await planAppScreens({
+        prompt,
+        siteName: resolvedSiteName,
+        intentProfile,
+        effectiveArchetype,
+      });
+    } catch (err) {
+      const failure = describeModelFailure(err);
+      return { ok: false, failure, error: failure.message };
+    }
+    progress = {
+      siteName: resolvedSiteName,
+      plan,
+      intentProfile,
+      designKnobs: knobVector,
+      effectiveArchetype,
+      screens: [],
+      attempts: {},
+      failures: {},
+    };
+    await onProgress?.("planned", plan.map((item) => item.id).join(", "));
+    await onCheckpoint?.(progress);
   }
 
-  await onProgress?.("planned", plan.map((item) => item.id).join(", "));
-
+  const { plan, intentProfile, designKnobs: knobVector, effectiveArchetype } = progress;
+  const resolvedSiteName = progress.siteName;
   const v6Budgets = getV6TokenBudgets();
   const referenceImageBlocks = labeledReferenceBlocks(cappedReferenceUrls.slice(0, 4), references);
 
-  const screens: GeneratedAppScreen[] = [];
-  const generatedSummaries: Array<{ name: string; summary: string }> = [];
-
-  for (let index = 0; index < plan.length; index++) {
-    const screenPlan = plan[index];
-    if (index > 0 && Date.now() - startedAt > SCREEN_START_BUDGET_MS) {
-      logSafe("[SCREEN-SET] Time budget reached", { generated: screens.length, skipped: plan.length - index });
+  let attemptedThisCall = 0;
+  for (;;) {
+    const nextId = pendingScreenIds(progress)[0];
+    if (!nextId) break;
+    if (continuable && attemptedThisCall >= 1) break;
+    const timeLeft = deadlineAtMs - Date.now();
+    // A continuable call hands a short slot to the next invocation; otherwise the first screen always starts.
+    if (timeLeft < SCREEN_RESERVE_MS && (continuable || attemptedThisCall > 0 || progress.screens.length > 0)) {
+      logSafe("[SCREEN-SET] Time budget reached", { generated: progress.screens.length, pending: pendingScreenIds(progress).length });
       break;
     }
+    attemptedThisCall++;
+    const index = plan.findIndex((item) => item.id === nextId);
+    const screenPlan = plan[index]!;
+    progress.attempts[nextId] = (progress.attempts[nextId] ?? 0) + 1;
+
+    const generatedSummaries = plan.flatMap((item) => {
+      const screen = progress.screens.find((entry) => entry.id === item.id);
+      return screen ? [{ name: screen.name, summary: summarizeScreenTree(screen.pageTree) }] : [];
+    });
     const screenContext = buildScreenSetContext({
       plan,
       currentIndex: index,
@@ -290,6 +378,7 @@ export async function generateAppScreenSet(
       compositionContext,
       breakpoint,
     });
+    const retryNote = retryNoteFor(progress.failures[nextId]);
     const screenSuffix = `${screenPromptParts.suffix}
 
 ${screenContext}
@@ -300,7 +389,15 @@ Screen role: ${screenPlan.screenRole}
 Purpose: ${screenPlan.purpose}
 Required elements: ${screenPlan.keyElements.join(", ")}
 
-Return one root frame representing this single app screen (with full shell if desktop/mobile grammar requires it).`;
+Return one root frame representing this single app screen (with full shell if desktop/mobile grammar requires it).
+Keep the tree within the output budget: tables and lists show 5-8 representative rows, not every record.${retryNote}`;
+
+    const fail = async (reason: string) => {
+      progress.failures[nextId] = reason;
+      // Production logs keep why a screen failed (a reason, never the tree or the prompt).
+      warnSafe("[SCREEN-SET] Screen attempt failed", { screen: screenPlan.id, attempt: progress.attempts[nextId], reason: reason.slice(0, 200) });
+      await onProgress?.("screen-failed", `${screenPlan.id} (attempt ${progress.attempts[nextId]}): ${reason}`.slice(0, 200));
+    };
 
     try {
       const response = await tracedCompletion("screens.screen", {
@@ -318,60 +415,62 @@ Return one root frame representing this single app screen (with full shell if de
       });
 
       const raw = response.choices[0]?.message?.content ?? "";
-      const parsed = parseDesignNodeResponse(raw, response.choices[0]?.finish_reason);
+      const finishReason = response.choices[0]?.finish_reason;
+      const parsed = parseDesignNodeResponse(raw, finishReason);
       const validated = validateAndNormalizeDesignTree(parsed);
       if (!validated.ok) {
-        logSafe("[SCREEN-SET] Validation failed for screen", {
-          screen: screenPlan.name,
-          reason: validated.reason,
-        });
-        await onProgress?.("screen-failed", screenPlan.id);
-        continue;
+        await fail(`invalid tree (${validated.reason})`);
+      } else if (finishReason === "length" && progress.attempts[nextId]! < MAX_SCREEN_ATTEMPTS) {
+        // A cut-off screen lost an unknown share of its body: retry it compact. The last attempt keeps what it finished.
+        await fail(`Truncated: the answer was cut off after ${validated.tree.children?.length ?? 0} sections`);
+      } else {
+        const tree = await resolveDesignMediaUrls(validated.tree);
+        const empty = emptyBodyReason(tree, "screen");
+        if (empty) {
+          await fail(empty);
+        } else {
+          const gate = evaluateV6TasteGate({
+            tree,
+            tasteProfile: tasteProfile ?? null,
+            layeredTaste,
+            intentProfile,
+            knobVector,
+            fidelityMode: resolvedFidelityMode,
+          });
+          progress.screens.push({
+            id: screenPlan.id,
+            name: screenPlan.name,
+            screenRole: screenPlan.screenRole,
+            screenPurpose: screenPlan.purpose,
+            pageTree: tree,
+            tasteGate: {
+              ...gate,
+              repaired: false,
+              attempts: progress.attempts[nextId]!,
+              warnings: gate.passed ? [] : gate.validation.violations.map((v) => v.message),
+            },
+          });
+          delete progress.failures[nextId];
+          await onProgress?.("screen-complete", screenPlan.id);
+        }
       }
-
-      const tree = await resolveDesignMediaUrls(validated.tree);
-      const gate = evaluateV6TasteGate({
-        tree,
-        tasteProfile: tasteProfile ?? null,
-        layeredTaste,
-        intentProfile,
-        knobVector,
-        fidelityMode: resolvedFidelityMode,
-      });
-
-      screens.push({
-        id: screenPlan.id,
-        name: screenPlan.name,
-        screenRole: screenPlan.screenRole,
-        screenPurpose: screenPlan.purpose,
-        pageTree: tree,
-        tasteGate: {
-          ...gate,
-          repaired: false,
-          attempts: 1,
-          warnings: gate.passed ? [] : gate.validation.violations.map((v) => v.message),
-        },
-      });
-
-      generatedSummaries.push({
-        name: screenPlan.name,
-        summary: summarizeScreenTree(tree),
-      });
-      await onProgress?.("screen-complete", screenPlan.id);
     } catch (err) {
-      logSafe("[SCREEN-SET] Screen generation failed", {
-        screen: screenPlan.name,
-        error: err instanceof Error ? err.message : "unknown",
-      });
-      await onProgress?.("screen-failed", screenPlan.id);
+      await fail(err instanceof Error ? err.message.slice(0, 160) : "model call failed");
     }
+    await onCheckpoint?.(progress);
   }
 
-  if (screens.length === 0) {
+  const pending = continuable ? pendingScreenIds(progress) : [];
+  const order = new Map(plan.map((item, index) => [item.id, index]));
+  const screens = [...progress.screens].sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
+
+  if (screens.length === 0 && pending.length === 0) {
+    const reasons = Object.entries(progress.failures).map(([id, reason]) => `${id}: ${reason}`).join("; ");
+    const message = `No screens generated successfully${reasons ? ` (${reasons})` : ""}`.slice(0, 400);
     return {
       ok: false,
-      failure: { kind: "v6-failed", message: "No screens generated successfully" },
-      error: "No screens generated successfully",
+      failure: { kind: "v6-failed", message },
+      error: message,
     };
   }
 
@@ -383,5 +482,7 @@ Return one root frame representing this single app screen (with full shell if de
     intentProfile,
     designKnobs: knobVector,
     effectiveArchetype,
+    pendingScreenIds: pending,
+    failures: progress.failures,
   };
 }

@@ -57,7 +57,11 @@ function screenTree(name: string): DesignNode {
         type: "frame",
         name: "Main",
         style: { display: "flex", flexDirection: "column", flexGrow: 1 },
-        children: [{ id: `title-${name.toLowerCase()}`, type: "text", name: "Title", style: { fontSize: 18, fontWeight: 600 }, content: { text: name } }],
+        children: [
+          { id: `title-${name.toLowerCase()}`, type: "text", name: "Title", style: { fontSize: 18, fontWeight: 600 }, content: { text: name } },
+          { id: `body-${name.toLowerCase()}`, type: "text", name: "Body", style: { fontSize: 14 }, content: { text: `${name} details` } },
+          { id: `action-${name.toLowerCase()}`, type: "button", name: "Action", style: {}, content: { text: "Save" } },
+        ],
       },
     ],
   };
@@ -279,7 +283,8 @@ async function testPartialRun() {
     assert.equal(run.status, "partial");
     assert.deepEqual(run.missingScreenIds, ["billing", "members"]);
     assert.match(run.error ?? "", /Missing screens: billing, members/);
-    assert.equal(run.progress.filter((p) => p.step === "screen-failed").length, 2);
+    // Each failed screen gets two attempts (harness fix 1).
+    assert.equal(run.progress.filter((p) => p.step === "screen-failed").length, 4);
     console.log(`[proof] 4. partial run lists missing ids: ${run.missingScreenIds.join(", ")}`);
     await harness.settle();
   } finally {

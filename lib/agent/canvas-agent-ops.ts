@@ -2,6 +2,7 @@ import type { DesignNode, DesignNodeContent, DesignNodeStyle } from "@/lib/canva
 import { findDesignNodeById } from "@/lib/canvas/design-node";
 import { isDesignNodeTree } from "@/lib/canvas/compose";
 import {
+  sanitizeTreeStyles,
   sanitizeUserStyle,
   validateAndNormalizeDesignSectionTree,
   validateAndNormalizeDesignTree,
@@ -251,6 +252,7 @@ export function applyCanvasAgentOperations(
         errors.push(`add_artboard: ${validated.reason}`);
         continue;
       }
+      const tree = sanitizeTreeStyles(validated.tree);
 
       const id = uid("artboard");
       const siteId = operation.siteId ?? uid("site");
@@ -272,7 +274,7 @@ export function applyCanvasAgentOperations(
         siteId,
         breakpoint,
         name: operation.name,
-        pageTree: validated.tree,
+        pageTree: tree,
         ...(operation.screenRole ? { screenRole: operation.screenRole } : {}),
         ...(operation.screenPurpose ? { screenPurpose: operation.screenPurpose } : {}),
       };
@@ -297,8 +299,9 @@ export function applyCanvasAgentOperations(
         errors.push(`replace_artboard_tree: ${validated.reason}`);
         continue;
       }
+      const tree = sanitizeTreeStyles(validated.tree);
 
-      artboard.pageTree = validated.tree;
+      artboard.pageTree = tree;
       applied.push(`replace_artboard_tree:${operation.artboardId}`);
       continue;
     }

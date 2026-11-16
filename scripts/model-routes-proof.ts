@@ -94,7 +94,7 @@ function testStablePrefix() {
   assert.equal(new Set(variants.map((v) => v.suffix)).size, variants.length, "suffixes carry the per-request differences");
   assert.ok(variants[0]!.prefix.length >= 4000, `prefix is cacheable size (${variants[0]!.prefix.length} chars)`);
   assert.match(variants[0]!.prefix, /## DesignNode Schema[\s\S]*## Rules[\s\S]*## Output/);
-  assert.doesNotMatch(variants[0]!.prefix, /Small Press|## Creative Brief|## Design Tokens/, "no per-request content in the prefix");
+  assert.doesNotMatch(variants[0]!.prefix, /Small Press|## Creative Brief|## Design Tokens|## Palette and Type/, "no per-request content in the prefix");
   assert.match(variants[1]!.suffix, /## Creative Brief\n"Portfolio for a photographer"[\s\S]*## Design Tokens\n- background: #0B0C0E/);
 
   const appIntent = (summary: string): any => ({
@@ -138,7 +138,7 @@ async function testCacheHintsSent() {
     const parts = base.messages[0].content;
     assert.equal(parts[0].cache_control?.type, "ephemeral", "prefix carries a cache breakpoint");
     assert.equal(sha(parts[0].text), sha(prefix), "the cached part is exactly the stable prefix");
-    assert.match(parts[1].text, /^## Creative Brief\n"Landing page"[\s\S]*## Design Tokens/, "then the per-request suffix");
+    assert.match(parts[1].text, /^## Creative Brief\n"Landing page"[\s\S]*## (Design Tokens|Palette and Type)/, "then the per-request suffix (prompt-only runs choose their palette: harness fix 4)");
 
     // Families without explicit breakpoints get them stripped; long system prompts get one.
     const openai = withCacheHints({ model: "openai/gpt-5", messages: [{ role: "user", content: cacheablePromptParts(prefix, suffix) }] } as any);

@@ -11,7 +11,7 @@ Conflict rule (signed in, project has a Convex id):
 1. No remote document → seed Convex from the local cache.
 2. Remote revision differs from local sync meta → **remote wins**. localStorage never replaces a newer remote revision (a higher local revision is stale cache, not authority).
 3. Same revision and local `savedAt` is newer → unsynced draft of that revision; push with `expectedRevision` set to it.
-4. UI `CANVAS_REVISION_CONFLICT` must **not** last-write-wins over an agent write. Toast + reload.
+4. UI `CANVAS_REVISION_CONFLICT` must **not** last-write-wins over an agent write. The editor merges per canvas item (`mergeCanvasStates`): items only the designer changed are kept and re-saved, items only the agent changed are taken, and when both changed the same item the agent's version stays and the designer's version is backed up to `studio-os:canvas-conflict-backup:<projectId>` in localStorage.
 
 Shared write path:
 
@@ -30,6 +30,18 @@ Live check (signed-in project with `convexProjectId`):
 3. Agent `POST /api/agent/canvas` `{ action: "write", ... }` with `expectedRevision: N`.
 4. Same row: `revision` is N+1. Editor toast or auto-apply shows the agent change. Local cache must not overwrite N+1 on reload.
 
+```bash
+npm run proof:canvas-merge
+```
+
+Live check for unsaved edits:
+
+1. Open a signed-in canvas with two artboards. Move artboard A. Within 8 seconds, send an agent write that adds an artboard (`POST /api/agent/canvas` with `add_artboard`).
+2. Expected: the new artboard appears, artboard A stays where you moved it, no toast. After about 8 seconds the Convex `revision` increases by one more and holds both changes.
+3. Repeat, but have the agent patch artboard A itself. Expected: the agent's version of A is shown, a toast says one item now shows the agent's version, and `studio-os:canvas-conflict-backup:<projectId>` exists in localStorage.
+4. After each case, wait for the Convex `revision` to increase before you reload the page: in case 1 until the merged save has landed (the second increase); in case 3 the agent's write is the last one when A was your only change. Then reload. Expected: nothing changes.
+5. Enter master edit on a component. Send an agent write. Expected: a toast says the agent updated the canvas, and nothing changes while you edit, also if you click Reload. Finish or cancel the master edit. Expected: the agent's change appears, and the Convex `revision` still holds it after your next save.
+
 ## Canvas save throttle (Convex usage)
 
 Prod Sep 2026: almost all Convex calls were `projects.saveCanvas` + `projects.loadCanvas` (~1:1). The editor saved on every reducer change (~3.5s) and `persistCanvasState` inserted a `canvasSnapshots` row per revision.
@@ -38,7 +50,7 @@ After:
 
 - **Dirty-only:** Convex save runs only when the persist fingerprint changes (items / components / export / authored prompt). Viewport, selection, `updatedAt`, and prompt chrome do not count.
 - **Debounce:** 8s trailing after the last meaningful change. Drag/pan bursts collapse to one save. Idle editor with no edits → **zero** Convex writes.
-- **No echo:** remote `APPLY_REMOTE_STATE` / load adopt the hash and must not schedule `saveCanvas`. Server no-ops when `contentHash` matches (no revision bump, so `loadCanvas` does not re-fire).
+- **No echo:** remote `APPLY_REMOTE_STATE` / load adopt the hash and must not schedule `saveCanvas`. Server no-ops when `contentHash` matches (no revision bump, so `loadCanvas` does not re-fire). The server hashes the decoded state with `hashStoredCanvasState`, so the stored JSON string and the browser's object produce the same hash (`npm run proof:canvas-hash-stored`).
 - **Snapshots:** agent writes always; user writes every 20 revisions or 10 minutes, whichever first. Keep newest 20 per document; prune older rows in batches. First snapshot write on a bloated document continues pruning in the background.
 
 ```bash
@@ -111,3 +123,9 @@ Calibration loop:
 npm run proof:judge-contract
 npm run judge:agreement -- --file pairs.json
 ```
+
+## CI
+
+`.github/workflows/ci.yml` runs on every pull request and on pushes to `main`:
+`npm ci`, `npm run lint`, `npm run typecheck`, `npm run proof:all`, `npm run build`.
+It uses no secrets. Proofs that need Chromium skip that part in CI (`STUDIO_OS_DISABLE_SCREENSHOT=true`); run them locally with Chromium before merging render changes. Some proofs also skip live checks that need a dev server on port 3000, Convex or model API keys; the `proof:all` summary names every proof that skipped a check. `npm run proof:all -- --strict` fails when any proof skipped a check, so it only passes in a fully provisioned local run.

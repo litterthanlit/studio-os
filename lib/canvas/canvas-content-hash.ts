@@ -80,3 +80,17 @@ export function hashString(value: string): string {
 export function hashCanvasPersistState(state: unknown): string {
   return hashString(stableSerialize(meaningfulCanvasPersistPayload(state)));
 }
+
+/**
+ * Hash of a canvas state as stored in Convex. The stored value is a JSON
+ * string (see canvas-state-codec.ts) or, for legacy documents, an object.
+ * Both must produce the same hash as the decoded object in the browser.
+ */
+export function hashStoredCanvasState(stored: unknown): string {
+  if (typeof stored !== "string") return hashCanvasPersistState(stored);
+  try {
+    return hashCanvasPersistState(JSON.parse(stored));
+  } catch {
+    return hashCanvasPersistState(stored);
+  }
+}

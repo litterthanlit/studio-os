@@ -1,9 +1,12 @@
 import { validateAndNormalizeDesignTree } from "@/lib/canvas/design-tree-validator";
+import { emptyBodyReason } from "@/lib/verify/empty-body";
 import type { EngineStep } from "../types";
 
 /**
- * Structural check of every generated tree plus the taste-gate warnings the
- * generator produced. Phase 2 (deterministic checks, judge) extends this step.
+ * Structural check of every generated tree, the empty-body check, plus the taste-gate warnings
+ * the generator produced. A tree only counts when it validates and has a body; the run fails
+ * when none does. A single page or screen is held to the page rule (only a shell over nothing is
+ * empty); screens in a set to the screen rule. (Screen sets already retry empty screens while generating.)
  */
 export const verify: EngineStep<"verify"> = {
   key: "verify",
@@ -14,14 +17,17 @@ export const verify: EngineStep<"verify"> = {
       generated.kind === "screen"
         ? generated.result.variants.map((variant) => ({ name: variant.name, tree: variant.pageTree, warnings: variant.tasteGate?.warnings ?? [] }))
         : generated.result.screens.map((screen) => ({ name: screen.name, tree: screen.pageTree, warnings: screen.tasteGate?.warnings ?? [] }));
+    const breakpoint = checkpoints.buildBrief?.breakpoint ?? "desktop";
     const warnings: string[] = [];
     let valid = 0;
     for (const entry of trees) {
-      if (validateAndNormalizeDesignTree(structuredClone(entry.tree)).ok) valid++;
-      else warnings.push(`${entry.name}: tree failed validation`);
+      const empty = emptyBodyReason(entry.tree, generated.kind === "screen" ? "page" : "screen", breakpoint);
+      if (!validateAndNormalizeDesignTree(structuredClone(entry.tree)).ok) warnings.push(`${entry.name}: tree failed validation`);
+      else if (empty) warnings.push(`${entry.name}: ${empty}`);
+      else valid++;
       warnings.push(...entry.warnings.map((warning) => `${entry.name}: ${warning}`));
     }
-    if (valid === 0) throw new Error("Verification failed: no valid DesignNode tree");
+    if (valid === 0) throw new Error(`Verification failed: no usable DesignNode tree (${warnings.slice(0, 3).join("; ")})`);
     return { ok: true, treeCount: valid, warnings: warnings.slice(0, 40) };
   },
 };

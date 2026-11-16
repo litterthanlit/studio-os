@@ -5,7 +5,7 @@
 // come only from real step events.
 
 import { summarizePerception } from "@/lib/intent/reference-actions";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { currentModelTelemetryContext, flushModelTelemetry, withModelTelemetryContext } from "@/lib/ai/model-telemetry";
 import { screenSetRunStatus } from "@/lib/agent/agent-runs";
 import type { RunRecord, RunStatus, RunStore } from "./run-store";
@@ -17,6 +17,7 @@ import { persist } from "./steps/persist";
 import { resolveAssets } from "./steps/resolveAssets";
 import { verify } from "./steps/verify";
 import {
+  ContinueRunError,
   ENGINE_STEPS,
   type EngineCheckpoints,
   type EngineDeps,
@@ -27,7 +28,16 @@ import {
 
 const STEPS = [resolveAssets, analyzeReferences, buildBrief, compileTaste, generate, verify, persist] as EngineStep<EngineStepKey>[];
 
-type StoredCheckpoint = { json: string };
+type StoredCheckpoint = {
+  json: string;
+  /** In-progress checkpoints only: how many times the run has handed this step to a new invocation. */
+  continuations?: number;
+  /** In-progress checkpoints only: one-time token the next invocation must present. */
+  token?: string;
+};
+
+/** Hand-offs per step before the run fails instead (a 6-screen plan with retries needs at most 12). */
+export const MAX_CONTINUATIONS = 14;
 
 function encodeCheckpoint(value: unknown): StoredCheckpoint {
   return { json: JSON.stringify(value) };
@@ -53,6 +63,8 @@ function stableStringify(value: unknown): string {
 export function engineInputHash(input: EngineInput): string {
   return createHash("sha256").update(stableStringify(input)).digest("hex");
 }
+
+export { pendingContinuation } from "./continuation-token";
 
 /** Checkpoints of completed steps, decoded. */
 export function checkpointsFromRun(run: Pick<RunRecord, "steps">): EngineCheckpoints {
@@ -183,8 +195,13 @@ export async function executePipeline(args: {
   runId: string;
   input: EngineInput;
   deps: EngineDeps;
+  /**
+   * Starts a fresh serverless invocation that continues this run (POST /api/engine/runs/:id
+   * { action: "continue", token }). Without it, steps finish within this invocation.
+   */
+  continueRun?: (token: string) => Promise<void>;
 }): Promise<PipelineOutcome> {
-  const { runId, input, deps } = args;
+  const { runId, input, deps, continueRun } = args;
   const store: RunStore = deps.store;
   const deadlineAtMs = Date.now() + RUN_STEP_BUDGET_MS;
   const executed: EngineStepKey[] = [];
@@ -194,6 +211,12 @@ export async function executePipeline(args: {
 
   const existing = await store.get(runId);
   const checkpoints = existing ? checkpointsFromRun(existing) : {};
+  const savedProgress = (key: string): StoredCheckpoint | undefined => {
+    const step = existing?.steps?.find((entry) => entry.key === key && entry.status !== "done");
+    const stored = step?.checkpoint as StoredCheckpoint | undefined;
+    return typeof stored?.json === "string" ? stored : undefined;
+  };
+  let lastProgress: { stepKey: string; stored: StoredCheckpoint } | null = null;
 
   // An enclosing run (e.g. an async agent run wrapping this pipeline) keeps its runId on model calls.
   const telemetryRunId = currentModelTelemetryContext().runId ?? runId;
@@ -204,11 +227,30 @@ export async function executePipeline(args: {
         if ((checkpoints as Record<string, unknown>)[step.key] !== undefined) continue;
         await store.update(runId, { stepKey: step.key, stepStatus: "running" });
         executed.push(step.key);
+        const prior = savedProgress(step.key);
+        const continuations = prior ? (prior.continuations ?? 0) : 0;
+        if (prior) lastProgress = { stepKey: step.key, stored: prior };
+        const saveProgress = async (value: unknown) => {
+          const stored: StoredCheckpoint = { json: JSON.stringify(value), continuations };
+          lastProgress = { stepKey: step.key, stored };
+          await store.update(runId, { stepKey: step.key, stepStatus: "running", checkpoint: stored });
+        };
         try {
-          const output = await step.run({ runId, input, deps, checkpoints, progress, deadlineAtMs });
+          const output = await step.run({
+            runId,
+            input,
+            deps,
+            checkpoints,
+            progress,
+            deadlineAtMs,
+            partial: prior ? JSON.parse(prior.json) : undefined,
+            saveProgress,
+            continuable: Boolean(continueRun) && continuations < MAX_CONTINUATIONS,
+          });
           (checkpoints as Record<string, unknown>)[step.key] = output;
           await store.update(runId, { stepKey: step.key, stepStatus: "done", checkpoint: encodeCheckpoint(output) });
         } catch (error) {
+          if (error instanceof ContinueRunError) throw error;
           const message = error instanceof Error ? error.message : String(error);
           await store.update(runId, { stepKey: step.key, stepStatus: "failed", error: message });
           throw Object.assign(error instanceof Error ? error : new Error(message), { failedStep: step.key });
@@ -230,7 +272,36 @@ export async function executePipeline(args: {
       }
       await store.update(runId, { status, step: status, result, missingScreenIds, ...(error ? { error } : {}) });
       return { status, result, error: error ?? null, failedStep: null, errorKind: null, executed };
-    } catch (error) {
+    } catch (thrown) {
+      let error: unknown = thrown;
+      if (thrown instanceof ContinueRunError && continueRun && lastProgress) {
+        // Hand the rest to a fresh invocation; the token makes a duplicate hand-off a no-op.
+        const { stepKey, stored } = lastProgress;
+        const token = randomUUID();
+        let saved = false;
+        try {
+          await store.update(runId, {
+            stepKey,
+            stepStatus: "running",
+            checkpoint: { ...stored, continuations: (stored.continuations ?? 0) + 1, token },
+            step: "continuing",
+            detail: thrown.detail,
+          });
+          saved = true;
+          await continueRun(token);
+          return { status: "running", result: null, error: null, failedStep: null, errorKind: null, executed };
+        } catch (handoff) {
+          const reason = handoff instanceof Error ? handoff.message : String(handoff);
+          if (saved) {
+            // The token is saved: the editor following the run continues it (e.g. Vercel's
+            // 508 on deep self-invocation chains). It is not a failure yet.
+            await store.update(runId, { step: "continuation-waiting", detail: reason.split("\n")[0]!.slice(0, 200) }).catch(() => undefined);
+            return { status: "running", result: null, error: null, failedStep: null, errorKind: null, executed };
+          }
+          error = Object.assign(new Error(`Could not save progress for the next invocation (${reason}); resume the run to continue`), { failedStep: stepKey });
+          await store.update(runId, { stepKey, stepStatus: "failed", error: (error as Error).message }).catch(() => undefined);
+        }
+      }
       const message = error instanceof Error ? error.message : String(error);
       const failedStep = (error as { failedStep?: EngineStepKey }).failedStep ?? null;
       const errorKind = error instanceof GenerationFailedError ? error.kind : null;
@@ -254,6 +325,8 @@ export async function startPipelineRun(args: {
   input: EngineInput;
   deps: EngineDeps;
   schedule: (task: () => Promise<void>) => void;
+  /** Builds the hand-off to a fresh invocation for this run (see executePipeline). */
+  continuation?: (runId: string) => (token: string) => Promise<void>;
 }): Promise<{ runId: string; status: "queued" }> {
   const { input, deps } = args;
   const runId = await deps.store.create({
@@ -264,7 +337,7 @@ export async function startPipelineRun(args: {
     stepKeys: [...ENGINE_STEPS],
   });
   args.schedule(async () => {
-    await executePipeline({ runId, input, deps });
+    await executePipeline({ runId, input, deps, continueRun: args.continuation?.(runId) });
   });
   return { runId, status: "queued" };
 }

@@ -47,12 +47,19 @@ import { migrateToSingleArtboard } from "./migrate-responsive";
 import {
   isConvexCanvasSyncConfigured,
   loadCanvasSyncMetadata,
-  normalizeRemoteCanvasState,
   reconcileCanvasSources,
   saveCanvasSyncMetadata,
   shouldPromptExternalReload,
 } from "./canvas-convex-sync";
 import { prepareCanvasDocumentSave } from "./canvas-document";
+import {
+  conflictBackupEntry,
+  decideRemoteApply,
+  initialSyncDecision,
+  nextConflictBackupValue,
+  syncedBaseFromRemote,
+  type CanvasMergeConflict,
+} from "./canvas-merge";
 import {
   CONVEX_SAVE_DEBOUNCE_MS,
   LOCAL_CANVAS_SAVE_DEBOUNCE_MS,
@@ -95,6 +102,8 @@ export function CanvasProvider({
     (initial) => createInitialReducerState(initial)
   );
   const [externalUpdateVisible, setExternalUpdateVisible] = useState(false);
+  // Items that now show the agent's version, since the designer last clicked OK.
+  const [mergeConflicts, setMergeConflicts] = useState({ count: 0, backupFailed: false });
 
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const convexSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -111,6 +120,12 @@ export function CanvasProvider({
   const pendingConvexStateRef = useRef<UnifiedCanvasState | null>(null);
   const lastSavedHashRef = useRef<string | null>(null);
   const remoteRevisionRef = useRef<number | null>(null);
+  const latestStateRef = useRef(reducerState);
+  /** The state last known to be in Convex: the base of a three-way merge with a newer remote revision. */
+  const lastSyncedStateRef = useRef<UnifiedCanvasState | null>(null);
+  const remoteDocRef = useRef<typeof remoteDoc>(undefined);
+  /** `flushConvexSave` is declared before `applyNewerRemote`, so it calls it through this ref. */
+  const applyNewerRemoteRef = useRef<() => boolean>(() => false);
   const [presenceNowMs, setPresenceNowMs] = useState(() => Date.now());
   const [presencePreview, setPresencePreview] = useState<"chip" | "toast" | null>(null);
 
@@ -126,6 +141,7 @@ export function CanvasProvider({
 
   useEffect(() => {
     remoteRevisionRef.current = remoteDoc?.revision ?? null;
+    remoteDocRef.current = remoteDoc;
   }, [remoteDoc]);
 
   useEffect(() => {
@@ -160,8 +176,10 @@ export function CanvasProvider({
     skipConvexSaveRef.current = false;
     pendingConvexStateRef.current = null;
     lastSavedHashRef.current = null;
+    lastSyncedStateRef.current = null;
     remoteRevisionRef.current = null;
     setExternalUpdateVisible(false);
+    setMergeConflicts({ count: 0, backupFailed: false });
 
     applyLoadedState(loadLocalCanvasState());
   }, [applyLoadedState, loadLocalCanvasState, projectId]);
@@ -186,23 +204,31 @@ export function CanvasProvider({
         remoteRevision: remoteRevisionRef.current,
       })
     ) {
-      convexWriteBlockedRef.current = true;
-      setExternalUpdateVisible(true);
+      if (!applyNewerRemoteRef.current()) {
+        convexWriteBlockedRef.current = true;
+        setExternalUpdateVisible(true);
+      }
       return;
     }
 
+    // Everything that happens while this save is on the wire is decided below, by its own
+    // result: `applyNewerRemote` refuses to run while `convexSaveInFlightRef` is set.
+    const sentRevision = convexRevisionRef.current;
     convexSaveInFlightRef.current = true;
 
     try {
       const result = await saveCanvasMutation({
         projectId: convexProjectId,
         state: encodeStoredCanvasState(payload.state),
-        expectedRevision: convexRevisionRef.current ?? undefined,
+        expectedRevision: sentRevision ?? undefined,
         schemaVersion: payload.schemaVersion,
       });
+      convexSaveInFlightRef.current = false;
 
       lastSavedHashRef.current = payload.contentHash;
-      pendingConvexStateRef.current = null;
+      lastSyncedStateRef.current = state;
+      // Keep a newer state the designer made while this save was on the wire.
+      if (pendingConvexStateRef.current === state) pendingConvexStateRef.current = null;
       convexRevisionRef.current = result.revision;
       appliedRemoteRevisionRef.current = result.revision;
       saveCanvasSyncMetadata(projectId, {
@@ -211,17 +237,49 @@ export function CanvasProvider({
         source: "remote",
       });
       convexRetryPendingRef.current = false;
+      // The save landed, so nothing is waiting behind it. An undo or redo while it was on the
+      // wire may have blocked saving because of this save's own echo; that block is stale now.
+      // A real newer revision is applied just below.
+      convexWriteBlockedRef.current = false;
+      // An agent revision delivered while the save was on the wire: the auto-apply effect
+      // skipped it then and will not run again for the same document, so apply it here.
+      if (shouldPromptExternalReload(appliedRemoteRevisionRef.current, remoteRevisionRef.current)) {
+        applyNewerRemoteRef.current();
+      }
     } catch (error) {
+      convexSaveInFlightRef.current = false;
       const message = error instanceof Error ? error.message : String(error);
       if (message.includes("CANVAS_REVISION_CONFLICT")) {
-        // Signed-in SoT: do not overwrite a newer remote revision from an
-        // agent write. Local remains cache/draft until the user reloads.
+        // Signed-in SoT: never overwrite a newer remote revision (an agent write). Three cases:
+        // 1. The newer document has been delivered: applyNewerRemote merges the unsaved local
+        //    edits into it; the save effect then saves the merge on top of the new revision.
+        // 2. The newer revision was already applied (the remote revision is newer than the one
+        //    this save expected, but not newer than the applied one): reschedule the save,
+        //    which now expects the applied revision. Defensive: not reachable in normal
+        //    operation, because the applied revision only changes in the initial reconcile, in
+        //    applyNewerRemote (which refuses while a save is in flight) and in this save's own
+        //    success path.
+        // 3. The newer document has not been delivered yet, or it cannot be applied now
+        //    (master edit open): block saving and show the toast. The auto-apply effect, or
+        //    the effect that runs when the master edit ends, applies it and unblocks.
         console.warn(
           "[canvas] Convex revision conflict — remote is source of truth; not overwriting",
           { projectId }
         );
-        convexWriteBlockedRef.current = true;
-        setExternalUpdateVisible(true);
+        if (!applyNewerRemoteRef.current()) {
+          const remoteRevision = remoteRevisionRef.current;
+          const alreadyApplied =
+            !shouldPromptExternalReload(appliedRemoteRevisionRef.current, remoteRevision) &&
+            remoteRevision != null &&
+            sentRevision != null &&
+            remoteRevision > sentRevision;
+          if (alreadyApplied) {
+            pendingConvexStateRef.current ??= extractCanvasState(latestStateRef.current);
+          } else {
+            convexWriteBlockedRef.current = true;
+            setExternalUpdateVisible(true);
+          }
+        }
       } else {
         console.warn("[canvas] Convex save failed", { projectId, message });
         if (!convexRetryPendingRef.current) {
@@ -234,6 +292,7 @@ export function CanvasProvider({
       }
     } finally {
       convexSaveInFlightRef.current = false;
+      // A state still waiting to be saved (made during the save, or re-queued above) gets its timer.
       const pending = pendingConvexStateRef.current;
       if (
         pending &&
@@ -274,9 +333,16 @@ export function CanvasProvider({
     });
 
     hasInitialReconciledRef.current = true;
-    appliedRemoteRevisionRef.current = result.appliedRevision;
-    convexRevisionRef.current = result.appliedRevision;
-    lastSavedHashRef.current = hashCanvasPersistState(result.state);
+    // No Convex document and no local sync metadata: applied revision 0, so the seed save
+    // conflicts with a document an agent created first instead of overwriting it.
+    const initial = initialSyncDecision({ remoteDoc: remote, reconcile: result });
+    appliedRemoteRevisionRef.current = initial.appliedRevision;
+    convexRevisionRef.current = initial.appliedRevision;
+    // The refs describe what is in Convex, never the local cache: an unsynced draft kept
+    // from the cache must stay dirty, so it is pushed and merged against the right base.
+    const synced = syncedBaseFromRemote(remote);
+    lastSavedHashRef.current = synced.syncedHash;
+    lastSyncedStateRef.current = synced.syncedState;
 
     if (result.shouldReplaceLocal) {
       skipConvexSaveRef.current = true;
@@ -288,9 +354,13 @@ export function CanvasProvider({
       applyLoadedState(result.state);
       saveUnifiedCanvas(projectId, result.state, { touchSyncMeta: false });
       saveCanvasSyncMetadata(projectId, result.meta);
-    } else if (result.pushLocalToRemote) {
+    } else if (initial.pushOnLoad) {
       pendingConvexStateRef.current = result.state;
       void flushConvexSave();
+    } else if (result.pushLocalToRemote) {
+      // A document exists but this client cannot read it: do not push the cache over it on
+      // load. The first real edit saves, as before.
+      pendingConvexStateRef.current = null;
     } else {
       pendingConvexStateRef.current = null;
       saveCanvasSyncMetadata(projectId, result.meta);
@@ -305,7 +375,6 @@ export function CanvasProvider({
     remoteDoc,
   ]);
 
-  const latestStateRef = useRef(reducerState);
   useEffect(() => {
     latestStateRef.current = reducerState;
   }, [reducerState]);
@@ -358,16 +427,18 @@ export function CanvasProvider({
 
     if (skipConvexSaveRef.current) {
       skipConvexSaveRef.current = false;
-      lastSavedHashRef.current = persistHash;
-      pendingConvexStateRef.current = null;
-      if (convexSaveTimerRef.current) {
-        clearTimeout(convexSaveTimerRef.current);
-        convexSaveTimerRef.current = null;
+      // The remote apply already set lastSavedHashRef to the hash in Convex; do not overwrite
+      // it with the editor's. They differ only when an edit landed in the same render as the
+      // apply, and that edit is then saved like any other.
+      if (persistHash === lastSavedHashRef.current) {
+        pendingConvexStateRef.current = null;
+        if (convexSaveTimerRef.current) {
+          clearTimeout(convexSaveTimerRef.current);
+          convexSaveTimerRef.current = null;
+        }
+        return;
       }
-      return;
-    }
-
-    if (!decision.schedule) {
+    } else if (!decision.schedule) {
       return;
     }
 
@@ -419,50 +490,95 @@ export function CanvasProvider({
     };
   }, [convexProjectId, convexSyncEnabled, flushConvexSave, projectId]);
 
-  // Auto-apply newer Convex revisions from agents. Toast only when a local
-  // save is in flight or master-edit would make a silent apply unsafe.
+  // Apply the newest remote revision. With unsaved local edits, merge per canvas item
+  // (`mergeCanvasStates`) against the state in Convex, so an agent write never discards
+  // them. Returns true when it applied something. `decideRemoteApply` says when it must not
+  // run: no newer document, a save on the wire (its result path decides), or a master edit
+  // open (the reducer ignores a remote apply then; recording the revision as applied would
+  // let the next save overwrite the agent's write).
+  const applyNewerRemote = useCallback((): boolean => {
+    if (!hasInitialReconciledRef.current) return false;
+    const doc = remoteDocRef.current;
+    const decision = decideRemoteApply({
+      remoteDoc: doc,
+      appliedRevision: appliedRemoteRevisionRef.current,
+      saveInFlight: convexSaveInFlightRef.current,
+      masterEditOpen: latestStateRef.current.masterEditSession != null,
+      localState: extractCanvasState(latestStateRef.current),
+      base: lastSyncedStateRef.current,
+      lastSavedHash: lastSavedHashRef.current,
+    });
+    if (!decision.apply || !doc) return false;
+    const { nextState, conflicts, needsSave, remoteState, remoteHash } = decision;
+
+    convexWriteBlockedRef.current = false;
+    lastSavedHashRef.current = remoteHash;
+    lastSyncedStateRef.current = remoteState;
+    pendingConvexStateRef.current = null;
+    if (convexSaveTimerRef.current) {
+      clearTimeout(convexSaveTimerRef.current);
+      convexSaveTimerRef.current = null;
+    }
+    appliedRemoteRevisionRef.current = doc.revision;
+    convexRevisionRef.current = doc.revision;
+    // Skip the echo save only when nothing local is left to send.
+    skipConvexSaveRef.current = !needsSave;
+    loadedItemCountRef.current = nextState.items.length;
+    dispatch({ type: "APPLY_REMOTE_STATE", state: nextState });
+    // Sync meta first: the cache write then marks a merge that still holds local changes as an
+    // unsynced draft of this revision (same revision, newer savedAt), so a reload pushes it.
+    saveCanvasSyncMetadata(projectId, {
+      revision: doc.revision,
+      savedAt: doc.lastSavedAt || doc.updatedAt,
+      source: "remote",
+    });
+    saveUnifiedCanvas(projectId, nextState, { touchSyncMeta: needsSave });
+
+    // Only items that now show the agent's version are reported; for
+    // `remote-deleted-local-edited` the designer's version is the one kept.
+    const replaced = conflicts.filter((conflict) => conflict.kind === "both-edited");
+    if (replaced.length > 0) {
+      const backedUp = backupConflictItems(projectId, doc.revision, replaced);
+      setMergeConflicts((current) => ({
+        count: current.count + replaced.length,
+        backupFailed: current.backupFailed || !backedUp,
+      }));
+    }
+    setExternalUpdateVisible(false);
+    return true;
+  }, [projectId]);
+
+  useEffect(() => {
+    applyNewerRemoteRef.current = applyNewerRemote;
+  }, [applyNewerRemote]);
+
+  // When a master-edit session ends, apply the remote revision that waited for it.
+  // Declared after the effects that keep latestStateRef and applyNewerRemoteRef current.
+  const masterEditActive = reducerState.masterEditSession != null;
+  useEffect(() => {
+    if (masterEditActive || !hasInitialReconciledRef.current) return;
+    if (shouldPromptExternalReload(appliedRemoteRevisionRef.current, remoteRevisionRef.current)) {
+      applyNewerRemoteRef.current();
+    }
+  }, [masterEditActive]);
+
+  // Auto-apply newer Convex revisions from agents, merging unsaved local edits.
+  // Toast only when master-edit would make an apply unsafe or the merge hit a conflict.
   useEffect(() => {
     if (!convexSyncEnabled || !remoteDoc || !hasInitialReconciledRef.current) return;
     if (!shouldPromptExternalReload(appliedRemoteRevisionRef.current, remoteDoc.revision)) {
       return;
     }
 
-    const hasPendingLocalSave =
-      convexSaveInFlightRef.current ||
-      convexRetryPendingRef.current ||
-      convexSaveTimerRef.current != null;
-
-    if (hasPendingLocalSave || latestStateRef.current.masterEditSession) {
+    // A save is on the wire: its result decides. The conflict branch calls applyNewerRemote.
+    if (convexSaveInFlightRef.current) return;
+    // Applying mid master-edit would close the session; ask first.
+    if (latestStateRef.current.masterEditSession) {
       setExternalUpdateVisible(true);
       return;
     }
-
-    if (!remoteDoc.state) {
-      setExternalUpdateVisible(true);
-      return;
-    }
-
-    skipConvexSaveRef.current = true;
-    convexWriteBlockedRef.current = false;
-    const nextState = normalizeRemoteCanvasState(remoteDoc.state);
-    lastSavedHashRef.current = hashCanvasPersistState(nextState);
-    pendingConvexStateRef.current = null;
-    if (convexSaveTimerRef.current) {
-      clearTimeout(convexSaveTimerRef.current);
-      convexSaveTimerRef.current = null;
-    }
-    loadedItemCountRef.current = nextState.items.length;
-    dispatch({ type: "APPLY_REMOTE_STATE", state: nextState });
-    saveUnifiedCanvas(projectId, nextState, { touchSyncMeta: false });
-    appliedRemoteRevisionRef.current = remoteDoc.revision;
-    convexRevisionRef.current = remoteDoc.revision;
-    saveCanvasSyncMetadata(projectId, {
-      revision: remoteDoc.revision,
-      savedAt: remoteDoc.lastSavedAt || remoteDoc.updatedAt,
-      source: "remote",
-    });
-    setExternalUpdateVisible(false);
-  }, [convexSyncEnabled, projectId, remoteDoc, remoteDoc?.revision]);
+    if (!applyNewerRemote()) setExternalUpdateVisible(true);
+  }, [applyNewerRemote, convexSyncEnabled, projectId, remoteDoc, remoteDoc?.revision]);
 
   useEffect(() => {
     if (!convexSyncEnabled || !convexProjectId) return;
@@ -481,32 +597,11 @@ export function CanvasProvider({
   }, [convexProjectId, convexSyncEnabled, remoteDoc, remoteDoc?.revision]);
 
   const handleExternalReload = useCallback(() => {
-    if (!remoteDoc?.state) {
-      setExternalUpdateVisible(false);
-      return;
-    }
-
-    const nextState = normalizeRemoteCanvasState(remoteDoc.state);
-    skipConvexSaveRef.current = true;
-    convexWriteBlockedRef.current = false;
-    lastSavedHashRef.current = hashCanvasPersistState(nextState);
-    pendingConvexStateRef.current = null;
-    if (convexSaveTimerRef.current) {
-      clearTimeout(convexSaveTimerRef.current);
-      convexSaveTimerRef.current = null;
-    }
-    loadedItemCountRef.current = nextState.items.length;
-    dispatch({ type: "APPLY_REMOTE_STATE", state: nextState });
-    saveUnifiedCanvas(projectId, nextState, { touchSyncMeta: false });
-    appliedRemoteRevisionRef.current = remoteDoc.revision;
-    convexRevisionRef.current = remoteDoc.revision;
-    saveCanvasSyncMetadata(projectId, {
-      revision: remoteDoc.revision,
-      savedAt: remoteDoc.lastSavedAt || remoteDoc.updatedAt,
-      source: "remote",
-    });
-    setExternalUpdateVisible(false);
-  }, [projectId, remoteDoc]);
+    // Nothing can be applied during a master-edit session. Keep the toast, so the designer
+    // still sees that a change is waiting. It is applied when the session ends.
+    if (latestStateRef.current.masterEditSession) return;
+    if (!applyNewerRemote()) setExternalUpdateVisible(false);
+  }, [applyNewerRemote]);
 
   const dispatchGuarded = useCallback((action: CanvasAction) => {
     if (action.type === "UNDO" || action.type === "REDO") {
@@ -529,10 +624,15 @@ export function CanvasProvider({
     presencePreview === "chip" && !livePresence.visible
       ? { visible: true, headline: "Agent updated canvas", meta: "rev 12 · just now" }
       : livePresence;
-  const toastMessage = externalUpdateToastCopy(
-    authorship.lastWriter ?? (presencePreview === "toast" ? "agent" : null),
-  );
-  const toastVisible = externalUpdateVisible || presencePreview === "toast";
+  // Toast rule: while the conflict count is above 0 the toast reports the merge, with "OK".
+  // Otherwise it says a newer revision is waiting (`externalUpdateVisible`), with "Reload".
+  const showMergeConflicts = mergeConflicts.count > 0;
+  const toastMessage = showMergeConflicts
+    ? mergeConflictToastCopy(mergeConflicts.count, !mergeConflicts.backupFailed)
+    : externalUpdateToastCopy(
+        authorship.lastWriter ?? (presencePreview === "toast" ? "agent" : null),
+      );
+  const toastVisible = showMergeConflicts || externalUpdateVisible || presencePreview === "toast";
 
   useEffect(() => {
     if (!presence.visible) return;
@@ -561,12 +661,26 @@ export function CanvasProvider({
       <ExternalCanvasUpdateToast
         visible={toastVisible}
         message={toastMessage}
+        actionLabel={showMergeConflicts ? "OK" : "Reload"}
         onReload={() => {
           setPresencePreview((current) => (current === "toast" ? null : current));
+          if (showMergeConflicts) {
+            // OK acknowledges the merge. A newer revision that is still waiting (master edit
+            // open, or saving blocked) keeps the standard toast up; otherwise it hides.
+            setMergeConflicts({ count: 0, backupFailed: false });
+            setExternalUpdateVisible(
+              convexWriteBlockedRef.current ||
+                shouldPromptExternalReload(appliedRemoteRevisionRef.current, remoteRevisionRef.current),
+            );
+            return;
+          }
           handleExternalReload();
         }}
         onDismiss={() => {
           setPresencePreview((current) => (current === "toast" ? null : current));
+          // A dismissed toast must never leave the tab unable to save.
+          if (convexWriteBlockedRef.current) applyNewerRemote();
+          setMergeConflicts({ count: 0, backupFailed: false });
           setExternalUpdateVisible(false);
         }}
       />
@@ -585,6 +699,39 @@ export function useCanvas(): CanvasContextValue {
 }
 
 // ─── Internal ────────────────────────────────────────────────────────────────
+
+function mergeConflictToastCopy(count: number, backedUp: boolean): string {
+  const items = `${count} item${count === 1 ? "" : "s"}`;
+  return backedUp
+    ? `Agent changes applied. ${items} you were editing now show the agent's version. Your version is backed up in this browser.`
+    : `Agent changes applied. ${items} you were editing now show the agent's version. Your version could not be backed up in this browser.`;
+}
+
+/**
+ * Append the designer's versions of items the agent also changed to the project's backup list
+ * (newest CONFLICT_BACKUP_KEEP entries). On a storage error, retry once with only this entry.
+ * Returns false when nothing could be written. Nothing reads the backup back yet.
+ */
+function backupConflictItems(
+  projectId: string,
+  remoteRevision: number,
+  conflicts: CanvasMergeConflict[],
+): boolean {
+  const key = `studio-os:canvas-conflict-backup:${projectId}`;
+  try {
+    const entry = conflictBackupEntry(remoteRevision, conflicts, Date.now());
+    const previous = window.localStorage.getItem(key);
+    try {
+      window.localStorage.setItem(key, JSON.stringify(nextConflictBackupValue(previous, entry)));
+    } catch {
+      // Storage full: drop the older entries and keep this one.
+      window.localStorage.setItem(key, JSON.stringify(nextConflictBackupValue(previous, entry, 1)));
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 function extractCanvasState(state: CanvasReducerState): UnifiedCanvasState {
   const { history: _, ...canvasState } = state;

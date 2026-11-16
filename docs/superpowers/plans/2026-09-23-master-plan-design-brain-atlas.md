@@ -9,6 +9,20 @@
 Every finding from both is assigned to a task in §12.
 **Supersedes:** the Phase 0 list in §6 of the 2026-09-22 review (same numbering, extended). The July master plan (Phases 1–7) is shipped history.
 
+## Amendment, 2026-11-07
+
+This plan is still the program: M0 and M1 are on `main`, M2 is in PRs #33 (merged), #35 and #36. Benchmark v2 (2.5) ran on 2026-11-06 and the harness lost to raw Sonnet 10 to 2 with 2 ties. The analysis and the work to turn that around are in `docs/superpowers/plans/2026-11-07-harness-beats-raw.md`; the handoff's fixes 1 to 5 are being implemented in parallel on the `claude/harness-fix-*` branches. What changes in this document:
+
+1. **M2 exit gate.** "Benchmark v2 across ≥ 6 categories against today's raw frontier baseline" now means the pass gate in the harness-beats-raw plan: `harness-vs-html` win rate ≥ 60 % with the bootstrap CI floor > 50 %, over ≥ 30 cases and 2 seeds, with judge–human agreement at the `docs/VERIFY.md` threshold. Below that, M2 is not exited and no public number is published.
+2. **Three benchmark arms, not two.** Raw HTML, raw DesignNode without the harness, and the harness. The second arm separates the cost of the DesignNode format from the value of the harness. Reports carry cost and latency per arm.
+3. **Pulled forward from Phase 4:** declarative `chart` and `table` nodes (a slice of 4.4 and 4.8), because dense screens cannot pass the gate with five node types. 4.10 (screen sets v2) stays in Phase 4; the benchmark judges single screens through `mode: "screen"`.
+4. **New in Phase 1: 1.11 Library auto-references.** When a prompt arrives with no references, the engine retrieves three approved `inspirationImages` by embedding and runs the normal taste pipeline. This is how the harness beats raw without the user supplying references. Depends on a vector index on `inspirationImages.embedding` and a one-time backfill.
+5. **New in Phase 1: 1.12 Content plan.** An engine step between `compileTaste` and `generate` writes sections, copy and realistic data before layout. Feeds 4.8 fixtures later.
+6. **New in Phase 2: 2.9 Judged variant pick.** The verify step renders base and pushed and lets the independent judge choose; loop v3 rounds are recorded on every run.
+7. **Phases 3.6, 5a and 5b are restated on design files in the repository** per `docs/superpowers/specs/2026-11-07-design-files-in-repo.md`: for a repo-linked project the repository is the truth for designs, Convex is the index; approvals, Atlas captures and `DesignChange` become files and PRs. Decide the spec's four questions before 5a starts.
+
+Everything else, including the M3 to M6 order and the signature moments, is unchanged.
+
 ---
 
 ## 0. How agents execute this plan

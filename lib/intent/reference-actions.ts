@@ -139,7 +139,16 @@ const ROLE_LABEL: Record<string, string> = { layout: "layout", typography: "type
 export function intentCardModel(brief: IntentCardBrief, names: Record<string, string> = {}): IntentCardModel {
   const name = (id: string) => names[id] ?? id;
   const rows: IntentCardModel["rows"] = [];
-  for (const directive of brief.directives.filter((d) => d.provenance.source === "measured" || d.provenance.source === "explicit")) {
+  // The brief won a tone conflict with the references: say so first (harness fix 3).
+  for (const conflict of brief.conflicts.filter((c) => c.source === "brief")) {
+    const axis = conflict.dimension.replace(/^tone-/, "");
+    rows.push({
+      id: `c-${conflict.dimension}`,
+      text: `${axis === "mode" ? "Mode" : axis === "saturation" ? "Color" : "Tone"}: ${conflict.options[0]}, not the references' ${conflict.options[1]}`,
+      source: "brief wins",
+    });
+  }
+  for (const directive of brief.directives.filter((d) => (d.provenance.source === "measured" || d.provenance.source === "explicit") && d.dimension !== "tone")) {
     const refs = directive.provenance.refIds ?? [];
     rows.push({
       id: `d-${directive.dimension}`,

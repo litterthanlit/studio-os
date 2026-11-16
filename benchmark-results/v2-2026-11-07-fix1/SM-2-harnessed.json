@@ -1,0 +1,2210 @@
+{
+ "id": "page-root",
+ "type": "frame",
+ "name": "Pricing Page",
+ "style": {
+  "width": "fill",
+  "background": "#FAFAF8",
+  "display": "flex",
+  "flexDirection": "column"
+ },
+ "children": [
+  {
+   "id": "sec-nav",
+   "type": "frame",
+   "name": "Nav",
+   "style": {
+    "width": "fill",
+    "display": "flex",
+    "flexDirection": "row",
+    "justifyContent": "space-between",
+    "alignItems": "center",
+    "padding": {
+     "top": 16,
+     "right": 40,
+     "bottom": 16,
+     "left": 40
+    },
+    "background": "#FFFFFF",
+    "borderColor": "#E5E5E0",
+    "borderWidth": 1
+   },
+   "responsiveOverrides": {
+    "mobile": {
+     "padding": {
+      "top": 14,
+      "right": 20,
+      "bottom": 14,
+      "left": 20
+     }
+    }
+   },
+   "children": [
+    {
+     "id": "nav-logo",
+     "type": "text",
+     "name": "Logo",
+     "style": {
+      "fontSize": 15,
+      "fontWeight": 700,
+      "foreground": "#111111",
+      "fontFamily": "Geist Sans"
+     },
+     "content": {
+      "text": "DevPulse"
+     }
+    },
+    {
+     "id": "nav-links",
+     "type": "frame",
+     "name": "Nav Links",
+     "style": {
+      "display": "flex",
+      "flexDirection": "row",
+      "alignItems": "center",
+      "gap": 28
+     },
+     "hidden": {
+      "mobile": true
+     },
+     "children": [
+      {
+       "id": "nav-l1",
+       "type": "text",
+       "name": "Link Docs",
+       "style": {
+        "fontSize": 14,
+        "foreground": "#6B6B6B",
+        "fontFamily": "Geist Sans"
+       },
+       "content": {
+        "text": "Docs"
+       }
+      },
+      {
+       "id": "nav-l2",
+       "type": "text",
+       "name": "Link Changelog",
+       "style": {
+        "fontSize": 14,
+        "foreground": "#6B6B6B",
+        "fontFamily": "Geist Sans"
+       },
+       "content": {
+        "text": "Changelog"
+       }
+      },
+      {
+       "id": "nav-l3",
+       "type": "text",
+       "name": "Link Pricing",
+       "style": {
+        "fontSize": 14,
+        "foreground": "#111111",
+        "fontWeight": 600,
+        "fontFamily": "Geist Sans"
+       },
+       "content": {
+        "text": "Pricing"
+       }
+      }
+     ]
+    },
+    {
+     "id": "nav-actions",
+     "type": "frame",
+     "name": "Nav Actions",
+     "style": {
+      "display": "flex",
+      "flexDirection": "row",
+      "alignItems": "center",
+      "gap": 8
+     },
+     "children": [
+      {
+       "id": "nav-login",
+       "type": "button",
+       "name": "Login",
+       "style": {
+        "background": "transparent",
+        "foreground": "#6B6B6B",
+        "borderWidth": 0,
+        "padding": {
+         "top": 8,
+         "right": 12,
+         "bottom": 8,
+         "left": 12
+        },
+        "borderRadius": 4,
+        "fontSize": 14,
+        "fontWeight": 500,
+        "fontFamily": "Geist Sans"
+       },
+       "content": {
+        "text": "Log in"
+       }
+      },
+      {
+       "id": "nav-signup",
+       "type": "button",
+       "name": "Sign Up",
+       "style": {
+        "background": "#4B57DB",
+        "foreground": "#FFFFFF",
+        "padding": {
+         "top": 8,
+         "right": 16,
+         "bottom": 8,
+         "left": 16
+        },
+        "borderRadius": 4,
+        "fontSize": 14,
+        "fontWeight": 600,
+        "borderWidth": 0,
+        "fontFamily": "Geist Sans"
+       },
+       "content": {
+        "text": "Start free"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "sec-hero",
+   "type": "frame",
+   "name": "Hero",
+   "style": {
+    "width": "fill",
+    "display": "flex",
+    "flexDirection": "column",
+    "alignItems": "center",
+    "gap": 16,
+    "padding": {
+     "top": 80,
+     "right": 48,
+     "bottom": 72,
+     "left": 48
+    },
+    "background": "#FAFAF8"
+   },
+   "responsiveOverrides": {
+    "mobile": {
+     "padding": {
+      "top": 48,
+      "right": 20,
+      "bottom": 48,
+      "left": 20
+     },
+     "gap": 12
+    }
+   },
+   "children": [
+    {
+     "id": "hero-badge",
+     "type": "frame",
+     "name": "Badge",
+     "style": {
+      "display": "flex",
+      "alignItems": "center",
+      "justifyContent": "center",
+      "padding": {
+       "top": 4,
+       "right": 12,
+       "bottom": 4,
+       "left": 12
+      },
+      "background": "#D1E4FC",
+      "borderRadius": 8
+     },
+     "children": [
+      {
+       "id": "hero-badge-text",
+       "type": "text",
+       "name": "Badge Label",
+       "style": {
+        "fontSize": 12,
+        "fontWeight": 600,
+        "foreground": "#4B57DB",
+        "fontFamily": "Geist Sans"
+       },
+       "content": {
+        "text": "Simple, transparent pricing"
+       }
+      }
+     ]
+    },
+    {
+     "id": "hero-headline",
+     "type": "text",
+     "name": "Headline",
+     "style": {
+      "fontSize": 52,
+      "fontWeight": 600,
+      "textAlign": "center",
+      "foreground": "#111111",
+      "maxWidth": 700,
+      "lineHeight": 1.1,
+      "fontFamily": "Geist Sans"
+     },
+     "responsiveOverrides": {
+      "mobile": {
+       "fontSize": 32
+      }
+     },
+     "content": {
+      "text": "Know exactly what your code is doing — at any scale"
+     }
+    },
+    {
+     "id": "hero-sub",
+     "type": "text",
+     "name": "Subtext",
+     "style": {
+      "fontSize": 17,
+      "foreground": "#6B6B6B",
+      "textAlign": "center",
+      "maxWidth": 540,
+      "lineHeight": 1.6,
+      "fontFamily": "Geist Sans"
+     },
+     "responsiveOverrides": {
+      "mobile": {
+       "fontSize": 15
+      }
+     },
+     "content": {
+      "text": "DevPulse gives engineering teams real-time visibility into performance, errors, and usage. Pick the plan that fits your team — upgrade any time."
+     }
+    },
+    {
+     "id": "hero-toggle",
+     "type": "frame",
+     "name": "Billing Toggle",
+     "style": {
+      "display": "flex",
+      "flexDirection": "row",
+      "alignItems": "center",
+      "gap": 10,
+      "padding": {
+       "top": 4,
+       "right": 4,
+       "bottom": 4,
+       "left": 4
+      },
+      "background": "#EFEFEC",
+      "borderRadius": 6,
+      "borderWidth": 1,
+      "borderColor": "#E5E5E0"
+     },
+     "children": [
+      {
+       "id": "toggle-monthly",
+       "type": "frame",
+       "name": "Monthly Tab",
+       "style": {
+        "padding": {
+         "top": 6,
+         "right": 16,
+         "bottom": 6,
+         "left": 16
+        },
+        "background": "#FFFFFF",
+        "borderRadius": 4,
+        "borderWidth": 1,
+        "borderColor": "#E5E5E0",
+        "display": "flex",
+        "alignItems": "center",
+        "justifyContent": "center",
+        "effects": []
+       },
+       "children": [
+        {
+         "id": "toggle-monthly-label",
+         "type": "text",
+         "name": "Monthly Label",
+         "style": {
+          "fontSize": 13,
+          "fontWeight": 600,
+          "foreground": "#111111",
+          "fontFamily": "Geist Sans"
+         },
+         "content": {
+          "text": "Monthly"
+         }
+        }
+       ]
+      },
+      {
+       "id": "toggle-annual",
+       "type": "frame",
+       "name": "Annual Tab",
+       "style": {
+        "padding": {
+         "top": 6,
+         "right": 16,
+         "bottom": 6,
+         "left": 16
+        },
+        "display": "flex",
+        "flexDirection": "row",
+        "alignItems": "center",
+        "gap": 6,
+        "borderRadius": 4
+       },
+       "children": [
+        {
+         "id": "toggle-annual-label",
+         "type": "text",
+         "name": "Annual Label",
+         "style": {
+          "fontSize": 13,
+          "fontWeight": 500,
+          "foreground": "#6B6B6B",
+          "fontFamily": "Geist Sans"
+         },
+         "content": {
+          "text": "Annual"
+         }
+        },
+        {
+         "id": "toggle-annual-badge",
+         "type": "frame",
+         "name": "Save Badge",
+         "style": {
+          "padding": {
+           "top": 2,
+           "right": 6,
+           "bottom": 2,
+           "left": 6
+          },
+          "background": "#D1E4FC",
+          "borderRadius": 8,
+          "display": "flex",
+          "alignItems": "center"
+         },
+         "children": [
+          {
+           "id": "save-badge-text",
+           "type": "text",
+           "name": "Save Text",
+           "style": {
+            "fontSize": 11,
+            "fontWeight": 600,
+            "foreground": "#4B57DB",
+            "fontFamily": "Geist Sans"
+           },
+           "content": {
+            "text": "Save 20%"
+           }
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "sec-pricing",
+   "type": "frame",
+   "name": "Pricing Tiers",
+   "style": {
+    "width": "fill",
+    "display": "flex",
+    "flexDirection": "column",
+    "alignItems": "center",
+    "gap": 32,
+    "padding": {
+     "top": 0,
+     "right": 48,
+     "bottom": 80,
+     "left": 48
+    },
+    "background": "#FAFAF8"
+   },
+   "responsiveOverrides": {
+    "mobile": {
+     "padding": {
+      "top": 0,
+      "right": 20,
+      "bottom": 48,
+      "left": 20
+     },
+     "gap": 20
+    }
+   },
+   "children": [
+    {
+     "id": "pricing-grid",
+     "type": "frame",
+     "name": "Plans Grid",
+     "style": {
+      "display": "grid",
+      "gridTemplate": "repeat(3, 1fr)",
+      "gap": 20,
+      "width": "fill"
+     },
+     "responsiveOverrides": {
+      "mobile": {
+       "gridTemplate": "repeat(1, 1fr)",
+       "gap": 16
+      }
+     },
+     "children": [
+      {
+       "id": "plan-hobby",
+       "type": "frame",
+       "name": "Hobby Plan",
+       "style": {
+        "background": "#FFFFFF",
+        "borderWidth": 1,
+        "borderColor": "#E5E5E0",
+        "borderRadius": 8,
+        "padding": {
+         "top": 28,
+         "right": 28,
+         "bottom": 28,
+         "left": 28
+        },
+        "display": "flex",
+        "flexDirection": "column",
+        "gap": 20,
+        "effects": []
+       },
+       "children": [
+        {
+         "id": "hobby-header",
+         "type": "frame",
+         "name": "Hobby Header",
+         "style": {
+          "display": "flex",
+          "flexDirection": "column",
+          "gap": 6
+         },
+         "children": [
+          {
+           "id": "hobby-name",
+           "type": "text",
+           "name": "Plan Name",
+           "style": {
+            "fontSize": 13,
+            "fontWeight": 600,
+            "foreground": "#6B6B6B",
+            "letterSpacing": 0.06,
+            "fontFamily": "Geist Sans"
+           },
+           "content": {
+            "text": "HOBBY"
+           }
+          },
+          {
+           "id": "hobby-price",
+           "type": "text",
+           "name": "Price",
+           "style": {
+            "fontSize": 40,
+            "fontWeight": 700,
+            "foreground": "#111111",
+            "lineHeight": 1.1,
+            "fontFamily": "Geist Sans"
+           },
+           "content": {
+            "text": "$0"
+           }
+          },
+          {
+           "id": "hobby-cadence",
+           "type": "text",
+           "name": "Cadence",
+           "style": {
+            "fontSize": 13,
+            "foreground": "#6B6B6B",
+            "fontFamily": "Geist Sans"
+           },
+           "content": {
+            "text": "Free forever"
+           }
+          }
+         ]
+        },
+        {
+         "id": "hobby-desc",
+         "type": "text",
+         "name": "Description",
+         "style": {
+          "fontSize": 14,
+          "foreground": "#6B6B6B",
+          "lineHeight": 1.5,
+          "fontFamily": "Geist Sans"
+         },
+         "content": {
+          "text": "For solo developers and side projects. Get started with core analytics at no cost."
+         }
+        },
+        {
+         "id": "hobby-divider",
+         "type": "divider",
+         "name": "Divider",
+         "style": {
+          "width": "fill",
+          "borderColor": "#E5E5E0",
+          "borderWidth": 1
+         }
+        },
+        {
+         "id": "hobby-features",
+         "type": "frame",
+         "name": "Features",
+         "style": {
+          "display": "flex",
+          "flexDirection": "column",
+          "gap": 10
+         },
+         "children": [
+          {
+           "id": "hf1",
+           "type": "text",
+           "name": "Feature",
+           "style": {
+            "fontSize": 14,
+            "foreground": "#6B6B6B",
+            "fontFamily": "Geist Sans"
+           },
+           "content": {
+            "text": "✓  Up to 3 projects"
+           }
+          },
+          {
+           "id": "hf2",
+           "type": "text",
+           "name": "Feature",
+           "style": {
+            "fontSize": 14,
+            "foreground": "#6B6B6B",
+            "fontFamily": "Geist Sans"
+           },
+           "content": {
+            "text": "✓  100K events / month"
+           }
+          },
+          {
+           "id": "hf3",
+           "type": "text",
+           "name": "Feature",
+           "style": {
+            "fontSize": 14,
+            "foreground": "#6B6B6B",
+            "fontFamily": "Geist Sans"
+           },
+           "content": {
+            "text": "✓  7-day data retention"
+           }
+          },
+          {
+           "id": "hf4",
+           "type": "text",
+           "name": "Feature",
+           "style": {
+            "fontSize": 14,
+            "foreground": "#6B6B6B",
+            "fontFamily": "Geist Sans"
+           },
+           "content": {
+            "text": "✓  Error tracking"
+           }
+          },
+          {
+           "id": "hf5",
+           "type": "text",
+           "name": "Feature",
+           "style": {
+            "fontSize": 14,
+            "foreground": "#6B6B6B",
+            "fontFamily": "Geist Sans"
+           },
+           "content": {
+            "text": "✗  Team seats"
+           }
+          }
+         ]
+        },
+        {
+         "id": "hobby-cta",
+         "type": "button",
+         "name": "CTA",
+         "style": {
+          "background": "#EFEFEC",
+          "foreground": "#111111",
+          "borderWidth": 1,
+          "borderColor": "#E5E5E0",
+          "borderRadius": 4,
+          "padding": {
+           "top": 10,
+           "right": 20,
+           "bottom": 10,
+           "left": 20
+          },
+          "fontSize": 14,
+          "fontWeight": 600,
+          "fontFamily": "Geist Sans",
+          "width": "fill"
+         },
+         "content": {
+          "text": "Get started free",
+          "href": "#"
+         }
+        }
+       ]
+      },
+      {
+       "id": "plan-pro",
+       "type": "frame",
+       "name": "Pro Plan",
+       "style": {
+        "background": "#111111",
+        "borderWidth": 1,
+        "borderColor": "#2A2A2A",
+        "borderRadius": 8,
+        "padding": {
+         "top": 28,
+         "right": 28,
+         "bottom": 28,
+         "left": 28
+        },
+        "display": "flex",
+        "flexDirection": "column",
+        "gap": 20,
+        "effects": []
+       },
+       "children": [
+        {
+         "id": "pro-top-row",
+         "type": "frame",
+         "name": "Pro Top Row",
+         "style": {
+          "display": "flex",
+          "flexDirection": "row",
+          "justifyContent": "space-between",
+          "alignItems": "flex-start"
+         },
+         "children": [
+          {
+           "id": "pro-name",
+           "type": "text",
+           "name": "Plan Name",
+           "style": {
+            "fontSize": 13,
+            "fontWeight": 600,
+            "foreground": "#9B9B9B",
+            "letterSpacing": 0.06,
+            "fontFamily": "Geist Sans"
+           },
+           "content": {
+            "text": "PRO"
+           }
+          },
+          {
+           "id": "pro-popular-badge",
+           "type": "frame",
+           "name": "Popular Badge",
+           "style": {
+            "padding": {
+             "top": 4,
+             "right": 10,
+             "bottom": 4,
+             "left": 10
+            },
+            "background": "#4B57DB",
+            "borderRadius": 8,
+            "display": "flex",
+            "alignItems": "center"
+           },
+           "children": [
+            {
+             "id": "popular-text",
+             "type": "text",
+             "name": "Popular Text",
+             "style": {
+              "fontSize": 11,
+              "fontWeight": 600,
+              "foreground": "#FFFFFF",
+              "fontFamily": "Geist Sans"
+             },
+             "content": {
+              "text": "Most popular"
+             }
+            }
+           ]
+          }
+         ]
+        },
+        {
+         "id": "pro-price-block",
+         "type": "frame",
+         "name": "Price Block",
+         "style": {
+          "display": "flex",
+          "flexDirection": "column",
+          "gap": 4
+         },
+         "children": [
+          {
+           "id": "pro-price",
+           "type": "text",
+           "name": "Price",
+           "style": {
+            "fontSize": 40,
+            "fontWeight": 700,
+            "foreground": "#FFFFFF",
+            "lineHeight": 1.1,
+            "fontFamily": "Geist Sans"
+           },
+           "content": {
+            "text": "$49"
+           }
+          },
+          {
+           "id": "pro-cadence",
+           "type": "text",
+           "name": "Cadence",
+           "style": {
+            "fontSize": 13,
+            "foreground": "#9B9B9B",
+            "fontFamily": "Geist Sans"
+           },
+           "content": {
+            "text": "per month, billed monthly"
+           }
+          }
+         ]
+        },
+        {
+         "id": "pro-desc",
+         "type": "text",
+         "name": "Description",
+         "style": {
+          "fontSize": 14,
+          "foreground": "#9B9B9B",
+          "lineHeight": 1.5,
+          "fontFamily": "Geist Sans"
+         },
+         "content": {
+          "text": "For growing teams shipping fast. Full observability with team collaboration built in."
+         }
+        },
+        {
+         "id": "pro-divider",
+         "type": "divider",
+         "name": "Divider",
+         "style": {
+          "width": "fill",
+          "borderColor": "#2A2A2A",
+          "borderWidth": 1
+         }
+        },
+        {
+         "id": "pro-features",
+         "type": "frame",
+         "name": "Features",
+         "style": {
+          "display": "flex",
+          "flexDirection": "column",
+          "gap": 10
+         },
+         "children": [
+          {
+           "id": "pf1",
+           "type": "text",
+           "name": "Feature",
+           "style": {
+            "fontSize": 14,
+            "foreground": "#CCCCCC",
+            "fontFamily": "Geist Sans"
+           },
+           "content": {
+            "text": "✓  Unlimited projects"
+           }
+          },
+          {
+           "id": "pf2",
+           "type": "text",
+           "name": "Feature",
+           "style": {
+            "fontSize": 14,
+            "foreground": "#CCCCCC",
+            "fontFamily": "Geist Sans"
+           },
+           "content": {
+            "text": "✓  10M events / month"
+           }
+          },
+          {
+           "id": "pf3",
+           "type": "text",
+           "name": "Feature",
+           "style": {
+            "fontSize": 14,
+            "foreground": "#CCCCCC",
+            "fontFamily": "Geist Sans"
+           },
+           "content": {
+            "text": "✓  90-day data retention"
+           }
+          },
+          {
+           "id": "pf4",
+           "type": "text",
+           "name": "Feature",
+           "style": {
+            "fontSize": 14,
+            "foreground": "#CCCCCC",
+            "fontFamily": "Geist Sans"
+           },
+           "content": {
+            "text": "✓  Error tracking + alerts"
+           }
+          },
+          {
+           "id": "pf5",
+           "type": "text",
+           "name": "Feature",
+           "style": {
+            "fontSize": 14,
+            "foreground": "#CCCCCC",
+            "fontFamily": "Geist Sans"
+           },
+           "content": {
+            "text": "✓  Up to 10 team seats"
+           }
+          },
+          {
+           "id": "pf6",
+           "type": "text",
+           "name": "Feature",
+           "style": {
+            "fontSize": 14,
+            "foreground": "#CCCCCC",
+            "fontFamily": "Geist Sans"
+           },
+           "content": {
+            "text": "✓  Slack + webhook integrations"
+           }
+          }
+         ]
+        },
+        {
+         "id": "pro-cta",
+         "type": "button",
+         "name": "CTA",
+         "style": {
+          "background": "#4B57DB",
+          "foreground": "#FFFFFF",
+          "borderWidth": 0,
+          "borderRadius": 4,
+          "padding": {
+           "top": 10,
+           "right": 20,
+           "bottom": 10,
+           "left": 20
+          },
+          "fontSize": 14,
+          "fontWeight": 600,
+          "fontFamily": "Geist Sans",
+          "width": "fill"
+         },
+         "content": {
+          "text": "Start 14-day free trial",
+          "href": "#"
+         }
+        }
+       ]
+      },
+      {
+       "id": "plan-enterprise",
+       "type": "frame",
+       "name": "Enterprise Plan",
+       "style": {
+        "background": "#FFFFFF",
+        "borderWidth": 1,
+        "borderColor": "#E5E5E0",
+        "borderRadius": 8,
+        "padding": {
+         "top": 28,
+         "right": 28,
+         "bottom": 28,
+         "left": 28
+        },
+        "display": "flex",
+        "flexDirection": "column",
+        "gap": 20,
+        "effects": []
+       },
+       "children": [
+        {
+         "id": "ent-header",
+         "type": "frame",
+         "name": "Ent Header",
+         "style": {
+          "display": "flex",
+          "flexDirection": "column",
+          "gap": 6
+         },
+         "children": [
+          {
+           "id": "ent-name",
+           "type": "text",
+           "name": "Plan Name",
+           "style": {
+            "fontSize": 13,
+            "fontWeight": 600,
+            "foreground": "#6B6B6B",
+            "letterSpacing": 0.06,
+            "fontFamily": "Geist Sans"
+           },
+           "content": {
+            "text": "ENTERPRISE"
+           }
+          },
+          {
+           "id": "ent-price",
+           "type": "text",
+           "name": "Price",
+           "style": {
+            "fontSize": 40,
+            "fontWeight": 700,
+            "foreground": "#111111",
+            "lineHeight": 1.1,
+            "fontFamily": "Geist Sans"
+           },
+           "content": {
+            "text": "Custom"
+           }
+          },
+          {
+           "id": "ent-cadence",
+           "type": "text",
+           "name": "Cadence",
+           "style": {
+            "fontSize": 13,
+            "foreground": "#6B6B6B",
+            "fontFamily": "Geist Sans"
+           },
+           "content": {
+            "text": "Volume pricing, annual contracts"
+           }
+          }
+         ]
+        },
+        {
+         "id": "ent-desc",
+         "type": "text",
+         "name": "Description",
+         "style": {
+          "fontSize": 14,
+          "foreground": "#6B6B6B",
+          "lineHeight": 1.5,
+          "fontFamily": "Geist Sans"
+         },
+         "content": {
+          "text": "For large engineering orgs with strict compliance, SLA, and data residency requirements."
+         }
+        },
+        {
+         "id": "ent-divider",
+         "type": "divider",
+         "name": "Divider",
+         "style": {
+          "width": "fill",
+          "borderColor": "#E5E5E0",
+          "borderWidth": 1
+         }
+        },
+        {
+         "id": "ent-features",
+         "type": "frame",
+         "name": "Features",
+         "style": {
+          "display": "flex",
+          "flexDirection": "column",
+          "gap": 10
+         },
+         "children": [
+          {
+           "id": "ef1",
+           "type": "text",
+           "name": "Feature",
+           "style": {
+            "fontSize": 14,
+            "foreground": "#6B6B6B",
+            "fontFamily": "Geist Sans"
+           },
+           "content": {
+            "text": "✓  Everything in Pro"
+           }
+          },
+          {
+           "id": "ef2",
+           "type": "text",
+           "name": "Feature",
+           "style": {
+            "fontSize": 14,
+            "foreground": "#6B6B6B",
+            "fontFamily": "Geist Sans"
+           },
+           "content": {
+            "text": "✓  Unlimited events"
+           }
+          },
+          {
+           "id": "ef3",
+           "type": "text",
+           "name": "Feature",
+           "style": {
+            "fontSize": 14,
+            "foreground": "#6B6B6B",
+            "fontFamily": "Geist Sans"
+           },
+           "content": {
+            "text": "✓  1-year data retention"
+           }
+          },
+          {
+           "id": "ef4",
+           "type": "text",
+           "name": "Feature",
+           "style": {
+            "fontSize": 14,
+            "foreground": "#6B6B6B",
+            "fontFamily": "Geist Sans"
+           },
+           "content": {
+            "text": "✓  SSO / SAML + audit logs"
+           }
+          },
+          {
+           "id": "ef5",
+           "type": "text",
+           "name": "Feature",
+           "style": {
+            "fontSize": 14,
+            "foreground": "#6B6B6B",
+            "fontFamily": "Geist Sans"
+           },
+           "content": {
+            "text": "✓  Dedicated support & SLA"
+           }
+          },
+          {
+           "id": "ef6",
+           "type": "text",
+           "name": "Feature",
+           "style": {
+            "fontSize": 14,
+            "foreground": "#6B6B6B",
+            "fontFamily": "Geist Sans"
+           },
+           "content": {
+            "text": "✓  Custom data residency"
+           }
+          }
+         ]
+        },
+        {
+         "id": "ent-cta",
+         "type": "button",
+         "name": "CTA",
+         "style": {
+          "background": "transparent",
+          "foreground": "#4B57DB",
+          "borderColor": "#4B57DB",
+          "borderWidth": 1,
+          "borderRadius": 4,
+          "padding": {
+           "top": 10,
+           "right": 20,
+           "bottom": 10,
+           "left": 20
+          },
+          "fontSize": 14,
+          "fontWeight": 600,
+          "fontFamily": "Geist Sans",
+          "width": "fill"
+         },
+         "content": {
+          "text": "Talk to sales",
+          "href": "#"
+         }
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "sec-comparison",
+   "type": "frame",
+   "name": "Feature Comparison",
+   "style": {
+    "width": "fill",
+    "display": "flex",
+    "flexDirection": "column",
+    "alignItems": "center",
+    "gap": 32,
+    "padding": {
+     "top": 72,
+     "right": 48,
+     "bottom": 72,
+     "left": 48
+    },
+    "background": "#FFFFFF"
+   },
+   "responsiveOverrides": {
+    "mobile": {
+     "padding": {
+      "top": 40,
+      "right": 16,
+      "bottom": 40,
+      "left": 16
+     },
+     "gap": 20
+    }
+   },
+   "children": [
+    {
+     "id": "comp-header",
+     "type": "frame",
+     "name": "Comparison Header",
+     "style": {
+      "display": "flex",
+      "flexDirection": "column",
+      "alignItems": "center",
+      "gap": 8
+     },
+     "children": [
+      {
+       "id": "comp-title",
+       "type": "text",
+       "name": "Title",
+       "style": {
+        "fontSize": 32,
+        "fontWeight": 600,
+        "foreground": "#111111",
+        "textAlign": "center",
+        "fontFamily": "Geist Sans"
+       },
+       "content": {
+        "text": "Compare plans"
+       }
+      },
+      {
+       "id": "comp-sub",
+       "type": "text",
+       "name": "Subtitle",
+       "style": {
+        "fontSize": 15,
+        "foreground": "#6B6B6B",
+        "textAlign": "center",
+        "fontFamily": "Geist Sans"
+       },
+       "content": {
+        "text": "A full breakdown of what's included at every tier."
+       }
+      }
+     ]
+    },
+    {
+     "id": "comp-table",
+     "type": "frame",
+     "name": "Comparison Table",
+     "style": {
+      "width": "fill",
+      "display": "flex",
+      "flexDirection": "column",
+      "borderWidth": 1,
+      "borderColor": "#E5E5E0",
+      "borderRadius": 8,
+      "overflow": "hidden"
+     },
+     "children": [
+      {
+       "id": "comp-thead",
+       "type": "frame",
+       "name": "Table Head",
+       "style": {
+        "display": "grid",
+        "gridTemplate": "repeat(4, 1fr)",
+        "background": "#FAFAF8",
+        "borderColor": "#E5E5E0",
+        "borderWidth": 1,
+        "padding": {
+         "top": 14,
+         "right": 20,
+         "bottom": 14,
+         "left": 20
+        }
+       },
+       "hidden": {
+        "mobile": true
+       },
+       "children": [
+        {
+         "id": "th-feature",
+         "type": "text",
+         "name": "Feature Col",
+         "style": {
+          "fontSize": 12,
+          "fontWeight": 600,
+          "foreground": "#6B6B6B",
+          "letterSpacing": 0.06,
+          "fontFamily": "Geist Sans"
+         },
+         "content": {
+          "text": "FEATURE"
+         }
+        },
+        {
+         "id": "th-hobby",
+         "type": "text",
+         "name": "Hobby Col",
+         "style": {
+          "fontSize": 12,
+          "fontWeight": 600,
+          "foreground": "#6B6B6B",
+          "letterSpacing": 0.06,
+          "textAlign": "center",
+          "fontFamily": "Geist Sans"
+         },
+         "content": {
+          "text": "HOBBY"
+         }
+        },
+        {
+         "id": "th-pro",
+         "type": "text",
+         "name": "Pro Col",
+         "style": {
+          "fontSize": 12,
+          "fontWeight": 600,
+          "foreground": "#4B57DB",
+          "letterSpacing": 0.06,
+          "textAlign": "center",
+          "fontFamily": "Geist Sans"
+         },
+         "content": {
+          "text": "PRO"
+         }
+        },
+        {
+         "id": "th-ent",
+         "type": "text",
+         "name": "Enterprise Col",
+         "style": {
+          "fontSize": 12,
+          "fontWeight": 600,
+          "foreground": "#6B6B6B",
+          "letterSpacing": 0.06,
+          "textAlign": "center",
+          "fontFamily": "Geist Sans"
+         },
+         "content": {
+          "text": "ENTERPRISE"
+         }
+        }
+       ]
+      },
+      {
+       "id": "comp-row1",
+       "type": "frame",
+       "name": "Row Events",
+       "style": {
+        "display": "grid",
+        "gridTemplate": "repeat(4, 1fr)",
+        "padding": {
+         "top": 14,
+         "right": 20,
+         "bottom": 14,
+         "left": 20
+        },
+        "borderColor": "#E5E5E0",
+        "borderWidth": 1,
+        "alignItems": "center"
+       },
+       "hidden": {
+        "mobile": true
+       },
+       "children": [
+        {
+         "id": "cr1-label",
+         "type": "text",
+         "name": "Label",
+         "style": {
+          "fontSize": 14,
+          "foreground": "#111111",
+          "fontFamily": "Geist Sans"
+         },
+         "content": {
+          "text": "Events / month"
+         }
+        },
+        {
+         "id": "cr1-h",
+         "type": "text",
+         "name": "Hobby",
+         "style": {
+          "fontSize": 14,
+          "foreground": "#6B6B6B",
+          "textAlign": "center",
+          "fontFamily": "Geist Sans"
+         },
+         "content": {
+          "text": "100K"
+         }
+        },
+        {
+         "id": "cr1-p",
+         "type": "text",
+         "name": "Pro",
+         "style": {
+          "fontSize": 14,
+          "foreground": "#111111",
+          "fontWeight": 600,
+          "textAlign": "center",
+          "fontFamily": "Geist Sans"
+         },
+         "content": {
+          "text": "10M"
+         }
+        },
+        {
+         "id": "cr1-e",
+         "type": "text",
+         "name": "Enterprise",
+         "style": {
+          "fontSize": 14,
+          "foreground": "#6B6B6B",
+          "textAlign": "center",
+          "fontFamily": "Geist Sans"
+         },
+         "content": {
+          "text": "Unlimited"
+         }
+        }
+       ]
+      },
+      {
+       "id": "comp-row2",
+       "type": "frame",
+       "name": "Row Retention",
+       "style": {
+        "display": "grid",
+        "gridTemplate": "repeat(4, 1fr)",
+        "padding": {
+         "top": 14,
+         "right": 20,
+         "bottom": 14,
+         "left": 20
+        },
+        "borderColor": "#E5E5E0",
+        "borderWidth": 1,
+        "background": "#FAFAF8",
+        "alignItems": "center"
+       },
+       "hidden": {
+        "mobile": true
+       },
+       "children": [
+        {
+         "id": "cr2-label",
+         "type": "text",
+         "name": "Label",
+         "style": {
+          "fontSize": 14,
+          "foreground": "#111111",
+          "fontFamily": "Geist Sans"
+         },
+         "content": {
+          "text": "Data retention"
+         }
+        },
+        {
+         "id": "cr2-h",
+         "type": "text",
+         "name": "Hobby",
+         "style": {
+          "fontSize": 14,
+          "foreground": "#6B6B6B",
+          "textAlign": "center",
+          "fontFamily": "Geist Sans"
+         },
+         "content": {
+          "text": "7 days"
+         }
+        },
+        {
+         "id": "cr2-p",
+         "type": "text",
+         "name": "Pro",
+         "style": {
+          "fontSize": 14,
+          "foreground": "#111111",
+          "fontWeight": 600,
+          "textAlign": "center",
+          "fontFamily": "Geist Sans"
+         },
+         "content": {
+          "text": "90 days"
+         }
+        },
+        {
+         "id": "cr2-e",
+         "type": "text",
+         "name": "Enterprise",
+         "style": {
+          "fontSize": 14,
+          "foreground": "#6B6B6B",
+          "textAlign": "center",
+          "fontFamily": "Geist Sans"
+         },
+         "content": {
+          "text": "1 year"
+         }
+        }
+       ]
+      },
+      {
+       "id": "comp-row3",
+       "type": "frame",
+       "name": "Row Projects",
+       "style": {
+        "display": "grid",
+        "gridTemplate": "repeat(4, 1fr)",
+        "padding": {
+         "top": 14,
+         "right": 20,
+         "bottom": 14,
+         "left": 20
+        },
+        "borderColor": "#E5E5E0",
+        "borderWidth": 1,
+        "alignItems": "center"
+       },
+       "hidden": {
+        "mobile": true
+       },
+       "children": [
+        {
+         "id": "cr3-label",
+         "type": "text",
+         "name": "Label",
+         "style": {
+          "fontSize": 14,
+          "foreground": "#111111",
+          "fontFamily": "Geist Sans"
+         },
+         "content": {
+          "text": "Projects"
+         }
+        },
+        {
+         "id": "cr3-h",
+         "type": "text",
+         "name": "Hobby",
+         "style": {
+          "fontSize": 14,
+          "foreground": "#6B6B6B",
+          "textAlign": "center",
+          "fontFamily": "Geist Sans"
+         },
+         "content": {
+          "text": "3"
+         }
+        },
+        {
+         "id": "cr3-p",
+         "type": "text",
+         "name": "Pro",
+         "style": {
+          "fontSize": 14,
+          "foreground": "#111111",
+          "fontWeight": 600,
+          "textAlign": "center",
+          "fontFamily": "Geist Sans"
+         },
+         "content": {
+          "text": "Unlimited"
+         }
+        },
+        {
+         "id": "cr3-e",
+         "type": "text",
+         "name": "Enterprise",
+         "style": {
+          "fontSize": 14,
+          "foreground": "#6B6B6B",
+          "textAlign": "center",
+          "fontFamily": "Geist Sans"
+         },
+         "content": {
+          "text": "Unlimited"
+         }
+        }
+       ]
+      },
+      {
+       "id": "comp-row4",
+       "type": "frame",
+       "name": "Row Team Seats",
+       "style": {
+        "display": "grid",
+        "gridTemplate": "repeat(4, 1fr)",
+        "padding": {
+         "top": 14,
+         "right": 20,
+         "bottom": 14,
+         "left": 20
+        },
+        "borderColor": "#E5E5E0",
+        "borderWidth": 1,
+        "background": "#FAFAF8",
+        "alignItems": "center"
+       },
+       "hidden": {
+        "mobile": true
+       },
+       "children": [
+        {
+         "id": "cr4-label",
+         "type": "text",
+         "name": "Label",
+         "style": {
+          "fontSize": 14,
+          "foreground": "#111111",
+          "fontFamily": "Geist Sans"
+         },
+         "content": {
+          "text": "Team seats"
+         }
+        },
+        {
+         "id": "cr4-h",
+         "type": "text",
+         "name": "Hobby",
+         "style": {
+          "fontSize": 14,
+          "foreground": "#6B6B6B",
+          "textAlign": "center",
+          "fontFamily": "Geist Sans"
+         },
+         "content": {
+          "text": "—"
+         }
+        },
+        {
+         "id": "cr4-p",
+         "type": "text",
+         "name": "Pro",
+         "style": {
+          "fontSize": 14,
+          "foreground": "#111111",
+          "fontWeight": 600,
+          "textAlign": "center",
+          "fontFamily": "Geist Sans"
+         },
+         "content": {
+          "text": "Up to 10"
+         }
+        },
+        {
+         "id": "cr4-e",
+         "type": "text",
+         "name": "Enterprise",
+         "style": {
+          "fontSize": 14,
+          "foreground": "#6B6B6B",
+          "textAlign": "center",
+          "fontFamily": "Geist Sans"
+         },
+         "content": {
+          "text": "Unlimited"
+         }
+        }
+       ]
+      },
+      {
+       "id": "comp-row5",
+       "type": "frame",
+       "name": "Row SSO",
+       "style": {
+        "display": "grid",
+        "gridTemplate": "repeat(4, 1fr)",
+        "padding": {
+         "top": 14,
+         "right": 20,
+         "bottom": 14,
+         "left": 20
+        },
+        "borderColor": "#E5E5E0",
+        "borderWidth": 1,
+        "alignItems": "center"
+       },
+       "hidden": {
+        "mobile": true
+       },
+       "children": [
+        {
+         "id": "cr5-label",
+         "type": "text",
+         "name": "Label",
+         "style": {
+          "fontSize": 14,
+          "foreground": "#111111",
+          "fontFamily": "Geist Sans"
+         },
+         "content": {
+          "text": "SSO / SAML"
+         }
+        },
+        {
+         "id": "cr5-h",
+         "type": "text",
+         "name": "Hobby",
+         "style": {
+          "fontSize": 14,
+          "foreground": "#6B6B6B",
+          "textAlign": "center",
+          "fontFamily": "Geist Sans"
+         },
+         "content": {
+          "text": "—"
+         }
+        },
+        {
+         "id": "cr5-p",
+         "type": "text",
+         "name": "Pro",
+         "style": {
+          "fontSize": 14,
+          "foreground": "#6B6B6B",
+          "textAlign": "center",
+          "fontFamily": "Geist Sans"
+         },
+         "content": {
+          "text": "—"
+         }
+        },
+        {
+         "id": "cr5-e",
+         "type": "text",
+         "name": "Enterprise",
+         "style": {
+          "fontSize": 14,
+          "foreground": "#111111",
+          "fontWeight": 600,
+          "textAlign": "center",
+          "fontFamily": "Geist Sans"
+         },
+         "content": {
+          "text": "✓"
+         }
+        }
+       ]
+      },
+      {
+       "id": "comp-row6",
+       "type": "frame",
+       "name": "Row Alerts",
+       "style": {
+        "display": "grid",
+        "gridTemplate": "repeat(4, 1fr)",
+        "padding": {
+         "top": 14,
+         "right": 20,
+         "bottom": 14,
+         "left": 20
+        },
+        "borderColor": "#E5E5E0",
+        "borderWidth": 1,
+        "background": "#FAFAF8",
+        "alignItems": "center"
+       },
+       "hidden": {
+        "mobile": true
+       },
+       "children": [
+        {
+         "id": "cr6-label",
+         "type": "text",
+         "name": "Label",
+         "style": {
+          "fontSize": 14,
+          "foreground": "#111111",
+          "fontFamily": "Geist Sans"
+         },
+         "content": {
+          "text": "Alerting & on-call routing"
+         }
+        },
+        {
+         "id": "cr6-h",
+         "type": "text",
+         "name": "Hobby",
+         "style": {
+          "fontSize": 14,
+          "foreground": "#6B6B6B",
+          "textAlign": "center",
+          "fontFamily": "Geist Sans"
+         },
+         "content": {
+          "text": "—"
+         }
+        },
+        {
+         "id": "cr6-p",
+         "type": "text",
+         "name": "Pro",
+         "style": {
+          "fontSize": 14,
+          "foreground": "#111111",
+          "fontWeight": 600,
+          "textAlign": "center",
+          "fontFamily": "Geist Sans"
+         },
+         "content": {
+          "text": "✓"
+         }
+        },
+        {
+         "id": "cr6-e",
+         "type": "text",
+         "name": "Enterprise",
+         "style": {
+          "fontSize": 14,
+          "foreground": "#111111",
+          "fontWeight": 600,
+          "textAlign": "center",
+          "fontFamily": "Geist Sans"
+         },
+         "content": {
+          "text": "✓"
+         }
+        }
+       ]
+      },
+      {
+       "id": "comp-row7",
+       "type": "frame",
+       "name": "Row Support",
+       "style": {
+        "display": "grid",
+        "gridTemplate": "repeat(4, 1fr)",
+        "padding": {
+         "top": 14,
+         "right": 20,
+         "bottom": 14,
+         "left": 20
+        },
+        "alignItems": "center"
+       },
+       "hidden": {
+        "mobile": true
+       },
+       "children": [
+        {
+         "id": "cr7-label",
+         "type": "text",
+         "name": "Label",
+         "style": {
+          "fontSize": 14,
+          "foreground": "#111111",
+          "fontFamily": "Geist Sans"
+         },
+         "content": {
+          "text": "Support"
+         }
+        },
+        {
+         "id": "cr7-h",
+         "type": "text",
+         "name": "Hobby",
+         "style": {
+          "fontSize": 14,
+          "foreground": "#6B6B6B",
+          "textAlign": "center",
+          "fontFamily": "Geist Sans"
+         },
+         "content": {
+          "text": "Community"
+         }
+        },
+        {
+         "id": "cr7-p",
+         "type": "text",
+         "name": "Pro",
+         "style": {
+          "fontSize": 14,
+          "foreground": "#111111",
+          "fontWeight": 600,
+          "textAlign": "center",
+          "fontFamily": "Geist Sans"
+         },
+         "content": {
+          "text": "Email + chat"
+         }
+        },
+        {
+         "id": "cr7-e",
+         "type": "text",
+         "name": "Enterprise",
+         "style": {
+          "fontSize": 14,
+          "foreground": "#6B6B6B",
+          "textAlign": "center",
+          "fontFamily": "Geist Sans"
+         },
+         "content": {
+          "text": "Dedicated CSM"
+         }
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "sec-faq",
+   "type": "frame",
+   "name": "FAQ",
+   "style": {
+    "width": "fill",
+    "display": "flex",
+    "flexDirection": "column",
+    "alignItems": "center",
+    "gap": 40,
+    "padding": {
+     "top": 72,
+     "right": 48,
+     "bottom": 72,
+     "left": 48
+    },
+    "background": "#FAFAF8"
+   },
+   "responsiveOverrides": {
+    "mobile": {
+     "padding": {
+      "top": 40,
+      "right": 20,
+      "bottom": 40,
+      "left": 20
+     },
+     "gap": 24
+    }
+   },
+   "children": [
+    {
+     "id": "faq-header",
+     "type": "frame",
+     "name": "FAQ Header",
+     "style": {
+      "display": "flex",
+      "flexDirection": "column",
+      "alignItems": "center",
+      "gap": 8
+     },
+     "children": [
+      {
+       "id": "faq-title",
+       "type": "text",
+       "name": "FAQ Title",
+       "style": {
+        "fontSize": 32,
+        "fontWeight": 600,
+        "foreground": "#111111",
+        "textAlign": "center",
+        "fontFamily": "Geist Sans"
+       },
+       "content": {
+        "text": "Frequently asked questions"
+       }
+      },
+      {
+       "id": "faq-sub",
+       "type": "text",
+       "name": "FAQ Sub",
+       "style": {
+        "fontSize": 15,
+        "foreground": "#6B6B6B",
+        "textAlign": "center",
+        "fontFamily": "Geist Sans"
+       },
+       "content": {
+        "text": "Can't find your answer? Reach us at support@devpulse.io"
+       }
+      }
+     ]
+    },
+    {
+     "id": "faq-list",
+     "type": "frame",
+     "name": "FAQ List",
+     "style": {
+      "display": "flex",
+      "flexDirection": "column",
+      "gap": 0,
+      "width": "fill",
+      "maxWidth": 720,
+      "borderWidth": 1,
+      "borderColor": "#E5E5E0",
+      "borderRadius": 8,
+      "overflow": "hidden",
+      "background": "#FFFFFF"
+     },
+     "children": [
+      {
+       "id": "faq-item1",
+       "type": "frame",
+       "name": "FAQ Item 1",
+       "style": {
+        "display": "flex",
+        "flexDirection": "column",
+        "gap": 8,
+        "padding": {
+         "top": 20,
+         "right": 24,
+         "bottom": 20,
+         "left": 24
+        },
+        "borderColor": "#E5E5E0",
+        "borderWidth": 1
+       },
+       "children": [
+        {
+         "id": "faq-q1",
+         "type": "text",
+         "name": "Question",
+         "style": {
+          "fontSize": 15,
+          "fontWeight": 600,
+          "foreground": "#111111",
+          "fontFamily": "Geist Sans"
+         },
+         "content": {
+          "text": "Can I upgrade or downgrade my plan at any time?"
+         }
+        },
+        {
+         "id": "faq-a1",
+         "type": "text",
+         "name": "Answer",
+         "style": {
+          "fontSize": 14,
+          "foreground": "#6B6B6B",
+          "lineHeight": 1.6,
+          "fontFamily": "Geist Sans"
+         },
+         "content": {
+          "text": "Yes. You can upgrade instantly and the new plan takes effect immediately. Downgrades take effect at the end of your current billing cycle. We prorate all charges."
+         }
+        }
+       ]
+      },
+      {
+       "id": "faq-item2",
+       "type": "frame",
+       "name": "FAQ Item 2",
+       "style": {
+        "display": "flex",
+        "flexDirection": "column",
+        "gap": 8,
+        "padding": {
+         "top": 20,
+         "right": 24,
+         "bottom": 20,
+         "left": 24
+        },
+        "borderColor": "#E5E5E0",
+        "borderWidth": 1
+       },
+       "children": [
+        {
+         "id": "faq-q2",
+         "type": "text",
+         "name": "Question",
+         "style": {
+          "fontSize": 15,
+          "fontWeight": 600,
+          "foreground": "#111111",
+          "fontFamily": "Geist Sans"
+         },
+         "content": {
+          "text": "What happens if I exceed my event limit?"
+         }
+        },
+        {
+         "id": "faq-a2",
+         "type": "text",
+         "name": "Answer",
+         "style": {
+          "fontSize": 14,
+          "foreground": "#6B6B6B",
+          "lineHeight": 1.6,
+          "fontFamily": "Geist Sans"
+         },
+         "content": {
+          "text": "We'll notify you at 80% and 100% of your monthly limit. Events beyond the cap are queued and processed once you upgrade — we never silently drop data."
+         }
+        }
+       ]
+      },
+      {
+       "id": "faq-item3",
+       "type": "frame",
+       "name": "FAQ Item 3",
+       "style": {
+        "display": "flex",
+        "flexDirection": "column",
+        "gap": 8,
+        "padding": {
+         "top": 20,
+         "right": 24,
+         "bottom": 20,
+         "left": 24
+        },
+        "borderColor": "#E5E5E0",
+        "borderWidth": 1
+       },
+       "children": [
+        {
+         "id": "faq-q3",
+         "type": "text",
+         "name": "Question",
+         "style": {
+          "fontSize": 15,
+          "fontWeight": 600,
+          "foreground": "#111111",
+          "fontFamily": "Geist Sans"
+         },
+         "content": {
+          "text": "Is there a free trial for the Pro plan?"
+         }
+        },
+        {
+         "id": "faq-a3",
+         "type": "text",
+         "name": "Answer",
+         "style": {
+          "fontSize": 14,
+          "foreground": "#6B6B6B",
+          "lineHeight": 1.6,
+          "fontFamily": "Geist Sans"
+         },
+         "content": {
+          "text": "Yes — every new Pro signup includes a 14-day free trial with full access. No credit card required to start. You'll be prompted to add billing details before the trial ends."
+         }
+        }
+       ]
+      },
+      {
+       "id": "faq-item4",
+       "type": "frame",
+       "name": "FAQ Item 4",
+       "style": {
+        "display": "flex",
+        "flexDirection": "column",
+        "gap": 8,
+        "padding": {
+         "top": 20,
+         "right": 24,
+         "bottom": 20,
+         "left": 24
+        },
+        "borderColor": "#E5E5E0",
+        "borderWidth": 1
+       },
+       "children": [
+        {
+         "id": "faq-q4",
+         "type": "text",
+         "name": "Question",
+         "style": {
+          "fontSize": 15,
+          "fontWeight": 600,
+          "foreground": "#111111",
+          "fontFamily": "Geist Sans"
+         },
+         "content": {
+          "text": "Do you offer discounts for open-source projects?"
+         }
+        },
+        {
+         "id": "faq-a4",
+         "type": "text",
+         "name": "Answer",
+         "style": {
+          "fontSize": 14,
+          "foreground": "#6B6B6B",
+          "lineHeight": 1.6,
+          "fontFamily": "Geist Sans"
+         },
+         "content": {
+          "text": "Absolutely. Maintainers of public open-source projects can apply for a complimentary Pro plan. Email us with a link to your repository and we'll review within 2 business days."
+         }
+        }
+       ]
+      },
+      {
+       "id": "faq-item5",
+       "type": "frame",
+       "name": "FAQ Item 5",
+       "style": {
+        "display": "flex",
+        "flexDirection": "column",
+        "gap": 8,
+        "padding": {
+         "top": 20,
+         "right": 24,
+         "bottom": 20,
+         "left": 24
+        }
+       },
+       "children": [
+        {
+         "id": "faq-q5",
+         "type": "text",
+         "name": "Question",
+         "style": {
+          "fontSize": 15,
+          "fontWeight": 600,
+          "foreground": "#111111",
+          "fontFamily": "Geist Sans"
+         },
+         "content": {
+          "text": "Where is my data stored and is it SOC 2 compliant?"
+         }
+        },
+        {
+         "id": "faq-a5",
+         "type": "text",
+         "name": "Answer",
+         "style": {
+          "fontSize": 14,
+          "foreground": "#6B6B6B",
+          "lineHeight": 1.6,
+          "fontFamily": "Geist Sans"
+         },
+         "content": {
+          "text": "DevPulse is SOC 2 Type II certified. Data is stored in AWS us-east-1 by default. Enterprise customers can choose EU or APAC regions for data residency compliance."
+         }
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

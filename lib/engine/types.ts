@@ -180,7 +180,24 @@ export type StepContext = {
    * serverless call capped at 300 s; optional passes start only when they fit before this.
    */
   deadlineAtMs: number;
+  /** What this step saved with `saveProgress` in an earlier invocation of the run (undefined when none). */
+  partial?: unknown;
+  /** Save in-progress state for this step; a later invocation receives it as `partial`. */
+  saveProgress: (value: unknown) => Promise<void>;
+  /**
+   * True when the run can carry on in a fresh serverless invocation: a step may then do part of
+   * its work, save progress and throw `ContinueRunError`.
+   */
+  continuable: boolean;
 };
+
+/** Thrown by a step that saved progress and needs another invocation to finish. */
+export class ContinueRunError extends Error {
+  constructor(readonly detail: string) {
+    super(detail);
+    this.name = "ContinueRunError";
+  }
+}
 
 export type EngineStep<K extends EngineStepKey> = {
   key: K;

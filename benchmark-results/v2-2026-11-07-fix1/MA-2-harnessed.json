@@ -1,0 +1,1815 @@
+{
+ "id": "frame-root",
+ "type": "frame",
+ "name": "Today Screen",
+ "style": {
+  "width": 375,
+  "height": 812,
+  "display": "flex",
+  "flexDirection": "column",
+  "background": "#FAFAF8",
+  "overflow": "hidden"
+ },
+ "children": [
+  {
+   "id": "frame-header",
+   "type": "frame",
+   "name": "Header",
+   "style": {
+    "width": "fill",
+    "display": "flex",
+    "flexDirection": "column",
+    "padding": {
+     "top": 52,
+     "right": 20,
+     "bottom": 16,
+     "left": 20
+    },
+    "gap": 4,
+    "background": "#FFFFFF",
+    "borderColor": "#E5E5E0",
+    "borderWidth": 1
+   },
+   "children": [
+    {
+     "id": "frame-header-row",
+     "type": "frame",
+     "name": "Header Row",
+     "style": {
+      "width": "fill",
+      "display": "flex",
+      "flexDirection": "row",
+      "alignItems": "center",
+      "justifyContent": "space-between"
+     },
+     "children": [
+      {
+       "id": "frame-greeting-col",
+       "type": "frame",
+       "name": "Greeting Column",
+       "style": {
+        "display": "flex",
+        "flexDirection": "column",
+        "gap": 2
+       },
+       "children": [
+        {
+         "id": "text-greeting",
+         "type": "text",
+         "name": "Greeting",
+         "style": {
+          "fontSize": 22,
+          "fontWeight": 700,
+          "fontFamily": "Geist Sans",
+          "foreground": "#111111",
+          "letterSpacing": -0.02
+         },
+         "content": {
+          "text": "Good morning, Alex"
+         }
+        },
+        {
+         "id": "text-date",
+         "type": "text",
+         "name": "Date",
+         "style": {
+          "fontSize": 13,
+          "fontWeight": 400,
+          "foreground": "#6B6B6B"
+         },
+         "content": {
+          "text": "Monday, June 9"
+         }
+        }
+       ]
+      },
+      {
+       "id": "frame-streak-badge",
+       "type": "frame",
+       "name": "Streak Badge",
+       "style": {
+        "display": "flex",
+        "flexDirection": "row",
+        "alignItems": "center",
+        "gap": 5,
+        "padding": {
+         "top": 8,
+         "right": 12,
+         "bottom": 8,
+         "left": 10
+        },
+        "background": "#FFF4E5",
+        "borderRadius": 20,
+        "borderColor": "#F5C97A",
+        "borderWidth": 1
+       },
+       "children": [
+        {
+         "id": "text-flame",
+         "type": "text",
+         "name": "Flame Icon",
+         "style": {
+          "fontSize": 16
+         },
+         "content": {
+          "text": "🔥"
+         }
+        },
+        {
+         "id": "frame-streak-text",
+         "type": "frame",
+         "name": "Streak Text",
+         "style": {
+          "display": "flex",
+          "flexDirection": "column",
+          "gap": 0
+         },
+         "children": [
+          {
+           "id": "text-streak-count",
+           "type": "text",
+           "name": "Streak Count",
+           "style": {
+            "fontSize": 15,
+            "fontWeight": 700,
+            "foreground": "#E09B1A"
+           },
+           "content": {
+            "text": "14 days"
+           }
+          },
+          {
+           "id": "text-streak-label",
+           "type": "text",
+           "name": "Streak Label",
+           "style": {
+            "fontSize": 10,
+            "fontWeight": 500,
+            "foreground": "#A07010",
+            "letterSpacing": 0.04
+           },
+           "content": {
+            "text": "STREAK"
+           }
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "frame-body",
+   "type": "frame",
+   "name": "Body",
+   "style": {
+    "width": "fill",
+    "display": "flex",
+    "flexDirection": "column",
+    "gap": 20,
+    "padding": {
+     "top": 20,
+     "right": 16,
+     "bottom": 100,
+     "left": 16
+    },
+    "flexGrow": 1,
+    "overflow": "hidden"
+   },
+   "children": [
+    {
+     "id": "frame-progress-card",
+     "type": "frame",
+     "name": "Progress Card",
+     "style": {
+      "width": "fill",
+      "display": "flex",
+      "flexDirection": "row",
+      "alignItems": "center",
+      "gap": 16,
+      "padding": {
+       "top": 16,
+       "right": 16,
+       "bottom": 16,
+       "left": 16
+      },
+      "background": "#4B57DB",
+      "borderRadius": 14,
+      "effects": [
+       {
+        "id": "eff-card-shadow",
+        "type": "dropShadow",
+        "enabled": true,
+        "x": 0,
+        "y": 4,
+        "blur": 16,
+        "spread": 0,
+        "color": "rgba(75,87,219,0.25)"
+       }
+      ]
+     },
+     "children": [
+      {
+       "id": "frame-ring-container",
+       "type": "frame",
+       "name": "Progress Ring Container",
+       "style": {
+        "width": 72,
+        "height": 72,
+        "borderRadius": 36,
+        "background": "rgba(255,255,255,0.15)",
+        "display": "flex",
+        "flexDirection": "column",
+        "alignItems": "center",
+        "justifyContent": "center",
+        "borderColor": "rgba(255,255,255,0.3)",
+        "borderWidth": 5
+       },
+       "children": [
+        {
+         "id": "text-ring-pct",
+         "type": "text",
+         "name": "Ring Percentage",
+         "style": {
+          "fontSize": 18,
+          "fontWeight": 700,
+          "foreground": "#FFFFFF",
+          "textAlign": "center"
+         },
+         "content": {
+          "text": "60%"
+         }
+        }
+       ]
+      },
+      {
+       "id": "frame-progress-text",
+       "type": "frame",
+       "name": "Progress Text",
+       "style": {
+        "display": "flex",
+        "flexDirection": "column",
+        "gap": 4,
+        "flexGrow": 1
+       },
+       "children": [
+        {
+         "id": "text-progress-title",
+         "type": "text",
+         "name": "Progress Title",
+         "style": {
+          "fontSize": 16,
+          "fontWeight": 600,
+          "foreground": "#FFFFFF"
+         },
+         "content": {
+          "text": "3 of 5 done"
+         }
+        },
+        {
+         "id": "text-progress-sub",
+         "type": "text",
+         "name": "Progress Subtitle",
+         "style": {
+          "fontSize": 13,
+          "fontWeight": 400,
+          "foreground": "rgba(255,255,255,0.72)"
+         },
+         "content": {
+          "text": "2 habits left for today"
+         }
+        },
+        {
+         "id": "frame-progress-bar-bg",
+         "type": "frame",
+         "name": "Progress Bar BG",
+         "style": {
+          "width": "fill",
+          "height": 6,
+          "borderRadius": 3,
+          "background": "rgba(255,255,255,0.25)"
+         },
+         "children": [
+          {
+           "id": "frame-progress-bar-fill",
+           "type": "frame",
+           "name": "Progress Bar Fill",
+           "style": {
+            "width": 120,
+            "height": 6,
+            "borderRadius": 3,
+            "background": "#FFFFFF"
+           },
+           "children": []
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "id": "frame-habits-section",
+     "type": "frame",
+     "name": "Habits Section",
+     "style": {
+      "width": "fill",
+      "display": "flex",
+      "flexDirection": "column",
+      "gap": 10
+     },
+     "children": [
+      {
+       "id": "frame-habits-header",
+       "type": "frame",
+       "name": "Habits Section Header",
+       "style": {
+        "width": "fill",
+        "display": "flex",
+        "flexDirection": "row",
+        "alignItems": "center",
+        "justifyContent": "space-between"
+       },
+       "children": [
+        {
+         "id": "text-habits-title",
+         "type": "text",
+         "name": "Habits Title",
+         "style": {
+          "fontSize": 14,
+          "fontWeight": 600,
+          "foreground": "#111111",
+          "letterSpacing": 0.04
+         },
+         "content": {
+          "text": "TODAY'S HABITS"
+         }
+        },
+        {
+         "id": "text-habits-count",
+         "type": "text",
+         "name": "Habits Count",
+         "style": {
+          "fontSize": 13,
+          "fontWeight": 400,
+          "foreground": "#6B6B6B"
+         },
+         "content": {
+          "text": "5 habits"
+         }
+        }
+       ]
+      },
+      {
+       "id": "frame-habit-1",
+       "type": "frame",
+       "name": "Habit Row — Completed",
+       "style": {
+        "width": "fill",
+        "display": "flex",
+        "flexDirection": "row",
+        "alignItems": "center",
+        "gap": 12,
+        "padding": {
+         "top": 14,
+         "right": 14,
+         "bottom": 14,
+         "left": 14
+        },
+        "background": "#FFFFFF",
+        "borderRadius": 10,
+        "borderColor": "#E5E5E0",
+        "borderWidth": 1,
+        "effects": [
+         {
+          "id": "eff-h1-shadow",
+          "type": "dropShadow",
+          "enabled": true,
+          "x": 0,
+          "y": 1,
+          "blur": 4,
+          "spread": 0,
+          "color": "rgba(0,0,0,0.05)"
+         }
+        ]
+       },
+       "children": [
+        {
+         "id": "frame-h1-check",
+         "type": "frame",
+         "name": "Check Circle — Done",
+         "style": {
+          "width": 28,
+          "height": 28,
+          "borderRadius": 14,
+          "background": "#2E9A63",
+          "display": "flex",
+          "flexDirection": "column",
+          "alignItems": "center",
+          "justifyContent": "center"
+         },
+         "children": [
+          {
+           "id": "text-h1-checkmark",
+           "type": "text",
+           "name": "Checkmark",
+           "style": {
+            "fontSize": 13,
+            "fontWeight": 700,
+            "foreground": "#FFFFFF"
+           },
+           "content": {
+            "text": "✓"
+           }
+          }
+         ]
+        },
+        {
+         "id": "frame-h1-info",
+         "type": "frame",
+         "name": "Habit Info",
+         "style": {
+          "display": "flex",
+          "flexDirection": "column",
+          "gap": 2,
+          "flexGrow": 1
+         },
+         "children": [
+          {
+           "id": "text-h1-name",
+           "type": "text",
+           "name": "Habit Name",
+           "style": {
+            "fontSize": 15,
+            "fontWeight": 500,
+            "foreground": "#6B6B6B",
+            "opacity": 0.7
+           },
+           "content": {
+            "text": "Morning run"
+           }
+          },
+          {
+           "id": "text-h1-meta",
+           "type": "text",
+           "name": "Habit Meta",
+           "style": {
+            "fontSize": 12,
+            "foreground": "#2E9A63"
+           },
+           "content": {
+            "text": "Done · 7 day streak"
+           }
+          }
+         ]
+        },
+        {
+         "id": "frame-h1-emoji",
+         "type": "frame",
+         "name": "Habit Emoji",
+         "style": {
+          "width": 32,
+          "height": 32,
+          "borderRadius": 8,
+          "background": "#F0FBF5",
+          "display": "flex",
+          "flexDirection": "column",
+          "alignItems": "center",
+          "justifyContent": "center"
+         },
+         "children": [
+          {
+           "id": "text-h1-emoji",
+           "type": "text",
+           "name": "Emoji",
+           "style": {
+            "fontSize": 16
+           },
+           "content": {
+            "text": "🏃"
+           }
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "id": "frame-habit-2",
+       "type": "frame",
+       "name": "Habit Row — Completed",
+       "style": {
+        "width": "fill",
+        "display": "flex",
+        "flexDirection": "row",
+        "alignItems": "center",
+        "gap": 12,
+        "padding": {
+         "top": 14,
+         "right": 14,
+         "bottom": 14,
+         "left": 14
+        },
+        "background": "#FFFFFF",
+        "borderRadius": 10,
+        "borderColor": "#E5E5E0",
+        "borderWidth": 1,
+        "effects": [
+         {
+          "id": "eff-h2-shadow",
+          "type": "dropShadow",
+          "enabled": true,
+          "x": 0,
+          "y": 1,
+          "blur": 4,
+          "spread": 0,
+          "color": "rgba(0,0,0,0.05)"
+         }
+        ]
+       },
+       "children": [
+        {
+         "id": "frame-h2-check",
+         "type": "frame",
+         "name": "Check Circle — Done",
+         "style": {
+          "width": 28,
+          "height": 28,
+          "borderRadius": 14,
+          "background": "#2E9A63",
+          "display": "flex",
+          "flexDirection": "column",
+          "alignItems": "center",
+          "justifyContent": "center"
+         },
+         "children": [
+          {
+           "id": "text-h2-checkmark",
+           "type": "text",
+           "name": "Checkmark",
+           "style": {
+            "fontSize": 13,
+            "fontWeight": 700,
+            "foreground": "#FFFFFF"
+           },
+           "content": {
+            "text": "✓"
+           }
+          }
+         ]
+        },
+        {
+         "id": "frame-h2-info",
+         "type": "frame",
+         "name": "Habit Info",
+         "style": {
+          "display": "flex",
+          "flexDirection": "column",
+          "gap": 2,
+          "flexGrow": 1
+         },
+         "children": [
+          {
+           "id": "text-h2-name",
+           "type": "text",
+           "name": "Habit Name",
+           "style": {
+            "fontSize": 15,
+            "fontWeight": 500,
+            "foreground": "#6B6B6B",
+            "opacity": 0.7
+           },
+           "content": {
+            "text": "Read 20 pages"
+           }
+          },
+          {
+           "id": "text-h2-meta",
+           "type": "text",
+           "name": "Habit Meta",
+           "style": {
+            "fontSize": 12,
+            "foreground": "#2E9A63"
+           },
+           "content": {
+            "text": "Done · 14 day streak"
+           }
+          }
+         ]
+        },
+        {
+         "id": "frame-h2-emoji",
+         "type": "frame",
+         "name": "Habit Emoji",
+         "style": {
+          "width": 32,
+          "height": 32,
+          "borderRadius": 8,
+          "background": "#F0FBF5",
+          "display": "flex",
+          "flexDirection": "column",
+          "alignItems": "center",
+          "justifyContent": "center"
+         },
+         "children": [
+          {
+           "id": "text-h2-emoji",
+           "type": "text",
+           "name": "Emoji",
+           "style": {
+            "fontSize": 16
+           },
+           "content": {
+            "text": "📖"
+           }
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "id": "frame-habit-3",
+       "type": "frame",
+       "name": "Habit Row — Completed",
+       "style": {
+        "width": "fill",
+        "display": "flex",
+        "flexDirection": "row",
+        "alignItems": "center",
+        "gap": 12,
+        "padding": {
+         "top": 14,
+         "right": 14,
+         "bottom": 14,
+         "left": 14
+        },
+        "background": "#FFFFFF",
+        "borderRadius": 10,
+        "borderColor": "#E5E5E0",
+        "borderWidth": 1,
+        "effects": [
+         {
+          "id": "eff-h3-shadow",
+          "type": "dropShadow",
+          "enabled": true,
+          "x": 0,
+          "y": 1,
+          "blur": 4,
+          "spread": 0,
+          "color": "rgba(0,0,0,0.05)"
+         }
+        ]
+       },
+       "children": [
+        {
+         "id": "frame-h3-check",
+         "type": "frame",
+         "name": "Check Circle — Done",
+         "style": {
+          "width": 28,
+          "height": 28,
+          "borderRadius": 14,
+          "background": "#2E9A63",
+          "display": "flex",
+          "flexDirection": "column",
+          "alignItems": "center",
+          "justifyContent": "center"
+         },
+         "children": [
+          {
+           "id": "text-h3-checkmark",
+           "type": "text",
+           "name": "Checkmark",
+           "style": {
+            "fontSize": 13,
+            "fontWeight": 700,
+            "foreground": "#FFFFFF"
+           },
+           "content": {
+            "text": "✓"
+           }
+          }
+         ]
+        },
+        {
+         "id": "frame-h3-info",
+         "type": "frame",
+         "name": "Habit Info",
+         "style": {
+          "display": "flex",
+          "flexDirection": "column",
+          "gap": 2,
+          "flexGrow": 1
+         },
+         "children": [
+          {
+           "id": "text-h3-name",
+           "type": "text",
+           "name": "Habit Name",
+           "style": {
+            "fontSize": 15,
+            "fontWeight": 500,
+            "foreground": "#6B6B6B",
+            "opacity": 0.7
+           },
+           "content": {
+            "text": "Drink 2L water"
+           }
+          },
+          {
+           "id": "text-h3-meta",
+           "type": "text",
+           "name": "Habit Meta",
+           "style": {
+            "fontSize": 12,
+            "foreground": "#2E9A63"
+           },
+           "content": {
+            "text": "Done · 5 day streak"
+           }
+          }
+         ]
+        },
+        {
+         "id": "frame-h3-emoji",
+         "type": "frame",
+         "name": "Habit Emoji",
+         "style": {
+          "width": 32,
+          "height": 32,
+          "borderRadius": 8,
+          "background": "#F0FBF5",
+          "display": "flex",
+          "flexDirection": "column",
+          "alignItems": "center",
+          "justifyContent": "center"
+         },
+         "children": [
+          {
+           "id": "text-h3-emoji",
+           "type": "text",
+           "name": "Emoji",
+           "style": {
+            "fontSize": 16
+           },
+           "content": {
+            "text": "💧"
+           }
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "id": "frame-habit-4",
+       "type": "frame",
+       "name": "Habit Row — Pending",
+       "style": {
+        "width": "fill",
+        "display": "flex",
+        "flexDirection": "row",
+        "alignItems": "center",
+        "gap": 12,
+        "padding": {
+         "top": 14,
+         "right": 14,
+         "bottom": 14,
+         "left": 14
+        },
+        "background": "#FFFFFF",
+        "borderRadius": 10,
+        "borderColor": "#4B57DB",
+        "borderWidth": 1.5,
+        "effects": [
+         {
+          "id": "eff-h4-shadow",
+          "type": "dropShadow",
+          "enabled": true,
+          "x": 0,
+          "y": 2,
+          "blur": 8,
+          "spread": 0,
+          "color": "rgba(75,87,219,0.10)"
+         }
+        ]
+       },
+       "children": [
+        {
+         "id": "frame-h4-check",
+         "type": "frame",
+         "name": "Check Circle — Pending",
+         "style": {
+          "width": 28,
+          "height": 28,
+          "borderRadius": 14,
+          "background": "#FFFFFF",
+          "borderColor": "#4B57DB",
+          "borderWidth": 2
+         },
+         "children": []
+        },
+        {
+         "id": "frame-h4-info",
+         "type": "frame",
+         "name": "Habit Info",
+         "style": {
+          "display": "flex",
+          "flexDirection": "column",
+          "gap": 2,
+          "flexGrow": 1
+         },
+         "children": [
+          {
+           "id": "text-h4-name",
+           "type": "text",
+           "name": "Habit Name",
+           "style": {
+            "fontSize": 15,
+            "fontWeight": 600,
+            "foreground": "#111111"
+           },
+           "content": {
+            "text": "Meditate 10 min"
+           }
+          },
+          {
+           "id": "text-h4-meta",
+           "type": "text",
+           "name": "Habit Meta",
+           "style": {
+            "fontSize": 12,
+            "foreground": "#6B6B6B"
+           },
+           "content": {
+            "text": "Pending · 3 day streak"
+           }
+          }
+         ]
+        },
+        {
+         "id": "frame-h4-emoji",
+         "type": "frame",
+         "name": "Habit Emoji",
+         "style": {
+          "width": 32,
+          "height": 32,
+          "borderRadius": 8,
+          "background": "#EEEFFE",
+          "display": "flex",
+          "flexDirection": "column",
+          "alignItems": "center",
+          "justifyContent": "center"
+         },
+         "children": [
+          {
+           "id": "text-h4-emoji",
+           "type": "text",
+           "name": "Emoji",
+           "style": {
+            "fontSize": 16
+           },
+           "content": {
+            "text": "🧘"
+           }
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "id": "frame-habit-5",
+       "type": "frame",
+       "name": "Habit Row — Pending",
+       "style": {
+        "width": "fill",
+        "display": "flex",
+        "flexDirection": "row",
+        "alignItems": "center",
+        "gap": 12,
+        "padding": {
+         "top": 14,
+         "right": 14,
+         "bottom": 14,
+         "left": 14
+        },
+        "background": "#FFFFFF",
+        "borderRadius": 10,
+        "borderColor": "#E5E5E0",
+        "borderWidth": 1,
+        "effects": [
+         {
+          "id": "eff-h5-shadow",
+          "type": "dropShadow",
+          "enabled": true,
+          "x": 0,
+          "y": 1,
+          "blur": 4,
+          "spread": 0,
+          "color": "rgba(0,0,0,0.05)"
+         }
+        ]
+       },
+       "children": [
+        {
+         "id": "frame-h5-check",
+         "type": "frame",
+         "name": "Check Circle — Pending",
+         "style": {
+          "width": 28,
+          "height": 28,
+          "borderRadius": 14,
+          "background": "#FFFFFF",
+          "borderColor": "#CBCBC5",
+          "borderWidth": 2
+         },
+         "children": []
+        },
+        {
+         "id": "frame-h5-info",
+         "type": "frame",
+         "name": "Habit Info",
+         "style": {
+          "display": "flex",
+          "flexDirection": "column",
+          "gap": 2,
+          "flexGrow": 1
+         },
+         "children": [
+          {
+           "id": "text-h5-name",
+           "type": "text",
+           "name": "Habit Name",
+           "style": {
+            "fontSize": 15,
+            "fontWeight": 600,
+            "foreground": "#111111"
+           },
+           "content": {
+            "text": "No-phone after 9pm"
+           }
+          },
+          {
+           "id": "text-h5-meta",
+           "type": "text",
+           "name": "Habit Meta",
+           "style": {
+            "fontSize": 12,
+            "foreground": "#6B6B6B"
+           },
+           "content": {
+            "text": "Pending · 9 day streak"
+           }
+          }
+         ]
+        },
+        {
+         "id": "frame-h5-emoji",
+         "type": "frame",
+         "name": "Habit Emoji",
+         "style": {
+          "width": 32,
+          "height": 32,
+          "borderRadius": 8,
+          "background": "#F5F5F3",
+          "display": "flex",
+          "flexDirection": "column",
+          "alignItems": "center",
+          "justifyContent": "center"
+         },
+         "children": [
+          {
+           "id": "text-h5-emoji",
+           "type": "text",
+           "name": "Emoji",
+           "style": {
+            "fontSize": 16
+           },
+           "content": {
+            "text": "🌙"
+           }
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "id": "frame-weekly-card",
+     "type": "frame",
+     "name": "Weekly Summary Card",
+     "style": {
+      "width": "fill",
+      "display": "flex",
+      "flexDirection": "column",
+      "gap": 12,
+      "padding": {
+       "top": 16,
+       "right": 16,
+       "bottom": 16,
+       "left": 16
+      },
+      "background": "#FFFFFF",
+      "borderRadius": 12,
+      "borderColor": "#E5E5E0",
+      "borderWidth": 1,
+      "effects": [
+       {
+        "id": "eff-weekly-shadow",
+        "type": "dropShadow",
+        "enabled": true,
+        "x": 0,
+        "y": 2,
+        "blur": 8,
+        "spread": 0,
+        "color": "rgba(0,0,0,0.06)"
+       }
+      ]
+     },
+     "children": [
+      {
+       "id": "frame-weekly-header",
+       "type": "frame",
+       "name": "Weekly Header",
+       "style": {
+        "width": "fill",
+        "display": "flex",
+        "flexDirection": "row",
+        "alignItems": "center",
+        "justifyContent": "space-between"
+       },
+       "children": [
+        {
+         "id": "text-weekly-title",
+         "type": "text",
+         "name": "Weekly Title",
+         "style": {
+          "fontSize": 14,
+          "fontWeight": 600,
+          "foreground": "#111111"
+         },
+         "content": {
+          "text": "This Week"
+         }
+        },
+        {
+         "id": "button-weekly-detail",
+         "type": "button",
+         "name": "See All Button",
+         "style": {
+          "fontSize": 13,
+          "fontWeight": 500,
+          "foreground": "#4B57DB",
+          "background": "transparent"
+         },
+         "content": {
+          "text": "See all →",
+          "href": "/weekly-summary"
+         }
+        }
+       ]
+      },
+      {
+       "id": "frame-day-bars",
+       "type": "frame",
+       "name": "Day Bars",
+       "style": {
+        "width": "fill",
+        "display": "flex",
+        "flexDirection": "row",
+        "alignItems": "flex-end",
+        "justifyContent": "space-between",
+        "gap": 6,
+        "height": 64
+       },
+       "children": [
+        {
+         "id": "frame-day-mon",
+         "type": "frame",
+         "name": "Day Mon",
+         "style": {
+          "display": "flex",
+          "flexDirection": "column",
+          "alignItems": "center",
+          "gap": 4,
+          "flexGrow": 1
+         },
+         "children": [
+          {
+           "id": "frame-bar-mon",
+           "type": "frame",
+           "name": "Bar Mon",
+           "style": {
+            "width": "fill",
+            "height": 48,
+            "borderRadius": 4,
+            "background": "#4B57DB"
+           },
+           "children": []
+          },
+          {
+           "id": "text-day-mon",
+           "type": "text",
+           "name": "Day Label Mon",
+           "style": {
+            "fontSize": 10,
+            "foreground": "#111111",
+            "fontWeight": 600,
+            "textAlign": "center"
+           },
+           "content": {
+            "text": "M"
+           }
+          }
+         ]
+        },
+        {
+         "id": "frame-day-tue",
+         "type": "frame",
+         "name": "Day Tue",
+         "style": {
+          "display": "flex",
+          "flexDirection": "column",
+          "alignItems": "center",
+          "gap": 4,
+          "flexGrow": 1
+         },
+         "children": [
+          {
+           "id": "frame-bar-tue",
+           "type": "frame",
+           "name": "Bar Tue",
+           "style": {
+            "width": "fill",
+            "height": 38,
+            "borderRadius": 4,
+            "background": "#4B57DB"
+           },
+           "children": []
+          },
+          {
+           "id": "text-day-tue",
+           "type": "text",
+           "name": "Day Label Tue",
+           "style": {
+            "fontSize": 10,
+            "foreground": "#111111",
+            "fontWeight": 600,
+            "textAlign": "center"
+           },
+           "content": {
+            "text": "T"
+           }
+          }
+         ]
+        },
+        {
+         "id": "frame-day-wed",
+         "type": "frame",
+         "name": "Day Wed",
+         "style": {
+          "display": "flex",
+          "flexDirection": "column",
+          "alignItems": "center",
+          "gap": 4,
+          "flexGrow": 1
+         },
+         "children": [
+          {
+           "id": "frame-bar-wed",
+           "type": "frame",
+           "name": "Bar Wed",
+           "style": {
+            "width": "fill",
+            "height": 48,
+            "borderRadius": 4,
+            "background": "#4B57DB"
+           },
+           "children": []
+          },
+          {
+           "id": "text-day-wed",
+           "type": "text",
+           "name": "Day Label Wed",
+           "style": {
+            "fontSize": 10,
+            "foreground": "#111111",
+            "fontWeight": 600,
+            "textAlign": "center"
+           },
+           "content": {
+            "text": "W"
+           }
+          }
+         ]
+        },
+        {
+         "id": "frame-day-thu",
+         "type": "frame",
+         "name": "Day Thu",
+         "style": {
+          "display": "flex",
+          "flexDirection": "column",
+          "alignItems": "center",
+          "gap": 4,
+          "flexGrow": 1
+         },
+         "children": [
+          {
+           "id": "frame-bar-thu",
+           "type": "frame",
+           "name": "Bar Thu",
+           "style": {
+            "width": "fill",
+            "height": 28,
+            "borderRadius": 4,
+            "background": "#4B57DB"
+           },
+           "children": []
+          },
+          {
+           "id": "text-day-thu",
+           "type": "text",
+           "name": "Day Label Thu",
+           "style": {
+            "fontSize": 10,
+            "foreground": "#111111",
+            "fontWeight": 600,
+            "textAlign": "center"
+           },
+           "content": {
+            "text": "T"
+           }
+          }
+         ]
+        },
+        {
+         "id": "frame-day-fri",
+         "type": "frame",
+         "name": "Day Fri",
+         "style": {
+          "display": "flex",
+          "flexDirection": "column",
+          "alignItems": "center",
+          "gap": 4,
+          "flexGrow": 1
+         },
+         "children": [
+          {
+           "id": "frame-bar-fri",
+           "type": "frame",
+           "name": "Bar Fri",
+           "style": {
+            "width": "fill",
+            "height": 48,
+            "borderRadius": 4,
+            "background": "#4B57DB"
+           },
+           "children": []
+          },
+          {
+           "id": "text-day-fri",
+           "type": "text",
+           "name": "Day Label Fri",
+           "style": {
+            "fontSize": 10,
+            "foreground": "#111111",
+            "fontWeight": 600,
+            "textAlign": "center"
+           },
+           "content": {
+            "text": "F"
+           }
+          }
+         ]
+        },
+        {
+         "id": "frame-day-sat",
+         "type": "frame",
+         "name": "Day Sat",
+         "style": {
+          "display": "flex",
+          "flexDirection": "column",
+          "alignItems": "center",
+          "gap": 4,
+          "flexGrow": 1
+         },
+         "children": [
+          {
+           "id": "frame-bar-sat",
+           "type": "frame",
+           "name": "Bar Sat",
+           "style": {
+            "width": "fill",
+            "height": 38,
+            "borderRadius": 4,
+            "background": "#4B57DB",
+            "opacity": 0.4
+           },
+           "children": []
+          },
+          {
+           "id": "text-day-sat",
+           "type": "text",
+           "name": "Day Label Sat",
+           "style": {
+            "fontSize": 10,
+            "foreground": "#6B6B6B",
+            "fontWeight": 500,
+            "textAlign": "center"
+           },
+           "content": {
+            "text": "S"
+           }
+          }
+         ]
+        },
+        {
+         "id": "frame-day-sun",
+         "type": "frame",
+         "name": "Day Sun — Today",
+         "style": {
+          "display": "flex",
+          "flexDirection": "column",
+          "alignItems": "center",
+          "gap": 4,
+          "flexGrow": 1
+         },
+         "children": [
+          {
+           "id": "frame-bar-sun",
+           "type": "frame",
+           "name": "Bar Sun",
+           "style": {
+            "width": "fill",
+            "height": 29,
+            "borderRadius": 4,
+            "background": "#E09B1A"
+           },
+           "children": []
+          },
+          {
+           "id": "text-day-sun",
+           "type": "text",
+           "name": "Day Label Sun",
+           "style": {
+            "fontSize": 10,
+            "foreground": "#E09B1A",
+            "fontWeight": 700,
+            "textAlign": "center"
+           },
+           "content": {
+            "text": "S"
+           }
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "id": "frame-weekly-stats",
+       "type": "frame",
+       "name": "Weekly Stats Row",
+       "style": {
+        "width": "fill",
+        "display": "flex",
+        "flexDirection": "row",
+        "gap": 0,
+        "borderColor": "#F0F0EC",
+        "borderWidth": 1,
+        "borderRadius": 8,
+        "overflow": "hidden"
+       },
+       "children": [
+        {
+         "id": "frame-stat-1",
+         "type": "frame",
+         "name": "Stat Completion",
+         "style": {
+          "display": "flex",
+          "flexDirection": "column",
+          "alignItems": "center",
+          "gap": 2,
+          "padding": {
+           "top": 10,
+           "right": 12,
+           "bottom": 10,
+           "left": 12
+          },
+          "flexGrow": 1,
+          "background": "#F5F5F3"
+         },
+         "children": [
+          {
+           "id": "text-stat1-val",
+           "type": "text",
+           "name": "Stat Value",
+           "style": {
+            "fontSize": 16,
+            "fontWeight": 700,
+            "foreground": "#111111",
+            "textAlign": "center"
+           },
+           "content": {
+            "text": "82%"
+           }
+          },
+          {
+           "id": "text-stat1-label",
+           "type": "text",
+           "name": "Stat Label",
+           "style": {
+            "fontSize": 11,
+            "foreground": "#6B6B6B",
+            "textAlign": "center"
+           },
+           "content": {
+            "text": "Completion"
+           }
+          }
+         ]
+        },
+        {
+         "id": "divider-stat",
+         "type": "divider",
+         "name": "Stat Divider",
+         "style": {
+          "width": 1,
+          "background": "#E5E5E0"
+         }
+        },
+        {
+         "id": "frame-stat-2",
+         "type": "frame",
+         "name": "Stat Best Day",
+         "style": {
+          "display": "flex",
+          "flexDirection": "column",
+          "alignItems": "center",
+          "gap": 2,
+          "padding": {
+           "top": 10,
+           "right": 12,
+           "bottom": 10,
+           "left": 12
+          },
+          "flexGrow": 1,
+          "background": "#F5F5F3"
+         },
+         "children": [
+          {
+           "id": "text-stat2-val",
+           "type": "text",
+           "name": "Stat Value",
+           "style": {
+            "fontSize": 16,
+            "fontWeight": 700,
+            "foreground": "#111111",
+            "textAlign": "center"
+           },
+           "content": {
+            "text": "Mon"
+           }
+          },
+          {
+           "id": "text-stat2-label",
+           "type": "text",
+           "name": "Stat Label",
+           "style": {
+            "fontSize": 11,
+            "foreground": "#6B6B6B",
+            "textAlign": "center"
+           },
+           "content": {
+            "text": "Best Day"
+           }
+          }
+         ]
+        },
+        {
+         "id": "divider-stat-2",
+         "type": "divider",
+         "name": "Stat Divider 2",
+         "style": {
+          "width": 1,
+          "background": "#E5E5E0"
+         }
+        },
+        {
+         "id": "frame-stat-3",
+         "type": "frame",
+         "name": "Stat Perfect Days",
+         "style": {
+          "display": "flex",
+          "flexDirection": "column",
+          "alignItems": "center",
+          "gap": 2,
+          "padding": {
+           "top": 10,
+           "right": 12,
+           "bottom": 10,
+           "left": 12
+          },
+          "flexGrow": 1,
+          "background": "#F5F5F3"
+         },
+         "children": [
+          {
+           "id": "text-stat3-val",
+           "type": "text",
+           "name": "Stat Value",
+           "style": {
+            "fontSize": 16,
+            "fontWeight": 700,
+            "foreground": "#111111",
+            "textAlign": "center"
+           },
+           "content": {
+            "text": "3"
+           }
+          },
+          {
+           "id": "text-stat3-label",
+           "type": "text",
+           "name": "Stat Label",
+           "style": {
+            "fontSize": 11,
+            "foreground": "#6B6B6B",
+            "textAlign": "center"
+           },
+           "content": {
+            "text": "Perfect Days"
+           }
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "frame-fab",
+   "type": "frame",
+   "name": "FAB Add Habit",
+   "style": {
+    "position": "absolute",
+    "width": 52,
+    "height": 52,
+    "borderRadius": 26,
+    "background": "#4B57DB",
+    "display": "flex",
+    "flexDirection": "column",
+    "alignItems": "center",
+    "justifyContent": "center",
+    "effects": [
+     {
+      "id": "eff-fab-shadow",
+      "type": "dropShadow",
+      "enabled": true,
+      "x": 0,
+      "y": 4,
+      "blur": 16,
+      "spread": 0,
+      "color": "rgba(75,87,219,0.40)"
+     }
+    ]
+   },
+   "children": [
+    {
+     "id": "text-fab-icon",
+     "type": "text",
+     "name": "FAB Plus Icon",
+     "style": {
+      "fontSize": 24,
+      "fontWeight": 300,
+      "foreground": "#FFFFFF",
+      "textAlign": "center"
+     },
+     "content": {
+      "text": "+"
+     }
+    }
+   ]
+  },
+  {
+   "id": "frame-tabbar",
+   "type": "frame",
+   "name": "Tab Bar",
+   "style": {
+    "width": "fill",
+    "height": 56,
+    "display": "flex",
+    "flexDirection": "row",
+    "justifyContent": "space-around",
+    "alignItems": "center",
+    "padding": {
+     "top": 0,
+     "right": 0,
+     "bottom": 0,
+     "left": 0
+    },
+    "background": "#FFFFFF",
+    "borderColor": "#E5E5E0",
+    "borderWidth": 1
+   },
+   "children": [
+    {
+     "id": "frame-tab-today",
+     "type": "frame",
+     "name": "Tab Today — Active",
+     "style": {
+      "display": "flex",
+      "flexDirection": "column",
+      "alignItems": "center",
+      "gap": 3,
+      "padding": {
+       "top": 8,
+       "right": 16,
+       "bottom": 8,
+       "left": 16
+      }
+     },
+     "children": [
+      {
+       "id": "frame-tab-today-icon",
+       "type": "frame",
+       "name": "Tab Icon Today",
+       "style": {
+        "width": 24,
+        "height": 24,
+        "borderRadius": 6,
+        "background": "#4B57DB",
+        "display": "flex",
+        "flexDirection": "column",
+        "alignItems": "center",
+        "justifyContent": "center"
+       },
+       "children": [
+        {
+         "id": "text-tab-today-icon",
+         "type": "text",
+         "name": "Icon Glyph",
+         "style": {
+          "fontSize": 12,
+          "foreground": "#FFFFFF"
+         },
+         "content": {
+          "text": "✓"
+         }
+        }
+       ]
+      },
+      {
+       "id": "text-tab-today-label",
+       "type": "text",
+       "name": "Tab Label Today",
+       "style": {
+        "fontSize": 10,
+        "fontWeight": 600,
+        "foreground": "#4B57DB"
+       },
+       "content": {
+        "text": "Today"
+       }
+      }
+     ]
+    },
+    {
+     "id": "frame-tab-weekly",
+     "type": "frame",
+     "name": "Tab Weekly",
+     "style": {
+      "display": "flex",
+      "flexDirection": "column",
+      "alignItems": "center",
+      "gap": 3,
+      "padding": {
+       "top": 8,
+       "right": 16,
+       "bottom": 8,
+       "left": 16
+      }
+     },
+     "children": [
+      {
+       "id": "frame-tab-weekly-icon",
+       "type": "frame",
+       "name": "Tab Icon Weekly",
+       "style": {
+        "width": 24,
+        "height": 24,
+        "borderRadius": 6,
+        "background": "#F0F0EC"
+       },
+       "children": []
+      },
+      {
+       "id": "text-tab-weekly-label",
+       "type": "text",
+       "name": "Tab Label Weekly",
+       "style": {
+        "fontSize": 10,
+        "fontWeight": 500,
+        "foreground": "#6B6B6B"
+       },
+       "content": {
+        "text": "Weekly"
+       }
+      }
+     ]
+    },
+    {
+     "id": "frame-tab-habits",
+     "type": "frame",
+     "name": "Tab Habits",
+     "style": {
+      "display": "flex",
+      "flexDirection": "column",
+      "alignItems": "center",
+      "gap": 3,
+      "padding": {
+       "top": 8,
+       "right": 16,
+       "bottom": 8,
+       "left": 16
+      }
+     },
+     "children": [
+      {
+       "id": "frame-tab-habits-icon",
+       "type": "frame",
+       "name": "Tab Icon Habits",
+       "style": {
+        "width": 24,
+        "height": 24,
+        "borderRadius": 6,
+        "background": "#F0F0EC"
+       },
+       "children": []
+      },
+      {
+       "id": "text-tab-habits-label",
+       "type": "text",
+       "name": "Tab Label Habits",
+       "style": {
+        "fontSize": 10,
+        "fontWeight": 500,
+        "foreground": "#6B6B6B"
+       },
+       "content": {
+        "text": "Habits"
+       }
+      }
+     ]
+    },
+    {
+     "id": "frame-tab-settings",
+     "type": "frame",
+     "name": "Tab Settings",
+     "style": {
+      "display": "flex",
+      "flexDirection": "column",
+      "alignItems": "center",
+      "gap": 3,
+      "padding": {
+       "top": 8,
+       "right": 16,
+       "bottom": 8,
+       "left": 16
+      }
+     },
+     "children": [
+      {
+       "id": "frame-tab-settings-icon",
+       "type": "frame",
+       "name": "Tab Icon Settings",
+       "style": {
+        "width": 24,
+        "height": 24,
+        "borderRadius": 6,
+        "background": "#F0F0EC"
+       },
+       "children": []
+      },
+      {
+       "id": "text-tab-settings-label",
+       "type": "text",
+       "name": "Tab Label Settings",
+       "style": {
+        "fontSize": 10,
+        "fontWeight": 500,
+        "foreground": "#6B6B6B"
+       },
+       "content": {
+        "text": "Settings"
+       }
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

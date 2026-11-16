@@ -7,6 +7,7 @@ import type { Id } from "@/convex/_generated/dataModel";
 import { api } from "@/convex/_generated/api";
 import { isConvexConfigured } from "@/lib/convex/is-configured";
 import { createAgentConvexClient, type AgentConvexAuth } from "@/lib/agent/convex-agent-client";
+import { stepsWithTokenClaimed } from "./continuation-token";
 
 export type RunKind = "screen" | "screen-set" | "section" | "restyle" | "stress-test" | "benchmark";
 export type RunStatus = "queued" | "running" | "complete" | "partial" | "failed";
@@ -63,6 +64,12 @@ export interface RunStore {
   }): Promise<string>;
   update(runId: string, patch: RunPatch): Promise<void>;
   get(runId: string): Promise<RunRecord | null>;
+  /**
+   * Consume the run's continuation token in one atomic check-and-write: true for the one caller
+   * that claims it, false when the run is not waiting on that token (already claimed, or stale).
+   * The server's own hand-off and the editor's pickup can present the same token at once.
+   */
+  claimContinuation(runId: string, token: string): Promise<boolean>;
 }
 
 export type RunProgress = (step: string, detail?: string) => Promise<void>;
@@ -112,6 +119,11 @@ export function createConvexRunStore(auth: AgentConvexAuth): RunStore {
     get: (runId) =>
       withClient((client) =>
         client.query(api.generationRuns.get, { runId: runId as Id<"generationRuns">, ...accessArgs(auth) }),
+      ),
+    // One Convex mutation, so one transaction: concurrent claims of a token serialize.
+    claimContinuation: (runId, token) =>
+      withClient((client) =>
+        client.mutation(api.generationRuns.claimContinuation, { runId: runId as Id<"generationRuns">, token, ...accessArgs(auth) }),
       ),
   };
 }
@@ -186,6 +198,16 @@ export function createMemoryRunStore(runs: Map<string, RunRecord> = memoryRuns):
     },
     async get(runId) {
       return runs.get(runId) ?? null;
+    },
+    // No await between the read and the write: atomic within this process.
+    async claimContinuation(runId, token) {
+      const run = runs.get(runId);
+      if (!run) throw new Error("RUN_NOT_FOUND");
+      const time = Date.now();
+      const steps = stepsWithTokenClaimed(run, token, time);
+      if (!steps) return false;
+      runs.set(runId, { ...run, steps, updatedAt: time });
+      return true;
     },
   };
 }

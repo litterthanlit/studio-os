@@ -213,7 +213,7 @@ async function testContinuationCompletes() {
   assert.deepEqual(calls.filter((c) => c !== "other"), ["plan", "screen:Cart:1", "screen:Shipping:1", "screen:Shipping:2:retry-note", "screen:Payment:1"], "the empty Shipping screen is retried once, with the reason");
   const result = JSON.parse((run.result as any).json);
   assert.deepEqual(result.variants.map((v: any) => v.id), ["cart", "shipping", "payment"], "screens come back in plan order");
-  for (const variant of result.variants) assert.equal(emptyBodyReason(variant.pageTree), null, `${variant.id} has a body`);
+  for (const variant of result.variants) assert.equal(emptyBodyReason(variant.pageTree, "screen"), null, `${variant.id} has a body`);
   console.log(`[proof] 1-3. ${invocations.length} invocations (${invocations.map((i) => i.screens).join("/")} screens each); empty Shipping retried; duplicate token refused`);
 }
 
@@ -254,11 +254,12 @@ async function testWithoutContinuation() {
 
 async function testVerifyRejectsEmptyBody() {
   const empty = screenTree("Checkout", false);
-  assert.match(emptyBodyReason(empty) ?? "", /body is empty/);
-  assert.equal(emptyBodyReason(screenTree("Checkout", true)), null);
+  assert.match(emptyBodyReason(empty, "screen") ?? "", /body is empty/);
+  assert.match(emptyBodyReason(empty, "page") ?? "", /body is empty/, "a header over nothing is empty under either rule");
+  assert.equal(emptyBodyReason(screenTree("Checkout", true), "screen"), null);
   const scan = runChecks({ tree: empty, breakpoint: "desktop" }, ["empty-body"]);
   assert.equal(scan.counts.error, 1, "the scan reports the empty body as an error");
-  assert.equal(emptyBodyReason({ ...empty, name: "Navigation Settings" }), emptyBodyReason(empty), "the root's own name never counts as shell");
+  assert.equal(emptyBodyReason({ ...empty, name: "Navigation Settings" }, "screen"), emptyBodyReason(empty, "screen"), "the root's own name never counts as shell");
 
   const store = createMemoryRunStore(new Map());
   const deps = createEngineDeps({
@@ -330,7 +331,7 @@ async function testSinglePageBaseRetry() {
   singlePageReplies = [JSON.stringify(headerOnly), JSON.stringify(screenTree("Checkout", true))];
   const second = await generateV6DesignVariants({ prompt: "A checkout page for a coffee shop", tokens: defaultDesignTokens(), siteName: "Grounds", referenceUrls: [], fidelityMode: "balanced", deadlineAtMs: Date.now() + 270_000 } as any);
   singlePageReplies = null;
-  assert.ok(second.ok && second.variants?.[0]?.pageTree && !emptyBodyReason(second.variants[0].pageTree), "a header-only page is retried and the retry ships");
+  assert.ok(second.ok && second.variants?.[0]?.pageTree && !emptyBodyReason(second.variants[0].pageTree, "page"), "a header-only page is retried and the retry ships");
   assert.ok(calls.filter((c) => c === "single-page").length >= 2);
   assert.ok(singlePageRetryNotes.some((note) => /rejected: Empty body/.test(note)), "the retry says why");
   console.log("[proof] 8b. single page: a header-over-empty-body answer (CC-1) is retried with the reason");
@@ -346,7 +347,8 @@ async function testSinglePageBaseRetry() {
       { id: "progress-cc1", type: "frame", name: "Progress Bar", children: [step(1, "Cart"), step(2, "Shipping"), step(3, "Payment")] },
     ],
   } as unknown as DesignNode;
-  assert.ok(emptyBodyReason(progressOnly), "a header over a progress bar is an empty body");
+  assert.ok(emptyBodyReason(progressOnly, "page"), "a header over a progress bar is an empty body, even as a single page");
+  assert.ok(emptyBodyReason(progressOnly, "screen"), "a header over a progress bar is an empty screen");
 
   // A first answer cut at the token cap is retried compact, even when what it finished has a body.
   reset({});
@@ -365,6 +367,101 @@ async function testSinglePageBaseRetry() {
   const kept = fourth.ok ? (fourth.variants?.[0]?.pageTree as DesignNode | undefined) : undefined;
   assert.ok(kept && JSON.stringify(kept).includes("Order Summary"), `a failed retry keeps the recovered sections (${fourth.ok ? "" : fourth.v6Failure?.message})`);
   console.log("[proof] 8c. single page: a progress-bar-only page (CC-1) is empty; a cut-off answer is retried compact, its sections kept if the retry fails");
+}
+
+/** A page with a shell around it: `body` is what the page shows outside the header. */
+function shellPage(name: string, shell: DesignNode, body: DesignNode[]): DesignNode {
+  return {
+    id: `root-${name}`,
+    type: "frame",
+    name: `${name} Page`,
+    style: { display: "flex", flexDirection: "column", width: 1440, minHeight: 900, background: "#FAFAF8" },
+    children: [shell, { id: `main-${name}`, type: "frame", name: "Main", style: { display: "flex", flexDirection: "column", gap: 16 }, children: body }],
+  };
+}
+
+const text = (id: string, value: string, fontSize = 16): DesignNode => ({ id, type: "text", name: id, style: { fontSize }, content: { text: value } });
+const field = (id: string, label: string): DesignNode => ({ id, type: "frame", name: `${label} Field`, style: { display: "flex", flexDirection: "column", gap: 4 }, children: [text(`${id}-label`, label, 14), { id: `${id}-box`, type: "frame", name: "Input", style: { height: 40, borderWidth: 1, borderColor: "#E5E5E0" } }] });
+const navBar = (): DesignNode => ({ id: "nav", type: "frame", name: "Nav", style: { display: "flex" }, children: [text("brand", "Lumen"), text("nav-about", "About")] });
+
+/** Sparse single pages are valid pages (review of PR 42: a 404 and a coming-soon page failed generation). */
+const SPARSE_PAGES: Record<string, DesignNode> = {
+  "404": shellPage("NotFound", header(), [text("nf-title", "Page not found", 48), { id: "nf-home", type: "button", name: "Go home", style: { background: "#1A1A1A", foreground: "#FFFFFF" }, content: { text: "Go home" } }]),
+  "coming-soon": shellPage("ComingSoon", navBar(), [text("cs-title", "Something new is brewing", 56), text("cs-sub", "We open this spring.")]),
+  "sign-in": shellPage("SignIn", header(), [field("email", "Email"), field("password", "Password"), { id: "si-submit", type: "button", name: "Sign in", style: { background: "#1A1A1A", foreground: "#FFFFFF" }, content: { text: "Sign in" } }]),
+};
+
+async function testSparsePages() {
+  const { generateV6DesignVariants } = await import("../lib/canvas/generate-design-core");
+  const { defaultDesignTokens } = await import("../lib/agent/default-design-tokens");
+  const generate = (prompt: string) => generateV6DesignVariants({ prompt, tokens: defaultDesignTokens(), siteName: "Lumen", referenceUrls: [], fidelityMode: "balanced", deadlineAtMs: Date.now() + 270_000 } as any);
+
+  for (const [name, page] of Object.entries(SPARSE_PAGES)) {
+    assert.equal(emptyBodyReason(page, "page"), null, `${name}: a valid single page`);
+    const scan = runChecks({ tree: page, breakpoint: "desktop" }, ["empty-body"]);
+    assert.equal(scan.counts.error, 0, `${name}: no error in the verification strip (${scan.issues.map((i) => i.message).join("; ")})`);
+
+    reset({});
+    const notesBefore = singlePageRetryNotes.length;
+    singlePageReplies = [JSON.stringify(page)];
+    const result = await generate(`A ${name} page for a small studio`);
+    singlePageReplies = null;
+    assert.ok(result.ok && result.variants?.[0]?.pageTree, `${name}: generation ships (${result.ok ? "" : result.v6Failure?.message})`);
+    assert.notEqual((result as any).v6Debug?.baseRetried, true, `${name}: the first answer is kept, not retried`);
+    assert.equal(singlePageRetryNotes.length, notesBefore, `${name}: no retry note`);
+
+    const store = createMemoryRunStore(new Map());
+    const deps = createEngineDeps({
+      auth: {},
+      projectId: input.projectId,
+      store,
+      overrides: { ...overrides(), generateScreen: async () => ({ ok: true, siteName: "Lumen", generationResult: "v6", v6Debug: {} as any, variants: [{ id: "base", name: "Base", description: "", strategy: "safe", pageTree: page } as any] }) },
+    });
+    const pageInput: EngineInput = { ...input, mode: "screen" };
+    const runId = await store.create({ projectId: input.projectId, kind: "screen", input: pageInput as any, stepKeys: [...ENGINE_STEPS] });
+    const outcome = await executePipeline({ runId, input: pageInput, deps });
+    assert.equal(outcome.status, "complete", `${name}: the engine's verify step passes it (${outcome.error ?? ""})`);
+    const strip = scan.issues.map((i) => `${i.severity}: ${i.message}`).join("; ") || "no issue";
+    console.log(`[proof] 9. ${name}: ships as a single page on the first answer; strip: ${strip}`);
+  }
+  // The same sparse body is not enough for a screen in a set (the screen rule).
+  assert.ok(emptyBodyReason(SPARSE_PAGES["404"]!, "screen"), "a 404-sized body is still empty for a screen in a set");
+
+  // A single page that is only a header is still rejected and retried with the reason.
+  const headerOnly = shellPage("HeaderOnly", header(), []);
+  assert.match(emptyBodyReason(headerOnly, "page") ?? "", /body is empty \(0 content nodes/);
+  assert.equal(runChecks({ tree: headerOnly, breakpoint: "desktop" }, ["empty-body"]).counts.error, 1, "a header over nothing is an error in the strip");
+
+  // An answer cut at the token cap is held to the screen rule. Cut after the header: chrome only.
+  const warnings: string[] = [];
+  const realWarn = console.warn;
+  console.warn = (...args: unknown[]) => {
+    warnings.push(args.map(String).join(" "));
+    realWarn(...args);
+  };
+  const full = JSON.stringify(screenTree("Checkout", true));
+  const cutAfterHeader = full.slice(0, full.indexOf(',{"id":"main-Checkout"'));
+  reset({});
+  let notesBefore = singlePageRetryNotes.length;
+  singlePageReplies = [{ cut: cutAfterHeader }, JSON.stringify(screenTree("Checkout", true))];
+  const retried = await generate("A checkout page for a coffee shop");
+  singlePageReplies = null;
+  assert.ok(retried.ok && (retried as any).v6Debug?.baseRetried === true, "a cut-off answer repaired to chrome only is retried");
+  assert.ok(warnings.some((w) => /Base answer unusable \(Empty body \(truncated\): the screen body is empty \(0 content nodes/.test(w)), "rejected as an empty body");
+  assert.ok(singlePageRetryNotes.slice(notesBefore).some((note) => /ran past the output limit/.test(note)), "the retry is told why: it was cut off, keep it compact");
+
+  // Cut after the body's first heading: one content node passes the page rule but not a cut-off answer's.
+  const cutAfterHeading = full.slice(0, full.indexOf(',{"id":"p-Checkout"'));
+  reset({});
+  notesBefore = singlePageRetryNotes.length;
+  singlePageReplies = [{ cut: cutAfterHeading }, "{\"id\": \"root\", oops"];
+  const failed = await generate("A checkout page for a coffee shop");
+  singlePageReplies = null;
+  console.warn = realWarn;
+  assert.ok(warnings.some((w) => /Empty body \(truncated\): the screen body is empty \(1 content node /.test(w)), "a cut-off answer with one body node is rejected as empty");
+  assert.ok(singlePageRetryNotes.slice(notesBefore).some((note) => /ran past the output limit/.test(note)), "and retried compact");
+  assert.equal(failed.ok, false, "and is not kept as the fallback when the retry fails");
+  console.log("[proof] 9b. a header-only page is still empty as a single page (error in the strip); a cut-off answer repaired to chrome only (or one heading) is rejected and retried with the reason");
 }
 
 function testTruncationRetry() {
@@ -397,6 +494,7 @@ async function main() {
   await testVerifyRejectsEmptyBody();
   await testRefusedHandoffWaitsForTheEditor();
   await testSinglePageBaseRetry();
+  await testSparsePages();
   testTruncationRetry();
   testIdleWait();
   console.log("screen-set-continuation proof passed");

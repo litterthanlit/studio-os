@@ -9,7 +9,7 @@ import type { Breakpoint } from "./types";
 /** Shell parts that frame a screen (a checkout's progress steps included); their content is not body content. */
 const CHROME_NAME = /\b(header|nav|navbar|navigation|top ?bar|app ?bar|tab ?bar|bottom ?bar|footer|sidebar|side ?nav|toolbar|status ?bar|breadcrumbs?|progress ?(bar|steps|tracker|indicator)|stepper|step ?indicator|checkout ?steps)\b/i;
 
-/** A body needs at least this many content nodes (text with words, images, buttons). */
+/** A screen's body ("screen" rule) needs at least this many content nodes (text with words, images, buttons). */
 export const MIN_BODY_CONTENT = 3;
 
 function visible(node: DesignNode, breakpoint: Breakpoint): boolean {
@@ -45,16 +45,27 @@ export function hasShell(tree: DesignNode): boolean {
 }
 
 /**
- * Why this screen's body is empty, or null when it has one: no content at all, or a shell
- * (nodes named like headers, navigation, tab bars, footers, sidebars) framing fewer than
- * MIN_BODY_CONTENT content nodes.
+ * Which rule decides that a body is empty.
+ * - "screen": a screen in a screen set, or an answer cut at the token cap. A shell over fewer than
+ *   MIN_BODY_CONTENT content nodes is empty: that is how a screen that came back as chrome only
+ *   (or a cut-off answer recovered to its header) looks.
+ * - "page": an ordinary single page. A 404 or a coming-soon page is sparse by design, so only a
+ *   shell over no content at all is empty.
  */
-export function emptyBodyReason(tree: DesignNode, breakpoint: Breakpoint = "desktop"): string | null {
+export type BodyRule = "screen" | "page";
+
+/**
+ * Why this tree's body is empty under `rule`, or null when it has one: no content at all, or a
+ * shell (nodes named like headers, navigation, tab bars, footers, sidebars, progress steps)
+ * framing too little (see BodyRule).
+ */
+export function emptyBodyReason(tree: DesignNode, rule: BodyRule, breakpoint: Breakpoint = "desktop"): string | null {
   const total = contentCount(tree, breakpoint, false);
   if (total === 0) return "the screen has no content";
   // Without a shell there is no "body" to be empty: a sparse page is a design choice.
   if (!hasShell(tree)) return null;
   const body = contentCount(tree, breakpoint, true);
-  if (body >= MIN_BODY_CONTENT) return null;
+  const minimum = rule === "screen" ? MIN_BODY_CONTENT : 1;
+  if (body >= minimum) return null;
   return `the screen body is empty (${body} content node${body === 1 ? "" : "s"} outside the header and navigation)`;
 }

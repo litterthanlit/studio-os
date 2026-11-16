@@ -5,7 +5,8 @@ import type { EngineStep } from "../types";
 /**
  * Structural check of every generated tree, the empty-body check, plus the taste-gate warnings
  * the generator produced. A tree only counts when it validates and has a body; the run fails
- * when none does. (Screen sets already retry empty screens while generating.)
+ * when none does. A single page or screen is held to the page rule (only a shell over nothing is
+ * empty); screens in a set to the screen rule. (Screen sets already retry empty screens while generating.)
  */
 export const verify: EngineStep<"verify"> = {
   key: "verify",
@@ -20,7 +21,7 @@ export const verify: EngineStep<"verify"> = {
     const warnings: string[] = [];
     let valid = 0;
     for (const entry of trees) {
-      const empty = emptyBodyReason(entry.tree, breakpoint);
+      const empty = emptyBodyReason(entry.tree, generated.kind === "screen" ? "page" : "screen", breakpoint);
       if (!validateAndNormalizeDesignTree(structuredClone(entry.tree)).ok) warnings.push(`${entry.name}: tree failed validation`);
       else if (empty) warnings.push(`${entry.name}: ${empty}`);
       else valid++;

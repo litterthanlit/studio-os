@@ -475,8 +475,9 @@ export async function generateV6DesignVariants(
 
       const validated = validateAndNormalizeDesignTree(parsed);
       if (!validated.ok) throw new Error(`Validation failed: ${validated.reason}`);
-      // A tree recovered from a cut-off answer can be just its header (benchmark v2 CC-1).
-      const empty = emptyBodyReason(validated.tree);
+      // A tree recovered from a cut-off answer can be just its header (benchmark v2 CC-1): it is
+      // held to the screen rule. A complete answer is a page, and a sparse page (a 404) is valid.
+      const empty = emptyBodyReason(validated.tree, finishReason === "length" ? "screen" : "page");
       if (empty) throw new Error(`Empty body${finishReason === "length" ? " (truncated)" : ""}: ${empty}`);
       if (finishReason === "length" && attempt === 1) {
         truncatedFallback = validated.tree;

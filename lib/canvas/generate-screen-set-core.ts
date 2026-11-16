@@ -425,7 +425,7 @@ Keep the tree within the output budget: tables and lists show 5-8 representative
         await fail(`Truncated: the answer was cut off after ${validated.tree.children?.length ?? 0} sections`);
       } else {
         const tree = await resolveDesignMediaUrls(validated.tree);
-        const empty = emptyBodyReason(tree);
+        const empty = emptyBodyReason(tree, "screen");
         if (empty) {
           await fail(empty);
         } else {

@@ -30,7 +30,7 @@ export const screenSet: QaFlow = {
     check(run.status === "complete", `the screen set completes (${run.status}${run.error ? `: ${run.error}` : ""})`);
     check(handoffs.length >= variants.length - 1 && handoffs.length > 0, `screens run in separate invocations (${handoffs.length} hand-offs for ${variants.length} screens)`);
     check(seconds > 0 && variants.length >= 2, `at least two screens land (${variants.length})`);
-    const empty = variants.filter((variant) => variant.pageTree && emptyBodyReason(variant.pageTree));
+    const empty = variants.filter((variant) => variant.pageTree && emptyBodyReason(variant.pageTree, "screen"));
     check(empty.length === 0, `no screen has an empty body${empty.length ? ` (${empty.map((v) => v.name).join(", ")})` : ""}`);
 
     await page.waitForTimeout(4000);

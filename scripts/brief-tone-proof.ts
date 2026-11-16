@@ -17,6 +17,8 @@
  * 7. No conflict when the prompt agrees with the references, or states no tone.
  * 8. A tone word must describe the design, not the audience, industry or product, and match a
  *    whole word outside hyphenated compounds (PR 40 review: "third-party" read as playful).
+ *    A list of product attributes, a tone verb about people, a name ("Playful Pets",
+ *    "Moody's") or a word attached to a product noun ("monochrome laser printer") is no tone.
  *    A table of prompts with the expected reading; the third-party prompt with a refined
  *    reference gets no HARD tone rule and keeps the reference's adjectives and mood.
  *
@@ -217,7 +219,40 @@ const READINGS: Array<[string, Expected]> = [
   ["Party-line voting tracker for a newsroom", {}],
   ["Fun-run registration page for a charity 5k", {}],
   ["Playbook library for sales teams", {}],
+  // PR 40 second review. A list of product attributes after a label, or about the subject, is not a brief.
+  ["Product page for a dishwasher. Features: fast, secure, quiet.", {}],
+  ["Car listing: powerful, quiet, efficient.", {}],
+  ["Hotel listing where rooms are calm, quiet and clean.", {}],
+  ["Toy store: fun, colorful, educational toys", {}],
+  ["Restaurant menu page. Dishes: vibrant, seasonal, local.", {}],
+  // A tone verb counts only when its subject is the design, not people.
+  ["Study app that teaches students to stay calm during exams", {}],
+  ["Savings app for parents who look serious about college funds", {}],
+  // Names, possessives and words attached to a product noun.
+  ["Homepage for Moody's Analytics credit ratings", {}],
+  ["Product page for Whimsical, the diagramming tool", {}],
+  ["Website for Playful Pets, a dog grooming salon", {}],
+  ["Landing page for Austere Capital, a VC firm", {}],
+  ["Moody Blues tribute band site", {}],
+  ["Shop for brooding hens and chicken coops", {}],
+  ["Monochrome laser printer comparison page", {}],
+  ["Store selling grayscale photography prints", {}],
+  ["Airy Hostel booking website", {}],
+  ["Calm Screens: a screen-time app for parents", {}],
+  ["Elegant Theme shop for WordPress", {}],
+  // A mode phrase as a subject or a feature.
+  ["Contrast checker for text on a dark background", {}],
+  ["Admin screen to configure light mode and dark mode", {}],
   // Genuine tone briefs: still read.
+  ["Something lively and energetic for a gym", { energy: "playful" }],
+  ["Saturated hues everywhere on the homepage", { saturation: "colorful" }],
+  ["A cheerful and inviting homepage for a bakery", { energy: "playful" }],
+  ["Make the colors more vibrant", { saturation: "colorful" }],
+  ["Neon cyberpunk aesthetic for a gaming site", { saturation: "colorful" }],
+  ["A refined, quiet portfolio for an architect", { energy: "serious" }],
+  ["A loud, colorful poster-style landing page", { energy: "playful", saturation: "colorful" }],
+  ["Landing page, very elegant.", { energy: "serious" }],
+  ["It should look calm and trustworthy", { energy: "serious" }],
   [CR1, { energy: "playful", saturation: "colorful" }],
   ["A moody editorial landing page for a photography magazine", { energy: "serious" }],
   ["A moody and playful page", {}],
@@ -236,6 +271,10 @@ const READINGS: Array<[string, Expected]> = [
   ["Tone: whimsical. A storybook shop for a children's bookstore", { energy: "playful" }],
   ["Pricing page for Kids Fund with a cheerful look", { energy: "playful" }],
 ];
+// Left missed on purpose: reading them would need a tone word to reach a design noun past a
+// subject word, which also reads "severe weather page" or "calm app page" as a tone.
+//   "Energetic sports app onboarding screens" (energetic ... screens, three words apart)
+//   "Somber memorial site for veterans" (somber is attached to "memorial", as "monochrome" is to "laser printer")
 
 function testReadingTable() {
   const failures: string[] = [];

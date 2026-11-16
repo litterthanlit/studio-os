@@ -15,6 +15,10 @@
  * 5. Tokens: a muted accent is brought up to a vivid one, hue kept.
  * 6. The Intent Card says the brief won ("Tone: playful, not the references' serious").
  * 7. No conflict when the prompt agrees with the references, or states no tone.
+ * 8. A tone word must describe the design, not the audience, industry or product, and match a
+ *    whole word outside hyphenated compounds (PR 40 review: "third-party" read as playful).
+ *    A table of prompts with the expected reading; the third-party prompt with a refined
+ *    reference gets no HARD tone rule and keeps the reference's adjectives and mood.
  *
  * Run: npm run proof:brief-tone
  */
@@ -182,8 +186,99 @@ function testNoConflict() {
   console.log("[proof] 7. agreeing or tone-less prompts keep the references' tone; a stated tone the references don't read still applies");
 }
 
+type Expected = { energy?: string; saturation?: string; mode?: string };
+
+/** Prompts and the tone they state. `{}`: no tone, so the references keep mood as well as form. */
+const READINGS: Array<[string, Expected]> = [
+  // PR 40 review: audience, industry and product nouns are not a design tone.
+  ["landing page for a third-party risk management platform", {}],
+  ["Billing dashboard for a children's hospital", {}],
+  ["Pricing page for Kids Fund, a nonprofit that pays for school supplies", {}],
+  ["Homepage for a toy store", {}],
+  ["Kindergarten sign-up form for a public school", {}],
+  ["Kids clothing store with seasonal sale banners", {}],
+  ["Baby registry page for a department store", {}],
+  ["Funding round tracker for early-stage founders", {}],
+  ["Cloud cost dashboard for DevOps teams", {}],
+  ["Display advertising tool for media buyers", {}],
+  ["Pop-up shop announcement page for a sneaker brand", {}],
+  ["Popular products page for a hardware store", {}],
+  ["Party supplies shop homepage", {}],
+  ["Landing page for a law firm", {}],
+  ["Luxury hotel booking page", {}],
+  ["Severe weather alerts dashboard for county officials", {}],
+  ["Film noir festival schedule page", {}],
+  ["Neon sign shop homepage", {}],
+  ["Online shop selling colorful yarn", {}],
+  ["Elegant Weddings venue booking site", {}],
+  ["Settings page with a dark mode toggle", {}],
+  // Hyphenated compounds never match a tone word inside them.
+  ["After-party RSVP page for a design conference", {}],
+  ["Party-line voting tracker for a newsroom", {}],
+  ["Fun-run registration page for a charity 5k", {}],
+  ["Playbook library for sales teams", {}],
+  // Genuine tone briefs: still read.
+  [CR1, { energy: "playful", saturation: "colorful" }],
+  ["A moody editorial landing page for a photography magazine", { energy: "serious" }],
+  ["A moody and playful page", {}],
+  ["Make it playful and loud", { energy: "playful" }],
+  ["A calm, minimal feel for a meditation app landing page", { energy: "serious" }],
+  ["Investor relations page, serious and corporate.", { energy: "serious" }],
+  ["Make it fun and friendly", { energy: "playful" }],
+  ["Fun and friendly screens for a kids' reading app", { energy: "playful" }],
+  ["A playful feel for a third-party risk management platform", { energy: "playful" }],
+  ["Third-party risk platform, but make it playful and colorful", { energy: "playful", saturation: "colorful" }],
+  ["The design should feel elegant and refined", { energy: "serious" }],
+  ["Vibrant, colorful landing page for a music festival", { saturation: "colorful" }],
+  ["A muted, monochrome palette for an architecture studio", { saturation: "muted" }],
+  ["Dark mode landing page for a synth plugin", { mode: "dark" }],
+  ["Bright and airy homepage for a bakery", { mode: "light" }],
+  ["Tone: whimsical. A storybook shop for a children's bookstore", { energy: "playful" }],
+  ["Pricing page for Kids Fund with a cheerful look", { energy: "playful" }],
+];
+
+function testReadingTable() {
+  const failures: string[] = [];
+  for (const [prompt, expected] of READINGS) {
+    const { words, ...reading } = readPromptTone(prompt);
+    const got = JSON.stringify(reading);
+    if (got !== JSON.stringify(expected)) failures.push(`  "${prompt}": expected ${JSON.stringify(expected)}, got ${got} (words ${JSON.stringify(words)})`);
+  }
+  assert.equal(failures.length, 0, `${failures.length}/${READINGS.length} prompts misread:\n${failures.join("\n")}`);
+  console.log(`[proof] 8a. ${READINGS.length} prompts read as expected (${READINGS.filter(([, e]) => Object.keys(e).length === 0).length} with no tone)`);
+}
+
+function refinedReference(id: string): ReferencePerception {
+  const base = moodyReference(id) as any;
+  return {
+    ...base,
+    qualities: [
+      { dimension: "mood", label: "refined, understated corporate atmosphere", evidence: [{ bbox: [0, 0, 1, 1] }], confidence: 0.8 },
+      { dimension: "imagery", label: "calm architectural photography", evidence: [{ bbox: [0, 0, 1, 1] }], confidence: 0.8 },
+    ],
+    measured: { ...base.measured, palette: { swatches: [swatch("#FAFAF8", 0.6, "background"), swatch("#1A1A1A", 0.25, "text"), swatch("#3A4A5C", 0.15, "accent")], sampleCount: 9216, confidence: 0.9 } },
+    mode: "light",
+  };
+}
+
+function testThirdPartyEndToEnd() {
+  const prompt = "landing page for a third-party risk management platform";
+  const perceptions = { "ref-1": refinedReference("ref-1") };
+  const draft = buildDesignBrief({ prompt, intentProfile, references: [{ id: "ref-1", weight: "primary", roles: ["layout", "mood"] }], perceptions });
+  const directives = briefToDirectives(draft, perceptions);
+  assert.equal(draft.conflicts.filter((c) => c.source === "brief").length, 0, "no tone conflict for an industry noun");
+  assert.ok(!directives.some((d) => d.dimension === "tone"), `no HARD brief-tone rule (got: ${directives.find((d) => d.dimension === "tone")?.rule ?? ""})`);
+  assert.ok(directives.some((d) => d.dimension === "mood" && /refined/.test(d.rule)), "the reference's mood directive stays");
+  const refinedTaste = { ...derivedTaste, adjectives: ["refined", "understated", "corporate"] };
+  const layered = compileLayeredTaste({ derived: refinedTaste, briefDirectives: directives });
+  assert.deepEqual(layered.tasteProfile!.adjectives, refinedTaste.adjectives, "the reference's adjectives are kept");
+  console.log("[proof] 8b. third-party prompt + refined reference: no tone rule, reference mood kept, adjectives", JSON.stringify(layered.tasteProfile!.adjectives));
+}
+
 const { draft, directives } = (testReadings(), testBrief());
 testCompile(directives);
 testIntentCard(draft, directives);
 testNoConflict();
+testReadingTable();
+testThirdPartyEndToEnd();
 console.log("brief-tone proof passed");

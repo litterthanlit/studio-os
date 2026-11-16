@@ -118,7 +118,6 @@ export function buildDesignBrief(args: {
   };
 }
 
-/** Tone axes where the prompt contradicts the non-muted references. */
 /** What each brief tone asks of the page, so the model is told what to do and not only what to avoid. */
 const TONE_MEANS: Record<string, string> = {
   colorful: " Colorful: the accent and secondary are both saturated; use them as large color fields (section and card backgrounds, shapes, buttons) so the page shows at least three bold hues, not a neutral page with one accent.",
@@ -129,6 +128,7 @@ const TONE_MEANS: Record<string, string> = {
   dark: " Dark: dark backgrounds with light text.",
 };
 
+/** Tone axes where the prompt contradicts the non-muted references. */
 export function briefToneConflicts(
   prompt: string,
   references: Array<Pick<BriefReference, "assetId" | "weight">>,

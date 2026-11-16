@@ -8,9 +8,11 @@ References drive **form**: layout, grid, type scale, palette structure. When the
 
 | Axis | Brief says | References show |
 |---|---|---|
-| energy | playful, fun, kids… | moody, somber, dramatic… |
+| energy | playful, fun, cheerful… | moody, somber, dramatic… |
 | saturation | colorful, vibrant… | muted, monochrome… (or measured accent chroma < 0.06) |
 | mode | dark mode / light background… | perceived dark / light |
+
+A tone word describes the design, never the audience, industry or product: "a children's hospital", "a toy store", "a third-party risk platform" or "a luxury hotel" state no tone, so the references keep mood as well as form. Words match whole, never inside a hyphenated compound ("third-party", "fun-run"). Words that also name subjects (fun, serious, elegant, vibrant, neon, muted…) count only where they describe the design: before a design noun ("a fun, friendly landing page", "a calm, minimal feel"), after a tone verb ("make it playful and loud", "tone: serious") or as a clause of their own ("…, serious and corporate."). A missed tone is cheaper than a wrong HARD rule.
 
 An axis where the prompt names both poles states nothing. Asides that describe the references ("(the references are a moody editorial magazine)") are not the goal and are ignored.
 
@@ -27,4 +29,4 @@ No Convex schema change: `designBriefs.brief` is `v.any()`; the conflict's `sour
 
 ## Proof
 
-`npm run proof:brief-tone` walks CR-1 through reading, brief, directives, compile, tokens and the Intent Card, and checks that an agreeing or tone-less prompt keeps the references' tone.
+`npm run proof:brief-tone` walks CR-1 through reading, brief, directives, compile, tokens and the Intent Card, and checks that an agreeing or tone-less prompt keeps the references' tone. A table of 42 prompts (26 with no tone: audience, industry and product nouns, hyphenated compounds; 16 genuine tone briefs) pins the reading, and the third-party prompt with a refined reference keeps the reference's adjectives and mood with no tone rule.

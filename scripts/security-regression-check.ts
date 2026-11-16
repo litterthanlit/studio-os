@@ -116,8 +116,10 @@ const checks: Array<[string, () => void]> = [
   [
     "admin allowlist requires a verified email",
     () => {
-      assert.match(source("convex/authHelpers.ts"), /isVerifiedAllowlistedAdmin/);
-      assert.match(source("convex/authorization.ts"), /isVerifiedAllowlistedAdmin/);
+      const helpers = source("convex/authHelpers.ts");
+      assert.match(helpers, /allowlisted = isVerifiedAllowlistedAdmin\(user, adminEmails\(\)\)/);
+      assert.match(helpers, /if \(isVerifiedAllowlistedAdmin\(fresh, adminEmails\(\)\)\)/);
+      assert.match(source("convex/authorization.ts"), /allowlisted = isVerifiedAllowlistedAdmin\(user, adminEmails\(\)\)/);
     },
   ],
   [

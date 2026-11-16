@@ -64,6 +64,8 @@
 "qa:preview": "npx tsx scripts/qa/preview.ts",
     "proof:all": "npx tsx scripts/run-all-proofs.ts",
     "proof:brief-tone": "npx tsx scripts/brief-tone-proof.ts",
+    "proof:screen-set-continuation": "npx tsx scripts/screen-set-continuation-proof.ts",
+    "proof:media-fallback": "npx tsx scripts/media-fallback-proof.ts",
     "proof:prompt-only-directives": "npx tsx scripts/prompt-only-directives-proof.ts",
     "proof:render-parity": "npx tsx scripts/render-parity-proof.ts",
     "proof:verify-checks": "npx tsx scripts/verify-checks-proof.ts",

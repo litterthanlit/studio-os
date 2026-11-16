@@ -4,6 +4,7 @@ import { mutation, query } from "./_generated/server";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { canWriteProject, now } from "./authHelpers";
+import { stepsWithTokenClaimed } from "../lib/engine/continuation-token";
 
 /**
  * Generation runs (master plan 1.1, absorbing the 0.10 agentRuns). Callers authenticate like the canvas functions:
@@ -178,6 +179,29 @@ export const update = mutation({
     }
     await ctx.db.patch(args.runId, patch);
     return null;
+  },
+});
+
+/**
+ * Consume a run's continuation token. One mutation is one transaction, so when the server's own
+ * hand-off and the editor's pickup present the same token at once, exactly one gets true.
+ */
+export const claimContinuation = mutation({
+  args: {
+    runId: v.id("generationRuns"),
+    token: v.string(),
+    ...access,
+  },
+  returns: v.boolean(),
+  handler: async (ctx, args) => {
+    const run = await ctx.db.get(args.runId);
+    if (!run) throw new Error("RUN_NOT_FOUND");
+    await authorizeProject(ctx, run.projectId, args);
+    const time = now();
+    const steps = stepsWithTokenClaimed(run, args.token, time);
+    if (!steps) return false;
+    await ctx.db.patch(args.runId, { steps, updatedAt: time });
+    return true;
   },
 });
 

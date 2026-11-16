@@ -1,5 +1,6 @@
 import { after, NextRequest, NextResponse } from "next/server";
 import { createEngineDeps } from "@/lib/engine/deps";
+import { continuationFor } from "@/lib/engine/continuation";
 import { startPipelineRun } from "@/lib/engine/pipeline";
 import { engineAuthFor, parseEngineInput, type EngineRunRequestBody } from "@/lib/engine/request";
 import { API_LIMITS, readGuardedJson } from "@/lib/security/api-guard";
@@ -26,7 +27,12 @@ export async function POST(req: NextRequest) {
   const auth = engineAuthFor(guarded.userId, parsed.input.projectId);
   try {
     const deps = createEngineDeps({ auth, projectId: parsed.input.projectId });
-    const started = await startPipelineRun({ input: parsed.input, deps, schedule: (task) => after(task) });
+    const started = await startPipelineRun({
+      input: parsed.input,
+      deps,
+      schedule: (task) => after(task),
+      continuation: continuationFor(req, parsed.input.projectId),
+    });
     return NextResponse.json({ ...started, serverBacked: Boolean(auth.serviceSecret) }, { status: 202 });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Failed to start run";

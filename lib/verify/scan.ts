@@ -3,6 +3,7 @@ import { alignmentCheck } from "./checks/alignment";
 import { altCheck } from "./checks/alt";
 import { consistencyCheck } from "./checks/consistency";
 import { contrastCheck } from "./checks/contrast";
+import { emptyBodyCheck } from "./checks/empty-body";
 import { headingsCheck } from "./checks/headings";
 import { overflowCheck } from "./checks/overflow";
 import { spacingCheck } from "./checks/spacing";
@@ -11,6 +12,7 @@ import { touchCheck } from "./checks/touch";
 import type { CheckContext, CheckId, ContentPatch, DesignCheck, ScanIssue, ScanReport, StylePatch } from "./types";
 
 export const CHECKS: readonly DesignCheck[] = [
+  emptyBodyCheck,
   contrastCheck,
   tokensCheck,
   spacingCheck,

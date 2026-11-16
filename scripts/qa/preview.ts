@@ -14,9 +14,10 @@ import { generate } from "./flows/generate";
 import { exportZip } from "./flows/export";
 import { judge } from "./flows/judge";
 import { toneConflict } from "./flows/tone-conflict";
+import { screenSet } from "./flows/screen-set";
 import { promptOnly } from "./flows/prompt-only";
 
-const FLOWS: QaFlow[] = [renderProbe, generate, exportZip, judge, toneConflict, promptOnly];
+const FLOWS: QaFlow[] = [renderProbe, generate, exportZip, judge, toneConflict, screenSet, promptOnly];
 
 async function main() {
   const [baseUrl, ...requested] = process.argv.slice(2);

@@ -15,6 +15,7 @@ import type {
 } from "@/lib/design-memory/types";
 import { inferReferenceRole, type IntentProfile, type IntentReferenceRole } from "@/types/intent-profile";
 import { detectConflicts } from "./conflicts";
+import { detectToneConflicts, readPromptTone, readReferenceTone, toneOverrides, type ToneConflict } from "./tone";
 import type { ReferencePerception } from "./perceive";
 
 export type BriefReferenceInput = {
@@ -29,7 +30,7 @@ export type BriefReferenceInput = {
 export type BriefDraft = Omit<DesignBrief, "id" | "projectId" | "version" | "createdAt">;
 
 export type BriefDirective = {
-  dimension: "layout" | "typography" | "color" | "mode" | "imagery" | "components" | "mood" | "density";
+  dimension: "layout" | "typography" | "color" | "mode" | "imagery" | "components" | "mood" | "density" | "tone";
   rule: string;
   value: unknown;
   hardness: "hard" | "soft";
@@ -99,6 +100,10 @@ export function buildDesignBrief(args: {
     references.map((ref) => ({ assetId: ref.assetId, weight: ref.weight, roles: ref.roles, perception: args.perceptions[ref.assetId] })),
     args.answers,
   );
+  // The brief wins on tone; references keep form (layout, type, grid, palette structure).
+  for (const tone of briefToneConflicts(args.prompt, references, args.perceptions)) {
+    conflicts.push({ dimension: `tone-${tone.axis}`, options: [tone.brief, tone.references], resolution: tone.brief, source: "brief" });
+  }
   return {
     goal: args.prompt,
     outputType: toBriefOutputType(args.intentProfile.outputType),
@@ -111,6 +116,36 @@ export function buildDesignBrief(args: {
     conflicts,
     questions: questions.map((q) => (args.answers?.[q.id] ? { ...q, answer: args.answers[q.id] } : q)),
   };
+}
+
+/** What each brief tone asks of the page, so the model is told what to do and not only what to avoid. */
+const TONE_MEANS: Record<string, string> = {
+  colorful: " Colorful: the accent and secondary are both saturated; use them as large color fields (section and card backgrounds, shapes, buttons) so the page shows at least three bold hues, not a neutral page with one accent.",
+  muted: " Muted: low-saturation color throughout; one restrained accent at most.",
+  playful: " Playful: friendly rounded shapes, big energetic display type, lively short copy and bright, joyful photography.",
+  serious: " Serious: restrained composition, quiet type and photography, measured copy.",
+  light: " Light: light backgrounds with dark text.",
+  dark: " Dark: dark backgrounds with light text.",
+};
+
+/** Tone axes where the prompt contradicts the non-muted references. */
+export function briefToneConflicts(
+  prompt: string,
+  references: Array<Pick<BriefReference, "assetId" | "weight">>,
+  perceptions: Record<string, ReferencePerception | undefined>,
+): ToneConflict[] {
+  const shown = references
+    .filter((ref) => ref.weight !== "muted")
+    .flatMap((ref) => (perceptions[ref.assetId] ? [perceptions[ref.assetId]!] : []));
+  if (shown.length === 0) return [];
+  return detectToneConflicts(readPromptTone(prompt), readReferenceTone(shown));
+}
+
+/** The tone conflicts recorded on a brief (brief side first). */
+export function toneConflictsOf(brief: Pick<BriefDraft, "conflicts">): ToneConflict[] {
+  return brief.conflicts
+    .filter((c) => c.source === "brief" && c.dimension.startsWith("tone-"))
+    .map((c) => ({ axis: c.dimension.slice(5) as ToneConflict["axis"], brief: c.options[0]!, references: c.options[1]! }));
 }
 
 function stableStringify(value: unknown): string {
@@ -156,6 +191,29 @@ export function briefToDirectives(
   perceptions: Record<string, ReferencePerception | undefined>,
 ): BriefDirective[] {
   const directives: BriefDirective[] = [];
+  const conflicts = toneConflictsOf(brief);
+  const stated = readPromptTone(brief.goal);
+  const shown = brief.references.filter((ref) => ref.weight !== "muted").flatMap((ref) => (perceptions[ref.assetId] ? [perceptions[ref.assetId]!] : []));
+  const shownTone = shown.length > 0 ? readReferenceTone(shown) : {};
+  // The brief wins on every tone it states, not only where the references' labels happen to
+  // contradict it (vision labels vary run to run). An axis the references agree with keeps their mood.
+  const unopposed: ToneConflict[] = shown.length === 0
+    ? []
+    : (["energy", "saturation", "mode"] as const)
+        .filter((axis) => stated[axis] && shownTone[axis] !== stated[axis] && !conflicts.some((c) => c.axis === axis))
+        .map((axis) => ({ axis, brief: stated[axis]!, references: shownTone[axis] ?? "unstated" }));
+  const tone = [...conflicts, ...unopposed];
+  const toneAxis = (axis: ToneConflict["axis"]) => tone.find((c) => c.axis === axis);
+  if (tone.length > 0) {
+    const words = stated.words;
+    directives.push({
+      dimension: "tone",
+      rule: `The brief sets the tone: ${tone.map((c) => (conflicts.includes(c) ? `${c.brief} (references look ${c.references})` : c.brief)).join(", ")}. References set layout, type scale and grid only; do not take their mood, imagery mood or copy.${tone.map((c) => TONE_MEANS[c.brief] ?? "").join("")}`,
+      value: toneOverrides(tone, words),
+      hardness: "hard",
+      provenance: { source: "explicit", confidence: 1 },
+    });
+  }
   const layoutRef = ownerFor(brief, "layout");
   const typeRef = ownerFor(brief, "typography");
   const colorRef = ownerFor(brief, "color");
@@ -186,31 +244,38 @@ export function briefToDirectives(
     const parts = (["background", "surface", "text", "accent"] as const)
       .map((role) => (byRole(role) ? `${role} ${byRole(role)!.hex} (${Math.round(byRole(role)!.area * 100)}%)` : null))
       .filter(Boolean);
+    const saturation = toneAxis("saturation");
     directives.push({
       dimension: "color",
-      rule: `Palette measured from ${colorRef.assetId}: ${parts.join(", ")}`,
+      rule: saturation
+        ? `Palette structure from ${colorRef.assetId} (${parts.join(", ")}); the brief asks for a ${saturation.brief} palette, so recolor accents to match`
+        : `Palette measured from ${colorRef.assetId}: ${parts.join(", ")}`,
       value: palette.swatches.map((s) => ({ hex: s.hex, role: s.role, area: s.area })),
-      hardness: palette.confidence >= 0.7 ? "hard" : "soft",
+      // A palette the brief contradicts is a structure hint, never a HARD color rule.
+      hardness: palette.confidence >= 0.7 && !saturation ? "hard" : "soft",
       provenance: { source: "measured", refIds: [colorRef.assetId], confidence: palette.confidence },
     });
   }
 
-  const modeConflict = brief.conflicts.find((c) => c.dimension === "mode");
+  const modeConflict = brief.conflicts.find((c) => c.dimension === "mode") ?? brief.conflicts.find((c) => c.dimension === "tone-mode");
   const modeSource = colorRef ?? ownerFor(brief, "mood") ?? brief.references.find((r) => r.weight === "primary");
-  const mode = modeConflict?.resolution ?? (modeSource ? perceptions[modeSource.assetId]?.mode : undefined);
+  const statedMode = modeConflict?.resolution ?? toneAxis("mode")?.brief;
+  const mode = statedMode ?? (modeSource ? perceptions[modeSource.assetId]?.mode : undefined);
   if (mode && mode !== "unknown") {
     directives.push({
       dimension: "mode",
       rule: `Color mode: ${mode}`,
       value: mode,
-      hardness: modeConflict?.resolution ? "hard" : "soft",
-      provenance: modeConflict?.resolution
+      hardness: statedMode ? "hard" : "soft",
+      provenance: statedMode
         ? { source: "explicit", confidence: 1 }
         : { source: "measured", refIds: modeSource ? [modeSource.assetId] : [], confidence: 0.8 },
     });
   }
 
   for (const role of ["imagery", "components", "mood"] as const) {
+    // Mood and imagery mood are tone: a brief that contradicts the references keeps them.
+    if (tone.length > 0 && (role === "mood" || role === "imagery")) continue;
     const ref = ownerFor(brief, role);
     const perception = ref ? perceptions[ref.assetId] : undefined;
     if (!ref || !perception) continue;

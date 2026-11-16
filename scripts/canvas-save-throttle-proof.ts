@@ -237,7 +237,7 @@ function testSourceContracts() {
   );
 
   const projects = read("convex/projects.ts");
-  assert.match(projects, /hashCanvasPersistState/);
+  assert.match(projects, /hashStoredCanvasState/);
   assert.match(projects, /shouldWriteCanvasSnapshot/);
   assert.match(projects, /unchanged: true/);
   assert.match(projects, /if \(writeSnapshot\)/);

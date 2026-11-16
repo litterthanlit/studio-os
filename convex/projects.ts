@@ -4,8 +4,8 @@ import { internalMutation, mutation, query } from "./_generated/server";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internal } from "./_generated/api";
-import { canReadProject, canWriteProject, getCurrentUser, now, requireUser, writeAuditLog } from "./auth";
-import { hashCanvasPersistState } from "../lib/canvas/canvas-content-hash";
+import { canReadProject, canWriteProject, getCurrentUser, now, requireUser, writeAuditLog } from "./authHelpers";
+import { hashStoredCanvasState } from "../lib/canvas/canvas-content-hash";
 import {
   CANVAS_SNAPSHOT_KEEP_PER_DOCUMENT,
   CANVAS_SNAPSHOT_PRUNE_BATCH,
@@ -167,10 +167,10 @@ async function persistCanvasState(
     .withIndex("by_project", (q) => q.eq("projectId", project._id))
     .unique();
   const time = now();
-  const contentHash = hashCanvasPersistState(args.state);
+  const contentHash = hashStoredCanvasState(args.state);
 
   if (existing) {
-    const existingHash = existing.contentHash ?? hashCanvasPersistState(existing.state);
+    const existingHash = existing.contentHash ?? hashStoredCanvasState(existing.state);
     if (existingHash === contentHash) {
       return { id: existing._id, revision: existing.revision, unchanged: true };
     }

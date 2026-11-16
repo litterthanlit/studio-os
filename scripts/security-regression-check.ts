@@ -113,6 +113,13 @@ const checks: Array<[string, () => void]> = [
       assert.ok(matches.length >= 2, `expected sanitizeTreeStyles( at least twice, found ${matches.length}`);
     },
   ],
+  [
+    "admin allowlist requires a verified email",
+    () => {
+      assert.match(source("convex/authHelpers.ts"), /isVerifiedAllowlistedAdmin/);
+      assert.match(source("convex/authorization.ts"), /isVerifiedAllowlistedAdmin/);
+    },
+  ],
 ];
 
 for (const [name, check] of checks) {

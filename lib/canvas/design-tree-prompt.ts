@@ -15,6 +15,7 @@ import {
 } from "./directive-compiler";
 import { getArchetypeBanDescriptions } from "./design-archetype-bans";
 import { PRODUCT_PRIMITIVE_STYLE_TOKENS as PRIM } from "./design-component-library";
+import { isDefaultDesignTokens } from "@/lib/agent/default-design-tokens";
 import { deriveDesignKnobs, serializeDesignKnobsForPrompt, type DesignKnobVector } from "./design-knobs";
 
 // Re-export for consumers
@@ -78,6 +79,48 @@ When generating this **product / SaaS** page, map **accent color** to interactiv
 }
 
 // ─── Archetype Composition Grammars ──────────────────────────────────────────
+
+/**
+ * Prompt-only runs (harness fix 4): no references, no taste, no measured or learned rules. The
+ * archetype is only a guess from the brief, so its grammar becomes patterns to draw on: the
+ * example page and "adapt this composition" (a template) are dropped, and the product grammar's
+ * Studio OS primitive recipes (fixed hex and radii) give way to the brief.
+ */
+export function looseArchetypeGrammar(archetype: string | undefined): string {
+  const effective = archetype ?? "premium-saas";
+  const grammar = getDesignArchetypeGrammar(archetype);
+  const isProduct = !["editorial-brand", "minimal-tech", "creative-portfolio", "culture-brand", "culture-event", "experimental", "app-dashboard", "app-mobile"].includes(effective);
+  const body = isProduct
+    ? `
+## SECTION GRAMMAR — PRODUCT (patterns to draw on)
+
+Product pages often use: a hero with headline, subtext and a primary action; feature sections; social proof; pricing when relevant; a closing call to action; a footer. Use only what this brief needs, in the order that tells its story. A logo strip, a 3-up card grid and a pricing table are not required.
+
+SECTION COUNT: 4-8 sections, sized by content.
+`
+    : grammar
+        // The example tree and the instruction to adapt it are a template.
+        .replace(/\n## [A-Z -]*COMPOSITION EXAMPLE[^\n]*\n[\s\S]*?(?=\n## |\n[A-Z][A-Z ]+:|$)/g, "\n")
+        .replace(/\nAdapt (this composition|shell nav labels)[\s\S]*?(?=\n## |\n\n[A-Z]|$)/g, "\n");
+  return `
+## STARTING POINT (a guess from the brief, not a template)
+The brief reads as **${effective}**. No references or taste were given, so treat the grammar below as patterns to draw on. Invent the composition this brief needs.
+${body}`;
+}
+
+/** Prompt-only runs: the model chooses the palette and type instead of inheriting editor chrome. */
+function openPaletteSection(): string {
+  return `## Palette and Type (your choice)
+No references, taste or design tokens were given. Choose an original palette (background, surface, text, muted text, border, one accent) and a heading/body type pairing that fit this brief and its audience. Body text must reach 4.5:1 contrast on its surface. Do not default to a blue accent on an off-white page with a geometric sans: pick colors and type that make this brief recognizable.`;
+}
+
+/** Prompt-only runs: what keeps quality up while the rules loosen. */
+function originalitySection(): string {
+  return `
+## Originality With Craft
+Make at least one distinctive decision that comes from this brief (a type choice, a color, a layout move or an image treatment) instead of a generic template. Craft stays non-negotiable: consistent alignment and spacing rhythm, clear hierarchy, readable contrast, real copy.
+`;
+}
 
 function getDesignArchetypeGrammar(archetype: string | undefined): string {
   switch (archetype) {
@@ -757,6 +800,13 @@ export function buildDesignTreePromptParts(
     breakpoint: options?.breakpoint,
   });
   const appScreen = isAppArchetype(effectiveArchetype);
+  // Harness fix 4: nothing measured, chosen or learned → only craft is a hard rule.
+  const layered = options?.layeredTaste;
+  const promptOnly =
+    !tasteProfile &&
+    !options?.compositionBlueprint &&
+    !(layered && (layered.measured.length > 0 || layered.learned.length > 0));
+  const openPalette = promptOnly && isDefaultDesignTokens(tokens);
   const compiledDirectives = options?.layeredTaste
     ? compileLayeredDirectives(options.layeredTaste, options?.fidelityMode ?? "balanced", { appScreen })
     : compileTasteToDirectives(tasteProfile, options?.fidelityMode ?? "balanced", { appScreen });
@@ -764,23 +814,25 @@ export function buildDesignTreePromptParts(
   const intentSection = options?.intentProfile
     ? `\n## Intent Profile\n- summary: ${options.intentProfile.summary}\n- goal: ${options.intentProfile.businessGoal}\n- output type: ${options.intentProfile.outputType}\n- content priority: ${options.intentProfile.contentPriority.join(", ")}\n- must include: ${options.intentProfile.mustInclude.join(", ") || "none"}\n- must avoid: ${options.intentProfile.mustAvoid.join(", ") || "none"}\n- copy tone: ${options.intentProfile.copyTone}\n- literalness: ${options.intentProfile.literalness}\n`
     : "";
-  const knobSection = `\n${serializeDesignKnobsForPrompt(knobVector, { omitSectionCount: appScreen })}\n`;
+  const knobSection = `\n${serializeDesignKnobsForPrompt(knobVector, { omitSectionCount: appScreen, loose: promptOnly })}\n${promptOnly ? originalitySection() : ""}`;
   const blueprintSection = options?.compositionBlueprint
     ? `\n${options.compositionBlueprint}\n`
     : "";
   const compositionContextSection = options?.compositionContext
     ? `\n## Reference Composition Context\n${options.compositionContext}\n`
     : "";
-  const archetypeGrammar = getDesignArchetypeGrammar(effectiveArchetype);
+  const archetypeGrammar = promptOnly ? looseArchetypeGrammar(effectiveArchetype) : getDesignArchetypeGrammar(effectiveArchetype);
   const frame = buildFrameForArchetype(effectiveArchetype);
 
   const banDescriptions = getArchetypeBanDescriptions(effectiveArchetype);
   const banSection =
-    banDescriptions.length > 0
-      ? `\n## BANNED STRUCTURAL PATTERNS\nDo NOT produce these patterns:\n${banDescriptions.map((b) => `- ${b}`).join("\n")}\n`
-      : "";
+    banDescriptions.length === 0
+      ? ""
+      : promptOnly
+        ? `\n## PATTERNS TO AVOID (unless the brief asks for them)\n${banDescriptions.map((b) => `- ${b}`).join("\n")}\n`
+        : `\n## BANNED STRUCTURAL PATTERNS\nDo NOT produce these patterns:\n${banDescriptions.map((b) => `- ${b}`).join("\n")}\n`;
 
-  const accentMapping4A = usesPremiumSaasProductGrammar(effectiveArchetype)
+  const accentMapping4A = !promptOnly && usesPremiumSaasProductGrammar(effectiveArchetype)
     ? `\n${buildProductPrimitiveAccentMapping4A(tokens)}\n`
     : "";
 
@@ -912,7 +964,7 @@ ${frame.nameLabel}: ${siteName}
 ${archetypeGrammar}${banSection}
 
 ${tasteSection}${intentSection}${knobSection}${blueprintSection}${compositionContextSection}${accentMapping4A}
-## Design Tokens
+${openPalette ? openPaletteSection() : `## Design Tokens
 - background: ${tokens.colors.background}
 - surface: ${tokens.colors.surface}
 - text: ${tokens.colors.text}
@@ -921,7 +973,7 @@ ${tasteSection}${intentSection}${knobSection}${blueprintSection}${compositionCon
 - primary: ${tokens.colors.primary}
 - secondary: ${tokens.colors.secondary}
 - border: ${tokens.colors.border}
-- headingFont: ${tokens.typography.fontFamily}
+- headingFont: ${tokens.typography.fontFamily}`}
 
 Return ONLY the root DesignNode JSON object for this brief.`;
   return { prefix, suffix };

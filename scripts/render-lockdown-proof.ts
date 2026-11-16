@@ -1,0 +1,460 @@
+/**
+ * Proof — agent-written and model-written designs cannot run script or reach private
+ * addresses when rendered or exported (plan 016).
+ *
+ * Pure cases 1 to 8a (always run): URL scheme allowlists, class tokens, private-address
+ * checks, exporter escaping, the style filter on agent-written trees, and content policy
+ * insertion.
+ * Chromium cases 8b, 8c, 8d and 9: the server browser runs no page script and makes no
+ * request to a loopback server, and an ordinary tree still renders with boxes and font
+ * checks. They fail the proof when no browser is found. Only an explicit
+ * STUDIO_OS_DISABLE_SCREENSHOT=true (CI, which has no Chromium) skips them, with a SKIP line.
+ *
+ * Run: npm run proof:render-lockdown
+ */
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import type { DesignNode } from "../lib/canvas/design-node";
+import { designNodeToHTML } from "../lib/canvas/design-node-to-html";
+import { collectDesignFontFamilies } from "../lib/canvas/font-links";
+import { applyCanvasAgentOperations } from "../lib/agent/canvas-agent-ops";
+import { getNodeTree } from "../lib/canvas/canvas-item-conversion";
+import { walkDesignTree } from "../lib/canvas/design-node";
+import { safeClassToken, safeImageSrc, safeLinkHref } from "../lib/security/safe-url";
+import { isPrivateAddress, isPublicHttpsUrl, type AddressLookup } from "../lib/security/public-address";
+import { buildRenderDocument, renderCspMetaTag, renderDesignTree, renderDocument, withRenderCsp } from "../lib/render/render";
+
+function log(message: string) {
+  console.log(`[proof:render-lockdown] ${message}`);
+}
+
+// 1. safeLinkHref
+function checkSafeLinkHref() {
+  for (const ok of ["https://a.test/x", "mailto:a@b.test", "tel:+1", "/pricing", "#top", "pricing"]) {
+    assert.equal(safeLinkHref(ok), ok, `safeLinkHref keeps ${ok}`);
+  }
+  for (const bad of ["javascript:alert(1)", "JaVaScRiPt:alert(1)", "java\nscript:alert(1)", "data:text/html,x", "vbscript:x", "//evil.test/x", "/\\evil.example", "\\\\evil.example", "\\evil.example", "/\t/evil.example"]) {
+    assert.equal(safeLinkHref(bad), null, `safeLinkHref rejects ${JSON.stringify(bad)}`);
+  }
+  log("1. safeLinkHref keeps http(s), mailto, tel and relative links; rejects script, data and protocol-relative links (//, /\\, \\\\, \\, /<tab>/)");
+}
+
+// 2. safeImageSrc
+function checkSafeImageSrc() {
+  for (const ok of ["https://a.test/x.png", "/img/x.png", "data:image/png;base64,AAAA"]) {
+    assert.equal(safeImageSrc(ok), ok, `safeImageSrc keeps ${ok}`);
+  }
+  for (const bad of ["javascript:x", "data:text/html,x", "file:///etc/passwd", "//evil.example/x.png", "/\\evil.example/x.png", "\\\\evil.example/x.png", "\\evil.example/x.png"]) {
+    assert.equal(safeImageSrc(bad), "", `safeImageSrc rejects ${JSON.stringify(bad)}`);
+  }
+  log("2. safeImageSrc keeps https, relative and data:image; rejects javascript:, data:text/html, file: and protocol-relative addresses");
+}
+
+// 3. safeClassToken
+function checkSafeClassToken() {
+  assert.equal(safeClassToken("hero-1"), "hero-1");
+  assert.equal(safeClassToken("Hero-Section-2-abc"), "Hero-Section-2-abc", "ids of [A-Za-z0-9-] give the same token as before");
+  const token = safeClassToken('a" b<c>d{e}f');
+  for (const ch of ['"', " ", "<", ">", "{", "}"]) {
+    assert.ok(!token.includes(ch), `safeClassToken removes ${JSON.stringify(ch)}`);
+  }
+  assert.equal(safeClassToken("a.b"), "a_2e_b");
+  assert.equal(safeClassToken("a_b"), "a_5f_b");
+  assert.notEqual(safeClassToken("a.b"), safeClassToken("a_b"), "distinct ids give distinct tokens");
+
+  // Two nodes whose ids collided before: only `a.b` has a mobile override.
+  const collision = {
+    id: "collide-root",
+    type: "frame",
+    name: "Root",
+    style: {},
+    children: [
+      { id: "a.b", type: "text", name: "Dot", style: { fontSize: 20 }, responsiveOverrides: { mobile: { fontSize: 12 } }, content: { text: "dot" } },
+      { id: "a_b", type: "text", name: "Underscore", style: { fontSize: 20 }, content: { text: "underscore" } },
+    ],
+  } as unknown as DesignNode;
+  const html = designNodeToHTML(collision, { outputMode: "fragment", nodeIdAttributes: true });
+  const styleBlock = html.slice(html.indexOf("<style>"), html.indexOf("</style>"));
+  const selectors = [...styleBlock.matchAll(/\.(dn-[A-Za-z0-9_-]+)\s*\{/g)].map((m) => m[1]);
+  assert.deepEqual(selectors, ["dn-a_2e_b"], "the override block selects only the a.b class");
+  const classOf = (id: string) => html.match(new RegExp(`<p( class="([^"]*)")? data-node-id="${id}"`))?.[2] ?? null;
+  assert.equal(classOf("a.b"), "dn-a_2e_b", "the a.b element carries the selected class");
+  assert.equal(classOf("a_b"), null, "the a_b element carries no override class");
+  log("3. safeClassToken keeps [A-Za-z0-9-] ids unchanged, encodes every other character as _hex_ (a.b -> a_2e_b, a_b -> a_5f_b); a mobile override on a.b selects only the a.b element");
+}
+
+// 4. isPrivateAddress
+function checkIsPrivateAddress() {
+  const privateAddresses = [
+    "127.0.0.1", "10.1.2.3", "172.16.0.1", "192.168.1.1", "169.254.169.254", "100.64.0.1", "0.0.0.0", "::1", "fd00::1", "fe80::1", "::ffff:127.0.0.1",
+    // IPv6 forms that carry a private IPv4 address, and site-local
+    "64:ff9b::7f00:1", "64:ff9b::a9fe:a9fe", "::7f00:1", "::127.0.0.1", "2002:7f00:1::", "fec0::1", "::ffff:7f00:1",
+    // IPv4-translated, and 192.0.0.0/24
+    "::ffff:0:7f00:1", "192.0.0.8",
+  ];
+  for (const ip of privateAddresses) {
+    assert.equal(isPrivateAddress(ip), true, `${ip} is private`);
+  }
+  for (const ip of ["8.8.8.8", "1.1.1.1", "2606:4700:4700::1111", "::ffff:0808:0808", "64:ff9b::808:808", "2002:808:808::1", "::ffff:0:808:808", "192.0.1.1"]) {
+    assert.equal(isPrivateAddress(ip), false, `${ip} is public`);
+  }
+  log("4. isPrivateAddress: loopback, private, link-local, site-local, CGNAT, 192.0.0.0/24, and mapped/translated/compatible/NAT64/6to4 forms of private IPv4 are private; public IPv4 in those forms is not");
+}
+
+// 5. isPublicHttpsUrl with a fake lookup
+async function checkIsPublicHttpsUrl() {
+  const fixed = (addresses: string[]): AddressLookup => async () => addresses;
+  assert.equal(await isPublicHttpsUrl("https://a.test/x", fixed(["8.8.8.8"])), true);
+  assert.equal(await isPublicHttpsUrl("https://a.test/x", fixed(["10.0.0.1"])), false);
+  assert.equal(await isPublicHttpsUrl("https://a.test/x", fixed(["8.8.8.8", "10.0.0.1"])), false);
+
+  let calls = 0;
+  const counting: AddressLookup = async () => {
+    calls++;
+    return ["8.8.8.8"];
+  };
+  for (const url of ["http://a.test/x", "https://user:pw@a.test/x", "https://localhost/x", "https://127.0.0.1/x", "https://svc.internal/x"]) {
+    assert.equal(await isPublicHttpsUrl(url, counting), false, `${url} is not a public https URL`);
+  }
+  assert.equal(calls, 0, "rejected URLs never reach the lookup");
+
+  // A trailing dot names the same host: `localhost.` is `localhost`.
+  const throwing: AddressLookup = async () => {
+    throw new Error("ENOTFOUND");
+  };
+  const savedProxy = process.env.HTTPS_PROXY;
+  process.env.HTTPS_PROXY = "http://proxy.test:3128"; // the fallback that trusts the proxy is live
+  try {
+    for (const url of ["https://localhost./x", "https://foo.localhost./x", "https://svc.internal./x", "https://metadata.google.internal./x", "https://127.0.0.1./x"]) {
+      calls = 0;
+      assert.equal(await isPublicHttpsUrl(url, counting), false, `${url} is blocked by name`);
+      assert.equal(calls, 0, `${url} never reaches the lookup`);
+      assert.equal(await isPublicHttpsUrl(url, throwing), false, `${url} is false when the lookup throws`);
+    }
+    assert.equal(await isPublicHttpsUrl("https://a.test./x", fixed(["10.0.0.1"])), false, "a trailing-dot name that resolves privately is false");
+    assert.equal(await isPublicHttpsUrl("https://unresolvable.test/x", throwing), true, "an unresolvable public-looking name is left to the proxy");
+    delete process.env.HTTPS_PROXY;
+    const savedLower = process.env.https_proxy;
+    delete process.env.https_proxy;
+    assert.equal(await isPublicHttpsUrl("https://unresolvable.test/x", throwing), false, "without a proxy an unresolvable name is false");
+    if (savedLower !== undefined) process.env.https_proxy = savedLower;
+  } finally {
+    if (savedProxy === undefined) delete process.env.HTTPS_PROXY;
+    else process.env.HTTPS_PROXY = savedProxy;
+  }
+  log("5. isPublicHttpsUrl: public resolution passes; any private address, http, credentials, localhost, a loopback IP and .internal fail without a lookup; trailing-dot names (localhost., foo.localhost., svc.internal., metadata.google.internal., 127.0.0.1.) are false with no lookup and with a failing lookup");
+}
+
+// 6. Exporter
+function checkExporter() {
+  const hostileId = 'evil" onmouseover="1</style><b>';
+  const tree: DesignNode = {
+    id: "lockdown-root",
+    type: "frame",
+    name: "Root",
+    style: { display: "flex", flexDirection: "column", width: 1440 },
+    children: [
+      {
+        id: hostileId,
+        type: "text",
+        name: "Text",
+        style: { fontSize: 24 },
+        responsiveOverrides: { mobile: { fontSize: 16 } },
+        content: { text: "Hello", href: "javascript:alert(1)" },
+      },
+      {
+        id: "cover-frame",
+        type: "frame",
+        name: "Cover",
+        style: { coverImage: "https://a.test/c.png", coverPosition: 'center" onerror="1', width: 400, height: 200 },
+        children: [],
+      },
+    ],
+  };
+  const html = designNodeToHTML(tree, { outputMode: "document", nodeIdAttributes: true });
+  assert.ok(!html.includes('onmouseover="'), "no onmouseover attribute");
+  assert.ok(!html.includes('onerror="'), "no onerror attribute");
+  assert.ok(!html.includes("</style><b>"), "no early style close");
+  assert.ok(!html.includes("javascript:"), "no javascript: link");
+  const opened = html.match(/<style[\s>]/g)?.length ?? 0;
+  const closed = html.match(/<\/style>/g)?.length ?? 0;
+  assert.ok(opened >= 2, "document has the base style block and the override block");
+  assert.equal(closed, opened, "exactly one </style> per <style>");
+  assert.ok(!html.includes("<a "), "the text node with an unsafe link renders without <a>");
+  assert.ok(html.includes('src="https://a.test/c.png"'), "the safe cover image is kept");
+
+  // 6b. A stored node type is never written as markup.
+  const hostileType = {
+    id: "type-root",
+    type: "frame",
+    name: "Root",
+    style: {},
+    children: [{ id: "unknown", type: "--><script>alert(1)</script><!--", name: "U", style: {} }],
+  } as unknown as DesignNode;
+  for (const nodeIdAttributes of [false, true]) {
+    const typeHtml = designNodeToHTML(hostileType, { outputMode: "document", nodeIdAttributes });
+    assert.ok(!/<script/i.test(typeHtml), `a hostile node type writes no <script> (nodeIdAttributes=${nodeIdAttributes})`);
+  }
+
+  // 6c. Non-string content exports instead of throwing.
+  const nonStrings = {
+    id: "nonstring-root",
+    type: "frame",
+    name: "Root",
+    style: {},
+    children: [
+      { id: "ns-text", type: "text", name: "T", style: {}, content: { text: 7, kicker: 5 } },
+      { id: "ns-image", type: "image", name: "I", style: {}, content: { src: "/x.png", alt: {} } },
+      { id: "ns-button", type: "button", name: "B", style: {}, content: { label: {} } },
+      // Non-string ids, with and without a mobile override (the class-token path).
+      { id: 5, type: "text", name: "Num", style: {}, responsiveOverrides: { mobile: { fontSize: 12 } }, content: { text: "five" } },
+      { id: null, type: "frame", name: "Null", style: {}, children: [] },
+      { id: {}, type: "text", name: "Obj", style: {}, responsiveOverrides: { mobile: { fontSize: 12 } }, content: { text: "obj" } },
+    ],
+  } as unknown as DesignNode;
+  let nonStringHtml = "";
+  assert.doesNotThrow(() => {
+    nonStringHtml = designNodeToHTML(nonStrings, { outputMode: "document", nodeIdAttributes: true });
+  }, "kicker: 5, alt: {}, label: {}, text: 7 and ids 5, null, {} export");
+  assert.ok(!/<script/i.test(nonStringHtml), "non-string values write no <script>");
+  assert.equal(nonStringHtml.match(/<style[\s>]/g)?.length ?? 0, nonStringHtml.match(/<\/style>/g)?.length ?? 0, "style blocks stay balanced");
+  assert.ok(nonStringHtml.includes('class="dn-5"') && nonStringHtml.includes('class="dn-_5b_object_20_Object_5d_"'), "non-string ids become class tokens");
+  log("6. exporter: hostile id, cover position and javascript: link cannot add attributes, close the style block or link; a hostile node type writes no <script>; non-string kicker, alt, label, text and ids (5, null, {}) export without throwing or injecting");
+}
+
+// 7. Agent-written trees go through the style filter
+function checkAgentTrees() {
+  const tree: DesignNode = {
+    id: "agent-root",
+    type: "frame",
+    name: "Root",
+    style: { display: "flex", flexDirection: "column", width: 1440, background: "#FFFFFF" },
+    children: [
+      {
+        id: "agent-url",
+        type: "frame",
+        name: "Url",
+        style: { display: "flex", background: "url(https://a.test/x)" },
+        children: [],
+      },
+      {
+        id: "agent-expression",
+        type: "text",
+        name: "Expression",
+        style: { fontSize: 16 },
+        responsiveOverrides: { mobile: { background: "expression(1)" } },
+        content: { text: "Hi" },
+      },
+    ],
+  };
+  const { state, errors } = applyCanvasAgentOperations(null, [
+    { type: "add_artboard", name: "Lockdown", breakpoint: "desktop", tree },
+  ]);
+  assert.equal(errors.length, 0, `add_artboard applied: ${errors.join("; ")}`);
+  const artboard = state.items.find((item) => item.kind === "artboard");
+  assert.ok(artboard, "artboard stored");
+  const stored = getNodeTree(artboard);
+  assert.ok(stored, "artboard has a tree");
+  const serialized = JSON.stringify(stored);
+  assert.ok(!serialized.includes("url("), "url( style value removed");
+  assert.ok(!serialized.includes("expression("), "expression( override removed");
+  let rootBackground: unknown;
+  walkDesignTree(stored, (node) => {
+    if (node.id === "agent-root") rootBackground = node.style.background;
+  });
+  assert.equal(rootBackground, "#FFFFFF", "an ordinary background is kept");
+  log("7. add_artboard strips url( from style and expression( from mobile overrides; keeps #FFFFFF");
+}
+
+function ensureChromium(): void {
+  if (process.env.PUPPETEER_EXECUTABLE_PATH) return;
+  try {
+    const path = execFileSync(process.execPath, ["-p", "require('playwright').chromium.executablePath()"], { encoding: "utf8" }).trim();
+    if (existsSync(path)) {
+      process.env.PUPPETEER_EXECUTABLE_PATH = path;
+      return;
+    }
+  } catch {
+    // no Playwright browser
+  }
+  if (["/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser"].some(existsSync)) return;
+  throw new Error("No Chromium found: this proof requires a browser (set PUPPETEER_EXECUTABLE_PATH)");
+}
+
+// 8. The server browser runs no script and makes no request to a loopback server
+function checkCspInsertion() {
+  const design = renderCspMetaTag("design");
+  const publicAssets = renderCspMetaTag("public-assets");
+  assert.match(design, /style-src 'unsafe-inline' https:\/\/fonts\.googleapis\.com https:\/\/api\.fontshare\.com;/);
+  assert.match(publicAssets, /style-src 'unsafe-inline' https:;/, "public-assets allows the https stylesheets its filter allows");
+  assert.match(publicAssets, /script-src 'none'/);
+
+  const withHead = withRenderCsp("<!DOCTYPE html><html lang=\"en\"><HEAD><title>x</title></HEAD><body></body></html>");
+  assert.ok(withHead.startsWith(`<!DOCTYPE html>${design}`), "the policy goes directly after the doctype");
+  const noDoctype = withRenderCsp("<p>x</p>");
+  assert.ok(noDoctype.startsWith(design), "without a doctype the policy goes first");
+  const built = buildRenderDocument({ id: "r", type: "frame", name: "R", style: {} } as DesignNode);
+  assert.ok(built.includes(design), "buildRenderDocument carries the policy");
+  assert.ok(withRenderCsp(built).startsWith(`<!DOCTYPE html>${design}`), "a policy already in the document is not trusted: the tag is inserted again");
+  const commentFirst = "<!-- note --><?xml version=\"1.0\"?>\n<!DOCTYPE html><html><head></head></html>";
+  assert.ok(withRenderCsp(commentFirst).startsWith(`<!-- note --><?xml version="1.0"?>\n<!DOCTYPE html>${design}`), "comments and an XML prolog before the doctype keep the doctype first");
+  assert.ok(withRenderCsp(` <!DOCTYPE html><p>x`).startsWith(design), "NBSP is not HTML whitespace: the tag goes first");
+  assert.ok(withRenderCsp(`<!--> x --><!DOCTYPE html><p>x`).startsWith(design), "a comment the parser closes at <!--> is not stretched to a later -->");
+  log("8a. CSP: design and public-assets policies differ only in style-src; inserted after an honoured doctype (comments and <?xml?> may precede it), else first; buildRenderDocument carries it; an existing copy is not trusted");
+}
+
+async function checkBrowserLockdown() {
+  let requests = 0;
+  let connections = 0;
+  const paths: string[] = [];
+  const server = createServer((req, res) => {
+    requests++;
+    paths.push(req.url ?? "");
+    const type = req.url?.endsWith(".css") ? "text/css" : req.url?.endsWith(".js") ? "text/javascript" : "image/png";
+    res.writeHead(200, { "content-type": type });
+    res.end("");
+  });
+  server.on("connection", () => {
+    connections++;
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const port = (server.address() as AddressInfo).port;
+  const loopback = `http://127.0.0.1:${port}`;
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 750));
+  const reset = () => {
+    requests = 0;
+    connections = 0;
+    paths.length = 0;
+  };
+  try {
+    // 8b. Script and plain loopback loads.
+    const html = `<!DOCTYPE html><html><head>
+<link rel="stylesheet" href="${loopback}/a.css">
+</head><body>
+<div data-node-id="box" style="width:200px;height:50px">x</div>
+<img src="${loopback}/a.png">
+<script>document.querySelector('[data-node-id="box"]').style.width = '777px'</script>
+<script src="${loopback}/a.js"></script>
+</body></html>`;
+    const rendered = await renderDocument({ html, fontFamilies: [] });
+    await settle();
+    assert.equal(requests, 0, `the loopback server received no request (got ${paths.join(", ")})`);
+    assert.ok(rendered.nodes.box, "the box was measured");
+    assert.equal(rendered.nodes.box.box.width, 200, "inline script did not run");
+    assert.match(rendered.png, /^data:image\/png;base64,/);
+    log(`8b. renderDocument: no script ran (box stays 200px), 0 HTTP requests, ${connections} TCP connections, a PNG came back`);
+
+    // 8c. Raw documents: loads the request filter does not see (prefetch) are stopped by the
+    // policy renderDocument inserts, with a <head>, without one, and behind a commented <head>.
+    const loads = `<link rel="prefetch" href="${loopback}/prefetch">
+<link rel="stylesheet" href="${loopback}/raw.css">
+<style>.bg { background-image: url(${loopback}/css-url.png); width: 10px; height: 10px; }</style>`;
+    const body = `<div data-node-id="box" class="bg" style="width:200px;height:50px">x</div><img src="${loopback}/raw.png">`;
+    const rawDocuments: Record<string, string> = {
+      "with <head>": `<!DOCTYPE html><html><head>${loads}</head><body>${body}</body></html>`,
+      "without <head>": `<!DOCTYPE html>${loads}${body}`,
+      "commented <head> first": `<!DOCTYPE html><!--<head>--><html><head>${loads}</head><body>${body}</body></html>`,
+      // Not HTML whitespace before the doctype: a BOM and a no-break space.
+      "BOM first": `﻿<!DOCTYPE html><html><head>${loads}</head><body>${body}</body></html>`,
+      "NBSP first": ` <!DOCTYPE html><html><head>${loads}</head><body>${body}</body></html>`,
+      // The exact policy tag as attribute text, where it does nothing.
+      "policy inside an <html> attribute": `<!DOCTYPE html><html a=">${renderCspMetaTag("design")}"><head>${loads}</head><body>${body}</body></html>`,
+      "policy inside a <head> attribute": `<!DOCTYPE html><html><head a=">${renderCspMetaTag("design")}">${loads}</head><body>${body}</body></html>`,
+    };
+    for (const [label, rawHtml] of Object.entries(rawDocuments)) {
+      reset();
+      const raw = await renderDocument({ html: rawHtml, fontFamilies: [] });
+      await settle();
+      assert.equal(requests, 0, `${label}: prefetch, stylesheet, image and CSS url() made no HTTP request (got ${paths.join(", ")})`);
+      assert.ok(raw.nodes.box, `${label}: the box was measured`);
+      log(`8c. raw document ${label}: prefetch, stylesheet, <img> and CSS url() to loopback: 0 HTTP requests, ${connections} TCP connections`);
+    }
+
+    // 8d. `localhost.` (trailing dot) through renderDesignTree: image src and cover image.
+    reset();
+    const dotted = `https://localhost.:${port}`;
+    const tree = {
+      id: "dot-root",
+      type: "frame",
+      name: "Root",
+      style: { display: "flex", flexDirection: "column", width: 600 },
+      children: [
+        { id: "dot-image", type: "image", name: "I", style: { width: 10, height: 10 }, content: { src: `${dotted}/tree.png` } },
+        { id: "dot-cover", type: "frame", name: "C", style: { width: 10, height: 10, coverImage: `${dotted}/cover.png` }, children: [] },
+      ],
+    } as unknown as DesignNode;
+    await renderDesignTree(tree, { width: 600, height: 200 });
+    await settle();
+    assert.equal(connections, 0, `https://localhost.:PORT images opened no connection (got ${connections})`);
+    assert.equal(requests, 0, "https://localhost.:PORT images made no request");
+    log("8d. renderDesignTree with https://localhost.:PORT image and cover: 0 TCP connections, 0 HTTP requests");
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+}
+
+// 9. An ordinary tree still renders
+const PROBE_TREE: DesignNode = {
+  id: "probe-root",
+  type: "frame",
+  name: "Render probe",
+  style: { display: "flex", flexDirection: "column", gap: 16, padding: { top: 48, right: 48, bottom: 48, left: 48 }, background: "#FFFFFF", width: 1440 },
+  children: [
+    {
+      id: "probe-heading",
+      type: "text",
+      name: "Heading",
+      style: { fontFamily: "Instrument Serif", fontSize: 64, foreground: "#1A1A1A" },
+      content: { text: "Renderer probe" },
+    },
+    {
+      id: "probe-body",
+      type: "text",
+      name: "Body",
+      style: { fontFamily: "Geist", fontSize: 16, foreground: "#6B6B6B" },
+      content: { text: "Server-side Chromium is rendering this tree." },
+    },
+  ],
+};
+
+async function checkOrdinaryRender() {
+  const result = await renderDesignTree(PROBE_TREE, { width: 1440, height: 400 });
+  walkDesignTree(PROBE_TREE, (node) => {
+    assert.ok(result.nodes[node.id], `box for ${node.id}`);
+  });
+  const families = collectDesignFontFamilies(PROBE_TREE);
+  assert.ok(families.length > 0, "the probe tree names font families");
+  for (const family of families) {
+    assert.ok(result.fonts.some((check) => check.family === family), `font check for ${family}`);
+  }
+  log(`9. renderDesignTree: boxes for every node; font checks ${result.fonts.map((f) => `${f.family}=${f.loaded}`).join(", ")}`);
+}
+
+async function main() {
+  checkSafeLinkHref();
+  checkSafeImageSrc();
+  checkSafeClassToken();
+  checkIsPrivateAddress();
+  await checkIsPublicHttpsUrl();
+  checkExporter();
+  checkAgentTrees();
+  checkCspInsertion();
+
+  if (process.env.STUDIO_OS_DISABLE_SCREENSHOT === "true") {
+    console.log("[proof:render-lockdown] SKIP browser cases 8b, 8c, 8d and 9 (STUDIO_OS_DISABLE_SCREENSHOT=true)");
+  } else {
+    ensureChromium();
+    await checkBrowserLockdown();
+    await checkOrdinaryRender();
+  }
+
+  console.log("[proof:render-lockdown] ok");
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});

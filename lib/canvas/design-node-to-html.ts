@@ -15,6 +15,7 @@ import {
   textBlockStyle,
   withoutBorder,
 } from "./node-content-style";
+import { safeClassToken, safeImageSrc, safeLinkHref } from "../security/safe-url";
 
 // ── Style serialization ────────────────────────────────────────────────────
 
@@ -74,12 +75,19 @@ export function serializeInlineStyle(css: CSSProperties): string {
 
 // ── Element mapping helpers ────────────────────────────────────────────────
 
-function escapeHtml(str: string): string {
-  return str
+/** Escapes any value for HTML text or a quoted attribute; non-strings are coerced, not thrown on. */
+function escapeHtml(value: unknown): string {
+  return String(value ?? "")
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+/** A serialized inline style, escaped for use inside `style="..."`. */
+function styleAttrValue(css: CSSProperties): string {
+  return escapeHtml(serializeInlineStyle(css));
 }
 
 function indent(depth: number): string {
@@ -98,7 +106,7 @@ function collectOverrides(node: DesignNode, rules: OverrideRule[]): void {
     const overrideCss = designStyleToCSS(mobileOverrides as DesignNodeStyle);
     const serialized = serializeInlineStyle(overrideCss);
     if (serialized) {
-      rules.push({ className: `dn-${node.id}`, css: serialized });
+      rules.push({ className: `dn-${safeClassToken(node.id)}`, css: serialized });
     }
   }
   // Recurse children in order — guarantees tree-order emission
@@ -146,14 +154,15 @@ function renderNode(
   const css: CSSProperties = { ...designStyleToCSS(node.style), boxSizing: "border-box" };
   const styleStr = serializeInlineStyle(css);
   const classAttr =
-    (ctx.hasOverrides(node.id) ? ` class="dn-${node.id}"` : "") +
-    (ctx.nodeIdAttributes ? ` data-node-id="${escapeHtml(node.id)}" data-node-type="${node.type}"` : "");
+    (ctx.hasOverrides(node.id) ? ` class="dn-${safeClassToken(node.id)}"` : "") +
+    (ctx.nodeIdAttributes ? ` data-node-id="${escapeHtml(node.id)}" data-node-type="${escapeHtml(node.type)}"` : "");
   const styleAttr = styleStr ? ` style="${escapeHtml(styleStr)}"` : "";
 
   switch (node.type) {
     case "frame": {
       const tag = isExportRoot ? "section" : "div";
-      const hasCover = Boolean(node.style.coverImage);
+      const coverSrc = safeImageSrc(node.style.coverImage);
+      const hasCover = Boolean(coverSrc);
       const needsScrim = hasCover && (
         node.style.scrimEnabled !== undefined
           ? node.style.scrimEnabled
@@ -187,7 +196,7 @@ function renderNode(
           zIndex: 0,
           pointerEvents: "none",
         });
-        lines.push(`${indent(depth + 1)}<img src="${escapeHtml(node.style.coverImage!)}" alt="" style="${coverStyle}" />`);
+        lines.push(`${indent(depth + 1)}<img src="${escapeHtml(coverSrc)}" alt="" style="${escapeHtml(coverStyle)}" />`);
       }
 
       // Scrim
@@ -202,14 +211,14 @@ function renderNode(
           zIndex: 0,
           pointerEvents: "none",
         });
-        lines.push(`${indent(depth + 1)}<div style="${scrimStyle}"></div>`);
+        lines.push(`${indent(depth + 1)}<div style="${escapeHtml(scrimStyle)}"></div>`);
       }
 
       // Every child sits in its own block wrapper, as on the canvas (ComposeDocumentViewV6):
       // the wrapper is the flex/grid item, so exported layout matches what the designer saw.
       // Over a cover image the wrapper also lifts the child above it.
       const childWrapper = hasCover
-        ? `<div style="${serializeInlineStyle({ position: "relative", zIndex: 1 })}">`
+        ? `<div style="${styleAttrValue({ position: "relative", zIndex: 1 })}">`
         : "<div>";
       for (const child of node.children ?? []) {
         lines.push(`${indent(depth + 1)}${childWrapper}`);
@@ -223,7 +232,7 @@ function renderNode(
 
     case "text": {
       const lines: string[] = [];
-      const href = node.content?.href;
+      const href = safeLinkHref(node.content?.href);
       const textStyleAttr = ` style="${escapeHtml(serializeInlineStyle({ ...css, margin: 0, ...(href ? { ...linkReset(node), display: css.display ?? "block" } : {}) }))}"`;
       const openTag = href
         ? `<a href="${escapeHtml(href)}"${classAttr}${textStyleAttr}>`
@@ -233,15 +242,15 @@ function renderNode(
       lines.push(`${pad}${openTag}`);
 
       if (node.content?.kicker) {
-        lines.push(`${indent(depth + 1)}<span style="${serializeInlineStyle(TEXT_KICKER_STYLE)}">${escapeHtml(node.content.kicker)}</span>`);
+        lines.push(`${indent(depth + 1)}<span style="${styleAttrValue(TEXT_KICKER_STYLE)}">${escapeHtml(node.content.kicker)}</span>`);
       }
 
       if (typeof node.content?.text === "string") {
-        lines.push(`${indent(depth + 1)}<span style="${serializeInlineStyle(textBlockStyle(node))}">${escapeHtml(node.content.text)}</span>`);
+        lines.push(`${indent(depth + 1)}<span style="${styleAttrValue(textBlockStyle(node))}">${escapeHtml(node.content.text)}</span>`);
       }
 
       if (node.content?.subtext) {
-        lines.push(`${indent(depth + 1)}<span style="${serializeInlineStyle(TEXT_SUBTEXT_STYLE)}">${escapeHtml(node.content.subtext)}</span>`);
+        lines.push(`${indent(depth + 1)}<span style="${styleAttrValue(TEXT_SUBTEXT_STYLE)}">${escapeHtml(node.content.subtext)}</span>`);
       }
 
       lines.push(`${pad}${closeTag}`);
@@ -249,9 +258,9 @@ function renderNode(
     }
 
     case "image": {
-      const src = node.content?.src || "";
+      const src = safeImageSrc(node.content?.src);
       const alt = node.content?.alt || "";
-      const href = node.content?.href;
+      const href = safeLinkHref(node.content?.href);
 
       const imgTag = `<img src="${escapeHtml(src)}" alt="${escapeHtml(alt)}"${classAttr}${styleAttr} />`;
 
@@ -263,7 +272,7 @@ function renderNode(
 
     case "button": {
       const label = buttonLabel(node);
-      const href = node.content?.href;
+      const href = safeLinkHref(node.content?.href);
 
       // href on button → <a role="button"> (valid HTML, no button-in-anchor nesting)
       if (href) {
@@ -281,7 +290,7 @@ function renderNode(
     }
 
     default:
-      return `${pad}<!-- unknown node type: ${node.type} -->`;
+      return `${pad}<!-- unknown node type -->`;
   }
 }
 
@@ -334,7 +343,7 @@ export function designNodeToHTML(
   collectOverrides(node, overrideRules);
 
   const overrideIds = new Set(overrideRules.map((r) => r.className.replace("dn-", "")));
-  const hasOverrides = (id: string) => overrideIds.has(id);
+  const hasOverrides = (id: string) => overrideIds.has(safeClassToken(id));
 
   // The passed node is always the export root
   let html = renderNode(node, 0, true, { hasOverrides, nodeIdAttributes: options?.nodeIdAttributes ?? false });
@@ -344,7 +353,7 @@ export function designNodeToHTML(
     const styleLines = [
       "<style>",
       `  @media (max-width: ${BREAKPOINT_WIDTHS.mobile}px) {`,
-      ...overrideRules.map((r) => `    .${r.className} { ${r.css} }`),
+      ...overrideRules.map((r) => `    .${r.className} { ${r.css.replace(/[<>{}]/g, "")} }`),
       "  }",
       "</style>",
       "",

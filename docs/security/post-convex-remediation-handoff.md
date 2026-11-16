@@ -13,7 +13,7 @@ A post-migration security audit was run after that push. The app is safer than b
 Ignore these pre-existing untracked paths unless the user asks:
 
 - `.playwright-cli/`
-- `docs/superpowers/plans/2026-04-30-starter-canvas-implementation-handoff.md`
+- `docs/superpowers/plans/2026-04-30-starter-canvas-implementation-handoff.md` (removed from the tree on 2026-11-07; in git history)
 - `output/`
 - `tmp/`
 

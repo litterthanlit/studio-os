@@ -120,6 +120,12 @@ const checks: Array<[string, () => void]> = [
       assert.match(source("convex/authorization.ts"), /isVerifiedAllowlistedAdmin/);
     },
   ],
+  [
+    "auth redirect compares origins",
+    () => {
+      assert.doesNotMatch(source("convex/auth.ts"), /redirectTo\.startsWith\(site\)/);
+    },
+  ],
 ];
 
 for (const [name, check] of checks) {

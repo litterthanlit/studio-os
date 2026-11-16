@@ -6,7 +6,7 @@
  *
  * 1. Each serverless invocation of an engine run attempts at most one screen, checkpoints into
  *    the run, and hands the rest to a fresh invocation with a one-time token.
- * 2. A duplicate hand-off (same token) is refused.
+ * 2. A duplicate hand-off (same token) is refused, also when two claims race (one atomic claim in the store).
  * 3. A screen whose body is empty is rejected and retried with the reason; one that fails twice
  *    is reported missing (run `partial`) with why.
  * 4. Without a continuation (agents), the set still finishes in one call within the deadline.
@@ -21,10 +21,11 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createEngineDeps } from "../lib/engine/deps";
-import { claimContinuation, executePipeline, pendingContinuation } from "../lib/engine/pipeline";
+import { executePipeline, pendingContinuation } from "../lib/engine/pipeline";
 import { createMemoryRunStore, type RunRecord } from "../lib/engine/run-store";
 import { ENGINE_STEPS, type EngineDeps, type EngineInput } from "../lib/engine/types";
 import { emptyBodyReason } from "../lib/verify/empty-body";
+import { stepsWithTokenClaimed } from "../lib/engine/continuation-token";
 import { retryNoteFor } from "../lib/canvas/generate-screen-set-core";
 import { tryRecoverTruncatedJSON } from "../lib/canvas/generate-design-core";
 import { runChecks } from "../lib/verify/scan";
@@ -191,8 +192,8 @@ async function runWithContinuations(runs: Map<string, RunRecord>) {
     const run = (await store.get(runId))!;
     assert.equal(run.status, "running", "a handed-off run stays running between invocations");
     assert.equal(run.progress.at(-1)?.step, "continuing", "the hand-off is a progress row");
-    assert.ok(await claimContinuation(store, run, token), "the next invocation claims its token");
-    assert.equal(await claimContinuation(store, (await store.get(runId))!, token), false, "a duplicate hand-off is refused");
+    assert.ok(await store.claimContinuation(runId, token), "the next invocation claims its token");
+    assert.equal(await store.claimContinuation(runId, token), false, "a duplicate hand-off is refused");
     before = calls.filter((c) => c.startsWith("screen:")).length;
     await executePipeline({ runId, input, deps, continueRun });
     invocations.push({ screens: calls.filter((c) => c.startsWith("screen:")).length - before });
@@ -299,7 +300,7 @@ async function testRefusedHandoffWaitsForTheEditor() {
   // The editor (lib/engine/client.ts) posts { action: "continue", token } for a waiting run.
   for (let pending = pendingContinuation(run); pending; pending = pendingContinuation(run)) {
     editorPosts++;
-    assert.ok(await claimContinuation(store, run, pending.token));
+    assert.ok(await store.claimContinuation(runId, pending.token));
     await executePipeline({ runId, input, deps, continueRun: refuse });
     run = (await store.get(runId))!;
   }
@@ -464,6 +465,45 @@ async function testSparsePages() {
   console.log("[proof] 9b. a header-only page is still empty as a single page (error in the strip); a cut-off answer repaired to chrome only (or one heading) is rejected and retried with the reason");
 }
 
+/**
+ * The server's own hand-off and the editor's 20 s pickup can both read the token before either
+ * claims it. The claim is one atomic check-and-write in the store, so exactly one wins.
+ */
+async function testConcurrentClaims() {
+  reset({});
+  const store = createMemoryRunStore(new Map());
+  const deps = createEngineDeps({ auth: {}, projectId: input.projectId, store, overrides: overrides() });
+  const runId = await store.create({ projectId: input.projectId, kind: "screen-set", input: input as any, stepKeys: [...ENGINE_STEPS] });
+  let token = "";
+  await executePipeline({ runId, input, deps, continueRun: async (next) => void (token = next) });
+  const [server, editor] = await Promise.all([store.get(runId), store.get(runId)]);
+  assert.ok(token && pendingContinuation(server!)?.token === token && pendingContinuation(editor!)?.token === token, "both invocations read the pending token");
+  const claims = await Promise.all([store.claimContinuation(runId, token), store.claimContinuation(runId, token)]);
+  assert.equal(claims.filter(Boolean).length, 1, `exactly one of two concurrent claims wins (${claims.join(", ")})`);
+  const claimed = (await store.get(runId))!;
+  assert.equal(pendingContinuation(claimed), null, "the token is consumed");
+  assert.ok(typeof (claimed.steps.find((step) => step.key === "generate")!.checkpoint as { json?: string }).json === "string", "the saved progress is kept");
+
+  // Convex: the claim is the generationRuns.claimContinuation mutation, one transaction. It reads
+  // the run, applies stepsWithTokenClaimed and patches; Convex serializes concurrent mutations on the
+  // run, so the second sees the token gone. (Importing convex/ here needs @convex-dev/auth's server
+  // build, which tsx cannot load; the shared check-and-clear is run directly.)
+  const runStore = readFileSync("lib/engine/run-store.ts", "utf8");
+  assert.match(runStore, /claimContinuation: \(runId, token\) =>\s*withClient\(\(client\) =>\s*client\.mutation\(api\.generationRuns\.claimContinuation,/, "the Convex store claims with one mutation");
+  const mutation = readFileSync("convex/generationRuns.ts", "utf8").match(/export const claimContinuation = mutation\(\{[\s\S]*?\n\}\);/)?.[0] ?? "";
+  assert.match(mutation, /ctx\.db\.get\(args\.runId\)[\s\S]*stepsWithTokenClaimed\(run, args\.token, time\)[\s\S]*if \(!steps\) return false;[\s\S]*ctx\.db\.patch\(args\.runId, \{ steps, updatedAt: time \}\)/, "the mutation checks and clears the token in one handler");
+  let doc = { status: "running", steps: structuredClone(server!.steps) };
+  const serialized: boolean[] = [];
+  for (const attempt of ["not-the-token", token, token]) {
+    const steps = stepsWithTokenClaimed(doc, attempt, Date.now());
+    serialized.push(Boolean(steps));
+    if (steps) doc = { ...doc, steps };
+  }
+  assert.deepEqual(serialized, [false, true, false], "a wrong token is refused; of two serialized claims the first wins");
+  assert.equal(pendingContinuation(doc), null);
+  console.log(`[proof] 2b. two concurrent claims of one token: ${claims.filter(Boolean).length} winner (memory store); the Convex mutation's check-and-clear, serialized: ${serialized.slice(1).join(" then ")}`);
+}
+
 function testTruncationRetry() {
   // The repair keeps everything up to the last complete value; the old one assumed a cut inside a string.
   const pretty = JSON.stringify(screenTree("Members", true), null, 2);
@@ -490,6 +530,7 @@ function testIdleWait() {
 async function main() {
   await testContinuationCompletes();
   await testMissingScreenReported();
+  await testConcurrentClaims();
   await testWithoutContinuation();
   await testVerifyRejectsEmptyBody();
   await testRefusedHandoffWaitsForTheEditor();

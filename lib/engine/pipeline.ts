@@ -9,7 +9,6 @@ import { createHash, randomUUID } from "node:crypto";
 import { currentModelTelemetryContext, flushModelTelemetry, withModelTelemetryContext } from "@/lib/ai/model-telemetry";
 import { screenSetRunStatus } from "@/lib/agent/agent-runs";
 import type { RunRecord, RunStatus, RunStore } from "./run-store";
-import { pendingContinuation } from "./continuation-token";
 import { analyzeReferences } from "./steps/analyzeReferences";
 import { buildBrief } from "./steps/buildBrief";
 import { compileTaste } from "./steps/compileTaste";
@@ -66,17 +65,6 @@ export function engineInputHash(input: EngineInput): string {
 }
 
 export { pendingContinuation } from "./continuation-token";
-
-/** Consume the continuation token (so a duplicate hand-off is refused) and keep the saved progress. */
-export async function claimContinuation(store: RunStore, run: RunRecord, token: string): Promise<boolean> {
-  const pending = pendingContinuation(run);
-  if (!pending || pending.token !== token) return false;
-  const step = run.steps.find((entry) => entry.key === pending.stepKey)!;
-  const { token: _used, ...rest } = step.checkpoint as StoredCheckpoint;
-  void _used;
-  await store.update(run.runId, { stepKey: pending.stepKey, stepStatus: "running", checkpoint: rest });
-  return true;
-}
 
 /** Checkpoints of completed steps, decoded. */
 export function checkpointsFromRun(run: Pick<RunRecord, "steps">): EngineCheckpoints {

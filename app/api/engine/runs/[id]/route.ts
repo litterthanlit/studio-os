@@ -1,7 +1,7 @@
 import { after, NextRequest, NextResponse } from "next/server";
 import { createEngineDeps } from "@/lib/engine/deps";
 import { continuationFor } from "@/lib/engine/continuation";
-import { claimContinuation, executePipeline, pendingContinuation } from "@/lib/engine/pipeline";
+import { executePipeline, pendingContinuation } from "@/lib/engine/pipeline";
 import { CONTINUATION_STALE_MS } from "@/lib/engine/continuation-token";
 import { engineAuthFor } from "@/lib/engine/request";
 import { runStoreFor } from "@/lib/engine/run-store";
@@ -60,7 +60,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   if (!run || !run.input) return NextResponse.json({ error: "Run not found" }, { status: 404 });
 
   if (body.action === "continue") {
-    if (typeof body.token !== "string" || !(await claimContinuation(store, run, body.token))) {
+    if (typeof body.token !== "string" || !(await store.claimContinuation(ctx.id, body.token))) {
       return NextResponse.json({ error: "No continuation pending for this token" }, { status: 409 });
     }
   } else if (run.status !== "failed") {

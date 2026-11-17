@@ -5,17 +5,21 @@
  * 1. The same design → pass, no drift, every approved control present.
  * 2. Same colors and layout but the approved "Book a visit" button missing → fail, missing control.
  * 3. A review whose expected hash predates an artboard edit → flagged stale.
+ * 5. An oversized screenshot (header only, or a tall image the review width would blow up) is
+ *    rejected before it is decoded. Runs without Chromium.
  * The judge is mocked (its live behavior is covered by qa:preview judge).
- * Skips cleanly without Chromium.
+ * Cases 1-4 skip cleanly without Chromium.
  *
  * Run: npm run proof:impl-review
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
+import { crc32, deflateSync } from "node:zlib";
+import sharp from "sharp";
 import type { DesignNode } from "../lib/canvas/design-node";
 import { designTreeHash, renderDesignTree } from "../lib/render/render";
-import { reviewImplementation } from "../lib/verify/impl-review";
+import { MAX_SCREENSHOT_PIXELS, reviewImplementation, screenshotSizeError } from "../lib/verify/impl-review";
 import type { JudgeVerdict } from "../lib/verify/judge";
 
 const pad = (all: number) => ({ top: all, right: all, bottom: all, left: all });
@@ -53,7 +57,46 @@ function chromiumAvailable(): boolean {
   return ["/usr/bin/google-chrome", "/usr/bin/chromium"].some(existsSync);
 }
 
+/** A PNG whose IHDR claims `width`x`height` but whose IDAT holds a single row: tiny on the wire. */
+function pngHeaderOnly(width: number, height: number): string {
+  const chunk = (type: string, data: Buffer) => {
+    const body = Buffer.concat([Buffer.from(type, "ascii"), data]);
+    const length = Buffer.alloc(4);
+    length.writeUInt32BE(data.length);
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(crc32(body));
+    return Buffer.concat([length, body, crc]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr.writeUInt8(8, 8); // bit depth
+  ihdr.writeUInt8(6, 9); // RGBA
+  const png = Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", ihdr), chunk("IDAT", deflateSync(Buffer.alloc(1 + width * 4))), chunk("IEND", Buffer.alloc(0))]);
+  return `data:image/png;base64,${png.toString("base64")}`;
+}
+
+async function oversizedScreenshots() {
+  const neverRender = async () => {
+    throw new Error("an oversized screenshot must be rejected before rendering");
+  };
+  const huge = pngHeaderOnly(20_000, 20_000);
+  assert.match((await screenshotSizeError(huge, 1200))!, /too large: 20000x20000/);
+  await assert.rejects(
+    reviewImplementation({ approvedTree: approved, screenshot: huge, viewportWidth: 1200, generatorModel: "anthropic/claude-sonnet-4-6", render: neverRender, judge: null }),
+    /Screenshot is too large/,
+  );
+  // 40x40000 is only 1.6M pixels decoded, but 1200x1.2M once scaled to the review width.
+  const tall = await sharp({ create: { width: 40, height: 40_000, channels: 3, background: "#FFFFFF" } }).png().toBuffer();
+  const tallUrl = `data:image/png;base64,${tall.toString("base64")}`;
+  assert.match((await screenshotSizeError(tallUrl, 1200))!, /too large: 40x40000 \(1200x1200000/);
+  assert.equal(await screenshotSizeError(tallUrl, 1), null, "the same image at a small width is within the cap");
+  assert.match((await screenshotSizeError("data:image/png;base64,bm90IGFuIGltYWdl", 1200))!, /not a decodable/);
+  console.log(`[proof] 5. screenshots over ${MAX_SCREENSHOT_PIXELS.toLocaleString("en-US")} pixels (20000x20000 header, 40x40000 scaled to 1200 wide) are rejected before decoding; garbage is rejected`);
+}
+
 async function main() {
+  await oversizedScreenshots();
   if (process.env.STUDIO_OS_DISABLE_SCREENSHOT === "true" || !chromiumAvailable()) {
     console.log("[proof] SKIP impl review (no Chromium)");
     return;

@@ -16,7 +16,7 @@ import { hasModelKeyFor, modelFor } from "@/lib/ai/model-router";
 import { getNodeTree } from "@/lib/canvas/canvas-item-conversion";
 import { BREAKPOINT_WIDTHS, isDesignNodeTree } from "@/lib/canvas/compose";
 import type { DesignNode } from "@/lib/canvas/design-node";
-import { reviewImplementation } from "@/lib/verify/impl-review";
+import { reviewImplementation, screenshotSizeError } from "@/lib/verify/impl-review";
 import { keepAliveJson } from "@/lib/http/keep-alive-json";
 
 /**
@@ -81,6 +81,8 @@ export async function POST(req: NextRequest) {
     const width = Math.round(
       Math.min(2560, Math.max(320, viewportWidth ?? BREAKPOINT_WIDTHS[(artboard as { breakpoint?: "desktop" | "mobile" }).breakpoint ?? "desktop"])),
     );
+    const sizeError = await screenshotSizeError(screenshotDataUrl, width);
+    if (sizeError) return NextResponse.json({ error: sizeError }, { status: 400 });
 
     // Rendering plus the judge outlasts some proxies' idle limits: stream keep-alive bytes.
     return keepAliveJson(async () => {

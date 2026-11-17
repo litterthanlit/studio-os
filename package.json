@@ -71,7 +71,7 @@
     "proof:verify-checks": "npx tsx scripts/verify-checks-proof.ts",
     "proof:judge-contract": "npx tsx scripts/judge-contract-proof.ts",
     "judge:agreement": "npx tsx scripts/judge-agreement.ts",
-"proof:verify-fix-history": "npx tsx scripts/verify-fix-history-proof.ts",
+    "proof:verify-fix-history": "npx tsx scripts/verify-fix-history-proof.ts",
     "proof:visual-loop-v3": "npx tsx scripts/visual-loop-v3-proof.ts",
     "proof:impl-review": "npx tsx scripts/impl-review-proof.ts",
     "proof:responsive-canvas": "npx tsx scripts/responsive-canvas-proof.ts"

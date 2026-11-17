@@ -7,22 +7,28 @@
 > in `plans/README.md`, unless a reviewer dispatched you and told you they
 > maintain the index.
 >
-> **Drift check (run first)**: `git diff --stat e244cd2..HEAD -- convex/projects.ts lib/agent/convex-agent-client.ts app/api/agent/canvas/route.ts lib/agent/mcp-tool-registry.ts lib/canvas/design-style-to-css.ts lib/canvas/design-node-to-html.ts lib/canvas/canvas-save-policy.ts scripts/agent-platform-proof.ts package.json`
+> **Drift check (run first)**: `git diff --stat e244cd2..HEAD -- convex/projects.ts lib/agent/convex-agent-client.ts app/api/agent/canvas/route.ts app/api/agent/screen-design/route.ts lib/canvas/design-node-to-tsx.ts lib/canvas/component-resolver.ts lib/agent/mcp-tool-registry.ts lib/canvas/design-style-to-css.ts lib/canvas/design-node-to-html.ts lib/canvas/canvas-save-policy.ts scripts/agent-platform-proof.ts package.json`
 > If an in-scope file changed, compare the "Current state" excerpts against
 > the live code before proceeding. `lib/agent/mcp-tool-registry.ts` and
 > `convex/projects.ts` are hotspot files: plans 017 and 018 add tools to
 > the registry, and pull requests #35 and #43 edit one tool description in
-> it. Additions elsewhere in those files are expected. A change to an
-> excerpt quoted below is a STOP condition.
+> it. Additions elsewhere in those files are expected. Pull request #47
+> (plan 005) moves authentication ahead of the guard in every agent route,
+> including `app/api/agent/canvas/route.ts` and the screen design route:
+> if it has merged, the `readGuardedJson` call and the `auth` lines differ
+> from the excerpt, which is expected; keep its order and add this plan's
+> action after it. A change to any other excerpt quoted below is a STOP
+> condition.
 
 ## Status
 
 - **Priority**: P1
 - **Effort**: M
 - **Risk**: LOW to MEDIUM. It adds three read-only queries, three
-  mutations that store a snapshot without changing the document's revision,
-  one route action and one tool. The one existing behaviour that changes:
-  `get_canvas` now stores a snapshot of the revision it served.
+  mutations that insert a snapshot and never touch the document row, one
+  route action and one tool. Existing behaviour that changes: `get_canvas`
+  and `get_screen_design` now store a snapshot of the revision they served,
+  and `get_screen_design` gains one optional input and returns `revision`.
 - **Depends on**: none. It is more useful after 003 (done), 021 and 022,
   because those make it normal for the designer to edit while the agent
   works. It does not need plan 023.
@@ -51,17 +57,18 @@ After this plan, an agent can call one tool, `get_canvas_changes`, with
 the revision it last saw. It gets back a short list such as:
 
 ```
-Landing > Hero > Headline ("Design with your agent") (desktop): font-size: 64px -> 72px.
-Landing > Hero > Headline ("Design with your agent"): text changed from "Design with your agent" to "Design with your agent, live".
-Landing > Hero > CTA ("Start") (mobile): width: unset -> 100%.
-Moved Landing > Features > Feature 2 ("Safe") from position 2 to 1.
-Added frame at Landing > Footer, position 3. Read it with get_node.
+Home: Landing > Hero > Headline [h1] ("Design with your agent") (desktop): font-size: 64px -> 72px.
+Home: Landing > Hero > Headline [h1] ("Design with your agent"): text changed from "Design with your agent" to "Design with your agent, live".
+Home: Landing > Hero > CTA [cta] ("Start") (mobile): width: unset -> 100%.
+Moved Home: Landing > Features > Feature 1 [f1] ("Fast") from position 1 to 2.
+Added frame at Home: Landing > Footer [foot], position 3. Read it with get_node.
 ```
 
 That output is real: it is what the prototype of the code in Step 1
 printed for a test design. The quoted text is the text as the agent last
 saw it, which is the text still standing in the agent's source code, so
-the agent can search its code for it.
+the agent can search its code for it. The id in square brackets is the
+node id, which Step 4b puts into the exported code as `data-node-id`.
 
 ## Current state
 
@@ -175,16 +182,19 @@ deployment.
 **In scope:**
 
 - `lib/canvas/design-changes.ts` (new)
-- `convex/projects.ts`: three read-only queries and three small mutations
-  that store a snapshot of the current revision (Step 2b)
-- `lib/agent/convex-agent-client.ts`: one function
-- `app/api/agent/canvas/route.ts`: one action
-- `lib/agent/mcp-tool-registry.ts`: one tool
+- `convex/projects.ts`: three read-only queries, and three mutations that
+  store a snapshot of a revision without touching the document (Step 2b)
+- `lib/agent/convex-agent-client.ts`: two functions
+- `app/api/agent/canvas/route.ts`: one action, and one call in `get`
+- `app/api/agent/screen-design/route.ts`: `nodeIds`, `revision` (Step 4b)
+- `lib/canvas/design-node-to-tsx.ts`: one option (Step 4b)
+- `lib/agent/mcp-tool-registry.ts`: one new tool, one optional input on
+  `get_screen_design`
 - `scripts/canvas-changes-proof.ts` (new), `scripts/agent-platform-proof.ts`
-  (one name added to a list), `package.json` (one script line)
-- `scripts/lib/fake-convex.ts`: honour `.lte` on an index (Step 5)
-- A doc entry, only if a doc lists the agent tools. On `e244cd2`,
-  `grep -rln "patch_node" docs/ README.md` prints nothing, so there is none
+  (one name added to a list), `scripts/lib/fake-convex.ts` (honour `.lte`),
+  `package.json` (one script line)
+- `extensions/cursor/skills/studio-canvas/SKILL.md`: one tool name and one
+  workflow line
 
 **Out of scope:**
 
@@ -195,7 +205,8 @@ deployment.
 - Writing to the user's repository. The agent applies the changes.
 - Any change to when snapshots are written or how many are kept.
 - The editor. No UI in this plan.
-- Component masters (top-level `components`). Report nothing for them.
+- Giving each change as the Tailwind class the TSX exporter would emit.
+  See "Maintenance notes".
 
 ## Git workflow
 
@@ -218,6 +229,7 @@ import type { DesignNode, DesignNodeContent, DesignNodeStyle } from "./design-no
 import { designStyleToCSS } from "./design-style-to-css";
 import { serializeInlineStyle } from "./design-node-to-html";
 import { getNodeTree } from "./canvas-item-conversion";
+import { resolveTree } from "./component-resolver";
 import type { CanvasItem, UnifiedCanvasState } from "./unified-canvas-state";
 
 export type CssChange = { property: string; before: string | null; after: string | null };
@@ -255,6 +267,8 @@ function kebab(property: string): string {
 /** One CSS property as the exporter writes it: `{ fontSize: 18 }` gives "18px". */
 function cssValue(property: string, value: unknown): string | null {
   if (value === undefined || value === null || value === "") return null;
+  // serializeInlineStyle adds px to any number it does not know as unitless.
+  if (property === "aspectRatio" && typeof value === "number") return String(value);
   const declaration = serializeInlineStyle({ [property]: value } as CSSProperties);
   const colon = declaration.indexOf(":");
   if (colon < 0) return null;
@@ -265,9 +279,15 @@ function cssOf(style: DesignNodeStyle | undefined): Record<string, string> {
   const css = designStyleToCSS(style ?? ({} as DesignNodeStyle)) as Record<string, unknown>;
   const out: Record<string, string> = {};
   for (const [property, value] of Object.entries(css)) {
+    // The prefixed copy of a property repeats the unprefixed one.
+    if (property.startsWith("Webkit")) continue;
     const text = cssValue(property, value);
     if (text !== null) out[kebab(property)] = text;
   }
+  // The cover image is not a CSS property of the node: the exporter renders it as an <img>.
+  if (style?.coverImage) out["cover-image"] = `url(${style.coverImage})`;
+  if (style?.coverSize) out["cover-size"] = String(style.coverSize);
+  if (style?.coverPosition) out["cover-position"] = String(style.coverPosition);
   return out;
 }
 
@@ -279,6 +299,25 @@ function diffCss(before: Record<string, string>, after: Record<string, string>):
     if (a !== b) changes.push({ property, before: a, after: b });
   }
   return changes;
+}
+
+/** Indexes of one longest strictly increasing run in `values`. */
+function longestIncreasingRun(values: number[]): Set<number> {
+  const length = values.map(() => 1);
+  const previous = values.map(() => -1);
+  let best = values.length ? 0 : -1;
+  for (let i = 0; i < values.length; i++) {
+    for (let j = 0; j < i; j++) {
+      if (values[j] < values[i] && length[j] + 1 > length[i]) {
+        length[i] = length[j] + 1;
+        previous[i] = j;
+      }
+    }
+    if (length[i] > length[best]) best = i;
+  }
+  const run = new Set<number>();
+  for (let i = best; i >= 0; i = previous[i]) run.add(i);
+  return run;
 }
 
 function mobileStyle(node: DesignNode): DesignNodeStyle {
@@ -378,20 +417,22 @@ function diffTrees(item: CanvasItem, beforeRoot: DesignNode, afterRoot: DesignNo
     }
   }
 
-  // A reorder inside one parent: report children whose order among the kept siblings changed.
+  // A reorder inside one parent: the children that keep their relative order stay put; only
+  // the others are reported, so moving one child gives one entry.
   for (const [id, now] of after) {
     const was = before.get(id);
     if (!was || was.parentId !== now.parentId) continue;
     const keptBefore = (was.node.children ?? []).map((c) => c.id).filter((c) => after.get(c)?.parentId === id);
     const keptAfter = (now.node.children ?? []).map((c) => c.id).filter((c) => before.get(c)?.parentId === id);
     if (keptBefore.join("\n") === keptAfter.join("\n")) continue;
-    for (const childId of keptAfter) {
-      const from = keptBefore.indexOf(childId);
-      const to = keptAfter.indexOf(childId);
-      if (from === to) continue;
+    const oldPosition = new Map(keptBefore.map((childId, i) => [childId, i]));
+    const stay = longestIncreasingRun(keptAfter.map((childId) => oldPosition.get(childId) ?? -1));
+    keptAfter.forEach((childId, i) => {
+      if (stay.has(i)) return;
       const child = after.get(childId)!;
-      changes.push({ kind: "node-moved", node: refOf(item, child, before.get(childId)!.node), fromParentId: id, toParentId: id, fromIndex: before.get(childId)!.index, toIndex: child.index });
-    }
+      const old = before.get(childId)!;
+      changes.push({ kind: "node-moved", node: refOf(item, child, old.node), fromParentId: id, toParentId: id, fromIndex: old.index, toIndex: child.index });
+    });
   }
   return changes;
 }
@@ -406,11 +447,17 @@ export function diffCanvasDesign(before: UnifiedCanvasState, after: UnifiedCanva
       changes.push({ kind: "item-removed", itemId: id, itemKind: item.kind, itemName: itemName(item) });
     }
   }
-  for (const [id, item] of afterItems) {
+  // Component instances are compared as the designer sees them: an edit to a master, or to an
+  // instance's overrides, is reported at each instance.
+  const resolved = (item: CanvasItem, state: UnifiedCanvasState): DesignNode | null => {
     const tree = getNodeTree(item);
+    return tree ? resolveTree(tree, state.components ?? []) : null;
+  };
+  for (const [id, item] of afterItems) {
+    const tree = resolved(item, after);
     if (!tree) continue;
     const was = beforeItems.get(id);
-    const wasTree = was ? getNodeTree(was) : null;
+    const wasTree = was ? resolved(was, before) : null;
     if (!was || !wasTree) {
       changes.push({ kind: "item-added", itemId: id, itemKind: item.kind, itemName: itemName(item) });
       continue;
@@ -421,7 +468,7 @@ export function diffCanvasDesign(before: UnifiedCanvasState, after: UnifiedCanva
 }
 
 function where(node: NodeRef): string {
-  const label = node.path.join(" > ");
+  const label = `${node.itemName ?? node.itemId}: ${node.path.join(" > ")} [${node.nodeId}]`;
   return node.text ? `${label} ("${node.text}")` : label;
 }
 
@@ -464,17 +511,39 @@ Rules this code follows, so you can review it:
 - Nodes are matched by id. A node that changed parent is "moved", never
   "removed and added".
 - Only the top of an added or removed subtree is reported.
+- Inside one parent, the children that keep their relative order are not
+  reported. Moving one child gives one "moved" entry.
 - A style change is reported as CSS declarations, formatted by the same
   function the exporter uses, so `fontSize: 72` reads `font-size: 72px`.
+  Three values need care and the code handles them: `aspectRatio` numbers
+  get no unit, `Webkit*` copies are skipped, and the cover image (which the
+  exporter renders as an `<img>`, not as CSS) is reported as `cover-image`,
+  `cover-size` and `cover-position`.
+- Component instances are compared after `resolveTree`, so an edit to a
+  master or to an instance's overrides is reported at each instance.
 - The mobile entry lists what a phone sees differently, minus anything the
   desktop entry already says.
-- `NodeRef.text` is the text before the change.
+- `NodeRef.text` is the text before the change. Each line also carries the
+  item name and the node id in square brackets.
 - Canvas position (`x`, `y` of an item), selection, viewport, notes, arrows
   and code items produce no change: they are not part of the built page.
+
+Known gaps, accepted for this plan (list them in the pull request):
+
+- A node id that appears twice in one tree: only the first is compared.
+- Resizing a canvas-level frame by its item `width` or `height` (not its
+  style) is not reported.
 
 **Verify**: `npm run typecheck` exits 0.
 
 ### Step 2: Read a snapshot by revision
+
+`convex/_generated/server.ts` is a hand-written fallback, so the index
+builder has no `.lte` and no second `.eq` in its types. Write the index
+callback as `(q: any) =>`, as line 41 of `convex/projects.ts` already does
+(the file has the eslint disable for it). `convex/_generated/api.ts` is
+`anyApi`: typecheck will not catch a wrong function or argument name in
+`lib/agent/convex-agent-client.ts`. Only the proof will.
 
 In `convex/projects.ts`, add one helper and three queries next to the
 existing load queries. Each returns the newest snapshot whose revision is
@@ -489,7 +558,7 @@ async function snapshotAtOrBefore(ctx: QueryCtx, projectId: Id<"projects">, revi
   if (!doc) return null;
   const snapshot = await ctx.db
     .query("canvasSnapshots")
-    .withIndex("by_document_revision", (q) =>
+    .withIndex("by_document_revision", (q: any) =>
       q.eq("canvasDocumentId", doc._id).lte("revision", revision),
     )
     .order("desc")
@@ -502,8 +571,11 @@ async function snapshotAtOrBefore(ctx: QueryCtx, projectId: Id<"projects">, revi
   `serviceSecret`. Same checks as `loadCanvasForAgent`.
 - `loadCanvasSnapshotForUserAgent`: args `projectId`, `revision`,
   `actingUserId`, `serviceSecret`. Same checks as `loadCanvasForUserAgent`.
-- `loadCanvasSnapshot`: args `projectId`, `revision`. Same access check as
-  `loadCanvas`.
+- `loadCanvasSnapshot`: args `projectId`, `revision`. Use
+  `await canWriteProject(ctx, args.projectId);` (owner only), NOT
+  `canReadProject`. A snapshot can hold content the owner deleted before
+  sharing the project; someone who can only read the current canvas must
+  not read its past.
 
 Copy the checks from the query each one mirrors; do not write a new access
 rule. Import `QueryCtx` from `./_generated/server` if the file does not
@@ -514,6 +586,8 @@ In `lib/agent/convex-agent-client.ts`, add
 branches as `agentLoadCanvas`, each wrapped in `withDecodedCanvasState`
 (`lib/canvas/canvas-state-codec.ts:22`: it decodes the `state` field of
 any object that has one, so the snapshot result can be passed to it as is).
+Snapshots copy the document's `state` as stored, which for real clients is
+an encoded string, so the decode is required.
 
 **Verify**: `npm run typecheck` and
 `npx tsc -p convex/tsconfig.json --noEmit` exit 0.
@@ -533,49 +607,48 @@ three save mutations' access checks (`saveCanvasForAgent`,
 ones):
 
 - `ensureCanvasSnapshotForAgent`, `ensureCanvasSnapshotForUserAgent`,
-  `ensureCanvasSnapshot`. Each takes `projectId` (plus the same auth
-  arguments as the save mutation it mirrors) and returns
+  `ensureCanvasSnapshot`. Each takes `projectId`, `revision: v.number()`
+  and the same auth arguments as the save mutation it mirrors, and returns
   `{ revision: number | null, created: boolean }`.
-- The helper loads the project's `canvasDocuments` row. With no row it
-  returns `{ revision: null, created: false }`. If a `canvasSnapshots` row
-  exists for that document with `revision` equal to the document's current
-  revision (index `by_document_revision`, `.eq("canvasDocumentId", id).eq("revision", revision)`,
-  `.first()`), it returns `created: false`. Otherwise it inserts one with
-  the document's current `state`, patches the document's `lastSnapshotAt`
-  and `lastSnapshotRevision`, runs `pruneCanvasSnapshotsForDocument` the
-  way `persistCanvasState` does (lines 216 to 230), and returns
-  `created: true`.
-- It must not change `revision`, `contentHash`, `lastWriter`, `updatedAt`
-  or `lastSavedAt`. The editor watches the document; a change to any of
-  those would look like a remote edit.
+- The helper loads the project's `canvasDocuments` row.
+  - No row: return `{ revision: null, created: false }`.
+  - `doc.revision !== args.revision` (the designer saved in between):
+    insert nothing and return `{ revision: doc.revision, created: false }`.
+    Storing a different revision than the one the agent holds would be
+    wrong.
+  - A `canvasSnapshots` row already exists for this document and revision
+    (index `by_document_revision`,
+    `(q: any) => q.eq("canvasDocumentId", doc._id).eq("revision", args.revision)`,
+    `.first()`): return `created: false`.
+  - Otherwise insert a snapshot with the document's current `state`, run
+    `pruneCanvasSnapshotsForDocument` the way `persistCanvasState` does
+    (lines 217 to 232), and return `created: true`.
+- It must NOT patch the `canvasDocuments` row at all: not `revision`,
+  `contentHash`, `lastWriter`, `updatedAt`, `lastSavedAt`, and not
+  `lastSnapshotAt` or `lastSnapshotRevision` either. The open editor
+  subscribes to that row (`lib/canvas/canvas-context.tsx:135-139`). Any
+  patch re-sends the whole document to every open editor, which parses it
+  again on the main thread, and moving the two snapshot fields would delay
+  the designer's own snapshot cadence. Uniqueness holds without them,
+  because `persistCanvasState` only snapshots new revisions.
 
 In `lib/agent/convex-agent-client.ts`, add
-`agentEnsureCanvasSnapshot(auth, projectId)` with the same three branches.
-
-In the route (Step 3), call it in two places, and never fail the request
-if it throws (log and continue):
-
-1. In the existing `get` action, after the canvas is loaded.
-2. At the end of the new `changes` action, before returning. The revision
-   returned by a `changes` call is then always a valid `sinceRevision` for
-   the next call.
-
-`app/api/agent/screen-design/route.ts` (the `get_screen_design` tool) does
-not return a revision on `e244cd2` (`grep -n "revision" app/api/agent/screen-design/route.ts`
-prints nothing). Leave it alone. The tool description in Step 4 tells the
-agent to take its revision from `get_canvas`, a write, or the previous
-`get_canvas_changes` call.
+`agentEnsureCanvasSnapshot(auth, projectId, revision)` with the same three
+branches.
 
 Proof cases to add in Step 5 (through the fake Convex):
 
 - 17. Designer saves revisions 1, 2 and 3 quickly (only revision 1 has a
-  snapshot). `ensureCanvasSnapshotForAgent` creates one for revision 3 and
+  snapshot). `ensureCanvasSnapshotForAgent` with revision 3 creates one and
   returns `created: true`; a second call returns `created: false` and
   inserts nothing.
-- 18. After it, the document's `revision`, `contentHash`, `lastWriter`,
-  `updatedAt` and `lastSavedAt` are unchanged.
-- 19. With 20 snapshots already stored, it still leaves at most 20.
-- 20. Wrong service secret throws; another user's project throws.
+- 18. After it, every field of the `canvasDocuments` row is unchanged,
+  including `lastSnapshotAt` and `lastSnapshotRevision`.
+- 19. Called with revision 2 while the document is at 3, it inserts
+  nothing and returns `{ revision: 3, created: false }`.
+- 20. With 20 snapshots already stored, it still leaves at most 20.
+- 21. Wrong service secret throws; another user's project throws; the
+  signed-in variant throws for a user who is not the owner.
 
 **Verify**: `npm run typecheck` and
 `npx tsc -p convex/tsconfig.json --noEmit` exit 0.
@@ -584,9 +657,37 @@ Proof cases to add in Step 5 (through the fake Convex):
 
 In `app/api/agent/canvas/route.ts`:
 
-1. Add `"changes"` to the `action` union and `sinceRevision?: number` to
+1. Add the imports:
+
+```ts
+import { agentEnsureCanvasSnapshot, agentLoadCanvasSnapshot } from "@/lib/agent/convex-agent-client";
+import { describeDesignChanges, diffCanvasDesign } from "@/lib/canvas/design-changes";
+```
+
+   (merge the first into the file's existing import from that module).
+2. Add `"changes"` to the `action` union and `sinceRevision?: number` to
    the body type, and destructure it.
-2. Before the final `return`, add the action:
+3. Add this helper above `POST`. It never fails the request:
+
+```ts
+async function rememberRevision(
+  convexAuth: Parameters<typeof agentEnsureCanvasSnapshot>[0],
+  projectId: Parameters<typeof agentEnsureCanvasSnapshot>[1],
+  revision: number | null | undefined,
+) {
+  if (typeof revision !== "number") return;
+  try {
+    await agentEnsureCanvasSnapshot(convexAuth, projectId, revision);
+  } catch (error) {
+    console.warn("[agent-canvas] could not store a snapshot for the served revision", error);
+  }
+}
+```
+
+4. In the existing `get` action, after `doc` is loaded and before the
+   response is returned, add
+   `await rememberRevision(convexAuth, auth.projectId!, doc?.revision);`.
+5. Before the final `return`, add the action:
 
 ```ts
   if (action === "changes") {
@@ -599,6 +700,8 @@ In `app/api/agent/canvas/route.ts`:
         agentLoadCanvasSnapshot(convexAuth, auth.projectId!, sinceRevision),
       ]);
       const revision = doc?.revision ?? null;
+      // The revision returned here is always a valid sinceRevision for the next call.
+      await rememberRevision(convexAuth, auth.projectId!, revision);
       if (revision === null || revision <= sinceRevision) {
         return NextResponse.json({ projectId, revision, sinceRevision, baseRevision: sinceRevision, exact: true, changes: [], text: "No design changes." });
       }
@@ -632,7 +735,7 @@ In `app/api/agent/canvas/route.ts`:
   }
 ```
 
-3. Update the final error message to list `changes`.
+6. Update the final error message to list `changes`.
 
 **Verify**: `npm run typecheck` exits 0.
 
@@ -641,7 +744,7 @@ In `app/api/agent/canvas/route.ts`:
 In `lib/agent/mcp-tool-registry.ts`, register `get_canvas_changes` directly
 after `get_node`, in the same style:
 
-- description: `"What changed on the canvas since a revision you were given (by get_canvas, a write, or the last get_canvas_changes call), as a short list of CSS-level changes with each node's name path and the text it had. Use it after the designer edits, to make the same change in code without re-reading the whole design. If exact is false, the comparison started from an older stored state."`
+- description: `"What changed on the canvas since a revision you were given by get_canvas, get_screen_design or the last get_canvas_changes call: a short list of CSS-level changes, each with the item name, the node's name path, its node id in square brackets, and the text it had. Use it after the designer edits, to make the same change in code without re-reading the whole design. After your own write, keep passing the revision from your last read (the answer then includes your own change): a write is applied on top of the latest canvas, so its revision can already contain designer edits you have not seen. If exact is false, the comparison started from an older stored state."`
 - inputSchema: `projectId: z.string().optional()`,
   `sinceRevision: z.number().int().nonnegative()`,
   `includeJson: z.boolean().optional()`
@@ -649,12 +752,54 @@ after `get_node`, in the same style:
   result without `changes` unless `includeJson` is true, so the default
   answer is the short text.
 
-Add `"get_canvas_changes"` to the name list at
-`scripts/agent-platform-proof.ts:404`. If any doc or proof asserts a tool
-count, update it (find with
-`grep -rn "tools" scripts/agent-platform-proof.ts docs/ | grep -n "[0-9][0-9]"`).
+Why the description forbids a write's revision as the base:
+`lib/agent/canvas-write-rebase.ts` loads the latest document and applies
+the agent's operations to it. If the agent read revision 5, the designer
+saved 6, and the agent then writes, the write produces 7 with the
+designer's edit folded in and `rebased: false`. Asking for changes since 7
+would never report that edit.
 
-**Verify**: `npm run proof:agent-platform` exits 0.
+Add `"get_canvas_changes"` to the name list at
+`scripts/agent-platform-proof.ts:404`. That list is only checked against a
+live server (the proof skips it when no dev server runs), so it proves
+nothing offline; the offline check is case 22 in Step 5.
+
+### Step 4b: The agent can find a node in the code it was given
+
+A change line names a node. The agent's code came from `get_screen_design`,
+and neither exporter writes anything the agent could match: the TSX export
+has no ids, and the HTML export writes `data-node-id` only when
+`nodeIdAttributes` is set, which `app/api/agent/screen-design/route.ts`
+never sets. A padding change on a section with no text could not be
+located at all.
+
+1. `lib/canvas/design-node-to-tsx.ts`: add `nodeIdAttributes?: boolean` to
+   `DesignNodeToTSXOptions` (line 455). When true, every element that
+   `renderNode` (line 319) writes for a node carries
+   `data-node-id="<id>"`, added through the `attrs` helper (line 304) or
+   next to it. Escape the id for a JSX attribute the way the file already
+   escapes other attribute values; if it has no such helper, write the
+   value as a JSX string expression, `data-node-id={"..."}`, using
+   `JSON.stringify(id)`. Wrapper elements that are not nodes (the cover
+   wrapper at line 376, the kicker and subtext spans) get no id. Default
+   off: the output without the option must be byte-identical to today's.
+2. `app/api/agent/screen-design/route.ts`: accept `nodeIds?: boolean` in
+   the body. When true, call `designNodeToHTML(tree, { nodeIdAttributes: true })`
+   and `designNodeToTSX(tree, { componentName: safeName, nodeIdAttributes: true })`.
+   In all three formats, also return `revision: doc?.revision ?? null`, and
+   call the same snapshot helper as Step 3 for that revision (move
+   `rememberRevision` to `lib/agent/convex-agent-client.ts` or a small
+   module both routes import; do not duplicate it).
+3. `lib/agent/mcp-tool-registry.ts`, `get_screen_design`: add
+   `nodeIds: z.boolean().optional()` to the input schema and extend the
+   description with: `" Set nodeIds true to get data-node-id on every element, so changes from get_canvas_changes can be matched to this code. The result carries the revision to pass as sinceRevision."`
+   This is the one existing tool whose input and output grow; both
+   additions are optional and additive.
+
+Proof cases (Step 5): 23 and 24.
+
+**Verify**: `npm run typecheck` exits 0, and `npm run proof:code-export`
+still exits 0 (the default export is unchanged).
 
 ### Step 5: Prove it
 
@@ -671,15 +816,18 @@ Pure diff (build trees with a small helper, artboard items as in
 3. A text change gives `content-changed` with field `text`, and the node
    ref's `text` is the old text.
 4. A mobile override added gives one `style-changed` on `mobile` and none
-   on `desktop`.
+   on `desktop`; the override removed again gives the reverse.
 5. A change to the base style of a node with no override gives a `desktop`
    entry and no `mobile` entry.
-6. Two children swapped give `node-moved` entries with the same parent and
-   no added or removed entries.
-7. A node moved to another parent gives one `node-moved` with different
-   parents and no added or removed entries.
+6. Two children swapped give exactly one `node-moved`. The last of four
+   children moved to the front gives exactly one `node-moved`. No added or
+   removed entries in either.
+7. A node moved to another parent and restyled gives one `node-moved` with
+   different parents and one `style-changed`, and no added or removed
+   entries.
 8. A subtree added gives one `node-added` (the top), and a subtree removed
-   gives one `node-removed`.
+   gives one `node-removed`. A child inserted among kept siblings gives no
+   `node-moved`.
 9. A node hidden on mobile gives `visibility-changed`.
 10. An artboard added gives `item-added`; an artboard removed gives
     `item-removed`.
@@ -688,42 +836,73 @@ Pure diff (build trees with a small helper, artboard items as in
 12. A frame item and a text item (canvas-level, fields inlined) with a
     style change each give a `style-changed`.
 13. `describeDesignChanges` on case 2's output contains
-    `font-size: 64px -> 72px` and the node's name path.
+    `font-size: 64px -> 72px`, the item name, the node's name path and
+    `[<node id>]`.
+14. `coverImage` set gives `cover-image: unset -> url(...)`; `aspectRatio`
+    set to `1.5` gives `aspect-ratio` with the value `1.5`, not `1.5px`; a
+    `clipPath` change gives one entry, not a second `-webkit-` one.
+15. A component instance: changing an override in `componentRef.overrides`
+    gives a `style-changed` at the instance's inner node, and changing the
+    master in `state.components` gives one at each of two instances. Read
+    `lib/canvas/component-resolver.ts` for the shapes.
 
-Snapshot query, through `scripts/lib/fake-convex.ts` with real functions
-from `convex/projects.ts`:
+Snapshot functions, through `scripts/lib/fake-convex.ts` with real
+functions from `convex/projects.ts` (import them the way
+`scripts/canvas-hash-stored-proof.ts` does). Save states as real clients
+do, with `encodeStoredCanvasState(state)`, and compare after
+`withDecodedCanvasState` and `normalizeRemoteCanvasState`, so the encoded
+path is the one tested:
 
-14. Save as the designer (revision 1), save as an agent (revision 2), save
-    as the designer (revision 3). `loadCanvasSnapshotForAgent` with
-    revision 2 returns the agent's state at revision 2.
-15. With a revision that has no snapshot of its own, it returns the
-    nearest one below, and never one above.
-16. With a wrong service secret it throws; `loadCanvasSnapshotForUserAgent`
-    for a project another user owns throws.
+16. Save as the designer (revision 1), as an agent (2), as the designer
+    (3). `loadCanvasSnapshotForAgent` with revision 2 returns the agent's
+    state. With a revision that has no snapshot of its own it returns the
+    nearest one below, and never one above. Wrong service secret throws;
+    `loadCanvasSnapshotForUserAgent` for another user's project throws;
+    `loadCanvasSnapshot` throws for a signed-in user who is not the owner.
+
+17 to 21: the cases listed in Step 2b.
 
 `scripts/lib/fake-convex.ts` accepts `.lte` on an index and ignores it
-(line 41, `lte: () => builder`), so case 15 would pass for the wrong
+(line 41, `lte: () => builder`), so case 16 would pass for the wrong
 reason. Make the fake honour `lte` (and `gte`, `lt`, `gt` if it is the same
-few lines) as a range constraint on the named field, and add one assertion
-that proves it: a snapshot above the requested revision is never returned.
-That file is in scope for this change only. If honouring it needs more
-than about 20 lines, STOP and report.
+few lines) as a range constraint on the named field. The fake orders
+results by creation time, not by index fields, so seed snapshots in
+revision order. That file is in scope for this change only. If honouring
+`lte` needs more than about 20 lines, STOP and report.
+
+Tool and export, offline:
+
+22. In the style of `scripts/agent-runs-proof.ts` lines 170 to 188 (a fake
+    `registerTool` and a stubbed `fetch`): `get_canvas_changes` is
+    registered; it posts `action: "changes"` and the `sinceRevision` it was
+    given to `/api/agent/canvas`; its result has no `changes` key by
+    default and has one with `includeJson: true`.
+23. `designNodeToTSX(tree)` is byte-identical with and without
+    `nodeIdAttributes: false`; with `true`, every node id in the tree
+    appears exactly once as a `data-node-id`, and an id containing a double
+    quote does not break the attribute.
+24. `designNodeToHTML(tree, { nodeIdAttributes: true })` contains every
+    node id as `data-node-id`.
 
 **Verify**: `npm run proof:canvas-changes` exits 0 and prints one line per
 case.
 
 ### Step 6: Document and run the gate
 
-If a doc now lists the agent tools (`grep -rln "patch_node" docs/ README.md`),
-add `get_canvas_changes` to it with the example output from "Why this
-matters" and one sentence on `exact`. If none does, add nothing.
+`extensions/cursor/skills/studio-canvas/SKILL.md` line 43 lists every
+registered tool; it is the doc agents read. Add `get_canvas_changes` to
+that list, and one workflow line: keep the `revision` from `get_canvas` or
+`get_screen_design`, and call `get_canvas_changes` with it before editing
+code after the designer has worked on the canvas. Change nothing else in
+that file. (`CLAUDE.md` says not to start work from `extensions/cursor/`;
+this is a one-line doc sync, not a starting point.)
 
 **Verify**: every command in "Commands you will need" gives its expected
-result.
+result, and `npm run proof:session-continuity` exits 0.
 
 ## Test plan
 
-- New: `scripts/canvas-changes-proof.ts`, 20 cases (16 in Step 5, 4 in Step 2b).
+- New: `scripts/canvas-changes-proof.ts`, 24 cases.
 - Regression: `proof:agent-platform`, `proof:agent-write-rebase`,
   `proof:canvas-merge`, `proof:canvas-hash-stored`.
 - Not testable offline: the tool called by a real agent against a real
@@ -732,12 +911,13 @@ result.
 ## Done criteria
 
 - [ ] `lib/canvas/design-changes.ts` exists and matches Step 1
-- [ ] `npm run proof:canvas-changes` exits 0 with 20 cases
+- [ ] `npm run proof:canvas-changes` exits 0 with 24 cases
 - [ ] `grep -c "get_canvas_changes" lib/agent/mcp-tool-registry.ts` prints 1 or more
 - [ ] `grep -c '"changes"' app/api/agent/canvas/route.ts` prints 1 or more
 - [ ] `npm run proof:all` exits 0 in both modes
 - [ ] `npm run build` exits 0
-- [ ] No existing tool's name, input or output changed
+- [ ] No existing tool's name changed; the only input and output that grew are `get_screen_design`'s optional `nodeIds` and its `revision`
+- [ ] `grep -n "db.patch" convex/projects.ts` shows no patch inside the snapshot helper
 
 ## STOP conditions
 
@@ -753,15 +933,22 @@ result.
 
 ## Maintenance notes
 
-- **The base is a stored snapshot.** Agent writes always store one, and
-  Step 2b stores one whenever an agent reads with `get_canvas` or
-  `get_canvas_changes`. A revision the agent learned any other way may have
-  no snapshot; the answer then starts from the nearest older one and says
-  `exact: false`.
-- **Reads now write.** Each agent read of a new revision adds a snapshot,
-  so frequent agent reads push older snapshots out of the 20 kept. If
-  restore-from-history ever depends on those, give agent-read snapshots
-  their own small quota.
+- **The base is a stored snapshot.** `get_canvas`, `get_screen_design` and
+  `get_canvas_changes` each store one for the revision they serve. A
+  revision the agent learned any other way, including from its own write,
+  may not be a safe base; the tool description says so.
+- **Reads now write.** Each agent read of a new revision inserts a
+  snapshot, so frequent agent reads push older snapshots out of the 20
+  kept. Nothing reads snapshots today except this feature. If restore from
+  history is ever built on them, give agent-read snapshots their own quota.
+- **A race that is handled.** If the designer saves between the route's
+  load and the snapshot mutation, the mutation stores nothing. The agent's
+  next call then answers `exact: false`.
+- **Tailwind.** The TSX export mixes Tailwind classes with a style object,
+  so an agent that kept the export's classes has to translate
+  `padding-top: 96px` into a class. The next improvement is to add, for
+  each CSS change, the class `cssToTailwindAndInline` in
+  `lib/canvas/design-node-to-tsx.ts` would emit, before and after.
 - **Only the newest 20 snapshots are kept.** After 20 further agent writes
   the base is gone and the tool says so.
 - **Where this leads.** When plan 023 decides that designs can be imported

@@ -160,12 +160,16 @@ export async function renderDocument(args: {
 }
 
 /**
- * `measureRenderedNodes` serialized into the page, measuring from <body>. Transpilers may wrap
- * named functions in a `__name` helper, so the page gets a no-op one first.
+ * `measureRenderedNodes` serialized into the page, measuring node boxes from <body>. The document
+ * size comes from the scrolling element (<html>), which matches the full-page PNG; <body> is only
+ * as tall as its content, so a page shorter than the viewport would report too small a height.
+ * Transpilers may wrap named functions in a `__name` helper, so the page gets a no-op one first.
  */
 const MEASURE_IN_PAGE = `(() => {
   globalThis.__name = globalThis.__name || ((fn) => fn);
-  return (${measureRenderedNodes.toString()})(document.body, 1);
+  const measured = (${measureRenderedNodes.toString()})(document.body, 1);
+  const scroller = document.scrollingElement || document.documentElement;
+  return { ...measured, document: { width: scroller.scrollWidth, height: scroller.scrollHeight } };
 })()`;
 
 /**

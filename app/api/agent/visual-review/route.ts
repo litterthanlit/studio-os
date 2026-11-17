@@ -9,6 +9,7 @@ import type { UnifiedCanvasState } from "@/lib/canvas/unified-canvas-state";
 import type { TasteProfile } from "@/types/taste-profile";
 import type { ProjectContext } from "@/types/agent-design-harness";
 import { authorizeAgentRequest } from "@/lib/agent/agent-api-auth";
+import { agentRateLimitSubject } from "@/lib/agent/agent-rate-limit";
 import { API_LIMITS, capStringArray, readGuardedJson } from "@/lib/security/api-guard";
 import { hasModelKeyFor, MISSING_MODEL_KEY } from "@/lib/ai/model-router";
 
@@ -37,7 +38,12 @@ export async function POST(req: NextRequest) {
   }>(req, {
     requireAuth: false,
     maxBytes: API_LIMITS.publishRequestBytes,
-    rateLimit: { namespace: "agent-visual-review", limit: 30, windowMs: 60 * 60 * 1000 },
+    rateLimit: {
+      namespace: "agent-visual-review",
+      limit: 30,
+      windowMs: 60 * 60 * 1000,
+      subjectKey: agentRateLimitSubject(auth),
+    },
   });
   if (!guarded.ok) return guarded.response;
 

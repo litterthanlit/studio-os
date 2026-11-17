@@ -1,0 +1,186 @@
+/**
+ * Proof: agent routes rate-limit per user (not per IP), authenticate before
+ * counting, and the generation routes carry per-user and global daily caps.
+ *
+ * Run: npm run proof:agent-rate-limit
+ */
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { NextRequest } from "next/server";
+import { guardRequest } from "../lib/security/api-guard";
+import {
+  agentDailyCaps,
+  agentRateLimitSubject,
+  consumeAgentDailyCaps,
+} from "../lib/agent/agent-rate-limit";
+import type { consumeServerRouteLimit } from "../lib/convex/server";
+
+type Limiter = typeof consumeServerRouteLimit;
+type LimiterInput = Parameters<Limiter>[0];
+
+function fakeLimiter(decide: (call: number) => { allowed: boolean; retryAfterMs?: number } = () => ({ allowed: true })) {
+  const calls: LimiterInput[] = [];
+  const limiter: Limiter = async (input) => {
+    calls.push(input);
+    const decision = decide(calls.length);
+    return {
+      configured: true,
+      allowed: decision.allowed,
+      retryAfterMs: decision.retryAfterMs ?? 0,
+      remaining: decision.allowed ? 1 : 0,
+    };
+  };
+  return { calls, limiter };
+}
+
+function request(): NextRequest {
+  return new NextRequest("http://localhost/api/agent/projects", {
+    method: "POST",
+    headers: { "x-forwarded-for": "203.0.113.9" },
+  });
+}
+
+const HOUR = { namespace: "agent-projects", limit: 60, windowMs: 60 * 60 * 1000 };
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+async function main() {
+  // 1. Subject
+  assert.equal(agentRateLimitSubject({ ok: true, userId: "u1", devBypass: false }), "user:u1");
+  assert.equal(
+    agentRateLimitSubject({ ok: true, userId: null, devBypass: false, serviceSecret: "s" }),
+    "service:internal",
+  );
+  assert.equal(agentRateLimitSubject({ ok: true, userId: null, devBypass: true }), null);
+  console.log("[proof] 1. subject: user:<id>, service:internal, null for dev bypass");
+
+  // 2. Guard uses the supplied subject
+  {
+    const fake = fakeLimiter();
+    const result = await guardRequest(request(), {
+      requireAuth: false,
+      rateLimit: { ...HOUR, subjectKey: "user:abc" },
+      limiter: fake.limiter,
+    });
+    assert.equal(result.ok, true);
+    assert.equal(fake.calls.length, 1);
+    assert.equal(fake.calls[0].subjectKey, "user:abc");
+  }
+  console.log("[proof] 2. guard counts the supplied subject");
+
+  // 3. Guard falls back to IP
+  {
+    const fake = fakeLimiter();
+    await guardRequest(request(), {
+      requireAuth: false,
+      rateLimit: { ...HOUR, subjectKey: null },
+      limiter: fake.limiter,
+    });
+    assert.equal(fake.calls[0].subjectKey, "ip:203.0.113.9");
+  }
+  console.log("[proof] 3. guard falls back to the client IP");
+
+  // 4. Guard returns 429
+  {
+    const fake = fakeLimiter(() => ({ allowed: false, retryAfterMs: 5000 }));
+    const result = await guardRequest(request(), {
+      requireAuth: false,
+      rateLimit: { ...HOUR, subjectKey: "user:abc" },
+      limiter: fake.limiter,
+    });
+    assert.equal(result.ok, false);
+    if (result.ok) throw new Error("unreachable");
+    assert.equal(result.response.status, 429);
+    assert.equal(result.response.headers.get("Retry-After"), "5");
+  }
+  console.log("[proof] 4. guard answers 429 with Retry-After");
+
+  // 5. Daily caps: allowed
+  {
+    const fake = fakeLimiter();
+    const result = await consumeAgentDailyCaps("user:abc", fake.limiter);
+    assert.deepEqual(result, { allowed: true });
+    assert.equal(fake.calls.length, 2);
+    assert.equal(fake.calls[0].namespace, "agent-generation-day");
+    assert.equal(fake.calls[0].subjectKey, "user:abc");
+    assert.equal(fake.calls[1].namespace, "agent-generation-day-global");
+    assert.equal(fake.calls[1].subjectKey, "global");
+    for (const call of fake.calls) {
+      assert.equal(call.windowMs, DAY_MS);
+      assert.equal(call.costUnits, 0);
+    }
+  }
+  console.log("[proof] 5. daily caps count the user, then the global bucket, over 24 hours");
+
+  // 6. Daily caps: user cap reached
+  {
+    const fake = fakeLimiter(() => ({ allowed: false, retryAfterMs: 1500 }));
+    const result = await consumeAgentDailyCaps("user:abc", fake.limiter);
+    assert.deepEqual(result, { allowed: false, retryAfterSeconds: 2, scope: "user" });
+    assert.equal(fake.calls.length, 1);
+  }
+  console.log("[proof] 6. user cap reached stops before the global bucket");
+
+  // 7. Daily caps: global cap reached
+  {
+    const fake = fakeLimiter((call) => (call === 2 ? { allowed: false, retryAfterMs: 60_000 } : { allowed: true }));
+    const result = await consumeAgentDailyCaps("user:abc", fake.limiter);
+    assert.equal(result.allowed, false);
+    if (result.allowed) throw new Error("unreachable");
+    assert.equal(result.scope, "global");
+    assert.equal(result.retryAfterSeconds, 60);
+  }
+  console.log("[proof] 7. global cap reached reports scope global");
+
+  // 8. Env override
+  {
+    const previous = process.env.STUDIO_OS_AGENT_DAILY_GENERATIONS;
+    try {
+      process.env.STUDIO_OS_AGENT_DAILY_GENERATIONS = "7";
+      assert.equal(agentDailyCaps().perUser, 7);
+      process.env.STUDIO_OS_AGENT_DAILY_GENERATIONS = "abc";
+      assert.equal(agentDailyCaps().perUser, 100);
+      process.env.STUDIO_OS_AGENT_DAILY_GENERATIONS = "-1";
+      assert.equal(agentDailyCaps().perUser, 100);
+    } finally {
+      if (previous === undefined) delete process.env.STUDIO_OS_AGENT_DAILY_GENERATIONS;
+      else process.env.STUDIO_OS_AGENT_DAILY_GENERATIONS = previous;
+    }
+  }
+  console.log("[proof] 8. STUDIO_OS_AGENT_DAILY_GENERATIONS overrides only with a positive integer");
+
+  // 9. Wiring: every agent route authenticates before the guard and counts by subject
+  const routes = [
+    "projects",
+    "generate-screen",
+    "request-design",
+    "review-implementation",
+    "design-contract",
+    "canvas",
+    "generate-screen-set",
+    "visual-review",
+    "screen-design",
+    "runs/[id]",
+  ];
+  for (const route of routes) {
+    const src = readFileSync(`app/api/agent/${route}/route.ts`, "utf8");
+    const authAt = src.search(/authorizeAgentRequest\(req\)/);
+    // The call site, not the import line.
+    const guardAt = src.search(/readGuardedJson[<(]|guardRequest\(/);
+    assert.ok(authAt >= 0, `${route}: authorizeAgentRequest(req) missing`);
+    assert.ok(guardAt >= 0, `${route}: guard call missing`);
+    assert.ok(authAt < guardAt, `${route}: authenticates after the rate-limit guard`);
+    assert.match(
+      src,
+      /subjectKey:\s*agentRateLimitSubject\(/,
+      `${route}: guard rateLimit not keyed by agentRateLimitSubject`,
+    );
+  }
+  console.log(`[proof] 9. all ${routes.length} agent routes authenticate before the guard and count by subject`);
+
+  console.log("agent-rate-limit proof passed");
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});

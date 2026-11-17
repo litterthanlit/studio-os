@@ -128,6 +128,54 @@ const checks: Array<[string, () => void]> = [
       assert.doesNotMatch(source("convex/auth.ts"), /redirectTo\.startsWith\(site\)/);
     },
   ],
+  [
+    "agent routes rate-limit by the authenticated subject",
+    () => {
+      const routes = [
+        "projects",
+        "generate-screen",
+        "request-design",
+        "review-implementation",
+        "design-contract",
+        "canvas",
+        "generate-screen-set",
+        "visual-review",
+        "screen-design",
+        "runs/[id]",
+      ];
+      for (const route of routes) {
+        assert.match(source(`app/api/agent/${route}/route.ts`), /subjectKey:\s*agentRateLimitSubject\(/, route);
+      }
+    },
+  ],
+  [
+    "agent project routes reuse the earlier auth result",
+    () => {
+      for (const route of ["canvas", "generate-screen", "generate-screen-set", "review-implementation", "screen-design"]) {
+        assert.match(
+          source(`app/api/agent/${route}/route.ts`),
+          /authorizeAgentProjectAccess\(req, projectId, preAuth\)/,
+          route,
+        );
+      }
+    },
+  ],
+  [
+    "agent generation routes consume the daily caps",
+    () => {
+      for (const route of ["generate-screen", "generate-screen-set", "request-design"]) {
+        assert.match(source(`app/api/agent/${route}/route.ts`), /await consumeAgentDailyCaps\(/, route);
+      }
+    },
+  ],
+  [
+    "MCP endpoint is rate limited per user",
+    () => {
+      const src = source("app/api/mcp/route.ts");
+      assert.match(src, /namespace:\s*"mcp"/);
+      assert.match(src, /subjectKey:\s*`user:\$\{actingUserId\}`/);
+    },
+  ],
 ];
 
 for (const [name, check] of checks) {

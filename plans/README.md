@@ -40,7 +40,7 @@ not run. Every plan starts by establishing that baseline.
 | [020](020-studio-os-connect-command.md) | M2A A.6, part 2: one command connects Claude Code, Codex and Cursor, checks the connection and removes it | P1 | M | 019 recommended | TODO |
 | [021](021-merge-edits-inside-one-artboard.md) | M2A A.5, part 1: designer and agent edits to the same artboard are merged node by node | P1 | M | 003 | TODO |
 | [022](022-undo-and-view-survive-agent-writes.md) | M2A A.5, part 2: an agent write keeps the designer's undo history, selection and camera, and waits for the pointer | P1 | M | 021 | TODO |
-| [023](023-spike-html-import.md) | M2A A.4 (spike): measure whether agent-written HTML can become an editable design, and decide go or kill | P1 | M | 016 | TODO |
+| [023](023-spike-html-import.md) | M2A A.4 (spike): measure whether agent-written HTML can become an editable design, and decide go or kill | P1 | M | 016 | DONE, decision **GO** (commit `8023012`; spec `docs/superpowers/specs/2026-11-14-html-import.md`). Tier A 6/6, Tier B 5/6 (`b-pricing` fails on 2 sub-pixel label shifts), Tier C 7/7, speed pass; 2 of 12 rounds, stopping early was a departure from the plan's wording and is stated as one. Stopped after round 1 until 027 made exported images blocks. Desktop only: a mobile import waits for 025 (G-14). One review round, reproduced independently; its fixes moved no number. Follow-up: T-26. The build plan is not written |
 | [024](024-flex-grow-takes-effect.md) | A node's Grow setting takes effect on the canvas, in the renderer and in exports (finding G-13) | P1 | S | none; not in parallel with 016 | TODO |
 | [025](025-mobile-edits-reach-exports.md) | Mobile edits reach exported and published pages (finding G-14) | P1 | M | 016 and 024 each done or rejected | TODO |
 | [026](026-agent-reads-canvas-changes.md) | M2A A.7: the agent can ask what the designer changed on the canvas, as CSS-level changes it can apply to code | P1 | M | none; more useful after 021 and 022 | TODO |
@@ -61,7 +61,7 @@ is behind on that step. The position to take is the taste and verification
 layer for agents that design in code, not a fourth canvas. That sets the
 order:
 
-1. **023 (spike, HTML import)** runs next. It stopped after round 1 on 2026-11-17: its Tier A gate needs exported images to be blocks, which is plan 027. It resumes from round 2 once 027 merges. Its go or kill decision says
+1. **023 (spike, HTML import)** runs next. Done 2026-11-17: **GO** for importing HTML written in the spec's authoring subset, desktop only. The build plan follows the spec's section 12 and is not written yet.
    whether code can come into the canvas well enough. Everything about the
    "code in" half waits on its numbers, including whether DesignNode stays
    the source of truth or becomes a view over HTML.
@@ -346,6 +346,7 @@ a plan by its id.
 | T-23 | Two things make local verification noisy. `docs/proofs/convex-canvas-limits.json` is tracked and gets a new timestamp on every proof run. ESLint scans `.claude/worktrees/`, so `npm run lint` reports hundreds of errors from the copy of the repo inside an agent worktree; CI is not affected | S | `scripts/convex-canvas-limits-proof.ts`, `eslint.config.mjs:9-17` |
 | T-24 | Four save decisions in the canvas provider are still inline, with no pure function and no proof case: the three-way choice in the save-conflict branch (its middle case is not reachable in normal operation), the rule for what the notice's OK button does, the rule that skips a save, and the re-apply after a successful save. Plan 003 extracted the others into `lib/canvas/canvas-merge.ts` | S | `lib/canvas/canvas-context.tsx` (`flushConvexSave`, the notice handlers) |
 | T-25 | CI has no browser, so the checks that need one never run there: the lockdown proof's cases 8b, 8c, 8d and 9 (requests to private addresses, the content policy, ordinary render), render parity and the font render check all print SKIP when `STUDIO_OS_DISABLE_SCREENSHOT` is `true`. `proof:all` names them, so the gap is visible, but a regression in the render lockdown would pass CI. Add a second CI job that installs Chromium (`npx playwright install --with-deps chromium`) and runs the render proofs without that variable; T-22 has to be fixed or tolerated first, or that job fails about one run in ten | S | `.github/workflows/ci.yml`, `scripts/render-lockdown-proof.ts`, `scripts/render-parity-proof.ts:201` |
+| T-26 | Chromium's element screenshot sometimes stalls for about 8 s instead of about 80 ms: seen in 023's spike on its own screenshot (1 run in about 25) and on a check render through `renderDocument`'s element screenshot (10.4 s). Loading, fonts and the page's own work were normal. An agent render or visual review that hits it takes about 8 s longer, and the spike's 10 s speed gate had 3 ms to spare once. Give each screenshot its own timeout and retry once; consider sizing the viewport to the page instead of `captureBeyondViewport` | S | `lib/render/render.ts:146-148`, `scripts/spikes/html-import-spike.ts` (per-phase timings) |
 
 ### About the existing plans
 

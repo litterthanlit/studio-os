@@ -44,6 +44,7 @@ not run. Every plan starts by establishing that baseline.
 | [024](024-flex-grow-takes-effect.md) | A node's Grow setting takes effect on the canvas, in the renderer and in exports (finding G-13) | P1 | S | none; not in parallel with 016 | TODO |
 | [025](025-mobile-edits-reach-exports.md) | Mobile edits reach exported and published pages (finding G-14) | P1 | M | 016 and 024 each done or rejected | TODO |
 | [026](026-agent-reads-canvas-changes.md) | M2A A.7: the agent can ask what the designer changed on the canvas, as CSS-level changes it can apply to code | P1 | M | none; more useful after 021 and 022 | TODO |
+| [027](027-exported-images-are-blocks.md) | Exported and rendered images are blocks, as on the canvas (found by 023's spike; 023 waits on it) | P1 | S | none | IN PROGRESS |
 
 Status values: TODO | IN PROGRESS | DONE | BLOCKED (with one-line reason) | REJECTED (with one-line rationale)
 
@@ -60,7 +61,7 @@ is behind on that step. The position to take is the taste and verification
 layer for agents that design in code, not a fourth canvas. That sets the
 order:
 
-1. **023 (spike, HTML import)** runs next. Its go or kill decision says
+1. **023 (spike, HTML import)** runs next. It stopped after round 1 on 2026-11-17: its Tier A gate needs exported images to be blocks, which is plan 027. It resumes from round 2 once 027 merges. Its go or kill decision says
    whether code can come into the canvas well enough. Everything about the
    "code in" half waits on its numbers, including whether DesignNode stays
    the source of truth or becomes a view over HTML.
@@ -93,7 +94,7 @@ plans:
 
 | Implementer | Plans |
 |---|---|
-| Opus | 002, 003, 004, 005, 008, 009, 010, 011, 012, 013, 016, 017, 018, 019, 021, 022, 024, 025, 026, and the two spikes 007 and 023 |
+| Opus | 002, 003, 004, 005, 008, 009, 010, 011, 012, 013, 016, 017, 018, 019, 021, 022, 024, 025, 026, 027, and the two spikes 007 and 023 |
 | Sonnet | 001, 006, 014, 020 |
 | Haiku | 015 |
 | Reviewer for every plan | Opus |

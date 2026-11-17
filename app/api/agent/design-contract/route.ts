@@ -9,6 +9,7 @@ import type { DesignSystemTokens } from "@/lib/canvas/generate-system";
 import type { TasteProfile } from "@/types/taste-profile";
 import type { ProjectContext } from "@/types/agent-design-harness";
 import { authorizeAgentRequest } from "@/lib/agent/agent-api-auth";
+import { agentRateLimitSubject } from "@/lib/agent/agent-rate-limit";
 import { API_LIMITS, readGuardedJson } from "@/lib/security/api-guard";
 
 export async function POST(req: NextRequest) {
@@ -28,7 +29,12 @@ export async function POST(req: NextRequest) {
   }>(req, {
     requireAuth: false,
     maxBytes: API_LIMITS.aiRequestBytes,
-    rateLimit: { namespace: "agent-design-contract", limit: 60, windowMs: 60 * 60 * 1000 },
+    rateLimit: {
+      namespace: "agent-design-contract",
+      limit: 60,
+      windowMs: 60 * 60 * 1000,
+      subjectKey: agentRateLimitSubject(auth),
+    },
   });
   if (!guarded.ok) return guarded.response;
 

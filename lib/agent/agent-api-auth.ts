@@ -120,8 +120,9 @@ export async function authorizeAgentRequest(req: NextRequest | Request): Promise
 export async function authorizeAgentProjectAccess(
   req: NextRequest | Request,
   projectId: string,
+  preAuthorized?: AgentAuthResult,
 ): Promise<AgentAuthResult & { projectId?: Id<"projects"> }> {
-  const auth = await authorizeAgentRequest(req);
+  const auth = preAuthorized ?? (await authorizeAgentRequest(req));
   if (!auth.ok) return auth;
 
   if (!projectId?.trim()) {

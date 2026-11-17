@@ -3,11 +3,13 @@ import { agentRunStoreFor, startAgentRun } from "@/lib/agent/agent-runs";
 import {
   agentConvexAuthFromResult,
   authorizeAgentProjectAccess,
+  authorizeAgentRequest,
 } from "@/lib/agent/agent-api-auth";
 import { executeAgentGenerateScreenSet } from "@/lib/agent/agent-generation";
 import type { FidelityMode } from "@/lib/canvas/directive-compiler";
 import type { TasteProfile } from "@/types/taste-profile";
 import type { DesignSystemTokens } from "@/lib/canvas/generate-system";
+import { agentRateLimitSubject } from "@/lib/agent/agent-rate-limit";
 import { API_LIMITS, readGuardedJson } from "@/lib/security/api-guard";
 
 /**
@@ -20,6 +22,11 @@ import { API_LIMITS, readGuardedJson } from "@/lib/security/api-guard";
 export const maxDuration = 300;
 
 export async function POST(req: NextRequest) {
+  const preAuth = await authorizeAgentRequest(req);
+  if (!preAuth.ok) {
+    return NextResponse.json({ error: preAuth.error }, { status: preAuth.status });
+  }
+
   const guarded = await readGuardedJson<{
     projectId: string;
     prompt: string;
@@ -31,7 +38,12 @@ export async function POST(req: NextRequest) {
   }>(req, {
     requireAuth: false,
     maxBytes: API_LIMITS.aiRequestBytes,
-    rateLimit: { namespace: "agent-generate-screen-set", limit: 10, windowMs: 60 * 60 * 1000 },
+    rateLimit: {
+      namespace: "agent-generate-screen-set",
+      limit: 10,
+      windowMs: 60 * 60 * 1000,
+      subjectKey: agentRateLimitSubject(preAuth),
+    },
   });
   if (!guarded.ok) return guarded.response;
 
@@ -40,7 +52,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "projectId and prompt are required" }, { status: 400 });
   }
 
-  const auth = await authorizeAgentProjectAccess(req, projectId);
+  const auth = await authorizeAgentProjectAccess(req, projectId, preAuth);
   if (!auth.ok) {
     return NextResponse.json({ error: auth.error }, { status: auth.status });
   }

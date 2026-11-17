@@ -4,6 +4,7 @@ import { resolveAgentDesignState } from "@/lib/agent/agent-design-state";
 import {
   agentConvexAuthFromResult,
   authorizeAgentProjectAccess,
+  authorizeAgentRequest,
 } from "@/lib/agent/agent-api-auth";
 import {
   buildCanvasSummary,
@@ -18,6 +19,7 @@ import {
 import type { DesignSystemTokens } from "@/lib/canvas/generate-system";
 import { normalizeRemoteCanvasState } from "@/lib/canvas/canvas-convex-sync";
 import type { TasteProfile } from "@/types/taste-profile";
+import { agentRateLimitSubject } from "@/lib/agent/agent-rate-limit";
 import { API_LIMITS, readGuardedJson } from "@/lib/security/api-guard";
 
 /**
@@ -32,6 +34,11 @@ import { API_LIMITS, readGuardedJson } from "@/lib/security/api-guard";
  * hits the same Convex `persistCanvasState` / revision counter as the editor.
  */
 export async function POST(req: NextRequest) {
+  const preAuth = await authorizeAgentRequest(req);
+  if (!preAuth.ok) {
+    return NextResponse.json({ error: preAuth.error }, { status: preAuth.status });
+  }
+
   const guarded = await readGuardedJson<{
     action: "get" | "get_node" | "get_code" | "write";
     projectId: string;
@@ -44,7 +51,12 @@ export async function POST(req: NextRequest) {
   }>(req, {
     requireAuth: false,
     maxBytes: API_LIMITS.aiRequestBytes,
-    rateLimit: { namespace: "agent-canvas", limit: 120, windowMs: 60 * 60 * 1000 },
+    rateLimit: {
+      namespace: "agent-canvas",
+      limit: 120,
+      windowMs: 60 * 60 * 1000,
+      subjectKey: agentRateLimitSubject(preAuth),
+    },
   });
   if (!guarded.ok) return guarded.response;
 
@@ -63,7 +75,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "projectId is required" }, { status: 400 });
   }
 
-  const auth = await authorizeAgentProjectAccess(req, projectId);
+  const auth = await authorizeAgentProjectAccess(req, projectId, preAuth);
   if (!auth.ok) {
     return NextResponse.json({ error: auth.error }, { status: auth.status });
   }

@@ -5,6 +5,7 @@ import type { DesignSystemTokens } from "@/lib/canvas/generate-system";
 import type { SiteType } from "@/lib/canvas/templates";
 import type { FidelityMode } from "@/lib/canvas/directive-compiler";
 import { authorizeAgentRequest } from "@/lib/agent/agent-api-auth";
+import { agentRateLimitSubject } from "@/lib/agent/agent-rate-limit";
 import { API_LIMITS, readGuardedJson } from "@/lib/security/api-guard";
 import { generateV6DesignVariants } from "@/lib/canvas/generate-design-core";
 import { resolveDesignStateForOptionalProject } from "@/lib/agent/agent-design-state-route";
@@ -40,7 +41,12 @@ export async function POST(req: NextRequest) {
   }>(req, {
     requireAuth: false,
     maxBytes: API_LIMITS.aiRequestBytes,
-    rateLimit: { namespace: "agent-request-design", limit: 20, windowMs: 60 * 60 * 1000 },
+    rateLimit: {
+      namespace: "agent-request-design",
+      limit: 20,
+      windowMs: 60 * 60 * 1000,
+      subjectKey: agentRateLimitSubject(auth),
+    },
   });
   if (!guarded.ok) return guarded.response;
 

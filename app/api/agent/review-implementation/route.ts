@@ -3,6 +3,7 @@ import { resolveAgentDesignState } from "@/lib/agent/agent-design-state";
 import {
   agentConvexAuthFromResult,
   authorizeAgentProjectAccess,
+  authorizeAgentRequest,
 } from "@/lib/agent/agent-api-auth";
 import { extractReferenceUrls } from "@/lib/agent/canvas-agent-ops";
 import { agentLoadCanvas } from "@/lib/agent/convex-agent-client";
@@ -11,6 +12,7 @@ import { scoreDesignBenchmarkFidelity } from "@/lib/canvas/design-taste-evaluato
 import { createVisualReviewFromBenchmarkScore } from "@/lib/agent/visual-review-from-score";
 import { normalizeRemoteCanvasState } from "@/lib/canvas/canvas-convex-sync";
 import type { TasteProfile } from "@/types/taste-profile";
+import { agentRateLimitSubject } from "@/lib/agent/agent-rate-limit";
 import { API_LIMITS, readGuardedJson } from "@/lib/security/api-guard";
 import { hasModelKeyFor, MISSING_MODEL_KEY } from "@/lib/ai/model-router";
 
@@ -19,6 +21,11 @@ import { hasModelKeyFor, MISSING_MODEL_KEY } from "@/lib/ai/model-router";
  * Project-scoped screenshot review against stored canvas + references.
  */
 export async function POST(req: NextRequest) {
+  const preAuth = await authorizeAgentRequest(req);
+  if (!preAuth.ok) {
+    return NextResponse.json({ error: preAuth.error }, { status: preAuth.status });
+  }
+
   const guarded = await readGuardedJson<{
     projectId: string;
     projectName?: string;
@@ -28,7 +35,12 @@ export async function POST(req: NextRequest) {
   }>(req, {
     requireAuth: false,
     maxBytes: API_LIMITS.publishRequestBytes,
-    rateLimit: { namespace: "agent-review-implementation", limit: 30, windowMs: 60 * 60 * 1000 },
+    rateLimit: {
+      namespace: "agent-review-implementation",
+      limit: 30,
+      windowMs: 60 * 60 * 1000,
+      subjectKey: agentRateLimitSubject(preAuth),
+    },
   });
   if (!guarded.ok) return guarded.response;
 
@@ -47,7 +59,7 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const auth = await authorizeAgentProjectAccess(req, projectId);
+  const auth = await authorizeAgentProjectAccess(req, projectId, preAuth);
   if (!auth.ok) {
     return NextResponse.json({ error: auth.error }, { status: auth.status });
   }

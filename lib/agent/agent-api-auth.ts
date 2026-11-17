@@ -184,7 +184,8 @@ export async function authorizeAgentProjectAccess(
 
 export function agentConvexAuthFromResult(auth: Extract<AgentAuthResult, { ok: true }>) {
   return {
-    bearerToken: auth.actingUserId ? null : (auth.bearerToken ?? null),
+    // A signed-in user's own token carries the request unless a service secret acts for them (PATs).
+    bearerToken: auth.actingUserId && auth.serviceSecret ? null : (auth.bearerToken ?? null),
     serviceSecret: auth.serviceSecret ?? null,
     actingUserId: auth.actingUserId ?? null,
   };

@@ -203,6 +203,21 @@ async function main() {
     return;
   }
 
+  // The reported document size is the PNG's size, also when the page is shorter than the
+  // viewport: the visual loop scales the judge's bbox fractions (of the PNG) by it.
+  const shortTree: DesignNode = {
+    id: "short",
+    type: "frame",
+    name: "Short",
+    style: { display: "flex", flexDirection: "column", padding: pad(24), background: "#FFFFFF", width: 1440 },
+    children: [{ id: "short-text", type: "text", name: "Text", style: { fontFamily: "Geist", fontSize: 16, foreground: "#1A1A1A" }, content: { text: "One line." } }],
+  };
+  const short = await renderDesignTree(shortTree, { width: 1440, height: 900 });
+  const shortPng = await sharp(Buffer.from(short.png.split(",")[1]!, "base64")).metadata();
+  assert.equal(short.document.height, shortPng.height, `short page: document height ${short.document.height} equals the PNG height ${shortPng.height}`);
+  assert.equal(short.document.width, shortPng.width, `short page: document width ${short.document.width} equals the PNG width ${shortPng.width}`);
+  console.log(`[proof] short page at 1440x900: document ${short.document.width}x${short.document.height} equals the PNG ${shortPng.width}x${shortPng.height}`);
+
   for (const fixture of FIXTURES) {
     const viewport = { width: fixture.width, height: 720 };
     const rendered = await renderDesignTree(fixture.tree, viewport);

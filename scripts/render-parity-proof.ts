@@ -1,7 +1,7 @@
 /**
  * Proof gate 2.1 — the renderer matches the canvas.
  *
- * For three fixtures (editorial hero, app dashboard, mobile form), render the tree two ways
+ * For four fixtures (editorial hero, app dashboard, mobile form, image article), render the tree two ways
  * in the same headless Chromium:
  *   A. `renderDesignTree` (export HTML: what the checks, judge and visual loop see)
  *   B. the canvas renderer (`ComposeDocumentViewV6`, server-rendered, non-interactive)
@@ -121,10 +121,47 @@ const mobileForm: DesignNode = {
   ],
 };
 
+/**
+ * A 400x300 picture as a data: URI: the render lockdown and its content policy allow data:
+ * images, so it loads offline. Distinct quadrants make a crop or stretch show up in the pixels.
+ */
+const ARTICLE_IMAGE = `data:image/svg+xml;base64,${Buffer.from(
+  '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="300" viewBox="0 0 400 300">' +
+    '<rect width="200" height="150" fill="#C8553D"/><rect x="200" width="200" height="150" fill="#2D6A4F"/>' +
+    '<rect y="150" width="200" height="150" fill="#264653"/><rect x="200" y="150" width="200" height="150" fill="#E9C46A"/>' +
+    "</svg>",
+).toString("base64")}`;
+
+const articleText = (id: string, text: string): DesignNode => ({
+  id,
+  type: "text",
+  name: "Paragraph",
+  style: { fontFamily: "Geist", fontSize: 16, lineHeight: 1.5, foreground: "#1A1A1A" },
+  content: { text },
+});
+
+/** Every image is followed by text, so a baseline gap below any image moves what comes after it. */
+const imageArticle: DesignNode = {
+  id: "article",
+  type: "frame",
+  name: "Article",
+  style: { display: "flex", flexDirection: "column", gap: 16, padding: pad(48), background: "#FFFFFF", width: 960 },
+  children: [
+    { id: "article-title", type: "text", name: "Title", style: { fontFamily: "Geist", fontSize: 40, fontWeight: 600, foreground: "#1A1A1A" }, content: { text: "Field notes from the coast" } },
+    { id: "image-fixed", type: "image", name: "Cover", style: { width: "fill", height: 240 }, content: { src: ARTICLE_IMAGE, alt: "Cover" } },
+    articleText("after-fixed", "A fixed-height image, cropped to fill the column."),
+    { id: "image-auto", type: "image", name: "Figure", style: { width: 320 }, content: { src: ARTICLE_IMAGE, alt: "Figure" } },
+    articleText("after-auto", "An image with a width and no height keeps its aspect ratio."),
+    { id: "image-linked", type: "image", name: "Linked", style: { width: 200, height: 150 }, content: { src: ARTICLE_IMAGE, alt: "Linked", href: "#gallery" } },
+    articleText("after-linked", "A linked image is a block too."),
+  ],
+};
+
 const FIXTURES: { name: string; tree: DesignNode; width: number }[] = [
   { name: "editorial hero", tree: editorialHero, width: 1440 },
   { name: "app dashboard", tree: appDashboard, width: 1440 },
   { name: "mobile form", tree: mobileForm, width: 375 },
+  { name: "image article", tree: imageArticle, width: 960 },
 ];
 
 /** The canvas renderer's markup for a tree, in the same page shell the renderer uses. */

@@ -262,10 +262,13 @@ function renderNode(
       const alt = node.content?.alt || "";
       const href = safeLinkHref(node.content?.href);
 
-      const imgTag = `<img src="${escapeHtml(src)}" alt="${escapeHtml(alt)}"${classAttr}${styleAttr} />`;
+      // A block box, as on the canvas (ComposeDocumentViewV6): an inline image sits on a text
+      // baseline and its line box is taller than the image. The canvas also crops by default.
+      const imgStyle = serializeInlineStyle({ ...css, display: "block", objectFit: css.objectFit ?? "cover" });
+      const imgTag = `<img src="${escapeHtml(src)}" alt="${escapeHtml(alt)}"${classAttr} style="${escapeHtml(imgStyle)}" />`;
 
       if (href) {
-        return `${pad}<a href="${escapeHtml(href)}">${imgTag}</a>`;
+        return `${pad}<a href="${escapeHtml(href)}" style="${styleAttrValue({ display: "block" })}">${imgTag}</a>`;
       }
       return `${pad}${imgTag}`;
     }

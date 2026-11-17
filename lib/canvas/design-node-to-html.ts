@@ -264,13 +264,19 @@ function renderNode(
 
       // A block box, as on the canvas (ComposeDocumentViewV6): an inline image sits on a text
       // baseline and its line box is taller than the image. The canvas also crops by default.
-      const imgStyle = serializeInlineStyle({ ...css, display: "block", objectFit: css.objectFit ?? "cover" });
-      const imgTag = `<img src="${escapeHtml(src)}" alt="${escapeHtml(alt)}"${classAttr} style="${escapeHtml(imgStyle)}" />`;
-
+      // The default goes inline only when no mobile override sets object-fit: an inline value
+      // would beat the override's media rule.
+      const objectFit = css.objectFit ?? (node.responsiveOverrides?.mobile?.objectFit ? undefined : "cover");
       if (href) {
-        return `${pad}<a href="${escapeHtml(href)}" style="${styleAttrValue({ display: "block" })}">${imgTag}</a>`;
+        // The link is the node's box, as the canvas wrapper is, so it covers the image only.
+        // object-fit sits on the link with the node's class, and the image inherits it, so a
+        // mobile override still reaches the image.
+        const linkStyle = serializeInlineStyle({ ...css, display: "block", overflow: css.overflow ?? "hidden", objectFit });
+        const innerStyle = styleAttrValue({ display: "block", width: "100%", height: css.height != null ? "100%" : "auto", objectFit: "inherit" });
+        return `${pad}<a href="${escapeHtml(href)}"${classAttr} style="${escapeHtml(linkStyle)}"><img src="${escapeHtml(src)}" alt="${escapeHtml(alt)}" style="${innerStyle}" /></a>`;
       }
-      return `${pad}${imgTag}`;
+      const imgStyle = serializeInlineStyle({ ...css, display: "block", objectFit });
+      return `${pad}<img src="${escapeHtml(src)}" alt="${escapeHtml(alt)}"${classAttr} style="${escapeHtml(imgStyle)}" />`;
     }
 
     case "button": {

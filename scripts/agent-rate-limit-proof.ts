@@ -169,7 +169,11 @@ async function main() {
     assert.ok(authAt >= 0, `${route}: authorizeAgentRequest(req) missing`);
     assert.ok(guardAt >= 0, `${route}: guard call missing`);
     assert.ok(authAt < guardAt, `${route}: authenticates after the rate-limit guard`);
-    assert.match(src, /agentRateLimitSubject\(/, `${route}: rate limit not keyed by agentRateLimitSubject`);
+    assert.match(
+      src,
+      /subjectKey:\s*agentRateLimitSubject\(/,
+      `${route}: guard rateLimit not keyed by agentRateLimitSubject`,
+    );
   }
   console.log(`[proof] 9. all ${routes.length} agent routes authenticate before the guard and count by subject`);
 

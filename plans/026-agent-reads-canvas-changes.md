@@ -19,8 +19,10 @@
 
 - **Priority**: P1
 - **Effort**: M
-- **Risk**: LOW. It adds one read-only query pair, one route action and one
-  tool. Nothing existing changes behaviour.
+- **Risk**: LOW to MEDIUM. It adds three read-only queries, three
+  mutations that store a snapshot without changing the document's revision,
+  one route action and one tool. The one existing behaviour that changes:
+  `get_canvas` now stores a snapshot of the revision it served.
 - **Depends on**: none. It is more useful after 003 (done), 021 and 022,
   because those make it normal for the designer to edit while the agent
   works. It does not need plan 023.
@@ -173,7 +175,8 @@ deployment.
 **In scope:**
 
 - `lib/canvas/design-changes.ts` (new)
-- `convex/projects.ts`: three read-only queries
+- `convex/projects.ts`: three read-only queries and three small mutations
+  that store a snapshot of the current revision (Step 2b)
 - `lib/agent/convex-agent-client.ts`: one function
 - `app/api/agent/canvas/route.ts`: one action
 - `lib/agent/mcp-tool-registry.ts`: one tool
@@ -515,6 +518,68 @@ any object that has one, so the snapshot result can be passed to it as is).
 **Verify**: `npm run typecheck` and
 `npx tsc -p convex/tsconfig.json --noEmit` exit 0.
 
+### Step 2b: Make sure the revision an agent was given is stored
+
+Without this step the tool is exact only after an agent write. The common
+flow is the other one: the designer generates or edits in the editor, and
+the agent reads the design. Designer saves store a snapshot only every
+20th revision or every 10 minutes, so the revision the agent read usually
+has no snapshot, and every answer would be `exact: false` and include
+changes the agent already has.
+
+In `convex/projects.ts`, add a helper and three mutations that mirror the
+three save mutations' access checks (`saveCanvasForAgent`,
+`saveCanvasForUserAgent`, `saveCanvas`; copy the checks, do not write new
+ones):
+
+- `ensureCanvasSnapshotForAgent`, `ensureCanvasSnapshotForUserAgent`,
+  `ensureCanvasSnapshot`. Each takes `projectId` (plus the same auth
+  arguments as the save mutation it mirrors) and returns
+  `{ revision: number | null, created: boolean }`.
+- The helper loads the project's `canvasDocuments` row. With no row it
+  returns `{ revision: null, created: false }`. If a `canvasSnapshots` row
+  exists for that document with `revision` equal to the document's current
+  revision (index `by_document_revision`, `.eq("canvasDocumentId", id).eq("revision", revision)`,
+  `.first()`), it returns `created: false`. Otherwise it inserts one with
+  the document's current `state`, patches the document's `lastSnapshotAt`
+  and `lastSnapshotRevision`, runs `pruneCanvasSnapshotsForDocument` the
+  way `persistCanvasState` does (lines 216 to 230), and returns
+  `created: true`.
+- It must not change `revision`, `contentHash`, `lastWriter`, `updatedAt`
+  or `lastSavedAt`. The editor watches the document; a change to any of
+  those would look like a remote edit.
+
+In `lib/agent/convex-agent-client.ts`, add
+`agentEnsureCanvasSnapshot(auth, projectId)` with the same three branches.
+
+In the route (Step 3), call it in two places, and never fail the request
+if it throws (log and continue):
+
+1. In the existing `get` action, after the canvas is loaded.
+2. At the end of the new `changes` action, before returning. The revision
+   returned by a `changes` call is then always a valid `sinceRevision` for
+   the next call.
+
+`app/api/agent/screen-design/route.ts` (the `get_screen_design` tool) does
+not return a revision on `e244cd2` (`grep -n "revision" app/api/agent/screen-design/route.ts`
+prints nothing). Leave it alone. The tool description in Step 4 tells the
+agent to take its revision from `get_canvas`, a write, or the previous
+`get_canvas_changes` call.
+
+Proof cases to add in Step 5 (through the fake Convex):
+
+- 17. Designer saves revisions 1, 2 and 3 quickly (only revision 1 has a
+  snapshot). `ensureCanvasSnapshotForAgent` creates one for revision 3 and
+  returns `created: true`; a second call returns `created: false` and
+  inserts nothing.
+- 18. After it, the document's `revision`, `contentHash`, `lastWriter`,
+  `updatedAt` and `lastSavedAt` are unchanged.
+- 19. With 20 snapshots already stored, it still leaves at most 20.
+- 20. Wrong service secret throws; another user's project throws.
+
+**Verify**: `npm run typecheck` and
+`npx tsc -p convex/tsconfig.json --noEmit` exit 0.
+
 ### Step 3: The route action
 
 In `app/api/agent/canvas/route.ts`:
@@ -576,7 +641,7 @@ In `app/api/agent/canvas/route.ts`:
 In `lib/agent/mcp-tool-registry.ts`, register `get_canvas_changes` directly
 after `get_node`, in the same style:
 
-- description: `"What changed on the canvas since a revision you saw (from get_canvas or a write), as a short list of CSS-level changes with each node's name path and the text it had. Use it after the designer edits, to make the same change in code without re-reading the whole design. If exact is false, the comparison started from an older stored state."`
+- description: `"What changed on the canvas since a revision you were given (by get_canvas, a write, or the last get_canvas_changes call), as a short list of CSS-level changes with each node's name path and the text it had. Use it after the designer edits, to make the same change in code without re-reading the whole design. If exact is false, the comparison started from an older stored state."`
 - inputSchema: `projectId: z.string().optional()`,
   `sinceRevision: z.number().int().nonnegative()`,
   `includeJson: z.boolean().optional()`
@@ -658,7 +723,7 @@ result.
 
 ## Test plan
 
-- New: `scripts/canvas-changes-proof.ts`, 16 cases above.
+- New: `scripts/canvas-changes-proof.ts`, 20 cases (16 in Step 5, 4 in Step 2b).
 - Regression: `proof:agent-platform`, `proof:agent-write-rebase`,
   `proof:canvas-merge`, `proof:canvas-hash-stored`.
 - Not testable offline: the tool called by a real agent against a real
@@ -667,7 +732,7 @@ result.
 ## Done criteria
 
 - [ ] `lib/canvas/design-changes.ts` exists and matches Step 1
-- [ ] `npm run proof:canvas-changes` exits 0 with 16 cases
+- [ ] `npm run proof:canvas-changes` exits 0 with 20 cases
 - [ ] `grep -c "get_canvas_changes" lib/agent/mcp-tool-registry.ts` prints 1 or more
 - [ ] `grep -c '"changes"' app/api/agent/canvas/route.ts` prints 1 or more
 - [ ] `npm run proof:all` exits 0 in both modes
@@ -688,12 +753,15 @@ result.
 
 ## Maintenance notes
 
-- **The base is a stored snapshot.** Agent writes always store one, so
-  "what changed since my write" is exact. A revision the agent only read
-  (with `get_canvas`) may have no snapshot; the answer then starts from the
-  nearest older one and says `exact: false`. If agents rely on reads as a
-  base, the next step is to let `get_canvas` record the revision it served
-  (a snapshot on read, or a per-token "last seen" row).
+- **The base is a stored snapshot.** Agent writes always store one, and
+  Step 2b stores one whenever an agent reads with `get_canvas` or
+  `get_canvas_changes`. A revision the agent learned any other way may have
+  no snapshot; the answer then starts from the nearest older one and says
+  `exact: false`.
+- **Reads now write.** Each agent read of a new revision adds a snapshot,
+  so frequent agent reads push older snapshots out of the 20 kept. If
+  restore-from-history ever depends on those, give agent-read snapshots
+  their own small quota.
 - **Only the newest 20 snapshots are kept.** After 20 further agent writes
   the base is gone and the tool says so.
 - **Where this leads.** When plan 023 decides that designs can be imported

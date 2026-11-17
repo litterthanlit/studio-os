@@ -128,6 +128,26 @@ const checks: Array<[string, () => void]> = [
       assert.doesNotMatch(source("convex/auth.ts"), /redirectTo\.startsWith\(site\)/);
     },
   ],
+  [
+    "agent routes rate-limit by the authenticated subject",
+    () => {
+      const routes = [
+        "projects",
+        "generate-screen",
+        "request-design",
+        "review-implementation",
+        "design-contract",
+        "canvas",
+        "generate-screen-set",
+        "visual-review",
+        "screen-design",
+        "runs/[id]",
+      ];
+      for (const route of routes) {
+        assert.match(source(`app/api/agent/${route}/route.ts`), /agentRateLimitSubject\(/, route);
+      }
+    },
+  ],
 ];
 
 for (const [name, check] of checks) {

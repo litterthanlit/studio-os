@@ -5,6 +5,7 @@ import {
   isDevAuthBypassEnabled,
 } from "@/lib/agent/agent-api-auth";
 import { handleStudioOsMcpHttpRequest } from "@/lib/agent/mcp-http-server";
+import { consumeServerRouteLimit } from "@/lib/convex/server";
 import { originFromRequest } from "@/lib/agent/mcp-tool-registry";
 
 export const runtime = "nodejs";
@@ -65,7 +66,31 @@ async function verifyMcpToken(req: Request, bearerToken?: string): Promise<AuthI
 }
 
 const authedHandler = withMcpAuth(
-  (req) => handleStudioOsMcpHttpRequest(req, (req as AuthedRequest).auth),
+  async (req) => {
+    const auth = (req as AuthedRequest).auth;
+    const actingUserId = (auth?.extra as { actingUserId?: string } | undefined)?.actingUserId;
+    if (actingUserId) {
+      const limited = await consumeServerRouteLimit({
+        namespace: "mcp",
+        route: "mcp",
+        subjectKey: `user:${actingUserId}`,
+        limit: 1200,
+        windowMs: 60 * 60 * 1000,
+        provider: "internal",
+        costCategory: "standard",
+      });
+      if (!limited.allowed) {
+        return new Response(JSON.stringify({ error: "Too many requests" }), {
+          status: 429,
+          headers: {
+            "Content-Type": "application/json",
+            "Retry-After": String(Math.ceil(limited.retryAfterMs / 1000)),
+          },
+        });
+      }
+    }
+    return handleStudioOsMcpHttpRequest(req, auth);
+  },
   verifyMcpToken,
   { required: true },
 );

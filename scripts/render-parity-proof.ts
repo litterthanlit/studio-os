@@ -1,8 +1,8 @@
 /**
  * Proof gate 2.1 — the renderer matches the canvas.
  *
- * For five fixtures (editorial hero, app dashboard, mobile form, image article, image article at
- * mobile), render the tree two ways
+ * For six fixtures (editorial hero, app dashboard, mobile form, image article, image overrides at
+ * desktop, image article at mobile), render the tree two ways
  * in the same headless Chromium:
  *   A. `renderDesignTree` (export HTML: what the checks, judge and visual loop see)
  *   B. the canvas renderer (`ComposeDocumentViewV6`, server-rendered, non-interactive)
@@ -169,17 +169,35 @@ const imageArticle: DesignNode = {
   ],
 };
 
-/** At mobile width, a mobile object-fit override wins over the default crop, linked or not. */
+/**
+ * Mobile overrides on images, seen at desktop width: the desktop page keeps the default crop
+ * (a mobile object-fit override must not drop it), and a linked image with only a mobile height
+ * keeps its natural height.
+ */
+const imageOverridesDesktop: DesignNode = {
+  id: "overrides-article",
+  type: "frame",
+  name: "Overrides article",
+  style: { display: "flex", flexDirection: "column", gap: 16, padding: pad(48), background: "#FFFFFF", width: 960 },
+  children: [
+    { id: "fit-image", type: "image", name: "Mobile contain", style: { width: 300, height: 300 }, responsiveOverrides: { mobile: { objectFit: "contain" } }, content: { src: ARTICLE_IMAGE, alt: "Mobile contain" } },
+    articleText("after-fit-image", "Cropped on desktop."),
+    { id: "fit-linked", type: "image", name: "Mobile contain, linked", style: { width: 300, height: 300 }, responsiveOverrides: { mobile: { objectFit: "contain" } }, content: { src: ARTICLE_IMAGE, alt: "Mobile contain, linked", href: "#more" } },
+    articleText("after-fit-linked", "Cropped on desktop, linked."),
+    { id: "tall-linked", type: "image", name: "Mobile height, linked", style: { width: 320 }, responsiveOverrides: { mobile: { height: 300 } }, content: { src: ARTICLE_IMAGE, alt: "Mobile height, linked", href: "#tall" } },
+    articleText("after-tall-linked", "Natural height on desktop, linked."),
+  ],
+};
+
+/** At mobile width, a linked image with a mobile height and no base height fills its link box. */
 const imageMobile: DesignNode = {
   id: "mobile-article",
   type: "frame",
   name: "Mobile article",
   style: { display: "flex", flexDirection: "column", gap: 16, padding: pad(24), background: "#FFFFFF", width: 375 },
   children: [
-    { id: "mobile-image", type: "image", name: "Contained", style: { width: 300, height: 300 }, responsiveOverrides: { mobile: { objectFit: "contain" } }, content: { src: ARTICLE_IMAGE, alt: "Contained" } },
-    articleText("after-mobile-image", "Contained on mobile."),
-    { id: "mobile-linked", type: "image", name: "Linked contained", style: { width: 300, height: 300 }, responsiveOverrides: { mobile: { objectFit: "contain" } }, content: { src: ARTICLE_IMAGE, alt: "Linked contained", href: "#more" } },
-    articleText("after-mobile-linked", "Contained on mobile, linked."),
+    { id: "mobile-tall-linked", type: "image", name: "Mobile height, linked", style: { width: 300 }, responsiveOverrides: { mobile: { height: 300 } }, content: { src: ARTICLE_IMAGE, alt: "Mobile height, linked", href: "#tall" } },
+    articleText("after-mobile-tall-linked", "Fills a mobile height, linked."),
   ],
 };
 
@@ -188,6 +206,7 @@ const FIXTURES: { name: string; tree: DesignNode; width: number; breakpoint?: Br
   { name: "app dashboard", tree: appDashboard, width: 1440 },
   { name: "mobile form", tree: mobileForm, width: 375 },
   { name: "image article", tree: imageArticle, width: 960 },
+  { name: "image overrides, desktop", tree: imageOverridesDesktop, width: 960 },
   // The canvas shows a mobile artboard as the tree with its mobile overrides merged in.
   { name: "image article, mobile", tree: imageMobile, width: 375, breakpoint: "mobile" },
 ];

@@ -45,6 +45,7 @@ not run. Every plan starts by establishing that baseline.
 | [025](025-mobile-edits-reach-exports.md) | Mobile edits reach exported and published pages (finding G-14) | P1 | M | 016 and 024 each done or rejected | TODO |
 | [026](026-agent-reads-canvas-changes.md) | M2A A.7: the agent can ask what the designer changed on the canvas, as CSS-level changes it can apply to code | P1 | M | none; more useful after 021 and 022 | TODO |
 | [027](027-exported-images-are-blocks.md) | Exported and rendered images are blocks, as on the canvas (found by 023's spike; 023 waits on it) | P1 | S | none | DONE (commits `fbe6e91`, `3211f4b` and `4f225ee`; two review rounds. Review 1: a linked image's link covered the whole column, and the inline `cover` default beat a mobile object-fit override. Review 2: the first fix for the override made desktop images stretch, so the default is written always and that override case is left to 025 (G-14). `render-parity` now has three image fixtures, at desktop and mobile width, each failing without its fix; 11 edge cases match the canvas or fail the same way on `main`. Follow-up: G-16) |
+| [028](028-render-browser-has-no-network.md) | The render browser has no network; the server fetches the few files a design may load (finding S-24) | P1 | M | none. Must land before the HTML import build and before pull request #36 | TODO |
 
 Status values: TODO | IN PROGRESS | DONE | BLOCKED (with one-line reason) | REJECTED (with one-line rationale)
 
@@ -61,10 +62,22 @@ is behind on that step. The position to take is the taste and verification
 layer for agents that design in code, not a fourth canvas. That sets the
 order:
 
-1. **023 (spike, HTML import)** runs next. It stopped after round 1 on 2026-11-17: its Tier A gate needs exported images to be blocks, which is plan 027. It resumes from round 2 once 027 merges. Its go or kill decision says
-   whether code can come into the canvas well enough. Everything about the
-   "code in" half waits on its numbers, including whether DesignNode stays
-   the source of truth or becomes a view over HTML.
+0. **028 (render browser has no network)** closes a hole in shipped code
+   and blocks the HTML import build. Run it first.
+1. **023 (spike, HTML import)** ran on 2026-11-17. It stopped after round 1 on 2026-11-17: its Tier A gate needs exported images to be blocks, which is plan 027. It resumes from round 2 once 027 merges. A second, independent
+   review narrowed its GO. Shown: a page an agent writes on purpose in the
+   spec's authoring subset, at desktop width, imports as an editable
+   auto-layout design. Not shown: ordinary agent HTML (1 of 11 new
+   realistic pages passed the plan's gate, 0 of 11 fit the subset), a
+   round trip (the tree doubles on each export and re-import), resizing an
+   imported design, mobile. **Owner decision, 2026-11-17: start narrow.**
+   Agents write to the subset and are corrected by a loss report. The
+   build plan is not written yet. It must: depend on 028; replace the
+   spike's "no silent loss" check with a count of differing pixels outside
+   every reported loss; report validator rewrites, blocked images and
+   fonts, and dropped `flex-grow` and auto margins as losses; refuse a page
+   that needs the Tailwind CDN script instead of importing it unstyled;
+   and claim neither round trip, resize nor mobile.
 2. **026 (canvas changes out)** is the "design out" half and does not wait
    for 023.
 3. **020, 017, 018, 021, 022** finish the live loop with the agent.

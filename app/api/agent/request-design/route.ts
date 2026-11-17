@@ -5,7 +5,7 @@ import type { DesignSystemTokens } from "@/lib/canvas/generate-system";
 import type { SiteType } from "@/lib/canvas/templates";
 import type { FidelityMode } from "@/lib/canvas/directive-compiler";
 import { authorizeAgentRequest } from "@/lib/agent/agent-api-auth";
-import { agentRateLimitSubject } from "@/lib/agent/agent-rate-limit";
+import { agentRateLimitSubject, consumeAgentDailyCaps } from "@/lib/agent/agent-rate-limit";
 import { API_LIMITS, readGuardedJson } from "@/lib/security/api-guard";
 import { generateV6DesignVariants } from "@/lib/canvas/generate-design-core";
 import { resolveDesignStateForOptionalProject } from "@/lib/agent/agent-design-state-route";
@@ -64,6 +64,22 @@ export async function POST(req: NextRequest) {
       { error: "tokens are required (or pass a projectId with stored design tokens)" },
       { status: 400 },
     );
+  }
+
+  const dailySubject = agentRateLimitSubject(auth);
+  if (dailySubject) {
+    const daily = await consumeAgentDailyCaps(dailySubject);
+    if (!daily.allowed) {
+      return NextResponse.json(
+        {
+          error:
+            daily.scope === "user"
+              ? "Daily generation limit reached for this account"
+              : "Studio OS is at its daily generation capacity",
+        },
+        { status: 429, headers: { "Retry-After": String(daily.retryAfterSeconds) } },
+      );
+    }
   }
 
   const result = await generateV6DesignVariants({

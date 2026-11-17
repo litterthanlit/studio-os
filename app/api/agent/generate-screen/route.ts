@@ -9,7 +9,7 @@ import { executeAgentGenerateScreen } from "@/lib/agent/agent-generation";
 import type { FidelityMode } from "@/lib/canvas/directive-compiler";
 import type { TasteProfile } from "@/types/taste-profile";
 import type { DesignSystemTokens } from "@/lib/canvas/generate-system";
-import { agentRateLimitSubject } from "@/lib/agent/agent-rate-limit";
+import { agentRateLimitSubject, consumeAgentDailyCaps } from "@/lib/agent/agent-rate-limit";
 import { API_LIMITS, readGuardedJson } from "@/lib/security/api-guard";
 
 /**
@@ -56,6 +56,22 @@ export async function POST(req: NextRequest) {
   const auth = await authorizeAgentProjectAccess(req, projectId, preAuth);
   if (!auth.ok) {
     return NextResponse.json({ error: auth.error }, { status: auth.status });
+  }
+
+  const dailySubject = agentRateLimitSubject(preAuth);
+  if (dailySubject) {
+    const daily = await consumeAgentDailyCaps(dailySubject);
+    if (!daily.allowed) {
+      return NextResponse.json(
+        {
+          error:
+            daily.scope === "user"
+              ? "Daily generation limit reached for this account"
+              : "Studio OS is at its daily generation capacity",
+        },
+        { status: 429, headers: { "Retry-After": String(daily.retryAfterSeconds) } },
+      );
+    }
   }
 
   const convexAuth = agentConvexAuthFromResult(auth);

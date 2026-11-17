@@ -43,12 +43,44 @@ not run. Every plan starts by establishing that baseline.
 | [023](023-spike-html-import.md) | M2A A.4 (spike): measure whether agent-written HTML can become an editable design, and decide go or kill | P1 | M | 016 | TODO |
 | [024](024-flex-grow-takes-effect.md) | A node's Grow setting takes effect on the canvas, in the renderer and in exports (finding G-13) | P1 | S | none; not in parallel with 016 | TODO |
 | [025](025-mobile-edits-reach-exports.md) | Mobile edits reach exported and published pages (finding G-14) | P1 | M | 016 and 024 each done or rejected | TODO |
+| [026](026-agent-reads-canvas-changes.md) | M2A A.7: the agent can ask what the designer changed on the canvas, as CSS-level changes it can apply to code | P1 | M | none; more useful after 021 and 022 | TODO |
 
 Status values: TODO | IN PROGRESS | DONE | BLOCKED (with one-line reason) | REJECTED (with one-line rationale)
 
 Plans 001 to 007 were written on 2026-11-13 from the first audit. Plans 008
 to 013 (the reference-understanding batch) were written the same day after a
 second, deeper audit pass.
+
+## What to run next (decided 2026-11-17)
+
+The market is removing the step between design and code: Paper and Kite
+make the canvas HTML, Dessn renders the user's repository, and some teams
+now design in code directly. Studio OS leads on taste and verification and
+is behind on that step. The position to take is the taste and verification
+layer for agents that design in code, not a fourth canvas. That sets the
+order:
+
+1. **023 (spike, HTML import)** runs next. Its go or kill decision says
+   whether code can come into the canvas well enough. Everything about the
+   "code in" half waits on its numbers, including whether DesignNode stays
+   the source of truth or becomes a view over HTML.
+2. **026 (canvas changes out)** is the "design out" half and does not wait
+   for 023.
+3. **020, 017, 018, 021, 022** finish the live loop with the agent.
+4. **007 (spike)** covers the agent asking for the taste brief before it
+   writes.
+
+The export fixes 024 and 025 still matter and no longer come first.
+
+State of the older pull requests on 2026-11-17: #35, #39, #40, #41, #42,
+#46 (plan 004) and #47 (plan 005) are merged. #36 is open and should be
+split before merging (its benchmark routes are open to any signed-in user
+and its `SESSION.md` rewrite is out of date). #43 contains #36 and waits
+for it. Plans written before these merges quote line numbers from older
+commits: run each plan's drift check, and expect line shifts in
+`lib/agent/mcp-tool-registry.ts`, `lib/agent/agent-api-auth.ts`,
+`lib/render/render.ts` and every `app/api/agent/*` route (authentication
+now runs before the rate limit guard).
 
 ## Which model runs which plan
 
@@ -61,7 +93,7 @@ plans:
 
 | Implementer | Plans |
 |---|---|
-| Opus | 002, 003, 004, 005, 008, 009, 010, 011, 012, 013, 016, 017, 018, 019, 021, 022, 024, 025, and the two spikes 007 and 023 |
+| Opus | 002, 003, 004, 005, 008, 009, 010, 011, 012, 013, 016, 017, 018, 019, 021, 022, 024, 025, 026, and the two spikes 007 and 023 |
 | Sonnet | 001, 006, 014, 020 |
 | Haiku | 015 |
 | Reviewer for every plan | Opus |

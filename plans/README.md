@@ -44,6 +44,7 @@ not run. Every plan starts by establishing that baseline.
 | [024](024-flex-grow-takes-effect.md) | A node's Grow setting takes effect on the canvas, in the renderer and in exports (finding G-13) | P1 | S | none; not in parallel with 016 | TODO |
 | [025](025-mobile-edits-reach-exports.md) | Mobile edits reach exported and published pages (finding G-14) | P1 | M | 016 and 024 each done or rejected | TODO |
 | [026](026-agent-reads-canvas-changes.md) | M2A A.7: the agent can ask what the designer changed on the canvas, as CSS-level changes it can apply to code | P1 | M | none; more useful after 021 and 022 | TODO |
+| [027](027-exported-images-are-blocks.md) | Exported and rendered images are blocks, as on the canvas (found by 023's spike; 023 waits on it) | P1 | S | none | DONE (commits `fbe6e91`, `3211f4b` and `4f225ee`; two review rounds. Review 1: a linked image's link covered the whole column, and the inline `cover` default beat a mobile object-fit override. Review 2: the first fix for the override made desktop images stretch, so the default is written always and that override case is left to 025 (G-14). `render-parity` now has three image fixtures, at desktop and mobile width, each failing without its fix; 11 edge cases match the canvas or fail the same way on `main`. Follow-up: G-16) |
 
 Status values: TODO | IN PROGRESS | DONE | BLOCKED (with one-line reason) | REJECTED (with one-line rationale)
 
@@ -60,7 +61,7 @@ is behind on that step. The position to take is the taste and verification
 layer for agents that design in code, not a fourth canvas. That sets the
 order:
 
-1. **023 (spike, HTML import)** runs next. Its go or kill decision says
+1. **023 (spike, HTML import)** runs next. It stopped after round 1 on 2026-11-17: its Tier A gate needs exported images to be blocks, which is plan 027. It resumes from round 2 once 027 merges. Its go or kill decision says
    whether code can come into the canvas well enough. Everything about the
    "code in" half waits on its numbers, including whether DesignNode stays
    the source of truth or becomes a view over HTML.
@@ -93,7 +94,7 @@ plans:
 
 | Implementer | Plans |
 |---|---|
-| Opus | 002, 003, 004, 005, 008, 009, 010, 011, 012, 013, 016, 017, 018, 019, 021, 022, 024, 025, 026, and the two spikes 007 and 023 |
+| Opus | 002, 003, 004, 005, 008, 009, 010, 011, 012, 013, 016, 017, 018, 019, 021, 022, 024, 025, 026, 027, and the two spikes 007 and 023 |
 | Sonnet | 001, 006, 014, 020 |
 | Haiku | 015 |
 | Reviewer for every plan | Opus |
@@ -279,8 +280,9 @@ a plan by its id.
 | G-05 | Taste repair turns secondary buttons into text nodes without moving the label, so they render empty | S | `lib/canvas/design-node-taste-validator.ts:306-311` |
 | G-09 | Variants identical to the base are labelled Pushed and Restructured, and picking one is recorded as a preference | S | `lib/canvas/generate-design-core.ts:623-682` (reported) |
 | G-13 | **Planned as 024.** `flexGrow` on a node has no effect, on the canvas and in exports, because every child sits in a plain wrapper `div` that is the real flex item. The generation prompt teaches `flexGrow` for app screens (tab bar pinned to the bottom, a label pushing a chevron right). Measured 2026-11-14 with the prompt's own mobile example rendered through `designNodeToHTML`: a body with `flexGrow: 1` in an 812 px screen was 79 px tall and the tab bar sat at 163 px | S to M | `lib/canvas/design-node-to-html.ts:207-221`, `app/canvas-v1/components/ComposeDocumentViewV6.tsx:696-718`, `lib/canvas/design-tree-prompt.ts:419`, `:432` |
-| G-14 | **Planned as 025.** In exported and published HTML, a mobile override of a property the base style also sets has no effect: overrides are written as a CSS class in a media query, and the element's inline style wins. The canvas merges overrides before drawing, so a mobile artboard shows the edit and the export does not. Measured 2026-11-14: base `fontSize` 40 with a mobile override of 20 rendered at 40 px in a 375 px wide page | M | `lib/canvas/design-node-to-html.ts:95-105`, `:345-349`, `lib/canvas/canvas-reducer.ts:1192-1207`, `lib/canvas/responsive-tree.ts:18-32` |
+| G-14 | **Planned as 025.** Also covers images, found in 027's review: a mobile `width` override, and a mobile `objectFit` override (with or without a base `objectFit`, since 027 writes `cover` inline by default), both lose to the inline style. In exported and published HTML, a mobile override of a property the base style also sets has no effect: overrides are written as a CSS class in a media query, and the element's inline style wins. The canvas merges overrides before drawing, so a mobile artboard shows the edit and the export does not. Measured 2026-11-14: base `fontSize` 40 with a mobile override of 20 rendered at 40 px in a 375 px wide page | M | `lib/canvas/design-node-to-html.ts:95-105`, `:345-349`, `lib/canvas/canvas-reducer.ts:1192-1207`, `lib/canvas/responsive-tree.ts:18-32` |
 | G-15 | The mobile rules in exported and published pages apply only at 375 px wide or less. Current phones are mostly 390 to 430 px wide, so they get the desktop design. The threshold is the mobile artboard's width used as a media query limit. Not measured on a phone; read from the code | S, and an owner decision on the width | `lib/canvas/design-node-to-html.ts:345-347`, `lib/canvas/compose.ts:151-154` |
+| G-16 | Two small image differences between the exporter and the canvas, found in 027's review: an image node with no `src` draws nothing on the canvas but is exported as `<img src="">`, and a linked image's `<a>` has no link reset, unlike the text and button cases (no visual effect seen) | S | `lib/canvas/design-node-to-html.ts` (`case "image"`), `app/canvas-v1/components/ComposeDocumentViewV6.tsx` (`case "image"`) |
 | U-03 | Onboarding shows "Link sent" without sending anything; server writes fail silently | S | `app/onboarding/onboarding-client.tsx:119-131`, `:1109-1121` |
 | U-04 | `/projects` reads only localStorage, so a second device shows an empty list; the default profile name is the literal "Nick" | M | `app/(dashboard)/projects/projects-client.tsx:270-276`, `lib/profile-store.ts:11-18` |
 | U-05 | Duplicate, paste, group and ungroup do not keep desktop and mobile artboards of a site in step | M | `lib/canvas/canvas-reducer.ts:1630`, `:1731`, `:2280`, `:2348` (reported) |

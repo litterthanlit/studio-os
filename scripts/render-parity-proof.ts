@@ -1,7 +1,8 @@
 /**
  * Proof gate 2.1 — the renderer matches the canvas.
  *
- * For three fixtures (editorial hero, app dashboard, mobile form), render the tree two ways
+ * For six fixtures (editorial hero, app dashboard, mobile form, image article, image overrides at
+ * desktop, image article at mobile), render the tree two ways
  * in the same headless Chromium:
  *   A. `renderDesignTree` (export HTML: what the checks, judge and visual loop see)
  *   B. the canvas renderer (`ComposeDocumentViewV6`, server-rendered, non-interactive)
@@ -24,6 +25,8 @@ import { walkDesignTree } from "../lib/canvas/design-node";
 import { collectDesignFontFamilies, designFontLinkTags } from "../lib/canvas/font-links";
 import { ComposeDocumentViewV6 } from "../app/canvas-v1/components/ComposeDocumentViewV6";
 import { designNodeToHTML } from "../lib/canvas/design-node-to-html";
+import type { Breakpoint } from "../lib/canvas/compose";
+import { resolveBreakpointTree } from "../lib/canvas/responsive-tree";
 import { renderDesignTree, renderDocument, type DocumentRender } from "../lib/render/render";
 
 const BOX_TOLERANCE_PX = 2;
@@ -121,10 +124,91 @@ const mobileForm: DesignNode = {
   ],
 };
 
-const FIXTURES: { name: string; tree: DesignNode; width: number }[] = [
+/**
+ * A 400x300 picture as a data: URI: the render lockdown and its content policy allow data:
+ * images, so it loads offline. Distinct quadrants make a crop or stretch show up in the pixels.
+ */
+const ARTICLE_IMAGE = `data:image/svg+xml;base64,${Buffer.from(
+  '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="300" viewBox="0 0 400 300">' +
+    '<rect width="200" height="150" fill="#C8553D"/><rect x="200" width="200" height="150" fill="#2D6A4F"/>' +
+    '<rect y="150" width="200" height="150" fill="#264653"/><rect x="200" y="150" width="200" height="150" fill="#E9C46A"/>' +
+    "</svg>",
+).toString("base64")}`;
+
+const articleText = (id: string, text: string): DesignNode => ({
+  id,
+  type: "text",
+  name: "Paragraph",
+  style: { fontFamily: "Geist", fontSize: 16, lineHeight: 1.5, foreground: "#1A1A1A" },
+  content: { text },
+});
+
+/** Every image is followed by text, so a baseline gap below any image moves what comes after it. */
+const imageArticle: DesignNode = {
+  id: "article",
+  type: "frame",
+  name: "Article",
+  style: { display: "flex", flexDirection: "column", gap: 16, padding: pad(48), background: "#FFFFFF", width: 960 },
+  children: [
+    { id: "article-title", type: "text", name: "Title", style: { fontFamily: "Geist", fontSize: 40, fontWeight: 600, foreground: "#1A1A1A" }, content: { text: "Field notes from the coast" } },
+    { id: "image-fixed", type: "image", name: "Cover", style: { width: "fill", height: 240 }, content: { src: ARTICLE_IMAGE, alt: "Cover" } },
+    articleText("after-fixed", "A fixed-height image, cropped to fill the column."),
+    { id: "image-auto", type: "image", name: "Figure", style: { width: 320 }, content: { src: ARTICLE_IMAGE, alt: "Figure" } },
+    articleText("after-auto", "An image with a width and no height keeps its aspect ratio."),
+    {
+      // A stretch-aligned column narrower than the article: a link box that stretches shows here.
+      id: "gallery",
+      type: "frame",
+      name: "Gallery",
+      style: { display: "flex", flexDirection: "column", gap: 8, width: 600 },
+      children: [
+        { id: "image-linked", type: "image", name: "Linked", style: { width: 200, height: 150 }, content: { src: ARTICLE_IMAGE, alt: "Linked", href: "#gallery" } },
+        articleText("after-linked", "A linked image is a block too, and its link covers the image only."),
+      ],
+    },
+  ],
+};
+
+/**
+ * Mobile overrides on images, seen at desktop width: the desktop page keeps the default crop
+ * (a mobile object-fit override must not drop it), and a linked image with only a mobile height
+ * keeps its natural height.
+ */
+const imageOverridesDesktop: DesignNode = {
+  id: "overrides-article",
+  type: "frame",
+  name: "Overrides article",
+  style: { display: "flex", flexDirection: "column", gap: 16, padding: pad(48), background: "#FFFFFF", width: 960 },
+  children: [
+    { id: "fit-image", type: "image", name: "Mobile contain", style: { width: 300, height: 300 }, responsiveOverrides: { mobile: { objectFit: "contain" } }, content: { src: ARTICLE_IMAGE, alt: "Mobile contain" } },
+    articleText("after-fit-image", "Cropped on desktop."),
+    { id: "fit-linked", type: "image", name: "Mobile contain, linked", style: { width: 300, height: 300 }, responsiveOverrides: { mobile: { objectFit: "contain" } }, content: { src: ARTICLE_IMAGE, alt: "Mobile contain, linked", href: "#more" } },
+    articleText("after-fit-linked", "Cropped on desktop, linked."),
+    { id: "tall-linked", type: "image", name: "Mobile height, linked", style: { width: 320 }, responsiveOverrides: { mobile: { height: 300 } }, content: { src: ARTICLE_IMAGE, alt: "Mobile height, linked", href: "#tall" } },
+    articleText("after-tall-linked", "Natural height on desktop, linked."),
+  ],
+};
+
+/** At mobile width, a linked image with a mobile height and no base height fills its link box. */
+const imageMobile: DesignNode = {
+  id: "mobile-article",
+  type: "frame",
+  name: "Mobile article",
+  style: { display: "flex", flexDirection: "column", gap: 16, padding: pad(24), background: "#FFFFFF", width: 375 },
+  children: [
+    { id: "mobile-tall-linked", type: "image", name: "Mobile height, linked", style: { width: 300 }, responsiveOverrides: { mobile: { height: 300 } }, content: { src: ARTICLE_IMAGE, alt: "Mobile height, linked", href: "#tall" } },
+    articleText("after-mobile-tall-linked", "Fills a mobile height, linked."),
+  ],
+};
+
+const FIXTURES: { name: string; tree: DesignNode; width: number; breakpoint?: Breakpoint }[] = [
   { name: "editorial hero", tree: editorialHero, width: 1440 },
   { name: "app dashboard", tree: appDashboard, width: 1440 },
   { name: "mobile form", tree: mobileForm, width: 375 },
+  { name: "image article", tree: imageArticle, width: 960 },
+  { name: "image overrides, desktop", tree: imageOverridesDesktop, width: 960 },
+  // The canvas shows a mobile artboard as the tree with its mobile overrides merged in.
+  { name: "image article, mobile", tree: imageMobile, width: 375, breakpoint: "mobile" },
 ];
 
 /** The canvas renderer's markup for a tree, in the same page shell the renderer uses. */
@@ -228,7 +312,7 @@ async function main() {
     });
 
     const canvas = await renderDocument({
-      html: canvasDocument(fixture.tree),
+      html: canvasDocument(resolveBreakpointTree(fixture.tree, fixture.breakpoint ?? "desktop")),
       fontFamilies: collectDesignFontFamilies(fixture.tree),
       viewport,
       clipSelector: `[data-node-id="${fixture.tree.id}"]`,
@@ -251,6 +335,29 @@ async function main() {
     console.log(
       `[proof] ${fixture.name}: ${nodeCount} node boxes match the canvas; ${(diff.share * 100).toFixed(2)}% pixels differ; ${rendered.ms} ms${unloaded.length ? `; fonts not loaded: ${unloaded.join(", ")}` : ""}`,
     );
+  }
+
+  // A linked image's link is the image's box, as on the canvas: tag the <a> itself and measure it.
+  {
+    const viewport = { width: 960, height: 720 };
+    const html = (await import("../lib/render/render")).buildRenderDocument(imageArticle);
+    const linkOpen = '<a href="#gallery"';
+    assert.equal(html.split(linkOpen).length, 2, "image article: one link to #gallery in the rendered page");
+    const tagged = await renderDocument({
+      html: html.replace(linkOpen, `<a data-node-id="link-hit-area" href="#gallery"`),
+      fontFamilies: collectDesignFontFamilies(imageArticle),
+      viewport,
+    });
+    const canvas = await renderDocument({ html: canvasDocument(imageArticle), fontFamilies: collectDesignFontFamilies(imageArticle), viewport });
+    const link = tagged.nodes["link-hit-area"]?.box;
+    const image = canvas.nodes["image-linked"]?.box;
+    assert.ok(link && image, "image article: the link and the canvas image both have boxes");
+    const deltas = [link.x - image.x, link.y - image.y, link.width - image.width, link.height - image.height];
+    assert.ok(
+      deltas.every((delta) => Math.abs(delta) <= BOX_TOLERANCE_PX),
+      `image article: the link covers the image only (link ${JSON.stringify(link)} vs canvas image ${JSON.stringify(image)})`,
+    );
+    console.log(`[proof] image article: a linked image's link is the image's box (${link.width}x${link.height})`);
   }
 
   // The exported document (ZIP and publish) renders exactly like the renderer: no default body

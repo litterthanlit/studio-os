@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import {
   agentConvexAuthFromResult,
   authorizeAgentProjectAccess,
+  authorizeAgentRequest,
 } from "@/lib/agent/agent-api-auth";
 import {
   buildCanvasSummary,
@@ -11,6 +12,7 @@ import { agentLoadCanvas } from "@/lib/agent/convex-agent-client";
 import { designNodeToHTML } from "@/lib/canvas/design-node-to-html";
 import { designNodeToTSX } from "@/lib/canvas/design-node-to-tsx";
 import { normalizeRemoteCanvasState } from "@/lib/canvas/canvas-convex-sync";
+import { agentRateLimitSubject } from "@/lib/agent/agent-rate-limit";
 import { API_LIMITS, readGuardedJson } from "@/lib/security/api-guard";
 
 /**
@@ -18,6 +20,11 @@ import { API_LIMITS, readGuardedJson } from "@/lib/security/api-guard";
  * Returns a screen's DesignNode tree or rendered HTML.
  */
 export async function POST(req: NextRequest) {
+  const preAuth = await authorizeAgentRequest(req);
+  if (!preAuth.ok) {
+    return NextResponse.json({ error: preAuth.error }, { status: preAuth.status });
+  }
+
   const guarded = await readGuardedJson<{
     projectId: string;
     artboardId: string;
@@ -25,7 +32,12 @@ export async function POST(req: NextRequest) {
   }>(req, {
     requireAuth: false,
     maxBytes: API_LIMITS.aiRequestBytes,
-    rateLimit: { namespace: "agent-screen-design", limit: 120, windowMs: 60 * 60 * 1000 },
+    rateLimit: {
+      namespace: "agent-screen-design",
+      limit: 120,
+      windowMs: 60 * 60 * 1000,
+      subjectKey: agentRateLimitSubject(preAuth),
+    },
   });
   if (!guarded.ok) return guarded.response;
 
@@ -34,7 +46,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "projectId and artboardId are required" }, { status: 400 });
   }
 
-  const auth = await authorizeAgentProjectAccess(req, projectId);
+  const auth = await authorizeAgentProjectAccess(req, projectId, preAuth);
   if (!auth.ok) {
     return NextResponse.json({ error: auth.error }, { status: auth.status });
   }

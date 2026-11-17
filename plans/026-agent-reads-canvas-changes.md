@@ -13,10 +13,14 @@
 > `convex/projects.ts` are hotspot files: plans 017 and 018 add tools to
 > the registry, and pull requests #35 and #43 edit one tool description in
 > it. Additions elsewhere in those files are expected. Pull request #47
-> (plan 005) moves authentication ahead of the guard in every agent route,
+> (plan 005, merged 2026-11-17, after this plan was written) moves
+> authentication ahead of the guard in every agent route,
 > including `app/api/agent/canvas/route.ts` and the screen design route:
-> if it has merged, the `readGuardedJson` call and the `auth` lines differ
-> from the excerpt, which is expected; keep its order and add this plan's
+> the `readGuardedJson` call and the `auth` lines therefore differ from
+> the excerpt, which is expected. Pull request #35 (also merged since)
+> edits the `review_implementation` description in the registry and the
+> measurement code in `lib/render/render.ts`; neither is quoted here.
+> For the routes, keep its order and add this plan's
 > action after it. A change to any other excerpt quoted below is a STOP
 > condition.
 

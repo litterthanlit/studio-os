@@ -71,8 +71,16 @@ order:
    writes.
 
 The export fixes 024 and 025 still matter and no longer come first.
-Pull requests #35 (ready after its fixes), #36 (to be split) and #43 are
-tracked in the session, not here.
+
+State of the older pull requests on 2026-11-17: #35, #39, #40, #41, #42,
+#46 (plan 004) and #47 (plan 005) are merged. #36 is open and should be
+split before merging (its benchmark routes are open to any signed-in user
+and its `SESSION.md` rewrite is out of date). #43 contains #36 and waits
+for it. Plans written before these merges quote line numbers from older
+commits: run each plan's drift check, and expect line shifts in
+`lib/agent/mcp-tool-registry.ts`, `lib/agent/agent-api-auth.ts`,
+`lib/render/render.ts` and every `app/api/agent/*` route (authentication
+now runs before the rate limit guard).
 
 ## Which model runs which plan
 

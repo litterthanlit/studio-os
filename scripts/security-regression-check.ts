@@ -113,6 +113,21 @@ const checks: Array<[string, () => void]> = [
       assert.ok(matches.length >= 2, `expected sanitizeTreeStyles( at least twice, found ${matches.length}`);
     },
   ],
+  [
+    "admin allowlist requires a verified email",
+    () => {
+      const helpers = source("convex/authHelpers.ts");
+      assert.match(helpers, /allowlisted = isVerifiedAllowlistedAdmin\(user, adminEmails\(\)\)/);
+      assert.match(helpers, /if \(isVerifiedAllowlistedAdmin\(fresh, adminEmails\(\)\)\)/);
+      assert.match(source("convex/authorization.ts"), /allowlisted = isVerifiedAllowlistedAdmin\(user, adminEmails\(\)\)/);
+    },
+  ],
+  [
+    "auth redirect compares origins",
+    () => {
+      assert.doesNotMatch(source("convex/auth.ts"), /redirectTo\.startsWith\(site\)/);
+    },
+  ],
 ];
 
 for (const [name, check] of checks) {

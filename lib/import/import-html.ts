@@ -23,6 +23,7 @@ import {
   boxAgreement,
   diffShare,
   differingPixels,
+  explainingBoxes,
   importVerdict,
   pixels,
   unexplainedPixels,
@@ -38,6 +39,7 @@ import {
   type ImportLoss,
   type LossBox,
   type PageBox,
+  type TrackedLoss,
 } from "./html-to-design";
 
 export type { ImportLoss } from "./html-to-design";
@@ -114,7 +116,15 @@ export type HtmlImportResult =
 export type ImportHtmlInput = { html: string; rootSelector?: string; includeImage?: boolean };
 
 /** What the proof inspects beyond the result: both captures and the compared tree. Never set in production. */
-export type ImportInspection = { original: Buffer; rerender: Buffer; tree: DesignNode; losses: ImportLoss[]; screenshotRetries: number };
+export type ImportInspection = {
+  original: Buffer;
+  rerender: Buffer;
+  tree: DesignNode;
+  losses: ImportLoss[];
+  /** The boxes the losses may explain pixels in (`explainingBoxes`), root coordinates. */
+  explainers: Array<Pick<ImportLoss, "box">>;
+  screenshotRetries: number;
+};
 
 export type ImportHtmlOptions = {
   /** Proofs pass a name resolution stub to `lockDownPage`; no production caller does. */
@@ -123,8 +133,11 @@ export type ImportHtmlOptions = {
   inspect?: (inspection: ImportInspection) => void;
 };
 
-function refusal(reason: string, losses: ImportLoss[] = [], extra: { check?: ImportCheck; unexplainedRegions?: UnexplainedRegion[] } = {}): HtmlImportResult {
-  return { ok: false, reason, losses, rules: authoringSubsetText(), ...extra };
+/** Losses as a result reports them: without the pipeline's node bookkeeping. */
+const publicLosses = (losses: TrackedLoss[]): ImportLoss[] => losses.map(({ node: _node, ...loss }) => loss);
+
+function refusal(reason: string, losses: TrackedLoss[] = [], extra: { check?: ImportCheck; unexplainedRegions?: UnexplainedRegion[] } = {}): HtmlImportResult {
+  return { ok: false, reason, losses: publicLosses(losses), rules: authoringSubsetText(), ...extra };
 }
 
 /** True when a `<script src>` in the page is the Tailwind CDN (play) script. */
@@ -385,10 +398,10 @@ const isGridNormalForm = (before: unknown, after: unknown) =>
  * `gridTemplate` is one loss; a `gridTemplate` that only moved to the validator's normal form is
  * none.
  */
-export function validatorRewrites(before: DesignNode, after: DesignNode, boxes: Record<string, PageBox | LossBox | undefined>): ImportLoss[] {
+export function validatorRewrites(before: DesignNode, after: DesignNode, boxes: Record<string, PageBox | LossBox | undefined>): TrackedLoss[] {
   const afterById = new Map<string, DesignNode>();
   walk(after, (node) => afterById.set(node.id, node));
-  const losses: ImportLoss[] = [];
+  const losses: TrackedLoss[] = [];
   const boxOf = (id: string): LossBox | null => {
     const box = boxes[id];
     if (!box) return null;
@@ -397,7 +410,7 @@ export function validatorRewrites(before: DesignNode, after: DesignNode, boxes: 
   walk(before, (node) => {
     const next = afterById.get(node.id);
     if (!next) {
-      losses.push({ kind: "validator-rewrite", element: nodeLabel(node), detail: "the node was removed by the design validator", box: boxOf(node.id), rule: null });
+      losses.push({ kind: "validator-rewrite", element: nodeLabel(node), detail: "the node was removed by the design validator", box: boxOf(node.id), rule: null, node: node.id });
       return;
     }
     const a = (node.style ?? {}) as Record<string, unknown>;
@@ -410,9 +423,9 @@ export function validatorRewrites(before: DesignNode, after: DesignNode, boxes: 
         const detail = key === "gridTemplate"
           ? `grid template "${String(a[key])}" is not accepted, so the container lost its grid layout`
           : `style ${key} was removed by the design validator`;
-        losses.push({ kind: "validator-rewrite", element: nodeLabel(node), detail, box: boxOf(node.id), rule: key === "gridTemplate" ? 2 : null });
+        losses.push({ kind: "validator-rewrite", element: nodeLabel(node), detail, box: boxOf(node.id), rule: key === "gridTemplate" ? 2 : null, node: node.id });
       } else if (JSON.stringify(a[key]) !== JSON.stringify(b[key])) {
-        losses.push({ kind: "validator-rewrite", element: nodeLabel(node), detail: `style ${key} was changed by the design validator`, box: boxOf(node.id), rule: null });
+        losses.push({ kind: "validator-rewrite", element: nodeLabel(node), detail: `style ${key} was changed by the design validator`, box: boxOf(node.id), rule: null, node: node.id });
       }
     }
   });
@@ -461,7 +474,7 @@ async function runImport(
   includeImage: boolean,
   options: ImportHtmlOptions,
 ): Promise<HtmlImportResult> {
-  const losses: ImportLoss[] = [];
+  const losses: TrackedLoss[] = [];
 
   // 3. Load, locked down, with the render content policy.
   const page = await browser.newPage();
@@ -506,6 +519,11 @@ async function runImport(
   if ("error" in root) return refusal(root.error, losses);
   if (root.width > IMPORT_LIMITS.maxRootWidth) return refusal(`the root is wider than ${IMPORT_LIMITS.maxRootWidth} px`, losses);
   if (root.height > IMPORT_LIMITS.maxRootHeight) return refusal(`the root is taller than ${IMPORT_LIMITS.maxRootHeight} px`, losses);
+  // The viewport grows to the root's bottom edge: a root pushed far down (body margin or padding)
+  // would need as large a capture as a root that tall.
+  if (root.y + root.height > IMPORT_LIMITS.maxRootHeight) {
+    return refusal(`the root ends ${Math.round(root.y + root.height)} px below the top of the page, past the ${IMPORT_LIMITS.maxRootHeight} px limit; remove the space above it`, losses);
+  }
   const viewportHeight = Math.max(1, Math.ceil(root.y + root.height));
   await page.setViewport({ width: IMPORT_LIMITS.viewportWidth, height: viewportHeight, deviceScaleFactor: 1 });
 
@@ -620,11 +638,17 @@ async function runImport(
   const originalBoxes: Record<string, LossBox> = {};
   for (const [id, box] of Object.entries(boxes)) originalBoxes[id] = { x: box.x, y: box.y, width: box.w, height: box.h };
   const agreement = boxAgreement(tree, originalBoxes, rendered, new Set(stats.richTextNodes));
+  const relative = (all: Record<string, LossBox>, origin: LossBox | undefined) => {
+    const out: Record<string, LossBox> = {};
+    for (const [id, box] of Object.entries(all)) out[id] = { x: box.x - (origin?.x ?? 0), y: box.y - (origin?.y ?? 0), width: box.width, height: box.height };
+    return out;
+  };
+  const explainers = explainingBoxes(rootLosses, tree, relative(originalBoxes, originalBoxes[tree.id]), relative(rendered, rendered[tree.id]));
   const [pa, pb] = await Promise.all([pixels(originalPng), pixels(rerenderPng)]);
-  const unexplained = unexplainedPixels(pa, pb, rootLosses, PIXEL_TOLERANCE);
+  const unexplained = unexplainedPixels(pa, pb, explainers, PIXEL_TOLERANCE);
   const differingAtExact = differingPixels(pa, pb, EXACT_TOLERANCE);
   const fidelity = importVerdict({
-    losses: rootLosses.length,
+    losses: rootLosses.filter((loss) => loss.box).length,
     boxAgreement: agreement.share,
     unexplainedShare: unexplained.share,
     differingAtExactTolerance: differingAtExact,
@@ -635,10 +659,10 @@ async function runImport(
     unexplainedShare: unexplained.share,
     ...(includeImage ? { png: `data:image/png;base64,${rerenderPng.toString("base64")}` } : {}),
   };
-  options.inspect?.({ original: originalPng, rerender: rerenderPng, tree, losses: rootLosses, screenshotRetries });
+  options.inspect?.({ original: originalPng, rerender: rerenderPng, tree, losses: publicLosses(rootLosses), explainers, screenshotRetries });
 
   if (fidelity === "refuse") {
-    const regions = refusalRegions(pa, pb, rootLosses, unexplained, agreement.misses, originalBoxes, rootBox ? { x: rootBox.x, y: rootBox.y } : { x: 0, y: 0 });
+    const regions = refusalRegions(pa, pb, explainers, unexplained, agreement.misses, originalBoxes, rootBox ? { x: rootBox.x, y: rootBox.y } : { x: 0, y: 0 });
     const unexplainedRegions = regions.map((box) => ({ box, element: deepestCovering(tree, originalBoxes, rootBox, box) }));
     return refusal(MISMATCH_REASON, rootLosses, { check: checkResult, unexplainedRegions });
   }
@@ -646,7 +670,7 @@ async function runImport(
     ok: true,
     fidelity,
     tree,
-    losses: rootLosses,
+    losses: publicLosses(rootLosses),
     notes: extracted.notes,
     check: checkResult,
     treeQuality: treeQuality(tree),
@@ -661,7 +685,7 @@ async function runImport(
 function refusalRegions(
   pa: Pixels,
   pb: Pixels,
-  losses: ImportLoss[],
+  losses: Array<Pick<ImportLoss, "box">>,
   unexplained: UnexplainedPixels,
   misses: string[],
   originalBoxes: Record<string, LossBox>,

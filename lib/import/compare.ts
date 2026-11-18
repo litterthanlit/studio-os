@@ -12,7 +12,7 @@
  */
 import sharp from "sharp";
 import type { DesignNode } from "@/lib/canvas/design-node";
-import type { ImportLoss, LossBox } from "./html-to-design";
+import type { ImportLoss, LossBox, TrackedLoss } from "./html-to-design";
 
 /** A node box within this many px of the original agrees. */
 export const BOX_TOLERANCE_PX = 2;
@@ -205,9 +205,89 @@ export function boxAgreement(
   return { ok, counted, share: counted ? ok / counted : 1, misses };
 }
 
+/** A node box differing by more than this between the page and the check render has moved. */
+const MOVED_PX = 0.5;
+/** The parts of `a` outside `b`: up to four rectangles. */
+function subtractBox(a: LossBox, b: LossBox): LossBox[] {
+  const ax2 = a.x + a.width, ay2 = a.y + a.height, bx2 = b.x + b.width, by2 = b.y + b.height;
+  const ix1 = Math.max(a.x, b.x), iy1 = Math.max(a.y, b.y), ix2 = Math.min(ax2, bx2), iy2 = Math.min(ay2, by2);
+  if (ix1 >= ix2 || iy1 >= iy2) return [a];
+  const parts: LossBox[] = [
+    { x: a.x, y: a.y, width: a.width, height: iy1 - a.y },
+    { x: a.x, y: iy2, width: a.width, height: ay2 - iy2 },
+    { x: a.x, y: iy1, width: ix1 - a.x, height: iy2 - iy1 },
+    { x: ix2, y: iy1, width: ax2 - ix2, height: iy2 - iy1 },
+  ];
+  return parts.filter((part) => part.width > 0 && part.height > 0);
+}
+
+/** Layout losses whose element itself grows or moves: they may explain where their own node changed. */
+const SELF_MOVING_KINDS = new Set(["flex-grow", "auto-margin"]);
+
+/** True for a loss that changes layout on a container: it explains only what actually moved. */
+export function isLayoutLoss(loss: TrackedLoss, tree: DesignNode): boolean {
+  if (!loss.node) return false;
+  if (loss.kind === "flex-grow" || loss.kind === "auto-margin" || loss.kind === "list-marker") return true;
+  if (loss.kind !== "validator-rewrite") return false;
+  let container = false;
+  const visit = (node: DesignNode) => {
+    if (node.id === loss.node) container = node.type === "frame";
+    for (const child of node.children ?? []) visit(child);
+  };
+  visit(tree);
+  return container;
+}
+
+/**
+ * The boxes each loss may explain pixels in, root coordinates. A loss with a box explains that
+ * box. A layout loss (flex-grow, auto-margin, list-marker, a validator-rewrite on a container)
+ * explains only the nodes under it whose position or size differs between the page and the check
+ * render, each by its box on both sides: never the whole container. flex-grow and auto-margin also
+ * explain where their own node (the one that grows or moves) differs: the parts of its box on
+ * either side that the other side does not cover, so a grown child explains the strip it grew by,
+ * not its contents. Nodes absent from either side explain nothing.
+ */
+export function explainingBoxes(
+  losses: TrackedLoss[],
+  tree: DesignNode,
+  original: Record<string, LossBox>,
+  rendered: Record<string, LossBox>,
+): Array<Pick<ImportLoss, "box">> {
+  const byId = new Map<string, DesignNode>();
+  const index = (node: DesignNode) => {
+    byId.set(node.id, node);
+    for (const child of node.children ?? []) index(child);
+  };
+  index(tree);
+  const moved = (a: LossBox, b: LossBox) =>
+    Math.abs(a.x - b.x) > MOVED_PX || Math.abs(a.y - b.y) > MOVED_PX || Math.abs(a.width - b.width) > MOVED_PX || Math.abs(a.height - b.height) > MOVED_PX;
+  const out: Array<Pick<ImportLoss, "box">> = [];
+  for (const loss of losses) {
+    const owner = loss.node ? byId.get(loss.node) : undefined;
+    if (!owner || !isLayoutLoss(loss, tree)) {
+      out.push({ box: loss.box });
+      continue;
+    }
+    const visit = (node: DesignNode, self: boolean) => {
+      const a = original[node.id];
+      const b = rendered[node.id];
+      if (a && b && moved(a, b)) {
+        if (!self) out.push({ box: a }, { box: b });
+        else if (SELF_MOVING_KINDS.has(loss.kind)) for (const part of [...subtractBox(a, b), ...subtractBox(b, a)]) out.push({ box: part });
+      }
+      for (const child of node.children ?? []) visit(child, false);
+    };
+    visit(owner, true);
+  }
+  return out;
+}
+
 export type ImportVerdict = "exact" | "with-losses" | "refuse";
 
 /**
+ * `losses` counts only losses with a box: a loss that explains no pixel (a script, a resource
+ * hint, a body style, a font) does not move a page from the exact test to the with-losses test.
+ *
  * - `exact`: no losses, box agreement 1, and 0 pixels differing at tolerance 4.
  * - `with-losses`: at least one loss, unexplained share at most 0.002, box agreement at least 0.95.
  * - otherwise refuse, including no losses with any difference.

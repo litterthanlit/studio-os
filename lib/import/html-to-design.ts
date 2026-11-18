@@ -31,6 +31,13 @@ export type ImportLoss = {
   rule: number | null;
 };
 
+/**
+ * A loss as the pipeline tracks it: `node` is the converted node a layout loss (flex-grow,
+ * auto-margin, list-marker, a container's validator-rewrite) belongs to. `import-html.ts` uses it
+ * to explain only the nodes that actually moved, and strips it from results.
+ */
+export type TrackedLoss = ImportLoss & { node?: string };
+
 /** Page box of an element, as the converter measures it. */
 export type PageBox = { x: number; y: number; w: number; h: number };
 
@@ -55,7 +62,7 @@ export type ExtractResult =
       /** Page coordinates of every converted node, by node id. */
       boxes: Record<string, PageBox>;
       /** Page coordinates in each box; moved to root coordinates by the caller. */
-      losses: ImportLoss[];
+      losses: TrackedLoss[];
       notes: string[];
       /** Image node id -> its `<img>` decoded (`naturalWidth > 0`). */
       imageLoaded: Record<string, boolean>;
@@ -117,7 +124,7 @@ export function extractDesignTree(rootSelector: string): ExtractResult {
     richTextNodes: [],
     inventedSizes: 0, inventedPadding: 0, inventedNotes: [],
   };
-  const losses: ImportLoss[] = [];
+  const losses: TrackedLoss[] = [];
   const notes: string[] = [];
   const imageLoaded: Record<string, boolean> = {};
   const nid = (prefix: string) => `${prefix}-${++counter}`;
@@ -144,9 +151,19 @@ export function extractDesignTree(rootSelector: string): ExtractResult {
     return { x: r.left + window.scrollX, y: r.top + window.scrollY, w: r.width, h: r.height, r: r.right + window.scrollX, b: r.bottom + window.scrollY };
   };
   /** One loss entry; every converter loss names an element, so every one has that element's box. */
-  const drop = (kind: string, detail: string, el: Element, rule: number | null) => {
+  const drop = (kind: string, detail: string, el: Element, rule: number | null, node?: string) => {
     const r = rect(el);
-    losses.push({ kind, element: label(el), detail, box: { x: r.x, y: r.y, width: r.w, height: r.h }, rule });
+    losses.push({ kind, element: label(el), detail, box: { x: r.x, y: r.y, width: r.w, height: r.h }, rule, ...(node ? { node } : {}) });
+  };
+  /** How much taller a column child is than it would be without flex-grow, measured by setting it briefly. */
+  const grownBy = (el: HTMLElement) => {
+    const before = el.getAttribute("style");
+    const full = el.getBoundingClientRect().height;
+    el.style.setProperty("flex-grow", "0", "important");
+    const content = el.getBoundingClientRect().height;
+    if (before == null) el.removeAttribute("style");
+    else el.setAttribute("style", before);
+    return full - content;
   };
   const isWrapper = (node: any) => node.type === "frame" && node.id.startsWith("wrap-");
   const transparent = (color: string) => !color || color === "transparent" || /rgba\([^)]*,\s*0\)$/.test(color);
@@ -553,7 +570,7 @@ export function extractDesignTree(rootSelector: string): ExtractResult {
     };
     content.w = content.r - content.x;
     if (/^(UL|OL)$/.test(el.tagName) && Array.from(el.children).some((li) => getComputedStyle(li).display === "list-item" && getComputedStyle(li).listStyleType !== "none")) {
-      drop("list-marker", `list markers on ${describe(el)}`, el, null);
+      drop("list-marker", `list markers on ${describe(el)}`, el, null, id);
     }
 
     const isGrid = s.display.includes("grid");
@@ -580,15 +597,18 @@ export function extractDesignTree(rootSelector: string): ExtractResult {
     }
     for (const textDom of looseTextNodes) kids.push(looseTextNode(el, textDom, s));
 
-    // Plan 030 additions: what a flex container's children do that the tree cannot carry.
+    // Plan 030 additions: what a flex container's children do that the tree cannot carry, reported
+    // only when it moved something: a child taller than its content, an auto margin above 0.
     for (const kid of kids) {
       if (!kid.el || !kid.cs) continue;
       if (isColumnFlex && num(kid.cs.flexGrow) > 0) {
-        drop("flex-grow", `flex-grow ${kid.cs.flexGrow} in a column on ${describe(kid.el)} (the tree does not grow children)`, kid.el, 4);
+        const grown = grownBy(kid.el);
+        if (grown > 0.5) drop("flex-grow", `flex-grow ${kid.cs.flexGrow} in a column on ${describe(kid.el)} makes it ${num(grown)} px taller (the tree does not grow children)`, kid.el, 4, kid.node.id);
       }
       const autoSides = isColumnFlex ? ["margin-top", "margin-bottom"] : isRow ? ["margin-left", "margin-right"] : [];
-      const auto = autoSides.filter((side) => ownStrict(kid.el, side) === "auto");
-      if (auto.length) drop("auto-margin", `${auto.join(" and ")}: auto on ${describe(kid.el)} (auto margins along the main axis are not carried over)`, kid.el, 3);
+      const camel: Record<string, string> = { "margin-top": "marginTop", "margin-bottom": "marginBottom", "margin-left": "marginLeft", "margin-right": "marginRight" };
+      const auto = autoSides.filter((side) => ownStrict(kid.el, side) === "auto" && num((kid.cs as any)[camel[side]!]) > 0.5);
+      if (auto.length) drop("auto-margin", `${auto.join(" and ")}: auto on ${describe(kid.el)} (auto margins along the main axis are not carried over)`, kid.el, 3, kid.node.id);
     }
 
     const layout = isGrid ? "grid" : isRow || inlineRow ? "row" : "column";
@@ -781,7 +801,7 @@ export function extractDesignTree(rootSelector: string): ExtractResult {
       converted.node.style.position = "absolute";
       converted.node.style.x = num(converted.box.x - box.x - emittedBorder);
       converted.node.style.y = num(converted.box.y - box.y - emittedBorder);
-      if (/^(UL|OL)$/.test(child.tagName)) drop("list-marker", `list markers on ${describe(child)}`, child, null);
+      if (/^(UL|OL)$/.test(child.tagName)) drop("list-marker", `list markers on ${describe(child)}`, child, null, converted.node.id);
       kids.push({ ...converted, el: child, cs });
     }
 

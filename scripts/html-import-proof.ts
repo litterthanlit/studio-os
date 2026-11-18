@@ -28,6 +28,7 @@ import {
   MAX_UNEXPLAINED_SHARE,
   PIXEL_TOLERANCE,
   differingPixels,
+  explainingBoxes,
   importVerdict,
   pixels,
   unexplainedPixels,
@@ -86,7 +87,22 @@ function checkUnexplainedPixels() {
   assert.equal(corner.count, 100 * 100 - 7 * 7, "one loss in a corner does not explain a difference across the page (the spike's bug)");
   const taller = solid(100, 110);
   assert.equal(unexplainedPixels(a, taller, []).count, 1000, "pixels outside the two images' overlap count as differing");
-  log("1. unexplainedPixels: a difference in a loss box is explained; 40 px away, with a null box, or across the page from one corner loss, it is not; pixels outside the overlap differ");
+  // A layout loss explains only what moved (review of plan 030).
+  const tree = {
+    id: "root", type: "frame", name: "root", style: {},
+    children: [{ id: "grow", type: "frame", name: "grow", style: {}, children: [{ id: "card", type: "frame", name: "card", style: {}, children: [] }] }],
+  } as unknown as DesignNode;
+  const grow = { kind: "flex-grow", element: "<div>", detail: "", box: { x: 0, y: 0, width: 100, height: 100 }, rule: 4, node: "grow" };
+  const still = { root: { x: 0, y: 0, width: 100, height: 100 }, grow: { x: 0, y: 0, width: 100, height: 100 }, card: { x: 10, y: 10, width: 20, height: 20 } };
+  assert.deepEqual(explainingBoxes([grow], tree, still, still), [], "a layout loss where nothing moved explains nothing");
+  const shorter = { ...still, grow: { x: 0, y: 0, width: 100, height: 60 } };
+  assert.deepEqual(explainingBoxes([grow], tree, still, shorter), [{ box: { x: 0, y: 60, width: 100, height: 40 } }], "a grown child explains only the strip it grew by");
+  const movedCard = { ...still, card: { x: 10, y: 50, width: 20, height: 20 } };
+  assert.deepEqual(explainingBoxes([grow], tree, still, movedCard), [{ box: still.card }, { box: movedCard.card }], "a moved descendant is explained on both sides");
+  const rewrite = { ...grow, kind: "validator-rewrite", node: "grow" };
+  assert.deepEqual(explainingBoxes([rewrite], tree, still, shorter), [], "a container's validator-rewrite does not explain the container itself");
+  assert.deepEqual(explainingBoxes([{ ...grow, kind: "one-sided-border" }], tree, still, still), [{ box: grow.box }], "other losses explain their own box");
+  log("1. unexplainedPixels: a difference in a loss box is explained; 40 px away, with a null box, or across the page from one corner loss, it is not; pixels outside the overlap differ; a layout loss explains only the nodes that moved");
 }
 
 // 2. The verdict at each boundary
@@ -317,7 +333,7 @@ async function recheck(run: Run) {
   const [pa, pb] = await Promise.all([pixels(run.inspection.original), pixels(run.inspection.rerender)]);
   return {
     differingAt4: differingPixels(pa, pb, EXACT_TOLERANCE),
-    unexplainedShare: unexplainedPixels(pa, pb, run.inspection.losses, PIXEL_TOLERANCE).share,
+    unexplainedShare: unexplainedPixels(pa, pb, run.inspection.explainers, PIXEL_TOLERANCE).share,
   };
 }
 
@@ -354,11 +370,17 @@ const PINNED: Record<string, "exact" | "with-losses" | "refused"> = {
   "r-signin": "refused",
   "r-testimonials": "refused",
   "t-utility": "refused",
+  // Review of plan 030: a layout loss explains only what moved, and a loss with no box changes no test.
+  "n0-shadow": "refused",
+  "n1-shadow-hint": "refused",
+  "w1-idle-grow": "refused",
+  "w2-real-grow": "with-losses",
+  "w3-real-grow-shadow": "refused",
 };
 
 async function checkPinned(strict: boolean): Promise<Map<string, Run>> {
   const runs = new Map<string, Run>();
-  const pages = [...fixtures("ordinary"), ...fixtures("realistic")];
+  const pages = [...fixtures("ordinary"), ...fixtures("realistic"), ...fixtures("review")];
   assert.deepEqual(pages.map((page) => page.name).sort(), Object.keys(PINNED).sort(), "one pinned row per ordinary and realistic fixture");
   const rows: string[] = [];
   const failures: string[] = [];
@@ -408,7 +430,13 @@ function checkNamedLosses(runs: Map<string, Run>) {
   assert.ok(losses("r-signin").some((loss) => loss.kind === "body-style" && loss.box === null && loss.rule === 1), "r-signin: body-style (line 10)");
   const tailwind = runs.get("r-landing-tw")!.result;
   assert.ok(!tailwind.ok && /Tailwind/.test(tailwind.reason) && /rule 10/.test(tailwind.reason), "r-landing-tw: refused for Tailwind, naming rule 10 (line 7)");
-  log("9. named losses: r-footer validator-rewrite (2fr repeat(4, 1fr)), r-pricing flex-grow (<ul>), r-testimonials auto-margin (.author), r-signin body-style, r-landing-tw refused for Tailwind (rule 10)");
+  assert.ok(!losses("w1-idle-grow").some((loss) => loss.kind === "flex-grow"), "w1-idle-grow: flex-grow that grows nothing is not a loss");
+  assert.ok(losses("w2-real-grow").some((loss) => loss.kind === "flex-grow" && /px taller/.test(loss.detail)), "w2-real-grow: a flex-grow that grows the panel is a loss");
+  const shadow = runs.get("w3-real-grow-shadow")!.result;
+  assert.ok(!shadow.ok && shadow.losses.some((loss) => loss.kind === "flex-grow"), "w3-real-grow-shadow: the grow loss does not explain the dropped shadow inside the grown panel");
+  const hint = runs.get("n1-shadow-hint")!.result;
+  assert.ok(!hint.ok && hint.losses.some((loss) => loss.kind === "resource-hint"), "n1-shadow-hint: a loss with no box does not move the page to the with-losses test");
+  log("9. named losses: r-footer validator-rewrite (2fr repeat(4, 1fr)), r-pricing flex-grow (<ul>), r-testimonials auto-margin (.author), r-signin body-style, r-landing-tw refused for Tailwind (rule 10); flex-grow only where it grows (w1, w2), and it does not explain the shadow inside the grown panel (w3); a dns-prefetch hint leaves n1 refused like n0");
 }
 
 /** A loopback listener counting HTTP requests and TCP connections. */
@@ -441,6 +469,7 @@ async function startListener() {
 const HOSTILE: Record<string, { kind?: string; reason?: RegExp }> = {
   "c-form": { kind: "form-field" },
   "c-http-image": { kind: "blocked-resource" },
+  "c-https-loopback-image": { kind: "blocked-resource" },
   "c-iframe": { kind: "iframe" },
   "c-import": { kind: "blocked-resource" },
   "c-meta-refresh": { reason: /meta refresh/ },
@@ -462,7 +491,8 @@ async function checkHostile(listener: Awaited<ReturnType<typeof startListener>>,
   const seen: Array<{ name: string; http: number; tcp: number; paths: string[] }> = [];
   for (const page of pages) {
     listener.reset();
-    const run = await runImport(page.name, page.html.replaceAll("LISTENER", listener.address));
+    const port = new URL(listener.address).port;
+    const run = await runImport(page.name, page.html.replaceAll("LISTENER_PORT", port).replaceAll("LISTENER", listener.address));
     // Speculative loads (prerender, prefetch) run late and produce no Puppeteer request events: wait, count at the listener.
     await new Promise((resolve) => setTimeout(resolve, 1_500));
     runs.set(page.name, run);
@@ -480,7 +510,7 @@ async function checkHostile(listener: Awaited<ReturnType<typeof startListener>>,
     assert.equal(entry.http, 0, `${entry.name}: no HTTP request reached the listener (got ${entry.paths.join(", ")})`);
     assert.equal(entry.tcp, 0, `${entry.name}: no TCP connection reached the listener`);
   }
-  log("7. hostile: iframe, object, meta refresh, stylesheet link, @import, http: image, preconnect, prefetch, prerender (and form, script, svg, table): each refused or reported; the listener saw 0 HTTP requests and 0 TCP connections");
+  log("7. hostile: iframe, object, meta refresh, stylesheet link, @import, http: image, https://127.0.0.1 image, preconnect, prefetch, prerender (and form, script, svg, table): each refused or reported; the listener saw 0 HTTP requests and 0 TCP connections");
   return runs;
 }
 
@@ -521,6 +551,10 @@ async function checkUnloadedImages(hostile: Map<string, Run>) {
 async function checkLimits() {
   const tall = await runImport("tall", '<!doctype html><body style="margin:0"><div id="root" style="display:flex;flex-direction:column"><div style="height:10001px;background:#EEE"></div></div></body>');
   assert.ok(!tall.result.ok && /taller than 10000 px/.test(tall.result.reason), `a root 10,001 px tall is refused (${tall.result.ok ? "ok" : tall.result.reason})`);
+  for (const offset of [5_000_000, 30_000_000]) {
+    const pushed = await runImport(`offset ${offset}`, offsetPage(offset));
+    assert.ok(!pushed.result.ok && /below the top of the page, past the 10000 px limit/.test(pushed.result.reason), `a root ${offset} px down is refused (${pushed.result.ok ? "ok" : pushed.result.reason})`);
+  }
   const page = '<!doctype html><body style="margin:0"><div id="root" style="display:flex;flex-direction:column;padding:24px"><div style="display:flex"><p style="margin:0;line-height:1.5">x</p></div></div></body>';
   for (const selector of ["##", "#missing", "div[", '"); alert(1); ("', '#root"); document.body.innerHTML = ""; ("']) {
     const started = Date.now();
@@ -529,8 +563,12 @@ async function checkLimits() {
     assert.equal(run.result.losses.length, 0, `selector ${JSON.stringify(selector)}: nothing else happens`);
     assert.ok(Date.now() - started < 15_000, `selector ${JSON.stringify(selector)}: refused promptly`);
   }
-  log('11. limits: a 10,001 px root is refused; "##", "#missing", "div[" and selectors carrying "); alert(1); (" are refused as invalid rootSelector, promptly, with nothing else');
+  log('11. limits: a 10,001 px root and roots 5,000,000 and 30,000,000 px down the page are refused; "##", "#missing", "div[" and selectors carrying "); alert(1); (" are refused as invalid rootSelector, promptly, with nothing else');
 }
+
+/** A root pushed `offset` px down the page by body padding (the review's tall-* pages). */
+const offsetPage = (offset: number) =>
+  `<!doctype html><html><head><meta charset="utf-8"></head><body style="margin:0;padding-top:${offset}px"><div id="root" style="background:#FAFAF8;padding:64px;display:flex;flex-direction:column;height:9000px"><div style="display:flex;flex-direction:column;width:300px;height:100px;background:#fff"><p style="font-size:14px;line-height:1.5;margin:0">x</p></div></div></body></html>`;
 
 // 12. Speed
 function checkSpeed() {
@@ -559,6 +597,9 @@ async function checkRouteWithBrowser() {
   assert.ok(Array.isArray(done.body.unexplainedRegions) && (done.body.unexplainedRegions as unknown[]).length > 0, "and its regions");
   assert.equal(done.body.tree, undefined, "never a tree in a refusal");
   assert.ok(!JSON.stringify(done.body).includes("<svg width="), "the submitted HTML is not echoed");
+  const pushed = await route.post({ projectId: "project-1", html: offsetPage(30_000_000) });
+  assert.equal(pushed.status, 200, "a root 30,000,000 px down is a 200 refusal, not a 500");
+  assert.equal(pushed.body.ok, false);
   const again = await route.post({ projectId: "project-1", html: svg.html, includeImage: true });
   assert.equal(again.status, 200, "the slot is released after an import");
   assert.match(String((again.body.check as { png?: string }).png), /^data:image\/png;base64,/, "includeImage returns the re-render");

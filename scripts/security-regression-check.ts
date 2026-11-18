@@ -99,6 +99,17 @@ const checks: Array<[string, () => void]> = [
     },
   ],
   [
+    "the render browser has no network: a dead proxy for everything, loopback included",
+    () => {
+      const src = source("lib/render/browser.ts");
+      assert.ok(src.includes("--proxy-bypass-list=<-loopback>"), "loopback does not bypass the proxy");
+      assert.ok(src.includes("--proxy-server=http://127.0.0.1:"), "all traffic goes to the local sink");
+      assert.ok(!src.includes("proxyLaunchArgs"), "the environment's proxy is not handed to the browser");
+      // Only data: and about:blank reach the browser's own loader; everything else is fetched by the server.
+      assert.equal(src.split("await request.continue()").length - 1, 1, "await request.continue() appears exactly once");
+    },
+  ],
+  [
     "the exporter checks link schemes and escapes every inline style",
     () => {
       const src = source("lib/canvas/design-node-to-html.ts");

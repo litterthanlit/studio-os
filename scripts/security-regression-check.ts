@@ -196,6 +196,16 @@ const checks: Array<[string, () => void]> = [
       }
     },
   ],
+  [
+    "benchmark judge pair ids are unique per call, never only set and caseId",
+    () => {
+      const src = source("app/api/benchmark/judge/route.ts");
+      assert.doesNotMatch(src, /pairId:\s*`\$\{body\.set\}:\$\{body\.caseId\}`/);
+      assert.match(src, /benchmarkPairId\(body\.set, body\.caseId, body\.runId, pairNonce\(\)\)/);
+      assert.match(src, /isBenchmarkSlug\(body\.set\)/);
+      assert.match(src, /isBenchmarkSlug\(body\.caseId\)/);
+    },
+  ],
 ];
 
 for (const [name, check] of checks) {

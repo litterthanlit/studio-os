@@ -58,3 +58,22 @@ export async function guardBenchmarkRoute(
   const error = status === 401 ? "Sign in required" : "Admin only";
   return { ok: false, response: NextResponse.json({ error }, { status }) };
 }
+
+/** Letters, digits, dash and underscore, 1 to 64 characters: `set`, `caseId` and `runId`. */
+export function isBenchmarkSlug(value: unknown): value is string {
+  return typeof value === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(value);
+}
+
+/**
+ * The labeling-queue id for one judged pair. `evals.importPairs` replaces a pair with the same id,
+ * so the id carries a per-call nonce from the server: a new judgement never replaces an earlier
+ * pair (or its labels' pair) even when the runner reuses a run id or reruns a case.
+ */
+export function benchmarkPairId(set: string, caseId: string, runId: string | undefined, nonce: string): string {
+  return `${set}:${caseId}:${runId ? `${runId}.` : ""}${nonce}`;
+}
+
+/** Time plus randomness, e.g. "mhx3k2a1-9f3c2b". */
+export function pairNonce(): string {
+  return `${Date.now().toString(36)}-${crypto.randomUUID().slice(0, 6)}`;
+}

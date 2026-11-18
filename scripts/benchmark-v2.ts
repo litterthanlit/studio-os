@@ -34,6 +34,8 @@ const baseUrl = args.find((arg) => /^https?:\/\//.test(arg));
 const allCases = (JSON.parse(readFileSync("benchmark-sets.v2.json", "utf8")) as { cases: V2Case[] }).cases;
 const wanted = flag("cases")?.split(",");
 const cases = wanted ? allCases.filter((entry) => wanted.includes(entry.id)) : allCases;
+// Groups this run's pairs in the labeling queue; the judge route adds its own nonce per pair.
+const runId = new Date().toISOString().slice(0, 19).replace(/:/g, "");
 const outDir = path.resolve("benchmark-results", `v2-${new Date().toISOString().slice(0, 10)}${dryRun ? "-dry-run" : ""}`);
 
 async function runCase(session: QaSession, entry: V2Case): Promise<CaseRecord> {
@@ -62,7 +64,7 @@ async function runCase(session: QaSession, entry: V2Case): Promise<CaseRecord> {
 
   const judged = await session.apiFetch<{ ok: boolean; error?: string; verdict?: { winner: string; confidence: number; swapConsistent: boolean; rationale: string; scores: unknown }; images?: { harnessed: string; raw: string } }>(
     "/api/benchmark/judge",
-    { body: { caseId: entry.id, set: SET, category: entry.category, prompt: entry.prompt, references, breakpoint: entry.breakpoint, rawHtml: raw.body.html, harnessedTree } },
+    { body: { caseId: entry.id, set: SET, runId, category: entry.category, prompt: entry.prompt, references, breakpoint: entry.breakpoint, rawHtml: raw.body.html, harnessedTree } },
   );
   if (!judged.body.ok || !judged.body.verdict) return fail(`judge: ${judged.status} ${judged.body.error ?? ""}`);
   for (const side of ["harnessed", "raw"] as const) {

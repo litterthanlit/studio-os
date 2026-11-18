@@ -6,7 +6,7 @@
  */
 import assert from "node:assert/strict";
 import { extractHtmlDocument, stripScripts } from "../lib/benchmark/raw-html";
-import { benchmarkGateDecision, benchmarkRoutesEnabled } from "../lib/benchmark/route-gate";
+import { benchmarkGateDecision, benchmarkPairId, benchmarkRoutesEnabled, isBenchmarkSlug, pairNonce } from "../lib/benchmark/route-gate";
 import { v2Report, winRate, type V2CaseResult } from "../lib/benchmark/v2-stats";
 
 const result = (category: string, outcome: V2CaseResult["outcome"], swapConsistent = true): V2CaseResult => ({ caseId: `${category}-${Math.random()}`, category, outcome, confidence: 0.8, swapConsistent });
@@ -47,5 +47,28 @@ assert.equal(benchmarkGateDecision(true, "signed-out"), 401);
 assert.equal(benchmarkGateDecision(true, "not-admin"), 403);
 assert.equal(benchmarkGateDecision(true, null), 403, "an unknown caller is refused");
 console.log("[proof] 3. benchmark routes: flag off answers 404 for everyone; with the flag, only an admin passes (401 signed out, 403 not admin)");
+
+// 4. Pair ids: slugs only, and unique per call so importPairs never replaces a labeled pair.
+for (const ok of ["benchmark-v2", "ED-1", "a_b", "x".repeat(64)]) assert.ok(isBenchmarkSlug(ok), ok);
+for (const bad of ["", "x".repeat(65), "a:b", "a/b", "a b", "../x", "ED-1\n", "é", 7, null, undefined]) assert.ok(!isBenchmarkSlug(bad), String(bad));
+const first = benchmarkPairId("benchmark-v2", "ED-1", "2026-11-18T120000", pairNonce());
+const second = benchmarkPairId("benchmark-v2", "ED-1", "2026-11-18T120000", pairNonce());
+assert.notEqual(first, second, "same set, case and run id: two judgements, two pairs");
+assert.match(first, /^benchmark-v2:ED-1:2026-11-18T120000\.[a-z0-9]+-[0-9a-f]{6}$/);
+assert.match(benchmarkPairId("s", "c", undefined, "n1"), /^s:c:n1$/);
+const nonces = new Set(Array.from({ length: 1000 }, () => pairNonce()));
+assert.equal(nonces.size, 1000, "1000 nonces, no repeat");
+// Negative control: the old id (set and case only) repeats for a rerun, so the same check fails on it.
+const oldPairId = (set: string, caseId: string) => `${set}:${caseId}`;
+const oldRepeats = (() => {
+  try {
+    assert.notEqual(oldPairId("benchmark-v2", "ED-1"), oldPairId("benchmark-v2", "ED-1"));
+    return false;
+  } catch {
+    return true;
+  }
+})();
+assert.ok(oldRepeats, "negative control: the old construction must fail the uniqueness check");
+console.log(`[proof] 4. pair ids: slugs validated; ids unique per call (${first}); negative control: old id "${oldPairId("benchmark-v2", "ED-1")}" repeats on rerun and fails the check`);
 
 console.log("benchmark-v2 proof passed");

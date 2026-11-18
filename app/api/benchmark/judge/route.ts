@@ -3,7 +3,7 @@ import sharp from "sharp";
 import { api } from "@/convex/_generated/api";
 import { modelFor } from "@/lib/ai/model-router";
 import { stripScripts } from "@/lib/benchmark/raw-html";
-import { guardBenchmarkRoute } from "@/lib/benchmark/route-gate";
+import { benchmarkPairId, guardBenchmarkRoute, isBenchmarkSlug, pairNonce } from "@/lib/benchmark/route-gate";
 import type { DesignNode } from "@/lib/canvas/design-node";
 import { validateAndNormalizeDesignTree } from "@/lib/canvas/design-tree-validator";
 import { getConvexClient } from "@/lib/convex/server";
@@ -17,6 +17,8 @@ export const maxDuration = 300;
 type JudgeBody = {
   caseId: string;
   set: string;
+  /** The runner's run id; groups a run's pairs. The server adds its own nonce either way. */
+  runId?: string;
   category: string;
   prompt: string;
   references?: string[];
@@ -50,6 +52,9 @@ export async function POST(req: NextRequest) {
   });
   if (!guarded.ok) return guarded.response;
   const body = guarded.body;
+  if (!isBenchmarkSlug(body.set) || !isBenchmarkSlug(body.caseId) || (body.runId !== undefined && !isBenchmarkSlug(body.runId))) {
+    return NextResponse.json({ error: "set, caseId and runId must be 1 to 64 letters, digits, dashes or underscores" }, { status: 400 });
+  }
   const validated = validateAndNormalizeDesignTree(structuredClone(body.harnessedTree));
   if (!body.caseId || !body.prompt || !body.rawHtml || !validated.ok) {
     return NextResponse.json({ error: "caseId, prompt, rawHtml and a valid harnessedTree are required" }, { status: 400 });
@@ -75,6 +80,8 @@ export async function POST(req: NextRequest) {
     );
     const [harnessedThumb, rawThumb] = await Promise.all([thumbnail(harnessed.png), thumbnail(raw.png)]);
 
+    // Unique per call: importPairs replaces a pair with the same id, and labeled pairs must stay.
+    const pairId = benchmarkPairId(body.set, body.caseId, body.runId, pairNonce());
     let filed: true | string = "Convex is not configured";
     const client = getConvexClient();
     const serviceSecret = process.env.CONVEX_INTERNAL_API_SECRET;
@@ -84,7 +91,7 @@ export async function POST(req: NextRequest) {
         serviceSecret,
         pairs: [
           {
-            pairId: `${body.set}:${body.caseId}`,
+            pairId,
             set: body.set,
             category: body.category,
             prompt: body.prompt,
@@ -105,6 +112,7 @@ export async function POST(req: NextRequest) {
     return {
       ok: true,
       ms: Date.now() - started,
+      pairId: filed === true ? pairId : null,
       verdict: {
         winner: verdict.winner,
         confidence: verdict.confidence,

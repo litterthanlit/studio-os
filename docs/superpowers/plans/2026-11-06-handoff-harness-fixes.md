@@ -1,3 +1,5 @@
+> **Historical.** This handoff is a record of 2026-11-06. Harness fixes 1 to 4 merged as pull requests 39 to 42; the current program is [`plans/README.md`](../../../plans/README.md). Do not start work from this file.
+
 # Handoff — 2026-11-06: M2 nearly landed; harness fixes 1–5 before M3
 
 Read `SESSION.md`, then `CLAUDE.md`, then this file. Nick's decision (2026-11-06): **do harness fixes 1–5 below before any M3 work.**
@@ -49,7 +51,7 @@ Final, 14 cases: **harnessed 2, raw 10, ties 2 → 21% harnessed win rate (95% b
 
 ## Useful facts
 
-- Vercel project `prj_se2ZUNGvVxk2pcyf7ZJ6YlbmCtJp`, team `team_0KpOAlZ65f8DzlPdUNNy9vA7`; Hobby plan keeps runtime logs 1 hour. Branch test-copy alias: `studio-os-git-<branch>-nicks-projects-14b58bdc.vercel.app` (long branch names get hashed; read it from `get_deployment`).
+- Vercel project and team ids: not kept in the repo (read them from the Vercel dashboard). Hobby plan keeps runtime logs 1 hour. Branch test-copy alias: `studio-os-git-<branch>-nicks-projects-14b58bdc.vercel.app` (long branch names get hashed; read it from `get_deployment`).
 - The sandbox proxy drops silent requests after ~30 s: slow routes stream keep-alive bytes (`lib/http/keep-alive-json.ts`).
 - Local Chromium for proofs: `PUPPETEER_EXECUTABLE_PATH=$(node -p "require('playwright').chromium.executablePath()")`; the renderer launches over a pipe.
 - Run `npm run verify` from the main checkout, not a worktree with a symlinked `node_modules` (Turbopack rejects it); `rm -rf .next` between branches.

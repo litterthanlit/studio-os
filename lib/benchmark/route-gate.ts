@@ -83,7 +83,7 @@ export function benchmarkPairId(set: string, caseId: string, runId: string | und
   return `${set}:${caseId}:${runId ? `${runId}.` : ""}${nonce}`;
 }
 
-/** Time plus randomness, e.g. "mhx3k2a1-9f3c2b". */
+/** Time plus randomness, e.g. "mhx3k2a1-9f3c2b7d41e08a65". */
 export function pairNonce(): string {
-  return `${Date.now().toString(36)}-${crypto.randomUUID().slice(0, 6)}`;
+  return `${Date.now().toString(36)}-${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`;
 }

@@ -72,10 +72,13 @@ for (const bad of ["", "x".repeat(65), "a:b", "a/b", "a b", "../x", "ED-1\n", "Ã
 const first = benchmarkPairId("benchmark-v2", "ED-1", "2026-11-18T120000", pairNonce());
 const second = benchmarkPairId("benchmark-v2", "ED-1", "2026-11-18T120000", pairNonce());
 assert.notEqual(first, second, "same set, case and run id: two judgements, two pairs");
-assert.match(first, /^benchmark-v2:ED-1:2026-11-18T120000\.[a-z0-9]+-[0-9a-f]{6}$/);
+assert.match(first, /^benchmark-v2:ED-1:2026-11-18T120000\.[a-z0-9]+-[0-9a-f]{16}$/);
 assert.match(benchmarkPairId("s", "c", undefined, "n1"), /^s:c:n1$/);
 const nonces = new Set(Array.from({ length: 1000 }, () => pairNonce()));
 assert.equal(nonces.size, 1000, "1000 nonces, no repeat");
+for (const n of nonces) {
+  assert.match(n, /^[a-z0-9]+-[0-9a-f]{16}$/, "nonce is a time prefix, '-', and exactly 16 hex characters; no ':' or '.'");
+}
 // Negative control: the old id (set and case only) repeats for a rerun, so the same check fails on it.
 const oldPairId = (set: string, caseId: string) => `${set}:${caseId}`;
 const oldRepeats = (() => {

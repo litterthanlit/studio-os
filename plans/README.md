@@ -48,6 +48,7 @@ not run. Every plan starts by establishing that baseline.
 | [028](028-render-browser-has-no-network.md) | The render browser has no network; the server fetches the few files a design may load (finding S-24) | P1 | M | none. Must land before the HTML import build and before pull request #36 | DONE (commits `ee28140`, `c624614` and `c8e2d4e`, the last from review. Case 8e failed before the fix: prerender in head, body, to localhost and prefetch-prerender made a real GET; preconnect, meta refresh and iframe opened a TCP connection; all 0/0 after. Closes S-24. Two security review rounds with live attacks: about 100 hostile documents, strace showed Chromium connecting only to its sink, no bypass for any scheme. Review 1 found a redirected font did not load, the byte budget capped fetches at 5 and stalled files held up small ones, WebRTC UDP outside the proxy with script on; all fixed and each has a case that fails without its fix. Medians: render-fonts 4,136 to 3,694 ms, render-parity 60,765 to 56,898 ms. Not verified: the serverless Chromium 133 build, IPv6 loopback; check one preview render with `npm run qa:preview -- <preview-url> render-probe`. Follow-up: T-27) |
 | [029](029-verify-skill-drives-the-editor.md) | A `verify` skill that drives the real editor in a browser, with a feature map, so an agent can prove a change works | P1 | M | none | TODO |
 | [030](030-html-import-narrow.md) | M2A A.4 (build): an agent imports a page written in the authoring subset as an editable design, and is told every loss | P1 | L | 028 (hard) | TODO |
+| [031](031-taste-check-tool.md) | Taste check: an agent asks whether a page or a canvas design is on the designer's taste, and gets a verdict, a plain reading per area, the problems by element, and a fix for each | P1 | L | 028 (hard, done). Independent of 030 | TODO |
 
 Status values: TODO | IN PROGRESS | DONE | BLOCKED (with one-line reason) | REJECTED (with one-line rationale)
 
@@ -64,8 +65,9 @@ is behind on that step. The position to take is the taste and verification
 layer for agents that design in code, not a fourth canvas. That sets the
 order:
 
-0. **028 (render browser has no network)** closes a hole in shipped code
-   and blocks the HTML import build. Run it first.
+0. **028 (render browser has no network)** is done (pull request #57,
+   merged 2026-11-18). It closed a hole in shipped code and unblocked 030
+   and 031.
 1. **023 (spike, HTML import)** ran on 2026-11-17 and is done (it paused
    once for plan 027, exported images are blocks). A second, independent
    review narrowed its GO. Shown: a page an agent writes on purpose in the
@@ -86,15 +88,26 @@ order:
 3. **020, 017, 018, 021, 022** finish the live loop with the agent.
 4. **007 (spike)** covers the agent asking for the taste brief before it
    writes.
+5. **031 (taste check)**, added 2026-11-18, is the first slice of the
+   verification half of that position. One tool, `check_taste`: an agent
+   sends a static page or names an artboard and gets a verdict (on taste,
+   close, off taste) against the project's taste profile, a plain reading
+   for each of colours, fonts, spacing and shape, the problems by element,
+   and a fix for each. There is no 0 to 100 grade (owner decision,
+   2026-11-18: a grade is Rams' signature and says the wrong thing). No
+   model call, so the same input gives the same answer.
+   It answers Rams (rams.ai), which reviews agent-written interface code
+   against one fixed rulebook; ours checks against this designer's taste.
+   It can run beside 030 and 026: it shares no file with them except one
+   added tool in `lib/agent/mcp-tool-registry.ts`.
 
 The export fixes 024 and 025 still matter and no longer come first.
 
 State of the older pull requests on 2026-11-18: every pull request from
-#35 to #52 is merged except three. #43 (the third benchmark arm) is
-updated, reviewed and waiting for the owner to merge. #50 (the HTML
-import spike) should have its write-up narrowed first. #37 is an old
-Cursor draft, like #5, #20, #21, #24, #25 and #27; none of those has
-been reviewed against today's `main`. The benchmark
+#35 to #57 is merged except two drafts. #37 is an old Cursor draft,
+like #5, #20, #21, #24, #25 and #27; none of those has been reviewed
+against today's `main`. #53 is a docs-only draft that adds Wonder, Gui
+and Rams to the master plan's competitor section. The benchmark
 routes are off unless `STUDIO_OS_BENCHMARK_ROUTES` is `true`, and admin
 only. Plans written before these merges quote line numbers from older
 commits: run each plan's drift check, and expect line shifts in
@@ -113,7 +126,7 @@ plans:
 
 | Implementer | Plans |
 |---|---|
-| Opus | 002, 003, 004, 005, 008, 009, 010, 011, 012, 013, 016, 017, 018, 019, 021, 022, 024, 025, 026, 027, 028, 030, and the two spikes 007 and 023 |
+| Opus | 002, 003, 004, 005, 008, 009, 010, 011, 012, 013, 016, 017, 018, 019, 021, 022, 024, 025, 026, 027, 028, 030, 031, and the two spikes 007 and 023 |
 | Sonnet | 001, 006, 014, 020, 029 |
 | Haiku | 015 |
 | Reviewer for every plan | Opus |
@@ -368,7 +381,6 @@ a plan by its id.
 | T-24 | Four save decisions in the canvas provider are still inline, with no pure function and no proof case: the three-way choice in the save-conflict branch (its middle case is not reachable in normal operation), the rule for what the notice's OK button does, the rule that skips a save, and the re-apply after a successful save. Plan 003 extracted the others into `lib/canvas/canvas-merge.ts` | S | `lib/canvas/canvas-context.tsx` (`flushConvexSave`, the notice handlers) |
 | T-25 | CI has no browser, so the checks that need one never run there: the lockdown proof's cases 8b, 8c, 8d and 9 (requests to private addresses, the content policy, ordinary render), render parity and the font render check all print SKIP when `STUDIO_OS_DISABLE_SCREENSHOT` is `true`. `proof:all` names them, so the gap is visible, but a regression in the render lockdown would pass CI. Add a second CI job that installs Chromium (`npx playwright install --with-deps chromium`) and runs the render proofs without that variable; T-22 has to be fixed or tolerated first, or that job fails about one run in ten | S | `.github/workflows/ci.yml`, `scripts/render-lockdown-proof.ts`, `scripts/render-parity-proof.ts:201` |
 | T-26 | Chromium's element screenshot sometimes stalls for about 8 s instead of about 80 ms: seen in 023's spike on its own screenshot (1 run in about 25) and on a check render through `renderDocument`'s element screenshot (10.4 s). Loading, fonts and the page's own work were normal. An agent render or visual review that hits it takes about 8 s longer, and the spike's 10 s speed gate had 3 ms to spare once. Give each screenshot its own timeout and retry once; consider sizing the viewport to the page instead of `captureBeyondViewport` | S | `lib/render/render.ts:146-148`, `scripts/spikes/html-import-spike.ts` (per-phase timings) |
-| T-27 | `proof:benchmark-v2` fails about 3% of runs: it asserts 1000 calls to `pairNonce()` give 1000 distinct values, but the nonce is the time in base 36 plus the first 6 hex digits of a UUID (24 bits), and calls in the same millisecond collide by the birthday bound. Seen once in 028's gate (999 of 1000); passed 3 of 3 reruns. Lengthen the random part (or use the full UUID) | S | `lib/benchmark/route-gate.ts:88`, `scripts/benchmark-v2-proof.ts:77-78` |
 | T-28 | Three wrong changes to the benchmark routes pass both `security:regression` and `proof:benchmark-v2`: the DesignNode branch of the raw route reading uncapped references from the body, the raw route losing its 2,000-character prompt cap, and the judge route adding a caller-controlled suffix to the pair id. Assert those three lines in `scripts/security-regression-check.ts`. Found by mutation testing in the review of pull request #43 | S | `scripts/security-regression-check.ts`, `app/api/benchmark/raw/route.ts`, `app/api/benchmark/judge/route.ts` |
 | T-29 | The committed benchmark numbers for the raw DesignNode pairing (`benchmark-results/v2-2026-11-07-all/`) are void: 10 of 14 raw answers produced no tree, because of a route bug since fixed, and each was counted as a harness win. Do not quote that pairing. A rerun needs the judge account to have credits, `STUDIO_OS_BENCHMARK_ROUTES=true` on a test copy, and an admin account for the runner | S, plus model spend | `benchmark-results/v2-2026-11-07-all/report.json`, `docs/harness-fixes/fix-5-designnode-arm.md` |
 

@@ -41,7 +41,20 @@ function screenTree(name: string): DesignNode {
     type: "frame",
     name,
     style: { display: "flex", flexDirection: "row", width: 1440, height: 900 },
-    children: [{ id: `main-${name}`, type: "frame", name: "Main", style: { display: "flex", flexDirection: "column" }, children: [] }],
+    // A real body: screens with an empty body are rejected (harness fix 1).
+    children: [
+      {
+        id: `main-${name}`,
+        type: "frame",
+        name: "Main",
+        style: { display: "flex", flexDirection: "column" },
+        children: [
+          { id: `title-${name}`, type: "text", name: "Title", style: {}, content: { text: name } },
+          { id: `body-${name}`, type: "text", name: "Body", style: {}, content: { text: `${name} details` } },
+          { id: `action-${name}`, type: "button", name: "Action", style: {}, content: { text: "Save" } },
+        ],
+      },
+    ],
   };
 }
 

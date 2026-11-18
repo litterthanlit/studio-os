@@ -210,7 +210,7 @@ export function registerStudioOsMcpTools(
     "review_implementation",
     {
       description:
-        "Review an implementation screenshot against the approved artboard: pixel and per-control diff at the screenshot's viewport, an independent judge on design intent, and a stale flag. Returns implementationReview.verdict (pass | fail), issues (missing-control, drift, intent, stale) and approvedHash; send approvedHash back as expectedArtboardHash on the next review.",
+        "Review an implementation screenshot against the approved artboard: pixel and per-control diff at the screenshot's viewport, an independent judge on design intent, and a stale flag. Returns implementationReview.verdict (pass | fail), issues (missing-control, drift, intent, stale) and approvedHash; send approvedHash back as expectedArtboardHash on the next review. A failure during the review comes back as HTTP 200 with ok: false and an error message (the response streams keep-alive bytes first), so check ok, not the status code.",
       inputSchema: {
         projectId: z.string().optional(),
         artboardId: z.string(),

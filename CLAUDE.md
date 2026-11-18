@@ -4,6 +4,21 @@ Guidance for AI agents working in the Studio OS codebase. Read this before writi
 
 **Session continuity:** read [`SESSION.md`](./SESSION.md) first (current resume and invariants). This file is the codebase map. Do not start from `extensions/cursor/`.
 
+## Agent roles
+
+The session that owns a plan **orchestrates and never writes code**. It reads the plan, writes each task brief, dispatches a subagent, reads the report, runs the verification commands, and decides what happens next. It may edit docs (`SESSION.md`, plans, specs, PR text). Any change under `app/`, `lib/`, `convex/`, `scripts/`, `components/`, `types/` or `extensions/` is made by a dispatched subagent, never by the orchestrator, whatever model the orchestrator runs on.
+
+Model split for dispatched work:
+
+| Role | Model | Rule |
+|---|---|---|
+| Implementer, contract-bearing task (changes a shared type, an engine step, a hotspot file, or something later tasks build on) | Opus | Default for anything in the master plan's hotspot list |
+| Implementer, contained task (one module, one proof, no shared contract) | Sonnet | |
+| Reviewer, every task | Opus | A reviewer is only worth its cost if it catches what the implementer missed |
+| Mechanical work (fixture generation, doc syncs, renames with a script) | Haiku | Never a code change that needs judgment |
+
+Each implementer gets one task, the plan path, and the file list; it reports what it changed, what it ran, and what failed. Each reviewer gets the diff and the task's gate, not the implementer's conclusions.
+
 ## Product
 
 Studio OS is a **design harness** — it makes AI models produce better design output, calibrated to each designer's taste. Designers import references, the system extracts taste, and generation is constrained by that taste profile. Output is structured DesignNode JSON rendered on an infinite canvas with a full editing environment.

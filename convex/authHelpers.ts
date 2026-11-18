@@ -2,6 +2,7 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
+import { isVerifiedAllowlistedAdmin } from "./authPolicy";
 
 type AnyCtx = QueryCtx | MutationCtx;
 
@@ -53,11 +54,12 @@ export async function requireUser(ctx: AnyCtx): Promise<Doc<"users">> {
 export async function requireAdmin(ctx: AnyCtx): Promise<Doc<"users">> {
   const identity = await requireIdentity(ctx);
   const user = await getCurrentUser(ctx);
-  const email = identity.email?.toLowerCase();
-  const allowlisted = Boolean(email && adminEmails().has(email));
+  const identityEmail = identity.email?.toLowerCase();
+  const identityAllowlisted = Boolean(identityEmail && adminEmails().has(identityEmail));
+  const allowlisted = isVerifiedAllowlistedAdmin(user, adminEmails());
 
   if (!user) {
-    if (allowlisted) throw new Error("ADMIN_USER_NOT_STORED");
+    if (identityAllowlisted) throw new Error("ADMIN_USER_NOT_STORED");
     throw new Error("UNAUTHORIZED");
   }
 
@@ -160,7 +162,10 @@ export async function syncStudioUserRecord(
     createdAt: existing.createdAt ?? time,
     updatedAt: time,
   });
-  await ensureAllowlistedAdminRole(ctx, userId, email, time);
+  const fresh = await ctx.db.get(userId);
+  if (isVerifiedAllowlistedAdmin(fresh, adminEmails())) {
+    await ensureAllowlistedAdminRole(ctx, userId, email, time);
+  }
   return userId;
 }
 

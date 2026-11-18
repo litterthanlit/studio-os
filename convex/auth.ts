@@ -18,6 +18,7 @@ import {
   syncStudioUserRecord,
   writeAuditLog,
 } from "./authHelpers";
+import { resolveAuthRedirect } from "./authPolicy";
 
 export {
   adminEmails,
@@ -60,12 +61,7 @@ export const { auth, signIn, signOut, store, isAuthenticated } = convexAuth({
       const site = (process.env.SITE_URL ?? "").replace(/\/$/, "");
       // Without SITE_URL the auth library crashes on a relative URL with an unreadable error.
       if (!site) throw new Error("SITE_URL is not set on this Convex deployment. Set it to the site's address.");
-      if (!redirectTo) return site;
-      if (redirectTo.startsWith("/") && !redirectTo.startsWith("//") && !redirectTo.includes("://")) {
-        return `${site}${redirectTo}`;
-      }
-      if (redirectTo.startsWith(site)) return redirectTo;
-      return site;
+      return resolveAuthRedirect(site, redirectTo);
     },
     async afterUserCreatedOrUpdated(ctx, { userId, profile }) {
       await syncStudioUserRecord(ctx, userId, {

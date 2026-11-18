@@ -1,0 +1,1902 @@
+{
+ "id": "app-root",
+ "type": "frame",
+ "name": "App Shell",
+ "style": {
+  "width": 1440,
+  "height": 900,
+  "display": "flex",
+  "flexDirection": "row",
+  "background": "#FAFAF8"
+ },
+ "children": [
+  {
+   "id": "sidebar",
+   "type": "frame",
+   "name": "Sidebar",
+   "style": {
+    "width": 240,
+    "height": "fill",
+    "display": "flex",
+    "flexDirection": "column",
+    "gap": 2,
+    "padding": {
+     "top": 20,
+     "right": 12,
+     "bottom": 20,
+     "left": 12
+    },
+    "background": "#FFFFFF",
+    "borderColor": "#E5E5E0",
+    "borderWidth": 1
+   },
+   "children": [
+    {
+     "id": "sb-logo",
+     "type": "text",
+     "name": "Product Name",
+     "style": {
+      "fontSize": 15,
+      "fontWeight": 700,
+      "fontFamily": "Geist Sans",
+      "padding": {
+       "top": 0,
+       "right": 0,
+       "bottom": 20,
+       "left": 8
+      }
+     },
+     "content": {
+      "text": "FreightOps"
+     }
+    },
+    {
+     "id": "nav-dashboard",
+     "type": "frame",
+     "name": "Nav Dashboard",
+     "style": {
+      "display": "flex",
+      "flexDirection": "row",
+      "alignItems": "center",
+      "gap": 10,
+      "padding": {
+       "top": 8,
+       "right": 8,
+       "bottom": 8,
+       "left": 8
+      },
+      "borderRadius": 4
+     },
+     "children": [
+      {
+       "id": "nav-db-icon",
+       "type": "frame",
+       "name": "Icon",
+       "style": {
+        "width": 22,
+        "height": 22,
+        "borderRadius": 4,
+        "background": "#EFEFEC"
+       }
+      },
+      {
+       "id": "nav-db-label",
+       "type": "text",
+       "name": "Label",
+       "style": {
+        "fontSize": 14,
+        "fontWeight": 500,
+        "foreground": "#6B6B6B"
+       },
+       "content": {
+        "text": "Dashboard"
+       }
+      }
+     ]
+    },
+    {
+     "id": "nav-shipments",
+     "type": "frame",
+     "name": "Nav Shipments Active",
+     "style": {
+      "display": "flex",
+      "flexDirection": "row",
+      "alignItems": "center",
+      "gap": 10,
+      "padding": {
+       "top": 8,
+       "right": 8,
+       "bottom": 8,
+       "left": 8
+      },
+      "borderRadius": 4,
+      "background": "#D1E4FC"
+     },
+     "children": [
+      {
+       "id": "nav-sh-icon",
+       "type": "frame",
+       "name": "Icon",
+       "style": {
+        "width": 22,
+        "height": 22,
+        "borderRadius": 4,
+        "background": "#4B57DB"
+       }
+      },
+      {
+       "id": "nav-sh-label",
+       "type": "text",
+       "name": "Label",
+       "style": {
+        "fontSize": 14,
+        "fontWeight": 600,
+        "foreground": "#1A1A1A"
+       },
+       "content": {
+        "text": "Shipments"
+       }
+      }
+     ]
+    },
+    {
+     "id": "nav-alerts",
+     "type": "frame",
+     "name": "Nav Alerts",
+     "style": {
+      "display": "flex",
+      "flexDirection": "row",
+      "alignItems": "center",
+      "gap": 10,
+      "padding": {
+       "top": 8,
+       "right": 8,
+       "bottom": 8,
+       "left": 8
+      },
+      "borderRadius": 4
+     },
+     "children": [
+      {
+       "id": "nav-al-icon",
+       "type": "frame",
+       "name": "Icon",
+       "style": {
+        "width": 22,
+        "height": 22,
+        "borderRadius": 4,
+        "background": "#EFEFEC"
+       }
+      },
+      {
+       "id": "nav-al-label",
+       "type": "text",
+       "name": "Label",
+       "style": {
+        "fontSize": 14,
+        "fontWeight": 500,
+        "foreground": "#6B6B6B"
+       },
+       "content": {
+        "text": "Alerts & Incidents"
+       }
+      }
+     ]
+    },
+    {
+     "id": "nav-detail",
+     "type": "frame",
+     "name": "Nav Shipment Detail",
+     "style": {
+      "display": "flex",
+      "flexDirection": "row",
+      "alignItems": "center",
+      "gap": 10,
+      "padding": {
+       "top": 8,
+       "right": 8,
+       "bottom": 8,
+       "left": 8
+      },
+      "borderRadius": 4
+     },
+     "children": [
+      {
+       "id": "nav-det-icon",
+       "type": "frame",
+       "name": "Icon",
+       "style": {
+        "width": 22,
+        "height": 22,
+        "borderRadius": 4,
+        "background": "#EFEFEC"
+       }
+      },
+      {
+       "id": "nav-det-label",
+       "type": "text",
+       "name": "Label",
+       "style": {
+        "fontSize": 14,
+        "fontWeight": 500,
+        "foreground": "#6B6B6B"
+       },
+       "content": {
+        "text": "Shipment Detail"
+       }
+      }
+     ]
+    },
+    {
+     "id": "nav-settings",
+     "type": "frame",
+     "name": "Nav Settings",
+     "style": {
+      "display": "flex",
+      "flexDirection": "row",
+      "alignItems": "center",
+      "gap": 10,
+      "padding": {
+       "top": 8,
+       "right": 8,
+       "bottom": 8,
+       "left": 8
+      },
+      "borderRadius": 4
+     },
+     "children": [
+      {
+       "id": "nav-set-icon",
+       "type": "frame",
+       "name": "Icon",
+       "style": {
+        "width": 22,
+        "height": 22,
+        "borderRadius": 4,
+        "background": "#EFEFEC"
+       }
+      },
+      {
+       "id": "nav-set-label",
+       "type": "text",
+       "name": "Label",
+       "style": {
+        "fontSize": 14,
+        "fontWeight": 500,
+        "foreground": "#6B6B6B"
+       },
+       "content": {
+        "text": "Settings"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "main",
+   "type": "frame",
+   "name": "Main",
+   "style": {
+    "width": "fill",
+    "height": "fill",
+    "display": "flex",
+    "flexDirection": "column"
+   },
+   "children": [
+    {
+     "id": "topbar",
+     "type": "frame",
+     "name": "Top Bar",
+     "style": {
+      "width": "fill",
+      "height": 56,
+      "display": "flex",
+      "flexDirection": "row",
+      "justifyContent": "space-between",
+      "alignItems": "center",
+      "padding": {
+       "top": 0,
+       "right": 24,
+       "bottom": 0,
+       "left": 24
+      },
+      "background": "#FFFFFF",
+      "borderColor": "#E5E5E0",
+      "borderWidth": 1
+     },
+     "children": [
+      {
+       "id": "tb-title",
+       "type": "text",
+       "name": "Page Title",
+       "style": {
+        "fontSize": 17,
+        "fontWeight": 600,
+        "fontFamily": "Geist Sans"
+       },
+       "content": {
+        "text": "Shipments"
+       }
+      },
+      {
+       "id": "tb-actions",
+       "type": "frame",
+       "name": "Top Bar Actions",
+       "style": {
+        "display": "flex",
+        "flexDirection": "row",
+        "gap": 8,
+        "alignItems": "center"
+       },
+       "children": [
+        {
+         "id": "tb-export",
+         "type": "button",
+         "name": "Export Button",
+         "style": {
+          "background": "transparent",
+          "foreground": "#6B6B6B",
+          "borderWidth": 1,
+          "borderColor": "#E5E5E0",
+          "borderRadius": 6,
+          "padding": {
+           "top": 8,
+           "right": 14,
+           "bottom": 8,
+           "left": 14
+          },
+          "fontSize": 13,
+          "fontWeight": 500
+         },
+         "content": {
+          "text": "Export"
+         }
+        },
+        {
+         "id": "tb-new",
+         "type": "button",
+         "name": "New Shipment Button",
+         "style": {
+          "background": "#111111",
+          "foreground": "#FFFFFF",
+          "borderRadius": 6,
+          "padding": {
+           "top": 8,
+           "right": 14,
+           "bottom": 8,
+           "left": 14
+          },
+          "fontSize": 13,
+          "fontWeight": 500
+         },
+         "content": {
+          "text": "+ New Shipment"
+         }
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "id": "content",
+     "type": "frame",
+     "name": "Content Area",
+     "style": {
+      "width": "fill",
+      "height": "fill",
+      "display": "flex",
+      "flexDirection": "column",
+      "gap": 16,
+      "padding": {
+       "top": 24,
+       "right": 28,
+       "bottom": 24,
+       "left": 28
+      },
+      "overflow": "hidden"
+     },
+     "children": [
+      {
+       "id": "filter-row",
+       "type": "frame",
+       "name": "Filter Row",
+       "style": {
+        "display": "flex",
+        "flexDirection": "row",
+        "justifyContent": "space-between",
+        "alignItems": "center",
+        "gap": 12
+       },
+       "children": [
+        {
+         "id": "search-input",
+         "type": "frame",
+         "name": "Search Input",
+         "style": {
+          "width": 260,
+          "height": 36,
+          "display": "flex",
+          "flexDirection": "row",
+          "alignItems": "center",
+          "gap": 8,
+          "padding": {
+           "top": 0,
+           "right": 12,
+           "bottom": 0,
+           "left": 12
+          },
+          "background": "#FFFFFF",
+          "borderColor": "#E5E5E0",
+          "borderWidth": 1,
+          "borderRadius": 6
+         },
+         "children": [
+          {
+           "id": "search-placeholder",
+           "type": "text",
+           "name": "Search Placeholder",
+           "style": {
+            "fontSize": 13,
+            "foreground": "#9B9B9B"
+           },
+           "content": {
+            "text": "Search shipment ID, origin, destination…"
+           }
+          }
+         ]
+        },
+        {
+         "id": "filter-chips",
+         "type": "frame",
+         "name": "Filter Chips",
+         "style": {
+          "display": "flex",
+          "flexDirection": "row",
+          "gap": 8,
+          "alignItems": "center"
+         },
+         "children": [
+          {
+           "id": "chip-carrier",
+           "type": "frame",
+           "name": "Filter Chip Carrier",
+           "style": {
+            "height": 32,
+            "display": "flex",
+            "flexDirection": "row",
+            "alignItems": "center",
+            "padding": {
+             "top": 0,
+             "right": 12,
+             "bottom": 0,
+             "left": 12
+            },
+            "background": "#FFFFFF",
+            "borderColor": "#E5E5E0",
+            "borderWidth": 1,
+            "borderRadius": 16
+           },
+           "children": [
+            {
+             "id": "chip-carrier-label",
+             "type": "text",
+             "name": "Chip Label",
+             "style": {
+              "fontSize": 12,
+              "fontWeight": 500,
+              "foreground": "#6B6B6B"
+             },
+             "content": {
+              "text": "Carrier ▾"
+             }
+            }
+           ]
+          },
+          {
+           "id": "chip-region",
+           "type": "frame",
+           "name": "Filter Chip Region",
+           "style": {
+            "height": 32,
+            "display": "flex",
+            "flexDirection": "row",
+            "alignItems": "center",
+            "padding": {
+             "top": 0,
+             "right": 12,
+             "bottom": 0,
+             "left": 12
+            },
+            "background": "#FFFFFF",
+            "borderColor": "#E5E5E0",
+            "borderWidth": 1,
+            "borderRadius": 16
+           },
+           "children": [
+            {
+             "id": "chip-region-label",
+             "type": "text",
+             "name": "Chip Label",
+             "style": {
+              "fontSize": 12,
+              "fontWeight": 500,
+              "foreground": "#6B6B6B"
+             },
+             "content": {
+              "text": "Region ▾"
+             }
+            }
+           ]
+          },
+          {
+           "id": "chip-date",
+           "type": "frame",
+           "name": "Filter Chip Date",
+           "style": {
+            "height": 32,
+            "display": "flex",
+            "flexDirection": "row",
+            "alignItems": "center",
+            "padding": {
+             "top": 0,
+             "right": 12,
+             "bottom": 0,
+             "left": 12
+            },
+            "background": "#FFFFFF",
+            "borderColor": "#E5E5E0",
+            "borderWidth": 1,
+            "borderRadius": 16
+           },
+           "children": [
+            {
+             "id": "chip-date-label",
+             "type": "text",
+             "name": "Chip Label",
+             "style": {
+              "fontSize": 12,
+              "fontWeight": 500,
+              "foreground": "#6B6B6B"
+             },
+             "content": {
+              "text": "Date ▾"
+             }
+            }
+           ]
+          },
+          {
+           "id": "chip-status-active",
+           "type": "frame",
+           "name": "Filter Chip Status Active",
+           "style": {
+            "height": 32,
+            "display": "flex",
+            "flexDirection": "row",
+            "alignItems": "center",
+            "padding": {
+             "top": 0,
+             "right": 12,
+             "bottom": 0,
+             "left": 12
+            },
+            "background": "#4B57DB",
+            "borderRadius": 16
+           },
+           "children": [
+            {
+             "id": "chip-status-label",
+             "type": "text",
+             "name": "Chip Label",
+             "style": {
+              "fontSize": 12,
+              "fontWeight": 500,
+              "foreground": "#FFFFFF"
+             },
+             "content": {
+              "text": "Status: All ▾"
+             }
+            }
+           ]
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "id": "bulk-toolbar",
+       "type": "frame",
+       "name": "Bulk Action Toolbar",
+       "style": {
+        "display": "flex",
+        "flexDirection": "row",
+        "alignItems": "center",
+        "gap": 12,
+        "padding": {
+         "top": 10,
+         "right": 16,
+         "bottom": 10,
+         "left": 16
+        },
+        "background": "#F0F2FF",
+        "borderColor": "#C7CCEF",
+        "borderWidth": 1,
+        "borderRadius": 6
+       },
+       "children": [
+        {
+         "id": "bulk-count",
+         "type": "text",
+         "name": "Bulk Selection Count",
+         "style": {
+          "fontSize": 13,
+          "fontWeight": 600,
+          "foreground": "#4B57DB"
+         },
+         "content": {
+          "text": "3 selected"
+         }
+        },
+        {
+         "id": "bulk-divider",
+         "type": "divider",
+         "name": "Divider",
+         "style": {
+          "width": 1,
+          "height": 20,
+          "background": "#C7CCEF"
+         }
+        },
+        {
+         "id": "bulk-assign",
+         "type": "button",
+         "name": "Bulk Assign",
+         "style": {
+          "background": "transparent",
+          "foreground": "#4B57DB",
+          "borderRadius": 4,
+          "padding": {
+           "top": 6,
+           "right": 10,
+           "bottom": 6,
+           "left": 10
+          },
+          "fontSize": 13,
+          "fontWeight": 500
+         },
+         "content": {
+          "text": "Assign Carrier"
+         }
+        },
+        {
+         "id": "bulk-export",
+         "type": "button",
+         "name": "Bulk Export",
+         "style": {
+          "background": "transparent",
+          "foreground": "#4B57DB",
+          "borderRadius": 4,
+          "padding": {
+           "top": 6,
+           "right": 10,
+           "bottom": 6,
+           "left": 10
+          },
+          "fontSize": 13,
+          "fontWeight": 500
+         },
+         "content": {
+          "text": "Export"
+         }
+        },
+        {
+         "id": "bulk-archive",
+         "type": "button",
+         "name": "Bulk Archive",
+         "style": {
+          "background": "transparent",
+          "foreground": "#D14343",
+          "borderRadius": 4,
+          "padding": {
+           "top": 6,
+           "right": 10,
+           "bottom": 6,
+           "left": 10
+          },
+          "fontSize": 13,
+          "fontWeight": 500
+         },
+         "content": {
+          "text": "Archive"
+         }
+        }
+       ]
+      },
+      {
+       "id": "table-frame",
+       "type": "frame",
+       "name": "Shipments Table",
+       "style": {
+        "width": "fill",
+        "display": "flex",
+        "flexDirection": "column",
+        "background": "#FFFFFF",
+        "borderColor": "#E5E5E0",
+        "borderWidth": 1,
+        "borderRadius": 8,
+        "overflow": "hidden",
+        "effects": [
+         {
+          "id": "tbl-shadow",
+          "type": "dropShadow",
+          "enabled": true,
+          "x": 0,
+          "y": 2,
+          "blur": 8,
+          "spread": 0,
+          "color": "rgba(0,0,0,0.06)"
+         }
+        ]
+       },
+       "children": [
+        {
+         "id": "tbl-header",
+         "type": "frame",
+         "name": "Table Header Row",
+         "style": {
+          "width": "fill",
+          "display": "grid",
+          "gridTemplate": "2fr 1fr 1fr 1fr 1fr 1fr",
+          "alignItems": "center",
+          "padding": {
+           "top": 10,
+           "right": 16,
+           "bottom": 10,
+           "left": 16
+          },
+          "background": "#F5F5F3",
+          "borderColor": "#E5E5E0",
+          "borderWidth": 1
+         },
+         "children": [
+          {
+           "id": "th-id",
+           "type": "text",
+           "name": "Header Shipment ID",
+           "style": {
+            "fontSize": 12,
+            "fontWeight": 600,
+            "foreground": "#6B6B6B",
+            "letterSpacing": 0.06
+           },
+           "content": {
+            "text": "SHIPMENT ID"
+           }
+          },
+          {
+           "id": "th-origin",
+           "type": "text",
+           "name": "Header Origin",
+           "style": {
+            "fontSize": 12,
+            "fontWeight": 600,
+            "foreground": "#6B6B6B",
+            "letterSpacing": 0.06
+           },
+           "content": {
+            "text": "ORIGIN"
+           }
+          },
+          {
+           "id": "th-dest",
+           "type": "text",
+           "name": "Header Destination",
+           "style": {
+            "fontSize": 12,
+            "fontWeight": 600,
+            "foreground": "#6B6B6B",
+            "letterSpacing": 0.06
+           },
+           "content": {
+            "text": "DESTINATION"
+           }
+          },
+          {
+           "id": "th-carrier",
+           "type": "text",
+           "name": "Header Carrier",
+           "style": {
+            "fontSize": 12,
+            "fontWeight": 600,
+            "foreground": "#6B6B6B",
+            "letterSpacing": 0.06
+           },
+           "content": {
+            "text": "CARRIER"
+           }
+          },
+          {
+           "id": "th-eta",
+           "type": "text",
+           "name": "Header ETA",
+           "style": {
+            "fontSize": 12,
+            "fontWeight": 600,
+            "foreground": "#6B6B6B",
+            "letterSpacing": 0.06
+           },
+           "content": {
+            "text": "ETA ↑"
+           }
+          },
+          {
+           "id": "th-status",
+           "type": "text",
+           "name": "Header Status",
+           "style": {
+            "fontSize": 12,
+            "fontWeight": 600,
+            "foreground": "#6B6B6B",
+            "letterSpacing": 0.06
+           },
+           "content": {
+            "text": "STATUS"
+           }
+          }
+         ]
+        },
+        {
+         "id": "row-1",
+         "type": "frame",
+         "name": "Row 1 — In Transit",
+         "style": {
+          "width": "fill",
+          "display": "grid",
+          "gridTemplate": "2fr 1fr 1fr 1fr 1fr 1fr",
+          "alignItems": "center",
+          "padding": {
+           "top": 14,
+           "right": 16,
+           "bottom": 14,
+           "left": 16
+          },
+          "borderColor": "#E5E5E0",
+          "borderWidth": 1,
+          "background": "#F0F2FF"
+         },
+         "children": [
+          {
+           "id": "r1-id",
+           "type": "frame",
+           "name": "Shipment ID Cell",
+           "style": {
+            "display": "flex",
+            "flexDirection": "row",
+            "alignItems": "center",
+            "gap": 10
+           },
+           "children": [
+            {
+             "id": "r1-check",
+             "type": "frame",
+             "name": "Checkbox Selected",
+             "style": {
+              "width": 16,
+              "height": 16,
+              "borderRadius": 3,
+              "background": "#4B57DB"
+             }
+            },
+            {
+             "id": "r1-id-text",
+             "type": "text",
+             "name": "ID Value",
+             "style": {
+              "fontSize": 13,
+              "fontWeight": 600,
+              "foreground": "#4B57DB"
+             },
+             "content": {
+              "text": "SHP-20481"
+             }
+            }
+           ]
+          },
+          {
+           "id": "r1-origin",
+           "type": "text",
+           "name": "Origin",
+           "style": {
+            "fontSize": 13,
+            "foreground": "#111111"
+           },
+           "content": {
+            "text": "Chicago, IL"
+           }
+          },
+          {
+           "id": "r1-dest",
+           "type": "text",
+           "name": "Destination",
+           "style": {
+            "fontSize": 13,
+            "foreground": "#111111"
+           },
+           "content": {
+            "text": "Atlanta, GA"
+           }
+          },
+          {
+           "id": "r1-carrier",
+           "type": "text",
+           "name": "Carrier",
+           "style": {
+            "fontSize": 13,
+            "foreground": "#6B6B6B"
+           },
+           "content": {
+            "text": "FedEx Freight"
+           }
+          },
+          {
+           "id": "r1-eta",
+           "type": "text",
+           "name": "ETA",
+           "style": {
+            "fontSize": 13,
+            "foreground": "#111111"
+           },
+           "content": {
+            "text": "Jun 14, 2025"
+           }
+          },
+          {
+           "id": "r1-status",
+           "type": "frame",
+           "name": "Status: info · In Transit",
+           "style": {
+            "width": "hug",
+            "padding": {
+             "top": 3,
+             "right": 8,
+             "bottom": 3,
+             "left": 8
+            },
+            "background": "#EBF2FF",
+            "borderRadius": 4
+           },
+           "children": [
+            {
+             "id": "r1-status-text",
+             "type": "text",
+             "name": "Status Label",
+             "style": {
+              "fontSize": 12,
+              "fontWeight": 600,
+              "foreground": "#3A72C8"
+             },
+             "content": {
+              "text": "In Transit"
+             }
+            }
+           ]
+          }
+         ]
+        },
+        {
+         "id": "row-2",
+         "type": "frame",
+         "name": "Row 2 — Delivered",
+         "style": {
+          "width": "fill",
+          "display": "grid",
+          "gridTemplate": "2fr 1fr 1fr 1fr 1fr 1fr",
+          "alignItems": "center",
+          "padding": {
+           "top": 14,
+           "right": 16,
+           "bottom": 14,
+           "left": 16
+          },
+          "borderColor": "#E5E5E0",
+          "borderWidth": 1
+         },
+         "children": [
+          {
+           "id": "r2-id",
+           "type": "frame",
+           "name": "Shipment ID Cell",
+           "style": {
+            "display": "flex",
+            "flexDirection": "row",
+            "alignItems": "center",
+            "gap": 10
+           },
+           "children": [
+            {
+             "id": "r2-check",
+             "type": "frame",
+             "name": "Checkbox",
+             "style": {
+              "width": 16,
+              "height": 16,
+              "borderRadius": 3,
+              "borderColor": "#CCCCCC",
+              "borderWidth": 1,
+              "background": "#FFFFFF"
+             }
+            },
+            {
+             "id": "r2-id-text",
+             "type": "text",
+             "name": "ID Value",
+             "style": {
+              "fontSize": 13,
+              "fontWeight": 600,
+              "foreground": "#4B57DB"
+             },
+             "content": {
+              "text": "SHP-20479"
+             }
+            }
+           ]
+          },
+          {
+           "id": "r2-origin",
+           "type": "text",
+           "name": "Origin",
+           "style": {
+            "fontSize": 13,
+            "foreground": "#111111"
+           },
+           "content": {
+            "text": "Dallas, TX"
+           }
+          },
+          {
+           "id": "r2-dest",
+           "type": "text",
+           "name": "Destination",
+           "style": {
+            "fontSize": 13,
+            "foreground": "#111111"
+           },
+           "content": {
+            "text": "Phoenix, AZ"
+           }
+          },
+          {
+           "id": "r2-carrier",
+           "type": "text",
+           "name": "Carrier",
+           "style": {
+            "fontSize": 13,
+            "foreground": "#6B6B6B"
+           },
+           "content": {
+            "text": "UPS Ground"
+           }
+          },
+          {
+           "id": "r2-eta",
+           "type": "text",
+           "name": "ETA",
+           "style": {
+            "fontSize": 13,
+            "foreground": "#111111"
+           },
+           "content": {
+            "text": "Jun 12, 2025"
+           }
+          },
+          {
+           "id": "r2-status",
+           "type": "frame",
+           "name": "Status: success · Delivered",
+           "style": {
+            "width": "hug",
+            "padding": {
+             "top": 3,
+             "right": 8,
+             "bottom": 3,
+             "left": 8
+            },
+            "background": "#E6F6EE",
+            "borderRadius": 4
+           },
+           "children": [
+            {
+             "id": "r2-status-text",
+             "type": "text",
+             "name": "Status Label",
+             "style": {
+              "fontSize": 12,
+              "fontWeight": 600,
+              "foreground": "#2E9A63"
+             },
+             "content": {
+              "text": "Delivered"
+             }
+            }
+           ]
+          }
+         ]
+        },
+        {
+         "id": "row-3",
+         "type": "frame",
+         "name": "Row 3 — Delayed",
+         "style": {
+          "width": "fill",
+          "display": "grid",
+          "gridTemplate": "2fr 1fr 1fr 1fr 1fr 1fr",
+          "alignItems": "center",
+          "padding": {
+           "top": 14,
+           "right": 16,
+           "bottom": 14,
+           "left": 16
+          },
+          "borderColor": "#E5E5E0",
+          "borderWidth": 1,
+          "background": "#FFF8EC"
+         },
+         "children": [
+          {
+           "id": "r3-id",
+           "type": "frame",
+           "name": "Shipment ID Cell",
+           "style": {
+            "display": "flex",
+            "flexDirection": "row",
+            "alignItems": "center",
+            "gap": 10
+           },
+           "children": [
+            {
+             "id": "r3-check",
+             "type": "frame",
+             "name": "Checkbox Selected",
+             "style": {
+              "width": 16,
+              "height": 16,
+              "borderRadius": 3,
+              "background": "#4B57DB"
+             }
+            },
+            {
+             "id": "r3-id-text",
+             "type": "text",
+             "name": "ID Value",
+             "style": {
+              "fontSize": 13,
+              "fontWeight": 600,
+              "foreground": "#4B57DB"
+             },
+             "content": {
+              "text": "SHP-20475"
+             }
+            }
+           ]
+          },
+          {
+           "id": "r3-origin",
+           "type": "text",
+           "name": "Origin",
+           "style": {
+            "fontSize": 13,
+            "foreground": "#111111"
+           },
+           "content": {
+            "text": "Seattle, WA"
+           }
+          },
+          {
+           "id": "r3-dest",
+           "type": "text",
+           "name": "Destination",
+           "style": {
+            "fontSize": 13,
+            "foreground": "#111111"
+           },
+           "content": {
+            "text": "Denver, CO"
+           }
+          },
+          {
+           "id": "r3-carrier",
+           "type": "text",
+           "name": "Carrier",
+           "style": {
+            "fontSize": 13,
+            "foreground": "#6B6B6B"
+           },
+           "content": {
+            "text": "XPO Logistics"
+           }
+          },
+          {
+           "id": "r3-eta",
+           "type": "text",
+           "name": "ETA",
+           "style": {
+            "fontSize": 13,
+            "foreground": "#E09B1A",
+            "fontWeight": 600
+           },
+           "content": {
+            "text": "Jun 11, 2025"
+           }
+          },
+          {
+           "id": "r3-status",
+           "type": "frame",
+           "name": "Status: warning · Delayed",
+           "style": {
+            "width": "hug",
+            "padding": {
+             "top": 3,
+             "right": 8,
+             "bottom": 3,
+             "left": 8
+            },
+            "background": "#FEF3DC",
+            "borderRadius": 4
+           },
+           "children": [
+            {
+             "id": "r3-status-text",
+             "type": "text",
+             "name": "Status Label",
+             "style": {
+              "fontSize": 12,
+              "fontWeight": 600,
+              "foreground": "#E09B1A"
+             },
+             "content": {
+              "text": "Delayed"
+             }
+            }
+           ]
+          }
+         ]
+        },
+        {
+         "id": "row-4",
+         "type": "frame",
+         "name": "Row 4 — Pending",
+         "style": {
+          "width": "fill",
+          "display": "grid",
+          "gridTemplate": "2fr 1fr 1fr 1fr 1fr 1fr",
+          "alignItems": "center",
+          "padding": {
+           "top": 14,
+           "right": 16,
+           "bottom": 14,
+           "left": 16
+          },
+          "borderColor": "#E5E5E0",
+          "borderWidth": 1
+         },
+         "children": [
+          {
+           "id": "r4-id",
+           "type": "frame",
+           "name": "Shipment ID Cell",
+           "style": {
+            "display": "flex",
+            "flexDirection": "row",
+            "alignItems": "center",
+            "gap": 10
+           },
+           "children": [
+            {
+             "id": "r4-check",
+             "type": "frame",
+             "name": "Checkbox",
+             "style": {
+              "width": 16,
+              "height": 16,
+              "borderRadius": 3,
+              "borderColor": "#CCCCCC",
+              "borderWidth": 1,
+              "background": "#FFFFFF"
+             }
+            },
+            {
+             "id": "r4-id-text",
+             "type": "text",
+             "name": "ID Value",
+             "style": {
+              "fontSize": 13,
+              "fontWeight": 600,
+              "foreground": "#4B57DB"
+             },
+             "content": {
+              "text": "SHP-20471"
+             }
+            }
+           ]
+          },
+          {
+           "id": "r4-origin",
+           "type": "text",
+           "name": "Origin",
+           "style": {
+            "fontSize": 13,
+            "foreground": "#111111"
+           },
+           "content": {
+            "text": "Miami, FL"
+           }
+          },
+          {
+           "id": "r4-dest",
+           "type": "text",
+           "name": "Destination",
+           "style": {
+            "fontSize": 13,
+            "foreground": "#111111"
+           },
+           "content": {
+            "text": "Boston, MA"
+           }
+          },
+          {
+           "id": "r4-carrier",
+           "type": "text",
+           "name": "Carrier",
+           "style": {
+            "fontSize": 13,
+            "foreground": "#6B6B6B"
+           },
+           "content": {
+            "text": "Old Dominion"
+           }
+          },
+          {
+           "id": "r4-eta",
+           "type": "text",
+           "name": "ETA",
+           "style": {
+            "fontSize": 13,
+            "foreground": "#111111"
+           },
+           "content": {
+            "text": "Jun 17, 2025"
+           }
+          },
+          {
+           "id": "r4-status",
+           "type": "frame",
+           "name": "Status: info · Pending",
+           "style": {
+            "width": "hug",
+            "padding": {
+             "top": 3,
+             "right": 8,
+             "bottom": 3,
+             "left": 8
+            },
+            "background": "#F0F0EE",
+            "borderRadius": 4
+           },
+           "children": [
+            {
+             "id": "r4-status-text",
+             "type": "text",
+             "name": "Status Label",
+             "style": {
+              "fontSize": 12,
+              "fontWeight": 600,
+              "foreground": "#6B6B6B"
+             },
+             "content": {
+              "text": "Pending"
+             }
+            }
+           ]
+          }
+         ]
+        },
+        {
+         "id": "row-5",
+         "type": "frame",
+         "name": "Row 5 — In Transit",
+         "style": {
+          "width": "fill",
+          "display": "grid",
+          "gridTemplate": "2fr 1fr 1fr 1fr 1fr 1fr",
+          "alignItems": "center",
+          "padding": {
+           "top": 14,
+           "right": 16,
+           "bottom": 14,
+           "left": 16
+          },
+          "borderColor": "#E5E5E0",
+          "borderWidth": 1
+         },
+         "children": [
+          {
+           "id": "r5-id",
+           "type": "frame",
+           "name": "Shipment ID Cell",
+           "style": {
+            "display": "flex",
+            "flexDirection": "row",
+            "alignItems": "center",
+            "gap": 10
+           },
+           "children": [
+            {
+             "id": "r5-check",
+             "type": "frame",
+             "name": "Checkbox Selected",
+             "style": {
+              "width": 16,
+              "height": 16,
+              "borderRadius": 3,
+              "background": "#4B57DB"
+             }
+            },
+            {
+             "id": "r5-id-text",
+             "type": "text",
+             "name": "ID Value",
+             "style": {
+              "fontSize": 13,
+              "fontWeight": 600,
+              "foreground": "#4B57DB"
+             },
+             "content": {
+              "text": "SHP-20468"
+             }
+            }
+           ]
+          },
+          {
+           "id": "r5-origin",
+           "type": "text",
+           "name": "Origin",
+           "style": {
+            "fontSize": 13,
+            "foreground": "#111111"
+           },
+           "content": {
+            "text": "Portland, OR"
+           }
+          },
+          {
+           "id": "r5-dest",
+           "type": "text",
+           "name": "Destination",
+           "style": {
+            "fontSize": 13,
+            "foreground": "#111111"
+           },
+           "content": {
+            "text": "Houston, TX"
+           }
+          },
+          {
+           "id": "r5-carrier",
+           "type": "text",
+           "name": "Carrier",
+           "style": {
+            "fontSize": 13,
+            "foreground": "#6B6B6B"
+           },
+           "content": {
+            "text": "Estes Express"
+           }
+          },
+          {
+           "id": "r5-eta",
+           "type": "text",
+           "name": "ETA",
+           "style": {
+            "fontSize": 13,
+            "foreground": "#111111"
+           },
+           "content": {
+            "text": "Jun 15, 2025"
+           }
+          },
+          {
+           "id": "r5-status",
+           "type": "frame",
+           "name": "Status: info · In Transit",
+           "style": {
+            "width": "hug",
+            "padding": {
+             "top": 3,
+             "right": 8,
+             "bottom": 3,
+             "left": 8
+            },
+            "background": "#EBF2FF",
+            "borderRadius": 4
+           },
+           "children": [
+            {
+             "id": "r5-status-text",
+             "type": "text",
+             "name": "Status Label",
+             "style": {
+              "fontSize": 12,
+              "fontWeight": 600,
+              "foreground": "#3A72C8"
+             },
+             "content": {
+              "text": "In Transit"
+             }
+            }
+           ]
+          }
+         ]
+        },
+        {
+         "id": "row-expand",
+         "type": "frame",
+         "name": "Row Expand Preview — SHP-20475",
+         "style": {
+          "width": "fill",
+          "display": "flex",
+          "flexDirection": "row",
+          "gap": 32,
+          "padding": {
+           "top": 16,
+           "right": 24,
+           "bottom": 16,
+           "left": 48
+          },
+          "background": "#FFFDF5",
+          "borderColor": "#E09B1A",
+          "borderWidth": 1
+         },
+         "children": [
+          {
+           "id": "expand-col1",
+           "type": "frame",
+           "name": "Expand Detail Col 1",
+           "style": {
+            "display": "flex",
+            "flexDirection": "column",
+            "gap": 6
+           },
+           "children": [
+            {
+             "id": "exp-label1",
+             "type": "text",
+             "name": "Detail Label",
+             "style": {
+              "fontSize": 11,
+              "fontWeight": 600,
+              "foreground": "#6B6B6B",
+              "letterSpacing": 0.06
+             },
+             "content": {
+              "text": "WEIGHT"
+             }
+            },
+            {
+             "id": "exp-val1",
+             "type": "text",
+             "name": "Detail Value",
+             "style": {
+              "fontSize": 13,
+              "fontWeight": 500,
+              "foreground": "#111111"
+             },
+             "content": {
+              "text": "4,820 lbs"
+             }
+            }
+           ]
+          },
+          {
+           "id": "expand-col2",
+           "type": "frame",
+           "name": "Expand Detail Col 2",
+           "style": {
+            "display": "flex",
+            "flexDirection": "column",
+            "gap": 6
+           },
+           "children": [
+            {
+             "id": "exp-label2",
+             "type": "text",
+             "name": "Detail Label",
+             "style": {
+              "fontSize": 11,
+              "fontWeight": 600,
+              "foreground": "#6B6B6B",
+              "letterSpacing": 0.06
+             },
+             "content": {
+              "text": "LAST CHECKPOINT"
+             }
+            },
+            {
+             "id": "exp-val2",
+             "type": "text",
+             "name": "Detail Value",
+             "style": {
+              "fontSize": 13,
+              "fontWeight": 500,
+              "foreground": "#111111"
+             },
+             "content": {
+              "text": "Salt Lake City, UT — Jun 10, 09:42"
+             }
+            }
+           ]
+          },
+          {
+           "id": "expand-col3",
+           "type": "frame",
+           "name": "Expand Detail Col 3",
+           "style": {
+            "display": "flex",
+            "flexDirection": "column",
+            "gap": 6
+           },
+           "children": [
+            {
+             "id": "exp-label3",
+             "type": "text",
+             "name": "Detail Label",
+             "style": {
+              "fontSize": 11,
+              "fontWeight": 600,
+              "foreground": "#6B6B6B",
+              "letterSpacing": 0.06
+             },
+             "content": {
+              "text": "DELAY REASON"
+             }
+            },
+            {
+             "id": "exp-val3",
+             "type": "text",
+             "name": "Detail Value",
+             "style": {
+              "fontSize": 13,
+              "fontWeight": 500,
+              "foreground": "#E09B1A"
+             },
+             "content": {
+              "text": "Weather hold — I-80 closure"
+             }
+            }
+           ]
+          },
+          {
+           "id": "expand-action",
+           "type": "button",
+           "name": "View Full Detail",
+           "style": {
+            "background": "transparent",
+            "foreground": "#4B57DB",
+            "borderColor": "#4B57DB",
+            "borderWidth": 1,
+            "borderRadius": 5,
+            "padding": {
+             "top": 6,
+             "right": 12,
+             "bottom": 6,
+             "left": 12
+            },
+            "fontSize": 12,
+            "fontWeight": 500
+           },
+           "content": {
+            "text": "View Full Detail →"
+           }
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "id": "pagination-row",
+       "type": "frame",
+       "name": "Pagination Controls",
+       "style": {
+        "display": "flex",
+        "flexDirection": "row",
+        "justifyContent": "space-between",
+        "alignItems": "center",
+        "padding": {
+         "top": 4,
+         "right": 0,
+         "bottom": 0,
+         "left": 0
+        }
+       },
+       "children": [
+        {
+         "id": "pg-count",
+         "type": "text",
+         "name": "Pagination Count",
+         "style": {
+          "fontSize": 13,
+          "foreground": "#6B6B6B"
+         },
+         "content": {
+          "text": "Showing 1–25 of 312 shipments"
+         }
+        },
+        {
+         "id": "pg-controls",
+         "type": "frame",
+         "name": "Page Controls",
+         "style": {
+          "display": "flex",
+          "flexDirection": "row",
+          "gap": 4,
+          "alignItems": "center"
+         },
+         "children": [
+          {
+           "id": "pg-prev",
+           "type": "button",
+           "name": "Previous Page",
+           "style": {
+            "background": "#FFFFFF",
+            "foreground": "#6B6B6B",
+            "borderColor": "#E5E5E0",
+            "borderWidth": 1,
+            "borderRadius": 5,
+            "padding": {
+             "top": 6,
+             "right": 12,
+             "bottom": 6,
+             "left": 12
+            },
+            "fontSize": 13
+           },
+           "content": {
+            "text": "← Prev"
+           }
+          },
+          {
+           "id": "pg-1",
+           "type": "button",
+           "name": "Page 1 Active",
+           "style": {
+            "background": "#111111",
+            "foreground": "#FFFFFF",
+            "borderRadius": 5,
+            "padding": {
+             "top": 6,
+             "right": 10,
+             "bottom": 6,
+             "left": 10
+            },
+            "fontSize": 13,
+            "fontWeight": 600
+           },
+           "content": {
+            "text": "1"
+           }
+          },
+          {
+           "id": "pg-2",
+           "type": "button",
+           "name": "Page 2",
+           "style": {
+            "background": "#FFFFFF",
+            "foreground": "#6B6B6B",
+            "borderColor": "#E5E5E0",
+            "borderWidth": 1,
+            "borderRadius": 5,
+            "padding": {
+             "top": 6,
+             "right": 10,
+             "bottom": 6,
+             "left": 10
+            },
+            "fontSize": 13
+           },
+           "content": {
+            "text": "2"
+           }
+          },
+          {
+           "id": "pg-3",
+           "type": "button",
+           "name": "Page 3",
+           "style": {
+            "background": "#FFFFFF",
+            "foreground": "#6B6B6B",
+            "borderColor": "#E5E5E0",
+            "borderWidth": 1,
+            "borderRadius": 5,
+            "padding": {
+             "top": 6,
+             "right": 10,
+             "bottom": 6,
+             "left": 10
+            },
+            "fontSize": 13
+           },
+           "content": {
+            "text": "3"
+           }
+          },
+          {
+           "id": "pg-ellipsis",
+           "type": "text",
+           "name": "Ellipsis",
+           "style": {
+            "fontSize": 13,
+            "foreground": "#6B6B6B",
+            "padding": {
+             "top": 0,
+             "right": 4,
+             "bottom": 0,
+             "left": 4
+            }
+           },
+           "content": {
+            "text": "…"
+           }
+          },
+          {
+           "id": "pg-13",
+           "type": "button",
+           "name": "Page 13",
+           "style": {
+            "background": "#FFFFFF",
+            "foreground": "#6B6B6B",
+            "borderColor": "#E5E5E0",
+            "borderWidth": 1,
+            "borderRadius": 5,
+            "padding": {
+             "top": 6,
+             "right": 10,
+             "bottom": 6,
+             "left": 10
+            },
+            "fontSize": 13
+           },
+           "content": {
+            "text": "13"
+           }
+          },
+          {
+           "id": "pg-next",
+           "type": "button",
+           "name": "Next Page",
+           "style": {
+            "background": "#FFFFFF",
+            "foreground": "#6B6B6B",
+            "borderColor": "#E5E5E0",
+            "borderWidth": 1,
+            "borderRadius": 5,
+            "padding": {
+             "top": 6,
+             "right": 12,
+             "bottom": 6,
+             "left": 12
+            },
+            "fontSize": 13
+           },
+           "content": {
+            "text": "Next →"
+           }
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

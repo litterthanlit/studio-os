@@ -10,7 +10,10 @@ type GuardOptions = {
     limit: number;
     windowMs: number;
     namespace: string;
+    /** Overrides the default subject (signed-in user, else client IP). */
+    subjectKey?: string | null;
   };
+  limiter?: typeof consumeServerRouteLimit;
 };
 
 type RequestGuardOptions = Omit<GuardOptions, "maxBytes">;
@@ -69,8 +72,9 @@ export async function guardRequest(
   }
 
   if (options.rateLimit) {
-    const subjectKey = userId ? `user:${userId}` : `ip:${getClientIp(req)}`;
-    const limited = await consumeServerRouteLimit({
+    const subjectKey =
+      options.rateLimit.subjectKey ?? (userId ? `user:${userId}` : `ip:${getClientIp(req)}`);
+    const limited = await (options.limiter ?? consumeServerRouteLimit)({
       namespace: options.rateLimit.namespace,
       subjectKey,
       limit: options.rateLimit.limit,
@@ -114,6 +118,7 @@ export async function readGuardedJson<T>(
   const guarded = await guardRequest(req, {
     requireAuth: options.requireAuth,
     rateLimit: options.rateLimit,
+    limiter: options.limiter,
   });
   if (!guarded.ok) return guarded;
 

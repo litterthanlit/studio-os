@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Testimonials</title>
+<style>
+  :root { --bg: #fffbf5; --card: #ffffff; --ink: #1c1917; --soft: #78716c; --gap: 1.5rem; }
+  body { margin: 0; background: var(--bg); font-family: "Avenir Next", Avenir, "Segoe UI", sans-serif; color: var(--ink); }
+  .testimonials { padding: 6rem 1.5rem; }
+  .testimonials header { text-align: center; max-width: 640px; margin: 0 auto 4rem; }
+  .eyebrow { display: inline-block; font-size: 0.8rem; font-weight: 600; color: #ea580c; letter-spacing: 0.1em; text-transform: uppercase; margin-bottom: 0.75rem; }
+  .testimonials h2 { font-size: clamp(2rem, 4vw, 3rem); line-height: 1.1; margin: 0; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: var(--gap); max-width: 1180px; margin: 0 auto; }
+  .quote-card { background: var(--card); border-radius: 14px; padding: 1.75rem; box-shadow: 0 1px 2px rgba(28,25,23,0.05), 0 8px 24px rgba(28,25,23,0.04); display: flex; flex-direction: column; gap: 1.25rem; }
+  .stars { color: #f59e0b; letter-spacing: 2px; font-size: 1rem; }
+  .quote-card blockquote { margin: 0; font-size: 1.05rem; line-height: 1.6; }
+  .quote-card blockquote::before { content: "\201C"; }
+  .quote-card blockquote::after { content: "\201D"; }
+  .author { display: flex; align-items: center; gap: 0.75rem; margin-top: auto; }
+  .avatar { width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; color: #fff; }
+  .author .name { font-weight: 600; }
+  .author .role { font-size: 0.875rem; color: var(--soft); }
+</style>
+</head>
+<body>
+<div id="root">
+<section class="testimonials">
+  <header>
+    <span class="eyebrow">Loved by teams</span>
+    <h2>Don't take our word for it</h2>
+  </header>
+  <div class="grid">
+    <article class="quote-card">
+      <div class="stars">★★★★★</div>
+      <blockquote>We cut our onboarding time in half. The team actually enjoys using it, which I never thought I'd say about software.</blockquote>
+      <div class="author"><div class="avatar" style="background:#f97316">MR</div><div><div class="name">Maya Rodriguez</div><div class="role">Head of Ops, Lumen</div></div></div>
+    </article>
+    <article class="quote-card">
+      <div class="stars">★★★★★</div>
+      <blockquote>Setup took ten minutes.</blockquote>
+      <div class="author"><div class="avatar" style="background:#0ea5e9">DK</div><div><div class="name">Daniel Kim</div><div class="role">CTO, Parcel</div></div></div>
+    </article>
+    <article class="quote-card">
+      <div class="stars">★★★★☆</div>
+      <blockquote>Support answered in minutes, every time. That alone is worth the price, and the product keeps getting better each month.</blockquote>
+      <div class="author"><div class="avatar" style="background:#8b5cf6">AO</div><div><div class="name">Amara Okafor</div><div class="role">Founder, Kiln</div></div></div>
+    </article>
+    <article class="quote-card">
+      <div class="stars">★★★★★</div>
+      <blockquote>The reporting is finally something I can show the board without rebuilding it in slides.</blockquote>
+      <div class="author"><div class="avatar" style="background:#10b981">TL</div><div><div class="name">Tom Lindqvist</div><div class="role">CFO, Harbor</div></div></div>
+    </article>
+  </div>
+</section>
+</div>
+</body>
+</html>

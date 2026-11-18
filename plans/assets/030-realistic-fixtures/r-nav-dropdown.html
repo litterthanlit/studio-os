@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Nav</title>
+<style>
+  body { margin: 0; font-family: "Helvetica Neue", Helvetica, Arial, sans-serif; background: #fff; }
+  .navbar { display: flex; align-items: center; justify-content: space-between; height: 64px; padding: 0 2rem; background: #fff; box-shadow: 0 1px 0 #e5e7eb; position: sticky; top: 0; z-index: 50; }
+  .brand { display: flex; align-items: center; gap: 0.5rem; font-weight: 700; font-size: 1.125rem; color: #111827; text-decoration: none; }
+  .brand-mark { width: 28px; height: 28px; border-radius: 6px; background: linear-gradient(135deg, #f97316, #ec4899); }
+  .menu { display: flex; list-style: none; margin: 0; padding: 0; gap: 0.25rem; }
+  .menu > li { position: relative; }
+  .menu > li > a { display: block; padding: 0.5rem 0.875rem; color: #374151; text-decoration: none; font-size: 0.9375rem; border-radius: 6px; }
+  .menu > li > a:hover { background: #f3f4f6; }
+  .has-dropdown > a::after { content: " ▾"; font-size: 0.75em; }
+  .dropdown { position: absolute; top: calc(100% + 8px); left: 0; min-width: 240px; background: #fff; border: 1px solid #e5e7eb; border-radius: 10px; box-shadow: 0 12px 24px rgba(0,0,0,0.08); padding: 0.5rem; list-style: none; margin: 0; }
+  .dropdown a { display: block; padding: 0.625rem 0.75rem; border-radius: 6px; color: #111827; text-decoration: none; }
+  .dropdown a small { display: block; color: #6b7280; font-size: 0.8125rem; }
+  .dropdown a:hover { background: #f9fafb; }
+  .nav-actions { display: flex; align-items: center; gap: 1rem; }
+  .nav-actions .login { color: #374151; text-decoration: none; font-size: 0.9375rem; }
+  .nav-actions .cta { background: #111827; color: #fff; padding: 0.5rem 1rem; border-radius: 9999px; text-decoration: none; font-size: 0.9375rem; font-weight: 500; }
+  .page { padding: 6rem 2rem 10rem; text-align: center; color: #6b7280; }
+</style>
+</head>
+<body>
+<div id="root">
+<nav class="navbar">
+  <a class="brand" href="#"><span class="brand-mark"></span>Flowbase</a>
+  <ul class="menu">
+    <li class="has-dropdown"><a href="#">Product</a>
+      <ul class="dropdown">
+        <li><a href="#">Automations<small>Trigger workflows from any event</small></a></li>
+        <li><a href="#">Integrations<small>Connect 200+ tools</small></a></li>
+        <li><a href="#">Analytics<small>See what is working</small></a></li>
+      </ul>
+    </li>
+    <li><a href="#">Solutions</a></li>
+    <li><a href="#">Pricing</a></li>
+    <li><a href="#">Resources</a></li>
+  </ul>
+  <div class="nav-actions"><a class="login" href="#">Log in</a><a class="cta" href="#">Get started</a></div>
+</nav>
+<div class="page">Page content goes here.</div>
+</div>
+</body>
+</html>

@@ -1,0 +1,1043 @@
+{
+ "id": "frame-root",
+ "type": "frame",
+ "name": "Article Page Root",
+ "style": {
+  "display": "flex",
+  "flexDirection": "column",
+  "width": "fill",
+  "height": "hug",
+  "background": "#F5F0E8",
+  "foreground": "#1A1714",
+  "fontFamily": "Georgia, serif"
+ },
+ "children": [
+  {
+   "id": "frame-nav",
+   "type": "frame",
+   "name": "Masthead",
+   "style": {
+    "display": "flex",
+    "flexDirection": "row",
+    "alignItems": "center",
+    "justifyContent": "space-between",
+    "width": "fill",
+    "height": "hug",
+    "padding": {
+     "top": 24,
+     "right": 64,
+     "bottom": 24,
+     "left": 64
+    },
+    "background": "#F5F0E8",
+    "borderColor": "#C8BFB0",
+    "borderWidth": 1
+   },
+   "responsiveOverrides": {
+    "mobile": {
+     "padding": {
+      "top": 16,
+      "right": 20,
+      "bottom": 16,
+      "left": 20
+     }
+    }
+   },
+   "children": [
+    {
+     "id": "text-masthead-label",
+     "type": "text",
+     "name": "Quarterly Label",
+     "content": {
+      "text": "FORM & FUNCTION"
+     },
+     "style": {
+      "fontFamily": "'Helvetica Neue', Helvetica, Arial, sans-serif",
+      "fontSize": 11,
+      "fontWeight": 700,
+      "letterSpacing": 0.18,
+      "foreground": "#1A1714"
+     }
+    },
+    {
+     "id": "text-masthead-issue",
+     "type": "text",
+     "name": "Issue Number",
+     "content": {
+      "text": "Issue No. 14 — Autumn 2024"
+     },
+     "style": {
+      "fontFamily": "'Helvetica Neue', Helvetica, Arial, sans-serif",
+      "fontSize": 11,
+      "fontWeight": 400,
+      "letterSpacing": 0.06,
+      "foreground": "#7A6F63"
+     }
+    },
+    {
+     "id": "text-masthead-nav",
+     "type": "text",
+     "name": "Nav Links",
+     "content": {
+      "text": "Archive  ·  Subscribe  ·  About"
+     },
+     "style": {
+      "fontFamily": "'Helvetica Neue', Helvetica, Arial, sans-serif",
+      "fontSize": 11,
+      "fontWeight": 400,
+      "letterSpacing": 0.06,
+      "foreground": "#7A6F63"
+     },
+     "hidden": {
+      "mobile": true
+     }
+    }
+   ]
+  },
+  {
+   "id": "frame-hero",
+   "type": "frame",
+   "name": "Opening Spread",
+   "style": {
+    "display": "grid",
+    "gridTemplate": "3fr 2fr",
+    "width": "fill",
+    "height": 680,
+    "overflow": "hidden",
+    "background": "#1A1714"
+   },
+   "responsiveOverrides": {
+    "mobile": {
+     "display": "flex",
+     "flexDirection": "column",
+     "height": "hug"
+    }
+   },
+   "children": [
+    {
+     "id": "frame-hero-text",
+     "type": "frame",
+     "name": "Hero Text Panel",
+     "style": {
+      "display": "flex",
+      "flexDirection": "column",
+      "justifyContent": "flex-end",
+      "height": "fill",
+      "padding": {
+       "top": 80,
+       "right": 56,
+       "bottom": 72,
+       "left": 72
+      },
+      "background": "#1A1714",
+      "gap": 24
+     },
+     "responsiveOverrides": {
+      "mobile": {
+       "padding": {
+        "top": 48,
+        "right": 24,
+        "bottom": 40,
+        "left": 24
+       },
+       "gap": 16
+      }
+     },
+     "children": [
+      {
+       "id": "text-hero-kicker",
+       "type": "text",
+       "name": "Kicker",
+       "content": {
+        "text": "LONG READ · ARCHITECTURE & IDENTITY"
+       },
+       "style": {
+        "fontFamily": "'Helvetica Neue', Helvetica, Arial, sans-serif",
+        "fontSize": 10,
+        "fontWeight": 700,
+        "letterSpacing": 0.2,
+        "foreground": "#C4A882"
+       }
+      },
+      {
+       "id": "text-hero-headline",
+       "type": "text",
+       "name": "Headline",
+       "content": {
+        "text": "The Building That Refused to Disappear"
+       },
+       "style": {
+        "fontFamily": "Georgia, serif",
+        "fontSize": 56,
+        "fontWeight": 700,
+        "lineHeight": 1.08,
+        "foreground": "#F5F0E8",
+        "maxWidth": 560
+       },
+       "responsiveOverrides": {
+        "mobile": {
+         "fontSize": 34,
+         "lineHeight": 1.1
+        }
+       }
+      },
+      {
+       "id": "text-hero-deck",
+       "type": "text",
+       "name": "Deck",
+       "content": {
+        "text": "How a forgotten brutalist library in the industrial Midlands became the unlikely centre of a national argument about what we owe to the built past — and who gets to decide."
+       },
+       "style": {
+        "fontFamily": "Georgia, serif",
+        "fontSize": 17,
+        "fontWeight": 400,
+        "lineHeight": 1.6,
+        "fontStyle": "italic",
+        "foreground": "#C8BFB0",
+        "maxWidth": 480
+       },
+       "responsiveOverrides": {
+        "mobile": {
+         "fontSize": 15
+        }
+       }
+      },
+      {
+       "id": "frame-hero-byline",
+       "type": "frame",
+       "name": "Byline Row",
+       "style": {
+        "display": "flex",
+        "flexDirection": "row",
+        "alignItems": "center",
+        "gap": 14,
+        "height": "hug"
+       },
+       "children": [
+        {
+         "id": "image-author-avatar",
+         "type": "image",
+         "name": "Author Avatar",
+         "content": {
+          "src": "data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%201600%201000%22%20preserveAspectRatio%3D%22xMidYMid%20slice%22%3E%3Ctitle%3EPortrait%20of%20Miriam%20Osei-Bonsu%3C%2Ftitle%3E%3Cdefs%3E%3ClinearGradient%20id%3D%22g%22%20x1%3D%220%22%20y1%3D%220%22%20x2%3D%221%22%20y2%3D%221%22%3E%3Cstop%20offset%3D%220%22%20stop-color%3D%22%23F9F6F3%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%23F2ECE4%22%2F%3E%3C%2FlinearGradient%3E%3C%2Fdefs%3E%3Crect%20width%3D%221600%22%20height%3D%221000%22%20fill%3D%22url(%23g)%22%2F%3E%3Ccircle%20cx%3D%221180%22%20cy%3D%22380%22%20r%3D%22260%22%20fill%3D%22%23F2ECE4%22%20opacity%3D%220.55%22%2F%3E%3C%2Fsvg%3E",
+          "alt": "Portrait of Miriam Osei-Bonsu"
+         },
+         "style": {
+          "width": 40,
+          "height": 40,
+          "borderRadius": 20,
+          "objectFit": "cover"
+         }
+        },
+        {
+         "id": "frame-byline-text",
+         "type": "frame",
+         "name": "Byline Text",
+         "style": {
+          "display": "flex",
+          "flexDirection": "column",
+          "gap": 2,
+          "height": "hug"
+         },
+         "children": [
+          {
+           "id": "text-author-name",
+           "type": "text",
+           "name": "Author Name",
+           "content": {
+            "text": "Miriam Osei-Bonsu"
+           },
+           "style": {
+            "fontFamily": "'Helvetica Neue', Helvetica, Arial, sans-serif",
+            "fontSize": 12,
+            "fontWeight": 600,
+            "foreground": "#F5F0E8"
+           }
+          },
+          {
+           "id": "text-author-meta",
+           "type": "text",
+           "name": "Author Meta",
+           "content": {
+            "text": "12 November 2024 · 18 min read"
+           },
+           "style": {
+            "fontFamily": "'Helvetica Neue', Helvetica, Arial, sans-serif",
+            "fontSize": 11,
+            "fontWeight": 400,
+            "foreground": "#7A6F63"
+           }
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "id": "frame-hero-image",
+     "type": "frame",
+     "name": "Hero Image Panel",
+     "style": {
+      "height": "fill",
+      "overflow": "hidden",
+      "coverImage": "https://assets.lummi.ai/assets/QmRE23RieQjzh5RUhrqNngfuGtNNsyquGMaiTMPYSif14k?auto=format&w=1500&h=1500",
+      "coverSize": "cover",
+      "coverPosition": "center 40%",
+      "coverScrim": "linear-gradient(to right, rgba(26,23,20,0.3), transparent)"
+     },
+     "responsiveOverrides": {
+      "mobile": {
+       "height": 280
+      }
+     },
+     "children": []
+    }
+   ]
+  },
+  {
+   "id": "frame-body",
+   "type": "frame",
+   "name": "Article Body",
+   "style": {
+    "display": "flex",
+    "flexDirection": "column",
+    "width": "fill",
+    "height": "hug",
+    "alignItems": "center",
+    "background": "#F5F0E8",
+    "padding": {
+     "top": 80,
+     "right": 24,
+     "bottom": 0,
+     "left": 24
+    },
+    "gap": 0
+   },
+   "responsiveOverrides": {
+    "mobile": {
+     "padding": {
+      "top": 48,
+      "right": 0,
+      "bottom": 0,
+      "left": 0
+     }
+    }
+   },
+   "children": [
+    {
+     "id": "frame-body-inner",
+     "type": "frame",
+     "name": "Body Inner Column",
+     "style": {
+      "display": "flex",
+      "flexDirection": "column",
+      "width": 720,
+      "height": "hug",
+      "gap": 28
+     },
+     "responsiveOverrides": {
+      "mobile": {
+       "width": "fill",
+       "padding": {
+        "top": 0,
+        "right": 24,
+        "bottom": 0,
+        "left": 24
+       }
+      }
+     },
+     "children": [
+      {
+       "id": "divider-body-top",
+       "type": "divider",
+       "name": "Section Divider",
+       "style": {
+        "width": "fill",
+        "borderColor": "#C8BFB0",
+        "borderWidth": 1
+       }
+      },
+      {
+       "id": "text-body-p1",
+       "type": "text",
+       "name": "Body Paragraph 1",
+       "content": {
+        "text": "On a grey Tuesday in February, a crowd of roughly three hundred people gathered outside the Caldwell Municipal Library in Wolverhampton — not to use it, but to stop it being demolished. They held hand-lettered signs. A retired schoolteacher played a portable organ. A local councillor, visibly uncomfortable, stood at a microphone and said the words 'fiscal reality' four times in ninety seconds. The building behind them said nothing, as buildings do. But its silence had a particular quality that morning: the silence of something that has outlasted every argument made against it."
+       },
+       "style": {
+        "fontFamily": "Georgia, serif",
+        "fontSize": 18,
+        "fontWeight": 400,
+        "lineHeight": 1.78,
+        "foreground": "#1A1714"
+       },
+       "responsiveOverrides": {
+        "mobile": {
+         "fontSize": 16,
+         "lineHeight": 1.7
+        }
+       }
+      },
+      {
+       "id": "text-body-p2",
+       "type": "text",
+       "name": "Body Paragraph 2",
+       "content": {
+        "text": "The Caldwell Library was completed in 1973, designed by the then-thirty-one-year-old architect Nneka Adeyemi as her first major public commission. It is not a beautiful building in any conventional sense. Its facade is raw board-marked concrete, weathered to the colour of old pewter. Its windows are narrow horizontal slits, as though the building is squinting against the light. Its entrance is recessed into a deep shadow that, on overcast days, makes it look permanently closed. And yet, for fifty years, it has been one of the most consistently used public buildings in the West Midlands."
+       },
+       "style": {
+        "fontFamily": "Georgia, serif",
+        "fontSize": 18,
+        "fontWeight": 400,
+        "lineHeight": 1.78,
+        "foreground": "#1A1714"
+       },
+       "responsiveOverrides": {
+        "mobile": {
+         "fontSize": 16
+        }
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "frame-pullquote-1",
+   "type": "frame",
+   "name": "Pull Quote 1",
+   "style": {
+    "display": "flex",
+    "flexDirection": "column",
+    "alignItems": "center",
+    "width": "fill",
+    "height": "hug",
+    "padding": {
+     "top": 96,
+     "right": 120,
+     "bottom": 96,
+     "left": 120
+    },
+    "background": "#2C2520",
+    "gap": 20
+   },
+   "responsiveOverrides": {
+    "mobile": {
+     "padding": {
+      "top": 56,
+      "right": 28,
+      "bottom": 56,
+      "left": 28
+     },
+     "gap": 16
+    }
+   },
+   "children": [
+    {
+     "id": "text-pq1-mark",
+     "type": "text",
+     "name": "Quote Mark",
+     "content": {
+      "text": "“"
+     },
+     "style": {
+      "fontFamily": "Georgia, serif",
+      "fontSize": 80,
+      "fontWeight": 700,
+      "lineHeight": 0.8,
+      "foreground": "#C4A882",
+      "opacity": 0.6
+     }
+    },
+    {
+     "id": "text-pq1-quote",
+     "type": "text",
+     "name": "Pull Quote Text",
+     "content": {
+      "text": "Beauty is not the only thing worth preserving. Sometimes what a building preserves is a community's memory of itself — and that is worth more than any aesthetic argument."
+     },
+     "style": {
+      "fontFamily": "Georgia, serif",
+      "fontSize": 30,
+      "fontWeight": 400,
+      "fontStyle": "italic",
+      "lineHeight": 1.45,
+      "textAlign": "center",
+      "foreground": "#F5F0E8",
+      "maxWidth": 680
+     },
+     "responsiveOverrides": {
+      "mobile": {
+       "fontSize": 21,
+       "lineHeight": 1.4
+      }
+     }
+    },
+    {
+     "id": "text-pq1-attribution",
+     "type": "text",
+     "name": "Quote Attribution",
+     "content": {
+      "text": "— Nneka Adeyemi, in conversation, 2023"
+     },
+     "style": {
+      "fontFamily": "'Helvetica Neue', Helvetica, Arial, sans-serif",
+      "fontSize": 12,
+      "fontWeight": 400,
+      "letterSpacing": 0.06,
+      "foreground": "#7A6F63",
+      "textAlign": "center"
+     }
+    }
+   ]
+  },
+  {
+   "id": "frame-photo-break",
+   "type": "frame",
+   "name": "Full-Bleed Photo Break",
+   "style": {
+    "display": "flex",
+    "flexDirection": "column",
+    "justifyContent": "flex-end",
+    "width": "fill",
+    "height": 500,
+    "overflow": "hidden",
+    "coverImage": "https://www.lummi.ai/api/pro/image/d38841f6-bcb2-4611-8036-76b041e2754a?asset=original&auto=format&w=1500&h=1500&cb=2ykk4Z",
+    "coverSize": "cover",
+    "coverPosition": "center 60%",
+    "coverScrim": "linear-gradient(to top, rgba(26,23,20,0.65), transparent 60%)",
+    "padding": {
+     "top": 0,
+     "right": 64,
+     "bottom": 40,
+     "left": 64
+    }
+   },
+   "responsiveOverrides": {
+    "mobile": {
+     "height": 340,
+     "padding": {
+      "top": 0,
+      "right": 20,
+      "bottom": 24,
+      "left": 20
+     }
+    }
+   },
+   "children": [
+    {
+     "id": "text-photo-caption",
+     "type": "text",
+     "name": "Photo Caption",
+     "content": {
+      "text": "The reading room, photographed in January 2024. The library sees over 2,000 visitors weekly despite the council's claims of declining use."
+     },
+     "style": {
+      "fontFamily": "'Helvetica Neue', Helvetica, Arial, sans-serif",
+      "fontSize": 11,
+      "fontWeight": 400,
+      "lineHeight": 1.5,
+      "foreground": "#C8BFB0",
+      "maxWidth": 480
+     }
+    }
+   ]
+  },
+  {
+   "id": "frame-body-2",
+   "type": "frame",
+   "name": "Article Body Continued",
+   "style": {
+    "display": "flex",
+    "flexDirection": "column",
+    "width": "fill",
+    "height": "hug",
+    "alignItems": "center",
+    "background": "#F5F0E8",
+    "padding": {
+     "top": 80,
+     "right": 24,
+     "bottom": 80,
+     "left": 24
+    },
+    "gap": 0
+   },
+   "responsiveOverrides": {
+    "mobile": {
+     "padding": {
+      "top": 48,
+      "right": 0,
+      "bottom": 48,
+      "left": 0
+     }
+    }
+   },
+   "children": [
+    {
+     "id": "frame-body-2-inner",
+     "type": "frame",
+     "name": "Body 2 Inner Column",
+     "style": {
+      "display": "flex",
+      "flexDirection": "column",
+      "width": 720,
+      "height": "hug",
+      "gap": 28
+     },
+     "responsiveOverrides": {
+      "mobile": {
+       "width": "fill",
+       "padding": {
+        "top": 0,
+        "right": 24,
+        "bottom": 0,
+        "left": 24
+       }
+      }
+     },
+     "children": [
+      {
+       "id": "text-section-heading",
+       "type": "text",
+       "name": "Section Heading",
+       "content": {
+        "text": "The Argument Against Sentiment"
+       },
+       "style": {
+        "fontFamily": "Georgia, serif",
+        "fontSize": 28,
+        "fontWeight": 700,
+        "lineHeight": 1.2,
+        "foreground": "#1A1714"
+       },
+       "responsiveOverrides": {
+        "mobile": {
+         "fontSize": 22
+        }
+       }
+      },
+      {
+       "id": "text-body-p3",
+       "type": "text",
+       "name": "Body Paragraph 3",
+       "content": {
+        "text": "The council's case for demolition is, on its face, a reasonable one. The Caldwell Library requires an estimated £4.2 million in structural repairs over the next decade. Its heating system is a relic of the oil crisis era. Its accessibility provisions fall short of current standards. And the site, a prime corner plot two minutes from the town centre, has attracted interest from a developer proposing a mixed-use scheme that would include, the council is careful to note, a smaller community library on the ground floor."
+       },
+       "style": {
+        "fontFamily": "Georgia, serif",
+        "fontSize": 18,
+        "fontWeight": 400,
+        "lineHeight": 1.78,
+        "foreground": "#1A1714"
+       },
+       "responsiveOverrides": {
+        "mobile": {
+         "fontSize": 16
+        }
+       }
+      },
+      {
+       "id": "text-body-p4",
+       "type": "text",
+       "name": "Body Paragraph 4",
+       "content": {
+        "text": "Preservationists have heard this story before. The 'smaller community library' in the developer's brochure is 340 square metres; the existing library is 2,800. The 'mixed-use scheme' is, in practice, 94 apartments and a Pret A Manger. And the structural repairs, when examined by an independent engineer commissioned by the campaign group Friends of Caldwell, come in at £2.8 million — still significant, but not the existential sum the council has implied."
+       },
+       "style": {
+        "fontFamily": "Georgia, serif",
+        "fontSize": 18,
+        "fontWeight": 400,
+        "lineHeight": 1.78,
+        "foreground": "#1A1714"
+       },
+       "responsiveOverrides": {
+        "mobile": {
+         "fontSize": 16
+        }
+       }
+      },
+      {
+       "id": "frame-aside",
+       "type": "frame",
+       "name": "Aside Box",
+       "style": {
+        "display": "flex",
+        "flexDirection": "column",
+        "width": "fill",
+        "height": "hug",
+        "padding": {
+         "top": 28,
+         "right": 32,
+         "bottom": 28,
+         "left": 32
+        },
+        "background": "#EDE7DC",
+        "borderColor": "#C4A882",
+        "borderWidth": 2,
+        "borderRadius": 2,
+        "gap": 10
+       },
+       "children": [
+        {
+         "id": "text-aside-label",
+         "type": "text",
+         "name": "Aside Label",
+         "content": {
+          "text": "EDITOR'S NOTE"
+         },
+         "style": {
+          "fontFamily": "'Helvetica Neue', Helvetica, Arial, sans-serif",
+          "fontSize": 10,
+          "fontWeight": 700,
+          "letterSpacing": 0.18,
+          "foreground": "#C4A882"
+         }
+        },
+        {
+         "id": "text-aside-body",
+         "type": "text",
+         "name": "Aside Body",
+         "content": {
+          "text": "Nneka Adeyemi was awarded the RIBA Stirling Prize in 1991 for the Lakeshore Civic Centre in Birmingham. The Caldwell Library is not listed. A listing application submitted in 2019 was rejected on the grounds that the building 'does not meet the threshold of special architectural or historic interest.' The campaign group has lodged a second application."
+         },
+         "style": {
+          "fontFamily": "Georgia, serif",
+          "fontSize": 15,
+          "fontWeight": 400,
+          "lineHeight": 1.65,
+          "fontStyle": "italic",
+          "foreground": "#3D3530"
+         }
+        }
+       ]
+      },
+      {
+       "id": "text-body-p5",
+       "type": "text",
+       "name": "Body Paragraph 5",
+       "content": {
+        "text": "What makes the Caldwell case unusual — and what has drawn national attention to what might otherwise have been a local planning dispute — is the identity of its architect. Adeyemi, now seventy-two and living in Accra, is one of the most significant British architects of her generation, and one of the least celebrated. Her work appears in no major retrospective. Her name is absent from most architectural histories of the period. She is, in the language of the current cultural moment, overdue for rediscovery. The threat to her first major building has provided the occasion."
+       },
+       "style": {
+        "fontFamily": "Georgia, serif",
+        "fontSize": 18,
+        "fontWeight": 400,
+        "lineHeight": 1.78,
+        "foreground": "#1A1714"
+       },
+       "responsiveOverrides": {
+        "mobile": {
+         "fontSize": 16
+        }
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "frame-pullquote-2",
+   "type": "frame",
+   "name": "Pull Quote 2",
+   "style": {
+    "display": "flex",
+    "flexDirection": "column",
+    "alignItems": "center",
+    "width": "fill",
+    "height": "hug",
+    "padding": {
+     "top": 80,
+     "right": 120,
+     "bottom": 80,
+     "left": 120
+    },
+    "background": "#F5F0E8",
+    "gap": 16
+   },
+   "responsiveOverrides": {
+    "mobile": {
+     "padding": {
+      "top": 48,
+      "right": 28,
+      "bottom": 48,
+      "left": 28
+     }
+    }
+   },
+   "children": [
+    {
+     "id": "divider-pq2-top",
+     "type": "divider",
+     "name": "Quote Divider Top",
+     "style": {
+      "width": 64,
+      "borderColor": "#C4A882",
+      "borderWidth": 2
+     }
+    },
+    {
+     "id": "text-pq2-quote",
+     "type": "text",
+     "name": "Pull Quote 2 Text",
+     "content": {
+      "text": "She designed a building that trusted its users. That is rarer than it sounds, and it is precisely what the council cannot quantify."
+     },
+     "style": {
+      "fontFamily": "Georgia, serif",
+      "fontSize": 26,
+      "fontWeight": 400,
+      "fontStyle": "italic",
+      "lineHeight": 1.5,
+      "textAlign": "center",
+      "foreground": "#2C2520",
+      "maxWidth": 600
+     },
+     "responsiveOverrides": {
+      "mobile": {
+       "fontSize": 19
+      }
+     }
+    },
+    {
+     "id": "text-pq2-attribution",
+     "type": "text",
+     "name": "Quote 2 Attribution",
+     "content": {
+      "text": "— Dr. Yemi Falola, architectural historian, University of Birmingham"
+     },
+     "style": {
+      "fontFamily": "'Helvetica Neue', Helvetica, Arial, sans-serif",
+      "fontSize": 12,
+      "fontWeight": 400,
+      "letterSpacing": 0.06,
+      "foreground": "#7A6F63",
+      "textAlign": "center"
+     }
+    },
+    {
+     "id": "divider-pq2-bottom",
+     "type": "divider",
+     "name": "Quote Divider Bottom",
+     "style": {
+      "width": 64,
+      "borderColor": "#C4A882",
+      "borderWidth": 2
+     }
+    }
+   ]
+  },
+  {
+   "id": "frame-author-bio",
+   "type": "frame",
+   "name": "Author Bio",
+   "style": {
+    "display": "flex",
+    "flexDirection": "row",
+    "alignItems": "flex-start",
+    "width": "fill",
+    "height": "hug",
+    "padding": {
+     "top": 64,
+     "right": 120,
+     "bottom": 64,
+     "left": 120
+    },
+    "background": "#EDE7DC",
+    "gap": 32,
+    "borderColor": "#C8BFB0",
+    "borderWidth": 1
+   },
+   "responsiveOverrides": {
+    "mobile": {
+     "flexDirection": "column",
+     "padding": {
+      "top": 40,
+      "right": 24,
+      "bottom": 40,
+      "left": 24
+     },
+     "gap": 20
+    }
+   },
+   "children": [
+    {
+     "id": "image-bio-portrait",
+     "type": "image",
+     "name": "Author Portrait",
+     "content": {
+      "src": "https://assets.lummi.ai/assets/QmVka41ZE7WxfRo6rHyRfjpWU2FUjLHcwcriye7VZjnb2x?auto=format&w=1500&h=1500",
+      "alt": "Miriam Osei-Bonsu"
+     },
+     "style": {
+      "width": 120,
+      "height": 120,
+      "borderRadius": 60,
+      "objectFit": "cover",
+      "effects": [
+       {
+        "id": "eff-bio-shadow",
+        "type": "dropShadow",
+        "enabled": true,
+        "x": 0,
+        "y": 4,
+        "blur": 16,
+        "spread": 0,
+        "color": "rgba(26,23,20,0.12)"
+       }
+      ]
+     }
+    },
+    {
+     "id": "frame-bio-text",
+     "type": "frame",
+     "name": "Bio Text",
+     "style": {
+      "display": "flex",
+      "flexDirection": "column",
+      "flexGrow": 1,
+      "height": "hug",
+      "gap": 10
+     },
+     "children": [
+      {
+       "id": "text-bio-label",
+       "type": "text",
+       "name": "Bio Label",
+       "content": {
+        "text": "ABOUT THE AUTHOR"
+       },
+       "style": {
+        "fontFamily": "'Helvetica Neue', Helvetica, Arial, sans-serif",
+        "fontSize": 10,
+        "fontWeight": 700,
+        "letterSpacing": 0.18,
+        "foreground": "#C4A882"
+       }
+      },
+      {
+       "id": "text-bio-name",
+       "type": "text",
+       "name": "Bio Name",
+       "content": {
+        "text": "Miriam Osei-Bonsu"
+       },
+       "style": {
+        "fontFamily": "Georgia, serif",
+        "fontSize": 20,
+        "fontWeight": 700,
+        "foreground": "#1A1714"
+       }
+      },
+      {
+       "id": "text-bio-body",
+       "type": "text",
+       "name": "Bio Body",
+       "content": {
+        "text": "Miriam Osei-Bonsu is a contributing editor at Form & Function and the author of Concrete Witness: Postwar Architecture and the Politics of Memory (Verso, 2022). She writes on architecture, urban planning and the cultural afterlives of modernism. She is based in London."
+       },
+       "style": {
+        "fontFamily": "Georgia, serif",
+        "fontSize": 15,
+        "fontWeight": 400,
+        "lineHeight": 1.7,
+        "foreground": "#3D3530"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "frame-footer",
+   "type": "frame",
+   "name": "Footer",
+   "style": {
+    "display": "flex",
+    "flexDirection": "row",
+    "alignItems": "center",
+    "justifyContent": "space-between",
+    "width": "fill",
+    "height": "hug",
+    "padding": {
+     "top": 28,
+     "right": 64,
+     "bottom": 28,
+     "left": 64
+    },
+    "background": "#1A1714",
+    "gap": 16
+   },
+   "responsiveOverrides": {
+    "mobile": {
+     "flexDirection": "column",
+     "alignItems": "flex-start",
+     "padding": {
+      "top": 24,
+      "right": 24,
+      "bottom": 24,
+      "left": 24
+     },
+     "gap": 12
+    }
+   },
+   "children": [
+    {
+     "id": "text-footer-brand",
+     "type": "text",
+     "name": "Footer Brand",
+     "content": {
+      "text": "FORM & FUNCTION"
+     },
+     "style": {
+      "fontFamily": "'Helvetica Neue', Helvetica, Arial, sans-serif",
+      "fontSize": 11,
+      "fontWeight": 700,
+      "letterSpacing": 0.18,
+      "foreground": "#F5F0E8"
+     }
+    },
+    {
+     "id": "text-footer-copy",
+     "type": "text",
+     "name": "Footer Copy",
+     "content": {
+      "text": "© 2024 Form & Function Quarterly. All rights reserved."
+     },
+     "style": {
+      "fontFamily": "'Helvetica Neue', Helvetica, Arial, sans-serif",
+      "fontSize": 11,
+      "fontWeight": 400,
+      "foreground": "#7A6F63"
+     }
+    },
+    {
+     "id": "button-footer-subscribe",
+     "type": "button",
+     "name": "Subscribe Button",
+     "content": {
+      "text": "Subscribe to the quarterly",
+      "href": "#subscribe",
+      "label": "Subscribe to Form & Function"
+     },
+     "style": {
+      "fontFamily": "'Helvetica Neue', Helvetica, Arial, sans-serif",
+      "fontSize": 11,
+      "fontWeight": 600,
+      "letterSpacing": 0.08,
+      "foreground": "#1A1714",
+      "background": "#C4A882",
+      "borderRadius": 2,
+      "padding": {
+       "top": 10,
+       "right": 20,
+       "bottom": 10,
+       "left": 20
+      }
+     }
+    }
+   ]
+  }
+ ]
+}

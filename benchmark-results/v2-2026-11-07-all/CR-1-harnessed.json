@@ -1,0 +1,1230 @@
+{
+ "id": "frame-root",
+ "type": "frame",
+ "name": "Root",
+ "style": {
+  "width": "fill",
+  "height": "hug",
+  "background": "#FAFAFA",
+  "foreground": "#111111",
+  "display": "flex",
+  "flexDirection": "column",
+  "gap": 0
+ },
+ "children": [
+  {
+   "id": "frame-nav",
+   "type": "frame",
+   "name": "Nav",
+   "style": {
+    "width": "fill",
+    "height": "hug",
+    "display": "flex",
+    "flexDirection": "row",
+    "alignItems": "center",
+    "justifyContent": "space-between",
+    "padding": {
+     "top": 24,
+     "right": 64,
+     "bottom": 24,
+     "left": 64
+    },
+    "background": "#FAFAFA",
+    "borderColor": "#E8E8E8",
+    "borderWidth": 1
+   },
+   "responsiveOverrides": {
+    "mobile": {
+     "padding": {
+      "top": 16,
+      "right": 20,
+      "bottom": 16,
+      "left": 20
+     }
+    }
+   },
+   "children": [
+    {
+     "id": "text-navlogo",
+     "type": "text",
+     "name": "Logo",
+     "content": {
+      "text": "Curiosity Lab"
+     },
+     "style": {
+      "fontFamily": "'Inter', 'Helvetica Neue', sans-serif",
+      "fontSize": 18,
+      "fontWeight": 700,
+      "letterSpacing": 0.02,
+      "foreground": "#111111"
+     }
+    },
+    {
+     "id": "frame-navlinks",
+     "type": "frame",
+     "name": "Nav Links",
+     "style": {
+      "display": "flex",
+      "flexDirection": "row",
+      "gap": 40,
+      "alignItems": "center"
+     },
+     "children": [
+      {
+       "id": "text-navlink1",
+       "type": "text",
+       "name": "Nav Link Exhibits",
+       "content": {
+        "text": "Exhibits"
+       },
+       "style": {
+        "fontFamily": "'Space Grotesk', sans-serif",
+        "fontSize": 15,
+        "fontWeight": 400,
+        "foreground": "#111111"
+       }
+      },
+      {
+       "id": "text-navlink2",
+       "type": "text",
+       "name": "Nav Link Visit",
+       "content": {
+        "text": "Visit"
+       },
+       "style": {
+        "fontFamily": "'Space Grotesk', sans-serif",
+        "fontSize": 15,
+        "fontWeight": 400,
+        "foreground": "#111111"
+       }
+      },
+      {
+       "id": "text-navlink3",
+       "type": "text",
+       "name": "Nav Link Programs",
+       "content": {
+        "text": "Programs"
+       },
+       "style": {
+        "fontFamily": "'Space Grotesk', sans-serif",
+        "fontSize": 15,
+        "fontWeight": 400,
+        "foreground": "#111111"
+       }
+      },
+      {
+       "id": "btn-navtickets",
+       "type": "button",
+       "name": "Nav CTA",
+       "content": {
+        "text": "Get Tickets",
+        "href": "#tickets"
+       },
+       "style": {
+        "fontFamily": "'Space Grotesk', sans-serif",
+        "fontSize": 14,
+        "fontWeight": 600,
+        "background": "#3B5EFC",
+        "foreground": "#FAFAFA",
+        "borderRadius": 4,
+        "padding": {
+         "top": 10,
+         "right": 20,
+         "bottom": 10,
+         "left": 20
+        }
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "frame-hero",
+   "type": "frame",
+   "name": "Hero",
+   "style": {
+    "width": "fill",
+    "height": 720,
+    "background": "#FAFAFA",
+    "display": "flex",
+    "flexDirection": "column",
+    "alignItems": "center",
+    "justifyContent": "center",
+    "padding": {
+     "top": 0,
+     "right": 64,
+     "bottom": 0,
+     "left": 64
+    },
+    "overflow": "hidden"
+   },
+   "responsiveOverrides": {
+    "mobile": {
+     "height": 560,
+     "padding": {
+      "top": 0,
+      "right": 20,
+      "bottom": 0,
+      "left": 20
+     }
+    }
+   },
+   "children": [
+    {
+     "id": "image-hero-tl",
+     "type": "image",
+     "name": "Hero Float TL",
+     "content": {
+      "src": "https://assets.lummi.ai/assets/Qma5RPWcGPQhHQ7cct8cw4bB6BUes5BWCRVEbiwRjHakNE?auto=format&w=1500&h=1500",
+      "alt": "Child scientist experiment"
+     },
+     "style": {
+      "position": "absolute",
+      "width": 160,
+      "height": 200,
+      "objectFit": "cover",
+      "borderRadius": 4,
+      "top": 60,
+      "left": 80
+     }
+    },
+    {
+     "id": "image-hero-tr",
+     "type": "image",
+     "name": "Hero Float TR",
+     "content": {
+      "src": "https://assets.lummi.ai/assets/Qmd6sKt5kHmhty3gUHWY8JW71hmYwrLoca5aLCjPx9gfEg?auto=format&w=1500&h=1500",
+      "alt": "Planetarium stars"
+     },
+     "style": {
+      "position": "absolute",
+      "width": 140,
+      "height": 170,
+      "objectFit": "cover",
+      "borderRadius": 4,
+      "top": 40,
+      "right": 120
+     }
+    },
+    {
+     "id": "image-hero-bl",
+     "type": "image",
+     "name": "Hero Float BL",
+     "content": {
+      "src": "https://assets.lummi.ai/assets/QmVpq4DtfVo9kCPw9c7J2n5D1LdorW9VoZ4FMRhmgFs6wL?auto=format&w=1500&h=1500",
+      "alt": "Circuit board building"
+     },
+     "style": {
+      "position": "absolute",
+      "width": 130,
+      "height": 155,
+      "objectFit": "cover",
+      "borderRadius": 4,
+      "bottom": 80,
+      "left": 200
+     }
+    },
+    {
+     "id": "image-hero-br",
+     "type": "image",
+     "name": "Hero Float BR",
+     "content": {
+      "src": "https://assets.lummi.ai/assets/QmPWGAYqrZsaL3j3EPE22yfkkdYFGpHRGS25eUwfNGzoGr?auto=format&w=1500&h=1500",
+      "alt": "Interactive light exhibit"
+     },
+     "style": {
+      "position": "absolute",
+      "width": 150,
+      "height": 180,
+      "objectFit": "cover",
+      "borderRadius": 4,
+      "bottom": 60,
+      "right": 100
+     }
+    },
+    {
+     "id": "frame-hero-center",
+     "type": "frame",
+     "name": "Hero Center Text",
+     "style": {
+      "display": "flex",
+      "flexDirection": "column",
+      "alignItems": "center",
+      "gap": 24,
+      "maxWidth": 640
+     },
+     "children": [
+      {
+       "id": "text-hero-kicker",
+       "type": "text",
+       "name": "Hero Kicker",
+       "content": {
+        "text": "CHILDREN'S SCIENCE MUSEUM"
+       },
+       "style": {
+        "fontFamily": "'Space Grotesk', sans-serif",
+        "fontSize": 12,
+        "fontWeight": 500,
+        "letterSpacing": 0.14,
+        "foreground": "#3B5EFC",
+        "textAlign": "center"
+       }
+      },
+      {
+       "id": "text-hero-headline",
+       "type": "text",
+       "name": "Hero Headline",
+       "content": {
+        "text": "Where Questions\nBecome Discoveries"
+       },
+       "style": {
+        "fontFamily": "'Inter', 'Helvetica Neue', sans-serif",
+        "fontSize": 64,
+        "fontWeight": 700,
+        "lineHeight": 1.05,
+        "letterSpacing": -0.02,
+        "foreground": "#111111",
+        "textAlign": "center",
+        "maxWidth": 600
+       },
+       "responsiveOverrides": {
+        "mobile": {
+         "fontSize": 36,
+         "lineHeight": 1.1
+        }
+       }
+      },
+      {
+       "id": "text-hero-sub",
+       "type": "text",
+       "name": "Hero Subheadline",
+       "content": {
+        "text": "Hands-on exhibits, live experiments, and infinite wonder — designed for curious minds ages 2 to 12."
+       },
+       "style": {
+        "fontFamily": "'DM Sans', sans-serif",
+        "fontSize": 18,
+        "fontWeight": 400,
+        "lineHeight": 1.6,
+        "foreground": "#111111",
+        "textAlign": "center",
+        "maxWidth": 480
+       },
+       "responsiveOverrides": {
+        "mobile": {
+         "fontSize": 16
+        }
+       }
+      },
+      {
+       "id": "frame-hero-ctas",
+       "type": "frame",
+       "name": "Hero CTAs",
+       "style": {
+        "display": "flex",
+        "flexDirection": "row",
+        "gap": 12,
+        "alignItems": "center"
+       },
+       "children": [
+        {
+         "id": "btn-hero-primary",
+         "type": "button",
+         "name": "Hero Primary CTA",
+         "content": {
+          "text": "Plan Your Visit",
+          "href": "#visit"
+         },
+         "style": {
+          "fontFamily": "'Space Grotesk', sans-serif",
+          "fontSize": 15,
+          "fontWeight": 600,
+          "background": "#3B5EFC",
+          "foreground": "#FAFAFA",
+          "borderRadius": 4,
+          "padding": {
+           "top": 14,
+           "right": 28,
+           "bottom": 14,
+           "left": 28
+          }
+         }
+        },
+        {
+         "id": "btn-hero-secondary",
+         "type": "button",
+         "name": "Hero Secondary CTA",
+         "content": {
+          "text": "Explore Exhibits",
+          "href": "#exhibits"
+         },
+         "style": {
+          "fontFamily": "'Space Grotesk', sans-serif",
+          "fontSize": 15,
+          "fontWeight": 500,
+          "background": "transparent",
+          "foreground": "#111111",
+          "borderRadius": 4,
+          "borderColor": "#111111",
+          "borderWidth": 1,
+          "padding": {
+           "top": 14,
+           "right": 28,
+           "bottom": 14,
+           "left": 28
+          }
+         }
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "frame-feature1",
+   "type": "frame",
+   "name": "Feature — Lab",
+   "style": {
+    "width": "fill",
+    "height": "hug",
+    "background": "#111111",
+    "display": "grid",
+    "gridTemplate": "3fr 2fr",
+    "gap": 0,
+    "alignItems": "stretch"
+   },
+   "responsiveOverrides": {
+    "mobile": {
+     "gridTemplate": "repeat(2, 1fr)",
+     "flexDirection": "column"
+    }
+   },
+   "children": [
+    {
+     "id": "image-feature1-photo",
+     "type": "image",
+     "name": "Lab Photo",
+     "content": {
+      "src": "https://assets.lummi.ai/assets/QmZdCCtAtseZrqjLEDP6bw3Hre3kSoDKAyJ3mEP6Q1QxU2?auto=format&w=1500&h=1500",
+      "alt": "Children in science lab"
+     },
+     "style": {
+      "width": "fill",
+      "height": 560,
+      "objectFit": "cover"
+     },
+     "responsiveOverrides": {
+      "mobile": {
+       "height": 300
+      }
+     }
+    },
+    {
+     "id": "frame-feature1-text",
+     "type": "frame",
+     "name": "Lab Text Block",
+     "style": {
+      "display": "flex",
+      "flexDirection": "column",
+      "justifyContent": "center",
+      "gap": 28,
+      "padding": {
+       "top": 80,
+       "right": 64,
+       "bottom": 80,
+       "left": 64
+      },
+      "background": "#111111"
+     },
+     "responsiveOverrides": {
+      "mobile": {
+       "padding": {
+        "top": 48,
+        "right": 24,
+        "bottom": 48,
+        "left": 24
+       },
+       "gap": 20
+      }
+     },
+     "children": [
+      {
+       "id": "text-feature1-kicker",
+       "type": "text",
+       "name": "Lab Kicker",
+       "content": {
+        "text": "THE LAB"
+       },
+       "style": {
+        "fontFamily": "'Space Grotesk', sans-serif",
+        "fontSize": 11,
+        "fontWeight": 500,
+        "letterSpacing": 0.14,
+        "foreground": "#3B5EFC"
+       }
+      },
+      {
+       "id": "text-feature1-headline",
+       "type": "text",
+       "name": "Lab Headline",
+       "content": {
+        "text": "Real Science.\nReal Mess.\nReal Fun."
+       },
+       "style": {
+        "fontFamily": "'Inter', 'Helvetica Neue', sans-serif",
+        "fontSize": 44,
+        "fontWeight": 700,
+        "lineHeight": 1.08,
+        "letterSpacing": -0.02,
+        "foreground": "#FAFAFA"
+       },
+       "responsiveOverrides": {
+        "mobile": {
+         "fontSize": 30
+        }
+       }
+      },
+      {
+       "id": "text-feature1-body",
+       "type": "text",
+       "name": "Lab Body",
+       "content": {
+        "text": "Our hands-on lab lets kids mix, build, and break things — guided by real scientists who believe the best discoveries start with a question nobody's thought to ask yet."
+       },
+       "style": {
+        "fontFamily": "'DM Sans', sans-serif",
+        "fontSize": 17,
+        "fontWeight": 400,
+        "lineHeight": 1.65,
+        "foreground": "#E8E8E8",
+        "maxWidth": 340
+       },
+       "responsiveOverrides": {
+        "mobile": {
+         "fontSize": 15
+        }
+       }
+      },
+      {
+       "id": "btn-feature1-cta",
+       "type": "button",
+       "name": "Lab CTA",
+       "content": {
+        "text": "Book a Lab Session",
+        "href": "#lab"
+       },
+       "style": {
+        "fontFamily": "'Space Grotesk', sans-serif",
+        "fontSize": 14,
+        "fontWeight": 600,
+        "background": "#3B5EFC",
+        "foreground": "#FAFAFA",
+        "borderRadius": 4,
+        "padding": {
+         "top": 12,
+         "right": 24,
+         "bottom": 12,
+         "left": 24
+        }
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "frame-pullquote",
+   "type": "frame",
+   "name": "Pullquote",
+   "style": {
+    "width": "fill",
+    "height": "hug",
+    "background": "#3B5EFC",
+    "display": "flex",
+    "flexDirection": "column",
+    "alignItems": "center",
+    "justifyContent": "center",
+    "padding": {
+     "top": 100,
+     "right": 120,
+     "bottom": 100,
+     "left": 120
+    },
+    "gap": 20
+   },
+   "responsiveOverrides": {
+    "mobile": {
+     "padding": {
+      "top": 64,
+      "right": 24,
+      "bottom": 64,
+      "left": 24
+     }
+    }
+   },
+   "children": [
+    {
+     "id": "text-pullquote-quote",
+     "type": "text",
+     "name": "Pullquote Text",
+     "content": {
+      "text": "\"My daughter asked why the sky is blue. Two hours later she was building a spectrometer.\""
+     },
+     "style": {
+      "fontFamily": "'Inter', 'Helvetica Neue', sans-serif",
+      "fontSize": 36,
+      "fontWeight": 600,
+      "lineHeight": 1.25,
+      "letterSpacing": -0.01,
+      "foreground": "#FAFAFA",
+      "textAlign": "center",
+      "maxWidth": 760,
+      "fontStyle": "italic"
+     },
+     "responsiveOverrides": {
+      "mobile": {
+       "fontSize": 22
+      }
+     }
+    },
+    {
+     "id": "text-pullquote-attr",
+     "type": "text",
+     "name": "Pullquote Attribution",
+     "content": {
+      "text": "— Parent, age 7 visit"
+     },
+     "style": {
+      "fontFamily": "'Space Grotesk', sans-serif",
+      "fontSize": 14,
+      "fontWeight": 400,
+      "letterSpacing": 0.06,
+      "foreground": "#FAFAFA",
+      "textAlign": "center",
+      "opacity": 0.7
+     }
+    }
+   ]
+  },
+  {
+   "id": "frame-feature2",
+   "type": "frame",
+   "name": "Feature — Planetarium",
+   "style": {
+    "width": "fill",
+    "height": "hug",
+    "background": "#FAFAFA",
+    "display": "grid",
+    "gridTemplate": "2fr 1fr",
+    "gap": 0,
+    "alignItems": "stretch"
+   },
+   "responsiveOverrides": {
+    "mobile": {
+     "flexDirection": "column"
+    }
+   },
+   "children": [
+    {
+     "id": "frame-feature2-text",
+     "type": "frame",
+     "name": "Planetarium Text",
+     "style": {
+      "display": "flex",
+      "flexDirection": "column",
+      "justifyContent": "center",
+      "gap": 28,
+      "padding": {
+       "top": 96,
+       "right": 80,
+       "bottom": 96,
+       "left": 80
+      },
+      "background": "#FAFAFA"
+     },
+     "responsiveOverrides": {
+      "mobile": {
+       "padding": {
+        "top": 48,
+        "right": 24,
+        "bottom": 48,
+        "left": 24
+       },
+       "gap": 20
+      }
+     },
+     "children": [
+      {
+       "id": "text-feature2-kicker",
+       "type": "text",
+       "name": "Planetarium Kicker",
+       "content": {
+        "text": "STAR THEATER"
+       },
+       "style": {
+        "fontFamily": "'Space Grotesk', sans-serif",
+        "fontSize": 11,
+        "fontWeight": 500,
+        "letterSpacing": 0.14,
+        "foreground": "#3B5EFC"
+       }
+      },
+      {
+       "id": "text-feature2-headline",
+       "type": "text",
+       "name": "Planetarium Headline",
+       "content": {
+        "text": "The Universe,\nFull Size."
+       },
+       "style": {
+        "fontFamily": "'Inter', 'Helvetica Neue', sans-serif",
+        "fontSize": 52,
+        "fontWeight": 700,
+        "lineHeight": 1.06,
+        "letterSpacing": -0.02,
+        "foreground": "#111111"
+       },
+       "responsiveOverrides": {
+        "mobile": {
+         "fontSize": 32
+        }
+       }
+      },
+      {
+       "id": "text-feature2-body",
+       "type": "text",
+       "name": "Planetarium Body",
+       "content": {
+        "text": "Lie back and watch 8,000 stars appear overhead. Our dome theater runs daily shows for every age — from first-time stargazers to junior astronomers tracking Mars."
+       },
+       "style": {
+        "fontFamily": "'DM Sans', sans-serif",
+        "fontSize": 17,
+        "fontWeight": 400,
+        "lineHeight": 1.65,
+        "foreground": "#111111",
+        "maxWidth": 400
+       },
+       "responsiveOverrides": {
+        "mobile": {
+         "fontSize": 15
+        }
+       }
+      },
+      {
+       "id": "btn-feature2-cta",
+       "type": "button",
+       "name": "Planetarium CTA",
+       "content": {
+        "text": "View Show Schedule",
+        "href": "#shows"
+       },
+       "style": {
+        "fontFamily": "'Space Grotesk', sans-serif",
+        "fontSize": 14,
+        "fontWeight": 600,
+        "background": "#111111",
+        "foreground": "#FAFAFA",
+        "borderRadius": 4,
+        "padding": {
+         "top": 12,
+         "right": 24,
+         "bottom": 12,
+         "left": 24
+        }
+       }
+      }
+     ]
+    },
+    {
+     "id": "image-feature2-photo",
+     "type": "image",
+     "name": "Planetarium Photo",
+     "content": {
+      "src": "https://assets.lummi.ai/assets/QmPreA99Ru57xFau7oNBitquaVf2pSbipXvJ1vRrHmpecy?auto=format&w=1500&h=1500",
+      "alt": "Children in planetarium"
+     },
+     "style": {
+      "width": "fill",
+      "height": 520,
+      "objectFit": "cover"
+     },
+     "responsiveOverrides": {
+      "mobile": {
+       "height": 280
+      }
+     }
+    }
+   ]
+  },
+  {
+   "id": "frame-visit",
+   "type": "frame",
+   "name": "Visit Section",
+   "style": {
+    "width": "fill",
+    "height": "hug",
+    "background": "#F5F5F5",
+    "display": "flex",
+    "flexDirection": "column",
+    "alignItems": "center",
+    "gap": 64,
+    "padding": {
+     "top": 100,
+     "right": 80,
+     "bottom": 100,
+     "left": 80
+    }
+   },
+   "responsiveOverrides": {
+    "mobile": {
+     "padding": {
+      "top": 60,
+      "right": 24,
+      "bottom": 60,
+      "left": 24
+     },
+     "gap": 40
+    }
+   },
+   "children": [
+    {
+     "id": "frame-visit-header",
+     "type": "frame",
+     "name": "Visit Header",
+     "style": {
+      "display": "flex",
+      "flexDirection": "column",
+      "alignItems": "center",
+      "gap": 16,
+      "maxWidth": 560
+     },
+     "children": [
+      {
+       "id": "text-visit-kicker",
+       "type": "text",
+       "name": "Visit Kicker",
+       "content": {
+        "text": "PLAN YOUR VISIT"
+       },
+       "style": {
+        "fontFamily": "'Space Grotesk', sans-serif",
+        "fontSize": 11,
+        "fontWeight": 500,
+        "letterSpacing": 0.14,
+        "foreground": "#3B5EFC",
+        "textAlign": "center"
+       }
+      },
+      {
+       "id": "text-visit-headline",
+       "type": "text",
+       "name": "Visit Headline",
+       "content": {
+        "text": "Open Every Day.\nWonder Never Closes."
+       },
+       "style": {
+        "fontFamily": "'Inter', 'Helvetica Neue', sans-serif",
+        "fontSize": 44,
+        "fontWeight": 700,
+        "lineHeight": 1.1,
+        "letterSpacing": -0.02,
+        "foreground": "#111111",
+        "textAlign": "center"
+       },
+       "responsiveOverrides": {
+        "mobile": {
+         "fontSize": 28
+        }
+       }
+      }
+     ]
+    },
+    {
+     "id": "frame-visit-grid",
+     "type": "frame",
+     "name": "Visit Info Grid",
+     "style": {
+      "width": "fill",
+      "display": "grid",
+      "gridTemplate": "repeat(3, 1fr)",
+      "gap": 2
+     },
+     "responsiveOverrides": {
+      "mobile": {
+       "gridTemplate": "repeat(2, 1fr)"
+      }
+     },
+     "children": [
+      {
+       "id": "frame-visit-card1",
+       "type": "frame",
+       "name": "Visit Card Hours",
+       "style": {
+        "display": "flex",
+        "flexDirection": "column",
+        "gap": 12,
+        "padding": {
+         "top": 40,
+         "right": 40,
+         "bottom": 40,
+         "left": 40
+        },
+        "background": "#FAFAFA",
+        "borderRadius": 4
+       },
+       "responsiveOverrides": {
+        "mobile": {
+         "padding": {
+          "top": 28,
+          "right": 24,
+          "bottom": 28,
+          "left": 24
+         }
+        }
+       },
+       "children": [
+        {
+         "id": "text-card1-label",
+         "type": "text",
+         "name": "Card Hours Label",
+         "content": {
+          "text": "HOURS"
+         },
+         "style": {
+          "fontFamily": "'Space Grotesk', sans-serif",
+          "fontSize": 10,
+          "fontWeight": 600,
+          "letterSpacing": 0.14,
+          "foreground": "#3B5EFC"
+         }
+        },
+        {
+         "id": "text-card1-value",
+         "type": "text",
+         "name": "Card Hours Value",
+         "content": {
+          "text": "Tue – Sun\n9am – 6pm"
+         },
+         "style": {
+          "fontFamily": "'Inter', 'Helvetica Neue', sans-serif",
+          "fontSize": 28,
+          "fontWeight": 700,
+          "lineHeight": 1.2,
+          "foreground": "#111111"
+         }
+        },
+        {
+         "id": "text-card1-note",
+         "type": "text",
+         "name": "Card Hours Note",
+         "content": {
+          "text": "Closed Mondays. Extended hours on school holidays."
+         },
+         "style": {
+          "fontFamily": "'DM Sans', sans-serif",
+          "fontSize": 14,
+          "lineHeight": 1.55,
+          "foreground": "#666666"
+         }
+        }
+       ]
+      },
+      {
+       "id": "frame-visit-card2",
+       "type": "frame",
+       "name": "Visit Card Admission",
+       "style": {
+        "display": "flex",
+        "flexDirection": "column",
+        "gap": 12,
+        "padding": {
+         "top": 40,
+         "right": 40,
+         "bottom": 40,
+         "left": 40
+        },
+        "background": "#FAFAFA",
+        "borderRadius": 4
+       },
+       "responsiveOverrides": {
+        "mobile": {
+         "padding": {
+          "top": 28,
+          "right": 24,
+          "bottom": 28,
+          "left": 24
+         }
+        }
+       },
+       "children": [
+        {
+         "id": "text-card2-label",
+         "type": "text",
+         "name": "Card Admission Label",
+         "content": {
+          "text": "ADMISSION"
+         },
+         "style": {
+          "fontFamily": "'Space Grotesk', sans-serif",
+          "fontSize": 10,
+          "fontWeight": 600,
+          "letterSpacing": 0.14,
+          "foreground": "#3B5EFC"
+         }
+        },
+        {
+         "id": "text-card2-value",
+         "type": "text",
+         "name": "Card Admission Value",
+         "content": {
+          "text": "From $14\nper person"
+         },
+         "style": {
+          "fontFamily": "'Inter', 'Helvetica Neue', sans-serif",
+          "fontSize": 28,
+          "fontWeight": 700,
+          "lineHeight": 1.2,
+          "foreground": "#111111"
+         }
+        },
+        {
+         "id": "text-card2-note",
+         "type": "text",
+         "name": "Card Admission Note",
+         "content": {
+          "text": "Under 2 always free. Members save 20% on every visit."
+         },
+         "style": {
+          "fontFamily": "'DM Sans', sans-serif",
+          "fontSize": 14,
+          "lineHeight": 1.55,
+          "foreground": "#666666"
+         }
+        }
+       ]
+      },
+      {
+       "id": "frame-visit-card3",
+       "type": "frame",
+       "name": "Visit Card Location",
+       "style": {
+        "display": "flex",
+        "flexDirection": "column",
+        "gap": 12,
+        "padding": {
+         "top": 40,
+         "right": 40,
+         "bottom": 40,
+         "left": 40
+        },
+        "background": "#FAFAFA",
+        "borderRadius": 4
+       },
+       "responsiveOverrides": {
+        "mobile": {
+         "padding": {
+          "top": 28,
+          "right": 24,
+          "bottom": 28,
+          "left": 24
+         }
+        }
+       },
+       "children": [
+        {
+         "id": "text-card3-label",
+         "type": "text",
+         "name": "Card Location Label",
+         "content": {
+          "text": "LOCATION"
+         },
+         "style": {
+          "fontFamily": "'Space Grotesk', sans-serif",
+          "fontSize": 10,
+          "fontWeight": 600,
+          "letterSpacing": 0.14,
+          "foreground": "#3B5EFC"
+         }
+        },
+        {
+         "id": "text-card3-value",
+         "type": "text",
+         "name": "Card Location Value",
+         "content": {
+          "text": "Downtown\nScience District"
+         },
+         "style": {
+          "fontFamily": "'Inter', 'Helvetica Neue', sans-serif",
+          "fontSize": 28,
+          "fontWeight": 700,
+          "lineHeight": 1.2,
+          "foreground": "#111111"
+         }
+        },
+        {
+         "id": "text-card3-note",
+         "type": "text",
+         "name": "Card Location Note",
+         "content": {
+          "text": "42 Curiosity Ave. Free parking weekends. Metro stop: Science Park."
+         },
+         "style": {
+          "fontFamily": "'DM Sans', sans-serif",
+          "fontSize": 14,
+          "lineHeight": 1.55,
+          "foreground": "#666666"
+         }
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "id": "btn-visit-cta",
+     "type": "button",
+     "name": "Visit CTA",
+     "content": {
+      "text": "Get Tickets Now",
+      "href": "#tickets"
+     },
+     "style": {
+      "fontFamily": "'Space Grotesk', sans-serif",
+      "fontSize": 16,
+      "fontWeight": 600,
+      "background": "#3B5EFC",
+      "foreground": "#FAFAFA",
+      "borderRadius": 4,
+      "padding": {
+       "top": 16,
+       "right": 40,
+       "bottom": 16,
+       "left": 40
+      }
+     }
+    }
+   ]
+  },
+  {
+   "id": "frame-footer",
+   "type": "frame",
+   "name": "Footer",
+   "style": {
+    "width": "fill",
+    "height": "hug",
+    "background": "#111111",
+    "display": "flex",
+    "flexDirection": "row",
+    "alignItems": "center",
+    "justifyContent": "space-between",
+    "padding": {
+     "top": 40,
+     "right": 64,
+     "bottom": 40,
+     "left": 64
+    }
+   },
+   "responsiveOverrides": {
+    "mobile": {
+     "flexDirection": "column",
+     "alignItems": "flex-start",
+     "gap": 20,
+     "padding": {
+      "top": 32,
+      "right": 24,
+      "bottom": 32,
+      "left": 24
+     }
+    }
+   },
+   "children": [
+    {
+     "id": "text-footer-logo",
+     "type": "text",
+     "name": "Footer Logo",
+     "content": {
+      "text": "Curiosity Lab"
+     },
+     "style": {
+      "fontFamily": "'Inter', 'Helvetica Neue', sans-serif",
+      "fontSize": 16,
+      "fontWeight": 700,
+      "foreground": "#FAFAFA"
+     }
+    },
+    {
+     "id": "text-footer-copy",
+     "type": "text",
+     "name": "Footer Copyright",
+     "content": {
+      "text": "© 2025 Curiosity Lab Children's Science Museum"
+     },
+     "style": {
+      "fontFamily": "'DM Sans', sans-serif",
+      "fontSize": 13,
+      "fontWeight": 400,
+      "foreground": "#E8E8E8",
+      "opacity": 0.5
+     }
+    },
+    {
+     "id": "frame-footer-links",
+     "type": "frame",
+     "name": "Footer Links",
+     "style": {
+      "display": "flex",
+      "flexDirection": "row",
+      "gap": 28,
+      "alignItems": "center"
+     },
+     "children": [
+      {
+       "id": "text-footer-link1",
+       "type": "text",
+       "name": "Footer Link Privacy",
+       "content": {
+        "text": "Privacy"
+       },
+       "style": {
+        "fontFamily": "'Space Grotesk', sans-serif",
+        "fontSize": 13,
+        "foreground": "#E8E8E8",
+        "opacity": 0.5
+       }
+      },
+      {
+       "id": "text-footer-link2",
+       "type": "text",
+       "name": "Footer Link Contact",
+       "content": {
+        "text": "Contact"
+       },
+       "style": {
+        "fontFamily": "'Space Grotesk', sans-serif",
+        "fontSize": 13,
+        "foreground": "#E8E8E8",
+        "opacity": 0.5
+       }
+      },
+      {
+       "id": "text-footer-link3",
+       "type": "text",
+       "name": "Footer Link Membership",
+       "content": {
+        "text": "Membership"
+       },
+       "style": {
+        "fontFamily": "'Space Grotesk', sans-serif",
+        "fontSize": 13,
+        "foreground": "#E8E8E8",
+        "opacity": 0.5
+       }
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

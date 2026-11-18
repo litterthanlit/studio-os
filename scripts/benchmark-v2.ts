@@ -5,10 +5,16 @@
  *   npm run benchmark:v2 -- <test-copy-url> [--cases ED-1,DD-1] [--workers 2]
  *   npm run benchmark:v2 -- <url> --cases CF-1 --merge benchmark-results/v2-<date>/report.json
  *   npm run benchmark:v2 -- --dry-run          # offline: synthetic verdicts through the report path
+ *   npm run benchmark:v2 -- <url> --arms html  # skip the raw-DesignNode arm
+ *   npm run benchmark:v2 -- <url> --redo-designnode  # rerun only failed raw-DesignNode arms of today's run
  *
  * Live runs drive a Vercel test copy like a designer (new project, drop references, generate),
  * then call /api/benchmark/raw and /api/benchmark/judge, which also files each pair for human
  * labeling at /admin/evals. Results: benchmark-results/v2-<date>/{report.json,report.md,*.jpg}.
+ *
+ * Two pairings per case (harness fix 5): harnessed vs raw HTML (the headline), and harnessed vs
+ * the raw model writing DesignNode from the same schema prompt with no brief, taste or verify.
+ * The second separates what the harness adds from what the DesignNode format costs.
  * Live runs need VERCEL_AUTOMATION_BYPASS_SECRET, STUDIO_OS_BENCHMARK_ROUTES=true on the test copy
  * (the routes answer 404 otherwise) and an admin account: BENCHMARK_ADMIN_EMAIL and
  * BENCHMARK_ADMIN_PASSWORD (password sign-in; the routes refuse non-admins with 403).
@@ -20,7 +26,9 @@ import { openPreview, signInWithPassword, type QaSession } from "./qa/session";
 import { createProject, dropReferences, generateFromPrompt } from "./qa/editor";
 
 type V2Case = { id: string; category: string; breakpoint: "desktop" | "mobile"; references: string[]; prompt: string };
-type CaseRecord = V2CaseResult & { prompt: string; rationale: string; scores?: unknown; error?: string; harnessFailed?: string; ms: number };
+/** Harnessed vs the raw model writing DesignNode (no brief, taste or verify). */
+type DesignNodePairing = { outcome: V2Outcome; confidence: number; swapConsistent: boolean; rationale: string; scores?: unknown; rawFailed?: string; error?: string };
+type CaseRecord = V2CaseResult & { prompt: string; rationale: string; scores?: unknown; error?: string; harnessFailed?: string; ms: number; references?: string[]; designnode?: DesignNodePairing };
 
 const SET = "benchmark-v2";
 const args = process.argv.slice(2);
@@ -29,6 +37,8 @@ const flag = (name: string) => {
   return index >= 0 ? args[index + 1] : undefined;
 };
 const dryRun = args.includes("--dry-run");
+const redoDesignNode = args.includes("--redo-designnode");
+const arms = new Set((flag("arms") ?? "html,designnode").split(","));
 const baseUrl = args.find((arg) => /^https?:\/\//.test(arg));
 
 const allCases = (JSON.parse(readFileSync("benchmark-sets.v2.json", "utf8")) as { cases: V2Case[] }).cases;
@@ -72,19 +82,98 @@ async function runCase(session: QaSession, entry: V2Case): Promise<CaseRecord> {
     if (image) writeFileSync(path.join(outDir, `${entry.id}-${side}.jpg`), Buffer.from(image.split(",")[1]!, "base64"));
   }
   const { winner, confidence, swapConsistent, rationale, scores } = judged.body.verdict;
-  return { caseId: entry.id, category: entry.category, outcome: (winner === "harnessed" || winner === "raw" ? winner : "tie") as V2Outcome, confidence, swapConsistent, prompt: entry.prompt, rationale, scores, ms: Date.now() - started };
+  const designnode = arms.has("designnode") ? await runDesignNodeArm(session, entry, references, harnessedTree) : undefined;
+  return { caseId: entry.id, category: entry.category, outcome: (winner === "harnessed" || winner === "raw" ? winner : "tie") as V2Outcome, confidence, swapConsistent, prompt: entry.prompt, rationale, scores, ms: Date.now() - started, references, ...(designnode ? { designnode } : {}) };
+}
+
+/** Uploads a case's references into a fresh project and returns their stored URLs (records written before URLs were journaled). */
+async function uploadReferences(session: QaSession, entry: V2Case): Promise<string[]> {
+  await createProject(session, `Benchmark ${entry.id} references`);
+  await dropReferences(session, entry.references.map((file) => path.resolve(file)));
+  const selector = '[data-canvas-surface="true"] img';
+  await session.page.waitForFunction(
+    ({ selector, count }) => [...document.querySelectorAll<HTMLImageElement>(selector)].filter((img) => /^https?:/.test(img.src)).length >= count,
+    { selector, count: entry.references.length },
+    { timeout: 120_000 },
+  );
+  return session.page.$$eval(selector, (imgs) => (imgs as HTMLImageElement[]).map((img) => img.src).filter((src) => /^https?:/.test(src)));
+}
+
+/** --redo-designnode: rerun the raw-DesignNode arm where it failed or errored, against the journaled harnessed tree. */
+async function redoDesignNodeArms(baseUrl: string, journal: string, admin: AdminLogin): Promise<CaseRecord[]> {
+  const records = readFileSync(journal, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as CaseRecord);
+  const latest = new Map(records.map((record) => [record.caseId, record]));
+  const redo = [...latest.values()].filter((record) => !record.error && !record.harnessFailed && (record.designnode?.rawFailed || record.designnode?.error) && (!wanted || wanted.includes(record.caseId)));
+  console.log(`redoing the raw-DesignNode arm for ${redo.map((record) => record.caseId).join(", ") || "no cases"}`);
+  const session = await openPreview(baseUrl, path.join(outDir, "worker-redo"));
+  try {
+    await signInAsAdmin(session, admin);
+    for (const record of redo) {
+      const entry = allCases.find((c) => c.id === record.caseId)!;
+      const harnessedTree = JSON.parse(readFileSync(path.join(outDir, `${entry.id}-harnessed.json`), "utf8"));
+      const references = record.references ?? (entry.references.length ? await uploadReferences(session, entry) : []);
+      const designnode = await runDesignNodeArm(session, entry, references, harnessedTree).catch((error): DesignNodePairing => ({ outcome: "tie", confidence: 0, swapConsistent: false, rationale: "", error: String(error instanceof Error ? error.message : error).slice(0, 200) }));
+      const updated = { ...record, references, designnode };
+      latest.set(record.caseId, updated);
+      appendFileSync(journal, `${JSON.stringify(updated)}\n`);
+      console.log(`[${entry.id}] vs raw DesignNode: ${designnode.error ? `error: ${designnode.error}` : designnode.rawFailed ? `raw failed: ${designnode.rawFailed}` : designnode.outcome}`);
+    }
+  } finally {
+    await session.close();
+  }
+  return [...latest.values()];
+}
+
+/** Harnessed vs the raw model writing DesignNode. A raw arm that produces no tree is a harness win. */
+async function runDesignNodeArm(session: QaSession, entry: V2Case, references: string[], harnessedTree: unknown): Promise<DesignNodePairing> {
+  const raw = await session.apiFetch<{ ok: boolean; tree?: unknown; error?: string; parseError?: unknown }>("/api/benchmark/raw", { body: { prompt: entry.prompt, references, breakpoint: entry.breakpoint, mode: "designnode" } });
+  if (!raw.body.ok || !raw.body.tree) {
+    if (raw.body.parseError) writeFileSync(path.join(outDir, `${entry.id}-raw-designnode-error.json`), `${JSON.stringify(raw.body.parseError, null, 1)}\n`);
+    return { outcome: "harnessed", confidence: 1, swapConsistent: true, rationale: "", rawFailed: `${raw.status} ${raw.body.error ?? ""}`.slice(0, 200) };
+  }
+  writeFileSync(path.join(outDir, `${entry.id}-raw-designnode.json`), `${JSON.stringify(raw.body.tree, null, 1)}\n`);
+  const judged = await session.apiFetch<{ ok: boolean; error?: string; verdict?: { winner: string; confidence: number; swapConsistent: boolean; rationale: string; scores: unknown }; images?: { raw: string } }>(
+    "/api/benchmark/judge",
+    { body: { caseId: entry.id, set: SET, runId, category: entry.category, prompt: entry.prompt, references, breakpoint: entry.breakpoint, rawTree: raw.body.tree, pairing: "raw-designnode", harnessedTree } },
+  );
+  if (!judged.body.ok || !judged.body.verdict) return { outcome: "tie", confidence: 0, swapConsistent: false, rationale: "", error: `judge: ${judged.status} ${judged.body.error ?? ""}`.slice(0, 200) };
+  if (judged.body.images?.raw) writeFileSync(path.join(outDir, `${entry.id}-raw-designnode.jpg`), Buffer.from(judged.body.images.raw.split(",")[1]!, "base64"));
+  const { winner, confidence, swapConsistent, rationale, scores } = judged.body.verdict;
+  return { outcome: (winner === "harnessed" || winner === "raw" ? winner : "tie") as V2Outcome, confidence, swapConsistent, rationale, scores };
 }
 
 function syntheticResults(): CaseRecord[] {
   const outcomes: V2Outcome[] = ["harnessed", "harnessed", "raw", "tie", "harnessed"];
-  return cases.map((entry, index) => ({ caseId: entry.id, category: entry.category, outcome: outcomes[index % outcomes.length]!, confidence: 0.8, swapConsistent: index % 4 !== 3, prompt: entry.prompt, rationale: "synthetic", ms: 0 }));
+  const designnode: V2Outcome[] = ["harnessed", "raw", "harnessed", "harnessed", "tie"];
+  return cases.map((entry, index) => ({
+    caseId: entry.id,
+    category: entry.category,
+    outcome: outcomes[index % outcomes.length]!,
+    confidence: 0.8,
+    swapConsistent: index % 4 !== 3,
+    prompt: entry.prompt,
+    rationale: "synthetic",
+    ms: 0,
+    designnode: { outcome: designnode[index % designnode.length]!, confidence: 0.7, swapConsistent: index % 3 !== 2, rationale: "synthetic" },
+  }));
+}
+
+/** Harnessed vs raw-DesignNode results, for cases where that pairing ran and was judged. */
+function designNodeResults(records: CaseRecord[]): V2CaseResult[] {
+  return records.flatMap((record) =>
+    record.designnode && !record.designnode.error && !record.error
+      ? [{ caseId: record.caseId, category: record.category, outcome: record.designnode.outcome, confidence: record.designnode.confidence, swapConsistent: record.designnode.swapConsistent }]
+      : [],
+  );
 }
 
 function writeReport(records: CaseRecord[]) {
   const scored = records.filter((record) => !record.error);
   const report = v2Report(scored);
+  const dnResults = designNodeResults(records);
+  const designNodeReport = dnResults.length > 0 ? v2Report(dnResults) : null;
   const pct = (value: number) => `${Math.round(value * 100)}%`;
-  writeFileSync(path.join(outDir, "report.json"), `${JSON.stringify({ set: SET, generatedAt: new Date().toISOString(), dryRun, report, cases: records }, null, 2)}\n`);
+  writeFileSync(path.join(outDir, "report.json"), `${JSON.stringify({ set: SET, generatedAt: new Date().toISOString(), dryRun, report, designNodeReport, cases: records }, null, 2)}\n`);
   const lines = [
     `# Benchmark v2${dryRun ? " (dry run, synthetic verdicts)" : ""}`,
     "",
@@ -101,11 +190,37 @@ function writeReport(records: CaseRecord[]) {
     "|---|---|---|---|",
     ...records.map((record) => `| ${record.caseId} | ${record.error ? "error" : record.harnessFailed ? "raw (harness failed)" : record.outcome} | ${record.confidence} | ${(record.error ?? (record.harnessFailed ? `Harness produced no screen: ${record.harnessFailed}` : record.rationale)).replace(/\|/g, "/").slice(0, 160)} |`),
     "",
+    ...(designNodeReport
+      ? [
+          "## Harness vs raw DesignNode",
+          "",
+          "The same model writing DesignNode from the same schema prompt, with no brief, taste compile, knobs, grammar or verify step. This pairing prices the harness; the gap between it and the headline prices the format.",
+          "",
+          `**Harnessed win rate vs raw DesignNode: ${pct(designNodeReport.overall.winRate)}** (95% CI ${pct(designNodeReport.overall.ci95[0])}–${pct(designNodeReport.overall.ci95[1])}), n = ${designNodeReport.overall.n}: ${designNodeReport.overall.harnessed} harnessed, ${designNodeReport.overall.raw} raw DesignNode, ${designNodeReport.overall.ties} ties. Swap-consistent: ${pct(designNodeReport.swapConsistency)}.`,
+          ...(records.some((record) => record.designnode?.rawFailed) ? ["", `Raw DesignNode produced no valid tree (counted as harness wins): ${records.filter((r) => r.designnode?.rawFailed).map((r) => r.caseId).join(", ")}.`] : []),
+          "",
+          "| Case | vs raw HTML | vs raw DesignNode | Note |",
+          "|---|---|---|---|",
+          ...records.map((record) => `| ${record.caseId} | ${record.error ? "error" : record.outcome} | ${record.designnode ? (record.designnode.error ? "error" : record.designnode.rawFailed ? "harnessed (raw failed)" : record.designnode.outcome) : "—"} | ${(record.designnode?.error ?? record.designnode?.rawFailed ?? record.designnode?.rationale ?? "").replace(/\|/g, "/").slice(0, 140)} |`),
+          "",
+        ]
+      : []),
     "Judge–human agreement is not yet established (docs/VERIFY.md); read these numbers next to the agreement report once pairs are labelled.",
   ];
   writeFileSync(path.join(outDir, "report.md"), `${lines.join("\n")}\n`);
   console.log(lines.slice(0, 4).join("\n"));
-  return report;
+  return { ...report, designNodeReport };
+}
+
+type AdminLogin = { email: string; password: string };
+
+/** Signs in as the admin and checks the benchmark routes answer: flag on, account an admin. */
+async function signInAsAdmin(session: QaSession, admin: AdminLogin): Promise<void> {
+  await signInWithPassword(session, admin.email, admin.password);
+  // Preflight: an empty body passes the flag and admin checks and stops at validation (400).
+  const preflight = await session.apiFetch("/api/benchmark/raw", { body: {} });
+  if (preflight.status === 404) throw new Error("benchmark routes are off: set STUDIO_OS_BENCHMARK_ROUTES=true on the test copy");
+  if (preflight.status === 401 || preflight.status === 403) throw new Error(`benchmark routes refused the account (${preflight.status}): sign in as an admin`);
 }
 
 /** The admin password is typed into this origin's login page: https:, or http: on this machine only. */
@@ -119,6 +234,8 @@ async function main() {
   if (dryRun) {
     const report = writeReport(syntheticResults());
     if (report.overall.n !== cases.length) throw new Error("dry run lost cases");
+    const written = readFileSync(path.join(outDir, "report.md"), "utf8");
+    if (!written.includes("## Harness vs raw DesignNode") || !/vs raw DesignNode: \d+%/.test(written)) throw new Error("dry run lost the raw-DesignNode pairing");
     console.log(`benchmark v2 dry run passed (${outDir})`);
     return;
   }
@@ -130,8 +247,14 @@ async function main() {
   const workers = Math.max(1, Math.min(3, Number(flag("workers") ?? 2)));
   // Every finished case is appended to records.jsonl, so a restarted run skips what is done.
   const journal = path.join(outDir, "records.jsonl");
+  if (redoDesignNode) {
+    const order = (id: string) => allCases.findIndex((c) => c.id === id);
+    writeReport((await redoDesignNodeArms(baseUrl, journal, { email: adminEmail, password: adminPassword })).sort((a, b) => order(a.caseId) - order(b.caseId)));
+    console.log(`results: ${outDir}`);
+    return;
+  }
   const done = existsSync(journal)
-    ? readFileSync(journal, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as CaseRecord).filter((record) => !record.error)
+    ? [...new Map(readFileSync(journal, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as CaseRecord).map((record) => [record.caseId, record])).values()].filter((record) => !record.error)
     : [];
   const records: CaseRecord[] = [...done];
   const queue = cases.filter((entry) => !done.some((record) => record.caseId === entry.id));
@@ -140,11 +263,7 @@ async function main() {
     Array.from({ length: workers }, async (_, worker) => {
       const session = await openPreview(baseUrl, path.join(outDir, `worker-${worker}`));
       try {
-        await signInWithPassword(session, adminEmail, adminPassword);
-        // Preflight: an empty body passes the flag and admin checks and stops at validation (400).
-        const preflight = await session.apiFetch("/api/benchmark/raw", { body: {} });
-        if (preflight.status === 404) throw new Error("benchmark routes are off: set STUDIO_OS_BENCHMARK_ROUTES=true on the test copy");
-        if (preflight.status === 401 || preflight.status === 403) throw new Error(`benchmark routes refused the account (${preflight.status}): sign in as an admin`);
+        await signInAsAdmin(session, { email: adminEmail, password: adminPassword });
         for (let entry = queue.shift(); entry; entry = queue.shift()) {
           console.log(`[${entry.id}] ${entry.category} …`);
           const record = await runCase(session, entry).catch((error) => ({ caseId: entry!.id, category: entry!.category, outcome: "tie" as const, confidence: 0, swapConsistent: false, prompt: entry!.prompt, rationale: "", error: String(error instanceof Error ? error.message : error).slice(0, 300), ms: 0 }));

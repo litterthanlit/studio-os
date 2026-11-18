@@ -1,0 +1,1911 @@
+{
+ "id": "frame-root",
+ "type": "frame",
+ "name": "Pricing Page Root",
+ "style": {
+  "display": "flex",
+  "flexDirection": "column",
+  "width": "fill",
+  "background": "#F5F3EE",
+  "foreground": "#1A1814",
+  "fontFamily": "Inter, sans-serif"
+ },
+ "children": [
+  {
+   "id": "frame-nav",
+   "type": "frame",
+   "name": "Navigation",
+   "style": {
+    "display": "flex",
+    "flexDirection": "row",
+    "alignItems": "center",
+    "justifyContent": "space-between",
+    "width": "fill",
+    "padding": {
+     "top": 20,
+     "right": 80,
+     "bottom": 20,
+     "left": 80
+    },
+    "background": "#F5F3EE",
+    "borderColor": "#E2DED6",
+    "borderWidth": 1
+   },
+   "responsiveOverrides": {
+    "mobile": {
+     "padding": {
+      "top": 16,
+      "right": 20,
+      "bottom": 16,
+      "left": 20
+     }
+    }
+   },
+   "children": [
+    {
+     "id": "text-logo",
+     "type": "text",
+     "name": "Logo",
+     "content": {
+      "text": "Pulsepoint"
+     },
+     "style": {
+      "fontFamily": "Georgia, serif",
+      "fontSize": 22,
+      "fontWeight": 700,
+      "letterSpacing": -0.02,
+      "foreground": "#1A1814"
+     }
+    },
+    {
+     "id": "frame-nav-links",
+     "type": "frame",
+     "name": "Nav Links",
+     "style": {
+      "display": "flex",
+      "flexDirection": "row",
+      "gap": 40,
+      "alignItems": "center"
+     },
+     "hidden": {
+      "mobile": true
+     },
+     "children": [
+      {
+       "id": "text-nav-docs",
+       "type": "text",
+       "name": "Nav Docs",
+       "content": {
+        "text": "Docs"
+       },
+       "style": {
+        "fontSize": 14,
+        "fontWeight": 500,
+        "foreground": "#6B6660"
+       }
+      },
+      {
+       "id": "text-nav-changelog",
+       "type": "text",
+       "name": "Nav Changelog",
+       "content": {
+        "text": "Changelog"
+       },
+       "style": {
+        "fontSize": 14,
+        "fontWeight": 500,
+        "foreground": "#6B6660"
+       }
+      },
+      {
+       "id": "text-nav-pricing",
+       "type": "text",
+       "name": "Nav Pricing",
+       "content": {
+        "text": "Pricing"
+       },
+       "style": {
+        "fontSize": 14,
+        "fontWeight": 700,
+        "foreground": "#1A1814"
+       }
+      }
+     ]
+    },
+    {
+     "id": "button-nav-cta",
+     "type": "button",
+     "name": "Nav CTA",
+     "content": {
+      "text": "Start free trial",
+      "href": "#"
+     },
+     "style": {
+      "background": "#1A1814",
+      "foreground": "#F5F3EE",
+      "fontSize": 13,
+      "fontWeight": 600,
+      "padding": {
+       "top": 10,
+       "right": 20,
+       "bottom": 10,
+       "left": 20
+      },
+      "borderRadius": 6
+     }
+    }
+   ]
+  },
+  {
+   "id": "frame-hero",
+   "type": "frame",
+   "name": "Hero",
+   "style": {
+    "display": "flex",
+    "flexDirection": "column",
+    "alignItems": "center",
+    "justifyContent": "center",
+    "width": "fill",
+    "height": 480,
+    "padding": {
+     "top": 80,
+     "right": 80,
+     "bottom": 80,
+     "left": 80
+    },
+    "background": "#1A1814",
+    "foreground": "#F5F3EE"
+   },
+   "responsiveOverrides": {
+    "mobile": {
+     "height": 400,
+     "padding": {
+      "top": 60,
+      "right": 24,
+      "bottom": 60,
+      "left": 24
+     }
+    }
+   },
+   "children": [
+    {
+     "id": "text-hero-kicker",
+     "type": "text",
+     "name": "Hero Kicker",
+     "content": {
+      "text": "TRANSPARENT PRICING"
+     },
+     "style": {
+      "fontSize": 11,
+      "fontWeight": 600,
+      "letterSpacing": 0.14,
+      "foreground": "#C4A96B",
+      "textAlign": "center",
+      "padding": {
+       "top": 0,
+       "right": 0,
+       "bottom": 16,
+       "left": 0
+      }
+     }
+    },
+    {
+     "id": "text-hero-headline",
+     "type": "text",
+     "name": "Hero Headline",
+     "content": {
+      "text": "Pay for what\nyour team actually uses."
+     },
+     "style": {
+      "fontFamily": "Georgia, serif",
+      "fontSize": 56,
+      "fontWeight": 700,
+      "lineHeight": 1.1,
+      "letterSpacing": -0.02,
+      "foreground": "#F5F3EE",
+      "textAlign": "center",
+      "maxWidth": 640
+     },
+     "responsiveOverrides": {
+      "mobile": {
+       "fontSize": 34,
+       "lineHeight": 1.15
+      }
+     }
+    },
+    {
+     "id": "text-hero-sub",
+     "type": "text",
+     "name": "Hero Subtext",
+     "content": {
+      "text": "Pulsepoint gives engineering teams real-time visibility into deployments, errors, and performance — without the enterprise bloat. No seats. No surprises."
+     },
+     "style": {
+      "fontSize": 17,
+      "fontWeight": 400,
+      "lineHeight": 1.6,
+      "foreground": "#A8A29A",
+      "textAlign": "center",
+      "maxWidth": 520,
+      "padding": {
+       "top": 20,
+       "right": 0,
+       "bottom": 0,
+       "left": 0
+      }
+     },
+     "responsiveOverrides": {
+      "mobile": {
+       "fontSize": 15
+      }
+     }
+    }
+   ]
+  },
+  {
+   "id": "frame-pricing",
+   "type": "frame",
+   "name": "Pricing Cards",
+   "style": {
+    "display": "flex",
+    "flexDirection": "column",
+    "width": "fill",
+    "padding": {
+     "top": 80,
+     "right": 80,
+     "bottom": 80,
+     "left": 80
+    },
+    "gap": 48,
+    "background": "#F5F3EE"
+   },
+   "responsiveOverrides": {
+    "mobile": {
+     "padding": {
+      "top": 48,
+      "right": 20,
+      "bottom": 48,
+      "left": 20
+     },
+     "gap": 32
+    }
+   },
+   "children": [
+    {
+     "id": "frame-pricing-header",
+     "type": "frame",
+     "name": "Pricing Header",
+     "style": {
+      "display": "flex",
+      "flexDirection": "column",
+      "alignItems": "center",
+      "gap": 12
+     },
+     "children": [
+      {
+       "id": "text-pricing-label",
+       "type": "text",
+       "name": "Pricing Label",
+       "content": {
+        "text": "CHOOSE YOUR PLAN"
+       },
+       "style": {
+        "fontSize": 11,
+        "fontWeight": 600,
+        "letterSpacing": 0.14,
+        "foreground": "#C4A96B",
+        "textAlign": "center"
+       }
+      },
+      {
+       "id": "text-pricing-title",
+       "type": "text",
+       "name": "Pricing Title",
+       "content": {
+        "text": "Simple, scalable pricing."
+       },
+       "style": {
+        "fontFamily": "Georgia, serif",
+        "fontSize": 38,
+        "fontWeight": 700,
+        "lineHeight": 1.15,
+        "letterSpacing": -0.02,
+        "foreground": "#1A1814",
+        "textAlign": "center"
+       },
+       "responsiveOverrides": {
+        "mobile": {
+         "fontSize": 28
+        }
+       }
+      }
+     ]
+    },
+    {
+     "id": "frame-cards-grid",
+     "type": "frame",
+     "name": "Cards Grid",
+     "style": {
+      "display": "grid",
+      "gridTemplate": "repeat(3, 1fr)",
+      "gap": 24,
+      "width": "fill"
+     },
+     "responsiveOverrides": {
+      "mobile": {
+       "gridTemplate": "repeat(1, 1fr)",
+       "gap": 20
+      }
+     },
+     "children": [
+      {
+       "id": "frame-card-hobby",
+       "type": "frame",
+       "name": "Hobby Plan Card",
+       "style": {
+        "display": "flex",
+        "flexDirection": "column",
+        "gap": 24,
+        "padding": {
+         "top": 36,
+         "right": 32,
+         "bottom": 36,
+         "left": 32
+        },
+        "background": "#FFFFFF",
+        "borderRadius": 10,
+        "borderColor": "#E2DED6",
+        "borderWidth": 1,
+        "effects": [
+         {
+          "id": "shadow-hobby",
+          "type": "dropShadow",
+          "enabled": true,
+          "x": 0,
+          "y": 2,
+          "blur": 12,
+          "spread": 0,
+          "color": "rgba(0,0,0,0.06)"
+         }
+        ]
+       },
+       "children": [
+        {
+         "id": "frame-hobby-top",
+         "type": "frame",
+         "name": "Hobby Top",
+         "style": {
+          "display": "flex",
+          "flexDirection": "column",
+          "gap": 8
+         },
+         "children": [
+          {
+           "id": "text-hobby-name",
+           "type": "text",
+           "name": "Plan Name",
+           "content": {
+            "text": "Hobby"
+           },
+           "style": {
+            "fontSize": 13,
+            "fontWeight": 600,
+            "letterSpacing": 0.08,
+            "foreground": "#6B6660"
+           }
+          },
+          {
+           "id": "text-hobby-price",
+           "type": "text",
+           "name": "Plan Price",
+           "content": {
+            "text": "$0"
+           },
+           "style": {
+            "fontFamily": "Georgia, serif",
+            "fontSize": 48,
+            "fontWeight": 700,
+            "lineHeight": 1,
+            "foreground": "#1A1814"
+           }
+          },
+          {
+           "id": "text-hobby-cadence",
+           "type": "text",
+           "name": "Plan Cadence",
+           "content": {
+            "text": "Free forever"
+           },
+           "style": {
+            "fontSize": 13,
+            "fontWeight": 400,
+            "foreground": "#6B6660"
+           }
+          }
+         ]
+        },
+        {
+         "id": "text-hobby-desc",
+         "type": "text",
+         "name": "Plan Description",
+         "content": {
+          "text": "For solo developers and side projects that need essential visibility without the commitment."
+         },
+         "style": {
+          "fontSize": 14,
+          "lineHeight": 1.6,
+          "foreground": "#6B6660"
+         }
+        },
+        {
+         "id": "divider-hobby",
+         "type": "divider",
+         "name": "Card Divider",
+         "style": {
+          "width": "fill",
+          "borderColor": "#E2DED6",
+          "borderWidth": 1
+         }
+        },
+        {
+         "id": "frame-hobby-features",
+         "type": "frame",
+         "name": "Hobby Features",
+         "style": {
+          "display": "flex",
+          "flexDirection": "column",
+          "gap": 12
+         },
+         "children": [
+          {
+           "id": "text-hf1",
+           "type": "text",
+           "name": "Feature 1",
+           "content": {
+            "text": "✓  Up to 3 projects"
+           },
+           "style": {
+            "fontSize": 14,
+            "foreground": "#1A1814",
+            "lineHeight": 1.5
+           }
+          },
+          {
+           "id": "text-hf2",
+           "type": "text",
+           "name": "Feature 2",
+           "content": {
+            "text": "✓  500K events / month"
+           },
+           "style": {
+            "fontSize": 14,
+            "foreground": "#1A1814",
+            "lineHeight": 1.5
+           }
+          },
+          {
+           "id": "text-hf3",
+           "type": "text",
+           "name": "Feature 3",
+           "content": {
+            "text": "✓  7-day data retention"
+           },
+           "style": {
+            "fontSize": 14,
+            "foreground": "#1A1814",
+            "lineHeight": 1.5
+           }
+          },
+          {
+           "id": "text-hf4",
+           "type": "text",
+           "name": "Feature 4",
+           "content": {
+            "text": "✓  Error tracking"
+           },
+           "style": {
+            "fontSize": 14,
+            "foreground": "#1A1814",
+            "lineHeight": 1.5
+           }
+          },
+          {
+           "id": "text-hf5",
+           "type": "text",
+           "name": "Feature 5",
+           "content": {
+            "text": "✗  Custom dashboards"
+           },
+           "style": {
+            "fontSize": 14,
+            "foreground": "#A8A29A",
+            "lineHeight": 1.5
+           }
+          },
+          {
+           "id": "text-hf6",
+           "type": "text",
+           "name": "Feature 6",
+           "content": {
+            "text": "✗  Alerting & on-call"
+           },
+           "style": {
+            "fontSize": 14,
+            "foreground": "#A8A29A",
+            "lineHeight": 1.5
+           }
+          }
+         ]
+        },
+        {
+         "id": "button-hobby-cta",
+         "type": "button",
+         "name": "Hobby CTA",
+         "content": {
+          "text": "Get started free",
+          "href": "#"
+         },
+         "style": {
+          "background": "#F5F3EE",
+          "foreground": "#1A1814",
+          "fontSize": 14,
+          "fontWeight": 600,
+          "padding": {
+           "top": 12,
+           "right": 24,
+           "bottom": 12,
+           "left": 24
+          },
+          "borderRadius": 6,
+          "borderColor": "#1A1814",
+          "borderWidth": 1,
+          "width": "fill",
+          "textAlign": "center"
+         }
+        }
+       ]
+      },
+      {
+       "id": "frame-card-pro",
+       "type": "frame",
+       "name": "Pro Plan Card",
+       "style": {
+        "display": "flex",
+        "flexDirection": "column",
+        "gap": 24,
+        "padding": {
+         "top": 36,
+         "right": 32,
+         "bottom": 36,
+         "left": 32
+        },
+        "background": "#1A1814",
+        "borderRadius": 10,
+        "effects": [
+         {
+          "id": "shadow-pro",
+          "type": "dropShadow",
+          "enabled": true,
+          "x": 0,
+          "y": 8,
+          "blur": 32,
+          "spread": 0,
+          "color": "rgba(0,0,0,0.22)"
+         }
+        ]
+       },
+       "children": [
+        {
+         "id": "frame-pro-badge-row",
+         "type": "frame",
+         "name": "Pro Badge Row",
+         "style": {
+          "display": "flex",
+          "flexDirection": "row",
+          "justifyContent": "space-between",
+          "alignItems": "center"
+         },
+         "children": [
+          {
+           "id": "text-pro-name",
+           "type": "text",
+           "name": "Plan Name",
+           "content": {
+            "text": "Pro"
+           },
+           "style": {
+            "fontSize": 13,
+            "fontWeight": 600,
+            "letterSpacing": 0.08,
+            "foreground": "#C4A96B"
+           }
+          },
+          {
+           "id": "frame-popular-badge",
+           "type": "frame",
+           "name": "Popular Badge",
+           "style": {
+            "padding": {
+             "top": 4,
+             "right": 10,
+             "bottom": 4,
+             "left": 10
+            },
+            "background": "#C4A96B",
+            "borderRadius": 20
+           },
+           "children": [
+            {
+             "id": "text-popular",
+             "type": "text",
+             "name": "Popular Label",
+             "content": {
+              "text": "Most popular"
+             },
+             "style": {
+              "fontSize": 11,
+              "fontWeight": 700,
+              "foreground": "#1A1814",
+              "letterSpacing": 0.04
+             }
+            }
+           ]
+          }
+         ]
+        },
+        {
+         "id": "frame-pro-price",
+         "type": "frame",
+         "name": "Pro Price",
+         "style": {
+          "display": "flex",
+          "flexDirection": "column",
+          "gap": 4
+         },
+         "children": [
+          {
+           "id": "text-pro-price",
+           "type": "text",
+           "name": "Plan Price",
+           "content": {
+            "text": "$49"
+           },
+           "style": {
+            "fontFamily": "Georgia, serif",
+            "fontSize": 48,
+            "fontWeight": 700,
+            "lineHeight": 1,
+            "foreground": "#F5F3EE"
+           }
+          },
+          {
+           "id": "text-pro-cadence",
+           "type": "text",
+           "name": "Plan Cadence",
+           "content": {
+            "text": "per month, billed annually"
+           },
+           "style": {
+            "fontSize": 13,
+            "fontWeight": 400,
+            "foreground": "#A8A29A"
+           }
+          }
+         ]
+        },
+        {
+         "id": "text-pro-desc",
+         "type": "text",
+         "name": "Plan Description",
+         "content": {
+          "text": "For growing teams that need deeper insights, custom alerting, and longer data history."
+         },
+         "style": {
+          "fontSize": 14,
+          "lineHeight": 1.6,
+          "foreground": "#A8A29A"
+         }
+        },
+        {
+         "id": "divider-pro",
+         "type": "divider",
+         "name": "Card Divider",
+         "style": {
+          "width": "fill",
+          "borderColor": "#2E2B26",
+          "borderWidth": 1
+         }
+        },
+        {
+         "id": "frame-pro-features",
+         "type": "frame",
+         "name": "Pro Features",
+         "style": {
+          "display": "flex",
+          "flexDirection": "column",
+          "gap": 12
+         },
+         "children": [
+          {
+           "id": "text-pf1",
+           "type": "text",
+           "name": "Feature 1",
+           "content": {
+            "text": "✓  Unlimited projects"
+           },
+           "style": {
+            "fontSize": 14,
+            "foreground": "#F5F3EE",
+            "lineHeight": 1.5
+           }
+          },
+          {
+           "id": "text-pf2",
+           "type": "text",
+           "name": "Feature 2",
+           "content": {
+            "text": "✓  10M events / month"
+           },
+           "style": {
+            "fontSize": 14,
+            "foreground": "#F5F3EE",
+            "lineHeight": 1.5
+           }
+          },
+          {
+           "id": "text-pf3",
+           "type": "text",
+           "name": "Feature 3",
+           "content": {
+            "text": "✓  90-day data retention"
+           },
+           "style": {
+            "fontSize": 14,
+            "foreground": "#F5F3EE",
+            "lineHeight": 1.5
+           }
+          },
+          {
+           "id": "text-pf4",
+           "type": "text",
+           "name": "Feature 4",
+           "content": {
+            "text": "✓  Error tracking + stack traces"
+           },
+           "style": {
+            "fontSize": 14,
+            "foreground": "#F5F3EE",
+            "lineHeight": 1.5
+           }
+          },
+          {
+           "id": "text-pf5",
+           "type": "text",
+           "name": "Feature 5",
+           "content": {
+            "text": "✓  Custom dashboards"
+           },
+           "style": {
+            "fontSize": 14,
+            "foreground": "#F5F3EE",
+            "lineHeight": 1.5
+           }
+          },
+          {
+           "id": "text-pf6",
+           "type": "text",
+           "name": "Feature 6",
+           "content": {
+            "text": "✓  Slack & PagerDuty alerts"
+           },
+           "style": {
+            "fontSize": 14,
+            "foreground": "#F5F3EE",
+            "lineHeight": 1.5
+           }
+          }
+         ]
+        },
+        {
+         "id": "button-pro-cta",
+         "type": "button",
+         "name": "Pro CTA",
+         "content": {
+          "text": "Start 14-day trial",
+          "href": "#"
+         },
+         "style": {
+          "background": "#C4A96B",
+          "foreground": "#1A1814",
+          "fontSize": 14,
+          "fontWeight": 700,
+          "padding": {
+           "top": 12,
+           "right": 24,
+           "bottom": 12,
+           "left": 24
+          },
+          "borderRadius": 6,
+          "width": "fill",
+          "textAlign": "center"
+         }
+        }
+       ]
+      },
+      {
+       "id": "frame-card-enterprise",
+       "type": "frame",
+       "name": "Enterprise Plan Card",
+       "style": {
+        "display": "flex",
+        "flexDirection": "column",
+        "gap": 24,
+        "padding": {
+         "top": 36,
+         "right": 32,
+         "bottom": 36,
+         "left": 32
+        },
+        "background": "#FFFFFF",
+        "borderRadius": 10,
+        "borderColor": "#E2DED6",
+        "borderWidth": 1,
+        "effects": [
+         {
+          "id": "shadow-enterprise",
+          "type": "dropShadow",
+          "enabled": true,
+          "x": 0,
+          "y": 2,
+          "blur": 12,
+          "spread": 0,
+          "color": "rgba(0,0,0,0.06)"
+         }
+        ]
+       },
+       "children": [
+        {
+         "id": "frame-enterprise-top",
+         "type": "frame",
+         "name": "Enterprise Top",
+         "style": {
+          "display": "flex",
+          "flexDirection": "column",
+          "gap": 8
+         },
+         "children": [
+          {
+           "id": "text-enterprise-name",
+           "type": "text",
+           "name": "Plan Name",
+           "content": {
+            "text": "Enterprise"
+           },
+           "style": {
+            "fontSize": 13,
+            "fontWeight": 600,
+            "letterSpacing": 0.08,
+            "foreground": "#6B6660"
+           }
+          },
+          {
+           "id": "text-enterprise-price",
+           "type": "text",
+           "name": "Plan Price",
+           "content": {
+            "text": "Custom"
+           },
+           "style": {
+            "fontFamily": "Georgia, serif",
+            "fontSize": 48,
+            "fontWeight": 700,
+            "lineHeight": 1,
+            "foreground": "#1A1814"
+           }
+          },
+          {
+           "id": "text-enterprise-cadence",
+           "type": "text",
+           "name": "Plan Cadence",
+           "content": {
+            "text": "Volume pricing, annual contract"
+           },
+           "style": {
+            "fontSize": 13,
+            "fontWeight": 400,
+            "foreground": "#6B6660"
+           }
+          }
+         ]
+        },
+        {
+         "id": "text-enterprise-desc",
+         "type": "text",
+         "name": "Plan Description",
+         "content": {
+          "text": "For large engineering orgs that need SLAs, SSO, audit logs, and dedicated support."
+         },
+         "style": {
+          "fontSize": 14,
+          "lineHeight": 1.6,
+          "foreground": "#6B6660"
+         }
+        },
+        {
+         "id": "divider-enterprise",
+         "type": "divider",
+         "name": "Card Divider",
+         "style": {
+          "width": "fill",
+          "borderColor": "#E2DED6",
+          "borderWidth": 1
+         }
+        },
+        {
+         "id": "frame-enterprise-features",
+         "type": "frame",
+         "name": "Enterprise Features",
+         "style": {
+          "display": "flex",
+          "flexDirection": "column",
+          "gap": 12
+         },
+         "children": [
+          {
+           "id": "text-ef1",
+           "type": "text",
+           "name": "Feature 1",
+           "content": {
+            "text": "✓  Everything in Pro"
+           },
+           "style": {
+            "fontSize": 14,
+            "foreground": "#1A1814",
+            "lineHeight": 1.5
+           }
+          },
+          {
+           "id": "text-ef2",
+           "type": "text",
+           "name": "Feature 2",
+           "content": {
+            "text": "✓  Unlimited events"
+           },
+           "style": {
+            "fontSize": 14,
+            "foreground": "#1A1814",
+            "lineHeight": 1.5
+           }
+          },
+          {
+           "id": "text-ef3",
+           "type": "text",
+           "name": "Feature 3",
+           "content": {
+            "text": "✓  1-year data retention"
+           },
+           "style": {
+            "fontSize": 14,
+            "foreground": "#1A1814",
+            "lineHeight": 1.5
+           }
+          },
+          {
+           "id": "text-ef4",
+           "type": "text",
+           "name": "Feature 4",
+           "content": {
+            "text": "✓  SSO & SAML"
+           },
+           "style": {
+            "fontSize": 14,
+            "foreground": "#1A1814",
+            "lineHeight": 1.5
+           }
+          },
+          {
+           "id": "text-ef5",
+           "type": "text",
+           "name": "Feature 5",
+           "content": {
+            "text": "✓  Audit logs & compliance"
+           },
+           "style": {
+            "fontSize": 14,
+            "foreground": "#1A1814",
+            "lineHeight": 1.5
+           }
+          },
+          {
+           "id": "text-ef6",
+           "type": "text",
+           "name": "Feature 6",
+           "content": {
+            "text": "✓  Dedicated SRE support"
+           },
+           "style": {
+            "fontSize": 14,
+            "foreground": "#1A1814",
+            "lineHeight": 1.5
+           }
+          }
+         ]
+        },
+        {
+         "id": "button-enterprise-cta",
+         "type": "button",
+         "name": "Enterprise CTA",
+         "content": {
+          "text": "Talk to sales",
+          "href": "#"
+         },
+         "style": {
+          "background": "#F5F3EE",
+          "foreground": "#1A1814",
+          "fontSize": 14,
+          "fontWeight": 600,
+          "padding": {
+           "top": 12,
+           "right": 24,
+           "bottom": 12,
+           "left": 24
+          },
+          "borderRadius": 6,
+          "borderColor": "#1A1814",
+          "borderWidth": 1,
+          "width": "fill",
+          "textAlign": "center"
+         }
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "frame-comparison",
+   "type": "frame",
+   "name": "Feature Comparison",
+   "style": {
+    "display": "flex",
+    "flexDirection": "column",
+    "width": "fill",
+    "padding": {
+     "top": 80,
+     "right": 80,
+     "bottom": 80,
+     "left": 80
+    },
+    "gap": 40,
+    "background": "#FFFFFF"
+   },
+   "responsiveOverrides": {
+    "mobile": {
+     "padding": {
+      "top": 48,
+      "right": 20,
+      "bottom": 48,
+      "left": 20
+     },
+     "gap": 28
+    }
+   },
+   "children": [
+    {
+     "id": "frame-comparison-header",
+     "type": "frame",
+     "name": "Comparison Header",
+     "style": {
+      "display": "flex",
+      "flexDirection": "column",
+      "gap": 10
+     },
+     "children": [
+      {
+       "id": "text-comparison-kicker",
+       "type": "text",
+       "name": "Comparison Kicker",
+       "content": {
+        "text": "FULL BREAKDOWN"
+       },
+       "style": {
+        "fontSize": 11,
+        "fontWeight": 600,
+        "letterSpacing": 0.14,
+        "foreground": "#C4A96B"
+       }
+      },
+      {
+       "id": "text-comparison-title",
+       "type": "text",
+       "name": "Comparison Title",
+       "content": {
+        "text": "Compare every feature."
+       },
+       "style": {
+        "fontFamily": "Georgia, serif",
+        "fontSize": 34,
+        "fontWeight": 700,
+        "lineHeight": 1.15,
+        "letterSpacing": -0.02,
+        "foreground": "#1A1814"
+       },
+       "responsiveOverrides": {
+        "mobile": {
+         "fontSize": 26
+        }
+       }
+      }
+     ]
+    },
+    {
+     "id": "frame-table",
+     "type": "frame",
+     "name": "Comparison Table",
+     "style": {
+      "display": "flex",
+      "flexDirection": "column",
+      "width": "fill",
+      "borderRadius": 8,
+      "borderColor": "#E2DED6",
+      "borderWidth": 1,
+      "overflow": "hidden"
+     },
+     "children": [
+      {
+       "id": "frame-table-header",
+       "type": "frame",
+       "name": "Table Header Row",
+       "style": {
+        "display": "grid",
+        "gridTemplate": "2fr 1fr 1fr 1fr",
+        "width": "fill",
+        "padding": {
+         "top": 16,
+         "right": 24,
+         "bottom": 16,
+         "left": 24
+        },
+        "background": "#F5F3EE",
+        "borderColor": "#E2DED6",
+        "borderWidth": 1
+       },
+       "children": [
+        {
+         "id": "text-th-feature",
+         "type": "text",
+         "name": "Feature Col",
+         "content": {
+          "text": "Feature"
+         },
+         "style": {
+          "fontSize": 12,
+          "fontWeight": 700,
+          "letterSpacing": 0.08,
+          "foreground": "#6B6660"
+         }
+        },
+        {
+         "id": "text-th-hobby",
+         "type": "text",
+         "name": "Hobby Col",
+         "content": {
+          "text": "Hobby"
+         },
+         "style": {
+          "fontSize": 12,
+          "fontWeight": 700,
+          "letterSpacing": 0.08,
+          "foreground": "#6B6660",
+          "textAlign": "center"
+         }
+        },
+        {
+         "id": "text-th-pro",
+         "type": "text",
+         "name": "Pro Col",
+         "content": {
+          "text": "Pro"
+         },
+         "style": {
+          "fontSize": 12,
+          "fontWeight": 700,
+          "letterSpacing": 0.08,
+          "foreground": "#C4A96B",
+          "textAlign": "center"
+         }
+        },
+        {
+         "id": "text-th-enterprise",
+         "type": "text",
+         "name": "Enterprise Col",
+         "content": {
+          "text": "Enterprise"
+         },
+         "style": {
+          "fontSize": 12,
+          "fontWeight": 700,
+          "letterSpacing": 0.08,
+          "foreground": "#6B6660",
+          "textAlign": "center"
+         }
+        }
+       ]
+      },
+      {
+       "id": "frame-row-1",
+       "type": "frame",
+       "name": "Row Projects",
+       "style": {
+        "display": "grid",
+        "gridTemplate": "2fr 1fr 1fr 1fr",
+        "width": "fill",
+        "padding": {
+         "top": 16,
+         "right": 24,
+         "bottom": 16,
+         "left": 24
+        },
+        "borderColor": "#E2DED6",
+        "borderWidth": 1
+       },
+       "children": [
+        {
+         "id": "text-r1-label",
+         "type": "text",
+         "name": "Row Label",
+         "content": {
+          "text": "Projects"
+         },
+         "style": {
+          "fontSize": 14,
+          "foreground": "#1A1814"
+         }
+        },
+        {
+         "id": "text-r1-h",
+         "type": "text",
+         "name": "Hobby Val",
+         "content": {
+          "text": "3"
+         },
+         "style": {
+          "fontSize": 14,
+          "foreground": "#6B6660",
+          "textAlign": "center"
+         }
+        },
+        {
+         "id": "text-r1-p",
+         "type": "text",
+         "name": "Pro Val",
+         "content": {
+          "text": "Unlimited"
+         },
+         "style": {
+          "fontSize": 14,
+          "foreground": "#1A1814",
+          "fontWeight": 600,
+          "textAlign": "center"
+         }
+        },
+        {
+         "id": "text-r1-e",
+         "type": "text",
+         "name": "Enterprise Val",
+         "content": {
+          "text": "Unlimited"
+         },
+         "style": {
+          "fontSize": 14,
+          "foreground": "#1A1814",
+          "textAlign": "center"
+         }
+        }
+       ]
+      },
+      {
+       "id": "frame-row-2",
+       "type": "frame",
+       "name": "Row Events",
+       "style": {
+        "display": "grid",
+        "gridTemplate": "2fr 1fr 1fr 1fr",
+        "width": "fill",
+        "padding": {
+         "top": 16,
+         "right": 24,
+         "bottom": 16,
+         "left": 24
+        },
+        "background": "#FAFAF8",
+        "borderColor": "#E2DED6",
+        "borderWidth": 1
+       },
+       "children": [
+        {
+         "id": "text-r2-label",
+         "type": "text",
+         "name": "Row Label",
+         "content": {
+          "text": "Events / month"
+         },
+         "style": {
+          "fontSize": 14,
+          "foreground": "#1A1814"
+         }
+        },
+        {
+         "id": "text-r2-h",
+         "type": "text",
+         "name": "Hobby Val",
+         "content": {
+          "text": "500K"
+         },
+         "style": {
+          "fontSize": 14,
+          "foreground": "#6B6660",
+          "textAlign": "center"
+         }
+        },
+        {
+         "id": "text-r2-p",
+         "type": "text",
+         "name": "Pro Val",
+         "content": {
+          "text": "10M"
+         },
+         "style": {
+          "fontSize": 14,
+          "foreground": "#1A1814",
+          "fontWeight": 600,
+          "textAlign": "center"
+         }
+        },
+        {
+         "id": "text-r2-e",
+         "type": "text",
+         "name": "Enterprise Val",
+         "content": {
+          "text": "Unlimited"
+         },
+         "style": {
+          "fontSize": 14,
+          "foreground": "#1A1814",
+          "textAlign": "center"
+         }
+        }
+       ]
+      },
+      {
+       "id": "frame-row-3",
+       "type": "frame",
+       "name": "Row Retention",
+       "style": {
+        "display": "grid",
+        "gridTemplate": "2fr 1fr 1fr 1fr",
+        "width": "fill",
+        "padding": {
+         "top": 16,
+         "right": 24,
+         "bottom": 16,
+         "left": 24
+        },
+        "borderColor": "#E2DED6",
+        "borderWidth": 1
+       },
+       "children": [
+        {
+         "id": "text-r3-label",
+         "type": "text",
+         "name": "Row Label",
+         "content": {
+          "text": "Data retention"
+         },
+         "style": {
+          "fontSize": 14,
+          "foreground": "#1A1814"
+         }
+        },
+        {
+         "id": "text-r3-h",
+         "type": "text",
+         "name": "Hobby Val",
+         "content": {
+          "text": "7 days"
+         },
+         "style": {
+          "fontSize": 14,
+          "foreground": "#6B6660",
+          "textAlign": "center"
+         }
+        },
+        {
+         "id": "text-r3-p",
+         "type": "text",
+         "name": "Pro Val",
+         "content": {
+          "text": "90 days"
+         },
+         "style": {
+          "fontSize": 14,
+          "foreground": "#1A1814",
+          "fontWeight": 600,
+          "textAlign": "center"
+         }
+        },
+        {
+         "id": "text-r3-e",
+         "type": "text",
+         "name": "Enterprise Val",
+         "content": {
+          "text": "1 year"
+         },
+         "style": {
+          "fontSize": 14,
+          "foreground": "#1A1814",
+          "textAlign": "center"
+         }
+        }
+       ]
+      },
+      {
+       "id": "frame-row-4",
+       "type": "frame",
+       "name": "Row Dashboards",
+       "style": {
+        "display": "grid",
+        "gridTemplate": "2fr 1fr 1fr 1fr",
+        "width": "fill",
+        "padding": {
+         "top": 16,
+         "right": 24,
+         "bottom": 16,
+         "left": 24
+        },
+        "background": "#FAFAF8",
+        "borderColor": "#E2DED6",
+        "borderWidth": 1
+       },
+       "children": [
+        {
+         "id": "text-r4-label",
+         "type": "text",
+         "name": "Row Label",
+         "content": {
+          "text": "Custom dashboards"
+         },
+         "style": {
+          "fontSize": 14,
+          "foreground": "#1A1814"
+         }
+        },
+        {
+         "id": "text-r4-h",
+         "type": "text",
+         "name": "Hobby Val",
+         "content": {
+          "text": "—"
+         },
+         "style": {
+          "fontSize": 14,
+          "foreground": "#A8A29A",
+          "textAlign": "center"
+         }
+        },
+        {
+         "id": "text-r4-p",
+         "type": "text",
+         "name": "Pro Val",
+         "content": {
+          "text": "✓"
+         },
+         "style": {
+          "fontSize": 14,
+          "foreground": "#1A1814",
+          "fontWeight": 700,
+          "textAlign": "center"
+         }
+        },
+        {
+         "id": "text-r4-e",
+         "type": "text",
+         "name": "Enterprise Val",
+         "content": {
+          "text": "✓"
+         },
+         "style": {
+          "fontSize": 14,
+          "foreground": "#1A1814",
+          "textAlign": "center"
+         }
+        }
+       ]
+      },
+      {
+       "id": "frame-row-5",
+       "type": "frame",
+       "name": "Row Alerts",
+       "style": {
+        "display": "grid",
+        "gridTemplate": "2fr 1fr 1fr 1fr",
+        "width": "fill",
+        "padding": {
+         "top": 16,
+         "right": 24,
+         "bottom": 16,
+         "left": 24
+        },
+        "borderColor": "#E2DED6",
+        "borderWidth": 1
+       },
+       "children": [
+        {
+         "id": "text-r5-label",
+         "type": "text",
+         "name": "Row Label",
+         "content": {
+          "text": "Alerting & on-call"
+         },
+         "style": {
+          "fontSize": 14,
+          "foreground": "#1A1814"
+         }
+        },
+        {
+         "id": "text-r5-h",
+         "type": "text",
+         "name": "Hobby Val",
+         "content": {
+          "text": "—"
+         },
+         "style": {
+          "fontSize": 14,
+          "foreground": "#A8A29A",
+          "textAlign": "center"
+         }
+        },
+        {
+         "id": "text-r5-p",
+         "type": "text",
+         "name": "Pro Val",
+         "content": {
+          "text": "✓"
+         },
+         "style": {
+          "fontSize": 14,
+          "foreground": "#1A1814",
+          "fontWeight": 700,
+          "textAlign": "center"
+         }
+        },
+        {
+         "id": "text-r5-e",
+         "type": "text",
+         "name": "Enterprise Val",
+         "content": {
+          "text": "✓"
+         },
+         "style": {
+          "fontSize": 14,
+          "foreground": "#1A1814",
+          "textAlign": "center"
+         }
+        }
+       ]
+      },
+      {
+       "id": "frame-row-6",
+       "type": "frame",
+       "name": "Row SSO",
+       "style": {
+        "display": "grid",
+        "gridTemplate": "2fr 1fr 1fr 1fr",
+        "width": "fill",
+        "padding": {
+         "top": 16,
+         "right": 24,
+         "bottom": 16,
+         "left": 24
+        },
+        "background": "#FAFAF8",
+        "borderColor": "#E2DED6",
+        "borderWidth": 1
+       },
+       "children": [
+        {
+         "id": "text-r6-label",
+         "type": "text",
+         "name": "Row Label",
+         "content": {
+          "text": "SSO / SAML"
+         },
+         "style": {
+          "fontSize": 14,
+          "foreground": "#1A1814"
+         }
+        },
+        {
+         "id": "text-r6-h",
+         "type": "text",
+         "name": "Hobby Val",
+         "content": {
+          "text": "—"
+         },
+         "style": {
+          "fontSize": 14,
+          "foreground": "#A8A29A",
+          "textAlign": "center"
+         }
+        },
+        {
+         "id": "text-r6-p",
+         "type": "text",
+         "name": "Pro Val",
+         "content": {
+          "text": "—"
+         },
+         "style": {
+          "fontSize": 14,
+          "foreground": "#A8A29A",
+          "textAlign": "center"
+         }
+        },
+        {
+         "id": "text-r6-e",
+         "type": "text",
+         "name": "Enterprise Val",
+         "content": {
+          "text": "✓"
+         },
+         "style": {
+          "fontSize": 14,
+          "foreground": "#1A1814",
+          "textAlign": "center"
+         }
+        }
+       ]
+      },
+      {
+       "id": "frame-row-7",
+       "type": "frame",
+       "name": "Row Audit",
+       "style": {
+        "display": "grid",
+        "gridTemplate": "2fr 1fr 1fr 1fr",
+        "width": "fill",
+        "padding": {
+         "top": 16,
+         "right": 24,
+         "bottom": 16,
+         "left": 24
+        },
+        "borderColor": "#E2DED6",
+        "borderWidth": 1
+       },
+       "children": [
+        {
+         "id": "text-r7-label",
+         "type": "text",
+         "name": "Row Label",
+         "content": {
+          "text": "Audit logs"
+         },
+         "style": {
+          "fontSize": 14,
+          "foreground": "#1A1814"
+         }
+        },
+        {
+         "id": "text-r7-h",
+         "type": "text",
+         "name": "Hobby Val",
+         "content": {
+          "text": "—"
+         },
+         "style": {
+          "fontSize": 14,
+          "foreground": "#A8A29A",
+          "textAlign": "center"
+         }
+        },
+        {
+         "id": "text-r7-p",
+         "type": "text",
+         "name": "Pro Val",
+         "content": {
+          "text": "—"
+         },
+         "style": {
+          "fontSize": 14,
+          "foreground": "#A8A29A",
+          "textAlign": "center"
+         }
+        },
+        {
+         "id": "text-r7-e",
+         "type": "text",
+         "name": "Enterprise Val",
+         "content": {
+          "text": "✓"
+         },
+         "style": {
+          "fontSize": 14,
+          "foreground": "#1A1814",
+          "textAlign": "center"
+         }
+        }
+       ]
+      },
+      {
+       "id": "frame-row-8",
+       "type": "frame",
+       "name": "Row Support",
+       "style": {
+        "display": "grid",
+        "gridTemplate": "2fr 1fr 1fr 1fr",
+        "width": "fill",
+        "padding": {
+         "top": 16,
+         "right": 24,
+         "bottom": 16,
+         "left": 24
+        },
+        "background": "#FAFAF8"
+       },
+       "children": [
+        {
+         "id": "text-r8-label",
+         "type": "text",
+         "name": "Row Label",
+         "content": {
+          "text": "Support"
+         },
+         "style": {
+          "fontSize": 14,
+          "foreground": "#1A1814"
+         }
+        },
+        {
+         "id": "text-r8-h",
+         "type": "text",
+         "name": "Hobby Val",
+         "content": {
+          "text": "Community"
+         },
+         "style": {
+          "fontSize": 14,
+          "foreground": "#6B6660",
+          "textAlign": "center"
+         }
+        },
+        {
+         "id": "text-r8-p",
+         "type": "text",
+         "name": "Pro Val",
+         "content": {
+          "text": "Email"
+         },
+         "style": {
+          "fontSize": 14,
+          "foreground": "#1A1814",
+          "fontWeight": 600,
+          "textAlign": "center"
+         }
+        },
+        {
+         "id": "text-r8-e",
+         "type": "text",
+         "name": "Enterprise Val",
+         "content": {
+          "text": "Dedicated SRE"
+         },
+         "style": {
+          "fontSize": 14,
+          "foreground": "#1A1814",
+          "textAlign": "center"
+         }
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "frame-pullquote",
+   "type": "frame",
+   "name": "Social Proof Pullquote",
+   "style": {
+    "display": "flex",
+    "flexDirection": "column",
+    "alignItems": "center",
+    "justifyContent": "center",
+    "width": "fill",
+    "height": 320,
+    "padding": {
+     "top": 64,
+     "right": 120,
+     "bottom": 64,
+     "left": 120
+    },
+    "background": "#2B2620",
+    "foreground": "#F5F3EE"
+   },
+   "responsiveOverrides": {
+    "mobile": {
+     "height": 280,
+     "padding": {
+      "top": 48,
+      "right": 24,
+      "bottom": 48,
+      "left": 24
+     }
+    }
+   },
+   "children": [
+    {
+     "id": "text-quote-mark",
+     "type": "text",
+     "name": "Quote Mark",
+     "content": {
+      "text": "“"
+     },
+     "style": {
+      "fontFamily": "Georgia, serif",
+      "fontSize": 72,
+      "fontWeight": 700,
+      "lineHeight": 0.6,
+      "foreground": "#C4A96B",
+      "textAlign": "center"
+     }
+    },
+    {
+     "id": "text-quote-body",
+     "type": "text",
+     "name": "Quote Body",
+     "content": {
+      "text": "We cut our mean time to resolution by 40% in the first month. Pulsepoint just shows you what's broken and why — no configuration ceremony required."
+     },
+     "style": {
+      "fontFamily": "Georgia, serif",
+      "fontSize": 22,
+      "fontWeight": 400,
+      "fontStyle": "italic",
+      "lineHeight": 1.55,
+      "foreground": "#F5F3EE",
+      "textAlign": "center",
+      "maxWidth": 680,
+      "padding": {
+       "top": 16,
+       "right": 0,
+       "bottom": 20,
+       "left": 0
+      }
+     },
+     "responsiveOverrides": {
+      "mobile": {
+       "fontSize": 17
+      }
+     }
+    },
+    {
+     "id": "text-quote-attribution",
+     "type": "text",
+     "name": "Quote Attribution",
+     "content": {
+      "text": "Priya Nair — Staff Engineer, Meridian Labs"
+     },
+     "style": {
+      "fontSize": 13,
+      "fontWeight": 500,
+      "letterSpacing": 0.06,
+      "foreground": "#A8A29A",
+      "textAlign": "center"
+     }
+    }
+   ]
+  }
+ ]
+}

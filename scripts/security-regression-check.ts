@@ -220,6 +220,52 @@ const checks: Array<[string, () => void]> = [
       assert.match(input, /!isBenchmarkSlug\(set\) \|\| !isBenchmarkSlug\(caseId\)/);
     },
   ],
+  [
+    "benchmark raw route accepts only mode html or designnode",
+    () => {
+      const src = source("app/api/benchmark/raw/route.ts");
+      const gateAt = src.indexOf("await guardBenchmarkRoute(req)");
+      const modeAt = src.indexOf("const mode = parseRawMode(guarded.body.mode);");
+      assert.ok(modeAt > gateAt && gateAt > 0, "mode is parsed after the gate");
+      assert.match(src, /const mode = parseRawMode\(guarded\.body\.mode\);\s*if \(!mode\) return NextResponse\.json\([^;]*\{ status: 400 \}\);/);
+      // Branches read the parsed mode, never the body's.
+      assert.doesNotMatch(src, /body\.mode\s*[!=]==/);
+      assert.ok(src.indexOf('if (mode === "designnode")') > modeAt, "the designnode branch follows the check");
+      for (const later of ["keepAliveJson(", "tracedCompletion(", "callModel("]) assert.ok(src.indexOf(later) > modeAt, `${later} runs after the mode check`);
+      const lib = source("lib/benchmark/raw-designnode.ts");
+      assert.match(lib, /if \(value === undefined\) return "html";\s*return value === "html" \|\| value === "designnode" \? value : null;/);
+    },
+  ],
+  [
+    "benchmark judge renders and stores only a validated, sanitized rawTree",
+    () => {
+      const src = source("app/api/benchmark/judge/route.ts");
+      // The caller's tree is never read from the body: the raw arm comes from parseJudgeInput.
+      assert.doesNotMatch(src, /\.rawTree\b|\["rawTree"\]|\{[^}]*\brawTree\b[^}]*\}\s*=\s*(body|guarded)/);
+      assert.match(src, /const rawArm = input\.raw;/);
+      assert.match(src, /renderDesignTree\(rawArm\.tree,/);
+      const input = source("lib/benchmark/judge-input.ts");
+      assert.match(
+        input,
+        /export function prepareCallerTree\(raw: unknown\)[^\n]*\{\n\s*const validated = validateAndNormalizeDesignTree\(structuredClone\(raw\)\);\s*if \(!validated\.ok\) return validated;\s*return \{ ok: true, tree: sanitizeTreeStyles\(validated\.tree\) \};\s*\}/,
+      );
+      assert.match(input, /const prepared = prepareCallerTree\(record\.rawTree\);/);
+      assert.match(input, /return \{ ok: true, arm: \{ pairing, tree: prepared\.tree \} \};/);
+      // record.rawTree goes nowhere else but the shape, size and preparation checks.
+      const uses = input.match(/record\.rawTree\b[^\n]*/g) ?? [];
+      assert.deepEqual(
+        uses.map((line) => line.replace(/\s+/g, " ")),
+        [
+          "record.rawTree !== undefined;",
+          "record.rawTree)) return { ok: false, error: \"rawTree must be a JSON object\" };",
+          "record.rawTree)).length > RAW_TREE_MAX_BYTES) {",
+          "record.rawTree);",
+        ],
+        "record.rawTree: presence, shape, size, prepareCallerTree only",
+      );
+      assert.match(input, /RAW_TREE_MAX_BYTES = 512 \* 1024;/);
+    },
+  ],
 ];
 
 for (const [name, check] of checks) {

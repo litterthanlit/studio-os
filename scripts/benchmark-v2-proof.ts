@@ -6,7 +6,7 @@
  */
 import assert from "node:assert/strict";
 import { extractHtmlDocument, stripScripts } from "../lib/benchmark/raw-html";
-import { parseJudgeInput } from "../lib/benchmark/judge-input";
+import { pairIdForPairing, parseJudgeInput, prepareCallerTree, RAW_TREE_MAX_BYTES } from "../lib/benchmark/judge-input";
 import {
   benchmarkGateDecision,
   benchmarkPairId,
@@ -18,7 +18,10 @@ import {
 } from "../lib/benchmark/route-gate";
 import { v2Report, winRate, type V2CaseResult } from "../lib/benchmark/v2-stats";
 import { readFileSync } from "node:fs";
-import { HARNESS_ONLY_SECTIONS, parseRawDesignNodeAnswer, rawDesignNodePrompt } from "../lib/benchmark/raw-designnode";
+import { HARNESS_ONLY_SECTIONS, parseRawDesignNodeAnswer, parseRawMode, rawDesignNodePrompt } from "../lib/benchmark/raw-designnode";
+import { walkDesignTree } from "../lib/canvas/design-node";
+import { validateAndNormalizeDesignTree } from "../lib/canvas/design-tree-validator";
+import { buildRenderDocument } from "../lib/render/render";
 import { parseDesignNodeResponse, tryRecoverTruncatedJSON } from "../lib/canvas/generate-design-core";
 import { createSectionStreamParser } from "../lib/engine/stream-parse";
 import { buildDesignTreePromptParts } from "../lib/canvas/design-tree-prompt";
@@ -198,6 +201,112 @@ console.log("[proof] 7. raw DesignNode: same schema prefix, suffix is only the b
   console.log(`[proof] 8. raw DesignNode: a truncated pretty-printed tree keeps its ${recovered.children.length} complete sections, as the harness does (generic repair alone: ${genericTree.children.length}, the last half-written)`);
 }
 
+// 9. Raw route mode and the judge's raw arm: pairing, exactly one of rawHtml / rawTree, the tree a
+// plain object of at most 512 KB that passes the harness's validation.
+function rawArmCases() {
+  assert.equal(parseRawMode(undefined), "html", "no mode: html");
+  assert.equal(parseRawMode("html"), "html");
+  assert.equal(parseRawMode("designnode"), "designnode");
+  for (const bad of ["", "HTML", "DesignNode", "raw-designnode", "svg", null, 1, true, ["html"], { mode: "html" }]) {
+    assert.equal(parseRawMode(bad), null, `mode ${JSON.stringify(bad)}: 400`);
+  }
+  const routeSource = readFileSync("app/api/benchmark/raw/route.ts", "utf8");
+  assert.match(routeSource, /const mode = parseRawMode\(guarded\.body\.mode\);\s*if \(!mode\) return NextResponse\.json\([^;]*status: 400 \}\);/, "the raw route answers a bad mode with 400");
+
+  const scalars = { set: "benchmark-v2", caseId: "ED-1", category: "editorial", prompt: "A page" };
+  const section = (i: number) => ({ id: `frame-s${i}`, type: "frame", name: `Section ${i}`, children: [{ id: `text-t${i}`, type: "text", name: "Heading", content: { text: `Heading ${i}` } }] });
+  const tree = { id: "frame-root", type: "frame", name: "Page", children: [section(0), section(1)] };
+  const html = parseJudgeInput({ ...scalars, rawHtml: "<html></html>" });
+  assert.ok(html.ok && html.input.raw.pairing === "raw-html", "no pairing: raw-html");
+  const explicitHtml = parseJudgeInput({ ...scalars, pairing: "raw-html", rawHtml: "<html></html>" });
+  assert.ok(explicitHtml.ok && explicitHtml.input.raw.pairing === "raw-html");
+  const dn = parseJudgeInput({ ...scalars, pairing: "raw-designnode", rawTree: tree });
+  assert.ok(dn.ok && dn.input.raw.pairing === "raw-designnode" && dn.input.raw.tree.children?.length === 2, "a valid tree passes");
+  const rejected = (body: Record<string, unknown>, pattern: RegExp, label: string) => {
+    const parsed = parseJudgeInput({ ...scalars, ...body });
+    assert.ok(!parsed.ok && pattern.test(parsed.error), `${label}: 400 (${parsed.ok ? "accepted" : parsed.error})`);
+  };
+  for (const pairing of ["raw", "designnode", "RAW-HTML", "", null, 1, ["raw-html"]]) rejected({ pairing, rawHtml: "<html></html>" }, /pairing must be/, `pairing ${JSON.stringify(pairing)}`);
+  rejected({ rawHtml: "<html></html>", rawTree: tree }, /raw-html/, "raw-html with both");
+  rejected({ pairing: "raw-designnode", rawHtml: "<html></html>", rawTree: tree }, /raw-designnode/, "raw-designnode with both");
+  rejected({}, /raw-html/, "raw-html with neither");
+  rejected({ pairing: "raw-designnode" }, /raw-designnode/, "raw-designnode with neither");
+  rejected({ rawTree: tree }, /raw-html/, "a tree under the html pairing");
+  rejected({ pairing: "raw-designnode", rawHtml: "<html></html>" }, /raw-designnode/, "html under the designnode pairing");
+  for (const rawHtml of ["", 7, { html: "x" }, null]) rejected({ rawHtml }, /raw-html/, `rawHtml ${JSON.stringify(rawHtml)}`);
+  for (const rawTree of [null, "{}", 42, true, [tree], JSON.stringify(tree)]) rejected({ pairing: "raw-designnode", rawTree }, /rawTree must be a JSON object/, `rawTree ${JSON.stringify(rawTree).slice(0, 30)}`);
+  rejected({ pairing: "raw-designnode", rawTree: new Date() }, /rawTree must be a JSON object/, "a non-plain object");
+  rejected({ pairing: "raw-designnode", rawTree: { type: "text", id: "t", name: "T" } }, /not a valid DesignNode tree/, "a tree the harness would reject");
+  // Size: just under the cap passes, just over is a 400.
+  const padded = (bytes: number) => {
+    const shell = { ...tree, name: "" };
+    return { ...shell, name: "x".repeat(bytes - JSON.stringify(shell).length) };
+  };
+  assert.equal(JSON.stringify(padded(RAW_TREE_MAX_BYTES)).length, RAW_TREE_MAX_BYTES);
+  assert.ok(parseJudgeInput({ ...scalars, pairing: "raw-designnode", rawTree: padded(RAW_TREE_MAX_BYTES) }).ok, "exactly 512 KB passes");
+  rejected({ pairing: "raw-designnode", rawTree: padded(RAW_TREE_MAX_BYTES + 1) }, /larger than 512 KB/, "512 KB + 1 byte");
+  // Multi-byte characters count as bytes, not characters.
+  rejected({ pairing: "raw-designnode", rawTree: { ...tree, name: "é".repeat(RAW_TREE_MAX_BYTES / 2) } }, /larger than 512 KB/, "512 KB of two-byte characters");
+
+  // The pairing is visible in the pair id; the two pairings of one case never share an id.
+  const nonce = pairNonce();
+  const htmlId = pairIdForPairing(benchmarkPairId("benchmark-v2", "ED-1", "run1", nonce), "raw-html");
+  const dnId = pairIdForPairing(benchmarkPairId("benchmark-v2", "ED-1", "run1", nonce), "raw-designnode");
+  assert.equal(htmlId, `benchmark-v2:ED-1:run1.${nonce}`, "the html pairing keeps main's id");
+  assert.equal(dnId, `benchmark-v2:ED-1:run1.${nonce}:designnode`);
+  assert.notEqual(htmlId, dnId, "same nonce, different pairing: different ids");
+  console.log("[proof] 9. raw arm: mode only html/designnode; pairing only raw-html/raw-designnode with exactly its own field; rawTree a plain object ≤ 512 KB that validates; pairing in the pair id");
+}
+
+// 10. A hostile caller tree comes out of the judge's preparation step harmless.
+function hostileTreeCases() {
+  const hostile = {
+    id: "frame-root",
+    type: "frame",
+    name: "Page",
+    style: { background: "url(http://127.0.0.1/x)", backgroundImage: "URL( 'http://127.0.0.1/y' )" },
+    responsiveOverrides: { mobile: { background: "url(http://127.0.0.1/m)", color: "expression(alert(1))" } },
+    children: [
+      {
+        id: "frame-s0",
+        type: "frame",
+        name: "Section",
+        style: { background: "#fff", color: "javascript:alert(1)" },
+        children: [
+          { id: "script-1", type: "script", name: "<script>alert(1)</script>", content: { text: "<script>alert(1)</script>" } },
+          { id: "button-1", type: "button", name: "Go", content: { text: "Go", href: "javascript:alert(1)" } },
+          { id: "text-1", type: "text", name: "Link", content: { text: "Read", href: " JavaScript:alert(1)" }, style: { backgroundImage: "url(http://127.0.0.1/t)" } },
+        ],
+      },
+    ],
+  };
+  const parsed = parseJudgeInput({ set: "benchmark-v2", caseId: "ED-1", category: "editorial", prompt: "A page", pairing: "raw-designnode", rawTree: hostile });
+  assert.ok(parsed.ok && parsed.input.raw.pairing === "raw-designnode", parsed.ok ? "" : parsed.error);
+  const prepared = parsed.input.raw.tree;
+  assert.equal(hostile.style.background, "url(http://127.0.0.1/x)", "the caller's object is not mutated");
+  const types = new Set<string>();
+  walkDesignTree(prepared, (node) => void types.add(node.type));
+  assert.ok(!types.has("script" as never), "no script node survives validation");
+  assert.ok(types.has("button") && types.has("text"), "the link-carrying button and text survive, so the href checks below see them");
+  // Styles: hrefs aside (filtered at render, below), nothing that loads or runs anything is left.
+  const serialized = JSON.stringify(prepared).replace(/"href":"[^"]*"/g, "");
+  assert.ok(!/url\(|expression\(|javascript:|127\.0\.0\.1/i.test(serialized), `no url(), expression() or javascript: in any style: ${serialized}`);
+  // href is data in the tree; the HTML the render browser gets carries no javascript: link.
+  const html = buildRenderDocument(prepared);
+  assert.ok(!/javascript:/i.test(html), "no javascript: URL in the rendered document");
+  assert.ok(!/<script>alert|url\(http:\/\/127/i.test(html), "no script element or local-network url() in the rendered document");
+  // The same preparation is the route's: prepareCallerTree is what parseJudgeInput applies.
+  const direct = prepareCallerTree(hostile);
+  assert.ok(direct.ok);
+  assert.deepEqual(direct.tree, prepared);
+  // Negative control: validation alone (no sanitizeTreeStyles) leaves the local-network url() in.
+  const validatedOnly = validateAndNormalizeDesignTree(structuredClone(hostile));
+  assert.ok(validatedOnly.ok && /127\.0\.0\.1/.test(JSON.stringify(validatedOnly.tree)), "negative control: validation alone keeps url(http://127.0.0.1/…)");
+  console.log("[proof] 10. hostile rawTree: script node dropped, url()/expression()/javascript: styles removed, javascript: hrefs not rendered (validation alone keeps the url(): negative control)");
+}
+
+rawArmCases();
+hostileTreeCases();
 judgeInputCases();
 adminCases().then(
   () => console.log("benchmark-v2 proof passed"),

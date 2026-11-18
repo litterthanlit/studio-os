@@ -65,18 +65,21 @@ repo's own `lockDownPage` and `withRenderCsp`:
 | DevTools `Page.setPrerenderingAllowed(false)` | 1 GET | 1 GET | 1 GET |
 | Browser traffic sent to a dead proxy | 0 | 0 | 0 |
 
-And with the dead proxy, a prototype of Step 2 loaded a real web font:
-the server fetched the Google Fonts stylesheet (1,710 bytes) and the font
-file (23,224 bytes) and handed them to the page, and
-`document.fonts.check` returned true. Without an
-`access-control-allow-origin: *` header on the handed-over response the
-font failed to load, so that header is required.
+With the dead proxy, an independent reviewer then tried 61 kinds of load
+against three hosts, with and without the content policy: 0 requests and 0
+connections in all 366 runs. Tracing the browser's system calls showed
+every outbound connection went to the proxy address, with no direct
+connection and no DNS lookup. A prototype of this plan's design rendered a
+design with four web fonts and three images to a PNG identical, byte for
+byte, to today's, at the same speed. One detail from that work is
+required: a font handed to the page needs an
+`access-control-allow-origin: *` header, or it fails to load.
 
 ## Current state
 
 Line numbers are for commit `4f66896`.
 
-`lib/render/browser.ts`, lines 50 to 53 and the launch at 56 to 82:
+`lib/render/browser.ts`, lines 50 to 53 and the launch at 56 to 81:
 
 ```ts
 function proxyLaunchArgs(): string[] {
@@ -120,7 +123,8 @@ function proxyLaunchArgs(): string[] {
 (`ADDRESS_CHECK_TIMEOUT_MS`).
 
 Callers: `lib/render/render.ts:118` (`launchRenderBrowser`) and `:121`
-(`lockDownPage(page, args.network ?? "design")`). `renderDocument` loads
+(`lockDownPage(page, args.network ?? "design")`).
+`scripts/security-regression-check.ts:98` asserts that call exists. `renderDocument` loads
 the page with `page.setContent(withRenderCsp(...), { waitUntil: "networkidle0", timeout: 20_000 })`
 at line 126. Nothing else launches the browser
 (`grep -rn "launchRenderBrowser\|lockDownPage" lib app scripts`).
@@ -130,9 +134,11 @@ cases 8b, 8c and 8d. They start a listener on loopback and assert on HTTP
 requests and TCP connections. 8c covers `prefetch` with the content policy;
 no case covers `prerender`. Cases 8b to 9 need Chromium and print one SKIP
 line when `STUDIO_OS_DISABLE_SCREENSHOT=true`. `checkOrdinaryRender` (line
-423, case 9) renders a design with real web fonts and checks they loaded.
-`scripts/render-fonts-proof.ts` loads Playfair, Inter and Bespoke Serif
-from the font hosts.
+423, case 9) renders a design with real web fonts but only asserts that a
+font check exists for each family, not that the font loaded.
+`scripts/render-fonts-proof.ts` asserts that Playfair loaded, and only
+when it can reach the font host; otherwise it prints SKIP. Nothing today
+proves that an image or a Fontshare font loads in a server render.
 
 `lib/canvas/design-media-resolver.ts` has `fetchPublicImage`, added by pull
 request #39: a fetch with `redirect: "manual"` that checks every hop with
@@ -163,7 +169,7 @@ Proof runs rewrite `docs/proofs/convex-canvas-limits.json`; restore it with
 
 - `lib/render/browser.ts`: launch arguments and `lockDownPage`
 - `lib/render/public-fetch.ts` (new): the server-side fetch
-- `scripts/render-lockdown-proof.ts`: new and tightened cases
+- `scripts/render-lockdown-proof.ts`: cases 8e to 8i new, 8b, 8c and 9 tightened
 - `scripts/security-regression-check.ts`: one assertion
 - `plans/README.md`: mark S-24 closed, and adjust S-18 and S-21 as Step 5 says
 
@@ -188,59 +194,91 @@ One pull request for this plan. Do not merge it.
 ### Step 1: The negative control, before changing anything
 
 Add to `scripts/render-lockdown-proof.ts`, inside `checkBrowserLockdown`,
-a case 8e that loads these raw documents through `renderDocument` and
-asserts 0 HTTP requests AND 0 TCP connections at the loopback listener,
-waiting 1,500 ms after each render before counting:
+a case 8e that loads these raw documents through `renderDocument`, one at
+a time, and records for each the HTTP requests and TCP connections seen at
+the loopback listener, waiting 1,500 ms after each render before counting:
 
-- `<link rel="prerender">` in the head
-- `<link rel="prerender">` in the body
+- `<link rel="prerender">` in the head, in the body, and with the listener
+  addressed as `localhost` instead of `127.0.0.1`
 - `<link rel="prefetch prerender">`
 - `<link rel="preconnect">` and `<link rel="dns-prefetch">`
 - `<meta http-equiv="refresh" content="0;url=LISTENER/refresh">`
 - `<iframe src="LISTENER/frame">` and `<object data="LISTENER/obj">`
 
 Count at the listener, never from Puppeteer's request events: these loads
-do not produce them.
+do not produce them. Collect the result for every document first, print
+one line per document (`label: http=N tcp=N`), and only then assert that
+every document has 0 and 0. An assert inside the loop would stop at the
+first document and hide the rest.
 
-**Verify**: `npm run proof:render-lockdown` FAILS on case 8e, with at
-least the three prerender documents reporting 1 HTTP request. Record the
-output for the pull request. If prerender reports 0 on the unchanged code,
-STOP: the browser build here differs from the one the finding was
-measured on, and the plan's premise needs re-checking.
+**Verify**: `npm run proof:render-lockdown` FAILS on case 8e. Expected on
+the unchanged code, as measured twice: the prerender documents (head,
+body, `localhost`, `prefetch prerender`) each report `http=1 tcp=1`;
+preconnect, meta refresh and iframe report `http=0 tcp=1`. Record the
+printed table for the pull request. If every prerender document reports
+`http=0`, STOP: the browser build here differs from the one the finding
+was measured on.
 
 ### Step 2: The server-side fetch
 
 Create `lib/render/public-fetch.ts` exporting:
 
 ```ts
+import type { AddressLookup } from "@/lib/security/public-address";
+
 export type PublicFetchResult =
   | { ok: true; status: number; contentType: string; body: Buffer }
+  | { ok: true; status: number; location: string }
   | { ok: false; reason: "refused" | "failed" | "too-large" };
 
 export async function fetchPublicResource(
   url: string,
-  options: { userAgent?: string; accept?: string; maxBytes?: number; timeoutMs?: number },
+  options: {
+    userAgent?: string;
+    accept?: string;
+    /** Bytes this resource may use; the caller passes what is left of the page's budget. */
+    maxBytes: number;
+    /** One deadline for the address check, the request and the body. Default 8,000 ms. */
+    timeoutMs?: number;
+    /** Name resolution for the address check. Proofs pass a stub. */
+    lookup?: AddressLookup;
+  },
 ): Promise<PublicFetchResult>;
 ```
 
 Rules:
 
-- Before every request, including each redirect hop,
-  `await isPublicHttpsUrl(current)` must be true, raced against a 3 second
-  timer. Otherwise return `refused` and make no request for that address.
-- `fetch(current, { redirect: "manual", signal: AbortSignal.timeout(timeoutMs ?? 8_000), headers })`.
-  Send only `user-agent` and `accept` (the font host picks the font format
-  from the user agent). Never send cookies, a referer or credentials.
-- Follow at most 3 redirects, resolving `Location` against the current
-  URL. A fourth, or a `Location` that does not parse, is `refused`.
-- Read the body with a byte cap (`maxBytes ?? 8 * 1024 * 1024`). Stop
-  reading and return `too-large` when it is exceeded; do not buffer first
-  and check after. A `content-length` above the cap is `too-large` without
-  reading.
+- One request, no redirect following. `await isPublicHttpsUrl(url, options.lookup)`
+  must be true first; otherwise return `refused` and make no request.
+- Refuse a name the lookup cannot resolve. `isPublicHttpsUrl` treats an
+  unresolvable name as public when `HTTPS_PROXY` is set
+  (`lib/security/public-address.ts:96-98`), on the idea that the proxy
+  will resolve and police it. That does not apply here: Node's `fetch`
+  does not use the proxy. So resolve the name once more in this function
+  with the same lookup (or the system resolver) and return `refused` when
+  it yields no address.
+- `fetch(url, { redirect: "manual", cache: "no-store", signal, headers })`.
+  `cache: "no-store"` because Next patches `fetch` on the server. Send
+  only `user-agent` and `accept` (the font host picks the font format from
+  the user agent). Never send cookies, a referer or credentials.
+- A 3xx response with a `Location` that parses against `url`: return
+  `{ ok: true, status, location }` with the absolute location and read no
+  body. The browser will follow it and the new request comes back through
+  the filter, so every hop gets the full allow decision again, and
+  relative URLs inside a redirected stylesheet resolve against the right
+  address. A 3xx without a usable `Location` is `failed`.
+- One deadline for the whole call (`timeoutMs ?? 8_000`): the address
+  check, the request and reading the body all share one `AbortSignal`.
+- Read `res.body` as a stream and count bytes as they arrive. These are
+  decoded bytes (fetch decompresses), so a compressed bomb stops at the
+  cap too. Past `maxBytes`, cancel the stream and return `too-large`. A
+  `content-length` above the cap is `too-large` without reading.
 - A thrown fetch or a timeout is `failed`.
-- A comment stating the known limit: the name is resolved once by the
-  check and again by fetch (DNS rebinding, finding S-18). This function is
-  the one place to pin the address later.
+- A comment stating the known limit: the name is resolved by the check and
+  again by fetch (DNS rebinding, finding S-18). It is no worse than before
+  this plan, when the browser did the second lookup. This function is the
+  one place to pin the address later, with `https.request` and a `lookup`
+  that returns only the checked address.
 
 **Verify**: `npm run typecheck` exits 0.
 
@@ -248,40 +286,76 @@ Rules:
 
 In `lib/render/browser.ts`:
 
-1. Delete `proxyLaunchArgs` and its use. Add to the launch arguments:
+1. Delete `proxyLaunchArgs` and its use.
+2. The dead proxy must be an address this process owns. A fixed port is
+   not safe: a reviewer put a listener on 127.0.0.1:9 and the browser's
+   prerender request, and Chromium's own background requests, arrived
+   there. So in `launchRenderBrowser`, before launching:
 
 ```ts
-    // The browser itself reaches nothing: every connection goes to a proxy address where
-    // nothing listens, loopback included. lockDownPage hands allowed files to the page.
-    "--proxy-server=http://127.0.0.1:9",
+  // Every connection the browser opens goes here and is dropped. The server owns the port.
+  const sink = net.createServer((socket) => socket.destroy());
+  await new Promise<void>((resolve, reject) => {
+    sink.once("error", reject);
+    sink.listen(0, "127.0.0.1", resolve);
+  });
+  const sinkPort = (sink.address() as AddressInfo).port;
+```
+
+   Add to the launch arguments:
+
+```ts
+    `--proxy-server=http://127.0.0.1:${sinkPort}`,
+    // Removes Chromium's default rule that loopback addresses skip the proxy.
     "--proxy-bypass-list=<-loopback>",
 ```
 
-   `<-loopback>` removes Chromium's default rule that loopback addresses
-   skip the proxy. Without it the browser could still reach 127.0.0.1.
-2. In `lockDownPage`, keep the allow decision exactly as it is. Replace
+   Close the sink when the browser goes away
+   (`browser.once("disconnected", () => sink.close())`), and close it if
+   the launch throws. Import `net` and `AddressInfo` from `node:net`.
+   `<-loopback>` is required: measured without it, prerender to 127.0.0.1
+   and to `localhost` each still sent 1 GET.
+3. Give `lockDownPage` an optional third argument,
+   `options: { lookup?: AddressLookup } = {}`. Its own `isPublic` check and
+   the fetch both use `options.lookup`. No production caller passes it.
+4. In `lockDownPage`, keep the allow decision exactly as it is. Replace
    `await request.continue()` for an allowed request with:
-   - `data:` and `about:blank`: still `request.continue()`.
-   - Anything else allowed: `fetchPublicResource(url, { userAgent: request.headers()["user-agent"], accept: request.headers()["accept"] })`.
-     On `ok`, `request.respond({ status, contentType, headers: { "access-control-allow-origin": "*" }, body })`.
-     Otherwise `request.abort("failed")`.
+   - `data:` and `about:blank`: still `await request.continue()`.
+   - Anything else allowed goes through a small queue: at most 6 fetches
+     in flight per page. Per-page budgets, both counted when the request
+     is admitted, not when it finishes: 200 resources, and 40 MB reserved
+     in total. Before each fetch reserve
+     `maxBytes = Math.min(8 * 1024 * 1024, 40 * 1024 * 1024 - reserved)`;
+     if nothing is left, or 200 were admitted, `request.abort("failed")`.
+     Give back the unused part of a reservation when the fetch ends.
+   - If `request.redirectChain().length >= 3`, `request.abort("failed")`.
+   - Call `fetchPublicResource(url, { userAgent: request.headers()["user-agent"], accept: request.headers()["accept"], maxBytes, lookup: options.lookup })`.
+     - Body result: `request.respond({ status, contentType, headers: { "access-control-allow-origin": "*" }, body })`.
+     - Redirect result: `request.respond({ status, headers: { location } })`.
+     - Otherwise `request.abort("failed")`.
+   - Never pass an upstream response header to the page other than
+     `content-type` and `location`. In particular not `content-encoding`:
+     the body is already decoded.
    - Keep the `try`/`catch` around respond and abort: the page may have
      closed.
-3. Add two per-page budgets, to bound what one render can pull: at most
-   200 fetched resources and 40 MB in total. Past either, abort the rest.
-4. Rewrite the function's docstring. Remove the limits that no longer hold
+5. Rewrite the function's docstring. Remove the limits that no longer hold
    (the bare TCP connection for preconnect, iframe, object and meta
-   refresh; the `HTTPS_PROXY` limit, since the browser no longer uses a
-   proxy for real traffic). Keep the DNS rebinding limit, now pointing at
-   `fetchPublicResource`. Say that the content policy in `render.ts` is a
-   second layer, not the boundary.
+   refresh; the `HTTPS_PROXY` limit). Keep the DNS rebinding limit, now
+   pointing at `fetchPublicResource`. Say that the content policy in
+   `render.ts` is a second layer, not the boundary. Note one behaviour that
+   is unchanged: an image with `crossorigin="use-credentials"` does not
+   load (it did not before either).
 
-About `HTTPS_PROXY`: the browser used to be told to use it. Now the server
-fetches, with Node's `fetch`. In the sandbox this plan was written in,
-`HTTPS_PROXY` was set and Node's `fetch` reached the font host (HTTP 200).
-If the render proofs that need fonts fail in your environment after this
-step and passed before it, STOP and report what `fetch` does there: do not
-add a proxy library or put the browser back on the network.
+About proxies, as measured by the reviewer: Node 22's `fetch` ignores
+`HTTPS_PROXY` unless `NODE_USE_ENV_PROXY=1` is set. On Vercel egress is
+direct, so the new code works there. In the sandbox this plan was written
+in, outbound traffic is intercepted transparently, so it works too. The
+one place the old code worked and the new code does not is a network
+where a proxy is the only way out and that variable is unset: fonts and
+images are then missing from renders, without an error. Say so in the
+docstring and in the pull request. Do not add a proxy library. If the font
+proofs fail in your environment after this step and passed before it,
+STOP and report what `fetch` does there.
 
 **Verify**: `npm run proof:render-lockdown` exits 0 including case 8e, and
 `npm run proof:render-fonts` exits 0 with its fonts loaded.
@@ -290,23 +364,47 @@ add a proxy library or put the browser back on the network.
 
 In `scripts/render-lockdown-proof.ts`:
 
-- Cases 8b, 8c and 8d currently allow some TCP connections. With no
-  network they must all assert 0 TCP connections. Update the assertions
-  and the log lines.
-- 8f: a design whose image is on a public https host that redirects to the
-  loopback listener (stub the lookup or use the proof's existing way of
-  making a name "public"; read how case 5 does it) renders with the image
-  missing and the listener sees 0 requests.
-- 8g: `fetchPublicResource` directly, with `fetch` and the lookup stubbed:
-  a private address makes no request; a redirect to a private address
-  stops after the first hop; a body over the cap returns `too-large`; a
-  fourth redirect is `refused`; only `user-agent` and `accept` are sent.
-- 9: keep. It is the positive control that real fonts still load.
+- 8b and 8c log TCP connections without asserting on them. Make both
+  assert 0. (8d already asserts 0.)
+- 8f: launch with `launchRenderBrowser`, call
+  `lockDownPage(page, "design", { lookup })` with a lookup that answers a
+  public address for every name, and stub `globalThis.fetch` so that
+  `https://img.invalid/a.png` answers `302` with
+  `Location: http://127.0.0.1:LISTENER/x`. Load a page with that image.
+  Assert the listener saw 0 requests and 0 connections, and the image did
+  not load. Restore `fetch` in a `finally`.
+- 8g: `fetchPublicResource` directly, with `globalThis.fetch` and the
+  lookup stubbed:
+  - a private address makes no request;
+  - a name the lookup cannot resolve makes no request, with and without
+    `HTTPS_PROXY` set in the environment for the duration of the case;
+  - a 302 returns `{ status: 302, location }` and makes exactly one
+    request;
+  - a body over `maxBytes` returns `too-large`, and so does a
+    `content-length` over it;
+  - a response that never finishes returns `failed` at the deadline;
+  - only `user-agent` and `accept` are sent, with `cache: "no-store"` and
+    `redirect: "manual"`.
+- 8h: a stylesheet redirect keeps the right base. With the `public-assets`
+  policy and stubs, `https://site.invalid/style.css` answers 301 to
+  `https://cdn.invalid/v2/style.css`, whose body is
+  `.x{background:url(img.png)}`. Assert the next request the stub sees is
+  `https://cdn.invalid/v2/img.png`, not `https://site.invalid/img.png`.
+- 8i: budgets. A page with 12 images served by the stub with a delay:
+  never more than 6 fetches in flight. A page whose images total more than
+  40 MB: the ones past the budget do not load.
+- 9 (`checkOrdinaryRender`, line 423): today it only asserts that a font
+  check exists for each family. Make it the positive control it is meant
+  to be: assert `result.fonts.every((font) => font.loaded)`, and add one
+  image on a public host and assert it rendered (its box has the image's
+  pixels, or `naturalWidth` is non-zero in a page evaluate). This case
+  needs the internet; keep whatever skip it already has for no network,
+  and print SKIP when it skips.
 - One static check in `scripts/security-regression-check.ts`:
-  `lib/render/browser.ts` contains `--proxy-server=http://127.0.0.1:9` and
-  `--proxy-bypass-list=<-loopback>`, and does not contain `request.continue()`
-  outside the `data:` branch (assert the source has exactly one
-  `request.continue(`).
+  `lib/render/browser.ts` contains `--proxy-bypass-list=<-loopback>` and
+  `--proxy-server=http://127.0.0.1:`, does not contain `proxyLaunchArgs`,
+  and contains `await request.continue()` exactly once. Keep that phrase
+  out of comments in the file, or the count is wrong.
 
 **Verify**: `npm run proof:render-lockdown` three times, exit 0 each, no
 SKIP line. `npm run security:regression` exits 0.
@@ -314,22 +412,24 @@ SKIP line. `npm run security:regression` exits 0.
 ### Step 5: Measure, document, gate
 
 1. Time `npm run proof:render-parity` and `npm run proof:render-fonts`
-   before and after (three runs each) and report the medians. A render
-   that used to take about 2.3 s should not get more than a few hundred
-   milliseconds slower. If it is more than 1 second slower, report it and
-   continue; do not optimise in this plan.
+   before and after (three runs each) and report the medians. The
+   reviewer's prototype measured no slowdown (median 2,431 ms before,
+   2,416 ms after, for a full render with four web fonts and three
+   images, and a pixel-identical PNG). If yours is more than 1 second
+   slower, report it and continue; do not optimise in this plan.
 2. In `plans/README.md`: remove S-24 from "Findings not yet planned" and
-   note it under this plan's row. Edit S-21 to say the browser no longer
-   uses the proxy, so the remaining question is only what
-   `isPublicHttpsUrl` does with names it cannot resolve. Edit S-18 to say
-   the one place to pin is `fetchPublicResource`.
+   note it under this plan's row. Edit S-21 to say the render path no
+   longer uses the proxy and refuses names it cannot resolve, so what is
+   left of S-21 is `isPublicHttpsUrl`'s fallback for its other callers.
+   Edit S-18 to say the one place to pin is `fetchPublicResource`.
 3. Run every command in "Commands you will need".
 
 ## Test plan
 
-- New: cases 8e, 8f, 8g in `scripts/render-lockdown-proof.ts`; 8e fails on
+- New: cases 8e to 8i in `scripts/render-lockdown-proof.ts`; 8e fails on
   the code before Step 3.
-- Tightened: 8b, 8c, 8d assert 0 TCP connections.
+- Tightened: 8b and 8c assert 0 TCP connections; 9 asserts fonts and an
+  image actually loaded.
 - Regression: `proof:render-fonts`, `proof:render-parity`,
   `proof:impl-review`, `proof:visual-loop-v3`, `proof:code-export`.
 - Not testable here: the serverless Chromium build on Vercel
@@ -340,7 +440,8 @@ SKIP line. `npm run security:regression` exits 0.
 
 - [ ] Case 8e failed before Step 3 and passes after; the output of both is in the pull request
 - [ ] `grep -c "proxyLaunchArgs" lib/render/browser.ts` prints 0
-- [ ] `grep -c "request.continue(" lib/render/browser.ts` prints 1
+- [ ] `grep -c "await request.continue()" lib/render/browser.ts` prints 1
+- [ ] `grep -c "127.0.0.1:9" lib/render/browser.ts` prints 0 (the sink port is chosen at launch)
 - [ ] `npm run proof:render-lockdown` exits 0 with no SKIP line, three runs
 - [ ] `npm run proof:render-fonts` exits 0 with fonts loaded
 - [ ] `npm run proof:all` exits 0 in both modes; `npm run build` exits 0
@@ -356,8 +457,8 @@ SKIP line. `npm run security:regression` exits 0.
 - Fonts that loaded before Step 3 do not load after it, and adding the
   `access-control-allow-origin` header does not fix it.
 - The serverless launch path (`executablePath.startsWith("/tmp/")`, which
-  prepends `chromium.default.args`) already sets a `--proxy-server`
-  argument. Two would conflict.
+  prepends `chromium.default.args`) sets a `--proxy-server` argument. It
+  did not when this plan was reviewed; two would conflict.
 - Any gate needs the browser put back on the network.
 
 ## Maintenance notes
@@ -372,8 +473,14 @@ SKIP line. `npm run security:regression` exits 0.
   browser gains a new speculative load. Three browser switches were tested
   and none stopped prerender.
 - **What stays open.** DNS rebinding (S-18): the fetch resolves the name
-  again after the check. Closing it means giving `fetch` a connection
-  pinned to the checked address, in `fetchPublicResource` only.
+  again after the check. Closing it means `https.request` with a `lookup`
+  that returns only the checked address, in `fetchPublicResource` only.
+- **Proxy-only networks.** Renders there lose fonts and images unless
+  `NODE_USE_ENV_PROXY=1` is set. Setting it sends the fetch through the
+  proxy; `fetchPublicResource` refusing unresolvable names is what keeps
+  that from reopening S-21.
+- **Not verified by anyone yet:** the serverless Chromium build on Vercel
+  (version 133; the tests here used 153), and IPv6 loopback.
 - **Reviewer attention.** This plan needs a security review with live
   attacks, like plan 016 had: a loopback listener, every load type the
   reviewer can think of, counting at the listener.

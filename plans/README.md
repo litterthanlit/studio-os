@@ -88,9 +88,11 @@ order:
 The export fixes 024 and 025 still matter and no longer come first.
 
 State of the older pull requests on 2026-11-18: every pull request from
-#35 to #52 is merged except #43 (the third benchmark arm), which is
-updated, reviewed and waiting for the owner to merge, and #50 (the HTML
-import spike), whose write-up should be narrowed first. The benchmark
+#35 to #52 is merged except three. #43 (the third benchmark arm) is
+updated, reviewed and waiting for the owner to merge. #50 (the HTML
+import spike) should have its write-up narrowed first. #37 is an old
+Cursor draft, like #5, #20, #21, #24, #25 and #27; none of those has
+been reviewed against today's `main`. The benchmark
 routes are off unless `STUDIO_OS_BENCHMARK_ROUTES` is `true`, and admin
 only. Plans written before these merges quote line numbers from older
 commits: run each plan's drift check, and expect line shifts in

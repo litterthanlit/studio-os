@@ -114,7 +114,7 @@ export type HtmlImportResult =
 export type ImportHtmlInput = { html: string; rootSelector?: string; includeImage?: boolean };
 
 /** What the proof inspects beyond the result: both captures and the compared tree. Never set in production. */
-export type ImportInspection = { original: Buffer; rerender: Buffer; tree: DesignNode; losses: ImportLoss[] };
+export type ImportInspection = { original: Buffer; rerender: Buffer; tree: DesignNode; losses: ImportLoss[]; screenshotRetries: number };
 
 export type ImportHtmlOptions = {
   /** Proofs pass a name resolution stub to `lockDownPage`; no production caller does. */
@@ -211,26 +211,50 @@ async function loadPage(page: Page, html: string): Promise<string | null> {
   return null;
 }
 
-/** An element screenshot with a 3 second timeout and one retry (finding T-26). */
-async function screenshotOf(page: Page, selector: string): Promise<Buffer> {
-  for (let attempt = 1; ; attempt++) {
-    const handle = await page.$(selector);
-    if (!handle) throw new Error("screenshot target missing");
-    let timer: ReturnType<typeof setTimeout> | undefined;
+/** One element screenshot, or an error after 3 seconds. */
+async function captureOnce(page: Page, selector: string): Promise<Buffer> {
+  const handle = await page.$(selector);
+  if (!handle) throw new Error("screenshot target missing");
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const shot = handle.screenshot({ type: "png", captureBeyondViewport: true });
+    shot.catch(() => undefined);
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error("screenshot timed out")), IMPORT_LIMITS.screenshotTimeoutMs);
+    });
+    return Buffer.from(await Promise.race([shot, timeout]));
+  } finally {
+    clearTimeout(timer);
+    handle.dispose().catch(() => undefined);
+  }
+}
+
+/**
+ * An element screenshot with a 3 second timeout and one retry (finding T-26: Chromium's element
+ * screenshot sometimes stalls for about 8 s). A capture stalled on one page holds that page's
+ * next capture too, so the retry runs on a fresh page that `reopen` loads the same way.
+ */
+async function screenshotOf(page: Page, selector: string, reopen: () => Promise<Page>, onRetry: () => void): Promise<Buffer> {
+  try {
+    return await captureOnce(page, selector);
+  } catch {
+    onRetry();
+    const fresh = await reopen();
     try {
-      const shot = handle.screenshot({ type: "png", captureBeyondViewport: true });
-      shot.catch(() => undefined);
-      const timeout = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error("screenshot timed out")), IMPORT_LIMITS.screenshotTimeoutMs);
-      });
-      return Buffer.from(await Promise.race([shot, timeout]));
-    } catch (error) {
-      if (attempt >= 2) throw error;
+      return await captureOnce(fresh, selector);
     } finally {
-      clearTimeout(timer);
-      await handle.dispose().catch(() => undefined);
+      await fresh.close().catch(() => undefined);
     }
   }
+}
+
+/** The check render's backdrop, injected into the original after its background was read. */
+async function injectBackdrop(page: Page): Promise<void> {
+  await page.evaluate((css: string) => {
+    const style = document.createElement("style");
+    style.textContent = css;
+    (document.head || document.documentElement).appendChild(style);
+  }, BACKDROP_CSS);
 }
 
 type PageFacts = {
@@ -475,11 +499,7 @@ async function runImport(
       }
     }
   }
-  await page.evaluate((css: string) => {
-    const style = document.createElement("style");
-    style.textContent = css;
-    document.head.appendChild(style);
-  }, BACKDROP_CSS);
+  await injectBackdrop(page);
 
   // 5. Size: refuse a root too large to compare; set the viewport height once.
   const root = await evaluateAtRoot(page, measureRootInPage, selector);
@@ -489,8 +509,21 @@ async function runImport(
   const viewportHeight = Math.max(1, Math.ceil(root.y + root.height));
   await page.setViewport({ width: IMPORT_LIMITS.viewportWidth, height: viewportHeight, deviceScaleFactor: 1 });
 
-  // 6. Screenshot the original, clipped to the root.
-  const originalPng = await screenshotOf(page, selector);
+  // 6. Screenshot the original, clipped to the root. A retry loads the page again on a fresh page.
+  let screenshotRetries = 0;
+  const originalPng = await screenshotOf(
+    page,
+    selector,
+    async () => {
+      const fresh = await browser.newPage();
+      await preparePage(fresh, viewportHeight, options.lookup);
+      const error = await loadPage(fresh, html);
+      if (error) throw new Error(`screenshot retry: ${error}`);
+      await injectBackdrop(fresh);
+      return fresh;
+    },
+    () => screenshotRetries++,
+  );
 
   // 7. Convert in the page.
   const extracted = await evaluateAtRoot(page, extractDesignTree, selector);
@@ -567,16 +600,20 @@ async function runImport(
 
   // 11. Check render: same browser, a second page, the same lockdown and viewport. Under plan 028
   // each page has its own 40 MB and 200-request budget, so one import can fetch up to twice that.
-  const check = await browser.newPage();
-  await preparePage(check, viewportHeight, options.lookup);
-  const checkError = await loadPage(check, buildRenderDocument(tree));
-  if (checkError) throw new Error(`check render: ${checkError}`);
-  await check.evaluate(async (fontFamilies: string[]) => {
-    await Promise.all(fontFamilies.map((family) => document.fonts.load(`16px "${family}"`).catch(() => [])));
-    await document.fonts.ready;
-  }, collectDesignFontFamilies(tree));
+  const openCheck = async () => {
+    const opened = await browser.newPage();
+    await preparePage(opened, viewportHeight, options.lookup);
+    const error = await loadPage(opened, buildRenderDocument(tree));
+    if (error) throw new Error(`check render: ${error}`);
+    await opened.evaluate(async (fontFamilies: string[]) => {
+      await Promise.all(fontFamilies.map((family) => document.fonts.load(`16px "${family}"`).catch(() => [])));
+      await document.fonts.ready;
+    }, collectDesignFontFamilies(tree));
+    return opened;
+  };
+  const check = await openCheck();
   const rendered = await check.evaluate(renderedBoxesInPage);
-  const rerenderPng = await screenshotOf(check, `[data-node-id="${tree.id}"]`);
+  const rerenderPng = await screenshotOf(check, `[data-node-id="${tree.id}"]`, openCheck, () => screenshotRetries++);
 
   // 12. Compare, in root coordinates.
   const rootLosses = inRootCoordinates();
@@ -598,7 +635,7 @@ async function runImport(
     unexplainedShare: unexplained.share,
     ...(includeImage ? { png: `data:image/png;base64,${rerenderPng.toString("base64")}` } : {}),
   };
-  options.inspect?.({ original: originalPng, rerender: rerenderPng, tree, losses: rootLosses });
+  options.inspect?.({ original: originalPng, rerender: rerenderPng, tree, losses: rootLosses, screenshotRetries });
 
   if (fidelity === "refuse") {
     const regions = refusalRegions(pa, pb, rootLosses, unexplained, agreement.misses, originalBoxes, rootBox ? { x: rootBox.x, y: rootBox.y } : { x: 0, y: 0 });

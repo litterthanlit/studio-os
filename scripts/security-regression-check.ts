@@ -157,6 +157,7 @@ const checks: Array<[string, () => void]> = [
         "visual-review",
         "screen-design",
         "runs/[id]",
+        "import-html",
       ];
       for (const route of routes) {
         assert.match(source(`app/api/agent/${route}/route.ts`), /subjectKey:\s*agentRateLimitSubject\(/, route);
@@ -166,13 +167,29 @@ const checks: Array<[string, () => void]> = [
   [
     "agent project routes reuse the earlier auth result",
     () => {
-      for (const route of ["canvas", "generate-screen", "generate-screen-set", "review-implementation", "screen-design"]) {
+      for (const route of ["canvas", "generate-screen", "generate-screen-set", "review-implementation", "screen-design", "import-html"]) {
         assert.match(
           source(`app/api/agent/${route}/route.ts`),
           /authorizeAgentProjectAccess\(req, projectId, preAuth\)/,
           route,
         );
       }
+    },
+  ],
+  [
+    "HTML import authenticates first, loads locked down, and never evaluates the selector as code",
+    () => {
+      const route = source("app/api/agent/import-html/route.ts");
+      const authAt = route.indexOf("authorizeAgentRequest(req)");
+      const guardAt = route.indexOf("readGuardedJson<");
+      assert.ok(authAt >= 0 && guardAt > authAt, "authorizeAgentRequest( comes before readGuardedJson<");
+      const pipeline = source("lib/import/import-html.ts");
+      assert.match(pipeline, /lockDownPage\(/, "the import page is locked down");
+      assert.match(pipeline, /withRenderCsp\(/, "the import page carries the render content policy");
+      assert.doesNotMatch(pipeline, /evaluate\(\s*`/, "import-html.ts evaluates no template string");
+      const converter = source("lib/import/html-to-design.ts");
+      assert.doesNotMatch(converter, /evaluate\(\s*`/, "html-to-design.ts builds no evaluated source in a template string");
+      assert.match(converter, /page\.evaluate\(fn as \(selector: string\) => unknown, selector\)/, "the selector is an evaluate argument");
     },
   ],
   [

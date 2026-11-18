@@ -3,7 +3,8 @@ import sharp from "sharp";
 import { api } from "@/convex/_generated/api";
 import { modelFor } from "@/lib/ai/model-router";
 import { stripScripts } from "@/lib/benchmark/raw-html";
-import { benchmarkPairId, guardBenchmarkRoute, isBenchmarkSlug, pairNonce } from "@/lib/benchmark/route-gate";
+import { parseJudgeInput } from "@/lib/benchmark/judge-input";
+import { benchmarkPairId, guardBenchmarkRoute, pairNonce } from "@/lib/benchmark/route-gate";
 import type { DesignNode } from "@/lib/canvas/design-node";
 import { validateAndNormalizeDesignTree } from "@/lib/canvas/design-tree-validator";
 import { getConvexClient } from "@/lib/convex/server";
@@ -52,15 +53,15 @@ export async function POST(req: NextRequest) {
   });
   if (!guarded.ok) return guarded.response;
   const body = guarded.body;
-  if (!isBenchmarkSlug(body.set) || !isBenchmarkSlug(body.caseId) || (body.runId !== undefined && !isBenchmarkSlug(body.runId))) {
-    return NextResponse.json({ error: "set, caseId and runId must be 1 to 64 letters, digits, dashes or underscores" }, { status: 400 });
-  }
+  const parsed = parseJudgeInput(body);
+  if (!parsed.ok) return NextResponse.json({ error: parsed.error }, { status: 400 });
+  const input = parsed.input;
   const validated = validateAndNormalizeDesignTree(structuredClone(body.harnessedTree));
-  if (!body.caseId || !body.prompt || !body.rawHtml || !validated.ok) {
-    return NextResponse.json({ error: "caseId, prompt, rawHtml and a valid harnessedTree are required" }, { status: 400 });
+  if (typeof body.rawHtml !== "string" || !body.rawHtml || !validated.ok) {
+    return NextResponse.json({ error: "rawHtml and a valid harnessedTree are required" }, { status: 400 });
   }
   const width = body.breakpoint === "mobile" ? 375 : 1440;
-  const references = (body.references ?? []).slice(0, 6).map((url, index) => ({ url, label: `Reference ${index + 1}` }));
+  const references = input.references.map((url, index) => ({ url, label: `Reference ${index + 1}` }));
 
   return keepAliveJson(async () => {
     const started = Date.now();
@@ -76,12 +77,12 @@ export async function POST(req: NextRequest) {
     const verdict = await compare(
       { id: "harnessed", image: harnessed.png },
       { id: "raw", image: raw.png },
-      { prompt: body.prompt, references, generatorModel: modelFor("generate") },
+      { prompt: input.prompt, references, generatorModel: modelFor("generate") },
     );
     const [harnessedThumb, rawThumb] = await Promise.all([thumbnail(harnessed.png), thumbnail(raw.png)]);
 
     // Unique per call: importPairs replaces a pair with the same id, and labeled pairs must stay.
-    const pairId = benchmarkPairId(body.set, body.caseId, body.runId, pairNonce());
+    const pairId = benchmarkPairId(input.set, input.caseId, input.runId, pairNonce());
     let filed: true | string = "Convex is not configured";
     const client = getConvexClient();
     const serviceSecret = process.env.CONVEX_INTERNAL_API_SECRET;
@@ -92,9 +93,9 @@ export async function POST(req: NextRequest) {
         pairs: [
           {
             pairId,
-            set: body.set,
-            category: body.category,
-            prompt: body.prompt,
+            set: input.set,
+            category: input.category,
+            prompt: input.prompt,
             aImage: harnessedThumb,
             bImage: rawThumb,
             aSource: "harnessed",

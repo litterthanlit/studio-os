@@ -6,7 +6,16 @@
  */
 import assert from "node:assert/strict";
 import { extractHtmlDocument, stripScripts } from "../lib/benchmark/raw-html";
-import { benchmarkGateDecision, benchmarkPairId, benchmarkRoutesEnabled, isBenchmarkSlug, pairNonce } from "../lib/benchmark/route-gate";
+import { parseJudgeInput } from "../lib/benchmark/judge-input";
+import {
+  benchmarkGateDecision,
+  benchmarkPairId,
+  benchmarkRoutesEnabled,
+  checkBenchmarkCaller,
+  isBenchmarkSlug,
+  pairNonce,
+  type BenchmarkAdminClient,
+} from "../lib/benchmark/route-gate";
 import { v2Report, winRate, type V2CaseResult } from "../lib/benchmark/v2-stats";
 
 const result = (category: string, outcome: V2CaseResult["outcome"], swapConsistent = true): V2CaseResult => ({ caseId: `${category}-${Math.random()}`, category, outcome, confidence: 0.8, swapConsistent });
@@ -71,4 +80,77 @@ const oldRepeats = (() => {
 assert.ok(oldRepeats, "negative control: the old construction must fail the uniqueness check");
 console.log(`[proof] 4. pair ids: slugs validated; ids unique per call (${first}); negative control: old id "${oldPairId("benchmark-v2", "ED-1")}" repeats on rerun and fails the check`);
 
-console.log("benchmark-v2 proof passed");
+// 6. The admin check fails closed: only { ok: true } from assertAdmin is an admin.
+async function adminCases() {
+  const calls: string[] = [];
+  const fake = (answer: () => Promise<unknown>): BenchmarkAdminClient => ({
+    setAuth: (token) => calls.push(`set:${token}`),
+    clearAuth: () => calls.push("clear"),
+    query: () => answer(),
+  });
+  const bearer = { headers: new Headers({ authorization: "Bearer tok-1" }) };
+  const cases: Array<[string, { headers: Headers }, BenchmarkAdminClient | null, string]> = [
+    ["ok: true", bearer, fake(async () => ({ ok: true })), "admin"],
+    ["ok: \"true\" (a string)", bearer, fake(async () => ({ ok: "true" })), "not-admin"],
+    ["ok: false", bearer, fake(async () => ({ ok: false })), "not-admin"],
+    ["null result", bearer, fake(async () => null), "not-admin"],
+    ["ADMIN_REQUIRED error", bearer, fake(async () => { throw new Error("Uncaught Error: ADMIN_REQUIRED"); }), "not-admin"],
+    ["network error", bearer, fake(async () => { throw new Error("fetch failed"); }), "not-admin"],
+    ["Convex hides the text (production)", bearer, fake(async () => { throw new Error("Server Error"); }), "not-admin"],
+    ["UNAUTHENTICATED error", bearer, fake(async () => { throw new Error("Uncaught Error: UNAUTHENTICATED"); }), "signed-out"],
+    ["no Convex client", bearer, null, "not-admin"],
+    ["no Authorization header", { headers: new Headers() }, fake(async () => ({ ok: true })), "signed-out"],
+    ["Basic, not Bearer", { headers: new Headers({ authorization: "Basic tok-1" }) }, fake(async () => ({ ok: true })), "signed-out"],
+    ["token in a cookie only", { headers: new Headers({ cookie: "token=tok-1" }) }, fake(async () => ({ ok: true })), "signed-out"],
+    ["Bearer with no token", { headers: new Headers({ authorization: "Bearer " }) }, fake(async () => ({ ok: true })), "signed-out"],
+  ];
+  for (const [name, req, client, expected] of cases) {
+    assert.equal(await checkBenchmarkCaller(req, client), expected, name);
+  }
+  // The token reaches Convex only from the Bearer header, and auth is cleared after every query.
+  calls.length = 0;
+  await checkBenchmarkCaller(bearer, fake(async () => ({ ok: true })));
+  await checkBenchmarkCaller(bearer, fake(async () => { throw new Error("boom"); }));
+  assert.deepEqual(calls, ["set:tok-1", "clear", "set:tok-1", "clear"]);
+  console.log(`[proof] 6. admin check: ${cases.length} cases; only { ok: true } is an admin, errors and odd results fail closed; token only from "Bearer"`);
+}
+
+// 5. Judge inputs are capped and typed like the raw route's.
+function judgeInputCases() {
+  const base = { set: "benchmark-v2", caseId: "ED-1", category: "editorial", prompt: "  A page  " };
+  const ok = parseJudgeInput(base);
+  assert.ok(ok.ok && ok.input.prompt === "A page" && ok.input.references.length === 0 && ok.input.runId === undefined);
+  const long = parseJudgeInput({ ...base, prompt: "x".repeat(5000) });
+  assert.ok(long.ok && long.input.prompt.length === 2000, "prompt cut to 2000");
+  const numeric = parseJudgeInput({ ...base, prompt: 42 });
+  assert.ok(numeric.ok && numeric.input.prompt === "42", "prompt coerced to a string");
+  assert.equal(parseJudgeInput({ ...base, prompt: "   " }).ok, false, "empty prompt");
+  for (const category of ["", "a b", "x".repeat(65), 3, undefined, "<img>"]) {
+    assert.equal(parseJudgeInput({ ...base, category }).ok, false, `category ${String(category)}`);
+  }
+  for (const references of ["https://a.test/x.png", { 0: "https://a.test" }, 5, null]) {
+    const parsed = parseJudgeInput({ ...base, references });
+    assert.ok(!parsed.ok && /references/.test(parsed.error), `references ${JSON.stringify(references)}: 400`);
+  }
+  const refs = parseJudgeInput({
+    ...base,
+    references: ["http://a.test/1.png", "javascript:alert(1)", "data:image/png;base64,AA", 7, null, "not a url", "file:///etc/passwd",
+      ...Array.from({ length: 8 }, (_, i) => `https://cdn.test/${i}.png`)],
+  });
+  assert.ok(refs.ok);
+  assert.deepEqual(refs.input.references, Array.from({ length: 6 }, (_, i) => `https://cdn.test/${i}.png`), "only https:, at most 6");
+  assert.equal(parseJudgeInput(null).ok, false);
+  assert.equal(parseJudgeInput("x").ok, false);
+  assert.equal(parseJudgeInput({ ...base, set: "a:b" }).ok, false);
+  assert.equal(parseJudgeInput({ ...base, runId: "../x" }).ok, false);
+  console.log("[proof] 5. judge inputs: prompt string ≤ 2000, category a slug, references an array of ≤ 6 https: URLs (non-array is a 400)");
+}
+
+judgeInputCases();
+adminCases().then(
+  () => console.log("benchmark-v2 proof passed"),
+  (error) => {
+    console.error(error);
+    process.exit(1);
+  },
+);

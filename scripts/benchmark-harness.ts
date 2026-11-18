@@ -663,7 +663,12 @@ async function scorePageTree(
   try {
     const res = await fetch(`${DEV_BASE}/api/benchmark/score`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      // /api/benchmark/score is admin-only behind STUDIO_OS_BENCHMARK_ROUTES=true: pass an admin's
+      // Convex Auth token in BENCHMARK_ADMIN_TOKEN, or scoring answers 404/401/403 and is skipped.
+      headers: {
+        "Content-Type": "application/json",
+        ...(process.env.BENCHMARK_ADMIN_TOKEN ? { Authorization: `Bearer ${process.env.BENCHMARK_ADMIN_TOKEN}` } : {}),
+      },
       body: JSON.stringify({ pageTree, tasteProfile }),
       signal: AbortSignal.timeout(30_000),
     });

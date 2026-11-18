@@ -23,18 +23,28 @@ export function benchmarkGateDecision(enabled: boolean, caller: BenchmarkCaller 
   return caller === "signed-out" ? 401 : 403;
 }
 
+/** The part of ConvexHttpClient the admin check uses; injectable so the proof can drive it. */
+export type BenchmarkAdminClient = {
+  setAuth(token: string): void;
+  clearAuth(): void;
+  query(ref: unknown, args: Record<string, never>): Promise<unknown>;
+};
+
 /**
  * Admin check through Convex (`authorization.assertAdmin`, which runs `requireAdmin`) with the
  * caller's own Convex Auth token. Dev auth bypass does not apply: an admin always needs a token.
+ * Fails closed: anything but `{ ok: true }` is "not-admin" (or "signed-out" for UNAUTHENTICATED).
  */
-export async function checkBenchmarkCaller(req: NextRequest): Promise<BenchmarkCaller> {
+export async function checkBenchmarkCaller(
+  req: { headers: Headers },
+  client: BenchmarkAdminClient | null = getConvexClient(),
+): Promise<BenchmarkCaller> {
   const token = req.headers.get("authorization")?.match(/^Bearer\s+(.+)$/i)?.[1];
   if (!token) return "signed-out";
-  const client = getConvexClient();
   if (!client) return "not-admin";
   client.setAuth(token);
   try {
-    const result = (await client.query(api.authorization.assertAdmin, {})) as { ok?: boolean } | null;
+    const result = (await client.query(api.authorization.assertAdmin, {})) as { ok?: unknown } | null;
     return result?.ok === true ? "admin" : "not-admin";
   } catch (error) {
     return /UNAUTHENTICATED/.test(error instanceof Error ? error.message : String(error)) ? "signed-out" : "not-admin";

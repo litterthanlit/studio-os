@@ -108,6 +108,12 @@ function writeReport(records: CaseRecord[]) {
   return report;
 }
 
+/** The admin password is typed into this origin's login page: https:, or http: on this machine only. */
+function isSafeTarget(url: string): boolean {
+  const { protocol, hostname } = new URL(url);
+  return protocol === "https:" || (protocol === "http:" && (hostname === "localhost" || hostname === "127.0.0.1"));
+}
+
 async function main() {
   mkdirSync(outDir, { recursive: true });
   if (dryRun) {
@@ -117,6 +123,7 @@ async function main() {
     return;
   }
   if (!baseUrl) throw new Error("usage: npm run benchmark:v2 -- <test-copy-url> | --dry-run");
+  if (!isSafeTarget(baseUrl)) throw new Error(`refusing ${new URL(baseUrl).origin}: the admin password goes only to https: targets (http: only for localhost or 127.0.0.1)`);
   const adminEmail = process.env.BENCHMARK_ADMIN_EMAIL?.trim();
   const adminPassword = process.env.BENCHMARK_ADMIN_PASSWORD;
   if (!adminEmail || !adminPassword) throw new Error("live runs need BENCHMARK_ADMIN_EMAIL and BENCHMARK_ADMIN_PASSWORD (an admin account)");

@@ -1,7 +1,7 @@
 # HTML import: can agent-written HTML become an editable design?
 
 **Date:** 2026-11-17 (the plan was written on 2026-11-14)
-**Status:** Spike result for M2A task A.4 (plans/023). Decision: GO, narrow scope: pages written on purpose in the authoring subset (section 4), desktop width, one-way import. An independent review on 2026-11-17 narrowed the original GO; read section 1a before relying on anything below.
+**Status:** Spike result for M2A task A.4 (plans/023). Decision: GO, narrow scope: pages written on purpose in the authoring subset (section 4), desktop width, one-way import. An independent review on 2026-11-17 narrowed the original GO; read section 1a before relying on anything below. Built by plan 030 (narrow scope).
 **Prototype:** `scripts/spikes/html-import-spike.ts` (harness), `scripts/spikes/html-import/extract-in-page.txt` (converter, runs in the page), `scripts/spikes/html-import/fixtures/` (20 hand-written pages). Run: `npx tsx scripts/spikes/html-import-spike.ts`.
 **Depends on:** plan 016 (renderer lockdown) and plan 027 (exported images are blocks, PR #49). The spike stopped after round 1 until 027 merged; see section 2.
 

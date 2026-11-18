@@ -6,10 +6,11 @@
  * checks, exporter escaping, the style filter on agent-written trees, and content policy
  * insertion.
  * Case 8g (always runs): the server-side fetch the render browser depends on.
- * Chromium cases 8b to 8f, 8h, 8i and 9: the server browser runs no page script and opens no
+ * Chromium cases 8b to 8f, 8h to 8k and 9: the server browser runs no page script and opens no
  * connection to a loopback server, not even for loads the request filter never sees
  * (prerender, preconnect, meta refresh, frames); allowed files are fetched by the server and
- * handed over, redirects included; per-page fetch limits hold; and an ordinary tree still
+ * handed over, redirects included (a redirected font loads); per-page fetch limits hold;
+ * WebRTC sends no UDP; and an ordinary tree still
  * renders with its fonts and a public image loaded. They fail the proof when no browser is
  * found. Only an explicit STUDIO_OS_DISABLE_SCREENSHOT=true (CI, which has no Chromium)
  * skips them, with a SKIP line. Case 9 also prints SKIP for its font and image checks when
@@ -19,7 +20,8 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { createSocket } from "node:dgram";
+import { existsSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { DesignNode } from "../lib/canvas/design-node";
@@ -646,43 +648,181 @@ async function checkStylesheetRedirectBase() {
 }
 
 async function checkFetchBudgets() {
-  // 12 slow images: never more than 6 fetches at once, and all of them load.
+  // 12 slow images on 12 hosts (so Chromium's own per-host limit plays no part): exactly 6
+  // fetches in flight at the peak. A raised limit, or a byte budget that gates first, fails this.
   let current = 0;
   let peak = 0;
   const slowWidths = await withFetch(
     async () => {
       current++;
       peak = Math.max(peak, current);
-      await delay(150);
+      await delay(250);
       current--;
       return png();
     },
     () =>
       withLockedPage("design", async (page) => {
-        const images = Array.from({ length: 12 }, (_, i) => `<img id="i${i}" src="https://img.invalid/slow-${i}.png">`).join("");
+        const images = Array.from({ length: 12 }, (_, i) => `<img id="i${i}" src="https://img${i}.invalid/slow.png">`).join("");
         await page.setContent(`<!DOCTYPE html>${images}`, { waitUntil: "networkidle0", timeout: 20_000 });
         return imageWidths(page);
       }),
   );
-  assert.ok(peak <= 6, `at most 6 fetches in flight (peak ${peak})`);
-  assert.ok(peak > 1, `fetches run in parallel (peak ${peak})`);
+  assert.equal(peak, 6, `exactly 6 fetches in flight at the peak (peak ${peak})`);
   assert.equal(Object.values(slowWidths).filter((width) => width > 0).length, 12, "all 12 images loaded");
 
-  // Six 7.5 MB images (45 MB) against a 40 MB page budget.
-  const big = Buffer.concat([PNG_1X1, Buffer.alloc(7.5 * 1024 * 1024 - PNG_1X1.length)]);
-  const bigWidths = await withFetch(
-    async () => new Response(new Uint8Array(big), { headers: { "content-type": "image/png" } }),
+  // Five stalled images and one small one: the small one takes the sixth slot at once, and the
+  // stalled ones end at the fetch deadline (8 s), inside the page's 20 s idle timeout.
+  const pageStart = Date.now();
+  let smallStartedMs = -1;
+  const stalledEndedMs: number[] = [];
+  const stallWidths = await withFetch(
+    (url, init) => {
+      if (url.includes("small")) {
+        smallStartedMs = Date.now() - pageStart;
+        return Promise.resolve(png());
+      }
+      return new Promise<Response>((_resolve, reject) =>
+        init.signal?.addEventListener("abort", () => {
+          stalledEndedMs.push(Date.now() - pageStart);
+          reject(new Error("aborted"));
+        }),
+      );
+    },
     () =>
       withLockedPage("design", async (page) => {
-        const images = Array.from({ length: 6 }, (_, i) => `<img id="b${i}" src="https://img.invalid/big-${i}.png">`).join("");
+        const stalled = Array.from({ length: 5 }, (_, i) => `<img id="s${i}" src="https://stall${i}.invalid/a.png">`).join("");
+        await page.setContent(`<!DOCTYPE html>${stalled}<img id="small" src="https://small.invalid/a.png">`, { waitUntil: "networkidle0", timeout: 20_000 });
+        return imageWidths(page);
+      }),
+  );
+  assert.ok(smallStartedMs >= 0 && smallStartedMs < 2_000, `the small image started without waiting on the stalled ones (${smallStartedMs} ms)`);
+  assert.equal(stallWidths.small, 1, "the small image loaded");
+  assert.equal(stalledEndedMs.length, 5, "every stalled fetch ended");
+  assert.ok(Math.max(...stalledEndedMs) < 12_000, `stalled fetches ended at their deadline (${stalledEndedMs.join(", ")} ms)`);
+
+  // Six 7.5 MB images (45 MB) against the 40 MB page total, counted as bytes arrive.
+  const big = Buffer.concat([PNG_1X1, Buffer.alloc(7.5 * 1024 * 1024 - PNG_1X1.length)]);
+  let bigPeak = 0;
+  let bigCurrent = 0;
+  const bigWidths = await withFetch(
+    async () => {
+      bigCurrent++;
+      bigPeak = Math.max(bigPeak, bigCurrent);
+      await delay(100);
+      bigCurrent--;
+      return new Response(new Uint8Array(big), { headers: { "content-type": "image/png" } });
+    },
+    () =>
+      withLockedPage("design", async (page) => {
+        const images = Array.from({ length: 6 }, (_, i) => `<img id="b${i}" src="https://big${i}.invalid/a.png">`).join("");
         await page.setContent(`<!DOCTYPE html>${images}`, { waitUntil: "networkidle0", timeout: 20_000 });
         return imageWidths(page);
       }),
   );
   const loaded = Object.values(bigWidths).filter((width) => width > 0).length;
-  assert.ok(loaded * 7.5 <= 40, `no more than 40 MB of images loaded (${loaded} of 6)`);
-  assert.equal(loaded, 5, `the images within the budget loaded and the one past it did not (${loaded} of 6)`);
-  log(`8i. budgets: 12 slow images, peak ${peak} fetches in flight (limit 6), all loaded; six 7.5 MB images, ${loaded} loaded within the 40 MB page budget`);
+  assert.equal(bigPeak, 6, `all six large fetches ran at once: nothing is reserved in advance (peak ${bigPeak})`);
+  assert.equal(loaded, 5, `the images within the 40 MB total loaded and the one past it did not (${loaded} of 6)`);
+  log(
+    `8i. budgets: 12 slow images on 12 hosts, peak ${peak} fetches in flight (limit 6), all loaded; ` +
+      `5 stalled + 1 small: the small one started at ${smallStartedMs} ms, stalled ones ended at ${Math.min(...stalledEndedMs)}-${Math.max(...stalledEndedMs)} ms; ` +
+      `six 7.5 MB images: peak ${bigPeak} in flight, ${loaded} loaded within the 40 MB page total`,
+  );
+}
+
+// 8j. A font behind a redirect loads. Fonts load in CORS mode, so the redirect handed to the
+// page needs access-control-allow-origin as much as the file does.
+const FONT_FILE = readFileSync("node_modules/geist/dist/fonts/geist-sans/Geist-Regular.woff2");
+const fontPage = `<!DOCTYPE html><html><head><link rel="stylesheet" href="https://css.invalid/f.css"></head><body><p style="font-family:Redirected">Aa</p></body></html>`;
+
+async function fontLoaded(page: Page): Promise<boolean> {
+  return page.evaluate(async () => {
+    await document.fonts.load('16px "Redirected"').catch(() => []);
+    await document.fonts.ready;
+    return [...document.fonts].some((face) => face.family.replace(/["']/g, "") === "Redirected" && face.status === "loaded");
+  });
+}
+
+async function checkRedirectedFont() {
+  const seen: string[] = [];
+  const loaded = await withFetch(
+    async (url) => {
+      seen.push(url);
+      if (url === "https://css.invalid/f.css") {
+        return new Response(`@font-face{font-family:"Redirected";src:url(https://a.invalid/f.woff2) format("woff2")}`, { headers: { "content-type": "text/css" } });
+      }
+      if (url === "https://a.invalid/f.woff2") return new Response(null, { status: 302, headers: { location: "https://b.invalid/f.woff2" } });
+      if (url === "https://b.invalid/f.woff2") return new Response(new Uint8Array(FONT_FILE), { headers: { "content-type": "font/woff2" } });
+      return new Response(null, { status: 404 });
+    },
+    () =>
+      withLockedPage("public-assets", async (page) => {
+        await page.setContent(fontPage, { waitUntil: "networkidle0", timeout: 20_000 });
+        return fontLoaded(page);
+      }),
+  );
+  assert.ok(seen.includes("https://b.invalid/f.woff2"), `the font's redirect was followed (saw ${seen.join(", ")})`);
+  assert.equal(loaded, true, "a font behind a 302 loads under lockDownPage");
+
+  // Control: the same exchange without the header on the redirect. The font never loads and its
+  // second address is never requested, which is what lockDownPage's header prevents.
+  const withoutHeader: string[] = [];
+  const controlLoaded = await (async () => {
+    const browser = await launchRenderBrowser();
+    try {
+      const page = await browser.newPage();
+      await page.setJavaScriptEnabled(false);
+      await page.setRequestInterception(true);
+      page.on("request", (request) => {
+        const url = request.url();
+        withoutHeader.push(url);
+        const cors = { "access-control-allow-origin": "*" };
+        if (url === "about:blank") void request.continue();
+        else if (url === "https://css.invalid/f.css") {
+          void request.respond({ status: 200, contentType: "text/css", body: `@font-face{font-family:"Redirected";src:url(https://a.invalid/f.woff2) format("woff2")}` });
+        } else if (url === "https://a.invalid/f.woff2") void request.respond({ status: 302, headers: { location: "https://b.invalid/f.woff2" } });
+        else if (url === "https://b.invalid/f.woff2") void request.respond({ status: 200, contentType: "font/woff2", headers: cors, body: FONT_FILE });
+        else void request.abort("failed");
+      });
+      await page.setContent(fontPage, { waitUntil: "networkidle0", timeout: 20_000 });
+      return await fontLoaded(page);
+    } finally {
+      await browser.close().catch(() => undefined);
+    }
+  })();
+  assert.equal(controlLoaded, false, "control: without the header on the redirect the font does not load");
+  assert.ok(!withoutHeader.includes("https://b.invalid/f.woff2"), "control: without the header the second address is never requested");
+  log(`8j. a font whose file answers 302 to another host loads under lockDownPage (${seen.join(" -> ")}); control without access-control-allow-origin on the redirect: not loaded, second host never requested`);
+}
+
+// 8k. WebRTC sends no UDP. Script is on and lockDownPage is not used, to give WebRTC every chance.
+async function checkWebRtcUdp() {
+  const socket = createSocket("udp4");
+  let packets = 0;
+  socket.on("message", () => {
+    packets++;
+  });
+  await new Promise<void>((resolve) => socket.bind(0, "127.0.0.1", resolve));
+  const port = socket.address().port;
+  const browser = await launchRenderBrowser();
+  try {
+    const page = await browser.newPage();
+    await page.setContent("<!DOCTYPE html><p>webrtc</p>");
+    const gathered = await page.evaluate(async (stunPort: number) => {
+      const pc = new RTCPeerConnection({ iceServers: [{ urls: `stun:127.0.0.1:${stunPort}` }] });
+      pc.createDataChannel("x");
+      await pc.setLocalDescription(await pc.createOffer());
+      await new Promise((resolve) => setTimeout(resolve, 3_000));
+      const state = pc.iceGatheringState;
+      pc.close();
+      return state;
+    }, port);
+    await delay(500);
+    assert.equal(packets, 0, `WebRTC sent no UDP packet to stun:127.0.0.1 (got ${packets})`);
+    log(`8k. WebRTC with script on, STUN at 127.0.0.1: 0 UDP packets (ICE gathering ${gathered})`);
+  } finally {
+    await browser.close().catch(() => undefined);
+    socket.close();
+  }
 }
 
 // 9. An ordinary tree still renders
@@ -718,6 +858,18 @@ const PROBE_TREE: DesignNode = {
   ],
 };
 
+/** The Geist stylesheet and the first font file it names (on fonts.gstatic.com) both answer. */
+async function fontFilesReachable(): Promise<boolean> {
+  try {
+    const css = await fetch("https://fonts.googleapis.com/css2?family=Geist", { signal: AbortSignal.timeout(10_000) });
+    if (!css.ok) return false;
+    const fontUrl = (await css.text()).match(/url\((https:\/\/fonts\.gstatic\.com\/[^)]+)\)/)?.[1];
+    return Boolean(fontUrl) && (await reachable(fontUrl!));
+  } catch {
+    return false;
+  }
+}
+
 /** Reachable from Node, the way the server now fetches a design's files. */
 async function reachable(url: string): Promise<boolean> {
   try {
@@ -740,7 +892,7 @@ async function checkOrdinaryRender() {
     assert.ok(result.fonts.some((check) => check.family === family), `font check for ${family}`);
   }
   const fontsLine = result.fonts.map((f) => `${f.family}=${f.loaded}`).join(", ");
-  if (!(await reachable("https://fonts.googleapis.com/css2?family=Geist")) || !(await reachable(PROBE_IMAGE))) {
+  if (!(await fontFilesReachable()) || !(await reachable(PROBE_IMAGE))) {
     log(`9. renderDesignTree: boxes for every node; font checks ${fontsLine}`);
     console.log("[proof:render-lockdown] SKIP case 9 font and image loads (font or image host unreachable from this machine)");
     return;
@@ -781,13 +933,15 @@ async function main() {
   await checkPublicFetch();
 
   if (process.env.STUDIO_OS_DISABLE_SCREENSHOT === "true") {
-    console.log("[proof:render-lockdown] SKIP browser cases 8b to 8f, 8h, 8i and 9 (STUDIO_OS_DISABLE_SCREENSHOT=true)");
+    console.log("[proof:render-lockdown] SKIP browser cases 8b to 8f, 8h to 8k and 9 (STUDIO_OS_DISABLE_SCREENSHOT=true)");
   } else {
     ensureChromium();
     await checkBrowserLockdown();
     await checkRedirectToLoopback();
     await checkStylesheetRedirectBase();
     await checkFetchBudgets();
+    await checkRedirectedFont();
+    await checkWebRtcUdp();
     await checkOrdinaryRender();
   }
 

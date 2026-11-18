@@ -76,6 +76,11 @@ export async function fetchPublicResource(
     timeoutMs?: number;
     /** Name resolution for the address check. Proofs pass a stub. */
     lookup?: AddressLookup;
+    /**
+     * Called with the size of each chunk as it arrives, so a caller can count bytes against a
+     * budget shared with other fetches. Returning false stops the read with `too-large`.
+     */
+    takeBytes?: (bytes: number) => boolean;
   },
 ): Promise<PublicFetchResult> {
   const controller = new AbortController();
@@ -130,7 +135,7 @@ export async function fetchPublicResource(
           const { done, value } = await untilAborted(reader.read(), signal);
           if (done) break;
           total += value.byteLength;
-          if (total > options.maxBytes) {
+          if (total > options.maxBytes || (options.takeBytes && !options.takeBytes(value.byteLength))) {
             void reader.cancel().catch(() => undefined);
             return { ok: false, reason: "too-large" };
           }

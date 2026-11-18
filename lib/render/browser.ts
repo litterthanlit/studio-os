@@ -1,5 +1,6 @@
 import net, { type AddressInfo } from "node:net";
 import type { Browser, HTTPRequest, Page } from "puppeteer-core";
+import type { PublicFetchResult } from "@/lib/render/public-fetch";
 import type { AddressLookup } from "@/lib/security/public-address";
 
 async function resolveExecutablePath(): Promise<string | null> {
@@ -52,7 +53,8 @@ async function unpackServerlessChromium(): Promise<string | null> {
 /**
  * Launches headless Chromium (system, PUPPETEER_EXECUTABLE_PATH, or the serverless build). Throws when none exists.
  * The browser has no network: all of its traffic goes to a local port this process owns, where every
- * connection is dropped. `lockDownPage` hands the page the few files it may load.
+ * connection is dropped, and WebRTC may not send UDP outside a proxy. `lockDownPage` hands the page
+ * the few files it may load.
  */
 export async function launchRenderBrowser(): Promise<Browser> {
   const executablePath = await resolveExecutablePath();
@@ -77,6 +79,8 @@ export async function launchRenderBrowser(): Promise<Browser> {
       `--proxy-server=http://127.0.0.1:${sinkPort}`,
       // Removes Chromium's default rule that loopback addresses skip the proxy.
       "--proxy-bypass-list=<-loopback>",
+      // WebRTC UDP does not go through a proxy: with this policy it is not sent at all.
+      "--webrtc-ip-handling-policy=disable_non_proxied_udp",
     ];
     if (executablePath.startsWith("/tmp/")) {
       const chromium = await import("@sparticuz/chromium-min");
@@ -108,11 +112,11 @@ const ADDRESS_CHECK_TIMEOUT_MS = 3_000;
 const MAX_FETCHES_IN_FLIGHT = 6;
 /** Files one page may be handed, counted when each fetch starts. */
 const MAX_RESOURCES_PER_PAGE = 200;
-/** Bytes one page may reserve in total, and one file at most. */
+/** Bytes one page may receive in total, counted as they stream in, and one file at most. */
 const PAGE_BYTE_BUDGET = 40 * 1024 * 1024;
 const RESOURCE_BYTE_CAP = 8 * 1024 * 1024;
-/** Redirects one load may follow. */
-const MAX_REDIRECTS = 3;
+/** A request whose redirect chain is this long is refused: one load follows at most 2 redirects. */
+const MAX_REDIRECT_CHAIN = 3;
 
 /**
  * Before any content is loaded: no page scripts, and no request except data: URLs,
@@ -126,9 +130,10 @@ const MAX_REDIRECTS = 3;
  * blocked frame) have nowhere to go. The content policy `renderDocument` inserts is a second
  * layer, not the boundary.
  *
- * Per page: at most 6 fetches in flight, 200 files, 3 redirects per load, 8 MB per file and
- * 40 MB reserved in total. A fetch waits while running fetches hold the whole byte budget, and
- * gets back the unused part of their reservations when they end.
+ * Per page: at most 6 fetches in flight, 200 files, 2 redirects per load, 8 MB per file and
+ * 40 MB in total. Bytes are counted against the page total as they stream in, so a slow or
+ * stalled file holds one of the 6 slots and nothing else; a fetch that would take the page
+ * past 40 MB stops, and its bytes are given back since the page never gets them.
  *
  * An address check that takes longer than 3 seconds counts as not public, so one slow
  * resolver cannot hold a render until its timeout.
@@ -145,8 +150,8 @@ const MAX_REDIRECTS = 3;
  *   from renders, without an error. With it set, `fetchPublicResource` still refuses names it
  *   cannot resolve.
  * - An image with `crossorigin="use-credentials"` does not load (it did not before either).
- * - Only `content-type`, `location` and `access-control-allow-origin: *` (which fonts need)
- *   reach the page; no other upstream header, and never `content-encoding`, since the body is
+ * - Only `content-type`, `location` and `access-control-allow-origin: *` reach the page. Fonts
+ *   load in CORS mode and need that header on the file and on every redirect before it; no other upstream header, and never `content-encoding`, since the body is
  *   already decoded.
  * - `sanitizeTreeStyles` is defence in depth, not the boundary: values such as
  *   `image-set(...)`, CSS escapes and extra declarations after a `;` pass it. It checks
@@ -185,16 +190,29 @@ export async function lockDownPage(
     }
   };
 
-  /** Fetch one allowed file in Node and hand it to the page. Returns the bytes it used. */
-  const deliver = async (request: HTTPRequest, maxBytes: number): Promise<number> => {
-    if (page.isClosed()) return 0;
+  let inFlight = 0;
+  let started = 0;
+  /** Bytes received for this page so far, including fetches still streaming. */
+  let received = 0;
+  const waiting: HTTPRequest[] = [];
+
+  /** Fetch one allowed file in Node and hand it to the page. */
+  const deliver = async (request: HTTPRequest): Promise<void> => {
+    if (page.isClosed()) return;
     const headers = request.headers();
+    let taken = 0;
     const result = await fetchPublicResource(request.url(), {
       userAgent: headers["user-agent"],
       accept: headers["accept"],
-      maxBytes,
+      maxBytes: Math.min(RESOURCE_BYTE_CAP, PAGE_BYTE_BUDGET - received),
       lookup: options.lookup,
-    });
+      takeBytes: (bytes) => {
+        if (received + bytes > PAGE_BYTE_BUDGET) return false;
+        received += bytes;
+        taken += bytes;
+        return true;
+      },
+    }).catch((): PublicFetchResult => ({ ok: false, reason: "failed" }));
     if (result.ok && "body" in result) {
       await settle(() =>
         request.respond({
@@ -204,42 +222,33 @@ export async function lockDownPage(
           body: result.body,
         }),
       );
-      return result.body.byteLength;
+      return;
     }
+    // The page gets none of this fetch's bytes: give them back.
+    received -= taken;
     if (result.ok) {
-      await settle(() => request.respond({ status: result.status, headers: { location: result.location } }));
+      // Fonts load in CORS mode: a redirect without this header stops the font.
+      await settle(() =>
+        request.respond({ status: result.status, headers: { location: result.location, "access-control-allow-origin": "*" } }),
+      );
     } else {
       await settle(() => request.abort("failed"));
     }
-    return 0;
   };
 
-  let inFlight = 0;
-  let started = 0;
-  let reserved = 0;
-  const waiting: HTTPRequest[] = [];
   const pump = () => {
     while (waiting.length > 0 && inFlight < MAX_FETCHES_IN_FLIGHT) {
-      const remaining = PAGE_BYTE_BUDGET - reserved;
-      if (started >= MAX_RESOURCES_PER_PAGE || (remaining <= 0 && inFlight === 0)) {
-        const request = waiting.shift()!;
+      const request = waiting.shift()!;
+      if (started >= MAX_RESOURCES_PER_PAGE || received >= PAGE_BYTE_BUDGET) {
         void settle(() => request.abort("failed"));
         continue;
       }
-      // Running fetches hold the rest of the budget; one of them ending gives some back.
-      if (remaining <= 0) return;
-      const request = waiting.shift()!;
-      const maxBytes = Math.min(RESOURCE_BYTE_CAP, remaining);
       started++;
       inFlight++;
-      reserved += maxBytes;
-      void deliver(request, maxBytes)
-        .catch(() => 0)
-        .then((used) => {
-          reserved -= maxBytes - used;
-          inFlight--;
-          pump();
-        });
+      void deliver(request).finally(() => {
+        inFlight--;
+        pump();
+      });
     }
   };
 
@@ -259,7 +268,7 @@ export async function lockDownPage(
       try {
         if (!allow) await request.abort("blockedbyclient");
         else if (url.startsWith("data:") || url === "about:blank") await request.continue();
-        else if (request.redirectChain().length >= MAX_REDIRECTS) await request.abort("failed");
+        else if (request.redirectChain().length >= MAX_REDIRECT_CHAIN) await request.abort("failed");
         else {
           // The browser has no network: the server fetches the file and hands it over.
           waiting.push(request);

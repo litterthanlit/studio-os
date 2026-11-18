@@ -99,11 +99,15 @@ const checks: Array<[string, () => void]> = [
     },
   ],
   [
-    "the render browser has no network: a dead proxy for everything, loopback included",
+    "the render browser has no network: a dead proxy on a port picked at launch, loopback included, and no WebRTC UDP",
     () => {
       const src = source("lib/render/browser.ts");
       assert.ok(src.includes("--proxy-bypass-list=<-loopback>"), "loopback does not bypass the proxy");
-      assert.ok(src.includes("--proxy-server=http://127.0.0.1:"), "all traffic goes to the local sink");
+      assert.ok(src.includes("--proxy-server=http://127.0.0.1:${sinkPort}"), "all traffic goes to the local sink");
+      // The sink port is chosen at launch, never a fixed port another process could own.
+      assert.match(src, /sink\.listen\(0, "127\.0\.0\.1"/, "the sink listens on a port the OS picks");
+      assert.doesNotMatch(src, /--proxy-server=http:\/\/127\.0\.0\.1:\d/, "no fixed proxy port");
+      assert.ok(src.includes('"--webrtc-ip-handling-policy=disable_non_proxied_udp"'), "WebRTC sends no UDP outside the proxy");
       assert.ok(!src.includes("proxyLaunchArgs"), "the environment's proxy is not handed to the browser");
       // Only data: and about:blank reach the browser's own loader; everything else is fetched by the server.
       assert.equal(src.split("await request.continue()").length - 1, 1, "await request.continue() appears exactly once");

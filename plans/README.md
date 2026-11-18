@@ -46,6 +46,7 @@ not run. Every plan starts by establishing that baseline.
 | [026](026-agent-reads-canvas-changes.md) | M2A A.7: the agent can ask what the designer changed on the canvas, as CSS-level changes it can apply to code | P1 | M | none; more useful after 021 and 022 | TODO |
 | [027](027-exported-images-are-blocks.md) | Exported and rendered images are blocks, as on the canvas (found by 023's spike; 023 waits on it) | P1 | S | none | DONE (commits `fbe6e91`, `3211f4b` and `4f225ee`; two review rounds. Review 1: a linked image's link covered the whole column, and the inline `cover` default beat a mobile object-fit override. Review 2: the first fix for the override made desktop images stretch, so the default is written always and that override case is left to 025 (G-14). `render-parity` now has three image fixtures, at desktop and mobile width, each failing without its fix; 11 edge cases match the canvas or fail the same way on `main`. Follow-up: G-16) |
 | [028](028-render-browser-has-no-network.md) | The render browser has no network; the server fetches the few files a design may load (finding S-24) | P1 | M | none. Must land before the HTML import build and before pull request #36 | TODO |
+| [029](029-verify-skill-drives-the-editor.md) | A `verify` skill that drives the real editor in a browser, with a feature map, so an agent can prove a change works | P1 | M | none | TODO |
 
 Status values: TODO | IN PROGRESS | DONE | BLOCKED (with one-line reason) | REJECTED (with one-line rationale)
 
@@ -108,7 +109,7 @@ plans:
 | Implementer | Plans |
 |---|---|
 | Opus | 002, 003, 004, 005, 008, 009, 010, 011, 012, 013, 016, 017, 018, 019, 021, 022, 024, 025, 026, 027, and the two spikes 007 and 023 |
-| Sonnet | 001, 006, 014, 020 |
+| Sonnet | 001, 006, 014, 020, 029 |
 | Haiku | 015 |
 | Reviewer for every plan | Opus |
 

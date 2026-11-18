@@ -90,32 +90,41 @@ function checkUnexplainedPixels() {
   // A layout loss explains only what moved (review of plan 030).
   const tree = {
     id: "root", type: "frame", name: "root", style: {},
-    children: [{ id: "grow", type: "frame", name: "grow", style: {}, children: [{ id: "card", type: "frame", name: "card", style: {}, children: [] }] }],
+    children: [{ id: "grow", type: "frame", name: "grow", style: {}, children: [{ id: "card", type: "frame", name: "card", style: {}, children: [{ id: "label", type: "text", name: "label", style: {}, content: { text: "x" } }] }] }],
   } as unknown as DesignNode;
   const grow = { kind: "flex-grow", element: "<div>", detail: "", box: { x: 0, y: 0, width: 100, height: 100 }, rule: 4, node: "grow" };
-  const still = { root: { x: 0, y: 0, width: 100, height: 100 }, grow: { x: 0, y: 0, width: 100, height: 100 }, card: { x: 10, y: 10, width: 20, height: 20 } };
+  const still = { root: { x: 0, y: 0, width: 100, height: 100 }, grow: { x: 0, y: 0, width: 100, height: 100 }, card: { x: 10, y: 10, width: 20, height: 20 }, label: { x: 12, y: 12, width: 10, height: 6 } };
   assert.deepEqual(explainingBoxes([grow], tree, still, still), [], "a layout loss where nothing moved explains nothing");
   const shorter = { ...still, grow: { x: 0, y: 0, width: 100, height: 60 } };
   assert.deepEqual(explainingBoxes([grow], tree, still, shorter), [{ box: { x: 0, y: 60, width: 100, height: 40 } }], "a grown child explains only the strip it grew by");
-  const movedCard = { ...still, card: { x: 10, y: 50, width: 20, height: 20 } };
-  assert.deepEqual(explainingBoxes([grow], tree, still, movedCard), [{ box: still.card }, { box: movedCard.card }], "a moved descendant is explained on both sides");
-  const rewrite = { ...grow, kind: "validator-rewrite", node: "grow" };
+  const movedLabel = { ...still, label: { x: 12, y: 40, width: 10, height: 6 } };
+  assert.deepEqual(explainingBoxes([grow], tree, still, movedLabel), [{ box: still.label }, { box: movedLabel.label }], "a moved leaf is explained by its box on both sides");
+  const tallerCard = { ...still, card: { x: 10, y: 10, width: 20, height: 40 } };
+  assert.deepEqual(explainingBoxes([grow], tree, still, tallerCard), [{ box: { x: 10, y: 30, width: 20, height: 20 } }], "a moved container explains only its non-overlap strip, not its contents");
+  const nudged = { ...still, card: { x: 10, y: 12, width: 20, height: 20 }, label: { x: 12, y: 14, width: 10, height: 6 } };
+  assert.deepEqual(explainingBoxes([grow], tree, still, nudged), [], "a box within the 2 px tolerance has not moved");
+  const rewrite = { ...grow, kind: "validator-rewrite", node: "grow", key: "gridTemplate" };
   assert.deepEqual(explainingBoxes([rewrite], tree, still, shorter), [], "a container's validator-rewrite does not explain the container itself");
   assert.deepEqual(explainingBoxes([{ ...grow, kind: "one-sided-border" }], tree, still, still), [{ box: grow.box }], "other losses explain their own box");
+  assert.deepEqual(explainingBoxes([{ ...rewrite, key: "shadow" }], tree, still, still), [{ box: grow.box }], "a validator-rewrite of a non-layout key explains its own box");
   log("1. unexplainedPixels: a difference in a loss box is explained; 40 px away, with a null box, or across the page from one corner loss, it is not; pixels outside the overlap differ; a layout loss explains only the nodes that moved");
 }
 
 // 2. The verdict at each boundary
 function checkVerdict() {
-  const exact = { losses: 0, boxAgreement: 1, unexplainedShare: 0, differingAtExactTolerance: 0 };
+  const exact = { losses: 0, boxedLosses: 0, boxAgreement: 1, unexplainedShare: 0, differingAtExactTolerance: 0 };
   assert.equal(importVerdict(exact), "exact");
   assert.equal(importVerdict({ ...exact, differingAtExactTolerance: 1 }), "refuse", "no losses with one differing pixel is a refusal");
   assert.equal(importVerdict({ ...exact, boxAgreement: 0.99 }), "refuse", "no losses with a moved box is a refusal");
-  const lossy = { losses: 1, boxAgreement: 0.95, unexplainedShare: MAX_UNEXPLAINED_SHARE, differingAtExactTolerance: 500 };
+  const lossy = { losses: 1, boxedLosses: 1, boxAgreement: 0.95, unexplainedShare: MAX_UNEXPLAINED_SHARE, differingAtExactTolerance: 500 };
   assert.equal(importVerdict(lossy), "with-losses", "with-losses at exactly 0.002 and 0.95");
   assert.equal(importVerdict({ ...lossy, unexplainedShare: 0.0021 }), "refuse");
   assert.equal(importVerdict({ ...lossy, boxAgreement: 0.9499 }), "refuse");
-  assert.equal(importVerdict({ ...lossy, losses: 3, boxAgreement: 1, unexplainedShare: 0 }), "with-losses", "losses never make a page exact");
+  assert.equal(importVerdict({ ...lossy, losses: 3, boxedLosses: 3, boxAgreement: 1, unexplainedShare: 0, differingAtExactTolerance: 0 }), "with-losses", "losses never make a page exact");
+  const unboxed = { ...exact, losses: 2, boxedLosses: 0 };
+  assert.equal(importVerdict(unboxed), "with-losses", "losses with no box and the strict test: with-losses, never exact");
+  assert.equal(importVerdict({ ...unboxed, differingAtExactTolerance: 1, unexplainedShare: 0.0001 }), "refuse", "losses with no box do not unlock the loose test");
+  assert.equal(importVerdict({ ...unboxed, boxAgreement: 0.99 }), "refuse", "losses with no box need box agreement 1");
 
   // exact needs tolerance 4: one pixel off by 5 passes tolerance 16 and fails exact.
   const a = solid(50, 50, 200);
@@ -376,6 +385,10 @@ const PINNED: Record<string, "exact" | "with-losses" | "refused"> = {
   "w1-idle-grow": "refused",
   "w2-real-grow": "with-losses",
   "w3-real-grow-shadow": "refused",
+  // Second review: a moved container explains only its strips; losses with no box are strict.
+  "a-g2-grow-shadow": "refused",
+  "a-g300-grow-shadow": "refused",
+  "nullbox": "with-losses",
 };
 
 async function checkPinned(strict: boolean): Promise<Map<string, Run>> {

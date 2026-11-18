@@ -134,7 +134,7 @@ export type ImportHtmlOptions = {
 };
 
 /** Losses as a result reports them: without the pipeline's node bookkeeping. */
-const publicLosses = (losses: TrackedLoss[]): ImportLoss[] => losses.map(({ node: _node, ...loss }) => loss);
+const publicLosses = (losses: TrackedLoss[]): ImportLoss[] => losses.map(({ node: _node, key: _key, ...loss }) => loss);
 
 function refusal(reason: string, losses: TrackedLoss[] = [], extra: { check?: ImportCheck; unexplainedRegions?: UnexplainedRegion[] } = {}): HtmlImportResult {
   return { ok: false, reason, losses: publicLosses(losses), rules: authoringSubsetText(), ...extra };
@@ -423,9 +423,9 @@ export function validatorRewrites(before: DesignNode, after: DesignNode, boxes: 
         const detail = key === "gridTemplate"
           ? `grid template "${String(a[key])}" is not accepted, so the container lost its grid layout`
           : `style ${key} was removed by the design validator`;
-        losses.push({ kind: "validator-rewrite", element: nodeLabel(node), detail, box: boxOf(node.id), rule: key === "gridTemplate" ? 2 : null, node: node.id });
+        losses.push({ kind: "validator-rewrite", element: nodeLabel(node), detail, box: boxOf(node.id), rule: key === "gridTemplate" ? 2 : null, node: node.id, key });
       } else if (JSON.stringify(a[key]) !== JSON.stringify(b[key])) {
-        losses.push({ kind: "validator-rewrite", element: nodeLabel(node), detail: `style ${key} was changed by the design validator`, box: boxOf(node.id), rule: null, node: node.id });
+        losses.push({ kind: "validator-rewrite", element: nodeLabel(node), detail: `style ${key} was changed by the design validator`, box: boxOf(node.id), rule: null, node: node.id, key });
       }
     }
   });
@@ -648,7 +648,8 @@ async function runImport(
   const unexplained = unexplainedPixels(pa, pb, explainers, PIXEL_TOLERANCE);
   const differingAtExact = differingPixels(pa, pb, EXACT_TOLERANCE);
   const fidelity = importVerdict({
-    losses: rootLosses.filter((loss) => loss.box).length,
+    losses: rootLosses.length,
+    boxedLosses: rootLosses.filter((loss) => loss.box).length,
     boxAgreement: agreement.share,
     unexplainedShare: unexplained.share,
     differingAtExactTolerance: differingAtExact,

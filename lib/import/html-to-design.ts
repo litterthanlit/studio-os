@@ -33,10 +33,11 @@ export type ImportLoss = {
 
 /**
  * A loss as the pipeline tracks it: `node` is the converted node a layout loss (flex-grow,
- * auto-margin, list-marker, a container's validator-rewrite) belongs to. `import-html.ts` uses it
- * to explain only the nodes that actually moved, and strips it from results.
+ * auto-margin, list-marker, a container's validator-rewrite) belongs to, and `key` the style key
+ * a validator-rewrite names. `import-html.ts` uses both to explain only the nodes that actually
+ * moved, and strips them from results.
  */
-export type TrackedLoss = ImportLoss & { node?: string };
+export type TrackedLoss = ImportLoss & { node?: string; key?: string };
 
 /** Page box of an element, as the converter measures it. */
 export type PageBox = { x: number; y: number; w: number; h: number };

@@ -205,8 +205,13 @@ export function boxAgreement(
   return { ok, counted, share: counted ? ok / counted : 1, misses };
 }
 
-/** A node box differing by more than this between the page and the check render has moved. */
-const MOVED_PX = 0.5;
+/** Node types with no children: a moved leaf explains its whole box on both sides. */
+const LEAF_TYPES = new Set(["text", "image", "button", "divider"]);
+/** Style keys whose rewrite on a container changes layout. Any other rewrite explains its own box. */
+const LAYOUT_STYLE_KEYS = new Set([
+  "display", "flexDirection", "flexWrap", "gridTemplate", "gridTemplateRows", "gap", "alignItems", "justifyContent",
+  "width", "height", "minWidth", "minHeight", "maxWidth", "padding", "position", "x", "y",
+]);
 /** The parts of `a` outside `b`: up to four rectangles. */
 function subtractBox(a: LossBox, b: LossBox): LossBox[] {
   const ax2 = a.x + a.width, ay2 = a.y + a.height, bx2 = b.x + b.width, by2 = b.y + b.height;
@@ -228,7 +233,7 @@ const SELF_MOVING_KINDS = new Set(["flex-grow", "auto-margin"]);
 export function isLayoutLoss(loss: TrackedLoss, tree: DesignNode): boolean {
   if (!loss.node) return false;
   if (loss.kind === "flex-grow" || loss.kind === "auto-margin" || loss.kind === "list-marker") return true;
-  if (loss.kind !== "validator-rewrite") return false;
+  if (loss.kind !== "validator-rewrite" || !loss.key || !LAYOUT_STYLE_KEYS.has(loss.key)) return false;
   let container = false;
   const visit = (node: DesignNode) => {
     if (node.id === loss.node) container = node.type === "frame";
@@ -240,12 +245,13 @@ export function isLayoutLoss(loss: TrackedLoss, tree: DesignNode): boolean {
 
 /**
  * The boxes each loss may explain pixels in, root coordinates. A loss with a box explains that
- * box. A layout loss (flex-grow, auto-margin, list-marker, a validator-rewrite on a container)
- * explains only the nodes under it whose position or size differs between the page and the check
- * render, each by its box on both sides: never the whole container. flex-grow and auto-margin also
- * explain where their own node (the one that grows or moves) differs: the parts of its box on
- * either side that the other side does not cover, so a grown child explains the strip it grew by,
- * not its contents. Nodes absent from either side explain nothing.
+ * box. A layout loss (flex-grow, auto-margin, list-marker, a validator-rewrite of a layout key on
+ * a container) explains only nodes under it that moved: a box differing by more than the 2 px box
+ * tolerance between the page and the check render. A moved leaf (text, image, button, divider)
+ * explains its box on both sides. A moved container explains only its non-overlap strips (the
+ * parts of each side's box the other side does not cover), never its contents. flex-grow and
+ * auto-margin apply the same rule to their own node, the one that grows or moves; list-marker and
+ * validator-rewrite only to its descendants. Nodes absent from either side explain nothing.
  */
 export function explainingBoxes(
   losses: TrackedLoss[],
@@ -260,7 +266,7 @@ export function explainingBoxes(
   };
   index(tree);
   const moved = (a: LossBox, b: LossBox) =>
-    Math.abs(a.x - b.x) > MOVED_PX || Math.abs(a.y - b.y) > MOVED_PX || Math.abs(a.width - b.width) > MOVED_PX || Math.abs(a.height - b.height) > MOVED_PX;
+    Math.abs(a.x - b.x) > BOX_TOLERANCE_PX || Math.abs(a.y - b.y) > BOX_TOLERANCE_PX || Math.abs(a.width - b.width) > BOX_TOLERANCE_PX || Math.abs(a.height - b.height) > BOX_TOLERANCE_PX;
   const out: Array<Pick<ImportLoss, "box">> = [];
   for (const loss of losses) {
     const owner = loss.node ? byId.get(loss.node) : undefined;
@@ -271,9 +277,9 @@ export function explainingBoxes(
     const visit = (node: DesignNode, self: boolean) => {
       const a = original[node.id];
       const b = rendered[node.id];
-      if (a && b && moved(a, b)) {
-        if (!self) out.push({ box: a }, { box: b });
-        else if (SELF_MOVING_KINDS.has(loss.kind)) for (const part of [...subtractBox(a, b), ...subtractBox(b, a)]) out.push({ box: part });
+      if (a && b && moved(a, b) && (!self || SELF_MOVING_KINDS.has(loss.kind))) {
+        if (LEAF_TYPES.has(node.type)) out.push({ box: a }, { box: b });
+        else for (const part of [...subtractBox(a, b), ...subtractBox(b, a)]) out.push({ box: part });
       }
       for (const child of node.children ?? []) visit(child, false);
     };
@@ -285,16 +291,24 @@ export function explainingBoxes(
 export type ImportVerdict = "exact" | "with-losses" | "refuse";
 
 /**
- * `losses` counts only losses with a box: a loss that explains no pixel (a script, a resource
- * hint, a body style, a font) does not move a page from the exact test to the with-losses test.
+ * The strict test is box agreement 1 and 0 pixels differing at tolerance 4; the loose test is
+ * unexplained share at most 0.002 and box agreement at least 0.95.
  *
- * - `exact`: no losses, box agreement 1, and 0 pixels differing at tolerance 4.
- * - `with-losses`: at least one loss, unexplained share at most 0.002, box agreement at least 0.95.
+ * - `exact`: no losses of any kind, and the strict test.
+ * - `with-losses` with only losses that have no box (a script, a resource hint, a body style, a
+ *   font): they explain no pixel, so the page is held to the strict test.
+ * - `with-losses` with at least one loss that has a box: the loose test.
  * - otherwise refuse, including no losses with any difference.
  */
-export function importVerdict(input: { losses: number; boxAgreement: number; unexplainedShare: number; differingAtExactTolerance: number }): ImportVerdict {
-  if (input.losses === 0) {
-    return input.boxAgreement === 1 && input.differingAtExactTolerance === 0 ? "exact" : "refuse";
-  }
+export function importVerdict(input: {
+  losses: number;
+  boxedLosses: number;
+  boxAgreement: number;
+  unexplainedShare: number;
+  differingAtExactTolerance: number;
+}): ImportVerdict {
+  const strict = input.boxAgreement === 1 && input.differingAtExactTolerance === 0;
+  if (input.losses === 0) return strict ? "exact" : "refuse";
+  if (input.boxedLosses === 0) return strict ? "with-losses" : "refuse";
   return input.unexplainedShare <= MAX_UNEXPLAINED_SHARE && input.boxAgreement >= MIN_BOX_AGREEMENT ? "with-losses" : "refuse";
 }

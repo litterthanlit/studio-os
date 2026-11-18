@@ -1,8 +1,21 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { v } from "convex/values";
-import { internalQuery } from "./_generated/server";
+import { internalQuery, query } from "./_generated/server";
 import { adminEmails } from "./auth";
+import { requireAdmin } from "./authHelpers";
 import { isVerifiedAllowlistedAdmin } from "./authPolicy";
+
+/**
+ * For Next route handlers that must be admin-only (the benchmark routes): called with the
+ * caller's own token, throws unless `requireAdmin` passes. Returns nothing about the user.
+ */
+export const assertAdmin = query({
+  args: {},
+  handler: async (ctx) => {
+    await requireAdmin(ctx);
+    return { ok: true as const };
+  },
+});
 
 export const assertAdminIdentity = internalQuery({
   args: {

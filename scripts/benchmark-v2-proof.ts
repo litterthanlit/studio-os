@@ -6,6 +6,7 @@
  */
 import assert from "node:assert/strict";
 import { extractHtmlDocument, stripScripts } from "../lib/benchmark/raw-html";
+import { benchmarkGateDecision, benchmarkRoutesEnabled } from "../lib/benchmark/route-gate";
 import { v2Report, winRate, type V2CaseResult } from "../lib/benchmark/v2-stats";
 
 const result = (category: string, outcome: V2CaseResult["outcome"], swapConsistent = true): V2CaseResult => ({ caseId: `${category}-${Math.random()}`, category, outcome, confidence: 0.8, swapConsistent });
@@ -34,6 +35,17 @@ assert.equal(extractHtmlDocument("<html><body>bare</body></html> trailing"), "<h
 assert.equal(extractHtmlDocument("I cannot do that."), null);
 const stripped = stripScripts('<html><body onload="steal()"><script>alert(1)</script><a href="javascript:x()">a</a><script src="x.js"/></body></html>');
 assert.ok(!/script|onload|javascript:/i.test(stripped), stripped);
-console.log("[proof] 2. raw HTML: fenced or bare documents extracted; scripts, handlers and javascript: URLs removed before rendering");
+console.log("[proof] 2. raw HTML: fenced or bare documents extracted; scripts, handlers and javascript: URLs removed (a tidy-up, not a safety boundary)");
+
+// 3. Benchmark routes: flag first (404), then admin (401 signed out, 403 not admin).
+assert.equal(benchmarkRoutesEnabled({}), false, "unset flag: off");
+for (const value of ["false", "1", "TRUE", "true ", "yes"]) assert.equal(benchmarkRoutesEnabled({ STUDIO_OS_BENCHMARK_ROUTES: value }), false, `"${value}" is not "true"`);
+assert.equal(benchmarkRoutesEnabled({ STUDIO_OS_BENCHMARK_ROUTES: "true" }), true);
+for (const caller of ["admin", "signed-out", "not-admin", null] as const) assert.equal(benchmarkGateDecision(false, caller), 404, `flag off wins over ${caller}`);
+assert.equal(benchmarkGateDecision(true, "admin"), null);
+assert.equal(benchmarkGateDecision(true, "signed-out"), 401);
+assert.equal(benchmarkGateDecision(true, "not-admin"), 403);
+assert.equal(benchmarkGateDecision(true, null), 403, "an unknown caller is refused");
+console.log("[proof] 3. benchmark routes: flag off answers 404 for everyone; with the flag, only an admin passes (401 signed out, 403 not admin)");
 
 console.log("benchmark-v2 proof passed");

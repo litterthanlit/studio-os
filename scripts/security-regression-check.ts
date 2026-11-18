@@ -176,6 +176,26 @@ const checks: Array<[string, () => void]> = [
       assert.match(src, /subjectKey:\s*`user:\$\{actingUserId\}`/);
     },
   ],
+  [
+    "benchmark routes check the flag and admin before the rate limiter",
+    () => {
+      const gate = source("lib/benchmark/route-gate.ts");
+      assert.match(gate, /env\[BENCHMARK_ROUTES_FLAG\] === "true"/);
+      assert.match(gate, /BENCHMARK_ROUTES_FLAG = "STUDIO_OS_BENCHMARK_ROUTES"/);
+      assert.match(gate, /if \(!benchmarkRoutesEnabled\(\)\)[\s\S]*?status: 404/);
+      assert.match(gate, /api\.authorization\.assertAdmin/);
+      assert.match(source("convex/authorization.ts"), /export const assertAdmin = query\([\s\S]*?await requireAdmin\(ctx\)/);
+      for (const route of ["raw", "judge"]) {
+        const src = source(`app/api/benchmark/${route}/route.ts`);
+        const gateAt = src.indexOf("await guardBenchmarkRoute(req)");
+        assert.ok(gateAt > 0, `${route}: guardBenchmarkRoute`);
+        assert.match(src, /if \(!gate\.ok\) return gate\.response;/, route);
+        for (const later of ["readGuardedJson<", "keepAliveJson("]) {
+          assert.ok(src.indexOf(later) > gateAt, `${route}: ${later} runs after the gate`);
+        }
+      }
+    },
+  ],
 ];
 
 for (const [name, check] of checks) {

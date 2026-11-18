@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { callModel, imageUrlBlock, modelFor } from "@/lib/ai/model-router";
 import { extractHtmlDocument } from "@/lib/benchmark/raw-html";
+import { guardBenchmarkRoute } from "@/lib/benchmark/route-gate";
 import { keepAliveJson } from "@/lib/http/keep-alive-json";
 import { readGuardedJson } from "@/lib/security/api-guard";
 
@@ -11,8 +12,12 @@ type RawBody = { prompt: string; references?: string[]; breakpoint?: "desktop" |
 /**
  * Benchmark v2 baseline: the same frontier model with no harness (no brief, taste compile,
  * DesignNode schema or verification) writes one HTML page for the prompt and references.
+ * Admin-only and off unless STUDIO_OS_BENCHMARK_ROUTES=true: each call is a 16k-token generation.
  */
 export async function POST(req: NextRequest) {
+  // Flag (404) and admin (401 / 403) before the body, the rate limiter or the model.
+  const gate = await guardBenchmarkRoute(req);
+  if (!gate.ok) return gate.response;
   const guarded = await readGuardedJson<RawBody>(req, {
     requireAuth: true,
     rateLimit: { namespace: "benchmark-raw", limit: 60, windowMs: 60 * 60 * 1000 },

@@ -3,6 +3,7 @@ import sharp from "sharp";
 import { api } from "@/convex/_generated/api";
 import { modelFor } from "@/lib/ai/model-router";
 import { stripScripts } from "@/lib/benchmark/raw-html";
+import { guardBenchmarkRoute } from "@/lib/benchmark/route-gate";
 import type { DesignNode } from "@/lib/canvas/design-node";
 import { validateAndNormalizeDesignTree } from "@/lib/canvas/design-tree-validator";
 import { getConvexClient } from "@/lib/convex/server";
@@ -36,8 +37,12 @@ async function thumbnail(png: string): Promise<string> {
 /**
  * Benchmark v2: render the raw HTML and the harnessed DesignNode tree at the case's viewport,
  * judge them pairwise (independent family, both orders), and file the pair for human labeling.
+ * Admin-only and off unless STUDIO_OS_BENCHMARK_ROUTES=true.
  */
 export async function POST(req: NextRequest) {
+  // Flag (404) and admin (401 / 403) before the body, the rate limiter or any render or model call.
+  const gate = await guardBenchmarkRoute(req);
+  if (!gate.ok) return gate.response;
   const guarded = await readGuardedJson<JudgeBody>(req, {
     requireAuth: true,
     maxBytes: 3 * 1024 * 1024,
@@ -55,6 +60,11 @@ export async function POST(req: NextRequest) {
   return keepAliveJson(async () => {
     const started = Date.now();
     const [raw, harnessed] = await Promise.all([
+      // Caller-supplied HTML in the render browser. Finding S-24 (plans/README.md): a
+      // <link rel="prerender"> in it makes the render browser request any host, and the content
+      // policy and lockDownPage do not stop it. Plan 028 (render browser has no network) is the
+      // fix and has not landed; until it does, admin-only plus STUDIO_OS_BENCHMARK_ROUTES is the
+      // mitigation. stripScripts is not a safety boundary.
       renderDocument({ html: stripScripts(body.rawHtml), fontFamilies: [], viewport: { width, height: 900 } }),
       renderDesignTree(validated.tree, { width, height: 900 }),
     ]);

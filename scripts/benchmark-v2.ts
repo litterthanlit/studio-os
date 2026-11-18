@@ -9,12 +9,14 @@
  * Live runs drive a Vercel test copy like a designer (new project, drop references, generate),
  * then call /api/benchmark/raw and /api/benchmark/judge, which also files each pair for human
  * labeling at /admin/evals. Results: benchmark-results/v2-<date>/{report.json,report.md,*.jpg}.
- * Needs VERCEL_AUTOMATION_BYPASS_SECRET for live runs.
+ * Live runs need VERCEL_AUTOMATION_BYPASS_SECRET, STUDIO_OS_BENCHMARK_ROUTES=true on the test copy
+ * (the routes answer 404 otherwise) and an admin account: BENCHMARK_ADMIN_EMAIL and
+ * BENCHMARK_ADMIN_PASSWORD (password sign-in; the routes refuse non-admins with 403).
  */
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { v2Report, type V2CaseResult, type V2Outcome } from "../lib/benchmark/v2-stats";
-import { openPreview, signInAsLocalUser, type QaSession } from "./qa/session";
+import { openPreview, signInWithPassword, type QaSession } from "./qa/session";
 import { createProject, dropReferences, generateFromPrompt } from "./qa/editor";
 
 type V2Case = { id: string; category: string; breakpoint: "desktop" | "mobile"; references: string[]; prompt: string };
@@ -113,6 +115,9 @@ async function main() {
     return;
   }
   if (!baseUrl) throw new Error("usage: npm run benchmark:v2 -- <test-copy-url> | --dry-run");
+  const adminEmail = process.env.BENCHMARK_ADMIN_EMAIL?.trim();
+  const adminPassword = process.env.BENCHMARK_ADMIN_PASSWORD;
+  if (!adminEmail || !adminPassword) throw new Error("live runs need BENCHMARK_ADMIN_EMAIL and BENCHMARK_ADMIN_PASSWORD (an admin account)");
   const workers = Math.max(1, Math.min(3, Number(flag("workers") ?? 2)));
   // Every finished case is appended to records.jsonl, so a restarted run skips what is done.
   const journal = path.join(outDir, "records.jsonl");
@@ -126,7 +131,11 @@ async function main() {
     Array.from({ length: workers }, async (_, worker) => {
       const session = await openPreview(baseUrl, path.join(outDir, `worker-${worker}`));
       try {
-        await signInAsLocalUser(session);
+        await signInWithPassword(session, adminEmail, adminPassword);
+        // Preflight: an empty body passes the flag and admin checks and stops at validation (400).
+        const preflight = await session.apiFetch("/api/benchmark/raw", { body: {} });
+        if (preflight.status === 404) throw new Error("benchmark routes are off: set STUDIO_OS_BENCHMARK_ROUTES=true on the test copy");
+        if (preflight.status === 401 || preflight.status === 403) throw new Error(`benchmark routes refused the account (${preflight.status}): sign in as an admin`);
         for (let entry = queue.shift(); entry; entry = queue.shift()) {
           console.log(`[${entry.id}] ${entry.category} …`);
           const record = await runCase(session, entry).catch((error) => ({ caseId: entry!.id, category: entry!.category, outcome: "tie" as const, confidence: 0, swapConsistent: false, prompt: entry!.prompt, rationale: "", error: String(error instanceof Error ? error.message : error).slice(0, 300), ms: 0 }));

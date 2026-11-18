@@ -1,7 +1,7 @@
 # HTML import: can agent-written HTML become an editable design?
 
 **Date:** 2026-11-17 (the plan was written on 2026-11-14)
-**Status:** Spike result for M2A task A.4 (plans/023). Decision: GO.
+**Status:** Spike result for M2A task A.4 (plans/023). Decision: GO, narrow scope: pages written on purpose in the authoring subset (section 4), desktop width, one-way import. An independent review on 2026-11-17 narrowed the original GO; read section 1a before relying on anything below.
 **Prototype:** `scripts/spikes/html-import-spike.ts` (harness), `scripts/spikes/html-import/extract-in-page.txt` (converter, runs in the page), `scripts/spikes/html-import/fixtures/` (20 hand-written pages). Run: `npx tsx scripts/spikes/html-import-spike.ts`.
 **Depends on:** plan 016 (renderer lockdown) and plan 027 (exported images are blocks, PR #49). The spike stopped after round 1 until 027 merged; see section 2.
 
@@ -11,7 +11,72 @@ Every number below comes from the final run of the spike script (round 2, on `ma
 
 **GO.** All 6 Tier A fixtures pass every gate, with every node box within 2 px, 0.00% of pixels differing at tolerance 16, an empty loss list and 0 invented sizes or padding. 5 of 6 Tier B fixtures pass; GO needs 5. All 7 Tier C fixtures pass, and no request outside data:, fonts and images ever completed. In six full runs, the slowest normal conversion took 2.1 s and the slowest import 4.5 s including the check render, against limits of 10 s and 20 s. One conversion in those runs stalled to 9,997 ms, 3 ms under the 10 s limit (section 9). The speed gate held, but by luck, not by margin. The Tier B fixture that fails, `b-pricing`, fails on two difference regions that the script cannot explain. Reading them by hand (section 2) shows both are sub-pixel shifts of centred button labels, not losses, so a 6 of 6 count is defensible. The decision does not depend on it.
 
-The GO is for the authoring subset first. Ordinary HTML converts with a loss list, so the agent is told about everything that did not come across. Five owner questions in section 10 decide how much of that list a build should close.
+The GO is for the authoring subset. The next sentence was the original claim and is too strong; section 1a says what was and was not shown: ~~Ordinary HTML converts with a loss list, so the agent is told about everything that did not come across.~~ Five owner questions in section 10 decide how much of that list a build should close.
+
+## 1a. Scope after independent review (2026-11-17)
+
+Section 1 reports the spike against the plan's rule, and those numbers
+stand: a second reviewer reran the spike with stricter tolerances (boxes
+at 1 px and 0.5 px, pixels at tolerance 8 and 4, the sub-pixel shift
+allowance off) and got the same result every time. What the numbers
+support is narrower than "ordinary HTML converts with a loss list".
+
+**Established.** A page an agent writes on purpose in the authoring
+subset, at desktop width, converts to an auto-layout tree that matches the
+original pixel for pixel, and simple edits to that tree (a heading's size,
+a button's label, a card's padding) behave as the same edit to the source
+does. Across 30 converted trees: 0 or 1 absolutely placed nodes, flex or
+grid on every frame, a pricing card is one frame.
+
+**Not established: ordinary agent HTML.** The Tier B pages were written by
+the same author as the converter. They use inline styles and Arial, with
+no svg icons, form fields, tables, pseudo-elements, CSS variables,
+`auto-fit` grids or `flex: 1` columns. The reviewer wrote 11 new pages the
+way a coding agent writes them, before reading the converter:
+
+| | Result |
+|---|---|
+| Passed the plan's Tier B gate | 1 of 11 |
+| Fit the authoring subset without a rewrite | 0 of 11 |
+| Tailwind from the CDN script, as the lockdown leaves it | imports as an unstyled page; the only loss entry is "script element" |
+| Typical failures | svg icons (labels shift 30 px), `<table>` (page reduced to a heading), form fields, one-sided borders, `::before`/`::after`, `margin-top: auto`, `flex: 1` in a column |
+
+**Not established: no silent loss.** The spike calls a difference region
+explained when its rectangle touches any element on the loss list. Regions
+merge, so on a page with any loss the region is usually the whole page and
+one entry explains everything. On the 11 new pages the spike reported 0
+silent regions while up to 40,803 pixels outside every loss box differed.
+Losses that were silent in fact: the validator stripping
+`2fr repeat(4, 1fr)` together with `display`
+(`lib/canvas/design-tree-validator.ts`), `flex: 1` and `margin-top: auto`
+in a column, a body background outside `#root`, blocked images and fonts
+left in the tree as live URLs, a blocked `@import`. On the spike's own
+fixtures, per-pixel attribution is clean everywhere except `b-pricing`, so
+the Tier B passes above are honest; the check is not one a build can rely
+on.
+
+**Not established: round trip.** Convert, export with `designNodeToHTML`,
+convert again: node count and depth double on each pass (`a-hero`: 11, 25,
+55, 115 nodes; depth 5, 10, 20, 40), because the exporter wraps each child
+in a `<div>` and the converter turns each into a frame. By the third pass
+11 of 15 pages are refused for depth. On the second pass a button loses
+its background. "Export, let the agent edit, import again" does not work.
+
+**Not established: resizing.** The converter pins the page column to a
+number wherever the source used `max-width` with auto margins, and the
+subset requires an explicit pixel width for a centred column. At 768 px
+the tree and the source diverge (`b-hero`: 0 of 9 boxes, 20.3% of pixels;
+a new pricing page: 0 of 42, 44.3%). Mobile is untested.
+
+**Security (section 8) is incomplete.** `<link rel="prerender">` and
+`<link rel="prefetch">` reach a listener on 127.0.0.1 through
+`lockDownPage`, and prerender through `renderDocument` with the content
+policy. Those requests do not appear in Puppeteer's request records, which
+is what section 8 is based on. This is finding S-24 in `plans/README.md`;
+plan 028 fixes it and must land before any build loads raw HTML.
+
+**Owner decision, 2026-11-17: start narrow.** Agents write to the subset
+and are corrected from the loss list. Section 12 is amended accordingly.
 
 ## 2. Measurements
 
@@ -236,7 +301,7 @@ Observed in Tier C, with the lockdown on:
 | c-script, t-utility | none: with JavaScript off, Chromium did not fetch or run the scripts | - |
 | c-form, c-svg, c-table | none | - |
 
-No request outside data:, fonts, font stylesheets and images finished, and every one that was blocked failed with an error containing `ERR_BLOCKED_BY_CLIENT`. Tier A and B pages made no network request at all. Their images are data: URLs and their font is Arial.
+No request that Puppeteer recorded, outside data:, fonts, font stylesheets and images, finished, and every recorded one that was blocked failed with an error containing `ERR_BLOCKED_BY_CLIENT`. **This is not the whole picture:** prerender and prefetch links cause requests Puppeteer does not record, and they do get out (section 1a, finding S-24, plan 028). Tier A and B pages made no network request at all. Their images are data: URLs and their font is Arial.
 
 Limits in the converter: 1,500 elements under the root, a depth of 40, and 5,000 characters per text node. A page over a limit is refused with a reason. The converted tree then goes through `validateAndNormalizeDesignTree` (the spike does this) and should go through `sanitizeTreeStyles` (the build should), the same path agent-written trees take (`lib/agent/canvas-agent-ops.ts:255`). `lib/render/browser.ts:97-117` lists what the lockdown does not stop, and that applies here unchanged: bare TCP connections for preconnect, iframes and meta refresh, and DNS rebinding of allowed image hosts. The converter's own output contains only values read from computed style. A `coverImage` or image `src` is whatever the page referenced, and the renderer still filters it (`safeImageSrc`).
 
@@ -288,6 +353,28 @@ It is not. For the record, the alternative is JSON only, with validator messages
 - Today: the validator silently removes a grid template it does not accept, together with `display` (`console.warn` only, `lib/canvas/design-tree-validator.ts:115-123`). Should be: `node "pricing-row" (root > plans): gridTemplate "[a] 1fr 1fr" is not accepted (named lines); use px, fr or % tracks, e.g. "repeat(2, 1fr)"; the node was laid out as a column`.
 
 ## 12. What a build plan would contain
+
+**Amended after review (section 1a).** The build is for the narrow scope
+only. It depends on plan 028. In addition to the items below it must:
+
+- replace region intersection with per-pixel attribution, and gate on the
+  count of differing pixels outside every reported loss;
+- report as losses: validator rewrites (or make the validator accept
+  `2fr repeat(4, 1fr)`), blocked images and fonts, `@import`, body-level
+  styles, and dropped `flex-grow` and auto margins in a column;
+- treat the Tailwind CDN script as "compile, or refuse with a reason", and
+  never return an unstyled page as converted;
+- add realistic agent-written fixtures to `proof:html-import` (the
+  review's 11 are a start), reported separately from the subset fixtures;
+- claim no round trip, no resize and no mobile. Round trip would need the
+  converter to collapse unstyled single-child `<div>`s and to read the
+  exporter's button markup back as a button;
+- treat per-side borders as a contract change to `DesignNodeStyle`, not a
+  small addition: it touches `lib/canvas/design-node.ts`,
+  `design-style-to-css.ts`, `node-content-style.ts`, `design-node-to-tsx.ts`,
+  the inspector, the validator, `sanitizeTreeStyles`, the prompt and the
+  taste validator.
+
 
 1. **`lib/import/html-to-design.ts`** (M). The converter moves from the spike's in-page text into a module that serialises a function into the page, the way `measureRenderedNodes` is (`lib/render/render.ts:168-173`), with types for its result. It keeps the limits.
 2. **One-browser import in `lib/render/`** (S). Load with the lockdown and the content-policy `<meta>`, convert, then check-render in the same browser. Add a `page.url()` check after loading.

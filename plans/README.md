@@ -40,11 +40,13 @@ not run. Every plan starts by establishing that baseline.
 | [020](020-studio-os-connect-command.md) | M2A A.6, part 2: one command connects Claude Code, Codex and Cursor, checks the connection and removes it | P1 | M | 019 recommended | TODO |
 | [021](021-merge-edits-inside-one-artboard.md) | M2A A.5, part 1: designer and agent edits to the same artboard are merged node by node | P1 | M | 003 | TODO |
 | [022](022-undo-and-view-survive-agent-writes.md) | M2A A.5, part 2: an agent write keeps the designer's undo history, selection and camera, and waits for the pointer | P1 | M | 021 | TODO |
-| [023](023-spike-html-import.md) | M2A A.4 (spike): measure whether agent-written HTML can become an editable design, and decide go or kill | P1 | M | 016 | DONE, decision **GO** (commit `8023012`; spec `docs/superpowers/specs/2026-11-14-html-import.md`). Tier A 6/6, Tier B 5/6 (`b-pricing` fails on 2 sub-pixel label shifts), Tier C 7/7, speed pass; 2 of 12 rounds, stopping early was a departure from the plan's wording and is stated as one. Stopped after round 1 until 027 made exported images blocks. Desktop only: a mobile import waits for 025 (G-14). One review round, reproduced independently; its fixes moved no number. Follow-up: T-26. The build plan is not written |
+| [023](023-spike-html-import.md) | M2A A.4 (spike): measure whether agent-written HTML can become an editable design, and decide go or kill | P1 | M | 016 | DONE, decision **GO, narrow scope** (commit `8023012`; spec `docs/superpowers/specs/2026-11-14-html-import.md`, section 1a). Established: a page written on purpose in the spec's authoring subset, at desktop width, imports as an editable auto-layout design (Tier A 6/6, Tier C 7/7, speed pass). Not established: ordinary agent HTML. The spike's own Tier B was 5/6 on pages its author wrote; an independent review wrote 11 new realistic pages and 1 passed the same gate, 0 fit the subset. Also not established: round trip, resize, mobile. The review found the render lockdown leak S-24 (plan 028). Owner decision 2026-11-17: start narrow |
 | [024](024-flex-grow-takes-effect.md) | A node's Grow setting takes effect on the canvas, in the renderer and in exports (finding G-13) | P1 | S | none; not in parallel with 016 | TODO |
 | [025](025-mobile-edits-reach-exports.md) | Mobile edits reach exported and published pages (finding G-14) | P1 | M | 016 and 024 each done or rejected | TODO |
 | [026](026-agent-reads-canvas-changes.md) | M2A A.7: the agent can ask what the designer changed on the canvas, as CSS-level changes it can apply to code | P1 | M | none; more useful after 021 and 022 | TODO |
 | [027](027-exported-images-are-blocks.md) | Exported and rendered images are blocks, as on the canvas (found by 023's spike; 023 waits on it) | P1 | S | none | DONE (commits `fbe6e91`, `3211f4b` and `4f225ee`; two review rounds. Review 1: a linked image's link covered the whole column, and the inline `cover` default beat a mobile object-fit override. Review 2: the first fix for the override made desktop images stretch, so the default is written always and that override case is left to 025 (G-14). `render-parity` now has three image fixtures, at desktop and mobile width, each failing without its fix; 11 edge cases match the canvas or fail the same way on `main`. Follow-up: G-16) |
+| [028](028-render-browser-has-no-network.md) | The render browser has no network; the server fetches the few files a design may load (finding S-24) | P1 | M | none. Must land before the HTML import build and before pull request #36 | TODO |
+| [029](029-verify-skill-drives-the-editor.md) | A `verify` skill that drives the real editor in a browser, with a feature map, so an agent can prove a change works | P1 | M | none | TODO |
 
 Status values: TODO | IN PROGRESS | DONE | BLOCKED (with one-line reason) | REJECTED (with one-line rationale)
 
@@ -61,10 +63,23 @@ is behind on that step. The position to take is the taste and verification
 layer for agents that design in code, not a fourth canvas. That sets the
 order:
 
-1. **023 (spike, HTML import)** runs next. Done 2026-11-17: **GO** for importing HTML written in the spec's authoring subset, desktop only. The build plan follows the spec's section 12 and is not written yet.
-   whether code can come into the canvas well enough. Everything about the
-   "code in" half waits on its numbers, including whether DesignNode stays
-   the source of truth or becomes a view over HTML.
+0. **028 (render browser has no network)** closes a hole in shipped code
+   and blocks the HTML import build. Run it first.
+1. **023 (spike, HTML import)** ran on 2026-11-17 and is done (it paused
+   once for plan 027, exported images are blocks). A second, independent
+   review narrowed its GO. Shown: a page an agent writes on purpose in the
+   spec's authoring subset, at desktop width, imports as an editable
+   auto-layout design. Not shown: ordinary agent HTML (1 of 11 new
+   realistic pages passed the plan's gate, 0 of 11 fit the subset), a
+   round trip (the tree doubles on each export and re-import), resizing an
+   imported design, mobile. **Owner decision, 2026-11-17: start narrow.**
+   Agents write to the subset and are corrected by a loss report. The
+   build plan is not written yet. It must: depend on 028; replace the
+   spike's "no silent loss" check with a count of differing pixels outside
+   every reported loss; report validator rewrites, blocked images and
+   fonts, and dropped `flex-grow` and auto margins as losses; refuse a page
+   that needs the Tailwind CDN script instead of importing it unstyled;
+   and claim neither round trip, resize nor mobile.
 2. **026 (canvas changes out)** is the "design out" half and does not wait
    for 023.
 3. **020, 017, 018, 021, 022** finish the live loop with the agent.
@@ -73,11 +88,14 @@ order:
 
 The export fixes 024 and 025 still matter and no longer come first.
 
-State of the older pull requests on 2026-11-17: #35, #39, #40, #41, #42,
-#46 (plan 004) and #47 (plan 005) are merged. #36 is open and should be
-split before merging (its benchmark routes are open to any signed-in user
-and its `SESSION.md` rewrite is out of date). #43 contains #36 and waits
-for it. Plans written before these merges quote line numbers from older
+State of the older pull requests on 2026-11-18: every pull request from
+#35 to #52 is merged except three. #43 (the third benchmark arm) is
+updated, reviewed and waiting for the owner to merge. #50 (the HTML
+import spike) should have its write-up narrowed first. #37 is an old
+Cursor draft, like #5, #20, #21, #24, #25 and #27; none of those has
+been reviewed against today's `main`. The benchmark
+routes are off unless `STUDIO_OS_BENCHMARK_ROUTES` is `true`, and admin
+only. Plans written before these merges quote line numbers from older
 commits: run each plan's drift check, and expect line shifts in
 `lib/agent/mcp-tool-registry.ts`, `lib/agent/agent-api-auth.ts`,
 `lib/render/render.ts` and every `app/api/agent/*` route (authentication
@@ -95,7 +113,7 @@ plans:
 | Implementer | Plans |
 |---|---|
 | Opus | 002, 003, 004, 005, 008, 009, 010, 011, 012, 013, 016, 017, 018, 019, 021, 022, 024, 025, 026, 027, and the two spikes 007 and 023 |
-| Sonnet | 001, 006, 014, 020 |
+| Sonnet | 001, 006, 014, 020, 029 |
 | Haiku | 015 |
 | Reviewer for every plan | Opus |
 
@@ -276,6 +294,8 @@ a plan by its id.
 | B-20 | After plan 003, when the designer and an agent both changed any component master, the agent's whole top-level `components` array is taken. No conflict is reported and nothing is backed up, so a committed master edit can disappear without a notice. Plan 003 specifies this; plan 021 does not cover masters | S to M | `lib/canvas/canvas-merge.ts` (`mergeCanvasStates`, the `components` rule) |
 | B-21 | A draft cached at revision N is discarded on load when Convex is already at N+1, for example when the tab closed before its last save landed. The load adopts the remote, and the cache does not hold the base needed to merge. Fixing it means storing the last synced state next to the draft | M | `lib/canvas/canvas-convex-sync.ts` (reconcile, the adopt-remote rule), `lib/project-store.ts` |
 | B-22 | If this browser still holds the Convex id of a project the signed-in user cannot write, the seed save on load fails and the existing 1.5 s retry repeats without end and without any edit. Read from the code; not reproduced | S | `lib/canvas/canvas-context.tsx` (`flushConvexSave` retry, seed on load) |
+| B-23 | The hand-labeling queue stores both screenshots inside each pair (about 196 KB per pair once encoded), and `evals.nextPair` loads up to 500 whole pairs. Since pull request #36 every judged pair gets its own id, so pairs pile up; after about 80 pairs in one set (about six full 14-case benchmark runs) the query passes Convex's read limit and the queue stops loading for every admin. Move the images to Convex file storage, or to a separate table read only for the pair being shown. Sizes estimated from the committed results; not reproduced against Convex | M | `convex/evals.ts:54-56` (`nextPair`, `agreementData`), `app/api/benchmark/judge/route.ts` |
+| B-24 | A design handed to `/api/benchmark/judge` that is nested about 1,500 levels or deeper makes the route answer 500, not 400: the size check, the clone and the validator each overflow the stack. Admin-only and after the rate limit, so low risk. Check depth (64 is plenty) before anything else in `parseCallerTree`. Reproduced by the review of pull request #43 | S | `lib/benchmark/judge-input.ts` (`parseCallerTree`) |
 | G-02 | An error in the taste retry skips the visual refine pass and marks a good run as failed | S | `lib/canvas/generate-design-core.ts:484-499`, `:578` (reported, not re-read) |
 | G-05 | Taste repair turns secondary buttons into text nodes without moving the label, so they render empty | S | `lib/canvas/design-node-taste-validator.ts:306-311` |
 | G-09 | Variants identical to the base are labelled Pushed and Restructured, and picking one is recorded as a preference | S | `lib/canvas/generate-design-core.ts:623-682` (reported) |
@@ -315,6 +335,7 @@ a plan by its id.
 | S-21 | With `HTTPS_PROXY` set, the render lockdown allows any host name Node cannot resolve and relies on the proxy to refuse private destinations. The proxy in the test sandbox refused them (0 connections for `localtest.me`, `127.0.0.1.nip.io`, `metadata`). A corporate or egress proxy that resolves internal names would let them through. Either confirm the production proxy refuses private destinations, or resolve through the proxy's CONNECT. Not checked: whether the production deployment sets a proxy. If it sets none, this path is not taken there | S | `lib/render/browser.ts` (`lockDownPage`, `isPublicHttpsUrl`) |
 | S-22 | Three agent routes still resolve a personal token twice per request: `resolveDesignStateForOptionalProject` calls `authorizeAgentProjectAccess(req, projectId)` without the result the route already has, so an MCP `visual_review` (which always sends `projectId`) runs two `agentTokens.resolve` mutations. Predates plan 005; that file was outside its scope. Add an optional `preAuth` parameter and pass it from the three routes | S | `lib/agent/agent-design-state-route.ts:23`; `app/api/agent/request-design/route.ts:58`, `design-contract/route.ts:58`, `visual-review/route.ts:70` |
 | S-23 | Daily caps have no kill switch and two model routes have none: `STUDIO_OS_GLOBAL_DAILY_GENERATIONS=0` (or any value under 1) falls back to 2000 instead of pausing generation, and `review-implementation` and `visual-review` call a model with only the hourly limit of 30, about 720 calls per user per day. Both were plan 005's choices; decide whether to keep them | S | `lib/agent/agent-rate-limit.ts:15-18`; `app/api/agent/review-implementation/route.ts`, `app/api/agent/visual-review/route.ts` |
+| S-24 | **Fix before any feature loads raw HTML in the server's browser.** `<link rel="prerender">` makes the render browser send a real GET to any host, loopback included, through `renderDocument` with the content policy in place; `<link rel="prefetch">` does the same through `lockDownPage` alone. The requests do not appear in Puppeteer's request records, so a check that counts intercepted requests misses them. Not reachable today: `renderDesignTree` builds its own document from an escaped tree and nothing passes raw HTML to `renderDocument` on `main`. It becomes reachable with HTML import (plan 023's build) and with the judge route in pull request #36. Fix: strip `<link>` elements with rel prefetch, prerender, preload, preconnect, dns-prefetch and modulepreload before loading, and launch Chromium with prefetch and prerender off; prove it with a loopback listener that counts hits, since request interception cannot see them. Found by the second review of plan 023 on 2026-11-17, with a listener on 127.0.0.1 | S | `lib/render/browser.ts` (`lockDownPage`, launch arguments), `lib/render/render.ts` (`withRenderCsp`), `scripts/render-lockdown-proof.ts` (case 8c covers prefetch with the policy, not prerender) |
 
 ### Backend and data
 
@@ -347,6 +368,8 @@ a plan by its id.
 | T-24 | Four save decisions in the canvas provider are still inline, with no pure function and no proof case: the three-way choice in the save-conflict branch (its middle case is not reachable in normal operation), the rule for what the notice's OK button does, the rule that skips a save, and the re-apply after a successful save. Plan 003 extracted the others into `lib/canvas/canvas-merge.ts` | S | `lib/canvas/canvas-context.tsx` (`flushConvexSave`, the notice handlers) |
 | T-25 | CI has no browser, so the checks that need one never run there: the lockdown proof's cases 8b, 8c, 8d and 9 (requests to private addresses, the content policy, ordinary render), render parity and the font render check all print SKIP when `STUDIO_OS_DISABLE_SCREENSHOT` is `true`. `proof:all` names them, so the gap is visible, but a regression in the render lockdown would pass CI. Add a second CI job that installs Chromium (`npx playwright install --with-deps chromium`) and runs the render proofs without that variable; T-22 has to be fixed or tolerated first, or that job fails about one run in ten | S | `.github/workflows/ci.yml`, `scripts/render-lockdown-proof.ts`, `scripts/render-parity-proof.ts:201` |
 | T-26 | Chromium's element screenshot sometimes stalls for about 8 s instead of about 80 ms: seen in 023's spike on its own screenshot (1 run in about 25) and on a check render through `renderDocument`'s element screenshot (10.4 s). Loading, fonts and the page's own work were normal. An agent render or visual review that hits it takes about 8 s longer, and the spike's 10 s speed gate had 3 ms to spare once. Give each screenshot its own timeout and retry once; consider sizing the viewport to the page instead of `captureBeyondViewport` | S | `lib/render/render.ts:146-148`, `scripts/spikes/html-import-spike.ts` (per-phase timings) |
+| T-28 | Three wrong changes to the benchmark routes pass both `security:regression` and `proof:benchmark-v2`: the DesignNode branch of the raw route reading uncapped references from the body, the raw route losing its 2,000-character prompt cap, and the judge route adding a caller-controlled suffix to the pair id. Assert those three lines in `scripts/security-regression-check.ts`. Found by mutation testing in the review of pull request #43 | S | `scripts/security-regression-check.ts`, `app/api/benchmark/raw/route.ts`, `app/api/benchmark/judge/route.ts` |
+| T-29 | The committed benchmark numbers for the raw DesignNode pairing (`benchmark-results/v2-2026-11-07-all/`) are void: 10 of 14 raw answers produced no tree, because of a route bug since fixed, and each was counted as a harness win. Do not quote that pairing. A rerun needs the judge account to have credits, `STUDIO_OS_BENCHMARK_ROUTES=true` on a test copy, and an admin account for the runner | S, plus model spend | `benchmark-results/v2-2026-11-07-all/report.json`, `docs/harness-fixes/fix-5-designnode-arm.md` |
 
 ### About the existing plans
 

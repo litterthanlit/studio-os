@@ -176,6 +176,101 @@ const checks: Array<[string, () => void]> = [
       assert.match(src, /subjectKey:\s*`user:\$\{actingUserId\}`/);
     },
   ],
+  [
+    "benchmark routes check the flag and admin before the rate limiter",
+    () => {
+      const gate = source("lib/benchmark/route-gate.ts");
+      assert.match(gate, /env\[BENCHMARK_ROUTES_FLAG\] === "true"/);
+      assert.match(gate, /BENCHMARK_ROUTES_FLAG = "STUDIO_OS_BENCHMARK_ROUTES"/);
+      assert.match(gate, /if \(!benchmarkRoutesEnabled\(\)\)[\s\S]*?status: 404/);
+      assert.match(gate, /api\.authorization\.assertAdmin/);
+      assert.match(source("convex/authorization.ts"), /export const assertAdmin = query\([\s\S]*?await requireAdmin\(ctx\)/);
+      for (const route of ["raw", "judge", "score"]) {
+        const src = source(`app/api/benchmark/${route}/route.ts`);
+        const gateAt = src.indexOf("await guardBenchmarkRoute(req)");
+        assert.ok(gateAt > 0, `${route}: guardBenchmarkRoute`);
+        assert.match(src, /if \(!gate\.ok\) return gate\.response;/, route);
+        // One handler, and it is gated: no GET, PUT or helper export beside POST.
+        assert.doesNotMatch(src, /export (async )?function (?!POST\b)/, `${route}: only POST is exported`);
+        assert.doesNotMatch(src, /export const (GET|PUT|PATCH|DELETE|HEAD|OPTIONS)\b/, `${route}: no handler exported as a const`);
+        // Nothing reads the request (body, clone, headers) before the gate has run.
+        assert.doesNotMatch(src.slice(0, gateAt), /\breq\s*\./, `${route}: req is not used before the gate`);
+        for (const later of ["readGuardedJson<", "keepAliveJson("]) {
+          if (src.includes(later)) assert.ok(src.indexOf(later) > gateAt, `${route}: ${later} runs after the gate`);
+        }
+      }
+    },
+  ],
+  [
+    "render probe ?judge=1 is rate limited per user",
+    () => {
+      const src = source("app/api/render/probe/route.ts");
+      assert.match(src, /judge \? \{ rateLimit: \{ namespace: "render-probe-judge", limit: 10,/);
+      assert.match(src, /requireAuth: true/);
+    },
+  ],
+  [
+    "benchmark judge pair ids are unique per call, never only set and caseId",
+    () => {
+      const src = source("app/api/benchmark/judge/route.ts");
+      assert.doesNotMatch(src, /pairId:\s*`\$\{body\.set\}:\$\{body\.caseId\}`/);
+      assert.match(src, /benchmarkPairId\(input\.set, input\.caseId, input\.runId, pairNonce\(\)\)/);
+      assert.match(src, /const parsed = parseJudgeInput\(body\);\s*if \(!parsed\.ok\) return NextResponse\.json\(\{ error: parsed\.error \}, \{ status: 400 \}\);/);
+      const input = source("lib/benchmark/judge-input.ts");
+      assert.match(input, /!isBenchmarkSlug\(set\) \|\| !isBenchmarkSlug\(caseId\)/);
+    },
+  ],
+  [
+    "benchmark raw route accepts only mode html or designnode",
+    () => {
+      const src = source("app/api/benchmark/raw/route.ts");
+      const gateAt = src.indexOf("await guardBenchmarkRoute(req)");
+      const modeAt = src.indexOf("const mode = parseRawMode(guarded.body.mode);");
+      assert.ok(modeAt > gateAt && gateAt > 0, "mode is parsed after the gate");
+      assert.match(src, /const mode = parseRawMode\(guarded\.body\.mode\);\s*if \(!mode\) return NextResponse\.json\([^;]*\{ status: 400 \}\);/);
+      // Branches read the parsed mode, never the body's.
+      assert.doesNotMatch(src, /body\.mode\s*[!=]==/);
+      assert.ok(src.indexOf('if (mode === "designnode")') > modeAt, "the designnode branch follows the check");
+      for (const later of ["keepAliveJson(", "tracedCompletion(", "callModel("]) assert.ok(src.indexOf(later) > modeAt, `${later} runs after the mode check`);
+      const lib = source("lib/benchmark/raw-designnode.ts");
+      assert.match(lib, /if \(value === undefined\) return "html";\s*return value === "html" \|\| value === "designnode" \? value : null;/);
+    },
+  ],
+  [
+    "benchmark judge renders and stores only validated, sanitized caller trees (rawTree, harnessedTree)",
+    () => {
+      const src = source("app/api/benchmark/judge/route.ts");
+      // Neither caller tree is read from the body: both come from parseJudgeInput.
+      assert.doesNotMatch(src, /\b(body|guarded\.body)\s*\??\.\s*(rawTree|harnessedTree)\b|\[\s*["'`](rawTree|harnessedTree)["'`]\s*\]|\{[^}]*\b(rawTree|harnessedTree)\b[^}]*\}\s*=\s*(body|guarded)/);
+      assert.doesNotMatch(src, /validateAndNormalizeDesignTree\(|sanitizeTreeStyles\(|structuredClone\(body/, "the route prepares no tree of its own");
+      assert.match(src, /const rawArm = input\.raw;/);
+      assert.match(src, /const harnessedTree = input\.harnessedTree;/);
+      // Every tree the route renders is one of the two prepared trees.
+      const rendered = [...src.matchAll(/renderDesignTree\(([^,]+),/g)].map((match) => match[1]);
+      assert.deepEqual(rendered.sort(), ["harnessedTree", "rawArm.tree"], "renderDesignTree only on prepared trees");
+      const input = source("lib/benchmark/judge-input.ts");
+      assert.match(
+        input,
+        /export function prepareCallerTree\(raw: unknown\)[^\n]*\{\n\s*const validated = validateAndNormalizeDesignTree\(structuredClone\(raw\)\);\s*if \(!validated\.ok\) return validated;\s*return \{ ok: true, tree: sanitizeTreeStyles\(validated\.tree\) \};\s*\}/,
+      );
+      // parseCallerTree: shape, size, then prepareCallerTree, and it returns only the prepared tree.
+      assert.match(
+        input,
+        /function parseCallerTree\(value: unknown, field: "rawTree" \| "harnessedTree"\)[^\n]*\{\n\s*if \(!isPlainObject\(value\)\) return[^\n]*\n\s*if \(new TextEncoder\(\)\.encode\(JSON\.stringify\(value\)\)\.length > CALLER_TREE_MAX_BYTES\) \{[\s\S]*?const prepared = prepareCallerTree\(value\);\s*if \(!prepared\.ok\) return[^\n]*\n\s*return prepared;\s*\}/,
+      );
+      assert.match(input, /const prepared = parseCallerTree\(record\.rawTree, "rawTree"\);\s*if \(!prepared\.ok\) return prepared;\s*return \{ ok: true, arm: \{ pairing, tree: prepared\.tree \} \};/);
+      assert.match(input, /const harnessed = parseCallerTree\(record\.harnessedTree, "harnessedTree"\);\s*if \(!harnessed\.ok\) return harnessed;/);
+      assert.match(input, /harnessedTree: harnessed\.tree \}/);
+      // The caller's trees go nowhere else: rawTree's presence check and the one parseCallerTree call each.
+      const uses = (input.match(/record\.(rawTree|harnessedTree)\b[^\n]*/g) ?? []).map((line) => line.replace(/\s+/g, " "));
+      assert.deepEqual(
+        uses.sort(),
+        ['record.harnessedTree, "harnessedTree");', "record.rawTree !== undefined;", 'record.rawTree, "rawTree");'],
+        "record.rawTree / record.harnessedTree: presence and parseCallerTree only",
+      );
+      assert.match(input, /CALLER_TREE_MAX_BYTES = 512 \* 1024;/);
+    },
+  ],
 ];
 
 for (const [name, check] of checks) {

@@ -1,0 +1,961 @@
+{
+ "id": "frame-root",
+ "type": "frame",
+ "name": "Empty State – Failed Sync",
+ "style": {
+  "display": "flex",
+  "flexDirection": "column",
+  "width": "fill",
+  "height": "hug",
+  "background": "#F4F5F7",
+  "alignItems": "stretch"
+ },
+ "children": [
+  {
+   "id": "frame-topbar",
+   "type": "frame",
+   "name": "Top Bar",
+   "style": {
+    "display": "flex",
+    "flexDirection": "row",
+    "alignItems": "center",
+    "justifyContent": "space-between",
+    "width": "fill",
+    "height": "hug",
+    "background": "#FFFFFF",
+    "padding": {
+     "top": 0,
+     "right": 40,
+     "bottom": 0,
+     "left": 40
+    },
+    "borderColor": "#E2E4E9",
+    "borderWidth": 1,
+    "effects": [
+     {
+      "id": "eff-topbar-shadow",
+      "type": "dropShadow",
+      "enabled": true,
+      "x": 0,
+      "y": 1,
+      "blur": 4,
+      "spread": 0,
+      "color": "rgba(0,0,0,0.06)"
+     }
+    ]
+   },
+   "responsiveOverrides": {
+    "mobile": {
+     "padding": {
+      "top": 0,
+      "right": 16,
+      "bottom": 0,
+      "left": 16
+     }
+    }
+   },
+   "children": [
+    {
+     "id": "frame-brand",
+     "type": "frame",
+     "name": "Brand",
+     "style": {
+      "display": "flex",
+      "flexDirection": "row",
+      "alignItems": "center",
+      "gap": 10,
+      "height": 64,
+      "width": "hug"
+     },
+     "children": [
+      {
+       "id": "frame-logo-mark",
+       "type": "frame",
+       "name": "Logo Mark",
+       "style": {
+        "width": 32,
+        "height": 32,
+        "borderRadius": 8,
+        "background": "#4F46E5"
+       },
+       "children": []
+      },
+      {
+       "id": "text-brand-name",
+       "type": "text",
+       "name": "Brand Name",
+       "content": {
+        "text": "Launchpad"
+       },
+       "style": {
+        "fontFamily": "Inter",
+        "fontSize": 17,
+        "fontWeight": 700,
+        "letterSpacing": -0.02,
+        "foreground": "#111827"
+       }
+      }
+     ]
+    },
+    {
+     "id": "frame-nav-actions",
+     "type": "frame",
+     "name": "Nav Actions",
+     "style": {
+      "display": "flex",
+      "flexDirection": "row",
+      "alignItems": "center",
+      "gap": 24,
+      "width": "hug",
+      "height": "hug"
+     },
+     "children": [
+      {
+       "id": "text-nav-projects",
+       "type": "text",
+       "name": "Nav – Projects",
+       "content": {
+        "text": "Projects"
+       },
+       "style": {
+        "fontFamily": "Inter",
+        "fontSize": 14,
+        "fontWeight": 600,
+        "foreground": "#4F46E5"
+       }
+      },
+      {
+       "id": "text-nav-team",
+       "type": "text",
+       "name": "Nav – Team",
+       "content": {
+        "text": "Team"
+       },
+       "style": {
+        "fontFamily": "Inter",
+        "fontSize": 14,
+        "fontWeight": 400,
+        "foreground": "#6B7280"
+       }
+      },
+      {
+       "id": "text-nav-settings",
+       "type": "text",
+       "name": "Nav – Settings",
+       "content": {
+        "text": "Settings"
+       },
+       "style": {
+        "fontFamily": "Inter",
+        "fontSize": 14,
+        "fontWeight": 400,
+        "foreground": "#6B7280"
+       }
+      },
+      {
+       "id": "frame-avatar",
+       "type": "frame",
+       "name": "User Avatar",
+       "style": {
+        "width": 36,
+        "height": 36,
+        "borderRadius": 18,
+        "background": "#E0E7FF",
+        "overflow": "hidden"
+       },
+       "children": [
+        {
+         "id": "text-avatar-initials",
+         "type": "text",
+         "name": "Initials",
+         "content": {
+          "text": "MR"
+         },
+         "style": {
+          "fontFamily": "Inter",
+          "fontSize": 13,
+          "fontWeight": 700,
+          "foreground": "#4F46E5",
+          "textAlign": "center",
+          "width": "fill",
+          "height": "fill"
+         }
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "frame-page-content",
+   "type": "frame",
+   "name": "Page Content",
+   "style": {
+    "display": "flex",
+    "flexDirection": "column",
+    "width": "fill",
+    "height": "hug",
+    "alignItems": "center",
+    "padding": {
+     "top": 48,
+     "right": 40,
+     "bottom": 80,
+     "left": 40
+    },
+    "gap": 0
+   },
+   "responsiveOverrides": {
+    "mobile": {
+     "padding": {
+      "top": 24,
+      "right": 16,
+      "bottom": 48,
+      "left": 16
+     }
+    }
+   },
+   "children": [
+    {
+     "id": "frame-inner-column",
+     "type": "frame",
+     "name": "Inner Column",
+     "style": {
+      "display": "flex",
+      "flexDirection": "column",
+      "width": 880,
+      "height": "hug",
+      "gap": 0
+     },
+     "responsiveOverrides": {
+      "mobile": {
+       "width": "fill"
+      }
+     },
+     "children": [
+      {
+       "id": "frame-page-header",
+       "type": "frame",
+       "name": "Page Header",
+       "style": {
+        "display": "flex",
+        "flexDirection": "row",
+        "alignItems": "center",
+        "justifyContent": "space-between",
+        "width": "fill",
+        "height": "hug",
+        "padding": {
+         "top": 0,
+         "right": 0,
+         "bottom": 28,
+         "left": 0
+        }
+       },
+       "responsiveOverrides": {
+        "mobile": {
+         "flexDirection": "column",
+         "alignItems": "flex-start",
+         "gap": 16
+        }
+       },
+       "children": [
+        {
+         "id": "frame-page-title-group",
+         "type": "frame",
+         "name": "Page Title Group",
+         "style": {
+          "display": "flex",
+          "flexDirection": "column",
+          "gap": 4,
+          "width": "hug",
+          "height": "hug"
+         },
+         "children": [
+          {
+           "id": "text-page-title",
+           "type": "text",
+           "name": "Page Title",
+           "content": {
+            "text": "Projects"
+           },
+           "style": {
+            "fontFamily": "Inter",
+            "fontSize": 28,
+            "fontWeight": 700,
+            "letterSpacing": -0.03,
+            "foreground": "#111827"
+           },
+           "responsiveOverrides": {
+            "mobile": {
+             "fontSize": 22
+            }
+           }
+          },
+          {
+           "id": "text-page-subtitle",
+           "type": "text",
+           "name": "Page Subtitle",
+           "content": {
+            "text": "Manage and track all your active projects in one place."
+           },
+           "style": {
+            "fontFamily": "Inter",
+            "fontSize": 14,
+            "fontWeight": 400,
+            "foreground": "#6B7280"
+           }
+          }
+         ]
+        },
+        {
+         "id": "button-create-header",
+         "type": "button",
+         "name": "Create Project – Header",
+         "content": {
+          "text": "+ New Project",
+          "href": "#create"
+         },
+         "style": {
+          "fontFamily": "Inter",
+          "fontSize": 14,
+          "fontWeight": 600,
+          "foreground": "#FFFFFF",
+          "background": "#4F46E5",
+          "borderRadius": 8,
+          "padding": {
+           "top": 10,
+           "right": 20,
+           "bottom": 10,
+           "left": 20
+          },
+          "width": "hug",
+          "height": "hug",
+          "effects": [
+           {
+            "id": "eff-btn-header-shadow",
+            "type": "dropShadow",
+            "enabled": true,
+            "x": 0,
+            "y": 2,
+            "blur": 8,
+            "spread": 0,
+            "color": "rgba(79,70,229,0.28)"
+           }
+          ]
+         }
+        }
+       ]
+      },
+      {
+       "id": "frame-error-banner",
+       "type": "frame",
+       "name": "Error Banner",
+       "style": {
+        "display": "flex",
+        "flexDirection": "row",
+        "alignItems": "center",
+        "justifyContent": "space-between",
+        "width": "fill",
+        "height": "hug",
+        "background": "#FFF7ED",
+        "borderColor": "#FDBA74",
+        "borderWidth": 1,
+        "borderRadius": 10,
+        "padding": {
+         "top": 14,
+         "right": 20,
+         "bottom": 14,
+         "left": 20
+        },
+        "gap": 16,
+        "effects": [
+         {
+          "id": "eff-banner-shadow",
+          "type": "dropShadow",
+          "enabled": true,
+          "x": 0,
+          "y": 1,
+          "blur": 4,
+          "spread": 0,
+          "color": "rgba(234,88,12,0.08)"
+         }
+        ]
+       },
+       "responsiveOverrides": {
+        "mobile": {
+         "flexDirection": "column",
+         "alignItems": "flex-start",
+         "gap": 12
+        }
+       },
+       "children": [
+        {
+         "id": "frame-banner-left",
+         "type": "frame",
+         "name": "Banner Left",
+         "style": {
+          "display": "flex",
+          "flexDirection": "row",
+          "alignItems": "flex-start",
+          "gap": 12,
+          "width": "hug",
+          "height": "hug",
+          "flexGrow": 1
+         },
+         "children": [
+          {
+           "id": "frame-error-icon",
+           "type": "frame",
+           "name": "Error Icon",
+           "style": {
+            "width": 20,
+            "height": 20,
+            "borderRadius": 10,
+            "background": "#EA580C",
+            "flexGrow": 0
+           },
+           "children": [
+            {
+             "id": "text-error-icon-mark",
+             "type": "text",
+             "name": "Icon Mark",
+             "content": {
+              "text": "!"
+             },
+             "style": {
+              "fontFamily": "Inter",
+              "fontSize": 12,
+              "fontWeight": 700,
+              "foreground": "#FFFFFF",
+              "textAlign": "center",
+              "width": "fill"
+             }
+            }
+           ]
+          },
+          {
+           "id": "frame-banner-text-group",
+           "type": "frame",
+           "name": "Banner Text Group",
+           "style": {
+            "display": "flex",
+            "flexDirection": "column",
+            "gap": 2,
+            "width": "hug",
+            "height": "hug"
+           },
+           "children": [
+            {
+             "id": "text-banner-title",
+             "type": "text",
+             "name": "Banner Title",
+             "content": {
+              "text": "Sync failed — your project list may be out of date"
+             },
+             "style": {
+              "fontFamily": "Inter",
+              "fontSize": 14,
+              "fontWeight": 600,
+              "foreground": "#9A3412"
+             }
+            },
+            {
+             "id": "text-banner-body",
+             "type": "text",
+             "name": "Banner Body",
+             "content": {
+              "text": "We couldn't reach the server. Check your connection or try again. Your local data is safe."
+             },
+             "style": {
+              "fontFamily": "Inter",
+              "fontSize": 13,
+              "fontWeight": 400,
+              "foreground": "#C2410C",
+              "maxWidth": 520
+             }
+            }
+           ]
+          }
+         ]
+        },
+        {
+         "id": "frame-banner-actions",
+         "type": "frame",
+         "name": "Banner Actions",
+         "style": {
+          "display": "flex",
+          "flexDirection": "row",
+          "alignItems": "center",
+          "gap": 12,
+          "width": "hug",
+          "height": "hug"
+         },
+         "children": [
+          {
+           "id": "button-retry",
+           "type": "button",
+           "name": "Retry Sync",
+           "content": {
+            "text": "↺  Retry Sync",
+            "href": "#retry"
+           },
+           "style": {
+            "fontFamily": "Inter",
+            "fontSize": 13,
+            "fontWeight": 600,
+            "foreground": "#FFFFFF",
+            "background": "#EA580C",
+            "borderRadius": 7,
+            "padding": {
+             "top": 8,
+             "right": 16,
+             "bottom": 8,
+             "left": 16
+            },
+            "width": "hug",
+            "height": "hug",
+            "effects": [
+             {
+              "id": "eff-retry-shadow",
+              "type": "dropShadow",
+              "enabled": true,
+              "x": 0,
+              "y": 2,
+              "blur": 6,
+              "spread": 0,
+              "color": "rgba(234,88,12,0.3)"
+             }
+            ]
+           }
+          },
+          {
+           "id": "button-dismiss",
+           "type": "button",
+           "name": "Dismiss",
+           "content": {
+            "text": "Dismiss",
+            "href": "#dismiss"
+           },
+           "style": {
+            "fontFamily": "Inter",
+            "fontSize": 13,
+            "fontWeight": 500,
+            "foreground": "#9A3412",
+            "background": "transparent",
+            "borderRadius": 7,
+            "borderColor": "#FDBA74",
+            "borderWidth": 1,
+            "padding": {
+             "top": 8,
+             "right": 14,
+             "bottom": 8,
+             "left": 14
+            },
+            "width": "hug",
+            "height": "hug"
+           }
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "id": "frame-empty-state-card",
+       "type": "frame",
+       "name": "Empty State Card",
+       "style": {
+        "display": "flex",
+        "flexDirection": "column",
+        "alignItems": "center",
+        "justifyContent": "center",
+        "width": "fill",
+        "height": "hug",
+        "background": "#FFFFFF",
+        "borderRadius": 16,
+        "borderColor": "#E5E7EB",
+        "borderWidth": 1,
+        "padding": {
+         "top": 96,
+         "right": 48,
+         "bottom": 96,
+         "left": 48
+        },
+        "gap": 32,
+        "effects": [
+         {
+          "id": "eff-card-shadow",
+          "type": "dropShadow",
+          "enabled": true,
+          "x": 0,
+          "y": 2,
+          "blur": 12,
+          "spread": 0,
+          "color": "rgba(0,0,0,0.06)"
+         }
+        ]
+       },
+       "responsiveOverrides": {
+        "mobile": {
+         "padding": {
+          "top": 56,
+          "right": 24,
+          "bottom": 56,
+          "left": 24
+         },
+         "gap": 24
+        }
+       },
+       "children": [
+        {
+         "id": "frame-illustration-area",
+         "type": "frame",
+         "name": "Illustration Area",
+         "style": {
+          "display": "flex",
+          "flexDirection": "column",
+          "alignItems": "center",
+          "gap": 0,
+          "width": "hug",
+          "height": "hug"
+         },
+         "children": [
+          {
+           "id": "frame-illus-outer",
+           "type": "frame",
+           "name": "Illustration Outer Ring",
+           "style": {
+            "width": 120,
+            "height": 120,
+            "borderRadius": 60,
+            "background": "#F3F4F6",
+            "display": "flex",
+            "alignItems": "center",
+            "justifyContent": "center"
+           },
+           "children": [
+            {
+             "id": "frame-illus-inner",
+             "type": "frame",
+             "name": "Illustration Inner",
+             "style": {
+              "width": 80,
+              "height": 80,
+              "borderRadius": 40,
+              "background": "#EEF2FF",
+              "display": "flex",
+              "alignItems": "center",
+              "justifyContent": "center"
+             },
+             "children": [
+              {
+               "id": "frame-folder-icon",
+               "type": "frame",
+               "name": "Folder Icon",
+               "style": {
+                "width": 40,
+                "height": 34,
+                "borderRadius": 5,
+                "background": "#C7D2FE",
+                "display": "flex",
+                "alignItems": "center",
+                "justifyContent": "center"
+               },
+               "children": [
+                {
+                 "id": "text-folder-symbol",
+                 "type": "text",
+                 "name": "Folder Symbol",
+                 "content": {
+                  "text": "📁"
+                 },
+                 "style": {
+                  "fontSize": 20,
+                  "textAlign": "center"
+                 }
+                }
+               ]
+              }
+             ]
+            }
+           ]
+          }
+         ]
+        },
+        {
+         "id": "frame-empty-text-group",
+         "type": "frame",
+         "name": "Empty Text Group",
+         "style": {
+          "display": "flex",
+          "flexDirection": "column",
+          "alignItems": "center",
+          "gap": 10,
+          "width": "hug",
+          "height": "hug"
+         },
+         "children": [
+          {
+           "id": "text-empty-headline",
+           "type": "text",
+           "name": "Empty Headline",
+           "content": {
+            "text": "No projects here yet"
+           },
+           "style": {
+            "fontFamily": "Inter",
+            "fontSize": 22,
+            "fontWeight": 700,
+            "letterSpacing": -0.02,
+            "foreground": "#111827",
+            "textAlign": "center"
+           },
+           "responsiveOverrides": {
+            "mobile": {
+             "fontSize": 18
+            }
+           }
+          },
+          {
+           "id": "text-empty-body",
+           "type": "text",
+           "name": "Empty Body",
+           "content": {
+            "text": "Once you create a project, it'll show up right here. If you expected to see existing projects, the sync issue above may be the culprit — try retrying."
+           },
+           "style": {
+            "fontFamily": "Inter",
+            "fontSize": 15,
+            "fontWeight": 400,
+            "lineHeight": 1.65,
+            "foreground": "#6B7280",
+            "textAlign": "center",
+            "maxWidth": 440
+           },
+           "responsiveOverrides": {
+            "mobile": {
+             "fontSize": 14,
+             "maxWidth": "100%"
+            }
+           }
+          }
+         ]
+        },
+        {
+         "id": "frame-empty-actions",
+         "type": "frame",
+         "name": "Empty Actions",
+         "style": {
+          "display": "flex",
+          "flexDirection": "row",
+          "alignItems": "center",
+          "gap": 12,
+          "width": "hug",
+          "height": "hug"
+         },
+         "responsiveOverrides": {
+          "mobile": {
+           "flexDirection": "column",
+           "width": "fill"
+          }
+         },
+         "children": [
+          {
+           "id": "button-create-primary",
+           "type": "button",
+           "name": "Create Project – Primary CTA",
+           "content": {
+            "text": "+ Create your first project",
+            "href": "#create"
+           },
+           "style": {
+            "fontFamily": "Inter",
+            "fontSize": 15,
+            "fontWeight": 600,
+            "foreground": "#FFFFFF",
+            "background": "#4F46E5",
+            "borderRadius": 10,
+            "padding": {
+             "top": 13,
+             "right": 28,
+             "bottom": 13,
+             "left": 28
+            },
+            "width": "hug",
+            "height": "hug",
+            "effects": [
+             {
+              "id": "eff-cta-shadow",
+              "type": "dropShadow",
+              "enabled": true,
+              "x": 0,
+              "y": 4,
+              "blur": 14,
+              "spread": 0,
+              "color": "rgba(79,70,229,0.32)"
+             }
+            ]
+           }
+          },
+          {
+           "id": "button-retry-secondary",
+           "type": "button",
+           "name": "Retry Sync – Secondary",
+           "content": {
+            "text": "↺  Retry sync instead",
+            "href": "#retry"
+           },
+           "style": {
+            "fontFamily": "Inter",
+            "fontSize": 15,
+            "fontWeight": 500,
+            "foreground": "#374151",
+            "background": "#FFFFFF",
+            "borderRadius": 10,
+            "borderColor": "#D1D5DB",
+            "borderWidth": 1,
+            "padding": {
+             "top": 13,
+             "right": 24,
+             "bottom": 13,
+             "left": 24
+            },
+            "width": "hug",
+            "height": "hug",
+            "effects": [
+             {
+              "id": "eff-sec-shadow",
+              "type": "dropShadow",
+              "enabled": true,
+              "x": 0,
+              "y": 1,
+              "blur": 4,
+              "spread": 0,
+              "color": "rgba(0,0,0,0.07)"
+             }
+            ]
+           }
+          }
+         ]
+        },
+        {
+         "id": "frame-help-hint",
+         "type": "frame",
+         "name": "Help Hint",
+         "style": {
+          "display": "flex",
+          "flexDirection": "row",
+          "alignItems": "center",
+          "gap": 6,
+          "width": "hug",
+          "height": "hug",
+          "padding": {
+           "top": 8,
+           "right": 14,
+           "bottom": 8,
+           "left": 14
+          },
+          "background": "#F9FAFB",
+          "borderRadius": 8,
+          "borderColor": "#E5E7EB",
+          "borderWidth": 1
+         },
+         "children": [
+          {
+           "id": "text-hint-icon",
+           "type": "text",
+           "name": "Hint Icon",
+           "content": {
+            "text": "💡"
+           },
+           "style": {
+            "fontSize": 13
+           }
+          },
+          {
+           "id": "text-hint-copy",
+           "type": "text",
+           "name": "Hint Copy",
+           "content": {
+            "text": "Projects you create are saved locally even when offline."
+           },
+           "style": {
+            "fontFamily": "Inter",
+            "fontSize": 13,
+            "fontWeight": 400,
+            "foreground": "#6B7280"
+           }
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "id": "frame-footer-note",
+       "type": "frame",
+       "name": "Footer Note",
+       "style": {
+        "display": "flex",
+        "flexDirection": "row",
+        "alignItems": "center",
+        "justifyContent": "space-between",
+        "width": "fill",
+        "height": "hug",
+        "padding": {
+         "top": 24,
+         "right": 0,
+         "bottom": 0,
+         "left": 0
+        }
+       },
+       "responsiveOverrides": {
+        "mobile": {
+         "flexDirection": "column",
+         "alignItems": "flex-start",
+         "gap": 8
+        }
+       },
+       "children": [
+        {
+         "id": "text-last-sync",
+         "type": "text",
+         "name": "Last Sync Info",
+         "content": {
+          "text": "Last successful sync: Today at 9:14 AM"
+         },
+         "style": {
+          "fontFamily": "Inter",
+          "fontSize": 12,
+          "fontWeight": 400,
+          "foreground": "#9CA3AF"
+         }
+        },
+        {
+         "id": "text-status-badge",
+         "type": "text",
+         "name": "Status Badge",
+         "content": {
+          "text": "⚠ Sync unavailable"
+         },
+         "style": {
+          "fontFamily": "Inter",
+          "fontSize": 12,
+          "fontWeight": 500,
+          "foreground": "#B45309",
+          "background": "#FEF3C7",
+          "borderRadius": 6,
+          "padding": {
+           "top": 4,
+           "right": 10,
+           "bottom": 4,
+           "left": 10
+          }
+         }
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

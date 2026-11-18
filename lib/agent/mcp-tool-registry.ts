@@ -1,6 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { AuthInfo } from "@modelcontextprotocol/sdk/server/auth/types.js";
 import { z } from "zod";
+import { authoringSubsetText } from "@/lib/import/authoring-subset";
 
 export type McpToolExtra = {
   authInfo?: AuthInfo;
@@ -461,6 +462,48 @@ export function registerStudioOsMcpTools(
           projectId: resolveProjectId(context, args.projectId),
         }),
       ),
+  );
+
+  server.registerTool(
+    "import_html",
+    {
+      description:
+        "Turn a page you wrote into an editable Studio OS design. The page must follow the authoring rules (call with rulesOnly true to read them): one #root, flex or grid containers, gap and padding instead of margins, plain CSS, no scripts, svg, forms, tables or pseudo-elements. Desktop width only. Returns fidelity exact, with-losses, or a refusal. Every loss names the element and the rule that avoids it; a refusal also says where the result differs. Anything that moves layout when dropped gets the page refused, so remove it and call again until fidelity is exact. Set write true to add the result to the canvas as an artboard.",
+      inputSchema: {
+        projectId: z.string().optional(),
+        html: z.string().optional(),
+        rootSelector: z.string().optional(),
+        artboardName: z.string().optional(),
+        write: z.boolean().optional(),
+        includeImage: z.boolean().optional(),
+        rulesOnly: z.boolean().optional(),
+      },
+    },
+    async (args, extra) => {
+      // The rules need no route call.
+      if (args.rulesOnly) return { content: [{ type: "text" as const, text: authoringSubsetText() }] };
+      return withContext(extra, async (context) => {
+        if (typeof args.html !== "string" || !args.html.trim()) {
+          throw new Error("html is required (or set rulesOnly true to read the authoring rules)");
+        }
+        const result = await callStudioApi<JsonRecord>(context, "/api/agent/import-html", {
+          projectId: resolveProjectId(context, args.projectId),
+          html: args.html,
+          rootSelector: args.rootSelector,
+          artboardName: args.artboardName,
+          write: args.write,
+          includeImage: args.includeImage,
+        });
+        // A written design is on the canvas: leave the tree out. The re-render only when asked for.
+        const { tree, ...rest } = result;
+        const answer: JsonRecord = args.write === true ? rest : { ...rest, ...(tree === undefined ? {} : { tree }) };
+        if (!args.includeImage && answer.check && typeof answer.check === "object") {
+          const { png: _png, ...check } = answer.check as JsonRecord;
+          answer.check = check;
+        }
+        return answer;
+      });
+    },
   );
 
   server.registerTool(

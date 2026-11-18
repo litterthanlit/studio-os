@@ -1,0 +1,2174 @@
+{
+ "id": "frame-root",
+ "type": "frame",
+ "name": "App Shell — Billing Overview",
+ "style": {
+  "width": 1440,
+  "height": 900,
+  "display": "flex",
+  "flexDirection": "row",
+  "background": "#FAFAF8"
+ },
+ "children": [
+  {
+   "id": "frame-sidebar",
+   "type": "frame",
+   "name": "Sidebar",
+   "style": {
+    "width": 232,
+    "height": "fill",
+    "display": "flex",
+    "flexDirection": "column",
+    "gap": 2,
+    "padding": {
+     "top": 20,
+     "right": 12,
+     "bottom": 20,
+     "left": 12
+    },
+    "background": "#FFFFFF",
+    "borderColor": "#E5E5E0",
+    "borderWidth": 1
+   },
+   "children": [
+    {
+     "id": "text-logo",
+     "type": "text",
+     "name": "Product Name",
+     "style": {
+      "fontSize": 15,
+      "fontWeight": 700,
+      "fontFamily": "Geist Sans",
+      "foreground": "#111111",
+      "padding": {
+       "top": 4,
+       "right": 8,
+       "bottom": 20,
+       "left": 8
+      }
+     },
+     "content": {
+      "text": "Vaultly"
+     }
+    },
+    {
+     "id": "frame-nav-overview",
+     "type": "frame",
+     "name": "Nav Overview — active",
+     "style": {
+      "display": "flex",
+      "flexDirection": "row",
+      "alignItems": "center",
+      "gap": 10,
+      "padding": {
+       "top": 8,
+       "right": 8,
+       "bottom": 8,
+       "left": 8
+      },
+      "borderRadius": 5,
+      "background": "#D1E4FC"
+     },
+     "children": [
+      {
+       "id": "frame-nav-ov-icon",
+       "type": "frame",
+       "name": "Icon",
+       "style": {
+        "width": 20,
+        "height": 20,
+        "borderRadius": 4,
+        "background": "#4B57DB"
+       },
+       "children": []
+      },
+      {
+       "id": "text-nav-ov",
+       "type": "text",
+       "name": "Label",
+       "style": {
+        "fontSize": 14,
+        "fontWeight": 600,
+        "fontFamily": "Geist Sans",
+        "foreground": "#1A1A1A"
+       },
+       "content": {
+        "text": "Overview"
+       }
+      }
+     ]
+    },
+    {
+     "id": "frame-nav-invoices",
+     "type": "frame",
+     "name": "Nav Invoices",
+     "style": {
+      "display": "flex",
+      "flexDirection": "row",
+      "alignItems": "center",
+      "gap": 10,
+      "padding": {
+       "top": 8,
+       "right": 8,
+       "bottom": 8,
+       "left": 8
+      },
+      "borderRadius": 5
+     },
+     "children": [
+      {
+       "id": "frame-nav-inv-icon",
+       "type": "frame",
+       "name": "Icon",
+       "style": {
+        "width": 20,
+        "height": 20,
+        "borderRadius": 4,
+        "background": "#EFEFEC"
+       },
+       "children": []
+      },
+      {
+       "id": "text-nav-inv",
+       "type": "text",
+       "name": "Label",
+       "style": {
+        "fontSize": 14,
+        "fontWeight": 500,
+        "fontFamily": "Geist Sans",
+        "foreground": "#6B6B6B"
+       },
+       "content": {
+        "text": "Invoices"
+       }
+      }
+     ]
+    },
+    {
+     "id": "frame-nav-failed",
+     "type": "frame",
+     "name": "Nav Failed Payments",
+     "style": {
+      "display": "flex",
+      "flexDirection": "row",
+      "alignItems": "center",
+      "gap": 10,
+      "padding": {
+       "top": 8,
+       "right": 8,
+       "bottom": 8,
+       "left": 8
+      },
+      "borderRadius": 5
+     },
+     "children": [
+      {
+       "id": "frame-nav-fail-icon",
+       "type": "frame",
+       "name": "Icon",
+       "style": {
+        "width": 20,
+        "height": 20,
+        "borderRadius": 4,
+        "background": "#EFEFEC"
+       },
+       "children": []
+      },
+      {
+       "id": "text-nav-fail",
+       "type": "text",
+       "name": "Label",
+       "style": {
+        "fontSize": 14,
+        "fontWeight": 500,
+        "fontFamily": "Geist Sans",
+        "foreground": "#6B6B6B"
+       },
+       "content": {
+        "text": "Failed Payments"
+       }
+      }
+     ]
+    },
+    {
+     "id": "frame-nav-plans",
+     "type": "frame",
+     "name": "Nav Plan Breakdown",
+     "style": {
+      "display": "flex",
+      "flexDirection": "row",
+      "alignItems": "center",
+      "gap": 10,
+      "padding": {
+       "top": 8,
+       "right": 8,
+       "bottom": 8,
+       "left": 8
+      },
+      "borderRadius": 5
+     },
+     "children": [
+      {
+       "id": "frame-nav-plan-icon",
+       "type": "frame",
+       "name": "Icon",
+       "style": {
+        "width": 20,
+        "height": 20,
+        "borderRadius": 4,
+        "background": "#EFEFEC"
+       },
+       "children": []
+      },
+      {
+       "id": "text-nav-plan",
+       "type": "text",
+       "name": "Label",
+       "style": {
+        "fontSize": 14,
+        "fontWeight": 500,
+        "fontFamily": "Geist Sans",
+        "foreground": "#6B6B6B"
+       },
+       "content": {
+        "text": "Plan Breakdown"
+       }
+      }
+     ]
+    },
+    {
+     "id": "frame-nav-customers",
+     "type": "frame",
+     "name": "Nav Customers",
+     "style": {
+      "display": "flex",
+      "flexDirection": "row",
+      "alignItems": "center",
+      "gap": 10,
+      "padding": {
+       "top": 8,
+       "right": 8,
+       "bottom": 8,
+       "left": 8
+      },
+      "borderRadius": 5
+     },
+     "children": [
+      {
+       "id": "frame-nav-cust-icon",
+       "type": "frame",
+       "name": "Icon",
+       "style": {
+        "width": 20,
+        "height": 20,
+        "borderRadius": 4,
+        "background": "#EFEFEC"
+       },
+       "children": []
+      },
+      {
+       "id": "text-nav-cust",
+       "type": "text",
+       "name": "Label",
+       "style": {
+        "fontSize": 14,
+        "fontWeight": 500,
+        "fontFamily": "Geist Sans",
+        "foreground": "#6B6B6B"
+       },
+       "content": {
+        "text": "Customers"
+       }
+      }
+     ]
+    },
+    {
+     "id": "frame-nav-settings",
+     "type": "frame",
+     "name": "Nav Settings",
+     "style": {
+      "display": "flex",
+      "flexDirection": "row",
+      "alignItems": "center",
+      "gap": 10,
+      "padding": {
+       "top": 8,
+       "right": 8,
+       "bottom": 8,
+       "left": 8
+      },
+      "borderRadius": 5
+     },
+     "children": [
+      {
+       "id": "frame-nav-set-icon",
+       "type": "frame",
+       "name": "Icon",
+       "style": {
+        "width": 20,
+        "height": 20,
+        "borderRadius": 4,
+        "background": "#EFEFEC"
+       },
+       "children": []
+      },
+      {
+       "id": "text-nav-set",
+       "type": "text",
+       "name": "Label",
+       "style": {
+        "fontSize": 14,
+        "fontWeight": 500,
+        "fontFamily": "Geist Sans",
+        "foreground": "#6B6B6B"
+       },
+       "content": {
+        "text": "Settings"
+       }
+      }
+     ]
+    },
+    {
+     "id": "frame-sidebar-spacer",
+     "type": "frame",
+     "name": "Spacer",
+     "style": {
+      "flexGrow": 1
+     },
+     "children": []
+    },
+    {
+     "id": "frame-sidebar-user",
+     "type": "frame",
+     "name": "User Profile",
+     "style": {
+      "display": "flex",
+      "flexDirection": "row",
+      "alignItems": "center",
+      "gap": 10,
+      "padding": {
+       "top": 8,
+       "right": 8,
+       "bottom": 8,
+       "left": 8
+      },
+      "borderRadius": 5
+     },
+     "children": [
+      {
+       "id": "frame-avatar",
+       "type": "frame",
+       "name": "Avatar",
+       "style": {
+        "width": 28,
+        "height": 28,
+        "borderRadius": 14,
+        "background": "#4B57DB"
+       },
+       "children": [
+        {
+         "id": "text-avatar-init",
+         "type": "text",
+         "name": "Initials",
+         "style": {
+          "fontSize": 11,
+          "fontWeight": 700,
+          "foreground": "#FFFFFF",
+          "textAlign": "center",
+          "padding": {
+           "top": 7,
+           "right": 0,
+           "bottom": 0,
+           "left": 0
+          }
+         },
+         "content": {
+          "text": "AK"
+         }
+        }
+       ]
+      },
+      {
+       "id": "frame-user-info",
+       "type": "frame",
+       "name": "User Info",
+       "style": {
+        "display": "flex",
+        "flexDirection": "column",
+        "gap": 1
+       },
+       "children": [
+        {
+         "id": "text-user-name",
+         "type": "text",
+         "name": "User Name",
+         "style": {
+          "fontSize": 13,
+          "fontWeight": 500,
+          "fontFamily": "Geist Sans",
+          "foreground": "#111111"
+         },
+         "content": {
+          "text": "Alex Kim"
+         }
+        },
+        {
+         "id": "text-user-role",
+         "type": "text",
+         "name": "User Role",
+         "style": {
+          "fontSize": 11,
+          "fontFamily": "Geist Sans",
+          "foreground": "#6B6B6B"
+         },
+         "content": {
+          "text": "Admin"
+         }
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "frame-main",
+   "type": "frame",
+   "name": "Main Column",
+   "style": {
+    "width": "fill",
+    "height": "fill",
+    "display": "flex",
+    "flexDirection": "column"
+   },
+   "children": [
+    {
+     "id": "frame-topbar",
+     "type": "frame",
+     "name": "Top Bar",
+     "style": {
+      "width": "fill",
+      "height": 56,
+      "display": "flex",
+      "flexDirection": "row",
+      "alignItems": "center",
+      "justifyContent": "space-between",
+      "padding": {
+       "top": 0,
+       "right": 24,
+       "bottom": 0,
+       "left": 24
+      },
+      "background": "#FFFFFF",
+      "borderColor": "#E5E5E0",
+      "borderWidth": 1
+     },
+     "children": [
+      {
+       "id": "frame-topbar-left",
+       "type": "frame",
+       "name": "Top Bar Left",
+       "style": {
+        "display": "flex",
+        "flexDirection": "column",
+        "gap": 2
+       },
+       "children": [
+        {
+         "id": "text-page-title",
+         "type": "text",
+         "name": "Page Title",
+         "style": {
+          "fontSize": 16,
+          "fontWeight": 600,
+          "fontFamily": "Geist Sans",
+          "foreground": "#111111"
+         },
+         "content": {
+          "text": "Billing Overview"
+         }
+        }
+       ]
+      },
+      {
+       "id": "frame-topbar-actions",
+       "type": "frame",
+       "name": "Top Bar Actions",
+       "style": {
+        "display": "flex",
+        "flexDirection": "row",
+        "alignItems": "center",
+        "gap": 8
+       },
+       "children": [
+        {
+         "id": "btn-export",
+         "type": "button",
+         "name": "Export Report",
+         "style": {
+          "background": "#FFFFFF",
+          "foreground": "#6B6B6B",
+          "borderColor": "#E5E5E0",
+          "borderWidth": 1,
+          "borderRadius": 5,
+          "fontSize": 13,
+          "fontFamily": "Geist Sans",
+          "fontWeight": 500,
+          "padding": {
+           "top": 7,
+           "right": 14,
+           "bottom": 7,
+           "left": 14
+          }
+         },
+         "content": {
+          "text": "Export"
+         }
+        },
+        {
+         "id": "btn-manage-billing",
+         "type": "button",
+         "name": "Manage Billing",
+         "style": {
+          "background": "#111111",
+          "foreground": "#FFFFFF",
+          "borderRadius": 5,
+          "fontSize": 13,
+          "fontFamily": "Geist Sans",
+          "fontWeight": 500,
+          "padding": {
+           "top": 7,
+           "right": 14,
+           "bottom": 7,
+           "left": 14
+          }
+         },
+         "content": {
+          "text": "Manage Billing"
+         }
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "id": "frame-content",
+     "type": "frame",
+     "name": "Content Area",
+     "style": {
+      "width": "fill",
+      "height": "fill",
+      "display": "flex",
+      "flexDirection": "column",
+      "gap": 20,
+      "padding": {
+       "top": 24,
+       "right": 28,
+       "bottom": 28,
+       "left": 28
+      },
+      "overflow": "hidden"
+     },
+     "children": [
+      {
+       "id": "frame-toolbar",
+       "type": "frame",
+       "name": "Date Range Toolbar",
+       "style": {
+        "display": "flex",
+        "flexDirection": "row",
+        "alignItems": "center",
+        "justifyContent": "space-between",
+        "width": "fill"
+       },
+       "children": [
+        {
+         "id": "frame-period-pills",
+         "type": "frame",
+         "name": "Period Selector",
+         "style": {
+          "display": "flex",
+          "flexDirection": "row",
+          "alignItems": "center",
+          "gap": 4,
+          "background": "#FFFFFF",
+          "borderColor": "#E5E5E0",
+          "borderWidth": 1,
+          "borderRadius": 6,
+          "padding": {
+           "top": 4,
+           "right": 4,
+           "bottom": 4,
+           "left": 4
+          }
+         },
+         "children": [
+          {
+           "id": "btn-period-1m",
+           "type": "button",
+           "name": "Period 1M",
+           "style": {
+            "background": "#111111",
+            "foreground": "#FFFFFF",
+            "borderRadius": 4,
+            "fontSize": 12,
+            "fontFamily": "Geist Sans",
+            "fontWeight": 500,
+            "padding": {
+             "top": 5,
+             "right": 12,
+             "bottom": 5,
+             "left": 12
+            }
+           },
+           "content": {
+            "text": "1M"
+           }
+          },
+          {
+           "id": "btn-period-3m",
+           "type": "button",
+           "name": "Period 3M",
+           "style": {
+            "background": "transparent",
+            "foreground": "#6B6B6B",
+            "borderRadius": 4,
+            "fontSize": 12,
+            "fontFamily": "Geist Sans",
+            "fontWeight": 500,
+            "padding": {
+             "top": 5,
+             "right": 12,
+             "bottom": 5,
+             "left": 12
+            }
+           },
+           "content": {
+            "text": "3M"
+           }
+          },
+          {
+           "id": "btn-period-6m",
+           "type": "button",
+           "name": "Period 6M",
+           "style": {
+            "background": "transparent",
+            "foreground": "#6B6B6B",
+            "borderRadius": 4,
+            "fontSize": 12,
+            "fontFamily": "Geist Sans",
+            "fontWeight": 500,
+            "padding": {
+             "top": 5,
+             "right": 12,
+             "bottom": 5,
+             "left": 12
+            }
+           },
+           "content": {
+            "text": "6M"
+           }
+          },
+          {
+           "id": "btn-period-ytd",
+           "type": "button",
+           "name": "Period YTD",
+           "style": {
+            "background": "transparent",
+            "foreground": "#6B6B6B",
+            "borderRadius": 4,
+            "fontSize": 12,
+            "fontFamily": "Geist Sans",
+            "fontWeight": 500,
+            "padding": {
+             "top": 5,
+             "right": 12,
+             "bottom": 5,
+             "left": 12
+            }
+           },
+           "content": {
+            "text": "YTD"
+           }
+          },
+          {
+           "id": "btn-period-1y",
+           "type": "button",
+           "name": "Period 1Y",
+           "style": {
+            "background": "transparent",
+            "foreground": "#6B6B6B",
+            "borderRadius": 4,
+            "fontSize": 12,
+            "fontFamily": "Geist Sans",
+            "fontWeight": 500,
+            "padding": {
+             "top": 5,
+             "right": 12,
+             "bottom": 5,
+             "left": 12
+            }
+           },
+           "content": {
+            "text": "1Y"
+           }
+          }
+         ]
+        },
+        {
+         "id": "frame-date-range",
+         "type": "frame",
+         "name": "Custom Date Range",
+         "style": {
+          "display": "flex",
+          "flexDirection": "row",
+          "alignItems": "center",
+          "gap": 8,
+          "background": "#FFFFFF",
+          "borderColor": "#E5E5E0",
+          "borderWidth": 1,
+          "borderRadius": 6,
+          "padding": {
+           "top": 7,
+           "right": 14,
+           "bottom": 7,
+           "left": 14
+          }
+         },
+         "children": [
+          {
+           "id": "text-date-range",
+           "type": "text",
+           "name": "Date Range Label",
+           "style": {
+            "fontSize": 12,
+            "fontFamily": "Geist Sans",
+            "fontWeight": 500,
+            "foreground": "#6B6B6B"
+           },
+           "content": {
+            "text": "Jun 1 – Jun 30, 2025"
+           }
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "id": "frame-kpi-row",
+       "type": "frame",
+       "name": "KPI Stat Cards",
+       "style": {
+        "display": "grid",
+        "gridTemplate": "repeat(4, 1fr)",
+        "gap": 14,
+        "width": "fill"
+       },
+       "children": [
+        {
+         "id": "frame-kpi-mrr",
+         "type": "frame",
+         "name": "Stat Card — MRR",
+         "style": {
+          "display": "flex",
+          "flexDirection": "column",
+          "gap": 6,
+          "padding": {
+           "top": 18,
+           "right": 20,
+           "bottom": 18,
+           "left": 20
+          },
+          "background": "#FFFFFF",
+          "borderColor": "#E5E5E0",
+          "borderWidth": 1,
+          "borderRadius": 8,
+          "effects": [
+           {
+            "id": "eff-mrr-sh",
+            "type": "dropShadow",
+            "enabled": true,
+            "x": 0,
+            "y": 2,
+            "blur": 8,
+            "spread": 0,
+            "color": "rgba(0,0,0,0.05)"
+           }
+          ]
+         },
+         "children": [
+          {
+           "id": "text-mrr-label",
+           "type": "text",
+           "name": "Label",
+           "style": {
+            "fontSize": 11,
+            "fontWeight": 600,
+            "fontFamily": "Geist Sans",
+            "foreground": "#6B6B6B",
+            "letterSpacing": 0.06
+           },
+           "content": {
+            "text": "MONTHLY RECURRING REVENUE"
+           }
+          },
+          {
+           "id": "text-mrr-value",
+           "type": "text",
+           "name": "Value",
+           "style": {
+            "fontSize": 30,
+            "fontWeight": 700,
+            "fontFamily": "Geist Sans",
+            "foreground": "#111111",
+            "lineHeight": 1.1
+           },
+           "content": {
+            "text": "$84,320"
+           }
+          },
+          {
+           "id": "frame-mrr-trend",
+           "type": "frame",
+           "name": "Trend Badge",
+           "style": {
+            "display": "flex",
+            "flexDirection": "row",
+            "alignItems": "center",
+            "gap": 4,
+            "width": "hug"
+           },
+           "children": [
+            {
+             "id": "frame-mrr-badge",
+             "type": "frame",
+             "name": "Status: success · +8.4%",
+             "style": {
+              "display": "flex",
+              "flexDirection": "row",
+              "alignItems": "center",
+              "gap": 3,
+              "background": "#EDFAF3",
+              "borderRadius": 4,
+              "padding": {
+               "top": 3,
+               "right": 7,
+               "bottom": 3,
+               "left": 7
+              }
+             },
+             "children": [
+              {
+               "id": "text-mrr-badge-val",
+               "type": "text",
+               "name": "Badge Value",
+               "style": {
+                "fontSize": 12,
+                "fontWeight": 600,
+                "fontFamily": "Geist Sans",
+                "foreground": "#2E9A63"
+               },
+               "content": {
+                "text": "↑ 8.4%"
+               }
+              }
+             ]
+            },
+            {
+             "id": "text-mrr-vs",
+             "type": "text",
+             "name": "Comparison Label",
+             "style": {
+              "fontSize": 11,
+              "fontFamily": "Geist Sans",
+              "foreground": "#6B6B6B"
+             },
+             "content": {
+              "text": "vs last month"
+             }
+            }
+           ]
+          }
+         ]
+        },
+        {
+         "id": "frame-kpi-new-rev",
+         "type": "frame",
+         "name": "Stat Card — New Revenue",
+         "style": {
+          "display": "flex",
+          "flexDirection": "column",
+          "gap": 6,
+          "padding": {
+           "top": 18,
+           "right": 20,
+           "bottom": 18,
+           "left": 20
+          },
+          "background": "#FFFFFF",
+          "borderColor": "#E5E5E0",
+          "borderWidth": 1,
+          "borderRadius": 8,
+          "effects": [
+           {
+            "id": "eff-nr-sh",
+            "type": "dropShadow",
+            "enabled": true,
+            "x": 0,
+            "y": 2,
+            "blur": 8,
+            "spread": 0,
+            "color": "rgba(0,0,0,0.05)"
+           }
+          ]
+         },
+         "children": [
+          {
+           "id": "text-nr-label",
+           "type": "text",
+           "name": "Label",
+           "style": {
+            "fontSize": 11,
+            "fontWeight": 600,
+            "fontFamily": "Geist Sans",
+            "foreground": "#6B6B6B",
+            "letterSpacing": 0.06
+           },
+           "content": {
+            "text": "NEW REVENUE"
+           }
+          },
+          {
+           "id": "text-nr-value",
+           "type": "text",
+           "name": "Value",
+           "style": {
+            "fontSize": 30,
+            "fontWeight": 700,
+            "fontFamily": "Geist Sans",
+            "foreground": "#111111",
+            "lineHeight": 1.1
+           },
+           "content": {
+            "text": "$12,480"
+           }
+          },
+          {
+           "id": "frame-nr-trend",
+           "type": "frame",
+           "name": "Trend Badge",
+           "style": {
+            "display": "flex",
+            "flexDirection": "row",
+            "alignItems": "center",
+            "gap": 4,
+            "width": "hug"
+           },
+           "children": [
+            {
+             "id": "frame-nr-badge",
+             "type": "frame",
+             "name": "Status: success · +14.2%",
+             "style": {
+              "display": "flex",
+              "flexDirection": "row",
+              "alignItems": "center",
+              "background": "#EDFAF3",
+              "borderRadius": 4,
+              "padding": {
+               "top": 3,
+               "right": 7,
+               "bottom": 3,
+               "left": 7
+              }
+             },
+             "children": [
+              {
+               "id": "text-nr-badge-val",
+               "type": "text",
+               "name": "Badge Value",
+               "style": {
+                "fontSize": 12,
+                "fontWeight": 600,
+                "fontFamily": "Geist Sans",
+                "foreground": "#2E9A63"
+               },
+               "content": {
+                "text": "↑ 14.2%"
+               }
+              }
+             ]
+            },
+            {
+             "id": "text-nr-vs",
+             "type": "text",
+             "name": "Comparison Label",
+             "style": {
+              "fontSize": 11,
+              "fontFamily": "Geist Sans",
+              "foreground": "#6B6B6B"
+             },
+             "content": {
+              "text": "vs last month"
+             }
+            }
+           ]
+          }
+         ]
+        },
+        {
+         "id": "frame-kpi-churn",
+         "type": "frame",
+         "name": "Stat Card — Churn",
+         "style": {
+          "display": "flex",
+          "flexDirection": "column",
+          "gap": 6,
+          "padding": {
+           "top": 18,
+           "right": 20,
+           "bottom": 18,
+           "left": 20
+          },
+          "background": "#FFFFFF",
+          "borderColor": "#E5E5E0",
+          "borderWidth": 1,
+          "borderRadius": 8,
+          "effects": [
+           {
+            "id": "eff-ch-sh",
+            "type": "dropShadow",
+            "enabled": true,
+            "x": 0,
+            "y": 2,
+            "blur": 8,
+            "spread": 0,
+            "color": "rgba(0,0,0,0.05)"
+           }
+          ]
+         },
+         "children": [
+          {
+           "id": "text-ch-label",
+           "type": "text",
+           "name": "Label",
+           "style": {
+            "fontSize": 11,
+            "fontWeight": 600,
+            "fontFamily": "Geist Sans",
+            "foreground": "#6B6B6B",
+            "letterSpacing": 0.06
+           },
+           "content": {
+            "text": "CHURN RATE"
+           }
+          },
+          {
+           "id": "text-ch-value",
+           "type": "text",
+           "name": "Value",
+           "style": {
+            "fontSize": 30,
+            "fontWeight": 700,
+            "fontFamily": "Geist Sans",
+            "foreground": "#111111",
+            "lineHeight": 1.1
+           },
+           "content": {
+            "text": "2.3%"
+           }
+          },
+          {
+           "id": "frame-ch-trend",
+           "type": "frame",
+           "name": "Trend Badge",
+           "style": {
+            "display": "flex",
+            "flexDirection": "row",
+            "alignItems": "center",
+            "gap": 4,
+            "width": "hug"
+           },
+           "children": [
+            {
+             "id": "frame-ch-badge",
+             "type": "frame",
+             "name": "Status: warning · +0.4%",
+             "style": {
+              "display": "flex",
+              "flexDirection": "row",
+              "alignItems": "center",
+              "background": "#FEF7E6",
+              "borderRadius": 4,
+              "padding": {
+               "top": 3,
+               "right": 7,
+               "bottom": 3,
+               "left": 7
+              }
+             },
+             "children": [
+              {
+               "id": "text-ch-badge-val",
+               "type": "text",
+               "name": "Badge Value",
+               "style": {
+                "fontSize": 12,
+                "fontWeight": 600,
+                "fontFamily": "Geist Sans",
+                "foreground": "#E09B1A"
+               },
+               "content": {
+                "text": "↑ 0.4%"
+               }
+              }
+             ]
+            },
+            {
+             "id": "text-ch-vs",
+             "type": "text",
+             "name": "Comparison Label",
+             "style": {
+              "fontSize": 11,
+              "fontFamily": "Geist Sans",
+              "foreground": "#6B6B6B"
+             },
+             "content": {
+              "text": "vs last month"
+             }
+            }
+           ]
+          }
+         ]
+        },
+        {
+         "id": "frame-kpi-failed",
+         "type": "frame",
+         "name": "Stat Card — Failed Payments",
+         "style": {
+          "display": "flex",
+          "flexDirection": "column",
+          "gap": 6,
+          "padding": {
+           "top": 18,
+           "right": 20,
+           "bottom": 18,
+           "left": 20
+          },
+          "background": "#FFFFFF",
+          "borderColor": "#E5E5E0",
+          "borderWidth": 1,
+          "borderRadius": 8,
+          "effects": [
+           {
+            "id": "eff-fp-sh",
+            "type": "dropShadow",
+            "enabled": true,
+            "x": 0,
+            "y": 2,
+            "blur": 8,
+            "spread": 0,
+            "color": "rgba(0,0,0,0.05)"
+           }
+          ]
+         },
+         "children": [
+          {
+           "id": "text-fp-label",
+           "type": "text",
+           "name": "Label",
+           "style": {
+            "fontSize": 11,
+            "fontWeight": 600,
+            "fontFamily": "Geist Sans",
+            "foreground": "#6B6B6B",
+            "letterSpacing": 0.06
+           },
+           "content": {
+            "text": "FAILED PAYMENTS"
+           }
+          },
+          {
+           "id": "text-fp-value",
+           "type": "text",
+           "name": "Value",
+           "style": {
+            "fontSize": 30,
+            "fontWeight": 700,
+            "fontFamily": "Geist Sans",
+            "foreground": "#111111",
+            "lineHeight": 1.1
+           },
+           "content": {
+            "text": "7"
+           }
+          },
+          {
+           "id": "frame-fp-trend",
+           "type": "frame",
+           "name": "Trend Badge",
+           "style": {
+            "display": "flex",
+            "flexDirection": "row",
+            "alignItems": "center",
+            "gap": 4,
+            "width": "hug"
+           },
+           "children": [
+            {
+             "id": "frame-fp-badge",
+             "type": "frame",
+             "name": "Status: danger · $3,210 at risk",
+             "style": {
+              "display": "flex",
+              "flexDirection": "row",
+              "alignItems": "center",
+              "background": "#FDEAEA",
+              "borderRadius": 4,
+              "padding": {
+               "top": 3,
+               "right": 7,
+               "bottom": 3,
+               "left": 7
+              }
+             },
+             "children": [
+              {
+               "id": "text-fp-badge-val",
+               "type": "text",
+               "name": "Badge Value",
+               "style": {
+                "fontSize": 12,
+                "fontWeight": 600,
+                "fontFamily": "Geist Sans",
+                "foreground": "#D14343"
+               },
+               "content": {
+                "text": "$3,210 at risk"
+               }
+              }
+             ]
+            }
+           ]
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "id": "frame-lower-row",
+       "type": "frame",
+       "name": "Lower Row",
+       "style": {
+        "display": "flex",
+        "flexDirection": "row",
+        "gap": 16,
+        "width": "fill",
+        "height": "fill"
+       },
+       "children": [
+        {
+         "id": "frame-mrr-chart-card",
+         "type": "frame",
+         "name": "MRR Chart Card",
+         "style": {
+          "display": "flex",
+          "flexDirection": "column",
+          "gap": 14,
+          "padding": {
+           "top": 20,
+           "right": 20,
+           "bottom": 20,
+           "left": 20
+          },
+          "background": "#FFFFFF",
+          "borderColor": "#E5E5E0",
+          "borderWidth": 1,
+          "borderRadius": 8,
+          "flexGrow": 1,
+          "effects": [
+           {
+            "id": "eff-chart-sh",
+            "type": "dropShadow",
+            "enabled": true,
+            "x": 0,
+            "y": 2,
+            "blur": 8,
+            "spread": 0,
+            "color": "rgba(0,0,0,0.05)"
+           }
+          ]
+         },
+         "children": [
+          {
+           "id": "frame-chart-header",
+           "type": "frame",
+           "name": "Chart Header",
+           "style": {
+            "display": "flex",
+            "flexDirection": "row",
+            "alignItems": "center",
+            "justifyContent": "space-between",
+            "width": "fill"
+           },
+           "children": [
+            {
+             "id": "frame-chart-title-group",
+             "type": "frame",
+             "name": "Chart Title Group",
+             "style": {
+              "display": "flex",
+              "flexDirection": "column",
+              "gap": 2
+             },
+             "children": [
+              {
+               "id": "text-chart-title",
+               "type": "text",
+               "name": "Chart Title",
+               "style": {
+                "fontSize": 14,
+                "fontWeight": 600,
+                "fontFamily": "Geist Sans",
+                "foreground": "#111111"
+               },
+               "content": {
+                "text": "MRR Trend"
+               }
+              },
+              {
+               "id": "text-chart-subtitle",
+               "type": "text",
+               "name": "Chart Subtitle",
+               "style": {
+                "fontSize": 12,
+                "fontFamily": "Geist Sans",
+                "foreground": "#6B6B6B"
+               },
+               "content": {
+                "text": "Monthly recurring revenue over the past 30 days"
+               }
+              }
+             ]
+            },
+            {
+             "id": "frame-chart-legend",
+             "type": "frame",
+             "name": "Chart Legend",
+             "style": {
+              "display": "flex",
+              "flexDirection": "row",
+              "alignItems": "center",
+              "gap": 16
+             },
+             "children": [
+              {
+               "id": "frame-legend-mrr",
+               "type": "frame",
+               "name": "Legend MRR",
+               "style": {
+                "display": "flex",
+                "flexDirection": "row",
+                "alignItems": "center",
+                "gap": 6
+               },
+               "children": [
+                {
+                 "id": "frame-legend-dot-mrr",
+                 "type": "frame",
+                 "name": "Dot",
+                 "style": {
+                  "width": 8,
+                  "height": 8,
+                  "borderRadius": 4,
+                  "background": "#4B57DB"
+                 },
+                 "children": []
+                },
+                {
+                 "id": "text-legend-mrr",
+                 "type": "text",
+                 "name": "Legend Label",
+                 "style": {
+                  "fontSize": 12,
+                  "fontFamily": "Geist Sans",
+                  "foreground": "#6B6B6B"
+                 },
+                 "content": {
+                  "text": "MRR"
+                 }
+                }
+               ]
+              },
+              {
+               "id": "frame-legend-new",
+               "type": "frame",
+               "name": "Legend New Revenue",
+               "style": {
+                "display": "flex",
+                "flexDirection": "row",
+                "alignItems": "center",
+                "gap": 6
+               },
+               "children": [
+                {
+                 "id": "frame-legend-dot-new",
+                 "type": "frame",
+                 "name": "Dot",
+                 "style": {
+                  "width": 8,
+                  "height": 8,
+                  "borderRadius": 4,
+                  "background": "#2E9A63"
+                 },
+                 "children": []
+                },
+                {
+                 "id": "text-legend-new",
+                 "type": "text",
+                 "name": "Legend Label",
+                 "style": {
+                  "fontSize": 12,
+                  "fontFamily": "Geist Sans",
+                  "foreground": "#6B6B6B"
+                 },
+                 "content": {
+                  "text": "New Revenue"
+                 }
+                }
+               ]
+              }
+             ]
+            }
+           ]
+          },
+          {
+           "id": "frame-chart-area",
+           "type": "frame",
+           "name": "Chart Area",
+           "style": {
+            "width": "fill",
+            "height": 200,
+            "borderRadius": 6,
+            "overflow": "hidden",
+            "background": "#F7F7F5",
+            "display": "flex",
+            "flexDirection": "row",
+            "alignItems": "flex-end",
+            "gap": 0,
+            "padding": {
+             "top": 16,
+             "right": 16,
+             "bottom": 32,
+             "left": 16
+            }
+           },
+           "children": [
+            {
+             "id": "frame-chart-y-axis",
+             "type": "frame",
+             "name": "Y Axis Labels",
+             "style": {
+              "display": "flex",
+              "flexDirection": "column",
+              "justifyContent": "space-between",
+              "height": "fill",
+              "width": 44,
+              "padding": {
+               "top": 0,
+               "right": 8,
+               "bottom": 0,
+               "left": 0
+              }
+             },
+             "children": [
+              {
+               "id": "text-y4",
+               "type": "text",
+               "name": "Y Label",
+               "style": {
+                "fontSize": 10,
+                "fontFamily": "Geist Sans",
+                "foreground": "#6B6B6B",
+                "textAlign": "right"
+               },
+               "content": {
+                "text": "$90k"
+               }
+              },
+              {
+               "id": "text-y3",
+               "type": "text",
+               "name": "Y Label",
+               "style": {
+                "fontSize": 10,
+                "fontFamily": "Geist Sans",
+                "foreground": "#6B6B6B",
+                "textAlign": "right"
+               },
+               "content": {
+                "text": "$80k"
+               }
+              },
+              {
+               "id": "text-y2",
+               "type": "text",
+               "name": "Y Label",
+               "style": {
+                "fontSize": 10,
+                "fontFamily": "Geist Sans",
+                "foreground": "#6B6B6B",
+                "textAlign": "right"
+               },
+               "content": {
+                "text": "$70k"
+               }
+              },
+              {
+               "id": "text-y1",
+               "type": "text",
+               "name": "Y Label",
+               "style": {
+                "fontSize": 10,
+                "fontFamily": "Geist Sans",
+                "foreground": "#6B6B6B",
+                "textAlign": "right"
+               },
+               "content": {
+                "text": "$60k"
+               }
+              }
+             ]
+            },
+            {
+             "id": "frame-chart-bars",
+             "type": "frame",
+             "name": "Chart Bars",
+             "style": {
+              "display": "flex",
+              "flexDirection": "row",
+              "alignItems": "flex-end",
+              "justifyContent": "space-between",
+              "flexGrow": 1,
+              "height": "fill",
+              "gap": 6
+             },
+             "children": [
+              {
+               "id": "frame-bar-jun1",
+               "type": "frame",
+               "name": "Bar Group Jun 1",
+               "style": {
+                "display": "flex",
+                "flexDirection": "column",
+                "alignItems": "center",
+                "gap": 4,
+                "flexGrow": 1
+               },
+               "children": [
+                {
+                 "id": "frame-bar-jun1-fill",
+                 "type": "frame",
+                 "name": "Bar Fill",
+                 "style": {
+                  "width": "fill",
+                  "height": 90,
+                  "borderRadius": 3,
+                  "background": "#4B57DB",
+                  "opacity": 0.85
+                 },
+                 "children": []
+                },
+                {
+                 "id": "text-bar-jun1-x",
+                 "type": "text",
+                 "name": "X Label",
+                 "style": {
+                  "fontSize": 10,
+                  "fontFamily": "Geist Sans",
+                  "foreground": "#6B6B6B"
+                 },
+                 "content": {
+                  "text": "Jun 1"
+                 }
+                }
+               ]
+              },
+              {
+               "id": "frame-bar-jun5",
+               "type": "frame",
+               "name": "Bar Group Jun 5",
+               "style": {
+                "display": "flex",
+                "flexDirection": "column",
+                "alignItems": "center",
+                "gap": 4,
+                "flexGrow": 1
+               },
+               "children": [
+                {
+                 "id": "frame-bar-jun5-fill",
+                 "type": "frame",
+                 "name": "Bar Fill",
+                 "style": {
+                  "width": "fill",
+                  "height": 104,
+                  "borderRadius": 3,
+                  "background": "#4B57DB",
+                  "opacity": 0.85
+                 },
+                 "children": []
+                },
+                {
+                 "id": "text-bar-jun5-x",
+                 "type": "text",
+                 "name": "X Label",
+                 "style": {
+                  "fontSize": 10,
+                  "fontFamily": "Geist Sans",
+                  "foreground": "#6B6B6B"
+                 },
+                 "content": {
+                  "text": "Jun 5"
+                 }
+                }
+               ]
+              },
+              {
+               "id": "frame-bar-jun10",
+               "type": "frame",
+               "name": "Bar Group Jun 10",
+               "style": {
+                "display": "flex",
+                "flexDirection": "column",
+                "alignItems": "center",
+                "gap": 4,
+                "flexGrow": 1
+               },
+               "children": [
+                {
+                 "id": "frame-bar-jun10-fill",
+                 "type": "frame",
+                 "name": "Bar Fill",
+                 "style": {
+                  "width": "fill",
+                  "height": 118,
+                  "borderRadius": 3,
+                  "background": "#4B57DB",
+                  "opacity": 0.85
+                 },
+                 "children": []
+                },
+                {
+                 "id": "text-bar-jun10-x",
+                 "type": "text",
+                 "name": "X Label",
+                 "style": {
+                  "fontSize": 10,
+                  "fontFamily": "Geist Sans",
+                  "foreground": "#6B6B6B"
+                 },
+                 "content": {
+                  "text": "Jun 10"
+                 }
+                }
+               ]
+              },
+              {
+               "id": "frame-bar-jun15",
+               "type": "frame",
+               "name": "Bar Group Jun 15",
+               "style": {
+                "display": "flex",
+                "flexDirection": "column",
+                "alignItems": "center",
+                "gap": 4,
+                "flexGrow": 1
+               },
+               "children": [
+                {
+                 "id": "frame-bar-jun15-fill",
+                 "type": "frame",
+                 "name": "Bar Fill",
+                 "style": {
+                  "width": "fill",
+                  "height": 108,
+                  "borderRadius": 3,
+                  "background": "#4B57DB",
+                  "opacity": 0.85
+                 },
+                 "children": []
+                },
+                {
+                 "id": "text-bar-jun15-x",
+                 "type": "text",
+                 "name": "X Label",
+                 "style": {
+                  "fontSize": 10,
+                  "fontFamily": "Geist Sans",
+                  "foreground": "#6B6B6B"
+                 },
+                 "content": {
+                  "text": "Jun 15"
+                 }
+                }
+               ]
+              },
+              {
+               "id": "frame-bar-jun20",
+               "type": "frame",
+               "name": "Bar Group Jun 20",
+               "style": {
+                "display": "flex",
+                "flexDirection": "column",
+                "alignItems": "center",
+                "gap": 4,
+                "flexGrow": 1
+               },
+               "children": [
+                {
+                 "id": "frame-bar-jun20-fill",
+                 "type": "frame",
+                 "name": "Bar Fill",
+                 "style": {
+                  "width": "fill",
+                  "height": 130,
+                  "borderRadius": 3,
+                  "background": "#4B57DB",
+                  "opacity": 0.85
+                 },
+                 "children": []
+                },
+                {
+                 "id": "text-bar-jun20-x",
+                 "type": "text",
+                 "name": "X Label",
+                 "style": {
+                  "fontSize": 10,
+                  "fontFamily": "Geist Sans",
+                  "foreground": "#6B6B6B"
+                 },
+                 "content": {
+                  "text": "Jun 20"
+                 }
+                }
+               ]
+              },
+              {
+               "id": "frame-bar-jun25",
+               "type": "frame",
+               "name": "Bar Group Jun 25",
+               "style": {
+                "display": "flex",
+                "flexDirection": "column",
+                "alignItems": "center",
+                "gap": 4,
+                "flexGrow": 1
+               },
+               "children": [
+                {
+                 "id": "frame-bar-jun25-fill",
+                 "type": "frame",
+                 "name": "Bar Fill",
+                 "style": {
+                  "width": "fill",
+                  "height": 142,
+                  "borderRadius": 3,
+                  "background": "#4B57DB",
+                  "opacity": 0.85
+                 },
+                 "children": []
+                },
+                {
+                 "id": "text-bar-jun25-x",
+                 "type": "text",
+                 "name": "X Label",
+                 "style": {
+                  "fontSize": 10,
+                  "fontFamily": "Geist Sans",
+                  "foreground": "#6B6B6B"
+                 },
+                 "content": {
+                  "text": "Jun 25"
+                 }
+                }
+               ]
+              },
+              {
+               "id": "frame-bar-jun30",
+               "type": "frame",
+               "name": "Bar Group Jun 30",
+               "style": {
+                "display": "flex",
+                "flexDirection": "column",
+                "alignItems": "center",
+                "gap": 4,
+                "flexGrow": 1
+               },
+               "children": [
+                {
+                 "id": "frame-bar-jun30-fill",
+                 "type": "frame",
+                 "name": "Bar Fill",
+                 "style": {
+                  "width": "fill",
+                  "height": 152,
+                  "borderRadius": 3,
+                  "background": "#4B57DB"
+                 },
+                 "children": []
+                },
+                {
+                 "id": "text-bar-jun30-x",
+                 "type": "text",
+                 "name": "X Label",
+                 "style": {
+                  "fontSize": 10,
+                  "fontFamily": "Geist Sans",
+                  "foreground": "#6B6B6B"
+                 },
+                 "content": {
+                  "text": "Jun 30"
+                 }
+                }
+               ]
+              }
+             ]
+            }
+           ]
+          }
+         ]
+        },
+        {
+         "id": "frame-right-panel",
+         "type": "frame",
+         "name": "Right Panel",
+         "style": {
+          "display": "flex",
+          "flexDirection": "column",
+          "gap": 14,
+          "width": 272
+         },
+         "children": [
+          {
+           "id": "frame-quick-actions",
+           "type": "frame",
+           "name": "Quick Actions Panel",
+           "style": {
+            "display": "flex",
+            "flexDirection": "column",
+            "gap": 8,
+            "padding": {
+             "top": 18,
+             "right": 18,
+             "bottom": 18,
+             "left": 18
+            },
+            "background": "#FFFFFF",
+            "borderColor": "#E5E5E0",
+            "borderWidth": 1,
+            "borderRadius": 8,
+            "effects": [
+             {
+              "id": "eff-qa-sh",
+              "type": "dropShadow",
+              "enabled": true,
+              "x": 0,
+              "y": 2,
+              "blur": 8,
+              "spread": 0,
+              "color": "rgba(0,0,0,0.05)"
+             }
+            ]
+           },
+           "children": [
+            {
+             "id": "text-qa-title",
+             "type": "text",
+             "name": "Panel Title",
+             "style": {
+              "fontSize": 13,
+              "fontWeight": 600,
+              "fontFamily": "Geist Sans",
+              "foreground": "#111111"
+             },
+             "content": {
+              "text": "Quick Actions"
+             }
+            },
+            {
+             "id": "divider-qa",
+             "type": "divider",
+             "name": "Divider",
+             "style": {
+              "borderColor": "#E5E5E0",
+              "borderWidth": 1,
+              "width": "fill"
+             }
+            },
+            {
+             "id": "btn-qa-invoice",
+             "type": "button",
+             "name": "Action — Create Invoice",
+             "style": {
+              "width": "fill",
+              "background": "#F4F4F2",
+              "foreground": "#111111",
+              "borderRadius": 5,
+              "fontSize": 13,
+              "fontFamily": "Geist Sans",
+              "fontWeight": 500,
+              "textAlign": "left",
+              "padding": {
+               "top": 9,
+               "right": 14,
+               "bottom": 9,
+               "left": 14
+              }
+             },
+             "content": {
+              "text": "Create Invoice"
+             }
+            },
+            {
+             "id": "btn-qa-retry",
+             "type": "button",
+             "name": "Action — Retry Failed Payments",
+             "style": {
+              "width": "fill",
+              "background": "#F4F4F2",
+              "foreground": "#111111",
+              "borderRadius": 5,
+              "fontSize": 13,
+              "fontFamily": "Geist Sans",
+              "fontWeight": 500,
+              "textAlign": "left",
+              "padding": {
+               "top": 9,
+               "right": 14,
+               "bottom": 9,
+               "left": 14
+              }
+             },
+             "content": {
+              "text": "Retry Failed Payments"
+             }
+            },
+            {
+             "id": "btn-qa-upgrade",
+             "type": "button",
+             "name": "Action — Manage Plans",
+             "style": {
+              "width": "fill",
+              "background": "#F4F4F2",
+              "foreground": "#111111",
+              "borderRadius": 5,
+              "fontSize": 13,
+              "fontFamily": "Geist Sans",
+              "fontWeight": 500,
+              "textAlign": "left",
+              "padding": {
+               "top": 9,
+               "right": 14,
+               "bottom": 9,
+               "left": 14
+              }
+             },
+             "content": {
+              "text": "Manage Plans"
+             }
+            },
+            {
+             "id": "btn-qa-export",
+             "type": "button",
+             "name": "Action — Download Revenue Report",
+             "style": {
+              "width": "fill",
+              "background": "#F4F4F2",
+              "foreground": "#111111",
+              "borderRadius": 5,
+              "fontSize": 13,
+              "fontFamily": "Geist Sans",
+              "fontWeight": 500,
+              "textAlign": "left",
+              "padding": {
+               "top": 9,
+               "right": 14,
+               "bottom": 9,
+               "left": 14
+              }
+             },
+             "content": {
+              "text": "Download Revenue Report"
+             }
+            }
+           ]
+          },
+          {
+           "id": "frame-alerts-card",
+           "type": "frame",
+           "name": "Alerts Card",
+           "style": {
+            "display": "flex",
+            "flexDirection": "column",
+            "gap": 10,
+            "padding": {
+             "top": 18,
+             "right": 18,
+             "bottom": 18,
+             "left": 18
+            },
+            "background": "#FFFFFF",
+            "borderColor": "#E5E5E0",
+            "borderWidth": 1,
+            "borderRadius": 8,
+            "effects": [
+             {
+              "id": "eff-al-sh",
+              "type": "dropShadow",
+              "enabled": true,
+              "x": 0,
+              "y": 2,
+              "blur": 8,
+              "spread": 0,
+              "color": "rgba(0,0,0,0.05)"
+             }
+            ]
+           },
+           "children": [
+            {
+             "id": "text-alerts-title",
+             "type": "text",
+             "name": "Panel Title",
+             "style": {
+              "fontSize": 13,
+              "fontWeight": 600,
+              "fontFamily": "Geist Sans",
+              "foreground": "#111111"
+             },
+             "content": {
+              "text": "Alerts"
+             }
+            },
+            {
+             "id": "divider-alerts",
+             "type": "divider",
+             "name": "Divider",
+             "style": {
+              "borderColor": "#E5E5E0",
+              "borderWidth": 1,
+              "width": "fill"
+             }
+            },
+            {
+             "id": "frame-alert-failed",
+             "type": "frame",
+             "name": "Status: danger · 7 failed payments",
+             "style": {
+              "display": "flex",
+              "flexDirection": "column",
+              "gap": 4,
+              "padding": {
+               "top": 10,
+               "right": 12,
+               "bottom": 10,
+               "left": 12
+              },
+              "background": "#FDEAEA",
+              "borderRadius": 6,
+              "borderColor": "#F5C0C0",
+              "borderWidth": 1
+             },
+             "children": [
+              {
+               "id": "text-alert-failed-title",
+               "type": "text",
+               "name": "Alert Title",
+               "style": {
+                "fontSize": 12,
+                "fontWeight": 600,
+                "fontFamily": "Geist Sans",
+                "foreground": "#D14343"
+               },
+               "content": {
+                "text": "7 payments failed this month"
+               }
+              },
+              {
+               "id": "text-alert-failed-body",
+               "type": "text",
+               "name": "Alert Body",
+               "style": {
+                "fontSize": 11,
+                "fontFamily": "Geist Sans",
+                "foreground": "#A33030",
+                "lineHeight": 1.4
+               },
+               "content": {
+                "text": "$3,210 in revenue at risk. Review and retry now."
+               }
+              }
+             ]
+            },
+            {
+             "id": "frame-alert-churn",
+             "type": "frame",
+             "name": "Status: warning · Churn uptick",
+             "style": {
+              "display": "flex",
+              "flexDirection": "column",
+              "gap": 4,
+              "padding": {
+               "top": 10,
+               "right": 12,
+               "bottom": 10,
+               "left": 12
+              },
+              "background": "#FEF7E6",
+              "borderRadius": 6,
+              "borderColor": "#F0D08A",
+              "borderWidth": 1
+             },
+             "children": [
+              {
+               "id": "text-alert-churn-title",
+               "type": "text",
+               "name": "Alert Title",
+               "style": {
+                "fontSize": 12,
+                "fontWeight": 600,
+                "fontFamily": "Geist Sans",
+                "foreground": "#E09B1A"
+               },
+               "content": {
+                "text": "Churn rate increased by 0.4%"
+               }
+              },
+              {
+               "id": "text-alert-churn-body",
+               "type": "text",
+               "name": "Alert Body",
+               "style": {
+                "fontSize": 11,
+                "fontFamily": "Geist Sans",
+                "foreground": "#8A6010",
+                "lineHeight": 1.4
+               },
+               "content": {
+                "text": "3 accounts cancelled in the last 7 days."
+               }
+              }
+             ]
+            }
+           ]
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

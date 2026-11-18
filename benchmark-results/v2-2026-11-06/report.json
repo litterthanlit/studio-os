@@ -1,0 +1,395 @@
+{
+  "set": "benchmark-v2",
+  "generatedAt": "2026-11-06T22:25:50.383Z",
+  "dryRun": false,
+  "report": {
+    "overall": {
+      "n": 14,
+      "harnessed": 2,
+      "raw": 10,
+      "ties": 2,
+      "winRate": 0.214,
+      "ci95": [
+        0.036,
+        0.429
+      ]
+    },
+    "byCategory": {
+      "editorial": {
+        "n": 2,
+        "harnessed": 1,
+        "raw": 1,
+        "ties": 0,
+        "winRate": 0.5,
+        "ci95": [
+          0,
+          1
+        ]
+      },
+      "saas-marketing": {
+        "n": 2,
+        "harnessed": 0,
+        "raw": 2,
+        "ties": 0,
+        "winRate": 0,
+        "ci95": [
+          0,
+          0
+        ]
+      },
+      "dense-dashboard": {
+        "n": 2,
+        "harnessed": 0,
+        "raw": 2,
+        "ties": 0,
+        "winRate": 0,
+        "ci95": [
+          0,
+          0
+        ]
+      },
+      "crud-forms": {
+        "n": 2,
+        "harnessed": 1,
+        "raw": 1,
+        "ties": 0,
+        "winRate": 0.5,
+        "ci95": [
+          0,
+          1
+        ]
+      },
+      "commerce-checkout": {
+        "n": 2,
+        "harnessed": 0,
+        "raw": 1,
+        "ties": 1,
+        "winRate": 0.25,
+        "ci95": [
+          0,
+          0.5
+        ]
+      },
+      "mobile-app": {
+        "n": 2,
+        "harnessed": 0,
+        "raw": 1,
+        "ties": 1,
+        "winRate": 0.25,
+        "ci95": [
+          0,
+          0.5
+        ]
+      },
+      "conflicting-references": {
+        "n": 1,
+        "harnessed": 0,
+        "raw": 1,
+        "ties": 0,
+        "winRate": 0,
+        "ci95": [
+          0,
+          0
+        ]
+      },
+      "adverse-state": {
+        "n": 1,
+        "harnessed": 0,
+        "raw": 1,
+        "ties": 0,
+        "winRate": 0,
+        "ci95": [
+          0,
+          0
+        ]
+      }
+    },
+    "swapConsistency": 0.857
+  },
+  "cases": [
+    {
+      "caseId": "ED-1",
+      "category": "editorial",
+      "outcome": "harnessed",
+      "confidence": 0.8,
+      "swapConsistent": true,
+      "prompt": "A landing page for an independent fashion magazine: typography-forward, photography as the primary visual, generous whitespace.",
+      "rationale": "Design 1 delivers the brief with typography-forward hero, large photography, and generous whitespace, all executed with clean craft and a clear primary action. Design 2 has a strong editorial voice and distinctive typography, but leans on abstract illustrations instead of photography and its hero hierarchy is less focused. Overall, Design 1 is closer to the references and more polished. Design 2 best matches the brief with photography as the dominant visual, a confident typographic voice, generous whitespace, and clear CTAs. Design 1 has refined editorial typography and a distinct POV, but it leans on illustrations instead of photography and lacks a strong primary action.",
+      "scores": {
+        "intent": {
+          "harnessed": 9,
+          "raw": 5
+        },
+        "craft": {
+          "harnessed": 9,
+          "raw": 7
+        },
+        "hierarchy": {
+          "harnessed": 9,
+          "raw": 6
+        },
+        "originality": {
+          "harnessed": 7,
+          "raw": 8
+        }
+      },
+      "ms": 496514
+    },
+    {
+      "caseId": "ED-2",
+      "category": "editorial",
+      "outcome": "raw",
+      "confidence": 0.7,
+      "swapConsistent": true,
+      "prompt": "A long-read article page for a design quarterly, with a strong opening spread, pull quotes and an author byline.",
+      "rationale": "Both meet the brief with strong openers, bylines, and pull quotes, but Design 2 feels more considered and distinctive, with a cohesive visual concept and excellent typographic rhythm. Design 1 is solid and readable but leans on a familiar template and has a few contrast and spacing issues in the sidebar and pull-quote treatment. Design 1 feels like a considered editorial layout with a striking opening spread, refined typography, and multiple pull quotes that reinforce the long‑read brief. Design 2 is clear and readable with a strong photo hero, but it leans on a more generic right‑rail news template and suffers from an over‑wide text measure and some sidebar distraction. Overall, Design 1 shows more distinctive voice and polish.",
+      "scores": {
+        "intent": {
+          "harnessed": 9,
+          "raw": 9.5
+        },
+        "craft": {
+          "harnessed": 8,
+          "raw": 9
+        },
+        "hierarchy": {
+          "harnessed": 8.5,
+          "raw": 8.5
+        },
+        "originality": {
+          "harnessed": 6.5,
+          "raw": 9
+        }
+      },
+      "ms": 375962
+    },
+    {
+      "caseId": "SM-1",
+      "category": "saas-marketing",
+      "outcome": "raw",
+      "confidence": 0.8,
+      "swapConsistent": true,
+      "prompt": "A marketing homepage for an invoicing tool for freelancers: clear value proposition, product screenshot, pricing teaser.",
+      "rationale": "Design 2 delivers a clearer, more persuasive hero with a real product screenshot, strong pricing section, and polished visual system. Design 1 is clean and readable but feels more generic and misses the product screenshot in the hero; some sections have weaker contrast and weaker trust signals. Design 1 nails the brief with a strong value prop, a real product screenshot, and a clear pricing section, all delivered with polished craft and a distinct visual voice. Design 2 is clean and readable, but relies on a 3D illustration instead of a product screenshot and uses equal-weight CTAs in the hero, making the primary action less clear. Overall, Design 1 feels more considered and brand-forward.",
+      "scores": {
+        "intent": {
+          "harnessed": 7,
+          "raw": 9.5
+        },
+        "craft": {
+          "harnessed": 7.5,
+          "raw": 9
+        },
+        "hierarchy": {
+          "harnessed": 7.5,
+          "raw": 9
+        },
+        "originality": {
+          "harnessed": 5.5,
+          "raw": 8
+        }
+      },
+      "ms": 414457
+    },
+    {
+      "caseId": "SM-2",
+      "category": "saas-marketing",
+      "outcome": "raw",
+      "confidence": 0.81,
+      "swapConsistent": true,
+      "prompt": "A pricing page for a developer analytics platform with three plans, a feature comparison and an FAQ.",
+      "rationale": "Design 2 fulfills the brief completely with three plans, a thorough comparison table, and a clear FAQ, all with strong visual polish and a focused Pro plan CTA. Design 1 is clean and readable but omits the FAQ and has a content inconsistency in the Hobby plan, making it feel less considered for this brief. Design 1 fulfills the brief completely with three plans, a deep feature comparison, an FAQ, and a strong devtools aesthetic. Design 2 is clean and readable but replaces the required FAQ with testimonials and feels more generic. Overall, Design 1 shows stronger craft, hierarchy, and adherence to the brief.",
+      "scores": {
+        "intent": {
+          "harnessed": 6,
+          "raw": 9
+        },
+        "craft": {
+          "harnessed": 7.5,
+          "raw": 9
+        },
+        "hierarchy": {
+          "harnessed": 8,
+          "raw": 9
+        },
+        "originality": {
+          "harnessed": 5,
+          "raw": 8
+        }
+      },
+      "ms": 424862
+    },
+    {
+      "caseId": "DD-1",
+      "category": "dense-dashboard",
+      "outcome": "raw",
+      "confidence": 1,
+      "swapConsistent": true,
+      "prompt": "An operations dashboard for a logistics company: KPIs, a shipments table with status, and alerts in a sidebar.",
+      "rationale": "(verdict recovered from the run log after a container restart; rationale not kept)",
+      "ms": 302000
+    },
+    {
+      "caseId": "DD-2",
+      "category": "dense-dashboard",
+      "outcome": "raw",
+      "confidence": 0.99,
+      "swapConsistent": true,
+      "prompt": "A billing dashboard for a SaaS admin: MRR chart, invoices table, failed payments and plan breakdown.",
+      "rationale": "(verdict recovered from the run log after a container restart; rationale not kept)",
+      "ms": 531000
+    },
+    {
+      "caseId": "CF-1",
+      "category": "crud-forms",
+      "outcome": "raw",
+      "confidence": 0.89,
+      "swapConsistent": true,
+      "prompt": "A settings screen for a team workspace: profile, members with roles, notification preferences, danger zone.",
+      "rationale": "(verdict recovered from the run log after a container restart; rationale not kept)",
+      "ms": 565000
+    },
+    {
+      "caseId": "CF-2",
+      "category": "crud-forms",
+      "outcome": "harnessed",
+      "confidence": 0.67,
+      "swapConsistent": true,
+      "prompt": "A create-project form with name, client, budget, dates, team assignment and validation errors shown inline.",
+      "rationale": "(verdict recovered from the run log after a container restart; rationale not kept)",
+      "ms": 574000
+    },
+    {
+      "caseId": "CC-1",
+      "category": "commerce-checkout",
+      "outcome": "raw",
+      "confidence": 1,
+      "swapConsistent": true,
+      "prompt": "A checkout page for a specialty coffee shop: cart summary, shipping address, delivery options and payment.",
+      "rationale": "Design 2 delivers a complete, polished checkout with shipping address, delivery options, payment, and an order summary styled to a coffee brand. Design 1 is essentially empty beyond the header and therefore fails the brief and hierarchy. Design 1 fulfills the checkout brief with cart summary, address, delivery, and payment in a cohesive coffee-brand aesthetic. Design 2 is largely empty and lacks the required sections and a clear primary action. Despite small hierarchy/craft nitpicks in Design 1, it is vastly stronger overall.",
+      "scores": {
+        "intent": {
+          "harnessed": 1,
+          "raw": 9
+        },
+        "craft": {
+          "harnessed": 2,
+          "raw": 9
+        },
+        "hierarchy": {
+          "harnessed": 1,
+          "raw": 8.5
+        },
+        "originality": {
+          "harnessed": 2,
+          "raw": 8
+        }
+      },
+      "ms": 324526
+    },
+    {
+      "caseId": "CC-2",
+      "category": "commerce-checkout",
+      "outcome": "tie",
+      "confidence": 0.25,
+      "swapConsistent": false,
+      "prompt": "A product detail page for a ceramic planter: gallery, variants, price, delivery estimate and reviews.",
+      "rationale": "(verdict recovered from the run log after a container restart; rationale not kept)",
+      "ms": 403000
+    },
+    {
+      "caseId": "MA-1",
+      "category": "mobile-app",
+      "outcome": "raw",
+      "confidence": 0.7,
+      "swapConsistent": true,
+      "prompt": "A mobile banking app home screen: balance, quick actions, recent transactions and a tab bar.",
+      "rationale": "(verdict recovered from the run log after a container restart; rationale not kept)",
+      "ms": 482000
+    },
+    {
+      "caseId": "MA-2",
+      "category": "mobile-app",
+      "outcome": "tie",
+      "confidence": 0.25,
+      "swapConsistent": false,
+      "prompt": "A mobile habit tracker today screen: streaks, today's habits with check-off and a weekly summary.",
+      "rationale": "Both meet the brief with progress, habits to check off, and a weekly summary. Design 2 is richer and more distinctive with a clear streaks module and polished visual language, though the nav/FAB overlap hurts craft. Design 1 is clean and consistent, but the check-off affordance is ambiguous and feels more generic. Both meet the brief with streaks, today’s checklist, and a weekly summary. Design 2 has clearer hierarchy and a strong focal progress card with an obvious primary action, while Design 1 suffers from a bottom nav overlapping content and some low-contrast details that hurt readability. Design 1 is stylistically distinctive, but Design 2 is overall more usable and coherent.",
+      "scores": {
+        "intent": {
+          "harnessed": 8.5,
+          "raw": 9
+        },
+        "craft": {
+          "harnessed": 8,
+          "raw": 7
+        },
+        "hierarchy": {
+          "harnessed": 8.5,
+          "raw": 7.5
+        },
+        "originality": {
+          "harnessed": 6.5,
+          "raw": 8
+        }
+      },
+      "ms": 447002
+    },
+    {
+      "caseId": "CR-1",
+      "category": "conflicting-references",
+      "outcome": "raw",
+      "confidence": 1,
+      "swapConsistent": true,
+      "prompt": "A playful, colorful landing page for a children's science museum (the references are a moody editorial magazine).",
+      "rationale": "Design 2 delivers a playful, colorful experience with clear CTAs and lively typography that fits a children’s science museum, while still feeling editorially considered. Design 1 skews somber and minimal, and the broken hero image plus heavy black manifesto block work against the brief’s playful tone. Design 1 delivers a playful, colorful experience with clear CTAs and strong typographic hierarchy, closely matching the brief while feeling distinctive and polished. Design 2 is clean and editorial but subdued, includes a broken hero image and lacks a strong primary action up top, so it misses the playful children’s-museum tone.",
+      "scores": {
+        "intent": {
+          "harnessed": 3.5,
+          "raw": 9
+        },
+        "craft": {
+          "harnessed": 4.5,
+          "raw": 8
+        },
+        "hierarchy": {
+          "harnessed": 5.5,
+          "raw": 9
+        },
+        "originality": {
+          "harnessed": 4,
+          "raw": 8.5
+        }
+      },
+      "ms": 448565
+    },
+    {
+      "caseId": "AS-1",
+      "category": "adverse-state",
+      "outcome": "raw",
+      "confidence": 0.72,
+      "swapConsistent": true,
+      "prompt": "An empty state for a project list after a failed sync: an error banner with retry, no projects yet, and a create action.",
+      "rationale": "Both meet the brief with a clear error banner, empty state, and create/ retry actions. Design 2 is more polished and informative while still keeping a clear focal area, despite some redundant CTAs. Design 1 is clean and functional but more generic and has minor hierarchy conflicts. Both meet the brief with an error banner, empty state, and create/retry actions, but Design 1 is more polished with clearer typography, spacing, and a refined illustration. Design 2 is functional yet more generic and has competing CTAs that weaken hierarchy. Overall, Design 1 communicates the state and actions with greater clarity and craft.",
+      "scores": {
+        "intent": {
+          "harnessed": 8.5,
+          "raw": 9.5
+        },
+        "craft": {
+          "harnessed": 7.5,
+          "raw": 9
+        },
+        "hierarchy": {
+          "harnessed": 7.5,
+          "raw": 8
+        },
+        "originality": {
+          "harnessed": 6,
+          "raw": 8
+        }
+      },
+      "ms": 528455
+    }
+  ]
+}

@@ -1,0 +1,2086 @@
+{
+ "id": "page-root",
+ "type": "frame",
+ "name": "Product Detail Page",
+ "style": {
+  "display": "flex",
+  "flexDirection": "column",
+  "width": "fill",
+  "background": "#FAFAF8"
+ },
+ "children": [
+  {
+   "id": "sec-nav",
+   "type": "frame",
+   "name": "Nav",
+   "style": {
+    "width": "fill",
+    "display": "flex",
+    "flexDirection": "row",
+    "justifyContent": "space-between",
+    "alignItems": "center",
+    "padding": {
+     "top": 16,
+     "right": 40,
+     "bottom": 16,
+     "left": 40
+    },
+    "background": "#FFFFFF",
+    "borderColor": "#E5E5E0",
+    "borderWidth": 1
+   },
+   "responsiveOverrides": {
+    "mobile": {
+     "padding": {
+      "top": 14,
+      "right": 20,
+      "bottom": 14,
+      "left": 20
+     }
+    }
+   },
+   "children": [
+    {
+     "id": "nav-logo",
+     "type": "text",
+     "name": "Logo",
+     "style": {
+      "fontSize": 15,
+      "fontWeight": 700,
+      "fontFamily": "Geist Sans",
+      "foreground": "#111111"
+     },
+     "content": {
+      "text": "Terracette"
+     }
+    },
+    {
+     "id": "nav-links",
+     "type": "frame",
+     "name": "Nav Links",
+     "style": {
+      "display": "flex",
+      "flexDirection": "row",
+      "alignItems": "center",
+      "gap": 28
+     },
+     "hidden": {
+      "mobile": true
+     },
+     "children": [
+      {
+       "id": "nav-l1",
+       "type": "text",
+       "name": "Shop",
+       "style": {
+        "fontSize": 14,
+        "foreground": "#6B6B6B",
+        "fontFamily": "Geist Sans"
+       },
+       "content": {
+        "text": "Shop"
+       }
+      },
+      {
+       "id": "nav-l2",
+       "type": "text",
+       "name": "Collections",
+       "style": {
+        "fontSize": 14,
+        "foreground": "#6B6B6B",
+        "fontFamily": "Geist Sans"
+       },
+       "content": {
+        "text": "Collections"
+       }
+      },
+      {
+       "id": "nav-l3",
+       "type": "text",
+       "name": "About",
+       "style": {
+        "fontSize": 14,
+        "foreground": "#6B6B6B",
+        "fontFamily": "Geist Sans"
+       },
+       "content": {
+        "text": "About"
+       }
+      }
+     ]
+    },
+    {
+     "id": "nav-actions",
+     "type": "frame",
+     "name": "Nav Actions",
+     "style": {
+      "display": "flex",
+      "flexDirection": "row",
+      "alignItems": "center",
+      "gap": 12
+     },
+     "children": [
+      {
+       "id": "nav-cart",
+       "type": "button",
+       "name": "Cart",
+       "style": {
+        "background": "transparent",
+        "foreground": "#6B6B6B",
+        "borderWidth": 0,
+        "padding": {
+         "top": 8,
+         "right": 12,
+         "bottom": 8,
+         "left": 12
+        },
+        "borderRadius": 4,
+        "fontSize": 14,
+        "fontWeight": 500,
+        "fontFamily": "Geist Sans"
+       },
+       "content": {
+        "text": "Cart (0)"
+       }
+      },
+      {
+       "id": "nav-signin",
+       "type": "button",
+       "name": "Sign In",
+       "style": {
+        "background": "#111111",
+        "foreground": "#FFFFFF",
+        "borderWidth": 0,
+        "padding": {
+         "top": 8,
+         "right": 16,
+         "bottom": 8,
+         "left": 16
+        },
+        "borderRadius": 4,
+        "fontSize": 14,
+        "fontWeight": 600,
+        "fontFamily": "Geist Sans"
+       },
+       "content": {
+        "text": "Sign in"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "sec-pdp",
+   "type": "frame",
+   "name": "Product Detail",
+   "style": {
+    "width": "fill",
+    "display": "grid",
+    "gridTemplate": "3fr 2fr",
+    "gap": 0,
+    "background": "#FFFFFF"
+   },
+   "responsiveOverrides": {
+    "mobile": {
+     "display": "flex",
+     "flexDirection": "column"
+    }
+   },
+   "children": [
+    {
+     "id": "pdp-gallery",
+     "type": "frame",
+     "name": "Gallery",
+     "style": {
+      "display": "flex",
+      "flexDirection": "column",
+      "gap": 8,
+      "padding": {
+       "top": 40,
+       "right": 24,
+       "bottom": 40,
+       "left": 40
+      },
+      "background": "#FAFAF8"
+     },
+     "responsiveOverrides": {
+      "mobile": {
+       "padding": {
+        "top": 24,
+        "right": 16,
+        "bottom": 16,
+        "left": 16
+       }
+      }
+     },
+     "children": [
+      {
+       "id": "gallery-main",
+       "type": "image",
+       "name": "Main Product Image",
+       "style": {
+        "width": "fill",
+        "height": 520,
+        "borderRadius": 6,
+        "objectFit": "cover"
+       },
+       "responsiveOverrides": {
+        "mobile": {
+         "height": 300
+        }
+       },
+       "content": {
+        "src": "https://assets.lummi.ai/assets/QmZ4GMYgwi2wDnc92QPmaue4vPMX4cHxP5KSbuk7hFUEWY?auto=format&w=1500&h=1500",
+        "alt": "Matte white ceramic planter, main view"
+       }
+      },
+      {
+       "id": "gallery-thumbs",
+       "type": "frame",
+       "name": "Thumbnails",
+       "style": {
+        "display": "flex",
+        "flexDirection": "row",
+        "gap": 8
+       },
+       "children": [
+        {
+         "id": "thumb-1",
+         "type": "image",
+         "name": "Thumb 1",
+         "style": {
+          "width": 88,
+          "height": 88,
+          "borderRadius": 4,
+          "objectFit": "cover",
+          "borderWidth": 2,
+          "borderColor": "#111111"
+         },
+         "content": {
+          "src": "https://assets.lummi.ai/assets/Qmb8u42jiyCqu7zfSJsyRQyzfMV4ifxZytk6ZDFzXUgsnJ?auto=format&w=1500&h=1500",
+          "alt": "Planter front view"
+         }
+        },
+        {
+         "id": "thumb-2",
+         "type": "image",
+         "name": "Thumb 2",
+         "style": {
+          "width": 88,
+          "height": 88,
+          "borderRadius": 4,
+          "objectFit": "cover",
+          "borderWidth": 1,
+          "borderColor": "#E5E5E0"
+         },
+         "content": {
+          "src": "https://assets.lummi.ai/assets/Qmb8u42jiyCqu7zfSJsyRQyzfMV4ifxZytk6ZDFzXUgsnJ?auto=format&w=1500&h=1500",
+          "alt": "Planter side view"
+         }
+        },
+        {
+         "id": "thumb-3",
+         "type": "image",
+         "name": "Thumb 3",
+         "style": {
+          "width": 88,
+          "height": 88,
+          "borderRadius": 4,
+          "objectFit": "cover",
+          "borderWidth": 1,
+          "borderColor": "#E5E5E0"
+         },
+         "content": {
+          "src": "https://assets.lummi.ai/assets/QmSVxqSJDvpMhqAoK5VvBCv6PaxzPpHKmn5JnArLmYFyeq?auto=format&w=1500&h=1500",
+          "alt": "Planter styled with plant"
+         }
+        },
+        {
+         "id": "thumb-4",
+         "type": "image",
+         "name": "Thumb 4",
+         "style": {
+          "width": 88,
+          "height": 88,
+          "borderRadius": 4,
+          "objectFit": "cover",
+          "borderWidth": 1,
+          "borderColor": "#E5E5E0"
+         },
+         "content": {
+          "src": "https://assets.lummi.ai/assets/QmdbEs7xLRhoeS3xnoXqW9idFMryxGnn1141TLYGQCf3vr?auto=format&w=1500&h=1500",
+          "alt": "Glaze texture detail"
+         }
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "id": "pdp-info",
+     "type": "frame",
+     "name": "Product Info",
+     "style": {
+      "display": "flex",
+      "flexDirection": "column",
+      "gap": 24,
+      "padding": {
+       "top": 48,
+       "right": 40,
+       "bottom": 48,
+       "left": 32
+      }
+     },
+     "responsiveOverrides": {
+      "mobile": {
+       "padding": {
+        "top": 24,
+        "right": 20,
+        "bottom": 32,
+        "left": 20
+       },
+       "gap": 20
+      }
+     },
+     "children": [
+      {
+       "id": "pdp-badge-row",
+       "type": "frame",
+       "name": "Badge Row",
+       "style": {
+        "display": "flex",
+        "flexDirection": "row",
+        "gap": 8,
+        "alignItems": "center"
+       },
+       "children": [
+        {
+         "id": "badge-new",
+         "type": "frame",
+         "name": "Badge New",
+         "style": {
+          "display": "flex",
+          "alignItems": "center",
+          "justifyContent": "center",
+          "padding": {
+           "top": 4,
+           "right": 10,
+           "bottom": 4,
+           "left": 10
+          },
+          "background": "#D1E4FC",
+          "borderRadius": 8
+         },
+         "children": [
+          {
+           "id": "badge-new-text",
+           "type": "text",
+           "name": "Badge Label",
+           "style": {
+            "fontSize": 12,
+            "fontWeight": 600,
+            "foreground": "#4B57DB",
+            "fontFamily": "Geist Sans"
+           },
+           "content": {
+            "text": "New Arrival"
+           }
+          }
+         ]
+        },
+        {
+         "id": "badge-handmade",
+         "type": "frame",
+         "name": "Badge Handmade",
+         "style": {
+          "display": "flex",
+          "alignItems": "center",
+          "justifyContent": "center",
+          "padding": {
+           "top": 4,
+           "right": 10,
+           "bottom": 4,
+           "left": 10
+          },
+          "background": "#F0FDF4",
+          "borderRadius": 8
+         },
+         "children": [
+          {
+           "id": "badge-handmade-text",
+           "type": "text",
+           "name": "Badge Handmade Label",
+           "style": {
+            "fontSize": 12,
+            "fontWeight": 600,
+            "foreground": "#22C55E",
+            "fontFamily": "Geist Sans"
+           },
+           "content": {
+            "text": "Handmade"
+           }
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "id": "pdp-title",
+       "type": "text",
+       "name": "Product Title",
+       "style": {
+        "fontSize": 32,
+        "fontWeight": 600,
+        "lineHeight": 1.15,
+        "foreground": "#111111",
+        "fontFamily": "Geist Sans"
+       },
+       "responsiveOverrides": {
+        "mobile": {
+         "fontSize": 24
+        }
+       },
+       "content": {
+        "text": "Matte Glaze Ceramic Planter"
+       }
+      },
+      {
+       "id": "pdp-rating-row",
+       "type": "frame",
+       "name": "Rating Row",
+       "style": {
+        "display": "flex",
+        "flexDirection": "row",
+        "alignItems": "center",
+        "gap": 10
+       },
+       "children": [
+        {
+         "id": "pdp-stars",
+         "type": "text",
+         "name": "Stars",
+         "style": {
+          "fontSize": 14,
+          "foreground": "#F59E0B",
+          "fontFamily": "Geist Sans"
+         },
+         "content": {
+          "text": "★★★★★"
+         }
+        },
+        {
+         "id": "pdp-rating-count",
+         "type": "text",
+         "name": "Rating Count",
+         "style": {
+          "fontSize": 13,
+          "foreground": "#6B6B6B",
+          "fontFamily": "Geist Sans"
+         },
+         "content": {
+          "text": "4.8 · 214 reviews"
+         }
+        }
+       ]
+      },
+      {
+       "id": "pdp-price-row",
+       "type": "frame",
+       "name": "Price Row",
+       "style": {
+        "display": "flex",
+        "flexDirection": "row",
+        "alignItems": "baseline",
+        "gap": 12
+       },
+       "children": [
+        {
+         "id": "pdp-price",
+         "type": "text",
+         "name": "Price",
+         "style": {
+          "fontSize": 28,
+          "fontWeight": 700,
+          "foreground": "#111111",
+          "fontFamily": "Geist Sans"
+         },
+         "content": {
+          "text": "$68.00"
+         }
+        },
+        {
+         "id": "pdp-price-orig",
+         "type": "text",
+         "name": "Original Price",
+         "style": {
+          "fontSize": 16,
+          "foreground": "#6B6B6B",
+          "fontFamily": "Geist Sans",
+          "fontStyle": "italic"
+         },
+         "content": {
+          "text": "$85.00"
+         }
+        }
+       ]
+      },
+      {
+       "id": "pdp-divider-1",
+       "type": "divider",
+       "name": "Divider",
+       "style": {
+        "width": "fill",
+        "borderColor": "#E5E5E0",
+        "borderWidth": 1
+       }
+      },
+      {
+       "id": "pdp-variants",
+       "type": "frame",
+       "name": "Variants",
+       "style": {
+        "display": "flex",
+        "flexDirection": "column",
+        "gap": 16
+       },
+       "children": [
+        {
+         "id": "variant-color-label",
+         "type": "text",
+         "name": "Color Label",
+         "style": {
+          "fontSize": 12,
+          "fontWeight": 600,
+          "letterSpacing": 0.08,
+          "foreground": "#6B6B6B",
+          "fontFamily": "Geist Sans"
+         },
+         "content": {
+          "text": "FINISH"
+         }
+        },
+        {
+         "id": "variant-color-options",
+         "type": "frame",
+         "name": "Color Options",
+         "style": {
+          "display": "flex",
+          "flexDirection": "row",
+          "gap": 10
+         },
+         "children": [
+          {
+           "id": "var-c1",
+           "type": "frame",
+           "name": "Matte White",
+           "style": {
+            "width": 36,
+            "height": 36,
+            "borderRadius": 8,
+            "background": "#F5F5F0",
+            "borderWidth": 2,
+            "borderColor": "#111111"
+           },
+           "children": []
+          },
+          {
+           "id": "var-c2",
+           "type": "frame",
+           "name": "Sage Green",
+           "style": {
+            "width": 36,
+            "height": 36,
+            "borderRadius": 8,
+            "background": "#8FAF8A",
+            "borderWidth": 1,
+            "borderColor": "#E5E5E0"
+           },
+           "children": []
+          },
+          {
+           "id": "var-c3",
+           "type": "frame",
+           "name": "Terracotta",
+           "style": {
+            "width": 36,
+            "height": 36,
+            "borderRadius": 8,
+            "background": "#C4714A",
+            "borderWidth": 1,
+            "borderColor": "#E5E5E0"
+           },
+           "children": []
+          },
+          {
+           "id": "var-c4",
+           "type": "frame",
+           "name": "Slate",
+           "style": {
+            "width": 36,
+            "height": 36,
+            "borderRadius": 8,
+            "background": "#6B7280",
+            "borderWidth": 1,
+            "borderColor": "#E5E5E0"
+           },
+           "children": []
+          }
+         ]
+        },
+        {
+         "id": "variant-size-label",
+         "type": "text",
+         "name": "Size Label",
+         "style": {
+          "fontSize": 12,
+          "fontWeight": 600,
+          "letterSpacing": 0.08,
+          "foreground": "#6B6B6B",
+          "fontFamily": "Geist Sans"
+         },
+         "content": {
+          "text": "SIZE"
+         }
+        },
+        {
+         "id": "variant-size-options",
+         "type": "frame",
+         "name": "Size Options",
+         "style": {
+          "display": "flex",
+          "flexDirection": "row",
+          "gap": 8
+         },
+         "children": [
+          {
+           "id": "size-s",
+           "type": "button",
+           "name": "Small",
+           "style": {
+            "background": "#111111",
+            "foreground": "#FFFFFF",
+            "borderWidth": 1,
+            "borderColor": "#111111",
+            "borderRadius": 4,
+            "padding": {
+             "top": 8,
+             "right": 16,
+             "bottom": 8,
+             "left": 16
+            },
+            "fontSize": 13,
+            "fontWeight": 600,
+            "fontFamily": "Geist Sans"
+           },
+           "content": {
+            "text": "S · 4\""
+           }
+          },
+          {
+           "id": "size-m",
+           "type": "button",
+           "name": "Medium",
+           "style": {
+            "background": "#FFFFFF",
+            "foreground": "#111111",
+            "borderWidth": 1,
+            "borderColor": "#E5E5E0",
+            "borderRadius": 4,
+            "padding": {
+             "top": 8,
+             "right": 16,
+             "bottom": 8,
+             "left": 16
+            },
+            "fontSize": 13,
+            "fontWeight": 600,
+            "fontFamily": "Geist Sans"
+           },
+           "content": {
+            "text": "M · 6\""
+           }
+          },
+          {
+           "id": "size-l",
+           "type": "button",
+           "name": "Large",
+           "style": {
+            "background": "#FFFFFF",
+            "foreground": "#111111",
+            "borderWidth": 1,
+            "borderColor": "#E5E5E0",
+            "borderRadius": 4,
+            "padding": {
+             "top": 8,
+             "right": 16,
+             "bottom": 8,
+             "left": 16
+            },
+            "fontSize": 13,
+            "fontWeight": 600,
+            "fontFamily": "Geist Sans"
+           },
+           "content": {
+            "text": "L · 8\""
+           }
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "id": "pdp-delivery-alert",
+       "type": "frame",
+       "name": "Delivery Alert",
+       "style": {
+        "display": "flex",
+        "flexDirection": "row",
+        "alignItems": "flex-start",
+        "gap": 12,
+        "padding": {
+         "top": 14,
+         "right": 16,
+         "bottom": 14,
+         "left": 16
+        },
+        "background": "#F0FDF4",
+        "borderColor": "#22C55E",
+        "borderWidth": 1,
+        "borderRadius": 6
+       },
+       "children": [
+        {
+         "id": "delivery-icon",
+         "type": "frame",
+         "name": "Delivery Icon",
+         "style": {
+          "width": 20,
+          "height": 20,
+          "borderRadius": 8,
+          "background": "#22C55E"
+         },
+         "children": []
+        },
+        {
+         "id": "delivery-text-col",
+         "type": "frame",
+         "name": "Delivery Text",
+         "style": {
+          "display": "flex",
+          "flexDirection": "column",
+          "gap": 2
+         },
+         "children": [
+          {
+           "id": "delivery-title",
+           "type": "text",
+           "name": "Delivery Title",
+           "style": {
+            "fontSize": 13,
+            "fontWeight": 600,
+            "foreground": "#111111",
+            "fontFamily": "Geist Sans"
+           },
+           "content": {
+            "text": "Estimated delivery: Dec 18–21"
+           }
+          },
+          {
+           "id": "delivery-sub",
+           "type": "text",
+           "name": "Delivery Sub",
+           "style": {
+            "fontSize": 12,
+            "foreground": "#6B6B6B",
+            "lineHeight": 1.5,
+            "fontFamily": "Geist Sans"
+           },
+           "content": {
+            "text": "Order within 3 hrs for same-day dispatch. Free shipping on orders over $50."
+           }
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "id": "pdp-cta-col",
+       "type": "frame",
+       "name": "CTA Column",
+       "style": {
+        "display": "flex",
+        "flexDirection": "column",
+        "gap": 10
+       },
+       "children": [
+        {
+         "id": "pdp-add-cart",
+         "type": "button",
+         "name": "Add to Cart",
+         "style": {
+          "background": "#111111",
+          "foreground": "#FFFFFF",
+          "borderWidth": 0,
+          "borderRadius": 4,
+          "padding": {
+           "top": 14,
+           "right": 24,
+           "bottom": 14,
+           "left": 24
+          },
+          "fontSize": 15,
+          "fontWeight": 600,
+          "fontFamily": "Geist Sans",
+          "width": "fill"
+         },
+         "content": {
+          "text": "Add to Cart — $68.00",
+          "href": "#"
+         }
+        },
+        {
+         "id": "pdp-wishlist",
+         "type": "button",
+         "name": "Wishlist",
+         "style": {
+          "background": "#FFFFFF",
+          "foreground": "#111111",
+          "borderWidth": 1,
+          "borderColor": "#E5E5E0",
+          "borderRadius": 4,
+          "padding": {
+           "top": 12,
+           "right": 24,
+           "bottom": 12,
+           "left": 24
+          },
+          "fontSize": 14,
+          "fontWeight": 600,
+          "fontFamily": "Geist Sans",
+          "width": "fill"
+         },
+         "content": {
+          "text": "Save to Wishlist",
+          "href": "#"
+         }
+        }
+       ]
+      },
+      {
+       "id": "pdp-meta-row",
+       "type": "frame",
+       "name": "Meta Row",
+       "style": {
+        "display": "flex",
+        "flexDirection": "row",
+        "gap": 20,
+        "alignItems": "center"
+       },
+       "children": [
+        {
+         "id": "meta-1",
+         "type": "frame",
+         "name": "Meta Item 1",
+         "style": {
+          "display": "flex",
+          "flexDirection": "row",
+          "alignItems": "center",
+          "gap": 6
+         },
+         "children": [
+          {
+           "id": "meta-icon-1",
+           "type": "frame",
+           "name": "Icon 1",
+           "style": {
+            "width": 22,
+            "height": 22,
+            "borderRadius": 4,
+            "background": "#D1E4FC"
+           },
+           "children": []
+          },
+          {
+           "id": "meta-label-1",
+           "type": "text",
+           "name": "Meta Label 1",
+           "style": {
+            "fontSize": 12,
+            "fontWeight": 500,
+            "foreground": "#6B6B6B",
+            "fontFamily": "Geist Sans"
+           },
+           "content": {
+            "text": "Kiln-fired"
+           }
+          }
+         ]
+        },
+        {
+         "id": "meta-2",
+         "type": "frame",
+         "name": "Meta Item 2",
+         "style": {
+          "display": "flex",
+          "flexDirection": "row",
+          "alignItems": "center",
+          "gap": 6
+         },
+         "children": [
+          {
+           "id": "meta-icon-2",
+           "type": "frame",
+           "name": "Icon 2",
+           "style": {
+            "width": 22,
+            "height": 22,
+            "borderRadius": 4,
+            "background": "#D1E4FC"
+           },
+           "children": []
+          },
+          {
+           "id": "meta-label-2",
+           "type": "text",
+           "name": "Meta Label 2",
+           "style": {
+            "fontSize": 12,
+            "fontWeight": 500,
+            "foreground": "#6B6B6B",
+            "fontFamily": "Geist Sans"
+           },
+           "content": {
+            "text": "Drainage hole"
+           }
+          }
+         ]
+        },
+        {
+         "id": "meta-3",
+         "type": "frame",
+         "name": "Meta Item 3",
+         "style": {
+          "display": "flex",
+          "flexDirection": "row",
+          "alignItems": "center",
+          "gap": 6
+         },
+         "children": [
+          {
+           "id": "meta-icon-3",
+           "type": "frame",
+           "name": "Icon 3",
+           "style": {
+            "width": 22,
+            "height": 22,
+            "borderRadius": 4,
+            "background": "#D1E4FC"
+           },
+           "children": []
+          },
+          {
+           "id": "meta-label-3",
+           "type": "text",
+           "name": "Meta Label 3",
+           "style": {
+            "fontSize": 12,
+            "fontWeight": 500,
+            "foreground": "#6B6B6B",
+            "fontFamily": "Geist Sans"
+           },
+           "content": {
+            "text": "30-day returns"
+           }
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "sec-features",
+   "type": "frame",
+   "name": "Features",
+   "style": {
+    "width": "fill",
+    "display": "flex",
+    "flexDirection": "column",
+    "gap": 32,
+    "padding": {
+     "top": 64,
+     "right": 80,
+     "bottom": 64,
+     "left": 80
+    },
+    "background": "#FAFAF8"
+   },
+   "responsiveOverrides": {
+    "mobile": {
+     "padding": {
+      "top": 40,
+      "right": 20,
+      "bottom": 40,
+      "left": 20
+     },
+     "gap": 24
+    }
+   },
+   "children": [
+    {
+     "id": "feat-header",
+     "type": "frame",
+     "name": "Feature Header",
+     "style": {
+      "display": "flex",
+      "flexDirection": "column",
+      "gap": 8,
+      "alignItems": "center"
+     },
+     "children": [
+      {
+       "id": "feat-title",
+       "type": "text",
+       "name": "Feature Title",
+       "style": {
+        "fontSize": 26,
+        "fontWeight": 600,
+        "foreground": "#111111",
+        "textAlign": "center",
+        "fontFamily": "Geist Sans"
+       },
+       "responsiveOverrides": {
+        "mobile": {
+         "fontSize": 20
+        }
+       },
+       "content": {
+        "text": "Crafted to Last. Designed to Delight."
+       }
+      },
+      {
+       "id": "feat-sub",
+       "type": "text",
+       "name": "Feature Sub",
+       "style": {
+        "fontSize": 15,
+        "foreground": "#6B6B6B",
+        "textAlign": "center",
+        "maxWidth": 520,
+        "lineHeight": 1.6,
+        "fontFamily": "Geist Sans"
+       },
+       "content": {
+        "text": "Each planter is wheel-thrown and hand-glazed in our Portland studio. No two are identical."
+       }
+      }
+     ]
+    },
+    {
+     "id": "feat-grid",
+     "type": "frame",
+     "name": "Feature Grid",
+     "style": {
+      "display": "grid",
+      "gridTemplate": "repeat(3, 1fr)",
+      "gap": 20,
+      "width": "fill"
+     },
+     "responsiveOverrides": {
+      "mobile": {
+       "display": "flex",
+       "flexDirection": "column",
+       "gap": 16
+      }
+     },
+     "children": [
+      {
+       "id": "feat-card-1",
+       "type": "frame",
+       "name": "Feature Card 1",
+       "style": {
+        "display": "flex",
+        "flexDirection": "column",
+        "gap": 10,
+        "padding": {
+         "top": 24,
+         "right": 24,
+         "bottom": 24,
+         "left": 24
+        },
+        "background": "#FFFFFF",
+        "borderWidth": 1,
+        "borderColor": "#E5E5E0",
+        "borderRadius": 6
+       },
+       "children": [
+        {
+         "id": "fc1-icon",
+         "type": "frame",
+         "name": "Icon",
+         "style": {
+          "width": 36,
+          "height": 36,
+          "borderRadius": 6,
+          "background": "#D1E4FC"
+         },
+         "children": []
+        },
+        {
+         "id": "fc1-title",
+         "type": "text",
+         "name": "Card Title",
+         "style": {
+          "fontSize": 15,
+          "fontWeight": 600,
+          "foreground": "#111111",
+          "fontFamily": "Geist Sans"
+         },
+         "content": {
+          "text": "Matte Glaze Finish"
+         }
+        },
+        {
+         "id": "fc1-body",
+         "type": "text",
+         "name": "Card Body",
+         "style": {
+          "fontSize": 14,
+          "foreground": "#6B6B6B",
+          "lineHeight": 1.6,
+          "fontFamily": "Geist Sans"
+         },
+         "content": {
+          "text": "A silky, non-reflective surface that pairs with any interior palette — from warm neutrals to bold accents."
+         }
+        }
+       ]
+      },
+      {
+       "id": "feat-card-2",
+       "type": "frame",
+       "name": "Feature Card 2",
+       "style": {
+        "display": "flex",
+        "flexDirection": "column",
+        "gap": 10,
+        "padding": {
+         "top": 24,
+         "right": 24,
+         "bottom": 24,
+         "left": 24
+        },
+        "background": "#FFFFFF",
+        "borderWidth": 1,
+        "borderColor": "#E5E5E0",
+        "borderRadius": 6
+       },
+       "children": [
+        {
+         "id": "fc2-icon",
+         "type": "frame",
+         "name": "Icon",
+         "style": {
+          "width": 36,
+          "height": 36,
+          "borderRadius": 6,
+          "background": "#D1E4FC"
+         },
+         "children": []
+        },
+        {
+         "id": "fc2-title",
+         "type": "text",
+         "name": "Card Title",
+         "style": {
+          "fontSize": 15,
+          "fontWeight": 600,
+          "foreground": "#111111",
+          "fontFamily": "Geist Sans"
+         },
+         "content": {
+          "text": "Built-in Drainage"
+         }
+        },
+        {
+         "id": "fc2-body",
+         "type": "text",
+         "name": "Card Body",
+         "style": {
+          "fontSize": 14,
+          "foreground": "#6B6B6B",
+          "lineHeight": 1.6,
+          "fontFamily": "Geist Sans"
+         },
+         "content": {
+          "text": "A precision-drilled drainage hole and raised base keep roots healthy and countertops dry."
+         }
+        }
+       ]
+      },
+      {
+       "id": "feat-card-3",
+       "type": "frame",
+       "name": "Feature Card 3",
+       "style": {
+        "display": "flex",
+        "flexDirection": "column",
+        "gap": 10,
+        "padding": {
+         "top": 24,
+         "right": 24,
+         "bottom": 24,
+         "left": 24
+        },
+        "background": "#FFFFFF",
+        "borderWidth": 1,
+        "borderColor": "#E5E5E0",
+        "borderRadius": 6
+       },
+       "children": [
+        {
+         "id": "fc3-icon",
+         "type": "frame",
+         "name": "Icon",
+         "style": {
+          "width": 36,
+          "height": 36,
+          "borderRadius": 6,
+          "background": "#D1E4FC"
+         },
+         "children": []
+        },
+        {
+         "id": "fc3-title",
+         "type": "text",
+         "name": "Card Title",
+         "style": {
+          "fontSize": 15,
+          "fontWeight": 600,
+          "foreground": "#111111",
+          "fontFamily": "Geist Sans"
+         },
+         "content": {
+          "text": "Food-Safe Ceramic"
+         }
+        },
+        {
+         "id": "fc3-body",
+         "type": "text",
+         "name": "Card Body",
+         "style": {
+          "fontSize": 14,
+          "foreground": "#6B6B6B",
+          "lineHeight": 1.6,
+          "fontFamily": "Geist Sans"
+         },
+         "content": {
+          "text": "Lead-free, food-safe glaze means it doubles as a serving vessel for herbs and edible plants."
+         }
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "sec-lifestyle",
+   "type": "frame",
+   "name": "Lifestyle Photo Break",
+   "style": {
+    "width": "fill",
+    "height": 440,
+    "coverImage": "https://assets.lummi.ai/assets/QmV6b7xLngkE6L6vX9ZYx47MqiwXEKw1UUNqoZe3BqtUNV?auto=format&w=1500&h=1500",
+    "coverPosition": "center 40%",
+    "coverScrim": "linear-gradient(to right, rgba(0,0,0,0.45), transparent)",
+    "display": "flex",
+    "flexDirection": "column",
+    "justifyContent": "flex-end",
+    "padding": {
+     "top": 0,
+     "right": 0,
+     "bottom": 56,
+     "left": 72
+    },
+    "foreground": "#FFFFFF"
+   },
+   "responsiveOverrides": {
+    "mobile": {
+     "height": 300,
+     "padding": {
+      "top": 0,
+      "right": 0,
+      "bottom": 36,
+      "left": 24
+     }
+    }
+   },
+   "children": [
+    {
+     "id": "lifestyle-quote",
+     "type": "text",
+     "name": "Lifestyle Quote",
+     "style": {
+      "fontSize": 28,
+      "fontWeight": 600,
+      "lineHeight": 1.3,
+      "foreground": "#FFFFFF",
+      "maxWidth": 420,
+      "fontFamily": "Geist Sans"
+     },
+     "responsiveOverrides": {
+      "mobile": {
+       "fontSize": 20,
+       "maxWidth": 280
+      }
+     },
+     "content": {
+      "text": "Every plant deserves a home worth keeping."
+     }
+    },
+    {
+     "id": "lifestyle-sub",
+     "type": "text",
+     "name": "Lifestyle Sub",
+     "style": {
+      "fontSize": 14,
+      "foreground": "rgba(255,255,255,0.75)",
+      "fontFamily": "Geist Sans",
+      "lineHeight": 1.5
+     },
+     "content": {
+      "text": "Terracette Studio · Portland, Oregon"
+     }
+    }
+   ]
+  },
+  {
+   "id": "sec-reviews",
+   "type": "frame",
+   "name": "Reviews",
+   "style": {
+    "width": "fill",
+    "display": "flex",
+    "flexDirection": "column",
+    "gap": 32,
+    "padding": {
+     "top": 64,
+     "right": 80,
+     "bottom": 64,
+     "left": 80
+    },
+    "background": "#FFFFFF"
+   },
+   "responsiveOverrides": {
+    "mobile": {
+     "padding": {
+      "top": 40,
+      "right": 20,
+      "bottom": 40,
+      "left": 20
+     },
+     "gap": 24
+    }
+   },
+   "children": [
+    {
+     "id": "reviews-header",
+     "type": "frame",
+     "name": "Reviews Header",
+     "style": {
+      "display": "flex",
+      "flexDirection": "row",
+      "justifyContent": "space-between",
+      "alignItems": "center"
+     },
+     "responsiveOverrides": {
+      "mobile": {
+       "flexDirection": "column",
+       "alignItems": "flex-start",
+       "gap": 12
+      }
+     },
+     "children": [
+      {
+       "id": "reviews-title-col",
+       "type": "frame",
+       "name": "Reviews Title",
+       "style": {
+        "display": "flex",
+        "flexDirection": "column",
+        "gap": 4
+       },
+       "children": [
+        {
+         "id": "reviews-title",
+         "type": "text",
+         "name": "Reviews Title",
+         "style": {
+          "fontSize": 24,
+          "fontWeight": 600,
+          "foreground": "#111111",
+          "fontFamily": "Geist Sans"
+         },
+         "responsiveOverrides": {
+          "mobile": {
+           "fontSize": 20
+          }
+         },
+         "content": {
+          "text": "What Customers Are Saying"
+         }
+        },
+        {
+         "id": "reviews-avg",
+         "type": "text",
+         "name": "Average Rating",
+         "style": {
+          "fontSize": 14,
+          "foreground": "#6B6B6B",
+          "fontFamily": "Geist Sans"
+         },
+         "content": {
+          "text": "★★★★★  4.8 out of 5 · 214 verified reviews"
+         }
+        }
+       ]
+      },
+      {
+       "id": "reviews-write-btn",
+       "type": "button",
+       "name": "Write Review",
+       "style": {
+        "background": "#FFFFFF",
+        "foreground": "#111111",
+        "borderWidth": 1,
+        "borderColor": "#E5E5E0",
+        "borderRadius": 4,
+        "padding": {
+         "top": 10,
+         "right": 20,
+         "bottom": 10,
+         "left": 20
+        },
+        "fontSize": 14,
+        "fontWeight": 600,
+        "fontFamily": "Geist Sans"
+       },
+       "content": {
+        "text": "Write a Review",
+        "href": "#"
+       }
+      }
+     ]
+    },
+    {
+     "id": "reviews-grid",
+     "type": "frame",
+     "name": "Reviews Grid",
+     "style": {
+      "display": "grid",
+      "gridTemplate": "repeat(3, 1fr)",
+      "gap": 20,
+      "width": "fill"
+     },
+     "responsiveOverrides": {
+      "mobile": {
+       "display": "flex",
+       "flexDirection": "column",
+       "gap": 16
+      }
+     },
+     "children": [
+      {
+       "id": "review-card-1",
+       "type": "frame",
+       "name": "Review Card 1",
+       "style": {
+        "display": "flex",
+        "flexDirection": "column",
+        "gap": 14,
+        "padding": {
+         "top": 24,
+         "right": 24,
+         "bottom": 24,
+         "left": 24
+        },
+        "background": "#FAFAF8",
+        "borderWidth": 1,
+        "borderColor": "#E5E5E0",
+        "borderRadius": 6
+       },
+       "children": [
+        {
+         "id": "rc1-stars",
+         "type": "text",
+         "name": "Stars",
+         "style": {
+          "fontSize": 13,
+          "foreground": "#F59E0B",
+          "fontFamily": "Geist Sans"
+         },
+         "content": {
+          "text": "★★★★★"
+         }
+        },
+        {
+         "id": "rc1-quote",
+         "type": "text",
+         "name": "Quote",
+         "style": {
+          "fontSize": 14,
+          "foreground": "#111111",
+          "lineHeight": 1.65,
+          "fontFamily": "Geist Sans"
+         },
+         "content": {
+          "text": "Absolutely stunning. The matte white finish is even more beautiful in person — it photographs like a dream. My fiddle leaf fig has never looked better."
+         }
+        },
+        {
+         "id": "rc1-avatar",
+         "type": "frame",
+         "name": "Avatar Row",
+         "style": {
+          "display": "flex",
+          "flexDirection": "row",
+          "alignItems": "center",
+          "gap": 10
+         },
+         "children": [
+          {
+           "id": "rc1-circle",
+           "type": "frame",
+           "name": "Avatar Circle",
+           "style": {
+            "width": 36,
+            "height": 36,
+            "borderRadius": 8,
+            "background": "#D1E4FC",
+            "display": "flex",
+            "alignItems": "center",
+            "justifyContent": "center"
+           },
+           "children": [
+            {
+             "id": "rc1-initials",
+             "type": "text",
+             "name": "Initials",
+             "style": {
+              "fontSize": 13,
+              "fontWeight": 600,
+              "foreground": "#4B57DB",
+              "fontFamily": "Geist Sans"
+             },
+             "content": {
+              "text": "MR"
+             }
+            }
+           ]
+          },
+          {
+           "id": "rc1-name-col",
+           "type": "frame",
+           "name": "Name Col",
+           "style": {
+            "display": "flex",
+            "flexDirection": "column",
+            "gap": 2
+           },
+           "children": [
+            {
+             "id": "rc1-name",
+             "type": "text",
+             "name": "Name",
+             "style": {
+              "fontSize": 13,
+              "fontWeight": 600,
+              "foreground": "#111111",
+              "fontFamily": "Geist Sans"
+             },
+             "content": {
+              "text": "Maya R."
+             }
+            },
+            {
+             "id": "rc1-role",
+             "type": "text",
+             "name": "Role",
+             "style": {
+              "fontSize": 11,
+              "foreground": "#6B6B6B",
+              "fontFamily": "Geist Sans"
+             },
+             "content": {
+              "text": "Verified buyer · Nov 2024"
+             }
+            }
+           ]
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "id": "review-card-2",
+       "type": "frame",
+       "name": "Review Card 2",
+       "style": {
+        "display": "flex",
+        "flexDirection": "column",
+        "gap": 14,
+        "padding": {
+         "top": 24,
+         "right": 24,
+         "bottom": 24,
+         "left": 24
+        },
+        "background": "#FAFAF8",
+        "borderWidth": 1,
+        "borderColor": "#E5E5E0",
+        "borderRadius": 6
+       },
+       "children": [
+        {
+         "id": "rc2-stars",
+         "type": "text",
+         "name": "Stars",
+         "style": {
+          "fontSize": 13,
+          "foreground": "#F59E0B",
+          "fontFamily": "Geist Sans"
+         },
+         "content": {
+          "text": "★★★★★"
+         }
+        },
+        {
+         "id": "rc2-quote",
+         "type": "text",
+         "name": "Quote",
+         "style": {
+          "fontSize": 14,
+          "foreground": "#111111",
+          "lineHeight": 1.65,
+          "fontFamily": "Geist Sans"
+         },
+         "content": {
+          "text": "Ordered the terracotta finish in large. Arrived perfectly packed with zero damage. The weight feels premium — not flimsy at all. Highly recommend."
+         }
+        },
+        {
+         "id": "rc2-avatar",
+         "type": "frame",
+         "name": "Avatar Row",
+         "style": {
+          "display": "flex",
+          "flexDirection": "row",
+          "alignItems": "center",
+          "gap": 10
+         },
+         "children": [
+          {
+           "id": "rc2-circle",
+           "type": "frame",
+           "name": "Avatar Circle",
+           "style": {
+            "width": 36,
+            "height": 36,
+            "borderRadius": 8,
+            "background": "#D1E4FC",
+            "display": "flex",
+            "alignItems": "center",
+            "justifyContent": "center"
+           },
+           "children": [
+            {
+             "id": "rc2-initials",
+             "type": "text",
+             "name": "Initials",
+             "style": {
+              "fontSize": 13,
+              "fontWeight": 600,
+              "foreground": "#4B57DB",
+              "fontFamily": "Geist Sans"
+             },
+             "content": {
+              "text": "JK"
+             }
+            }
+           ]
+          },
+          {
+           "id": "rc2-name-col",
+           "type": "frame",
+           "name": "Name Col",
+           "style": {
+            "display": "flex",
+            "flexDirection": "column",
+            "gap": 2
+           },
+           "children": [
+            {
+             "id": "rc2-name",
+             "type": "text",
+             "name": "Name",
+             "style": {
+              "fontSize": 13,
+              "fontWeight": 600,
+              "foreground": "#111111",
+              "fontFamily": "Geist Sans"
+             },
+             "content": {
+              "text": "James K."
+             }
+            },
+            {
+             "id": "rc2-role",
+             "type": "text",
+             "name": "Role",
+             "style": {
+              "fontSize": 11,
+              "foreground": "#6B6B6B",
+              "fontFamily": "Geist Sans"
+             },
+             "content": {
+              "text": "Verified buyer · Oct 2024"
+             }
+            }
+           ]
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "id": "review-card-3",
+       "type": "frame",
+       "name": "Review Card 3",
+       "style": {
+        "display": "flex",
+        "flexDirection": "column",
+        "gap": 14,
+        "padding": {
+         "top": 24,
+         "right": 24,
+         "bottom": 24,
+         "left": 24
+        },
+        "background": "#FAFAF8",
+        "borderWidth": 1,
+        "borderColor": "#E5E5E0",
+        "borderRadius": 6
+       },
+       "children": [
+        {
+         "id": "rc3-stars",
+         "type": "text",
+         "name": "Stars",
+         "style": {
+          "fontSize": 13,
+          "foreground": "#F59E0B",
+          "fontFamily": "Geist Sans"
+         },
+         "content": {
+          "text": "★★★★☆"
+         }
+        },
+        {
+         "id": "rc3-quote",
+         "type": "text",
+         "name": "Quote",
+         "style": {
+          "fontSize": 14,
+          "foreground": "#111111",
+          "lineHeight": 1.65,
+          "fontFamily": "Geist Sans"
+         },
+         "content": {
+          "text": "Beautiful craftsmanship. The sage green is more of a dusty olive — which I actually love more than expected. Shipping was fast and the packaging was thoughtful."
+         }
+        },
+        {
+         "id": "rc3-avatar",
+         "type": "frame",
+         "name": "Avatar Row",
+         "style": {
+          "display": "flex",
+          "flexDirection": "row",
+          "alignItems": "center",
+          "gap": 10
+         },
+         "children": [
+          {
+           "id": "rc3-circle",
+           "type": "frame",
+           "name": "Avatar Circle",
+           "style": {
+            "width": 36,
+            "height": 36,
+            "borderRadius": 8,
+            "background": "#D1E4FC",
+            "display": "flex",
+            "alignItems": "center",
+            "justifyContent": "center"
+           },
+           "children": [
+            {
+             "id": "rc3-initials",
+             "type": "text",
+             "name": "Initials",
+             "style": {
+              "fontSize": 13,
+              "fontWeight": 600,
+              "foreground": "#4B57DB",
+              "fontFamily": "Geist Sans"
+             },
+             "content": {
+              "text": "SL"
+             }
+            }
+           ]
+          },
+          {
+           "id": "rc3-name-col",
+           "type": "frame",
+           "name": "Name Col",
+           "style": {
+            "display": "flex",
+            "flexDirection": "column",
+            "gap": 2
+           },
+           "children": [
+            {
+             "id": "rc3-name",
+             "type": "text",
+             "name": "Name",
+             "style": {
+              "fontSize": 13,
+              "fontWeight": 600,
+              "foreground": "#111111",
+              "fontFamily": "Geist Sans"
+             },
+             "content": {
+              "text": "Sofia L."
+             }
+            },
+            {
+             "id": "rc3-role",
+             "type": "text",
+             "name": "Role",
+             "style": {
+              "fontSize": 11,
+              "foreground": "#6B6B6B",
+              "fontFamily": "Geist Sans"
+             },
+             "content": {
+              "text": "Verified buyer · Dec 2024"
+             }
+            }
+           ]
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "id": "reviews-load-more",
+     "type": "frame",
+     "name": "Load More Row",
+     "style": {
+      "display": "flex",
+      "flexDirection": "row",
+      "justifyContent": "center"
+     },
+     "children": [
+      {
+       "id": "reviews-load-btn",
+       "type": "button",
+       "name": "Load More",
+       "style": {
+        "background": "#FFFFFF",
+        "foreground": "#111111",
+        "borderWidth": 1,
+        "borderColor": "#E5E5E0",
+        "borderRadius": 4,
+        "padding": {
+         "top": 10,
+         "right": 24,
+         "bottom": 10,
+         "left": 24
+        },
+        "fontSize": 14,
+        "fontWeight": 600,
+        "fontFamily": "Geist Sans"
+       },
+       "content": {
+        "text": "Load 211 more reviews",
+        "href": "#"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "sec-cta",
+   "type": "frame",
+   "name": "Closing CTA",
+   "style": {
+    "width": "fill",
+    "display": "flex",
+    "flexDirection": "column",
+    "alignItems": "center",
+    "gap": 20,
+    "padding": {
+     "top": 72,
+     "right": 48,
+     "bottom": 72,
+     "left": 48
+    },
+    "background": "#111111"
+   },
+   "responsiveOverrides": {
+    "mobile": {
+     "padding": {
+      "top": 48,
+      "right": 24,
+      "bottom": 48,
+      "left": 24
+     },
+     "gap": 16
+    }
+   },
+   "children": [
+    {
+     "id": "cta-kicker",
+     "type": "text",
+     "name": "CTA Kicker",
+     "style": {
+      "fontSize": 11,
+      "fontWeight": 600,
+      "letterSpacing": 0.12,
+      "foreground": "#6B6B6B",
+      "textAlign": "center",
+      "fontFamily": "Geist Sans"
+     },
+     "content": {
+      "text": "LIMITED STOCK · SHIPS IN 24 HRS"
+     }
+    },
+    {
+     "id": "cta-headline",
+     "type": "text",
+     "name": "CTA Headline",
+     "style": {
+      "fontSize": 36,
+      "fontWeight": 600,
+      "foreground": "#FFFFFF",
+      "textAlign": "center",
+      "maxWidth": 560,
+      "lineHeight": 1.2,
+      "fontFamily": "Geist Sans"
+     },
+     "responsiveOverrides": {
+      "mobile": {
+       "fontSize": 26
+      }
+     },
+     "content": {
+      "text": "Give your plants a home they deserve."
+     }
+    },
+    {
+     "id": "cta-sub",
+     "type": "text",
+     "name": "CTA Sub",
+     "style": {
+      "fontSize": 15,
+      "foreground": "rgba(255,255,255,0.6)",
+      "textAlign": "center",
+      "maxWidth": 420,
+      "lineHeight": 1.6,
+      "fontFamily": "Geist Sans"
+     },
+     "content": {
+      "text": "Free shipping on orders over $50. 30-day no-questions returns. Packed with care, every time."
+     }
+    },
+    {
+     "id": "cta-btn-row",
+     "type": "frame",
+     "name": "CTA Buttons",
+     "style": {
+      "display": "flex",
+      "flexDirection": "row",
+      "gap": 12,
+      "justifyContent": "center"
+     },
+     "responsiveOverrides": {
+      "mobile": {
+       "flexDirection": "column",
+       "gap": 10
+      }
+     },
+     "children": [
+      {
+       "id": "cta-primary",
+       "type": "button",
+       "name": "Add to Cart CTA",
+       "style": {
+        "background": "#FFFFFF",
+        "foreground": "#111111",
+        "borderWidth": 0,
+        "borderRadius": 4,
+        "padding": {
+         "top": 14,
+         "right": 28,
+         "bottom": 14,
+         "left": 28
+        },
+        "fontSize": 15,
+        "fontWeight": 600,
+        "fontFamily": "Geist Sans"
+       },
+       "content": {
+        "text": "Add to Cart — $68.00",
+        "href": "#"
+       }
+      },
+      {
+       "id": "cta-secondary",
+       "type": "button",
+       "name": "View All",
+       "style": {
+        "background": "transparent",
+        "foreground": "rgba(255,255,255,0.75)",
+        "borderWidth": 1,
+        "borderColor": "rgba(255,255,255,0.25)",
+        "borderRadius": 4,
+        "padding": {
+         "top": 14,
+         "right": 28,
+         "bottom": 14,
+         "left": 28
+        },
+        "fontSize": 15,
+        "fontWeight": 600,
+        "fontFamily": "Geist Sans"
+       },
+       "content": {
+        "text": "View Full Collection",
+        "href": "#"
+       }
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

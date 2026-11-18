@@ -92,3 +92,18 @@ export async function signInAsLocalUser(session: QaSession, next = "/projects"):
   await page.waitForURL((url) => !url.pathname.startsWith("/auth"), { timeout: 45_000 });
   await page.waitForLoadState("networkidle").catch(() => undefined);
 }
+
+/**
+ * Signs in with email and password (an existing account). Admin-only routes such as the
+ * benchmark routes need an admin account; a local (anonymous) user is never an admin.
+ */
+export async function signInWithPassword(session: QaSession, email: string, password: string, next = "/projects"): Promise<void> {
+  const { page, baseUrl } = session;
+  await page.goto(`${baseUrl}/auth/login?next=${encodeURIComponent(next)}`, { waitUntil: "domcontentloaded" });
+  await page.getByPlaceholder("you@example.com").fill(email);
+  await page.getByRole("button", { name: "Use a password instead" }).click();
+  await page.getByPlaceholder("Password (8+ characters)").fill(password);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await page.waitForURL((url) => !url.pathname.startsWith("/auth"), { timeout: 45_000 });
+  await page.waitForLoadState("networkidle").catch(() => undefined);
+}

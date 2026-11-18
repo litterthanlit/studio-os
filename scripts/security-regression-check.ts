@@ -176,6 +176,50 @@ const checks: Array<[string, () => void]> = [
       assert.match(src, /subjectKey:\s*`user:\$\{actingUserId\}`/);
     },
   ],
+  [
+    "benchmark routes check the flag and admin before the rate limiter",
+    () => {
+      const gate = source("lib/benchmark/route-gate.ts");
+      assert.match(gate, /env\[BENCHMARK_ROUTES_FLAG\] === "true"/);
+      assert.match(gate, /BENCHMARK_ROUTES_FLAG = "STUDIO_OS_BENCHMARK_ROUTES"/);
+      assert.match(gate, /if \(!benchmarkRoutesEnabled\(\)\)[\s\S]*?status: 404/);
+      assert.match(gate, /api\.authorization\.assertAdmin/);
+      assert.match(source("convex/authorization.ts"), /export const assertAdmin = query\([\s\S]*?await requireAdmin\(ctx\)/);
+      for (const route of ["raw", "judge", "score"]) {
+        const src = source(`app/api/benchmark/${route}/route.ts`);
+        const gateAt = src.indexOf("await guardBenchmarkRoute(req)");
+        assert.ok(gateAt > 0, `${route}: guardBenchmarkRoute`);
+        assert.match(src, /if \(!gate\.ok\) return gate\.response;/, route);
+        // One handler, and it is gated: no GET, PUT or helper export beside POST.
+        assert.doesNotMatch(src, /export (async )?function (?!POST\b)/, `${route}: only POST is exported`);
+        assert.doesNotMatch(src, /export const (GET|PUT|PATCH|DELETE|HEAD|OPTIONS)\b/, `${route}: no handler exported as a const`);
+        // Nothing reads the request (body, clone, headers) before the gate has run.
+        assert.doesNotMatch(src.slice(0, gateAt), /\breq\s*\./, `${route}: req is not used before the gate`);
+        for (const later of ["readGuardedJson<", "keepAliveJson("]) {
+          if (src.includes(later)) assert.ok(src.indexOf(later) > gateAt, `${route}: ${later} runs after the gate`);
+        }
+      }
+    },
+  ],
+  [
+    "render probe ?judge=1 is rate limited per user",
+    () => {
+      const src = source("app/api/render/probe/route.ts");
+      assert.match(src, /judge \? \{ rateLimit: \{ namespace: "render-probe-judge", limit: 10,/);
+      assert.match(src, /requireAuth: true/);
+    },
+  ],
+  [
+    "benchmark judge pair ids are unique per call, never only set and caseId",
+    () => {
+      const src = source("app/api/benchmark/judge/route.ts");
+      assert.doesNotMatch(src, /pairId:\s*`\$\{body\.set\}:\$\{body\.caseId\}`/);
+      assert.match(src, /benchmarkPairId\(input\.set, input\.caseId, input\.runId, pairNonce\(\)\)/);
+      assert.match(src, /const parsed = parseJudgeInput\(body\);\s*if \(!parsed\.ok\) return NextResponse\.json\(\{ error: parsed\.error \}, \{ status: 400 \}\);/);
+      const input = source("lib/benchmark/judge-input.ts");
+      assert.match(input, /!isBenchmarkSlug\(set\) \|\| !isBenchmarkSlug\(caseId\)/);
+    },
+  ],
 ];
 
 for (const [name, check] of checks) {

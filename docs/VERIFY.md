@@ -124,6 +124,28 @@ npm run proof:judge-contract
 npm run judge:agreement -- --file pairs.json
 ```
 
+## Verification stack (master plan 2.1, 2.2, 2.6–2.8)
+
+- **Renderer** (`lib/render/render.ts`): PNG, per-node boxes and DOM metrics in headless Chromium; fixed locale, timezone and motion; cached by (tree hash, viewport). `proof:render-parity` holds it to the canvas pixel for pixel. `GET /api/render/probe` (signed in) checks server Chromium on a deployment; `?concurrency=3` reproduces cold-start renders, `?judge=1` runs the live judge.
+- **Checks** (`lib/verify`): contrast, tokens, spacing, overflow, touch targets, alignment, headings, alt text, consistency. `proof:verify-checks`.
+- **Verification strip** (editor): select an artboard → Scan. The strip measures the artboard as drawn (`lib/render/measure.ts`, shared with the server), lists issues, applies fixes as one undoable step (`proof:verify-fix-history`) and outlines issue nodes. During Base/Pushed comparison it scans the shown variant and waits for a pick before fixing.
+- **Visual loop v3** (`lib/canvas/visual-loop-v3.ts`): auto-fixes, then regenerates only flagged sections and keeps a repair only when the independent judge prefers it. Runs inside generation when `MODEL_ROUTE_PAIRWISE_JUDGE`'s key is configured, bounded by the run deadline. `proof:visual-loop-v3`.
+- **Implementation review** (`POST /api/agent/review-implementation`, MCP `review_implementation`): renders the approved artboard at the screenshot's viewport; fails on a missing approved control, overall drift above 30 % or a confident judge preference for the design; flags stale reviews by artboard hash. `proof:impl-review`.
+
+Manual QA (automated in `npm run qa:preview -- <test-copy-url> <flow>`): `render-probe`, `generate`, `export`, `judge`, `mobile-artboard`, `verify-strip`, `impl-review`.
+
+## Benchmark v2 (master plan 2.5)
+
+```bash
+npm run proof:benchmark-v2                                   # offline statistics and raw-HTML handling
+npm run benchmark:v2 -- --dry-run                            # report path with synthetic verdicts
+npm run benchmark:v2 -- <test-copy-url> [--cases ED-1,DD-1]  # live: ~6 min per case, model spend on the deployment's keys
+```
+
+Live runs need, on the test copy, `STUDIO_OS_BENCHMARK_ROUTES=true` (both `/api/benchmark/*` routes answer 404 without it; unset it after the run and never leave it on in production) and an admin account (`requireAdmin`: a verified allowlisted email or an `admin` role). The runner signs in with `BENCHMARK_ADMIN_EMAIL` and `BENCHMARK_ADMIN_PASSWORD`; a local (anonymous) user gets 403. In production Convex hides error text, so an expired session shows as 403, not 401. The runner refuses a target that is not `https:` (plain `http:` only for `localhost` or `127.0.0.1`), since it types the admin password into that page. `/api/benchmark/score` (used by `npm run benchmark`) has the same gate; those scripts send `BENCHMARK_ADMIN_TOKEN` (an admin's Convex Auth token) as the Bearer token. Before the first case it posts an empty body to `/api/benchmark/raw` and stops on 404, 401 or 403. Each judged pair is filed as `<set>:<caseId>:<runId>.<nonce>`, so a rerun adds pairs and never replaces a labeled one. The judge route renders model-written HTML in the server's browser; until plan 028 lands (finding S-24), admin-only plus the flag is the only guard against that HTML making the browser fetch other hosts.
+
+Raw = the generation model with no harness writing one HTML page; harnessed = the engine pipeline through the editor. The independent judge compares rendered pages in both orders; ties count half. Reports land in `benchmark-results/v2-<date>/` and every pair is filed for labeling at `/admin/evals`.
+
 ## CI
 
 `.github/workflows/ci.yml` runs on every pull request and on pushes to `main`:

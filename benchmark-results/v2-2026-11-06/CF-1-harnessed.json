@@ -1,0 +1,1241 @@
+{
+ "id": "frame-root",
+ "type": "frame",
+ "name": "App Shell",
+ "style": {
+  "width": 1440,
+  "height": 900,
+  "display": "flex",
+  "flexDirection": "row",
+  "background": "#FAFAF8"
+ },
+ "children": [
+  {
+   "id": "frame-sidebar",
+   "type": "frame",
+   "name": "Sidebar",
+   "style": {
+    "width": 240,
+    "height": "fill",
+    "display": "flex",
+    "flexDirection": "column",
+    "gap": 2,
+    "padding": {
+     "top": 20,
+     "right": 12,
+     "bottom": 20,
+     "left": 12
+    },
+    "background": "#FFFFFF",
+    "borderColor": "#E5E5E0",
+    "borderWidth": 1
+   },
+   "children": [
+    {
+     "id": "text-logo",
+     "type": "text",
+     "name": "Product Name",
+     "style": {
+      "fontSize": 15,
+      "fontWeight": 700,
+      "fontFamily": "Geist Sans",
+      "padding": {
+       "top": 0,
+       "right": 0,
+       "bottom": 20,
+       "left": 8
+      },
+      "foreground": "#111111"
+     },
+     "content": {
+      "text": "Teamspace"
+     }
+    },
+    {
+     "id": "frame-nav-section-label",
+     "type": "text",
+     "name": "Nav Section Label",
+     "style": {
+      "fontSize": 11,
+      "fontWeight": 600,
+      "letterSpacing": 0.08,
+      "foreground": "#6B6B6B",
+      "padding": {
+       "top": 4,
+       "right": 8,
+       "bottom": 4,
+       "left": 8
+      }
+     },
+     "content": {
+      "text": "WORKSPACE"
+     }
+    },
+    {
+     "id": "frame-nav-overview",
+     "type": "frame",
+     "name": "Nav Overview",
+     "style": {
+      "display": "flex",
+      "flexDirection": "row",
+      "alignItems": "center",
+      "gap": 10,
+      "padding": {
+       "top": 8,
+       "right": 8,
+       "bottom": 8,
+       "left": 8
+      },
+      "borderRadius": 5
+     },
+     "children": [
+      {
+       "id": "frame-nav-overview-icon",
+       "type": "frame",
+       "name": "Icon",
+       "style": {
+        "width": 20,
+        "height": 20,
+        "borderRadius": 4,
+        "background": "#EFEFEC"
+       }
+      },
+      {
+       "id": "text-nav-overview",
+       "type": "text",
+       "name": "Label",
+       "style": {
+        "fontSize": 14,
+        "fontWeight": 500,
+        "foreground": "#6B6B6B"
+       },
+       "content": {
+        "text": "Overview"
+       }
+      }
+     ]
+    },
+    {
+     "id": "frame-nav-profile",
+     "type": "frame",
+     "name": "Nav Profile — Active",
+     "style": {
+      "display": "flex",
+      "flexDirection": "row",
+      "alignItems": "center",
+      "gap": 10,
+      "padding": {
+       "top": 8,
+       "right": 8,
+       "bottom": 8,
+       "left": 8
+      },
+      "borderRadius": 5,
+      "background": "#D1E4FC"
+     },
+     "children": [
+      {
+       "id": "frame-nav-profile-icon",
+       "type": "frame",
+       "name": "Icon",
+       "style": {
+        "width": 20,
+        "height": 20,
+        "borderRadius": 4,
+        "background": "#4B57DB"
+       }
+      },
+      {
+       "id": "text-nav-profile",
+       "type": "text",
+       "name": "Label",
+       "style": {
+        "fontSize": 14,
+        "fontWeight": 500,
+        "foreground": "#1A1A1A"
+       },
+       "content": {
+        "text": "Profile"
+       }
+      }
+     ]
+    },
+    {
+     "id": "frame-nav-members",
+     "type": "frame",
+     "name": "Nav Members",
+     "style": {
+      "display": "flex",
+      "flexDirection": "row",
+      "alignItems": "center",
+      "gap": 10,
+      "padding": {
+       "top": 8,
+       "right": 8,
+       "bottom": 8,
+       "left": 8
+      },
+      "borderRadius": 5
+     },
+     "children": [
+      {
+       "id": "frame-nav-members-icon",
+       "type": "frame",
+       "name": "Icon",
+       "style": {
+        "width": 20,
+        "height": 20,
+        "borderRadius": 4,
+        "background": "#EFEFEC"
+       }
+      },
+      {
+       "id": "text-nav-members",
+       "type": "text",
+       "name": "Label",
+       "style": {
+        "fontSize": 14,
+        "fontWeight": 500,
+        "foreground": "#6B6B6B"
+       },
+       "content": {
+        "text": "Members & Roles"
+       }
+      }
+     ]
+    },
+    {
+     "id": "frame-nav-notifications",
+     "type": "frame",
+     "name": "Nav Notifications",
+     "style": {
+      "display": "flex",
+      "flexDirection": "row",
+      "alignItems": "center",
+      "gap": 10,
+      "padding": {
+       "top": 8,
+       "right": 8,
+       "bottom": 8,
+       "left": 8
+      },
+      "borderRadius": 5
+     },
+     "children": [
+      {
+       "id": "frame-nav-notif-icon",
+       "type": "frame",
+       "name": "Icon",
+       "style": {
+        "width": 20,
+        "height": 20,
+        "borderRadius": 4,
+        "background": "#EFEFEC"
+       }
+      },
+      {
+       "id": "text-nav-notifications",
+       "type": "text",
+       "name": "Label",
+       "style": {
+        "fontSize": 14,
+        "fontWeight": 500,
+        "foreground": "#6B6B6B"
+       },
+       "content": {
+        "text": "Notifications"
+       }
+      }
+     ]
+    },
+    {
+     "id": "frame-nav-danger",
+     "type": "frame",
+     "name": "Nav Danger Zone",
+     "style": {
+      "display": "flex",
+      "flexDirection": "row",
+      "alignItems": "center",
+      "gap": 10,
+      "padding": {
+       "top": 8,
+       "right": 8,
+       "bottom": 8,
+       "left": 8
+      },
+      "borderRadius": 5
+     },
+     "children": [
+      {
+       "id": "frame-nav-danger-icon",
+       "type": "frame",
+       "name": "Icon",
+       "style": {
+        "width": 20,
+        "height": 20,
+        "borderRadius": 4,
+        "background": "#EFEFEC"
+       }
+      },
+      {
+       "id": "text-nav-danger",
+       "type": "text",
+       "name": "Label",
+       "style": {
+        "fontSize": 14,
+        "fontWeight": 500,
+        "foreground": "#6B6B6B"
+       },
+       "content": {
+        "text": "Danger Zone"
+       }
+      }
+     ]
+    },
+    {
+     "id": "frame-sidebar-spacer",
+     "type": "frame",
+     "name": "Spacer",
+     "style": {
+      "flexGrow": 1
+     }
+    },
+    {
+     "id": "frame-sidebar-user",
+     "type": "frame",
+     "name": "Sidebar User",
+     "style": {
+      "display": "flex",
+      "flexDirection": "row",
+      "alignItems": "center",
+      "gap": 10,
+      "padding": {
+       "top": 10,
+       "right": 8,
+       "bottom": 10,
+       "left": 8
+      },
+      "borderRadius": 5,
+      "borderColor": "#E5E5E0",
+      "borderWidth": 1,
+      "background": "#FAFAF8"
+     },
+     "children": [
+      {
+       "id": "frame-user-avatar",
+       "type": "frame",
+       "name": "User Avatar",
+       "style": {
+        "width": 28,
+        "height": 28,
+        "borderRadius": 14,
+        "background": "#4B57DB",
+        "display": "flex",
+        "alignItems": "center",
+        "justifyContent": "center"
+       },
+       "children": [
+        {
+         "id": "text-user-initials",
+         "type": "text",
+         "name": "Initials",
+         "style": {
+          "fontSize": 11,
+          "fontWeight": 600,
+          "foreground": "#FFFFFF"
+         },
+         "content": {
+          "text": "JL"
+         }
+        }
+       ]
+      },
+      {
+       "id": "frame-user-info",
+       "type": "frame",
+       "name": "User Info",
+       "style": {
+        "display": "flex",
+        "flexDirection": "column",
+        "gap": 1
+       },
+       "children": [
+        {
+         "id": "text-user-name",
+         "type": "text",
+         "name": "User Name",
+         "style": {
+          "fontSize": 13,
+          "fontWeight": 500,
+          "foreground": "#111111"
+         },
+         "content": {
+          "text": "Jamie Lee"
+         }
+        },
+        {
+         "id": "text-user-role",
+         "type": "text",
+         "name": "User Role",
+         "style": {
+          "fontSize": 11,
+          "foreground": "#6B6B6B"
+         },
+         "content": {
+          "text": "Owner"
+         }
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "frame-main",
+   "type": "frame",
+   "name": "Main",
+   "style": {
+    "width": "fill",
+    "height": "fill",
+    "display": "flex",
+    "flexDirection": "column"
+   },
+   "children": [
+    {
+     "id": "frame-topbar",
+     "type": "frame",
+     "name": "Top Bar",
+     "style": {
+      "width": "fill",
+      "height": 56,
+      "display": "flex",
+      "flexDirection": "row",
+      "justifyContent": "space-between",
+      "alignItems": "center",
+      "padding": {
+       "top": 0,
+       "right": 24,
+       "bottom": 0,
+       "left": 24
+      },
+      "background": "#FFFFFF",
+      "borderColor": "#E5E5E0",
+      "borderWidth": 1
+     },
+     "children": [
+      {
+       "id": "frame-topbar-left",
+       "type": "frame",
+       "name": "Topbar Left",
+       "style": {
+        "display": "flex",
+        "flexDirection": "column",
+        "gap": 2
+       },
+       "children": [
+        {
+         "id": "text-topbar-title",
+         "type": "text",
+         "name": "Page Title",
+         "style": {
+          "fontSize": 16,
+          "fontWeight": 600,
+          "fontFamily": "Geist Sans",
+          "foreground": "#111111"
+         },
+         "content": {
+          "text": "Workspace Profile"
+         }
+        },
+        {
+         "id": "text-topbar-subtitle",
+         "type": "text",
+         "name": "Page Subtitle",
+         "style": {
+          "fontSize": 12,
+          "foreground": "#6B6B6B"
+         },
+         "content": {
+          "text": "Manage your workspace identity and general settings"
+         }
+        }
+       ]
+      },
+      {
+       "id": "frame-topbar-actions",
+       "type": "frame",
+       "name": "Topbar Actions",
+       "style": {
+        "display": "flex",
+        "flexDirection": "row",
+        "gap": 8,
+        "alignItems": "center"
+       },
+       "children": [
+        {
+         "id": "btn-discard",
+         "type": "button",
+         "name": "Discard Changes",
+         "style": {
+          "background": "transparent",
+          "foreground": "#6B6B6B",
+          "borderColor": "#E5E5E0",
+          "borderWidth": 1,
+          "borderRadius": 5,
+          "fontSize": 13,
+          "fontWeight": 500,
+          "padding": {
+           "top": 8,
+           "right": 14,
+           "bottom": 8,
+           "left": 14
+          }
+         },
+         "content": {
+          "text": "Discard"
+         }
+        },
+        {
+         "id": "btn-save",
+         "type": "button",
+         "name": "Save Changes",
+         "style": {
+          "background": "#111111",
+          "foreground": "#FFFFFF",
+          "borderRadius": 5,
+          "fontSize": 13,
+          "fontWeight": 500,
+          "padding": {
+           "top": 8,
+           "right": 16,
+           "bottom": 8,
+           "left": 16
+          },
+          "effects": [
+           {
+            "id": "eff-btn-shadow",
+            "type": "dropShadow",
+            "enabled": true,
+            "x": 0,
+            "y": 1,
+            "blur": 4,
+            "spread": 0,
+            "color": "rgba(0,0,0,0.12)"
+           }
+          ]
+         },
+         "content": {
+          "text": "Save changes"
+         }
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "id": "frame-content",
+     "type": "frame",
+     "name": "Content Area",
+     "style": {
+      "width": "fill",
+      "height": "fill",
+      "display": "flex",
+      "flexDirection": "column",
+      "gap": 24,
+      "padding": {
+       "top": 32,
+       "right": 40,
+       "bottom": 40,
+       "left": 40
+      },
+      "overflow": "hidden"
+     },
+     "children": [
+      {
+       "id": "frame-section-avatar",
+       "type": "frame",
+       "name": "Section: Workspace Avatar",
+       "style": {
+        "width": "fill",
+        "display": "flex",
+        "flexDirection": "column",
+        "gap": 16,
+        "padding": {
+         "top": 24,
+         "right": 24,
+         "bottom": 24,
+         "left": 24
+        },
+        "background": "#FFFFFF",
+        "borderColor": "#E5E5E0",
+        "borderWidth": 1,
+        "borderRadius": 8,
+        "effects": [
+         {
+          "id": "eff-card-1",
+          "type": "dropShadow",
+          "enabled": true,
+          "x": 0,
+          "y": 2,
+          "blur": 8,
+          "spread": 0,
+          "color": "rgba(0,0,0,0.05)"
+         }
+        ]
+       },
+       "children": [
+        {
+         "id": "text-avatar-section-title",
+         "type": "text",
+         "name": "Section Title",
+         "style": {
+          "fontSize": 14,
+          "fontWeight": 600,
+          "fontFamily": "Geist Sans",
+          "foreground": "#111111"
+         },
+         "content": {
+          "text": "Workspace Avatar"
+         }
+        },
+        {
+         "id": "divider-avatar",
+         "type": "divider",
+         "name": "Divider",
+         "style": {
+          "width": "fill",
+          "borderColor": "#E5E5E0",
+          "borderWidth": 1
+         }
+        },
+        {
+         "id": "frame-avatar-row",
+         "type": "frame",
+         "name": "Avatar Row",
+         "style": {
+          "display": "flex",
+          "flexDirection": "row",
+          "alignItems": "center",
+          "gap": 24
+         },
+         "children": [
+          {
+           "id": "frame-avatar-preview",
+           "type": "frame",
+           "name": "Avatar Preview",
+           "style": {
+            "width": 80,
+            "height": 80,
+            "borderRadius": 12,
+            "background": "#4B57DB",
+            "display": "flex",
+            "alignItems": "center",
+            "justifyContent": "center",
+            "overflow": "hidden",
+            "effects": [
+             {
+              "id": "eff-avatar-shadow",
+              "type": "dropShadow",
+              "enabled": true,
+              "x": 0,
+              "y": 2,
+              "blur": 6,
+              "spread": 0,
+              "color": "rgba(0,0,0,0.10)"
+             }
+            ]
+           },
+           "children": [
+            {
+             "id": "text-avatar-initials",
+             "type": "text",
+             "name": "Workspace Initials",
+             "style": {
+              "fontSize": 28,
+              "fontWeight": 700,
+              "foreground": "#FFFFFF",
+              "fontFamily": "Geist Sans"
+             },
+             "content": {
+              "text": "TS"
+             }
+            }
+           ]
+          },
+          {
+           "id": "frame-avatar-actions",
+           "type": "frame",
+           "name": "Avatar Actions",
+           "style": {
+            "display": "flex",
+            "flexDirection": "column",
+            "gap": 8
+           },
+           "children": [
+            {
+             "id": "text-avatar-hint",
+             "type": "text",
+             "name": "Avatar Hint",
+             "style": {
+              "fontSize": 13,
+              "foreground": "#6B6B6B",
+              "maxWidth": 320
+             },
+             "content": {
+              "text": "Upload a square image, at least 256×256px. PNG or JPG, max 2 MB."
+             }
+            },
+            {
+             "id": "frame-avatar-btns",
+             "type": "frame",
+             "name": "Avatar Buttons",
+             "style": {
+              "display": "flex",
+              "flexDirection": "row",
+              "gap": 8
+             },
+             "children": [
+              {
+               "id": "btn-upload-avatar",
+               "type": "button",
+               "name": "Upload Avatar",
+               "style": {
+                "background": "#111111",
+                "foreground": "#FFFFFF",
+                "borderRadius": 5,
+                "fontSize": 13,
+                "fontWeight": 500,
+                "padding": {
+                 "top": 8,
+                 "right": 14,
+                 "bottom": 8,
+                 "left": 14
+                }
+               },
+               "content": {
+                "text": "Upload image"
+               }
+              },
+              {
+               "id": "btn-remove-avatar",
+               "type": "button",
+               "name": "Remove Avatar",
+               "style": {
+                "background": "transparent",
+                "foreground": "#6B6B6B",
+                "borderColor": "#E5E5E0",
+                "borderWidth": 1,
+                "borderRadius": 5,
+                "fontSize": 13,
+                "fontWeight": 500,
+                "padding": {
+                 "top": 8,
+                 "right": 14,
+                 "bottom": 8,
+                 "left": 14
+                }
+               },
+               "content": {
+                "text": "Remove"
+               }
+              }
+             ]
+            }
+           ]
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "id": "frame-section-general",
+       "type": "frame",
+       "name": "Section: General Info",
+       "style": {
+        "width": "fill",
+        "display": "flex",
+        "flexDirection": "column",
+        "gap": 16,
+        "padding": {
+         "top": 24,
+         "right": 24,
+         "bottom": 24,
+         "left": 24
+        },
+        "background": "#FFFFFF",
+        "borderColor": "#E5E5E0",
+        "borderWidth": 1,
+        "borderRadius": 8,
+        "effects": [
+         {
+          "id": "eff-card-2",
+          "type": "dropShadow",
+          "enabled": true,
+          "x": 0,
+          "y": 2,
+          "blur": 8,
+          "spread": 0,
+          "color": "rgba(0,0,0,0.05)"
+         }
+        ]
+       },
+       "children": [
+        {
+         "id": "text-general-section-title",
+         "type": "text",
+         "name": "Section Title",
+         "style": {
+          "fontSize": 14,
+          "fontWeight": 600,
+          "fontFamily": "Geist Sans",
+          "foreground": "#111111"
+         },
+         "content": {
+          "text": "General"
+         }
+        },
+        {
+         "id": "divider-general",
+         "type": "divider",
+         "name": "Divider",
+         "style": {
+          "width": "fill",
+          "borderColor": "#E5E5E0",
+          "borderWidth": 1
+         }
+        },
+        {
+         "id": "frame-field-name",
+         "type": "frame",
+         "name": "Field: Workspace Name",
+         "style": {
+          "display": "flex",
+          "flexDirection": "column",
+          "gap": 6,
+          "width": "fill"
+         },
+         "children": [
+          {
+           "id": "text-label-name",
+           "type": "text",
+           "name": "Field Label",
+           "style": {
+            "fontSize": 13,
+            "fontWeight": 500,
+            "foreground": "#111111"
+           },
+           "content": {
+            "text": "Workspace name"
+           }
+          },
+          {
+           "id": "frame-input-name",
+           "type": "frame",
+           "name": "Input: Workspace Name",
+           "style": {
+            "width": "fill",
+            "height": 38,
+            "display": "flex",
+            "flexDirection": "row",
+            "alignItems": "center",
+            "padding": {
+             "top": 0,
+             "right": 12,
+             "bottom": 0,
+             "left": 12
+            },
+            "background": "#FFFFFF",
+            "borderColor": "#4B57DB",
+            "borderWidth": 1,
+            "borderRadius": 5
+           },
+           "children": [
+            {
+             "id": "text-input-name-value",
+             "type": "text",
+             "name": "Input Value",
+             "style": {
+              "fontSize": 14,
+              "foreground": "#111111"
+             },
+             "content": {
+              "text": "Teamspace HQ"
+             }
+            }
+           ]
+          },
+          {
+           "id": "text-hint-name",
+           "type": "text",
+           "name": "Field Hint",
+           "style": {
+            "fontSize": 12,
+            "foreground": "#6B6B6B"
+           },
+           "content": {
+            "text": "This is the display name visible to all members."
+           }
+          }
+         ]
+        },
+        {
+         "id": "frame-field-slug",
+         "type": "frame",
+         "name": "Field: Workspace URL Slug",
+         "style": {
+          "display": "flex",
+          "flexDirection": "column",
+          "gap": 6,
+          "width": "fill"
+         },
+         "children": [
+          {
+           "id": "text-label-slug",
+           "type": "text",
+           "name": "Field Label",
+           "style": {
+            "fontSize": 13,
+            "fontWeight": 500,
+            "foreground": "#111111"
+           },
+           "content": {
+            "text": "Workspace URL"
+           }
+          },
+          {
+           "id": "frame-input-slug-row",
+           "type": "frame",
+           "name": "Slug Input Row",
+           "style": {
+            "display": "flex",
+            "flexDirection": "row",
+            "alignItems": "center",
+            "gap": 0,
+            "width": "fill",
+            "height": 38,
+            "borderColor": "#E5E5E0",
+            "borderWidth": 1,
+            "borderRadius": 5,
+            "overflow": "hidden"
+           },
+           "children": [
+            {
+             "id": "frame-slug-prefix",
+             "type": "frame",
+             "name": "Slug Prefix",
+             "style": {
+              "height": "fill",
+              "display": "flex",
+              "alignItems": "center",
+              "padding": {
+               "top": 0,
+               "right": 10,
+               "bottom": 0,
+               "left": 12
+              },
+              "background": "#F4F4F2",
+              "borderColor": "#E5E5E0",
+              "borderWidth": 1
+             },
+             "children": [
+              {
+               "id": "text-slug-prefix",
+               "type": "text",
+               "name": "Prefix Text",
+               "style": {
+                "fontSize": 13,
+                "foreground": "#6B6B6B"
+               },
+               "content": {
+                "text": "app.teamspace.io/"
+               }
+              }
+             ]
+            },
+            {
+             "id": "frame-slug-input",
+             "type": "frame",
+             "name": "Slug Input Field",
+             "style": {
+              "flexGrow": 1,
+              "height": "fill",
+              "display": "flex",
+              "alignItems": "center",
+              "padding": {
+               "top": 0,
+               "right": 12,
+               "bottom": 0,
+               "left": 12
+              },
+              "background": "#FFFFFF"
+             },
+             "children": [
+              {
+               "id": "text-slug-value",
+               "type": "text",
+               "name": "Slug Value",
+               "style": {
+                "fontSize": 14,
+                "foreground": "#111111"
+               },
+               "content": {
+                "text": "teamspace-hq"
+               }
+              }
+             ]
+            }
+           ]
+          },
+          {
+           "id": "text-hint-slug",
+           "type": "text",
+           "name": "Field Hint",
+           "style": {
+            "fontSize": 12,
+            "foreground": "#6B6B6B"
+           },
+           "content": {
+            "text": "Lowercase letters, numbers, and hyphens only. Changing this will break existing links."
+           }
+          }
+         ]
+        },
+        {
+         "id": "frame-field-timezone",
+         "type": "frame",
+         "name": "Field: Timezone",
+         "style": {
+          "display": "flex",
+          "flexDirection": "column",
+          "gap": 6,
+          "width": "fill"
+         },
+         "children": [
+          {
+           "id": "text-label-timezone",
+           "type": "text",
+           "name": "Field Label",
+           "style": {
+            "fontSize": 13,
+            "fontWeight": 500,
+            "foreground": "#111111"
+           },
+           "content": {
+            "text": "Timezone"
+           }
+          },
+          {
+           "id": "frame-input-timezone",
+           "type": "frame",
+           "name": "Timezone Dropdown",
+           "style": {
+            "width": "fill",
+            "height": 38,
+            "display": "flex",
+            "flexDirection": "row",
+            "alignItems": "center",
+            "justifyContent": "space-between",
+            "padding": {
+             "top": 0,
+             "right": 12,
+             "bottom": 0,
+             "left": 12
+            },
+            "background": "#FFFFFF",
+            "borderColor": "#E5E5E0",
+            "borderWidth": 1,
+            "borderRadius": 5
+           },
+           "children": [
+            {
+             "id": "text-timezone-value",
+             "type": "text",
+             "name": "Timezone Value",
+             "style": {
+              "fontSize": 14,
+              "foreground": "#111111"
+             },
+             "content": {
+              "text": "(UTC-05:00) Eastern Time — New York"
+             }
+            },
+            {
+             "id": "frame-chevron",
+             "type": "frame",
+             "name": "Chevron Icon",
+             "style": {
+              "width": 16,
+              "height": 16,
+              "borderRadius": 2,
+              "background": "#EFEFEC"
+             }
+            }
+           ]
+          },
+          {
+           "id": "text-hint-timezone",
+           "type": "text",
+           "name": "Field Hint",
+           "style": {
+            "fontSize": 12,
+            "foreground": "#6B6B6B"
+           },
+           "content": {
+            "text": "Used for scheduling, digest emails, and activity timestamps."
+           }
+          }
+         ]
+        },
+        {
+         "id": "frame-field-description",
+         "type": "frame",
+         "name": "Field: Workspace Description",
+         "style": {
+          "display": "flex",
+          "flexDirection": "column",
+          "gap": 6,
+          "width": "fill"
+         },
+         "children": [
+          {
+           "id": "text-label-description",
+           "type": "text",
+           "name": "Field Label",
+           "style": {
+            "fontSize": 13,
+            "fontWeight": 500,
+            "foreground": "#111111"
+           },
+           "content": {
+            "text": "Description"
+           }
+          },
+          {
+           "id": "frame-input-description",
+           "type": "frame",
+           "name": "Description Textarea",
+           "style": {
+            "width": "fill",
+            "height": 80,
+            "display": "flex",
+            "flexDirection": "column",
+            "padding": {
+             "top": 10,
+             "right": 12,
+             "bottom": 10,
+             "left": 12
+            },
+            "background": "#FFFFFF",
+            "borderColor": "#E5E5E0",
+            "borderWidth": 1,
+            "borderRadius": 5
+           },
+           "children": [
+            {
+             "id": "text-description-value",
+             "type": "text",
+             "name": "Description Value",
+             "style": {
+              "fontSize": 14,
+              "foreground": "#6B6B6B",
+              "lineHeight": 1.5
+             },
+             "content": {
+              "text": "Central workspace for the Teamspace HQ product team."
+             }
+            }
+           ]
+          },
+          {
+           "id": "text-hint-description",
+           "type": "text",
+           "name": "Field Hint",
+           "style": {
+            "fontSize": 12,
+            "foreground": "#6B6B6B"
+           },
+           "content": {
+            "text": "Optional. Shown on workspace discovery and invite pages."
+           }
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "id": "frame-form-footer",
+       "type": "frame",
+       "name": "Form Footer Actions",
+       "style": {
+        "display": "flex",
+        "flexDirection": "row",
+        "justifyContent": "flex-end",
+        "gap": 8,
+        "width": "fill"
+       },
+       "children": [
+        {
+         "id": "btn-footer-discard",
+         "type": "button",
+         "name": "Discard",
+         "style": {
+          "background": "transparent",
+          "foreground": "#6B6B6B",
+          "borderColor": "#E5E5E0",
+          "borderWidth": 1,
+          "borderRadius": 5,
+          "fontSize": 13,
+          "fontWeight": 500,
+          "padding": {
+           "top": 9,
+           "right": 16,
+           "bottom": 9,
+           "left": 16
+          }
+         },
+         "content": {
+          "text": "Discard changes"
+         }
+        },
+        {
+         "id": "btn-footer-save",
+         "type": "button",
+         "name": "Save Changes — Primary",
+         "style": {
+          "background": "#111111",
+          "foreground": "#FFFFFF",
+          "borderRadius": 5,
+          "fontSize": 13,
+          "fontWeight": 500,
+          "padding": {
+           "top": 9,
+           "right": 20,
+           "bottom": 9,
+           "left": 20
+          },
+          "effects": [
+           {
+            "id": "eff-save-shadow",
+            "type": "dropShadow",
+            "enabled": true,
+            "x": 0,
+            "y": 1,
+            "blur": 4,
+            "spread": 0,
+            "color": "rgba(0,0,0,0.14)"
+           }
+          ]
+         },
+         "content": {
+          "text": "Save changes"
+         }
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

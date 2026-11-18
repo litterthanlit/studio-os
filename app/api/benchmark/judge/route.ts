@@ -3,6 +3,8 @@ import sharp from "sharp";
 import { api } from "@/convex/_generated/api";
 import { modelFor } from "@/lib/ai/model-router";
 import { stripScripts } from "@/lib/benchmark/raw-html";
+import { pairIdForPairing, parseJudgeInput } from "@/lib/benchmark/judge-input";
+import { benchmarkPairId, guardBenchmarkRoute, pairNonce } from "@/lib/benchmark/route-gate";
 import type { DesignNode } from "@/lib/canvas/design-node";
 import { validateAndNormalizeDesignTree } from "@/lib/canvas/design-tree-validator";
 import { getConvexClient } from "@/lib/convex/server";
@@ -16,13 +18,18 @@ export const maxDuration = 300;
 type JudgeBody = {
   caseId: string;
   set: string;
+  /** The runner's run id; groups a run's pairs. The server adds its own nonce either way. */
+  runId?: string;
   category: string;
   prompt: string;
   references?: string[];
   breakpoint?: "desktop" | "mobile";
-  /** The raw arm: an HTML page (default pairing) or a DesignNode tree (pairing "raw-designnode"). */
+  /**
+   * The raw arm: an HTML page (pairing "raw-html", the default) or a DesignNode tree (pairing
+   * "raw-designnode"). Checked, and the tree validated and sanitized, by parseJudgeInput.
+   */
   rawHtml?: string;
-  rawTree?: DesignNode;
+  rawTree?: unknown;
   pairing?: "raw-html" | "raw-designnode";
   harnessedTree: DesignNode;
 };
@@ -37,10 +44,15 @@ async function thumbnail(png: string): Promise<string> {
 }
 
 /**
- * Benchmark v2: render the raw HTML and the harnessed DesignNode tree at the case's viewport,
- * judge them pairwise (independent family, both orders), and file the pair for human labeling.
+ * Benchmark v2: render the raw arm (HTML, or a raw DesignNode tree) and the harnessed DesignNode
+ * tree at the case's viewport, judge them pairwise (independent family, both orders), and file
+ * the pair for human labeling.
+ * Admin-only and off unless STUDIO_OS_BENCHMARK_ROUTES=true.
  */
 export async function POST(req: NextRequest) {
+  // Flag (404) and admin (401 / 403) before the body, the rate limiter or any render or model call.
+  const gate = await guardBenchmarkRoute(req);
+  if (!gate.ok) return gate.response;
   const guarded = await readGuardedJson<JudgeBody>(req, {
     requireAuth: true,
     maxBytes: 3 * 1024 * 1024,
@@ -48,31 +60,42 @@ export async function POST(req: NextRequest) {
   });
   if (!guarded.ok) return guarded.response;
   const body = guarded.body;
+  const parsed = parseJudgeInput(body);
+  if (!parsed.ok) return NextResponse.json({ error: parsed.error }, { status: 400 });
+  const input = parsed.input;
   const validated = validateAndNormalizeDesignTree(structuredClone(body.harnessedTree));
-  const pairing = body.pairing === "raw-designnode" ? "raw-designnode" : "raw-html";
-  const rawTree = pairing === "raw-designnode" && body.rawTree ? validateAndNormalizeDesignTree(structuredClone(body.rawTree)) : null;
-  const rawReady = pairing === "raw-designnode" ? Boolean(rawTree?.ok) : Boolean(body.rawHtml);
-  if (!body.caseId || !body.prompt || !rawReady || !validated.ok) {
-    return NextResponse.json({ error: "caseId, prompt, a valid harnessedTree and the raw arm (rawHtml, or a valid rawTree for raw-designnode) are required" }, { status: 400 });
+  if (!validated.ok) {
+    return NextResponse.json({ error: "a valid harnessedTree is required" }, { status: 400 });
   }
+  // The raw arm comes only from parseJudgeInput: rawHtml as given, or rawTree after
+  // validateAndNormalizeDesignTree and sanitizeTreeStyles. body.rawTree is never rendered or stored.
+  const rawArm = input.raw;
   const width = body.breakpoint === "mobile" ? 375 : 1440;
-  const references = (body.references ?? []).slice(0, 6).map((url, index) => ({ url, label: `Reference ${index + 1}` }));
+  const references = input.references.map((url, index) => ({ url, label: `Reference ${index + 1}` }));
 
   return keepAliveJson(async () => {
     const started = Date.now();
     const [raw, harnessed] = await Promise.all([
-      rawTree?.ok
-        ? renderDesignTree(rawTree.tree, { width, height: 900 })
-        : renderDocument({ html: stripScripts(body.rawHtml!), fontFamilies: [], viewport: { width, height: 900 } }),
+      rawArm.pairing === "raw-designnode"
+        ? renderDesignTree(rawArm.tree, { width, height: 900 })
+        : // Caller-supplied HTML in the render browser. Finding S-24 (plans/README.md): a
+          // <link rel="prerender"> in it makes the render browser request any host, and the content
+          // policy and lockDownPage do not stop it. Plan 028 (render browser has no network) is the
+          // fix and has not landed; until it does, admin-only plus STUDIO_OS_BENCHMARK_ROUTES is the
+          // mitigation. stripScripts is not a safety boundary.
+          renderDocument({ html: stripScripts(rawArm.html), fontFamilies: [], viewport: { width, height: 900 } }),
       renderDesignTree(validated.tree, { width, height: 900 }),
     ]);
     const verdict = await compare(
       { id: "harnessed", image: harnessed.png },
       { id: "raw", image: raw.png },
-      { prompt: body.prompt, references, generatorModel: modelFor("generate") },
+      { prompt: input.prompt, references, generatorModel: modelFor("generate") },
     );
     const [harnessedThumb, rawThumb] = await Promise.all([thumbnail(harnessed.png), thumbnail(raw.png)]);
 
+    // Unique per call: importPairs replaces a pair with the same id, and labeled pairs must stay.
+    // The raw-DesignNode pairing ends in ":designnode" (and is stored as bSource "raw-designnode").
+    const pairId = pairIdForPairing(benchmarkPairId(input.set, input.caseId, input.runId, pairNonce()), rawArm.pairing);
     let filed: true | string = "Convex is not configured";
     const client = getConvexClient();
     const serviceSecret = process.env.CONVEX_INTERNAL_API_SECRET;
@@ -82,14 +105,14 @@ export async function POST(req: NextRequest) {
         serviceSecret,
         pairs: [
           {
-            pairId: pairing === "raw-designnode" ? `${body.set}:${body.caseId}:designnode` : `${body.set}:${body.caseId}`,
-            set: body.set,
-            category: body.category,
-            prompt: body.prompt,
+            pairId,
+            set: input.set,
+            category: input.category,
+            prompt: input.prompt,
             aImage: harnessedThumb,
             bImage: rawThumb,
             aSource: "harnessed",
-            bSource: pairing === "raw-designnode" ? "raw-designnode" : "raw",
+            bSource: rawArm.pairing === "raw-designnode" ? "raw-designnode" : "raw",
             judge: {
               winner: verdict.winner === "harnessed" ? "a" : verdict.winner === "raw" ? "b" : "tie",
               confidence: verdict.confidence,
@@ -103,6 +126,7 @@ export async function POST(req: NextRequest) {
     return {
       ok: true,
       ms: Date.now() - started,
+      pairId: filed === true ? pairId : null,
       verdict: {
         winner: verdict.winner,
         confidence: verdict.confidence,

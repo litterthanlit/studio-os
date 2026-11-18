@@ -40,3 +40,13 @@ export function defaultDesignTokens(): DesignSystemTokens {
     },
   };
 }
+
+/**
+ * True for the editor's own default tokens (Studio OS chrome: #4B57DB on #FAFAF8). Nobody chose
+ * them for the design, so prompt-only generation must not present them as its palette.
+ */
+export function isDefaultDesignTokens(tokens: Pick<DesignSystemTokens, "colors"> | null | undefined): boolean {
+  if (!tokens?.colors) return true;
+  const defaults = defaultDesignTokens().colors;
+  return tokens.colors.accent?.toUpperCase() === defaults.accent.toUpperCase() && tokens.colors.background?.toUpperCase() === defaults.background.toUpperCase();
+}

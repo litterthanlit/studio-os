@@ -15,12 +15,14 @@
  * Two pairings per case (harness fix 5): harnessed vs raw HTML (the headline), and harnessed vs
  * the raw model writing DesignNode from the same schema prompt with no brief, taste or verify.
  * The second separates what the harness adds from what the DesignNode format costs.
- * Needs VERCEL_AUTOMATION_BYPASS_SECRET for live runs.
+ * Live runs need VERCEL_AUTOMATION_BYPASS_SECRET, STUDIO_OS_BENCHMARK_ROUTES=true on the test copy
+ * (the routes answer 404 otherwise) and an admin account: BENCHMARK_ADMIN_EMAIL and
+ * BENCHMARK_ADMIN_PASSWORD (password sign-in; the routes refuse non-admins with 403).
  */
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { v2Report, type V2CaseResult, type V2Outcome } from "../lib/benchmark/v2-stats";
-import { openPreview, signInAsLocalUser, type QaSession } from "./qa/session";
+import { openPreview, signInWithPassword, type QaSession } from "./qa/session";
 import { createProject, dropReferences, generateFromPrompt } from "./qa/editor";
 
 type V2Case = { id: string; category: string; breakpoint: "desktop" | "mobile"; references: string[]; prompt: string };
@@ -42,6 +44,8 @@ const baseUrl = args.find((arg) => /^https?:\/\//.test(arg));
 const allCases = (JSON.parse(readFileSync("benchmark-sets.v2.json", "utf8")) as { cases: V2Case[] }).cases;
 const wanted = flag("cases")?.split(",");
 const cases = wanted ? allCases.filter((entry) => wanted.includes(entry.id)) : allCases;
+// Groups this run's pairs in the labeling queue; the judge route adds its own nonce per pair.
+const runId = new Date().toISOString().slice(0, 19).replace(/:/g, "");
 const outDir = path.resolve("benchmark-results", `v2-${new Date().toISOString().slice(0, 10)}${dryRun ? "-dry-run" : ""}`);
 
 async function runCase(session: QaSession, entry: V2Case): Promise<CaseRecord> {
@@ -70,7 +74,7 @@ async function runCase(session: QaSession, entry: V2Case): Promise<CaseRecord> {
 
   const judged = await session.apiFetch<{ ok: boolean; error?: string; verdict?: { winner: string; confidence: number; swapConsistent: boolean; rationale: string; scores: unknown }; images?: { harnessed: string; raw: string } }>(
     "/api/benchmark/judge",
-    { body: { caseId: entry.id, set: SET, category: entry.category, prompt: entry.prompt, references, breakpoint: entry.breakpoint, rawHtml: raw.body.html, harnessedTree } },
+    { body: { caseId: entry.id, set: SET, runId, category: entry.category, prompt: entry.prompt, references, breakpoint: entry.breakpoint, rawHtml: raw.body.html, harnessedTree } },
   );
   if (!judged.body.ok || !judged.body.verdict) return fail(`judge: ${judged.status} ${judged.body.error ?? ""}`);
   for (const side of ["harnessed", "raw"] as const) {
@@ -96,14 +100,14 @@ async function uploadReferences(session: QaSession, entry: V2Case): Promise<stri
 }
 
 /** --redo-designnode: rerun the raw-DesignNode arm where it failed or errored, against the journaled harnessed tree. */
-async function redoDesignNodeArms(baseUrl: string, journal: string): Promise<CaseRecord[]> {
+async function redoDesignNodeArms(baseUrl: string, journal: string, admin: AdminLogin): Promise<CaseRecord[]> {
   const records = readFileSync(journal, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as CaseRecord);
   const latest = new Map(records.map((record) => [record.caseId, record]));
   const redo = [...latest.values()].filter((record) => !record.error && !record.harnessFailed && (record.designnode?.rawFailed || record.designnode?.error) && (!wanted || wanted.includes(record.caseId)));
   console.log(`redoing the raw-DesignNode arm for ${redo.map((record) => record.caseId).join(", ") || "no cases"}`);
   const session = await openPreview(baseUrl, path.join(outDir, "worker-redo"));
   try {
-    await signInAsLocalUser(session);
+    await signInAsAdmin(session, admin);
     for (const record of redo) {
       const entry = allCases.find((c) => c.id === record.caseId)!;
       const harnessedTree = JSON.parse(readFileSync(path.join(outDir, `${entry.id}-harnessed.json`), "utf8"));
@@ -130,7 +134,7 @@ async function runDesignNodeArm(session: QaSession, entry: V2Case, references: s
   writeFileSync(path.join(outDir, `${entry.id}-raw-designnode.json`), `${JSON.stringify(raw.body.tree, null, 1)}\n`);
   const judged = await session.apiFetch<{ ok: boolean; error?: string; verdict?: { winner: string; confidence: number; swapConsistent: boolean; rationale: string; scores: unknown }; images?: { raw: string } }>(
     "/api/benchmark/judge",
-    { body: { caseId: entry.id, set: SET, category: entry.category, prompt: entry.prompt, references, breakpoint: entry.breakpoint, rawTree: raw.body.tree, pairing: "raw-designnode", harnessedTree } },
+    { body: { caseId: entry.id, set: SET, runId, category: entry.category, prompt: entry.prompt, references, breakpoint: entry.breakpoint, rawTree: raw.body.tree, pairing: "raw-designnode", harnessedTree } },
   );
   if (!judged.body.ok || !judged.body.verdict) return { outcome: "tie", confidence: 0, swapConsistent: false, rationale: "", error: `judge: ${judged.status} ${judged.body.error ?? ""}`.slice(0, 200) };
   if (judged.body.images?.raw) writeFileSync(path.join(outDir, `${entry.id}-raw-designnode.jpg`), Buffer.from(judged.body.images.raw.split(",")[1]!, "base64"));
@@ -208,6 +212,23 @@ function writeReport(records: CaseRecord[]) {
   return { ...report, designNodeReport };
 }
 
+type AdminLogin = { email: string; password: string };
+
+/** Signs in as the admin and checks the benchmark routes answer: flag on, account an admin. */
+async function signInAsAdmin(session: QaSession, admin: AdminLogin): Promise<void> {
+  await signInWithPassword(session, admin.email, admin.password);
+  // Preflight: an empty body passes the flag and admin checks and stops at validation (400).
+  const preflight = await session.apiFetch("/api/benchmark/raw", { body: {} });
+  if (preflight.status === 404) throw new Error("benchmark routes are off: set STUDIO_OS_BENCHMARK_ROUTES=true on the test copy");
+  if (preflight.status === 401 || preflight.status === 403) throw new Error(`benchmark routes refused the account (${preflight.status}): sign in as an admin`);
+}
+
+/** The admin password is typed into this origin's login page: https:, or http: on this machine only. */
+function isSafeTarget(url: string): boolean {
+  const { protocol, hostname } = new URL(url);
+  return protocol === "https:" || (protocol === "http:" && (hostname === "localhost" || hostname === "127.0.0.1"));
+}
+
 async function main() {
   mkdirSync(outDir, { recursive: true });
   if (dryRun) {
@@ -219,12 +240,16 @@ async function main() {
     return;
   }
   if (!baseUrl) throw new Error("usage: npm run benchmark:v2 -- <test-copy-url> | --dry-run");
+  if (!isSafeTarget(baseUrl)) throw new Error(`refusing ${new URL(baseUrl).origin}: the admin password goes only to https: targets (http: only for localhost or 127.0.0.1)`);
+  const adminEmail = process.env.BENCHMARK_ADMIN_EMAIL?.trim();
+  const adminPassword = process.env.BENCHMARK_ADMIN_PASSWORD;
+  if (!adminEmail || !adminPassword) throw new Error("live runs need BENCHMARK_ADMIN_EMAIL and BENCHMARK_ADMIN_PASSWORD (an admin account)");
   const workers = Math.max(1, Math.min(3, Number(flag("workers") ?? 2)));
   // Every finished case is appended to records.jsonl, so a restarted run skips what is done.
   const journal = path.join(outDir, "records.jsonl");
   if (redoDesignNode) {
     const order = (id: string) => allCases.findIndex((c) => c.id === id);
-    writeReport((await redoDesignNodeArms(baseUrl, journal)).sort((a, b) => order(a.caseId) - order(b.caseId)));
+    writeReport((await redoDesignNodeArms(baseUrl, journal, { email: adminEmail, password: adminPassword })).sort((a, b) => order(a.caseId) - order(b.caseId)));
     console.log(`results: ${outDir}`);
     return;
   }
@@ -238,7 +263,7 @@ async function main() {
     Array.from({ length: workers }, async (_, worker) => {
       const session = await openPreview(baseUrl, path.join(outDir, `worker-${worker}`));
       try {
-        await signInAsLocalUser(session);
+        await signInAsAdmin(session, { email: adminEmail, password: adminPassword });
         for (let entry = queue.shift(); entry; entry = queue.shift()) {
           console.log(`[${entry.id}] ${entry.category} …`);
           const record = await runCase(session, entry).catch((error) => ({ caseId: entry!.id, category: entry!.category, outcome: "tie" as const, confidence: 0, swapConsistent: false, prompt: entry!.prompt, rationale: "", error: String(error instanceof Error ? error.message : error).slice(0, 300), ms: 0 }));

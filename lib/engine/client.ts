@@ -14,6 +14,7 @@ import type { CompositionAnalysis } from "@/types/composition-analysis";
 import type { TasteProfile } from "@/types/taste-profile";
 import type { IntentCardBrief, PerceptionSummary } from "@/lib/intent/reference-actions";
 import type { RunRecord } from "./run-store";
+import { CONTINUATION_PICKUP_MS, pendingContinuation } from "./continuation-token";
 import type { EngineReference } from "./types";
 
 export type EngineEditorPayload = {
@@ -58,6 +59,7 @@ const STEP_LABELS: Record<string, string> = {
   "writing-canvas": "Writing to canvas...",
   rebased: "Merging with your latest edits...",
   resumed: "Resuming...",
+  continuing: "Building screens...",
 };
 
 /** Progress labels from the run's real events (deduplicated, in order). */
@@ -94,11 +96,16 @@ export async function startEngineRun(body: {
 }
 
 const TERMINAL = new Set(["complete", "partial", "failed"]);
-const RUN_WAIT_MS = 320_000;
+/** How often the editor checks whether a waiting run needs it to post the continuation. */
+const CONTINUATION_CHECK_MS = 5_000;
+/** Longest a live run goes without writing to its row: one invocation (300 s) plus slack. */
+const RUN_IDLE_MS = 320_000;
 
 /**
  * Follow a run to a terminal status. Signed in: subscribe to the Convex row
  * (watchQuery). Otherwise poll the run route. `onUpdate` fires on every change.
+ * Screen sets span several invocations, so the wait only gives up when the row
+ * stops changing for longer than one invocation can run.
  */
 export function waitForEngineRun(args: {
   runId: string;
@@ -109,9 +116,10 @@ export function waitForEngineRun(args: {
   timeoutMs?: number;
 }): Promise<RunRecord> {
   const { runId, projectId, onUpdate } = args;
-  // The run executes inside one 300 s serverless call. A row still running after that was
-  // stopped by the platform and will never update, so stop waiting shortly after the cap.
-  const timeoutMs = args.timeoutMs ?? RUN_WAIT_MS;
+  // Each invocation is capped at 300 s and writes progress as it goes. A row that has not changed
+  // for longer than that was stopped by the platform and will never update.
+  const timeoutMs = args.timeoutMs ?? RUN_IDLE_MS;
+  let lastUpdatedAt = -1;
 
   return new Promise<RunRecord>((resolve, reject) => {
     let settled = false;
@@ -121,18 +129,38 @@ export function waitForEngineRun(args: {
       settled = true;
       unsubscribe?.();
       clearTimeout(timer);
+      clearInterval(pickup);
       if (error || !run) reject(error ?? new Error("Run not found"));
       else resolve(run);
     };
+    const stalled = () => finish(null, new Error("Generation stopped responding (a server step ran past its 300-second limit). Try again."));
+    let timer = setTimeout(stalled, timeoutMs);
+    // A screen set the server could not hand to its next invocation waits for us to do it.
+    let latest: RunRecord | null = null;
+    let lastChangeAt = Date.now();
+    const posted = new Set<string>();
+    const pickup = setInterval(() => {
+      const pending = latest ? pendingContinuation(latest) : null;
+      if (!pending || posted.has(pending.token) || Date.now() - lastChangeAt < CONTINUATION_PICKUP_MS) return;
+      posted.add(pending.token);
+      void fetch(`/api/engine/runs/${encodeURIComponent(runId)}?projectId=${encodeURIComponent(projectId)}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "continue", token: pending.token }),
+      }).catch(() => posted.delete(pending.token));
+    }, CONTINUATION_CHECK_MS);
     const handle = (run: RunRecord | null | undefined) => {
       if (!run) return;
+      latest = run;
+      if (run.updatedAt !== lastUpdatedAt) {
+        lastUpdatedAt = run.updatedAt;
+        lastChangeAt = Date.now();
+        clearTimeout(timer);
+        timer = setTimeout(stalled, timeoutMs);
+      }
       onUpdate?.(run);
       if (TERMINAL.has(run.status)) finish(run);
     };
-    const timer = setTimeout(
-      () => finish(null, new Error("Generation ran past the 300-second server limit and stopped. Try again.")),
-      timeoutMs,
-    );
 
     if (args.serverBacked && args.convex) {
       const watch = args.convex.watchQuery(api.generationRuns.get, { runId: runId as Id<"generationRuns"> });

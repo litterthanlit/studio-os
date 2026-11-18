@@ -92,6 +92,134 @@ const checks: Array<[string, () => void]> = [
       }
     },
   ],
+  [
+    "server renders lock down the page before loading content",
+    () => {
+      assert.match(source("lib/render/render.ts"), /lockDownPage\(page/);
+    },
+  ],
+  [
+    "the exporter checks link schemes and escapes every inline style",
+    () => {
+      const src = source("lib/canvas/design-node-to-html.ts");
+      assert.match(src, /safeLinkHref\(/);
+      assert.doesNotMatch(src, /style="\$\{serializeInlineStyle/);
+    },
+  ],
+  [
+    "agent-written trees go through the style filter",
+    () => {
+      const matches = source("lib/agent/canvas-agent-ops.ts").match(/sanitizeTreeStyles\(/g) ?? [];
+      assert.ok(matches.length >= 2, `expected sanitizeTreeStyles( at least twice, found ${matches.length}`);
+    },
+  ],
+  [
+    "admin allowlist requires a verified email",
+    () => {
+      const helpers = source("convex/authHelpers.ts");
+      assert.match(helpers, /allowlisted = isVerifiedAllowlistedAdmin\(user, adminEmails\(\)\)/);
+      assert.match(helpers, /if \(isVerifiedAllowlistedAdmin\(fresh, adminEmails\(\)\)\)/);
+      assert.match(source("convex/authorization.ts"), /allowlisted = isVerifiedAllowlistedAdmin\(user, adminEmails\(\)\)/);
+    },
+  ],
+  [
+    "auth redirect compares origins",
+    () => {
+      assert.doesNotMatch(source("convex/auth.ts"), /redirectTo\.startsWith\(site\)/);
+    },
+  ],
+  [
+    "agent routes rate-limit by the authenticated subject",
+    () => {
+      const routes = [
+        "projects",
+        "generate-screen",
+        "request-design",
+        "review-implementation",
+        "design-contract",
+        "canvas",
+        "generate-screen-set",
+        "visual-review",
+        "screen-design",
+        "runs/[id]",
+      ];
+      for (const route of routes) {
+        assert.match(source(`app/api/agent/${route}/route.ts`), /subjectKey:\s*agentRateLimitSubject\(/, route);
+      }
+    },
+  ],
+  [
+    "agent project routes reuse the earlier auth result",
+    () => {
+      for (const route of ["canvas", "generate-screen", "generate-screen-set", "review-implementation", "screen-design"]) {
+        assert.match(
+          source(`app/api/agent/${route}/route.ts`),
+          /authorizeAgentProjectAccess\(req, projectId, preAuth\)/,
+          route,
+        );
+      }
+    },
+  ],
+  [
+    "agent generation routes consume the daily caps",
+    () => {
+      for (const route of ["generate-screen", "generate-screen-set", "request-design"]) {
+        assert.match(source(`app/api/agent/${route}/route.ts`), /await consumeAgentDailyCaps\(/, route);
+      }
+    },
+  ],
+  [
+    "MCP endpoint is rate limited per user",
+    () => {
+      const src = source("app/api/mcp/route.ts");
+      assert.match(src, /namespace:\s*"mcp"/);
+      assert.match(src, /subjectKey:\s*`user:\$\{actingUserId\}`/);
+    },
+  ],
+  [
+    "benchmark routes check the flag and admin before the rate limiter",
+    () => {
+      const gate = source("lib/benchmark/route-gate.ts");
+      assert.match(gate, /env\[BENCHMARK_ROUTES_FLAG\] === "true"/);
+      assert.match(gate, /BENCHMARK_ROUTES_FLAG = "STUDIO_OS_BENCHMARK_ROUTES"/);
+      assert.match(gate, /if \(!benchmarkRoutesEnabled\(\)\)[\s\S]*?status: 404/);
+      assert.match(gate, /api\.authorization\.assertAdmin/);
+      assert.match(source("convex/authorization.ts"), /export const assertAdmin = query\([\s\S]*?await requireAdmin\(ctx\)/);
+      for (const route of ["raw", "judge", "score"]) {
+        const src = source(`app/api/benchmark/${route}/route.ts`);
+        const gateAt = src.indexOf("await guardBenchmarkRoute(req)");
+        assert.ok(gateAt > 0, `${route}: guardBenchmarkRoute`);
+        assert.match(src, /if \(!gate\.ok\) return gate\.response;/, route);
+        // One handler, and it is gated: no GET, PUT or helper export beside POST.
+        assert.doesNotMatch(src, /export (async )?function (?!POST\b)/, `${route}: only POST is exported`);
+        assert.doesNotMatch(src, /export const (GET|PUT|PATCH|DELETE|HEAD|OPTIONS)\b/, `${route}: no handler exported as a const`);
+        // Nothing reads the request (body, clone, headers) before the gate has run.
+        assert.doesNotMatch(src.slice(0, gateAt), /\breq\s*\./, `${route}: req is not used before the gate`);
+        for (const later of ["readGuardedJson<", "keepAliveJson("]) {
+          if (src.includes(later)) assert.ok(src.indexOf(later) > gateAt, `${route}: ${later} runs after the gate`);
+        }
+      }
+    },
+  ],
+  [
+    "render probe ?judge=1 is rate limited per user",
+    () => {
+      const src = source("app/api/render/probe/route.ts");
+      assert.match(src, /judge \? \{ rateLimit: \{ namespace: "render-probe-judge", limit: 10,/);
+      assert.match(src, /requireAuth: true/);
+    },
+  ],
+  [
+    "benchmark judge pair ids are unique per call, never only set and caseId",
+    () => {
+      const src = source("app/api/benchmark/judge/route.ts");
+      assert.doesNotMatch(src, /pairId:\s*`\$\{body\.set\}:\$\{body\.caseId\}`/);
+      assert.match(src, /benchmarkPairId\(input\.set, input\.caseId, input\.runId, pairNonce\(\)\)/);
+      assert.match(src, /const parsed = parseJudgeInput\(body\);\s*if \(!parsed\.ok\) return NextResponse\.json\(\{ error: parsed\.error \}, \{ status: 400 \}\);/);
+      const input = source("lib/benchmark/judge-input.ts");
+      assert.match(input, /!isBenchmarkSlug\(set\) \|\| !isBenchmarkSlug\(caseId\)/);
+    },
+  ],
 ];
 
 for (const [name, check] of checks) {

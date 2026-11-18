@@ -31,11 +31,38 @@ const MAX_DRIFT_SHARE = 0.3;
 /** The judge must prefer the approved design at least this confidently to fail on intent. */
 const INTENT_FAIL_CONFIDENCE = 0.8;
 
+/** Most pixels a screenshot may have, decoded and after scaling to the review width (~4 bytes each in memory). */
+export const MAX_SCREENSHOT_PIXELS = 40_000_000;
+
 type Raster = { data: Buffer; width: number; height: number };
 
+function decodeDataUrl(image: string): Buffer {
+  return Buffer.from(image.replace(/^data:image\/\w+;base64,/, ""), "base64");
+}
+
+/**
+ * Why a user-supplied screenshot cannot be reviewed at `width`, or null when it can. Reads only
+ * the image header, so an oversized image is rejected before it is decoded.
+ */
+export async function screenshotSizeError(image: string, width: number): Promise<string | null> {
+  let meta: sharp.Metadata;
+  try {
+    // Header only: lift sharp's own limit so an oversized image gets the message below.
+    meta = await sharp(decodeDataUrl(image), { limitInputPixels: false }).metadata();
+  } catch {
+    return "screenshotDataUrl is not a decodable PNG or JPEG image";
+  }
+  if (!meta.width || !meta.height) return "screenshotDataUrl is not a decodable PNG or JPEG image";
+  const scaledHeight = Math.ceil((meta.height * width) / meta.width);
+  const pixels = Math.max(meta.width * meta.height, width * scaledHeight);
+  if (pixels > MAX_SCREENSHOT_PIXELS) {
+    return `Screenshot is too large: ${meta.width}x${meta.height} (${width}x${scaledHeight} at the review width) exceeds ${MAX_SCREENSHOT_PIXELS.toLocaleString("en-US")} pixels`;
+  }
+  return null;
+}
+
 async function raster(image: string, width?: number): Promise<Raster> {
-  const input = Buffer.from(image.replace(/^data:image\/\w+;base64,/, ""), "base64");
-  const pipeline = sharp(input).ensureAlpha();
+  const pipeline = sharp(decodeDataUrl(image), { limitInputPixels: MAX_SCREENSHOT_PIXELS }).ensureAlpha();
   const { data, info } = await (width ? pipeline.resize({ width }) : pipeline).raw().toBuffer({ resolveWithObject: true });
   return { data, width: info.width, height: info.height };
 }
@@ -89,6 +116,8 @@ export async function reviewImplementation(args: {
   render?: (tree: DesignNode, width: number) => Promise<Pick<RenderResult, "png" | "nodes">>;
   judge?: typeof compare | null;
 }): Promise<ImplReviewResult> {
+  const sizeError = await screenshotSizeError(args.screenshot, args.viewportWidth);
+  if (sizeError) throw new Error(sizeError);
   const approvedHash = designTreeHash(args.approvedTree);
   const render = args.render ?? ((tree: DesignNode, width: number) => renderDesignTree(tree, { width, height: 900 }));
   const approved = await render(args.approvedTree, args.viewportWidth);

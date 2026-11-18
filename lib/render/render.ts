@@ -3,7 +3,7 @@ import type { DesignNode } from "@/lib/canvas/design-node";
 import { designNodeToHTML } from "@/lib/canvas/design-node-to-html";
 import { BREAKPOINT_WIDTHS } from "@/lib/canvas/compose";
 import { collectDesignFontFamilies, designFontLinkTags } from "@/lib/canvas/font-links";
-import { launchRenderBrowser } from "./browser";
+import { launchRenderBrowser, lockDownPage, type RenderNetworkPolicy } from "./browser";
 import { measureRenderedNodes } from "./measure";
 import type { FontCheck, RenderResult, RenderViewport, RenderedNode } from "./types";
 
@@ -21,12 +21,43 @@ const DETERMINISM_CSS = `*, *::before, *::after {
   caret-color: transparent !important;
 }`;
 
+/**
+ * The content policy `<meta>` for a server render. "design" allows stylesheets from the font
+ * hosts only; "public-assets" allows any https stylesheet, as its request filter does.
+ */
+export function renderCspMetaTag(policy: RenderNetworkPolicy = "design"): string {
+  const styleSources = policy === "public-assets" ? "https:" : "https://fonts.googleapis.com https://api.fontshare.com";
+  return `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'none'; img-src https: data:; style-src 'unsafe-inline' ${styleSources}; font-src https: data:; connect-src 'none'; form-action 'none'; base-uri 'none'">`;
+}
+
+/**
+ * Everything up to and including a doctype that the HTML parser honours: only HTML whitespace
+ * (`\t \n \f \r` and space; not BOM or NBSP), comments and `<?...>` before it. Comments end where
+ * the parser ends them: `<!-->`, `<!--->`, or the first `-->` or `--!>`. Each part can match only
+ * one way, so a document with no such doctype fails fast.
+ */
+const BEFORE_HEAD = /^(?:[\t\n\f\r ]|<!--(?:>|->|(?!-?>)(?:(?!--!?>)[^])*--!?>)|<\?[^>]*>)*<!doctype[^>]*>/i;
+
+/**
+ * `html` with the policy `<meta>` inserted directly after its doctype, or at the very start when
+ * the parser would not honour one there. Either way the parser opens `<html>` and `<head>` itself
+ * and the tag becomes the first element of `<head>`, whatever comments, attributes or markup
+ * follow, and the document keeps its standards or quirks mode. A policy already in the document
+ * is not trusted: a second identical policy is harmless.
+ */
+export function withRenderCsp(html: string, policy: RenderNetworkPolicy = "design"): string {
+  const meta = renderCspMetaTag(policy);
+  const prefix = html.match(BEFORE_HEAD)?.[0] ?? "";
+  return `${prefix}${meta}${html.slice(prefix.length)}`;
+}
+
 /** The page the renderer loads: design font links, base font, `data-node-id` on every node. */
 export function buildRenderDocument(tree: DesignNode): string {
   const fragment = designNodeToHTML(tree, { outputMode: "fragment", nodeIdAttributes: true });
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
+${renderCspMetaTag("design")}
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 ${designFontLinkTags(tree, [BASE_FONT_FAMILY])}
@@ -80,17 +111,19 @@ export async function renderDocument(args: {
   fontFamilies: string[];
   viewport?: Partial<RenderViewport>;
   clipSelector?: string;
+  network?: RenderNetworkPolicy;
 }): Promise<DocumentRender> {
   const vp: RenderViewport = { ...DEFAULT_VIEWPORT, ...args.viewport };
   const started = Date.now();
   const browser = await launchRenderBrowser();
   try {
     const page = await browser.newPage();
+    await lockDownPage(page, args.network ?? "design");
     await page.emulateTimezone("UTC");
     await page.emulateMediaFeatures([{ name: "prefers-reduced-motion", value: "reduce" }]);
     await page.setExtraHTTPHeaders({ "Accept-Language": "en-US" });
     await page.setViewport({ width: vp.width, height: vp.height, deviceScaleFactor: vp.deviceScaleFactor });
-    await page.setContent(args.html, { waitUntil: "networkidle0", timeout: 20_000 });
+    await page.setContent(withRenderCsp(args.html, args.network ?? "design"), { waitUntil: "networkidle0", timeout: 20_000 });
 
     // Stylesheets only fetch font files for glyphs in use; force-load every design family, then settle.
     const fonts: FontCheck[] = await page.evaluate(async (fontFamilies: string[]) => {
@@ -127,12 +160,16 @@ export async function renderDocument(args: {
 }
 
 /**
- * `measureRenderedNodes` serialized into the page, measuring from <body>. Transpilers may wrap
- * named functions in a `__name` helper, so the page gets a no-op one first.
+ * `measureRenderedNodes` serialized into the page, measuring node boxes from <body>. The document
+ * size comes from the scrolling element (<html>), which matches the full-page PNG; <body> is only
+ * as tall as its content, so a page shorter than the viewport would report too small a height.
+ * Transpilers may wrap named functions in a `__name` helper, so the page gets a no-op one first.
  */
 const MEASURE_IN_PAGE = `(() => {
   globalThis.__name = globalThis.__name || ((fn) => fn);
-  return (${measureRenderedNodes.toString()})(document.body, 1);
+  const measured = (${measureRenderedNodes.toString()})(document.body, 1);
+  const scroller = document.scrollingElement || document.documentElement;
+  return { ...measured, document: { width: scroller.scrollWidth, height: scroller.scrollHeight } };
 })()`;
 
 /**

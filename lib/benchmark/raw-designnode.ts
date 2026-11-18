@@ -10,6 +10,14 @@ import { buildDesignTreePromptParts } from "@/lib/canvas/design-tree-prompt";
 import { parseDesignNodeResponse } from "@/lib/canvas/generate-design-core";
 import { createSectionStreamParser } from "@/lib/engine/stream-parse";
 
+export type RawMode = "html" | "designnode";
+
+/** The raw route's `mode`: absent means "html"; anything but "html" or "designnode" is null (a 400). */
+export function parseRawMode(value: unknown): RawMode | null {
+  if (value === undefined) return "html";
+  return value === "html" || value === "designnode" ? value : null;
+}
+
 /** The schema prefix plus a suffix that holds nothing but the brief and the viewport. */
 export function rawDesignNodePrompt(args: { prompt: string; breakpoint: "desktop" | "mobile"; hasReferences: boolean }): { prefix: string; suffix: string } {
   const width = args.breakpoint === "mobile" ? 375 : 1440;

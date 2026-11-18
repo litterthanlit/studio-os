@@ -2,6 +2,10 @@
  * A JSON response for slow work (model calls, renders): streams a space every 5 s while `work`
  * runs, then the JSON body. Leading whitespace is valid JSON, and the bytes keep proxies that
  * drop silent requests (some cut at 30 s) from closing the connection.
+ *
+ * The status line and headers go out before `work` runs, so the response is always HTTP 200: a
+ * failure inside `work` arrives as a 200 with `{ ok: false, error }`. Clients must check `ok`,
+ * not the status code. Validate input and return 4xx responses before calling this.
  */
 export function keepAliveJson(work: () => Promise<Record<string, unknown>>): Response {
   const encoder = new TextEncoder();

@@ -47,7 +47,7 @@ export type EngineRun = {
  * Types a prompt into the Direction panel and presses Enter, then follows the engine run the
  * editor started until it ends. Returns the run row and its parsed result payload.
  */
-export async function generateFromPrompt(session: QaSession, prompt: string, timeoutMs = 330_000) {
+export async function generateFromPrompt(session: QaSession, prompt: string, idleTimeoutMs = 330_000) {
   const { page } = session;
   const directionPanel = page.getByRole("button", { name: "Prompt — direction & generation" });
   const textarea = page.locator("#prompt-textarea");
@@ -60,12 +60,18 @@ export async function generateFromPrompt(session: QaSession, prompt: string, tim
   const { runId } = (await response.json()) as { runId: string };
   const { projectId } = JSON.parse(response.request().postData() ?? "{}") as { projectId: string };
 
-  const deadline = Date.now() + timeoutMs;
+  // Screen sets continue across invocations: give up only when the run row stops changing.
+  let deadline = Date.now() + idleTimeoutMs;
+  let lastUpdatedAt: unknown;
   let run: EngineRun = {};
   while (Date.now() < deadline) {
     const polled = await session.apiFetch<EngineRun>(`/api/engine/runs/${runId}?projectId=${encodeURIComponent(projectId)}`);
     run = polled.body;
-    if (run.status === "complete" || run.status === "completed" || run.status === "failed") break;
+    if (run.status === "complete" || run.status === "completed" || run.status === "partial" || run.status === "failed") break;
+    if (run.updatedAt !== lastUpdatedAt) {
+      lastUpdatedAt = run.updatedAt;
+      deadline = Date.now() + idleTimeoutMs;
+    }
     await page.waitForTimeout(4_000);
   }
   let payload: Record<string, unknown> = {};

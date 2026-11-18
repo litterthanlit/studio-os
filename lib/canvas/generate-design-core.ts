@@ -31,6 +31,7 @@ import {
 } from "@/lib/canvas/design-tree-prompt";
 import { validateAndNormalizeDesignTree } from "@/lib/canvas/design-tree-validator";
 import { resolveDesignMediaUrls } from "@/lib/canvas/design-media-resolver";
+import { emptyBodyReason } from "@/lib/verify/empty-body";
 import type { CompositionAnalysis } from "@/types/composition-analysis";
 import { buildCompositionBlueprint } from "@/lib/canvas/composition-blueprint";
 import { deriveDesignKnobs, type DesignKnobVector } from "@/lib/canvas/design-knobs";
@@ -58,37 +59,50 @@ import {
  * Attempt to recover a truncated JSON string by closing unclosed braces/brackets.
  * Returns the patched JSON string if JSON.parse succeeds, null otherwise.
  */
+/**
+ * Repairs a JSON object cut off mid-answer: keeps everything up to the last complete value
+ * (before a comma, or a closed object/array) and closes the open containers innermost first.
+ * The old repair assumed the cut fell inside a string and corrupted answers cut between values.
+ */
 export function tryRecoverTruncatedJSON(raw: string): string | null {
-  const jsonStart = raw.match(/\{[\s\S]*/);
-  if (!jsonStart) return null;
-
-  let str = jsonStart[0];
-  str = str.replace(/"[^"]*$/, '""');
-  str = str.replace(/,\s*$/, '');
-
-  let openBraces = 0;
-  let openBrackets = 0;
+  const start = raw.indexOf("{");
+  if (start < 0) return null;
+  const text = raw.slice(start);
+  const closers: string[] = [];
   let inString = false;
-  let escapeNext = false;
-
-  for (let i = 0; i < str.length; i++) {
-    const ch = str[i];
-    if (escapeNext) { escapeNext = false; continue; }
-    if (ch === '\\' && inString) { escapeNext = true; continue; }
-    if (ch === '"') { inString = !inString; continue; }
-    if (inString) continue;
-    if (ch === '{') openBraces++;
-    else if (ch === '}') openBraces--;
-    else if (ch === '[') openBrackets++;
-    else if (ch === ']') openBrackets--;
+  let escaped = false;
+  let safeEnd = -1;
+  let safeClosers: string[] = [];
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]!;
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (ch === "\\") escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') inString = true;
+    else if (ch === "{") closers.push("}");
+    else if (ch === "[") closers.push("]");
+    else if (ch === "}" || ch === "]") {
+      closers.pop();
+      if (closers.length === 0) {
+        safeEnd = i;
+        safeClosers = [];
+        break;
+      }
+      safeEnd = i;
+      safeClosers = [...closers];
+    } else if (ch === ",") {
+      safeEnd = i - 1;
+      safeClosers = [...closers];
+    }
   }
-
-  for (let i = 0; i < openBrackets; i++) str += ']';
-  for (let i = 0; i < openBraces; i++) str += '}';
-
+  if (safeEnd < 0) return null;
+  const candidate = `${text.slice(0, safeEnd + 1).replace(/,\s*$/, "")}${[...safeClosers].reverse().join("")}`;
   try {
-    JSON.parse(str);
-    return str;
+    JSON.parse(candidate);
+    return candidate;
   } catch {
     return null;
   }
@@ -127,6 +141,8 @@ export type V6GenerationDebug = {
     rederived?: boolean;
   }>;
   retryAttempted: boolean;
+  /** The first base answer was malformed and a second base generation ran. */
+  baseRetried?: boolean;
   retryFinishReason?: string | null;
   fallbackUsed: boolean;
   fallbackReason?: string;
@@ -272,6 +288,9 @@ export type GenerateV6DesignVariantsResult =
       strictStatus?: number;
       generationResult?: ModelFailureInfo["kind"] | "v6-failed";
     };
+
+/** A base retry is a second full generation: start it only with this much of the run left. */
+const BASE_RETRY_MIN_REMAINING_MS = 120_000;
 
 /** A taste retry is a second full generation: start it only with this much time left. */
 const TASTE_RETRY_MIN_REMAINING_MS = 180_000;
@@ -428,27 +447,79 @@ export async function generateV6DesignVariants(
       temperature: 0.5,
       response_format: { type: "json_object" },
     };
-    const liveParser = input.onSection ? createSectionStreamParser({ onSection: input.onSection }) : null;
-    const response = liveParser
-      ? await tracedStreamCompletion("design.base", baseParams, (delta) => void liveParser.push(delta))
-      : await tracedCompletion("design.base", baseParams);
+    // One unparseable answer used to fail the whole run (benchmark v2 rerun: ED-1, "JSON parse
+    // failed"). A malformed, empty or invalid base is retried once when a full generation fits.
+    // A cut-off first answer lost an unknown share of the page (benchmark v2 CC-1 shipped the 2
+    // sections it finished: a header and a progress bar). Its recovered tree is only the fallback.
+    let truncatedFallback = null as DesignNode | null;
+    const generateBase = async (attempt: number, retryNote?: string) => {
+      const liveParser = input.onSection && attempt === 1 ? createSectionStreamParser({ onSection: input.onSection }) : null;
+      const retryParams = retryNote
+        ? {
+            ...baseParams,
+            temperature: 0.4,
+            messages: [{ role: "user" as const, content: [...cacheablePromptParts(designPromptParts.prefix, `${designPromptParts.suffix}\n\n${retryNote}`), ...referenceImageBlocks] }],
+          }
+        : { ...baseParams, temperature: 0.4 };
+      const response = liveParser
+        ? await tracedStreamCompletion("design.base", baseParams, (delta) => void liveParser.push(delta))
+        : await tracedCompletion(attempt === 1 ? "design.base" : "design.base-retry", attempt === 1 ? baseParams : retryParams);
 
-    const raw = response.choices[0]?.message?.content ?? "";
-    const finishReason = response.choices[0]?.finish_reason;
-    v6Debug.baseFinishReason = finishReason;
-    logSafe(`[V6-GEN] Response: ${raw.length} chars, finish_reason: ${finishReason}`);
+      const raw = response.choices[0]?.message?.content ?? "";
+      const finishReason = response.choices[0]?.finish_reason;
+      v6Debug.baseFinishReason = finishReason;
+      logSafe(`[V6-GEN] Response: ${raw.length} chars, finish_reason: ${finishReason}`);
 
-    if (raw.length === 0) throw new Error("Empty response");
+      if (raw.length === 0) throw new Error("Empty response");
 
-    if (finishReason === "length") console.warn(`[V6-GEN] Truncated — attempting recovery`);
-    // A truncated stream recovers from its last complete section (exact), else the generic repair.
-    const streamRecovered = finishReason === "length" ? liveParser?.recover() : null;
-    const parsed = streamRecovered ? JSON.parse(streamRecovered) : parseDesignNodeResponse(raw, finishReason);
+      if (finishReason === "length") console.warn(`[V6-GEN] Truncated — attempting recovery`);
+      // A truncated stream recovers from its last complete section (exact), else the generic repair.
+      const streamRecovered = finishReason === "length" ? liveParser?.recover() : null;
+      const parsed = streamRecovered ? JSON.parse(streamRecovered) : parseDesignNodeResponse(raw, finishReason);
 
-    const validated = validateAndNormalizeDesignTree(parsed);
-    if (!validated.ok) throw new Error(`Validation failed: ${validated.reason}`);
+      const validated = validateAndNormalizeDesignTree(parsed);
+      if (!validated.ok) throw new Error(`Validation failed: ${validated.reason}`);
+      // A tree recovered from a cut-off answer can be just its header (benchmark v2 CC-1): it is
+      // held to the screen rule. A complete answer is a page, and a sparse page (a 404) is valid.
+      const empty = emptyBodyReason(validated.tree, finishReason === "length" ? "screen" : "page");
+      if (empty) throw new Error(`Empty body${finishReason === "length" ? " (truncated)" : ""}: ${empty}`);
+      if (finishReason === "length" && attempt === 1) {
+        truncatedFallback = validated.tree;
+        throw new Error(`Truncated: the answer was cut off after ${validated.tree.children?.length ?? 0} sections`);
+      }
+      return validated.tree;
+    };
+    let validatedTree: DesignNode;
+    try {
+      validatedTree = await generateBase(1);
+    } catch (firstError) {
+      const kind = describeModelFailure(firstError).kind;
+      const firstMessage = firstError instanceof Error ? firstError.message : String(firstError);
+      const malformed = /JSON|Truncated|Empty response|Empty body|Validation failed|No JSON/i.test(firstMessage);
+      const retryable = malformed && kind !== "credit-exhaustion" && kind !== "missing-key" && remainingMs() >= BASE_RETRY_MIN_REMAINING_MS;
+      if (!retryable && !truncatedFallback) throw firstError;
+      if (retryable) {
+        console.warn(`[V6-GEN] Base answer unusable (${firstMessage}); retrying once`);
+        v6Debug.baseRetried = true;
+      }
+      // A cut-off answer needs a smaller page, not the same request.
+      const compact = /truncat/i.test(firstMessage)
+        ? "Your previous answer ran past the output limit and was cut off after the first sections. Keep this page compact: fewer, denser sections, at most 5 items in any list, short ids, and omit styles that match the defaults."
+        : /Empty body/.test(firstMessage)
+          ? `Your previous answer was rejected: ${firstMessage}. Put the brief's content in the page body.`
+          : undefined;
+      try {
+        if (!retryable) throw firstError;
+        validatedTree = await generateBase(2, compact);
+      } catch (retryError) {
+        // No time for a retry, or the retry failed: the sections the first answer finished still ship.
+        if (!truncatedFallback) throw retryError;
+        console.warn(`[V6-GEN] Keeping the ${truncatedFallback.children?.length ?? 0} sections the cut-off answer finished`);
+        validatedTree = truncatedFallback;
+      }
+    }
 
-    baseTree = await resolveDesignMediaUrls(validated.tree);
+    baseTree = await resolveDesignMediaUrls(validatedTree);
     logSafe(`[V6-GEN] Base tree validated: ${baseTree.children?.length ?? 0} sections`);
 
     let gate = evaluateV6TasteGate({

@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { cacheablePromptParts, callModel, imageUrlBlock, modelFor, tracedCompletion } from "@/lib/ai/model-router";
 import { extractHtmlDocument } from "@/lib/benchmark/raw-html";
-import { parseRawDesignNodeAnswer, rawDesignNodePrompt } from "@/lib/benchmark/raw-designnode";
+import { parseRawDesignNodeAnswer, parseRawMode, rawDesignNodePrompt } from "@/lib/benchmark/raw-designnode";
+import { guardBenchmarkRoute } from "@/lib/benchmark/route-gate";
 import { resolveDesignMediaUrls } from "@/lib/canvas/design-media-resolver";
 import { validateAndNormalizeDesignTree } from "@/lib/canvas/design-tree-validator";
 import { keepAliveJson } from "@/lib/http/keep-alive-json";
@@ -9,16 +10,22 @@ import { readGuardedJson } from "@/lib/security/api-guard";
 
 export const maxDuration = 300;
 
-type RawBody = { prompt: string; references?: string[]; breakpoint?: "desktop" | "mobile"; mode?: "html" | "designnode" };
+type RawBody = { prompt: string; references?: string[]; breakpoint?: "desktop" | "mobile"; mode?: unknown };
 
 /**
  * Benchmark v2 baselines: the same frontier model with no harness.
- * - mode "html" (default): writes one HTML page for the prompt and references.
+ * - mode "html" (default): writes one HTML page for the prompt and references (no brief, taste
+ *   compile, DesignNode schema or verification).
  * - mode "designnode": writes a DesignNode tree from the same schema prompt the harness uses,
  *   with only the brief (no intent brief, taste, knobs, grammar or verify). The tree is only
  *   validated and its photo intents resolved, so it renders like a harnessed tree.
+ * Any other mode is a 400. Both modes take the same capped prompt and references.
+ * Admin-only and off unless STUDIO_OS_BENCHMARK_ROUTES=true: each call is a 16k-token generation.
  */
 export async function POST(req: NextRequest) {
+  // Flag (404) and admin (401 / 403) before the body, the rate limiter or the model.
+  const gate = await guardBenchmarkRoute(req);
+  if (!gate.ok) return gate.response;
   const guarded = await readGuardedJson<RawBody>(req, {
     requireAuth: true,
     rateLimit: { namespace: "benchmark-raw", limit: 60, windowMs: 60 * 60 * 1000 },
@@ -28,8 +35,10 @@ export async function POST(req: NextRequest) {
   if (!prompt) return NextResponse.json({ error: "prompt is required" }, { status: 400 });
   const references = (guarded.body.references ?? []).filter((url) => typeof url === "string").slice(0, 6);
   const width = guarded.body.breakpoint === "mobile" ? 375 : 1440;
+  const mode = parseRawMode(guarded.body.mode);
+  if (!mode) return NextResponse.json({ error: 'mode must be "html" or "designnode"' }, { status: 400 });
 
-  if (guarded.body.mode === "designnode") {
+  if (mode === "designnode") {
     const breakpoint = guarded.body.breakpoint === "mobile" ? "mobile" : "desktop";
     return keepAliveJson(async () => {
       const started = Date.now();

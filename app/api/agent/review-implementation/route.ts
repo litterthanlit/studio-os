@@ -3,6 +3,7 @@ import { resolveAgentDesignState } from "@/lib/agent/agent-design-state";
 import {
   agentConvexAuthFromResult,
   authorizeAgentProjectAccess,
+  authorizeAgentRequest,
 } from "@/lib/agent/agent-api-auth";
 import { extractReferenceUrls } from "@/lib/agent/canvas-agent-ops";
 import { agentLoadCanvas } from "@/lib/agent/convex-agent-client";
@@ -11,12 +12,13 @@ import { scoreDesignBenchmarkFidelity } from "@/lib/canvas/design-taste-evaluato
 import { createVisualReviewFromBenchmarkScore } from "@/lib/agent/visual-review-from-score";
 import { normalizeRemoteCanvasState } from "@/lib/canvas/canvas-convex-sync";
 import type { TasteProfile } from "@/types/taste-profile";
+import { agentRateLimitSubject } from "@/lib/agent/agent-rate-limit";
 import { API_LIMITS, readGuardedJson } from "@/lib/security/api-guard";
 import { hasModelKeyFor, modelFor } from "@/lib/ai/model-router";
 import { getNodeTree } from "@/lib/canvas/canvas-item-conversion";
 import { BREAKPOINT_WIDTHS, isDesignNodeTree } from "@/lib/canvas/compose";
 import type { DesignNode } from "@/lib/canvas/design-node";
-import { reviewImplementation } from "@/lib/verify/impl-review";
+import { reviewImplementation, screenshotSizeError } from "@/lib/verify/impl-review";
 import { keepAliveJson } from "@/lib/http/keep-alive-json";
 
 /**
@@ -28,6 +30,11 @@ import { keepAliveJson } from "@/lib/http/keep-alive-json";
  */
 export const maxDuration = 120;
 export async function POST(req: NextRequest) {
+  const preAuth = await authorizeAgentRequest(req);
+  if (!preAuth.ok) {
+    return NextResponse.json({ error: preAuth.error }, { status: preAuth.status });
+  }
+
   const guarded = await readGuardedJson<{
     projectId: string;
     projectName?: string;
@@ -41,7 +48,12 @@ export async function POST(req: NextRequest) {
   }>(req, {
     requireAuth: false,
     maxBytes: API_LIMITS.publishRequestBytes,
-    rateLimit: { namespace: "agent-review-implementation", limit: 30, windowMs: 60 * 60 * 1000 },
+    rateLimit: {
+      namespace: "agent-review-implementation",
+      limit: 30,
+      windowMs: 60 * 60 * 1000,
+      subjectKey: agentRateLimitSubject(preAuth),
+    },
   });
   if (!guarded.ok) return guarded.response;
 
@@ -62,7 +74,7 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const auth = await authorizeAgentProjectAccess(req, projectId);
+  const auth = await authorizeAgentProjectAccess(req, projectId, preAuth);
   if (!auth.ok) {
     return NextResponse.json({ error: auth.error }, { status: auth.status });
   }
@@ -81,6 +93,8 @@ export async function POST(req: NextRequest) {
     const width = Math.round(
       Math.min(2560, Math.max(320, viewportWidth ?? BREAKPOINT_WIDTHS[(artboard as { breakpoint?: "desktop" | "mobile" }).breakpoint ?? "desktop"])),
     );
+    const sizeError = await screenshotSizeError(screenshotDataUrl, width);
+    if (sizeError) return NextResponse.json({ error: sizeError }, { status: 400 });
 
     // Rendering plus the judge outlasts some proxies' idle limits: stream keep-alive bytes.
     return keepAliveJson(async () => {

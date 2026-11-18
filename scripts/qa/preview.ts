@@ -13,11 +13,14 @@ import { renderProbe } from "./flows/render-probe";
 import { generate } from "./flows/generate";
 import { exportZip } from "./flows/export";
 import { judge } from "./flows/judge";
+import { toneConflict } from "./flows/tone-conflict";
+import { screenSet } from "./flows/screen-set";
+import { promptOnly } from "./flows/prompt-only";
 import { mobileArtboard } from "./flows/mobile-artboard";
 import { verifyStrip } from "./flows/verify-strip";
 import { implReview } from "./flows/impl-review";
 
-const FLOWS: QaFlow[] = [renderProbe, generate, exportZip, judge, mobileArtboard, verifyStrip, implReview];
+const FLOWS: QaFlow[] = [renderProbe, generate, exportZip, judge, toneConflict, screenSet, promptOnly, mobileArtboard, verifyStrip, implReview];
 
 async function main() {
   const [baseUrl, ...requested] = process.argv.slice(2);

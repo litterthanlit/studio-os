@@ -5,6 +5,7 @@ import {
   authorizeAgentRequest,
 } from "@/lib/agent/agent-api-auth";
 import { agentListProjects } from "@/lib/agent/convex-agent-client";
+import { agentRateLimitSubject } from "@/lib/agent/agent-rate-limit";
 import { API_LIMITS, readGuardedJson } from "@/lib/security/api-guard";
 
 /**
@@ -20,7 +21,12 @@ export async function POST(req: NextRequest) {
   const guarded = await readGuardedJson<Record<string, never>>(req, {
     requireAuth: false,
     maxBytes: API_LIMITS.aiRequestBytes,
-    rateLimit: { namespace: "agent-projects", limit: 60, windowMs: 60 * 60 * 1000 },
+    rateLimit: {
+      namespace: "agent-projects",
+      limit: 60,
+      windowMs: 60 * 60 * 1000,
+      subjectKey: agentRateLimitSubject(auth),
+    },
   });
   if (!guarded.ok) return guarded.response;
 

@@ -40,7 +40,12 @@ const BROKEN_PROBE_TREE: DesignNode = {
 
 /** Signed-in health check for server-side rendering: renders a fixture and reports the exact failure. */
 export async function GET(req: NextRequest) {
-  const guarded = await guardRequest(req, { requireAuth: true });
+  // ?judge=1 spends a model comparison and an extra render: 10 per hour per user (QA needs a few).
+  const judge = req.nextUrl.searchParams.get("judge") === "1";
+  const guarded = await guardRequest(req, {
+    requireAuth: true,
+    ...(judge ? { rateLimit: { namespace: "render-probe-judge", limit: 10, windowMs: 60 * 60 * 1000 } } : {}),
+  });
   if (!guarded.ok) return guarded.response;
 
   const started = Date.now();
@@ -59,7 +64,7 @@ export async function GET(req: NextRequest) {
     const failures = settled.flatMap((entry) => (entry.status === "rejected" ? [String(entry.reason?.message ?? entry.reason)] : []));
     if (failures.length > 0) throw new Error(`${failures.length}/${concurrency} renders failed: ${failures[0]}`);
     const result = (settled[0] as PromiseFulfilledResult<Awaited<ReturnType<typeof renderDesignTree>>>).value;
-    if (req.nextUrl.searchParams.get("judge") === "1") return judgeProbe(result.png, runtime);
+    if (judge) return judgeProbe(result.png, runtime);
     const includeImage = req.nextUrl.searchParams.get("image") === "1";
     return NextResponse.json({
       ok: true,

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { agentConvexAuthFromResult, authorizeAgentRequest } from "@/lib/agent/agent-api-auth";
+import { agentRateLimitSubject } from "@/lib/agent/agent-rate-limit";
 import { agentRunStoreFor } from "@/lib/agent/agent-runs";
 import { guardRequest } from "@/lib/security/api-guard";
 
@@ -10,20 +11,25 @@ const RUN_ID = /^[A-Za-z0-9_-]{6,64}$/;
  * Access is enforced by the run store (project owner / agent token scope).
  */
 async function handle(req: NextRequest, context: { params: Promise<{ id: string }> }) {
+  const auth = await authorizeAgentRequest(req);
+  if (!auth.ok) {
+    return NextResponse.json({ error: auth.error }, { status: auth.status });
+  }
+
   const guarded = await guardRequest(req, {
     requireAuth: false,
-    rateLimit: { namespace: "agent-runs", limit: 1200, windowMs: 60 * 60 * 1000 },
+    rateLimit: {
+      namespace: "agent-runs",
+      limit: 1200,
+      windowMs: 60 * 60 * 1000,
+      subjectKey: agentRateLimitSubject(auth),
+    },
   });
   if (!guarded.ok) return guarded.response;
 
   const { id } = await context.params;
   if (!RUN_ID.test(id)) {
     return NextResponse.json({ error: "Invalid run id" }, { status: 400 });
-  }
-
-  const auth = await authorizeAgentRequest(req);
-  if (!auth.ok) {
-    return NextResponse.json({ error: auth.error }, { status: auth.status });
   }
 
   try {

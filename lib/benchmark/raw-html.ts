@@ -8,7 +8,13 @@ export function extractHtmlDocument(answer: string): string | null {
   return end > start ? text.slice(start, end + "</html>".length) : text.slice(start);
 }
 
-/** Raw model HTML without scripts or inline handlers, so rendering it runs no model-written code. */
+/**
+ * Removes the obvious script forms from raw model HTML (script tags, quoted on* handlers,
+ * "javascript:") as a tidy-up before rendering. It is NOT a safety boundary: a regex pass misses
+ * other ways HTML acts: meta refresh, <link rel="prerender">, handlers it does not parse such as
+ * <img/onerror=...>, and entity-encoded javascript: URLs all pass through.
+ * The render lockdown and plan 028 are what keep rendered HTML contained.
+ */
 export function stripScripts(html: string): string {
   return html
     .replace(/<script\b[\s\S]*?<\/script>/gi, "")

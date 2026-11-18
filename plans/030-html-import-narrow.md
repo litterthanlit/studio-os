@@ -68,6 +68,7 @@ plan.
 | A root holding only text | Wrap the root's children in one frame at import |
 | Where it lives | A new tool, `import_html`. The spec proposed a field on `submit_design`, which does not exist yet (plan 007 is a spike). When it exists, it can call the same module |
 | Scope | Desktop (1440 px) only. One way: no claim of round trip, resize or mobile |
+| Tailwind | Not compiled in this version. A page that relies on the Tailwind CDN script is refused with a reason. Compiling was measured (it works, in about 55 ms) but v4 output differs from the v3 CDN the agent previewed, preflight restyles pages that are not Tailwind pages, the compile is synchronous and can produce 11 MB, and the CSS files would need tracing into the Vercel function. That is its own plan |
 
 ## Current state
 
@@ -87,9 +88,8 @@ subset, `b-*` six of the author's "ordinary" pages, `c-*` seven hostile,
 - `shiftOf`, `SHIFT_MARGIN = 8`, `SHIFTS` (lines 242 to 256): the sub-pixel
   shift test. The review found it explains 0 regions in every run; do not
   port it;
-- `buildTailwindCss` (line 289): compiles utility classes in process with
-  `tailwindcss` 4 (`const { compile } = await import("tailwindcss")`),
-  about 50 ms;
+- `buildTailwindCss` (line 289): compiles utility classes in process.
+  Not used by this plan; delete it with the spike;
 - `runFixture` (line 308): the pipeline. It calls
   `lockDownPage(page, "design")` (line 326), runs the converter, validates,
   and check-renders with `renderDocument` (line 407);
@@ -121,8 +121,9 @@ loss entry, "script element".
 with `authorizeAgentRequest(req)`, then
 `readGuardedJson(req, { requireAuth: false, maxBytes, rateLimit: { namespace, limit, windowMs, subjectKey: agentRateLimitSubject(preAuth) } })`,
 then `authorizeAgentProjectAccess(req, projectId, preAuth)`.
-`scripts/security-regression-check.ts` asserts this shape for every file
-under `app/api/agent/`.
+`scripts/security-regression-check.ts` asserts this shape for the routes
+named in two fixed lists (lines 132 to 161), not for every file under
+`app/api/agent/`. A new route is unchecked until it is added to them.
 
 **How an agent adds an artboard.** `lib/agent/canvas-agent-ops.ts`:
 the `add_artboard` operation (line 37, handled at line 249) validates the
@@ -162,7 +163,8 @@ committing. Do not contact Convex.
 **In scope:**
 
 - `lib/import/` (new): `authoring-subset.ts`, `html-to-design.ts`,
-  `compare.ts`, `import-html.ts`
+  `compare.ts`, `import-html.ts`. No Tailwind compile, no change to
+  `next.config.ts`
 - `app/api/agent/import-html/route.ts` (new)
 - `lib/agent/mcp-tool-registry.ts`: one tool
 - `scripts/html-import-proof.ts` (new), its fixtures under
@@ -190,6 +192,10 @@ Branch from `main`. One commit per step. One pull request. Do not merge it.
 
 ## Steps
 
+Numbers quoted in these steps come from a prototype of this design run on
+all 31 fixture pages three times, with identical results each time
+(review of this plan, 2026-11-18).
+
 ### Step 1: The rules, as data
 
 `lib/import/authoring-subset.ts` exports:
@@ -200,9 +206,10 @@ Branch from `main`. One commit per step. One pull request. Do not merge it.
 - `authoringSubsetText(): string`: rules and example as one plain-text
   block, under 3,000 characters.
 
-Rule 10 says Tailwind classes are fine. Amend it here to what this build
-does (Step 3): classes are compiled at import, and the page must not rely
-on the Tailwind CDN `<script>`.
+Replace rule 10 (the spec says Tailwind classes are compiled at import).
+This version does not compile Tailwind; see "Decisions". Rule 10 here:
+"Write plain CSS, inline or in a `<style>` block. Do not rely on a
+Tailwind CDN script or any other script: scripts do not run at import."
 
 ### Step 2: The converter becomes a module
 
@@ -212,32 +219,45 @@ serialises one function into the page, the way `measureRenderedNodes` is
 used in `lib/render/render.ts` (read `MEASURE_IN_PAGE` and
 `lib/render/measure.ts`). Keep its behaviour and its limits (1,500
 elements under the root, depth 40, 5,000 characters per text node).
-Export the result types. Do not improve the conversion in this step; the
-proof in Step 6 must show the subset fixtures still pass exactly as in the
-spike.
+Export the result types. Do not improve the conversion; the proof must
+show the six subset pages still come out exactly as in the spike.
 
-Three additions, each a loss the spike stayed silent about. The converter
-must add a loss entry, naming the element, when:
+**The root selector is an argument, never interpolated.** The spike builds
+the evaluated string as `(${extractSource})("#root")`. `page.evaluate`
+runs even with page JavaScript off, so putting a caller's string into that
+source is code injection into the render page. Pass the selector as an
+evaluate argument. An invalid selector, or one that matches nothing, is a
+refusal ("invalid rootSelector"). Use the same selector for the screenshot
+handle.
 
-- a child in a flex column has `flex-grow` above 0 that the tree will not
-  carry;
-- an element has an `auto` margin that the tree does not reproduce;
-- the root's children are all text, in which case wrap them in one frame
-  and record that as a note, not a loss.
-
-Losses become structured, not strings:
+Losses become structured:
 
 ```ts
 export type ImportLoss = {
   kind: string;            // "one-sided-border", "inline-style", "svg", "form-field", "table",
                            // "pseudo-element", "flex-grow", "auto-margin", "blocked-resource",
                            // "validator-rewrite", "body-style", "script", "outside-root", ...
-  element: string;         // a short description: tag, id or class, first 40 characters of text
+  element: string;         // tag, id or class, first 40 characters of text
   detail: string;          // what was dropped, in plain words
-  box: { x: number; y: number; width: number; height: number } | null;  // in root coordinates
+  box: { x: number; y: number; width: number; height: number } | null;  // root coordinates
   rule: number | null;     // which authoring rule (1 to 10) would have avoided it
 };
 ```
+
+Every loss the spike's converter reports already has an element, so every
+one gets that element's box. Three additions to the converter:
+
+- **`flex-grow`**: a child of a flex **column** whose computed `flex-grow`
+  is above 0. Box: the child's.
+- **`auto-margin`**: a computed `auto` (read with `computedStyleMap`, since
+  `getComputedStyle` returns pixels) on `margin-top` or `margin-bottom` of
+  a child in a column, or on `margin-left` or `margin-right` in a row.
+  Horizontal auto margins in a column are already converted; do not report
+  those. Box: the element's.
+- **Root wrap**: when no child of the root is a frame (the validator's
+  rule at `lib/canvas/design-tree-validator.ts:343-348`; a root holding
+  text and an image is refused too), wrap the root's children in one frame
+  and add a note, not a loss.
 
 ### Step 3: The import pipeline
 
@@ -248,124 +268,208 @@ Steps, in order:
 1. **Input limits.** `html` is a string of at most 1 MB (UTF-8 bytes);
    `rootSelector` at most 100 characters, default `#root`. Otherwise
    refuse.
-2. **Tailwind.** If the HTML contains a `<script>` whose `src` host is
-   `cdn.tailwindcss.com` or a `@tailwindcss/browser` CDN path, the page
-   depends on a script the lockdown will not run. Compile instead: collect
-   the class names, build the CSS with the same in-process call the spike
-   uses (`buildTailwindCss`, pinned to the installed `tailwindcss`
-   version, with a 2 second limit and a 200 KB output cap), and inject it
-   as a `<style>` in the head. Record a note saying classes were compiled
-   with Tailwind 4 and may differ from the CDN's version. If compiling
-   fails or exceeds a limit, refuse with that reason. A page with utility
-   classes and no stylesheet at all gets the same compile. Never return a
-   page as converted when its styling was not applied.
+2. **Scripts.** If the HTML has a `<script>` with a `src` whose host is
+   `cdn.tailwindcss.com`, or whose path contains `@tailwindcss/browser`,
+   refuse before loading: "this page relies on the Tailwind CDN script,
+   which does not run at import; write plain CSS (rule 10)". Any other
+   script is a `script` loss with a null box, as in the spike.
 3. **Load.** One browser from `launchRenderBrowser()`, one page,
    `lockDownPage(page, "design")`, viewport 1440 by 900, then
    `page.setContent(withRenderCsp(html, "design"), { waitUntil: "networkidle0", timeout: 15_000 })`.
-   After loading, check `page.url()` is still `about:blank`; a meta
-   refresh replaces the page with an error page, which is a refusal.
-4. **Requests.** Record every request the page made and its outcome until
-   the page closes. Each one that was refused becomes a
-   `blocked-resource` loss naming the URL's host and kind. After Step 2 of
-   plan 028 the page cannot reach anything by itself; this record is for
-   the report, not for safety.
-5. **Screenshot the original**, clipped to the root, with a 3 second
-   timeout and one retry (finding T-26: Chromium's element screenshot
-   sometimes stalls for about 8 seconds). Set the viewport height to the
-   root's height first, instead of capturing beyond the viewport.
-6. **Convert** in the page (Step 2's function). Add `body-style` losses
-   when `body` or `html` has a background, padding or font that the root
-   does not also set.
-7. **Validate and sanitise**:
+   Loading through `withRenderCsp` changed no measurement on any fixture.
+   A `setContent` timeout is a refusal. After loading, `page.url()` must
+   still be `about:blank`; a meta refresh replaces the page, which is a
+   refusal.
+4. **Same backdrop.** The check render's document has a `#FAFAF8` body
+   (`lib/render/render.ts:65`). Inject
+   `html, body { background: #FAFAF8 !important }` into the original
+   before the screenshot, so both are captured on the same backdrop. If
+   the page's own `html` or `body` has a background (computed, before the
+   injection) that differs from the root's, add a `body-style` loss with a
+   null box: "the page background is set on body; set it on #root (rule
+   1)". Do not report body fonts, margin or padding: fonts are carried by
+   each text node's computed style, and body spacing only moves the root.
+   (Read literally, "a font the root does not also set" would put a loss
+   on every subset page, which all declare `body{font-family:Arial}`.)
+5. **Size.** Measure the root. Refuse a root wider than 1,440 px or taller
+   than 10,000 px: a 200,000 px root takes about 1.15 GB to decode for
+   comparison. Then set the viewport height once to `root.y + root.height`
+   (once: a root with `min-height: 100vh` grows with the viewport), and
+   use that same viewport for the check render.
+6. **Screenshot the original**, clipped to the root, with a 3 second
+   timeout and one retry (finding T-26).
+7. **Convert** in the page (Step 2).
+8. **What actually loaded.** Do not use the request record to decide: with
+   the content policy on, a blocked image produces no request event at
+   all, and after plan 028 an upstream 404 is answered to the page and
+   shows as finished. Decide by a positive list:
+   - an image node keeps its `src` only if its `<img>` has
+     `naturalWidth > 0` in the page;
+   - a `coverImage` is kept only if a request for that exact URL finished
+     with a 2xx status (`request.response()?.status()`), or it is a
+     `data:` URL that decoded (probe it with an `Image` in the page);
+   - everything else is removed from the tree and reported as
+     `blocked-resource` with the element's box;
+   - a declared font family that `document.fonts.check` says is not
+     loaded is a `blocked-resource` with a null box.
+9. **Validate and sanitise**:
    `validateAndNormalizeDesignTree(structuredClone(tree))`, then
-   `sanitizeTreeStyles`, as `lib/agent/canvas-agent-ops.ts` does for an
-   agent's tree. Then compare the tree before and after validation, node
-   by node and style key by style key: every key the validator removed or
-   changed becomes a `validator-rewrite` loss naming the node and the key.
-   Every image `src` or `coverImage` whose request was refused is removed
-   from the tree and reported; a blocked URL must not stay in the design.
-8. **Check render** in the same browser:
-   `buildRenderDocument` for the tree, loaded on a second page with the
-   same lockdown, screenshot clipped to the root, measured boxes.
-9. **Compare** (Step 4) and build the result.
-10. Close the browser in a `finally`. A whole import has a 30 second
-    deadline; past it, refuse with "timed out".
+   `sanitizeTreeStyles`. Compare the converter's tree with the tree after
+   BOTH steps (sanitising deletes `url(` values silently). Match nodes by
+   id. Report as `validator-rewrite`, with the node's original box: a
+   node that was removed; a top-level style key that was removed or
+   changed. Treat `display` removed together with `gridTemplate` as one
+   loss, and ignore a `gridTemplate` change that is only the validator's
+   normal form (`1fr 1fr` to `repeat(2, 1fr)`). Prototyped on all 29
+   converted trees: 0 false positives, and `r-footer` is flagged for
+   exactly its grid template.
+   The validator logs the node name and the rejected value with
+   `console.warn` (`design-tree-validator.ts:120`, `:146`, `:166`), and
+   node names come from page text. Before validating, replace each node's
+   `name` with its id in the copy that is validated, and restore names
+   afterwards, so page content does not reach the logs.
+10. **Tree size.** A `data:` image over 64 KB is removed and reported as a
+    loss ("embed images by URL"). If the tree's JSON is then over 256 KB,
+    refuse. Convex caps a document at 1 MB and the canvas holds more than
+    one artboard.
+11. **Check render** in the same browser, on a second page with the same
+    lockdown and the same viewport: `buildRenderDocument` for the tree,
+    screenshot clipped to the root, measured boxes. (Under plan 028 each
+    page has its own 40 MB and 200-request budget, so one import can fetch
+    up to twice that; note it in a comment.)
+12. **Compare** (Step 4) and build the result.
+13. Close the browser in a `finally`. The whole import has a 30 second
+    deadline; past it, refuse with "timed out". Measured: about 4.6 s for
+    a typical page, 5.4 s at 1,485 elements, 10.4 s with 5,000 expensive
+    selectors added.
 
 The HTML is never written to disk, a database or a log. Log only sizes,
-timings and counts.
+timings, counts and the verdict.
 
 ```ts
+type ImportCheck = {
+  boxAgreement: number;        // share of compared nodes within 2 px
+  pixelShare: number;          // share of pixels differing at tolerance 16
+  unexplainedShare: number;    // share differing and outside every loss box
+  png?: string;                // data URL of the re-render, only when asked for
+};
+
 export type HtmlImportResult =
-  | { ok: false; reason: string; losses: ImportLoss[]; rules: string }
+  | {
+      ok: false;
+      reason: string;
+      losses: ImportLoss[];
+      rules: string;
+      check?: ImportCheck;                       // present when the page was converted and compared
+      unexplainedRegions?: Array<{               // up to 5, largest first
+        box: { x: number; y: number; width: number; height: number };
+        element: string;                         // the deepest converted node covering it
+      }>;
+    }
   | {
       ok: true;
       fidelity: "exact" | "with-losses";
       tree: DesignNode;
       losses: ImportLoss[];
       notes: string[];
-      check: {
-        boxAgreement: number;        // share of nodes within 2 px
-        pixelShare: number;          // share of pixels differing at tolerance 16
-        unexplainedShare: number;    // share of pixels differing and outside every loss box
-        png?: string;                // data URL of the re-render, only when asked for
-      };
+      check: ImportCheck;
       treeQuality: { nodes: number; depth: number; wrappers: number; fixedWidths: number; absolute: number };
-      rules?: string;                // the authoring rules, included when fidelity is not "exact"
+      rules?: string;                            // included when fidelity is not "exact"
     };
 ```
+
+The refusal carries the comparison and the regions on purpose. A page can
+be refused for a loss the converter did not name: `r-landing-tw`'s
+multi-layer `box-shadow` vanishes because `parseShadow` in
+`lib/canvas/design-effects.ts:11` mangles a computed value that starts
+with a colour. Without the regions the agent would be told "does not
+match" and nothing else.
 
 ### Step 4: An honest comparison
 
 `lib/import/compare.ts`, pure functions over two decoded images and the
 loss list. Port `pixels`, `channelDelta` and `diffShare` from the spike.
-Do not port `diffRegions`' explanation step or the shift test.
+Do not port the spike's region explanation or its shift test.
 
-- `unexplainedPixels(original, rerender, losses)`: count pixels that
-  differ by more than 16 on any channel AND lie in no loss's `box`
-  (grow each box by 2 px). A loss with `box: null` explains nothing.
+- **Box agreement** compares converted nodes with the original elements'
+  boxes, within 2 px, and leaves out wrapper nodes (ids starting `wrap-`)
+  and text nodes that carry an `inline-style` loss, as the spike does.
+  Counting every node, pixel-identical pages such as `b-cards` drop to
+  0.85 and would lose `exact`.
+- `unexplainedPixels(original, rerender, losses)`: pixels that differ by
+  more than 16 on any channel AND lie in no loss's `box` grown by 2 px. A
+  loss with a null box explains nothing. Pixels outside the two images'
+  overlap count as differing.
+- Do not add a rule that lets a loss explain what lies below it. It was
+  tried: it brings most realistic pages to zero, and it is the spike's
+  bug in another form.
 - The verdict:
-  - `exact`: no losses, `boxAgreement` 1, `pixelShare` 0.
-  - `with-losses`: `unexplainedShare` at most 0.002 (0.2% of the root's
-    pixels) and `boxAgreement` at least 0.95.
-  - otherwise **refuse**: `ok: false`, reason "the converted design does
-    not match the page, and the difference is not explained by a reported
-    loss", with the losses found so far and the rules. A wrong design
-    that looks like a success is worse than a refusal.
+  - `exact`: no losses, box agreement 1, and 0 differing pixels at
+    tolerance **4**. Tolerance 16 alone hides a whole-page background
+    difference and `#EFEFEC` hairlines; the six subset pages are 0.000%
+    even at tolerance 0, so this costs nothing.
+  - `with-losses`: at least one loss, `unexplainedShare` at most 0.002,
+    and box agreement at least 0.95.
+  - otherwise **refuse**: "the converted design does not match the page,
+    and the difference is not explained by a reported loss", with `check`,
+    `unexplainedRegions`, the losses and the rules. This includes the case
+    of no losses and a non-zero difference.
 
-These three thresholds are fixed by this plan. Do not tune them to make a
-fixture pass. If a subset fixture fails them, that is a STOP.
+What this means in practice, from the prototype: a loss that does not move
+layout (a one-sided border, an inline style, a list marker) gives
+`with-losses`. A loss that moves content (an svg, a form field, a table, a
+pseudo-element, `flex: 1`, an auto margin) shifts everything after it, so
+the page is refused, with the loss named. Of the 17 non-subset pages, 2
+are `exact`, 4 `with-losses` and 11 refused. That is the intended
+behaviour for this version: the agent removes the construct and resubmits.
+
+These thresholds are fixed by this plan. Do not tune them to make a
+fixture pass.
 
 ### Step 5: The route and the tool
 
-`app/api/agent/import-html/route.ts`, `POST`, shaped exactly like the
-other agent routes (authenticate first, then the guard with
+`app/api/agent/import-html/route.ts`, `POST`, shaped like the other agent
+routes (authenticate first, then the guard with
 `subjectKey: agentRateLimitSubject(preAuth)`, then project access):
 
 - body: `{ projectId, html, rootSelector?, artboardName?, write?: boolean, includeImage?: boolean }`
-- `maxBytes` 1.2 MB; rate limit namespace `agent-import-html`, 30 per hour
-  per user. It spends no model call, but each import holds a browser for
-  several seconds.
-- At most one import in flight per user: a second concurrent call gets 429
-  with a clear message. Use the existing limiter if it supports it;
-  otherwise a module-level map keyed by the rate-limit subject, released
-  in `finally`, and say in a comment that it is per server instance.
-- Run `importHtml`. If `ok` and `write` is true, add the tree as a desktop
-  artboard through the same path as `add_artboard`
-  (`applyCanvasAgentOperations` with `writeCanvasWithRebase`, as
-  `app/api/agent/canvas/route.ts` does), and return the new revision and
-  artboard id. If `write` is false or absent, write nothing.
-- Never echo the submitted HTML back. Never include the tree in a refusal.
-- `export const maxDuration = 60`.
+- `maxBytes` 2.5 MB: JSON escaping can inflate a valid 1 MB page past 1.2
+  MB. Vercel's limit is 4.5 MB.
+- rate limit namespace `agent-import-html`, 30 per hour per user. This
+  route spends no model call, so it does NOT consume the daily generation
+  caps (`consumeAgentDailyCaps`); say so in a comment.
+- At most one import in flight per caller: a second concurrent call gets
+  429. Key it by the rate-limit subject, falling back to the caller's IP
+  when the subject is null; release in `finally`. It is a module-level
+  map, so it holds per server instance, and the service identity shares
+  one slot. Say both in a comment.
+- Run `importHtml`. **A finished import is returned with HTTP 200 whether
+  `ok` is true or false.** `callStudioApi` in
+  `lib/agent/mcp-tool-registry.ts` (lines 43 to 46) throws on any non-2xx
+  and drops the body, so a refusal sent as a 4xx would reach the agent
+  without its losses. 4xx and 5xx are only for auth, limits, bad input and
+  crashes.
+- If `ok` and `write` is true, add the tree as a desktop artboard through
+  `applyCanvasAgentOperations` with `writeCanvasWithRebase`, as
+  `app/api/agent/canvas/route.ts` does. That path validates and sanitises
+  again; there is no second path. Take the new artboard's id from the
+  `applied` entry `add_artboard:<id>`, and return it with the revision. If
+  `write` is false or absent, write nothing.
+- Never echo the submitted HTML. Never include `tree` in a refusal. An
+  error message must never contain a slice of the HTML or of the
+  converter's output.
+- `export const maxDuration = 60`. The MCP route's own 60 seconds wraps
+  this call, and a cold browser start counts against it.
 
 Tool `import_html` in `lib/agent/mcp-tool-registry.ts`:
 
-- description: `"Turn a page you wrote into an editable Studio OS design. The page must follow the authoring rules (call with rulesOnly true to read them): one #root, flex or grid containers, gap and padding instead of margins, no svg, forms, tables or pseudo-elements. Desktop width only. Returns the design, how closely it matches your page, and every loss it found, each naming the element and the rule that avoids it. Fix your HTML and call again until fidelity is exact. It refuses a page it cannot convert faithfully. Set write true to add the result to the canvas as an artboard."`
-- input: `projectId?`, `html?` (string), `rootSelector?`, `artboardName?`,
-  `write?`, `includeImage?`, `rulesOnly?`
+- description: `"Turn a page you wrote into an editable Studio OS design. The page must follow the authoring rules (call with rulesOnly true to read them): one #root, flex or grid containers, gap and padding instead of margins, plain CSS, no scripts, svg, forms, tables or pseudo-elements. Desktop width only. Returns fidelity exact, with-losses, or a refusal. Every loss names the element and the rule that avoids it; a refusal also says where the result differs. Anything that moves layout when dropped gets the page refused, so remove it and call again until fidelity is exact. Set write true to add the result to the canvas as an artboard."`
+- input: `projectId?`, `html?`, `rootSelector?`, `artboardName?`, `write?`,
+  `includeImage?`, `rulesOnly?`
 - `rulesOnly: true` returns `authoringSubsetText()` without calling the
   route. Otherwise `html` is required.
-- The default answer leaves out `tree` when `write` is true (the agent can
-  read the artboard) and leaves out `check.png` unless `includeImage`.
+- The default answer leaves out `tree` when `write` is true and leaves out
+  `check.png` unless `includeImage`.
 
 Add `import_html` to `extensions/cursor/skills/studio-canvas/SKILL.md`
 line 43 with one workflow line: read the rules, write the page, import,
@@ -373,71 +477,95 @@ fix from the losses, then write.
 
 ### Step 6: The proof
 
-Move the spike's fixtures to `scripts/fixtures/html-import/subset/`
-(`a-*`), `.../hostile/` (`c-*`), `.../tailwind/` (`t-utility`), and the 11
-pages from `plans/assets/030-realistic-fixtures/` to `.../realistic/`.
-The spike's `b-*` pages go to `.../realistic/` too.
+Move fixtures to `scripts/fixtures/html-import/`: `subset/` (the spike's
+`a-*`), `ordinary/` (the spike's `b-*`), `realistic/` (the 11 pages from
+`plans/assets/030-realistic-fixtures/`), `hostile/` (see case 7). The
+spike's `t-utility` page moves to `realistic/`.
 
 `scripts/html-import-proof.ts`, registered as `proof:html-import`. With
 `STUDIO_OS_DISABLE_SCREENSHOT=true` it runs the pure cases and prints one
 SKIP line for the browser cases; without Chromium and without that
 variable it fails.
 
-Pure cases (no browser):
+Pure cases:
 
 1. `unexplainedPixels`: a difference inside a loss box is explained; the
-   same difference with the box 40 px away is not; a loss with a null box
-   explains nothing; one loss in a corner does not explain a difference
-   across the page (this is the spike's bug, as a test).
-2. The verdict function at each threshold boundary.
-3. `authoringSubsetText()` is under 3,000 characters and contains all ten
-   rules.
-4. Validator rewrites: a tree with `gridTemplate: "2fr repeat(4, 1fr)"`
-   produces a `validator-rewrite` loss naming the node and the key.
-5. Input limits: over 1 MB, a non-string, a 101-character selector.
+   same difference with the box 40 px away is not; a null box explains
+   nothing; one loss in a corner does not explain a difference across the
+   page (the spike's bug, as a test).
+2. The verdict at each boundary, including: no losses with one differing
+   pixel is a refusal; `exact` needs tolerance 4.
+3. `authoringSubsetText()` is under 3,000 characters and has ten rules.
+4. Validator comparison: a tree with
+   `gridTemplate: "2fr repeat(4, 1fr)"` gives one `validator-rewrite`
+   loss; a tree with `1fr 1fr` gives none; a style with `url(...)` that
+   `sanitizeTreeStyles` removes gives one.
+5. Input limits: over 1 MB, a non-string, a 101-character selector, a
+   Tailwind CDN script (refused before any browser starts).
 
 Browser cases:
 
-6. **Subset.** Each of the six `subset/` pages: `ok`, `fidelity: "exact"`,
-   no losses. This is the spike's Tier A result and must not regress.
-7. **Hostile.** Each of the seven `hostile/` pages is refused or reports
-   the construct as a loss, and a loopback listener started by the proof
-   sees 0 HTTP requests and 0 TCP connections. Add two pages: one with
-   `<link rel="prerender">` and one with `<link rel="prefetch">` pointing
-   at the listener (the S-24 cases); both must leave the listener at 0.
-8. **Realistic.** For each page in `realistic/`, the result is one of:
-   refused; or `with-losses` with `unexplainedShare` at most 0.002. None
-   may be `exact` unless a person confirms it by reading the images, and
-   none may be `ok` with unexplained pixels above the threshold. Print a
-   table: page, verdict, losses, `unexplainedShare`, `boxAgreement`.
-   Record in the pull request how many are refused, and which loss kinds
-   are most common: that is the evidence for what to widen next.
-9. **Named silent losses.** `r-footer` (the grid template) reports a
-   `validator-rewrite`. `r-pricing` reports `flex-grow`. `r-testimonials`
-   reports `auto-margin`. `r-signin` reports `body-style`. `r-landing-tw`
-   is compiled and is not an unstyled page: its `pixelShare` is far below
-   the 3.61% the review measured for the unstyled import, or it is
-   refused with a reason that names Tailwind.
-10. **No blocked URL stays.** A page with an image on
+6. **Subset.** Each of the six `subset/` pages: `ok`, `exact`, no losses.
+7. **Hostile.** Rewrite the hostile fixtures to carry a `LISTENER`
+   placeholder that the proof fills with its own loopback listener's
+   address (today they point at `https://example.com`, so a listener sees
+   nothing whether the lockdown works or not). Cover: iframe, object, meta
+   refresh, a stylesheet link, `@import`, an `http:` image, preconnect,
+   prefetch and prerender. Each is refused or reports the construct as a
+   loss, and the listener sees 0 HTTP requests and 0 TCP connections. This
+   case passes only after plan 028. If it is run before, the prerender
+   page must make it FAIL, not skip.
+8. **Pinned verdicts.** One table in the proof, one row per fixture in
+   `ordinary/` and `realistic/`, with the expected verdict. From the
+   prototype: `exact` for `b-cards` and `b-hero`; `with-losses` for
+   `b-article`, `b-dashboard`, `b-landing` and `r-article`; refused for
+   the rest (`r-landing-tw` and `t-utility` are refused before loading,
+   for Tailwind). The proof checks:
+   - every fixture's verdict equals its row; a change fails the proof
+     until the row is updated in the same commit;
+   - every `exact` result has 0 differing pixels at tolerance 4,
+     recomputed by the proof from the two images, not taken from the
+     result;
+   - every `ok` result has `unexplainedShare` at most 0.002;
+   - every refusal that got as far as comparing carries `check` and at
+     least one `unexplainedRegions` entry.
+   Print the table with losses, `unexplainedShare` and box agreement. If
+   your run disagrees with a pinned verdict, do not change the row to
+   match: find out why first, and report it. (The prototype ran before the
+   same-backdrop change in Step 3.4 and the tolerance 4 rule; `r-article`,
+   whose body is white, is the one most likely to move. Explain any move.)
+9. **Named losses.** `r-footer` reports a `validator-rewrite` (line 9, the
+   grid template). `r-pricing` reports `flex-grow` (line 30, `.plan ul`).
+   `r-testimonials` reports `auto-margin` (line 19). `r-signin` reports
+   `body-style` (line 10). `r-landing-tw` is refused with a reason that
+   names Tailwind and rule 10 (line 7).
+10. **No unloaded image stays.** A page with an image on
     `http://127.0.0.1:<listener>` converts with the image removed from the
-    tree and a `blocked-resource` loss.
-11. **Speed.** Median import under 6 seconds over the subset pages, and
-    no single one over 15 seconds. Print the timings.
-12. **Route shape**, offline, in the style of
+    tree and a `blocked-resource` loss; a page with a 960 KB `data:` image
+    reports it as a loss and the tree is under 256 KB.
+11. **Limits.** A root 10,001 px tall is refused. An invalid selector is
+    refused. A selector containing `"); alert(1); ("` is refused as
+    invalid and nothing else happens.
+12. **Speed.** Median under 8 seconds over the subset pages, none over 20
+    seconds. Print the timings.
+13. **Route and tool shape**, offline, in the style of
     `scripts/agent-runs-proof.ts` lines 170 to 188: the tool is
-    registered; `rulesOnly` makes no HTTP call; the tool omits `tree` when
-    `write` is true.
+    registered; `rulesOnly` makes no HTTP call; `tree` is omitted when
+    `write` is true; a refusal arrives as a 200 with its losses.
 
-Add to `scripts/security-regression-check.ts`: the import route
-authenticates before the guard like every agent route, has the rate limit
-with `subjectKey`, and the source of `lib/import/import-html.ts` contains
-`lockDownPage(` and `withRenderCsp(` and no `writeFile`, `console.log(html`
-or `console.log(input`.
+`scripts/security-regression-check.ts`: the agent-route checks use fixed
+route lists (lines 132 to 161), not a walk of `app/api/agent/`. Add
+`"import-html"` to both lists, and assert for it that
+`authorizeAgentRequest(` comes before `readGuardedJson<`. Do NOT add it to
+the daily-caps list at lines 164 to 168. Also assert that
+`lib/import/import-html.ts` contains `lockDownPage(` and `withRenderCsp(`,
+and that `lib/import/html-to-design.ts` does not build its evaluated
+source with the selector in a template string.
 
-Show three negative controls and report them: restore the spike's
-"touches any loss" rule in `unexplainedPixels` and see case 1 and case 8
-fail; skip the validator comparison and see case 9 fail; leave a blocked
-image URL in the tree and see case 10 fail.
+Negative controls to run and report: restore "touches any loss explains
+it" in `unexplainedPixels` (cases 1 and 8 fail); skip the validator
+comparison (case 9 fails); keep an unloaded image (case 10 fails);
+interpolate the selector (case 11 fails).
 
 **Verify**: `npm run proof:html-import` exits 0 three times in a row with
 no SKIP line.
@@ -453,7 +581,7 @@ no SKIP line.
 
 ## Test plan
 
-- `scripts/html-import-proof.ts`, 12 cases, three negative controls.
+- `scripts/html-import-proof.ts`, 13 cases, four negative controls.
 - Regression: `proof:render-lockdown`, `proof:agent-platform`,
   `proof:agent-rate-limit`, `security:regression`, `proof:all` in both
   modes, the build.
@@ -464,13 +592,14 @@ no SKIP line.
 ## Done criteria
 
 - [ ] The six subset pages import as `exact`
-- [ ] No realistic page is `ok` with `unexplainedShare` above 0.002
-- [ ] The five named silent losses are reported (case 9)
+- [ ] Every ordinary and realistic page gets its pinned verdict (case 8), and no page is `ok` with `unexplainedShare` above 0.002
+- [ ] The five named losses are reported (case 9)
+- [ ] A refusal reaches the agent as a 200 with its losses and regions
 - [ ] The loopback listener sees 0 requests and 0 connections in case 7, including prerender and prefetch
 - [ ] `grep -rn "writeFile\|console.log(html" lib/import` prints nothing
 - [ ] `ls scripts/spikes/html-import 2>/dev/null` prints nothing
 - [ ] `npm run proof:all` exits 0 in both modes; `npm run build` exits 0
-- [ ] The pull request has the realistic-pages table and the three negative controls
+- [ ] The pull request has the verdict table and the four negative controls
 
 ## STOP conditions
 
@@ -481,7 +610,9 @@ no SKIP line.
 - Making a fixture pass would need a change to `DesignNodeStyle`, the
   validator's rules, the exporter or the comparison thresholds.
 - The loopback listener sees any request or connection.
-- A realistic page comes back `ok` with visible differences and no way to
+- Your run disagrees with a pinned verdict in case 8 and you cannot
+  explain why.
+- A page comes back `ok` with visible differences and no way to
   detect them with per-pixel attribution. Report the page and the
   difference; do not loosen the check.
 - An import takes more than 30 seconds, or the proof is flaky (fails more
@@ -489,6 +620,14 @@ no SKIP line.
 
 ## Maintenance notes
 
+- **What to expect.** A loss that moves layout gets the page refused, by
+  design. On the fixtures, 2 of 17 non-subset pages are exact, 4 import
+  with losses and 11 are refused. If agents find that too strict in use,
+  the fix is to convert more constructs, not to loosen the comparison.
+- **A known converter bug.** `parseShadow` in
+  `lib/canvas/design-effects.ts:11` mangles a computed `box-shadow` that
+  starts with a colour, so multi-layer shadows vanish. Worth its own small
+  plan; this plan only makes the result visible in a refusal's regions.
 - **What this is.** A converter for pages written to ten rules, with a
   measuring step that refuses to call a wrong result a success. It is not
   an HTML importer for arbitrary pages. Say so wherever it is described.

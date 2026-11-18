@@ -639,7 +639,7 @@ async function runImport(
   const originalBoxes: Record<string, LossBox> = {};
   for (const [id, box] of Object.entries(boxes)) originalBoxes[id] = { x: box.x, y: box.y, width: box.w, height: box.h };
   const agreement = boxAgreement(tree, originalBoxes, rendered, new Set(stats.richTextNodes));
-  const explainers = explainingBoxes(rootLosses, tree);
+  const explainers = explainingBoxes(rootLosses);
   const [pa, pb] = await Promise.all([pixels(originalPng), pixels(rerenderPng)]);
   const unexplained = unexplainedPixels(pa, pb, explainers, PIXEL_TOLERANCE);
   const differingAtExact = differingPixels(pa, pb, EXACT_TOLERANCE);
@@ -661,7 +661,7 @@ async function runImport(
   if (fidelity === "refuse") {
     const regions = refusalRegions(pa, pb, explainers, unexplained, agreement.misses, originalBoxes, rootBox ? { x: rootBox.x, y: rootBox.y } : { x: 0, y: 0 });
     const unexplainedRegions = regions.map((box) => ({ box, element: deepestCovering(tree, originalBoxes, rootBox, box) }));
-    return refusal(mismatchReason(rootLosses, tree), rootLosses, { check: checkResult, unexplainedRegions });
+    return refusal(mismatchReason(rootLosses), rootLosses, { check: checkResult, unexplainedRegions });
   }
   return {
     ok: true,
@@ -679,13 +679,34 @@ async function runImport(
  * The refusal reason after comparing. Layout losses explain no pixels, so when any is present the
  * reason names them: they are what the agent has to rewrite.
  */
-export function mismatchReason(losses: TrackedLoss[], tree: DesignNode): string {
-  const where = (loss: TrackedLoss) => (loss.element.startsWith("<") ? loss.element.split(/[\s>]/)[0] + ">" : loss.element.slice(0, 40));
+export function mismatchReason(losses: TrackedLoss[]): string {
+  // Converter losses name an element of the page; a validator rewrite names its node by id only.
+  const where = (loss: TrackedLoss) =>
+    loss.kind === "validator-rewrite" ? `node ${loss.node ?? "?"}` : loss.element.startsWith("<") ? loss.element.split(/[\s>]/)[0] + ">" : loss.element.slice(0, 40);
   const what = (loss: TrackedLoss) => (loss.kind === "validator-rewrite" ? `${loss.key} rewrite` : loss.kind);
-  const layout = [...new Set(losses.filter((loss) => isLayoutLoss(loss, tree)).map((loss) => `${what(loss)} on ${where(loss)}`))];
+  const layout = [...new Set(losses.filter(isLayoutLoss).map((loss) => `${what(loss)} on ${where(loss)} (${layoutAdvice(loss)})`))];
   if (layout.length === 0) return MISMATCH_REASON;
   const named = layout.length > 3 ? `${layout.slice(0, 3).join(", ")} and ${layout.length - 3} more` : layout.join(", ");
-  return `${MISMATCH_REASON}; layout features the canvas cannot reproduce: ${named}; rewrite them with fixed sizes or gap`;
+  return `${MISMATCH_REASON}; layout features the canvas cannot reproduce: ${named}`;
+}
+
+/** How to rewrite one layout feature so it converts. */
+function layoutAdvice(loss: TrackedLoss): string {
+  if (loss.kind === "flex-grow" || loss.kind === "auto-margin") return "use fixed sizes or gap";
+  if (loss.kind === "list-marker") return "remove the markers or draw them as text";
+  switch (loss.key) {
+    case "gridTemplate":
+    case "gridTemplateRows":
+      return "use px, fr or % tracks";
+    case "display":
+      return "use display flex or grid";
+    case "gap":
+      return "use one or two gap lengths in px";
+    case "position":
+      return "use relative or absolute positioning, or none";
+    default:
+      return "use plain px or % values";
+  }
 }
 
 /**

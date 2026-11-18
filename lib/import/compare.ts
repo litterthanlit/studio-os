@@ -216,37 +216,23 @@ const LAYOUT_STYLE_KEYS = new Set([
   "width", "height", "minWidth", "minHeight", "maxWidth", "padding", "position", "x", "y",
 ]);
 
-/** True for a loss that changes layout on a container: it explains only what actually moved. */
-export function isLayoutLoss(loss: TrackedLoss, tree: DesignNode): boolean {
-  if (!loss.node) return false;
+/**
+ * True for a layout loss: flex-grow, auto-margin, list markers, or a validator rewrite of a layout
+ * key. Layout losses explain no pixels. Decided from the kind (and, for a validator rewrite, the
+ * key) alone, so a layout loss whose node has left the tree still explains nothing.
+ */
+export function isLayoutLoss(loss: Pick<TrackedLoss, "kind" | "key">): boolean {
   if (loss.kind === "flex-grow" || loss.kind === "auto-margin" || loss.kind === "list-marker") return true;
-  if (loss.kind !== "validator-rewrite" || !loss.key || !LAYOUT_STYLE_KEYS.has(loss.key)) return false;
-  let container = false;
-  const visit = (node: DesignNode) => {
-    if (node.id === loss.node) container = node.type === "frame";
-    for (const child of node.children ?? []) visit(child);
-  };
-  visit(tree);
-  return container;
+  return loss.kind === "validator-rewrite" && Boolean(loss.key) && LAYOUT_STYLE_KEYS.has(loss.key!);
 }
-
-const findNode = (tree: DesignNode, id: string | undefined): DesignNode | undefined => {
-  if (!id) return undefined;
-  if (tree.id === id) return tree;
-  for (const child of tree.children ?? []) {
-    const found = findNode(child, id);
-    if (found) return found;
-  }
-  return undefined;
-};
 
 /**
  * The boxes the losses explain pixels in: each loss's own box, except layout losses
  * (`isLayoutLoss`), which explain no pixels at all. A layout loss is still listed; a page whose
  * difference only a layout loss could account for is refused, and the refusal names it.
  */
-export function explainingBoxes(losses: TrackedLoss[], tree: DesignNode): Array<Pick<ImportLoss, "box">> {
-  return losses.filter((loss) => !(findNode(tree, loss.node) && isLayoutLoss(loss, tree))).map((loss) => ({ box: loss.box }));
+export function explainingBoxes(losses: TrackedLoss[]): Array<Pick<ImportLoss, "box">> {
+  return losses.filter((loss) => !isLayoutLoss(loss)).map((loss) => ({ box: loss.box }));
 }
 
 export type ImportVerdict = "exact" | "with-losses" | "refuse";

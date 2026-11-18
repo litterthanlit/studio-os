@@ -37,6 +37,7 @@ import {
 import {
   MISMATCH_REASON,
   TAILWIND_CDN_REASON,
+  mismatchReason,
   importHtml,
   validateImportedTree,
   validatorRewrites,
@@ -98,11 +99,13 @@ function checkUnexplainedPixels() {
   paint(before, 30, 30, 10, 10, 0);
   const after = solid(200, 200);
   paint(after, 30, 80, 10, 10, 0); // the same content, 50 px down
-  assert.equal(unexplainedPixels(before, after, explainingBoxes([grow], tree)).count, 200, "a moved node with identical content under a flex-grow loss explains nothing");
+  assert.equal(unexplainedPixels(before, after, explainingBoxes([grow])).count, 200, "a moved node with identical content under a flex-grow loss explains nothing");
   const rewrite = { ...grow, kind: "validator-rewrite", key: "gridTemplate" };
-  assert.deepEqual(explainingBoxes([rewrite], tree), [], "a layout rewrite explains no area");
-  assert.deepEqual(explainingBoxes([{ ...grow, kind: "one-sided-border" }], tree), [{ box: grow.box }], "other losses explain their own box");
-  assert.deepEqual(explainingBoxes([{ ...rewrite, key: "shadow" }], tree), [{ box: grow.box }], "a validator-rewrite of a non-layout key explains its own box");
+  assert.deepEqual(explainingBoxes([rewrite]), [], "a layout rewrite explains no area");
+  assert.deepEqual(explainingBoxes([{ ...grow, node: "gone" }]), [], "a layout loss whose node left the tree still explains nothing");
+  assert.match(mismatchReason([{ ...grow, element: '<ul> "a b"', kind: "list-marker" }, rewrite]), /list-marker on <ul> \(remove the markers or draw them as text\), gridTemplate rewrite on node grow \(use px, fr or % tracks\)$/, "each layout feature gets its own advice, a rewrite named by node id");
+  assert.deepEqual(explainingBoxes([{ ...grow, kind: "one-sided-border" }]), [{ box: grow.box }], "other losses explain their own box");
+  assert.deepEqual(explainingBoxes([{ ...rewrite, key: "shadow" }]), [{ box: grow.box }], "a validator-rewrite of a non-layout key explains its own box");
   log("1. unexplainedPixels: a difference in a loss box is explained; 40 px away, with a null box, or across the page from one corner loss, it is not; pixels outside the overlap differ; a layout loss explains no pixels, not even a node it moved with identical content");
 }
 
@@ -453,9 +456,9 @@ function checkNamedLosses(runs: Map<string, Run>) {
   assert.ok(!losses("w1-idle-grow").some((loss) => loss.kind === "flex-grow"), "w1-idle-grow: flex-grow that grows nothing is not a loss");
   assert.ok(losses("w2-real-grow").some((loss) => loss.kind === "flex-grow" && /px taller/.test(loss.detail)), "w2-real-grow: a flex-grow that grows the panel is a loss");
   const stretched = runs.get("w2-real-grow")!.result;
-  assert.ok(!stretched.ok && /layout features the canvas cannot reproduce: flex-grow on <div>; rewrite them with fixed sizes or gap$/.test(stretched.reason), "w2-real-grow: the refusal names the layout feature to rewrite");
+  assert.ok(!stretched.ok && /layout features the canvas cannot reproduce: flex-grow on <div> \(use fixed sizes or gap\)$/.test(stretched.reason), "w2-real-grow: the refusal names the layout feature to rewrite");
   const footerResult = runs.get("r-footer")!.result;
-  assert.ok(!footerResult.ok && /gridTemplate rewrite on/.test(footerResult.reason), "r-footer: the refusal names the grid template rewrite");
+  assert.ok(!footerResult.ok && /gridTemplate rewrite on node frame-\d+ \(use px, fr or % tracks\)/.test(footerResult.reason) && !footerResult.reason.includes('"div"'), "r-footer: the refusal names the grid template rewrite");
   const shadow = runs.get("w3-real-grow-shadow")!.result;
   assert.ok(!shadow.ok && shadow.losses.some((loss) => loss.kind === "flex-grow"), "w3-real-grow-shadow: the grow loss does not explain the dropped shadow inside the grown panel");
   const hint = runs.get("n1-shadow-hint")!.result;

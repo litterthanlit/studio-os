@@ -68,7 +68,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "a valid harnessedTree is required" }, { status: 400 });
   }
   // The raw arm comes only from parseJudgeInput: rawHtml as given, or rawTree after
-  // validateAndNormalizeDesignTree and sanitizeTreeStyles. body.rawTree is never rendered or stored.
+  // validateAndNormalizeDesignTree and sanitizeTreeStyles. The caller's rawTree is never rendered or stored.
   const rawArm = input.raw;
   const width = body.breakpoint === "mobile" ? 375 : 1440;
   const references = input.references.map((url, index) => ({ url, label: `Reference ${index + 1}` }));

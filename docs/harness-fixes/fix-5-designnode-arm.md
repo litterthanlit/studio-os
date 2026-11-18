@@ -9,7 +9,9 @@ Benchmark v2 compares the harness (engine pipeline → DesignNode) with raw Sonn
 - **no harness:** no intent brief, taste compile, directives, knobs, archetype grammar, tokens, or verify step;
 - **only what rendering needs:** the tree is validated (the format's own normalization) and its `photo:` intents are resolved, so it renders like a harnessed tree.
 
-`/api/benchmark/judge` takes `rawTree` with `pairing: "raw-designnode"`. It renders the tree, judges it pairwise and files it for labeling as `<set>:<case>:designnode`, with `bSource: "raw-designnode"`.
+`/api/benchmark/judge` takes `rawTree` with `pairing: "raw-designnode"`. It renders the tree, judges it pairwise and files it for labeling as `<set>:<case>:<runId>.<nonce>:designnode`, with `bSource: "raw-designnode"`.
+
+Both routes sit behind main's benchmark gate (`STUDIO_OS_BENCHMARK_ROUTES=true` and an admin; `lib/benchmark/route-gate.ts`). The raw route takes `mode` `"html"` (default) or `"designnode"` and answers anything else with 400; both modes get the same prompt and reference caps. The judge route checks the raw arm in `parseJudgeInput` (`lib/benchmark/judge-input.ts`): `pairing` is `"raw-html"` (default) or `"raw-designnode"`, with exactly its own field (`rawHtml` or `rawTree`); `rawTree` must be a plain JSON object of at most 512 KB, and it is rendered and stored only after `validateAndNormalizeDesignTree` and `sanitizeTreeStyles` (`prepareCallerTree`).
 
 ## The runner
 
@@ -27,7 +29,9 @@ How to read the two pairings together:
 
 `proof:benchmark-v2` checks:
 - the raw-DesignNode prompt shares the harness's schema prefix and contains none of the harness-only sections (directives, knobs, grammar, intent profile, tokens, bans, examples);
-- the raw route calls no brief, taste or verify code.
+- the raw route calls no brief, taste or verify code;
+- a cut-off raw answer keeps its complete sections, as the harness does;
+- the raw route's `mode` and the judge's raw arm (pairing, `rawHtml` or `rawTree`, size cap) are checked, and a hostile `rawTree` (a `script` node, a `javascript:` href, a `url(http://127.0.0.1/x)` style) comes out harmless. `security:regression` asserts the same on the route sources.
 
 The `--dry-run` report path renders both pairings.
 

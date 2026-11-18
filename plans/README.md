@@ -87,11 +87,14 @@ order:
 
 The export fixes 024 and 025 still matter and no longer come first.
 
-State of the older pull requests on 2026-11-17: #35, #39, #40, #41, #42,
-#46 (plan 004) and #47 (plan 005) are merged. #36 is open and should be
-split before merging (its benchmark routes are open to any signed-in user
-and its `SESSION.md` rewrite is out of date). #43 contains #36 and waits
-for it. Plans written before these merges quote line numbers from older
+State of the older pull requests on 2026-11-18: every pull request from
+#35 to #52 is merged except three. #43 (the third benchmark arm) is
+updated, reviewed and waiting for the owner to merge. #50 (the HTML
+import spike) should have its write-up narrowed first. #37 is an old
+Cursor draft, like #5, #20, #21, #24, #25 and #27; none of those has
+been reviewed against today's `main`. The benchmark
+routes are off unless `STUDIO_OS_BENCHMARK_ROUTES` is `true`, and admin
+only. Plans written before these merges quote line numbers from older
 commits: run each plan's drift check, and expect line shifts in
 `lib/agent/mcp-tool-registry.ts`, `lib/agent/agent-api-auth.ts`,
 `lib/render/render.ts` and every `app/api/agent/*` route (authentication
@@ -290,6 +293,8 @@ a plan by its id.
 | B-20 | After plan 003, when the designer and an agent both changed any component master, the agent's whole top-level `components` array is taken. No conflict is reported and nothing is backed up, so a committed master edit can disappear without a notice. Plan 003 specifies this; plan 021 does not cover masters | S to M | `lib/canvas/canvas-merge.ts` (`mergeCanvasStates`, the `components` rule) |
 | B-21 | A draft cached at revision N is discarded on load when Convex is already at N+1, for example when the tab closed before its last save landed. The load adopts the remote, and the cache does not hold the base needed to merge. Fixing it means storing the last synced state next to the draft | M | `lib/canvas/canvas-convex-sync.ts` (reconcile, the adopt-remote rule), `lib/project-store.ts` |
 | B-22 | If this browser still holds the Convex id of a project the signed-in user cannot write, the seed save on load fails and the existing 1.5 s retry repeats without end and without any edit. Read from the code; not reproduced | S | `lib/canvas/canvas-context.tsx` (`flushConvexSave` retry, seed on load) |
+| B-23 | The hand-labeling queue stores both screenshots inside each pair (about 196 KB per pair once encoded), and `evals.nextPair` loads up to 500 whole pairs. Since pull request #36 every judged pair gets its own id, so pairs pile up; after about 80 pairs in one set (about six full 14-case benchmark runs) the query passes Convex's read limit and the queue stops loading for every admin. Move the images to Convex file storage, or to a separate table read only for the pair being shown. Sizes estimated from the committed results; not reproduced against Convex | M | `convex/evals.ts:54-56` (`nextPair`, `agreementData`), `app/api/benchmark/judge/route.ts` |
+| B-24 | A design handed to `/api/benchmark/judge` that is nested about 1,500 levels or deeper makes the route answer 500, not 400: the size check, the clone and the validator each overflow the stack. Admin-only and after the rate limit, so low risk. Check depth (64 is plenty) before anything else in `parseCallerTree`. Reproduced by the review of pull request #43 | S | `lib/benchmark/judge-input.ts` (`parseCallerTree`) |
 | G-02 | An error in the taste retry skips the visual refine pass and marks a good run as failed | S | `lib/canvas/generate-design-core.ts:484-499`, `:578` (reported, not re-read) |
 | G-05 | Taste repair turns secondary buttons into text nodes without moving the label, so they render empty | S | `lib/canvas/design-node-taste-validator.ts:306-311` |
 | G-09 | Variants identical to the base are labelled Pushed and Restructured, and picking one is recorded as a preference | S | `lib/canvas/generate-design-core.ts:623-682` (reported) |
@@ -361,6 +366,8 @@ a plan by its id.
 | T-23 | Two things make local verification noisy. `docs/proofs/convex-canvas-limits.json` is tracked and gets a new timestamp on every proof run. ESLint scans `.claude/worktrees/`, so `npm run lint` reports hundreds of errors from the copy of the repo inside an agent worktree; CI is not affected | S | `scripts/convex-canvas-limits-proof.ts`, `eslint.config.mjs:9-17` |
 | T-24 | Four save decisions in the canvas provider are still inline, with no pure function and no proof case: the three-way choice in the save-conflict branch (its middle case is not reachable in normal operation), the rule for what the notice's OK button does, the rule that skips a save, and the re-apply after a successful save. Plan 003 extracted the others into `lib/canvas/canvas-merge.ts` | S | `lib/canvas/canvas-context.tsx` (`flushConvexSave`, the notice handlers) |
 | T-25 | CI has no browser, so the checks that need one never run there: the lockdown proof's cases 8b, 8c, 8d and 9 (requests to private addresses, the content policy, ordinary render), render parity and the font render check all print SKIP when `STUDIO_OS_DISABLE_SCREENSHOT` is `true`. `proof:all` names them, so the gap is visible, but a regression in the render lockdown would pass CI. Add a second CI job that installs Chromium (`npx playwright install --with-deps chromium`) and runs the render proofs without that variable; T-22 has to be fixed or tolerated first, or that job fails about one run in ten | S | `.github/workflows/ci.yml`, `scripts/render-lockdown-proof.ts`, `scripts/render-parity-proof.ts:201` |
+| T-28 | Three wrong changes to the benchmark routes pass both `security:regression` and `proof:benchmark-v2`: the DesignNode branch of the raw route reading uncapped references from the body, the raw route losing its 2,000-character prompt cap, and the judge route adding a caller-controlled suffix to the pair id. Assert those three lines in `scripts/security-regression-check.ts`. Found by mutation testing in the review of pull request #43 | S | `scripts/security-regression-check.ts`, `app/api/benchmark/raw/route.ts`, `app/api/benchmark/judge/route.ts` |
+| T-29 | The committed benchmark numbers for the raw DesignNode pairing (`benchmark-results/v2-2026-11-07-all/`) are void: 10 of 14 raw answers produced no tree, because of a route bug since fixed, and each was counted as a harness win. Do not quote that pairing. A rerun needs the judge account to have credits, `STUDIO_OS_BENCHMARK_ROUTES=true` on a test copy, and an admin account for the runner | S, plus model spend | `benchmark-results/v2-2026-11-07-all/report.json`, `docs/harness-fixes/fix-5-designnode-arm.md` |
 
 ### About the existing plans
 

@@ -146,6 +146,26 @@ Live runs need, on the test copy, `STUDIO_OS_BENCHMARK_ROUTES=true` (both `/api/
 
 Raw = the generation model with no harness writing one HTML page; harnessed = the engine pipeline through the editor. The independent judge compares rendered pages in both orders; ties count half. Reports land in `benchmark-results/v2-<date>/` and every pair is filed for labeling at `/admin/evals`.
 
+## HTML import (plan 030)
+
+`POST /api/agent/import-html` (MCP `import_html`) converts a page an agent wrote to the ten authoring rules (`lib/import/authoring-subset.ts`; `import_html` with `rulesOnly: true` returns them) into a DesignNode tree at 1440 px, one way. It is not an importer for arbitrary HTML. The page loads in the render browser with `lockDownPage` and the render content policy; the tree is re-rendered and compared pixel by pixel, and a difference counts as explained only inside the box of a reported loss, and layout losses (flex-grow, auto-margin, list markers, a container's validator rewrite of a layout key) explain no pixels at all: they are listed with their boxes, and a page refused while one is present is told which layout features to rewrite. Losses with no box (scripts, resource hints, a body background, fonts) explain no pixel: a page whose only losses are of that kind is `with-losses` only if it passes the `exact` test's pixel and box checks. Results: `exact` (no losses, every box within 2 px, 0 pixels over tolerance 4), `with-losses` (at most 0.2 % of pixels unexplained, 95 % of boxes), or a refusal with the losses, the comparison and up to five regions where the result differs. A finished import is HTTP 200 either way; `write: true` adds an `exact` or `with-losses` result as a desktop artboard. Tailwind from the CDN script is refused (rule 10). The HTML is never stored or logged.
+
+```bash
+npm run proof:html-import                                 # 13 cases; needs Chromium (~2.5 min)
+npm run proof:html-import -- 8 9                          # selected cases, e.g. for a negative control
+STUDIO_OS_DISABLE_SCREENSHOT=true npm run proof:html-import   # pure cases only, one SKIP line
+```
+
+The proof pins a verdict for each ordinary and realistic page in `scripts/fixtures/html-import/`; a change in a verdict fails it until the table in `scripts/html-import-proof.ts` is updated in the same commit, with the reason. On a deployment (needs a token for a project and Chromium on the server; `write` is left off, so nothing is saved):
+
+```bash
+jq -n --arg html "$(cat scripts/fixtures/html-import/subset/a-hero.html)" --arg projectId "$PROJECT_ID" '{projectId: $projectId, html: $html}' \
+  | curl -sS -X POST "$PREVIEW_URL/api/agent/import-html" -H "Authorization: Bearer $STUDIO_OS_API_TOKEN" -H "Content-Type: application/json" --data @- \
+  | jq '{ok, fidelity, reason, losses: (.losses | length), check}'
+```
+
+Expected: `"ok": true`, `"fidelity": "exact"`, 0 losses, `boxAgreement` 1, in under about 10 s (a cold start downloads Chromium first).
+
 ## CI
 
 `.github/workflows/ci.yml` runs on every pull request and on pushes to `main`:

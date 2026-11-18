@@ -29,6 +29,14 @@
 - **Depends on**: 028 (hard). 016 and 027 are done. Not on 024, 025 or 007.
 - **Category**: feature (agent platform)
 - **Planned at**: commit `d1243de` on `main`, 2026-11-18
+- **Done**: 2026-11-18. Two rules changed in review, by owner ruling:
+  (1) layout losses (`flex-grow`, `auto-margin`, `list-marker`, a
+  validator rewrite of a layout key) are reported but explain no pixels,
+  so a page whose layout shifted is refused and the reason names the
+  feature to rewrite; (2) `exact` means zero losses of any kind, and a
+  page whose only losses have no box is `with-losses` under the strict
+  test. Step 4's "a pixel in a loss's box is explained" still holds for
+  every other loss; plan 032 narrows it to the loss's own paint.
 
 ## Why this matters
 

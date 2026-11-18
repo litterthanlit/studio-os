@@ -58,7 +58,8 @@ Everything else, including the M3 to M6 order and the signature moments, is unch
 Generating a screen is table stakes:
 - **Framer 3.0** has Agents, Branching and External Agents.
 - **MagicPath 2.0** has a multiplayer multi-agent canvas, repo sync with Claude Code/Codex/Cursor, and live-site capture.
-- **Wonder** (Aquila Labs, the Superflex team) puts a design agent on a canvas where every element is React + Tailwind, and gives Claude Code, Cursor and Codex read/write access to it over an MCP server.
+- **Wonder** (wonder.design) puts your own coding agent and your real repo's components on one canvas, and opens a draft PR from what you design.
+- **Gui** (usegui.com) lets you select an element in your running app and tell your coding agent what to change, then has the agent screenshot its work at four viewports.
 - **Paper** has 24 bidirectional MCP tools.
 - **pen.dev** keeps design files in the repo, with MCP.
 - **Figma** has `use_figma`, which writes to the canvas with a team's components.
@@ -101,22 +102,23 @@ What nobody owns is this: **knowing what every state of your product should look
 
 Public information as of September 2026. "—" means not found publicly, not proven absent. Re-verify before any marketing claim.
 
-| Capability | Framer | Paper | MagicPath | Wonder | Taste / Taste Labs | pen.dev | Figma | Studio OS target |
-|---|---|---|---|---|---|---|---|---|
-| AI generation on canvas | Agents | via MCP agents | multi-agent | design agent | — | via agents | `use_figma` | M1 (pipeline + Live Build) |
-| Agents read/write design | CLI | 24 MCP tools | repo sync | MCP read/write | profile via MCP | MCP | MCP | M5 (typed, visual, long-running) |
-| Personal taste learning | — | — | — | — | swipes/ratings | — | — | M1, learned from in-canvas actions with scope |
-| Visible reference understanding | — | — | canvas as context | — | profile extraction | — | — | M1 X-ray + roles + conflicts |
-| Design every app state | — | — | — | — | — | — | — | M3 Stress Test + App Model |
-| Capture the real app | — | — | page capture | — | brand from URL | — | code → canvas | M4 route × state × viewport |
-| Verify implementation vs intent | — | — | — | — | brand verification | — | — | M5 per state, pre-merge |
-| Guard every PR | — | — | — | — | — | — | — | M5 Atlas check |
+| Capability | Framer | Paper | MagicPath | Wonder | Gui | Taste / Taste Labs | pen.dev | Figma | Studio OS target |
+|---|---|---|---|---|---|---|---|---|---|
+| AI generation on canvas | Agents | via MCP agents | multi-agent | your agent, on the canvas | your agent, on the running app | — | via agents | `use_figma` | M1 (pipeline + Live Build) |
+| Agents read/write design | CLI | 24 MCP tools | repo sync | MCP + repo + draft PR | edits the repo directly | profile via MCP | MCP | MCP | M5 (typed, visual, long-running) |
+| Personal taste learning | — | — | — | — | — | swipes/ratings | — | — | M1, learned from in-canvas actions with scope |
+| Visible reference understanding | — | — | canvas as context | real components from repo | reference screenshots | profile extraction | — | — | M1 X-ray + roles + conflicts |
+| Design every app state | — | — | — | — | — | — | — | — | M3 Stress Test + App Model |
+| Capture the real app | — | — | page capture | live app preview | works on the running app | brand from URL | — | code → canvas | M4 route × state × viewport |
+| Verify implementation vs intent | — | — | — | — | agent screenshots at 4 viewports | brand verification | — | — | M5 per state, pre-merge |
+| Guard every PR | — | — | — | — | — | — | — | — | M5 Atlas check |
 
-**MagicPath and Wonder (re-checked 2026-11-18).** Both are agent-first canvases whose output is code, which is the step plan 026 and `plans/README.md` say the market is removing. Neither shows taste learning, state coverage or verification in public material.
+**MagicPath, Wonder and Gui (checked 2026-11-18).** All three put a coding agent on a surface where the output is code, which is the step plan 026 and `plans/README.md` say the market is removing. None shows taste learning or state coverage in public material; Gui has the only verification, a self-check.
 
 - **MagicPath 2.0** (Pietro Schirano; launched May 2026). One prompt creates a design system first, then several agents build screens on it in parallel on a multiplayer canvas. It syncs both ways with a repo for Claude Code, Codex and Cursor, and exports React + TypeScript + Tailwind. A Chrome extension captures a live page into an editable design, and it imports from Figma. Credits are priced by agent effort (Pro from $21/mo).
-- **Wonder** (Aquila Labs, who built the Figma-to-code tool Superflex; public alpha since April 2026). Pitched as "an AI agent harness and playground for design and code". A design agent edits a canvas where every element is real React + Tailwind code, and its MCP server lets Cursor, Claude Code, Codex and others read and write that canvas. It also does image generation and shaders. Dev View (Nov 2026) runs many Claude Code and Codex agents in parallel. Credit plans run $20 to $200/mo.
-- **Where Studio OS sits.** These are the canvases agents work in, and we are not building a fourth one. Studio OS is the taste and verification layer above them: it says what each state should look like (from references and edits) and checks what the agent shipped. Wonder's MCP canvas and MagicPath's repo sync are integration targets for `DesignChange` and the Atlas check, not features to match. Watch for either adding brand learning or design QA; that would put them on our ground.
+- **Wonder** (wonder.design, Aquila Labs; relaunched 2026-10-27 as "the new Wonder"). "Where you and your agents design and code on the same canvas." You bring your own agent (Claude Code now; Codex, Cursor and OpenCode listed), connect a GitHub repo, and Wonder puts your real components, tokens and views on the canvas next to a live preview of the app. It also takes Figma pastes and connects to agents over MCP. Comments ask the agent to make a change, and it opens a draft PR after approval. Dev View (2026-11-09) adds files, terminals and PRs beside the chat. It is a Mac and Windows desktop app with no AI credits, because the agent runs on your own subscription. Before the relaunch it was a credit-priced design agent on a canvas (public alpha, April 2026).
+- **Gui** (usegui.com, by WIP; alpha, free, open source under Apache 2.0). "Design on your real app. Tell your AI coding agent what to change." It is a Mac app that loads your dev server (React with Vite or Next.js, or Astro). You select an element, type or narrate a change, and your agent (Claude Code, Codex, Cursor, Amp, Gemini CLI or any ACP agent) edits the source. The agent then checks its work with screenshots at desktop, laptop, tablet and phone sizes plus console and build errors. A canvas holds versions as frames, and screenshots of other sites can serve as references ("make it feel like linear.app"). Gui ships no model and has no MCP.
+- **Where Studio OS sits.** These are the surfaces agents design on, and we are not building another one. Studio OS is the taste and verification layer above them: it says what each state should look like (from references and edits) and checks what the agent shipped, per state and before merge. Wonder's MCP canvas, MagicPath's repo sync and Gui's agent loop are integration targets for `DesignChange` and the Atlas check, not features to match. Gui's screenshot self-check is the closest thing to our verification, but it checks that the page renders, not that it matches intent or taste. Watch for any of them adding brand learning or intent-aware design QA, which would put them on our ground.
 
 ### 1.6 New surfaces and one design-system amendment (need approval)
 

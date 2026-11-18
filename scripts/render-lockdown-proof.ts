@@ -5,10 +5,15 @@
  * Pure cases 1 to 8a (always run): URL scheme allowlists, class tokens, private-address
  * checks, exporter escaping, the style filter on agent-written trees, and content policy
  * insertion.
- * Chromium cases 8b, 8c, 8d and 9: the server browser runs no page script and makes no
- * request to a loopback server, and an ordinary tree still renders with boxes and font
- * checks. They fail the proof when no browser is found. Only an explicit
- * STUDIO_OS_DISABLE_SCREENSHOT=true (CI, which has no Chromium) skips them, with a SKIP line.
+ * Case 8g (always runs): the server-side fetch the render browser depends on.
+ * Chromium cases 8b to 8f, 8h, 8i and 9: the server browser runs no page script and opens no
+ * connection to a loopback server, not even for loads the request filter never sees
+ * (prerender, preconnect, meta refresh, frames); allowed files are fetched by the server and
+ * handed over, redirects included; per-page fetch limits hold; and an ordinary tree still
+ * renders with its fonts and a public image loaded. They fail the proof when no browser is
+ * found. Only an explicit STUDIO_OS_DISABLE_SCREENSHOT=true (CI, which has no Chromium)
+ * skips them, with a SKIP line. Case 9 also prints SKIP for its font and image checks when
+ * the font and image hosts are unreachable from this machine.
  *
  * Run: npm run proof:render-lockdown
  */
@@ -26,6 +31,10 @@ import { walkDesignTree } from "../lib/canvas/design-node";
 import { safeClassToken, safeImageSrc, safeLinkHref } from "../lib/security/safe-url";
 import { isPrivateAddress, isPublicHttpsUrl, type AddressLookup } from "../lib/security/public-address";
 import { buildRenderDocument, renderCspMetaTag, renderDesignTree, renderDocument, withRenderCsp } from "../lib/render/render";
+import { launchRenderBrowser, lockDownPage, type RenderNetworkPolicy } from "../lib/render/browser";
+import { fetchPublicResource } from "../lib/render/public-fetch";
+import sharp from "sharp";
+import type { Page } from "puppeteer-core";
 
 function log(message: string) {
   console.log(`[proof:render-lockdown] ${message}`);
@@ -342,6 +351,7 @@ async function checkBrowserLockdown() {
     const rendered = await renderDocument({ html, fontFamilies: [] });
     await settle();
     assert.equal(requests, 0, `the loopback server received no request (got ${paths.join(", ")})`);
+    assert.equal(connections, 0, "the loopback server received no TCP connection");
     assert.ok(rendered.nodes.box, "the box was measured");
     assert.equal(rendered.nodes.box.box.width, 200, "inline script did not run");
     assert.match(rendered.png, /^data:image\/png;base64,/);
@@ -369,6 +379,7 @@ async function checkBrowserLockdown() {
       const raw = await renderDocument({ html: rawHtml, fontFamilies: [] });
       await settle();
       assert.equal(requests, 0, `${label}: prefetch, stylesheet, image and CSS url() made no HTTP request (got ${paths.join(", ")})`);
+      assert.equal(connections, 0, `${label}: no TCP connection reached the loopback server`);
       assert.ok(raw.nodes.box, `${label}: the box was measured`);
       log(`8c. raw document ${label}: prefetch, stylesheet, <img> and CSS url() to loopback: 0 HTTP requests, ${connections} TCP connections`);
     }
@@ -391,12 +402,292 @@ async function checkBrowserLockdown() {
     assert.equal(connections, 0, `https://localhost.:PORT images opened no connection (got ${connections})`);
     assert.equal(requests, 0, "https://localhost.:PORT images made no request");
     log("8d. renderDesignTree with https://localhost.:PORT image and cover: 0 TCP connections, 0 HTTP requests");
+
+    // 8e. Loads the request filter never sees: speculative loads, meta refresh, frames.
+    // Counted at the listener, since these produce no Puppeteer request events. Every
+    // document runs before any assert, so one failure does not hide the others.
+    const named = `http://localhost:${port}`;
+    const unseen: Record<string, string> = {
+      "prerender in head": `<!DOCTYPE html><html><head><link rel="prerender" href="${loopback}/prerender-head"></head><body><div data-node-id="box">x</div></body></html>`,
+      "prerender in body": `<!DOCTYPE html><html><head></head><body><link rel="prerender" href="${loopback}/prerender-body"><div data-node-id="box">x</div></body></html>`,
+      "prerender to localhost": `<!DOCTYPE html><html><head><link rel="prerender" href="${named}/prerender-localhost"></head><body><div data-node-id="box">x</div></body></html>`,
+      "prefetch prerender": `<!DOCTYPE html><html><head><link rel="prefetch prerender" href="${loopback}/prefetch-prerender"></head><body><div data-node-id="box">x</div></body></html>`,
+      preconnect: `<!DOCTYPE html><html><head><link rel="preconnect" href="${loopback}"></head><body><div data-node-id="box">x</div></body></html>`,
+      "dns-prefetch": `<!DOCTYPE html><html><head><link rel="dns-prefetch" href="${loopback}"></head><body><div data-node-id="box">x</div></body></html>`,
+      "meta refresh": `<!DOCTYPE html><html><head><meta http-equiv="refresh" content="0;url=${loopback}/refresh"></head><body><div data-node-id="box">x</div></body></html>`,
+      iframe: `<!DOCTYPE html><html><head></head><body><iframe src="${loopback}/frame"></iframe><div data-node-id="box">x</div></body></html>`,
+      object: `<!DOCTYPE html><html><head></head><body><object data="${loopback}/obj"></object><div data-node-id="box">x</div></body></html>`,
+    };
+    const unseenResults: Array<{ label: string; http: number; tcp: number; paths: string[] }> = [];
+    for (const [label, rawHtml] of Object.entries(unseen)) {
+      reset();
+      await renderDocument({ html: rawHtml, fontFamilies: [] });
+      await new Promise((resolve) => setTimeout(resolve, 1_500));
+      unseenResults.push({ label, http: requests, tcp: connections, paths: [...paths] });
+    }
+    for (const result of unseenResults) log(`8e. ${result.label}: http=${result.http} tcp=${result.tcp}`);
+    for (const result of unseenResults) {
+      assert.equal(result.http, 0, `8e ${result.label}: no HTTP request reached the listener (got ${result.paths.join(", ")})`);
+      assert.equal(result.tcp, 0, `8e ${result.label}: no TCP connection reached the listener`);
+    }
+    log("8e. prerender (head, body, localhost, prefetch prerender), preconnect, dns-prefetch, meta refresh, iframe, object: 0 HTTP requests, 0 TCP connections");
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 }
 
+// 8f to 8i. Allowed files are fetched by the server and handed to the page.
+const PNG_1X1 = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+  "base64",
+);
+/** Every name resolves to a public address. */
+const publicLookup: AddressLookup = async () => ["93.184.216.34"];
+
+type FetchStub = (url: string, init: RequestInit) => Promise<Response>;
+
+async function withFetch<T>(stub: FetchStub, run: () => Promise<T>): Promise<T> {
+  const original = globalThis.fetch;
+  globalThis.fetch = ((input: string | URL | Request, init?: RequestInit) =>
+    stub(input instanceof Request ? input.url : String(input), init ?? {})) as typeof fetch;
+  try {
+    return await run();
+  } finally {
+    globalThis.fetch = original;
+  }
+}
+
+/** A page under `lockDownPage` with every name resolving to a public address. */
+async function withLockedPage<T>(policy: RenderNetworkPolicy, run: (page: Page) => Promise<T>): Promise<T> {
+  const browser = await launchRenderBrowser();
+  try {
+    const page = await browser.newPage();
+    await lockDownPage(page, policy, { lookup: publicLookup });
+    return await run(page);
+  } finally {
+    await browser.close().catch(() => undefined);
+  }
+}
+
+const imageWidths = (page: Page) =>
+  page.evaluate(() => Object.fromEntries([...document.images].map((img) => [img.id, img.naturalWidth])));
+
+const png = () => new Response(new Uint8Array(PNG_1X1), { status: 200, headers: { "content-type": "image/png" } });
+const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function checkRedirectToLoopback() {
+  let requests = 0;
+  let connections = 0;
+  const server = createServer((_req, res) => {
+    requests++;
+    res.writeHead(200, { "content-type": "image/png" });
+    res.end(PNG_1X1);
+  });
+  server.on("connection", () => {
+    connections++;
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const loopback = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  try {
+    const widths = await withFetch(
+      async (url) => {
+        if (url === "https://img.invalid/a.png") return new Response(null, { status: 302, headers: { location: `${loopback}/x` } });
+        if (url === "https://img.invalid/ok.png") return png();
+        return new Response(null, { status: 404 });
+      },
+      () =>
+        withLockedPage("design", async (page) => {
+          await page.setContent(`<!DOCTYPE html><img id="bounce" src="https://img.invalid/a.png"><img id="ok" src="https://img.invalid/ok.png">`, {
+            waitUntil: "networkidle0",
+            timeout: 20_000,
+          });
+          return imageWidths(page);
+        }),
+    );
+    await delay(750);
+    assert.equal(requests, 0, "a public image that redirects to loopback made no request there");
+    assert.equal(connections, 0, "a public image that redirects to loopback opened no connection there");
+    assert.equal(widths.bounce, 0, "the redirected image did not load");
+    assert.equal(widths.ok, 1, "an allowed image handed over by the server loads (naturalWidth 1)");
+    log("8f. a public image answering 302 to http://127.0.0.1:PORT: 0 HTTP requests, 0 TCP connections, not loaded; an allowed image handed over by the server loads");
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+}
+
+async function checkPublicFetch() {
+  const calls: Array<{ url: string; init: RequestInit }> = [];
+  const recording = (respond: FetchStub): FetchStub => async (url, init) => {
+    calls.push({ url, init });
+    return respond(url, init);
+  };
+  const ok = recording(async () => png());
+  const url = "https://img.invalid/a.png";
+
+  // A private address: refused, no request.
+  calls.length = 0;
+  const privateResult = await withFetch(ok, () => fetchPublicResource(url, { maxBytes: 1024, lookup: async () => ["10.0.0.1"] }));
+  assert.deepEqual(privateResult, { ok: false, reason: "refused" });
+  assert.equal(calls.length, 0, "a private address makes no request");
+
+  // A name that cannot be resolved: refused, with and without HTTPS_PROXY.
+  const unresolvable: AddressLookup = async () => {
+    throw Object.assign(new Error("ENOTFOUND"), { code: "ENOTFOUND" });
+  };
+  const savedProxy = { HTTPS_PROXY: process.env.HTTPS_PROXY, https_proxy: process.env.https_proxy };
+  try {
+    delete process.env.HTTPS_PROXY;
+    delete process.env.https_proxy;
+    calls.length = 0;
+    assert.deepEqual(await withFetch(ok, () => fetchPublicResource(url, { maxBytes: 1024, lookup: unresolvable })), { ok: false, reason: "refused" });
+    assert.equal(calls.length, 0, "an unresolvable name makes no request without HTTPS_PROXY");
+    process.env.HTTPS_PROXY = "http://proxy.invalid:3128";
+    assert.equal(await isPublicHttpsUrl(url, unresolvable), true, "control: isPublicHttpsUrl lets an unresolvable name through behind a proxy");
+    assert.deepEqual(await withFetch(ok, () => fetchPublicResource(url, { maxBytes: 1024, lookup: unresolvable })), { ok: false, reason: "refused" });
+    assert.equal(calls.length, 0, "an unresolvable name makes no request with HTTPS_PROXY set");
+  } finally {
+    for (const [key, value] of Object.entries(savedProxy)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+
+  // A redirect comes back as a redirect, absolute, after exactly one request.
+  calls.length = 0;
+  const redirected = await withFetch(
+    recording(async () => new Response(null, { status: 302, headers: { location: "/moved.png" } })),
+    () => fetchPublicResource(url, { maxBytes: 1024, lookup: publicLookup }),
+  );
+  assert.deepEqual(redirected, { ok: true, status: 302, location: "https://img.invalid/moved.png" });
+  assert.equal(calls.length, 1, "a redirect is not followed");
+
+  // Bodies past maxBytes: counted while streaming, and by content-length before reading.
+  const streamed = await withFetch(
+    async () =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            for (let i = 0; i < 3; i++) controller.enqueue(new Uint8Array(1_000));
+            controller.close();
+          },
+        }),
+      ),
+    () => fetchPublicResource(url, { maxBytes: 2_500, lookup: publicLookup }),
+  );
+  assert.deepEqual(streamed, { ok: false, reason: "too-large" }, "a streamed body over maxBytes");
+  const declared = await withFetch(
+    async () => new Response("small", { headers: { "content-length": "999999" } }),
+    () => fetchPublicResource(url, { maxBytes: 100, lookup: publicLookup }),
+  );
+  assert.deepEqual(declared, { ok: false, reason: "too-large" }, "a content-length over maxBytes");
+  const fits = await withFetch(ok, () => fetchPublicResource(url, { maxBytes: PNG_1X1.length, lookup: publicLookup }));
+  assert.ok(fits.ok && "body" in fits && fits.body.equals(PNG_1X1), "control: a body of exactly maxBytes is returned whole");
+
+  // A response that never finishes fails at the deadline.
+  const started = Date.now();
+  const stalled = await withFetch(
+    async () =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(new Uint8Array(10));
+          },
+        }),
+      ),
+    () => fetchPublicResource(url, { maxBytes: 1024, timeoutMs: 300, lookup: publicLookup }),
+  );
+  const stalledMs = Date.now() - started;
+  assert.deepEqual(stalled, { ok: false, reason: "failed" }, "a body that never ends");
+  assert.ok(stalledMs < 2_000, `the stalled body failed at the deadline (${stalledMs} ms)`);
+  const hung = await withFetch(
+    (_url, init) => new Promise<Response>((_resolve, reject) => init.signal?.addEventListener("abort", () => reject(new Error("aborted")))),
+    () => fetchPublicResource(url, { maxBytes: 1024, timeoutMs: 300, lookup: publicLookup }),
+  );
+  assert.deepEqual(hung, { ok: false, reason: "failed" }, "a request that never answers");
+
+  // Only user-agent and accept, no cache, no redirect following.
+  calls.length = 0;
+  await withFetch(ok, () => fetchPublicResource(url, { userAgent: "UA/1", accept: "image/*", maxBytes: 1024, lookup: publicLookup }));
+  assert.equal(calls.length, 1);
+  const sent = calls[0]!.init;
+  assert.deepEqual([...new Headers(sent.headers).keys()].sort(), ["accept", "user-agent"], "only user-agent and accept are sent");
+  assert.equal(new Headers(sent.headers).get("user-agent"), "UA/1");
+  assert.equal(sent.cache, "no-store");
+  assert.equal(sent.redirect, "manual");
+  log(
+    "8g. fetchPublicResource: private address and unresolvable name (with and without HTTPS_PROXY) make no request; 302 returned as a location after one request; " +
+      `streamed and declared bodies over maxBytes are too-large; a stalled body (${stalledMs} ms) and a hung request fail at the deadline; only user-agent and accept, cache no-store, redirect manual`,
+  );
+}
+
+async function checkStylesheetRedirectBase() {
+  const seen: string[] = [];
+  await withFetch(
+    async (url) => {
+      seen.push(url);
+      if (url === "https://site.invalid/style.css") return new Response(null, { status: 301, headers: { location: "https://cdn.invalid/v2/style.css" } });
+      if (url === "https://cdn.invalid/v2/style.css") return new Response(".x{background:url(img.png);width:10px;height:10px}", { headers: { "content-type": "text/css" } });
+      if (url.endsWith("/img.png")) return png();
+      return new Response(null, { status: 404 });
+    },
+    () =>
+      withLockedPage("public-assets", async (page) => {
+        await page.setContent(`<!DOCTYPE html><html><head><link rel="stylesheet" href="https://site.invalid/style.css"></head><body><div class="x"></div></body></html>`, {
+          waitUntil: "networkidle0",
+          timeout: 20_000,
+        });
+      }),
+  );
+  const at = seen.indexOf("https://cdn.invalid/v2/style.css");
+  assert.ok(at > 0, `the stylesheet redirect was followed by the browser (saw ${seen.join(", ")})`);
+  assert.equal(seen[at + 1], "https://cdn.invalid/v2/img.png", `url(img.png) resolved against the redirected stylesheet (saw ${seen.join(", ")})`);
+  assert.ok(!seen.includes("https://site.invalid/img.png"), "url(img.png) did not resolve against the first address");
+  log(`8h. stylesheet 301 to https://cdn.invalid/v2/style.css: its url(img.png) is fetched as https://cdn.invalid/v2/img.png (${seen.join(" -> ")})`);
+}
+
+async function checkFetchBudgets() {
+  // 12 slow images: never more than 6 fetches at once, and all of them load.
+  let current = 0;
+  let peak = 0;
+  const slowWidths = await withFetch(
+    async () => {
+      current++;
+      peak = Math.max(peak, current);
+      await delay(150);
+      current--;
+      return png();
+    },
+    () =>
+      withLockedPage("design", async (page) => {
+        const images = Array.from({ length: 12 }, (_, i) => `<img id="i${i}" src="https://img.invalid/slow-${i}.png">`).join("");
+        await page.setContent(`<!DOCTYPE html>${images}`, { waitUntil: "networkidle0", timeout: 20_000 });
+        return imageWidths(page);
+      }),
+  );
+  assert.ok(peak <= 6, `at most 6 fetches in flight (peak ${peak})`);
+  assert.ok(peak > 1, `fetches run in parallel (peak ${peak})`);
+  assert.equal(Object.values(slowWidths).filter((width) => width > 0).length, 12, "all 12 images loaded");
+
+  // Six 7.5 MB images (45 MB) against a 40 MB page budget.
+  const big = Buffer.concat([PNG_1X1, Buffer.alloc(7.5 * 1024 * 1024 - PNG_1X1.length)]);
+  const bigWidths = await withFetch(
+    async () => new Response(new Uint8Array(big), { headers: { "content-type": "image/png" } }),
+    () =>
+      withLockedPage("design", async (page) => {
+        const images = Array.from({ length: 6 }, (_, i) => `<img id="b${i}" src="https://img.invalid/big-${i}.png">`).join("");
+        await page.setContent(`<!DOCTYPE html>${images}`, { waitUntil: "networkidle0", timeout: 20_000 });
+        return imageWidths(page);
+      }),
+  );
+  const loaded = Object.values(bigWidths).filter((width) => width > 0).length;
+  assert.ok(loaded * 7.5 <= 40, `no more than 40 MB of images loaded (${loaded} of 6)`);
+  assert.equal(loaded, 5, `the images within the budget loaded and the one past it did not (${loaded} of 6)`);
+  log(`8i. budgets: 12 slow images, peak ${peak} fetches in flight (limit 6), all loaded; six 7.5 MB images, ${loaded} loaded within the 40 MB page budget`);
+}
+
 // 9. An ordinary tree still renders
+/** A small, colourful PNG on a public host (48 x 48). */
+const PROBE_IMAGE = "https://www.gstatic.com/images/branding/product/1x/googleg_48dp.png";
 const PROBE_TREE: DesignNode = {
   id: "probe-root",
   type: "frame",
@@ -417,8 +708,26 @@ const PROBE_TREE: DesignNode = {
       style: { fontFamily: "Geist", fontSize: 16, foreground: "#6B6B6B" },
       content: { text: "Server-side Chromium is rendering this tree." },
     },
+    {
+      id: "probe-image",
+      type: "image",
+      name: "Public image",
+      style: { width: 48, height: 48 },
+      content: { src: PROBE_IMAGE, alt: "Google logo" },
+    },
   ],
 };
+
+/** Reachable from Node, the way the server now fetches a design's files. */
+async function reachable(url: string): Promise<boolean> {
+  try {
+    const res = await fetch(url, { signal: AbortSignal.timeout(10_000) });
+    await res.arrayBuffer();
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
 
 async function checkOrdinaryRender() {
   const result = await renderDesignTree(PROBE_TREE, { width: 1440, height: 400 });
@@ -430,7 +739,34 @@ async function checkOrdinaryRender() {
   for (const family of families) {
     assert.ok(result.fonts.some((check) => check.family === family), `font check for ${family}`);
   }
-  log(`9. renderDesignTree: boxes for every node; font checks ${result.fonts.map((f) => `${f.family}=${f.loaded}`).join(", ")}`);
+  const fontsLine = result.fonts.map((f) => `${f.family}=${f.loaded}`).join(", ");
+  if (!(await reachable("https://fonts.googleapis.com/css2?family=Geist")) || !(await reachable(PROBE_IMAGE))) {
+    log(`9. renderDesignTree: boxes for every node; font checks ${fontsLine}`);
+    console.log("[proof:render-lockdown] SKIP case 9 font and image loads (font or image host unreachable from this machine)");
+    return;
+  }
+  assert.ok(result.fonts.every((font) => font.loaded), `every font loaded (${fontsLine})`);
+
+  // The image's box holds the image's pixels, not the white page behind it.
+  const box = result.nodes["probe-image"]!.box;
+  const scale = result.viewport.deviceScaleFactor;
+  const region = {
+    left: Math.round(box.x * scale),
+    top: Math.round(box.y * scale),
+    width: Math.round(box.width * scale),
+    height: Math.round(box.height * scale),
+  };
+  const pngBytes = Buffer.from(result.png.replace(/^data:image\/png;base64,/, ""), "base64");
+  // stats() would describe the whole input, not the extracted region: read the region's pixels.
+  const { data, info } = await sharp(pngBytes).extract(region).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+  let coloured = 0;
+  for (let i = 0; i < data.length; i += info.channels) {
+    const [r, g, b] = [data[i]!, data[i + 1]!, data[i + 2]!];
+    if (Math.max(r, g, b) - Math.min(r, g, b) > 60) coloured++;
+  }
+  // The page around the box is white and grey text; only the logo is coloured.
+  assert.ok(coloured > 100, `the public image rendered into its box (${coloured} coloured pixels)`);
+  log(`9. renderDesignTree: boxes for every node; every font loaded (${fontsLine}); the public image rendered (${coloured} coloured pixels in its box)`);
 }
 
 async function main() {
@@ -442,12 +778,16 @@ async function main() {
   checkExporter();
   checkAgentTrees();
   checkCspInsertion();
+  await checkPublicFetch();
 
   if (process.env.STUDIO_OS_DISABLE_SCREENSHOT === "true") {
-    console.log("[proof:render-lockdown] SKIP browser cases 8b, 8c, 8d and 9 (STUDIO_OS_DISABLE_SCREENSHOT=true)");
+    console.log("[proof:render-lockdown] SKIP browser cases 8b to 8f, 8h, 8i and 9 (STUDIO_OS_DISABLE_SCREENSHOT=true)");
   } else {
     ensureChromium();
     await checkBrowserLockdown();
+    await checkRedirectToLoopback();
+    await checkStylesheetRedirectBase();
+    await checkFetchBudgets();
     await checkOrdinaryRender();
   }
 

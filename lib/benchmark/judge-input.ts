@@ -16,10 +16,15 @@ export type JudgeInput = {
   prompt: string;
   references: string[];
   raw: JudgeRawArm;
+  /** The caller's harnessedTree after the same checks and preparation as rawTree. */
+  harnessedTree: DesignNode;
 };
 
-/** Largest accepted `rawTree`, measured as its JSON in UTF-8 bytes. */
-export const RAW_TREE_MAX_BYTES = 512 * 1024;
+/**
+ * Largest accepted caller tree (`rawTree`, `harnessedTree`), measured as its JSON in UTF-8 bytes.
+ * The largest committed benchmark tree is about 28 KB.
+ */
+export const CALLER_TREE_MAX_BYTES = 512 * 1024;
 
 /**
  * The judge route's inputs, capped and typed as the raw route does: slugs for set, caseId,
@@ -28,7 +33,8 @@ export const RAW_TREE_MAX_BYTES = 512 * 1024;
  *
  * The raw arm: `pairing` is "raw-html" (the default) or "raw-designnode". "raw-html" needs a
  * non-empty `rawHtml` and no `rawTree`; "raw-designnode" needs a `rawTree` and no `rawHtml`. The
- * tree must be a plain object of at most RAW_TREE_MAX_BYTES and pass `prepareCallerTree`.
+ * tree must be a plain object of at most CALLER_TREE_MAX_BYTES and pass `prepareCallerTree`.
+ * `harnessedTree` takes the same three checks; the route renders and stores only the prepared trees.
  */
 export function parseJudgeInput(body: unknown): { ok: true; input: JudgeInput } | { ok: false; error: string } {
   const record = (body && typeof body === "object" ? body : {}) as Record<string, unknown>;
@@ -47,7 +53,9 @@ export function parseJudgeInput(body: unknown): { ok: true; input: JudgeInput } 
   const references = ((record.references as unknown[] | undefined) ?? []).filter(isHttpsUrl).slice(0, 6);
   const raw = parseRawArm(record);
   if (!raw.ok) return raw;
-  return { ok: true, input: { set, caseId, runId, category, prompt, references, raw: raw.arm } };
+  const harnessed = parseCallerTree(record.harnessedTree, "harnessedTree");
+  if (!harnessed.ok) return harnessed;
+  return { ok: true, input: { set, caseId, runId, category, prompt, references, raw: raw.arm, harnessedTree: harnessed.tree } };
 }
 
 function parseRawArm(record: Record<string, unknown>): { ok: true; arm: JudgeRawArm } | { ok: false; error: string } {
@@ -64,13 +72,20 @@ function parseRawArm(record: Record<string, unknown>): { ok: true; arm: JudgeRaw
     return { ok: true, arm: { pairing, html: record.rawHtml } };
   }
   if (hasHtml || !hasTree) return { ok: false, error: 'pairing "raw-designnode" takes a rawTree and no rawHtml' };
-  if (!isPlainObject(record.rawTree)) return { ok: false, error: "rawTree must be a JSON object" };
-  if (new TextEncoder().encode(JSON.stringify(record.rawTree)).length > RAW_TREE_MAX_BYTES) {
-    return { ok: false, error: `rawTree is larger than ${RAW_TREE_MAX_BYTES / 1024} KB` };
-  }
-  const prepared = prepareCallerTree(record.rawTree);
-  if (!prepared.ok) return { ok: false, error: `rawTree is not a valid DesignNode tree: ${prepared.reason}`.slice(0, 300) };
+  const prepared = parseCallerTree(record.rawTree, "rawTree");
+  if (!prepared.ok) return prepared;
   return { ok: true, arm: { pairing, tree: prepared.tree } };
+}
+
+/** A caller tree field: a plain object, at most CALLER_TREE_MAX_BYTES, through prepareCallerTree. */
+function parseCallerTree(value: unknown, field: "rawTree" | "harnessedTree"): { ok: true; tree: DesignNode } | { ok: false; error: string } {
+  if (!isPlainObject(value)) return { ok: false, error: `${field} must be a JSON object` };
+  if (new TextEncoder().encode(JSON.stringify(value)).length > CALLER_TREE_MAX_BYTES) {
+    return { ok: false, error: `${field} is larger than ${CALLER_TREE_MAX_BYTES / 1024} KB` };
+  }
+  const prepared = prepareCallerTree(value);
+  if (!prepared.ok) return { ok: false, error: `${field} is not a valid DesignNode tree: ${prepared.reason}`.slice(0, 300) };
+  return prepared;
 }
 
 /**

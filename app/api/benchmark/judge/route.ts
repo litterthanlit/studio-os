@@ -5,8 +5,6 @@ import { modelFor } from "@/lib/ai/model-router";
 import { stripScripts } from "@/lib/benchmark/raw-html";
 import { pairIdForPairing, parseJudgeInput } from "@/lib/benchmark/judge-input";
 import { benchmarkPairId, guardBenchmarkRoute, pairNonce } from "@/lib/benchmark/route-gate";
-import type { DesignNode } from "@/lib/canvas/design-node";
-import { validateAndNormalizeDesignTree } from "@/lib/canvas/design-tree-validator";
 import { getConvexClient } from "@/lib/convex/server";
 import { keepAliveJson } from "@/lib/http/keep-alive-json";
 import { renderDesignTree, renderDocument } from "@/lib/render/render";
@@ -31,7 +29,8 @@ type JudgeBody = {
   rawHtml?: string;
   rawTree?: unknown;
   pairing?: "raw-html" | "raw-designnode";
-  harnessedTree: DesignNode;
+  /** Checked, validated and sanitized by parseJudgeInput, like rawTree. */
+  harnessedTree?: unknown;
 };
 
 /** A labeling-size JPEG (≤ 900 px wide, ≤ 2400 px tall) as a data URL: fits a Convex document. */
@@ -63,13 +62,11 @@ export async function POST(req: NextRequest) {
   const parsed = parseJudgeInput(body);
   if (!parsed.ok) return NextResponse.json({ error: parsed.error }, { status: 400 });
   const input = parsed.input;
-  const validated = validateAndNormalizeDesignTree(structuredClone(body.harnessedTree));
-  if (!validated.ok) {
-    return NextResponse.json({ error: "a valid harnessedTree is required" }, { status: 400 });
-  }
-  // The raw arm comes only from parseJudgeInput: rawHtml as given, or rawTree after
-  // validateAndNormalizeDesignTree and sanitizeTreeStyles. The caller's rawTree is never rendered or stored.
+  // Both caller trees come only from parseJudgeInput, after validateAndNormalizeDesignTree and
+  // sanitizeTreeStyles; the raw arm is rawHtml as given or that prepared rawTree. The caller's
+  // trees themselves are never rendered or stored.
   const rawArm = input.raw;
+  const harnessedTree = input.harnessedTree;
   const width = body.breakpoint === "mobile" ? 375 : 1440;
   const references = input.references.map((url, index) => ({ url, label: `Reference ${index + 1}` }));
 
@@ -84,7 +81,7 @@ export async function POST(req: NextRequest) {
           // fix and has not landed; until it does, admin-only plus STUDIO_OS_BENCHMARK_ROUTES is the
           // mitigation. stripScripts is not a safety boundary.
           renderDocument({ html: stripScripts(rawArm.html), fontFamilies: [], viewport: { width, height: 900 } }),
-      renderDesignTree(validated.tree, { width, height: 900 }),
+      renderDesignTree(harnessedTree, { width, height: 900 }),
     ]);
     const verdict = await compare(
       { id: "harnessed", image: harnessed.png },

@@ -11,7 +11,7 @@ Benchmark v2 compares the harness (engine pipeline → DesignNode) with raw Sonn
 
 `/api/benchmark/judge` takes `rawTree` with `pairing: "raw-designnode"`. It renders the tree, judges it pairwise and files it for labeling as `<set>:<case>:<runId>.<nonce>:designnode`, with `bSource: "raw-designnode"`.
 
-Both routes sit behind main's benchmark gate (`STUDIO_OS_BENCHMARK_ROUTES=true` and an admin; `lib/benchmark/route-gate.ts`). The raw route takes `mode` `"html"` (default) or `"designnode"` and answers anything else with 400; both modes get the same prompt and reference caps. The judge route checks the raw arm in `parseJudgeInput` (`lib/benchmark/judge-input.ts`): `pairing` is `"raw-html"` (default) or `"raw-designnode"`, with exactly its own field (`rawHtml` or `rawTree`); `rawTree` must be a plain JSON object of at most 512 KB, and it is rendered and stored only after `validateAndNormalizeDesignTree` and `sanitizeTreeStyles` (`prepareCallerTree`).
+Both routes sit behind main's benchmark gate (`STUDIO_OS_BENCHMARK_ROUTES=true` and an admin; `lib/benchmark/route-gate.ts`). The raw route takes `mode` `"html"` (default) or `"designnode"` and answers anything else with 400; both modes get the same prompt and reference caps. The judge route checks the raw arm in `parseJudgeInput` (`lib/benchmark/judge-input.ts`): `pairing` is `"raw-html"` (default) or `"raw-designnode"`, with exactly its own field (`rawHtml` or `rawTree`); `rawTree` must be a plain JSON object of at most 512 KB, and it is rendered and stored only after `validateAndNormalizeDesignTree` and `sanitizeTreeStyles` (`prepareCallerTree`). `harnessedTree` takes the same plain-object check, 512 KB cap and preparation (the largest committed benchmark tree is about 28 KB).
 
 ## The runner
 

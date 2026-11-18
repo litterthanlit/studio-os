@@ -237,33 +237,38 @@ const checks: Array<[string, () => void]> = [
     },
   ],
   [
-    "benchmark judge renders and stores only a validated, sanitized rawTree",
+    "benchmark judge renders and stores only validated, sanitized caller trees (rawTree, harnessedTree)",
     () => {
       const src = source("app/api/benchmark/judge/route.ts");
-      // The caller's tree is never read from the body: the raw arm comes from parseJudgeInput.
-      assert.doesNotMatch(src, /\.rawTree\b|\["rawTree"\]|\{[^}]*\brawTree\b[^}]*\}\s*=\s*(body|guarded)/);
+      // Neither caller tree is read from the body: both come from parseJudgeInput.
+      assert.doesNotMatch(src, /\b(body|guarded\.body)\s*\??\.\s*(rawTree|harnessedTree)\b|\[\s*["'`](rawTree|harnessedTree)["'`]\s*\]|\{[^}]*\b(rawTree|harnessedTree)\b[^}]*\}\s*=\s*(body|guarded)/);
+      assert.doesNotMatch(src, /validateAndNormalizeDesignTree\(|sanitizeTreeStyles\(|structuredClone\(body/, "the route prepares no tree of its own");
       assert.match(src, /const rawArm = input\.raw;/);
-      assert.match(src, /renderDesignTree\(rawArm\.tree,/);
+      assert.match(src, /const harnessedTree = input\.harnessedTree;/);
+      // Every tree the route renders is one of the two prepared trees.
+      const rendered = [...src.matchAll(/renderDesignTree\(([^,]+),/g)].map((match) => match[1]);
+      assert.deepEqual(rendered.sort(), ["harnessedTree", "rawArm.tree"], "renderDesignTree only on prepared trees");
       const input = source("lib/benchmark/judge-input.ts");
       assert.match(
         input,
         /export function prepareCallerTree\(raw: unknown\)[^\n]*\{\n\s*const validated = validateAndNormalizeDesignTree\(structuredClone\(raw\)\);\s*if \(!validated\.ok\) return validated;\s*return \{ ok: true, tree: sanitizeTreeStyles\(validated\.tree\) \};\s*\}/,
       );
-      assert.match(input, /const prepared = prepareCallerTree\(record\.rawTree\);/);
-      assert.match(input, /return \{ ok: true, arm: \{ pairing, tree: prepared\.tree \} \};/);
-      // record.rawTree goes nowhere else but the shape, size and preparation checks.
-      const uses = input.match(/record\.rawTree\b[^\n]*/g) ?? [];
-      assert.deepEqual(
-        uses.map((line) => line.replace(/\s+/g, " ")),
-        [
-          "record.rawTree !== undefined;",
-          "record.rawTree)) return { ok: false, error: \"rawTree must be a JSON object\" };",
-          "record.rawTree)).length > RAW_TREE_MAX_BYTES) {",
-          "record.rawTree);",
-        ],
-        "record.rawTree: presence, shape, size, prepareCallerTree only",
+      // parseCallerTree: shape, size, then prepareCallerTree, and it returns only the prepared tree.
+      assert.match(
+        input,
+        /function parseCallerTree\(value: unknown, field: "rawTree" \| "harnessedTree"\)[^\n]*\{\n\s*if \(!isPlainObject\(value\)\) return[^\n]*\n\s*if \(new TextEncoder\(\)\.encode\(JSON\.stringify\(value\)\)\.length > CALLER_TREE_MAX_BYTES\) \{[\s\S]*?const prepared = prepareCallerTree\(value\);\s*if \(!prepared\.ok\) return[^\n]*\n\s*return prepared;\s*\}/,
       );
-      assert.match(input, /RAW_TREE_MAX_BYTES = 512 \* 1024;/);
+      assert.match(input, /const prepared = parseCallerTree\(record\.rawTree, "rawTree"\);\s*if \(!prepared\.ok\) return prepared;\s*return \{ ok: true, arm: \{ pairing, tree: prepared\.tree \} \};/);
+      assert.match(input, /const harnessed = parseCallerTree\(record\.harnessedTree, "harnessedTree"\);\s*if \(!harnessed\.ok\) return harnessed;/);
+      assert.match(input, /harnessedTree: harnessed\.tree \}/);
+      // The caller's trees go nowhere else: rawTree's presence check and the one parseCallerTree call each.
+      const uses = (input.match(/record\.(rawTree|harnessedTree)\b[^\n]*/g) ?? []).map((line) => line.replace(/\s+/g, " "));
+      assert.deepEqual(
+        uses.sort(),
+        ['record.harnessedTree, "harnessedTree");', "record.rawTree !== undefined;", 'record.rawTree, "rawTree");'],
+        "record.rawTree / record.harnessedTree: presence and parseCallerTree only",
+      );
+      assert.match(input, /CALLER_TREE_MAX_BYTES = 512 \* 1024;/);
     },
   ],
 ];

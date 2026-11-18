@@ -28,8 +28,10 @@ import {
   MAX_UNEXPLAINED_SHARE,
   PIXEL_TOLERANCE,
   differingPixels,
+  explainedByMoves,
   explainingBoxes,
   importVerdict,
+  layoutMoves,
   pixels,
   unexplainedPixels,
   type Pixels,
@@ -82,32 +84,51 @@ function checkUnexplainedPixels() {
   assert.equal(unexplainedPixels(a, b, [box(24, 20, 2, 10)]).count, 40, "a box explains only what it covers, grown by 2 px (6 of 10 columns)");
   assert.equal(unexplainedPixels(a, b, [box(60, 60, 10, 10)]).count, 100, "the same difference with the box 40 px away is not explained");
   assert.equal(unexplainedPixels(a, b, [{ box: null }]).count, 100, "a null box explains nothing");
-  const page = solid(100, 100, 0); // the whole page differs
-  const corner = unexplainedPixels(a, page, [box(0, 0, 5, 5)]);
+  const dark = solid(100, 100, 0); // the whole page differs
+  const corner = unexplainedPixels(a, dark, [box(0, 0, 5, 5)]);
   assert.equal(corner.count, 100 * 100 - 7 * 7, "one loss in a corner does not explain a difference across the page (the spike's bug)");
   const taller = solid(100, 110);
   assert.equal(unexplainedPixels(a, taller, []).count, 1000, "pixels outside the two images' overlap count as differing");
-  // A layout loss explains only what moved (review of plan 030).
+  // A layout loss explains only what moved, by offset matching (reviews of plan 030).
   const tree = {
     id: "root", type: "frame", name: "root", style: {},
-    children: [{ id: "grow", type: "frame", name: "grow", style: {}, children: [{ id: "card", type: "frame", name: "card", style: {}, children: [{ id: "label", type: "text", name: "label", style: {}, content: { text: "x" } }] }] }],
+    children: [{ id: "grow", type: "frame", name: "grow", style: {}, children: [{ id: "card", type: "frame", name: "card", style: {}, children: [] }] }],
   } as unknown as DesignNode;
-  const grow = { kind: "flex-grow", element: "<div>", detail: "", box: { x: 0, y: 0, width: 100, height: 100 }, rule: 4, node: "grow" };
-  const still = { root: { x: 0, y: 0, width: 100, height: 100 }, grow: { x: 0, y: 0, width: 100, height: 100 }, card: { x: 10, y: 10, width: 20, height: 20 }, label: { x: 12, y: 12, width: 10, height: 6 } };
-  assert.deepEqual(explainingBoxes([grow], tree, still, still), [], "a layout loss where nothing moved explains nothing");
-  const shorter = { ...still, grow: { x: 0, y: 0, width: 100, height: 60 } };
-  assert.deepEqual(explainingBoxes([grow], tree, still, shorter), [{ box: { x: 0, y: 60, width: 100, height: 40 } }], "a grown child explains only the strip it grew by");
-  const movedLabel = { ...still, label: { x: 12, y: 40, width: 10, height: 6 } };
-  assert.deepEqual(explainingBoxes([grow], tree, still, movedLabel), [{ box: still.label }, { box: movedLabel.label }], "a moved leaf is explained by its box on both sides");
-  const tallerCard = { ...still, card: { x: 10, y: 10, width: 20, height: 40 } };
-  assert.deepEqual(explainingBoxes([grow], tree, still, tallerCard), [{ box: { x: 10, y: 30, width: 20, height: 20 } }], "a moved container explains only its non-overlap strip, not its contents");
-  const nudged = { ...still, card: { x: 10, y: 12, width: 20, height: 20 }, label: { x: 12, y: 14, width: 10, height: 6 } };
-  assert.deepEqual(explainingBoxes([grow], tree, still, nudged), [], "a box within the 2 px tolerance has not moved");
+  const grow = { kind: "flex-grow", element: "<div>", detail: "", box: { x: 20, y: 20, width: 40, height: 40 }, rule: 4, node: "grow" };
+  const page = solid(200, 200);
+  paint(page, 30, 30, 10, 10, 0); // content inside the node
+  const still = { root: { x: 0, y: 0, width: 200, height: 200 }, grow: { x: 20, y: 20, width: 40, height: 40 }, card: { x: 30, y: 30, width: 10, height: 10 } };
+  assert.equal(layoutMoves([grow], tree, still, still).length, 0, "a layout loss where nothing moved explains nothing");
+  const moved = { ...still, grow: { x: 20, y: 70, width: 40, height: 40 }, card: { x: 30, y: 80, width: 10, height: 10 } };
+  const shifted = solid(200, 200);
+  paint(shifted, 30, 80, 10, 10, 0); // the same content, 50 px down
+  const moves = layoutMoves([grow], tree, still, moved);
+  assert.equal(moves.length, 2, "the node and its child moved");
+  const residue = (check: Pixels) => unexplainedPixels(page, check, explainingBoxes([grow], tree), PIXEL_TOLERANCE, explainedByMoves(page, check, moves)).count;
+  assert.equal(residue(shifted), 0, "a node moved by 50 px with identical content is fully explained");
+  const patched = solid(200, 200);
+  paint(patched, 30, 80, 10, 10, 0);
+  paint(patched, 25, 75, 5, 5, 128); // one changed patch inside the moved node
+  assert.equal(residue(patched), 25, "the same move with one changed 5 x 5 patch leaves exactly that patch unexplained");
+  const unmovedLoss = unexplainedPixels(page, patched, explainingBoxes([grow], tree), PIXEL_TOLERANCE).count;
+  assert.ok(unmovedLoss > 25, "without offset matching the move itself is unexplained");
+  // Size change: the strip beyond the smaller size, except where a descendant's box lies.
+  const tall = solid(200, 200);
+  paint(tall, 20, 20, 40, 80, 60); // the node, 80 px tall on the page
+  const short = solid(200, 200);
+  paint(short, 20, 20, 40, 40, 60); // 40 px in the check render
+  const sizes = { root: still.root, grow: { x: 20, y: 20, width: 40, height: 80 }, card: { x: 25, y: 70, width: 10, height: 10 } };
+  const checkSizes = { ...sizes, grow: { x: 20, y: 20, width: 40, height: 40 } };
+  paint(tall, 25, 70, 10, 10, 60); // the child sits in the strip on the page only (same colour as the node)
+  const grown = layoutMoves([grow], tree, sizes, checkSizes);
+  const left = unexplainedPixels(tall, short, explainingBoxes([grow], tree), PIXEL_TOLERANCE, explainedByMoves(tall, short, grown)).count;
+  assert.equal(left, 100, "the grown strip is explained except the 10 x 10 a descendant occupies");
   const rewrite = { ...grow, kind: "validator-rewrite", node: "grow", key: "gridTemplate" };
-  assert.deepEqual(explainingBoxes([rewrite], tree, still, shorter), [], "a container's validator-rewrite does not explain the container itself");
-  assert.deepEqual(explainingBoxes([{ ...grow, kind: "one-sided-border" }], tree, still, still), [{ box: grow.box }], "other losses explain their own box");
-  assert.deepEqual(explainingBoxes([{ ...rewrite, key: "shadow" }], tree, still, still), [{ box: grow.box }], "a validator-rewrite of a non-layout key explains its own box");
-  log("1. unexplainedPixels: a difference in a loss box is explained; 40 px away, with a null box, or across the page from one corner loss, it is not; pixels outside the overlap differ; a layout loss explains only the nodes that moved");
+  assert.deepEqual(layoutMoves([rewrite], tree, sizes, checkSizes), [], "a container's validator-rewrite does not match the container itself");
+  assert.deepEqual(explainingBoxes([rewrite], tree), [], "a layout loss explains no area");
+  assert.deepEqual(explainingBoxes([{ ...grow, kind: "one-sided-border" }], tree), [{ box: grow.box }], "other losses explain their own box");
+  assert.deepEqual(explainingBoxes([{ ...rewrite, key: "shadow" }], tree), [{ box: grow.box }], "a validator-rewrite of a non-layout key explains its own box");
+  log("1. unexplainedPixels: a difference in a loss box is explained; 40 px away, with a null box, or across the page from one corner loss, it is not; pixels outside the overlap differ; offset matching explains a 50 px move fully and leaves a changed patch inside it unexplained; a grown strip is explained except where a descendant lies");
 }
 
 // 2. The verdict at each boundary
@@ -342,7 +363,7 @@ async function recheck(run: Run) {
   const [pa, pb] = await Promise.all([pixels(run.inspection.original), pixels(run.inspection.rerender)]);
   return {
     differingAt4: differingPixels(pa, pb, EXACT_TOLERANCE),
-    unexplainedShare: unexplainedPixels(pa, pb, run.inspection.explainers, PIXEL_TOLERANCE).share,
+    unexplainedShare: unexplainedPixels(pa, pb, run.inspection.explainers, PIXEL_TOLERANCE, run.inspection.explainedByMoves).share,
   };
 }
 
@@ -389,6 +410,10 @@ const PINNED: Record<string, "exact" | "with-losses" | "refused"> = {
   "a-g2-grow-shadow": "refused",
   "a-g300-grow-shadow": "refused",
   "nullbox": "with-losses",
+  // Third review: offset matching, not areas.
+  "c1-moved-shadow": "refused",
+  "l1-grown-leaf-shadow": "refused",
+  "l1ctl-shadow": "refused",
 };
 
 async function checkPinned(strict: boolean): Promise<Map<string, Run>> {

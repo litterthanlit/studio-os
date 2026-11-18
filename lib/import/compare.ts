@@ -98,7 +98,14 @@ export type UnexplainedPixels = {
  * as differing. A loss explains only the pixels its own box covers: a region that touches a loss
  * box is not explained beyond it.
  */
-export function unexplainedPixels(pa: Pixels, pb: Pixels, losses: Pick<ImportLoss, "box">[], tolerance = PIXEL_TOLERANCE): UnexplainedPixels {
+export function unexplainedPixels(
+  pa: Pixels,
+  pb: Pixels,
+  losses: Pick<ImportLoss, "box">[],
+  tolerance = PIXEL_TOLERANCE,
+  /** Pixels already explained some other way (`explainedByMoves`), over the same union. */
+  explainedElsewhere?: Uint8Array,
+): UnexplainedPixels {
   const width = Math.max(pa.width, pb.width);
   const height = Math.max(pa.height, pb.height);
   const explained = new Uint8Array(width * height);
@@ -115,7 +122,7 @@ export function unexplainedPixels(pa: Pixels, pb: Pixels, losses: Pick<ImportLos
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
       const i = y * width + x;
-      if (explained[i]) continue;
+      if (explained[i] || explainedElsewhere?.[i]) continue;
       const inBoth = x < pa.width && x < pb.width && y < pa.height && y < pb.height;
       if (!inBoth || channelDelta(pa, pb, x, y) > tolerance) {
         mask[i] = 1;
@@ -205,28 +212,13 @@ export function boxAgreement(
   return { ok, counted, share: counted ? ok / counted : 1, misses };
 }
 
-/** Node types with no children: a moved leaf explains its whole box on both sides. */
-const LEAF_TYPES = new Set(["text", "image", "button", "divider"]);
 /** Style keys whose rewrite on a container changes layout. Any other rewrite explains its own box. */
 const LAYOUT_STYLE_KEYS = new Set([
   "display", "flexDirection", "flexWrap", "gridTemplate", "gridTemplateRows", "gap", "alignItems", "justifyContent",
   "width", "height", "minWidth", "minHeight", "maxWidth", "padding", "position", "x", "y",
 ]);
-/** The parts of `a` outside `b`: up to four rectangles. */
-function subtractBox(a: LossBox, b: LossBox): LossBox[] {
-  const ax2 = a.x + a.width, ay2 = a.y + a.height, bx2 = b.x + b.width, by2 = b.y + b.height;
-  const ix1 = Math.max(a.x, b.x), iy1 = Math.max(a.y, b.y), ix2 = Math.min(ax2, bx2), iy2 = Math.min(ay2, by2);
-  if (ix1 >= ix2 || iy1 >= iy2) return [a];
-  const parts: LossBox[] = [
-    { x: a.x, y: a.y, width: a.width, height: iy1 - a.y },
-    { x: a.x, y: iy2, width: a.width, height: ay2 - iy2 },
-    { x: a.x, y: iy1, width: ix1 - a.x, height: iy2 - iy1 },
-    { x: ix2, y: iy1, width: ax2 - ix2, height: iy2 - iy1 },
-  ];
-  return parts.filter((part) => part.width > 0 && part.height > 0);
-}
 
-/** Layout losses whose element itself grows or moves: they may explain where their own node changed. */
+/** Layout losses whose element itself grows or moves: their own node is matched too. */
 const SELF_MOVING_KINDS = new Set(["flex-grow", "auto-margin"]);
 
 /** True for a loss that changes layout on a container: it explains only what actually moved. */
@@ -243,49 +235,134 @@ export function isLayoutLoss(loss: TrackedLoss, tree: DesignNode): boolean {
   return container;
 }
 
+const findNode = (tree: DesignNode, id: string | undefined): DesignNode | undefined => {
+  if (!id) return undefined;
+  if (tree.id === id) return tree;
+  for (const child of tree.children ?? []) {
+    const found = findNode(child, id);
+    if (found) return found;
+  }
+  return undefined;
+};
+
 /**
- * The boxes each loss may explain pixels in, root coordinates. A loss with a box explains that
- * box. A layout loss (flex-grow, auto-margin, list-marker, a validator-rewrite of a layout key on
- * a container) explains only nodes under it that moved: a box differing by more than the 2 px box
- * tolerance between the page and the check render. A moved leaf (text, image, button, divider)
- * explains its box on both sides. A moved container explains only its non-overlap strips (the
- * parts of each side's box the other side does not cover), never its contents. flex-grow and
- * auto-margin apply the same rule to their own node, the one that grows or moves; list-marker and
- * validator-rewrite only to its descendants. Nodes absent from either side explain nothing.
+ * The boxes the losses that are not layout losses explain: each loss's own box. Layout losses
+ * explain nothing by area; `explainedByMoves` decides what they explain, pixel by pixel.
  */
-export function explainingBoxes(
+export function explainingBoxes(losses: TrackedLoss[], tree: DesignNode): Array<Pick<ImportLoss, "box">> {
+  return losses.filter((loss) => !(findNode(tree, loss.node) && isLayoutLoss(loss, tree))).map((loss) => ({ box: loss.box }));
+}
+
+/** One node under a layout loss whose box changed by more than the 2 px box tolerance. */
+export type NodeMove = {
+  id: string;
+  /** Root coordinates on the page and in the check render. */
+  page: LossBox;
+  check: LossBox;
+  /** The boxes of every descendant, on both sides: a size strip explains none of them. */
+  descendants: LossBox[];
+};
+
+/**
+ * The nodes the layout losses may explain: under each layout loss, every node whose box moved or
+ * changed size by more than the 2 px box tolerance. flex-grow and auto-margin include their own
+ * node (the one that grows or moves); list-marker and validator-rewrite only its descendants.
+ */
+export function layoutMoves(
   losses: TrackedLoss[],
   tree: DesignNode,
   original: Record<string, LossBox>,
   rendered: Record<string, LossBox>,
-): Array<Pick<ImportLoss, "box">> {
-  const byId = new Map<string, DesignNode>();
-  const index = (node: DesignNode) => {
-    byId.set(node.id, node);
-    for (const child of node.children ?? []) index(child);
-  };
-  index(tree);
+): NodeMove[] {
   const moved = (a: LossBox, b: LossBox) =>
     Math.abs(a.x - b.x) > BOX_TOLERANCE_PX || Math.abs(a.y - b.y) > BOX_TOLERANCE_PX || Math.abs(a.width - b.width) > BOX_TOLERANCE_PX || Math.abs(a.height - b.height) > BOX_TOLERANCE_PX;
-  const out: Array<Pick<ImportLoss, "box">> = [];
+  const moves = new Map<string, NodeMove>();
+  const descendantsOf = (node: DesignNode): LossBox[] => {
+    const out: LossBox[] = [];
+    const visit = (child: DesignNode) => {
+      for (const box of [original[child.id], rendered[child.id]]) if (box) out.push(box);
+      for (const next of child.children ?? []) visit(next);
+    };
+    for (const child of node.children ?? []) visit(child);
+    return out;
+  };
   for (const loss of losses) {
-    const owner = loss.node ? byId.get(loss.node) : undefined;
-    if (!owner || !isLayoutLoss(loss, tree)) {
-      out.push({ box: loss.box });
-      continue;
-    }
+    const owner = findNode(tree, loss.node);
+    if (!owner || !isLayoutLoss(loss, tree)) continue;
     const visit = (node: DesignNode, self: boolean) => {
       const a = original[node.id];
       const b = rendered[node.id];
-      if (a && b && moved(a, b) && (!self || SELF_MOVING_KINDS.has(loss.kind))) {
-        if (LEAF_TYPES.has(node.type)) out.push({ box: a }, { box: b });
-        else for (const part of [...subtractBox(a, b), ...subtractBox(b, a)]) out.push({ box: part });
+      if (a && b && moved(a, b) && (!self || SELF_MOVING_KINDS.has(loss.kind)) && !moves.has(node.id)) {
+        moves.set(node.id, { id: node.id, page: a, check: b, descendants: descendantsOf(node) });
       }
       for (const child of node.children ?? []) visit(child, false);
     };
     visit(owner, true);
   }
-  return out;
+  return [...moves.values()];
+}
+
+/**
+ * Offset matching: what moved nodes explain, as a mask over the union of the two images
+ * (1 = explained).
+ *
+ * 1. Shifted content. The page's pixels in a node's page box are compared with the check
+ *    render's pixels in its check box, shifted by the move of the top-left corner, over the
+ *    smaller of the two sizes and grown by 2 px. A pixel that matches within `tolerance` after
+ *    the shift is explained at both locations. A pixel that still differs is not: content
+ *    dropped inside a moved node stays unexplained.
+ * 2. Size change. Where one box is larger, the strip beyond the smaller size is explained, but
+ *    not where any descendant's box (on either side) lies: that area is covered by the
+ *    descendant's own match, or by nothing.
+ */
+export function explainedByMoves(pa: Pixels, pb: Pixels, moves: NodeMove[], tolerance = PIXEL_TOLERANCE): Uint8Array {
+  const width = Math.max(pa.width, pb.width);
+  const height = Math.max(pa.height, pb.height);
+  const mask = new Uint8Array(width * height);
+  const m = LOSS_BOX_MARGIN_PX;
+  const mark = (x: number, y: number) => {
+    if (x >= 0 && y >= 0 && x < width && y < height) mask[y * width + x] = 1;
+  };
+  for (const move of moves) {
+    const ax = Math.round(move.page.x), ay = Math.round(move.page.y), aw = Math.round(move.page.width), ah = Math.round(move.page.height);
+    const bx = Math.round(move.check.x), by = Math.round(move.check.y), bw = Math.round(move.check.width), bh = Math.round(move.check.height);
+    const w = Math.min(aw, bw);
+    const h = Math.min(ah, bh);
+    // 1. Shifted content.
+    for (let j = -m; j < h + m; j++) {
+      const ya = ay + j, yb = by + j;
+      if (ya < 0 || yb < 0 || ya >= pa.height || yb >= pb.height) continue;
+      for (let i = -m; i < w + m; i++) {
+        const xa = ax + i, xb = bx + i;
+        if (xa < 0 || xb < 0 || xa >= pa.width || xb >= pb.width) continue;
+        const ia = (ya * pa.width + xa) * 4;
+        const ib = (yb * pb.width + xb) * 4;
+        const delta = Math.max(
+          Math.abs(pa.data[ia]! - pb.data[ib]!),
+          Math.abs(pa.data[ia + 1]! - pb.data[ib + 1]!),
+          Math.abs(pa.data[ia + 2]! - pb.data[ib + 2]!),
+        );
+        if (delta <= tolerance) {
+          mark(xa, ya);
+          mark(xb, yb);
+        }
+      }
+    }
+    // 2. Size change: the strip beyond the smaller size, outside every descendant's box.
+    const inDescendant = (x: number, y: number) =>
+      move.descendants.some((d) => x + 1 > d.x && x < d.x + d.width && y + 1 > d.y && y < d.y + d.height);
+    for (const [x0, y0, bw0, bh0] of [[ax, ay, aw, ah], [bx, by, bw, bh]] as const) {
+      if (bw0 <= w && bh0 <= h) continue;
+      for (let y = y0 - m; y < y0 + bh0 + m; y++) {
+        for (let x = x0 - m; x < x0 + bw0 + m; x++) {
+          if (x >= x0 - m && y >= y0 - m && x < x0 + w && y < y0 + h) continue; // the matched part
+          if (inDescendant(x, y)) continue;
+          mark(x, y);
+        }
+      }
+    }
+  }
+  return mask;
 }
 
 export type ImportVerdict = "exact" | "with-losses" | "refuse";

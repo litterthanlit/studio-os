@@ -23,8 +23,10 @@ import {
   boxAgreement,
   diffShare,
   differingPixels,
+  explainedByMoves,
   explainingBoxes,
   importVerdict,
+  layoutMoves,
   pixels,
   unexplainedPixels,
   unexplainedRegionBoxes,
@@ -121,8 +123,10 @@ export type ImportInspection = {
   rerender: Buffer;
   tree: DesignNode;
   losses: ImportLoss[];
-  /** The boxes the losses may explain pixels in (`explainingBoxes`), root coordinates. */
+  /** The boxes the losses that are not layout losses explain (`explainingBoxes`), root coordinates. */
   explainers: Array<Pick<ImportLoss, "box">>;
+  /** What the layout losses explain by offset matching (`explainedByMoves`), over the images' union. */
+  explainedByMoves: Uint8Array;
   screenshotRetries: number;
 };
 
@@ -643,9 +647,11 @@ async function runImport(
     for (const [id, box] of Object.entries(all)) out[id] = { x: box.x - (origin?.x ?? 0), y: box.y - (origin?.y ?? 0), width: box.width, height: box.height };
     return out;
   };
-  const explainers = explainingBoxes(rootLosses, tree, relative(originalBoxes, originalBoxes[tree.id]), relative(rendered, rendered[tree.id]));
+  const explainers = explainingBoxes(rootLosses, tree);
+  const moves = layoutMoves(rootLosses, tree, relative(originalBoxes, originalBoxes[tree.id]), relative(rendered, rendered[tree.id]));
   const [pa, pb] = await Promise.all([pixels(originalPng), pixels(rerenderPng)]);
-  const unexplained = unexplainedPixels(pa, pb, explainers, PIXEL_TOLERANCE);
+  const byMoves = explainedByMoves(pa, pb, moves, PIXEL_TOLERANCE);
+  const unexplained = unexplainedPixels(pa, pb, explainers, PIXEL_TOLERANCE, byMoves);
   const differingAtExact = differingPixels(pa, pb, EXACT_TOLERANCE);
   const fidelity = importVerdict({
     losses: rootLosses.length,
@@ -660,10 +666,10 @@ async function runImport(
     unexplainedShare: unexplained.share,
     ...(includeImage ? { png: `data:image/png;base64,${rerenderPng.toString("base64")}` } : {}),
   };
-  options.inspect?.({ original: originalPng, rerender: rerenderPng, tree, losses: publicLosses(rootLosses), explainers, screenshotRetries });
+  options.inspect?.({ original: originalPng, rerender: rerenderPng, tree, losses: publicLosses(rootLosses), explainers, explainedByMoves: byMoves, screenshotRetries });
 
   if (fidelity === "refuse") {
-    const regions = refusalRegions(pa, pb, explainers, unexplained, agreement.misses, originalBoxes, rootBox ? { x: rootBox.x, y: rootBox.y } : { x: 0, y: 0 });
+    const regions = refusalRegions(pa, pb, explainers, byMoves, unexplained, agreement.misses, originalBoxes, rootBox ? { x: rootBox.x, y: rootBox.y } : { x: 0, y: 0 });
     const unexplainedRegions = regions.map((box) => ({ box, element: deepestCovering(tree, originalBoxes, rootBox, box) }));
     return refusal(MISMATCH_REASON, rootLosses, { check: checkResult, unexplainedRegions });
   }
@@ -687,13 +693,14 @@ function refusalRegions(
   pa: Pixels,
   pb: Pixels,
   losses: Array<Pick<ImportLoss, "box">>,
+  byMoves: Uint8Array,
   unexplained: UnexplainedPixels,
   misses: string[],
   originalBoxes: Record<string, LossBox>,
   root: { x: number; y: number },
 ): LossBox[] {
   let regions = unexplainedRegionBoxes(unexplained);
-  if (regions.length === 0) regions = unexplainedRegionBoxes(unexplainedPixels(pa, pb, losses, EXACT_TOLERANCE));
+  if (regions.length === 0) regions = unexplainedRegionBoxes(unexplainedPixels(pa, pb, losses, EXACT_TOLERANCE, byMoves));
   if (regions.length === 0) {
     regions = misses
       .map((miss) => originalBoxes[miss.split(/[ :]/)[0]!])

@@ -23,10 +23,9 @@ import {
   boxAgreement,
   diffShare,
   differingPixels,
-  explainedByMoves,
   explainingBoxes,
   importVerdict,
-  layoutMoves,
+  isLayoutLoss,
   pixels,
   unexplainedPixels,
   unexplainedRegionBoxes,
@@ -125,8 +124,6 @@ export type ImportInspection = {
   losses: ImportLoss[];
   /** The boxes the losses that are not layout losses explain (`explainingBoxes`), root coordinates. */
   explainers: Array<Pick<ImportLoss, "box">>;
-  /** What the layout losses explain by offset matching (`explainedByMoves`), over the images' union. */
-  explainedByMoves: Uint8Array;
   screenshotRetries: number;
 };
 
@@ -642,16 +639,9 @@ async function runImport(
   const originalBoxes: Record<string, LossBox> = {};
   for (const [id, box] of Object.entries(boxes)) originalBoxes[id] = { x: box.x, y: box.y, width: box.w, height: box.h };
   const agreement = boxAgreement(tree, originalBoxes, rendered, new Set(stats.richTextNodes));
-  const relative = (all: Record<string, LossBox>, origin: LossBox | undefined) => {
-    const out: Record<string, LossBox> = {};
-    for (const [id, box] of Object.entries(all)) out[id] = { x: box.x - (origin?.x ?? 0), y: box.y - (origin?.y ?? 0), width: box.width, height: box.height };
-    return out;
-  };
   const explainers = explainingBoxes(rootLosses, tree);
-  const moves = layoutMoves(rootLosses, tree, relative(originalBoxes, originalBoxes[tree.id]), relative(rendered, rendered[tree.id]));
   const [pa, pb] = await Promise.all([pixels(originalPng), pixels(rerenderPng)]);
-  const byMoves = explainedByMoves(pa, pb, moves, PIXEL_TOLERANCE);
-  const unexplained = unexplainedPixels(pa, pb, explainers, PIXEL_TOLERANCE, byMoves);
+  const unexplained = unexplainedPixels(pa, pb, explainers, PIXEL_TOLERANCE);
   const differingAtExact = differingPixels(pa, pb, EXACT_TOLERANCE);
   const fidelity = importVerdict({
     losses: rootLosses.length,
@@ -666,12 +656,12 @@ async function runImport(
     unexplainedShare: unexplained.share,
     ...(includeImage ? { png: `data:image/png;base64,${rerenderPng.toString("base64")}` } : {}),
   };
-  options.inspect?.({ original: originalPng, rerender: rerenderPng, tree, losses: publicLosses(rootLosses), explainers, explainedByMoves: byMoves, screenshotRetries });
+  options.inspect?.({ original: originalPng, rerender: rerenderPng, tree, losses: publicLosses(rootLosses), explainers, screenshotRetries });
 
   if (fidelity === "refuse") {
-    const regions = refusalRegions(pa, pb, explainers, byMoves, unexplained, agreement.misses, originalBoxes, rootBox ? { x: rootBox.x, y: rootBox.y } : { x: 0, y: 0 });
+    const regions = refusalRegions(pa, pb, explainers, unexplained, agreement.misses, originalBoxes, rootBox ? { x: rootBox.x, y: rootBox.y } : { x: 0, y: 0 });
     const unexplainedRegions = regions.map((box) => ({ box, element: deepestCovering(tree, originalBoxes, rootBox, box) }));
-    return refusal(MISMATCH_REASON, rootLosses, { check: checkResult, unexplainedRegions });
+    return refusal(mismatchReason(rootLosses, tree), rootLosses, { check: checkResult, unexplainedRegions });
   }
   return {
     ok: true,
@@ -686,6 +676,19 @@ async function runImport(
 }
 
 /**
+ * The refusal reason after comparing. Layout losses explain no pixels, so when any is present the
+ * reason names them: they are what the agent has to rewrite.
+ */
+export function mismatchReason(losses: TrackedLoss[], tree: DesignNode): string {
+  const where = (loss: TrackedLoss) => (loss.element.startsWith("<") ? loss.element.split(/[\s>]/)[0] + ">" : loss.element.slice(0, 40));
+  const what = (loss: TrackedLoss) => (loss.kind === "validator-rewrite" ? `${loss.key} rewrite` : loss.kind);
+  const layout = [...new Set(losses.filter((loss) => isLayoutLoss(loss, tree)).map((loss) => `${what(loss)} on ${where(loss)}`))];
+  if (layout.length === 0) return MISMATCH_REASON;
+  const named = layout.length > 3 ? `${layout.slice(0, 3).join(", ")} and ${layout.length - 3} more` : layout.join(", ");
+  return `${MISMATCH_REASON}; layout features the canvas cannot reproduce: ${named}; rewrite them with fixed sizes or gap`;
+}
+
+/**
  * Where a refused import differs: unexplained pixels at tolerance 16; with no losses, any pixel
  * over tolerance 4 (that is what refused it); failing both, the boxes of nodes that moved.
  */
@@ -693,14 +696,13 @@ function refusalRegions(
   pa: Pixels,
   pb: Pixels,
   losses: Array<Pick<ImportLoss, "box">>,
-  byMoves: Uint8Array,
   unexplained: UnexplainedPixels,
   misses: string[],
   originalBoxes: Record<string, LossBox>,
   root: { x: number; y: number },
 ): LossBox[] {
   let regions = unexplainedRegionBoxes(unexplained);
-  if (regions.length === 0) regions = unexplainedRegionBoxes(unexplainedPixels(pa, pb, losses, EXACT_TOLERANCE, byMoves));
+  if (regions.length === 0) regions = unexplainedRegionBoxes(unexplainedPixels(pa, pb, losses, EXACT_TOLERANCE));
   if (regions.length === 0) {
     regions = misses
       .map((miss) => originalBoxes[miss.split(/[ :]/)[0]!])

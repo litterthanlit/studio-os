@@ -28,10 +28,8 @@ import {
   MAX_UNEXPLAINED_SHARE,
   PIXEL_TOLERANCE,
   differingPixels,
-  explainedByMoves,
   explainingBoxes,
   importVerdict,
-  layoutMoves,
   pixels,
   unexplainedPixels,
   type Pixels,
@@ -89,46 +87,23 @@ function checkUnexplainedPixels() {
   assert.equal(corner.count, 100 * 100 - 7 * 7, "one loss in a corner does not explain a difference across the page (the spike's bug)");
   const taller = solid(100, 110);
   assert.equal(unexplainedPixels(a, taller, []).count, 1000, "pixels outside the two images' overlap count as differing");
-  // A layout loss explains only what moved, by offset matching (reviews of plan 030).
+  // Layout losses explain no pixels at all (review 4 of plan 030): a node that moved, even with
+  // identical content, is not excused by the flex-grow loss that moved it.
   const tree = {
     id: "root", type: "frame", name: "root", style: {},
-    children: [{ id: "grow", type: "frame", name: "grow", style: {}, children: [{ id: "card", type: "frame", name: "card", style: {}, children: [] }] }],
+    children: [{ id: "grow", type: "frame", name: "grow", style: {}, children: [] }],
   } as unknown as DesignNode;
   const grow = { kind: "flex-grow", element: "<div>", detail: "", box: { x: 20, y: 20, width: 40, height: 40 }, rule: 4, node: "grow" };
-  const page = solid(200, 200);
-  paint(page, 30, 30, 10, 10, 0); // content inside the node
-  const still = { root: { x: 0, y: 0, width: 200, height: 200 }, grow: { x: 20, y: 20, width: 40, height: 40 }, card: { x: 30, y: 30, width: 10, height: 10 } };
-  assert.equal(layoutMoves([grow], tree, still, still).length, 0, "a layout loss where nothing moved explains nothing");
-  const moved = { ...still, grow: { x: 20, y: 70, width: 40, height: 40 }, card: { x: 30, y: 80, width: 10, height: 10 } };
-  const shifted = solid(200, 200);
-  paint(shifted, 30, 80, 10, 10, 0); // the same content, 50 px down
-  const moves = layoutMoves([grow], tree, still, moved);
-  assert.equal(moves.length, 2, "the node and its child moved");
-  const residue = (check: Pixels) => unexplainedPixels(page, check, explainingBoxes([grow], tree), PIXEL_TOLERANCE, explainedByMoves(page, check, moves)).count;
-  assert.equal(residue(shifted), 0, "a node moved by 50 px with identical content is fully explained");
-  const patched = solid(200, 200);
-  paint(patched, 30, 80, 10, 10, 0);
-  paint(patched, 25, 75, 5, 5, 128); // one changed patch inside the moved node
-  assert.equal(residue(patched), 25, "the same move with one changed 5 x 5 patch leaves exactly that patch unexplained");
-  const unmovedLoss = unexplainedPixels(page, patched, explainingBoxes([grow], tree), PIXEL_TOLERANCE).count;
-  assert.ok(unmovedLoss > 25, "without offset matching the move itself is unexplained");
-  // Size change: the strip beyond the smaller size, except where a descendant's box lies.
-  const tall = solid(200, 200);
-  paint(tall, 20, 20, 40, 80, 60); // the node, 80 px tall on the page
-  const short = solid(200, 200);
-  paint(short, 20, 20, 40, 40, 60); // 40 px in the check render
-  const sizes = { root: still.root, grow: { x: 20, y: 20, width: 40, height: 80 }, card: { x: 25, y: 70, width: 10, height: 10 } };
-  const checkSizes = { ...sizes, grow: { x: 20, y: 20, width: 40, height: 40 } };
-  paint(tall, 25, 70, 10, 10, 60); // the child sits in the strip on the page only (same colour as the node)
-  const grown = layoutMoves([grow], tree, sizes, checkSizes);
-  const left = unexplainedPixels(tall, short, explainingBoxes([grow], tree), PIXEL_TOLERANCE, explainedByMoves(tall, short, grown)).count;
-  assert.equal(left, 100, "the grown strip is explained except the 10 x 10 a descendant occupies");
-  const rewrite = { ...grow, kind: "validator-rewrite", node: "grow", key: "gridTemplate" };
-  assert.deepEqual(layoutMoves([rewrite], tree, sizes, checkSizes), [], "a container's validator-rewrite does not match the container itself");
-  assert.deepEqual(explainingBoxes([rewrite], tree), [], "a layout loss explains no area");
+  const before = solid(200, 200);
+  paint(before, 30, 30, 10, 10, 0);
+  const after = solid(200, 200);
+  paint(after, 30, 80, 10, 10, 0); // the same content, 50 px down
+  assert.equal(unexplainedPixels(before, after, explainingBoxes([grow], tree)).count, 200, "a moved node with identical content under a flex-grow loss explains nothing");
+  const rewrite = { ...grow, kind: "validator-rewrite", key: "gridTemplate" };
+  assert.deepEqual(explainingBoxes([rewrite], tree), [], "a layout rewrite explains no area");
   assert.deepEqual(explainingBoxes([{ ...grow, kind: "one-sided-border" }], tree), [{ box: grow.box }], "other losses explain their own box");
   assert.deepEqual(explainingBoxes([{ ...rewrite, key: "shadow" }], tree), [{ box: grow.box }], "a validator-rewrite of a non-layout key explains its own box");
-  log("1. unexplainedPixels: a difference in a loss box is explained; 40 px away, with a null box, or across the page from one corner loss, it is not; pixels outside the overlap differ; offset matching explains a 50 px move fully and leaves a changed patch inside it unexplained; a grown strip is explained except where a descendant lies");
+  log("1. unexplainedPixels: a difference in a loss box is explained; 40 px away, with a null box, or across the page from one corner loss, it is not; pixels outside the overlap differ; a layout loss explains no pixels, not even a node it moved with identical content");
 }
 
 // 2. The verdict at each boundary
@@ -363,7 +338,7 @@ async function recheck(run: Run) {
   const [pa, pb] = await Promise.all([pixels(run.inspection.original), pixels(run.inspection.rerender)]);
   return {
     differingAt4: differingPixels(pa, pb, EXACT_TOLERANCE),
-    unexplainedShare: unexplainedPixels(pa, pb, run.inspection.explainers, PIXEL_TOLERANCE, run.inspection.explainedByMoves).share,
+    unexplainedShare: unexplainedPixels(pa, pb, run.inspection.explainers, PIXEL_TOLERANCE).share,
   };
 }
 
@@ -404,7 +379,8 @@ const PINNED: Record<string, "exact" | "with-losses" | "refused"> = {
   "n0-shadow": "refused",
   "n1-shadow-hint": "refused",
   "w1-idle-grow": "refused",
-  "w2-real-grow": "with-losses",
+  // Refused by design since review 4: a real stretch is a layout loss, and layout losses explain no pixels.
+  "w2-real-grow": "refused",
   "w3-real-grow-shadow": "refused",
   // Second review: a moved container explains only its strips; losses with no box are strict.
   "a-g2-grow-shadow": "refused",
@@ -414,6 +390,12 @@ const PINNED: Record<string, "exact" | "with-losses" | "refused"> = {
   "c1-moved-shadow": "refused",
   "l1-grown-leaf-shadow": "refused",
   "l1ctl-shadow": "refused",
+  // Fourth review: layout losses explain no pixels.
+  "l2-grown-transparent-p": "refused",
+  "l2ctl": "refused",
+  "rp0-siblings": "refused",
+  "rp69-siblings-swap": "refused",
+  "rp70-siblings-swap": "refused",
 };
 
 async function checkPinned(strict: boolean): Promise<Map<string, Run>> {
@@ -439,13 +421,13 @@ async function checkPinned(strict: boolean): Promise<Map<string, Run>> {
         failures.push(`${page.name}: ok with unexplained share ${result.check.unexplainedShare} (recomputed ${recomputed.unexplainedShare})`);
       }
     }
-    if (!result.ok && (result.check || result.reason === MISMATCH_REASON)) {
+    if (!result.ok && (result.check || result.reason.startsWith(MISMATCH_REASON))) {
       if (!result.check) failures.push(`${page.name}: refused after comparing without check`);
       if (!result.unexplainedRegions?.length) failures.push(`${page.name}: refused after comparing without an unexplained region`);
     }
     const kinds = [...new Set(result.losses.map((loss) => loss.kind))].join(", ");
     rows.push(
-      `| ${page.name} | ${PINNED[page.name]} | ${verdict} | ${result.losses.length}${kinds ? ` (${kinds})` : ""} | ${result.check ? result.check.unexplainedShare.toFixed(5) : "-"} | ${result.check ? result.check.boxAgreement.toFixed(3) : "-"} | ${result.ok ? "" : result.reason === MISMATCH_REASON ? `${result.unexplainedRegions?.length ?? 0} regions` : result.reason} |`,
+      `| ${page.name} | ${PINNED[page.name]} | ${verdict} | ${result.losses.length}${kinds ? ` (${kinds})` : ""} | ${result.check ? result.check.unexplainedShare.toFixed(5) : "-"} | ${result.check ? result.check.boxAgreement.toFixed(3) : "-"} | ${result.ok ? "" : result.reason.startsWith(MISMATCH_REASON) ? `${result.unexplainedRegions?.length ?? 0} regions${result.reason.length > MISMATCH_REASON.length ? `; ${result.reason.slice(MISMATCH_REASON.length + 2)}` : ""}` : result.reason} |`,
     );
   }
   log("8. pinned verdicts:");
@@ -470,11 +452,15 @@ function checkNamedLosses(runs: Map<string, Run>) {
   assert.ok(!tailwind.ok && /Tailwind/.test(tailwind.reason) && /rule 10/.test(tailwind.reason), "r-landing-tw: refused for Tailwind, naming rule 10 (line 7)");
   assert.ok(!losses("w1-idle-grow").some((loss) => loss.kind === "flex-grow"), "w1-idle-grow: flex-grow that grows nothing is not a loss");
   assert.ok(losses("w2-real-grow").some((loss) => loss.kind === "flex-grow" && /px taller/.test(loss.detail)), "w2-real-grow: a flex-grow that grows the panel is a loss");
+  const stretched = runs.get("w2-real-grow")!.result;
+  assert.ok(!stretched.ok && /layout features the canvas cannot reproduce: flex-grow on <div>; rewrite them with fixed sizes or gap$/.test(stretched.reason), "w2-real-grow: the refusal names the layout feature to rewrite");
+  const footerResult = runs.get("r-footer")!.result;
+  assert.ok(!footerResult.ok && /gridTemplate rewrite on/.test(footerResult.reason), "r-footer: the refusal names the grid template rewrite");
   const shadow = runs.get("w3-real-grow-shadow")!.result;
   assert.ok(!shadow.ok && shadow.losses.some((loss) => loss.kind === "flex-grow"), "w3-real-grow-shadow: the grow loss does not explain the dropped shadow inside the grown panel");
   const hint = runs.get("n1-shadow-hint")!.result;
   assert.ok(!hint.ok && hint.losses.some((loss) => loss.kind === "resource-hint"), "n1-shadow-hint: a loss with no box does not move the page to the with-losses test");
-  log("9. named losses: r-footer validator-rewrite (2fr repeat(4, 1fr)), r-pricing flex-grow (<ul>), r-testimonials auto-margin (.author), r-signin body-style, r-landing-tw refused for Tailwind (rule 10); flex-grow only where it grows (w1, w2), and it does not explain the shadow inside the grown panel (w3); a dns-prefetch hint leaves n1 refused like n0");
+  log("9. named losses: r-footer validator-rewrite (2fr repeat(4, 1fr)), r-pricing flex-grow (<ul>), r-testimonials auto-margin (.author), r-signin body-style, r-landing-tw refused for Tailwind (rule 10); flex-grow only where it grows (w1, w2); a refusal names the layout features to rewrite (w2, r-footer); a dns-prefetch hint leaves n1 refused like n0");
 }
 
 /** A loopback listener counting HTTP requests and TCP connections. */

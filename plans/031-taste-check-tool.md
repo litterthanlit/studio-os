@@ -1,4 +1,4 @@
-# Plan 031: An agent can ask whether a page or a canvas design is on the designer's taste, and gets a score, the problems by element, and a fix for each
+# Plan 031: An agent can ask whether a page or a canvas design is on the designer's taste, and gets a verdict, a plain reading per area, the problems by element, and a fix for each
 
 > **Executor instructions**: Follow this plan step by step. Run every
 > verification command and confirm the expected result before moving to the
@@ -52,12 +52,18 @@ builds the same loop against the one thing Rams does not have, this
 designer's taste profile.
 
 One tool, `check_taste`. The agent sends a page (or names an artboard). It
-gets a score from 0 to 100, the problems ranked by how many points each
-costs, the elements involved, and a fix for each. It applies the fixes and
-calls again; the answer says which problems are gone.
+gets a verdict (on taste, close, or off taste), one plain reading for each
+of four areas ("71% of filled area uses your palette"), the problems in
+order of how much of the page each affects, the elements involved, and a
+fix for each. It applies the fixes and calls again; the answer says which
+problems are gone.
+
+There is no grade. Rams grades quality from 0 to 100; a second grade would
+invite the same question ("what is a good score?") and say the wrong
+thing. This check says what matches this designer and what does not.
 
 The check is deterministic. The same page and the same taste give the
-same score, so an agent can trust that a higher score means a real fix.
+same answer, so an agent can trust that a resolved problem is a real fix.
 
 ## Decisions already made (do not reopen)
 
@@ -67,7 +73,8 @@ same score, so an agent can trust that a higher score means a real fix.
 | Inputs | `html` (a static page) or `artboardId` (a design on the canvas). Not a screenshot, not a URL |
 | One measurement path | Both inputs are rendered, and one in-page collector measures the elements. One rule set runs on what it measured. An artboard is rendered with `buildRenderDocument`, so its elements carry `data-node-id` |
 | Targets | From the existing code, not new tables: palette from `deriveDesignKnobs(...).color.palette`, fonts as `validateDesignNodeTaste` picks them, padding from `targetPaddingForDensity`, radius from `targetRadiusForKnob` |
-| Pass | Total of 80 or more, every measured dimension 70 or more, and (for a design) no hard structure finding. A total alone lets a whole dimension fail |
+| Result style | **Owner decision, 2026-11-18: a verdict and readings, no score.** No number from 0 to 100 appears anywhere in the result, in total or per area. Readings are facts with units (a share of area or text, a count of sections). The ordering of problems uses weights that stay inside the tool |
+| Verdict | `on-taste`: every measured area matches (0.9 or more) and no structure finding. `close`: no area is off (each 0.7 or more) and no hard structure finding. `off-taste`: otherwise. A weighted total was tried on a prototype and let a whole area fail, so there is none |
 | Fonts | Judged by name. "Did not load" is reported only for a font the page itself declares. Whether a system font is installed is not checked: the server's fonts are not the user's |
 | Fix colours | The nearest palette colour of similar colourfulness, computed here. Not the validator's `nearestPaletteColor` |
 | Whose taste | The project's stored taste profile only. The caller cannot pass one: an agent must not be able to pass by bringing its own taste |
@@ -182,7 +189,7 @@ not contact Convex.
 - `lib/canvas/design-node-taste-validator.ts`: add `export` to three
   helpers. No behaviour change.
 - `lib/taste-check/` (new): `types.ts`, `collect-in-page.ts`,
-  `targets.ts`, `score.ts`, `load-page.ts`, `check-taste.ts`
+  `targets.ts`, `rules.ts`, `load-page.ts`, `check-taste.ts`
 - `app/api/agent/check-taste/route.ts` (new)
 - `lib/agent/mcp-tool-registry.ts`: one tool
 - `scripts/taste-check-proof.ts` (new), fixtures under
@@ -308,18 +315,20 @@ export type TasteIssue = {
   /** How many elements, and the first five. */
   count: number;
   elements: Array<{ key: string; nodeId?: string; text?: string }>;
-  /** Points of the total score this issue costs. */
-  impact: number;
   /** At most one fix per listed element. */
   fixes: TasteFix[];
 };
 
 export type TasteCheckResult = {
-  scoreVersion: 1;
-  score: number;
-  /** score >= PASS_SCORE, every dimension that ran >= DIMENSION_FLOOR, no hard structure entry. */
-  pass: boolean;
-  dimensions: Array<{ id: TasteDimension; score: number | null; skipped?: string; summary: string }>;
+  resultVersion: 1;
+  verdict: "on-taste" | "close" | "off-taste";
+  /** One per area, in the order palette, typography, spacing, shape. No numeric grade. */
+  readings: Array<{
+    id: TasteDimension;
+    state: "match" | "near" | "off" | "skipped";
+    /** One plain sentence of fact, e.g. "71% of filled area and all text use your palette." */
+    reading: string;
+  }>;
   issues: TasteIssue[];
   moreIssues: number;
   /** Artboards only: findings from validateDesignNodeTaste that name no element. */
@@ -423,10 +432,11 @@ nothing outside its own body. Export `MAX_ELEMENTS = 5000`.
 
 **Verify**: `npm run typecheck`. The proof in Step 7 runs it.
 
-### Step 4: The rules and the score
+### Step 4: The rules and the verdict
 
-`lib/taste-check/score.ts` exports
-`scoreTaste(facts: PageFacts, targets: TasteTargets, mode: "html" | "artboard"): Pick<TasteCheckResult, "score" | "dimensions" | "issues" | "moreIssues"> & { allIssueIds: string[] }`.
+`lib/taste-check/rules.ts` exports
+`judgeTaste(facts: PageFacts, targets: TasteTargets, mode: "html" | "artboard"): Pick<TasteCheckResult, "readings" | "issues" | "moreIssues"> & { allIssueIds: string[]; shares: Partial<Record<TasteDimension, number>> }`.
+`shares` is for `checkTaste` and the proof; it never leaves the server.
 It is a pure function: no browser, no clock, no randomness. Constants,
 exported:
 
@@ -437,14 +447,31 @@ export const HEADING_MIN_PX = 28;            // as the tree validator
 export const BODY_MIN_PX = 12;
 export const BODY_MAX_PX = 18;
 export const SHAPE_MIN_SIDE_PX = 24;
-export const WEIGHTS = { palette: 30, typography: 30, spacing: 20, shape: 20 } as const;
-export const PASS_SCORE = 80;
-export const DIMENSION_FLOOR = 70;
+export const MATCH_SHARE = 0.9;              // an area at or above this matches
+export const NEAR_SHARE = 0.7;               // at or above this, and below MATCH_SHARE, is near
+/** Used only to order issues across areas. Never shown. */
+export const ORDER_WEIGHTS = { palette: 30, typography: 30, spacing: 20, shape: 20 } as const;
 export const MAX_ISSUES = 25;
 ```
 
 Each dimension produces a share from 0 to 1, kept unrounded, or is
-skipped with a reason. A dimension's `score` is `Math.round(share * 100)`.
+skipped. Its `state` is `"match"` at `MATCH_SHARE` or more, `"near"` at
+`NEAR_SHARE` or more, `"off"` below, and `"skipped"` when it could not
+run (the `reading` then gives the reason). Compare the unrounded share.
+
+Its `reading` is one sentence of fact, built from these templates.
+Percentages are `Math.round(part * 100)`; write "all" for 100 and "none"
+for 0. Leave out a clause whose group is empty.
+
+- palette: `"<P>% of filled area and <Q>% of text use your palette."`
+- typography: `"<P>% of heading text is in <headingFont>; <Q>% of body text is in <bodyFont>."`
+- spacing: `"<k> of <n> sections have between <min> and <max> px of space above and below their content."`
+- shape: `"<k> of <n> corners are within <min> to <max> px."`, and when
+  the taste asks for no shadows and some exist,
+  `" <s> elements have a shadow; your taste uses none."`
+
+A reading never contains a grade, the word "score", or a number out of
+100 that is not a share of something named.
 
 **Fixes.** In `"html"` mode every fix is
 `{ kind: "css", selector: element.key, declarations }`. In `"artboard"`
@@ -524,14 +551,14 @@ has no palette").
   `patch_node` fix (shadows are stored as effects; the message says to
   remove the shadow effect).
 
-**Total.** `total = sum(weight × share × 100) / sum(weight)` over the
-dimensions that ran, unrounded; `score = Math.round(total)`. When every
-dimension is skipped, throw
+**Nothing measurable.** When every dimension is skipped, throw
 `new TasteCheckRefusal("The taste profile has nothing this check can measure")`.
 
-**Impact.** An issue's `impact` is the gain in the unrounded `total` if
-only that issue's elements were counted as right, to one decimal place.
-Sort issues by impact, largest first, then by id. `allIssueIds` is every
+**Order.** There is no total. To order issues, give each an internal
+weight: the gain in its dimension's share if only that issue's elements
+were counted as right, times `ORDER_WEIGHTS` for the dimension. Sort by
+that weight, largest first, then by id. The weight is not returned.
+`allIssueIds` is every
 id, sorted. Keep the first `MAX_ISSUES` in `issues`; `moreIssues` is how
 many were cut. Each issue lists at most five elements and their fixes;
 `count` is the full number.
@@ -620,13 +647,13 @@ export async function checkTaste(input: {
   type-scale findings are dropped: the rules above report the first four
   by element. `notChecked` is
   `["type scale", "colours with transparency or over images", "whether system fonts are installed"]`.
-- `scoreTaste(facts, targets, mode)`. For an artboard, subtract 10 from
-  the score for each hard `structure` entry and 4 for each soft one, not
-  below 0.
-- `pass`: `score >= PASS_SCORE`, every dimension that ran has
-  `score >= DIMENSION_FLOOR`, and there is no hard `structure` entry.
-  Without the floor a page with every section too tight scores 80 and
-  passes.
+- `judgeTaste(facts, targets, mode)`.
+- `verdict`, over the readings that are not skipped:
+  - `"on-taste"`: every one is `"match"`, and `structure` is empty;
+  - `"close"`: none is `"off"`, and `structure` has no hard entry;
+  - `"off-taste"`: otherwise.
+  Small issues can remain under an `"on-taste"` verdict; they are still
+  listed.
 - `compared`, when `previousIssueIds` is given: keep at most 200 of them
   and drop any longer than 300 characters (do not refuse: a deep section
   key makes a long id). `resolved` are previous ids not in `allIssueIds`,
@@ -672,14 +699,14 @@ export async function checkTaste(input: {
 
 Tool `check_taste` in `lib/agent/mcp-tool-registry.ts`:
 
-- description: `"Check a page or a canvas design against this project's taste profile. Send html (a static page with its CSS inline; scripts do not run) or artboardId. Returns a score from 0 to 100, the problems ranked by the points each costs, the elements involved, and a fix for each: CSS for a page (change the rule that sets the value), a patch_node style for a canvas design. Apply the fixes and call again with previousIssueIds to see which are resolved. Call with targetsOnly true to read the palette, fonts, section spacing and corner radius before you design. The same input always gives the same score."`
+- description: `"Check a page or a canvas design against this project's taste profile. Send html (a static page with its CSS inline; scripts do not run) or artboardId. Returns a verdict (on-taste, close or off-taste), one plain reading for each of colours, fonts, section spacing and shape, the problems in order of how much of the page each affects, the elements involved, and a fix for each: CSS for a page (change the rule that sets the value), a patch_node style for a canvas design. Apply the fixes and call again with previousIssueIds to see which are resolved. Call with targetsOnly true to read the palette, fonts, section spacing and corner radius before you design. The same input always gives the same answer. There is no numeric grade."`
 - input: `projectId?`, `html?`, `artboardId?`, `rootSelector?`, `widths?`,
   `previousIssueIds?`, `targetsOnly?`
 
 Add `check_taste` to the tool list in
 `extensions/cursor/skills/studio-canvas/SKILL.md`, with one workflow line:
 read the targets, design, check, apply the fixes, check again until
-`pass` is true.
+`verdict` is `on-taste`.
 
 In `scripts/security-regression-check.ts`:
 
@@ -723,31 +750,32 @@ padding range, and three cards with radius 8.
 
 | Case | Asserts |
 |---|---|
-| on taste | score 100, no issues, pass |
-| one off-palette fill covering a quarter of the fill area | palette score 88; one issue `palette-fill:<hex>`; pass is true |
-| the same with no text on the page | palette score 75 |
-| off-palette fill over 70% of the fill area, text on palette | palette score 65; total 90; pass is false |
+| on taste | verdict `on-taste`; four readings, all `match`; no issues |
+| one off-palette fill covering a quarter of the fill area | palette share 0.875, state `near`; reading begins "75% of filled area and all text"; one issue `palette-fill:<hex>`; verdict `close` |
+| the same with no text on the page | palette share 0.75, state `near`; the reading has no text clause |
+| off-palette fill over 70% of the fill area, text on palette | palette share 0.65, state `off`; verdict `off-taste` |
 | fix colours | `#3355FF` gives `#4b57db`; `#666666` and `#222222` give `#1a1a1a`; `#EEEEEE` gives `#fafaf8` or `#ffffff`; none gives a colour outside the palette |
-| 60% of body characters in Verdana, headings right | one issue `font-body:Verdana`; typography score 70 |
-| every body character in Verdana, headings right | typography 50; total 85; pass is false |
+| 60% of body characters in Verdana, headings right | one issue `font-body:Verdana`; typography share 0.7, state `near` |
+| every body character in Verdana, headings right | typography share 0.5, state `off`; verdict `off-taste` although the other three match |
 | the heading family declared and failed | one issue `font-not-loaded:Georgia`, no fix |
-| two of four sections tighter than the minimum | spacing score 50; two issues; each fix sets both paddings to 56 px |
-| every section tight | spacing 0; total 80; pass is false |
+| two of four sections tighter than the minimum | spacing state `off`; reading "2 of 4 sections have between 56 and 180 px ..."; two issues; each fix sets both paddings to 56 px |
 | a 16 px radius on three cards | one issue `radius:16` with `count` 3 |
-| shadows on two cards | one issue `shadow`; shape below 100 |
-| a shadow on a full-width header only, no other shadows | one issue `shadow` with impact above 0 |
+| shadows on two cards | one issue `shadow`; shape share below 1; the reading has the shadow sentence |
+| a shadow on a full-width header only, no other shadows | one issue `shadow`; shape share below 1 |
 | white text on an accent fill | no palette issue |
 | a backdrop colour off the palette | one issue `palette-fill:<hex>` with element key `body` |
-| empty palette | palette skipped with a reason; the total is the weighted mean of the rest |
+| empty palette | palette `skipped` with a reason in its reading; the verdict comes from the other three |
 | nothing measurable | throws `TasteCheckRefusal` |
-| impact | for the quarter-fill case, `impact` equals the gain in the unrounded total when that fill is replaced by its fix colour, within 0.05 |
+| order | a wrong body font on 60% of body text sorts before one on 10%; ties sort by id |
+| no grade | no reading contains "score" or "/100", and the result object has no key named `score`, `impact`, `pass` or `total` at any depth |
 | issue cap | 40 distinct off-palette colours give 25 issues, `moreIssues` 15 and 40 ids in `allIssueIds` |
 | artboard mode | an element with a `nodeId` gets a `patch_node` fix; one without gets none; no `css` fix appears |
-| determinism | the same facts scored twice give deeply equal results |
+| verdict and structure | with all four `match`: a soft structure entry gives `close`; a hard one gives `off-taste` |
+| determinism | the same facts judged twice give deeply equal results |
 | compared | given the ids of a first check and facts with one issue fixed, `resolved` holds that id only; a 400-character previous id is dropped, not refused |
 
-If a number in this table does not come out, STOP and report the number.
-The table was computed on a prototype of these rules.
+If a share in this table does not come out, STOP and report the number.
+The shares were computed on a prototype of these rules.
 
 **Part B: browser cases.** When `STUDIO_OS_DISABLE_SCREENSHOT=true`, print
 one SKIP line for this part and exit 0 after Part A. Without that variable
@@ -760,10 +788,10 @@ override them.
 
 | Fixture | Asserts |
 |---|---|
-| `on-taste.html` (`#root > header, main > section × 4, footer`) | pass; score at least 95; four sections found; no `responsive` entries |
-| `off-palette.html` (the `main` background and two cards in `#FDE68A`) | issues in palette only; pass is false; each issue's element keys match exactly one element with `document.querySelectorAll` |
-| `wrong-font.html` (all body text in Verdana) | issues in typography only; pass is false |
-| `tight.html` (every section 16 px) | issues in spacing only; pass is false |
+| `on-taste.html` (`#root > header, main > section × 4, footer`) | verdict `on-taste`; no issues; four sections found; no `responsive` entries |
+| `off-palette.html` (the `main` background and two cards in `#FDE68A`) | issues in palette only; verdict `off-taste`; each issue's element keys match exactly one element with `document.querySelectorAll` |
+| `wrong-font.html` (all body text in Verdana) | issues in typography only; verdict `off-taste` |
+| `tight.html` (every section 16 px) | issues in spacing only; verdict `off-taste` |
 | `nested.html` (sections two wrappers deep, no `#root`) | the sections are found; root is `body` |
 | `oklch.html` (on-palette colours written in `oklch()` and `color-mix()`) | no palette issue; no colour left unread |
 | `backdrop.html` (a red `body` background, a transparent `#root`) | a palette issue with element key `body` |
@@ -772,9 +800,9 @@ override them.
 | `script-only.html` (content added by a script) | refused with the "rendered empty" message |
 | `tailwind-cdn.html`, `meta-refresh.html` | each refused before loading, with its own message |
 | bad selector | `rootSelector: "]["` is refused with "not a valid selector"; `"#nope"` with "no element matches" |
-| fix loop | take `off-palette.html`, `wrong-font.html` and `tight.html` in turn; append a `<style>` built from the returned CSS fixes, each declaration with `!important` added by the proof; check again with the first result's issue ids: every one is in `resolved`, and the page passes |
+| fix loop | take `off-palette.html`, `wrong-font.html` and `tight.html` in turn; append a `<style>` built from the returned CSS fixes, each declaration with `!important` added by the proof; check again with the first result's issue ids: every one is in `resolved`, and the verdict is `on-taste` |
 | artboard | a small DesignNode tree (two sections, on taste) with one button filled `#3355FF` and white text: the issue lists the button's node id and a `patch_node` fix with `background: "#4b57db"`; applying that style to the tree and checking again resolves it, and `structure` is empty |
-| artboard structure | a second taste, `archetypeMatch: "editorial-brand"`, and a tree with a card grid: `structure` holds the hard entry "Editorial/portfolio intent but card grid detected" and `pass` is false |
+| artboard structure | a second taste, `archetypeMatch: "editorial-brand"`, and a tree with a card grid: `structure` holds the hard entry "Editorial/portfolio intent but card grid detected" and the verdict is `off-taste` |
 | same input twice | deeply equal results |
 | time | each check above finishes in under 10 seconds |
 | prerender | a page with `<link rel="prerender" href="http://127.0.0.1:<port>/">`, where the proof listens on that port: the check completes and the listener sees no connection (the pattern in `scripts/render-lockdown-proof.ts`) |
@@ -790,7 +818,7 @@ override them.
 
 ## Test plan
 
-Step 7 is the test. Part A proves the rules and the score with no browser,
+Step 7 is the test. Part A proves the rules and the verdict with no browser,
 so CI covers them. Part B proves that what the browser measures feeds the
 rules, that a fix returned by the tool resolves the issue it came with,
 and that the load path refuses what it should.
@@ -814,8 +842,8 @@ and that the load path refuses what it should.
   decision since `4154c8c`.
 - `knobs.color.palette` is empty for the proof's taste profile. The plan
   assumes it carries the suggested colours.
-- An on-taste fixture cannot reach a score of 95, or a Part A number does
-  not come out, without changing a constant in Step 4. Report the
+- The on-taste fixture does not get the verdict `on-taste`, or a Part A
+  share does not come out, without changing a constant in Step 4. Report the
   measured numbers; do not tune the constants to fit.
 - A wait inside `page.evaluate` hangs. Page JavaScript is off; remove the
   wait, do not turn JavaScript on.
@@ -830,8 +858,8 @@ and that the load path refuses what it should.
 
 ## Maintenance notes
 
-- **The weights and the pass mark are a first version.** `scoreVersion`
-  is in every result so they can change. The right way to tune them is
+- **The two thresholds (0.9 and 0.7) are a first version.**
+  `resultVersion` is in every result so they can change. The right way to tune them is
   against the designer's own labels (`lib/verify/agreement.ts`), not by
   eye.
 - **Two sets of taste rules now exist**: the tree validator (totals, used
@@ -841,7 +869,7 @@ and that the load path refuses what it should.
 - **A running app cannot be checked yet.** The check needs a static page
   with inline CSS, and scripts do not run. The next step is a small local
   command that captures a running page (the rendered DOM with its
-  stylesheets inlined) and sends it. `scoreTaste` takes plain measured
+  stylesheets inlined) and sends it. `judgeTaste` takes plain measured
   facts for this reason: a local collector can also run
   `collectPageFacts` in the developer's own browser and send the facts.
 - **Not on every pull request yet.** The master plan's Atlas check (M5)

@@ -48,7 +48,7 @@ not run. Every plan starts by establishing that baseline.
 | [028](028-render-browser-has-no-network.md) | The render browser has no network; the server fetches the few files a design may load (finding S-24) | P1 | M | none. Must land before the HTML import build and before pull request #36 | DONE (commits `ee28140`, `c624614` and `c8e2d4e`, the last from review. Case 8e failed before the fix: prerender in head, body, to localhost and prefetch-prerender made a real GET; preconnect, meta refresh and iframe opened a TCP connection; all 0/0 after. Closes S-24. Two security review rounds with live attacks: about 100 hostile documents, strace showed Chromium connecting only to its sink, no bypass for any scheme. Review 1 found a redirected font did not load, the byte budget capped fetches at 5 and stalled files held up small ones, WebRTC UDP outside the proxy with script on; all fixed and each has a case that fails without its fix. Medians: render-fonts 4,136 to 3,694 ms, render-parity 60,765 to 56,898 ms. Not verified: the serverless Chromium 133 build, IPv6 loopback; check one preview render with `npm run qa:preview -- <preview-url> render-probe`. Follow-up: T-27) |
 | [029](029-verify-skill-drives-the-editor.md) | A `verify` skill that drives the real editor in a browser, with a feature map, so an agent can prove a change works | P1 | M | none | TODO |
 | [030](030-html-import-narrow.md) | M2A A.4 (build): an agent imports a page written in the authoring subset as an editable design, and is told every loss | P1 | L | 028 (hard) | TODO |
-| [031](031-taste-check-tool.md) | Taste check: an agent asks whether a page or a canvas design is on the designer's taste, and gets a score, the problems by element, and a fix for each | P1 | L | 028 (hard, done). Independent of 030 | TODO |
+| [031](031-taste-check-tool.md) | Taste check: an agent asks whether a page or a canvas design is on the designer's taste, and gets a verdict, a plain reading per area, the problems by element, and a fix for each | P1 | L | 028 (hard, done). Independent of 030 | TODO |
 
 Status values: TODO | IN PROGRESS | DONE | BLOCKED (with one-line reason) | REJECTED (with one-line rationale)
 
@@ -90,9 +90,12 @@ order:
    writes.
 5. **031 (taste check)**, added 2026-11-18, is the first slice of the
    verification half of that position. One tool, `check_taste`: an agent
-   sends a static page or names an artboard and gets a score from 0 to
-   100 against the project's taste profile, the problems by element, and
-   a fix for each. No model call, so the same input gives the same score.
+   sends a static page or names an artboard and gets a verdict (on taste,
+   close, off taste) against the project's taste profile, a plain reading
+   for each of colours, fonts, spacing and shape, the problems by element,
+   and a fix for each. There is no 0 to 100 grade (owner decision,
+   2026-11-18: a grade is Rams' signature and says the wrong thing). No
+   model call, so the same input gives the same answer.
    It answers Rams (rams.ai), which reviews agent-written interface code
    against one fixed rulebook; ours checks against this designer's taste.
    It can run beside 030 and 026: it shares no file with them except one

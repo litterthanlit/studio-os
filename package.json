@@ -45,6 +45,7 @@
     "proof:engine-pipeline": "npx tsx scripts/engine-pipeline-proof.ts",
     "proof:intent-measure": "npx tsx scripts/intent-measure-proof.ts",
     "proof:intent-engine": "npx tsx scripts/intent-engine-proof.ts",
+    "proof:reference-ignore": "npx tsx scripts/reference-ignore-proof.ts",
     "proof:taste-compile": "npx tsx scripts/taste-compile-proof.ts",
     "proof:preferences": "npx tsx scripts/preferences-proof.ts",
     "proof:model-routes": "npx tsx scripts/model-routes-proof.ts",

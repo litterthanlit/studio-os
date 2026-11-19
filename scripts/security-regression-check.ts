@@ -96,6 +96,9 @@ const checks: Array<[string, () => void]> = [
     "server renders lock down the page before loading content",
     () => {
       assert.match(source("lib/render/render.ts"), /lockDownPage\(page/);
+      const stressBatch = source("lib/stress-test/render-batch.ts");
+      assert.match(stressBatch, /lockDownPage\(/);
+      assert.match(stressBatch, /withRenderCsp\(/);
     },
   ],
   [

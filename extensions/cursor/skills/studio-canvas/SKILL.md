@@ -15,7 +15,7 @@ Organize every call around these records. Treat extra fields as opaque; do not f
 
 - **Project** `{ id, name, … }` — `list_projects`
 - **Canvas** `{ projectId, revision?, summary | canvasState }` — `get_canvas`
-- **DesignNode** `{ id, style?, content?, name? }` — `get_node` / `patch_node`
+- **DesignNode** `{ id, style?, responsiveOverrides?, content?, name? }` — `get_node` / `patch_node`
 
 `get_canvas` is compact by default (`summary`, no full tree). Pass `includeState: true` only when you need `canvasState`. Prefer `get_node` over loading the whole tree.
 
@@ -30,7 +30,7 @@ Organize every call around these records. Treat extra fields as opaque; do not f
 1. **Ensure the token is configured.** The user mints a **project-bound** `sos_live_…` token from canvas **Agent → Connect Cursor** (Convex `agentTokens.create`, name Cursor). Settings → Agent connections is for list/revoke. Set `STUDIO_OS_API_TOKEN` in the environment or paste it into Plugins → Configure. Never invent or commit a token.
 2. **Resolve the project.** If the token is unbound, call `list_projects` and use `Project.id`. If the token is bound, skip `projectId` on every tool.
 3. **Read compact canvas.** Call `get_canvas` (omit `includeState` unless the full JSON is required). Use `Canvas.summary` item ids / artboard ids; keep `revision` for later writes.
-4. **Edit nodes, not guesses.** Call `get_node` with `itemId` + `nodeId` from the summary. Change only returned fields via `patch_node` (`style`, `content`, `name`) or `write_canvas` operations (`patch_node`, `move_item`, `select_on_canvas`, `delete_item`, …).
+4. **Edit nodes, not guesses.** Call `get_node` with `itemId` + `nodeId` from the summary. Change only returned fields via `patch_node` (`style`, `responsiveOverrides`, `content`, `name`) or `write_canvas` operations (`patch_node`, `move_item`, `select_on_canvas`, `delete_item`, …).
 5. **Bound token = omit `projectId`.** The MCP fills it from the token. Unbound tokens must pass `projectId` from step 2.
 6. **Generation is async.** `generate_screen` and `generate_screen_set` return `{ runId, status: "queued" }` right away. Poll `get_run` with that `runId` every few seconds until `status` is `complete`, `partial` or `failed`. When it is `partial`, `missingScreenIds` names the screens that did not land. Read `result` for the new artboard ids, then `get_canvas`. The project's stored taste profile and tokens are applied automatically.
 
@@ -45,7 +45,7 @@ Organize every call around these records. Treat extra fields as opaque; do not f
 - Tools already registered on the live server (do not add local stubs): `list_projects`, `get_canvas`, `get_node`, `get_canvas_changes`, `get_screen_design`, `get_render`, `generate_screen`, `generate_screen_set`, `get_run`, `review_implementation`, `write_canvas`, `patch_node`, `move_item`, `get_selection`, `select_on_canvas`, `add_code_item`, `patch_code`, `get_code`, `delete_item`, `get_design_contract`, `request_design`, `submit_screenshot_for_review`, `import_html`, `check_taste`, `stress_test_screen`.
 - Importing a page you wrote: call `import_html` with `rulesOnly: true` to read the authoring rules, write the page to them, call `import_html` with `html`, fix the page from the losses (and, on a refusal, the regions) and call again until `fidelity` is `exact`, then call once more with `write: true` to add it as an artboard. Desktop width only; it converts pages written to the rules, not arbitrary HTML.
 - Checking taste: call `check_taste` with `targetsOnly: true` to read the targets, design, check your page or artboard, apply the returned fixes, and check again with `previousIssueIds` until `verdict` is `on-taste`.
-- Stress-testing screens: call `stress_test_screen` with `artboardId` (and optional `recipes`) to run the 14-recipe matrix (states, many items, long text, pseudo-loc, RTL, dark, 200% text, 320/375/768px viewports), then apply the returned `patch_node`-compatible fixes and re-run to verify breakages clear.
+- Stress-testing screens: call `stress_test_screen` with `artboardId` (and optional `recipes`) to run the 14-recipe matrix (states, many items, long text, pseudo-loc, RTL, dark, 200% text, 320/375/768px viewports). Apply ONLY the verified base-safe `fixes` via `patch_node` (including `responsiveOverrides` for mobile-only touch/overflow fixes) and re-run to verify breakages clear. Treat `advisories` as recipe/theme/tablet-specific guidance (e.g., dark-mode contrast or tablet layout) and NEVER apply them blindly to the light desktop base; treat `status: "incomplete"` cells as unverified (render checks did not run).
 - Reading designer edits: keep the `revision` from `get_canvas` or `get_screen_design`, and call `get_canvas_changes` with it before editing code after the designer has worked on the canvas.
 
 ## The working loop

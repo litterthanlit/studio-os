@@ -4,19 +4,29 @@
  * Part A (offline, runs in CI):
  * - All 14 recipes transform cleanly and immutably (input tree untouched).
  * - Offline runStressTestMatrix evaluates all 14 recipes, catches expected tree-level
- *   breakages (missing alt, low-contrast caption, dark-mode contrast failure), is
- *   deterministic across repeated runs, and respects deadlineMs cleanly.
- * - applyStressFixes resolves fixable tree breakages without mutating input.
- * - Verifies /api/agent/stress-test auth ordering, concurrency guard, read-only behavior,
- *   and stress_test_screen MCP tool wiring.
+ *   breakages, is deterministic, and marks unrendered cells `incomplete` (never `pass`).
+ * - Regression proofs for all 7 PR #66 review findings:
+ *   1. `text-200` doubled font sizes (and 3:1 large-text contrast) never leak into `fixes`.
+ *   2. `rtl` mirrored padding never leaks into `fixes` (snaps original desktop padding).
+ *   3. Mobile override padding never lands on desktop `style.padding` (goes to `advisories`).
+ *   4. Overflow attribution blames only the innermost overflowing rigid-width culprit, scopes
+ *      fixes to `responsiveOverrides.mobile` (preserving desktop `width: 520`), sends non-rigid
+ *      flex-offset & tablet overflows to `advisories`, and `patch_node` accepts XSS-sanitized
+ *      `responsiveOverrides`.
+ *   5. `dark`-only contrast (and gradient/coverImage contrast) lands in `advisories`, never `fixes`.
+ *   6. `incomplete` status when unrendered (`render-unavailable`) or deadline expires (`deadline`),
+ *      plus prompt abort on a stalled 5s render with `deadlineMs: 120`.
+ *   7. Route hardening (`limit: 15`, `deadlineMs: 35_000`, auth order, concurrency guard, read-only),
+ *      `render-batch.ts` lockdown, and MCP `stress_test_screen` / `patch_node` wiring.
  *
  * Part B (real Chromium; prints one SKIP line when STUDIO_OS_DISABLE_SCREENSHOT=true):
- * - Runs all 14 stress recipes through real locked-down Chromium (tryRenderDesignTree).
- * - Verifies viewport-320 catches overflow on the rigid 520px card, viewport-375 catches
- *   touch target failure on the 24px button + overflow on the 520px card, dark catches
- *   contrast failure, and missing alt is flagged.
- * - Applies applyStressFixes, re-runs all 14 recipes in real Chromium, and proves the
- *   seeded overflow, touch, contrast, and alt breakages are resolved.
+ * - Runs all 14 stress recipes through the single-browser locked-down batch renderer
+ *   (`createStressRenderSession` -> 1 browser launch, < 20_000ms).
+ * - Verifies viewport-320/375 catch rigid 520px card overflow & 24px touch target, dark catches
+ *   contrast failure (in `advisories`), and missing alt + caption contrast are flagged.
+ * - Applies `applyStressFixes`, proves desktop `width: 520` and desktop button height are
+ *   preserved while mobile overrides clear `viewport-320`/`viewport-375` overflow & touch
+ *   failures without breaking light-mode contrast.
  *
  * Run: npm run proof:stress-test
  * CI:  STUDIO_OS_DISABLE_SCREENSHOT=true npm run proof:stress-test
@@ -24,12 +34,18 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import { applyCanvasAgentOperations } from "../lib/agent/canvas-agent-ops";
 import type { DesignNode } from "../lib/canvas/design-node";
 import { findDesignNodeById, walkDesignTree } from "../lib/canvas/design-node";
-import { tryRenderDesignTree } from "../lib/render/render";
+import { createEmptyCanvas } from "../lib/canvas/unified-canvas-state";
+import type { RenderMetrics } from "../lib/render/measure";
 import { applyStressRecipe, STRESS_RECIPES } from "../lib/stress-test/recipes";
+import { createStressRenderSession } from "../lib/stress-test/render-batch";
 import { applyStressFixes, collectStressFixes, runStressTestMatrix } from "../lib/stress-test/runner";
 import { STRESS_RECIPE_IDS, type StressCellResult, type StressMatrixResult } from "../lib/stress-test/types";
+import { contrastRatio, parseColor } from "../lib/verify/color";
+import { requiredContrast } from "../lib/verify/checks/contrast";
+import { effectiveBackground, fontSizeOf, indexTree } from "../lib/verify/tree";
 
 const ROOT = path.resolve(__dirname, "..");
 
@@ -284,6 +300,26 @@ function stripTiming(result: StressMatrixResult) {
   };
 }
 
+function assertAllForegroundFixesPassLightBase(tree: DesignNode, matrix: StressMatrixResult) {
+  const index = indexTree(tree);
+  for (const fix of matrix.fixes) {
+    if (typeof fix.style?.foreground !== "string") continue;
+    const entry = index.byId.get(fix.nodeId);
+    assert.ok(entry, `fix targets unknown node ${fix.nodeId}`);
+    const fg = parseColor(fix.style.foreground);
+    const bg = effectiveBackground(entry);
+    assert.ok(fg && bg, `foreground fix on ${fix.nodeId} must target solid base background`);
+    const fontSize = fontSizeOf(entry.node);
+    const fontWeight = entry.node.style.fontWeight ?? (entry.node.type === "button" ? 500 : 400);
+    const required = requiredContrast(fontSize, fontWeight);
+    const ratio = contrastRatio(fg, bg);
+    assert.ok(
+      ratio >= required,
+      `foreground fix ${fix.style.foreground} on ${fix.nodeId} fails light base contrast (${ratio.toFixed(2)} < ${required})`,
+    );
+  }
+}
+
 async function runPartAOffline() {
   const seeded = buildSeededBillingScreen();
   const before = stableSerialize(seeded);
@@ -337,6 +373,7 @@ async function runPartAOffline() {
   assert.equal(offlineA.cells.length, 14);
   assert.equal(offlineA.summary.totalRecipes, 14);
   assert.equal(offlineA.summary.renderedRecipes, 0);
+  assert.equal(offlineA.summary.passCount, 0, "unrendered offline matrix must NEVER report passCount > 0");
   assert.equal(
     stableSerialize(stripTiming(offlineA)),
     stableSerialize(stripTiming(offlineB)),
@@ -352,7 +389,23 @@ async function runPartAOffline() {
     "expected dark-mode contrast failure on unadapted dark text",
   );
 
+  // Finding 5: dark-only contrast lands in advisories, NEVER in fixes.
+  assertAllForegroundFixesPassLightBase(seeded, offlineA);
+  assert.ok(
+    !offlineA.fixes.some((f) => f.nodeId === "billing-title" || f.nodeId === "plan-name"),
+    "dark-only contrast fixes must NEVER appear in matrix.fixes",
+  );
+  assert.ok(
+    offlineA.advisories.some(
+      (a) => (a.nodeId === "billing-title" || a.nodeId === "plan-name") && a.check === "contrast" && a.recipes.includes("dark"),
+    ),
+    "dark-only contrast findings must be surfaced in matrix.advisories",
+  );
+  assert.equal(offlineA.summary.fixableCount, offlineA.fixes.length);
+  assert.equal(offlineA.summary.advisoryCount, offlineA.advisories.length);
+
   // 3. applyStressFixes resolves fixable tree breakages without mutating base tree.
+  //    Finding 6: unrendered cells with 0 errors MUST report status "incomplete" (render-unavailable), NEVER "pass".
   const repaired = applyStressFixes(seeded, offlineA);
   assert.equal(stableSerialize(seeded), before, "applyStressFixes must not mutate input tree");
   const afterOffline = await runStressTestMatrix({
@@ -363,22 +416,111 @@ async function runPartAOffline() {
   assert.ok(!repairedEmpty.issues.some((i) => i.id === "alt:billing-emblem"), "alt issue must be resolved");
   assert.ok(!repairedEmpty.issues.some((i) => i.id === "contrast:billing-caption"), "caption contrast must be resolved");
   assert.equal(repairedEmpty.counts.error, 0, "repaired light state should have 0 tree errors");
+  assert.equal(
+    repairedEmpty.status,
+    "incomplete",
+    "unrendered cell with 0 errors MUST be marked incomplete, never pass",
+  );
+  assert.equal(repairedEmpty.incompleteReason, "render-unavailable");
+  assert.equal(afterOffline.summary.passCount, 0, "offline matrix without render must have passCount === 0");
+  assert.ok(afterOffline.summary.incompleteCount > 0, "offline matrix without render must have incompleteCount > 0");
 
-  // 4. Deadline enforcement does not hang and marks cells cleanly.
-  const deadlineMatrix = await runStressTestMatrix({
-    tree: seeded,
-    recipes: ["empty", "dark"],
-    deadlineMs: 0,
-    render: async () => {
-      throw new Error("render must not be called once deadline is reached");
-    },
+  // ---------------------------------------------------------------------------
+  // Regression 1: `text-200` doubled font sizes NEVER leak into `fixes`
+  // ---------------------------------------------------------------------------
+  const text200ConsistencyTree: DesignNode = {
+    id: "t200c-root",
+    type: "frame",
+    name: "Root",
+    style: { display: "flex", flexDirection: "column", gap: 12, background: "#FFFFFF", width: 1440 },
+    children: [
+      {
+        id: "t200c-b1",
+        type: "button",
+        name: "Button 1",
+        style: { background: "#4B57DB", foreground: "#FFFFFF", fontSize: 14, fontWeight: 500, borderRadius: 8 },
+        content: { text: "Save" },
+      },
+      {
+        id: "t200c-b2",
+        type: "button",
+        name: "Button 2",
+        style: { background: "#4B57DB", foreground: "#FFFFFF", fontSize: 14, fontWeight: 500, borderRadius: 8 },
+        content: { text: "Export" },
+      },
+      {
+        id: "t200c-b3",
+        type: "button",
+        name: "Button 3",
+        style: { background: "#4B57DB", foreground: "#FFFFFF", fontSize: 16, fontWeight: 500, borderRadius: 8 },
+        content: { text: "Share" },
+      },
+    ],
+  };
+  const text200ConsMatrix = await runStressTestMatrix({
+    tree: text200ConsistencyTree,
+    recipes: ["text-200"],
+    render: async () => null,
   });
-  assert.equal(deadlineMatrix.cells.length, 2);
-  assert.ok(deadlineMatrix.cells.every((c) => c.rendered === false && c.skippedByDeadline === true));
+  const btn3Fix = text200ConsMatrix.fixes.find((f) => f.nodeId === "t200c-b3");
+  assert.ok(btn3Fix, "expected base-derived consistency fix for t200c-b3");
+  assert.equal(
+    btn3Fix.style?.fontSize,
+    14,
+    `consistency fix under text-200 must carry desktop fontSize 14, never doubled (${btn3Fix.style?.fontSize})`,
+  );
+  assert.ok(
+    !text200ConsMatrix.fixes.some((f) => typeof f.style?.fontSize === "number" && f.style.fontSize >= 28),
+    "NO fix may emit a doubled text-200 fontSize",
+  );
 
-  // 5. Contrast safety regressions:
-  //    (a) text-200-only 3:1 large-text fix that fails 4.5:1 on 14px base tree must be baseSafe: false.
-  const text200Tree: DesignNode = {
+  // Also test text-200-only consistency trigger (2 buttons with unset fontSize -> 32 in text-200, 1 with 14 -> 28).
+  const text200OnlyConsTree: DesignNode = {
+    id: "t200oc-root",
+    type: "frame",
+    name: "Root",
+    style: { display: "flex", flexDirection: "column", gap: 12, background: "#FFFFFF", width: 1440 },
+    children: [
+      {
+        id: "t200oc-b1",
+        type: "button",
+        name: "Button 1",
+        style: { background: "#4B57DB", foreground: "#FFFFFF", fontWeight: 500, borderRadius: 8 },
+        content: { text: "One" },
+      },
+      {
+        id: "t200oc-b2",
+        type: "button",
+        name: "Button 2",
+        style: { background: "#4B57DB", foreground: "#FFFFFF", fontWeight: 500, borderRadius: 8 },
+        content: { text: "Two" },
+      },
+      {
+        id: "t200oc-b3",
+        type: "button",
+        name: "Button 3",
+        style: { background: "#4B57DB", foreground: "#FFFFFF", fontSize: 14, fontWeight: 500, borderRadius: 8 },
+        content: { text: "Three" },
+      },
+    ],
+  };
+  const text200OnlyConsMatrix = await runStressTestMatrix({
+    tree: text200OnlyConsTree,
+    recipes: ["text-200"],
+    render: async () => null,
+  });
+  assert.equal(
+    text200OnlyConsMatrix.fixes.filter((f) => f.style?.fontSize !== undefined).length,
+    0,
+    "text-200-only consistency issue must NOT emit a doubled fontSize fix",
+  );
+  assert.ok(
+    text200OnlyConsMatrix.advisories.some((a) => a.nodeId === "t200oc-b3" && a.check === "consistency"),
+    "text-200-only consistency issue must be recorded in advisories",
+  );
+
+  // And text-200 contrast fix must be derived on original 14px baseTree (4.5:1), NOT text-200's 3:1 large-text color.
+  const text200ContrastTree: DesignNode = {
     id: "t200-root",
     type: "frame",
     name: "Root",
@@ -393,26 +535,343 @@ async function runPartAOffline() {
       },
     ],
   };
-  const text200Only = await runStressTestMatrix({
-    tree: text200Tree,
+  const text200ContrastMatrix = await runStressTestMatrix({
+    tree: text200ContrastTree,
     recipes: ["text-200"],
     render: async () => null,
   });
-  const text200Fix = text200Only.fixes.find((f) => f.nodeId === "t200-body" && f.style?.foreground);
-  assert.ok(text200Fix, "expected contrast fix candidate from text-200");
-  assert.equal(
-    text200Fix.baseSafe,
-    false,
-    `text-200 3:1 fix (${text200Fix.style?.foreground}) must be marked baseSafe: false on 14px base tree`,
+  const text200ContrastFix = text200ContrastMatrix.fixes.find(
+    (f) => f.nodeId === "t200-body" && typeof f.style?.foreground === "string",
   );
-  const text200Repaired = applyStressFixes(text200Tree, text200Only);
-  assert.equal(
-    findDesignNodeById(text200Repaired, "t200-body")?.style.foreground,
-    "#C8C8C8",
-    "applyStressFixes must not apply an under-4.5:1 text-200 contrast patch to the base tree",
+  assert.ok(text200ContrastFix, "expected base-derived 4.5:1 contrast fix for 14px t200-body");
+  assertAllForegroundFixesPassLightBase(text200ContrastTree, text200ContrastMatrix);
+
+  // ---------------------------------------------------------------------------
+  // Regression 2: `rtl` mirrored padding NEVER leaks into `fixes`
+  // ---------------------------------------------------------------------------
+  const rtlPaddingTree: DesignNode = {
+    id: "rtl-root",
+    type: "frame",
+    name: "RTL Root",
+    style: { display: "flex", flexDirection: "column", background: "#FFFFFF", width: 1440 },
+    children: [
+      {
+        id: "rtl-card",
+        type: "frame",
+        name: "Asymmetric Card",
+        style: {
+          display: "flex",
+          flexDirection: "column",
+          padding: { top: 16, right: 24, bottom: 16, left: 13 },
+          background: "#FFFFFF",
+        },
+        children: [
+          {
+            id: "rtl-text",
+            type: "text",
+            name: "Copy",
+            style: { fontSize: 14, foreground: "#1A1A1A" },
+            content: { text: "Hello" },
+          },
+        ],
+      },
+    ],
+  };
+  const rtlMatrix = await runStressTestMatrix({
+    tree: rtlPaddingTree,
+    recipes: ["rtl"],
+    render: async () => null,
+  });
+  const rtlPaddingFix = rtlMatrix.fixes.find((f) => f.nodeId === "rtl-card" && f.style?.padding);
+  assert.ok(rtlPaddingFix, "expected base-derived spacing fix for rtl-card");
+  assert.deepEqual(
+    rtlPaddingFix.style?.padding,
+    { top: 16, right: 24, bottom: 16, left: 12 },
+    `rtl spacing fix must snap ORIGINAL desktop padding (left: 12, right: 24), not mirrored: ${JSON.stringify(rtlPaddingFix.style?.padding)}`,
   );
 
-  //    (b) Contrast patch over a gradient or coverImage background must fail closed (baseSafe: false).
+  // ---------------------------------------------------------------------------
+  // Regression 3: Mobile override padding NEVER lands on desktop `style.padding`
+  // ---------------------------------------------------------------------------
+  const mobilePadTree: DesignNode = {
+    id: "mpad-root",
+    type: "frame",
+    name: "Root",
+    style: { display: "flex", flexDirection: "column", background: "#FFFFFF", width: 1440 },
+    children: [
+      {
+        id: "mpad-card",
+        type: "frame",
+        name: "Responsive Card",
+        style: {
+          display: "flex",
+          flexDirection: "column",
+          padding: { top: 16, right: 16, bottom: 16, left: 16 },
+          background: "#FFFFFF",
+        },
+        responsiveOverrides: {
+          mobile: {
+            padding: { top: 13, right: 13, bottom: 13, left: 13 },
+          },
+        },
+        children: [
+          {
+            id: "mpad-text",
+            type: "text",
+            name: "Copy",
+            style: { fontSize: 14, foreground: "#1A1A1A" },
+            content: { text: "Hello mobile" },
+          },
+        ],
+      },
+    ],
+  };
+  const mobilePadMatrix = await runStressTestMatrix({
+    tree: mobilePadTree,
+    recipes: ["viewport-320", "viewport-375"],
+    render: async () => null,
+  });
+  assert.ok(
+    !mobilePadMatrix.fixes.some((f) => f.nodeId === "mpad-card" && f.style?.padding),
+    "mobile-override-only spacing issue must NEVER write mobile padding onto desktop style.padding",
+  );
+  assert.ok(
+    mobilePadMatrix.advisories.some((a) => a.nodeId === "mpad-card" && a.check === "spacing"),
+    "mobile-override-only spacing issue must be recorded in advisories",
+  );
+  const mobilePadRepaired = applyStressFixes(mobilePadTree, mobilePadMatrix);
+  assert.deepEqual(
+    findDesignNodeById(mobilePadRepaired, "mpad-card")?.style.padding,
+    { top: 16, right: 16, bottom: 16, left: 16 },
+    "desktop style.padding must stay untouched (16px)",
+  );
+
+  // ---------------------------------------------------------------------------
+  // Regression 4: Overflow attribution, mobile-only scoping, desktop preservation & patch_node
+  // ---------------------------------------------------------------------------
+  const overflowTree: DesignNode = {
+    id: "ov-root",
+    type: "frame",
+    name: "Overflow Root",
+    style: { display: "flex", flexDirection: "column", gap: 16, background: "#FFFFFF", width: 1440 },
+    children: [
+      {
+        id: "outer-wrapper",
+        type: "frame",
+        name: "Outer 1200px Wrapper",
+        style: { display: "flex", flexDirection: "column", gap: 16, width: 1200 },
+        responsiveOverrides: { mobile: { width: "fill" } },
+        children: [
+          {
+            id: "card-520",
+            type: "frame",
+            name: "Fixed 520px Card",
+            style: { display: "flex", flexDirection: "column", width: 520, background: "#FFFFFF" },
+            children: [
+              {
+                id: "card-520-title",
+                type: "text",
+                name: "Card Title",
+                style: { fontSize: 18, foreground: "#1A1A1A" },
+                content: { text: "Desktop 520px card" },
+              },
+            ],
+          },
+          {
+            id: "flex-row",
+            type: "frame",
+            name: "Horizontal Row",
+            style: { display: "flex", flexDirection: "row", gap: 12, width: "fill" },
+            children: [
+              {
+                id: "flex-sibling",
+                type: "frame",
+                name: "Left Sibling",
+                style: { width: 240, height: 40, background: "#F3F4F6" },
+              },
+              {
+                id: "narrow-child",
+                type: "frame",
+                name: "Pushed Narrow Child",
+                style: { width: 120, height: 40, background: "#E5E7EB" },
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+
+  const makeMockRender = (viewportWidth: number): RenderMetrics => ({
+    viewport: { width: viewportWidth },
+    document: { width: Math.max(viewportWidth, 520), height: 600 },
+    nodes: {
+      "ov-root": {
+        id: "ov-root",
+        type: "frame",
+        box: { x: 0, y: 0, width: viewportWidth, height: 600 },
+        overflowX: 0,
+        overflowY: 0,
+        color: "rgb(26, 26, 26)",
+        backgroundColor: "rgb(255, 255, 255)",
+        overImage: false,
+        fontSize: 16,
+        fontWeight: 400,
+        textLength: 0,
+      },
+      // Clean on mobile (width: viewportWidth via mobile override); desktop width is 1200 (overflows tablet 768).
+      "outer-wrapper": {
+        id: "outer-wrapper",
+        type: "frame",
+        box: { x: 0, y: 0, width: viewportWidth === 768 ? 1200 : viewportWidth, height: 500 },
+        overflowX: 0,
+        overflowY: 0,
+        color: "rgb(26, 26, 26)",
+        backgroundColor: "rgb(255, 255, 255)",
+        overImage: false,
+        fontSize: 16,
+        fontWeight: 400,
+        textLength: 0,
+      },
+      "card-520": {
+        id: "card-520",
+        type: "frame",
+        box: { x: 0, y: 0, width: 520, height: 120 },
+        overflowX: 0,
+        overflowY: 0,
+        color: "rgb(26, 26, 26)",
+        backgroundColor: "rgb(255, 255, 255)",
+        overImage: false,
+        fontSize: 16,
+        fontWeight: 400,
+        textLength: 0,
+      },
+      "card-520-title": {
+        id: "card-520-title",
+        type: "text",
+        box: { x: 0, y: 0, width: 520, height: 24 },
+        overflowX: 0,
+        overflowY: 0,
+        color: "rgb(26, 26, 26)",
+        backgroundColor: "rgb(255, 255, 255)",
+        overImage: false,
+        fontSize: 18,
+        fontWeight: 400,
+        textLength: 18,
+      },
+      "flex-row": {
+        id: "flex-row",
+        type: "frame",
+        box: { x: 0, y: 140, width: viewportWidth, height: 40 },
+        overflowX: 0,
+        overflowY: 0,
+        color: "rgb(26, 26, 26)",
+        backgroundColor: "rgb(255, 255, 255)",
+        overImage: false,
+        fontSize: 16,
+        fontWeight: 400,
+        textLength: 0,
+      },
+      "flex-sibling": {
+        id: "flex-sibling",
+        type: "frame",
+        box: { x: 0, y: 140, width: 240, height: 40 },
+        overflowX: 0,
+        overflowY: 0,
+        color: "rgb(26, 26, 26)",
+        backgroundColor: "rgb(243, 244, 246)",
+        overImage: false,
+        fontSize: 16,
+        fontWeight: 400,
+        textLength: 0,
+      },
+      // Narrow 120px child pushed past 320px edge by flex sibling (x=252, width=120 -> 372 > 320).
+      "narrow-child": {
+        id: "narrow-child",
+        type: "frame",
+        box: { x: 252, y: 140, width: 120, height: 40 },
+        overflowX: 0,
+        overflowY: 0,
+        color: "rgb(26, 26, 26)",
+        backgroundColor: "rgb(229, 231, 235)",
+        overImage: false,
+        fontSize: 16,
+        fontWeight: 400,
+        textLength: 0,
+      },
+    },
+  });
+
+  const overflowMatrix = await runStressTestMatrix({
+    tree: overflowTree,
+    recipes: ["viewport-320", "viewport-375", "viewport-tablet"],
+    render: async (_t, vp) => makeMockRender(vp.width),
+  });
+
+  const cardFix = overflowMatrix.fixes.find((f) => f.nodeId === "card-520");
+  assert.ok(cardFix, "expected mobile-scoped overflow fix blaming card-520");
+  assert.equal(cardFix.style, undefined, "overflow fix must NOT write desktop style");
+  assert.equal(cardFix.responsiveOverrides?.mobile?.width, "fill");
+  assert.equal(cardFix.responsiveOverrides?.mobile?.minWidth, 0);
+  assert.ok(
+    !overflowMatrix.fixes.some((f) => f.nodeId === "outer-wrapper"),
+    "clean 1200px outer-wrapper must NEVER be blamed for child overflow or tablet overflow",
+  );
+  assert.ok(
+    !overflowMatrix.fixes.some((f) => f.nodeId === "flex-sibling" || f.nodeId === "narrow-child"),
+    "innocent flex sibling / non-rigid narrow child must NOT receive rigid-width fixes",
+  );
+  assert.ok(
+    overflowMatrix.advisories.some((a) => a.nodeId === "narrow-child" && a.check === "overflow"),
+    "non-rigid flex-offset overflow on narrow-child must emit an advisory",
+  );
+  assert.ok(
+    overflowMatrix.advisories.some((a) => a.check === "overflow" && a.recipes.includes("viewport-tablet")),
+    "desktop/tablet overflow must emit an advisory instead of altering desktop width",
+  );
+
+  const overflowRepaired = applyStressFixes(overflowTree, overflowMatrix);
+  const repairedCard520 = findDesignNodeById(overflowRepaired, "card-520")!;
+  assert.equal(repairedCard520.style.width, 520, "desktop style.width === 520 must remain UNCHANGED");
+  assert.equal(repairedCard520.responsiveOverrides?.mobile?.width, "fill", "mobile override must be width: fill");
+
+  // Also verify patch_node supports responsiveOverrides and XSS-sanitizes url(...) inside responsiveOverrides.
+  const baseCanvas = createEmptyCanvas();
+  const addedCanvas = applyCanvasAgentOperations(baseCanvas, [
+    { type: "add_artboard", name: "Overflow Test", breakpoint: "desktop", tree: overflowTree },
+  ]);
+  assert.equal(addedCanvas.errors.length, 0);
+  const artboardId = addedCanvas.state.items[0]!.id;
+  const patchedCanvas = applyCanvasAgentOperations(addedCanvas.state, [
+    {
+      type: "patch_node",
+      itemId: artboardId,
+      nodeId: "card-520",
+      responsiveOverrides: {
+        mobile: {
+          width: "fill",
+          minWidth: 0,
+          background: "url(javascript:alert(1))",
+        },
+      },
+    },
+  ]);
+  assert.equal(patchedCanvas.errors.length, 0, `patch_node responsiveOverrides failed: ${patchedCanvas.errors.join("; ")}`);
+  const patchedArtboard = patchedCanvas.state.items[0]!;
+  assert.equal(patchedArtboard.kind, "artboard");
+  const patchedCard = findDesignNodeById(patchedArtboard.pageTree as DesignNode, "card-520")!;
+  assert.equal(patchedCard.style.width, 520, "patch_node responsiveOverrides must preserve desktop width: 520");
+  assert.equal(patchedCard.responsiveOverrides?.mobile?.width, "fill");
+  assert.equal(patchedCard.responsiveOverrides?.mobile?.minWidth, 0);
+  assert.equal(
+    patchedCard.responsiveOverrides?.mobile?.background,
+    undefined,
+    "XSS url(...) inside responsiveOverrides.mobile.background must be stripped by sanitizeUserStyle",
+  );
+
+  // ---------------------------------------------------------------------------
+  // Regression 5 (continued): Contrast patch over gradient or coverImage fails closed (advisories only)
+  // ---------------------------------------------------------------------------
   const nonSolidBgTree: DesignNode = {
     id: "grad-root",
     type: "frame",
@@ -491,18 +950,72 @@ async function runPartAOffline() {
       },
     ],
   };
-  const nonSolidFixes = collectStressFixes(nonSolidBgTree, [syntheticNonSolidCell]);
-  assert.equal(nonSolidFixes.find((f) => f.nodeId === "grad-text")?.baseSafe, false, "gradient contrast patch must fail closed");
-  assert.equal(nonSolidFixes.find((f) => f.nodeId === "cover-text")?.baseSafe, false, "coverImage contrast patch must fail closed");
+  const nonSolidCollected = collectStressFixes(nonSolidBgTree, [syntheticNonSolidCell]);
+  assert.equal(nonSolidCollected.fixes.length, 0, "gradient/coverImage contrast patches must NEVER enter fixes");
+  assert.ok(nonSolidCollected.advisories.some((a) => a.nodeId === "grad-text"), "gradient contrast goes to advisories");
+  assert.ok(nonSolidCollected.advisories.some((a) => a.nodeId === "cover-text"), "coverImage contrast goes to advisories");
 
-  // 6. Route auth ordering, validation hygiene, concurrency guard, read-only guarantee, and MCP wiring.
+  // ---------------------------------------------------------------------------
+  // Regression 6: Deadline expiry aborts stalled renders promptly & marks cells `incomplete`
+  // ---------------------------------------------------------------------------
+  const zeroDeadlineMatrix = await runStressTestMatrix({
+    tree: repaired,
+    recipes: ["empty", "loading"],
+    deadlineMs: 0,
+    render: async () => {
+      throw new Error("render must not be called once deadline is reached");
+    },
+  });
+  assert.equal(zeroDeadlineMatrix.cells.length, 2);
+  assert.ok(
+    zeroDeadlineMatrix.cells.every(
+      (c) =>
+        c.rendered === false &&
+        c.skippedByDeadline === true &&
+        c.status === "incomplete" &&
+        c.incompleteReason === "deadline",
+    ),
+    "deadline-skipped cells with 0 errors must be marked incomplete (deadline), never pass",
+  );
+  assert.equal(zeroDeadlineMatrix.summary.passCount, 0);
+  assert.equal(zeroDeadlineMatrix.summary.incompleteCount, 2);
+
+  // Stalled render (hangs 5s) with deadlineMs: 120 must abort promptly (< 500ms).
+  const stallTimers: Array<ReturnType<typeof setTimeout>> = [];
+  const stallStart = Date.now();
+  const stalledMatrix = await runStressTestMatrix({
+    tree: repaired,
+    recipes: ["empty", "loading", "success"],
+    deadlineMs: 120,
+    render: () =>
+      new Promise<RenderMetrics | null>((resolve) => {
+        const t = setTimeout(() => resolve(null), 5_000);
+        stallTimers.push(t);
+      }),
+  });
+  const stallElapsed = Date.now() - stallStart;
+  for (const t of stallTimers) clearTimeout(t);
+  assert.ok(stallElapsed < 500, `stalled render must abort promptly under deadlineMs: 120 (took ${stallElapsed}ms)`);
+  assert.equal(stalledMatrix.summary.passCount, 0, "deadline-aborted cells must never be pass");
+  assert.equal(stalledMatrix.summary.incompleteCount, 3, "all 3 stalled/skipped cells must be incomplete");
+  assert.ok(
+    stalledMatrix.cells.every(
+      (c) => c.status === "incomplete" && c.incompleteReason === "deadline" && c.skippedByDeadline === true,
+    ),
+    "every deadline-aborted cell must record incompleteReason: deadline and skippedByDeadline: true",
+  );
+
+  // ---------------------------------------------------------------------------
+  // Regression 7: Route limits, render-batch lockdown, and MCP wiring
+  // ---------------------------------------------------------------------------
   const routeSrc = readFileSync(path.join(ROOT, "app/api/agent/stress-test/route.ts"), "utf8");
   const authIdx = routeSrc.indexOf("authorizeAgentRequest(req)");
   const guardIdx = routeSrc.indexOf("readGuardedJson<");
   const projectAuthIdx = routeSrc.indexOf("authorizeAgentProjectAccess(req, projectId, preAuth)");
   assert.ok(authIdx >= 0 && guardIdx > authIdx && projectAuthIdx > guardIdx, "Plan 005 auth-before-rate-limit order");
   assert.match(routeSrc, /export const maxDuration = 60;/);
-  assert.match(routeSrc, /deadlineMs:\s*38_000/);
+  assert.match(routeSrc, /limit:\s*15,/);
+  assert.match(routeSrc, /deadlineMs:\s*35_000/);
   assert.match(routeSrc, /new Set\(recipes\)\.size !== recipes\.length/);
   assert.doesNotMatch(routeSrc, /\$\{String\(invalid\)\}/, "route must not echo raw untrusted recipe input in 400 error");
   assert.match(routeSrc, /inFlight\.get\(slot\)/);
@@ -511,11 +1024,18 @@ async function runPartAOffline() {
   assert.match(routeSrc, /"Stress test failed"/);
   assert.doesNotMatch(routeSrc, /saveCanvas|write_canvas|applyCanvasDocumentWrite/, "route must be strictly read-only");
 
+  const batchSrc = readFileSync(path.join(ROOT, "lib/stress-test/render-batch.ts"), "utf8");
+  assert.match(batchSrc, /launchRenderBrowser\(/);
+  assert.match(batchSrc, /lockDownPage\(/);
+  assert.match(batchSrc, /withRenderCsp\(/);
+
   const registrySrc = readFileSync(path.join(ROOT, "lib/agent/mcp-tool-registry.ts"), "utf8");
   assert.match(registrySrc, /server\.registerTool\(\s*"stress_test_screen"/);
   assert.match(registrySrc, /"\/api\/agent\/stress-test"/);
+  assert.match(registrySrc, /advisories/);
+  assert.match(registrySrc, /responsiveOverrides/);
 
-  console.log("Part A (offline matrix, immutability, determinism, contrast safety, route/MCP wiring) passed");
+  console.log("Part A (offline matrix + all 7 PR #66 review regressions) passed");
 }
 
 async function runPartBChromium() {
@@ -525,15 +1045,32 @@ async function runPartBChromium() {
   }
 
   const seeded = buildSeededBillingScreen();
+
+  // Prove single-browser batch session launches Chromium exactly ONCE across multiple recipes.
+  const probeSession = createStressRenderSession(Date.now() + 20_000);
+  try {
+    const r1 = await probeSession.render(applyStressRecipe(seeded, "empty"), { width: 1440, height: 900 });
+    const r2 = await probeSession.render(applyStressRecipe(seeded, "viewport-320"), { width: 320, height: 640 });
+    assert.ok(r1.metrics && r2.metrics, "batch session must render both probe recipes");
+    assert.equal(probeSession.getLaunchCount(), 1, "batch session must reuse ONE browser launch");
+  } finally {
+    await probeSession.close();
+  }
+
+  // Run all 14 recipes through the default single-browser locked-down batch renderer.
   const firstMatrix = await runStressTestMatrix({
     tree: seeded,
-    render: tryRenderDesignTree,
-    deadlineMs: 120_000,
+    deadlineMs: 35_000,
   });
 
   assert.equal(firstMatrix.summary.totalRecipes, 14);
   assert.equal(firstMatrix.summary.completedRecipes, 14, "all 14 recipes should complete within deadline");
   assert.equal(firstMatrix.summary.renderedRecipes, 14, "all 14 recipes must render in real Chromium");
+  assert.equal(firstMatrix.summary.incompleteCount, 0, "no cell should be incomplete when Chromium renders all 14");
+  assert.ok(
+    firstMatrix.summary.durationMs < 20_000,
+    `single-browser 14-recipe run must finish under 20s (took ${firstMatrix.summary.durationMs}ms)`,
+  );
 
   const v320 = firstMatrix.cells.find((c) => c.recipe === "viewport-320")!;
   const v375 = firstMatrix.cells.find((c) => c.recipe === "viewport-375")!;
@@ -552,22 +1089,62 @@ async function runPartBChromium() {
     "dark recipe must catch contrast failure in real Chromium",
   );
 
-  // Confirm safe responsive overflow fix targets plan-summary-card.
+  // Confirm overflow & touch fixes are scoped strictly to responsiveOverrides.mobile (desktop untouched).
+  const cardFix = firstMatrix.fixes.find((f) => f.nodeId === "plan-summary-card");
+  assert.ok(cardFix, "expected mobile-scoped overflow fix for plan-summary-card");
+  assert.equal(cardFix.style, undefined, "overflow fix must NOT mutate desktop style");
+  assert.equal(cardFix.responsiveOverrides?.mobile?.width, "fill");
+  assert.equal(cardFix.responsiveOverrides?.mobile?.minWidth, 0);
+
+  const touchFix = firstMatrix.fixes.find((f) => f.nodeId === "mobile-pay-btn");
+  assert.ok(touchFix, "expected mobile-scoped touch fix for mobile-pay-btn");
+  assert.equal(touchFix.style, undefined, "touch fix must NOT mutate desktop style");
+  assert.equal(touchFix.responsiveOverrides?.mobile?.minHeight, 44);
+
+  // Confirm dark contrast stays in advisories, never in fixes.
+  assertAllForegroundFixesPassLightBase(seeded, firstMatrix);
   assert.ok(
-    firstMatrix.fixes.some((f) => f.nodeId === "plan-summary-card" && f.style?.width === "fill"),
-    "expected stress auto-fix converting rigid 520px plan-summary-card to width: fill",
+    firstMatrix.advisories.some((a) => a.check === "contrast" && a.recipes.includes("dark")),
+    "dark-mode contrast must appear in advisories",
   );
 
-  // Apply auto-fixes and re-run all 14 recipes in real Chromium.
+  // Apply auto-fixes and verify desktop widths/heights are preserved.
   const repaired = applyStressFixes(seeded, firstMatrix);
+  assert.equal(
+    findDesignNodeById(repaired, "plan-summary-card")?.style.width,
+    520,
+    "desktop plan-summary-card width: 520 must be preserved after applyStressFixes",
+  );
+  assert.equal(
+    findDesignNodeById(repaired, "plan-summary-card")?.responsiveOverrides?.mobile?.width,
+    "fill",
+    "mobile override must set plan-summary-card width: fill",
+  );
+  assert.equal(
+    findDesignNodeById(repaired, "mobile-pay-btn")?.style.minHeight,
+    undefined,
+    "desktop mobile-pay-btn style.minHeight must remain untouched",
+  );
+  assert.equal(
+    findDesignNodeById(repaired, "mobile-pay-btn")?.responsiveOverrides?.mobile?.minHeight,
+    44,
+    "mobile override must set mobile-pay-btn minHeight: 44",
+  );
+
+  // Re-run all 14 recipes in real Chromium via single-browser batch renderer.
   const secondMatrix = await runStressTestMatrix({
     tree: repaired,
-    render: tryRenderDesignTree,
-    deadlineMs: 120_000,
+    deadlineMs: 35_000,
   });
 
   assert.equal(secondMatrix.summary.renderedRecipes, 14, "all 14 repaired recipes must render in real Chromium");
+  assert.equal(secondMatrix.summary.incompleteCount, 0);
+  assert.ok(
+    secondMatrix.summary.durationMs < 20_000,
+    `repaired single-browser 14-recipe run must finish under 20s (took ${secondMatrix.summary.durationMs}ms)`,
+  );
 
+  const repairedEmpty = secondMatrix.cells.find((c) => c.recipe === "empty")!;
   const repairedV320 = secondMatrix.cells.find((c) => c.recipe === "viewport-320")!;
   const repairedV375 = secondMatrix.cells.find((c) => c.recipe === "viewport-375")!;
 
@@ -576,14 +1153,22 @@ async function runPartBChromium() {
   assert.ok(!repairedV375.issues.some((i) => i.id === "touch:mobile-pay-btn"), "repaired viewport-375 still has touch failure");
   assert.ok(!repairedV320.issues.some((i) => i.id === "alt:billing-emblem"), "repaired tree still has missing alt");
   assert.ok(!repairedV320.issues.some((i) => i.id === "contrast:billing-caption"), "repaired tree still has caption contrast failure");
-
+  assert.equal(
+    repairedEmpty.issues.filter((i) => i.check === "contrast").length,
+    0,
+    "light-mode desktop contrast must remain clean (no dark-only overrides applied)",
+  );
+  assert.ok(
+    secondMatrix.advisories.some((a) => a.check === "contrast" && a.recipes.includes("dark")),
+    "dark-mode contrast must remain surfaced in advisories",
+  );
   assert.ok(
     secondMatrix.summary.failCount < firstMatrix.summary.failCount,
     `expected failCount to drop after auto-fixes (${firstMatrix.summary.failCount} -> ${secondMatrix.summary.failCount})`,
   );
 
   console.log(
-    `Part B (real Chromium, 14/14 recipes) passed: fails ${firstMatrix.summary.failCount} -> ${secondMatrix.summary.failCount} (${secondMatrix.summary.durationMs}ms)`,
+    `Part B (single-browser real Chromium, 14/14 recipes) passed: fails ${firstMatrix.summary.failCount} -> ${secondMatrix.summary.failCount} (run1=${firstMatrix.summary.durationMs}ms, run2=${secondMatrix.summary.durationMs}ms)`,
   );
 }
 

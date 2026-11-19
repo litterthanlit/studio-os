@@ -325,12 +325,14 @@ export function registerStudioOsMcpTools(
   server.registerTool(
     "patch_node",
     {
-      description: "Merge style, text content, and/or name on one node inside an artboard, frame, or text item.",
+      description:
+        "Merge style, responsiveOverrides (e.g. mobile-only style overrides), text content, and/or name on one node inside an artboard, frame, or text item.",
       inputSchema: {
         projectId: z.string().optional(),
         itemId: z.string(),
         nodeId: z.string(),
         style: z.record(z.string(), z.unknown()).optional(),
+        responsiveOverrides: z.record(z.enum(["desktop", "mobile"]), z.record(z.string(), z.unknown())).optional(),
         content: z.record(z.string(), z.unknown()).optional(),
         name: z.string().optional(),
       },
@@ -346,6 +348,7 @@ export function registerStudioOsMcpTools(
               itemId: args.itemId,
               nodeId: args.nodeId,
               style: args.style,
+              responsiveOverrides: args.responsiveOverrides,
               content: args.content,
               name: args.name,
             },
@@ -618,7 +621,7 @@ export function registerStudioOsMcpTools(
     "stress_test_screen",
     {
       description:
-        "Run the deterministic 14-recipe stress-test matrix (empty, loading, error, forbidden, success, many, long-text, pseudo-loc, rtl, dark, text-200, viewport-320, viewport-375, viewport-tablet) on a canvas artboard. Returns a per-recipe pass/warn/fail matrix, summary counts, detected issues, and deduplicated patch_node-compatible fixes. Read-only: does not mutate the canvas.",
+        "Run the deterministic 14-recipe stress-test matrix (empty, loading, error, forbidden, success, many, long-text, pseudo-loc, rtl, dark, text-200, viewport-320, viewport-375, viewport-tablet) on a canvas artboard. Returns a per-recipe pass/warn/fail/incomplete matrix (incomplete means render checks did not run), summary counts, detected issues, verified base-safe `fixes` (safe to apply directly via patch_node, including responsiveOverrides.mobile for mobile-only touch/overflow fixes without regressing desktop or light mode), and separate `advisories` (recipe/theme/tablet-specific findings such as dark-mode contrast or tablet layout that must NOT be applied blindly to the light desktop base). Read-only: does not mutate the canvas.",
       inputSchema: {
         projectId: z.string().optional(),
         artboardId: z.string(),

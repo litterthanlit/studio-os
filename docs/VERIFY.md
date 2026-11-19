@@ -198,11 +198,11 @@ STUDIO_OS_DISABLE_SCREENSHOT=true npm run proof:taste-check # CI mode: runs all 
 
 The App Model (`lib/app-model/types.ts`, `lib/app-model/coverage.ts`) represents a typed screen-state graph (`surfaces`, `states`, `transitions`, `fixtures`, `acceptance`), validates transition/entity references, computes per-viewport coverage counts (`designed | implemented | verified | missing`), and migrates artboard `screenRole` / `screenPurpose` metadata. Deterministic seeded fixtures (`lib/app-model/fixtures.ts`) provide reproducible names, long names, emails, amounts, dates, pseudo-localization (`pseudoLocalize`), Arabic RTL strings (`toRtlText`), and immutable repeat expansion (`expandFixtureRepeats`).
 
-The 14-recipe stress-test matrix (`lib/stress-test/`, exposed via `POST /api/agent/stress-test` and MCP tool `stress_test_screen`) immutably transforms an artboard across `empty`, `loading`, `error`, `forbidden`, `success`, `many`, `long-text`, `pseudo-loc`, `rtl`, `dark`, `text-200`, `viewport-320`, `viewport-375`, and `viewport-tablet`, renders each recipe through the locked-down Chromium renderer (`tryRenderDesignTree`), evaluates `runChecks`, and emits deduplicated `patch_node`-compatible auto-fixes (`applyStressFixes`).
+The 14-recipe stress-test matrix (`lib/stress-test/`, exposed via `POST /api/agent/stress-test` and MCP tool `stress_test_screen`) immutably transforms an artboard across `empty`, `loading`, `error`, `forbidden`, `success`, `many`, `long-text`, `pseudo-loc`, `rtl`, `dark`, `text-200`, `viewport-320`, `viewport-375`, and `viewport-tablet`, renders all recipes in a single-browser locked-down Chromium batch session (`lib/stress-test/render-batch.ts`) with hard deadline enforcement, evaluates `runChecks`, marks unrendered or deadline-skipped cells `incomplete` (never `pass`), emits base-derived `fixes` (with mobile touch/overflow scoped strictly to `responsiveOverrides.mobile` for `patch_node` / `applyStressFixes`), and separates recipe/theme/tablet-specific findings into `advisories`.
 
 ```bash
 npm run proof:app-model                                     # 6-state Billing model, validation, coverage counts, migration, deterministic fixtures
-npm run proof:stress-test                                   # Part A (offline) + Part B (real Chromium across all 14 recipes + fix-loop verification)
+npm run proof:stress-test                                   # Part A (offline + 7 review regressions) + Part B (single-browser real Chromium across 14 recipes)
 STUDIO_OS_DISABLE_SCREENSHOT=true npm run proof:stress-test # CI mode: runs Part A offline checks and prints one SKIP line for Part B
 ```
 

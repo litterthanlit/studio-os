@@ -38,20 +38,32 @@ export type StressRecipeSpec = {
   description: string;
 };
 
-export type StressCellStatus = "pass" | "warn" | "fail";
+export type StressCellStatus = "pass" | "warn" | "fail" | "incomplete";
 
-/** `patch_node`-compatible fix aggregated across one or more stress recipes. */
+export type StressIncompleteReason = "deadline" | "render-unavailable";
+
+/** `patch_node`-compatible base-safe fix aggregated across one or more stress recipes. */
 export type StressFix = {
   id: string;
   nodeId: string;
   style?: Partial<DesignNodeStyle>;
+  responsiveOverrides?: Partial<Record<Breakpoint, Partial<DesignNodeStyle>>>;
   content?: Partial<NonNullable<DesignNode["content"]>>;
   label: string;
   issueIds: string[];
   recipes: StressRecipeId[];
   severity: IssueSeverity;
-  /** False when applying to the base light tree would regress base contrast (e.g. dark-only surface override). */
-  baseSafe?: boolean;
+};
+
+/** Recipe-specific, theme-specific, or non-auto-fixable finding that must not be applied blindly to the base desktop tree. */
+export type StressAdvisory = {
+  id: string;
+  nodeId: string;
+  check: CheckId;
+  recipes: StressRecipeId[];
+  severity: IssueSeverity;
+  message: string;
+  reason: string;
 };
 
 export type StressCellResult = {
@@ -64,6 +76,7 @@ export type StressCellResult = {
   rendered: boolean;
   renderMs: number | null;
   skippedByDeadline?: boolean;
+  incompleteReason?: StressIncompleteReason;
   issues: ScanIssue[];
   counts: { error: number; warning: number };
   ranChecks: CheckId[];
@@ -77,16 +90,19 @@ export type StressMatrixSummary = {
   passCount: number;
   warnCount: number;
   failCount: number;
+  incompleteCount: number;
   totalErrors: number;
   totalWarnings: number;
   uniqueIssueCount: number;
   fixableCount: number;
+  advisoryCount: number;
   durationMs: number;
 };
 
 export type StressMatrixResult = {
   cells: StressCellResult[];
   fixes: StressFix[];
+  advisories: StressAdvisory[];
   summary: StressMatrixSummary;
 };
 

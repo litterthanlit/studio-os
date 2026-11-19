@@ -41,7 +41,7 @@ export async function POST(req: NextRequest) {
     maxBytes: API_LIMITS.aiRequestBytes,
     rateLimit: {
       namespace: "agent-stress-test",
-      limit: 30,
+      limit: 15,
       windowMs: 60 * 60 * 1000,
       subjectKey: agentRateLimitSubject(preAuth),
     },
@@ -113,7 +113,7 @@ export async function POST(req: NextRequest) {
     const matrix = await runStressTestMatrix({
       tree,
       recipes: validatedRecipes,
-      deadlineMs: 38_000,
+      deadlineMs: 35_000,
     });
 
     return NextResponse.json(

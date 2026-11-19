@@ -10,7 +10,7 @@ Track 3C introduces three cohesive, offline-verifiable layers built directly on 
 
 1. **App Model (`lib/app-model/`)**: a typed screen-state graph (`AppModel`: `surfaces`, `states`, `transitions`, `fixtures`, `acceptance`), transition graph validation, per-viewport coverage matrix (`designed | implemented | verified | missing`), and migration from existing artboard `screenRole` / `screenPurpose` metadata.
 2. **Deterministic Fixtures (`lib/app-model/fixtures.ts`)**: seeded generators for names, long names, emails, amounts, dates, pseudo-localization (`pseudoLocalize`), and RTL (`toRtlText`), plus immutable repeat-expansion (`expandFixtureRepeats`) for list/table templates.
-3. **Stress-Test Matrix (`lib/stress-test/`)**: transforms a `DesignNode` artboard immutably across all 14 M3 stress recipes (`empty`, `loading`, `error`, `forbidden`, `success`, `many`, `long-text`, `pseudo-loc`, `rtl`, `dark`, `text-200`, `viewport-320`, `viewport-375`, `viewport-tablet`), renders each recipe through the locked-down server renderer (`tryRenderDesignTree`, or tree-only when screenshots are disabled), evaluates `runChecks`, produces a structured pass/warn/fail matrix with deduplicated, safe auto-fixes (`applyStressFixes`), and exposes the matrix to coding agents via `POST /api/agent/stress-test` and MCP tool `stress_test_screen`.
+3. **Stress-Test Matrix (`lib/stress-test/`)**: transforms a `DesignNode` artboard immutably across all 14 M3 stress recipes (`empty`, `loading`, `error`, `forbidden`, `success`, `many`, `long-text`, `pseudo-loc`, `rtl`, `dark`, `text-200`, `viewport-320`, `viewport-375`, `viewport-tablet`), renders all recipes inside a single-browser locked-down batch session (`lib/stress-test/render-batch.ts`, or tree-only when screenshots are disabled), evaluates `runChecks`, produces a structured `pass | warn | fail | incomplete` matrix with base-derived `fixes` (`applyStressFixes`) cleanly separated from recipe-specific `advisories`, and exposes the matrix to coding agents via `POST /api/agent/stress-test` and MCP tool `stress_test_screen`.
 
 ## The 14 Stress-Test Recipes
 
@@ -31,17 +31,19 @@ Track 3C introduces three cohesive, offline-verifiable layers built directly on 
 | `viewport-375` | viewport | 375×812 | mobile | Resolves mobile overrides and renders at 375px width (standard phone + 44×44 touch targets) |
 | `viewport-tablet` | viewport | 768×1024 | desktop | Renders desktop layout at 768px tablet width to catch rigid pixel-width overflow |
 
-## Auto-Fixes
+## Auto-Fixes, Advisories, and Incomplete Status
 
-`collectStressFixes` aggregates deduplicated `StylePatch` and `ContentPatch` fixes emitted by `runChecks` plus stress-safe overflow remediation (converting rigid fixed pixel widths that overflow narrow viewports to responsive `width: "fill"` / `minWidth: 0` patches). `applyStressFixes(tree, matrix)` applies them immutably to the base tree so a subsequent matrix run confirms breakages are cleared.
+- **Base-derived `fixes`**: `collectStressFixes` runs tree checks once on the unmodified desktop `baseTree` so distorted recipe values (200% font sizes, RTL-mirrored padding, mobile-override padding, dark-surface colors) NEVER leak into `fixes`. Mobile-only `touch` and rigid-width `overflow` fixes are verified against each node's own rendered box and emitted strictly under `responsiveOverrides.mobile` so desktop base styles are never overwritten. `applyStressFixes(tree, matrix)` applies them immutably, and `patch_node` accepts XSS-sanitized `responsiveOverrides`.
+- **Separate `advisories`**: recipe-specific, dark-mode-only, tablet-only, synthetic-node, or non-auto-fixable findings are returned in `advisories` (`{ id, nodeId, check, recipes, severity, message, reason }`) and never mixed into `fixes`.
+- **`incomplete` cell status**: when Chromium is unavailable or the hard deadline expires before a recipe renders, cells with 0 errors are marked `status: "incomplete"` (`incompleteReason: "render-unavailable" | "deadline"`) — never `"pass"`.
 
 ## Agent Route & MCP Tool
 
 - **`POST /api/agent/stress-test`**:
-  - `maxDuration = 60`
-  - Plan 005 auth-before-rate-limit: `authorizeAgentRequest(req)` → `readGuardedJson` (`namespace: "agent-stress-test"`, `limit: 30/hr`, `subjectKey: agentRateLimitSubject(preAuth)`) → `authorizeAgentProjectAccess(req, projectId, preAuth)`.
+  - `maxDuration = 60`, `deadlineMs = 35_000` (with hard timer abort + single-browser teardown).
+  - Plan 005 auth-before-rate-limit: `authorizeAgentRequest(req)` → `readGuardedJson` (`namespace: "agent-stress-test"`, `limit: 15/hr`, `subjectKey: agentRateLimitSubject(preAuth)`) → `authorizeAgentProjectAccess(req, projectId, preAuth)`.
   - Per-caller in-flight concurrency guard (429 on overlap, released in `finally`).
-  - Read-only: never mutates the canvas; returns the matrix, summary counts, per-recipe issues, and `patch_node`-compatible auto-fixes.
+  - Read-only: never mutates the canvas; returns the matrix (`cells`, `fixes`, `advisories`, `summary`).
 - **MCP tool `stress_test_screen`**: registered in `lib/agent/mcp-tool-registry.ts` and documented in `extensions/cursor/skills/studio-canvas/SKILL.md`.
 
 ## What it does not do (out of scope for Track 3C)

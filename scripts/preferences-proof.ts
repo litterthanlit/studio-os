@@ -27,8 +27,8 @@ process.env.CONVEX_INTERNAL_API_SECRET = "proof-secret";
 async function main() {
   const dm = await import("../convex/designMemory");
   const { detectTasteEditsFromBaseline, buildGenerationBaseline } = await import("../lib/canvas/taste-edit-tracker");
-  const { classifyEdit, createPreferenceRecorder, proposalsFromSignal, screenIdForArtboard } = await import("../lib/taste/preferences");
-  const { compileLayeredDirectives, compileLayeredTaste } = await import("../lib/taste/compile");
+  const { classifyEdit, createPreferenceRecorder, proposalsFromSignal, regenerationTarget, screenIdForArtboard } = await import("../lib/taste/preferences");
+  const { compileLayeredDirectives, compileLayeredTaste, inScope } = await import("../lib/taste/compile");
   const { directivesToPromptText } = await import("../lib/canvas/directive-compiler");
   const { canvasReducer } = await import("../lib/canvas/canvas-reducer");
   const { LEGACY_PROFILES } = await import("./fixtures/legacy-taste-profiles");
@@ -207,6 +207,45 @@ async function main() {
     assert.match((await import("node:fs")).readFileSync(file, "utf8"), /designSignals: undefined/, `${file} never persists the signal queue`);
   }
   console.log("[proof] 5. idle debounced, regenerate immediate, revert retracts, repeat evidence not inflated; picks + section regens queued by the reducer");
+
+  // ── 6. Regeneration keeps siteId and sends screenId (plan 010) ───────────
+  assert.equal(regenerationTarget([]), null, "empty canvas has no regeneration target");
+  assert.equal(regenerationTarget([{ kind: "note" }]), null, "canvas with only notes has no regeneration target");
+
+  const singlePageTarget = regenerationTarget([
+    { kind: "artboard", siteId: "site-1", name: "Mobile 375", breakpoint: "mobile" },
+    { kind: "artboard", siteId: "site-1", name: "Desktop 1440", breakpoint: "desktop" },
+  ]);
+  assert.deepEqual(singlePageTarget, { siteId: "site-1", screenId: "site-1:Desktop 1440" }, "single page prefers desktop artboard and sets screenId");
+  assert.equal(
+    singlePageTarget?.screenId,
+    screenIdForArtboard({ siteId: "site-1", name: "Desktop 1440" }),
+    "regeneration screenId matches screenIdForArtboard",
+  );
+
+  const mobileOnlyTarget = regenerationTarget([
+    { kind: "artboard", siteId: "site-2", name: "Mobile 375", breakpoint: "mobile" },
+  ]);
+  assert.deepEqual(mobileOnlyTarget, { siteId: "site-2", screenId: "site-2:Mobile 375" }, "mobile-only canvas uses mobile artboard screenId");
+
+  const appSetTarget = regenerationTarget([
+    { kind: "artboard", siteId: "site-3", name: "Overview", breakpoint: "desktop", screenRole: "dashboard" },
+    { kind: "artboard", siteId: "site-3", name: "Settings", breakpoint: "desktop", screenRole: "settings" },
+  ]);
+  assert.ok(appSetTarget, "app screen set returns a regeneration target with siteId");
+  assert.equal(appSetTarget.siteId, "site-3");
+  assert.equal("screenId" in appSetTarget, false, "app screen set does not send a single screenId");
+
+  const screenRule = { scope: { level: "screen" as const, targetId: "site-1:Desktop 1440" } } as any;
+  assert.equal(inScope(screenRule, { projectId: "p", screenId: "site-1:Desktop 1440" }), true, "screen-scoped rule matches matching screenId");
+  assert.equal(inScope(screenRule, { projectId: "p" }), false, "screen-scoped rule does not match without screenId");
+
+  const composerSrc = (await import("node:fs")).readFileSync("app/canvas-v1/components/PromptComposerV2.tsx", "utf8");
+  assert.match(composerSrc, /regenerationTarget\(items\)/, "PromptComposerV2 computes regenerationTarget(items)");
+  assert.match(composerSrc, /screenId: replaced\.screenId/, "PromptComposerV2 forwards replaced.screenId to startEngineRun");
+  assert.match(composerSrc, /const siteId = replaced\?\.siteId \?\? uid\("site"\)/, "PromptComposerV2 reuses replaced.siteId across regenerations");
+  console.log("[proof] 6. regeneration keeps siteId and sends screenId for single pages (not app sets); screen-scoped rules match");
+
   console.log("preferences proof passed");
 }
 

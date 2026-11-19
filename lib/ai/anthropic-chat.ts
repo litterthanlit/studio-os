@@ -54,7 +54,31 @@ export function toAnthropicRequest(params: ChatParams | ChatStreamParams): Anthr
   const requested = params.max_completion_tokens ?? params.max_tokens ?? DEFAULT_MAX_TOKENS;
   const stop = typeof params.stop === "string" ? [params.stop] : params.stop ?? undefined;
 
-  // response_format is dropped: every caller asks for JSON in its prompt and parses tolerantly.
+  // Map OpenAI-style `response_format: { type: "json_schema", json_schema: { schema } }` to
+  // Anthropic native constrained-decoding `output_config.format`. Schema-free `json_object`
+  // has no Anthropic equivalent and is dropped (callers ask for JSON and parse tolerantly).
+  const jsonSchemaFormat: Anthropic.JSONOutputFormat | undefined =
+    params.response_format &&
+    typeof params.response_format === "object" &&
+    params.response_format.type === "json_schema" &&
+    params.response_format.json_schema &&
+    typeof params.response_format.json_schema.schema === "object" &&
+    params.response_format.json_schema.schema !== null
+      ? {
+          type: "json_schema",
+          schema: params.response_format.json_schema.schema as Record<string, unknown>,
+        }
+      : undefined;
+
+  const outputConfig: Anthropic.OutputConfig | undefined =
+    model.startsWith("claude-haiku-5") || jsonSchemaFormat
+      ? {
+          // Haiku runs the high-volume jobs (measure, classify, scoring): keep its thinking short.
+          ...(model.startsWith("claude-haiku-5") ? { effort: "low" as const } : {}),
+          ...(jsonSchemaFormat ? { format: jsonSchemaFormat } : {}),
+        }
+      : undefined;
+
   return {
     model,
     max_tokens: legacy ? requested : Math.max(requested, THINKING_MIN_MAX_TOKENS),
@@ -62,8 +86,7 @@ export function toAnthropicRequest(params: ChatParams | ChatStreamParams): Anthr
     ...(system.length ? { system } : {}),
     ...(legacy && typeof params.temperature === "number" ? { temperature: params.temperature } : {}),
     ...(stop?.length ? { stop_sequences: stop } : {}),
-    // Haiku runs the high-volume jobs (measure, classify, scoring): keep its thinking short.
-    ...(model.startsWith("claude-haiku-5") ? { output_config: { effort: "low" as const } } : {}),
+    ...(outputConfig ? { output_config: outputConfig } : {}),
   };
 }
 

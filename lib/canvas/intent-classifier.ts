@@ -123,6 +123,30 @@ export function applyIntentClassification(
   };
 }
 
+const INTENT_CLASSIFICATION_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["outputType", "businessGoal", "confidence", "alternatives"],
+  properties: {
+    outputType: { type: "string", enum: [...INTENT_OUTPUT_TYPES] },
+    businessGoal: { type: "string", enum: [...INTENT_BUSINESS_GOALS] },
+    confidence: { type: "number" },
+    alternatives: {
+      type: "array",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["outputType", "businessGoal", "confidence"],
+        properties: {
+          outputType: { type: "string", enum: [...INTENT_OUTPUT_TYPES] },
+          businessGoal: { type: "string", enum: [...INTENT_BUSINESS_GOALS] },
+          confidence: { type: "number" },
+        },
+      },
+    },
+  },
+} as const;
+
 async function classifyWithModel(
   input: { prompt: string; siteType?: string; projectBrief?: string },
   timeoutMs: number,
@@ -145,7 +169,14 @@ async function classifyWithModel(
       ],
       max_tokens: 300,
       temperature: 0,
-      response_format: { type: "json_object" },
+      response_format: {
+        type: "json_schema",
+        json_schema: {
+          name: "intent_classification",
+          strict: true,
+          schema: INTENT_CLASSIFICATION_SCHEMA,
+        },
+      },
     },
     { timeout: timeoutMs },
   );

@@ -40,7 +40,18 @@ Organize every call around these records. Treat extra fields as opaque; do not f
 - Bound tokens skip `projectId`; unbound tokens require it.
 - Default to compact `get_canvas`. Full `canvasState` is opt-in.
 - Never treat a queued run as finished. Poll `get_run`, and never re-issue a generation that is still running.
-- Tools already registered on the live server (do not add local stubs): `list_projects`, `get_canvas`, `get_node`, `get_canvas_changes`, `get_screen_design`, `generate_screen`, `generate_screen_set`, `get_run`, `review_implementation`, `write_canvas`, `patch_node`, `move_item`, `select_on_canvas`, `add_code_item`, `patch_code`, `get_code`, `delete_item`, `get_design_contract`, `request_design`, `submit_screenshot_for_review`, `import_html`, `check_taste`.
+- After a write, call `get_render` to look at the result, and give the designer the `canvasUrl`.
+- When the designer says "this" or "the selected one", call `get_selection` first. Use `select_on_canvas` to show the designer what you are about to change.
+- Tools already registered on the live server (do not add local stubs): `list_projects`, `get_canvas`, `get_node`, `get_canvas_changes`, `get_screen_design`, `get_render`, `generate_screen`, `generate_screen_set`, `get_run`, `review_implementation`, `write_canvas`, `patch_node`, `move_item`, `get_selection`, `select_on_canvas`, `add_code_item`, `patch_code`, `get_code`, `delete_item`, `get_design_contract`, `request_design`, `submit_screenshot_for_review`, `import_html`, `check_taste`.
 - Importing a page you wrote: call `import_html` with `rulesOnly: true` to read the authoring rules, write the page to them, call `import_html` with `html`, fix the page from the losses (and, on a refusal, the regions) and call again until `fidelity` is `exact`, then call once more with `write: true` to add it as an artboard. Desktop width only; it converts pages written to the rules, not arbitrary HTML.
 - Checking taste: call `check_taste` with `targetsOnly: true` to read the targets, design, check your page or artboard, apply the returned fixes, and check again with `previousIssueIds` until `verdict` is `on-taste`.
 - Reading designer edits: keep the `revision` from `get_canvas` or `get_screen_design`, and call `get_canvas_changes` with it before editing code after the designer has worked on the canvas.
+
+## The working loop
+
+- Studio OS is a design canvas. The designer sees the canvas in a browser while you work.
+- Start with `list_projects` (unless your token is bound to one project), then `get_canvas` for a compact summary. Ask for the full state only when you need it.
+- When the designer says "this" or "the selected one", call `get_selection` first, when that tool is available.
+- Change the design with `patch_node` for small edits and `write_canvas` for larger ones. Never invent node ids: read them with `get_canvas` or `get_node`.
+- After a write, look at the result with `get_render`, when that tool is available. When a result includes a `canvasUrl`, give it to the designer.
+- `generate_screen` and `generate_screen_set` run on the server and take minutes. They return a `runId`: poll `get_run`, and do not start the same generation twice.

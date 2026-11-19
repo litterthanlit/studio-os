@@ -23,6 +23,9 @@ import { normalizeRemoteCanvasState } from "@/lib/canvas/canvas-convex-sync";
 import { describeDesignChanges, diffCanvasDesign } from "@/lib/canvas/design-changes";
 import type { TasteProfile } from "@/types/taste-profile";
 import { agentRateLimitSubject } from "@/lib/agent/agent-rate-limit";
+import { buildCanvasUrl } from "@/lib/agent/canvas-url";
+import { originFromRequest } from "@/lib/agent/mcp-tool-registry";
+import { resolveProjectSlug } from "@/lib/agent/project-slug";
 import { API_LIMITS, readGuardedJson } from "@/lib/security/api-guard";
 
 /**
@@ -90,7 +93,7 @@ export async function POST(req: NextRequest) {
 
   if (action === "get") {
     try {
-      const [doc, design] = await Promise.all([
+      const [doc, design, slug] = await Promise.all([
         agentLoadCanvas(convexAuth, auth.projectId!),
         resolveAgentDesignState({
           auth: convexAuth,
@@ -98,12 +101,17 @@ export async function POST(req: NextRequest) {
           tasteProfile,
           designTokens,
         }),
+        resolveProjectSlug(convexAuth, auth.projectId!),
       ]);
       const canvasState = doc?.state
         ? normalizeRemoteCanvasState(doc.state)
         : normalizeRemoteCanvasState(null);
 
       await rememberRevision(convexAuth, auth.projectId!, doc?.revision);
+
+      const canvasUrl = slug
+        ? buildCanvasUrl({ origin: originFromRequest(req), projectSlug: slug })
+        : null;
 
       // Taste + tokens: request body, else the project's stored design state, else defaults.
       return NextResponse.json({
@@ -114,6 +122,7 @@ export async function POST(req: NextRequest) {
         tasteProfile: design.tasteProfile,
         designTokens: design.designTokens,
         designState: design.source,
+        canvasUrl,
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : "Failed to load canvas";
@@ -187,18 +196,25 @@ export async function POST(req: NextRequest) {
     try {
       // Without a caller-pinned expectedRevision, a designer save between load and
       // save is rebased: reload, re-apply the same operations, retry (up to 3).
-      const write = await writeCanvasWithRebase({
-        load: () => agentLoadCanvas(convexAuth, auth.projectId!),
-        save: (payload) => agentSaveCanvas(convexAuth, { projectId: auth.projectId!, ...payload }),
-        buildOperations: () => operations,
-        pinnedRevision: typeof expectedRevision === "number" ? expectedRevision : undefined,
-      });
+      const [write, slug] = await Promise.all([
+        writeCanvasWithRebase({
+          load: () => agentLoadCanvas(convexAuth, auth.projectId!),
+          save: (payload) => agentSaveCanvas(convexAuth, { projectId: auth.projectId!, ...payload }),
+          buildOperations: () => operations,
+          pinnedRevision: typeof expectedRevision === "number" ? expectedRevision : undefined,
+        }),
+        resolveProjectSlug(convexAuth, auth.projectId!),
+      ]);
       if (write.applied.length === 0 || !write.save) {
         return NextResponse.json(
           { error: "No operations applied", details: write.errors },
           { status: 400 },
         );
       }
+
+      const canvasUrl = slug
+        ? buildCanvasUrl({ origin: originFromRequest(req), projectSlug: slug })
+        : null;
 
       return NextResponse.json({
         projectId,
@@ -211,6 +227,7 @@ export async function POST(req: NextRequest) {
         // Agent selection never reaches the open editor yet; report it honestly.
         ...(write.selection ? { selection: write.selection } : {}),
         summary: buildCanvasSummary(write.state),
+        canvasUrl,
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : "Failed to write canvas";

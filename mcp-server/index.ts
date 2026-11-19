@@ -14,11 +14,12 @@ import {
   registerStudioOsMcpTools,
   studioOsMcpContextFromEnv,
 } from "../lib/agent/mcp-tool-registry";
+import { STUDIO_OS_MCP_INSTRUCTIONS } from "../lib/agent/mcp-instructions";
 
-const mcpServer = new McpServer({
-  name: "studio-os",
-  version: "0.3.0",
-});
+const mcpServer = new McpServer(
+  { name: "studio-os", version: "0.3.0" },
+  { instructions: STUDIO_OS_MCP_INSTRUCTIONS },
+);
 
 const envContext = studioOsMcpContextFromEnv();
 registerStudioOsMcpTools(mcpServer, () => envContext);

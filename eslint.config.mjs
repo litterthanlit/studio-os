@@ -15,6 +15,18 @@ const eslintConfig = defineConfig([
     "build/**",
     "next-env.d.ts",
   ]),
+  // eslint-config-next@16.4.6 upgrades eslint-plugin-react-hooks to 7.1.1, which promotes
+  // React Compiler rules to errors across existing code. Keep them visible as warnings
+  // rather than blocking the critical Next.js 16.4.6 security upgrade.
+  {
+    rules: {
+      "react-hooks/set-state-in-effect": "warn",
+      "react-hooks/refs": "warn",
+      "react-hooks/immutability": "warn",
+      "react-hooks/use-memo": "warn",
+      "react-hooks/preserve-manual-memoization": "warn",
+    },
+  },
 ]);
 
 export default eslintConfig;

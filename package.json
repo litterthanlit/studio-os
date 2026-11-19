@@ -97,7 +97,8 @@
     "build:connect": "tsc -p packages/connect/tsconfig.json",
     "proof:connect": "npx tsx scripts/connect-proof.ts",
     "proof:agent-render": "npx tsx scripts/agent-render-proof.ts",
-    "proof:presence": "npx tsx scripts/presence-proof.ts"
+    "proof:presence": "npx tsx scripts/presence-proof.ts",
+    "proof:app-model": "npx tsx scripts/app-model-proof.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.78.0",

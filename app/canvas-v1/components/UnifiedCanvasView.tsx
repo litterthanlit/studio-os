@@ -65,6 +65,7 @@ import { getNodeTree } from "@/lib/canvas/canvas-item-conversion";
 import { MasterEditOverlay } from "./MasterEditOverlay";
 import { CanvasAssetUploadContext, useCanvasAssetUpload } from "@/lib/canvas/use-canvas-asset-upload";
 import { useDataUrlAssetMigration, withAssetIdentity } from "@/lib/canvas/use-data-url-asset-migration";
+import type { CanvasTarget } from "@/lib/agent/canvas-url";
 
 function uid(prefix: string): string {
   return `${prefix}-${Math.random().toString(36).slice(2, 10)}`;
@@ -84,6 +85,7 @@ function referenceDisplaySize(width: number, height: number): { width: number; h
 
 type UnifiedCanvasViewProps = {
   projectId: string;
+  focusTarget?: CanvasTarget;
 };
 
 function createLoadingArtboards(currentItems: CanvasItem[]) {
@@ -112,7 +114,7 @@ function createLoadingArtboards(currentItems: CanvasItem[]) {
   }));
 }
 
-export function UnifiedCanvasView({ projectId }: UnifiedCanvasViewProps) {
+export function UnifiedCanvasView({ projectId, focusTarget }: UnifiedCanvasViewProps) {
   const { state, dispatch } = useCanvas();
   const imageUploader = useCanvasAssetUpload(projectId);
   // Existing data-URL images move to file storage in the background once signed in.
@@ -644,6 +646,29 @@ export function UnifiedCanvasView({ projectId }: UnifiedCanvasViewProps) {
     zoomToFitRef.current = zoomToFit;
     zoomToSelectionRef.current = zoomToSelection;
   }, [zoomToFit, zoomToSelection]);
+
+  // A deep link (?item=&node=) selects its target once the canvas has loaded it,
+  // then brings the item into view on the render that follows.
+  const focusedTargetRef = React.useRef<string | null>(null);
+  const pendingFocusZoomRef = React.useRef<string | null>(null);
+  React.useEffect(() => {
+    const itemId = focusTarget?.itemId;
+    if (!itemId) return;
+    const key = `${itemId}:${focusTarget?.nodeId ?? ""}`;
+    if (focusedTargetRef.current === key) return;
+    if (!items.some((item) => item.id === itemId)) return;
+    focusedTargetRef.current = key;
+    pendingFocusZoomRef.current = itemId;
+    if (focusTarget?.nodeId) dispatch({ type: "SELECT_NODE", itemId, nodeId: focusTarget.nodeId });
+    else dispatch({ type: "SELECT_ITEM", itemId });
+  }, [focusTarget?.itemId, focusTarget?.nodeId, items, dispatch]);
+
+  React.useEffect(() => {
+    const itemId = pendingFocusZoomRef.current;
+    if (!itemId || state.selection.selectedItemIds[0] !== itemId) return;
+    pendingFocusZoomRef.current = null;
+    zoomToSelectionRef.current?.();
+  }, [state.selection]);
 
   // ── Drag box selection ─────────────────────────────────────────────
 

@@ -86,7 +86,7 @@ export type CanvasAction =
   | { type: "REORDER_ITEM"; itemId: string; newZIndex: number }
 
   // Artboard node editing
-  | { type: "UPDATE_NODE"; itemId: string; nodeId: string; changes: Partial<PageNode> }
+  | { type: "UPDATE_NODE"; itemId: string; nodeId: string; changes: Partial<PageNode> | Partial<DesignNode> }
   | { type: "UPDATE_NODE_STYLE"; itemId: string; nodeId: string; style: Partial<DesignNodeStyle>; source?: "user" | "generated" }
   | { type: "UPDATE_NODE_STYLE_BATCH"; itemId: string; nodeIds: string[]; style: Partial<DesignNodeStyle>; source?: "user" | "generated" }
   | { type: "UPDATE_TEXT_CONTENT_SITE"; itemId: string; nodeId: string; text: string }

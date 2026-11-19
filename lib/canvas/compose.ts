@@ -181,7 +181,10 @@ export function isDesignNodeTree(tree: PageNode | DesignNode): tree is DesignNod
     tree.type === "text" ||
     tree.type === "image" ||
     tree.type === "button" ||
-    tree.type === "divider"
+    tree.type === "divider" ||
+    tree.type === "icon" ||
+    tree.type === "input" ||
+    tree.type === "svg"
   );
 }
 

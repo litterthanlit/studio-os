@@ -85,6 +85,12 @@ function getSelectionSummaryIcon(kind?: string): SummaryIcon {
       return RectangleHorizontal;
     case "divider":
       return Minus;
+    case "icon":
+      return Sparkles;
+    case "input":
+      return SlidersHorizontal;
+    case "svg":
+      return BarChart3;
     case "note":
       return StickyNote;
     case "code":

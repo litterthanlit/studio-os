@@ -5,6 +5,19 @@ import type { CSSProperties } from "react";
 import type { DesignNode, DesignNodeStyle } from "./design-node";
 import { designStyleToCSS } from "./design-style-to-css";
 import { BREAKPOINT_WIDTHS } from "./compose";
+import { resolveIcon } from "./icon-registry";
+import {
+  iconSizeOf,
+  iconStrokeWidthOf,
+  inputStateOf,
+  inputTypeOf,
+} from "./node-content-style";
+import {
+  parseSafeSvgMarkup,
+  sanitizeSvgElements,
+  sanitizeSvgViewBox,
+  svgElementsToJsxLines,
+} from "./safe-svg";
 
 const MOBILE_MAX = BREAKPOINT_WIDTHS.mobile;
 
@@ -320,6 +333,7 @@ function renderNode(
   node: DesignNode,
   depth: number,
   isExportRoot: boolean,
+  usedIcons: Set<string>,
 ): string {
   const pad = indent(depth);
   const { className, styleAttr } = styleFromNode(node.style);
@@ -375,12 +389,12 @@ function renderNode(
         const wrapStyle = serializeJsxStyle({ position: "relative", zIndex: 1 });
         lines.push(`${indent(depth + 1)}<div className="relative z-[1]"${wrapStyle}>`);
         for (const child of node.children) {
-          lines.push(renderNode(child, depth + 2, false));
+          lines.push(renderNode(child, depth + 2, false, usedIcons));
         }
         lines.push(`${indent(depth + 1)}</div>`);
       } else {
         for (const child of node.children ?? []) {
-          lines.push(renderNode(child, depth + 1, false));
+          lines.push(renderNode(child, depth + 1, false, usedIcons));
         }
       }
 
@@ -447,6 +461,66 @@ function renderNode(
       return `${pad}<hr${attrs(mergedClass, "")}${hrStyle} />`;
     }
 
+    case "icon": {
+      const icon = resolveIcon(node.content?.iconName ?? node.content?.icon);
+      usedIcons.add(icon.pascalName);
+      const size = iconSizeOf(node);
+      const strokeWidth = iconStrokeWidthOf(node);
+      const aria = node.content?.label ? ` aria-label=${escapeJsxString(node.content.label)}` : ` aria-hidden="true"`;
+      return `${pad}<${icon.pascalName} size={${size}} strokeWidth={${strokeWidth}}${aria}${attrs(mergedClass, styleAttr)} />`;
+    }
+
+    case "input": {
+      const iType = inputTypeOf(node);
+      const state = inputStateOf(node);
+      const disabledAttr = state === "disabled" ? " disabled" : "";
+      if (iType === "toggle") {
+        const checked = Boolean(node.content?.checked);
+        const trackClass = [
+          "inline-flex items-center rounded-full p-0.5 transition-colors",
+          checked ? "justify-end" : "justify-start",
+          mergedClass,
+        ]
+          .filter(Boolean)
+          .join(" ");
+        return `${pad}<button type="button" role="switch" aria-checked={${checked}}${disabledAttr}${attrs(trackClass, styleAttr)}><span className="block h-[18px] w-[18px] rounded-full bg-white shadow-sm" /></button>`;
+      }
+      const placeholder = node.content?.placeholder ?? node.content?.text ?? "";
+      const value = node.content?.value;
+      if (iType === "select") {
+        const selectClass = ["rounded-md border px-3 py-2 text-sm", mergedClass].filter(Boolean).join(" ");
+        return `${pad}<select defaultValue=${escapeJsxString(value ?? "")}${disabledAttr}${attrs(selectClass, styleAttr)}><option value="">{${escapeJsxString(value || placeholder || "Select...")}}</option></select>`;
+      }
+      if (iType === "search") {
+        usedIcons.add("Search");
+        const wrapClass = ["flex items-center gap-2 rounded-md border px-3 py-2 text-sm", mergedClass].filter(Boolean).join(" ");
+        return [
+          `${pad}<div${attrs(wrapClass, styleAttr)}>`,
+          `${indent(depth + 1)}<Search size={15} className="shrink-0 opacity-55" aria-hidden="true" />`,
+          `${indent(depth + 1)}<input type="search" placeholder=${escapeJsxString(placeholder)}${value ? ` defaultValue=${escapeJsxString(value)}` : ""}${disabledAttr} className="w-full bg-transparent outline-none" />`,
+          `${pad}</div>`,
+        ].join("\n");
+      }
+      const inputClass = ["rounded-md border px-3 py-2 text-sm", mergedClass].filter(Boolean).join(" ");
+      return `${pad}<input type=${escapeJsxString(iType)} placeholder=${escapeJsxString(placeholder)}${value ? ` defaultValue=${escapeJsxString(value)}` : ""}${disabledAttr}${attrs(inputClass, styleAttr)} />`;
+    }
+
+    case "svg": {
+      let viewBox = sanitizeSvgViewBox(node.content?.svgViewBox);
+      let elements = sanitizeSvgElements(node.content?.svgElements);
+      if (elements.length === 0 && node.content?.svgMarkup) {
+        const parsed = parseSafeSvgMarkup(node.content.svgMarkup);
+        viewBox = node.content.svgViewBox ? sanitizeSvgViewBox(node.content.svgViewBox, parsed.viewBox) : parsed.viewBox;
+        elements = parsed.elements;
+      }
+      const inner = svgElementsToJsxLines(elements, indent(depth + 1));
+      return [
+        `${pad}<svg viewBox=${escapeJsxString(viewBox)} fill="none" stroke="currentColor"${attrs(mergedClass, styleAttr)}>`,
+        ...inner,
+        `${pad}</svg>`,
+      ].join("\n");
+    }
+
     default:
       return `${pad}{/* unknown node type: ${node.type} */}`;
   }
@@ -461,10 +535,15 @@ export function designNodeToTSX(
   options?: DesignNodeToTSXOptions,
 ): string {
   const componentName = options?.componentName ?? "StudioExport";
-  const body = renderNode(node, 2, true);
+  const usedIcons = new Set<string>();
+  const body = renderNode(node, 2, true, usedIcons);
+  const iconImport =
+    usedIcons.size > 0
+      ? `import { ${[...usedIcons].sort().join(", ")} } from "lucide-react";\n\n`
+      : "";
 
   return `/** Generated by Studio OS — React + Tailwind export */
-export function ${componentName}() {
+${iconImport}export function ${componentName}() {
   return (
 ${body}
   );

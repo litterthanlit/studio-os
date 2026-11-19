@@ -13,7 +13,10 @@ export const touchCheck: DesignCheck = {
     if (!render) return [];
     const issues: ScanIssue[] = [];
     for (const { node } of indexTree(tree).inOrder) {
-      const interactive = node.type === "button" || (node.type === "text" && Boolean(node.content?.href));
+      const interactive =
+        node.type === "button" ||
+        node.type === "input" ||
+        (node.type === "text" && Boolean(node.content?.href));
       const box = render.nodes[node.id]?.box;
       if (!interactive || !box) continue;
       if (box.width >= MIN_TOUCH_TARGET_PX && box.height >= MIN_TOUCH_TARGET_PX) continue;

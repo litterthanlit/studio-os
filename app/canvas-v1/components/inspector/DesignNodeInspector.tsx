@@ -56,6 +56,9 @@ import { isBuiltinMasterId } from "@/lib/canvas/component-builtins";
 import { isDesignNodeTree, BREAKPOINT_WIDTHS } from "@/lib/canvas/compose";
 import { useBatchUpdate } from "@/app/canvas-v1/hooks/useBatchUpdate";
 import { normalizeLegacyEffects } from "@/lib/canvas/design-effects";
+import { listIconNames, normalizeIconName } from "@/lib/canvas/icon-registry";
+import { sanitizeSvgViewBox } from "@/lib/canvas/safe-svg";
+import type { DesignInputState, DesignInputType } from "@/lib/canvas/design-node";
 import {
   compareProperty,
   compareSizeProperties,
@@ -197,6 +200,12 @@ function classifyDesignNode(node: DesignNode) {
       return { showSize: true, showLayout: false, showSpacing: false, showTypography: true, showFill: true, showAppearance: true };
     case "divider":
       return { showSize: false, showLayout: false, showSpacing: false, showTypography: false, showFill: false, showAppearance: true };
+    case "icon":
+      return { showSize: true, showLayout: false, showSpacing: false, showTypography: false, showFill: true, showAppearance: true };
+    case "input":
+      return { showSize: true, showLayout: false, showSpacing: true, showTypography: true, showFill: true, showAppearance: true };
+    case "svg":
+      return { showSize: true, showLayout: false, showSpacing: false, showTypography: false, showFill: true, showAppearance: true };
     default:
       return { showSize: false, showLayout: false, showSpacing: false, showTypography: false, showFill: false, showAppearance: true };
   }
@@ -2409,6 +2418,200 @@ export function DesignNodeInspector({
             </div>
           </div>
         </InspectorDrawerSection>
+        </InspectorSectionCluster>
+      )}
+
+      {/* ── IR v7 PRIMITIVES: ICON / INPUT / SVG ─────────────────────────── */}
+      {!isMultiSelect && primaryNode.type === "icon" && (
+        <InspectorSectionCluster ariaLabel="Icon">
+          <InspectorDrawerSection title="Icon">
+            <div className="px-4 space-y-2 pb-3">
+              <InspectorFieldRow label="Name">
+                <InspectorTextInput
+                  list="studio-os-lucide-icons"
+                  value={primaryNode.content?.iconName ?? primaryNode.content?.icon ?? "circle"}
+                  onChange={(e) => {
+                    dispatch({
+                      type: "UPDATE_NODE",
+                      itemId: artboard.id,
+                      nodeId: primaryNode.id,
+                      changes: {
+                        content: {
+                          ...primaryNode.content,
+                          iconName: normalizeIconName(e.target.value),
+                        },
+                      },
+                    });
+                  }}
+                />
+                <datalist id="studio-os-lucide-icons">
+                  {listIconNames().map((name) => (
+                    <option key={name} value={name} />
+                  ))}
+                </datalist>
+              </InspectorFieldRow>
+              <InspectorFieldRow label="Stroke">
+                <InspectorNumberInput
+                  className="w-16"
+                  step={0.25}
+                  min={0.75}
+                  max={4}
+                  value={primaryNode.content?.strokeWidth ?? 1.75}
+                  onChange={(e) => {
+                    const sw = Math.min(4, Math.max(0.75, Number(e.target.value) || 1.75));
+                    dispatch({
+                      type: "UPDATE_NODE",
+                      itemId: artboard.id,
+                      nodeId: primaryNode.id,
+                      changes: {
+                        content: { ...primaryNode.content, strokeWidth: sw },
+                      },
+                    });
+                  }}
+                />
+              </InspectorFieldRow>
+            </div>
+          </InspectorDrawerSection>
+        </InspectorSectionCluster>
+      )}
+
+      {!isMultiSelect && primaryNode.type === "input" && (
+        <InspectorSectionCluster ariaLabel="Input">
+          <InspectorDrawerSection title="Input">
+            <div className="px-4 space-y-2 pb-3">
+              <InspectorFieldRow label="Type">
+                <InspectorSelect
+                  value={primaryNode.content?.inputType ?? "text"}
+                  onChange={(e) => {
+                    dispatch({
+                      type: "UPDATE_NODE",
+                      itemId: artboard.id,
+                      nodeId: primaryNode.id,
+                      changes: {
+                        content: {
+                          ...primaryNode.content,
+                          inputType: e.target.value as DesignInputType,
+                        },
+                      },
+                    });
+                  }}
+                >
+                  <option value="text">Text</option>
+                  <option value="search">Search</option>
+                  <option value="email">Email</option>
+                  <option value="password">Password</option>
+                  <option value="select">Select</option>
+                  <option value="toggle">Toggle</option>
+                </InspectorSelect>
+              </InspectorFieldRow>
+              <InspectorFieldRow label="State">
+                <InspectorSelect
+                  value={primaryNode.content?.inputState ?? "default"}
+                  onChange={(e) => {
+                    dispatch({
+                      type: "UPDATE_NODE",
+                      itemId: artboard.id,
+                      nodeId: primaryNode.id,
+                      changes: {
+                        content: {
+                          ...primaryNode.content,
+                          inputState: e.target.value as DesignInputState,
+                        },
+                      },
+                    });
+                  }}
+                >
+                  <option value="default">Default</option>
+                  <option value="focus">Focus</option>
+                  <option value="error">Error</option>
+                  <option value="disabled">Disabled</option>
+                </InspectorSelect>
+              </InspectorFieldRow>
+              {(primaryNode.content?.inputType ?? "text") === "toggle" ? (
+                <InspectorFieldRow label="Checked">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(primaryNode.content?.checked)}
+                    onChange={(e) => {
+                      dispatch({
+                        type: "UPDATE_NODE",
+                        itemId: artboard.id,
+                        nodeId: primaryNode.id,
+                        changes: {
+                          content: { ...primaryNode.content, checked: e.target.checked },
+                        },
+                      });
+                    }}
+                  />
+                </InspectorFieldRow>
+              ) : (
+                <>
+                  <InspectorFieldRow label="Placeholder">
+                    <InspectorTextInput
+                      value={primaryNode.content?.placeholder ?? ""}
+                      onChange={(e) => {
+                        dispatch({
+                          type: "UPDATE_NODE",
+                          itemId: artboard.id,
+                          nodeId: primaryNode.id,
+                          changes: {
+                            content: { ...primaryNode.content, placeholder: e.target.value },
+                          },
+                        });
+                      }}
+                    />
+                  </InspectorFieldRow>
+                  <InspectorFieldRow label="Value">
+                    <InspectorTextInput
+                      value={primaryNode.content?.value ?? ""}
+                      onChange={(e) => {
+                        dispatch({
+                          type: "UPDATE_NODE",
+                          itemId: artboard.id,
+                          nodeId: primaryNode.id,
+                          changes: {
+                            content: { ...primaryNode.content, value: e.target.value },
+                          },
+                        });
+                      }}
+                    />
+                  </InspectorFieldRow>
+                </>
+              )}
+            </div>
+          </InspectorDrawerSection>
+        </InspectorSectionCluster>
+      )}
+
+      {!isMultiSelect && primaryNode.type === "svg" && (
+        <InspectorSectionCluster ariaLabel="Vector">
+          <InspectorDrawerSection title="Vector">
+            <div className="px-4 space-y-2 pb-3">
+              <InspectorFieldRow label="ViewBox">
+                <InspectorTextInput
+                  value={primaryNode.content?.svgViewBox ?? "0 0 24 24"}
+                  onChange={(e) => {
+                    dispatch({
+                      type: "UPDATE_NODE",
+                      itemId: artboard.id,
+                      nodeId: primaryNode.id,
+                      changes: {
+                        content: {
+                          ...primaryNode.content,
+                          svgViewBox: sanitizeSvgViewBox(e.target.value),
+                        },
+                      },
+                    });
+                  }}
+                />
+              </InspectorFieldRow>
+              <InspectorFieldRow label="Shapes">
+                <span className="text-[11px] text-[#6B6B6B]">
+                  {primaryNode.content?.svgElements?.length ?? 0} primitives
+                </span>
+              </InspectorFieldRow>
+            </div>
+          </InspectorDrawerSection>
         </InspectorSectionCluster>
       )}
 

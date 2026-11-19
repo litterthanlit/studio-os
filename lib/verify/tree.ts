@@ -67,6 +67,9 @@ export function effectiveBackground(entry: IndexedNode): RGBA | null {
 export function isTextBearing(node: DesignNode): boolean {
   if (node.type === "button") return Boolean(node.content?.label || node.content?.text);
   if (node.type === "text") return Boolean(node.content?.text || node.content?.kicker || node.content?.subtext);
+  if (node.type === "input" && node.content?.inputType !== "toggle") {
+    return Boolean(node.content?.value || node.content?.placeholder);
+  }
   return false;
 }
 

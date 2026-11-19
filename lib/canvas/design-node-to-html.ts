@@ -19,9 +19,20 @@ import {
   buttonReset,
   childWrapperStyle,
   dividerRuleStyle,
+  iconStrokeWidthOf,
+  iconWrapperStyle,
+  inputDisplayText,
+  inputShellStyle,
+  inputTextSpanStyle,
+  inputTypeOf,
+  svgWrapperStyle,
   textBlockStyle,
+  toggleThumbStyle,
+  toggleTrackStyle,
   withoutBorder,
 } from "./node-content-style";
+import { resolveIcon } from "./icon-registry";
+import { parseSafeSvgMarkup, sanitizeSvgElements, sanitizeSvgViewBox, svgToHtml } from "./safe-svg";
 import { safeImageSrc, safeLinkHref } from "../security/safe-url";
 
 // ── Style serialization ────────────────────────────────────────────────────
@@ -409,6 +420,101 @@ function renderNode(
 
     case "divider": {
       return `${pad}<div${own(withoutBorder(css), withoutBorder(mobileCss))}><hr${plain(dividerRuleStyle(node), dividerRuleStyle(mobile))} /></div>`;
+    }
+
+    case "icon": {
+      const icon = resolveIcon(node.content?.iconName ?? node.content?.icon);
+      const strokeWidth = iconStrokeWidthOf(node);
+      const svgMarkup = svgToHtml(
+        "0 0 24 24",
+        icon.elements,
+        {
+          width: "100%",
+          height: "100%",
+          fill: "none",
+          stroke: "currentColor",
+          strokeWidth,
+          strokeLinecap: "round",
+          strokeLinejoin: "round",
+        },
+        ' aria-hidden="true" style="display: block; width: 100%; height: 100%; flex-shrink: 0"',
+      );
+      const label = node.content?.label || node.name;
+      const aria = label ? ` aria-label="${escapeHtml(label)}" role="img"` : ' aria-hidden="true"';
+      return `${pad}<span${aria}${own(iconWrapperStyle(css, node), iconWrapperStyle(mobileCss, mobile))}>${svgMarkup}</span>`;
+    }
+
+    case "input": {
+      const iType = inputTypeOf(node);
+      if (iType === "toggle") {
+        const checked = Boolean(node.content?.checked);
+        return `${pad}<div role="switch" aria-checked="${checked}"${own(toggleTrackStyle(css, node), toggleTrackStyle(mobileCss, mobile))}><span${plain(toggleThumbStyle(node), toggleThumbStyle(mobile))}></span></div>`;
+      }
+      const { text: displayText, isPlaceholder } = inputDisplayText(node);
+      const parts: string[] = [];
+      if (iType === "search") {
+        const searchIcon = resolveIcon("search");
+        parts.push(
+          svgToHtml(
+            "0 0 24 24",
+            searchIcon.elements,
+            {
+              width: 15,
+              height: 15,
+              fill: "none",
+              stroke: "currentColor",
+              strokeWidth: 1.75,
+              strokeLinecap: "round",
+              strokeLinejoin: "round",
+            },
+            ' aria-hidden="true" style="display: block; flex-shrink: 0; opacity: 0.55"',
+          ),
+        );
+      }
+      parts.push(`<span style="${styleAttrValue(inputTextSpanStyle(isPlaceholder))}">${escapeHtml(displayText)}</span>`);
+      if (iType === "select") {
+        const chevron = resolveIcon("chevron-down");
+        parts.push(
+          svgToHtml(
+            "0 0 24 24",
+            chevron.elements,
+            {
+              width: 15,
+              height: 15,
+              fill: "none",
+              stroke: "currentColor",
+              strokeWidth: 1.75,
+              strokeLinecap: "round",
+              strokeLinejoin: "round",
+            },
+            ' aria-hidden="true" style="display: block; flex-shrink: 0; opacity: 0.55"',
+          ),
+        );
+      }
+      return `${pad}<div${own(inputShellStyle(css, node), inputShellStyle(mobileCss, mobile))}>${parts.join("")}</div>`;
+    }
+
+    case "svg": {
+      let viewBox = sanitizeSvgViewBox(node.content?.svgViewBox);
+      let elements = sanitizeSvgElements(node.content?.svgElements);
+      if (elements.length === 0 && node.content?.svgMarkup) {
+        const parsed = parseSafeSvgMarkup(node.content.svgMarkup);
+        viewBox = node.content.svgViewBox ? sanitizeSvgViewBox(node.content.svgViewBox, parsed.viewBox) : parsed.viewBox;
+        elements = parsed.elements;
+      }
+      const svgMarkup = svgToHtml(
+        viewBox,
+        elements,
+        {
+          width: "100%",
+          height: "100%",
+          fill: "none",
+          stroke: "currentColor",
+          preserveAspectRatio: "xMidYMid meet",
+        },
+        ' style="display: block; width: 100%; height: 100%"',
+      );
+      return `${pad}<div${own(svgWrapperStyle(css), svgWrapperStyle(mobileCss))}>${svgMarkup}</div>`;
     }
 
     default:

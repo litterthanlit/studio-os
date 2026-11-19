@@ -111,6 +111,9 @@ function DesignNodeIcon({ type, active }: { type: DesignNode["type"]; active?: b
     case "image": return <ImageIcon {...props} />;
     case "button": return <RectangleHorizontal {...props} />;
     case "divider": return <Minus {...props} />;
+    case "icon": return <Star {...props} />;
+    case "input": return <AlignLeft {...props} />;
+    case "svg": return <Diamond {...props} />;
     default: return <Layout {...props} />;
   }
 }

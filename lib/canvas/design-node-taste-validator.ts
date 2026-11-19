@@ -505,17 +505,17 @@ function stringDirective(directives: Array<{ dimension: string; value: string | 
   return typeof value === "string" ? value : null;
 }
 
-function fontMatches(actual: string, expected: string): boolean {
+export function fontMatches(actual: string, expected: string): boolean {
   return actual.toLowerCase().includes(expected.toLowerCase()) || expected.toLowerCase().includes(actual.toLowerCase());
 }
 
-function targetPaddingForDensity(density: number): { min: number; max: number } {
+export function targetPaddingForDensity(density: number): { min: number; max: number } {
   if (density >= 0.68) return { min: 56, max: 180 };
   if (density <= 0.32) return { min: 16, max: 72 };
   return { min: 32, max: 120 };
 }
 
-function targetRadiusForKnob(radius: number): { min: number; max: number } {
+export function targetRadiusForKnob(radius: number): { min: number; max: number } {
   if (radius <= 0.1) return { min: 0, max: 8 };
   if (radius <= 0.35) return { min: 0, max: 12 };
   if (radius <= 0.7) return { min: 6, max: 24 };

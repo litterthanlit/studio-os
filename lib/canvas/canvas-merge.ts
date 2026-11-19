@@ -19,6 +19,7 @@
 import { hashCanvasPersistState, stableSerialize } from "./canvas-content-hash";
 import { isValidRemoteCanvasState, normalizeRemoteCanvasState } from "./canvas-convex-sync";
 import { getNodeTree, withUpdatedTree } from "./canvas-item-conversion";
+import { findDesignNodeById } from "./design-node";
 import { createEmptyCanvas, type CanvasItem, type UnifiedCanvasState } from "./unified-canvas-state";
 import { mergeNodeTrees, mergeValue, type MergeCounters } from "@/lib/sync/node-merge";
 
@@ -218,17 +219,7 @@ export function mergeCanvasStates(args: {
     history: pick(base.prompt.history, local.prompt.history, remote.prompt.history),
   };
 
-  const mergedIds = new Set(items.map((item) => item.id));
-  const localSelection = local.selection;
-  const activeRemoved =
-    localSelection.activeItemId != null && !mergedIds.has(localSelection.activeItemId);
-  const selection: UnifiedCanvasState["selection"] = {
-    ...localSelection,
-    selectedItemIds: localSelection.selectedItemIds.filter((id) => mergedIds.has(id)),
-    activeItemId: activeRemoved ? null : localSelection.activeItemId,
-    selectedNodeId: activeRemoved ? null : localSelection.selectedNodeId,
-    selectedNodeIds: activeRemoved ? [] : localSelection.selectedNodeIds,
-  };
+  const selection = sanitizeSelection(local.selection, items);
 
   const state: UnifiedCanvasState = {
     ...remote,
@@ -244,6 +235,42 @@ export function mergeCanvasStates(args: {
   };
 
   return { state, conflicts, localChangesKept };
+}
+
+/** Drop selection that points at items or nodes that no longer exist. */
+export function sanitizeSelection(
+  selection: UnifiedCanvasState["selection"],
+  items: CanvasItem[],
+): UnifiedCanvasState["selection"] {
+  const byId = new Map(items.map((item) => [item.id, item]));
+  const activeItem = selection.activeItemId ? byId.get(selection.activeItemId) : undefined;
+  const lostActiveItem = selection.activeItemId !== null && !activeItem;
+  const tree = activeItem ? getNodeTree(activeItem) : null;
+  // A node inside a component instance has the id "<instance id>::<master node id>".
+  // Only the instance is in the stored tree, so look that up. With no tree to check, keep the id.
+  const nodeExists = (nodeId: string) =>
+    !tree || findDesignNodeById(tree, nodeId.split("::")[0] ?? nodeId) !== null;
+  const selectedNodeIds = lostActiveItem ? [] : (selection.selectedNodeIds ?? []).filter(nodeExists);
+  const primary = lostActiveItem ? null : selection.selectedNodeId;
+  return {
+    ...selection,
+    selectedItemIds: selection.selectedItemIds.filter((id) => byId.has(id)),
+    activeItemId: activeItem ? selection.activeItemId : null,
+    // When the primary node is gone and others survive, the first survivor becomes the primary,
+    // so the primary is always inside the list, as every reducer path keeps it.
+    selectedNodeId: primary !== null && !nodeExists(primary) ? (selectedNodeIds[0] ?? null) : primary,
+    selectedNodeIds,
+  };
+}
+
+/** Put the designer's own view (camera, selection, prompt panel) onto a state that came from elsewhere. */
+export function keepLocalViewState(next: UnifiedCanvasState, local: UnifiedCanvasState): UnifiedCanvasState {
+  return {
+    ...next,
+    viewport: local.viewport,
+    selection: sanitizeSelection(local.selection, next.items),
+    prompt: { ...next.prompt, isOpen: local.prompt.isOpen, splitRatio: local.prompt.splitRatio },
+  };
 }
 
 // ─── Provider decisions (pure, so the proof can test them) ──────────────────

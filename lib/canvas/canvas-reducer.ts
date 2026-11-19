@@ -73,6 +73,8 @@ import {
   type DistributeAxis,
 } from "./multi-select-helpers";
 import { getNodeTree, withUpdatedTree, canvasItemToDesignNode, designNodeToCanvasItem } from "./canvas-item-conversion";
+import { stableSerialize } from "./canvas-content-hash";
+import { rebaseHistoryStack, type RemoteRebase } from "@/lib/sync/history-rebase";
 
 // ─── Action Types ────────────────────────────────────────────────────────────
 
@@ -205,7 +207,7 @@ export type CanvasAction =
 
   // Persistence
   | { type: "LOAD_STATE"; state: UnifiedCanvasState }
-  | { type: "APPLY_REMOTE_STATE"; state: UnifiedCanvasState }
+  | { type: "APPLY_REMOTE_STATE"; state: UnifiedCanvasState; rebase?: RemoteRebase }
 
   // Taste feedback loop
   | { type: "SET_GENERATED_SNAPSHOT"; snapshots: Record<string, import("./design-node").DesignNode> }
@@ -3306,8 +3308,22 @@ export function canvasReducer(
     }
 
     case "APPLY_REMOTE_STATE": {
-      // Remote SoT snapshot (agent or other tab). Reset undo so Cmd+Z cannot
-      // restore pre-remote items and persist them over the new revision.
+      // Remote SoT snapshot (agent or other tab).
+      // With `rebase`, the remote change is applied to every undo snapshot, so Cmd+Z steps through
+      // the designer's own edits and cannot restore pre-remote items over the new revision.
+      // Without it there is nothing to rebase against, so undo is reset, as before.
+      // An open variant comparison shows trees made before this remote change. Keep it open only
+      // when the remote change left that artboard alone. Otherwise picking a variant would erase it.
+      const variantItemId = state.variantPreview?.itemId;
+      const untouchedByRemote = (itemId: string) => {
+        const before = action.rebase?.baseItems.find((item) => item.id === itemId);
+        const after = action.rebase?.remoteItems.find((item) => item.id === itemId);
+        return !!before && !!after && stableSerialize(before) === stableSerialize(after);
+      };
+      const keepVariantPreview =
+        variantItemId != null &&
+        untouchedByRemote(variantItemId) &&
+        action.state.items.some((item) => item.id === variantItemId);
       return {
         ...action.state,
         selection: {
@@ -3315,9 +3331,9 @@ export function canvasReducer(
           selectedNodeIds: action.state.selection.selectedNodeIds ?? [],
         },
         aiPreview: null,
-        history: createHistoryStack(50),
+        history: action.rebase ? rebaseHistoryStack(state.history, action.rebase) : createHistoryStack(50),
         masterEditSession: null,
-        variantPreview: null,
+        variantPreview: keepVariantPreview ? state.variantPreview : null,
       };
     }
 

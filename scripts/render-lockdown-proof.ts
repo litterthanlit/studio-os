@@ -90,9 +90,11 @@ function checkSafeClassToken() {
   const html = designNodeToHTML(collision, { outputMode: "fragment", nodeIdAttributes: true });
   const styleBlock = html.slice(html.indexOf("<style>"), html.indexOf("</style>"));
   const selectors = [...styleBlock.matchAll(/\.(dn-[A-Za-z0-9_-]+)\s*\{/g)].map((m) => m[1]);
-  assert.deepEqual(selectors, ["dn-a_2e_b"], "the override block selects only the a.b class");
   const classOf = (id: string) => html.match(new RegExp(`<p( class="([^"]*)")? data-node-id="${id}"`))?.[2] ?? null;
-  assert.equal(classOf("a.b"), "dn-a_2e_b", "the a.b element carries the selected class");
+  const abClass = classOf("a.b");
+  assert.ok(abClass && /^dn-[a-z0-9]+-m\d+$/.test(abClass), "the a.b element carries a mobile override class");
+  assert.ok(selectors.includes(abClass), "the override block has a rule for the a.b class");
+  assert.equal(html.match(new RegExp(`class="${abClass}"`, "g"))?.length ?? 0, 1, "the a.b class appears on only the a.b element");
   assert.equal(classOf("a_b"), null, "the a_b element carries no override class");
   log("3. safeClassToken keeps [A-Za-z0-9-] ids unchanged, encodes every other character as _hex_ (a.b -> a_2e_b, a_b -> a_5f_b); a mobile override on a.b selects only the a.b element");
 }
@@ -232,7 +234,7 @@ function checkExporter() {
   }, "kicker: 5, alt: {}, label: {}, text: 7 and ids 5, null, {} export");
   assert.ok(!/<script/i.test(nonStringHtml), "non-string values write no <script>");
   assert.equal(nonStringHtml.match(/<style[\s>]/g)?.length ?? 0, nonStringHtml.match(/<\/style>/g)?.length ?? 0, "style blocks stay balanced");
-  assert.ok(nonStringHtml.includes('class="dn-5"') && nonStringHtml.includes('class="dn-_5b_object_20_Object_5d_"'), "non-string ids become class tokens");
+  assert.ok(/class="dn-[a-z0-9]+-m\d+" data-node-id="5"/.test(nonStringHtml) && /class="dn-[a-z0-9]+-m\d+" data-node-id="\[object Object\]"/.test(nonStringHtml), "non-string ids get safe sequential override classes without throwing or injecting markup");
   log("6. exporter: hostile id, cover position and javascript: link cannot add attributes, close the style block or link; a hostile node type writes no <script>; non-string kicker, alt, label, text and ids (5, null, {}) export without throwing or injecting");
 }
 

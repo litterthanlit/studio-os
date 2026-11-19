@@ -540,6 +540,8 @@ export default defineSchema({
     lastUsedAt: v.optional(timestamp),
     createdAt: timestamp,
     revokedAt: v.optional(timestamp),
+    /** When the token stops working. Absent on tokens created before expiry existed: those do not expire. */
+    expiresAt: v.optional(timestamp),
   })
     .index("by_user", ["userId"])
     .index("by_hash", ["tokenHash"]),

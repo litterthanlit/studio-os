@@ -3,19 +3,15 @@
 // optionally downsampled. Server-only.
 
 import sharp from "sharp";
+import { fetchPublicImage } from "@/lib/security/fetch-public-image";
 
 export type RawImage = { data: Uint8Array; width: number; height: number; channels: 3 };
 export type ImageInput = Buffer | Uint8Array | string | RawImage;
 
 async function toBuffer(input: Buffer | Uint8Array | string): Promise<Buffer> {
   if (typeof input !== "string") return Buffer.from(input);
-  if (input.startsWith("data:")) {
-    const base64 = input.slice(input.indexOf(",") + 1);
-    return Buffer.from(base64, "base64");
-  }
-  const res = await fetch(input);
-  if (!res.ok) throw new Error(`Image fetch failed (${res.status})`);
-  return Buffer.from(await res.arrayBuffer());
+  const { body } = await fetchPublicImage(input);
+  return body;
 }
 
 /**

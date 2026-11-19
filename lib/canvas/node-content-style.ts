@@ -72,3 +72,29 @@ export function withoutBorder(style: CSSProperties): CSSProperties {
   delete rest.borderStyle;
   return rest;
 }
+
+/**
+ * Style of the wrapper element every child of a frame sits in. The wrapper, not the child, is
+ * the flex item of the parent. A child that should grow needs a wrapper that grows, and the
+ * wrapper has to pass that growth on to the child inside it. So for a growing child the wrapper
+ * grows by the same factor and becomes a flex container in the parent's direction; the child's
+ * own flex-grow then fills the wrapper.
+ */
+export function childWrapperStyle(parent: DesignNode, child: DesignNode, overCover: boolean): CSSProperties {
+  const style: CSSProperties = overCover ? { position: "relative", zIndex: 1 } : {};
+  const grow = child.style.flexGrow;
+  // Same test as designStyleToCSS: a frame is a flex container when display is "flex" or a
+  // flexDirection is set, and never when display is "grid".
+  const parentIsFlex =
+    parent.style.display !== "grid" && (parent.style.display === "flex" || Boolean(parent.style.flexDirection));
+  // An absolutely positioned child is out of the flow: its wrapper must not take up space.
+  if (parentIsFlex && typeof grow === "number" && grow > 0 && child.style.position !== "absolute") {
+    const direction = parent.style.flexDirection || "column";
+    style.flexGrow = grow;
+    style.display = "flex";
+    style.flexDirection = direction;
+    // A width cap on the child must cap the wrapper too, or the wrapper keeps space the child cannot use.
+    if (direction === "row" && typeof child.style.maxWidth === "number") style.maxWidth = child.style.maxWidth;
+  }
+  return style;
+}

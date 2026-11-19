@@ -178,13 +178,36 @@ function testProductInvariantsStillHold() {
   assert.ok(projects.includes("saveCanvas"), "convex/projects.ts missing saveCanvas");
 }
 
+function testEntryDocsMatchCode() {
+  const claude = readRepoFile("CLAUDE.md");
+  for (const stale of [
+    "Delta +4",
+    "No automated test suite",
+    "ignoreBuildErrors: true",
+    "TS errors ignored",
+  ]) {
+    assert.ok(!claude.includes(stale), `CLAUDE.md states something the code contradicts: "${stale}"`);
+  }
+  const nextConfig = readRepoFile("next.config.ts");
+  assert.ok(!nextConfig.includes("ignoreBuildErrors"), "next.config.ts ignores build errors; update CLAUDE.md's caveat if that is intended");
+
+  const registry = readRepoFile("lib/agent/mcp-tool-registry.ts");
+  const skill = readRepoFile("extensions/cursor/skills/studio-canvas/SKILL.md");
+  const tools = [...registry.matchAll(/server\.registerTool\(\s*"([a-z_]+)"/g)].map((match) => match[1]!);
+  assert.ok(tools.length >= 19, `expected at least 19 registered MCP tools, found ${tools.length}`);
+  for (const tool of tools) {
+    assert.ok(skill.includes(`\`${tool}\``), `plugin skill does not list the registered tool ${tool}`);
+  }
+}
+
 function main() {
   testSessionFileShape();
   testCanonicalPathsExist();
   testEntryDocsPointHere();
   testPluginIsNotArchitectureSource();
   testProductInvariantsStillHold();
-  console.log("proof:session-continuity passed (5/5)");
+  testEntryDocsMatchCode();
+  console.log("proof:session-continuity passed (6/6)");
 }
 
 main();

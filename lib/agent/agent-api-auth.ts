@@ -41,6 +41,9 @@ async function authorizeAgentPersonalAccessToken(token: string): Promise<AgentAu
       tokenHash,
       serviceSecret,
     });
+    if (resolved && "expired" in resolved && resolved.expired) {
+      return { ok: false, status: 401, error: "Token expired. Create a new one in Studio OS, Settings, Agent connections." };
+    }
     if (!resolved?.userId) {
       return { ok: false, status: 401, error: "Invalid auth token" };
     }

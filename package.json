@@ -25,6 +25,7 @@
     "proof:auth-policy": "npx tsx scripts/auth-policy-proof.ts",
     "proof:agent-platform": "npx tsx scripts/agent-platform-proof.ts",
     "proof:agent-rate-limit": "npx tsx scripts/agent-rate-limit-proof.ts",
+    "proof:agent-token-expiry": "npx tsx scripts/agent-token-expiry-proof.ts",
     "proof:app-ui-capability": "npx tsx scripts/app-ui-capability-proof.ts",
     "proof:code-export": "npx tsx scripts/code-export-proof.ts",
     "proof:code-on-canvas": "npx tsx scripts/code-on-canvas-proof.ts",
@@ -32,6 +33,7 @@
     "proof:session-continuity": "npx tsx scripts/session-continuity-proof.ts",
     "proof:render-fonts": "npx tsx scripts/render-fonts-proof.ts",
     "proof:render-lockdown": "npx tsx scripts/render-lockdown-proof.ts",
+    "proof:public-image-fetch": "npx tsx scripts/public-image-fetch-proof.ts",
     "proof:html-import": "npx tsx scripts/html-import-proof.ts",
     "proof:intent-routing": "npx tsx scripts/intent-routing-proof.ts",
     "proof:taste-feedback": "npx tsx scripts/taste-feedback-proof.ts",
@@ -64,13 +66,15 @@
     "qa:canvas-trust": "npx tsx scripts/canvas-trust-smoke.ts",
     "qa:launch-benchmark": "npx tsx scripts/launch-benchmark-preflight.ts",
     "qa:launch-benchmark:strict": "npx tsx scripts/launch-benchmark-preflight.ts --strict",
-"qa:preview": "npx tsx scripts/qa/preview.ts",
+    "qa:preview": "npx tsx scripts/qa/preview.ts",
     "proof:all": "npx tsx scripts/run-all-proofs.ts",
     "proof:brief-tone": "npx tsx scripts/brief-tone-proof.ts",
     "proof:screen-set-continuation": "npx tsx scripts/screen-set-continuation-proof.ts",
     "proof:media-fallback": "npx tsx scripts/media-fallback-proof.ts",
     "proof:prompt-only-directives": "npx tsx scripts/prompt-only-directives-proof.ts",
     "proof:render-parity": "npx tsx scripts/render-parity-proof.ts",
+    "proof:responsive-export": "npx tsx scripts/responsive-export-proof.ts",
+    "proof:flex-grow": "npx tsx scripts/flex-grow-proof.ts",
     "proof:verify-checks": "npx tsx scripts/verify-checks-proof.ts",
     "proof:judge-contract": "npx tsx scripts/judge-contract-proof.ts",
     "judge:agreement": "npx tsx scripts/judge-agreement.ts",
@@ -100,7 +104,7 @@
     "lucide-react": "^0.574.0",
     "mcp-handler": "^1.0.4",
     "nanoid": "^5.1.6",
-    "next": "16.2.6",
+    "next": "16.4.6",
     "next-themes": "^0.4.6",
     "openai": "^6.22.0",
     "puppeteer-core": "^24.2.0",
@@ -109,7 +113,7 @@
     "react-dropzone": "^15.0.0",
     "react-syntax-highlighter": "^16.1.1",
     "resend": "^6.9.3",
-    "sharp": "^0.34.5",
+    "sharp": "^0.35.5",
     "tailwind-merge": "^3.4.1",
     "zod": "^4.4.3"
   },
@@ -121,7 +125,7 @@
     "@types/react-dom": "^19",
     "agentation": "^3.0.1",
     "eslint": "^9",
-    "eslint-config-next": "16.2.6",
+    "eslint-config-next": "16.4.6",
     "playwright": "1.63.0",
     "tailwindcss": "^4",
     "tsx": "^4.21.0",
@@ -130,9 +134,6 @@
   "overrides": {
     "convex": {
       "ws": "8.21.0"
-    },
-    "next": {
-      "postcss": "8.5.15"
     }
   }
 }

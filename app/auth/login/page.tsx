@@ -130,6 +130,9 @@ function LoginContent() {
   React.useEffect(() => {
     if (isPreviewHost(window.location.hostname)) setIsDev(true);
   }, []);
+  // The Convex deployment registers the Anonymous provider only when ENABLE_ANON_DEV_AUTH is
+  // "true"; this public mirror of that flag keeps the guest button hidden where it would fail.
+  const anonAuthEnabled = process.env.NEXT_PUBLIC_ENABLE_ANON_DEV_AUTH === "true";
 
   React.useEffect(() => {
     inputRef.current?.focus();
@@ -183,7 +186,14 @@ function LoginContent() {
       setState("idle");
     } catch (error) {
       setState("error");
-      setErrorMsg(describeAuthError(error, "Couldn’t start a local session."));
+      // @convex-dev/auth throws "Provider `anonymous` is not configured" when the Convex
+      // deployment does not register the Anonymous provider (ENABLE_ANON_DEV_AUTH unset).
+      const message = error instanceof Error ? error.message : String(error ?? "");
+      setErrorMsg(
+        /provider `?anonymous`? is not configured/i.test(message)
+          ? "Guest sign-in is off for this deployment. Set ENABLE_ANON_DEV_AUTH=true on the Convex deployment and NEXT_PUBLIC_ENABLE_ANON_DEV_AUTH=true locally."
+          : describeAuthError(error, "Couldn’t start a local session."),
+      );
     }
   }
 
@@ -371,7 +381,7 @@ function LoginContent() {
                 ) : null}
               </form>
 
-              {isDev ? (
+              {isDev && anonAuthEnabled ? (
                 <button
                   type="button"
                   onClick={() => void handleAnonymous()}

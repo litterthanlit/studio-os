@@ -23,6 +23,8 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - name: Dependency advisories
+        run: npm audit --omit=dev --audit-level=critical
       - run: npm run lint
       - run: npm run typecheck
       - name: Proof scripts
@@ -31,3 +33,37 @@ jobs:
           STUDIO_OS_DISABLE_SCREENSHOT: "true"
       - name: Build
         run: npm run build
+
+  chromium-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Resolve Chromium
+        run: |
+          for bin in /usr/bin/google-chrome /usr/bin/chromium-browser /usr/bin/chromium; do
+            if [ -x "$bin" ]; then
+              echo "PUPPETEER_EXECUTABLE_PATH=$bin" >> "$GITHUB_ENV"
+              echo "Using system Chromium: $bin"
+              exit 0
+            fi
+          done
+          npx playwright install --with-deps chromium
+          BIN=$(node -e 'console.log(require("playwright").chromium.executablePath())')
+          if [ ! -x "$BIN" ]; then
+            echo "No Chromium executable found" >&2
+            exit 1
+          fi
+          echo "PUPPETEER_EXECUTABLE_PATH=$BIN" >> "$GITHUB_ENV"
+          echo "Using Playwright Chromium: $BIN"
+      - name: Render, layout, and lockdown proofs (real Chromium)
+        run: |
+          npm run proof:render-fonts
+          npm run proof:flex-grow
+          npm run proof:responsive-export
+          npm run proof:render-lockdown

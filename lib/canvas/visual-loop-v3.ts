@@ -4,7 +4,7 @@
 import type { DesignNode } from "./design-node";
 import { tryRenderDesignTree, type RenderResult } from "@/lib/render/render";
 import { applyFixes, runChecks } from "@/lib/verify/scan";
-import { compare, type JudgeVerdict } from "@/lib/verify/judge";
+import { compare, critique as critiqueDesign, type JudgeVerdict } from "@/lib/verify/judge";
 import type { ScanIssue } from "@/lib/verify/types";
 
 export type LoopV3Round = {
@@ -39,10 +39,13 @@ export type LoopV3Args = {
   /** Seams for proofs. */
   render?: (tree: DesignNode) => Promise<Pick<RenderResult, "png" | "nodes" | "viewport" | "document"> | null>;
   judge?: typeof compare;
+  critique?: typeof critiqueDesign;
 };
 
 /** Render + section regeneration + two judge samples, measured on Vercel. */
 const ROUND_MIN_REMAINING_MS = 100_000;
+/** Extra time round 1's visual critique needs on top of a round (one judge call). */
+const CRITIQUE_MIN_REMAINING_MS = 30_000;
 
 /** The top-level section (child of the root) that contains a node, by id. */
 function sectionOf(tree: DesignNode, nodeId: string): DesignNode | null {
@@ -84,6 +87,8 @@ function replaceSection(tree: DesignNode, sectionId: string, replacement: Design
 export async function runVisualLoopV3(args: LoopV3Args): Promise<LoopV3Result> {
   const render = args.render ?? ((tree: DesignNode) => tryRenderDesignTree(tree, { width: args.viewportWidth, height: 900 }));
   const judge = args.judge ?? compare;
+  // In production (no mocked judge), round 1 runs an independent visual critique when deterministic checks are clean.
+  const critique = args.critique ?? (args.judge ? undefined : critiqueDesign);
   const maxRounds = args.maxRounds ?? 2;
   const perRound = args.maxSectionsPerRound ?? 2;
   const remaining = () => (args.deadlineAtMs ?? Number.POSITIVE_INFINITY) - Date.now();
@@ -123,10 +128,45 @@ export async function runVisualLoopV3(args: LoopV3Args): Promise<LoopV3Result> {
       entry.notes.push(...notes);
       flagged.set(sectionId, entry);
     }
+    // Round 1 with zero deterministic errors still gets an independent visual critique so layout/taste flaws are caught.
+    // The critique is an extra model call, so it only runs when there is time for it and a full round after it.
+    if (round === 1 && flagged.size === 0 && critique && remaining() >= ROUND_MIN_REMAINING_MS + CRITIQUE_MIN_REMAINING_MS) {
+      // The critique may use only the time above a round's budget; a slower call counts as a failure.
+      // With no deadline there is nothing to bound it by (and setTimeout cannot take Infinity).
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        const pending = critique(
+          { id: "current", image: currentRender.png },
+          { prompt: args.prompt, references: args.references, generatorModel: args.generatorModel },
+        );
+        const budgetMs = remaining() - ROUND_MIN_REMAINING_MS;
+        const initial = Number.isFinite(budgetMs)
+          ? await Promise.race([
+            pending,
+            new Promise<never>((_, reject) => {
+              timer = setTimeout(() => reject(new Error("critique timed out")), Math.max(0, Math.min(budgetMs, 2 ** 31 - 1)));
+            }),
+          ])
+          : await pending;
+        for (const region of initial.regionIssues) {
+          for (const sectionId of sectionsUnderRegion(current, currentRender, region.bbox)) {
+            const entry = flagged.get(sectionId) ?? { issues: [], notes: [] };
+            entry.notes.push(region.issue);
+            flagged.set(sectionId, entry);
+          }
+        }
+      } catch {
+        // Critique failure or timeout should not fail generation; proceed with deterministic result.
+      } finally {
+        clearTimeout(timer);
+      }
+    }
     const flaggedIds = [...flagged.keys()].slice(0, perRound);
     const roundLog: LoopV3Round = { round, autoFixes: fixable.length, flaggedSections: flaggedIds, repairedSections: [], judge: null, accepted: false };
     rounds.push(roundLog);
     if (flaggedIds.length === 0) return { tree: current, rounds, stopped: "pass" };
+    // Fixes and the critique take time too; do not start repairs that cannot finish before the deadline.
+    if (remaining() < ROUND_MIN_REMAINING_MS) return { tree: current, rounds, stopped: "deadline" };
 
     // 3. Regenerate only the flagged sections.
     let candidate = current;

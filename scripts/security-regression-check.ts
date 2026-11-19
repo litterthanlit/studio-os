@@ -303,6 +303,46 @@ const checks: Array<[string, () => void]> = [
       assert.match(input, /CALLER_TREE_MAX_BYTES = 512 \* 1024;/);
     },
   ],
+  [
+    "agent tokens enforce expiry on resolve",
+    () => {
+      const src = source("convex/agentTokens.ts");
+      assert.match(src, /expiresAt <= now\(\)/);
+    },
+  ],
+  [
+    "anonymous auth provider is gated behind ENABLE_ANON_DEV_AUTH",
+    () => {
+      const src = source("convex/auth.ts");
+      assert.match(src, /process\.env\.ENABLE_ANON_DEV_AUTH === "true" \? \[Anonymous\] : \[\]/);
+      assert.doesNotMatch(src, /^\s*Anonymous,\s*$/m, "Anonymous must not be enabled unconditionally");
+    },
+  ],
+  [
+    "server image tagger and intent measure decode use SSRF-safe fetchPublicImage",
+    () => {
+      for (const file of ["lib/ai/tagger.ts", "lib/intent/measure/image.ts"]) {
+        const src = source(file);
+        assert.match(src, /fetchPublicImage\(/, `${file} must use fetchPublicImage`);
+        assert.doesNotMatch(src, /\bawait fetch\(/, `${file} must not call raw fetch()`);
+      }
+    },
+  ],
+  [
+    "next.config.ts sets baseline HTTP security headers",
+    () => {
+      const src = source("next.config.ts");
+      for (const header of [
+        "X-Content-Type-Options",
+        "X-Frame-Options",
+        "Referrer-Policy",
+        "Permissions-Policy",
+        "Strict-Transport-Security",
+      ]) {
+        assert.ok(src.includes(header), `next.config.ts missing ${header}`);
+      }
+    },
+  ],
 ];
 
 for (const [name, check] of checks) {

@@ -54,7 +54,9 @@ export const { auth, signIn, signOut, store, isAuthenticated } = convexAuth({
         : {}),
     }),
     Google,
-    Anonymous,
+    // Anonymous guest sign-in is opt-in for dev/preview Convex deployments only;
+    // production leaves ENABLE_ANON_DEV_AUTH unset so unauthenticated guest sessions stay off.
+    ...(process.env.ENABLE_ANON_DEV_AUTH === "true" ? [Anonymous] : []),
   ],
   callbacks: {
     async redirect({ redirectTo }) {

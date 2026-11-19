@@ -1,4 +1,5 @@
 import { hasModelKeyFor, imageUrlBlock, modelFor, tracedCompletion } from "./model-router";
+import { fetchPublicImage } from "@/lib/security/fetch-public-image";
 
 export type TagTiers = {
   confirmed: string[];  // high confidence — shown as primary
@@ -102,14 +103,8 @@ export async function tagReference(imageUrl: string, archetype?: string): Promis
   }
 
   try {
-    const imageRes = await fetch(imageUrl);
-    if (!imageRes.ok) {
-      throw new Error(`Failed to fetch image: ${imageRes.status}`);
-    }
-
-    const contentType = (imageRes.headers.get("content-type") ?? "image/jpeg").split(";")[0].trim();
-    const buffer = await imageRes.arrayBuffer();
-    const base64 = Buffer.from(buffer).toString("base64");
+    const { body, contentType } = await fetchPublicImage(imageUrl);
+    const base64 = body.toString("base64");
 
     const fullPrompt = archetype && ARCHETYPE_BOOST[archetype]
       ? `${PROMPT}\n\n${ARCHETYPE_BOOST[archetype]}`

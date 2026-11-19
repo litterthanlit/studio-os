@@ -23,6 +23,20 @@ This plan is still the program: M0 and M1 are on `main`, M2 is in PRs #33 (merge
 
 Everything else, including the M3 to M6 order and the signature moments, is unchanged.
 
+## Amendment, 2026-11-14: agent fluency before M3
+
+Nick's decision, 2026-11-14: designing with a coding agent has to feel fluent before the product grows more states. A new milestone, **M2A "With the agent"**, sits between M2 and M3. It is defined in section 6A. It adds no new idea to this plan; it pulls forward slices of tasks 3.1, 3.3, 3.4, 3.5, 5.5 and 5.9 and two items from the design-files spec, so that an agent can know what the designer selected, see what it made, write in a format it is good at, edit the same artboard as the designer, and receive the brief and the check results.
+
+What this changes:
+
+1. **Order.** M2A starts when the open M2 pull requests have landed. It does not wait for the benchmark gate, which blocks public claims only (`2026-11-07-harness-beats-raw.md`). M3 follows M2A.
+2. **Phase 3** keeps 3.2 (normalized storage) and 3.6 (approved revisions), and whatever M2A leaves of 3.1, 3.3 and 3.5.
+3. **Task 5.9** keeps OAuth 2.1, the Tasks extension, the MCP App review panel, and the state and `DesignChange` tools. Its `get_brief`, render and typed-result parts move to M2A.
+4. **Task 5.5** keeps importing a captured app's DOM. Importing HTML that an agent wrote moves to M2A.
+5. **Section 1.5.** The row "Agents read/write design" targets M2A for the basics and M5 for the rest.
+
+The M3 to M6 order after M2A is unchanged.
+
 ---
 
 ## 0. How agents execute this plan
@@ -154,6 +168,7 @@ Status colors are never decorative, and always pair with an icon and text so col
 | **M0** | Trustworthy | MCP `generate_screen` runs *with* project taste and returns in under 5 s (async run); screenshots render real fonts; "An approachable landing page for a bakery" stays a landing page | 0 |
 | **M1** | It understood me | X-ray + roles + Intent Card + sliders + Taste Memory + Live Build; editor, agents and benchmark share one pipeline | 1 |
 | **M2** | It checks itself honestly | Renderer parity, deterministic checks, calibrated pairwise judge; benchmark v2 across ≥ 6 categories against today's raw frontier baseline | 2 |
+| **M2A** | With the agent | In Claude Code, connected to a project open in the editor: the agent reads what the designer selected, changes it, both see the result on the canvas within seconds, the agent receives a screenshot, and a designer edit made at the same moment on the same artboard is kept | 6A |
 | **M3** | Every state | Stress Test + App Model + icons/tokens/roles/components + semantic export; screen sets either complete or report what's missing | 3, 4 |
 | **M4** | Atlas | The demo app (`examples/atlas-demo`) captured route × state × viewport on the canvas with a Scan heatmap | 5a |
 | **M5** | Verified ship | `DesignChange` → agent PR → per-state verification → Guard check on the next PR | 5b |
@@ -171,6 +186,8 @@ Phase 0 (trust) ─┬─► Phase 1 (understanding) ─────────
 Quick wins that may start right after Phase 0: 4.1 icons, 4.4 layout additions, 1.7 intent sliders.
 If 0.6 confirms the Convex limits are hit in practice, Phase 3 moves to the front.
 ```
+
+**Amended 2026-11-14.** M2A (section 6A) runs after the open M2 pull requests land and before Phase 4. It takes slices of Phase 3 (3.1, 3.3, 3.4, 3.5) and Phase 5 (5.5, 5.9). The rest of Phase 3 follows M2A.
 
 **Lanes** (separate agents may run them in parallel once Phase 0 lands):
 - **U** runs Phase 1.
@@ -582,6 +599,72 @@ Coordinate hotspot edits using rule 3 in §0.
 
 ---
 
+## 6A. Milestone M2A — With the agent
+
+Added 2026-11-14. Each task gets a short spec in `docs/superpowers/specs/` before it starts (section 0, rule 9). `lib/agent/mcp-tool-registry.ts` and `lib/canvas/canvas-context.tsx` are hotspot files: one change in flight at a time.
+
+**Prerequisites** (executor plans in `plans/`, written 2026-11-13):
+- `plans/002` and `plans/003`: no-op agent writes stop creating revisions, and an agent write no longer discards the designer's unsaved edits to other items.
+- `plans/005`: agent and MCP rate limits count per user.
+- `plans/008`, `plans/009`, `plans/010`: the Ignore chip, failed analyses and learned preferences behave as the designer expects.
+- Agent-written trees are sanitised and the server renderer is locked down (finding S-12 in `plans/README.md`). A.2 and A.4 render agent content, so this must land first.
+
+### A.1 Presence and selection, both ways — M (extends 3.4)
+- **Files:** `convex/schema.ts` (`presence`, as sketched in Appendix B), new `convex/presence.ts`, `lib/canvas/agent-presence.ts`, `app/canvas-v1/components/AgentCanvasPresence.tsx`, `lib/agent/mcp-tool-registry.ts`, a new `app/api/agent/presence/route.ts`.
+- **Do:**
+  - The editor publishes the designer's selection (active item, node ids) to presence, throttled. It never goes through the canvas document, so it never creates a revision.
+  - A new MCP tool `get_selection` returns the designer's current selection with each node's name, type and a compact subtree.
+  - `select_on_canvas` writes agent presence, and reports `persisted: true`.
+  - The editor shows the agent's selection as an outline with a text label. Presence rows expire by heartbeat.
+- **Gate:** `proof:presence`. A designer selection reaches `get_selection` and `canvasDocuments.revision` does not change; an agent selection reaches the editor state; an expired row is ignored. The outline carries a text label, so colour is never the only signal.
+- **Surface:** the agent outline on the canvas extends the existing presence chip. It needs Nick's approval under section 1.6.
+- **Commit:** `feat(presence): designer and agent selections are visible to each other`
+
+### A.2 The agent sees and opens the canvas — M (slice of 5.9; design-files spec section 6)
+- **Files:** `lib/render/*`, a new `app/api/agent/render/route.ts`, `lib/agent/mcp-tool-registry.ts`, the canvas page's query handling.
+- **Do:**
+  - A new MCP tool `get_render` returns a PNG of an artboard or of one node, as image content.
+  - Every agent write result carries `canvasUrl`, a deep link to the project, item and node.
+  - Opening the link selects that node and scrolls it into view.
+- **Gate:** `proof:agent-render`. A fixture artboard returns an image of the expected size (skips cleanly without Chromium); a deep link round-trips through its builder and parser.
+- **Commit:** `feat(agent): agents get a render of what they wrote and a link to it`
+
+### A.3 The brief out, the tree in — M (slice of 5.9; `plans/007`)
+- **Do:** run the spike in `plans/007` first, then build what its spec settles:
+  - `get_design_brief` returns the compiled directives, the DesignNode schema and labelled references for a prompt.
+  - `submit_design` validates, sanitises, resolves media, runs the taste gate and the deterministic checks, saves with rebase, and returns the warnings, any dropped nodes, the check results, `canvasUrl` and a render.
+- **Gate:** `proof:agent-brief`. A submitted fixture tree lands on the canvas; a tree with an invalid node reports that node; check results are returned.
+- **Commit:** `feat(agent): design brief out, checked design in`
+
+### A.4 HTML in — L (slice of 5.5)
+- **Do:** a spike first. Then `submit_design` accepts `html`: static HTML with inline styles or utility classes. The server renders it in the locked-down renderer, reads computed styles and boxes, and converts it to a DesignNode tree (flex and grid, type, colour, borders, radii, images, buttons), flattening wrappers.
+- **Gate:** `proof:html-import`. Fixture pages, re-rendered from the imported tree with the 2.1 renderer, match the original within a threshold the spec sets; wrapper depth is bounded.
+- **Kill criterion:** if the spike misses the fidelity threshold, keep JSON only, and make validation errors precise enough for an agent to correct its own tree.
+- **Commit:** `feat(agent): agents can submit HTML`
+
+### A.5 Editing the same artboard together — L (slices of 3.1, 3.3, 3.5)
+- **Files:** `lib/canvas/canvas-merge.ts` (from `plans/003`), new `lib/sync/node-map.ts`, `lib/canvas/canvas-context.tsx`, `lib/agent/canvas-agent-ops.ts`.
+- **Do:**
+  - Merge inside an artboard by node id. Edits to different nodes both survive. When both sides change the same property, the agent's value stays (rule 4 in `docs/VERIFY.md`) and the designer's value is kept in the local backup.
+  - `patch_node` is sent and applied as a node operation, not a whole-document save.
+  - An agent write no longer wipes the designer's undo history for their own edits.
+- **Gate:** `proof:node-merge` and `proof:undo-own-ops`, plus two-tab manual QA with an agent writing during a designer edit on the same artboard.
+- **Not in M2A:** normalized storage (3.2) stays in Phase 3.
+- **Commit:** `feat(sync): designer and agent can edit one artboard at the same time`
+
+### A.6 One command to connect — S (design-files spec section 7; part of 5.9)
+- **Do:** `npx studio-os connect` writes the MCP configuration for Claude Code, Codex and Cursor with a project-bound token that expires, plus `doctor` and `uninstall`. The plugin skill teaches the loop: `get_selection`, `get_design_brief`, write, `get_render`.
+- **Gate:** `proof:connect`, against temporary directories.
+- **Commit:** `feat(connect): one command connects an agent to a project`
+
+**Order:** A.1, A.2, A.6, A.3, A.5, A.4. The first three are the basics an agent needs. A.3 is where Studio OS does something a plain canvas does not: it tells the agent what the designer's references mean and checks the result.
+
+**M2A exit:** the demo in the milestone table, recorded on a test copy, with Claude Code or Codex.
+
+**Measures:** time from an agent write to the change showing on the open canvas; share of agent writes during a designer edit that lose nothing; MCP tool acknowledgement under 5 s.
+
+---
+
 ## 7. Phase 3 — Storage and sync (enables M3–M5)
 
 ### 3.1 Flat node maps and rebase-safe operations — M
@@ -723,7 +806,8 @@ A spec goes in `docs/superpowers/specs/` before starting. **5.12 must ship befor
 | 0 | `render-fonts`, `intent-routing`, `taste-feedback`, `agent-runs`, `model-telemetry`, `convex-canvas-limits` |
 | 1 | `design-memory`, `engine-pipeline`, `intent-measure`, `intent-engine`, `taste-compile`, `preferences`, `stream-parse`, `model-routes` |
 | 2 | `render-parity`, `verify-checks`, `judge-contract`, `visual-loop-v3`, `impl-review`, `benchmark:v2` |
-| 3 | `ops-merge`, `deep-tree-persist`, `migration-v2`, `undo-own-ops`, `presence`, `revisions` |
+| 2A | `presence`, `agent-render`, `agent-brief`, `html-import`, `node-merge`, `undo-own-ops`, `connect` |
+| 3 | `ops-merge`, `deep-tree-persist`, `migration-v2`, `revisions` |
 | 4 | `icons`, `tokens`, `semantic-export`, `components-v2`, `app-model`, `fixtures`, `stress-test`, `screen-set-v2` |
 | 5 | `connect-inventory`, `capture`, `import-fidelity`, `design-change`, `mcp-v2` |
 

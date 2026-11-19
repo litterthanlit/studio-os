@@ -2,7 +2,7 @@
 // tree at the implementation's viewport, diff pixels overall and per approved control, ask the
 // independent judge whether the implementation keeps the design's intent, and flag reviews
 // made against an artboard that has changed since.
-import sharp from "sharp";
+import sharp, { type Metadata } from "sharp";
 import type { DesignNode } from "@/lib/canvas/design-node";
 import { walkDesignTree } from "@/lib/canvas/design-node";
 import { designTreeHash, renderDesignTree, type RenderResult } from "@/lib/render/render";
@@ -45,7 +45,7 @@ function decodeDataUrl(image: string): Buffer {
  * the image header, so an oversized image is rejected before it is decoded.
  */
 export async function screenshotSizeError(image: string, width: number): Promise<string | null> {
-  let meta: sharp.Metadata;
+  let meta: Metadata;
   try {
     // Header only: lift sharp's own limit so an oversized image gets the message below.
     meta = await sharp(decodeDataUrl(image), { limitInputPixels: false }).metadata();

@@ -2,7 +2,12 @@ import { createHash } from "node:crypto";
 import type { DesignNode } from "@/lib/canvas/design-node";
 import { designNodeToHTML } from "@/lib/canvas/design-node-to-html";
 import { BREAKPOINT_WIDTHS } from "@/lib/canvas/compose";
-import { collectDesignFontFamilies, designFontLinkTags } from "@/lib/canvas/font-links";
+import {
+  collectDesignFontFamilies,
+  designFontLinkTags,
+  SYMBOL_FALLBACK_FAMILIES,
+  treeUsesUnicodeSymbols,
+} from "@/lib/canvas/font-links";
 import { launchRenderBrowser, lockDownPage, type RenderNetworkPolicy } from "./browser";
 import { measureRenderedNodes } from "./measure";
 import type { FontCheck, RenderResult, RenderViewport, RenderedNode } from "./types";
@@ -54,6 +59,9 @@ export function withRenderCsp(html: string, policy: RenderNetworkPolicy = "desig
 /** The page the renderer loads: design font links, base font, `data-node-id` on every node. */
 export function buildRenderDocument(tree: DesignNode): string {
   const fragment = designNodeToHTML(tree, { outputMode: "fragment", nodeIdAttributes: true });
+  const symbolStack = treeUsesUnicodeSymbols(tree)
+    ? `, ${SYMBOL_FALLBACK_FAMILIES.map((f) => `"${f}"`).join(", ")}`
+    : "";
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -63,7 +71,7 @@ ${renderCspMetaTag("design")}
 ${designFontLinkTags(tree, [BASE_FONT_FAMILY])}
 <style>
   html, body { margin: 0; padding: 0; background: #FAFAF8; }
-  body { font-family: "${BASE_FONT_FAMILY}", system-ui, sans-serif; }
+  body { font-family: "${BASE_FONT_FAMILY}"${symbolStack}, system-ui, sans-serif; }
   ${DETERMINISM_CSS}
 </style>
 </head>
@@ -182,9 +190,13 @@ export async function renderDesignTree(tree: DesignNode, viewport: Partial<Rende
   const cacheKey = `${treeHash}:${vp.width}x${vp.height}@${vp.deviceScaleFactor}`;
   const cached = cache.get(cacheKey);
   if (cached) return remember(cached);
+  const fontFamilies = [
+    ...collectDesignFontFamilies(tree),
+    ...(treeUsesUnicodeSymbols(tree) ? SYMBOL_FALLBACK_FAMILIES : []),
+  ];
   const rendered = await renderDocument({
     html: buildRenderDocument(tree),
-    fontFamilies: collectDesignFontFamilies(tree),
+    fontFamilies,
     viewport: vp,
   });
   return remember({ ...rendered, cacheKey, treeHash });

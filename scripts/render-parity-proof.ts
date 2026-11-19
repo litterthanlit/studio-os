@@ -201,6 +201,52 @@ const imageMobile: DesignNode = {
   ],
 };
 
+/** A mobile app shell whose growing body pushes the tab bar to the bottom and grows a row label. */
+const mobileShell: DesignNode = {
+  id: "mobile-shell",
+  type: "frame",
+  name: "Mobile shell",
+  style: { display: "flex", flexDirection: "column", width: 375, height: 812, background: "#FFFFFF" },
+  children: [
+    {
+      id: "shell-header",
+      type: "frame",
+      name: "Header",
+      style: { display: "flex", flexDirection: "row", alignItems: "center", padding: pad(16), background: "#F5F5F4" },
+      children: [
+        { id: "shell-title", type: "text", name: "Title", style: { fontFamily: "Inter", fontSize: 18, fontWeight: 600, foreground: "#111111" }, content: { text: "Studio" } },
+      ],
+    },
+    {
+      id: "shell-body",
+      type: "frame",
+      name: "Body",
+      style: { display: "flex", flexDirection: "column", flexGrow: 1, background: "#FAFAF8" },
+      children: [
+        {
+          id: "shell-row",
+          type: "frame",
+          name: "Row",
+          style: { display: "flex", flexDirection: "row", alignItems: "center", padding: { top: 16, right: 16, bottom: 16, left: 16 } },
+          children: [
+            { id: "shell-row-label", type: "text", name: "Label", style: { fontFamily: "Inter", fontSize: 14, flexGrow: 1, foreground: "#111111" }, content: { text: "Notifications" } },
+            { id: "shell-row-value", type: "text", name: "Value", style: { fontFamily: "Inter", fontSize: 14, foreground: "#6B6B6B" }, content: { text: "On" } },
+          ],
+        },
+      ],
+    },
+    {
+      id: "shell-tabs",
+      type: "frame",
+      name: "Tab bar",
+      style: { display: "flex", flexDirection: "row", alignItems: "center", justifyContent: "center", height: 56, background: "#F5F5F4" },
+      children: [
+        { id: "shell-tab-home", type: "text", name: "Home", style: { fontFamily: "Inter", fontSize: 13, fontWeight: 500, foreground: "#111111" }, content: { text: "Home" } },
+      ],
+    },
+  ],
+};
+
 const FIXTURES: { name: string; tree: DesignNode; width: number; breakpoint?: Breakpoint }[] = [
   { name: "editorial hero", tree: editorialHero, width: 1440 },
   { name: "app dashboard", tree: appDashboard, width: 1440 },
@@ -209,6 +255,7 @@ const FIXTURES: { name: string; tree: DesignNode; width: number; breakpoint?: Br
   { name: "image overrides, desktop", tree: imageOverridesDesktop, width: 960 },
   // The canvas shows a mobile artboard as the tree with its mobile overrides merged in.
   { name: "image article, mobile", tree: imageMobile, width: 375, breakpoint: "mobile" },
+  { name: "mobile shell with a growing body", tree: mobileShell, width: 375 },
 ];
 
 /** The canvas renderer's markup for a tree, in the same page shell the renderer uses. */

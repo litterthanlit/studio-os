@@ -17,6 +17,7 @@ import type { ArtboardItem } from "@/lib/canvas/unified-canvas-state";
 import type { ComponentMaster, DesignNode } from "@/lib/canvas/design-node";
 import { findDesignNodeById } from "@/lib/canvas/design-node";
 import { resolveTree } from "@/lib/canvas/component-resolver";
+import { resolveBreakpointTree } from "@/lib/canvas/responsive-tree";
 import type { DesignSystemTokens } from "@/lib/canvas/generate-system";
 import type { TasteProfile } from "@/types/taste-profile";
 import {
@@ -75,9 +76,13 @@ export function ExportTab({
       ? (sourceArtboard.pageTree as DesignNode)
       : null;
 
+  // A mobile artboard is always drawn with its mobile overrides applied. Export it the same way,
+  // at any page width. A desktop artboard keeps them as rules for narrow screens.
+  // Breakpoint first, then component instances: the same order as the canvas.
+  const sourceIsMobile = sourceArtboard?.breakpoint === "mobile";
   const resolvedTree = React.useMemo(
-    () => (rawTree ? resolveTree(rawTree, components) : null),
-    [rawTree, components]
+    () => (rawTree ? resolveTree(resolveBreakpointTree(rawTree, sourceIsMobile ? "mobile" : "desktop"), components) : null),
+    [rawTree, components, sourceIsMobile]
   );
 
   const exportRoot = React.useMemo(() => {

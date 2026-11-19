@@ -1236,6 +1236,143 @@ proofCase("33. cross-namespace ID dedupe on canvas <-> artboard drag while agent
   assert.equal(find(followUpB.tree, "f1")?.content?.text, "Agent One");
 });
 
+proofCase("34. site structural sync: 3-level nested remote edit vs remote delete terminates and keeps full path", () => {
+  const nestedBase = frame("site-root", [
+    frame("section-1", [
+      frame("group-1", [
+        text("h1", "Original", { fontSize: 32 }),
+        text("sub", "Subhead", { fontSize: 16 }),
+      ]),
+      text("other", "Other"),
+    ]),
+    frame("section-2", [text("body", "Body")]),
+  ]);
+
+  const baseDesktop = makeArtboard("ab-d", clone(nestedBase), {
+    siteId: "site-nested",
+    breakpoint: "desktop",
+  });
+  const baseMobile = makeArtboard("ab-m", clone(nestedBase), {
+    siteId: "site-nested",
+    breakpoint: "mobile",
+    width: 390,
+  });
+
+  // Desktop remote deletes section-1; mobile remote edits deeply nested h1 (3 levels below root).
+  const remoteDesktop = makeArtboard(
+    "ab-d",
+    edit(nestedBase, "site-root", (n) => {
+      n.children = n.children!.filter((c) => c.id !== "section-1");
+    }),
+    { siteId: "site-nested", breakpoint: "desktop" },
+  );
+  const remoteMobile = makeArtboard(
+    "ab-m",
+    edit(nestedBase, "h1", (n) => {
+      n.content = { ...n.content, text: "Mobile Remote Edit" };
+    }),
+    { siteId: "site-nested", breakpoint: "mobile", width: 390 },
+  );
+
+  const res = mergeCanvasItems({
+    base: [baseDesktop, baseMobile],
+    local: [baseDesktop, baseMobile],
+    remote: [remoteDesktop, remoteMobile],
+  });
+
+  const mergedD = (res.items.find((i) => i.id === "ab-d") as ArtboardItem).pageTree as DesignNode;
+  const mergedM = (res.items.find((i) => i.id === "ab-m") as ArtboardItem).pageTree as DesignNode;
+  assert.deepEqual(childIds(mergedD, "site-root"), ["section-1", "section-2"]);
+  assert.deepEqual(childIds(mergedM, "site-root"), ["section-1", "section-2"]);
+  assert.deepEqual(childIds(mergedD, "section-1"), ["group-1", "other"]);
+  assert.deepEqual(childIds(mergedM, "section-1"), ["group-1", "other"]);
+  assert.deepEqual(childIds(mergedD, "group-1"), ["h1", "sub"]);
+  assert.deepEqual(childIds(mergedM, "group-1"), ["h1", "sub"]);
+  assert.equal(find(mergedM, "h1")?.content?.text, "Mobile Remote Edit");
+});
+
+proofCase("35. site structural sync: locally-moved child survives when target parent is remotely deleted on desktop only", () => {
+  const moveBase = frame("site-root", [
+    frame("sectionA", [text("cardX", "Important Card", { fontSize: 20 })]),
+    frame("sectionB", []),
+  ]);
+
+  const baseDesktop = makeArtboard("ab-d", clone(moveBase), {
+    siteId: "site-move",
+    breakpoint: "desktop",
+  });
+  const baseMobile = makeArtboard("ab-m", clone(moveBase), {
+    siteId: "site-move",
+    breakpoint: "mobile",
+    width: 390,
+  });
+
+  // Designer moves cardX from sectionA -> sectionB on both desktop and mobile.
+  const moveCardToB = (tree: DesignNode) =>
+    edit(tree, "site-root", (rootNode) => {
+      const secA = find(rootNode, "sectionA")!;
+      const secB = find(rootNode, "sectionB")!;
+      const [card] = secA.children!.splice(0, 1);
+      secB.children!.push(card!);
+    });
+  const localDesktop = makeArtboard("ab-d", moveCardToB(moveBase), {
+    siteId: "site-move",
+    breakpoint: "desktop",
+  });
+  const localMobile = makeArtboard("ab-m", moveCardToB(moveBase), {
+    siteId: "site-move",
+    breakpoint: "mobile",
+    width: 390,
+  });
+
+  // Agent deletes sectionB on desktop only (mobile untouched in remote).
+  const remoteDesktop = makeArtboard(
+    "ab-d",
+    edit(moveBase, "site-root", (n) => {
+      n.children = n.children!.filter((c) => c.id !== "sectionB");
+    }),
+    { siteId: "site-move", breakpoint: "desktop" },
+  );
+
+  const res = mergeCanvasItems({
+    base: [baseDesktop, baseMobile],
+    local: [localDesktop, localMobile],
+    remote: [remoteDesktop, baseMobile],
+  });
+
+  const mergedD = (res.items.find((i) => i.id === "ab-d") as ArtboardItem).pageTree as DesignNode;
+  const mergedM = (res.items.find((i) => i.id === "ab-m") as ArtboardItem).pageTree as DesignNode;
+  assert.deepEqual(childIds(mergedD, "site-root"), ["sectionA"]);
+  assert.deepEqual(childIds(mergedM, "site-root"), ["sectionA"]);
+  assert.deepEqual(childIds(mergedD, "sectionA"), ["cardX"]);
+  assert.deepEqual(childIds(mergedM, "sectionA"), ["cardX"]);
+  assert.equal(find(mergedD, "cardX")?.content?.text, "Important Card");
+  assert.equal(find(mergedM, "cardX")?.content?.text, "Important Card");
+
+  // Also test 2-level nested local move: designer adds innerB under sectionB and moves cardX into innerB.
+  const moveCardToNestedNew = (tree: DesignNode) =>
+    edit(tree, "site-root", (rootNode) => {
+      const secA = find(rootNode, "sectionA")!;
+      const secB = find(rootNode, "sectionB")!;
+      const [card] = secA.children!.splice(0, 1);
+      secB.children!.push(frame("innerB", [card!]));
+    });
+  const resNested = mergeCanvasItems({
+    base: [baseDesktop, baseMobile],
+    local: [
+      makeArtboard("ab-d", moveCardToNestedNew(moveBase), { siteId: "site-move", breakpoint: "desktop" }),
+      makeArtboard("ab-m", moveCardToNestedNew(moveBase), { siteId: "site-move", breakpoint: "mobile", width: 390 }),
+    ],
+    remote: [remoteDesktop, baseMobile],
+  });
+  const nestedD = (resNested.items.find((i) => i.id === "ab-d") as ArtboardItem).pageTree as DesignNode;
+  const nestedM = (resNested.items.find((i) => i.id === "ab-m") as ArtboardItem).pageTree as DesignNode;
+  assert.deepEqual(childIds(nestedD, "sectionA"), ["cardX"]);
+  assert.deepEqual(childIds(nestedM, "sectionA"), ["cardX"]);
+  assert.equal(find(nestedD, "innerB"), null);
+  assert.equal(find(nestedM, "innerB"), null);
+});
+
 function main() {
   let passed = 0;
   for (const [name, fn] of cases) {

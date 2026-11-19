@@ -857,6 +857,74 @@ proofCase("17. held remote updates surface external notice when post-hold apply 
   assert.match(context, /if \(masterEditActive \|\| !hasInitialReconciledRef\.current\) return;[\s\S]*?shouldSurfaceHeldRemoteFailure\([\s\S]*?setExternalUpdateVisible\(true\)/);
 });
 
+proofCase("18. pre-save undo snapshots never resurrect a remotely-deleted item past base", () => {
+  const s0: CanvasItem[] = [makeNote("note-a", { x: 10 })];
+  let state = createInitialReducerState(canvas(s0));
+
+  // Edit 1: 10 -> 50 (auto-saved as `base`)
+  const savedBase: CanvasItem[] = [makeNote("note-a", { x: 50 })];
+  state = recordEdit(state, "Move to 50", savedBase);
+
+  // Edit 2: 50 -> 70 (unsaved)
+  const unsaved: CanvasItem[] = [makeNote("note-a", { x: 70 })];
+  state = recordEdit(state, "Move to 70", unsaved);
+
+  // Agent deletes note-a from savedBase (`x: 50`). Live merge keeps unsaved `note-a@70`.
+  const agentItems: CanvasItem[] = [];
+  state = applyRemote(state, savedBase, agentItems);
+  assert.equal((state.items.find((i) => i.id === "note-a") as NoteItem | undefined)?.x, 70);
+
+  // Undo 1 crosses back to base -> note-a is dropped ([]).
+  state = canvasReducer(state, { type: "UNDO" });
+  assert.equal(state.items.length, 0);
+
+  // Undo 2 goes to pre-save entry (note-a@10) -> must stay dropped ([]), NEVER resurrect!
+  state = canvasReducer(state, { type: "UNDO" });
+  assert.equal(state.items.length, 0);
+
+  // Redo steps forward cleanly: Entry 0 -> [] (at base), Entry 1 -> note-a@70.
+  state = canvasReducer(state, { type: "REDO" });
+  assert.equal(state.items.length, 0);
+  state = canvasReducer(state, { type: "REDO" });
+  assert.equal((state.items.find((i) => i.id === "note-a") as NoteItem | undefined)?.x, 70);
+});
+
+proofCase("19. variant comparison closes when a same-siteId sibling artboard changes remotely", () => {
+  const desktopBase = makeArtboard("ab-desktop", makeBaseTree(), {
+    siteId: "site-shared",
+    breakpoint: "desktop",
+    compiledCode: null,
+  });
+  const mobileBase = makeArtboard("ab-mobile", makeBaseTree(), {
+    siteId: "site-shared",
+    breakpoint: "mobile",
+    width: 390,
+    compiledCode: null,
+  });
+  const baseItems: CanvasItem[] = [desktopBase, mobileBase];
+
+  const start = canvasReducer(createInitialReducerState(canvas(baseItems)), {
+    type: "SET_VARIANT_PREVIEW",
+    itemId: "ab-mobile",
+    variants: [],
+  });
+  assert.ok(start.variantPreview);
+
+  // Agent adds a section to desktop only; mobile is untouched in remoteItems,
+  // but site reconciliation updates ab-mobile and same-siteId desktop changed remotely.
+  const desktopWithNewSection = editItemNode([desktopBase], "ab-desktop", "root", (n) => {
+    n.children!.push(frame("pricing", [text("p1", "Pricing")]));
+  })[0]!;
+  const remoteItems: CanvasItem[] = [desktopWithNewSection, clone(mobileBase)];
+
+  const after = applyRemote(start, baseItems, remoteItems, baseItems);
+  assert.equal(
+    after.variantPreview,
+    null,
+    "variantPreview on mobile must close when same-siteId desktop sibling changed remotely",
+  );
+});
+
 function main() {
   let passed = 0;
   for (const [name, fn] of cases) {

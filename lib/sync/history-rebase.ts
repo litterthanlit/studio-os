@@ -116,6 +116,32 @@ export function rebaseHistoryStack(stack: HistoryStack, rebase: RemoteRebase): H
   }
 
   const keepRemoteDeletedIds = rebase.liveItemIds ? new Set(rebase.liveItemIds) : undefined;
+  // For each remotely-deleted item that survived in the live state, only keep it in the
+  // contiguous post-base edit run adjacent to `stack.cursor`. Once undo (or redo) crosses back
+  // to an entry where the item matches `base` (or is absent), older/further pre-save snapshots
+  // must NOT resurrect the deleted item.
+  const keptDeletedEntryIndices = new Map<string, Set<number>>();
+  if (keepRemoteDeletedIds && keepRemoteDeletedIds.size > 0 && remoteDeletedIds.size > 0) {
+    const entryCount = stack.entries.length;
+    const cursor = Math.min(stack.cursor, entryCount - 1);
+    for (const id of remoteDeletedIds) {
+      if (!keepRemoteDeletedIds.has(id)) continue;
+      const b = baseById.get(id)!;
+      const allowed = new Set<number>();
+      for (let i = cursor; i >= 0; i--) {
+        const l = stack.entries[i]!.stateBefore.find((item) => item.id === id);
+        if (!l || fastSame(l, b)) break;
+        allowed.add(i);
+      }
+      for (let i = Math.max(0, cursor + 1); i < entryCount; i++) {
+        const l = stack.entries[i]!.stateBefore.find((item) => item.id === id);
+        if (!l || fastSame(l, b)) break;
+        allowed.add(i);
+      }
+      if (allowed.size > 0) keptDeletedEntryIndices.set(id, allowed);
+    }
+  }
+
   const mergedItemCache = new Map<string, WeakMap<CanvasItem, CanvasItem>>();
   const itemIdsCache = new WeakMap<CanvasItem, Set<string>>();
 
@@ -139,7 +165,7 @@ export function rebaseHistoryStack(stack: HistoryStack, rebase: RemoteRebase): H
 
   return {
     ...stack,
-    entries: stack.entries.map((entry) => {
+    entries: stack.entries.map((entry, entryIndex) => {
       const localById = new Map(entry.stateBefore.map((item) => [item.id, item]));
       const taken = new Map<string, CanvasItem>();
 
@@ -165,15 +191,11 @@ export function rebaseHistoryStack(stack: HistoryStack, rebase: RemoteRebase): H
         }
       }
 
-      if (keepRemoteDeletedIds && keepRemoteDeletedIds.size > 0) {
-        for (const id of remoteDeletedIds) {
-          if (!keepRemoteDeletedIds.has(id)) continue;
+      if (keptDeletedEntryIndices.size > 0) {
+        for (const [id, allowed] of keptDeletedEntryIndices) {
+          if (!allowed.has(entryIndex)) continue;
           const l = localById.get(id);
-          if (!l) continue;
-          const b = baseById.get(id)!;
-          if (!fastSame(l, b)) {
-            taken.set(id, l);
-          }
+          if (l) taken.set(id, l);
         }
       }
 

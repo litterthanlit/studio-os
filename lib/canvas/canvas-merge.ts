@@ -284,73 +284,156 @@ export function reconcileSiteArtboardStructure(args: {
 
       // Parent selection for each target member.
       const targetParentOf = new Map<string, string | null>([[rootId, null]]);
-      const pickParent = (id: string): string | null => {
+      const parentFromLocal = new Set<string>();
+      const pickParent = (id: string): { parentId: string | null; fromLocal: boolean } => {
         // 1. Prefer an artboard where remote moved the node.
         for (const m of group) {
           const mNode = m.merged.nodes.get(id);
           const rNode = m.remote?.nodes.get(id);
           const bNode = m.base?.nodes.get(id);
           if (mNode && rNode && rNode.parentId === mNode.parentId && rNode.parentId !== bNode?.parentId) {
-            return mNode.parentId;
+            return { parentId: mNode.parentId, fromLocal: false };
           }
         }
-        // 2. Next prefer an artboard where local moved the node.
+        // 2. Next prefer an artboard where local moved the node under a surviving target parent.
         for (const m of group) {
           const mNode = m.merged.nodes.get(id);
           const lNode = m.local?.nodes.get(id);
           const bNode = m.base?.nodes.get(id);
-          if (mNode && lNode && lNode.parentId === mNode.parentId && lNode.parentId !== bNode?.parentId) {
-            return mNode.parentId;
+          if (
+            mNode &&
+            lNode &&
+            lNode.parentId === mNode.parentId &&
+            lNode.parentId !== bNode?.parentId &&
+            mNode.parentId != null &&
+            targetMembers.has(mNode.parentId)
+          ) {
+            return { parentId: mNode.parentId, fromLocal: true };
           }
         }
-        // 3. Otherwise canonical order (desktop first).
+        // 3. Next prefer any merged parent already in targetMembers (desktop first — e.g. a sibling
+        //    artboard whose node-level merge already repaired a moved child back to its remote parent).
         for (const m of group) {
           const mNode = m.merged.nodes.get(id);
-          if (mNode) return mNode.parentId;
+          if (mNode && mNode.parentId != null && targetMembers.has(mNode.parentId)) {
+            return { parentId: mNode.parentId, fromLocal: false };
+          }
         }
-        return null;
+        // 4. Next fall back to any remote parent already in targetMembers.
+        for (const m of group) {
+          const rNode = m.remote?.nodes.get(id);
+          if (rNode && rNode.parentId != null && targetMembers.has(rNode.parentId)) {
+            return { parentId: rNode.parentId, fromLocal: false };
+          }
+        }
+        // 5. Otherwise pick a parent that will be repaired/resurrected (preferring a remote-touched donor).
+        for (const m of group) {
+          const mNode = m.merged.nodes.get(id);
+          if (mNode && remoteTouchedOn(m, id)) {
+            return { parentId: mNode.parentId, fromLocal: false };
+          }
+        }
+        for (const m of group) {
+          const mNode = m.merged.nodes.get(id);
+          if (mNode) {
+            const lNode = m.local?.nodes.get(id);
+            const bNode = m.base?.nodes.get(id);
+            const isLocalMove =
+              !!lNode && lNode.parentId === mNode.parentId && lNode.parentId !== bNode?.parentId;
+            return { parentId: mNode.parentId, fromLocal: isLocalMove };
+          }
+        }
+        return { parentId: null, fromLocal: false };
       };
 
       for (const id of targetMembers) {
         if (id === rootId) continue;
-        targetParentOf.set(id, pickParent(id));
+        const picked = pickParent(id);
+        targetParentOf.set(id, picked.parentId);
+        if (picked.fromLocal) parentFromLocal.add(id);
       }
 
       // Parent repair: guarantee every member's parent is in targetMembers.
-      const resurrectedParents = new Set<string>();
+      // Track which donor artboard resurrected each ancestor so multi-level paths walk cleanly
+      // up that donor's acyclic remote tree without oscillating.
+      const resurrectedByDonor = new Map<string, (typeof group)[number]>();
+      const maxRepairIterations = Math.max(allMergedIds.size * 4, 16);
+      let repairIterations = 0;
       let repaired = true;
+      let repairExhausted = false;
       while (repaired) {
+        if (++repairIterations > maxRepairIterations) {
+          repairExhausted = true;
+          break;
+        }
         repaired = false;
         for (const id of [...targetMembers]) {
           if (id === rootId || !targetMembers.has(id)) continue;
           const parentId = targetParentOf.get(id);
           if (parentId != null && targetMembers.has(parentId)) continue;
+
+          // Mirror mergeNodeTrees lines 138-141: if a local move placed `id` under a parent
+          // that was removed, re-attach `id` to its surviving remote parent instead of deleting it.
+          if (parentFromLocal.has(id)) {
+            const remoteHome = group.find((m) => {
+              const rParent = m.remote?.nodes.get(id)?.parentId;
+              return rParent != null && targetMembers.has(rParent);
+            });
+            if (remoteHome) {
+              targetParentOf.set(id, remoteHome.remote!.nodes.get(id)!.parentId);
+              parentFromLocal.delete(id);
+              repaired = true;
+              continue;
+            }
+          }
+
+          const existingDonor = resurrectedByDonor.get(id);
           const remoteDonor =
             parentId != null
-              ? group.find((m) => remoteTouchedOn(m, id) && m.remote?.nodes.has(parentId))
+              ? existingDonor && existingDonor.remote?.nodes.has(parentId)
+                ? existingDonor
+                : group.find((m) => remoteTouchedOn(m, id) && m.remote?.nodes.has(parentId))
               : undefined;
+
           if (remoteDonor && parentId != null) {
-            targetMembers.add(parentId);
-            resurrectedParents.add(parentId);
-            targetParentOf.set(parentId, remoteDonor.remote!.nodes.get(parentId)!.parentId);
+            // Walk up the donor's acyclic remote tree to rootId so arbitrarily deep nested edits
+            // resurrect their entire ancestor chain in one monotonic pass.
+            let cur: string | null = parentId;
+            let walkSteps = 0;
+            const maxWalk = remoteDonor.remote!.nodes.size + 1;
+            while (cur != null && !targetMembers.has(cur) && ++walkSteps <= maxWalk) {
+              const rParentNode = remoteDonor.remote!.nodes.get(cur);
+              if (!rParentNode) break;
+              targetMembers.add(cur);
+              resurrectedByDonor.set(cur, remoteDonor);
+              targetParentOf.set(cur, rParentNode.parentId);
+              cur = rParentNode.parentId;
+            }
           } else {
             targetMembers.delete(id);
             targetParentOf.delete(id);
+            parentFromLocal.delete(id);
           }
           repaired = true;
         }
       }
+      if (repairExhausted) continue;
 
       // If a parent was resurrected because of a remote edit inside it, bring back its remaining
-      // remote descendants that survived in that donor artboard so the section is not half-empty.
-      if (resurrectedParents.size > 0) {
-        for (const m of group) {
-          if (!m.remote) continue;
-          for (const [id, rNode] of m.remote.nodes) {
-            if (targetMembers.has(id) || !m.merged.nodes.has(id)) continue;
-            if (rNode.parentId !== null && resurrectedParents.has(rNode.parentId)) {
+      // remote descendants from THAT donor artboard so the section does not return half-empty.
+      if (resurrectedByDonor.size > 0) {
+        const donors = new Set(resurrectedByDonor.values());
+        for (const donor of donors) {
+          if (!donor.remote) continue;
+          const donorResurrected = new Set<string>();
+          for (const [resId, d] of resurrectedByDonor) {
+            if (d === donor) donorResurrected.add(resId);
+          }
+          for (const [id, rNode] of donor.remote.nodes) {
+            if (targetMembers.has(id) || !donor.merged.nodes.has(id)) continue;
+            if (rNode.parentId !== null && donorResurrected.has(rNode.parentId)) {
               targetMembers.add(id);
-              resurrectedParents.add(id);
+              donorResurrected.add(id);
               targetParentOf.set(id, rNode.parentId);
             }
           }

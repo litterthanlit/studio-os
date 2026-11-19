@@ -4,7 +4,12 @@
 import type { DesignNode, DesignNodeStyle } from "./design-node";
 import { designStyleToCSS } from "./design-style-to-css";
 import { BREAKPOINT_WIDTHS } from "./compose";
-import { designFontLinkTags } from "./font-links";
+import {
+  SYMBOL_FALLBACK_FAMILIES,
+  designFontLinkTags,
+  textUsesUnicodeSymbols,
+  treeUsesUnicodeSymbols,
+} from "./font-links";
 import type { CSSProperties } from "react";
 import {
   TEXT_KICKER_STYLE,
@@ -143,6 +148,30 @@ type RenderContext = {
   nodeIdAttributes: boolean;
 };
 
+const SYMBOL_FALLBACK_STACK = SYMBOL_FALLBACK_FAMILIES.map((f) => `"${f}"`).join(", ");
+
+function nodeUsesUnicodeSymbols(node: DesignNode): boolean {
+  if (node.type !== "text" && node.type !== "button") return false;
+  const c = node.content;
+  return Boolean(
+    c &&
+      (textUsesUnicodeSymbols(c.text) ||
+        textUsesUnicodeSymbols(c.label) ||
+        textUsesUnicodeSymbols(c.kicker) ||
+        textUsesUnicodeSymbols(c.subtext)),
+  );
+}
+
+/**
+ * Append Noto Sans Symbols fallback families only on text/button nodes that actually contain
+ * Unicode symbol glyphs (arrows, checkmarks, bullets, geometric shapes), keeping ASCII nodes unchanged.
+ */
+function withSymbolFontFallback(css: CSSProperties, node: DesignNode): CSSProperties {
+  if (!css.fontFamily || !nodeUsesUnicodeSymbols(node)) return css;
+  if (css.fontFamily.includes(SYMBOL_FALLBACK_FAMILIES[1])) return css;
+  return { ...css, fontFamily: `${css.fontFamily}, ${SYMBOL_FALLBACK_STACK}` };
+}
+
 function renderNode(
   node: DesignNode,
   depth: number,
@@ -151,7 +180,10 @@ function renderNode(
 ): string {
   const pad = indent(depth);
   // Same box model as the canvas: padding and borders sit inside the designed width.
-  const css: CSSProperties = { ...designStyleToCSS(node.style), boxSizing: "border-box" };
+  const css: CSSProperties = withSymbolFontFallback(
+    { ...designStyleToCSS(node.style), boxSizing: "border-box" },
+    node,
+  );
   const styleStr = serializeInlineStyle(css);
   const classAttr =
     (ctx.hasOverrides(node.id) ? ` class="dn-${safeClassToken(node.id)}"` : "") +
@@ -323,8 +355,13 @@ export type ExportHTMLOptions = DesignNodeToHTMLOptions;
 /** Text without its own fontFamily renders in this, as on the canvas and in the renderer. */
 const EXPORT_BASE_FONT = "Geist";
 
-function wrapHtmlDocument(fragment: string, fontLinkTags: string): string {
+function wrapHtmlDocument(
+  fragment: string,
+  fontLinkTags: string,
+  includeSymbolFallback: boolean,
+): string {
   const fontLinks = fontLinkTags ? `\n${fontLinkTags}` : "";
+  const symbolStack = includeSymbolFallback ? `, ${SYMBOL_FALLBACK_STACK}` : "";
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -333,7 +370,7 @@ function wrapHtmlDocument(fragment: string, fontLinkTags: string): string {
 <title>Export</title>${fontLinks}
 <style>
   html, body { margin: 0; padding: 0; }
-  body { font-family: "${EXPORT_BASE_FONT}", system-ui, sans-serif; }
+  body { font-family: "${EXPORT_BASE_FONT}"${symbolStack}, system-ui, sans-serif; }
 </style>
 </head>
 <body>
@@ -375,7 +412,11 @@ export function designNodeToHTML(
 
   const outputMode = options?.outputMode ?? "fragment";
   if (outputMode === "document") {
-    return wrapHtmlDocument(html, designFontLinkTags(node, [EXPORT_BASE_FONT]));
+    return wrapHtmlDocument(
+      html,
+      designFontLinkTags(node, [EXPORT_BASE_FONT]),
+      treeUsesUnicodeSymbols(node),
+    );
   }
 
   return html;

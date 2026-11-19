@@ -201,3 +201,77 @@ export async function compare(
     judgeModel,
   };
 }
+
+export type CritiqueVerdict = {
+  scores: Record<JudgeCriterion, number>;
+  rationale: string;
+  regionIssues: RegionIssue[];
+  judgeModel: string;
+};
+
+const CRITIQUE_SYSTEM = `You are a senior product and brand designer critiquing one rendered design against its brief.
+Judge only what is visible. Score the design 1-10 on:
+- intent: follows the brief and reference images (layout, type, color, mood) where they apply
+- craft: alignment, spacing rhythm, typography, contrast, polish; nothing broken, colliding, or overflowing
+- hierarchy: one clear focal point, readable order, obvious primary action
+- originality: a considered point of view rather than a generic template
+List only concrete, high-impact visual or layout problems as regions: a box in fractions of the image (x, y, width, height between 0 and 1) and one direct sentence. Return an empty regionIssues array if the design already looks strong and clean.
+Answer with JSON only:
+{"scores":{"intent":n,"craft":n,"hierarchy":n,"originality":n},"rationale":"one or two sentences","regionIssues":[{"bbox":[x,y,w,h],"issue":"..."}]}`;
+
+/** Parses and validates one single-design critique sample; throws JudgeOutputError off-schema. */
+export function parseCritiqueSample(raw: string, candidateId: string): Omit<CritiqueVerdict, "judgeModel"> {
+  const json = raw.match(/\{[\s\S]*\}/)?.[0];
+  if (!json) throw new JudgeOutputError("Judge returned no JSON", raw);
+  try {
+    const parsed = JSON.parse(json) as Record<string, unknown>;
+    const scoresIn = parsed.scores as Record<string, unknown>;
+    const scores = Object.fromEntries(
+      JUDGE_RUBRIC.map((criterion) => [criterion, clampScore(scoresIn?.[criterion])]),
+    ) as Record<JudgeCriterion, number>;
+    const regionIssues = (Array.isArray(parsed.regionIssues) ? parsed.regionIssues : []).flatMap((entry) => {
+      const region = entry as { bbox?: unknown; issue?: unknown };
+      const bbox = Array.isArray(region.bbox) ? region.bbox.map(Number) : [];
+      if (bbox.length !== 4 || bbox.some((n) => !Number.isFinite(n)) || typeof region.issue !== "string" || !region.issue.trim()) return [];
+      const clamped = bbox.map((n) => Math.min(1, Math.max(0, n))) as [number, number, number, number];
+      return [{ candidateId, bbox: clamped, issue: region.issue.trim().slice(0, 240) }];
+    });
+    return { scores, rationale: String(parsed.rationale ?? "").slice(0, 800), regionIssues };
+  } catch (error) {
+    throw new JudgeOutputError(`Critique output off-schema: ${error instanceof Error ? error.message : String(error)}`, raw);
+  }
+}
+
+function buildCritiqueMessages(candidate: JudgeCandidate, ctx: JudgeContext): OpenAI.Chat.Completions.ChatCompletionMessageParam[] {
+  const references = ctx.references ?? [];
+  const content: OpenAI.Chat.Completions.ChatCompletionContentPart[] = [
+    { type: "text", text: `Brief: ${ctx.prompt}${ctx.brief ? `\n\nDirectives:\n${ctx.brief}` : ""}` },
+  ];
+  references.forEach((reference, index) => {
+    content.push({ type: "text", text: `Reference ${index + 1}${reference.label ? ` · ${reference.label}` : ""}` });
+    content.push(imageUrlBlock(reference.url, "low"));
+  });
+  content.push({ type: "text", text: "Rendered design" }, imageUrlBlock(candidate.image, "high"));
+  return [
+    { role: "system", content: CRITIQUE_SYSTEM },
+    { role: "user", content },
+  ];
+}
+
+/**
+ * Single-design independent visual critique for round 1 when deterministic checks pass.
+ * Enforces cross-family independence via `assertIndependentJudge`.
+ */
+export async function critique(
+  candidate: JudgeCandidate,
+  ctx: JudgeContext,
+  options: { model?: string; complete?: JudgeComplete } = {},
+): Promise<CritiqueVerdict> {
+  const judgeModel = options.model ?? modelFor("pairwiseJudge");
+  assertIndependentJudge(judgeModel, ctx.generatorModel);
+  const complete = options.complete ?? defaultComplete;
+  const raw = await complete(buildCritiqueMessages(candidate, ctx), judgeModel);
+  const sample = parseCritiqueSample(raw, candidate.id);
+  return { ...sample, judgeModel };
+}
+

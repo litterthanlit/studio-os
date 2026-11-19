@@ -80,6 +80,7 @@ export const generate: EngineStep<"generate"> = {
     const result = await deps.generateScreen({
       ...common,
       siteName: input.siteName ?? input.artboardName ?? inferSiteName(input.prompt),
+      breakpoint: brief.breakpoint,
       onSection,
       deadlineAtMs,
     });

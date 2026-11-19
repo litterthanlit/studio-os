@@ -108,6 +108,19 @@ function checkExports() {
   assert.ok(links.length >= 1 && links.every((link) => /family=Geist[&:"]/.test(link)), "a tree without web fonts links only the base font (Geist)");
   assert.match(noFonts, /html, body \{ margin: 0; padding: 0; \}/, "exported documents reset the body margin");
 
+  const withSymbols = designNodeToHTML(
+    {
+      id: "sym",
+      type: "frame",
+      name: "Sym",
+      style: {},
+      children: [{ id: "cta", type: "button", name: "CTA", style: { fontFamily: "Playfair Display" }, content: { label: "Read the Story →" } }],
+    },
+    { outputMode: "document" },
+  );
+  assert.match(withSymbols, /family=Noto\+Sans\+Symbols\+2:wght@400/, "trees with Unicode symbols link the symbol fallback font");
+  assert.match(withSymbols, /Noto Sans Symbols 2/, "text/button nodes with Unicode symbols include symbol fallback in font-family");
+
   // ZIP + publish always export document mode, and the published CSP must let the stylesheets load.
   const exportTab = readFileSync("app/canvas-v1/components/inspector/ExportTab.tsx", "utf8");
   assert.match(exportTab, /htmlForZip = designNodeToHTML\(exportRoot, \{ outputMode: "document" \}\)/);

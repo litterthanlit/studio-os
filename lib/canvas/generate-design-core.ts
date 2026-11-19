@@ -29,7 +29,10 @@ import {
   buildDesignPushedVariantPrompt,
   buildDesignRestructuredVariantPrompt,
 } from "@/lib/canvas/design-tree-prompt";
-import { validateAndNormalizeDesignTree } from "@/lib/canvas/design-tree-validator";
+import {
+  validateAndNormalizeDesignSectionTree,
+  validateAndNormalizeDesignTree,
+} from "@/lib/canvas/design-tree-validator";
 import { resolveDesignMediaUrls } from "@/lib/canvas/design-media-resolver";
 import { emptyBodyReason } from "@/lib/verify/empty-body";
 import type { CompositionAnalysis } from "@/types/composition-analysis";
@@ -263,6 +266,8 @@ export type GenerateV6DesignVariantsInput = {
   intentClassification?: unknown;
   /** Layered taste from the engine (1.5): measured + learned directives with provenance. */
   layeredTaste?: LayeredTaste | null;
+  /** Target breakpoint for this screen; used by visual verification & refinement viewports. */
+  breakpoint?: "desktop" | "mobile";
   /** Live Build (1.9): stream the base generation and report each top-level section as it completes. */
   onSection?: (section: StreamedSection) => void;
   /**
@@ -601,17 +606,32 @@ export async function generateV6DesignVariants(
     v6Debug.validationScore = gate.validation.score;
     v6Debug.tasteScore = gate.score.overall;
 
-    if (baseTree && tasteProfile && cappedReferenceUrls.length > 0) {
+    const baseWidth = typeof baseTree?.style?.width === "number" ? baseTree.style.width : null;
+    const isMobileScreen = input.breakpoint === "mobile" || (baseWidth !== null && baseWidth <= 480);
+    const refineViewportWidth = isMobileScreen
+      ? baseWidth !== null && baseWidth >= 320 && baseWidth <= 480
+        ? baseWidth
+        : BREAKPOINT_WIDTHS.mobile
+      : baseWidth !== null && baseWidth >= 960
+        ? baseWidth
+        : BREAKPOINT_WIDTHS.desktop;
+    const canRunLoopV3 = Boolean(baseTree && hasModelKeyFor("pairwiseJudge"));
+    const canRunLegacyVisualRefine = Boolean(
+      baseTree && !canRunLoopV3 && tasteProfile && cappedReferenceUrls.length > 0,
+    );
+
+    if (baseTree && (canRunLoopV3 || canRunLegacyVisualRefine)) {
       v6Debug.visualRefineAttempted = true;
-      // v3 (judged region repair) when the independent judge is configured; v2 otherwise.
-      const visualRefine = hasModelKeyFor("pairwiseJudge")
+      // v3 (deterministic checks + judged region repair) runs whenever the independent judge is configured,
+      // including reference-free prompts; legacy v2 fallback only runs when tasteProfile + references exist.
+      const visualRefine = canRunLoopV3
         ? await (async () => {
             const loop = await runVisualLoopV3({
               tree: baseTree!,
               prompt,
               references: cappedReferenceUrls.map((url, index) => ({ url, label: `Reference ${index + 1}` })),
               generatorModel: modelFor("generate"),
-              viewportWidth: BREAKPOINT_WIDTHS.desktop,
+              viewportWidth: refineViewportWidth,
               deadlineAtMs,
               regenerateSection: async (section, critique, siblings) => {
                 const summary = (node: DesignNode | null) => (node ? `${node.name ?? node.id}` : "none");
@@ -621,16 +641,25 @@ export async function generateV6DesignVariants(
                   tasteProfile,
                   fidelityMode: resolvedFidelityMode,
                 });
+                const promptText = `${sectionPrompt}\n\nCurrent section JSON:\n${JSON.stringify(section)}`;
                 const raw = await callModel({
                   step: "design.section-repair",
                   model: modelFor("generate"),
-                  messages: [{ role: "user", content: `${sectionPrompt}\n\nCurrent section JSON:\n${JSON.stringify(section)}` }],
+                  messages: [
+                    {
+                      role: "user",
+                      content:
+                        referenceImageBlocks.length > 0
+                          ? [{ type: "text", text: promptText }, ...referenceImageBlocks]
+                          : promptText,
+                    },
+                  ],
                   maxTokens: v6Budgets.variantMaxTokens,
                   temperature: 0.4,
                   jsonMode: true,
                 });
                 try {
-                  const validated = validateAndNormalizeDesignTree(parseDesignNodeResponse(raw));
+                  const validated = validateAndNormalizeDesignSectionTree(parseDesignNodeResponse(raw));
                   return validated.ok ? await resolveDesignMediaUrls(validated.tree) : null;
                 } catch {
                   return null;
@@ -643,7 +672,7 @@ export async function generateV6DesignVariants(
           })()
         : await runVisualRefineLoop({
             tree: baseTree,
-            tasteProfile,
+            tasteProfile: tasteProfile!,
             referenceUrls: cappedReferenceUrls,
             designPrompt,
             referenceImageBlocks,
@@ -651,8 +680,7 @@ export async function generateV6DesignVariants(
             retryMaxTokens: v6Budgets.retryMaxTokens,
             fidelityMode: resolvedFidelityMode,
             parseDesignNodeResponse,
-            // Generated trees are desktop artboards.
-            viewportWidth: BREAKPOINT_WIDTHS.desktop,
+            viewportWidth: refineViewportWidth,
             deadlineAtMs,
           });
       if (visualRefine.iterations.length > 0) {

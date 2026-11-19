@@ -109,13 +109,43 @@ export function collectDesignFontFamilies(tree: DesignNode): string[] {
   return [...seen.values()];
 }
 
+/** Symbol fallback fonts loaded automatically when a tree uses Unicode glyphs (arrows, checks, stars). */
+export const SYMBOL_FALLBACK_FAMILIES = ["Noto Sans Symbols", "Noto Sans Symbols 2"] as const;
+const SINGLE_WEIGHT_GOOGLE_FAMILIES = new Set(SYMBOL_FALLBACK_FAMILIES.map((f) => f.toLowerCase()));
+const UNICODE_SYMBOL_RE = /[\u2022-\u2027\u2190-\u2BFF]/;
+
+/** True when a string contains Unicode symbol glyphs that web/system Linux fonts frequently miss. */
+export function textUsesUnicodeSymbols(value: unknown): boolean {
+  return typeof value === "string" && UNICODE_SYMBOL_RE.test(value);
+}
+
+/** True when any visible text in `tree` contains Unicode symbol glyphs. */
+export function treeUsesUnicodeSymbols(tree: DesignNode): boolean {
+  const visit = (node: DesignNode): boolean => {
+    const content = node.content;
+    if (
+      content &&
+      (textUsesUnicodeSymbols(content.text) ||
+        textUsesUnicodeSymbols(content.label) ||
+        textUsesUnicodeSymbols(content.kicker) ||
+        textUsesUnicodeSymbols(content.subtext))
+    ) {
+      return true;
+    }
+    return Boolean(node.children?.some(visit));
+  };
+  return visit(tree);
+}
+
 /** Fontshare when the family is in the catalog, otherwise Google Fonts. */
 export function resolveFontLink(family: string): DesignFontLink {
-  const slug = FONTSHARE_BY_FAMILY.get(family.toLowerCase());
+  const lower = family.toLowerCase();
+  const slug = FONTSHARE_BY_FAMILY.get(lower);
   if (slug) {
     return { family, source: "fontshare", href: fontshareFontHref(slug) };
   }
-  return { family, source: "google", href: googleFontHref(family) };
+  const weights = SINGLE_WEIGHT_GOOGLE_FAMILIES.has(lower) ? [400] : [400, 500, 600, 700];
+  return { family, source: "google", href: googleFontHref(family, weights) };
 }
 
 /** One link per family so an unknown family can't fail the others. */
@@ -151,6 +181,11 @@ export function designFontLinkTags(tree: DesignNode, extraFamilies: string[] = [
   const families = collectDesignFontFamilies(tree);
   for (const extra of extraFamilies) {
     if (!families.some((f) => f.toLowerCase() === extra.toLowerCase())) families.push(extra);
+  }
+  if (treeUsesUnicodeSymbols(tree)) {
+    for (const sym of SYMBOL_FALLBACK_FAMILIES) {
+      if (!families.some((f) => f.toLowerCase() === sym.toLowerCase())) families.push(sym);
+    }
   }
   return renderFontLinkTags(buildDesignFontLinks(families));
 }

@@ -97,6 +97,49 @@ async function main() {
   assert.equal(late.tree, page);
   console.log("[proof] 4. with 30 s left the loop stops before doing anything");
 
+  // 5. Clean deterministic checks on round 1 still invoke visual critique and repair visually flagged sections.
+  const cleanPage: DesignNode = {
+    id: "clean-page",
+    type: "frame",
+    name: "Page",
+    style: { display: "flex", flexDirection: "column", width: 1440 },
+    children: [
+      section("hero", [{ id: "hero-title", type: "text", name: "Title", style: { fontSize: 48, foreground: "#1A1A1A" }, content: { text: "Quiet studio" } }]),
+      section("footer", [{ id: "footer-copy", type: "text", name: "Footer", style: { fontSize: 14, foreground: "#1A1A1A" }, content: { text: "42 Elm Street" } }]),
+    ],
+  };
+  let critiqueCalls = 0;
+  const cleanRepaired: string[] = [];
+  const critiqued = await runVisualLoopV3({
+    tree: cleanPage,
+    prompt: "Editorial landing page",
+    references: [],
+    generatorModel: "anthropic/claude-sonnet-4-6",
+    viewportWidth: 1440,
+    render: fakeRender,
+    critique: async (candidate) => {
+      critiqueCalls++;
+      // Flag hero (top 300px of 900px → y=0, h=0.3).
+      return {
+        scores: { intent: 7, craft: 6, hierarchy: 6, originality: 6 },
+        rationale: "Hero headline collides with floating thumbnail.",
+        regionIssues: [{ candidateId: candidate.id, bbox: [0, 0, 1, 0.3], issue: "Hero headline overlaps image." }],
+        judgeModel: "openai/gpt-5",
+      };
+    },
+    regenerateSection: async (target, note) => {
+      cleanRepaired.push(target.id);
+      assert.match(note, /Hero headline overlaps image/);
+      return { ...target, children: [{ id: "hero-title", type: "text", name: "Title", style: { fontSize: 56, foreground: "#1A1A1A" }, content: { text: "Quiet studio, refined" } }] };
+    },
+    judge: async (a) => verdict(a.id),
+  });
+  assert.equal(critiqueCalls, 1, "clean round 1 invokes independent visual critique");
+  assert.deepEqual(cleanRepaired, ["hero"], "only the visually flagged section is repaired");
+  assert.equal(critiqued.rounds[0]!.accepted, true);
+  assert.equal(critiqued.tree.children![0]!.children![0]!.content?.text, "Quiet studio, refined");
+  console.log("[proof] 5. clean deterministic round 1 invokes visual critique, repairs [hero], and keeps judge-preferred repair");
+
   console.log("visual-loop-v3 proof passed");
 }
 

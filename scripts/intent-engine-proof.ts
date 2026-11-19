@@ -428,6 +428,118 @@ async function testGridScalingAndCssSizes() {
   console.log("[proof] 6. measured grid scales to target width and typography directive emits body-anchored cssSizes");
 }
 
+async function testUnownedFallbacks() {
+  const palette = {
+    swatches: [
+      { hex: "#F5F0E8", rgb: [245, 240, 232] as [number, number, number], oklab: [0.955, 0.002, 0.015] as [number, number, number], role: "background" as const, area: 0.6 },
+      { hex: "#FFFFFF", rgb: [255, 255, 255] as [number, number, number], oklab: [1, 0, 0] as [number, number, number], role: "surface" as const, area: 0.2 },
+      { hex: "#1A1A1A", rgb: [26, 26, 26] as [number, number, number], oklab: [0.217, 0, 0] as [number, number, number], role: "text" as const, area: 0.1 },
+      { hex: "#D9480F", rgb: [217, 72, 15] as [number, number, number], oklab: [0.608, 0.151, 0.115] as [number, number, number], role: "accent" as const, area: 0.1 },
+    ],
+    mode: "light" as const,
+    confidence: 0.9,
+    sampleCount: 1000,
+  };
+  const makePerception = (id: string, overrides: Partial<ReferencePerception> = {}): ReferencePerception => ({
+    assetId: id,
+    composition: { referenceType: "editorial" } as any,
+    qualities: [],
+    measured: { palette, grid: null, type: null },
+    mode: "light",
+    confidence: 0.9,
+    ...overrides,
+  });
+
+  // 1. Unowned palette is emitted as soft fallback
+  const pA = makePerception("ref-a");
+  const d1 = briefToDirectives(brief([{ id: "ref-a", weight: "primary", roles: ["layout"] }], { "ref-a": pA }), { "ref-a": pA });
+  const c1 = d1.filter((d) => d.dimension === "color");
+  assert.equal(c1.length, 1);
+  assert.equal(c1[0]!.ownership, "fallback");
+  assert.equal(c1[0]!.hardness, "soft");
+  assert.equal(c1[0]!.provenance.source, "measured");
+  assert.deepEqual(c1[0]!.provenance.refIds, ["ref-a"]);
+  assert.ok(c1[0]!.rule.startsWith("No reference was given the color role"));
+
+  // 2. An owner wins over fallback
+  const pB = makePerception("ref-b");
+  const d2 = briefToDirectives(
+    brief([{ id: "ref-a", weight: "primary", roles: ["layout"] }, { id: "ref-b", weight: "default", roles: ["color"] }], { "ref-a": pA, "ref-b": pB }),
+    { "ref-a": pA, "ref-b": pB },
+  );
+  const c2 = d2.filter((d) => d.dimension === "color");
+  assert.equal(c2.length, 1);
+  assert.equal(c2[0]!.ownership, undefined);
+  assert.deepEqual(c2[0]!.provenance.refIds, ["ref-b"]);
+
+  // 3. Photographs are skipped
+  const pPhoto = makePerception("ref-photo", { composition: { referenceType: "photograph" } as any });
+  const d3 = briefToDirectives(brief([{ id: "ref-photo", weight: "primary", roles: ["mood"] }], { "ref-photo": pPhoto }), { "ref-photo": pPhoto });
+  assert.equal(d3.some((d) => d.dimension === "color"), false, "photographs never produce fallback color directives");
+
+  // 4. Ignored and muted references are skipped
+  const pIgn = makePerception("ref-ign", { measured: { palette, grid: { columns: 12, columnWidth: 70, gutter: 24, marginLeft: 80, marginRight: 80, width: 1440, confidence: 0.9 }, type: null } });
+  const pMut = makePerception("ref-mut", { measured: { palette, grid: { columns: 12, columnWidth: 70, gutter: 24, marginLeft: 80, marginRight: 80, width: 1440, confidence: 0.9 }, type: null } });
+  const d4 = briefToDirectives(
+    brief([{ id: "ref-ign", weight: "primary", roles: ["ignore"] }, { id: "ref-mut", weight: "muted", roles: ["layout"] }], { "ref-ign": pIgn, "ref-mut": pMut }),
+    { "ref-ign": pIgn, "ref-mut": pMut },
+  );
+  assert.equal(d4.some((d) => d.dimension === "color" || d.dimension === "layout"), false, "ignored and muted references never produce fallback directives");
+
+  // 5. Primary first
+  const d5 = briefToDirectives(
+    brief([{ id: "ref-def", weight: "default", roles: ["components"] }, { id: "ref-pri", weight: "primary", roles: ["components"] }], { "ref-def": makePerception("ref-def"), "ref-pri": makePerception("ref-pri") }),
+    { "ref-def": makePerception("ref-def"), "ref-pri": makePerception("ref-pri") },
+  );
+  assert.deepEqual(d5.find((d) => d.dimension === "color")?.provenance.refIds, ["ref-pri"], "primary reference beats earlier default reference");
+
+  // 6. Unowned grid respects confidence >= 0.6 and carries no gutter
+  const pGridOk = makePerception("ref-g", { measured: { grid: { columns: 12, columnWidth: 70, gutter: 24, marginLeft: 80, marginRight: 80, width: 1440, confidence: 0.8 }, type: null } });
+  const d6 = briefToDirectives(brief([{ id: "ref-g", weight: "primary", roles: ["components"] }], { "ref-g": pGridOk }), { "ref-g": pGridOk });
+  const l6 = d6.find((d) => d.dimension === "layout")!;
+  assert.equal(l6.ownership, "fallback");
+  assert.equal((l6.value as { columns: number }).columns, 12);
+  assert.equal("gutter" in (l6.value as Record<string, unknown>), false);
+
+  const pGridLow = makePerception("ref-g-low", { measured: { grid: { columns: 12, columnWidth: 70, gutter: 24, marginLeft: 80, marginRight: 80, width: 1440, confidence: 0.5 }, type: null } });
+  const d6Low = briefToDirectives(brief([{ id: "ref-g-low", weight: "primary", roles: ["components"] }], { "ref-g-low": pGridLow }), { "ref-g-low": pGridLow });
+  assert.equal(d6Low.some((d) => d.dimension === "layout"), false, "low-confidence unowned grid is omitted");
+
+  // 7. Unowned type scale emits ratio only (no sizes/cssSizes)
+  const pType = makePerception("ref-t", { measured: { grid: null, type: { sizes: [12, 16, 24], ratio: 1.333, named: "perfect fourth", residual: 0.001, accepted: true, confidence: 0.85 } } });
+  const d7 = briefToDirectives(brief([{ id: "ref-t", weight: "primary", roles: ["components"] }], { "ref-t": pType }), { "ref-t": pType });
+  const t7 = d7.find((d) => d.dimension === "typography")!;
+  assert.equal(t7.ownership, "fallback");
+  assert.equal((t7.value as { ratio: number }).ratio, 1.333);
+  assert.equal("sizes" in (t7.value as Record<string, unknown>), false);
+  assert.equal("cssSizes" in (t7.value as Record<string, unknown>), false);
+
+  // 8. Brief saturation conflict suppresses fallback palette
+  const mutedPalette = {
+    swatches: [
+      { hex: "#F5F5F5", rgb: [245, 245, 245] as [number, number, number], oklab: [0.97, 0, 0] as [number, number, number], role: "background" as const, area: 0.7 },
+      { hex: "#1A1A1A", rgb: [26, 26, 26] as [number, number, number], oklab: [0.22, 0, 0] as [number, number, number], role: "text" as const, area: 0.2 },
+      { hex: "#808080", rgb: [128, 128, 128] as [number, number, number], oklab: [0.6, 0, 0] as [number, number, number], role: "accent" as const, area: 0.1 },
+    ],
+    mode: "light" as const,
+    confidence: 0.9,
+    sampleCount: 1000,
+  };
+  const mutedRef = makePerception("ref-muted-tone", {
+    measured: { palette: mutedPalette, grid: null, type: null },
+    qualities: [{ dimension: "color", label: "muted monochrome palette", evidence: [{ bbox: [0, 0, 1, 1] }], confidence: 0.9 }],
+  });
+  const colorfulBrief = buildDesignBrief({
+    prompt: "A playful, colorful landing page for a children's science museum",
+    intentProfile: { outputType: "marketing-site", businessGoal: "brand", confidence: 0.9, mustInclude: [], mustAvoid: [], targetAudience: "general", tone: "playful", referenceRoles: [] } as any,
+    references: [{ id: "ref-muted-tone", weight: "primary", roles: ["components"] }],
+    perceptions: { "ref-muted-tone": mutedRef },
+  });
+  const d8 = briefToDirectives(colorfulBrief, { "ref-muted-tone": mutedRef });
+  assert.equal(d8.some((d) => d.dimension === "color"), false, "brief saturation conflict suppresses fallback palette");
+  console.log("[proof] 7. unowned layout, typography, and color measurements reach the prompt as soft fallbacks (photographs, ignored, muted, and tone conflicts skipped)");
+}
+
 async function main() {
   await testOppositeRoles();
   await testMutedZeroInfluence();
@@ -435,6 +547,7 @@ async function main() {
   await testModeQuestion();
   await testLabels();
   await testGridScalingAndCssSizes();
+  await testUnownedFallbacks();
   console.log("intent-engine proof passed");
 }
 

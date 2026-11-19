@@ -99,7 +99,7 @@ export function compileLayeredTaste(args: {
   // A measured, accepted type scale replaces an approximate one. `cssSizes` are
   // font sizes anchored to a 16px body; briefs stored before they existed carry
   // only raw `sizes`, which are used as before.
-  const type = measured.find((d) => d.dimension === "typography" && d.provenance.source === "measured");
+  const type = measured.find((d) => d.dimension === "typography" && d.provenance.source === "measured" && d.ownership !== "fallback");
   const typeValue = type?.value as { sizes?: number[]; cssSizes?: number[] } | undefined;
   const css = typeValue?.cssSizes && typeValue.cssSizes.length >= 3 ? [...typeValue.cssSizes].sort((a, b) => a - b) : null;
   const raw = typeValue?.sizes && typeValue.sizes.length >= 3 ? [...typeValue.sizes].sort((a, b) => a - b) : null;
@@ -230,7 +230,7 @@ export function compileLayeredDirectives(
   for (const d of layered.measured) {
     const { directive, dimension, hard: isHard } = measuredToDirective(d);
     if (explicit.has(dimension)) continue;
-    if (d.provenance.source === "measured" || d.provenance.source === "explicit") replace(dimension);
+    if ((d.provenance.source === "measured" || d.provenance.source === "explicit") && d.ownership !== "fallback") replace(dimension);
     (isHard ? hard : soft).push(directive);
   }
 

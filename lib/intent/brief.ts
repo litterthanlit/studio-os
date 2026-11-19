@@ -35,6 +35,8 @@ export type BriefDirective = {
   rule: string;
   value: unknown;
   hardness: "hard" | "soft";
+  /** "fallback": no reference owns this role; the measurement is a hint from the best available reference. */
+  ownership?: "fallback";
   provenance: Provenance;
 };
 
@@ -183,6 +185,27 @@ function ownerFor(brief: BriefDraft, role: ReferenceRole): BriefReference | unde
 }
 
 /**
+ * When no reference owns a role, the reference whose measurement can still
+ * inform it: not muted, not ignored, primary before default, in brief order.
+ * Photographs are skipped: their pixels are a scene, not a page.
+ */
+function fallbackSourceFor<T>(
+  brief: BriefDraft,
+  perceptions: Record<string, ReferencePerception | undefined>,
+  pick: (perception: ReferencePerception) => T | null | undefined,
+): { ref: BriefReference; value: T } | undefined {
+  const candidates = brief.references.filter((ref) => ref.weight !== "muted" && !ref.roles.includes("ignore"));
+  const ordered = [...candidates.filter((ref) => ref.weight === "primary"), ...candidates.filter((ref) => ref.weight !== "primary")];
+  for (const ref of ordered) {
+    const perception = perceptions[ref.assetId];
+    if (!perception || perception.composition?.referenceType === "photograph") continue;
+    const value = pick(perception);
+    if (value) return { ref, value };
+  }
+  return undefined;
+}
+
+/**
  * Directives implied by the brief. Numeric facts come only from measurements
  * of the owning reference; HARD only above a confidence threshold. Muted
  * references never contribute.
@@ -241,6 +264,19 @@ export function briefToDirectives(
       provenance: { source: "measured", refIds: [layoutRef.assetId], confidence: grid.confidence },
     });
   }
+  if (!layoutRef) {
+    const found = fallbackSourceFor(brief, perceptions, (p) => (p.measured.grid && p.measured.grid.confidence >= 0.6 && p.measured.grid.columns >= 2 ? p.measured.grid : null));
+    if (found) {
+      directives.push({
+        dimension: "layout",
+        rule: `No reference was given the layout role; ${found.ref.assetId} measures as a ${found.value.columns}-column grid (measured at ${found.value.width}px)`,
+        value: { columns: found.value.columns, measuredWidth: found.value.width },
+        hardness: "soft",
+        ownership: "fallback",
+        provenance: { source: "measured", refIds: [found.ref.assetId], confidence: found.value.confidence },
+      });
+    }
+  }
   const type = typeRef ? perceptions[typeRef.assetId]?.measured.type : null;
   if (typeRef && type?.accepted) {
     directives.push({
@@ -250,6 +286,19 @@ export function briefToDirectives(
       hardness: type.confidence >= 0.6 ? "hard" : "soft",
       provenance: { source: "measured", refIds: [typeRef.assetId], confidence: type.confidence },
     });
+  }
+  if (!typeRef) {
+    const found = fallbackSourceFor(brief, perceptions, (p) => (p.measured.type?.accepted && p.measured.type.confidence >= 0.5 ? p.measured.type : null));
+    if (found) {
+      directives.push({
+        dimension: "typography",
+        rule: `No reference was given the typography role; ${found.ref.assetId} measures a type scale ratio of ${found.value.ratio} (${found.value.named})`,
+        value: { ratio: found.value.ratio },
+        hardness: "soft",
+        ownership: "fallback",
+        provenance: { source: "measured", refIds: [found.ref.assetId], confidence: found.value.confidence },
+      });
+    }
   }
   const palette = colorRef ? perceptions[colorRef.assetId]?.measured.palette : null;
   if (colorRef && palette && palette.swatches.length > 0) {
@@ -268,6 +317,23 @@ export function briefToDirectives(
       hardness: palette.confidence >= 0.7 && !saturation ? "hard" : "soft",
       provenance: { source: "measured", refIds: [colorRef.assetId], confidence: palette.confidence },
     });
+  }
+  if (!colorRef) {
+    const found = fallbackSourceFor(brief, perceptions, (p) => (p.measured.palette && p.measured.palette.swatches.length > 0 ? p.measured.palette : null));
+    if (found && !toneAxis("saturation")) {
+      const byRole = (role: string) => found.value.swatches.find((s) => s.role === role);
+      const parts = (["background", "surface", "text", "accent"] as const)
+        .map((role) => (byRole(role) ? `${role} ${byRole(role)!.hex} (${Math.round(byRole(role)!.area * 100)}%)` : null))
+        .filter(Boolean);
+      directives.push({
+        dimension: "color",
+        rule: `No reference was given the color role; ${found.ref.assetId} measures as: ${parts.join(", ")}`,
+        value: found.value.swatches.map((s) => ({ hex: s.hex, role: s.role, area: s.area })),
+        hardness: "soft",
+        ownership: "fallback",
+        provenance: { source: "measured", refIds: [found.ref.assetId], confidence: found.value.confidence },
+      });
+    }
   }
 
   const modeConflict = brief.conflicts.find((c) => c.dimension === "mode") ?? brief.conflicts.find((c) => c.dimension === "tone-mode");

@@ -271,6 +271,73 @@ function testCssTypeScaleCompile() {
   console.log("[proof] 7. cssSizes anchored to 16px body replace raw cap heights in compiled typeScale");
 }
 
+function testFallbackDirectives() {
+  const fallbackColor: BriefDirective = {
+    dimension: "color",
+    rule: "No reference was given the color role; r measures as: background #F5F0E8 (60%), accent #D9480F (12%)",
+    value: [{ hex: "#F5F0E8", role: "background", area: 0.6 }, { hex: "#D9480F", role: "accent", area: 0.12 }],
+    hardness: "soft",
+    ownership: "fallback",
+    provenance: { source: "measured", refIds: ["r"], confidence: 0.9 },
+  };
+  // 9. Fallback does not displace the profile's own palette directive
+  const withFallback = compileLayeredDirectives(
+    compileLayeredTaste({ derived: LEGACY_PROFILES.editorial, briefDirectives: [fallbackColor] }),
+    "balanced",
+  );
+  assert.ok(
+    all(withFallback).some((d) => d.dimension === "palette" && d.rule !== fallbackColor.rule),
+    "fallback color directive keeps the profile's own palette directive",
+  );
+  assert.ok(
+    withFallback.soft.some((d) => d.dimension === "palette" && d.rule === fallbackColor.rule),
+    "fallback color directive appears in soft directives",
+  );
+  assert.equal(
+    withFallback.hard.some((d) => d.rule === fallbackColor.rule),
+    false,
+    "fallback directive is never hard",
+  );
+
+  // 10. Owned measurement still replaces the profile's own palette directive
+  const ownedColor: BriefDirective = { ...fallbackColor, ownership: undefined };
+  delete ownedColor.ownership;
+  const withOwned = compileLayeredDirectives(
+    compileLayeredTaste({ derived: LEGACY_PROFILES.editorial, briefDirectives: [ownedColor] }),
+    "balanced",
+  );
+  assert.equal(
+    all(withOwned).filter((d) => d.dimension === "palette").length,
+    1,
+    "owned color directive replaces perceived palette directive",
+  );
+
+  // 11. Fallback typography directive does not alter profile typeScale or typeScaleSource
+  const baseProfile = { ...LEGACY_PROFILES.editorial, typeScale: { body: 15, heading: 26, display: 48 }, typeScaleSource: "fallback" as const };
+  const fallbackType: BriefDirective = {
+    dimension: "typography",
+    rule: "No reference was given the typography role; r measures a type scale ratio of 1.5 (perfect fifth)",
+    value: { ratio: 1.5, sizes: [12, 18, 27, 40], cssSizes: [16, 24, 36, 54] },
+    hardness: "soft",
+    ownership: "fallback",
+    provenance: { source: "measured", refIds: ["r"], confidence: 0.9 },
+  };
+  const compiledType = compileLayeredTaste({ derived: baseProfile, briefDirectives: [fallbackType] }).tasteProfile!;
+  assert.deepEqual(compiledType.typeScale, baseProfile.typeScale, "fallback typography directive leaves typeScale unchanged");
+  assert.equal(compiledType.typeScaleSource, "fallback", "fallback typography directive leaves typeScaleSource unchanged");
+
+  // 12. Fallback alone switches on layered compile without removing any directive
+  const legacyOnly = compileLayeredDirectives(compileLayeredTaste({ derived: LEGACY_PROFILES.editorial }), "balanced");
+  const movedToSoft: string[] = [];
+  for (const hardDir of legacyOnly.hard) {
+    const inHard = withFallback.hard.some((d) => d.dimension === hardDir.dimension);
+    const inSoft = withFallback.soft.some((d) => d.dimension === hardDir.dimension);
+    assert.ok(inHard || inSoft, `HARD directive ${hardDir.dimension} must not be removed by fallback-only layered compile`);
+    if (!inHard && inSoft) movedToSoft.push(hardDir.dimension);
+  }
+  console.log(`[proof] 8. fallback directives stay soft without displacing perceived directives (moved HARD→SOFT: ${movedToSoft.join(", ") || "none"})`);
+}
+
 async function main() {
   testLegacyUnchanged();
   testProvenanceEverywhere();
@@ -279,6 +346,7 @@ async function main() {
   testLearnedScope();
   await testTokensAndEngine();
   testCssTypeScaleCompile();
+  testFallbackDirectives();
   console.log("taste-compile proof passed");
 }
 

@@ -194,6 +194,18 @@ STUDIO_OS_DISABLE_SCREENSHOT=true npm run proof:taste-check # CI mode: runs all 
 - **Part A (no browser, runs in CI):** verifies target derivation, all four dimension rules and exact shares, chroma-aware palette fix colors, `@font-face` load failures, section padding and shape/shadow rules, verdict and structure composition, issue ordering and 25-issue cap, artboard `patch_node` fixes, no-grade invariants, determinism, and `compared` diffs.
 - **Part B (headless Chromium):** verifies the in-page DOM/style collector (including `oklch()`/`color-mix()`, backdrops, nested sections, broken `@font-face`, responsive overflow, and selector uniqueness), refusals (empty script-only pages, Tailwind CDN, meta refresh, invalid/missing selectors), end-to-end fix loops for HTML and DesignNode artboards, editorial card-grid structure checks, determinism, per-check timing (< 10 s), and `lockDownPage` prerender blocking.
 
+## App model, fixtures, and stress-test matrix (Atlas M3)
+
+The App Model (`lib/app-model/types.ts`, `lib/app-model/coverage.ts`) represents a typed screen-state graph (`surfaces`, `states`, `transitions`, `fixtures`, `acceptance`), validates transition/entity references, computes per-viewport coverage counts (`designed | implemented | verified | missing`), and migrates artboard `screenRole` / `screenPurpose` metadata. Deterministic seeded fixtures (`lib/app-model/fixtures.ts`) provide reproducible names, long names, emails, amounts, dates, pseudo-localization (`pseudoLocalize`), Arabic RTL strings (`toRtlText`), and immutable repeat expansion (`expandFixtureRepeats`).
+
+The 14-recipe stress-test matrix (`lib/stress-test/`, exposed via `POST /api/agent/stress-test` and MCP tool `stress_test_screen`) immutably transforms an artboard across `empty`, `loading`, `error`, `forbidden`, `success`, `many`, `long-text`, `pseudo-loc`, `rtl`, `dark`, `text-200`, `viewport-320`, `viewport-375`, and `viewport-tablet`, renders each recipe through the locked-down Chromium renderer (`tryRenderDesignTree`), evaluates `runChecks`, and emits deduplicated `patch_node`-compatible auto-fixes (`applyStressFixes`).
+
+```bash
+npm run proof:app-model                                     # 6-state Billing model, validation, coverage counts, migration, deterministic fixtures
+npm run proof:stress-test                                   # Part A (offline) + Part B (real Chromium across all 14 recipes + fix-loop verification)
+STUDIO_OS_DISABLE_SCREENSHOT=true npm run proof:stress-test # CI mode: runs Part A offline checks and prints one SKIP line for Part B
+```
+
 ## CI
 
 `.github/workflows/ci.yml` runs on every pull request and on pushes to `main`:

@@ -129,13 +129,39 @@ export function registerStudioOsMcpTools(
   );
 
   server.registerTool(
+    "get_canvas_changes",
+    {
+      description:
+        "What changed on the canvas since a revision you were given by get_canvas, get_screen_design or the last get_canvas_changes call: a short list of CSS-level changes, each with the item name, the node's name path, its node id in square brackets, and the text it had. Use it after the designer edits, to make the same change in code without re-reading the whole design. After your own write, keep passing the revision from your last read (the answer then includes your own change): a write is applied on top of the latest canvas, so its revision can already contain designer edits you have not seen. If exact is false, the comparison started from an older stored state.",
+      inputSchema: {
+        projectId: z.string().optional(),
+        sinceRevision: z.number().int().nonnegative(),
+        includeJson: z.boolean().optional(),
+      },
+    },
+    async (args, extra) =>
+      withContext(extra, async (context) => {
+        const result = await callStudioApi<JsonRecord>(context, "/api/agent/canvas", {
+          action: "changes",
+          projectId: resolveProjectId(context, args.projectId),
+          sinceRevision: args.sinceRevision,
+        });
+        if (args.includeJson) return result;
+        const { changes: _changes, ...rest } = result;
+        return rest;
+      }),
+  );
+
+  server.registerTool(
     "get_screen_design",
     {
-      description: "Get a screen artboard as DesignNode JSON, rendered HTML, or React + Tailwind TSX.",
+      description:
+        "Get a screen artboard as DesignNode JSON, rendered HTML, or React + Tailwind TSX. Set nodeIds true to get data-node-id on every element, so changes from get_canvas_changes can be matched to this code. The result carries the revision to pass as sinceRevision.",
       inputSchema: {
         projectId: z.string().optional(),
         artboardId: z.string(),
         format: z.enum(["designnode", "html", "tsx"]).optional(),
+        nodeIds: z.boolean().optional(),
       },
     },
     async (args, extra) =>

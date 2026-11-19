@@ -73,6 +73,97 @@ export async function agentLoadCanvas(
   }
 }
 
+export type AgentCanvasSnapshotRow = {
+  revision: number;
+  state: unknown;
+  createdAt: number;
+} | null;
+
+export async function agentLoadCanvasSnapshot(
+  auth: AgentConvexAuth,
+  projectId: Id<"projects">,
+  revision: number,
+): Promise<AgentCanvasSnapshotRow> {
+  const client = createAgentConvexClient(auth);
+  if (!client) throw new Error("Convex is not configured");
+
+  try {
+    if (usesOwnerScopedAgentAuth(auth)) {
+      return withDecodedCanvasState(await client.query(api.projects.loadCanvasSnapshotForUserAgent, {
+        projectId,
+        revision,
+        actingUserId: auth.actingUserId as Id<"users">,
+        serviceSecret: auth.serviceSecret!,
+      })) as AgentCanvasSnapshotRow;
+    }
+    if (auth.serviceSecret) {
+      return withDecodedCanvasState(await client.query(api.projects.loadCanvasSnapshotForAgent, {
+        projectId,
+        revision,
+        serviceSecret: auth.serviceSecret,
+      })) as AgentCanvasSnapshotRow;
+    }
+    if (!auth.bearerToken) {
+      throw new Error("Bearer token or service secret required");
+    }
+    return withDecodedCanvasState(await client.query(api.projects.loadCanvasSnapshot, {
+      projectId,
+      revision,
+    })) as AgentCanvasSnapshotRow;
+  } finally {
+    client.clearAuth();
+  }
+}
+
+export async function agentEnsureCanvasSnapshot(
+  auth: AgentConvexAuth,
+  projectId: Id<"projects">,
+  revision: number,
+): Promise<{ revision: number | null; created: boolean }> {
+  const client = createAgentConvexClient(auth);
+  if (!client) throw new Error("Convex is not configured");
+
+  try {
+    if (usesOwnerScopedAgentAuth(auth)) {
+      return await client.mutation(api.projects.ensureCanvasSnapshotForUserAgent, {
+        projectId,
+        revision,
+        actingUserId: auth.actingUserId as Id<"users">,
+        serviceSecret: auth.serviceSecret!,
+      });
+    }
+    if (auth.serviceSecret) {
+      return await client.mutation(api.projects.ensureCanvasSnapshotForAgent, {
+        projectId,
+        revision,
+        serviceSecret: auth.serviceSecret,
+      });
+    }
+    if (!auth.bearerToken) {
+      throw new Error("Bearer token or service secret required");
+    }
+    return await client.mutation(api.projects.ensureCanvasSnapshot, {
+      projectId,
+      revision,
+    });
+  } finally {
+    client.clearAuth();
+  }
+}
+
+export async function rememberRevision(
+  convexAuth: AgentConvexAuth,
+  projectId: Id<"projects">,
+  revision: number | null | undefined,
+): Promise<void> {
+  if (typeof revision !== "number") return;
+  try {
+    await agentEnsureCanvasSnapshot(convexAuth, projectId, revision);
+  } catch (error) {
+    console.warn("[agent-canvas] could not store a snapshot for the served revision", error);
+  }
+}
+
 export async function agentSaveCanvas(
   auth: AgentConvexAuth,
   args: {

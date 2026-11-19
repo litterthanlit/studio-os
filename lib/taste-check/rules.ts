@@ -371,7 +371,7 @@ function judgeTypography(
     if (isHeading) {
       if (!targets.headingFont) continue;
       headingCharsAll += el.textLength;
-      const matches = fontMatches(el.fontFamily, targets.headingFont);
+      const matches = el.fontFamily.trim().length > 0 && fontMatches(el.fontFamily, targets.headingFont);
       if (matches && !el.fontFailed) {
         headingCharsRight += el.textLength;
       } else if (matches && el.fontFailed) {
@@ -385,7 +385,7 @@ function judgeTypography(
     if (el.fontSize >= BODY_MIN_PX && el.fontSize <= BODY_MAX_PX) {
       if (!targets.bodyFont) continue;
       bodyCharsAll += el.textLength;
-      const matches = fontMatches(el.fontFamily, targets.bodyFont);
+      const matches = el.fontFamily.trim().length > 0 && fontMatches(el.fontFamily, targets.bodyFont);
       if (matches && !el.fontFailed) {
         bodyCharsRight += el.textLength;
       } else if (matches && el.fontFailed) {

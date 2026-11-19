@@ -93,13 +93,14 @@ export function collectPageFacts(
 
   const nodeIdFor = (el: Element): string | undefined => {
     if (mode !== "artboard") return undefined;
-    const closest = el.closest("[data-node-id]");
-    const fromClosest = closest?.getAttribute("data-node-id");
-    if (fromClosest) return fromClosest;
+    const own = el.getAttribute("data-node-id");
+    if (own) return own;
     if (el.children.length === 1) {
       const fromChild = el.children[0]!.getAttribute("data-node-id");
       if (fromChild) return fromChild;
     }
+    const fromClosest = el.closest("[data-node-id]")?.getAttribute("data-node-id");
+    if (fromClosest) return fromClosest;
     return undefined;
   };
 

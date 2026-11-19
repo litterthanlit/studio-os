@@ -674,6 +674,37 @@ async function runPartA() {
     assert.deepEqual(second.compared.added, []);
     log("A23. compared: resolved holds only fixed issue; 400-char previous id dropped without refusal");
   }
+
+  // 24. Empty fontFamily never matches expected fonts
+  {
+    const facts = makeOnTasteFacts();
+    facts.elements[1]!.fontFamily = "";
+    facts.elements[2]!.fontFamily = "   ";
+    const judged = judgeTaste(facts, targets, "html");
+    assert.ok(judged.issues.some((i) => i.id === "font-heading:"));
+    assert.ok(judged.issues.some((i) => i.id === "font-body:   "));
+    assertApprox(judged.shares.typography, 0, "empty fontFamily typography share");
+    log("A24. empty fontFamily does not match expected heading or body font");
+  }
+
+  // 25. Tailwind CDN script preceded by data-src attribute is still refused
+  {
+    const maskedHtml = `<!DOCTYPE html><html><head><script data-src="foo" src="https://cdn.tailwindcss.com"></script></head><body><div id="root"><h1>Hi</h1></div></body></html>`;
+    await assert.rejects(
+      () =>
+        checkTaste({
+          taste: baseTaste,
+          source: { kind: "html", html: maskedHtml },
+          measure: async () => {
+            throw new Error("should not load page");
+          },
+        }),
+      (err: unknown) =>
+        err instanceof TasteCheckRefusal &&
+        err.message === "this page relies on the Tailwind CDN script, which does not run here; send compiled CSS",
+    );
+    log("A25. <script data-src=... src=cdn.tailwindcss.com> refused before loading");
+  }
 }
 
 // ─── Part B: browser cases ──────────────────────────────────────────────────
@@ -867,9 +898,9 @@ async function runPartB() {
     );
     for (const entry of res.responsive) {
       assert.ok(entry.overflowPx > 0);
-      assert.ok(entry.element && entry.element.includes("div"), `expected overflowing block key, got ${entry.element}`);
+      assert.equal(entry.element, "body>div>main>section:nth-of-type(1)>div");
     }
-    log("B9. overflow.html -> responsive entries at 768 and 390 only, naming the 900px block");
+    log("B9. overflow.html -> responsive entries at 768 and 390 only, exact key for 900px block");
   }
 
   // B10. script-only.html
@@ -1072,7 +1103,35 @@ async function runPartB() {
     assert.deepEqual(second.structure, []);
     assert.equal(second.verdict, "on-taste");
     assert.ok(second.compared?.resolved.includes("palette-fill:#3355ff"));
-    log("B14. artboard: off-palette button gets patch_node { background: #4b57db } and resolves cleanly");
+
+    // Tight-padded 2-section artboard must report each section's own nodeId (ab-hero / ab-details), not ab-root.
+    const tightArtboard = structuredClone(patchedTree);
+    for (const sec of tightArtboard.children ?? []) {
+      sec.style = { ...sec.style, padding: { top: 16, right: 48, bottom: 16, left: 48 } };
+      if (sec.id === "ab-details") {
+        sec.children = [
+          ...(sec.children ?? []),
+          {
+            id: "ab-p3",
+            type: "text",
+            name: "Extra body",
+            style: { fontFamily: "Arial", fontSize: 16, foreground: "#1A1A1A" },
+            content: { text: "Additional line so the second section exceeds 120px height at 16px padding." },
+          },
+        ];
+      }
+    }
+    const tightAbRes = await timed("artboard-tight-sections", () =>
+      checkTaste({ taste: baseTaste, source: { kind: "artboard", tree: tightArtboard, width: 1440 } }),
+    );
+    const spacingIssues = tightAbRes.issues.filter((i) => i.dimension === "spacing");
+    const sectionNodeIds = spacingIssues.map((i) => i.elements[0]?.nodeId).sort();
+    assert.deepEqual(
+      sectionNodeIds,
+      ["ab-details", "ab-hero"],
+      `expected section nodeIds [ab-details, ab-hero], got ${JSON.stringify(sectionNodeIds)}`,
+    );
+    log("B14. artboard: off-palette button resolves via patch_node; tight sections report own nodeIds (not ab-root)");
   }
 
   // B15. Artboard structure: editorial-brand with card grid

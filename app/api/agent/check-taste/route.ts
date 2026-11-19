@@ -164,7 +164,7 @@ export async function POST(req: NextRequest) {
         );
       }
       const breakpoint = (artboard as { breakpoint?: "desktop" | "mobile" }).breakpoint ?? "desktop";
-      const width = BREAKPOINT_WIDTHS[breakpoint];
+      const width = BREAKPOINT_WIDTHS[breakpoint] ?? BREAKPOINT_WIDTHS.desktop;
       const result = await checkTaste({
         taste: storedTaste,
         source: { kind: "artboard", tree: tree as DesignNode, width },

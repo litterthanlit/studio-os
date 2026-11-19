@@ -15,7 +15,8 @@ const MAX_WIDTH_PX = 2560;
 const MAX_PREVIOUS_IDS = 200;
 const MAX_PREVIOUS_ID_LEN = 300;
 
-const SCRIPT_SRC_RE = /<script\b[^>]*\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi;
+const SCRIPT_TAG_RE = /<script\b([^>]*)>/gi;
+const SRC_ATTR_RE = /(?:^|[\s/])src\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi;
 const META_REFRESH_RE = /<meta[^>]+http-equiv\s*=\s*["']?refresh/i;
 const ID_ROOT_RE = /\bid\s*=\s*["']?root\b/;
 
@@ -38,23 +39,28 @@ function compareIds(a: string, b: string): number {
 }
 
 function usesTailwindCdnScript(html: string): boolean {
-  SCRIPT_SRC_RE.lastIndex = 0;
-  let match: RegExpExecArray | null;
-  while ((match = SCRIPT_SRC_RE.exec(html)) !== null) {
-    const rawSrc = (match[1] ?? match[2] ?? match[3] ?? "").trim();
-    if (!rawSrc) continue;
-    if (rawSrc.includes("@tailwindcss/browser")) return true;
-    try {
-      const normalized = rawSrc.startsWith("//") ? `https:${rawSrc}` : rawSrc;
-      const parsed = new URL(normalized, "https://example.invalid");
-      if (
-        parsed.hostname.toLowerCase() === "cdn.tailwindcss.com" ||
-        parsed.pathname.includes("@tailwindcss/browser")
-      ) {
-        return true;
+  SCRIPT_TAG_RE.lastIndex = 0;
+  let tagMatch: RegExpExecArray | null;
+  while ((tagMatch = SCRIPT_TAG_RE.exec(html)) !== null) {
+    const attrs = tagMatch[1] ?? "";
+    SRC_ATTR_RE.lastIndex = 0;
+    let attrMatch: RegExpExecArray | null;
+    while ((attrMatch = SRC_ATTR_RE.exec(attrs)) !== null) {
+      const rawSrc = (attrMatch[1] ?? attrMatch[2] ?? attrMatch[3] ?? "").trim();
+      if (!rawSrc) continue;
+      if (rawSrc.includes("@tailwindcss/browser")) return true;
+      try {
+        const normalized = rawSrc.startsWith("//") ? `https:${rawSrc}` : rawSrc;
+        const parsed = new URL(normalized, "https://example.invalid");
+        if (
+          parsed.hostname.toLowerCase() === "cdn.tailwindcss.com" ||
+          parsed.pathname.includes("@tailwindcss/browser")
+        ) {
+          return true;
+        }
+      } catch {
+        // Unparseable src; already checked raw @tailwindcss/browser substring above.
       }
-    } catch {
-      // Unparseable src; already checked raw @tailwindcss/browser substring above.
     }
   }
   return false;

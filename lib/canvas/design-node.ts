@@ -1,8 +1,33 @@
 // lib/canvas/design-node.ts
-// V6 node model — 5 universal types with expanded CSS style properties.
-// Replaces the 16-type PageNode system for richer editorial composition.
+// V6/V7 node model — universal layout, media, UI, and vector primitives with expanded CSS properties.
+// Replaces the 16-type PageNode system for richer editorial and app-UI composition.
 
-export type DesignNodeType = "frame" | "text" | "image" | "button" | "divider";
+export type DesignNodeType =
+  | "frame"
+  | "text"
+  | "image"
+  | "button"
+  | "divider"
+  | "icon"
+  | "input"
+  | "svg";
+
+export type SvgPrimitiveTag =
+  | "path"
+  | "circle"
+  | "rect"
+  | "line"
+  | "polyline"
+  | "polygon"
+  | "ellipse";
+
+export type SvgPrimitiveElement = {
+  tag: SvgPrimitiveTag;
+  attrs: Record<string, string | number>;
+};
+
+export type DesignInputType = "text" | "search" | "email" | "password" | "select" | "toggle";
+export type DesignInputState = "default" | "focus" | "error" | "disabled";
 
 export type Breakpoint = "desktop" | "mobile";
 
@@ -151,6 +176,17 @@ export type DesignNodeContent = {
   src?: string;
   alt?: string;
   icon?: string;
+  // IR v7 primitives: icon, input, constrained svg
+  iconName?: string;
+  strokeWidth?: number;
+  inputType?: DesignInputType;
+  placeholder?: string;
+  value?: string;
+  checked?: boolean;
+  inputState?: DesignInputState;
+  svgViewBox?: string;
+  svgElements?: SvgPrimitiveElement[];
+  svgMarkup?: string;
   // Transitional — preserved from PageNode for migration, not the final model
   price?: string;
   badge?: string;

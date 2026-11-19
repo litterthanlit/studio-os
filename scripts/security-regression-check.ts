@@ -96,6 +96,9 @@ const checks: Array<[string, () => void]> = [
     "server renders lock down the page before loading content",
     () => {
       assert.match(source("lib/render/render.ts"), /lockDownPage\(page/);
+      const stressBatch = source("lib/stress-test/render-batch.ts");
+      assert.match(stressBatch, /lockDownPage\(/);
+      assert.match(stressBatch, /withRenderCsp\(/);
     },
   ],
   [
@@ -159,6 +162,7 @@ const checks: Array<[string, () => void]> = [
         "runs/[id]",
         "import-html",
         "check-taste",
+        "stress-test",
         "render",
         "presence",
       ];
@@ -170,7 +174,7 @@ const checks: Array<[string, () => void]> = [
   [
     "agent project routes reuse the earlier auth result",
     () => {
-      for (const route of ["canvas", "generate-screen", "generate-screen-set", "review-implementation", "screen-design", "import-html", "check-taste", "render", "presence"]) {
+      for (const route of ["canvas", "generate-screen", "generate-screen-set", "review-implementation", "screen-design", "import-html", "check-taste", "stress-test", "render", "presence"]) {
         assert.match(
           source(`app/api/agent/${route}/route.ts`),
           /authorizeAgentProjectAccess\(req, projectId, preAuth\)/,

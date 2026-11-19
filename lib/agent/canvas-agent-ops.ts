@@ -77,6 +77,7 @@ export type CanvasAgentOperation =
       itemId: string;
       nodeId: string;
       style?: Partial<DesignNodeStyle>;
+      responsiveOverrides?: Partial<Record<Breakpoint, Partial<DesignNodeStyle>>>;
       content?: Partial<DesignNodeContent>;
       name?: string;
     }
@@ -395,23 +396,96 @@ export function applyCanvasAgentOperations(
         continue;
       }
       const hasStyle = operation.style && Object.keys(operation.style).length > 0;
+      const validBreakpoints: Breakpoint[] = ["desktop", "mobile"];
+      const incomingOverrides: Partial<Record<Breakpoint, Partial<DesignNodeStyle>>> = {};
+      let hasResponsiveOverrides = false;
+      if (
+        operation.responsiveOverrides &&
+        typeof operation.responsiveOverrides === "object" &&
+        !Array.isArray(operation.responsiveOverrides)
+      ) {
+        for (const bp of validBreakpoints) {
+          const bpStyle = operation.responsiveOverrides[bp];
+          if (
+            bpStyle &&
+            typeof bpStyle === "object" &&
+            !Array.isArray(bpStyle) &&
+            Object.keys(bpStyle).length > 0
+          ) {
+            hasResponsiveOverrides = true;
+            const sanitized = sanitizeUserStyle(bpStyle);
+            if (Object.keys(sanitized).length > 0) {
+              incomingOverrides[bp] = sanitized;
+            }
+          }
+        }
+      }
       const hasContent = operation.content && Object.keys(operation.content).length > 0;
       const name = typeof operation.name === "string" ? operation.name.trim() : undefined;
-      if (!hasStyle && !hasContent && !name) {
-        errors.push("patch_node: style, content, or name is required");
+      if (!hasStyle && !hasResponsiveOverrides && !hasContent && !name) {
+        errors.push("patch_node: style, responsiveOverrides, content, or name is required");
         continue;
       }
 
-      const nextTree = updateDesignNodeInTree(tree, target.id, (current) => ({
-        ...current,
-        ...(name ? { name } : {}),
-        style: hasStyle
-          ? { ...current.style, ...sanitizeUserStyle(operation.style!) }
-          : current.style,
-        content: hasContent
-          ? { ...current.content, ...operation.content }
-          : current.content,
-      }));
+      const nextTree = updateDesignNodeInTree(tree, target.id, (current) => {
+        const sanitizedStyle = hasStyle ? sanitizeUserStyle(operation.style!) : undefined;
+        let nextOverrides = current.responsiveOverrides;
+        if (hasResponsiveOverrides) {
+          const merged: Partial<Record<Breakpoint, Partial<DesignNodeStyle>>> = {};
+          if (current.responsiveOverrides) {
+            for (const bp of validBreakpoints) {
+              const existing = current.responsiveOverrides[bp];
+              if (existing) {
+                merged[bp] = {
+                  ...existing,
+                  ...(existing.padding ? { padding: { ...existing.padding } } : {}),
+                };
+              }
+            }
+          }
+          for (const bp of validBreakpoints) {
+            const incoming = incomingOverrides[bp];
+            if (!incoming) continue;
+            const prev = merged[bp] ?? {};
+            const hasIncomingPadding =
+              Boolean(incoming.padding) && typeof incoming.padding === "object" && !Array.isArray(incoming.padding);
+            merged[bp] = {
+              ...prev,
+              ...incoming,
+              ...(hasIncomingPadding ? { padding: { ...(prev.padding ?? {}), ...incoming.padding } } : {}),
+            };
+          }
+          nextOverrides = Object.keys(merged).length > 0 ? merged : undefined;
+        }
+
+        const hasSanitizedPadding =
+          Boolean(sanitizedStyle?.padding) &&
+          typeof sanitizedStyle?.padding === "object" &&
+          !Array.isArray(sanitizedStyle?.padding);
+
+        const nextNode: DesignNode = {
+          ...current,
+          ...(name ? { name } : {}),
+          style: sanitizedStyle
+            ? {
+                ...current.style,
+                ...sanitizedStyle,
+                ...(hasSanitizedPadding
+                  ? { padding: { ...(current.style.padding ?? {}), ...sanitizedStyle.padding } }
+                  : {}),
+              }
+            : current.style,
+          content: hasContent
+            ? { ...current.content, ...operation.content }
+            : current.content,
+        };
+        if (nextOverrides) {
+          nextNode.responsiveOverrides = nextOverrides;
+        } else {
+          delete nextNode.responsiveOverrides;
+        }
+        return nextNode;
+      });
 
       const validated = validateItemTree(item, nextTree);
       if (!validated.ok) {

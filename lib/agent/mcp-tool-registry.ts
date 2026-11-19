@@ -2,6 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { AuthInfo } from "@modelcontextprotocol/sdk/server/auth/types.js";
 import { z } from "zod";
 import { authoringSubsetText } from "@/lib/import/authoring-subset";
+import { STRESS_RECIPE_IDS } from "@/lib/stress-test/types";
 
 export type McpToolExtra = {
   authInfo?: AuthInfo;
@@ -324,12 +325,20 @@ export function registerStudioOsMcpTools(
   server.registerTool(
     "patch_node",
     {
-      description: "Merge style, text content, and/or name on one node inside an artboard, frame, or text item.",
+      description:
+        "Merge style, responsiveOverrides (e.g. mobile-only style overrides), text content, and/or name on one node inside an artboard, frame, or text item.",
       inputSchema: {
         projectId: z.string().optional(),
         itemId: z.string(),
         nodeId: z.string(),
         style: z.record(z.string(), z.unknown()).optional(),
+        responsiveOverrides: z
+          .object({
+            desktop: z.record(z.string(), z.unknown()).optional(),
+            mobile: z.record(z.string(), z.unknown()).optional(),
+          })
+          .strict()
+          .optional(),
         content: z.record(z.string(), z.unknown()).optional(),
         name: z.string().optional(),
       },
@@ -345,6 +354,7 @@ export function registerStudioOsMcpTools(
               itemId: args.itemId,
               nodeId: args.nodeId,
               style: args.style,
+              responsiveOverrides: args.responsiveOverrides,
               content: args.content,
               name: args.name,
             },
@@ -607,6 +617,26 @@ export function registerStudioOsMcpTools(
     async (args, extra) =>
       withContext(extra, (context) =>
         callStudioApi(context, "/api/agent/check-taste", {
+          ...args,
+          projectId: resolveProjectId(context, args.projectId),
+        }),
+      ),
+  );
+
+  server.registerTool(
+    "stress_test_screen",
+    {
+      description:
+        "Run the deterministic 14-recipe stress-test matrix (empty, loading, error, forbidden, success, many, long-text, pseudo-loc, rtl, dark, text-200, viewport-320, viewport-375, viewport-tablet) on a canvas artboard. Returns a per-recipe pass/warn/fail/incomplete matrix (incomplete means render checks did not run), summary counts, detected issues, verified base-safe `fixes` (safe to apply directly via patch_node, including responsiveOverrides.mobile for mobile-only touch/overflow fixes without regressing desktop or light mode), and separate `advisories` (recipe/theme/tablet-specific findings such as dark-mode contrast or tablet layout that must NOT be applied blindly to the light desktop base). Read-only: does not mutate the canvas.",
+      inputSchema: {
+        projectId: z.string().optional(),
+        artboardId: z.string(),
+        recipes: z.array(z.enum(STRESS_RECIPE_IDS)).min(1).max(STRESS_RECIPE_IDS.length).optional(),
+      },
+    },
+    async (args, extra) =>
+      withContext(extra, (context) =>
+        callStudioApi(context, "/api/agent/stress-test", {
           ...args,
           projectId: resolveProjectId(context, args.projectId),
         }),

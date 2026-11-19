@@ -22,7 +22,7 @@ import { API_LIMITS, logSafe, readGuardedJson, warnSafe } from "@/lib/security/a
  * STUDIO_OS_BENCHMARK_ROUTES=true, like the other benchmark routes (it spends a model call).
  */
 
-const DESIGN_NODE_TYPES = new Set(["frame", "text", "image", "button", "divider"]);
+const DESIGN_NODE_TYPES = new Set(["frame", "text", "image", "button", "divider", "icon", "input", "svg"]);
 
 function isDesignNode(tree: Record<string, unknown>): boolean {
   return typeof tree.type === "string" && DESIGN_NODE_TYPES.has(tree.type) && tree.type !== "page";

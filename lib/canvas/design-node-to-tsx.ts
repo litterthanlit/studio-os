@@ -5,6 +5,22 @@ import type { CSSProperties } from "react";
 import type { DesignNode, DesignNodeStyle } from "./design-node";
 import { designStyleToCSS } from "./design-style-to-css";
 import { BREAKPOINT_WIDTHS } from "./compose";
+import { resolveIcon } from "./icon-registry";
+import { resolveBreakpointTree } from "./responsive-tree";
+import {
+  iconSizeOf,
+  iconStrokeWidthOf,
+  inputStateOf,
+  inputTypeOf,
+  toggleThumbStyle,
+  toggleTrackStyle,
+} from "./node-content-style";
+import {
+  parseSafeSvgMarkup,
+  sanitizeSvgElements,
+  sanitizeSvgViewBox,
+  svgElementsToJsxLines,
+} from "./safe-svg";
 
 const MOBILE_MAX = BREAKPOINT_WIDTHS.mobile;
 
@@ -320,6 +336,7 @@ function renderNode(
   node: DesignNode,
   depth: number,
   isExportRoot: boolean,
+  usedIcons: Set<string>,
 ): string {
   const pad = indent(depth);
   const { className, styleAttr } = styleFromNode(node.style);
@@ -375,12 +392,12 @@ function renderNode(
         const wrapStyle = serializeJsxStyle({ position: "relative", zIndex: 1 });
         lines.push(`${indent(depth + 1)}<div className="relative z-[1]"${wrapStyle}>`);
         for (const child of node.children) {
-          lines.push(renderNode(child, depth + 2, false));
+          lines.push(renderNode(child, depth + 2, false, usedIcons));
         }
         lines.push(`${indent(depth + 1)}</div>`);
       } else {
         for (const child of node.children ?? []) {
-          lines.push(renderNode(child, depth + 1, false));
+          lines.push(renderNode(child, depth + 1, false, usedIcons));
         }
       }
 
@@ -447,6 +464,96 @@ function renderNode(
       return `${pad}<hr${attrs(mergedClass, "")}${hrStyle} />`;
     }
 
+    case "icon": {
+      const icon = resolveIcon(node.content?.iconName ?? node.content?.icon);
+      usedIcons.add(icon.pascalName);
+      const size = iconSizeOf(node);
+      const strokeWidth = iconStrokeWidthOf(node);
+      const aria = node.content?.label ? ` aria-label=${escapeJsxString(node.content.label)}` : ` aria-hidden="true"`;
+      return `${pad}<${icon.pascalName} size={${size}} strokeWidth={${strokeWidth}}${aria}${attrs(mergedClass, styleAttr)} />`;
+    }
+
+    case "input": {
+      const iType = inputTypeOf(node);
+      const state = inputStateOf(node);
+      const disabledAttr = state === "disabled" ? " disabled" : "";
+      if (iType === "toggle") {
+        const checked = Boolean(node.content?.checked);
+        // Same track/knob geometry and colors as the canvas (toggleTrackStyle / toggleThumbStyle).
+        const track = cssToTailwindAndInline(toggleTrackStyle(designStyleToCSS(node.style), node));
+        const knob = Number(toggleThumbStyle(node).width);
+        const mobileKnob = Number(toggleThumbStyle(resolveBreakpointTree(node, "mobile")).width);
+        const trackClass = ["transition-colors", ...track.classes, ...responsiveClassesForNode(node)]
+          .filter(Boolean)
+          .join(" ");
+        const mp = mobileResponsivePrefix();
+        const mobileKnobClass =
+          mobileKnob !== knob ? ` ${spacingClass("h", mobileKnob, mp)} ${spacingClass("w", mobileKnob, mp)}` : "";
+        const knobClass = `block shrink-0 ${spacingClass("h", knob)} ${spacingClass("w", knob)}${mobileKnobClass} rounded-full bg-white shadow-sm`;
+        return `${pad}<button type="button" role="switch" aria-checked={${checked}}${disabledAttr}${attrs(trackClass, serializeJsxStyle(track.inline))}><span className="${knobClass}" /></button>`;
+      }
+      // Focus/error states own the border color at every breakpoint (same colors as inputShellStyle).
+      const stateClass =
+        state === "error"
+          ? "border-[#DC2626] ring-2 ring-[rgba(220,38,38,0.16)]"
+          : state === "focus"
+            ? `${colorClass("border", node.style.accent || "#4B57DB")} ring-2 ring-[rgba(75,87,219,0.2)]`
+            : "";
+      const shellClass = stateClass
+        ? [
+            styleFromNode({ ...node.style, borderColor: undefined }).className,
+            ...responsiveClassesForNode(
+              node.responsiveOverrides?.mobile
+                ? {
+                    ...node,
+                    responsiveOverrides: {
+                      ...node.responsiveOverrides,
+                      mobile: { ...node.responsiveOverrides.mobile, borderColor: undefined },
+                    },
+                  }
+                : node,
+            ),
+            stateClass,
+          ]
+            .filter(Boolean)
+            .join(" ")
+        : mergedClass;
+      const placeholder = node.content?.placeholder ?? node.content?.text ?? "";
+      const value = node.content?.value;
+      if (iType === "select") {
+        const selectClass = ["rounded-md border px-3 py-2 text-sm", shellClass].filter(Boolean).join(" ");
+        return `${pad}<select defaultValue=${escapeJsxString(value ?? "")}${disabledAttr}${attrs(selectClass, styleAttr)}><option value="">{${escapeJsxString(value || placeholder || "Select...")}}</option></select>`;
+      }
+      if (iType === "search") {
+        usedIcons.add("Search");
+        const wrapClass = ["flex items-center gap-2 rounded-md border px-3 py-2 text-sm", shellClass].filter(Boolean).join(" ");
+        return [
+          `${pad}<div${attrs(wrapClass, styleAttr)}>`,
+          `${indent(depth + 1)}<Search size={15} className="shrink-0 opacity-55" aria-hidden="true" />`,
+          `${indent(depth + 1)}<input type="search" placeholder=${escapeJsxString(placeholder)}${value ? ` defaultValue=${escapeJsxString(value)}` : ""}${disabledAttr} className="w-full bg-transparent outline-none" />`,
+          `${pad}</div>`,
+        ].join("\n");
+      }
+      const inputClass = ["rounded-md border px-3 py-2 text-sm", shellClass].filter(Boolean).join(" ");
+      return `${pad}<input type=${escapeJsxString(iType)} placeholder=${escapeJsxString(placeholder)}${value ? ` defaultValue=${escapeJsxString(value)}` : ""}${disabledAttr}${attrs(inputClass, styleAttr)} />`;
+    }
+
+    case "svg": {
+      let viewBox = sanitizeSvgViewBox(node.content?.svgViewBox);
+      let elements = sanitizeSvgElements(node.content?.svgElements);
+      if (elements.length === 0 && node.content?.svgMarkup) {
+        const parsed = parseSafeSvgMarkup(node.content.svgMarkup);
+        viewBox = node.content.svgViewBox ? sanitizeSvgViewBox(node.content.svgViewBox, parsed.viewBox) : parsed.viewBox;
+        elements = parsed.elements;
+      }
+      const inner = svgElementsToJsxLines(elements, indent(depth + 1));
+      return [
+        `${pad}<svg viewBox=${escapeJsxString(viewBox)} fill="none" stroke="currentColor"${attrs(mergedClass, styleAttr)}>`,
+        ...inner,
+        `${pad}</svg>`,
+      ].join("\n");
+    }
+
     default:
       return `${pad}{/* unknown node type: ${node.type} */}`;
   }
@@ -461,10 +568,15 @@ export function designNodeToTSX(
   options?: DesignNodeToTSXOptions,
 ): string {
   const componentName = options?.componentName ?? "StudioExport";
-  const body = renderNode(node, 2, true);
+  const usedIcons = new Set<string>();
+  const body = renderNode(node, 2, true, usedIcons);
+  const iconImport =
+    usedIcons.size > 0
+      ? `import { ${[...usedIcons].sort().join(", ")} } from "lucide-react";\n\n`
+      : "";
 
   return `/** Generated by Studio OS — React + Tailwind export */
-export function ${componentName}() {
+${iconImport}export function ${componentName}() {
   return (
 ${body}
   );

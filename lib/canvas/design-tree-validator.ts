@@ -2,7 +2,9 @@
 // Validates and normalizes AI-generated DesignNode JSON.
 // Structural validation, ID deduplication, grid constraint enforcement.
 
-import type { DesignNode, DesignNodeStyle, EffectEntry } from "./design-node";
+import type { DesignInputState, DesignInputType, DesignNode, DesignNodeStyle, EffectEntry } from "./design-node";
+import { normalizeIconName } from "./icon-registry";
+import { parseSafeSvgMarkup, sanitizeSvgElements, sanitizeSvgViewBox } from "./safe-svg";
 
 const VALID_TYPES: Set<string> = new Set([
   "frame",
@@ -10,7 +12,13 @@ const VALID_TYPES: Set<string> = new Set([
   "image",
   "button",
   "divider",
+  "icon",
+  "input",
+  "svg",
 ]);
+
+const VALID_INPUT_TYPES = new Set<DesignInputType>(["text", "search", "email", "password", "select", "toggle"]);
+const VALID_INPUT_STATES = new Set<DesignInputState>(["default", "focus", "error", "disabled"]);
 
 const VALID_BREAKPOINTS = new Set<string>(["desktop", "mobile"]);
 
@@ -436,6 +444,47 @@ export function validateAndNormalizeDesignTree(
       }
     }
 
+    // Normalize primitive-specific content (IR v7: icon, input, svg)
+    if (n.type === "icon") {
+      const rawContent = n.content && typeof n.content === "object" ? { ...(n.content as Record<string, unknown>) } : {};
+      const rawName = typeof rawContent.iconName === "string" ? rawContent.iconName : typeof rawContent.icon === "string" ? rawContent.icon : undefined;
+      rawContent.iconName = normalizeIconName(rawName);
+      if (typeof rawContent.strokeWidth === "number" && Number.isFinite(rawContent.strokeWidth)) {
+        rawContent.strokeWidth = Math.min(4, Math.max(0.75, rawContent.strokeWidth));
+      } else {
+        delete rawContent.strokeWidth;
+      }
+      n.content = rawContent;
+    } else if (n.type === "input") {
+      const rawContent = n.content && typeof n.content === "object" ? { ...(n.content as Record<string, unknown>) } : {};
+      if (!VALID_INPUT_TYPES.has(rawContent.inputType as DesignInputType)) {
+        rawContent.inputType = "text";
+      }
+      if (rawContent.inputState !== undefined && !VALID_INPUT_STATES.has(rawContent.inputState as DesignInputState)) {
+        rawContent.inputState = "default";
+      }
+      if (rawContent.checked !== undefined) {
+        rawContent.checked = Boolean(rawContent.checked);
+      }
+      n.content = rawContent;
+    } else if (n.type === "svg") {
+      const rawContent = n.content && typeof n.content === "object" ? { ...(n.content as Record<string, unknown>) } : {};
+      let viewBox = sanitizeSvgViewBox(rawContent.svgViewBox);
+      let elements = sanitizeSvgElements(rawContent.svgElements);
+      if (elements.length === 0 && typeof rawContent.svgMarkup === "string") {
+        const parsed = parseSafeSvgMarkup(rawContent.svgMarkup);
+        viewBox = rawContent.svgViewBox ? sanitizeSvgViewBox(rawContent.svgViewBox, parsed.viewBox) : parsed.viewBox;
+        elements = parsed.elements;
+      }
+      delete rawContent.svgMarkup;
+      if (elements.length === 0) {
+        return null;
+      }
+      rawContent.svgViewBox = viewBox;
+      rawContent.svgElements = elements;
+      n.content = rawContent;
+    }
+
     // Recursively normalize children
     if (Array.isArray(n.children)) {
       n.children = n.children
@@ -505,8 +554,8 @@ export function sanitizeUserStyle(style: Partial<DesignNodeStyle>): Partial<Desi
   return sanitized;
 }
 
-/** `sanitizeUserStyle` applied to every node's style and mobile overrides. Returns a new tree. */
-export function sanitizeTreeStyles<T extends { style?: unknown; responsiveOverrides?: { mobile?: unknown }; children?: T[] }>(node: T): T {
+/** `sanitizeUserStyle` applied to every node's style and mobile overrides, plus safe SVG sanitization. Returns a new tree. */
+export function sanitizeTreeStyles<T extends { type?: unknown; content?: unknown; style?: unknown; responsiveOverrides?: { mobile?: unknown }; children?: T[] }>(node: T): T {
   const next: T = { ...node };
   if (next.style && typeof next.style === "object") {
     next.style = sanitizeUserStyle(next.style as Partial<DesignNodeStyle>);
@@ -516,6 +565,20 @@ export function sanitizeTreeStyles<T extends { style?: unknown; responsiveOverri
       ...next.responsiveOverrides,
       mobile: sanitizeUserStyle(next.responsiveOverrides.mobile as Partial<DesignNodeStyle>),
     };
+  }
+  if (next.type === "svg" && next.content && typeof next.content === "object") {
+    const rawContent = { ...(next.content as Record<string, unknown>) };
+    let viewBox = sanitizeSvgViewBox(rawContent.svgViewBox);
+    let elements = sanitizeSvgElements(rawContent.svgElements);
+    if (elements.length === 0 && typeof rawContent.svgMarkup === "string") {
+      const parsed = parseSafeSvgMarkup(rawContent.svgMarkup);
+      viewBox = rawContent.svgViewBox ? sanitizeSvgViewBox(rawContent.svgViewBox, parsed.viewBox) : parsed.viewBox;
+      elements = parsed.elements;
+    }
+    delete rawContent.svgMarkup;
+    rawContent.svgViewBox = viewBox;
+    rawContent.svgElements = elements;
+    next.content = rawContent;
   }
   if (Array.isArray(next.children)) next.children = next.children.map((child) => sanitizeTreeStyles(child));
   return next;

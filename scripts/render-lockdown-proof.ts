@@ -235,7 +235,30 @@ function checkExporter() {
   assert.ok(!/<script/i.test(nonStringHtml), "non-string values write no <script>");
   assert.equal(nonStringHtml.match(/<style[\s>]/g)?.length ?? 0, nonStringHtml.match(/<\/style>/g)?.length ?? 0, "style blocks stay balanced");
   assert.ok(/class="dn-[a-z0-9]+-m\d+" data-node-id="5"/.test(nonStringHtml) && /class="dn-[a-z0-9]+-m\d+" data-node-id="\[object Object\]"/.test(nonStringHtml), "non-string ids get safe sequential override classes without throwing or injecting markup");
-  log("6. exporter: hostile id, cover position and javascript: link cannot add attributes, close the style block or link; a hostile node type writes no <script>; non-string kicker, alt, label, text and ids (5, null, {}) export without throwing or injecting");
+
+  // 6d. Hostile SVG node cannot inject <script>, <foreignObject>, <use>, <image>, event handlers, or url().
+  const hostileSvg: DesignNode = {
+    id: "svg-lockdown-root",
+    type: "frame",
+    name: "Root",
+    style: {},
+    children: [
+      {
+        id: "hostile-svg-markup",
+        type: "svg",
+        name: "Bad SVG",
+        style: { width: 80, height: 80 },
+        content: {
+          svgMarkup: `<svg viewBox="0 0 24 24" onload="alert(1)"><script>alert(1)</script><foreignObject><iframe src="http://127.0.0.1/secret"></iframe></foreignObject><use href="https://evil.test/x.svg#a" /><image href="http://169.254.169.254/latest" /><path d="M0 0 L24 24" stroke="#111" onclick="alert(2)" /></svg>`,
+        },
+      },
+    ],
+  };
+  const svgHtml = designNodeToHTML(hostileSvg, { outputMode: "document", nodeIdAttributes: true });
+  assert.ok(!/<script|<foreignObject|<use\b|<image\b|onload=|onclick=|127\.0\.0\.1|169\.254\.169\.254|evil\.test/i.test(svgHtml), "hostile svg node strips scripts, foreignObject, use, image, handlers, and URLs");
+  assert.ok(svgHtml.includes('<path d="M0 0 L24 24" stroke="#111" />'), "safe path survives SVG sanitization");
+
+  log("6. exporter: hostile id, cover position and javascript: link cannot add attributes, close the style block or link; hostile node type & hostile svg write no script/foreignObject/use/image; non-string kicker, alt, label, text and ids export safely");
 }
 
 // 7. Agent-written trees go through the style filter

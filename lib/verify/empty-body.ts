@@ -33,6 +33,9 @@ export function contentCount(node: DesignNode, breakpoint: Breakpoint, skipChrom
   let own = 0;
   if (node.type === "image") own = 1;
   else if (node.type === "button") own = 1;
+  else if (node.type === "input") own = 1;
+  else if (node.type === "svg") own = 1;
+  else if (node.type === "icon") own = 1;
   else if (node.type === "text") own = (node.content?.text ?? "").trim().length > 0 ? 1 : 0;
   return own + (node.children ?? []).reduce((sum, child) => sum + contentCount(child, breakpoint, skipChrome, depth + 1), 0);
 }

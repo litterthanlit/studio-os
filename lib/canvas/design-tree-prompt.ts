@@ -513,7 +513,7 @@ Use these recipes for buttons, badges, cards, fields, and dividers so output mat
 
 **Stat Card** (KPI): inner **frame** "Card Surface" — background ${PRIM.surface}, borderWidth 1, borderColor ${PRIM.border}, borderRadius 6, padding ~20, flexDirection column, gap 4. Children: **text** label (fontSize 12, fontWeight 500, letterSpacing ~0.04, foreground ${PRIM.muted}); **text** value (fontSize 36, fontWeight 700, lineHeight ~1.1, foreground ${PRIM.text}); **frame** trend row (flex row, gap 6, alignItems center) with small circle **frame** ~18×18, borderRadius 999, background ${PRIM.successSurface}, plus **text** delta (fontSize 13, fontWeight 500, foreground ${PRIM.success} or ${PRIM.destructive} if negative).
 
-**Alert / Note**: **frame** row (flexDirection row, alignItems flex-start, gap 12, padding 16) with background ${PRIM.infoSurface}, borderColor ${PRIM.info}, borderWidth 1, borderRadius 6. Left: icon **frame** ~20×20, borderRadius 999, background ${PRIM.info}. Right: column **frame** (gap 4, width fill) with title **text** (fontSize 14, fontWeight 600) + message **text** (fontSize 13, foreground ${PRIM.muted}, lineHeight ~1.5). For warnings use ${PRIM.warningSurface} / ${PRIM.warning}; success ${PRIM.successSurface} / ${PRIM.success}; errors ${PRIM.destructiveSurface} / ${PRIM.destructive}.
+**Alert / Note**: **frame** row (flexDirection row, alignItems flex-start, gap 12, padding 16) with background ${PRIM.infoSurface}, borderColor ${PRIM.info}, borderWidth 1, borderRadius 6. Left: **icon** node (iconName "info", width 18, height 18, foreground ${PRIM.info}). Right: column **frame** (gap 4, width fill) with title **text** (fontSize 14, fontWeight 600) + message **text** (fontSize 13, foreground ${PRIM.muted}, lineHeight ~1.5). For warnings use iconName "alert-triangle" + ${PRIM.warningSurface} / ${PRIM.warning}; success iconName "check-circle-2" + ${PRIM.successSurface} / ${PRIM.success}; errors iconName "alert-circle" + ${PRIM.destructiveSurface} / ${PRIM.destructive}.
 
 **Avatar**: horizontal **frame** (flex row, alignItems center, gap 12). **frame** circle ~40×40, borderRadius 999, overflow hidden, background ${PRIM.accentLight}, display flex center, child **text** initials (fontSize 15, fontWeight 600, foreground ${PRIM.accent}). Beside it: column **frame** (gap 2) with name **text** (fontSize 14, fontWeight 600) + role **text** (fontSize 12, foreground ${PRIM.muted}). Place inside testimonial **Card** cells or team sections.
 
@@ -521,7 +521,7 @@ Use these recipes for buttons, badges, cards, fields, and dividers so output mat
 
 **Card**: frame with background ${PRIM.surface}, borderWidth 1, borderColor ${PRIM.border}, borderRadius 6, padding ~20px; children = title (text, fontSize 15, fontWeight 600) + body (text, fontSize 14, foreground ${PRIM.muted}).
 
-**Input row**: column frame gap ~8px; label text fontSize 12, foreground ${PRIM.muted}; field frame height ~40, width fill, background ${PRIM.surface}, borderWidth 1, borderColor ${PRIM.border}, borderRadius 2, horizontal padding ~12px, placeholder text inside (visual only).
+**Input row**: column frame gap ~8px; label text fontSize 12, foreground ${PRIM.muted}; **input** node (inputType "text"|"search"|"email"|"select"|"toggle", height 40, width fill, background ${PRIM.surface}, borderWidth 1, borderColor ${PRIM.border}, borderRadius 6, placeholder text).
 
 **Separator**: type "divider", width fill, height 1, borderWidth 1, borderColor ${PRIM.border}.
 
@@ -839,12 +839,15 @@ export function buildDesignTreePromptParts(
   const prefix = `${frame.intro}
 
 ## Mental Model
-You are placing rectangles on a page. Every element is one of 5 types:
+You are composing real web & app UI elements on a page. Every element is one of 8 types:
 - **frame** — a container rectangle. Can have a background color, a cover photo (coverImage), and children arranged via flexbox or CSS grid.
 - **text** — displays text. Styled with font properties.
 - **image** — displays a photo. Use "photo:description" for src.
 - **button** — a clickable rectangle with text.
 - **divider** — a horizontal line.
+- **icon** — a crisp vector UI icon from the Lucide set (e.g. "search", "arrow-right", "bell", "settings", "home", "users", "trending-up", "bar-chart-3", "check", "sparkles", "mail", "calendar", "lock", "plus", "chevron-right", "x"). Size with style.width/height (16–24px) and color with style.foreground. Prefer real icon nodes over Unicode symbols, emoji, or blank colored circles.
+- **input** — a real UI form control ("text", "search", "email", "password", "select", or "toggle"). Use for search bars, filters, sign-in forms, settings rows, and switches instead of empty placeholder frames.
+- **svg** — a constrained vector graphic for sparklines, mini bar/area/donut charts, brand marks, and geometric accents. Uses a safe viewBox + svgElements array of primitive shapes (path, circle, rect, line, polyline, polygon, ellipse).
 
 ${frame.mentalModel}
 
@@ -852,13 +855,24 @@ ${frame.mentalModel}
 
 \`\`\`
 {
-${frame.schemaIdLine}  "type": "frame" | "text" | "image" | "button" | "divider",
+${frame.schemaIdLine}  "type": "frame" | "text" | "image" | "button" | "divider" | "icon" | "input" | "svg",
 ${frame.schemaNameLine}  "content": {
-    "text": string,       // text content (text + button)
-    "src": "photo:...",   // image URL — ALWAYS "photo:specific description" (image nodes)
-    "alt": string,        // alt text (image nodes)
-    "href": string,       // link URL (button nodes)
-    "label": string       // accessible label
+    "text": string,         // text content (text + button)
+    "src": "photo:...",     // image URL — ALWAYS "photo:specific description" (image nodes)
+    "alt": string,          // alt text (image nodes)
+    "href": string,         // link URL (button/text nodes)
+    "label": string,        // accessible label (button/icon/input)
+    "iconName": string,     // Lucide icon name in kebab-case (icon nodes, e.g. "search", "arrow-right", "trending-up")
+    "strokeWidth": number,  // optional icon stroke width 1.25–2.25 (default 1.75)
+    "inputType": "text" | "search" | "email" | "password" | "select" | "toggle", // input nodes
+    "placeholder": string,  // input placeholder text
+    "value": string,        // optional prefilled input value
+    "checked": boolean,     // toggle state when inputType is "toggle"
+    "inputState": "default" | "focus" | "error" | "disabled",
+    "svgViewBox": string,   // e.g. "0 0 160 48" (svg nodes)
+    "svgElements": [        // safe SVG primitives only (path, circle, rect, line, polyline, polygon, ellipse)
+      { "tag": "polyline", "attrs": { "points": "0,40 40,28 80,32 120,14 160,8", "stroke": "#4B57DB", "stroke-width": 2, "fill": "none" } }
+    ]
   },
   "style": {
     // POSITIONING — omit for flow layout (99% of nodes)

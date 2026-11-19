@@ -17,9 +17,25 @@ import {
   buttonReset,
   childWrapperStyle,
   dividerRuleStyle,
+  iconStrokeWidthOf,
+  iconWrapperStyle,
+  inputDisplayText,
+  inputShellStyle,
+  inputTextSpanStyle,
+  inputTypeOf,
+  svgWrapperStyle,
   textBlockStyle,
+  toggleThumbStyle,
+  toggleTrackStyle,
   withoutBorder,
 } from "@/lib/canvas/node-content-style";
+import { resolveIcon } from "@/lib/canvas/icon-registry";
+import {
+  parseSafeSvgMarkup,
+  sanitizeSvgElements,
+  sanitizeSvgViewBox,
+  svgAttrsToReactProps,
+} from "@/lib/canvas/safe-svg";
 import { useDragDesignNode } from "@/app/canvas-v1/hooks/useDragDesignNode";
 import { useSnapGuides } from "@/app/canvas-v1/hooks/useSnapGuides";
 import { ENTER_TEXT_EDIT_MODE_EVENT } from "@/app/canvas-v1/hooks/useCanvasKeyboard";
@@ -964,6 +980,203 @@ function RenderDesignNode({ node, selectedNodeId, selectedNodeIds, editingNodeId
         >
           {showBreakoutBadge && <BreakoutBadge />}
           <hr style={hrStyle} />
+        </div>
+      );
+    }
+
+    case "icon": {
+      const icon = resolveIcon(node.content?.iconName ?? node.content?.icon);
+      const strokeWidth = iconStrokeWidthOf(node);
+      const wrapperStyle: React.CSSProperties = {
+        ...iconWrapperStyle(cssStyle, node),
+        ...selectionOutlineStyle(selLevel, isLiveHit),
+      };
+      if (showBreakoutBadge && wrapperStyle.position !== "absolute") {
+        wrapperStyle.position = "relative";
+      }
+
+      return (
+        <span
+          key={node.id}
+          data-node-id={node.id}
+          data-node-type={node.type}
+          role={node.content?.label ? "img" : undefined}
+          aria-label={node.content?.label || undefined}
+          aria-hidden={node.content?.label ? undefined : true}
+          style={wrapperStyle}
+          onClick={interactive ? (e) => {
+            e.stopPropagation();
+            if (e.shiftKey && onToggleSelect) { onToggleSelect(node.id); return; }
+            onSelect(node.id);
+          } : undefined}
+          onContextMenu={interactive && onContextMenu ? (e) => { e.preventDefault(); e.stopPropagation(); onContextMenu(node, e); } : undefined}
+          {...hoverHandlers}
+        >
+          {showBreakoutBadge && <BreakoutBadge />}
+          <svg
+            viewBox="0 0 24 24"
+            width="100%"
+            height="100%"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth={strokeWidth}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+            style={{ display: "block", width: "100%", height: "100%", flexShrink: 0, pointerEvents: "none" }}
+          >
+            {icon.elements.map((el, idx) =>
+              React.createElement(el.tag, { key: idx, ...svgAttrsToReactProps(el.attrs) }),
+            )}
+          </svg>
+        </span>
+      );
+    }
+
+    case "input": {
+      const iType = inputTypeOf(node);
+      if (iType === "toggle") {
+        const checked = Boolean(node.content?.checked);
+        const wrapperStyle: React.CSSProperties = {
+          ...toggleTrackStyle(cssStyle, node),
+          ...selectionOutlineStyle(selLevel, isLiveHit),
+        };
+        if (showBreakoutBadge && wrapperStyle.position !== "absolute") {
+          wrapperStyle.position = "relative";
+        }
+        return (
+          <div
+            key={node.id}
+            data-node-id={node.id}
+            data-node-type={node.type}
+            role="switch"
+            aria-checked={checked}
+            style={wrapperStyle}
+            onClick={interactive ? (e) => {
+              e.stopPropagation();
+              if (e.shiftKey && onToggleSelect) { onToggleSelect(node.id); return; }
+              onSelect(node.id);
+            } : undefined}
+            onContextMenu={interactive && onContextMenu ? (e) => { e.preventDefault(); e.stopPropagation(); onContextMenu(node, e); } : undefined}
+            {...hoverHandlers}
+          >
+            {showBreakoutBadge && <BreakoutBadge />}
+            <span style={toggleThumbStyle(node)} />
+          </div>
+        );
+      }
+
+      const { text: displayText, isPlaceholder } = inputDisplayText(node);
+      const wrapperStyle: React.CSSProperties = {
+        ...inputShellStyle(cssStyle, node),
+        ...selectionOutlineStyle(selLevel, isLiveHit),
+      };
+      if (showBreakoutBadge && wrapperStyle.position !== "absolute") {
+        wrapperStyle.position = "relative";
+      }
+      const searchIcon = iType === "search" ? resolveIcon("search") : null;
+      const chevronIcon = iType === "select" ? resolveIcon("chevron-down") : null;
+
+      return (
+        <div
+          key={node.id}
+          data-node-id={node.id}
+          data-node-type={node.type}
+          style={wrapperStyle}
+          onClick={interactive ? (e) => {
+            e.stopPropagation();
+            if (e.shiftKey && onToggleSelect) { onToggleSelect(node.id); return; }
+            onSelect(node.id);
+          } : undefined}
+          onContextMenu={interactive && onContextMenu ? (e) => { e.preventDefault(); e.stopPropagation(); onContextMenu(node, e); } : undefined}
+          {...hoverHandlers}
+        >
+          {showBreakoutBadge && <BreakoutBadge />}
+          {searchIcon && (
+            <svg
+              viewBox="0 0 24 24"
+              width={15}
+              height={15}
+              fill="none"
+              stroke="currentColor"
+              strokeWidth={1.75}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+              style={{ display: "block", flexShrink: 0, opacity: 0.55, pointerEvents: "none" }}
+            >
+              {searchIcon.elements.map((el, idx) =>
+                React.createElement(el.tag, { key: idx, ...svgAttrsToReactProps(el.attrs) }),
+              )}
+            </svg>
+          )}
+          <span style={inputTextSpanStyle(isPlaceholder)}>{displayText}</span>
+          {chevronIcon && (
+            <svg
+              viewBox="0 0 24 24"
+              width={15}
+              height={15}
+              fill="none"
+              stroke="currentColor"
+              strokeWidth={1.75}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+              style={{ display: "block", flexShrink: 0, opacity: 0.55, pointerEvents: "none" }}
+            >
+              {chevronIcon.elements.map((el, idx) =>
+                React.createElement(el.tag, { key: idx, ...svgAttrsToReactProps(el.attrs) }),
+              )}
+            </svg>
+          )}
+        </div>
+      );
+    }
+
+    case "svg": {
+      let viewBox = sanitizeSvgViewBox(node.content?.svgViewBox);
+      let elements = sanitizeSvgElements(node.content?.svgElements);
+      if (elements.length === 0 && node.content?.svgMarkup) {
+        const parsed = parseSafeSvgMarkup(node.content.svgMarkup);
+        viewBox = node.content.svgViewBox ? sanitizeSvgViewBox(node.content.svgViewBox, parsed.viewBox) : parsed.viewBox;
+        elements = parsed.elements;
+      }
+      const wrapperStyle: React.CSSProperties = {
+        ...svgWrapperStyle(cssStyle),
+        ...selectionOutlineStyle(selLevel, isLiveHit),
+      };
+      if (showBreakoutBadge && wrapperStyle.position !== "absolute") {
+        wrapperStyle.position = "relative";
+      }
+
+      return (
+        <div
+          key={node.id}
+          data-node-id={node.id}
+          data-node-type={node.type}
+          style={wrapperStyle}
+          onClick={interactive ? (e) => {
+            e.stopPropagation();
+            if (e.shiftKey && onToggleSelect) { onToggleSelect(node.id); return; }
+            onSelect(node.id);
+          } : undefined}
+          onContextMenu={interactive && onContextMenu ? (e) => { e.preventDefault(); e.stopPropagation(); onContextMenu(node, e); } : undefined}
+          {...hoverHandlers}
+        >
+          {showBreakoutBadge && <BreakoutBadge />}
+          <svg
+            viewBox={viewBox}
+            width="100%"
+            height="100%"
+            fill="none"
+            stroke="currentColor"
+            preserveAspectRatio="xMidYMid meet"
+            style={{ display: "block", width: "100%", height: "100%", pointerEvents: "none" }}
+          >
+            {elements.map((el, idx) =>
+              React.createElement(el.tag, { key: idx, ...svgAttrsToReactProps(el.attrs) }),
+            )}
+          </svg>
         </div>
       );
     }

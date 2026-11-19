@@ -98,3 +98,159 @@ export function childWrapperStyle(parent: DesignNode, child: DesignNode, overCov
   }
   return style;
 }
+
+// ── IR v7 Primitive Parity Helpers (icon, input, svg) ────────────────────────
+
+export function iconSizeOf(node: DesignNode): number {
+  if (typeof node.style.width === "number" && node.style.width > 0) return node.style.width;
+  if (typeof node.style.height === "number" && node.style.height > 0) return node.style.height;
+  if (typeof node.style.fontSize === "number" && node.style.fontSize > 0) return node.style.fontSize;
+  return 20;
+}
+
+export function iconStrokeWidthOf(node: DesignNode): number {
+  const sw = node.content?.strokeWidth;
+  return typeof sw === "number" && Number.isFinite(sw) && sw > 0
+    ? Math.min(4, Math.max(0.75, sw))
+    : 1.75;
+}
+
+export function iconWrapperStyle(css: CSSProperties, node: DesignNode): CSSProperties {
+  const size = iconSizeOf(node);
+  return {
+    ...css,
+    display: css.display ?? "inline-flex",
+    alignItems: "center",
+    justifyContent: "center",
+    width: css.width ?? size,
+    height: css.height ?? size,
+    flexShrink: css.flexShrink ?? 0,
+    lineHeight: 0,
+    boxSizing: "border-box",
+  };
+}
+
+export function inputTypeOf(node: DesignNode): NonNullable<NonNullable<DesignNode["content"]>["inputType"]> {
+  const t = node.content?.inputType;
+  if (t === "search" || t === "email" || t === "password" || t === "select" || t === "toggle") return t;
+  return "text";
+}
+
+export function inputStateOf(node: DesignNode): NonNullable<NonNullable<DesignNode["content"]>["inputState"]> {
+  const s = node.content?.inputState;
+  if (s === "focus" || s === "error" || s === "disabled") return s;
+  return "default";
+}
+
+export function inputDisplayText(node: DesignNode): { text: string; isPlaceholder: boolean } {
+  const type = inputTypeOf(node);
+  const rawVal = node.content?.value;
+  if (typeof rawVal === "string" && rawVal.length > 0) {
+    const text = type === "password" ? "•".repeat(Math.min(16, Math.max(6, rawVal.length))) : rawVal;
+    return { text, isPlaceholder: false };
+  }
+  const placeholder =
+    node.content?.placeholder ??
+    node.content?.text ??
+    (type === "search" ? "Search..." : type === "select" ? "Select..." : "");
+  return { text: placeholder, isPlaceholder: true };
+}
+
+export function toggleTrackStyle(css: CSSProperties, node: DesignNode): CSSProperties {
+  const checked = Boolean(node.content?.checked);
+  const state = inputStateOf(node);
+  const width = typeof node.style.width === "number" && node.style.width >= 28 ? node.style.width : 40;
+  const height = typeof node.style.height === "number" && node.style.height >= 16 ? node.style.height : 22;
+  return {
+    ...css,
+    display: "inline-flex",
+    alignItems: "center",
+    justifyContent: checked ? "flex-end" : "flex-start",
+    width,
+    height,
+    paddingTop: 2,
+    paddingRight: 2,
+    paddingBottom: 2,
+    paddingLeft: 2,
+    borderRadius: 9999,
+    background: checked ? (node.style.accent || "#4B57DB") : (node.style.background || "#D4D4D8"),
+    boxSizing: "border-box",
+    flexShrink: css.flexShrink ?? 0,
+    ...(state === "disabled" ? { opacity: 0.5 } : {}),
+  };
+}
+
+export function toggleThumbStyle(node: DesignNode): CSSProperties {
+  const height = typeof node.style.height === "number" && node.style.height >= 16 ? node.style.height : 22;
+  const knob = Math.max(12, height - 4);
+  return {
+    width: knob,
+    height: knob,
+    borderRadius: 9999,
+    background: "#FFFFFF",
+    boxShadow: "0 1px 2px rgba(0,0,0,0.18)",
+    pointerEvents: "none",
+    flexShrink: 0,
+  };
+}
+
+export function inputShellStyle(css: CSSProperties, node: DesignNode): CSSProperties {
+  const state = inputStateOf(node);
+  const borderColor =
+    state === "error"
+      ? "#DC2626"
+      : state === "focus"
+        ? (node.style.accent || "#4B57DB")
+        : (css.borderColor ?? "#D4D4D8");
+  const stateShadow =
+    state === "error"
+      ? (css.boxShadow ?? "0 0 0 2px rgba(220,38,38,0.16)")
+      : state === "focus"
+        ? (css.boxShadow ?? "0 0 0 2px rgba(75,87,219,0.2)")
+        : css.boxShadow;
+
+  return {
+    ...css,
+    display: "flex",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: css.gap ?? 8,
+    minHeight: css.minHeight ?? (css.height == null ? 40 : undefined),
+    paddingTop: css.paddingTop ?? 8,
+    paddingBottom: css.paddingBottom ?? 8,
+    paddingLeft: css.paddingLeft ?? 12,
+    paddingRight: css.paddingRight ?? 12,
+    background: css.background ?? "#FFFFFF",
+    borderWidth: css.borderWidth ?? 1,
+    borderStyle: css.borderStyle ?? "solid",
+    borderColor,
+    borderRadius: css.borderRadius ?? 6,
+    fontSize: css.fontSize ?? 14,
+    lineHeight: css.lineHeight ?? 1.4,
+    boxSizing: "border-box",
+    ...(stateShadow ? { boxShadow: stateShadow } : {}),
+    ...(state === "disabled" ? { opacity: 0.55 } : {}),
+  };
+}
+
+export function inputTextSpanStyle(isPlaceholder: boolean): CSSProperties {
+  return {
+    flex: 1,
+    minWidth: 0,
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+    whiteSpace: "nowrap",
+    color: "inherit",
+    opacity: isPlaceholder ? 0.55 : 1,
+  };
+}
+
+export function svgWrapperStyle(css: CSSProperties): CSSProperties {
+  return {
+    ...css,
+    display: css.display ?? "block",
+    lineHeight: 0,
+    boxSizing: "border-box",
+  };
+}
+

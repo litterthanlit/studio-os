@@ -247,6 +247,77 @@ const mobileShell: DesignNode = {
   ],
 };
 
+/** IR v7 primitives (icon, input, constrained svg) and multi-layer/inset shadows (G-17). */
+const irV7AppWidgets: DesignNode = {
+  id: "v7-widgets",
+  type: "frame",
+  name: "IR v7 Widgets",
+  style: {
+    display: "flex",
+    flexDirection: "column",
+    gap: 16,
+    padding: pad(24),
+    background: "#FAFAF8",
+    width: 480,
+  },
+  children: [
+    {
+      id: "v7-header",
+      type: "frame",
+      name: "Header",
+      style: { display: "flex", flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12 },
+      children: [
+        {
+          id: "v7-title-row",
+          type: "frame",
+          name: "Title Row",
+          style: { display: "flex", flexDirection: "row", alignItems: "center", gap: 8 },
+          children: [
+            { id: "v7-icon-trend", type: "icon", name: "Trend Icon", style: { width: 20, height: 20, foreground: "#4B57DB" }, content: { iconName: "trending-up", strokeWidth: 1.75, label: "Trend" } },
+            { id: "v7-heading", type: "text", name: "Heading", style: { fontFamily: "Inter", fontSize: 18, fontWeight: 600, foreground: "#1A1A1A" }, content: { text: "Revenue overview" } },
+          ],
+        },
+        { id: "v7-toggle", type: "input", name: "Live toggle", style: { accent: "#4B57DB" }, content: { inputType: "toggle", checked: true } },
+      ],
+    },
+    { id: "v7-search", type: "input", name: "Search", style: { width: "fill", height: 40, fontFamily: "Inter", foreground: "#1A1A1A", background: "#FFFFFF" }, content: { inputType: "search", placeholder: "Filter metrics...", inputState: "focus" } },
+    { id: "v7-select", type: "input", name: "Period", style: { width: "fill", height: 40, fontFamily: "Inter", foreground: "#1A1A1A", background: "#FFFFFF" }, content: { inputType: "select", value: "Last 30 days" } },
+    {
+      id: "v7-chart-card",
+      type: "frame",
+      name: "Chart Card",
+      style: {
+        display: "flex",
+        flexDirection: "column",
+        gap: 12,
+        padding: pad(16),
+        background: "#FFFFFF",
+        borderRadius: 8,
+        borderWidth: 1,
+        borderColor: "#E5E5E0",
+        shadow: "0 1px 2px rgba(0, 0, 0, 0.06), 0 6px 16px rgba(0, 0, 0, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.8)",
+      },
+      children: [
+        { id: "v7-chart-label", type: "text", name: "Chart Label", style: { fontFamily: "Inter", fontSize: 13, foreground: "#6B6B6B" }, content: { text: "Weekly active seats" } },
+        {
+          id: "v7-sparkline",
+          type: "svg",
+          name: "Sparkline",
+          style: { width: 400, height: 64, foreground: "#4B57DB" },
+          content: {
+            svgViewBox: "0 0 400 64",
+            svgElements: [
+              { tag: "line", attrs: { x1: 0, y1: 60, x2: 400, y2: 60, stroke: "#E5E5E0", "stroke-width": 1 } },
+              { tag: "polyline", attrs: { points: "4,52 80,44 160,48 240,26 320,30 396,10", stroke: "#4B57DB", "stroke-width": 2.5, fill: "none", "stroke-linecap": "round", "stroke-linejoin": "round" } },
+              { tag: "circle", attrs: { cx: 396, cy: 10, r: 4, fill: "#4B57DB" } },
+            ],
+          },
+        },
+      ],
+    },
+  ],
+};
+
 const FIXTURES: { name: string; tree: DesignNode; width: number; breakpoint?: Breakpoint }[] = [
   { name: "editorial hero", tree: editorialHero, width: 1440 },
   { name: "app dashboard", tree: appDashboard, width: 1440 },
@@ -256,6 +327,7 @@ const FIXTURES: { name: string; tree: DesignNode; width: number; breakpoint?: Br
   // The canvas shows a mobile artboard as the tree with its mobile overrides merged in.
   { name: "image article, mobile", tree: imageMobile, width: 375, breakpoint: "mobile" },
   { name: "mobile shell with a growing body", tree: mobileShell, width: 375 },
+  { name: "IR v7 widgets (icon, input, svg, multi-layer shadows)", tree: irV7AppWidgets, width: 480 },
 ];
 
 /** The canvas renderer's markup for a tree, in the same page shell the renderer uses. */

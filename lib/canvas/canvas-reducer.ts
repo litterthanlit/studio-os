@@ -7,7 +7,7 @@
 
 import { artboardBreakpoint } from "./responsive-tree";
 import type { PageNode, Breakpoint } from "./compose";
-import type { DesignNode, DesignNodeStyle } from "./design-node";
+import type { DesignNode, DesignNodeContent, DesignNodeStyle } from "./design-node";
 import {
   findDesignNodeById,
   findDesignNodeParent,
@@ -86,7 +86,14 @@ export type CanvasAction =
   | { type: "REORDER_ITEM"; itemId: string; newZIndex: number }
 
   // Artboard node editing
-  | { type: "UPDATE_NODE"; itemId: string; nodeId: string; changes: Partial<PageNode> }
+  | {
+      type: "UPDATE_NODE";
+      itemId: string;
+      nodeId: string;
+      changes: Partial<PageNode> | Partial<DesignNode>;
+      /** Content fields to merge into the same node on same-siteId artboards (only these fields). */
+      siteContentPatch?: Partial<DesignNodeContent>;
+    }
   | { type: "UPDATE_NODE_STYLE"; itemId: string; nodeId: string; style: Partial<DesignNodeStyle>; source?: "user" | "generated" }
   | { type: "UPDATE_NODE_STYLE_BATCH"; itemId: string; nodeIds: string[]; style: Partial<DesignNodeStyle>; source?: "user" | "generated" }
   | { type: "UPDATE_TEXT_CONTENT_SITE"; itemId: string; nodeId: string; text: string }
@@ -1179,7 +1186,7 @@ export function canvasReducer(
     // ── Artboard Node Editing ─────────────────────────────────────────────
 
     case "UPDATE_NODE": {
-      return updateItemTree(state, action.itemId, (tree) =>
+      const updated = updateItemTree(state, action.itemId, (tree) =>
         updateNodeInTree(tree, action.nodeId, (node) => ({
           ...node,
           ...action.changes,
@@ -1187,6 +1194,25 @@ export function canvasReducer(
           type: node.type,
         }) as typeof node)
       );
+      const sitePatch = action.siteContentPatch;
+      if (!sitePatch) return updated;
+      const source = state.items.find((item) => item.id === action.itemId);
+      if (source?.kind !== "artboard" || !source.siteId) return updated;
+      return {
+        ...updated,
+        items: updated.items.map((item) => {
+          if (item.kind !== "artboard" || item.id === source.id || item.siteId !== source.siteId) {
+            return item;
+          }
+          const tree = getNodeTree(item);
+          if (!tree) return item;
+          const nextTree = updateNodeInTree(tree, action.nodeId, (node) => ({
+            ...node,
+            content: { ...node.content, ...sitePatch },
+          }));
+          return nextTree === tree ? item : withUpdatedTree(item, nextTree);
+        }),
+      };
     }
 
     case "UPDATE_NODE_STYLE": {

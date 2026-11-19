@@ -151,7 +151,34 @@ async function main() {
     assert.equal(sonnetReq.max_tokens, 50);
     assert.equal(sonnetReq.output_config, undefined);
     assert.equal(sonnet.choices[0]!.finish_reason, "length");
-    console.log("[proof] 2. request: system, cache breakpoint, url + base64 images, no response_format; Haiku: low effort, 4096 floor, no temperature; Sonnet 4.6 keeps temperature");
+
+    // Structured JSON schema translates to Anthropic output_config.format (preserving Haiku effort).
+    const testSchema = {
+      type: "object",
+      additionalProperties: false,
+      required: ["ok"],
+      properties: { ok: { type: "boolean" } },
+    };
+    await router.tracedCompletion("proof.haiku-schema", {
+      model: router.modelFor("classify"),
+      max_tokens: 300,
+      response_format: { type: "json_schema", json_schema: { name: "test", strict: true, schema: testSchema } },
+      messages: [{ role: "user", content: "hi" }],
+    });
+    assert.deepEqual(received.at(-1)!.body.output_config, {
+      effort: "low",
+      format: { type: "json_schema", schema: testSchema },
+    });
+    await router.tracedCompletion("proof.sonnet-schema", {
+      model: router.modelFor("generate"),
+      max_tokens: 300,
+      response_format: { type: "json_schema", json_schema: { name: "test", strict: true, schema: testSchema } },
+      messages: [{ role: "user", content: "hi" }],
+    });
+    assert.deepEqual(received.at(-1)!.body.output_config, {
+      format: { type: "json_schema", schema: testSchema },
+    });
+    console.log("[proof] 2. request: system, cache breakpoint, url + base64 images, json_object dropped, json_schema → output_config.format; Haiku: low effort, 4096 floor, no temperature; Sonnet 4.6 keeps temperature");
     console.log("[proof] 3. response: text only, stop reasons mapped, usage 100+900 cached → telemetry 1000 input / 900 cached");
 
     // 4. Streaming

@@ -56,6 +56,9 @@ import { isBuiltinMasterId } from "@/lib/canvas/component-builtins";
 import { isDesignNodeTree, BREAKPOINT_WIDTHS } from "@/lib/canvas/compose";
 import { useBatchUpdate } from "@/app/canvas-v1/hooks/useBatchUpdate";
 import { normalizeLegacyEffects } from "@/lib/canvas/design-effects";
+import { listIconNames, resolveIconName } from "@/lib/canvas/icon-registry";
+import { sanitizeSvgViewBox } from "@/lib/canvas/safe-svg";
+import type { DesignInputState, DesignInputType } from "@/lib/canvas/design-node";
 import {
   compareProperty,
   compareSizeProperties,
@@ -136,6 +139,62 @@ function useDebouncedHistoryBurst(
   return { begin, flush };
 }
 
+/**
+ * Text input that keeps a local draft while typing and commits a normalized
+ * value on blur or Enter. `normalize` returns the stored value to revert a bad
+ * draft. `commitsImmediately` gets the change's InputEvent.inputType so a
+ * datalist pick (undefined / "insertReplacementText") can commit from onChange.
+ */
+function DraftCommitTextInput({
+  value,
+  normalize,
+  onCommit,
+  commitsImmediately,
+  ...props
+}: Omit<React.InputHTMLAttributes<HTMLInputElement>, "value" | "onChange" | "onBlur" | "onKeyDown"> & {
+  value: string;
+  normalize: (raw: string) => string;
+  onCommit: (next: string) => void;
+  commitsImmediately?: (raw: string, inputType: string | undefined) => boolean;
+}) {
+  const [draft, setDraft] = React.useState(value);
+  const [syncedValue, setSyncedValue] = React.useState(value);
+  if (syncedValue !== value) {
+    setSyncedValue(value);
+    setDraft(value);
+  }
+
+  function commit(raw: string) {
+    const next = normalize(raw);
+    setDraft(next);
+    if (next !== value) onCommit(next);
+  }
+
+  return (
+    <InspectorTextInput
+      {...props}
+      value={draft}
+      onChange={(e) => {
+        const raw = e.target.value;
+        const inputType = (e.nativeEvent as InputEvent).inputType as string | undefined;
+        if (commitsImmediately?.(raw, inputType)) commit(raw);
+        else setDraft(raw);
+      }}
+      onBlur={(e) => commit(e.target.value)}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") commit(e.currentTarget.value);
+      }}
+    />
+  );
+}
+
+const ICON_NAME_SET = new Set(listIconNames());
+
+/** A datalist pick fires onChange without a typing inputType. */
+function isDatalistPick(inputType: string | undefined): boolean {
+  return inputType === undefined || inputType === "insertReplacementText";
+}
+
 // ── Inherited typography resolver ────────────────────────────────────────────
 
 type ResolvedTypography = {
@@ -197,6 +256,12 @@ function classifyDesignNode(node: DesignNode) {
       return { showSize: true, showLayout: false, showSpacing: false, showTypography: true, showFill: true, showAppearance: true };
     case "divider":
       return { showSize: false, showLayout: false, showSpacing: false, showTypography: false, showFill: false, showAppearance: true };
+    case "icon":
+      return { showSize: true, showLayout: false, showSpacing: false, showTypography: false, showFill: true, showAppearance: true };
+    case "input":
+      return { showSize: true, showLayout: false, showSpacing: true, showTypography: true, showFill: true, showAppearance: true };
+    case "svg":
+      return { showSize: true, showLayout: false, showSpacing: false, showTypography: false, showFill: true, showAppearance: true };
     default:
       return { showSize: false, showLayout: false, showSpacing: false, showTypography: false, showFill: false, showAppearance: true };
   }
@@ -635,6 +700,30 @@ export function DesignNodeInspector({
     history.flush();
     dispatch({ type: "PUSH_HISTORY", description });
     batchUpdate.updateStyle(patch);
+  }
+
+  /**
+   * Content edits for icon/input/svg nodes. Only the edited fields mirror to same-site artboards.
+   * `burst` groups a typing/stepping run into one undo step (flush on blur).
+   */
+  function updateContent(
+    patch: NonNullable<DesignNode["content"]>,
+    description: string,
+    burst = false
+  ) {
+    if (burst) {
+      history.begin(description);
+    } else {
+      history.flush();
+      dispatch({ type: "PUSH_HISTORY", description });
+    }
+    dispatch({
+      type: "UPDATE_NODE",
+      itemId: artboard.id,
+      nodeId: primaryNode.id,
+      changes: { content: { ...primaryNode.content, ...patch } },
+      siteContentPatch: patch,
+    });
   }
 
   function updatePadding(side: "top" | "right" | "bottom" | "left", value: number | undefined) {
@@ -2409,6 +2498,137 @@ export function DesignNodeInspector({
             </div>
           </div>
         </InspectorDrawerSection>
+        </InspectorSectionCluster>
+      )}
+
+      {/* ── IR v7 PRIMITIVES: ICON / INPUT / SVG ─────────────────────────── */}
+      {!isMultiSelect && primaryNode.type === "icon" && (
+        <InspectorSectionCluster ariaLabel="Icon">
+          <InspectorDrawerSection title="Icon">
+            <div className="px-4 space-y-2 pb-3">
+              <InspectorFieldRow label="Name">
+                <DraftCommitTextInput
+                  key={primaryNode.id}
+                  list="studio-os-lucide-icons"
+                  value={primaryNode.content?.iconName ?? primaryNode.content?.icon ?? "circle"}
+                  normalize={(raw) =>
+                    resolveIconName(raw) ??
+                    (primaryNode.content?.iconName ?? primaryNode.content?.icon ?? "circle")
+                  }
+                  commitsImmediately={(raw, inputType) => isDatalistPick(inputType) && ICON_NAME_SET.has(raw)}
+                  onCommit={(iconName) => updateContent({ iconName }, "Changed icon")}
+                />
+                <datalist id="studio-os-lucide-icons">
+                  {listIconNames().map((name) => (
+                    <option key={name} value={name} />
+                  ))}
+                </datalist>
+              </InspectorFieldRow>
+              <InspectorFieldRow label="Stroke">
+                <InspectorNumberInput
+                  className="w-16"
+                  step={0.25}
+                  min={0.75}
+                  max={4}
+                  value={primaryNode.content?.strokeWidth ?? 1.75}
+                  onChange={(e) => {
+                    const sw = Math.min(4, Math.max(0.75, Number(e.target.value) || 1.75));
+                    updateContent({ strokeWidth: sw }, "Changed icon stroke", true);
+                  }}
+                  onBlur={() => history.flush()}
+                />
+              </InspectorFieldRow>
+            </div>
+          </InspectorDrawerSection>
+        </InspectorSectionCluster>
+      )}
+
+      {!isMultiSelect && primaryNode.type === "input" && (
+        <InspectorSectionCluster ariaLabel="Input">
+          <InspectorDrawerSection title="Input">
+            <div className="px-4 space-y-2 pb-3">
+              <InspectorFieldRow label="Type">
+                <InspectorSelect
+                  value={primaryNode.content?.inputType ?? "text"}
+                  onChange={(e) =>
+                    updateContent({ inputType: e.target.value as DesignInputType }, "Changed input type")
+                  }
+                >
+                  <option value="text">Text</option>
+                  <option value="search">Search</option>
+                  <option value="email">Email</option>
+                  <option value="password">Password</option>
+                  <option value="select">Select</option>
+                  <option value="toggle">Toggle</option>
+                </InspectorSelect>
+              </InspectorFieldRow>
+              <InspectorFieldRow label="State">
+                <InspectorSelect
+                  value={primaryNode.content?.inputState ?? "default"}
+                  onChange={(e) =>
+                    updateContent({ inputState: e.target.value as DesignInputState }, "Changed input state")
+                  }
+                >
+                  <option value="default">Default</option>
+                  <option value="focus">Focus</option>
+                  <option value="error">Error</option>
+                  <option value="disabled">Disabled</option>
+                </InspectorSelect>
+              </InspectorFieldRow>
+              {(primaryNode.content?.inputType ?? "text") === "toggle" ? (
+                <InspectorFieldRow label="Checked">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(primaryNode.content?.checked)}
+                    onChange={(e) => updateContent({ checked: e.target.checked }, "Toggled input")}
+                  />
+                </InspectorFieldRow>
+              ) : (
+                <>
+                  <InspectorFieldRow label="Placeholder">
+                    <InspectorTextInput
+                      value={primaryNode.content?.placeholder ?? ""}
+                      onChange={(e) =>
+                        updateContent({ placeholder: e.target.value }, "Edited input placeholder", true)
+                      }
+                      onBlur={() => history.flush()}
+                    />
+                  </InspectorFieldRow>
+                  <InspectorFieldRow label="Value">
+                    <InspectorTextInput
+                      value={primaryNode.content?.value ?? ""}
+                      onChange={(e) =>
+                        updateContent({ value: e.target.value }, "Edited input value", true)
+                      }
+                      onBlur={() => history.flush()}
+                    />
+                  </InspectorFieldRow>
+                </>
+              )}
+            </div>
+          </InspectorDrawerSection>
+        </InspectorSectionCluster>
+      )}
+
+      {!isMultiSelect && primaryNode.type === "svg" && (
+        <InspectorSectionCluster ariaLabel="Vector">
+          <InspectorDrawerSection title="Vector">
+            <div className="px-4 space-y-2 pb-3">
+              <InspectorFieldRow label="ViewBox">
+                <DraftCommitTextInput
+                  key={primaryNode.id}
+                  value={primaryNode.content?.svgViewBox ?? "0 0 24 24"}
+                  normalize={(raw) => sanitizeSvgViewBox(raw, primaryNode.content?.svgViewBox ?? "0 0 24 24")}
+                  onCommit={(svgViewBox) => updateContent({ svgViewBox }, "Changed viewBox")}
+                />
+              </InspectorFieldRow>
+              <InspectorFieldRow label="Shapes">
+                <span className="text-[11px] text-[#6B6B6B]">
+                  {primaryNode.content?.svgElements?.length ?? 0} primitives
+                </span>
+              </InspectorFieldRow>
+            </div>
+          </InspectorDrawerSection>
         </InspectorSectionCluster>
       )}
 

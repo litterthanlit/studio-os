@@ -33,6 +33,7 @@ Live check (signed-in project with `convexProjectId`):
 ```bash
 npm run proof:canvas-merge
 npm run proof:node-merge
+npm run proof:undo-own-ops
 ```
 
 Live check for unsaved edits:
@@ -49,6 +50,13 @@ Live check for editing one artboard together:
 2. Expected: both changes show, no toast. After about 8 seconds the Convex `revision` increases once more and holds both.
 3. Repeat, with the agent patching the colour of the same node whose colour you just changed. Expected: the agent's colour shows, a toast says 1 of your changes was replaced, and any other change you made in that artboard is still there.
 4. Reload the page after each case. Expected: nothing changes.
+
+Live check for undo, selection and gestures beside an agent:
+
+1. Change a headline's text. Send an agent `patch_node` to another node in the same artboard. Press Cmd+Z. Expected: the headline goes back, the agent's change stays. Press Cmd+Shift+Z. Expected: the headline change returns, the agent's change stays.
+2. Select a node and zoom in on it. Send an agent write that adds an artboard. Expected: the selection and the camera do not move.
+3. Press and hold on an artboard and start dragging it. While holding, send an agent write. Expected: nothing changes while you hold. On release, the artboard is where you dropped it and the agent's change appears.
+4. Open a variant comparison on an artboard. Send an agent write to another artboard. Expected: the comparison stays open.
 
 ## Canvas save throttle (Convex usage)
 
@@ -110,7 +118,7 @@ Live check (signed-in project with `convexProjectId`, editor tab open):
 1. Note Convex `canvasDocuments.revision` N for the open project.
 2. Agent write: `POST /api/agent/canvas` `{ action: "write", operations: [...], expectedRevision: N }`.
 3. Same row: `revision` is N+1, `lastWriter` is `"agent"`, `lastAgentRevision` is N+1. Editor chrome shows **Agent updated canvas** with that revision (auto-apply or toast). No Connect Cursor / paste-token step required.
-4. Human undo: after the agent revision is applied, Cmd+Z must **not** restore pre-agent items onto Convex. History is reset on `APPLY_REMOTE_STATE`. If an agent revision is **ahead** of the editor’s applied revision, undo/save is blocked: toast **Agent updated canvas** + Reload (same Track 1 conflict rule; no last-write-wins).
+4. Human undo: after the agent revision is applied, Cmd+Z must **not** restore pre-agent items onto Convex. On `APPLY_REMOTE_STATE` the undo history is rebased onto the remote change (`rebaseHistoryStack`), so every undo step still contains the agent's work; it is reset only when no saved base is known. If an agent revision is **ahead** of the editor’s applied revision, undo/save is blocked: toast **Agent updated canvas** + Reload (same Track 1 conflict rule; no last-write-wins).
 5. Agent writes still send `expectedRevision`; mismatch returns 409 `CANVAS_REVISION_CONFLICT`.
 
 Chrome preview (dev only, no Convex required): open `/canvas?project=starter-canvas&agentPresence=1` for the presence chip, or `agentPresence=conflict` for the agent toast. Live authorship still comes from `loadCanvas`.

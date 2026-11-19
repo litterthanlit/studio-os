@@ -56,3 +56,11 @@ In accordance with `docs/VERIFY.md` rule 4, the editor never last-write-wins ove
 - **No storage or server changes.** Canvas state remains stored as a single `canvasDocuments` row per project, and server-side agent rebasing (`lib/agent/canvas-write-rebase.ts`) is unchanged. Normalised per-node storage belongs to master plan task 3.2.
 - **No multi-designer real-time collaboration.** Conflict resolution assumes one designer in the editor and an agent writing to Convex, not simultaneous human-to-human co-editing across multiple browser sessions.
 - **No backup-restore UI and no change to the 8-second save debounce.**
+
+## Undo, view and gestures
+
+Undo history survives across agent writes. Rather than throwing away the designer's entire undo stack whenever an agent revision arrives, the editor rebases every snapshot in the stack onto the remote change (`rebaseHistoryStack`). Each Cmd+Z / Cmd+Shift+Z step takes back or reapplies only one of the designer's own edits while leaving everything the agent added or changed in place, and undo never brings back an item the agent deleted. When no saved base is known, undo resets as before.
+
+The designer's local view stays put when an agent write lands. Camera pan and zoom, prompt panel chrome (`isOpen`, `splitRatio`), and selection are preserved on top of the applied state (`keepLocalViewState`), with `sanitizeSelection` dropping only references to items or nodes that no longer exist. An open variant comparison stays open when the agent left that artboard untouched and closes only if the agent changed or removed it.
+
+Remote changes never land in the middle of a pointer gesture. A lightweight gesture hold (`createGestureHold`) tracks active pointer drags, resizes, and marquees and defers incoming remote applies until pointer release (with a quiet timeout and `buttons === 0` fallback for missed releases), then applies and merges the remote change after the gesture finishes.

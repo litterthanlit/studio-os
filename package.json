@@ -71,6 +71,7 @@
     "proof:media-fallback": "npx tsx scripts/media-fallback-proof.ts",
     "proof:prompt-only-directives": "npx tsx scripts/prompt-only-directives-proof.ts",
     "proof:render-parity": "npx tsx scripts/render-parity-proof.ts",
+    "proof:flex-grow": "npx tsx scripts/flex-grow-proof.ts",
     "proof:verify-checks": "npx tsx scripts/verify-checks-proof.ts",
     "proof:judge-contract": "npx tsx scripts/judge-contract-proof.ts",
     "judge:agreement": "npx tsx scripts/judge-agreement.ts",

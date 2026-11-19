@@ -15,6 +15,7 @@ import {
   TEXT_SUBTEXT_STYLE,
   buttonLabel,
   buttonReset,
+  childWrapperStyle,
   dividerRuleStyle,
   textBlockStyle,
   withoutBorder,
@@ -695,7 +696,7 @@ function RenderDesignNode({ node, selectedNodeId, selectedNodeIds, editingNodeId
 
   const renderChildren = (hasCover: boolean) =>
     node.children?.map((child) => {
-      const wrapper = hasCover ? { position: "relative" as const, zIndex: 1 } : {};
+      const wrapper = childWrapperStyle(node, child, hasCover);
       return (
         <div key={child.id} style={wrapper}>
           <RenderDesignNode
@@ -747,7 +748,7 @@ function RenderDesignNode({ node, selectedNodeId, selectedNodeIds, editingNodeId
             const children = node.children ?? [];
             const elements: React.ReactNode[] = [];
             children.forEach((child, index) => {
-              const wrapper = hasCover ? { position: "relative" as const, zIndex: 1 } : {};
+              const wrapper = childWrapperStyle(node, child, hasCover);
               elements.push(
                 <V6InsertionBar
                   key={`insert-${index}`}

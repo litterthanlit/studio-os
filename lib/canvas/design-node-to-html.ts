@@ -16,6 +16,7 @@ import {
   TEXT_SUBTEXT_STYLE,
   buttonLabel,
   buttonReset,
+  childWrapperStyle,
   dividerRuleStyle,
   textBlockStyle,
   withoutBorder,
@@ -249,10 +250,10 @@ function renderNode(
       // Every child sits in its own block wrapper, as on the canvas (ComposeDocumentViewV6):
       // the wrapper is the flex/grid item, so exported layout matches what the designer saw.
       // Over a cover image the wrapper also lifts the child above it.
-      const childWrapper = hasCover
-        ? `<div style="${styleAttrValue({ position: "relative", zIndex: 1 })}">`
-        : "<div>";
+      // A growing child's wrapper grows with it: see childWrapperStyle.
       for (const child of node.children ?? []) {
+        const wrapperStyle = serializeInlineStyle(childWrapperStyle(node, child, hasCover));
+        const childWrapper = wrapperStyle ? `<div style="${escapeHtml(wrapperStyle)}">` : "<div>";
         lines.push(`${indent(depth + 1)}${childWrapper}`);
         lines.push(renderNode(child, depth + 2, false, ctx));
         lines.push(`${indent(depth + 1)}</div>`);

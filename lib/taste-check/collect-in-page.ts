@@ -153,6 +153,7 @@ export function collectPageFacts(
 
   const elements: PageElement[] = [];
   const elementByDom = new Map<Element, PageElement>();
+  const rectByDom = new Map<Element, DOMRect>();
   let truncated = false;
 
   const visit = (el: Element): void => {
@@ -224,6 +225,7 @@ export function collectPageFacts(
 
       elements.push(item);
       elementByDom.set(el, item);
+      rectByDom.set(el, rect);
     }
 
     const children = el.children;
@@ -281,7 +283,8 @@ export function collectPageFacts(
 
   for (const secEl of sectionEls) {
     const secInfo = elementByDom.get(secEl);
-    if (!secInfo) continue;
+    const secRect = rectByDom.get(secEl);
+    if (!secInfo || !secRect) continue;
 
     let minContentTop = Number.POSITIVE_INFINITY;
     let maxContentBottom = Number.NEGATIVE_INFINITY;
@@ -292,12 +295,11 @@ export function collectPageFacts(
       for (let i = 0; i < children.length; i++) {
         const child = children[i]!;
         const info = elementByDom.get(child);
-        if (info && (info.textLength > 0 || info.isImage)) {
+        const childRect = rectByDom.get(child);
+        if (info && childRect && (info.textLength > 0 || info.isImage)) {
           hasContent = true;
-          const top = info.box.y;
-          const bottom = info.box.y + info.box.height;
-          if (top < minContentTop) minContentTop = top;
-          if (bottom > maxContentBottom) maxContentBottom = bottom;
+          if (childRect.top < minContentTop) minContentTop = childRect.top;
+          if (childRect.bottom > maxContentBottom) maxContentBottom = childRect.bottom;
         }
         scanContent(child);
       }
@@ -309,8 +311,8 @@ export function collectPageFacts(
     const secEntry: PageSection = {
       key: secInfo.key,
       box: secInfo.box,
-      spaceAbove: round2(minContentTop - secInfo.box.y),
-      spaceBelow: round2(secInfo.box.y + secInfo.box.height - maxContentBottom),
+      spaceAbove: Math.round(minContentTop - secRect.top),
+      spaceBelow: Math.round(secRect.bottom - maxContentBottom),
     };
     if (secInfo.nodeId !== undefined) secEntry.nodeId = secInfo.nodeId;
     sections.push(secEntry);

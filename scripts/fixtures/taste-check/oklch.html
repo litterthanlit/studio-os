@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>OKLCH Colours</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; background: oklch(0.9845 0.0026 106.45); color: oklch(0.2178 0 0); font-family: "Arial", sans-serif; }
+    .page { background: oklch(0.9845 0.0026 106.45); }
+    .band { padding: 80px 48px; }
+    h1 { margin: 0 0 16px; font-family: "Georgia", serif; font-size: 40px; color: oklch(0.2178 0 0); }
+    h2 { margin: 0 0 16px; font-family: "Georgia", serif; font-size: 32px; color: oklch(0.2178 0 0); }
+    p { margin: 0; font-family: "Arial", sans-serif; font-size: 16px; line-height: 1.5; color: oklch(0.2178 0 0); }
+    .card { width: 340px; margin-top: 16px; padding: 24px; border-radius: 8px; background: color-mix(in oklch, oklch(1 0 0) 99%, oklch(0.9845 0.0026 106.45)); border: 1px solid oklch(0.2178 0 0); }
+    .cta { margin-top: 20px; padding: 12px 24px; border: none; border-radius: 6px; background: color-mix(in oklch, oklch(0.5267 0.1993 273.42) 100%, oklch(1 0 0)); color: oklch(1 0 0); font-family: "Arial", sans-serif; font-size: 14px; }
+  </style>
+</head>
+<body>
+  <div id="root" class="page">
+    <main>
+      <section class="band">
+        <h1>OKLCH palette check</h1>
+        <p>All surfaces and text use oklch() and color-mix() equivalents of the project palette.</p>
+        <button type="button" class="cta">Accent button</button>
+      </section>
+      <section class="band">
+        <h2>Surface card</h2>
+        <div class="card">
+          <p>Computed styles in oklch and color-mix must be decoded through the canvas converter.</p>
+        </div>
+      </section>
+    </main>
+  </div>
+</body>
+</html>

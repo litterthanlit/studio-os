@@ -88,7 +88,8 @@
     "proof:benchmark-v2": "npx tsx scripts/benchmark-v2-proof.ts",
     "proof:eval-queue": "npx tsx scripts/eval-queue-proof.ts",
     "proof:ir-v7-primitives": "npx tsx scripts/ir-v7-primitives-proof.ts",
-    "proof:responsive-canvas": "npx tsx scripts/responsive-canvas-proof.ts"
+    "proof:responsive-canvas": "npx tsx scripts/responsive-canvas-proof.ts",
+    "proof:taste-check": "npx tsx scripts/taste-check-proof.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.78.0",

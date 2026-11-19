@@ -166,6 +166,18 @@ jq -n --arg html "$(cat scripts/fixtures/html-import/subset/a-hero.html)" --arg 
 
 Expected: `"ok": true`, `"fidelity": "exact"`, 0 losses, `boxAgreement` 1, in under about 10 s (a cold start downloads Chromium first).
 
+## Taste check (plan 031)
+
+`POST /api/agent/check-taste` (MCP `check_taste`) checks a static HTML page (with inline CSS; scripts do not run) or a canvas DesignNode artboard against the project's stored taste profile (`lib/taste-check`). No model call, no canvas write, no numeric grade: returns a deterministic verdict (`on-taste`, `close`, or `off-taste`), one factual reading per area (`palette`, `typography`, `spacing`, `shape`), issues ordered by impact on the page with affected elements and fixes (`css` for HTML, `patch_node` for artboards), artboard structure findings, and responsive horizontal-overflow checks. Call with `targetsOnly: true` to inspect targets before designing, or pass `previousIssueIds` on follow-up calls to see `resolved`, `remaining`, and `added` issues. The submitted HTML is never stored, echoed, or logged.
+
+```bash
+npm run proof:taste-check                                  # Part A (pure rules) + Part B (Chromium fixtures, fix loop, artboards, lockdown)
+STUDIO_OS_DISABLE_SCREENSHOT=true npm run proof:taste-check # CI mode: runs all Part A rule cases and prints one SKIP line for Part B
+```
+
+- **Part A (no browser, runs in CI):** verifies target derivation, all four dimension rules and exact shares, chroma-aware palette fix colors, `@font-face` load failures, section padding and shape/shadow rules, verdict and structure composition, issue ordering and 25-issue cap, artboard `patch_node` fixes, no-grade invariants, determinism, and `compared` diffs.
+- **Part B (headless Chromium):** verifies the in-page DOM/style collector (including `oklch()`/`color-mix()`, backdrops, nested sections, broken `@font-face`, responsive overflow, and selector uniqueness), refusals (empty script-only pages, Tailwind CDN, meta refresh, invalid/missing selectors), end-to-end fix loops for HTML and DesignNode artboards, editorial card-grid structure checks, determinism, per-check timing (< 10 s), and `lockDownPage` prerender blocking.
+
 ## CI
 
 `.github/workflows/ci.yml` runs on every pull request and on pushes to `main`:

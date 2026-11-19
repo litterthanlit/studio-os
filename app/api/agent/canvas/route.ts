@@ -14,10 +14,13 @@ import {
 } from "@/lib/agent/canvas-agent-ops";
 import {
   agentLoadCanvas,
+  agentLoadCanvasSnapshot,
   agentSaveCanvas,
+  rememberRevision,
 } from "@/lib/agent/convex-agent-client";
 import type { DesignSystemTokens } from "@/lib/canvas/generate-system";
 import { normalizeRemoteCanvasState } from "@/lib/canvas/canvas-convex-sync";
+import { describeDesignChanges, diffCanvasDesign } from "@/lib/canvas/design-changes";
 import type { TasteProfile } from "@/types/taste-profile";
 import { agentRateLimitSubject } from "@/lib/agent/agent-rate-limit";
 import { API_LIMITS, readGuardedJson } from "@/lib/security/api-guard";
@@ -29,6 +32,7 @@ import { API_LIMITS, readGuardedJson } from "@/lib/security/api-guard";
  * Node: { action: "get_node", projectId, itemId, nodeId }
  * Code: { action: "get_code", projectId, itemId }
  * Write: { action: "write", projectId, operations, expectedRevision? }
+ * Changes: { action: "changes", projectId, sinceRevision }
  *
  * Writes apply via `applyCanvasDocumentWrite` then `agentSaveCanvas`, which
  * hits the same Convex `persistCanvasState` / revision counter as the editor.
@@ -40,12 +44,13 @@ export async function POST(req: NextRequest) {
   }
 
   const guarded = await readGuardedJson<{
-    action: "get" | "get_node" | "get_code" | "write";
+    action: "get" | "get_node" | "get_code" | "write" | "changes";
     projectId: string;
     itemId?: string;
     nodeId?: string;
     operations?: CanvasAgentOperation[];
     expectedRevision?: number;
+    sinceRevision?: number;
     tasteProfile?: TasteProfile | null;
     designTokens?: DesignSystemTokens | null;
   }>(req, {
@@ -67,6 +72,7 @@ export async function POST(req: NextRequest) {
     nodeId,
     operations,
     expectedRevision,
+    sinceRevision,
     tasteProfile,
     designTokens,
   } = guarded.body;
@@ -96,6 +102,8 @@ export async function POST(req: NextRequest) {
       const canvasState = doc?.state
         ? normalizeRemoteCanvasState(doc.state)
         : normalizeRemoteCanvasState(null);
+
+      await rememberRevision(convexAuth, auth.projectId!, doc?.revision);
 
       // Taste + tokens: request body, else the project's stored design state, else defaults.
       return NextResponse.json({
@@ -211,5 +219,49 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  return NextResponse.json({ error: "action must be get, get_node, get_code, or write" }, { status: 400 });
+  if (action === "changes") {
+    if (typeof sinceRevision !== "number" || !Number.isInteger(sinceRevision) || sinceRevision < 0) {
+      return NextResponse.json({ error: "sinceRevision must be a revision number" }, { status: 400 });
+    }
+    try {
+      const [doc, snapshot] = await Promise.all([
+        agentLoadCanvas(convexAuth, auth.projectId!),
+        agentLoadCanvasSnapshot(convexAuth, auth.projectId!, sinceRevision),
+      ]);
+      const revision = doc?.revision ?? null;
+      // The revision returned here is always a valid sinceRevision for the next call.
+      await rememberRevision(convexAuth, auth.projectId!, revision);
+      if (revision === null || revision <= sinceRevision) {
+        return NextResponse.json({ projectId, revision, sinceRevision, baseRevision: sinceRevision, exact: true, changes: [], text: "No design changes." });
+      }
+      if (!snapshot) {
+        return NextResponse.json({
+          projectId, revision, sinceRevision, baseRevision: null, exact: false, changes: null,
+          text: "The canvas as it stood at that revision is no longer stored. Read the current design with get_screen_design.",
+        });
+      }
+      const changes = diffCanvasDesign(
+        normalizeRemoteCanvasState(snapshot.state),
+        normalizeRemoteCanvasState(doc!.state),
+      );
+      const exact = snapshot.revision === sinceRevision;
+      return NextResponse.json({
+        projectId,
+        revision,
+        sinceRevision,
+        baseRevision: snapshot.revision,
+        exact,
+        lastWriter: doc!.lastWriter ?? null,
+        changes,
+        text:
+          (exact ? "" : `Compared with revision ${snapshot.revision}, the nearest stored state before ${sinceRevision}; it may include changes you already have.\n`) +
+          describeDesignChanges(changes),
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Failed to load canvas changes";
+      return NextResponse.json({ error: message }, { status: 502 });
+    }
+  }
+
+  return NextResponse.json({ error: "action must be get, get_node, get_code, write, or changes" }, { status: 400 });
 }

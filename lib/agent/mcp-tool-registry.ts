@@ -129,13 +129,39 @@ export function registerStudioOsMcpTools(
   );
 
   server.registerTool(
+    "get_canvas_changes",
+    {
+      description:
+        "What changed on the canvas since a revision you were given by get_canvas, get_screen_design or the last get_canvas_changes call: a short list of CSS-level changes, each with the item name, the node's name path, its node id in square brackets, and the text it had. Use it after the designer edits, to make the same change in code without re-reading the whole design. After your own write, keep passing the revision from your last read (the answer then includes your own change): a write is applied on top of the latest canvas, so its revision can already contain designer edits you have not seen. If exact is false, the comparison started from an older stored state.",
+      inputSchema: {
+        projectId: z.string().optional(),
+        sinceRevision: z.number().int().nonnegative(),
+        includeJson: z.boolean().optional(),
+      },
+    },
+    async (args, extra) =>
+      withContext(extra, async (context) => {
+        const result = await callStudioApi<JsonRecord>(context, "/api/agent/canvas", {
+          action: "changes",
+          projectId: resolveProjectId(context, args.projectId),
+          sinceRevision: args.sinceRevision,
+        });
+        if (args.includeJson) return result;
+        const { changes: _changes, ...rest } = result;
+        return rest;
+      }),
+  );
+
+  server.registerTool(
     "get_screen_design",
     {
-      description: "Get a screen artboard as DesignNode JSON, rendered HTML, or React + Tailwind TSX.",
+      description:
+        "Get a screen artboard as DesignNode JSON, rendered HTML, or React + Tailwind TSX. Set nodeIds true to get data-node-id on every element, so changes from get_canvas_changes can be matched to this code. The result carries the revision to pass as sinceRevision.",
       inputSchema: {
         projectId: z.string().optional(),
         artboardId: z.string(),
         format: z.enum(["designnode", "html", "tsx"]).optional(),
+        nodeIds: z.boolean().optional(),
       },
     },
     async (args, extra) =>
@@ -504,6 +530,30 @@ export function registerStudioOsMcpTools(
         return answer;
       });
     },
+  );
+
+  server.registerTool(
+    "check_taste",
+    {
+      description:
+        "Check a page or a canvas design against this project's taste profile. Send html (a static page with its CSS inline; scripts do not run) or artboardId. Returns a verdict (on-taste, close or off-taste), one plain reading for each of colours, fonts, section spacing and shape, the problems in order of how much of the page each affects, the elements involved, and a fix for each: CSS for a page (change the rule that sets the value), a patch_node style for a canvas design. Apply the fixes and call again with previousIssueIds to see which are resolved. Call with targetsOnly true to read the palette, fonts, section spacing and corner radius before you design. The same input always gives the same answer. There is no numeric grade.",
+      inputSchema: {
+        projectId: z.string().optional(),
+        html: z.string().optional(),
+        artboardId: z.string().optional(),
+        rootSelector: z.string().optional(),
+        widths: z.array(z.number().int().min(320).max(2560)).min(1).max(4).optional(),
+        previousIssueIds: z.array(z.string()).optional(),
+        targetsOnly: z.boolean().optional(),
+      },
+    },
+    async (args, extra) =>
+      withContext(extra, (context) =>
+        callStudioApi(context, "/api/agent/check-taste", {
+          ...args,
+          projectId: resolveProjectId(context, args.projectId),
+        }),
+      ),
   );
 
   server.registerTool(

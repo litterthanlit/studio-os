@@ -8,7 +8,7 @@ import {
   buildCanvasSummary,
   getArtboardTree,
 } from "@/lib/agent/canvas-agent-ops";
-import { agentLoadCanvas } from "@/lib/agent/convex-agent-client";
+import { agentLoadCanvas, rememberRevision } from "@/lib/agent/convex-agent-client";
 import { designNodeToHTML } from "@/lib/canvas/design-node-to-html";
 import { designNodeToTSX } from "@/lib/canvas/design-node-to-tsx";
 import { normalizeRemoteCanvasState } from "@/lib/canvas/canvas-convex-sync";
@@ -29,6 +29,7 @@ export async function POST(req: NextRequest) {
     projectId: string;
     artboardId: string;
     format?: "designnode" | "html" | "tsx";
+    nodeIds?: boolean;
   }>(req, {
     requireAuth: false,
     maxBytes: API_LIMITS.aiRequestBytes,
@@ -41,7 +42,7 @@ export async function POST(req: NextRequest) {
   });
   if (!guarded.ok) return guarded.response;
 
-  const { projectId, artboardId, format = "designnode" } = guarded.body;
+  const { projectId, artboardId, format = "designnode", nodeIds } = guarded.body;
   if (!projectId || !artboardId) {
     return NextResponse.json({ error: "projectId and artboardId are required" }, { status: 400 });
   }
@@ -51,8 +52,10 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: auth.error }, { status: auth.status });
   }
 
+  const convexAuth = agentConvexAuthFromResult(auth);
+
   try {
-    const doc = await agentLoadCanvas(agentConvexAuthFromResult(auth), auth.projectId!);
+    const doc = await agentLoadCanvas(convexAuth, auth.projectId!);
     const canvasState = doc?.state
       ? normalizeRemoteCanvasState(doc.state)
       : normalizeRemoteCanvasState(null);
@@ -61,11 +64,15 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Artboard not found or not a DesignNode tree" }, { status: 404 });
     }
 
+    const revision = doc?.revision ?? null;
+    await rememberRevision(convexAuth, auth.projectId!, revision);
+
     if (format === "html") {
-      const html = designNodeToHTML(tree);
+      const html = designNodeToHTML(tree, nodeIds ? { nodeIdAttributes: true } : undefined);
       return NextResponse.json({
         projectId,
         artboardId,
+        revision,
         format,
         html,
         summary: buildCanvasSummary(canvasState),
@@ -83,10 +90,14 @@ export async function POST(req: NextRequest) {
       const safeName = /^[A-Z]/.test(componentName)
         ? componentName
         : `Studio${componentName}`;
-      const tsx = designNodeToTSX(tree, { componentName: safeName });
+      const tsx = designNodeToTSX(
+        tree,
+        nodeIds ? { componentName: safeName, nodeIdAttributes: true } : { componentName: safeName },
+      );
       return NextResponse.json({
         projectId,
         artboardId,
+        revision,
         format,
         tsx,
         componentName: safeName,
@@ -97,6 +108,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({
       projectId,
       artboardId,
+      revision,
       format,
       pageTree: tree,
       summary: buildCanvasSummary(canvasState),

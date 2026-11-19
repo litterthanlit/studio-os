@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Failed Font</title>
+  <style>
+    @font-face {
+      font-family: "Georgia";
+      src: url("data:font/woff2;base64,AAAA") format("woff2");
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; background: #FAFAF8; color: #1A1A1A; font-family: "Arial", sans-serif; }
+    .page { background: #FAFAF8; }
+    .band { padding: 80px 48px; }
+    h1 { margin: 0 0 16px; font-family: "Georgia", serif; font-size: 42px; color: #1A1A1A; }
+    h2 { margin: 0 0 16px; font-family: "Georgia", serif; font-size: 32px; color: #1A1A1A; }
+    p { margin: 0; font-family: "Arial", sans-serif; font-size: 16px; line-height: 1.5; color: #1A1A1A; }
+  </style>
+</head>
+<body>
+  <div id="root" class="page">
+    <main>
+      <section class="band">
+        <h1>Declared heading font failed to load</h1>
+        <p>The page declared a broken @font-face rule for Georgia.</p>
+      </section>
+      <section class="band">
+        <h2>Second section</h2>
+        <p>The typography check reports font-not-loaded with no fix.</p>
+      </section>
+    </main>
+  </div>
+</body>
+</html>

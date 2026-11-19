@@ -102,10 +102,42 @@ export const loadCanvas = query({
   },
 });
 
+async function snapshotAtOrBefore(ctx: QueryCtx, projectId: Id<"projects">, revision: number) {
+  const doc = await ctx.db
+    .query("canvasDocuments")
+    .withIndex("by_project", (q) => q.eq("projectId", projectId))
+    .unique();
+  if (!doc) return null;
+  const snapshot = await ctx.db
+    .query("canvasSnapshots")
+    .withIndex("by_document_revision", (q: any) =>
+      q.eq("canvasDocumentId", doc._id).lte("revision", revision),
+    )
+    .order("desc")
+    .first();
+  return snapshot ? { revision: snapshot.revision, state: snapshot.state, createdAt: snapshot.createdAt } : null;
+}
+
+export const loadCanvasSnapshot = query({
+  args: {
+    projectId: v.id("projects"),
+    revision: v.number(),
+  },
+  handler: async (ctx, args) => {
+    await canWriteProject(ctx, args.projectId);
+    return await snapshotAtOrBefore(ctx, args.projectId, args.revision);
+  },
+});
+
 const canvasSaveResult = v.object({
   id: v.id("canvasDocuments"),
   revision: v.number(),
   unchanged: v.boolean(),
+});
+
+const ensureCanvasSnapshotResult = v.object({
+  revision: v.union(v.null(), v.number()),
+  created: v.boolean(),
 });
 
 export const saveCanvas = mutation({
@@ -121,6 +153,18 @@ export const saveCanvas = mutation({
     const { project } = await canWriteProject(ctx, args.projectId);
     const writer = parseCanvasWriter(args.writer) ?? "user";
     return await persistCanvasState(ctx, project, args, writer);
+  },
+});
+
+export const ensureCanvasSnapshot = mutation({
+  args: {
+    projectId: v.id("projects"),
+    revision: v.number(),
+  },
+  returns: ensureCanvasSnapshotResult,
+  handler: async (ctx, args) => {
+    const { project } = await canWriteProject(ctx, args.projectId);
+    return await ensureCanvasSnapshotForProject(ctx, project, args.revision);
   },
 });
 
@@ -288,6 +332,43 @@ async function pruneCanvasSnapshotsForDocument(
   return extra.length >= batch;
 }
 
+async function ensureCanvasSnapshotForProject(
+  ctx: MutationCtx,
+  project: Doc<"projects">,
+  revision: number,
+): Promise<{ revision: number | null; created: boolean }> {
+  const doc = await ctx.db
+    .query("canvasDocuments")
+    .withIndex("by_project", (q) => q.eq("projectId", project._id))
+    .unique();
+  if (!doc) return { revision: null, created: false };
+  if (doc.revision !== revision) return { revision: doc.revision, created: false };
+
+  const existing = await ctx.db
+    .query("canvasSnapshots")
+    .withIndex("by_document_revision", (q: any) =>
+      q.eq("canvasDocumentId", doc._id).eq("revision", revision),
+    )
+    .first();
+  if (existing) return { revision: doc.revision, created: false };
+
+  await ctx.db.insert("canvasSnapshots", {
+    ownerId: project.ownerId,
+    projectId: project._id,
+    canvasDocumentId: doc._id,
+    revision,
+    state: doc.state,
+    createdAt: now(),
+  });
+  const needsMorePrune = await pruneCanvasSnapshotsForDocument(ctx, doc._id);
+  if (needsMorePrune) {
+    await ctx.scheduler.runAfter(0, internal.projects.pruneCanvasSnapshots, {
+      canvasDocumentId: doc._id,
+    });
+  }
+  return { revision: doc.revision, created: true };
+}
+
 export const pruneCanvasSnapshots = internalMutation({
   args: {
     canvasDocumentId: v.id("canvasDocuments"),
@@ -344,6 +425,20 @@ export const loadCanvasForAgent = query({
   },
 });
 
+export const loadCanvasSnapshotForAgent = query({
+  args: {
+    projectId: v.id("projects"),
+    revision: v.number(),
+    serviceSecret: v.string(),
+  },
+  handler: async (ctx, args) => {
+    assertServiceSecret(args.serviceSecret);
+    const project = await ctx.db.get(args.projectId);
+    if (!project || project.status === "deleted") throw new Error("PROJECT_NOT_FOUND");
+    return await snapshotAtOrBefore(ctx, args.projectId, args.revision);
+  },
+});
+
 export const saveCanvasForAgent = mutation({
   args: {
     projectId: v.id("projects"),
@@ -358,6 +453,21 @@ export const saveCanvasForAgent = mutation({
     const project = await ctx.db.get(args.projectId);
     if (!project || project.status === "deleted") throw new Error("PROJECT_NOT_FOUND");
     return await persistCanvasState(ctx, project, args, "agent");
+  },
+});
+
+export const ensureCanvasSnapshotForAgent = mutation({
+  args: {
+    projectId: v.id("projects"),
+    revision: v.number(),
+    serviceSecret: v.string(),
+  },
+  returns: ensureCanvasSnapshotResult,
+  handler: async (ctx, args) => {
+    assertServiceSecret(args.serviceSecret);
+    const project = await ctx.db.get(args.projectId);
+    if (!project || project.status === "deleted") throw new Error("PROJECT_NOT_FOUND");
+    return await ensureCanvasSnapshotForProject(ctx, project, args.revision);
   },
 });
 
@@ -426,6 +536,21 @@ export const loadCanvasForUserAgent = query({
   },
 });
 
+export const loadCanvasSnapshotForUserAgent = query({
+  args: {
+    projectId: v.id("projects"),
+    revision: v.number(),
+    actingUserId: v.id("users"),
+    serviceSecret: v.string(),
+  },
+  returns: v.union(v.null(), v.any()),
+  handler: async (ctx, args) => {
+    assertServiceSecret(args.serviceSecret);
+    await requireOwnedProjectForUserAgent(ctx, args.projectId, args.actingUserId);
+    return await snapshotAtOrBefore(ctx, args.projectId, args.revision);
+  },
+});
+
 export const saveCanvasForUserAgent = mutation({
   args: {
     projectId: v.id("projects"),
@@ -440,5 +565,20 @@ export const saveCanvasForUserAgent = mutation({
     assertServiceSecret(args.serviceSecret);
     const project = await requireOwnedProjectForUserAgent(ctx, args.projectId, args.actingUserId);
     return await persistCanvasState(ctx, project, args, "agent");
+  },
+});
+
+export const ensureCanvasSnapshotForUserAgent = mutation({
+  args: {
+    projectId: v.id("projects"),
+    revision: v.number(),
+    actingUserId: v.id("users"),
+    serviceSecret: v.string(),
+  },
+  returns: ensureCanvasSnapshotResult,
+  handler: async (ctx, args) => {
+    assertServiceSecret(args.serviceSecret);
+    const project = await requireOwnedProjectForUserAgent(ctx, args.projectId, args.actingUserId);
+    return await ensureCanvasSnapshotForProject(ctx, project, args.revision);
   },
 });

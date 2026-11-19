@@ -29,20 +29,30 @@ export function installConvexAuthStub(): void {
 
 type Doc = Record<string, any> & { _id: string; _creationTime: number };
 
-type Constraint = { field: string; value: unknown };
+type Constraint = { field: string; op: "eq" | "gte" | "lte" | "gt" | "lt"; value: unknown };
 
 function eqBuilder(constraints: Constraint[]) {
+  const push = (op: Constraint["op"]) => (field: string, value: unknown) => {
+    constraints.push({ field, op, value });
+    return builder;
+  };
   const builder: any = {
-    eq(field: string, value: unknown) {
-      constraints.push({ field, value });
-      return builder;
-    },
-    gte: () => builder,
-    lte: () => builder,
-    gt: () => builder,
-    lt: () => builder,
+    eq: push("eq"),
+    gte: push("gte"),
+    lte: push("lte"),
+    gt: push("gt"),
+    lt: push("lt"),
   };
   return builder;
+}
+
+function matchesConstraint(doc: Doc, c: Constraint): boolean {
+  const actual = doc[c.field];
+  if (c.op === "eq") return actual === c.value;
+  if (c.op === "gte") return actual >= (c.value as any);
+  if (c.op === "lte") return actual <= (c.value as any);
+  if (c.op === "gt") return actual > (c.value as any);
+  return actual < (c.value as any);
 }
 
 function filterExpr(q: any) {
@@ -148,7 +158,7 @@ export class FakeConvex {
     let direction: "asc" | "desc" = "asc";
     const run = () => {
       const docs = this.rows(table)
-        .filter((doc) => constraints.every((c) => doc[c.field] === c.value))
+        .filter((doc) => constraints.every((c) => matchesConstraint(doc, c)))
         .filter((doc) => predicates.every((p) => p(doc)))
         .sort((a, b) => a._creationTime - b._creationTime);
       return direction === "desc" ? docs.reverse() : docs;

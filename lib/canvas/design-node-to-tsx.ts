@@ -321,6 +321,14 @@ function attrs(className: string, styleAttr: string): string {
   return `${classAttr}${styleAttr}`;
 }
 
+function nodeIdAttr(nodeId: string, enabled: boolean): string {
+  if (!enabled) return "";
+  if (/[&"\n\r]/.test(nodeId)) {
+    return ` data-node-id={${JSON.stringify(nodeId)}}`;
+  }
+  return ` data-node-id="${nodeId}"`;
+}
+
 function mobileResponsivePrefix(): string {
   return `max-[${MOBILE_MAX}px]:`;
 }
@@ -337,10 +345,12 @@ function renderNode(
   depth: number,
   isExportRoot: boolean,
   usedIcons: Set<string>,
+  nodeIdAttributes: boolean,
 ): string {
   const pad = indent(depth);
   const { className, styleAttr } = styleFromNode(node.style);
   const mergedClass = [className, ...responsiveClassesForNode(node)].filter(Boolean).join(" ");
+  const idAttr = nodeIdAttr(node.id, nodeIdAttributes);
 
   switch (node.type) {
     case "frame": {
@@ -353,7 +363,7 @@ function renderNode(
           : isLightColor(node.style.foreground));
 
       const lines: string[] = [];
-      lines.push(`${pad}<${tag}${attrs(mergedClass, styleAttr)}>`);
+      lines.push(`${pad}<${tag}${idAttr}${attrs(mergedClass, styleAttr)}>`);
 
       if (hasCover) {
         const coverStyle = serializeJsxStyle({
@@ -392,12 +402,12 @@ function renderNode(
         const wrapStyle = serializeJsxStyle({ position: "relative", zIndex: 1 });
         lines.push(`${indent(depth + 1)}<div className="relative z-[1]"${wrapStyle}>`);
         for (const child of node.children) {
-          lines.push(renderNode(child, depth + 2, false, usedIcons));
+          lines.push(renderNode(child, depth + 2, false, usedIcons, nodeIdAttributes));
         }
         lines.push(`${indent(depth + 1)}</div>`);
       } else {
         for (const child of node.children ?? []) {
-          lines.push(renderNode(child, depth + 1, false, usedIcons));
+          lines.push(renderNode(child, depth + 1, false, usedIcons, nodeIdAttributes));
         }
       }
 
@@ -410,7 +420,7 @@ function renderNode(
       const tag = href ? "a" : "p";
       const hrefAttr = href ? ` href=${escapeJsxString(href)}` : "";
       const lines: string[] = [];
-      lines.push(`${pad}<${tag}${hrefAttr}${attrs(mergedClass, styleAttr)}>`);
+      lines.push(`${pad}<${tag}${idAttr}${hrefAttr}${attrs(mergedClass, styleAttr)}>`);
 
       if (node.content?.kicker) {
         lines.push(
@@ -438,9 +448,9 @@ function renderNode(
       const src = node.content?.src || "";
       const alt = node.content?.alt || "";
       const href = node.content?.href;
-      const img = `<img src=${escapeJsxString(src)} alt=${escapeJsxString(alt)}${attrs(mergedClass, styleAttr)} />`;
+      const img = `<img${href ? "" : idAttr} src=${escapeJsxString(src)} alt=${escapeJsxString(alt)}${attrs(mergedClass, styleAttr)} />`;
       if (href) {
-        return `${pad}<a href=${escapeJsxString(href)}>${img}</a>`;
+        return `${pad}<a${idAttr} href=${escapeJsxString(href)}>${img}</a>`;
       }
       return `${pad}${img}`;
     }
@@ -449,9 +459,9 @@ function renderNode(
       const label = node.content?.label || node.content?.text || "";
       const href = node.content?.href;
       if (href) {
-        return `${pad}<a href=${escapeJsxString(href)} role="button"${attrs(mergedClass, styleAttr)}>{${escapeJsxString(label)}}</a>`;
+        return `${pad}<a${idAttr} href=${escapeJsxString(href)} role="button"${attrs(mergedClass, styleAttr)}>{${escapeJsxString(label)}}</a>`;
       }
-      return `${pad}<button type="button"${attrs(mergedClass, styleAttr)}>{${escapeJsxString(label)}}</button>`;
+      return `${pad}<button${idAttr} type="button"${attrs(mergedClass, styleAttr)}>{${escapeJsxString(label)}}</button>`;
     }
 
     case "divider": {
@@ -461,7 +471,7 @@ function renderNode(
         width: "100%",
         margin: 0,
       });
-      return `${pad}<hr${attrs(mergedClass, "")}${hrStyle} />`;
+      return `${pad}<hr${idAttr}${attrs(mergedClass, "")}${hrStyle} />`;
     }
 
     case "icon": {
@@ -470,7 +480,7 @@ function renderNode(
       const size = iconSizeOf(node);
       const strokeWidth = iconStrokeWidthOf(node);
       const aria = node.content?.label ? ` aria-label=${escapeJsxString(node.content.label)}` : ` aria-hidden="true"`;
-      return `${pad}<${icon.pascalName} size={${size}} strokeWidth={${strokeWidth}}${aria}${attrs(mergedClass, styleAttr)} />`;
+      return `${pad}<${icon.pascalName}${idAttr} size={${size}} strokeWidth={${strokeWidth}}${aria}${attrs(mergedClass, styleAttr)} />`;
     }
 
     case "input": {
@@ -490,7 +500,7 @@ function renderNode(
         const mobileKnobClass =
           mobileKnob !== knob ? ` ${spacingClass("h", mobileKnob, mp)} ${spacingClass("w", mobileKnob, mp)}` : "";
         const knobClass = `block shrink-0 ${spacingClass("h", knob)} ${spacingClass("w", knob)}${mobileKnobClass} rounded-full bg-white shadow-sm`;
-        return `${pad}<button type="button" role="switch" aria-checked={${checked}}${disabledAttr}${attrs(trackClass, serializeJsxStyle(track.inline))}><span className="${knobClass}" /></button>`;
+        return `${pad}<button${idAttr} type="button" role="switch" aria-checked={${checked}}${disabledAttr}${attrs(trackClass, serializeJsxStyle(track.inline))}><span className="${knobClass}" /></button>`;
       }
       // Focus/error states own the border color at every breakpoint (same colors as inputShellStyle).
       const stateClass =
@@ -522,20 +532,20 @@ function renderNode(
       const value = node.content?.value;
       if (iType === "select") {
         const selectClass = ["rounded-md border px-3 py-2 text-sm", shellClass].filter(Boolean).join(" ");
-        return `${pad}<select defaultValue=${escapeJsxString(value ?? "")}${disabledAttr}${attrs(selectClass, styleAttr)}><option value="">{${escapeJsxString(value || placeholder || "Select...")}}</option></select>`;
+        return `${pad}<select${idAttr} defaultValue=${escapeJsxString(value ?? "")}${disabledAttr}${attrs(selectClass, styleAttr)}><option value="">{${escapeJsxString(value || placeholder || "Select...")}}</option></select>`;
       }
       if (iType === "search") {
         usedIcons.add("Search");
         const wrapClass = ["flex items-center gap-2 rounded-md border px-3 py-2 text-sm", shellClass].filter(Boolean).join(" ");
         return [
-          `${pad}<div${attrs(wrapClass, styleAttr)}>`,
+          `${pad}<div${idAttr}${attrs(wrapClass, styleAttr)}>`,
           `${indent(depth + 1)}<Search size={15} className="shrink-0 opacity-55" aria-hidden="true" />`,
           `${indent(depth + 1)}<input type="search" placeholder=${escapeJsxString(placeholder)}${value ? ` defaultValue=${escapeJsxString(value)}` : ""}${disabledAttr} className="w-full bg-transparent outline-none" />`,
           `${pad}</div>`,
         ].join("\n");
       }
       const inputClass = ["rounded-md border px-3 py-2 text-sm", shellClass].filter(Boolean).join(" ");
-      return `${pad}<input type=${escapeJsxString(iType)} placeholder=${escapeJsxString(placeholder)}${value ? ` defaultValue=${escapeJsxString(value)}` : ""}${disabledAttr}${attrs(inputClass, styleAttr)} />`;
+      return `${pad}<input${idAttr} type=${escapeJsxString(iType)} placeholder=${escapeJsxString(placeholder)}${value ? ` defaultValue=${escapeJsxString(value)}` : ""}${disabledAttr}${attrs(inputClass, styleAttr)} />`;
     }
 
     case "svg": {
@@ -548,7 +558,7 @@ function renderNode(
       }
       const inner = svgElementsToJsxLines(elements, indent(depth + 1));
       return [
-        `${pad}<svg viewBox=${escapeJsxString(viewBox)} fill="none" stroke="currentColor"${attrs(mergedClass, styleAttr)}>`,
+        `${pad}<svg${idAttr} viewBox=${escapeJsxString(viewBox)} fill="none" stroke="currentColor"${attrs(mergedClass, styleAttr)}>`,
         ...inner,
         `${pad}</svg>`,
       ].join("\n");
@@ -561,6 +571,8 @@ function renderNode(
 
 export type DesignNodeToTSXOptions = {
   componentName?: string;
+  /** Emit `data-node-id` on every node element so canvas changes can be matched back to exported TSX. */
+  nodeIdAttributes?: boolean;
 };
 
 export function designNodeToTSX(
@@ -568,8 +580,9 @@ export function designNodeToTSX(
   options?: DesignNodeToTSXOptions,
 ): string {
   const componentName = options?.componentName ?? "StudioExport";
+  const nodeIdAttributes = Boolean(options?.nodeIdAttributes);
   const usedIcons = new Set<string>();
-  const body = renderNode(node, 2, true, usedIcons);
+  const body = renderNode(node, 2, true, usedIcons, nodeIdAttributes);
   const iconImport =
     usedIcons.size > 0
       ? `import { ${[...usedIcons].sort().join(", ")} } from "lucide-react";\n\n`

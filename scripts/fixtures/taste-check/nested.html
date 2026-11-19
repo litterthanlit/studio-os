@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Nested Sections</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; background: #FAFAF8; color: #1A1A1A; font-family: "Arial", sans-serif; }
+    .outer { width: 100%; }
+    .inner { width: 100%; }
+    .band { padding: 80px 48px; }
+    h1 { margin: 0 0 16px; font-family: "Georgia", serif; font-size: 40px; color: #1A1A1A; }
+    h2 { margin: 0 0 16px; font-family: "Georgia", serif; font-size: 32px; color: #1A1A1A; }
+    p { margin: 0; font-family: "Arial", sans-serif; font-size: 16px; line-height: 1.5; color: #1A1A1A; }
+    .card { display: inline-block; width: 320px; background: #FFFFFF; border: 1px solid #1A1A1A; border-radius: 6px; padding: 20px; margin-top: 16px; }
+  </style>
+</head>
+<body>
+  <div class="outer">
+    <div class="inner">
+      <section class="band">
+        <h1>Deeply wrapped hero</h1>
+        <p>No root id is present, and sections sit two wrappers beneath body.</p>
+      </section>
+      <section class="band">
+        <h2>Second section</h2>
+        <div class="card">
+          <p>A subtle card inside a nested band.</p>
+        </div>
+      </section>
+      <section class="band">
+        <h2>Third section</h2>
+        <p>Consistent spacing measured cleanly across wrapper divs.</p>
+      </section>
+      <section class="band">
+        <h2>Fourth section</h2>
+        <p>All four bands should be discovered under body.</p>
+      </section>
+    </div>
+  </div>
+</body>
+</html>

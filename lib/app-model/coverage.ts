@@ -165,8 +165,10 @@ function resolveViewports(model: AppModel, expectedViewports?: string[]): string
 }
 
 function resolveCellArtboardId(state: AppState, viewport: string): string | undefined {
-  if (state.artboardsByViewport && Object.prototype.hasOwnProperty.call(state.artboardsByViewport, viewport)) {
-    return state.artboardsByViewport[viewport];
+  if (state.artboardsByViewport && Object.keys(state.artboardsByViewport).length > 0) {
+    return Object.prototype.hasOwnProperty.call(state.artboardsByViewport, viewport)
+      ? state.artboardsByViewport[viewport]
+      : undefined;
   }
   if (state.viewport) {
     return state.viewport === viewport ? state.artboardId : undefined;
@@ -182,10 +184,13 @@ function resolveCellStatus(
   verifiedStateIds?: ReadonlySet<string>,
 ): CoverageStatus {
   const scopedKey = `${state.id}:${viewport}`;
+  const hasViewportMap = Boolean(
+    state.artboardsByViewport && Object.keys(state.artboardsByViewport).length > 0,
+  );
   const appliesToViewport =
     Boolean(artboardId) ||
-    (!state.viewport && !state.artboardsByViewport) ||
-    state.viewport === viewport;
+    (!state.viewport && !hasViewportMap) ||
+    (!hasViewportMap && state.viewport === viewport);
 
   if (verifiedStateIds?.has(scopedKey) || (appliesToViewport && verifiedStateIds?.has(state.id))) {
     return "verified";

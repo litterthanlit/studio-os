@@ -40,7 +40,7 @@ function findRigidWidthCulprit(
   baseIndex: TreeIndex,
 ): DesignNode | null {
   const entry = baseIndex.byId.get(nodeId);
-  if (!entry) return null;
+  if (!entry || entry.ancestors.length === 0) return null;
   // Walk from self up toward root, stopping before the root artboard frame (index 0).
   const chain = [entry.node, ...[...entry.ancestors].slice(1).reverse()];
   for (const candidate of chain) {
@@ -57,8 +57,9 @@ function findRigidWidthCulprit(
 }
 
 /**
- * Check whether applying a `foreground` patch from the `dark` recipe would regress WCAG AA
- * contrast against the node's effective background in the light base tree.
+ * Check whether applying a `foreground` patch would satisfy WCAG AA contrast against the node's
+ * effective solid background in the base tree. Fails closed when the background is non-solid
+ * (gradient/coverImage) or unparseable.
  */
 function isForegroundSafeOnBaseTree(
   nodeId: string,
@@ -69,7 +70,7 @@ function isForegroundSafeOnBaseTree(
   if (!entry) return false;
   const proposed = parseColor(proposedHex);
   const baseBg = effectiveBackground(entry);
-  if (!proposed || !baseBg) return true;
+  if (!proposed || !baseBg) return false;
   const fontSize = fontSizeOf(entry.node);
   const fontWeight = entry.node.style.fontWeight ?? (entry.node.type === "button" ? 500 : 400);
   const required = requiredContrast(fontSize, fontWeight);
@@ -98,7 +99,6 @@ export function collectStressFixes(
           if (!baseIndex.byId.has(patch.nodeId)) continue;
           let baseSafe = true;
           if (
-            cell.recipe === "dark" &&
             issue.check === "contrast" &&
             "style" in patch &&
             typeof patch.style.foreground === "string"

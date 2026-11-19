@@ -554,18 +554,29 @@ export function expandFixtureRepeats(
 
   const transform = (node: DesignNode): DesignNode => {
     if (node.id === targetId) {
-      const template = node.children?.[0];
+      const children = node.children ?? [];
+      const templateIndex = children.findIndex(hasPlaceholderInNode);
+      const resolvedIndex = templateIndex >= 0 ? templateIndex : 0;
+      const template = children[resolvedIndex];
       if (!template) {
         return { ...node, children: [] };
       }
       const expanded = rows.map((row, index) => cloneNodeForRow(template, index, row));
+      const nextChildren =
+        templateIndex >= 0
+          ? [
+              ...children.slice(0, templateIndex),
+              ...expanded,
+              ...children.slice(templateIndex + 1),
+            ]
+          : expanded;
       return {
         ...node,
         style: {
           ...node.style,
           ...(node.style.padding ? { padding: { ...node.style.padding } } : {}),
         },
-        children: expanded,
+        children: nextChildren,
       };
     }
 

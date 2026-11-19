@@ -28,8 +28,8 @@ import type { DesignNode } from "../lib/canvas/design-node";
 import { findDesignNodeById, walkDesignTree } from "../lib/canvas/design-node";
 import { tryRenderDesignTree } from "../lib/render/render";
 import { applyStressRecipe, STRESS_RECIPES } from "../lib/stress-test/recipes";
-import { applyStressFixes, runStressTestMatrix } from "../lib/stress-test/runner";
-import { STRESS_RECIPE_IDS, type StressMatrixResult } from "../lib/stress-test/types";
+import { applyStressFixes, collectStressFixes, runStressTestMatrix } from "../lib/stress-test/runner";
+import { STRESS_RECIPE_IDS, type StressCellResult, type StressMatrixResult } from "../lib/stress-test/types";
 
 const ROOT = path.resolve(__dirname, "..");
 
@@ -376,13 +376,135 @@ async function runPartAOffline() {
   assert.equal(deadlineMatrix.cells.length, 2);
   assert.ok(deadlineMatrix.cells.every((c) => c.rendered === false && c.skippedByDeadline === true));
 
-  // 5. Route auth ordering, concurrency guard, read-only guarantee, and MCP registration wiring.
+  // 5. Contrast safety regressions:
+  //    (a) text-200-only 3:1 large-text fix that fails 4.5:1 on 14px base tree must be baseSafe: false.
+  const text200Tree: DesignNode = {
+    id: "t200-root",
+    type: "frame",
+    name: "Root",
+    style: { display: "flex", flexDirection: "column", background: "#FFFFFF", width: 1440 },
+    children: [
+      {
+        id: "t200-body",
+        type: "text",
+        name: "Body Copy",
+        style: { fontSize: 14, foreground: "#C8C8C8" },
+        content: { text: "Subtle secondary notice" },
+      },
+    ],
+  };
+  const text200Only = await runStressTestMatrix({
+    tree: text200Tree,
+    recipes: ["text-200"],
+    render: async () => null,
+  });
+  const text200Fix = text200Only.fixes.find((f) => f.nodeId === "t200-body" && f.style?.foreground);
+  assert.ok(text200Fix, "expected contrast fix candidate from text-200");
+  assert.equal(
+    text200Fix.baseSafe,
+    false,
+    `text-200 3:1 fix (${text200Fix.style?.foreground}) must be marked baseSafe: false on 14px base tree`,
+  );
+  const text200Repaired = applyStressFixes(text200Tree, text200Only);
+  assert.equal(
+    findDesignNodeById(text200Repaired, "t200-body")?.style.foreground,
+    "#C8C8C8",
+    "applyStressFixes must not apply an under-4.5:1 text-200 contrast patch to the base tree",
+  );
+
+  //    (b) Contrast patch over a gradient or coverImage background must fail closed (baseSafe: false).
+  const nonSolidBgTree: DesignNode = {
+    id: "grad-root",
+    type: "frame",
+    name: "Gradient Root",
+    style: { display: "flex", flexDirection: "column", background: "#FFFFFF", width: 1440 },
+    children: [
+      {
+        id: "grad-card",
+        type: "frame",
+        name: "Gradient Card",
+        style: {
+          gradient: {
+            type: "linear",
+            angle: 135,
+            stops: [
+              { color: "#111827", position: 0 },
+              { color: "#4B57DB", position: 100 },
+            ],
+          },
+        },
+        children: [
+          {
+            id: "grad-text",
+            type: "text",
+            name: "Gradient Label",
+            style: { fontSize: 14, foreground: "#CCCCCC" },
+            content: { text: "Overlay label" },
+          },
+        ],
+      },
+      {
+        id: "cover-card",
+        type: "frame",
+        name: "Cover Card",
+        style: { coverImage: "https://example.com/hero.jpg" },
+        children: [
+          {
+            id: "cover-text",
+            type: "text",
+            name: "Cover Label",
+            style: { fontSize: 14, foreground: "#CCCCCC" },
+            content: { text: "Hero caption" },
+          },
+        ],
+      },
+    ],
+  };
+  const syntheticNonSolidCell: StressCellResult = {
+    recipe: "dark",
+    label: "Dark surface",
+    category: "theme",
+    viewport: { width: 1440, height: 900 },
+    breakpoint: "desktop",
+    status: "fail",
+    rendered: false,
+    renderMs: null,
+    counts: { error: 2, warning: 0 },
+    ranChecks: ["contrast"],
+    skippedChecks: [],
+    issues: [
+      {
+        id: "contrast:grad-text",
+        check: "contrast",
+        severity: "error",
+        nodeId: "grad-text",
+        message: "Low contrast over gradient.",
+        fix: { label: "Set text to #FFFFFF", patches: [{ nodeId: "grad-text", style: { foreground: "#FFFFFF" } }] },
+      },
+      {
+        id: "contrast:cover-text",
+        check: "contrast",
+        severity: "error",
+        nodeId: "cover-text",
+        message: "Low contrast over cover image.",
+        fix: { label: "Set text to #FFFFFF", patches: [{ nodeId: "cover-text", style: { foreground: "#FFFFFF" } }] },
+      },
+    ],
+  };
+  const nonSolidFixes = collectStressFixes(nonSolidBgTree, [syntheticNonSolidCell]);
+  assert.equal(nonSolidFixes.find((f) => f.nodeId === "grad-text")?.baseSafe, false, "gradient contrast patch must fail closed");
+  assert.equal(nonSolidFixes.find((f) => f.nodeId === "cover-text")?.baseSafe, false, "coverImage contrast patch must fail closed");
+
+  // 6. Route auth ordering, validation hygiene, concurrency guard, read-only guarantee, and MCP wiring.
   const routeSrc = readFileSync(path.join(ROOT, "app/api/agent/stress-test/route.ts"), "utf8");
   const authIdx = routeSrc.indexOf("authorizeAgentRequest(req)");
   const guardIdx = routeSrc.indexOf("readGuardedJson<");
   const projectAuthIdx = routeSrc.indexOf("authorizeAgentProjectAccess(req, projectId, preAuth)");
   assert.ok(authIdx >= 0 && guardIdx > authIdx && projectAuthIdx > guardIdx, "Plan 005 auth-before-rate-limit order");
   assert.match(routeSrc, /export const maxDuration = 60;/);
+  assert.match(routeSrc, /deadlineMs:\s*38_000/);
+  assert.match(routeSrc, /new Set\(recipes\)\.size !== recipes\.length/);
+  assert.doesNotMatch(routeSrc, /\$\{String\(invalid\)\}/, "route must not echo raw untrusted recipe input in 400 error");
   assert.match(routeSrc, /inFlight\.get\(slot\)/);
   assert.match(routeSrc, /status:\s*429/);
   assert.match(routeSrc, /finally\s*\{[\s\S]*inFlight\.delete\(slot\)/);
@@ -393,7 +515,7 @@ async function runPartAOffline() {
   assert.match(registrySrc, /server\.registerTool\(\s*"stress_test_screen"/);
   assert.match(registrySrc, /"\/api\/agent\/stress-test"/);
 
-  console.log("Part A (offline matrix, immutability, determinism, route/MCP wiring) passed");
+  console.log("Part A (offline matrix, immutability, determinism, contrast safety, route/MCP wiring) passed");
 }
 
 async function runPartBChromium() {

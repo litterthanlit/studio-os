@@ -260,6 +260,24 @@ function testMigrateCanvasToAppModel() {
   assert.equal(cov.summary.total, 4);
   assert.equal(cov.summary.designed, 3);
   assert.equal(cov.summary.missing, 1);
+
+  // Regression: merged desktop+mobile state with artboardsByViewport must report "missing" for unmapped "tablet".
+  const covWithTablet = computeCoverageMatrix(migrated, {
+    expectedViewports: ["desktop", "mobile", "tablet"],
+  });
+  const billingTablet = covWithTablet.cells.find(
+    (c) => c.stateId === billingState.id && c.viewport === "tablet",
+  );
+  const billingDesktop = covWithTablet.cells.find(
+    (c) => c.stateId === billingState.id && c.viewport === "desktop",
+  );
+  const billingMobile = covWithTablet.cells.find(
+    (c) => c.stateId === billingState.id && c.viewport === "mobile",
+  );
+  assert.equal(billingDesktop?.status, "designed");
+  assert.equal(billingMobile?.status, "designed");
+  assert.equal(billingTablet?.status, "missing");
+  assert.equal(billingTablet?.artboardId, undefined);
 }
 
 function testDeterministicFixtures() {
@@ -346,6 +364,52 @@ function testExpandFixtureRepeats() {
     assert.ok(!seenIds.has(node.id), `duplicate node id after repeat expansion: ${node.id}`);
     seenIds.add(node.id);
   });
+
+  // Static sibling (e.g. table header row) before template child is preserved while template row expands.
+  const tableTree: DesignNode = {
+    id: "table-root",
+    type: "frame",
+    name: "Table Root",
+    style: { display: "flex", flexDirection: "column", gap: 8, width: 1440 },
+    children: [
+      {
+        id: "invoice-table",
+        type: "frame",
+        name: "Invoice Table",
+        style: { display: "flex", flexDirection: "column", gap: 8 },
+        children: [
+          {
+            id: "table-header",
+            type: "frame",
+            name: "Table Header",
+            style: { display: "flex", flexDirection: "row", gap: 12 },
+            children: [
+              { id: "th-id", type: "text", name: "Header ID", style: { fontSize: 12 }, content: { text: "Invoice" } },
+              { id: "th-amt", type: "text", name: "Header Amount", style: { fontSize: 12 }, content: { text: "Amount" } },
+            ],
+          },
+          {
+            id: "table-row-tpl",
+            type: "frame",
+            name: "Invoice Row Template",
+            style: { display: "flex", flexDirection: "row", gap: 12 },
+            children: [
+              { id: "td-id", type: "text", name: "Row ID", style: { fontSize: 14 }, content: { text: "{{invoiceId}}" } },
+              { id: "td-amt", type: "text", name: "Row Amount", style: { fontSize: 14 }, content: { text: "{{amount}}" } },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+
+  const expandedTable = expandFixtureRepeats(tableTree, rows.slice(0, 3));
+  const table = expandedTable.children?.[0];
+  assert.equal(table?.children?.length, 4, "expected 1 preserved header + 3 expanded rows");
+  assert.equal(table?.children?.[0]?.id, "table-header", "static table header must be preserved");
+  assert.equal(table?.children?.[1]?.id, "table-row-tpl__row_0");
+  assert.equal(table?.children?.[3]?.id, "table-row-tpl__row_2");
+  assert.equal(table?.children?.[2]?.children?.[0]?.content?.text, rows[1]!.invoiceId);
 }
 
 function main() {

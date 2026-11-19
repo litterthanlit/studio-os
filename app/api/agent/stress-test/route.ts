@@ -68,7 +68,13 @@ export async function POST(req: NextRequest) {
     const invalid = recipes.find((r) => !isStressRecipeId(r));
     if (invalid !== undefined) {
       return NextResponse.json(
-        { error: `Invalid stress-test recipe ID: ${String(invalid)}` },
+        { error: "recipes contains an invalid stress-test recipe ID" },
+        { status: 400 },
+      );
+    }
+    if (new Set(recipes).size !== recipes.length) {
+      return NextResponse.json(
+        { error: "recipes must not contain duplicate recipe IDs" },
         { status: 400 },
       );
     }
@@ -107,7 +113,7 @@ export async function POST(req: NextRequest) {
     const matrix = await runStressTestMatrix({
       tree,
       recipes: validatedRecipes,
-      deadlineMs: 45_000,
+      deadlineMs: 38_000,
     });
 
     return NextResponse.json(

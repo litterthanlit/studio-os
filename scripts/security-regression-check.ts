@@ -158,6 +158,7 @@ const checks: Array<[string, () => void]> = [
         "screen-design",
         "runs/[id]",
         "import-html",
+        "check-taste",
       ];
       for (const route of routes) {
         assert.match(source(`app/api/agent/${route}/route.ts`), /subjectKey:\s*agentRateLimitSubject\(/, route);
@@ -167,7 +168,7 @@ const checks: Array<[string, () => void]> = [
   [
     "agent project routes reuse the earlier auth result",
     () => {
-      for (const route of ["canvas", "generate-screen", "generate-screen-set", "review-implementation", "screen-design", "import-html"]) {
+      for (const route of ["canvas", "generate-screen", "generate-screen-set", "review-implementation", "screen-design", "import-html", "check-taste"]) {
         assert.match(
           source(`app/api/agent/${route}/route.ts`),
           /authorizeAgentProjectAccess\(req, projectId, preAuth\)/,
@@ -190,6 +191,20 @@ const checks: Array<[string, () => void]> = [
       const converter = source("lib/import/html-to-design.ts");
       assert.doesNotMatch(converter, /evaluate\(\s*`/, "html-to-design.ts builds no evaluated source in a template string");
       assert.match(converter, /page\.evaluate\(fn as \(selector: string\) => unknown, selector\)/, "the selector is an evaluate argument");
+    },
+  ],
+  [
+    "the taste check takes no taste from the caller and logs no page content",
+    () => {
+      const src = source("app/api/agent/check-taste/route.ts");
+      const loader = source("lib/taste-check/load-page.ts");
+      assert.match(src, /authorizeAgentRequest\([\s\S]*readGuardedJson</);
+      assert.doesNotMatch(src, /readGuardedJson<\{[^}]*tasteProfile/);
+      assert.doesNotMatch(src, /resolveAgentDesignState/);
+      assert.doesNotMatch(src, /console\.\w+\([^)]*\b(html|rootSelector|text)\b/);
+      assert.match(loader, /lockDownPage\(/);
+      assert.match(loader, /withRenderCsp\(/);
+      assert.doesNotMatch(loader, /\$\{[^}]*rootSelector/);
     },
   ],
   [

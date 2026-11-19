@@ -119,14 +119,15 @@ proofCase("2. designer adds an item, agent edits another", () => {
 
 proofCase("3. both edit the same item differently", () => {
   const base = canvas([note("n1")]);
-  const local = withItems(base, [note("n1", 10, 10)]);
-  const remote = withItems(base, [note("n1", 0, 0, "agent edit")]);
+  const local = withItems(base, [note("n1", 10, 0)]);
+  const remote = withItems(base, [note("n1", 25, 0)]);
   const result = mergeCanvasStates({ base, local, remote });
-  assert.deepEqual(find(result.state, "n1"), note("n1", 0, 0, "agent edit"));
+  assert.deepEqual(find(result.state, "n1"), note("n1", 25, 0));
   assert.equal(result.conflicts.length, 1);
   assert.equal(result.conflicts[0].kind, "both-edited");
   assert.equal(result.conflicts[0].itemId, "n1");
-  assert.deepEqual(result.conflicts[0].localItem, note("n1", 10, 10));
+  assert.equal(result.conflicts[0].propertyConflicts, 1);
+  assert.deepEqual(result.conflicts[0].localItem, note("n1", 10, 0));
 });
 
 proofCase("4. both make the identical edit", () => {
@@ -383,13 +384,14 @@ proofCase("21. local changes on other items: merged, needsSave true, no conflict
 
 proofCase("22. the same item changed on both sides: the agent's version, one conflict", () => {
   const base = canvas([note("a"), note("b")]);
-  const local = withItems(base, [note("a", 40, 40), note("b")]);
+  const local = withItems(base, [note("a", 0, 0, "designer"), note("b")]);
   const agent = withItems(base, [note("a", 0, 0, "agent"), note("b")]);
   const decision = applied(decide({ localState: local, remoteDoc: doc(6, agent) }));
   assert.deepEqual(find(decision.nextState, "a"), note("a", 0, 0, "agent"));
   assert.equal(decision.conflicts.length, 1);
   assert.equal(decision.conflicts[0].kind, "both-edited");
-  assert.deepEqual(decision.conflicts[0].localItem, note("a", 40, 40));
+  assert.equal(decision.conflicts[0].propertyConflicts, 1);
+  assert.deepEqual(decision.conflicts[0].localItem, note("a", 0, 0, "designer"));
   assert.equal(decision.needsSave, false, "nothing local is left once the agent's version wins");
 });
 

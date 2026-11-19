@@ -21,6 +21,8 @@
     "proof:canvas-save-throttle": "npx tsx scripts/canvas-save-throttle-proof.ts",
     "proof:canvas-hash-stored": "npx tsx scripts/canvas-hash-stored-proof.ts",
     "proof:canvas-merge": "npx tsx scripts/canvas-merge-proof.ts",
+    "proof:node-merge": "npx tsx scripts/node-merge-proof.ts",
+    "proof:undo-own-ops": "npx tsx scripts/undo-own-ops-proof.ts",
     "proof:convex-auth-path": "npx tsx scripts/convex-auth-path-proof.ts",
     "proof:auth-policy": "npx tsx scripts/auth-policy-proof.ts",
     "proof:agent-platform": "npx tsx scripts/agent-platform-proof.ts",

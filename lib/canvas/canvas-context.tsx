@@ -55,11 +55,18 @@ import { prepareCanvasDocumentSave } from "./canvas-document";
 import {
   conflictBackupEntry,
   decideRemoteApply,
+  describeMergeConflicts,
   initialSyncDecision,
+  keepLocalViewState,
   nextConflictBackupValue,
   syncedBaseFromRemote,
   type CanvasMergeConflict,
 } from "./canvas-merge";
+import {
+  createGestureHold,
+  shouldSurfaceHeldRemoteFailure,
+  type GestureHold,
+} from "@/lib/sync/gesture-hold";
 import {
   CONVEX_SAVE_DEBOUNCE_MS,
   LOCAL_CANVAS_SAVE_DEBOUNCE_MS,
@@ -102,8 +109,11 @@ export function CanvasProvider({
     (initial) => createInitialReducerState(initial)
   );
   const [externalUpdateVisible, setExternalUpdateVisible] = useState(false);
-  // Items that now show the agent's version, since the designer last clicked OK.
-  const [mergeConflicts, setMergeConflicts] = useState({ count: 0, backupFailed: false });
+  // Conflicts where the agent's version replaced the designer's, since the designer last clicked OK.
+  const [mergeConflicts, setMergeConflicts] = useState<{
+    conflicts: CanvasMergeConflict[];
+    backupFailed: boolean;
+  }>({ conflicts: [], backupFailed: false });
 
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const convexSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -126,6 +136,8 @@ export function CanvasProvider({
   const remoteDocRef = useRef<typeof remoteDoc>(undefined);
   /** `flushConvexSave` is declared before `applyNewerRemote`, so it calls it through this ref. */
   const applyNewerRemoteRef = useRef<() => boolean>(() => false);
+  const gestureHoldRef = useRef<GestureHold>(createGestureHold({ now: nowMs }));
+  const heldApplyTimerRef = useRef<number | null>(null);
   const [presenceNowMs, setPresenceNowMs] = useState(() => Date.now());
   const [presencePreview, setPresencePreview] = useState<"chip" | "toast" | null>(null);
 
@@ -179,7 +191,7 @@ export function CanvasProvider({
     lastSyncedStateRef.current = null;
     remoteRevisionRef.current = null;
     setExternalUpdateVisible(false);
-    setMergeConflicts({ count: 0, backupFailed: false });
+    setMergeConflicts({ conflicts: [], backupFailed: false });
 
     applyLoadedState(loadLocalCanvasState());
   }, [applyLoadedState, loadLocalCanvasState, projectId]);
@@ -226,7 +238,7 @@ export function CanvasProvider({
       convexSaveInFlightRef.current = false;
 
       lastSavedHashRef.current = payload.contentHash;
-      lastSyncedStateRef.current = state;
+      lastSyncedStateRef.current = payload.state;
       // Keep a newer state the designer made while this save was on the wire.
       if (pendingConvexStateRef.current === state) pendingConvexStateRef.current = null;
       convexRevisionRef.current = result.revision;
@@ -244,7 +256,19 @@ export function CanvasProvider({
       // An agent revision delivered while the save was on the wire: the auto-apply effect
       // skipped it then and will not run again for the same document, so apply it here.
       if (shouldPromptExternalReload(appliedRemoteRevisionRef.current, remoteRevisionRef.current)) {
-        applyNewerRemoteRef.current();
+        const applied = applyNewerRemoteRef.current();
+        if (
+          shouldSurfaceHeldRemoteFailure({
+            stillNewer: shouldPromptExternalReload(
+              appliedRemoteRevisionRef.current,
+              remoteRevisionRef.current,
+            ),
+            applied,
+            saveInFlight: convexSaveInFlightRef.current,
+          })
+        ) {
+          setExternalUpdateVisible(true);
+        }
       }
     } catch (error) {
       convexSaveInFlightRef.current = false;
@@ -490,6 +514,32 @@ export function CanvasProvider({
     };
   }, [convexProjectId, convexSyncEnabled, flushConvexSave, projectId]);
 
+  // A gesture ended, or its release was missed. Apply a remote change that was waiting for it.
+  const applyHeldRemote = useCallback(() => {
+    if (!gestureHoldRef.current.release()) return;
+    if (heldApplyTimerRef.current != null) window.clearTimeout(heldApplyTimerRef.current);
+    // Let the gesture's own pointer-up handler, and the render it causes, finish first.
+    heldApplyTimerRef.current = window.setTimeout(() => {
+      heldApplyTimerRef.current = null;
+      // Another path may have applied it meanwhile. Applying twice would hide a conflict toast.
+      if (shouldPromptExternalReload(appliedRemoteRevisionRef.current, remoteRevisionRef.current)) {
+        const applied = applyNewerRemoteRef.current();
+        if (
+          shouldSurfaceHeldRemoteFailure({
+            stillNewer: shouldPromptExternalReload(
+              appliedRemoteRevisionRef.current,
+              remoteRevisionRef.current,
+            ),
+            applied,
+            saveInFlight: convexSaveInFlightRef.current,
+          })
+        ) {
+          setExternalUpdateVisible(true);
+        }
+      }
+    }, 50);
+  }, []);
+
   // Apply the newest remote revision. With unsaved local edits, merge per canvas item
   // (`mergeCanvasStates`) against the state in Convex, so an agent write never discards
   // them. Returns true when it applied something. `decideRemoteApply` says when it must not
@@ -499,17 +549,34 @@ export function CanvasProvider({
   const applyNewerRemote = useCallback((): boolean => {
     if (!hasInitialReconciledRef.current) return false;
     const doc = remoteDocRef.current;
+    if (!doc?.state) return false;
+    if (latestStateRef.current.masterEditSession) return false;
+    if (
+      appliedRemoteRevisionRef.current != null &&
+      doc.revision <= appliedRemoteRevisionRef.current
+    ) {
+      return false;
+    }
+    if (convexSaveInFlightRef.current) return false;
+    // Never apply in the middle of a drag, resize or marquee. applyHeldRemote applies it afterwards.
+    if (gestureHoldRef.current.active()) {
+      gestureHoldRef.current.hold();
+      return true;
+    }
+    const base = lastSyncedStateRef.current;
+    const localState = extractCanvasState(latestStateRef.current);
     const decision = decideRemoteApply({
       remoteDoc: doc,
       appliedRevision: appliedRemoteRevisionRef.current,
       saveInFlight: convexSaveInFlightRef.current,
       masterEditOpen: latestStateRef.current.masterEditSession != null,
-      localState: extractCanvasState(latestStateRef.current),
-      base: lastSyncedStateRef.current,
+      localState,
+      base,
       lastSavedHash: lastSavedHashRef.current,
     });
-    if (!decision.apply || !doc) return false;
-    const { nextState, conflicts, needsSave, remoteState, remoteHash } = decision;
+    if (!decision.apply) return false;
+    const { conflicts, needsSave, remoteState, remoteHash } = decision;
+    const nextState = keepLocalViewState(decision.nextState, localState);
 
     convexWriteBlockedRef.current = false;
     lastSavedHashRef.current = remoteHash;
@@ -524,7 +591,19 @@ export function CanvasProvider({
     // Skip the echo save only when nothing local is left to send.
     skipConvexSaveRef.current = !needsSave;
     loadedItemCountRef.current = nextState.items.length;
-    dispatch({ type: "APPLY_REMOTE_STATE", state: nextState });
+    dispatch({
+      type: "APPLY_REMOTE_STATE",
+      state: nextState,
+      rebase: base
+        ? {
+            baseItems: base.items,
+            remoteItems: remoteState.items,
+            baseComponents: base.components,
+            remoteComponents: remoteState.components,
+            liveItemIds: nextState.items.map((item) => item.id),
+          }
+        : undefined,
+    });
     // Sync meta first: the cache write then marks a merge that still holds local changes as an
     // unsynced draft of this revision (same revision, newer savedAt), so a reload pushes it.
     saveCanvasSyncMetadata(projectId, {
@@ -534,13 +613,13 @@ export function CanvasProvider({
     });
     saveUnifiedCanvas(projectId, nextState, { touchSyncMeta: needsSave });
 
-    // Only items that now show the agent's version are reported; for
+    // Only conflicts where the agent's version replaced the designer's are reported; for
     // `remote-deleted-local-edited` the designer's version is the one kept.
     const replaced = conflicts.filter((conflict) => conflict.kind === "both-edited");
     if (replaced.length > 0) {
       const backedUp = backupConflictItems(projectId, doc.revision, replaced);
       setMergeConflicts((current) => ({
-        count: current.count + replaced.length,
+        conflicts: [...current.conflicts, ...replaced],
         backupFailed: current.backupFailed || !backedUp,
       }));
     }
@@ -552,13 +631,56 @@ export function CanvasProvider({
     applyNewerRemoteRef.current = applyNewerRemote;
   }, [applyNewerRemote]);
 
+  // Feed pointer events to the gesture hold, and apply a waiting remote change when the gesture ends.
+  useEffect(() => {
+    const hold = gestureHoldRef.current;
+    const press = () => hold.press();
+    const move = (event: PointerEvent) => {
+      if (!hold.isDown()) return;
+      // Moving with no button held means the release happened where this window could not see it.
+      if (event.buttons === 0) applyHeldRemote();
+      else hold.touch();
+    };
+    const release = () => applyHeldRemote();
+    window.addEventListener("pointerdown", press, true);
+    window.addEventListener("pointermove", move, true);
+    window.addEventListener("pointerup", release, true);
+    window.addEventListener("pointercancel", release, true);
+    window.addEventListener("blur", release);
+    // A release that was never seen and no pointer movement since: once the hold has gone quiet, apply.
+    const quietCheck = window.setInterval(() => {
+      if (hold.isDown() && !hold.active()) applyHeldRemote();
+    }, 2000);
+    return () => {
+      window.removeEventListener("pointerdown", press, true);
+      window.removeEventListener("pointermove", move, true);
+      window.removeEventListener("pointerup", release, true);
+      window.removeEventListener("pointercancel", release, true);
+      window.removeEventListener("blur", release);
+      window.clearInterval(quietCheck);
+      if (heldApplyTimerRef.current != null) window.clearTimeout(heldApplyTimerRef.current);
+    };
+  }, [applyHeldRemote]);
+
   // When a master-edit session ends, apply the remote revision that waited for it.
   // Declared after the effects that keep latestStateRef and applyNewerRemoteRef current.
   const masterEditActive = reducerState.masterEditSession != null;
   useEffect(() => {
     if (masterEditActive || !hasInitialReconciledRef.current) return;
     if (shouldPromptExternalReload(appliedRemoteRevisionRef.current, remoteRevisionRef.current)) {
-      applyNewerRemoteRef.current();
+      const applied = applyNewerRemoteRef.current();
+      if (
+        shouldSurfaceHeldRemoteFailure({
+          stillNewer: shouldPromptExternalReload(
+            appliedRemoteRevisionRef.current,
+            remoteRevisionRef.current,
+          ),
+          applied,
+          saveInFlight: convexSaveInFlightRef.current,
+        })
+      ) {
+        setExternalUpdateVisible(true);
+      }
     }
   }, [masterEditActive]);
 
@@ -626,9 +748,17 @@ export function CanvasProvider({
       : livePresence;
   // Toast rule: while the conflict count is above 0 the toast reports the merge, with "OK".
   // Otherwise it says a newer revision is waiting (`externalUpdateVisible`), with "Reload".
-  const showMergeConflicts = mergeConflicts.count > 0;
+  const showMergeConflicts = mergeConflicts.conflicts.length > 0;
+  const mergeConflictMessage = showMergeConflicts
+    ? mergeConflicts.backupFailed
+      ? describeMergeConflicts(mergeConflicts.conflicts).replace(
+          "Your version is backed up in this browser.",
+          "Your version could not be backed up in this browser.",
+        )
+      : describeMergeConflicts(mergeConflicts.conflicts)
+    : "";
   const toastMessage = showMergeConflicts
-    ? mergeConflictToastCopy(mergeConflicts.count, !mergeConflicts.backupFailed)
+    ? mergeConflictMessage
     : externalUpdateToastCopy(
         authorship.lastWriter ?? (presencePreview === "toast" ? "agent" : null),
       );
@@ -667,7 +797,7 @@ export function CanvasProvider({
           if (showMergeConflicts) {
             // OK acknowledges the merge. A newer revision that is still waiting (master edit
             // open, or saving blocked) keeps the standard toast up; otherwise it hides.
-            setMergeConflicts({ count: 0, backupFailed: false });
+            setMergeConflicts({ conflicts: [], backupFailed: false });
             setExternalUpdateVisible(
               convexWriteBlockedRef.current ||
                 shouldPromptExternalReload(appliedRemoteRevisionRef.current, remoteRevisionRef.current),
@@ -680,7 +810,7 @@ export function CanvasProvider({
           setPresencePreview((current) => (current === "toast" ? null : current));
           // A dismissed toast must never leave the tab unable to save.
           if (convexWriteBlockedRef.current) applyNewerRemote();
-          setMergeConflicts({ count: 0, backupFailed: false });
+          setMergeConflicts({ conflicts: [], backupFailed: false });
           setExternalUpdateVisible(false);
         }}
       />
@@ -699,13 +829,6 @@ export function useCanvas(): CanvasContextValue {
 }
 
 // ─── Internal ────────────────────────────────────────────────────────────────
-
-function mergeConflictToastCopy(count: number, backedUp: boolean): string {
-  const items = `${count} item${count === 1 ? "" : "s"}`;
-  return backedUp
-    ? `Agent changes applied. ${items} you were editing now show the agent's version. Your version is backed up in this browser.`
-    : `Agent changes applied. ${items} you were editing now show the agent's version. Your version could not be backed up in this browser.`;
-}
 
 /**
  * Append the designer's versions of items the agent also changed to the project's backup list
@@ -731,6 +854,10 @@ function backupConflictItems(
   } catch {
     return false;
   }
+}
+
+function nowMs(): number {
+  return Date.now();
 }
 
 function extractCanvasState(state: CanvasReducerState): UnifiedCanvasState {

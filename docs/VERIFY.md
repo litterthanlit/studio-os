@@ -11,7 +11,7 @@ Conflict rule (signed in, project has a Convex id):
 1. No remote document → seed Convex from the local cache.
 2. Remote revision differs from local sync meta → **remote wins**. localStorage never replaces a newer remote revision (a higher local revision is stale cache, not authority).
 3. Same revision and local `savedAt` is newer → unsynced draft of that revision; push with `expectedRevision` set to it.
-4. UI `CANVAS_REVISION_CONFLICT` must **not** last-write-wins over an agent write. The editor merges per canvas item (`mergeCanvasStates`): items only the designer changed are kept and re-saved, items only the agent changed are taken, and when both changed the same item the agent's version stays and the designer's version is backed up to `studio-os:canvas-conflict-backup:<projectId>` in localStorage.
+4. UI `CANVAS_REVISION_CONFLICT` must **not** last-write-wins over an agent write. The editor merges (`mergeCanvasStates`): first per canvas item, then inside an item per node and per property (`mergeNodeTrees`). What only the designer changed is kept and re-saved. What only the agent changed is taken. When both changed the same property, the agent's value stays and the designer's version of that item is backed up to `studio-os:canvas-conflict-backup:<projectId>` in localStorage.
 
 Shared write path:
 
@@ -32,15 +32,31 @@ Live check (signed-in project with `convexProjectId`):
 
 ```bash
 npm run proof:canvas-merge
+npm run proof:node-merge
+npm run proof:undo-own-ops
 ```
 
 Live check for unsaved edits:
 
 1. Open a signed-in canvas with two artboards. Move artboard A. Within 8 seconds, send an agent write that adds an artboard (`POST /api/agent/canvas` with `add_artboard`).
 2. Expected: the new artboard appears, artboard A stays where you moved it, no toast. After about 8 seconds the Convex `revision` increases by one more and holds both changes.
-3. Repeat, but have the agent patch artboard A itself. Expected: the agent's version of A is shown, a toast says one item now shows the agent's version, and `studio-os:canvas-conflict-backup:<projectId>` exists in localStorage.
+3. Repeat, but have the agent patch artboard A itself. Expected: A stays where you moved it and shows the agent's patch. No toast, and no backup is written.
 4. After each case, wait for the Convex `revision` to increase before you reload the page: in case 1 until the merged save has landed (the second increase); in case 3 the agent's write is the last one when A was your only change. Then reload. Expected: nothing changes.
 5. Enter master edit on a component. Send an agent write. Expected: a toast says the agent updated the canvas, and nothing changes while you edit, also if you click Reload. Finish or cancel the master edit. Expected: the agent's change appears, and the Convex `revision` still holds it after your next save.
+
+Live check for editing one artboard together:
+
+1. Open a signed-in canvas with one artboard. Change a headline's text. Within 8 seconds, send an agent `patch_node` that changes the colour of a different node in the same artboard.
+2. Expected: both changes show, no toast. After about 8 seconds the Convex `revision` increases once more and holds both.
+3. Repeat, with the agent patching the colour of the same node whose colour you just changed. Expected: the agent's colour shows, a toast says 1 of your changes was replaced, and any other change you made in that artboard is still there.
+4. Reload the page after each case. Expected: nothing changes.
+
+Live check for undo, selection and gestures beside an agent:
+
+1. Change a headline's text. Send an agent `patch_node` to another node in the same artboard. Press Cmd+Z. Expected: the headline goes back, the agent's change stays. Press Cmd+Shift+Z. Expected: the headline change returns, the agent's change stays.
+2. Select a node and zoom in on it. Send an agent write that adds an artboard. Expected: the selection and the camera do not move.
+3. Press and hold on an artboard and start dragging it. While holding, send an agent write. Expected: nothing changes while you hold. On release, the artboard is where you dropped it and the agent's change appears.
+4. Open a variant comparison on an artboard. Send an agent write to another artboard. Expected: the comparison stays open.
 
 ## Canvas save throttle (Convex usage)
 
@@ -102,7 +118,7 @@ Live check (signed-in project with `convexProjectId`, editor tab open):
 1. Note Convex `canvasDocuments.revision` N for the open project.
 2. Agent write: `POST /api/agent/canvas` `{ action: "write", operations: [...], expectedRevision: N }`.
 3. Same row: `revision` is N+1, `lastWriter` is `"agent"`, `lastAgentRevision` is N+1. Editor chrome shows **Agent updated canvas** with that revision (auto-apply or toast). No Connect Cursor / paste-token step required.
-4. Human undo: after the agent revision is applied, Cmd+Z must **not** restore pre-agent items onto Convex. History is reset on `APPLY_REMOTE_STATE`. If an agent revision is **ahead** of the editor’s applied revision, undo/save is blocked: toast **Agent updated canvas** + Reload (same Track 1 conflict rule; no last-write-wins).
+4. Human undo: after the agent revision is applied, Cmd+Z must **not** restore pre-agent items onto Convex. On `APPLY_REMOTE_STATE` the undo history is rebased onto the remote change (`rebaseHistoryStack`), so every undo step still contains the agent's work; it is reset only when no saved base is known. If an agent revision is **ahead** of the editor’s applied revision, undo/save is blocked: toast **Agent updated canvas** + Reload (same Track 1 conflict rule; no last-write-wins).
 5. Agent writes still send `expectedRevision`; mismatch returns 409 `CANVAS_REVISION_CONFLICT`.
 
 Chrome preview (dev only, no Convex required): open `/canvas?project=starter-canvas&agentPresence=1` for the presence chip, or `agentPresence=conflict` for the agent toast. Live authorship still comes from `loadCanvas`.

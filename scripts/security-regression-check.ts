@@ -159,6 +159,7 @@ const checks: Array<[string, () => void]> = [
         "runs/[id]",
         "import-html",
         "check-taste",
+        "stress-test",
         "render",
         "presence",
       ];
@@ -170,7 +171,7 @@ const checks: Array<[string, () => void]> = [
   [
     "agent project routes reuse the earlier auth result",
     () => {
-      for (const route of ["canvas", "generate-screen", "generate-screen-set", "review-implementation", "screen-design", "import-html", "check-taste", "render", "presence"]) {
+      for (const route of ["canvas", "generate-screen", "generate-screen-set", "review-implementation", "screen-design", "import-html", "check-taste", "stress-test", "render", "presence"]) {
         assert.match(
           source(`app/api/agent/${route}/route.ts`),
           /authorizeAgentProjectAccess\(req, projectId, preAuth\)/,

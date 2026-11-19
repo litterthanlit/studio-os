@@ -2,6 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { AuthInfo } from "@modelcontextprotocol/sdk/server/auth/types.js";
 import { z } from "zod";
 import { authoringSubsetText } from "@/lib/import/authoring-subset";
+import { STRESS_RECIPE_IDS } from "@/lib/stress-test/types";
 
 export type McpToolExtra = {
   authInfo?: AuthInfo;
@@ -607,6 +608,26 @@ export function registerStudioOsMcpTools(
     async (args, extra) =>
       withContext(extra, (context) =>
         callStudioApi(context, "/api/agent/check-taste", {
+          ...args,
+          projectId: resolveProjectId(context, args.projectId),
+        }),
+      ),
+  );
+
+  server.registerTool(
+    "stress_test_screen",
+    {
+      description:
+        "Run the deterministic 14-recipe stress-test matrix (empty, loading, error, forbidden, success, many, long-text, pseudo-loc, rtl, dark, text-200, viewport-320, viewport-375, viewport-tablet) on a canvas artboard. Returns a per-recipe pass/warn/fail matrix, summary counts, detected issues, and deduplicated patch_node-compatible fixes. Read-only: does not mutate the canvas.",
+      inputSchema: {
+        projectId: z.string().optional(),
+        artboardId: z.string(),
+        recipes: z.array(z.enum(STRESS_RECIPE_IDS)).min(1).max(STRESS_RECIPE_IDS.length).optional(),
+      },
+    },
+    async (args, extra) =>
+      withContext(extra, (context) =>
+        callStudioApi(context, "/api/agent/stress-test", {
           ...args,
           projectId: resolveProjectId(context, args.projectId),
         }),

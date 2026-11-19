@@ -73,7 +73,7 @@ import {
   type DistributeAxis,
 } from "./multi-select-helpers";
 import { getNodeTree, withUpdatedTree, canvasItemToDesignNode, designNodeToCanvasItem } from "./canvas-item-conversion";
-import { stableSerialize } from "./canvas-content-hash";
+import { sameCanvasItem } from "./canvas-merge";
 import { rebaseHistoryStack, type RemoteRebase } from "@/lib/sync/history-rebase";
 
 // ─── Action Types ────────────────────────────────────────────────────────────
@@ -3316,14 +3316,30 @@ export function canvasReducer(
       // when the remote change left that artboard alone. Otherwise picking a variant would erase it.
       const variantItemId = state.variantPreview?.itemId;
       const untouchedByRemote = (itemId: string) => {
-        const before = action.rebase?.baseItems.find((item) => item.id === itemId);
-        const after = action.rebase?.remoteItems.find((item) => item.id === itemId);
-        return !!before && !!after && stableSerialize(before) === stableSerialize(after);
+        if (!action.rebase) return false;
+        const before = action.rebase.baseItems.find((item) => item.id === itemId);
+        const after = action.rebase.remoteItems.find((item) => item.id === itemId);
+        if (!before || !after || !sameCanvasItem(before, after)) return false;
+        const current = state.items.find((item) => item.id === itemId);
+        const next = action.state.items.find((item) => item.id === itemId);
+        if (!current || !next || !sameCanvasItem(current, next)) return false;
+        if (after.kind === "artboard" && after.siteId) {
+          const siteId = after.siteId;
+          const baseSiblings = action.rebase.baseItems.filter(
+            (item) => item.kind === "artboard" && item.siteId === siteId,
+          );
+          const remoteSiblings = action.rebase.remoteItems.filter(
+            (item) => item.kind === "artboard" && item.siteId === siteId,
+          );
+          if (baseSiblings.length !== remoteSiblings.length) return false;
+          for (const baseSib of baseSiblings) {
+            const remoteSib = remoteSiblings.find((item) => item.id === baseSib.id);
+            if (!remoteSib || !sameCanvasItem(baseSib, remoteSib)) return false;
+          }
+        }
+        return true;
       };
-      const keepVariantPreview =
-        variantItemId != null &&
-        untouchedByRemote(variantItemId) &&
-        action.state.items.some((item) => item.id === variantItemId);
+      const keepVariantPreview = variantItemId != null && untouchedByRemote(variantItemId);
       return {
         ...action.state,
         selection: {
@@ -3331,7 +3347,14 @@ export function canvasReducer(
           selectedNodeIds: action.state.selection.selectedNodeIds ?? [],
         },
         aiPreview: null,
-        history: action.rebase ? rebaseHistoryStack(state.history, action.rebase) : createHistoryStack(50),
+        history: action.rebase
+          ? action.rebase.liveItemIds
+            ? rebaseHistoryStack(state.history, action.rebase)
+            : rebaseHistoryStack(state.history, {
+                ...action.rebase,
+                liveItemIds: action.state.items.map((item) => item.id),
+              })
+          : createHistoryStack(50),
         masterEditSession: null,
         variantPreview: keepVariantPreview ? state.variantPreview : null,
       };

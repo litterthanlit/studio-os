@@ -62,7 +62,11 @@ import {
   syncedBaseFromRemote,
   type CanvasMergeConflict,
 } from "./canvas-merge";
-import { createGestureHold, type GestureHold } from "@/lib/sync/gesture-hold";
+import {
+  createGestureHold,
+  shouldSurfaceHeldRemoteFailure,
+  type GestureHold,
+} from "@/lib/sync/gesture-hold";
 import {
   CONVEX_SAVE_DEBOUNCE_MS,
   LOCAL_CANVAS_SAVE_DEBOUNCE_MS,
@@ -234,7 +238,7 @@ export function CanvasProvider({
       convexSaveInFlightRef.current = false;
 
       lastSavedHashRef.current = payload.contentHash;
-      lastSyncedStateRef.current = state;
+      lastSyncedStateRef.current = payload.state;
       // Keep a newer state the designer made while this save was on the wire.
       if (pendingConvexStateRef.current === state) pendingConvexStateRef.current = null;
       convexRevisionRef.current = result.revision;
@@ -252,7 +256,19 @@ export function CanvasProvider({
       // An agent revision delivered while the save was on the wire: the auto-apply effect
       // skipped it then and will not run again for the same document, so apply it here.
       if (shouldPromptExternalReload(appliedRemoteRevisionRef.current, remoteRevisionRef.current)) {
-        applyNewerRemoteRef.current();
+        const applied = applyNewerRemoteRef.current();
+        if (
+          shouldSurfaceHeldRemoteFailure({
+            stillNewer: shouldPromptExternalReload(
+              appliedRemoteRevisionRef.current,
+              remoteRevisionRef.current,
+            ),
+            applied,
+            saveInFlight: convexSaveInFlightRef.current,
+          })
+        ) {
+          setExternalUpdateVisible(true);
+        }
       }
     } catch (error) {
       convexSaveInFlightRef.current = false;
@@ -507,7 +523,19 @@ export function CanvasProvider({
       heldApplyTimerRef.current = null;
       // Another path may have applied it meanwhile. Applying twice would hide a conflict toast.
       if (shouldPromptExternalReload(appliedRemoteRevisionRef.current, remoteRevisionRef.current)) {
-        applyNewerRemoteRef.current();
+        const applied = applyNewerRemoteRef.current();
+        if (
+          shouldSurfaceHeldRemoteFailure({
+            stillNewer: shouldPromptExternalReload(
+              appliedRemoteRevisionRef.current,
+              remoteRevisionRef.current,
+            ),
+            applied,
+            saveInFlight: convexSaveInFlightRef.current,
+          })
+        ) {
+          setExternalUpdateVisible(true);
+        }
       }
     }, 50);
   }, []);
@@ -572,6 +600,7 @@ export function CanvasProvider({
             remoteItems: remoteState.items,
             baseComponents: base.components,
             remoteComponents: remoteState.components,
+            liveItemIds: nextState.items.map((item) => item.id),
           }
         : undefined,
     });
@@ -639,7 +668,19 @@ export function CanvasProvider({
   useEffect(() => {
     if (masterEditActive || !hasInitialReconciledRef.current) return;
     if (shouldPromptExternalReload(appliedRemoteRevisionRef.current, remoteRevisionRef.current)) {
-      applyNewerRemoteRef.current();
+      const applied = applyNewerRemoteRef.current();
+      if (
+        shouldSurfaceHeldRemoteFailure({
+          stillNewer: shouldPromptExternalReload(
+            appliedRemoteRevisionRef.current,
+            remoteRevisionRef.current,
+          ),
+          applied,
+          saveInFlight: convexSaveInFlightRef.current,
+        })
+      ) {
+        setExternalUpdateVisible(true);
+      }
     }
   }, [masterEditActive]);
 

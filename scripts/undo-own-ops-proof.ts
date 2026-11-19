@@ -8,10 +8,12 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { performance } from "node:perf_hooks";
 import { stableSerialize } from "../lib/canvas/canvas-content-hash";
 import { getNodeTree, withUpdatedTree } from "../lib/canvas/canvas-item-conversion";
 import {
   keepLocalViewState,
+  mergeCanvasItems,
   mergeCanvasStates,
   sanitizeSelection,
 } from "../lib/canvas/canvas-merge";
@@ -34,7 +36,10 @@ import {
   type NoteItem,
   type UnifiedCanvasState,
 } from "../lib/canvas/unified-canvas-state";
-import { createGestureHold } from "../lib/sync/gesture-hold";
+import {
+  createGestureHold,
+  shouldSurfaceHeldRemoteFailure,
+} from "../lib/sync/gesture-hold";
 import { rebaseHistoryStack } from "../lib/sync/history-rebase";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -575,6 +580,349 @@ proofCase("13. master edit", () => {
 
   const context = read("lib/canvas/canvas-context.tsx");
   assert.match(context, /masterEditSession\) return false/);
+});
+
+proofCase("14. undo keeps locally-edited items that survived remote deletion", () => {
+  const s0: CanvasItem[] = [
+    makeArtboard("ab-1"),
+    makeNote("note-a", { x: 10 }),
+    makeNote("note-b", { x: 10 }),
+  ];
+  let state = createInitialReducerState(canvas(s0));
+
+  // Designer makes two unsaved edits to note-a, then edits unrelated note-b.
+  state = recordEdit(state, "Edit A1", [
+    makeArtboard("ab-1"),
+    makeNote("note-a", { x: 50 }),
+    makeNote("note-b", { x: 10 }),
+  ]);
+  state = recordEdit(state, "Edit A2", [
+    makeArtboard("ab-1"),
+    makeNote("note-a", { x: 70 }),
+    makeNote("note-b", { x: 10 }),
+  ]);
+  state = recordEdit(state, "Edit B", [
+    makeArtboard("ab-1"),
+    makeNote("note-a", { x: 70 }),
+    makeNote("note-b", { x: 80 }),
+  ]);
+
+  // Agent deletes note-a from base (`s0`). Live merge keeps note-a (x: 70).
+  const agentItems: CanvasItem[] = [makeArtboard("ab-1"), makeNote("note-b", { x: 10 })];
+  const mergedLive = mergeCanvasStates({
+    base: canvas(s0),
+    local: canvas(state.items),
+    remote: canvas(agentItems),
+  }).state;
+  assert.ok(mergedLive.items.some((i) => i.id === "note-a"), "live merge must keep locally edited note-a");
+
+  // (a) With explicit liveItemIds (the exact path canvas-context.tsx sends).
+  let withExplicit = canvasReducer(state, {
+    type: "APPLY_REMOTE_STATE",
+    state: mergedLive,
+    rebase: {
+      baseItems: s0,
+      remoteItems: agentItems,
+      baseComponents: [],
+      remoteComponents: [],
+      liveItemIds: mergedLive.items.map((i) => i.id),
+    },
+  });
+
+  // First UNDO: reverts note-b edit AND keeps note-a (x: 70).
+  withExplicit = canvasReducer(withExplicit, { type: "UNDO" });
+  assert.equal((withExplicit.items.find((i) => i.id === "note-b") as NoteItem | undefined)?.x, 10);
+  assert.equal((withExplicit.items.find((i) => i.id === "note-a") as NoteItem | undefined)?.x, 70);
+
+  // Second UNDO: steps back note-a from 70 to 50 AND keeps note-a.
+  withExplicit = canvasReducer(withExplicit, { type: "UNDO" });
+  assert.equal((withExplicit.items.find((i) => i.id === "note-a") as NoteItem | undefined)?.x, 50);
+
+  // Third UNDO: reverts all local edits to note-a -> matches agent's deletion.
+  withExplicit = canvasReducer(withExplicit, { type: "UNDO" });
+  assert.equal(withExplicit.items.some((i) => i.id === "note-a"), false);
+
+  // REDO brings note-a (x: 50) back cleanly.
+  withExplicit = canvasReducer(withExplicit, { type: "REDO" });
+  assert.equal((withExplicit.items.find((i) => i.id === "note-a") as NoteItem | undefined)?.x, 50);
+
+  // (b) Even when APPLY_REMOTE_STATE omits liveItemIds, the reducer derives them from action.state.items.
+  let derived = applyRemote(state, s0, agentItems);
+  derived = canvasReducer(derived, { type: "UNDO" });
+  assert.equal((derived.items.find((i) => i.id === "note-b") as NoteItem | undefined)?.x, 10);
+  assert.equal((derived.items.find((i) => i.id === "note-a") as NoteItem | undefined)?.x, 70);
+
+  // (c) Direct rebaseHistoryStack without liveItemIds remains backward-compatible ("drop").
+  const dropped = rebaseHistoryStack(state.history, {
+    baseItems: s0,
+    remoteItems: agentItems,
+    baseComponents: [],
+    remoteComponents: [],
+  });
+  for (const entry of dropped.entries) {
+    assert.equal(entry.stateBefore.some((i) => i.id === "note-a"), false);
+  }
+});
+
+proofCase("15. variant comparison stays open when compiledCode differs on untouched artboard", () => {
+  const abA = makeArtboard("ab-a", makeBaseTree(), {
+    siteId: "site-a",
+    compiledCode: "<div>cached</div>",
+  });
+  const abB = makeArtboard("ab-b", frame("root-b", [text("b1", "Before")]), {
+    siteId: "site-b",
+    compiledCode: "<div>cached-b</div>",
+  });
+  const baseItems: CanvasItem[] = [abA, abB];
+
+  const start = canvasReducer(createInitialReducerState(canvas(baseItems)), {
+    type: "SET_VARIANT_PREVIEW",
+    itemId: "ab-a",
+    variants: [],
+  });
+  assert.ok(start.variantPreview);
+
+  // Convex strips compiledCode to null; agent modifies only ab-b.
+  const remoteItems: CanvasItem[] = [
+    { ...clone(abA), compiledCode: null },
+    {
+      ...editItemNode([abB], "ab-b", "b1", (n) => {
+        n.content = { ...n.content, text: "After" };
+      })[0]!,
+      compiledCode: null,
+    } as ArtboardItem,
+  ];
+
+  const after = applyRemote(start, baseItems, remoteItems, baseItems);
+  assert.ok(after.variantPreview, "variantPreview on untouched ab-a must stay open");
+  assert.equal(after.variantPreview.itemId, "ab-a");
+
+  // Also verify canvas-context stores stripped payload.state in lastSyncedStateRef.
+  const context = read("lib/canvas/canvas-context.tsx");
+  assert.match(context, /lastSyncedStateRef\.current\s*=\s*payload\.state/);
+});
+
+proofCase("16. rebaseHistoryStack perf and equivalence (50 entries x 600 nodes)", () => {
+  const ARTBOARDS = 5;
+  const NODES_PER_ARTBOARD = 120; // 1 root + 119 descendants = 120 nodes each -> 600 nodes total
+
+  function buildLargeTree(prefix: string): DesignNode {
+    const sections: DesignNode[] = [];
+    // 10 sections x 11 children + 10 section frames + 1 root = 121 -> trim last section to hit 120.
+    let count = 1; // root
+    for (let s = 0; s < 10 && count < NODES_PER_ARTBOARD; s++) {
+      const children: DesignNode[] = [];
+      count += 1; // section frame
+      for (let c = 0; c < 11 && count < NODES_PER_ARTBOARD; c++) {
+        children.push(
+          text(`${prefix}-s${s}-t${c}`, `Copy ${s}-${c}`, {
+            fontSize: 16,
+            color: "#222",
+            padding: 8,
+          }),
+        );
+        count += 1;
+      }
+      sections.push(frame(`${prefix}-s${s}`, children, { gap: 12, padding: 24 }));
+    }
+    return frame(`${prefix}-root`, sections, { display: "flex", flexDirection: "column" });
+  }
+
+  const baseItems: CanvasItem[] = [];
+  for (let i = 0; i < ARTBOARDS; i++) {
+    baseItems.push(
+      makeArtboard(`ab-${i}`, buildLargeTree(`ab-${i}`), {
+        siteId: `site-${i}`,
+        name: `Screen ${i}`,
+        compiledCode: null,
+      }),
+    );
+  }
+
+  // Build 50 history entries sharing untouched item references across consecutive steps.
+  let currentItems = baseItems;
+  let stack = createHistoryStack(50);
+  const baseSelection = createEmptyCanvas().selection;
+  for (let step = 0; step < 50; step++) {
+    const targetIdx = step % ARTBOARDS;
+    const targetId = `ab-${targetIdx}`;
+    const nodeId = `${targetId}-s${step % 5}-t0`;
+    const sel =
+      step % 3 === 0
+        ? {
+            selectedItemIds: [targetId],
+            activeItemId: targetId,
+            selectedNodeId: nodeId,
+            selectedNodeIds: [nodeId],
+          }
+        : baseSelection;
+    stack = pushHistory(stack, `Edit ${step}`, currentItems, sel, []);
+    // Mutate only the edited artboard; keep untouched artboard references identical.
+    const editedTree = clone(getNodeTree(currentItems[targetIdx]!)!);
+    const targetNode = findDesignNodeById(editedTree, nodeId)!;
+    targetNode.content = { ...targetNode.content, text: `Designer step ${step}` };
+    currentItems = currentItems.map((item, idx) =>
+      idx === targetIdx ? withUpdatedTree(item, editedTree) : item,
+    );
+  }
+
+  // Agent edits 2 nodes on 1 artboard (ab-2).
+  let remoteItems = editItemNode(baseItems, "ab-2", "ab-2-s9-t0", (n) => {
+    n.content = { ...n.content, text: "Agent updated headline" };
+  });
+  remoteItems = editItemNode(remoteItems, "ab-2", "ab-2-s8-t1", (n) => {
+    (n.style as Record<string, unknown>).color = "#0055ff";
+  });
+
+  const liveItemIds = remoteItems.map((i) => i.id);
+  const startedAt = performance.now();
+  const rebased = rebaseHistoryStack(stack, {
+    baseItems,
+    remoteItems,
+    baseComponents: [],
+    remoteComponents: [],
+    liveItemIds,
+  });
+  const elapsedMs = performance.now() - startedAt;
+  assert.ok(
+    elapsedMs < 150,
+    `expected rebaseHistoryStack on 50 entries x 600 nodes to finish in < 150ms, took ${elapsedMs.toFixed(1)}ms`,
+  );
+
+  // Exact equivalence check against full mergeCanvasItems across all 50 entries.
+  const keepSet = new Set(liveItemIds);
+  for (let i = 0; i < stack.entries.length; i++) {
+    const original = stack.entries[i]!;
+    const expectedItems = mergeCanvasItems({
+      base: baseItems,
+      local: original.stateBefore,
+      remote: remoteItems,
+      whenRemoteDeletedLocalEdited: "drop",
+      keepRemoteDeletedIds: keepSet,
+    }).items;
+    const expectedSelection = sanitizeSelection(original.selectionBefore, expectedItems);
+    assert.equal(
+      stableSerialize(rebased.entries[i]!.stateBefore),
+      stableSerialize(expectedItems),
+      `entry ${i} stateBefore diverged from mergeCanvasItems`,
+    );
+    assert.deepEqual(
+      rebased.entries[i]!.selectionBefore,
+      expectedSelection,
+      `entry ${i} selectionBefore diverged`,
+    );
+  }
+
+  // Fast 0-change exit returns the exact same stack object.
+  const noOp = rebaseHistoryStack(stack, {
+    baseItems,
+    remoteItems: baseItems,
+    baseComponents: [],
+    remoteComponents: [],
+  });
+  assert.equal(noOp, stack);
+});
+
+proofCase("17. held remote updates surface external notice when post-hold apply fails", () => {
+  assert.equal(
+    shouldSurfaceHeldRemoteFailure({ stillNewer: true, applied: false, saveInFlight: false }),
+    true,
+  );
+  assert.equal(
+    shouldSurfaceHeldRemoteFailure({ stillNewer: true, applied: true, saveInFlight: false }),
+    false,
+  );
+  assert.equal(
+    shouldSurfaceHeldRemoteFailure({ stillNewer: true, applied: false, saveInFlight: true }),
+    false,
+  );
+  assert.equal(
+    shouldSurfaceHeldRemoteFailure({ stillNewer: false, applied: false, saveInFlight: false }),
+    false,
+  );
+  assert.equal(
+    shouldSurfaceHeldRemoteFailure({ stillNewer: false, applied: true, saveInFlight: false }),
+    false,
+  );
+
+  // Verify canvas-context wires shouldSurfaceHeldRemoteFailure in all 3 deferred-apply sites:
+  // flushConvexSave post-save check, applyHeldRemote, and the masterEditActive release effect.
+  const context = read("lib/canvas/canvas-context.tsx");
+  const matches = context.match(/shouldSurfaceHeldRemoteFailure\(/g) ?? [];
+  assert.ok(
+    matches.length >= 3,
+    `expected at least 3 shouldSurfaceHeldRemoteFailure call sites in canvas-context.tsx, found ${matches.length}`,
+  );
+  assert.match(context, /const applyHeldRemote = useCallback\([\s\S]*?shouldSurfaceHeldRemoteFailure\([\s\S]*?setExternalUpdateVisible\(true\)/);
+  assert.match(context, /if \(masterEditActive \|\| !hasInitialReconciledRef\.current\) return;[\s\S]*?shouldSurfaceHeldRemoteFailure\([\s\S]*?setExternalUpdateVisible\(true\)/);
+});
+
+proofCase("18. pre-save undo snapshots never resurrect a remotely-deleted item past base", () => {
+  const s0: CanvasItem[] = [makeNote("note-a", { x: 10 })];
+  let state = createInitialReducerState(canvas(s0));
+
+  // Edit 1: 10 -> 50 (auto-saved as `base`)
+  const savedBase: CanvasItem[] = [makeNote("note-a", { x: 50 })];
+  state = recordEdit(state, "Move to 50", savedBase);
+
+  // Edit 2: 50 -> 70 (unsaved)
+  const unsaved: CanvasItem[] = [makeNote("note-a", { x: 70 })];
+  state = recordEdit(state, "Move to 70", unsaved);
+
+  // Agent deletes note-a from savedBase (`x: 50`). Live merge keeps unsaved `note-a@70`.
+  const agentItems: CanvasItem[] = [];
+  state = applyRemote(state, savedBase, agentItems);
+  assert.equal((state.items.find((i) => i.id === "note-a") as NoteItem | undefined)?.x, 70);
+
+  // Undo 1 crosses back to base -> note-a is dropped ([]).
+  state = canvasReducer(state, { type: "UNDO" });
+  assert.equal(state.items.length, 0);
+
+  // Undo 2 goes to pre-save entry (note-a@10) -> must stay dropped ([]), NEVER resurrect!
+  state = canvasReducer(state, { type: "UNDO" });
+  assert.equal(state.items.length, 0);
+
+  // Redo steps forward cleanly: Entry 0 -> [] (at base), Entry 1 -> note-a@70.
+  state = canvasReducer(state, { type: "REDO" });
+  assert.equal(state.items.length, 0);
+  state = canvasReducer(state, { type: "REDO" });
+  assert.equal((state.items.find((i) => i.id === "note-a") as NoteItem | undefined)?.x, 70);
+});
+
+proofCase("19. variant comparison closes when a same-siteId sibling artboard changes remotely", () => {
+  const desktopBase = makeArtboard("ab-desktop", makeBaseTree(), {
+    siteId: "site-shared",
+    breakpoint: "desktop",
+    compiledCode: null,
+  });
+  const mobileBase = makeArtboard("ab-mobile", makeBaseTree(), {
+    siteId: "site-shared",
+    breakpoint: "mobile",
+    width: 390,
+    compiledCode: null,
+  });
+  const baseItems: CanvasItem[] = [desktopBase, mobileBase];
+
+  const start = canvasReducer(createInitialReducerState(canvas(baseItems)), {
+    type: "SET_VARIANT_PREVIEW",
+    itemId: "ab-mobile",
+    variants: [],
+  });
+  assert.ok(start.variantPreview);
+
+  // Agent adds a section to desktop only; mobile is untouched in remoteItems,
+  // but site reconciliation updates ab-mobile and same-siteId desktop changed remotely.
+  const desktopWithNewSection = editItemNode([desktopBase], "ab-desktop", "root", (n) => {
+    n.children!.push(frame("pricing", [text("p1", "Pricing")]));
+  })[0]!;
+  const remoteItems: CanvasItem[] = [desktopWithNewSection, clone(mobileBase)];
+
+  const after = applyRemote(start, baseItems, remoteItems, baseItems);
+  assert.equal(
+    after.variantPreview,
+    null,
+    "variantPreview on mobile must close when same-siteId desktop sibling changed remotely",
+  );
 });
 
 function main() {

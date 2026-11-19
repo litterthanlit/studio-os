@@ -47,7 +47,7 @@ export const buildBrief: EngineStep<"buildBrief"> = {
       brief,
       ...(saved?.briefId ? { briefId: saved.briefId } : {}),
       cacheKey: briefCacheKey(brief),
-      directives: briefToDirectives(brief, perceptions),
+      directives: briefToDirectives(brief, perceptions, { targetWidth: breakpoint === "mobile" ? 375 : 1440 }),
       intentProfile,
       intentClassification: {
         outputType: intentProfile.outputType,

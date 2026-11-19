@@ -24,7 +24,7 @@ import { buildDesignTreePrompt } from "../lib/canvas/design-tree-prompt";
 import { deriveDesignKnobs } from "../lib/canvas/design-knobs";
 import { deriveTasteStructureFromCompositions } from "../lib/canvas/composition-blueprint";
 import { defaultDesignTokens } from "../lib/agent/default-design-tokens";
-import { compileLayeredDirectives, compileLayeredTaste, HARD_CONFIDENCE, layeredKnobOptions, layeredTokens, type LearnedRule } from "../lib/taste/compile";
+import { compileLayeredDirectives, compileLayeredTaste, HARD_CONFIDENCE, layeredKnobOptions, layeredTokens, typeScaleFromCssSizes, type LearnedRule } from "../lib/taste/compile";
 import type { BriefDirective } from "../lib/intent/brief";
 import { createEngineDeps } from "../lib/engine/deps";
 import { executePipeline } from "../lib/engine/pipeline";
@@ -246,6 +246,98 @@ async function testTokensAndEngine() {
   console.log("[proof] 6. measured colors refine derived/default tokens (not explicit); engine checkpoints layered taste and generation receives it");
 }
 
+function testCssTypeScaleCompile() {
+  // 6. Standard ascending cssSizes with caption below body
+  assert.deepEqual(typeScaleFromCssSizes([8, 16, 32, 80]), { body: 16, heading: 32, display: 80 });
+  // 7. Three sizes starting at body
+  assert.deepEqual(typeScaleFromCssSizes([16, 24, 36]), { body: 16, heading: 24, display: 36 });
+  // 8. Clamps display to 160 and computes geometric mean heading when none between
+  assert.deepEqual(typeScaleFromCssSizes([16, 300]), { body: 16, heading: Math.round(Math.sqrt(16 * 160)), display: 160 });
+  // 9. compileLayeredTaste uses cssSizes over raw cap heights
+  const compiled = compileLayeredTaste({
+    derived: LEGACY_PROFILES.editorial,
+    briefDirectives: [
+      {
+        dimension: "typography",
+        rule: "Type scale ratio 2 (custom); sizes step by ×2",
+        value: { ratio: 2, sizes: [11, 22, 44, 110], cssSizes: [8, 16, 32, 80] },
+        hardness: "hard",
+        provenance: { source: "measured", refIds: ["ref-1"], confidence: 0.9 },
+      },
+    ],
+  }).tasteProfile!;
+  assert.deepEqual(compiled.typeScale, { body: 16, heading: 32, display: 80 });
+  assert.equal(compiled.typeScaleSource, "measured");
+  console.log("[proof] 7. cssSizes anchored to 16px body replace raw cap heights in compiled typeScale");
+}
+
+function testFallbackDirectives() {
+  const fallbackColor: BriefDirective = {
+    dimension: "color",
+    rule: "No reference was given the color role; r measures as: background #F5F0E8 (60%), accent #D9480F (12%)",
+    value: [{ hex: "#F5F0E8", role: "background", area: 0.6 }, { hex: "#D9480F", role: "accent", area: 0.12 }],
+    hardness: "soft",
+    ownership: "fallback",
+    provenance: { source: "measured", refIds: ["r"], confidence: 0.9 },
+  };
+  // 9. Fallback does not displace the profile's own palette directive
+  const withFallback = compileLayeredDirectives(
+    compileLayeredTaste({ derived: LEGACY_PROFILES.editorial, briefDirectives: [fallbackColor] }),
+    "balanced",
+  );
+  assert.ok(
+    all(withFallback).some((d) => d.dimension === "palette" && d.rule !== fallbackColor.rule),
+    "fallback color directive keeps the profile's own palette directive",
+  );
+  assert.ok(
+    withFallback.soft.some((d) => d.dimension === "palette" && d.rule === fallbackColor.rule),
+    "fallback color directive appears in soft directives",
+  );
+  assert.equal(
+    withFallback.hard.some((d) => d.rule === fallbackColor.rule),
+    false,
+    "fallback directive is never hard",
+  );
+
+  // 10. Owned measurement still replaces the profile's own palette directive
+  const ownedColor: BriefDirective = { ...fallbackColor, ownership: undefined };
+  delete ownedColor.ownership;
+  const withOwned = compileLayeredDirectives(
+    compileLayeredTaste({ derived: LEGACY_PROFILES.editorial, briefDirectives: [ownedColor] }),
+    "balanced",
+  );
+  assert.equal(
+    all(withOwned).filter((d) => d.dimension === "palette").length,
+    1,
+    "owned color directive replaces perceived palette directive",
+  );
+
+  // 11. Fallback typography directive does not alter profile typeScale or typeScaleSource
+  const baseProfile = { ...LEGACY_PROFILES.editorial, typeScale: { body: 15, heading: 26, display: 48 }, typeScaleSource: "fallback" as const };
+  const fallbackType: BriefDirective = {
+    dimension: "typography",
+    rule: "No reference was given the typography role; r measures a type scale ratio of 1.5 (perfect fifth)",
+    value: { ratio: 1.5, sizes: [12, 18, 27, 40], cssSizes: [16, 24, 36, 54] },
+    hardness: "soft",
+    ownership: "fallback",
+    provenance: { source: "measured", refIds: ["r"], confidence: 0.9 },
+  };
+  const compiledType = compileLayeredTaste({ derived: baseProfile, briefDirectives: [fallbackType] }).tasteProfile!;
+  assert.deepEqual(compiledType.typeScale, baseProfile.typeScale, "fallback typography directive leaves typeScale unchanged");
+  assert.equal(compiledType.typeScaleSource, "fallback", "fallback typography directive leaves typeScaleSource unchanged");
+
+  // 12. Fallback alone switches on layered compile without removing any directive
+  const legacyOnly = compileLayeredDirectives(compileLayeredTaste({ derived: LEGACY_PROFILES.editorial }), "balanced");
+  const movedToSoft: string[] = [];
+  for (const hardDir of legacyOnly.hard) {
+    const inHard = withFallback.hard.some((d) => d.dimension === hardDir.dimension);
+    const inSoft = withFallback.soft.some((d) => d.dimension === hardDir.dimension);
+    assert.ok(inHard || inSoft, `HARD directive ${hardDir.dimension} must not be removed by fallback-only layered compile`);
+    if (!inHard && inSoft) movedToSoft.push(hardDir.dimension);
+  }
+  console.log(`[proof] 8. fallback directives stay soft without displacing perceived directives (moved HARD→SOFT: ${movedToSoft.join(", ") || "none"})`);
+}
+
 async function main() {
   testLegacyUnchanged();
   testProvenanceEverywhere();
@@ -253,6 +345,8 @@ async function main() {
   testArchetypeHint();
   testLearnedScope();
   await testTokensAndEngine();
+  testCssTypeScaleCompile();
+  testFallbackDirectives();
   console.log("taste-compile proof passed");
 }
 

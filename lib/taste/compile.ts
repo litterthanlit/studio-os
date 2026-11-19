@@ -71,6 +71,15 @@ export function inScope(rule: Pick<LearnedRule, "scope">, scope: TasteScope): bo
   }
 }
 
+/** body / heading / display from ascending CSS font sizes anchored to a 16px body. */
+export function typeScaleFromCssSizes(sorted: number[]): { body: number; heading: number; display: number } {
+  const body = 16;
+  const display = Math.min(Math.max(...sorted, body + 8), 160);
+  const between = sorted.filter((s) => s > body && s < display);
+  const heading = between.length > 0 ? between[Math.floor((between.length - 1) / 2)]! : Math.round(Math.sqrt(body * display));
+  return { body, heading, display };
+}
+
 /** Build the layered input. `explicit` (when given) wins over the derived profile's own overrides. */
 export function compileLayeredTaste(args: {
   derived: TasteProfile | null;
@@ -87,14 +96,20 @@ export function compileLayeredTaste(args: {
     tasteProfile = { ...tasteProfile, userOverrides: { ...tasteProfile.userOverrides, ...args.explicit } };
   }
 
-  // A measured, accepted type scale replaces an approximate one.
-  const type = measured.find((d) => d.dimension === "typography" && d.provenance.source === "measured");
-  const sizes = (type?.value as { sizes?: number[] } | undefined)?.sizes;
-  if (tasteProfile && type && sizes && sizes.length >= 3) {
-    const sorted = [...sizes].sort((a, b) => a - b);
+  // A measured, accepted type scale replaces an approximate one. `cssSizes` are
+  // font sizes anchored to a 16px body; briefs stored before they existed carry
+  // only raw `sizes`, which are used as before.
+  const type = measured.find((d) => d.dimension === "typography" && d.provenance.source === "measured" && d.ownership !== "fallback");
+  const typeValue = type?.value as { sizes?: number[]; cssSizes?: number[] } | undefined;
+  const css = typeValue?.cssSizes && typeValue.cssSizes.length >= 3 ? [...typeValue.cssSizes].sort((a, b) => a - b) : null;
+  const raw = typeValue?.sizes && typeValue.sizes.length >= 3 ? [...typeValue.sizes].sort((a, b) => a - b) : null;
+  if (tasteProfile && type && (css || raw)) {
+    const typeScale = css
+      ? typeScaleFromCssSizes(css)
+      : { body: Math.round(raw![0]!), heading: Math.round(raw![Math.floor(raw!.length / 2)]!), display: Math.round(raw![raw!.length - 1]!) };
     tasteProfile = {
       ...tasteProfile,
-      typeScale: { body: Math.round(sorted[0]!), heading: Math.round(sorted[Math.floor(sorted.length / 2)]!), display: Math.round(sorted[sorted.length - 1]!) },
+      typeScale,
       typeScaleSource: type.provenance.confidence >= HARD_CONFIDENCE ? "measured" : "fallback",
     };
   }
@@ -215,7 +230,7 @@ export function compileLayeredDirectives(
   for (const d of layered.measured) {
     const { directive, dimension, hard: isHard } = measuredToDirective(d);
     if (explicit.has(dimension)) continue;
-    if (d.provenance.source === "measured" || d.provenance.source === "explicit") replace(dimension);
+    if ((d.provenance.source === "measured" || d.provenance.source === "explicit") && d.ownership !== "fallback") replace(dimension);
     (isHard ? hard : soft).push(directive);
   }
 

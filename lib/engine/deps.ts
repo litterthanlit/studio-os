@@ -14,6 +14,7 @@ import { isConvexConfigured } from "@/lib/convex/is-configured";
 import { createDesignMemoryClient } from "@/lib/design-memory/client";
 import { splitTasteProfile } from "@/lib/design-memory/types";
 import { perceiveReference, type ReferencePerception } from "@/lib/intent/perceive";
+import { measureReferenceRegions } from "@/lib/intent/regions";
 import { extractTasteProfile } from "@/lib/taste/extract-core";
 import type { TasteProfile } from "@/types/taste-profile";
 import { runStoreFor, type RunStore } from "./run-store";
@@ -85,6 +86,7 @@ export function createEngineDeps(args: {
         }
       : {}),
     perceiveReference: (ref, options) => perceiveReference(ref, options),
+    measureRegions: measureReferenceRegions,
     analyzeImages: analyzeReferenceImages,
     extractTaste: extractTasteProfile,
     classifyIntent,

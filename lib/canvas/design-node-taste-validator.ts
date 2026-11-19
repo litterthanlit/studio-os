@@ -175,6 +175,58 @@ export function computeDesignNodeTasteMetrics(tree: DesignNode, palette: string[
   };
 }
 
+function extractHexList(value: unknown): string[] {
+  const raw = Array.isArray(value)
+    ? value.map((v) => String(v))
+    : typeof value === "string"
+      ? (value.match(/#[0-9a-f]{3,8}\b/gi) ?? [])
+      : [];
+  const unique: string[] = [];
+  for (const hex of raw) {
+    const trimmed = hex.trim();
+    if (/^#[0-9a-f]{3,8}$/i.test(trimmed) && !unique.some((u) => u.toLowerCase() === trimmed.toLowerCase())) {
+      unique.push(trimmed);
+    }
+  }
+  return unique;
+}
+
+/**
+ * Palette used by the taste gate and palette repair (R-04): explicit designer
+ * override > learned/measured palette from compiled directives > guessed
+ * `knobVector.color.palette`.
+ */
+export function resolveEffectivePalette(
+  directives: CompiledDirectives,
+  knobVector: DesignKnobVector,
+  tasteProfile?: TasteProfile | null,
+): string[] {
+  const explicit = extractHexList(tasteProfile?.userOverrides?.palette);
+  if (explicit.length > 0) return explicit;
+
+  const fromDirectives = (list: CompiledDirectives["hard"], sources: Set<string>): string[] => {
+    for (const dir of list) {
+      if (dir.dimension !== "palette") continue;
+      const src = dir.provenance?.source;
+      if (!src || !sources.has(src)) continue;
+      const hexes = extractHexList(dir.value);
+      if (hexes.length > 0) return hexes;
+    }
+    return [];
+  };
+
+  const explicitDir = fromDirectives(directives.hard, new Set(["explicit"]));
+  if (explicitDir.length > 0) return explicitDir;
+
+  const hardLearnedOrMeasured = fromDirectives(directives.hard, new Set(["learned", "measured"]));
+  if (hardLearnedOrMeasured.length > 0) return hardLearnedOrMeasured;
+
+  const softLearned = fromDirectives(directives.soft, new Set(["learned"]));
+  if (softLearned.length > 0) return softLearned;
+
+  return knobVector.color.palette;
+}
+
 export function validateDesignNodeTaste(args: {
   tree: DesignNode;
   tasteProfile: TasteProfile | null;
@@ -183,7 +235,7 @@ export function validateDesignNodeTaste(args: {
   directives: CompiledDirectives;
   fidelityMode: FidelityMode;
 }): DesignTasteValidationResult {
-  const palette = args.knobVector.color.palette;
+  const palette = resolveEffectivePalette(args.directives, args.knobVector, args.tasteProfile);
   const metrics = computeDesignNodeTasteMetrics(args.tree, palette);
   const violations: DesignTasteViolation[] = [];
   const hardAvoids = [...(args.tasteProfile?.avoid ?? []), ...(args.intentProfile?.mustAvoid ?? []), ...args.directives.avoid.map((d) => String(d.value))].join(" ").toLowerCase();
@@ -305,6 +357,9 @@ export function repairDesignNodeTaste(tree: DesignNode, result: DesignTasteValid
     }
     if (shouldConvertButtons && node.type === "button" && !/primary|hero/i.test(node.name)) {
       node.type = "text";
+      if (!node.content?.text && node.content?.label) {
+        node.content = { ...node.content, text: node.content.label };
+      }
       node.style.background = "transparent";
       node.style.borderWidth = 0;
       node.style.textDecoration = "underline";

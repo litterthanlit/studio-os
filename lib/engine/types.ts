@@ -108,6 +108,8 @@ export type TasteCheckpoint = {
   /** Layered compile input (1.5): merged profile + measured brief directives + learned rules in scope. */
   layered: LayeredTaste;
   sources: { tasteProfile: "request" | "project" | "extracted" | "none"; designTokens: "request" | "project" | "derived" | "default" };
+  /** Sources that failed and were left out (the run still completes). */
+  degraded?: Array<"token-analysis-unavailable" | "taste-extraction-unavailable">;
 };
 
 export type GenerateCheckpoint =
@@ -155,6 +157,8 @@ export type EngineDeps = {
   loadLearned?: () => Promise<LearnedRule[]>;
   /** Perception + measurement of one reference (1.3/1.4). */
   perceiveReference: (ref: LabeledImageRef, options: { measureType?: boolean }) => Promise<ReferencePerception>;
+  /** Palette / grid inside each lasso region (local, no model call). */
+  measureRegions?: (url: string, regions: NonNullable<EngineReference["regions"]>) => Promise<import("@/lib/intent/regions").MeasuredRegion[]>;
   analyzeImages: (urls: string[]) => Promise<ReferenceImageAnalysisResult>;
   extractTaste: (body: TasteExtractBody) => Promise<TasteExtractResult>;
   classifyIntent: (args: ClassifyIntentArgs) => Promise<IntentProfile>;

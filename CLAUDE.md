@@ -23,22 +23,25 @@ Each implementer gets one task, the plan path, and the file list; it reports wha
 
 Studio OS is a **design harness** — it makes AI models produce better design output, calibrated to each designer's taste. Designers import references, the system extracts taste, and generation is constrained by that taste profile. Output is structured DesignNode JSON rendered on an infinite canvas with a full editing environment.
 
-Benchmark proven: Raw 5/10, Harnessed 9/10, **Delta +4**.
+The harness is not yet proven. Benchmark v2 ran on 2026-11-06 and the harness lost to raw Sonnet 10 to 2 with 2 ties over 14 cases. The gate, the fixes in flight and the current numbers are in `docs/superpowers/plans/2026-11-07-harness-beats-raw.md`. The older "+4" figure came from a scorer that graded against the same taste profile it was given; do not cite it.
 
 ## Commands
 
 ```bash
 npm run dev                        # Dev server on port 3000
-npm run build                      # Production build (TS errors ignored via next.config.ts)
+npm run build                      # Production build (type errors fail the build)
 npm run vercel-build               # Vercel build: deploys Convex first when CONVEX_DEPLOY_KEY is set
 npm run lint                       # ESLint 9 flat config
+npm run typecheck                  # tsc --noEmit
+npm run verify                     # lint + typecheck + build
+npm run proof:all                  # Every proof:* script plus security:regression (offline)
 npx convex dev                     # Run Convex backend in development
 npm run generate:marketing-images  # Fetch + crop Lummi images into public/marketing/
 npm run benchmark                  # Full benchmark: taste extraction + raw vs harnessed + scoring
 npm run benchmark:preflight        # Phase 1 only: taste extraction (no dev server needed)
 ```
 
-No automated test suite. Manual browser testing is the primary verification method.
+Verification is `npm run verify` plus `npm run proof:all`. The proof scripts live in `scripts/*-proof.ts`, run offline with mocked model calls, and are listed in `docs/VERIFY.md`. Run both before every pull request. Manual browser checks cover what the proofs cannot.
 
 ## Environment
 
@@ -102,17 +105,18 @@ Width/height type: `number | "hug" | "fill"`.
 ### AI Generation Pipeline
 
 ```
-References → /api/taste/extract → TasteProfile
-                                      ↓
-                        compileTasteToDirectives() → HARD/SOFT/AVOID directives
-                                      ↓
-                        buildDesignTreePrompt() → model → DesignNode JSON
-                                      ↓
-                        validateAndNormalizeDesignTree() → resolveDesignMediaUrls()
-                                      ↓
-                        1+1 variant derivation (base + pushed)
-                                      ↓
-                        REPLACE_SITE → artboards on canvas
+POST /api/engine/runs → lib/engine/pipeline.ts (one pipeline for the editor, agents and the benchmark)
+
+resolveAssets → analyzeReferences → buildBrief → compileTaste → generate → verify → persist
+     │                │                │              │             │
+     │                │                │              │             └ base tree (streamed) → taste gate → visual refine → pushed + restructured variants
+     │                │                │              └ layered taste: derived ← explicit ← learned, plus measured brief directives
+     │                │                └ roles per reference, conflicts, at most 3 questions, directives with provenance
+     │                └ per reference: measured palette, grid, type scale; one vision call for perception
+     └ references ordered primary first, muted last, hashed for caching
+
+The editor follows the run row and applies the result with REPLACE_SITE.
+Section regeneration still uses /api/canvas/generate-component.
 ```
 
 **Taste loop (closed):** Generate → compare variants → pick → edit → confirm taste changes → reference own work → generate better.
@@ -131,7 +135,7 @@ Dark mode: `@custom-variant dark` in `globals.css` ties Tailwind's `dark:` to `[
 
 ## Design System
 
-### Colors (hex values directly — no CSS variable indirection)
+### Colors
 - Accent: `#4B57DB` / hover: `#3D49C7` / light: `#D1E4FC` / subtle: `#EDF1FE`
 - Backgrounds: `#FAFAF8` (primary), `#F5F5F0` (panels), `#FFFFFF` (surfaces)
 - Borders: `#EFEFEC` (chrome, 0.5px), `#E5E5E0` (controls, 1px), `#4B57DB` (active, 1.5px)
@@ -185,22 +189,26 @@ Lucide only. Sidebar: 18px `strokeWidth={1}`. Elsewhere: 16px `strokeWidth={1.5}
 | `app/canvas-v1/components/InspectorPanelV3.tsx` | Right rail — Design/CSS/Export tabs |
 | `app/canvas-v1/components/inspector/DesignNodeInspector.tsx` | V6 inspector — all property sections |
 | `app/canvas-v1/components/LayersPanelV3.tsx` | Tree navigator — Site/Canvas/References/Notes groups |
-| `app/canvas-v1/components/FloatingPromptPanel.tsx` | Floating prompt panel |
 | `app/canvas-v1/components/PromptComposerV2.tsx` | Generation pipeline + taste feedback dialog trigger |
 | `app/canvas-v1/components/EditorTransportBar.tsx` | Bottom toolbar — tools, zoom, generate, undo/redo |
 
 ### AI & Taste
 | File | Purpose |
 |------|---------|
-| `app/api/canvas/generate-component/route.ts` | Generation API — single + variant modes |
+| `app/api/canvas/generate-component/route.ts` | Section regeneration (older route; full-page generation runs through `lib/engine`) |
 | `lib/canvas/design-tree-prompt.ts` | Prompt builder — full page + section-level |
 | `lib/canvas/design-tree-validator.ts` | Validates/normalizes AI output |
 | `lib/canvas/design-media-resolver.ts` | Resolves photo intents to stock URLs |
-| `app/api/taste/extract/route.ts` | Taste extraction from references |
+| `app/api/taste/extract/route.ts` | Taste refresh from the editor; the engine calls `lib/taste/extract-core.ts` directly |
 | `lib/canvas/directive-compiler.ts` | TasteProfile → HARD/SOFT/AVOID directives |
 | `lib/canvas/taste-edit-tracker.ts` | Detects taste-divergent edits for feedback loop |
 | `lib/canvas/section-context-builder.ts` | Sibling section summaries for section regen |
 | `types/taste-profile.ts` | TasteProfile type with userOverrides |
+| `lib/engine/pipeline.ts`, `lib/engine/steps/*` | The generation pipeline and its seven steps |
+| `app/api/engine/runs/route.ts`, `lib/engine/client.ts` | Start and follow a run |
+| `lib/intent/*` | Reference measurement, perception and the design brief |
+| `lib/taste/compile.ts` | Layered taste compile (derived, explicit, learned, measured) |
+| `lib/agent/mcp-tool-registry.ts`, `app/api/mcp/route.ts`, `app/api/agent/*` | MCP tools for coding agents and the routes behind them |
 
 ### Export
 | File | Purpose |
@@ -208,7 +216,7 @@ Lucide only. Sidebar: 18px `strokeWidth={1}`. Elsewhere: 16px `strokeWidth={1.5}
 | `lib/canvas/design-node-to-html.ts` | DesignNode → HTML (inline styles, responsive classes) |
 | `lib/canvas/build-export-zip.ts` | ZIP handoff (index.html + README) |
 | `app/canvas-v1/components/inspector/ExportTab.tsx` | Export UI — scope, format, ZIP, publish |
-| `app/api/export/publish/route.ts` | Publish to shareable URL |
+| `convex/publicContent.ts` | Publish and share links (Convex mutations) |
 
 ## Constraints (DO NOT violate)
 
@@ -216,7 +224,7 @@ Lucide only. Sidebar: 18px `strokeWidth={1}`. Elsewhere: 16px `strokeWidth={1.5}
 - All structural actions sync across same-`siteId` artboards
 - Text nodes: double-click goes straight to contentEditable, NO popover
 - Keep UI in the design system — no new colors, no emojis
-- No `rounded-xl`, `rounded-lg`, or CSS variable tokens — use direct hex
+- No `rounded-xl` or `rounded-lg`. Inside the editor (`app/canvas-v1`), use the semantic token classes from `app/globals.css` so dark mode works. Elsewhere, use the hex values from the Design System section directly.
 - Canvas-level FrameItem/TextItem: single-level model (DesignNode fields inlined, no wrapper)
 - `activeItemId` (not `activeArtboardId`) — any editable item can be active
 - `getNodeTree()` / `withUpdatedTree()` for tree access — never access `.pageTree` directly in new code
@@ -225,6 +233,6 @@ Lucide only. Sidebar: 18px `strokeWidth={1}`. Elsewhere: 16px `strokeWidth={1.5}
 
 - `useSearchParams()` must be in a `<Suspense>` boundary (caused production build outage)
 - `@react-pdf/renderer` requires `transpilePackages` in `next.config.ts`
-- `ignoreBuildErrors: true` is intentional — ~32 pre-existing TS errors are not regressions
+- Type errors fail the build. `next.config.ts` does not ignore them. Fix them; do not treat them as pre-existing.
 - Marketing images (`public/marketing/*.webp`) are gitignored — run `npm run generate:marketing-images`
 - `.next-build-verify/` is a stale build cache — in `.gitignore` + `.vercelignore`, do not commit

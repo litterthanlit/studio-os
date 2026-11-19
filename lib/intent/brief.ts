@@ -16,6 +16,7 @@ import type {
 import { inferReferenceRole, type IntentProfile, type IntentReferenceRole } from "@/types/intent-profile";
 import { detectConflicts } from "./conflicts";
 import { detectToneConflicts, readPromptTone, readReferenceTone, toneOverrides, type ToneConflict } from "./tone";
+import { typeSizesInCssPx } from "./measure";
 import type { ReferencePerception } from "./perceive";
 
 export type BriefReferenceInput = {
@@ -189,6 +190,7 @@ function ownerFor(brief: BriefDraft, role: ReferenceRole): BriefReference | unde
 export function briefToDirectives(
   brief: BriefDraft,
   perceptions: Record<string, ReferencePerception | undefined>,
+  options: { targetWidth?: number } = {},
 ): BriefDirective[] {
   const directives: BriefDirective[] = [];
   const conflicts = toneConflictsOf(brief);
@@ -220,11 +222,22 @@ export function briefToDirectives(
 
   const grid = layoutRef ? perceptions[layoutRef.assetId]?.measured.grid : null;
   if (layoutRef && grid) {
+    const targetWidth = options.targetWidth ?? 1440;
+    const scale = grid.width > 0 ? targetWidth / grid.width : 1;
+    // Gutters and margins only carry over between layouts of a similar kind:
+    // a phone screenshot says nothing about desktop gutters, and the reverse.
+    const comparable = scale >= 0.4 && scale <= 2.5;
+    const gutter = Math.round(grid.gutter * scale);
+    const margin = Math.round(grid.marginLeft * scale);
     directives.push({
       dimension: "layout",
-      rule: `Use a ${grid.columns}-column grid with ${grid.gutter}px gutters and ${grid.marginLeft}px outer margins (measured at ${grid.width}px)`,
-      value: { columns: grid.columns, gutter: grid.gutter, margin: grid.marginLeft, width: grid.width },
-      hardness: grid.confidence >= 0.7 ? "hard" : "soft",
+      rule: comparable
+        ? `Use a ${grid.columns}-column grid with ${gutter}px gutters and ${margin}px outer margins at ${targetWidth}px (measured at ${grid.width}px)`
+        : `Use a ${grid.columns}-column grid (measured at ${grid.width}px)`,
+      value: comparable
+        ? { columns: grid.columns, gutter, margin, width: targetWidth, measuredWidth: grid.width }
+        : { columns: grid.columns, measuredWidth: grid.width },
+      hardness: grid.confidence >= 0.7 && comparable ? "hard" : "soft",
       provenance: { source: "measured", refIds: [layoutRef.assetId], confidence: grid.confidence },
     });
   }
@@ -233,7 +246,7 @@ export function briefToDirectives(
     directives.push({
       dimension: "typography",
       rule: `Type scale ratio ${type.ratio} (${type.named}); sizes step by ×${type.ratio}`,
-      value: { ratio: type.ratio, sizes: type.sizes },
+      value: { ratio: type.ratio, sizes: type.sizes, cssSizes: typeSizesInCssPx(type) },
       hardness: type.confidence >= 0.6 ? "hard" : "soft",
       provenance: { source: "measured", refIds: [typeRef.assetId], confidence: type.confidence },
     });

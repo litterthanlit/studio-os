@@ -105,6 +105,27 @@ export function measureTypeScaleFromBoxes(boxes: TextBox[]): MeasuredTypeScale {
   };
 }
 
+/**
+ * Font sizes in CSS px for a measured scale. Measured sizes are cap heights in
+ * the pixels of the uploaded image, so neither their unit nor their scale is a
+ * font size. They are rescaled so the body text is `bodyPx`: the median cap
+ * height of boxes the model labelled "body", else the smallest cluster.
+ */
+export function typeSizesInCssPx(
+  type: Pick<MeasuredTypeScale, "sizes"> & { boxes?: TextBox[] },
+  bodyPx = 16,
+): number[] {
+  const sizes = type.sizes.filter((s) => Number.isFinite(s) && s > 0);
+  if (sizes.length === 0) return [];
+  const bodyCaps = (type.boxes ?? [])
+    .filter((box) => box.role === "body" && Number.isFinite(box.heightPx) && box.heightPx > 0)
+    .map((box) => box.heightPx)
+    .sort((a, b) => a - b);
+  const anchor = bodyCaps.length > 0 ? bodyCaps[Math.floor(bodyCaps.length / 2)]! : sizes[0]!;
+  const scale = bodyPx / anchor;
+  return sizes.map((s) => Math.max(8, Math.min(200, Math.round(s * scale))));
+}
+
 const TYPE_BOX_PROMPT = `Measure the typography in this image. Return ONLY JSON:
 {"boxes":[{"text":"first words","heightPx":<number>,"role":"display|heading|subheading|body|caption|label"}]}
 Rules:

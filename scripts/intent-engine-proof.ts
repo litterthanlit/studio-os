@@ -377,12 +377,64 @@ async function testLabels() {
   console.log('[proof] 5. images labelled in model calls: "Image 1 · ref-dark · primary · role: typography"');
 }
 
+async function testGridScalingAndCssSizes() {
+  const perception: ReferencePerception = {
+    assetId: "ref-retina",
+    composition: null,
+    qualities: [],
+    measured: {
+      grid: { columns: 12, columnWidth: 140, gutter: 48, marginLeft: 160, marginRight: 160, width: 2880, confidence: 0.9 },
+      type: {
+        sizes: [11, 22, 44, 110],
+        ratio: 2,
+        named: "custom",
+        residual: 0,
+        accepted: true,
+        confidence: 0.9,
+        boxes: [
+          { heightPx: 22, role: "body" },
+          { heightPx: 110, role: "display" },
+        ],
+      } as any,
+    },
+    mode: "light",
+    confidence: 0.9,
+  };
+  const b = brief([{ id: "ref-retina", weight: "primary", roles: ["layout", "typography"] }], { "ref-retina": perception });
+
+  // 10. Desktop target (1440px from 2880px retina) scales gutters & margins by 0.5x
+  const desktopDirectives = briefToDirectives(b, { "ref-retina": perception }, { targetWidth: 1440 });
+  const desktopLayout = desktopDirectives.find((d) => d.dimension === "layout")!;
+  assert.match(desktopLayout.rule, /24px gutters/, "1440px target halves 48px retina gutters");
+  assert.match(desktopLayout.rule, /80px outer margins/, "1440px target halves 160px retina margins");
+  assert.match(desktopLayout.rule, /at 1440px \(measured at 2880px\)$/, "rule keeps trailing (measured at Npx) note");
+  assert.equal(desktopLayout.hardness, "hard", "comparable high-confidence grid stays hard");
+
+  // 11. Mobile target (375px from 2880px desktop) drops uncomparable gutters/margins and becomes soft
+  const mobileDirectives = briefToDirectives(b, { "ref-retina": perception }, { targetWidth: 375 });
+  const mobileLayout = mobileDirectives.find((d) => d.dimension === "layout")!;
+  assert.equal(mobileLayout.rule, "Use a 12-column grid (measured at 2880px)");
+  assert.equal(mobileLayout.hardness, "soft", "non-comparable scale demotes grid directive to soft");
+
+  // 12. Intent Card pattern still strips the (measured at Npx) note cleanly
+  assert.equal(desktopLayout.rule.replace(/ \(measured at \d+px\)/, "").includes("measured"), false, "Intent Card strips measured note from desktop grid rule");
+  assert.equal(mobileLayout.rule.replace(/ \(measured at \d+px\)/, "").includes("measured"), false, "Intent Card strips measured note from mobile grid rule");
+
+  // 13. Typography directive carries cssSizes matching sizes length
+  const typeDirective = desktopDirectives.find((d) => d.dimension === "typography")!;
+  const typeVal = typeDirective.value as { sizes: number[]; cssSizes: number[] };
+  assert.equal(typeVal.cssSizes.length, typeVal.sizes.length, "cssSizes matches sizes length");
+  assert.deepEqual(typeVal.cssSizes, [8, 16, 32, 80], "cssSizes anchored to body box at 16px");
+  console.log("[proof] 6. measured grid scales to target width and typography directive emits body-anchored cssSizes");
+}
+
 async function main() {
   await testOppositeRoles();
   await testMutedZeroInfluence();
   await testBriefEditInvalidates();
   await testModeQuestion();
   await testLabels();
+  await testGridScalingAndCssSizes();
   console.log("intent-engine proof passed");
 }
 

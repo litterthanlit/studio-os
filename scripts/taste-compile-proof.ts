@@ -24,7 +24,7 @@ import { buildDesignTreePrompt } from "../lib/canvas/design-tree-prompt";
 import { deriveDesignKnobs } from "../lib/canvas/design-knobs";
 import { deriveTasteStructureFromCompositions } from "../lib/canvas/composition-blueprint";
 import { defaultDesignTokens } from "../lib/agent/default-design-tokens";
-import { compileLayeredDirectives, compileLayeredTaste, HARD_CONFIDENCE, layeredKnobOptions, layeredTokens, type LearnedRule } from "../lib/taste/compile";
+import { compileLayeredDirectives, compileLayeredTaste, HARD_CONFIDENCE, layeredKnobOptions, layeredTokens, typeScaleFromCssSizes, type LearnedRule } from "../lib/taste/compile";
 import type { BriefDirective } from "../lib/intent/brief";
 import { createEngineDeps } from "../lib/engine/deps";
 import { executePipeline } from "../lib/engine/pipeline";
@@ -246,6 +246,31 @@ async function testTokensAndEngine() {
   console.log("[proof] 6. measured colors refine derived/default tokens (not explicit); engine checkpoints layered taste and generation receives it");
 }
 
+function testCssTypeScaleCompile() {
+  // 6. Standard ascending cssSizes with caption below body
+  assert.deepEqual(typeScaleFromCssSizes([8, 16, 32, 80]), { body: 16, heading: 32, display: 80 });
+  // 7. Three sizes starting at body
+  assert.deepEqual(typeScaleFromCssSizes([16, 24, 36]), { body: 16, heading: 24, display: 36 });
+  // 8. Clamps display to 160 and computes geometric mean heading when none between
+  assert.deepEqual(typeScaleFromCssSizes([16, 300]), { body: 16, heading: Math.round(Math.sqrt(16 * 160)), display: 160 });
+  // 9. compileLayeredTaste uses cssSizes over raw cap heights
+  const compiled = compileLayeredTaste({
+    derived: LEGACY_PROFILES.editorial,
+    briefDirectives: [
+      {
+        dimension: "typography",
+        rule: "Type scale ratio 2 (custom); sizes step by ×2",
+        value: { ratio: 2, sizes: [11, 22, 44, 110], cssSizes: [8, 16, 32, 80] },
+        hardness: "hard",
+        provenance: { source: "measured", refIds: ["ref-1"], confidence: 0.9 },
+      },
+    ],
+  }).tasteProfile!;
+  assert.deepEqual(compiled.typeScale, { body: 16, heading: 32, display: 80 });
+  assert.equal(compiled.typeScaleSource, "measured");
+  console.log("[proof] 7. cssSizes anchored to 16px body replace raw cap heights in compiled typeScale");
+}
+
 async function main() {
   testLegacyUnchanged();
   testProvenanceEverywhere();
@@ -253,6 +278,7 @@ async function main() {
   testArchetypeHint();
   testLearnedScope();
   await testTokensAndEngine();
+  testCssTypeScaleCompile();
   console.log("taste-compile proof passed");
 }
 

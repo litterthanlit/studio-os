@@ -90,7 +90,10 @@
     "proof:ir-v7-primitives": "npx tsx scripts/ir-v7-primitives-proof.ts",
     "proof:responsive-canvas": "npx tsx scripts/responsive-canvas-proof.ts",
     "proof:taste-check": "npx tsx scripts/taste-check-proof.ts",
-    "proof:canvas-changes": "npx tsx scripts/canvas-changes-proof.ts"
+    "proof:canvas-changes": "npx tsx scripts/canvas-changes-proof.ts",
+    "typecheck:connect": "tsc -p packages/connect/tsconfig.json --noEmit",
+    "build:connect": "tsc -p packages/connect/tsconfig.json",
+    "proof:connect": "npx tsx scripts/connect-proof.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.78.0",

@@ -81,3 +81,4 @@ public/marketing/*.webp
 !/extensions/cursor/skills/**
 .gstack/
 qa-screenshots/
+packages/connect/dist/

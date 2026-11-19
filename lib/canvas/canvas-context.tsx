@@ -55,6 +55,7 @@ import { prepareCanvasDocumentSave } from "./canvas-document";
 import {
   conflictBackupEntry,
   decideRemoteApply,
+  describeMergeConflicts,
   initialSyncDecision,
   nextConflictBackupValue,
   syncedBaseFromRemote,
@@ -102,8 +103,11 @@ export function CanvasProvider({
     (initial) => createInitialReducerState(initial)
   );
   const [externalUpdateVisible, setExternalUpdateVisible] = useState(false);
-  // Items that now show the agent's version, since the designer last clicked OK.
-  const [mergeConflicts, setMergeConflicts] = useState({ count: 0, backupFailed: false });
+  // Conflicts where the agent's version replaced the designer's, since the designer last clicked OK.
+  const [mergeConflicts, setMergeConflicts] = useState<{
+    conflicts: CanvasMergeConflict[];
+    backupFailed: boolean;
+  }>({ conflicts: [], backupFailed: false });
 
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const convexSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -179,7 +183,7 @@ export function CanvasProvider({
     lastSyncedStateRef.current = null;
     remoteRevisionRef.current = null;
     setExternalUpdateVisible(false);
-    setMergeConflicts({ count: 0, backupFailed: false });
+    setMergeConflicts({ conflicts: [], backupFailed: false });
 
     applyLoadedState(loadLocalCanvasState());
   }, [applyLoadedState, loadLocalCanvasState, projectId]);
@@ -534,13 +538,13 @@ export function CanvasProvider({
     });
     saveUnifiedCanvas(projectId, nextState, { touchSyncMeta: needsSave });
 
-    // Only items that now show the agent's version are reported; for
+    // Only conflicts where the agent's version replaced the designer's are reported; for
     // `remote-deleted-local-edited` the designer's version is the one kept.
     const replaced = conflicts.filter((conflict) => conflict.kind === "both-edited");
     if (replaced.length > 0) {
       const backedUp = backupConflictItems(projectId, doc.revision, replaced);
       setMergeConflicts((current) => ({
-        count: current.count + replaced.length,
+        conflicts: [...current.conflicts, ...replaced],
         backupFailed: current.backupFailed || !backedUp,
       }));
     }
@@ -626,9 +630,17 @@ export function CanvasProvider({
       : livePresence;
   // Toast rule: while the conflict count is above 0 the toast reports the merge, with "OK".
   // Otherwise it says a newer revision is waiting (`externalUpdateVisible`), with "Reload".
-  const showMergeConflicts = mergeConflicts.count > 0;
+  const showMergeConflicts = mergeConflicts.conflicts.length > 0;
+  const mergeConflictMessage = showMergeConflicts
+    ? mergeConflicts.backupFailed
+      ? describeMergeConflicts(mergeConflicts.conflicts).replace(
+          "Your version is backed up in this browser.",
+          "Your version could not be backed up in this browser.",
+        )
+      : describeMergeConflicts(mergeConflicts.conflicts)
+    : "";
   const toastMessage = showMergeConflicts
-    ? mergeConflictToastCopy(mergeConflicts.count, !mergeConflicts.backupFailed)
+    ? mergeConflictMessage
     : externalUpdateToastCopy(
         authorship.lastWriter ?? (presencePreview === "toast" ? "agent" : null),
       );
@@ -667,7 +679,7 @@ export function CanvasProvider({
           if (showMergeConflicts) {
             // OK acknowledges the merge. A newer revision that is still waiting (master edit
             // open, or saving blocked) keeps the standard toast up; otherwise it hides.
-            setMergeConflicts({ count: 0, backupFailed: false });
+            setMergeConflicts({ conflicts: [], backupFailed: false });
             setExternalUpdateVisible(
               convexWriteBlockedRef.current ||
                 shouldPromptExternalReload(appliedRemoteRevisionRef.current, remoteRevisionRef.current),
@@ -680,7 +692,7 @@ export function CanvasProvider({
           setPresencePreview((current) => (current === "toast" ? null : current));
           // A dismissed toast must never leave the tab unable to save.
           if (convexWriteBlockedRef.current) applyNewerRemote();
-          setMergeConflicts({ count: 0, backupFailed: false });
+          setMergeConflicts({ conflicts: [], backupFailed: false });
           setExternalUpdateVisible(false);
         }}
       />
@@ -699,13 +711,6 @@ export function useCanvas(): CanvasContextValue {
 }
 
 // ─── Internal ────────────────────────────────────────────────────────────────
-
-function mergeConflictToastCopy(count: number, backedUp: boolean): string {
-  const items = `${count} item${count === 1 ? "" : "s"}`;
-  return backedUp
-    ? `Agent changes applied. ${items} you were editing now show the agent's version. Your version is backed up in this browser.`
-    : `Agent changes applied. ${items} you were editing now show the agent's version. Your version could not be backed up in this browser.`;
-}
 
 /**
  * Append the designer's versions of items the agent also changed to the project's backup list

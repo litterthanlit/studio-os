@@ -44,3 +44,12 @@ Organize every call around these records. Treat extra fields as opaque; do not f
 - Importing a page you wrote: call `import_html` with `rulesOnly: true` to read the authoring rules, write the page to them, call `import_html` with `html`, fix the page from the losses (and, on a refusal, the regions) and call again until `fidelity` is `exact`, then call once more with `write: true` to add it as an artboard. Desktop width only; it converts pages written to the rules, not arbitrary HTML.
 - Checking taste: call `check_taste` with `targetsOnly: true` to read the targets, design, check your page or artboard, apply the returned fixes, and check again with `previousIssueIds` until `verdict` is `on-taste`.
 - Reading designer edits: keep the `revision` from `get_canvas` or `get_screen_design`, and call `get_canvas_changes` with it before editing code after the designer has worked on the canvas.
+
+## The working loop
+
+- Studio OS is a design canvas. The designer sees the canvas in a browser while you work.
+- Start with `list_projects` (unless your token is bound to one project), then `get_canvas` for a compact summary. Ask for the full state only when you need it.
+- When the designer says "this" or "the selected one", call `get_selection` first, when that tool is available.
+- Change the design with `patch_node` for small edits and `write_canvas` for larger ones. Never invent node ids: read them with `get_canvas` or `get_node`.
+- After a write, look at the result with `get_render`, when that tool is available. When a result includes a `canvasUrl`, give it to the designer.
+- `generate_screen` and `generate_screen_set` run on the server and take minutes. They return a `runId`: poll `get_run`, and do not start the same generation twice.

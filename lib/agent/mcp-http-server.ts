@@ -6,6 +6,7 @@ import {
   registerStudioOsMcpTools,
   studioOsMcpContextFromAuth,
 } from "@/lib/agent/mcp-tool-registry";
+import { STUDIO_OS_MCP_INSTRUCTIONS } from "@/lib/agent/mcp-instructions";
 
 /**
  * Hosted Streamable HTTP for Cursor / Claude Code / Codex.
@@ -18,10 +19,10 @@ import {
  * Keep withMcpAuth from mcp-handler for Bearer verification.
  */
 export function createStudioOsMcpServer(req: Request): McpServer {
-  const server = new McpServer({
-    name: "studio-os",
-    version: "0.3.0",
-  });
+  const server = new McpServer(
+    { name: "studio-os", version: "0.3.0" },
+    { instructions: STUDIO_OS_MCP_INSTRUCTIONS },
+  );
   const fallbackOrigin = originFromRequest(req);
   registerStudioOsMcpTools(server, (extra) =>
     studioOsMcpContextFromAuth(extra, fallbackOrigin),

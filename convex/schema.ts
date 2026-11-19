@@ -281,8 +281,9 @@ export default defineSchema({
     set: v.string(),
     category: v.string(),
     prompt: v.string(),
-    aImage: v.string(),
-    bImage: v.string(),
+    /** Legacy inline screenshots; new imports store images in `evalPairImages` so scans stay small (B-23). */
+    aImage: v.optional(v.string()),
+    bImage: v.optional(v.string()),
     /** What produced each side (e.g. "raw", "harnessed"); hidden from labelers. */
     aSource: v.string(),
     bSource: v.string(),
@@ -293,6 +294,13 @@ export default defineSchema({
   })
     .index("by_pair", ["pairId"])
     .index("by_set", ["set"]),
+
+  /** Screenshot blobs for `evalPairs`, read only for the single pair currently shown to an admin (B-23). */
+  evalPairImages: defineTable({
+    pairId: v.string(),
+    aImage: v.string(),
+    bImage: v.string(),
+  }).index("by_pair", ["pairId"]),
 
   evalLabels: defineTable({
     pairId: v.string(),

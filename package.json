@@ -86,6 +86,7 @@
     "proof:impl-review": "npx tsx scripts/impl-review-proof.ts",
     "benchmark:v2": "npx tsx scripts/benchmark-v2.ts",
     "proof:benchmark-v2": "npx tsx scripts/benchmark-v2-proof.ts",
+    "proof:eval-queue": "npx tsx scripts/eval-queue-proof.ts",
     "proof:responsive-canvas": "npx tsx scripts/responsive-canvas-proof.ts"
   },
   "dependencies": {

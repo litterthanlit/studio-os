@@ -33,9 +33,14 @@ export const importPairs = mutation({
   handler: async (ctx, { serviceSecret, pairs }) => {
     assertServiceSecret(serviceSecret);
     for (const pair of pairs.slice(0, 200)) {
+      const { aImage, bImage, ...meta } = pair;
       const existing = await ctx.db.query("evalPairs").withIndex("by_pair", (q) => q.eq("pairId", pair.pairId)).unique();
-      if (existing) await ctx.db.replace(existing._id, { ...pair, createdAt: existing.createdAt });
-      else await ctx.db.insert("evalPairs", { ...pair, createdAt: Date.now() });
+      if (existing) await ctx.db.replace(existing._id, { ...meta, createdAt: existing.createdAt });
+      else await ctx.db.insert("evalPairs", { ...meta, createdAt: Date.now() });
+
+      const existingImages = await ctx.db.query("evalPairImages").withIndex("by_pair", (q) => q.eq("pairId", pair.pairId)).unique();
+      if (existingImages) await ctx.db.replace(existingImages._id, { pairId: pair.pairId, aImage, bImage });
+      else await ctx.db.insert("evalPairImages", { pairId: pair.pairId, aImage, bImage });
     }
     return { imported: Math.min(pairs.length, 200) };
   },
@@ -57,10 +62,22 @@ export const nextPair = query({
     const mine = await ctx.db.query("evalLabels").withIndex("by_labeler_pair", (q) => q.eq("labelerId", user._id)).take(1000);
     const done = new Set(mine.map((label) => label.pairId));
     const next = pairs.find((pair) => !done.has(pair.pairId));
+    const images = next
+      ? await ctx.db.query("evalPairImages").withIndex("by_pair", (q) => q.eq("pairId", next.pairId)).unique()
+      : null;
     return {
       total: pairs.length,
       labelled: pairs.filter((pair) => done.has(pair.pairId)).length,
-      pair: next ? { pairId: next.pairId, set: next.set, category: next.category, prompt: next.prompt, aImage: next.aImage, bImage: next.bImage } : null,
+      pair: next
+        ? {
+            pairId: next.pairId,
+            set: next.set,
+            category: next.category,
+            prompt: next.prompt,
+            aImage: images?.aImage ?? next.aImage ?? "",
+            bImage: images?.bImage ?? next.bImage ?? "",
+          }
+        : null,
     };
   },
 });

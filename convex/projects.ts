@@ -174,7 +174,7 @@ function normalizeSlug(value: string) {
   return slug.slice(0, 80);
 }
 
-function assertServiceSecret(value: string) {
+export function assertServiceSecret(value: string) {
   const expected = process.env.CONVEX_INTERNAL_API_SECRET;
   if (!expected || value !== expected) throw new Error("FORBIDDEN");
 }
@@ -385,7 +385,7 @@ export const pruneCanvasSnapshots = internalMutation({
   },
 });
 
-async function requireOwnedProjectForUserAgent(
+export async function requireOwnedProjectForUserAgent(
   ctx: QueryCtx | MutationCtx,
   projectId: Id<"projects">,
   actingUserId: Id<"users">,

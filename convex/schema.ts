@@ -553,4 +553,26 @@ export default defineSchema({
   })
     .index("by_user", ["userId"])
     .index("by_hash", ["tokenHash"]),
+
+  // Live presence beside the canvas document (master plan 3.4 / M2A A.1). One row per actor per project.
+  presence: defineTable({
+    projectId: v.id("projects"),
+    ownerId: v.id("users"),
+    /** "designer:<userId>" or "agent:<userId>". */
+    actorKey: v.string(),
+    actorKind: v.union(v.literal("designer"), v.literal("agent")),
+    selection: v.optional(
+      v.object({
+        activeItemId: v.union(v.null(), v.string()),
+        itemIds: v.array(v.string()),
+        nodeIds: v.array(v.string()),
+      }),
+    ),
+    /** Short text the agent attaches, e.g. what it is about to change. */
+    note: v.optional(v.string()),
+    updatedAt: timestamp,
+    expiresAt: timestamp,
+  })
+    .index("by_project", ["projectId"])
+    .index("by_project_actor", ["projectId", "actorKey"]),
 });

@@ -124,6 +124,7 @@ export function designStyleToCSS(style: DesignNodeStyle): CSSProperties {
     const boxShadow = shadowEffectsToCss(normalizedEffects);
     const { filter, backdropFilter } = blurEffectsToCss(normalizedEffects);
     if (boxShadow) css.boxShadow = boxShadow;
+    else if (!Array.isArray(style.effects) && style.shadow) css.boxShadow = style.shadow;
     if (filter) css.filter = filter;
     if (backdropFilter) {
       css.backdropFilter = backdropFilter;

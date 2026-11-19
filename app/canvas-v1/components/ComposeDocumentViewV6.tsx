@@ -1000,8 +1000,9 @@ function RenderDesignNode({ node, selectedNodeId, selectedNodeIds, editingNodeId
           key={node.id}
           data-node-id={node.id}
           data-node-type={node.type}
-          role={node.content?.label || node.name ? "img" : undefined}
-          aria-label={node.content?.label || node.name || undefined}
+          role={node.content?.label ? "img" : undefined}
+          aria-label={node.content?.label || undefined}
+          aria-hidden={node.content?.label ? undefined : true}
           style={wrapperStyle}
           onClick={interactive ? (e) => {
             e.stopPropagation();

@@ -439,7 +439,7 @@ function renderNode(
         },
         ' aria-hidden="true" style="display: block; width: 100%; height: 100%; flex-shrink: 0"',
       );
-      const label = node.content?.label || node.name;
+      const label = node.content?.label;
       const aria = label ? ` aria-label="${escapeHtml(label)}" role="img"` : ' aria-hidden="true"';
       return `${pad}<span${aria}${own(iconWrapperStyle(css, node), iconWrapperStyle(mobileCss, mobile))}>${svgMarkup}</span>`;
     }

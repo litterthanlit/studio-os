@@ -196,12 +196,12 @@ export function toggleThumbStyle(node: DesignNode): CSSProperties {
 
 export function inputShellStyle(css: CSSProperties, node: DesignNode): CSSProperties {
   const state = inputStateOf(node);
-  const defaultBorderColor =
+  const borderColor =
     state === "error"
       ? "#DC2626"
       : state === "focus"
         ? (node.style.accent || "#4B57DB")
-        : (node.style.borderColor || "#D4D4D8");
+        : (css.borderColor ?? "#D4D4D8");
   const stateShadow =
     state === "error"
       ? (css.boxShadow ?? "0 0 0 2px rgba(220,38,38,0.16)")
@@ -221,8 +221,9 @@ export function inputShellStyle(css: CSSProperties, node: DesignNode): CSSProper
     paddingLeft: css.paddingLeft ?? 12,
     paddingRight: css.paddingRight ?? 12,
     background: css.background ?? "#FFFFFF",
-    border: css.border ?? `1px solid ${defaultBorderColor}`,
-    ...(state === "error" || state === "focus" ? { borderColor: defaultBorderColor } : {}),
+    borderWidth: css.borderWidth ?? 1,
+    borderStyle: css.borderStyle ?? "solid",
+    borderColor,
     borderRadius: css.borderRadius ?? 6,
     fontSize: css.fontSize ?? 14,
     lineHeight: css.lineHeight ?? 1.4,

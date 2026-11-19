@@ -19,7 +19,7 @@ import assert from "node:assert/strict";
 import type { DesignNode } from "../lib/canvas/design-node";
 import { parseShadow, normalizeLegacyEffects, shadowEffectsToCss } from "../lib/canvas/design-effects";
 import { designStyleToCSS } from "../lib/canvas/design-style-to-css";
-import { normalizeIconName, resolveIcon } from "../lib/canvas/icon-registry";
+import { normalizeIconName, resolveIcon, resolveIconName } from "../lib/canvas/icon-registry";
 import { parseSafeSvgMarkup, sanitizeSvgElements } from "../lib/canvas/safe-svg";
 import { sanitizeTreeStyles, validateAndNormalizeDesignTree } from "../lib/canvas/design-tree-validator";
 import { designNodeToHTML } from "../lib/canvas/design-node-to-html";
@@ -69,6 +69,15 @@ function log(msg: string) {
   assert.deepEqual(parseShadow(mixedUnsupported), []);
   assert.equal(normalizeLegacyEffects({ shadow: mixedUnsupported }), undefined);
   assert.equal(designStyleToCSS({ shadow: mixedUnsupported }).boxShadow, mixedUnsupported);
+  // Unparsed shadow + blur: blur becomes an effect, the raw shadow still survives
+  const shadowWithBlur = designStyleToCSS({ shadow: mixedUnsupported, blur: 4 });
+  assert.equal(shadowWithBlur.boxShadow, mixedUnsupported, "raw shadow kept when only blur parsed");
+  assert.equal(shadowWithBlur.filter, "blur(4px)");
+  // Explicit effects array without shadows wins over legacy shadow
+  assert.equal(
+    designStyleToCSS({ shadow: mixedUnsupported, effects: [{ id: "b", type: "layerBlur", enabled: true, radius: 2 }] }).boxShadow,
+    undefined,
+  );
 
   log("1. G-17 parseShadow: inset, multi-layer rgba(), reordered tokens, and all-or-nothing raw fallback pass");
 }
@@ -79,6 +88,8 @@ function log(msg: string) {
   assert.equal(normalizeIconName("lucide:bar_chart_3"), "bar-chart-3");
   assert.equal(normalizeIconName("magnifying-glass"), "search");
   assert.equal(normalizeIconName("totally-unknown-icon-xyz"), "circle");
+  assert.equal(resolveIconName("totally-unknown-icon-xyz"), null, "unknown names do not resolve (inspector reverts)");
+  assert.equal(resolveIconName("magnifying-glass"), "search", "aliases resolve to the canonical name");
 
   const resolved = resolveIcon("trending-up");
   assert.equal(resolved.canonicalName, "trending-up");
@@ -162,6 +173,74 @@ function log(msg: string) {
   assert.ok(!/<script|foreignObject|onload|onclick/i.test(tsx), "zero hostile SVG markup in TSX");
 
   log("3. validator, HTML export, and TSX export (with Lucide imports) pass for icon, input, and svg");
+}
+
+// 3b. Icon accessible names and input border longhands
+{
+  const unlabeled = designNodeToHTML(
+    { id: "ic-plain", type: "icon", name: "Decorative Arrow", style: { width: 16, height: 16 }, content: { iconName: "arrow-right" } },
+    { outputMode: "fragment" },
+  );
+  assert.ok(unlabeled.startsWith('<span aria-hidden="true"'), "unlabeled icon wrapper is aria-hidden");
+  assert.ok(!unlabeled.includes("Decorative Arrow") && !unlabeled.includes('role="img"'), "icon does not fall back to node.name");
+
+  const bordered = designNodeToHTML(
+    { id: "in-b", type: "input", name: "Email", style: { borderWidth: 2, borderColor: "#111111" }, content: { inputType: "email", placeholder: "you@site.com" } },
+    { outputMode: "fragment" },
+  );
+  assert.ok(/border-width: 2px/.test(bordered) && /border-color: #111111/.test(bordered), "input keeps user border width and color");
+  assert.ok(!/border: 1px solid/.test(bordered), "no default border shorthand overrides user longhands");
+
+  const errored = designNodeToHTML(
+    { id: "in-e", type: "input", name: "Email", style: { borderWidth: 2, borderColor: "#111111" }, content: { inputType: "email", inputState: "error" } },
+    { outputMode: "fragment" },
+  );
+  assert.ok(/border-width: 2px/.test(errored) && /border-color: #DC2626/.test(errored), "error state colors the border, keeps the width");
+
+  // TSX: toggle track colors + default/custom size, and focus/error border + ring classes
+  const toggleTsx = (content: DesignNode["content"], style: DesignNode["style"]) =>
+    designNodeToTSX({ id: "t", type: "input", name: "Toggle", style, content: { inputType: "toggle", ...content } });
+  const onDefault = toggleTsx({ checked: true }, {});
+  assert.ok(onDefault.includes('background: "#4B57DB"'), "checked toggle defaults to the accent track");
+  assert.ok(/role="switch"[^>]*className="[^"]*\bw-10\b[^"]*h-\[22px\]/.test(onDefault), "default 40x22 track");
+  assert.ok(onDefault.includes("h-[18px] w-[18px]"), "default knob is 18px");
+  const offCustom = toggleTsx({ checked: false }, { width: 52, height: 30, background: "#E4E4E7", accent: "#16A34A" });
+  assert.ok(offCustom.includes('background: "#E4E4E7"') && !offCustom.includes("#16A34A"), "unchecked toggle uses node background");
+  assert.ok(/w-\[52px\]/.test(offCustom) && /h-\[30px\]/.test(offCustom) && offCustom.includes("h-[26px] w-[26px]"), "custom track size and knob");
+  assert.ok(toggleTsx({ checked: false }, {}).includes('background: "#D4D4D8"'), "unchecked toggle default track");
+
+  const errTsx = designNodeToTSX({ id: "e", type: "input", name: "Email", style: { borderColor: "#111111" }, content: { inputType: "email", inputState: "error" } });
+  assert.ok(errTsx.includes("border-[#DC2626] ring-2 ring-[rgba(220,38,38,0.16)]"), "error input gets red border + ring");
+  assert.ok(!errTsx.includes("border-[#111111]"), "error border replaces the base border color");
+  const focusTsx = designNodeToTSX({ id: "f", type: "input", name: "Search", style: {}, content: { inputType: "search", inputState: "focus" } });
+  assert.ok(focusTsx.includes("border-[#4B57DB] ring-2 ring-[rgba(75,87,219,0.2)]"), "focus search wrapper gets accent border + ring");
+  const selectTsx = designNodeToTSX({ id: "s", type: "input", name: "Plan", style: { accent: "#16A34A" }, content: { inputType: "select", inputState: "focus" } });
+  assert.ok(/<select[^>]*border-\[#16A34A\] ring-2/.test(selectTsx), "focus select uses node accent");
+  const errMobileTsx = designNodeToTSX({
+    id: "em",
+    type: "input",
+    name: "Email",
+    style: { borderColor: "#111111" },
+    responsiveOverrides: { mobile: { borderColor: "#222222", fontSize: 13 } },
+    content: { inputType: "email", inputState: "error" },
+  });
+  assert.ok(!/max-\[375px\]:border-\[#/.test(errMobileTsx), "error state drops the mobile border-color class");
+  assert.ok(errMobileTsx.includes("max-[375px]:text-[13px]"), "other mobile overrides survive");
+  const mobileToggle = toggleTsx({ checked: true }, { height: 22 });
+  assert.ok(!mobileToggle.includes("max-[375px]:h-"), "no mobile knob class without a mobile height");
+  const mobileKnobTsx = designNodeToTSX({
+    id: "tm",
+    type: "input",
+    name: "Toggle",
+    style: { height: 22 },
+    responsiveOverrides: { mobile: { height: 30 } },
+    content: { inputType: "toggle", checked: true },
+  });
+  assert.ok(
+    /<span className="[^"]*h-\[18px\] w-\[18px\] max-\[375px\]:h-\[26px\] max-\[375px\]:w-\[26px\]/.test(mobileKnobTsx),
+    "mobile height override resizes the knob below 375px",
+  );
+  log("3b. unlabeled icons are aria-hidden; input borders keep user longhands and state colors; TSX toggles and input states match canvas");
 }
 
 // 4. SVG sanitizer defense-in-depth (direct sanitizeSvgElements, parseSafeSvgMarkup, sanitizeTreeStyles, designNodeToHTML)

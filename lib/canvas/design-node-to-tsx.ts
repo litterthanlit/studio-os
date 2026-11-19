@@ -6,11 +6,14 @@ import type { DesignNode, DesignNodeStyle } from "./design-node";
 import { designStyleToCSS } from "./design-style-to-css";
 import { BREAKPOINT_WIDTHS } from "./compose";
 import { resolveIcon } from "./icon-registry";
+import { resolveBreakpointTree } from "./responsive-tree";
 import {
   iconSizeOf,
   iconStrokeWidthOf,
   inputStateOf,
   inputTypeOf,
+  toggleThumbStyle,
+  toggleTrackStyle,
 } from "./node-content-style";
 import {
   parseSafeSvgMarkup,
@@ -476,24 +479,54 @@ function renderNode(
       const disabledAttr = state === "disabled" ? " disabled" : "";
       if (iType === "toggle") {
         const checked = Boolean(node.content?.checked);
-        const trackClass = [
-          "inline-flex items-center rounded-full p-0.5 transition-colors",
-          checked ? "justify-end" : "justify-start",
-          mergedClass,
-        ]
+        // Same track/knob geometry and colors as the canvas (toggleTrackStyle / toggleThumbStyle).
+        const track = cssToTailwindAndInline(toggleTrackStyle(designStyleToCSS(node.style), node));
+        const knob = Number(toggleThumbStyle(node).width);
+        const mobileKnob = Number(toggleThumbStyle(resolveBreakpointTree(node, "mobile")).width);
+        const trackClass = ["transition-colors", ...track.classes, ...responsiveClassesForNode(node)]
           .filter(Boolean)
           .join(" ");
-        return `${pad}<button type="button" role="switch" aria-checked={${checked}}${disabledAttr}${attrs(trackClass, styleAttr)}><span className="block h-[18px] w-[18px] rounded-full bg-white shadow-sm" /></button>`;
+        const mp = mobileResponsivePrefix();
+        const mobileKnobClass =
+          mobileKnob !== knob ? ` ${spacingClass("h", mobileKnob, mp)} ${spacingClass("w", mobileKnob, mp)}` : "";
+        const knobClass = `block shrink-0 ${spacingClass("h", knob)} ${spacingClass("w", knob)}${mobileKnobClass} rounded-full bg-white shadow-sm`;
+        return `${pad}<button type="button" role="switch" aria-checked={${checked}}${disabledAttr}${attrs(trackClass, serializeJsxStyle(track.inline))}><span className="${knobClass}" /></button>`;
       }
+      // Focus/error states own the border color at every breakpoint (same colors as inputShellStyle).
+      const stateClass =
+        state === "error"
+          ? "border-[#DC2626] ring-2 ring-[rgba(220,38,38,0.16)]"
+          : state === "focus"
+            ? `${colorClass("border", node.style.accent || "#4B57DB")} ring-2 ring-[rgba(75,87,219,0.2)]`
+            : "";
+      const shellClass = stateClass
+        ? [
+            styleFromNode({ ...node.style, borderColor: undefined }).className,
+            ...responsiveClassesForNode(
+              node.responsiveOverrides?.mobile
+                ? {
+                    ...node,
+                    responsiveOverrides: {
+                      ...node.responsiveOverrides,
+                      mobile: { ...node.responsiveOverrides.mobile, borderColor: undefined },
+                    },
+                  }
+                : node,
+            ),
+            stateClass,
+          ]
+            .filter(Boolean)
+            .join(" ")
+        : mergedClass;
       const placeholder = node.content?.placeholder ?? node.content?.text ?? "";
       const value = node.content?.value;
       if (iType === "select") {
-        const selectClass = ["rounded-md border px-3 py-2 text-sm", mergedClass].filter(Boolean).join(" ");
+        const selectClass = ["rounded-md border px-3 py-2 text-sm", shellClass].filter(Boolean).join(" ");
         return `${pad}<select defaultValue=${escapeJsxString(value ?? "")}${disabledAttr}${attrs(selectClass, styleAttr)}><option value="">{${escapeJsxString(value || placeholder || "Select...")}}</option></select>`;
       }
       if (iType === "search") {
         usedIcons.add("Search");
-        const wrapClass = ["flex items-center gap-2 rounded-md border px-3 py-2 text-sm", mergedClass].filter(Boolean).join(" ");
+        const wrapClass = ["flex items-center gap-2 rounded-md border px-3 py-2 text-sm", shellClass].filter(Boolean).join(" ");
         return [
           `${pad}<div${attrs(wrapClass, styleAttr)}>`,
           `${indent(depth + 1)}<Search size={15} className="shrink-0 opacity-55" aria-hidden="true" />`,
@@ -501,7 +534,7 @@ function renderNode(
           `${pad}</div>`,
         ].join("\n");
       }
-      const inputClass = ["rounded-md border px-3 py-2 text-sm", mergedClass].filter(Boolean).join(" ");
+      const inputClass = ["rounded-md border px-3 py-2 text-sm", shellClass].filter(Boolean).join(" ");
       return `${pad}<input type=${escapeJsxString(iType)} placeholder=${escapeJsxString(placeholder)}${value ? ` defaultValue=${escapeJsxString(value)}` : ""}${disabledAttr}${attrs(inputClass, styleAttr)} />`;
     }
 

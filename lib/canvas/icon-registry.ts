@@ -3330,8 +3330,9 @@ export const LUCIDE_ICON_NODES: Record<string, SvgPrimitiveElement[]> = {
   ]
 };
 
-export function normalizeIconName(raw?: string | null): string {
-  if (!raw || typeof raw !== "string") return "circle";
+/** Canonical registry name for `raw` (aliases resolved), or null when it is not in the registry. */
+export function resolveIconName(raw?: string | null): string | null {
+  if (!raw || typeof raw !== "string") return null;
   const cleaned = raw
     .trim()
     .replace(/^(?:lucide:|icon:)/i, "")
@@ -3339,9 +3340,13 @@ export function normalizeIconName(raw?: string | null): string {
     .replace(/[\s_]+/g, "-")
     .toLowerCase()
     .replace(/[^a-z0-9-]/g, "");
-  if (!cleaned) return "circle";
+  if (!cleaned) return null;
   const aliased = ICON_ALIASES[cleaned] ?? cleaned;
-  return LUCIDE_ICON_NODES[aliased] ? aliased : "circle";
+  return LUCIDE_ICON_NODES[aliased] ? aliased : null;
+}
+
+export function normalizeIconName(raw?: string | null): string {
+  return resolveIconName(raw) ?? "circle";
 }
 
 export function iconNameToPascal(canonicalName: string): string {

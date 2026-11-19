@@ -174,6 +174,48 @@ export function registerStudioOsMcpTools(
   );
 
   server.registerTool(
+    "get_render",
+    {
+      description:
+        "A picture of an artboard as it renders, or of one node inside it. Use it after writing to check your own work. Returns a JPEG (at most 1024px wide) and a canvasUrl the designer can open. Tall pages are cut off and marked truncated; pass nodeId to look at one section.",
+      inputSchema: {
+        projectId: z.string().optional(),
+        artboardId: z.string(),
+        nodeId: z.string().optional(),
+      },
+    },
+    async (args, extra) => {
+      try {
+        const context = resolveContext(extra);
+        const result = await callStudioApi<{
+          image: { mimeType: string; dataBase64: string; width: number; height: number; truncated: boolean };
+          [key: string]: unknown;
+        }>(context, "/api/agent/render", {
+          projectId: resolveProjectId(context, args.projectId),
+          artboardId: args.artboardId,
+          nodeId: args.nodeId,
+        });
+        const { image, ...rest } = result;
+        return {
+          content: [
+            { type: "image" as const, data: image.dataBase64, mimeType: image.mimeType },
+            {
+              type: "text" as const,
+              text: JSON.stringify(
+                { ...rest, image: { width: image.width, height: image.height, truncated: image.truncated } },
+                null,
+                2,
+              ),
+            },
+          ],
+        };
+      } catch (error) {
+        return errorResult(error instanceof Error ? error.message : "Tool failed");
+      }
+    },
+  );
+
+  server.registerTool(
     "generate_screen",
     {
       description:

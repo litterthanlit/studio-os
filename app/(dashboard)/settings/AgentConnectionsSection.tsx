@@ -91,6 +91,7 @@ export function AgentConnectionsSection() {
   const [plaintext, setPlaintext] = React.useState<string | null>(null);
   const [origin, setOrigin] = React.useState("");
   const [tokenCopied, setTokenCopied] = React.useState(false);
+  const [nowMs] = React.useState(() => Date.now());
 
   React.useEffect(() => {
     setOrigin(window.location.origin);
@@ -256,7 +257,7 @@ export function AgentConnectionsSection() {
                   {tokenCopied ? "Copied" : "Copy"}
                 </button>
               </div>
-              <FieldHint>Copy this now. It cannot be shown again. Set it as `{STUDIO_OS_API_TOKEN_ENV}`.</FieldHint>
+              <FieldHint>Copy this now. It cannot be shown again. It expires in 90 days. Set it as `{STUDIO_OS_API_TOKEN_ENV}`.</FieldHint>
               <pre className="mt-2 overflow-auto rounded-[4px] border border-[#4B57DB] bg-white p-3 text-[11px] font-mono text-text-primary">
                 {plaintext}
               </pre>
@@ -264,7 +265,7 @@ export function AgentConnectionsSection() {
           )}
 
           <div>
-            <FieldLabel>Active tokens</FieldLabel>
+            <FieldLabel>Tokens</FieldLabel>
             {(tokens ?? []).length === 0 ? (
               <p className="text-[12px] text-text-muted">No tokens yet.</p>
             ) : (
@@ -276,14 +277,21 @@ export function AgentConnectionsSection() {
                   projectId?: string;
                   createdAt: number;
                   lastUsedAt?: number;
+                  expiresAt?: number;
                 }) => {
                   const bound = (projects ?? []).find((project: { _id: string }) => project._id === token.projectId);
+                  const expiryText =
+                    token.expiresAt == null
+                      ? " · No expiry"
+                      : token.expiresAt > nowMs
+                        ? ` · Expires ${new Date(token.expiresAt).toLocaleDateString()}`
+                        : ` · Expired ${new Date(token.expiresAt).toLocaleDateString()}`;
                   return (
                     <li key={token._id} className="flex items-center justify-between gap-3 px-3 py-2.5">
                       <div className="min-w-0">
                         <div className="text-[13px] text-text-primary">{token.name}</div>
                         <div className="mt-0.5 font-mono text-[11px] text-text-muted">
-                          {token.prefix}…{bound ? ` · ${bound.name}` : " · all projects"}
+                          {token.prefix}…{bound ? ` · ${bound.name}` : " · all projects"}{expiryText}
                         </div>
                       </div>
                       <button

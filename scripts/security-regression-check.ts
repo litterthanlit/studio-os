@@ -303,6 +303,13 @@ const checks: Array<[string, () => void]> = [
       assert.match(input, /CALLER_TREE_MAX_BYTES = 512 \* 1024;/);
     },
   ],
+  [
+    "agent tokens enforce expiry on resolve",
+    () => {
+      const src = source("convex/agentTokens.ts");
+      assert.match(src, /expiresAt <= now\(\)/);
+    },
+  ],
 ];
 
 for (const [name, check] of checks) {

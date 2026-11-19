@@ -176,7 +176,7 @@ export function AgentConnectPanel({ projectId }: AgentConnectPanelProps) {
       {plaintext && (
         <div className="mt-3">
           <p className="text-[11px] leading-relaxed text-[#6B6B6B] dark:text-[#999999]">
-            Copy this token now. It cannot be shown again.
+            Copy this token now. It cannot be shown again. It expires in 90 days.
           </p>
           <CopyRow
             label="Token"

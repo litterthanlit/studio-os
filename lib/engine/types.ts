@@ -157,6 +157,8 @@ export type EngineDeps = {
   loadLearned?: () => Promise<LearnedRule[]>;
   /** Perception + measurement of one reference (1.3/1.4). */
   perceiveReference: (ref: LabeledImageRef, options: { measureType?: boolean }) => Promise<ReferencePerception>;
+  /** Palette / grid inside each lasso region (local, no model call). */
+  measureRegions?: (url: string, regions: NonNullable<EngineReference["regions"]>) => Promise<import("@/lib/intent/regions").MeasuredRegion[]>;
   analyzeImages: (urls: string[]) => Promise<ReferenceImageAnalysisResult>;
   extractTaste: (body: TasteExtractBody) => Promise<TasteExtractResult>;
   classifyIntent: (args: ClassifyIntentArgs) => Promise<IntentProfile>;

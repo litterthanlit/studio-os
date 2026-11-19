@@ -375,30 +375,45 @@ export function registerStudioOsMcpTools(
   );
 
   server.registerTool(
+    "get_selection",
+    {
+      description:
+        "What the designer has selected on the open canvas right now: the active item and each selected node's id, name, type and text. Call this when the designer says 'this' or 'the selected one'. designerOnline is false when no editor is open on the project.",
+      inputSchema: {
+        projectId: z.string().optional(),
+      },
+    },
+    async (args, extra) =>
+      withContext(extra, (context) =>
+        callStudioApi(context, "/api/agent/presence", {
+          action: "get_selection",
+          projectId: resolveProjectId(context, args.projectId),
+        }),
+      ),
+  );
+
+  server.registerTool(
     "select_on_canvas",
     {
       description:
-        "Request an editor selection (active item and node ids). Not delivered to the open editor yet: the result reports selection.persisted: false until live presence ships.",
+        "Point at an item and nodes on the designer's open canvas. The editor outlines them with a label. Optional note: a few words on what you are about to do. Does not change the design.",
       inputSchema: {
         projectId: z.string().optional(),
         activeItemId: z.string().nullable().optional(),
         selectedNodeId: z.string().nullable().optional(),
         selectedNodeIds: z.array(z.string()).optional(),
+        note: z.string().max(200).optional(),
       },
     },
     async (args, extra) =>
       withContext(extra, (context) =>
-        callStudioApi(context, "/api/agent/canvas", {
-          action: "write",
+        callStudioApi(context, "/api/agent/presence", {
+          action: "select",
           projectId: resolveProjectId(context, args.projectId),
-          operations: [
-            {
-              type: "set_selection",
-              activeItemId: args.activeItemId,
-              selectedNodeId: args.selectedNodeId,
-              selectedNodeIds: args.selectedNodeIds,
-            },
-          ],
+          activeItemId: args.activeItemId,
+          selectedNodeId: args.selectedNodeId,
+          selectedNodeIds: args.selectedNodeIds,
+          note: args.note,
         }),
       ),
   );

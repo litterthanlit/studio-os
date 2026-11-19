@@ -3,6 +3,7 @@ import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { getConvexClient } from "@/lib/convex/server";
 import { encodeStoredCanvasState, withDecodedCanvasState } from "@/lib/canvas/canvas-state-codec";
+import type { PresenceRow, PresenceSelection } from "@/lib/canvas/live-presence";
 
 export type AgentConvexAuth = {
   bearerToken?: string | null;
@@ -280,6 +281,51 @@ export async function agentLoadDesignState(
       throw new Error("Bearer token or service secret required");
     }
     return await client.query(api.designState.get, { projectId });
+  } finally {
+    client.clearAuth();
+  }
+}
+
+export async function agentPublishPresence(
+  auth: AgentConvexAuth,
+  projectId: Id<"projects">,
+  payload: { selection?: PresenceSelection; note?: string },
+) {
+  if (!usesOwnerScopedAgentAuth(auth)) {
+    throw new Error("Presence needs a user token");
+  }
+  const client = createAgentConvexClient(auth);
+  if (!client) throw new Error("Convex is not configured");
+
+  try {
+    return await client.mutation(api.presence.publishForUserAgent, {
+      projectId,
+      actingUserId: auth.actingUserId as Id<"users">,
+      serviceSecret: auth.serviceSecret!,
+      ...(payload.selection !== undefined ? { selection: payload.selection } : {}),
+      ...(payload.note !== undefined ? { note: payload.note } : {}),
+    });
+  } finally {
+    client.clearAuth();
+  }
+}
+
+export async function agentListPresence(
+  auth: AgentConvexAuth,
+  projectId: Id<"projects">,
+): Promise<PresenceRow[]> {
+  if (!usesOwnerScopedAgentAuth(auth)) {
+    throw new Error("Presence needs a user token");
+  }
+  const client = createAgentConvexClient(auth);
+  if (!client) throw new Error("Convex is not configured");
+
+  try {
+    return (await client.query(api.presence.listForUserAgent, {
+      projectId,
+      actingUserId: auth.actingUserId as Id<"users">,
+      serviceSecret: auth.serviceSecret!,
+    })) as PresenceRow[];
   } finally {
     client.clearAuth();
   }

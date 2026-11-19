@@ -73,7 +73,7 @@ import {
   type DistributeAxis,
 } from "./multi-select-helpers";
 import { getNodeTree, withUpdatedTree, canvasItemToDesignNode, designNodeToCanvasItem } from "./canvas-item-conversion";
-import { stableSerialize } from "./canvas-content-hash";
+import { sameCanvasItem } from "./canvas-merge";
 import { rebaseHistoryStack, type RemoteRebase } from "@/lib/sync/history-rebase";
 
 // ─── Action Types ────────────────────────────────────────────────────────────
@@ -3318,7 +3318,7 @@ export function canvasReducer(
       const untouchedByRemote = (itemId: string) => {
         const before = action.rebase?.baseItems.find((item) => item.id === itemId);
         const after = action.rebase?.remoteItems.find((item) => item.id === itemId);
-        return !!before && !!after && stableSerialize(before) === stableSerialize(after);
+        return !!before && !!after && sameCanvasItem(before, after);
       };
       const keepVariantPreview =
         variantItemId != null &&
@@ -3331,7 +3331,14 @@ export function canvasReducer(
           selectedNodeIds: action.state.selection.selectedNodeIds ?? [],
         },
         aiPreview: null,
-        history: action.rebase ? rebaseHistoryStack(state.history, action.rebase) : createHistoryStack(50),
+        history: action.rebase
+          ? action.rebase.liveItemIds
+            ? rebaseHistoryStack(state.history, action.rebase)
+            : rebaseHistoryStack(state.history, {
+                ...action.rebase,
+                liveItemIds: action.state.items.map((item) => item.id),
+              })
+          : createHistoryStack(50),
         masterEditSession: null,
         variantPreview: keepVariantPreview ? state.variantPreview : null,
       };

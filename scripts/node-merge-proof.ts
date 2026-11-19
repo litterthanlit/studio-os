@@ -891,6 +891,351 @@ proofCase("31. describeMergeConflicts toast sentences", () => {
   );
 });
 
+proofCase("32. site structural sync: same-siteId desktop and mobile never drift apart", () => {
+  const desktopBaseTree = frame("site-root", [
+    frame(
+      "section-1",
+      [
+        text("h1", "Hero", { fontSize: 48, color: "#111" }),
+        text("sub", "Subhead", { fontSize: 18 }),
+      ],
+      { padding: 48 },
+    ),
+    frame("section-2", [text("body", "Body", { fontSize: 16 })], { padding: 40 }),
+  ]);
+  const mobileBaseTree = frame("site-root", [
+    {
+      ...frame(
+        "section-1",
+        [
+          text("h1", "Hero", { fontSize: 28, color: "#111" }),
+          text("sub", "Subhead", { fontSize: 14 }),
+        ],
+        { padding: 16 },
+      ),
+      responsiveOverrides: { mobile: { padding: 12 } },
+    } as DesignNode,
+    frame("section-2", [text("body", "Body", { fontSize: 14 })], { padding: 12 }),
+  ]);
+
+  const baseDesktop = makeArtboard("ab-desktop", desktopBaseTree, {
+    siteId: "site-shared",
+    breakpoint: "desktop",
+    name: "Desktop",
+  });
+  const baseMobile = makeArtboard("ab-mobile", mobileBaseTree, {
+    siteId: "site-shared",
+    breakpoint: "mobile",
+    width: 390,
+    name: "Mobile",
+  });
+
+  const structureOf = (tree: DesignNode) => {
+    const map = flattenTree(tree);
+    assert.ok(map, "tree must not contain duplicate ids");
+    return [...map.nodes.values()]
+      .map((n) => ({ id: n.id, parentId: n.parentId, childIds: n.childIds }))
+      .sort((a, b) => a.id.localeCompare(b.id));
+  };
+
+  // (a) Designer deletes section-1 across both desktop & mobile; agent edits h1 on desktop only.
+  const localDesktopDel = makeArtboard(
+    "ab-desktop",
+    edit(desktopBaseTree, "site-root", (n) => {
+      n.children = n.children!.filter((c) => c.id !== "section-1");
+    }),
+    { siteId: "site-shared", breakpoint: "desktop", name: "Desktop" },
+  );
+  const localMobileDel = makeArtboard(
+    "ab-mobile",
+    edit(
+      edit(mobileBaseTree, "site-root", (n) => {
+        n.children = n.children!.filter((c) => c.id !== "section-1");
+      }),
+      "section-2",
+      (n) => {
+        (n.style as Record<string, unknown>).padding = 20;
+      },
+    ),
+    { siteId: "site-shared", breakpoint: "mobile", width: 390, name: "Mobile" },
+  );
+  const remoteDesktopEdit = makeArtboard(
+    "ab-desktop",
+    edit(desktopBaseTree, "h1", (n) => {
+      n.content = { ...n.content, text: "Agent Hero" };
+    }),
+    { siteId: "site-shared", breakpoint: "desktop", name: "Desktop" },
+  );
+
+  const before = [
+    stableSerialize([baseDesktop, baseMobile]),
+    stableSerialize([localDesktopDel, localMobileDel]),
+    stableSerialize([remoteDesktopEdit, baseMobile]),
+  ];
+  const resA = mergeCanvasItems({
+    base: [baseDesktop, baseMobile],
+    local: [localDesktopDel, localMobileDel],
+    remote: [remoteDesktopEdit, baseMobile],
+  });
+  assert.deepEqual(
+    [
+      stableSerialize([baseDesktop, baseMobile]),
+      stableSerialize([localDesktopDel, localMobileDel]),
+      stableSerialize([remoteDesktopEdit, baseMobile]),
+    ],
+    before,
+    "site reconciliation must not mutate inputs",
+  );
+
+  const mergedDesktopA = (resA.items.find((i) => i.id === "ab-desktop") as ArtboardItem)
+    .pageTree as DesignNode;
+  const mergedMobileA = (resA.items.find((i) => i.id === "ab-mobile") as ArtboardItem)
+    .pageTree as DesignNode;
+  assert.deepEqual(structureOf(mergedMobileA), structureOf(mergedDesktopA));
+  assert.deepEqual(childIds(mergedDesktopA, "site-root"), ["section-1", "section-2"]);
+  assert.deepEqual(childIds(mergedMobileA, "site-root"), ["section-1", "section-2"]);
+  assert.deepEqual(childIds(mergedMobileA, "section-1"), ["h1", "sub"]);
+  assert.equal(find(mergedDesktopA, "h1")?.content?.text, "Agent Hero");
+  // Mobile preserves its own mobile styles on both restored section-1 and edited section-2.
+  assert.equal((find(mergedMobileA, "h1")?.style as Record<string, unknown>).fontSize, 28);
+  assert.deepEqual(find(mergedMobileA, "section-1")?.responsiveOverrides, {
+    mobile: { padding: 12 },
+  });
+  assert.equal((find(mergedMobileA, "section-2")?.style as Record<string, unknown>).padding, 20);
+
+  // (b) Agent adds section-3 on desktop only while designer edits mobile section-2 style.
+  const localMobileStyle = makeArtboard(
+    "ab-mobile",
+    edit(mobileBaseTree, "section-2", (n) => {
+      (n.style as Record<string, unknown>).padding = 24;
+    }),
+    { siteId: "site-shared", breakpoint: "mobile", width: 390, name: "Mobile" },
+  );
+  const remoteDesktopAdd = makeArtboard(
+    "ab-desktop",
+    edit(desktopBaseTree, "site-root", (n) => {
+      n.children!.push(frame("section-3", [text("t3", "Pricing")]));
+    }),
+    { siteId: "site-shared", breakpoint: "desktop", name: "Desktop" },
+  );
+  const resB = mergeCanvasItems({
+    base: [baseDesktop, baseMobile],
+    local: [baseDesktop, localMobileStyle],
+    remote: [remoteDesktopAdd, baseMobile],
+  });
+  const mergedDesktopB = (resB.items.find((i) => i.id === "ab-desktop") as ArtboardItem)
+    .pageTree as DesignNode;
+  const mergedMobileB = (resB.items.find((i) => i.id === "ab-mobile") as ArtboardItem)
+    .pageTree as DesignNode;
+  assert.deepEqual(structureOf(mergedMobileB), structureOf(mergedDesktopB));
+  assert.deepEqual(childIds(mergedMobileB, "site-root"), ["section-1", "section-2", "section-3"]);
+  assert.equal((find(mergedMobileB, "section-2")?.style as Record<string, unknown>).padding, 24);
+
+  // (c) Agent deletes section-1 on desktop only while designer edits h1 style on mobile.
+  const localMobileH1Edit = makeArtboard(
+    "ab-mobile",
+    edit(mobileBaseTree, "h1", (n) => {
+      (n.style as Record<string, unknown>).fontSize = 32;
+    }),
+    { siteId: "site-shared", breakpoint: "mobile", width: 390, name: "Mobile" },
+  );
+  const remoteDesktopRemove = makeArtboard(
+    "ab-desktop",
+    edit(desktopBaseTree, "site-root", (n) => {
+      n.children = n.children!.filter((c) => c.id !== "section-1");
+    }),
+    { siteId: "site-shared", breakpoint: "desktop", name: "Desktop" },
+  );
+  const resC = mergeCanvasItems({
+    base: [baseDesktop, baseMobile],
+    local: [baseDesktop, localMobileH1Edit],
+    remote: [remoteDesktopRemove, baseMobile],
+  });
+  const mergedDesktopC = (resC.items.find((i) => i.id === "ab-desktop") as ArtboardItem)
+    .pageTree as DesignNode;
+  const mergedMobileC = (resC.items.find((i) => i.id === "ab-mobile") as ArtboardItem)
+    .pageTree as DesignNode;
+  assert.deepEqual(structureOf(mergedMobileC), structureOf(mergedDesktopC));
+  assert.deepEqual(childIds(mergedMobileC, "site-root"), ["section-2"]);
+  assert.equal(find(mergedMobileC, "section-1"), null);
+});
+
+proofCase("33. cross-namespace ID dedupe on canvas <-> artboard drag while agent edits", () => {
+  function assertNoCrossNamespaceDuplicates(items: CanvasItem[]) {
+    const seen = new Map<string, string>();
+    const collect = (node: DesignNode, out: Set<string>) => {
+      assert.equal(out.has(node.id), false, `duplicate id "${node.id}" within single tree`);
+      out.add(node.id);
+      for (const child of node.children ?? []) collect(child, out);
+    };
+    const nsIds = new Map<string, Set<string>>();
+    for (const item of items) {
+      const ns = item.kind === "artboard" && item.siteId ? `site:${item.siteId}` : `item:${item.id}`;
+      let ids = nsIds.get(ns);
+      if (!ids) {
+        ids = new Set<string>();
+        nsIds.set(ns, ids);
+      }
+      ids.add(item.id);
+      if (item.kind === "artboard") {
+        const treeIds = new Set<string>();
+        collect(item.pageTree as DesignNode, treeIds);
+        for (const id of treeIds) ids.add(id);
+      } else if (item.kind === "frame") {
+        const treeIds = new Set<string>();
+        collect(
+          { id: item.id, type: "frame", name: item.name, style: item.style, children: item.children } as DesignNode,
+          treeIds,
+        );
+        for (const id of treeIds) ids.add(id);
+      }
+    }
+    for (const [ns, ids] of nsIds) {
+      for (const id of ids) {
+        const owner = seen.get(id);
+        assert.equal(
+          owner,
+          undefined,
+          `id "${id}" duplicated across namespaces "${owner}" and "${ns}"`,
+        );
+        seen.set(id, ns);
+      }
+    }
+  }
+
+  // Direction A: canvas -> artboard while agent edits canvas item.
+  const card = makeFrameItem("card-1", {
+    children: [text("card-title", "Designer Title")],
+  });
+  const abBase = makeArtboard("ab-1", clone(base), { siteId: "site-a" });
+  const abMobileBase = makeArtboard("ab-1-mobile", clone(base), {
+    siteId: "site-a",
+    breakpoint: "mobile",
+    width: 390,
+  });
+  const draggedNode: DesignNode = {
+    id: "card-1",
+    type: "frame",
+    name: "Card",
+    style: { width: 240, height: 160, background: "#ffffff" },
+    children: [text("card-title", "Designer Title")],
+  };
+  const localAbWithCard = makeArtboard(
+    "ab-1",
+    edit(base, "hero", (n) => {
+      n.children!.push(clone(draggedNode));
+    }),
+    { siteId: "site-a" },
+  );
+  const remoteCardEdited: FrameItem = {
+    ...clone(card),
+    x: 420,
+    children: [text("card-title", "Agent Title")],
+  };
+
+  const resA = mergeCanvasItems({
+    base: [abBase, abMobileBase, card],
+    local: [localAbWithCard, abMobileBase],
+    remote: [abBase, abMobileBase, remoteCardEdited],
+  });
+  assertNoCrossNamespaceDuplicates(resA.items);
+  const keptCanvasCard = resA.items.find((i) => i.id === "card-1") as FrameItem | undefined;
+  assert.ok(keptCanvasCard, "remote-edited canvas card keeps authoritative id");
+  assert.equal(keptCanvasCard.x, 420);
+  assert.equal(keptCanvasCard.children[0]?.content?.text, "Agent Title");
+
+  const mergedAbA = resA.items.find((i) => i.id === "ab-1") as ArtboardItem;
+  const mergedAbMobileA = resA.items.find((i) => i.id === "ab-1-mobile") as ArtboardItem;
+  const abATree = mergedAbA.pageTree as DesignNode;
+  const abMobileATree = mergedAbMobileA.pageTree as DesignNode;
+  assert.equal(find(abATree, "card-1"), null, "colliding id must be remapped inside artboard");
+  assert.ok(find(abATree, "card-1__local_1"), "local copy survives inside desktop artboard");
+  assert.ok(find(abATree, "card-title__local_1"), "child id remapped deterministically");
+  assert.ok(
+    find(abMobileATree, "card-1__local_1"),
+    "same-siteId mobile artboard receives the identical remapped id",
+  );
+  assert.ok(resA.conflicts.some((c) => c.kind === "both-edited" && c.itemId === "ab-1"));
+  assert.ok(flattenTree(abATree), "flattenTree must succeed after dedupe");
+
+  // Subsequent merge on ab-1 succeeds node-by-node.
+  const nextLocalA = edit(abATree, "card-title__local_1", (n) => {
+    n.content = { ...n.content, text: "Designer Follow-up" };
+  });
+  const nextRemoteA = edit(abATree, "h1", (n) => {
+    n.content = { ...n.content, text: "Agent Follow-up" };
+  });
+  const followUpA = mergeNodeTrees({ base: abATree, local: nextLocalA, remote: nextRemoteA });
+  assert.ok(followUpA, "subsequent node merge must not fall back to null");
+  assert.equal(find(followUpA.tree, "card-title__local_1")?.content?.text, "Designer Follow-up");
+  assert.equal(find(followUpA.tree, "h1")?.content?.text, "Agent Follow-up");
+  assert.equal(followUpA.conflicts, 0);
+
+  // Direction B: artboard -> canvas while agent edits node inside artboard.
+  const treeWithCard = edit(base, "hero", (n) => {
+    n.children!.push(clone(draggedNode));
+  });
+  const abWithCardBase = makeArtboard("ab-b", treeWithCard, { siteId: "site-b" });
+  const localAbWithoutCard = makeArtboard(
+    "ab-b",
+    edit(treeWithCard, "hero", (n) => {
+      n.children = n.children!.filter((c) => c.id !== "card-1");
+    }),
+    { siteId: "site-b" },
+  );
+  const localCanvasCard = makeFrameItem("card-1", {
+    x: 900,
+    children: [text("card-title", "Designer Title")],
+  });
+  const remoteAbEditedCard = makeArtboard(
+    "ab-b",
+    edit(treeWithCard, "card-title", (n) => {
+      n.content = { ...n.content, text: "Agent Inside Artboard" };
+    }),
+    { siteId: "site-b" },
+  );
+
+  const resB = mergeCanvasItems({
+    base: [abWithCardBase],
+    local: [localAbWithoutCard, localCanvasCard],
+    remote: [remoteAbEditedCard],
+  });
+  assertNoCrossNamespaceDuplicates(resB.items);
+  const mergedAbB = resB.items.find((i) => i.id === "ab-b") as ArtboardItem;
+  const abBTree = mergedAbB.pageTree as DesignNode;
+  assert.equal(find(abBTree, "card-title")?.content?.text, "Agent Inside Artboard");
+
+  const remappedCanvasCard = resB.items.find((i) => i.kind === "frame") as FrameItem | undefined;
+  assert.ok(remappedCanvasCard, "designer's dragged canvas card survives");
+  assert.equal(remappedCanvasCard.id, "card-1__local_1");
+  assert.equal(remappedCanvasCard.children[0]?.id, "card-title__local_1");
+  assert.equal(remappedCanvasCard.children[0]?.content?.text, "Designer Title");
+  assert.ok(resB.conflicts.some((c) => c.kind === "both-edited" && c.itemId === "card-1"));
+
+  // Dragging the remapped canvas card back into ab-b produces zero duplicate ids and merges cleanly.
+  const reInsertedTree = edit(abBTree, "hero", (n) => {
+    n.children!.push({
+      id: remappedCanvasCard.id,
+      type: "frame",
+      name: remappedCanvasCard.name,
+      style: remappedCanvasCard.style,
+      children: remappedCanvasCard.children,
+    } as DesignNode);
+  });
+  assert.ok(flattenTree(reInsertedTree), "re-inserting remapped item must not create duplicate ids");
+  const followUpB = mergeNodeTrees({
+    base: abBTree,
+    local: reInsertedTree,
+    remote: edit(abBTree, "f1", (n) => {
+      n.content = { ...n.content, text: "Agent One" };
+    }),
+  });
+  assert.ok(followUpB);
+  assert.ok(find(followUpB.tree, "card-1"));
+  assert.ok(find(followUpB.tree, "card-1__local_1"));
+  assert.equal(find(followUpB.tree, "f1")?.content?.text, "Agent One");
+});
+
 function main() {
   let passed = 0;
   for (const [name, fn] of cases) {

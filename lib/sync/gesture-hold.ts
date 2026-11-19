@@ -38,3 +38,16 @@ export function createGestureHold(options: { now: () => number; maxHoldMs?: numb
 }
 
 export type GestureHold = ReturnType<typeof createGestureHold>;
+
+/**
+ * Whether a deferred remote apply (after a pointer gesture, an in-flight save, or a master-edit
+ * session ends) must surface the external-update notice because the newer revision could not be
+ * applied and no save is on the wire to pick it up.
+ */
+export function shouldSurfaceHeldRemoteFailure(args: {
+  stillNewer: boolean;
+  applied: boolean;
+  saveInFlight: boolean;
+}): boolean {
+  return args.stillNewer && !args.applied && !args.saveInFlight;
+}

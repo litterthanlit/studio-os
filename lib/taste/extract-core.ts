@@ -699,7 +699,7 @@ function normalizeTasteProfile(
 
 // ── Route ───────────────────────────────────────────────────────────────────
 export type TasteExtractResult =
-  | { ok: true; profile: TasteProfile; cached: boolean }
+  | { ok: true; profile: TasteProfile; cached: boolean; /** True when the profile is the generic fallback, not read from the references. */ fallback?: boolean }
   | { ok: false; status: number; error: string };
 
 /**
@@ -778,8 +778,7 @@ export async function extractTasteProfile(body: TasteExtractBody): Promise<Taste
     const fallback = fallbackTasteProfile(derivedConfidence);
 
     if (!hasModelKeyFor("perceive")) {
-      tasteCache.set(projectId, { signature, profile: fallback });
-      return { ok: true, profile: fallback, cached: false };
+      return { ok: true, profile: fallback, cached: false, fallback: true };
     }
 
 
@@ -903,6 +902,7 @@ Return compact JSON only. Do not pretty-print. Fill every field, but keep string
       logSafe("[taste/extract] Response tail", { responseTail: text.slice(-200) });
       // Fall through to normalization with empty raw — will use fallback values
     }
+    const parsedNothing = Object.keys(raw).length === 0;
 
     logSafe("[TASTE DEBUG] Raw model summary", {
       archetype: raw.archetypeMatch ?? "(missing)",
@@ -925,6 +925,10 @@ Return compact JSON only. Do not pretty-print. Fill every field, but keep string
       imageTreatment: profile.imageTreatment?.style,
       imageSizing: profile.imageTreatment?.sizing,
     });
+
+    if (parsedNothing) {
+      return { ok: true, profile, cached: false, fallback: true };
+    }
 
     tasteCache.set(projectId, { signature, profile });
     return { ok: true, profile, cached: false };

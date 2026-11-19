@@ -108,6 +108,8 @@ export type TasteCheckpoint = {
   /** Layered compile input (1.5): merged profile + measured brief directives + learned rules in scope. */
   layered: LayeredTaste;
   sources: { tasteProfile: "request" | "project" | "extracted" | "none"; designTokens: "request" | "project" | "derived" | "default" };
+  /** Sources that failed and were left out (the run still completes). */
+  degraded?: Array<"token-analysis-unavailable" | "taste-extraction-unavailable">;
 };
 
 export type GenerateCheckpoint =

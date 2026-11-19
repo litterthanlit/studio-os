@@ -302,7 +302,7 @@ function buildTestDesign(): DesignNode {
 }
 
 function runPartA(design: DesignNode) {
-  // 1. No overrides -> no <style> and no class="dn-m
+  // 1. No overrides -> no <style> and no class="dn-
   const plainTree: DesignNode = {
     id: "plain",
     type: "frame",
@@ -312,7 +312,7 @@ function runPartA(design: DesignNode) {
   };
   const plainHtml = html(plainTree);
   assert.equal(plainHtml.includes("<style>"), false, "case 1: no <style>");
-  assert.equal(plainHtml.includes('class="dn-m'), false, "case 1: no dn-m class");
+  assert.equal(plainHtml.includes('class="dn-'), false, "case 1: no dn- class");
 
   // 2. Text node fontSize override -> inline keeps 40px, style block has font-size 20px + min-height 24px
   const textNode: DesignNode = {
@@ -421,7 +421,7 @@ function runPartA(design: DesignNode) {
   assert.equal(s6b.includes("/*"), false, "case 6b: unsafe comment opener dropped");
   assert.ok(s6b.includes("font-size: 10px !important"), "case 6b: following sibling rule survives");
 
-  // 7. Divider borderColor + borderWidth override -> <hr class="dn-m
+  // 7. Divider borderColor + borderWidth override -> <hr class="dn-<token>-m
   const h7 = html({
     id: "d7",
     type: "divider",
@@ -429,9 +429,9 @@ function runPartA(design: DesignNode) {
     style: { borderColor: "#CCCCCC", borderWidth: 1 },
     responsiveOverrides: { mobile: { borderColor: "#000000", borderWidth: 2 } },
   });
-  assert.ok(h7.includes('<hr class="dn-m'), "case 7: <hr receives dn-m class");
+  assert.ok(/<hr class="dn-[a-z0-9]+-m\d+"/.test(h7), "case 7: <hr receives a dn-<token>-m class");
 
-  // 8. Cover image with mobile coverPosition override -> cover <img class="dn-m + object-position
+  // 8. Cover image with mobile coverPosition override -> cover <img class="dn-<token>-m + object-position
   const h8 = html({
     id: "f8",
     type: "frame",
@@ -440,7 +440,7 @@ function runPartA(design: DesignNode) {
     responsiveOverrides: { mobile: { coverPosition: "bottom" } },
     children: [],
   });
-  assert.ok(/<img src="[^"]+" alt="" class="dn-m/.test(h8), "case 8: cover <img> receives dn-m class");
+  assert.ok(/<img src="[^"]+" alt="" class="dn-[a-z0-9]+-m\d+"/.test(h8), "case 8: cover <img> receives a dn-<token>-m class");
   assert.ok(h8.slice(h8.indexOf("<style>"), h8.indexOf("</style>")).includes("object-position"), "case 8: rule contains object-position");
 
   // 9. Hostile shadow override cannot break out of <style>
@@ -469,7 +469,32 @@ function runPartA(design: DesignNode) {
   const exportTab = readFileSync("app/canvas-v1/components/inspector/ExportTab.tsx", "utf8");
   assert.match(exportTab, /resolveTree\(resolveBreakpointTree\(rawTree/, "case 12: ExportTab resolves breakpoint tree before resolveTree");
 
-  console.log("[proof:responsive-export] Part A (14 unit & HTML cases) OK");
+  // 12a. Two exports with different roots use disjoint class names, so both fragments can sit in one page.
+  // The same tree always exports the same class names.
+  const classNames = (out: string) => new Set([...out.matchAll(/class="(dn-[^"]+)"/g)].map((m) => m[1]));
+  const otherDesign: DesignNode = { ...design, id: `${design.id}-copy` };
+  const firstClasses = classNames(hDesign);
+  const otherClasses = classNames(html(otherDesign));
+  assert.ok(firstClasses.size > 0 && otherClasses.size > 0, "case 12a: both exports carry override classes");
+  assert.equal([...firstClasses].filter((name) => otherClasses.has(name)).length, 0, "case 12a: two different roots share no class names");
+  assert.equal(html(design), hDesign, "case 12a: the same tree exports the same html");
+  // Generated trees nearly all use the root id "page-root": two different ones must not collide either.
+  const pageRoot = (fontSize: number, text: string): DesignNode => ({
+    id: "page-root",
+    type: "frame",
+    name: "Page",
+    style: { display: "flex", flexDirection: "column", width: 1440 },
+    children: [{ id: "hero-title", type: "text", name: "Title", style: { fontSize: 48 }, responsiveOverrides: { mobile: { fontSize } }, content: { text } }],
+  });
+  const before = html(pageRoot(24, "Before the edit"));
+  const after = html(pageRoot(28, "After the edit"));
+  const beforeClasses = classNames(before);
+  const afterClasses = classNames(after);
+  assert.ok(beforeClasses.size > 0 && afterClasses.size > 0, "case 12a: both page-root exports carry override classes");
+  assert.equal([...beforeClasses].filter((name) => afterClasses.has(name)).length, 0, "case 12a: two different trees with root page-root share no class names");
+  assert.equal(html(pageRoot(24, "Before the edit")), before, "case 12a: an identical page-root tree exports identical html");
+
+  console.log("[proof:responsive-export] Part A (15 unit & HTML cases) OK");
 }
 
 function chromiumAvailable(): boolean {

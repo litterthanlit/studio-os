@@ -7,6 +7,10 @@
  *    the earlier tree, so the loop stops on regression and keeps round 1's result.
  * 3. Sections nobody flagged are untouched.
  * 4. With no time left the loop does nothing.
+ * 5. Clean deterministic checks on round 1 still get a visual critique.
+ * 6. With time for a round but not for the critique on top, the critique is skipped.
+ * 7. When the critique eats into the round budget, the loop stops before repairing.
+ * 8. A critique that never answers is cut off at the time above a round's budget.
  *
  * Run: npm run proof:visual-loop-v3
  */
@@ -139,6 +143,97 @@ async function main() {
   assert.equal(critiqued.rounds[0]!.accepted, true);
   assert.equal(critiqued.tree.children![0]!.children![0]!.content?.text, "Quiet studio, refined");
   console.log("[proof] 5. clean deterministic round 1 invokes visual critique, repairs [hero], and keeps judge-preferred repair");
+
+  // 6. 110 s left: enough for a round (100 s) but not for the critique on top (130 s), so no critique runs.
+  let shortCritiqueCalls = 0;
+  const short = await runVisualLoopV3({
+    tree: cleanPage,
+    prompt: "Editorial landing page",
+    references: [],
+    generatorModel: "anthropic/claude-sonnet-4-6",
+    viewportWidth: 1440,
+    render: fakeRender,
+    deadlineAtMs: Date.now() + 110_000,
+    critique: async () => {
+      shortCritiqueCalls++;
+      throw new Error("critique should not run");
+    },
+    regenerateSection: async () => {
+      throw new Error("nothing is flagged, so nothing is repaired");
+    },
+    judge: async (a) => verdict(a.id),
+  });
+  assert.equal(shortCritiqueCalls, 0, "critique is skipped when its time is not budgeted");
+  assert.equal(short.stopped, "pass");
+  assert.equal(short.tree, cleanPage);
+  console.log("[proof] 6. with 110 s left the critique is skipped and the clean tree passes as is");
+
+  // 7. 140 s left: the critique runs, but it takes 60 s (clock moved forward), leaving 80 s, so no repair starts.
+  const realNow = Date.now;
+  let slowRepairs = 0;
+  try {
+    const slow = await runVisualLoopV3({
+      tree: cleanPage,
+      prompt: "Editorial landing page",
+      references: [],
+      generatorModel: "anthropic/claude-sonnet-4-6",
+      viewportWidth: 1440,
+      render: fakeRender,
+      deadlineAtMs: realNow() + 140_000,
+      critique: async (candidate) => {
+        Date.now = () => realNow() + 60_000;
+        return {
+          scores: { intent: 7, craft: 6, hierarchy: 6, originality: 6 },
+          rationale: "Hero headline collides with floating thumbnail.",
+          regionIssues: [{ candidateId: candidate.id, bbox: [0, 0, 1, 0.3], issue: "Hero headline overlaps image." }],
+          judgeModel: "openai/gpt-5",
+        };
+      },
+      regenerateSection: async () => {
+        slowRepairs++;
+        return null;
+      },
+      judge: async (a) => verdict(a.id),
+    });
+    assert.equal(slowRepairs, 0, "no repair starts after the critique used up the round budget");
+    assert.equal(slow.stopped, "deadline");
+    assert.equal(slow.tree, cleanPage);
+    assert.deepEqual(slow.rounds, [{ round: 1, autoFixes: 0, flaggedSections: ["hero"], repairedSections: [], judge: null, accepted: false }]);
+  } finally {
+    Date.now = realNow;
+  }
+  console.log("[proof] 7. a critique that leaves under 100 s stops the loop on deadline before any repair; the round is still logged");
+
+  // 8. 131 s left; starting the critique takes 30.95 s (clock moved forward) and it never answers.
+  // The ~50 ms left above the 100 s round budget bound it, and the loop returns as a clean pass.
+  const hungStart = realNow();
+  const hungDeadline = hungStart + 131_000;
+  try {
+    const hung = await runVisualLoopV3({
+      tree: cleanPage,
+      prompt: "Editorial landing page",
+      references: [],
+      generatorModel: "anthropic/claude-sonnet-4-6",
+      viewportWidth: 1440,
+      render: fakeRender,
+      deadlineAtMs: hungDeadline,
+      critique: () => {
+        Date.now = () => realNow() + 30_950;
+        return new Promise(() => undefined);
+      },
+      regenerateSection: async () => {
+        throw new Error("nothing is flagged, so nothing is repaired");
+      },
+      judge: async (a) => verdict(a.id),
+    });
+    assert.equal(hung.stopped, "pass");
+    assert.equal(hung.tree, cleanPage);
+    assert.ok(Date.now() <= hungDeadline - 99_000, "the loop returned with the round budget still unspent");
+    assert.ok(realNow() - hungStart < 2_000, "the hung critique was cut off, not waited on");
+  } finally {
+    Date.now = realNow;
+  }
+  console.log(`[proof] 8. a critique that never answers is cut off after the time above the round budget; loop returned in ${realNow() - hungStart} ms`);
 
   console.log("visual-loop-v3 proof passed");
 }

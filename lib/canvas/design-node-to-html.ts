@@ -112,14 +112,30 @@ type ResponsiveRules = {
   rules: string[];
 };
 
-function createResponsiveRules(): ResponsiveRules {
+/**
+ * A short hash (FNV-1a, base 36) used to name an export's mobile override classes. It is taken
+ * over the root id and the export's rendered content, so two different exports pasted into one
+ * page do not share class names (generated trees nearly all use the root id "page-root"), while
+ * the same tree always exports the same.
+ */
+function exportToken(text: string): string {
+  let hash = 0x811c9dc5;
+  for (const ch of text) {
+    hash ^= ch.codePointAt(0)!;
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(36);
+}
+
+/** Class names are `dn-<token>-m<n>`; an empty token gives `dn-m<n>` (used only for the hashing pass). */
+function createResponsiveRules(token: string): ResponsiveRules {
   const rules: string[] = [];
   const attrs: ResponsiveRules["attrs"] = (desktop, mobile) => {
     const style = serializeInlineStyle(desktop);
     const styleAttr = style ? ` style="${escapeHtml(style)}"` : "";
     const declarations = mobileDeclarations(desktop, mobile);
     if (declarations.length === 0) return { classAttr: "", styleAttr };
-    const className = `dn-m${rules.length + 1}`;
+    const className = `dn-${token ? `${token}-` : ""}m${rules.length + 1}`;
     rules.push(`.${className} { ${declarations.join("; ")} }`);
     return { classAttr: ` class="${className}"`, styleAttr };
   };
@@ -449,12 +465,23 @@ export function designNodeToHTML(
   node: DesignNode,
   options?: DesignNodeToHTMLOptions,
 ): string {
-  const responsive = createResponsiveRules();
   // The passed node is always the export root
-  let html = renderNode(node, resolveBreakpointTree(node, "mobile"), 0, true, {
-    responsive,
-    nodeIdAttributes: options?.nodeIdAttributes ?? false,
-  });
+  const mobileTree = resolveBreakpointTree(node, "mobile");
+  const renderWith = (token: string) => {
+    const responsive = createResponsiveRules(token);
+    const body = renderNode(node, mobileTree, 0, true, {
+      responsive,
+      nodeIdAttributes: options?.nodeIdAttributes ?? false,
+    });
+    return { responsive, body };
+  };
+  // Render once without a token, hash the root id, rules and markup, then render again with
+  // class names that carry that hash. Rendering is pure, so both passes match apart from names.
+  const draft = renderWith("");
+  const { responsive, body } = draft.responsive.rules.length > 0
+    ? renderWith(exportToken(`${String(node.id ?? "")}\n${draft.responsive.rules.join("\n")}\n${draft.body}`))
+    : draft;
+  let html = body;
 
   // Prepend the mobile rules, if any element differs at the mobile breakpoint
   if (responsive.rules.length > 0) {

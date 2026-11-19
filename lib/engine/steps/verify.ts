@@ -3,6 +3,9 @@ import { emptyBodyReason } from "@/lib/verify/empty-body";
 import { runChecks } from "@/lib/verify/scan";
 import type { EngineStep } from "../types";
 
+/** Scan warnings kept per tree; the rest are summed up in one line. */
+const MAX_SCAN_WARNINGS_PER_TREE = 8;
+
 /**
  * Structural check of every generated tree, the empty-body check, all tree-level deterministic
  * checks (`lib/verify/scan`), plus the taste-gate warnings the generator produced. A tree only
@@ -25,19 +28,25 @@ export const verify: EngineStep<"verify"> = {
     let valid = 0;
     for (const entry of trees) {
       const empty = emptyBodyReason(entry.tree, generated.kind === "screen" ? "page" : "screen", breakpoint);
+      const tasteWarnings = entry.warnings.map((warning) => `${entry.name}: ${warning}`);
       if (!validateAndNormalizeDesignTree(structuredClone(entry.tree)).ok) {
-        warnings.push(`${entry.name}: tree failed validation`);
-      } else if (empty) {
-        warnings.push(`${entry.name}: ${empty}`);
-      } else {
-        valid++;
-        const scan = runChecks({ tree: entry.tree, breakpoint, tokens });
-        for (const issue of scan.issues) {
-          if (issue.check === "empty-body") continue;
-          warnings.push(`${entry.name} [${issue.check}]: ${issue.message}`);
-        }
+        warnings.push(`${entry.name}: tree failed validation`, ...tasteWarnings);
+        continue;
       }
-      warnings.push(...entry.warnings.map((warning) => `${entry.name}: ${warning}`));
+      if (empty) {
+        warnings.push(`${entry.name}: ${empty}`, ...tasteWarnings);
+        continue;
+      }
+      valid++;
+      // Taste-gate warnings go before scan warnings, and scan warnings are capped per tree, so one
+      // tree with many scan issues cannot push later trees' warnings past the overall cap.
+      warnings.push(...tasteWarnings);
+      const scan = runChecks({ tree: entry.tree, breakpoint, tokens });
+      const scanWarnings = [...new Set(scan.issues.filter((issue) => issue.check !== "empty-body").map((issue) => `${entry.name} [${issue.check}]: ${issue.message}`))];
+      warnings.push(...scanWarnings.slice(0, MAX_SCAN_WARNINGS_PER_TREE));
+      if (scanWarnings.length > MAX_SCAN_WARNINGS_PER_TREE) {
+        warnings.push(`${entry.name}: ${scanWarnings.length - MAX_SCAN_WARNINGS_PER_TREE} more scan issues`);
+      }
     }
     if (valid === 0) throw new Error(`Verification failed: no usable DesignNode tree (${warnings.slice(0, 3).join("; ")})`);
     return { ok: true, treeCount: valid, warnings: [...new Set(warnings)].slice(0, 40) };

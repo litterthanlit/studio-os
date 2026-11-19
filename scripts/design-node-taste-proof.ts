@@ -3,7 +3,7 @@ import type { TasteProfile } from "@/types/taste-profile";
 import type { DesignNode } from "@/lib/canvas/design-node";
 import { compileTasteToDirectives } from "@/lib/canvas/directive-compiler";
 import { deriveDesignKnobs } from "@/lib/canvas/design-knobs";
-import { repairDesignNodeTaste, validateDesignNodeTaste } from "@/lib/canvas/design-node-taste-validator";
+import { repairDesignNodeTaste, resolveEffectivePalette, validateDesignNodeTaste } from "@/lib/canvas/design-node-taste-validator";
 import { passesDesignTasteScore, scoreDesignNodeTaste } from "@/lib/canvas/design-node-taste-scorer";
 import { detectStructuralTasteEdits } from "@/lib/canvas/structural-edit-tracker";
 import type { CompositionAnalysis } from "@/types/composition-analysis";
@@ -330,6 +330,58 @@ metaChecks.push({ name: "structural edit detects section removal", ok: structura
 metaChecks.push({ name: "structural edit detects card-grid removal", ok: structuralEdits.includes("cardGridRemoved") });
 metaChecks.push({ name: "structural edit detects CTA style change", ok: structuralEdits.includes("buttonToTextLink") });
 metaChecks.push({ name: "structural edit detects image scale change", ok: structuralEdits.includes("fullBleedUsage") });
+
+// R-04: measured/learned palette beats guessed knobVector.color.palette in taste validation
+const measuredPalette = ["#101820", "#1E293B", "#F8FAFC", "#E11D48"];
+const baseEditorialDirectives = compileTasteToDirectives(editorialTaste, "balanced");
+const measuredDirectives = {
+  ...baseEditorialDirectives,
+  hard: [
+    ...baseEditorialDirectives.hard.filter((d) => d.dimension !== "palette"),
+    { dimension: "palette", rule: "Palette measured", value: measuredPalette, source: "extracted" as const, provenance: { source: "measured" as const, refIds: ["ref-1"], confidence: 0.9 } },
+  ],
+};
+const editorialKnobs = deriveDesignKnobs({ tasteProfile: editorialTaste, intentProfile: editorialIntent, fidelityMode: "balanced" });
+const effectiveMeasured = resolveEffectivePalette(measuredDirectives, editorialKnobs, editorialTaste);
+metaChecks.push({
+  name: "R-04: measured palette beats guessed suggestedColors",
+  ok: effectiveMeasured[0] === "#101820" && effectiveMeasured.includes("#E11D48"),
+});
+const explicitTaste = { ...editorialTaste, userOverrides: { palette: ["#0B0C0E", "#FFFFFF", "#4B57DB"] } };
+const effectiveExplicit = resolveEffectivePalette(measuredDirectives, editorialKnobs, explicitTaste);
+metaChecks.push({
+  name: "R-04: explicit userOverrides.palette beats measured palette",
+  ok: effectiveExplicit[0] === "#0B0C0E" && effectiveExplicit.includes("#4B57DB"),
+});
+
+// G-05: converting secondary buttons to text links preserves label in content.text
+const buttonTree: DesignNode = {
+  id: "btn-root",
+  type: "frame",
+  name: "Page",
+  style: { display: "flex", flexDirection: "column", background: palette[0] },
+  children: [
+    { id: "sec-btn", type: "button", name: "Secondary CTA", style: { background: palette[3], foreground: "#ffffff", borderRadius: 4 }, content: { label: "Read the manifesto" } },
+    { id: "pri-btn", type: "button", name: "Primary Hero CTA", style: { background: palette[3], foreground: "#ffffff", borderRadius: 4 }, content: { label: "Start now" } },
+  ],
+};
+const convertedTree = repairDesignNodeTaste(
+  buttonTree,
+  {
+    passed: false,
+    score: 0.6,
+    repairable: true,
+    violations: [{ severity: "hard", dimension: "cta", message: "Text-link preferred", repair: "convert-secondary-buttons-to-links" }],
+    metrics: {} as never,
+  },
+  palette,
+);
+const convertedSec = convertedTree.children?.[0];
+const keptPri = convertedTree.children?.[1];
+metaChecks.push({
+  name: "G-05: secondary button converted to text preserves label as content.text",
+  ok: convertedSec?.type === "text" && convertedSec.content?.text === "Read the manifesto" && keptPri?.type === "button",
+});
 
 for (const check of metaChecks) {
   console.log(`${check.ok ? "PASS" : "FAIL"} ${check.name}`);

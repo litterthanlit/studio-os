@@ -41,6 +41,7 @@ import { deriveDesignKnobs, type DesignKnobVector } from "@/lib/canvas/design-kn
 import {
   buildTasteRetryPrompt,
   repairDesignNodeTaste,
+  resolveEffectivePalette,
   validateDesignNodeTaste,
   type DesignTasteValidationResult,
 } from "@/lib/canvas/design-node-taste-validator";
@@ -539,7 +540,11 @@ export async function generateV6DesignVariants(
     let attempts = 1;
 
     if (!gate.passed && gate.validation.repairable) {
-      const repairedTree = repairDesignNodeTaste(baseTree, gate.validation, knobVector.color.palette);
+      const repairDirectives = layeredTaste
+        ? compileLayeredDirectives(layeredTaste, resolvedFidelityMode)
+        : compileTasteToDirectives(tasteProfile ?? null, resolvedFidelityMode);
+      const repairPalette = resolveEffectivePalette(repairDirectives, knobVector, tasteProfile ?? null);
+      const repairedTree = repairDesignNodeTaste(baseTree, gate.validation, repairPalette);
       const repairedGate = evaluateV6TasteGate({
         tree: repairedTree,
         tasteProfile: tasteProfile ?? null,

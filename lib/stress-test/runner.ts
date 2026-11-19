@@ -277,7 +277,7 @@ export function collectStressFixes(
           if (measuredWidth !== undefined) {
             if (measuredWidth < MIN_TOUCH_TARGET_PX) mobileTouch.minWidth = MIN_TOUCH_TARGET_PX;
           }
-          if (Object.keys(mobileTouch).length === 0 && issue.fix?.patches) {
+          if (issue.fix?.patches) {
             for (const patch of issue.fix.patches) {
               if ("style" in patch && patch.nodeId === baseEntry.node.id) {
                 if (typeof patch.style.minHeight === "number") mobileTouch.minHeight = MIN_TOUCH_TARGET_PX;

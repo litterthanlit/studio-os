@@ -447,14 +447,21 @@ export function applyCanvasAgentOperations(
             const incoming = incomingOverrides[bp];
             if (!incoming) continue;
             const prev = merged[bp] ?? {};
+            const hasIncomingPadding =
+              Boolean(incoming.padding) && typeof incoming.padding === "object" && !Array.isArray(incoming.padding);
             merged[bp] = {
               ...prev,
               ...incoming,
-              ...(incoming.padding ? { padding: { ...(prev.padding ?? {}), ...incoming.padding } } : {}),
+              ...(hasIncomingPadding ? { padding: { ...(prev.padding ?? {}), ...incoming.padding } } : {}),
             };
           }
           nextOverrides = Object.keys(merged).length > 0 ? merged : undefined;
         }
+
+        const hasSanitizedPadding =
+          Boolean(sanitizedStyle?.padding) &&
+          typeof sanitizedStyle?.padding === "object" &&
+          !Array.isArray(sanitizedStyle?.padding);
 
         const nextNode: DesignNode = {
           ...current,
@@ -463,7 +470,7 @@ export function applyCanvasAgentOperations(
             ? {
                 ...current.style,
                 ...sanitizedStyle,
-                ...(sanitizedStyle.padding
+                ...(hasSanitizedPadding
                   ? { padding: { ...(current.style.padding ?? {}), ...sanitizedStyle.padding } }
                   : {}),
               }

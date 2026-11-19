@@ -34,7 +34,10 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { z } from "zod";
 import { applyCanvasAgentOperations } from "../lib/agent/canvas-agent-ops";
+import { registerStudioOsMcpTools } from "../lib/agent/mcp-tool-registry";
 import type { DesignNode } from "../lib/canvas/design-node";
 import { findDesignNodeById, walkDesignTree } from "../lib/canvas/design-node";
 import { createEmptyCanvas } from "../lib/canvas/unified-canvas-state";
@@ -869,6 +872,80 @@ async function runPartAOffline() {
     "XSS url(...) inside responsiveOverrides.mobile.background must be stripped by sanitizeUserStyle",
   );
 
+  // Ops-layer hardening: unknown breakpoint keys (tablet, __proto__) are ignored and non-object padding is guarded.
+  const hostileOverrides = Object.create(null) as Record<string, unknown>;
+  hostileOverrides.tablet = { width: "fill" };
+  hostileOverrides["__proto__"] = { width: "fill" };
+  hostileOverrides.mobile = { width: "fill", padding: "16px" };
+  const unknownBpCanvas = applyCanvasAgentOperations(addedCanvas.state, [
+    {
+      type: "patch_node",
+      itemId: artboardId,
+      nodeId: "card-520",
+      responsiveOverrides: hostileOverrides as never,
+    },
+  ]);
+  assert.equal(unknownBpCanvas.errors.length, 0, "patch_node should ignore unknown breakpoints while applying valid mobile override");
+  const unknownBpCard = findDesignNodeById(
+    (unknownBpCanvas.state.items[0] as { pageTree: DesignNode }).pageTree,
+    "card-520",
+  )!;
+  assert.deepEqual(
+    Object.keys(unknownBpCard.responsiveOverrides ?? {}),
+    ["mobile"],
+    "only valid breakpoint keys (mobile) may be stored on responsiveOverrides",
+  );
+
+  // Only-unknown breakpoints (no valid desktop/mobile keys) must be rejected as empty patch.
+  const onlyUnknownBp = applyCanvasAgentOperations(addedCanvas.state, [
+    {
+      type: "patch_node",
+      itemId: artboardId,
+      nodeId: "card-520",
+      responsiveOverrides: { tablet: { width: "fill" } } as never,
+    },
+  ]);
+  assert.equal(onlyUnknownBp.errors.length, 1, "patch_node with only unknown breakpoint keys must error");
+
+  // Sub-pixel touch target (30 × 43.7px -> Math.round(43.7) === 44 in measured, both in fix.patches):
+  // collectStressFixes must emit BOTH minWidth: 44 and minHeight: 44 under responsiveOverrides.mobile.
+  const subPixelTouchCell: StressCellResult = {
+    recipe: "viewport-375",
+    label: "Viewport 375px",
+    category: "viewport",
+    viewport: { width: 375, height: 812 },
+    breakpoint: "mobile",
+    status: "fail",
+    rendered: true,
+    renderMs: 12,
+    counts: { error: 1, warning: 0 },
+    ranChecks: ["touch"],
+    skippedChecks: [],
+    issues: [
+      {
+        id: "touch:mobile-pay-btn",
+        check: "touch",
+        severity: "error",
+        nodeId: "mobile-pay-btn",
+        message: "Tap target is 30×44px; mobile needs at least 44×44px.",
+        measured: { width: 30, height: 44 },
+        fix: {
+          label: "Grow to 44px",
+          patches: [{ nodeId: "mobile-pay-btn", style: { minHeight: 44, minWidth: 44 } }],
+        },
+      },
+    ],
+  };
+  const subPixelCollected = collectStressFixes(seeded, [subPixelTouchCell]);
+  const subPixelFix = subPixelCollected.fixes.find((f) => f.nodeId === "mobile-pay-btn");
+  assert.ok(subPixelFix, "expected mobile-scoped touch fix for sub-pixel 30x43.7px button");
+  assert.equal(subPixelFix.style, undefined, "sub-pixel touch fix must not mutate desktop style");
+  assert.deepEqual(
+    subPixelFix.responsiveOverrides?.mobile,
+    { minWidth: 44, minHeight: 44 },
+    "sub-pixel touch fix must preserve BOTH minWidth: 44 and minHeight: 44",
+  );
+
   // ---------------------------------------------------------------------------
   // Regression 5 (continued): Contrast patch over gradient or coverImage fails closed (advisories only)
   // ---------------------------------------------------------------------------
@@ -1034,6 +1111,40 @@ async function runPartAOffline() {
   assert.match(registrySrc, /"\/api\/agent\/stress-test"/);
   assert.match(registrySrc, /advisories/);
   assert.match(registrySrc, /responsiveOverrides/);
+
+  // Real Zod v4 MCP schema check: mobile-only responsiveOverrides must PASS, unknown breakpoint (tablet) must FAIL.
+  const registeredSchemas = new Map<string, Record<string, z.ZodTypeAny>>();
+  const fakeMcpServer = {
+    registerTool(name: string, config: { inputSchema: Record<string, z.ZodTypeAny> }) {
+      registeredSchemas.set(name, config.inputSchema);
+    },
+  } as unknown as McpServer;
+  registerStudioOsMcpTools(fakeMcpServer, () => ({ apiBase: "http://localhost:3000", headers: {} }));
+  const patchNodeRawSchema = registeredSchemas.get("patch_node");
+  assert.ok(patchNodeRawSchema, "patch_node tool must be registered on MCP server");
+  const patchNodeSchema = z.object(patchNodeRawSchema);
+
+  const mobileOnlyParse = patchNodeSchema.safeParse({
+    itemId: "ab",
+    nodeId: "n",
+    responsiveOverrides: { mobile: { width: "fill", minWidth: 0 } },
+  });
+  assert.equal(
+    mobileOnlyParse.success,
+    true,
+    `patch_node MCP schema must accept mobile-only responsiveOverrides: ${!mobileOnlyParse.success ? mobileOnlyParse.error.message : ""}`,
+  );
+
+  const tabletParse = patchNodeSchema.safeParse({
+    itemId: "ab",
+    nodeId: "n",
+    responsiveOverrides: { tablet: { width: "fill" } },
+  });
+  assert.equal(
+    tabletParse.success,
+    false,
+    "patch_node MCP schema must reject unknown breakpoint key 'tablet' in responsiveOverrides",
+  );
 
   console.log("Part A (offline matrix + all 7 PR #66 review regressions) passed");
 }

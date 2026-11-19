@@ -153,34 +153,44 @@ export function createStressRenderSession(deadlineAt: number): StressRenderSessi
     const activeBrowser = ready.browser;
     const pageTimeoutMs = Math.min(PER_RECIPE_TIMEOUT_MS, remainingMs);
     let page: Page | null = null;
+    let cancelled = false;
     let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
     let perRecipeTimer: ReturnType<typeof setTimeout> | undefined;
 
-    const work = async (): Promise<RenderMetrics> => {
-      page = await activeBrowser.newPage();
-      await lockDownPage(page, "design");
-      await page.emulateTimezone("UTC");
-      await page.emulateMediaFeatures([{ name: "prefers-reduced-motion", value: "reduce" }]);
-      await page.setExtraHTTPHeaders({ "Accept-Language": "en-US" });
-      await page.setViewport({ width: viewport.width, height: viewport.height, deviceScaleFactor: 1 });
-      await page.setContent(withRenderCsp(buildRenderDocument(tree), "design"), {
+    const work = async (): Promise<RenderMetrics | null> => {
+      const opened = await activeBrowser.newPage();
+      page = opened;
+      if (cancelled) {
+        await opened.close().catch(() => undefined);
+        return null;
+      }
+      await lockDownPage(opened, "design");
+      await opened.emulateTimezone("UTC");
+      await opened.emulateMediaFeatures([{ name: "prefers-reduced-motion", value: "reduce" }]);
+      await opened.setExtraHTTPHeaders({ "Accept-Language": "en-US" });
+      await opened.setViewport({ width: viewport.width, height: viewport.height, deviceScaleFactor: 1 });
+      if (cancelled) return null;
+      await opened.setContent(withRenderCsp(buildRenderDocument(tree), "design"), {
         waitUntil: "load",
         timeout: pageTimeoutMs,
       });
 
+      if (cancelled) return null;
       const fontFamilies = [
         ...collectDesignFontFamilies(tree),
         ...(treeUsesUnicodeSymbols(tree) ? SYMBOL_FALLBACK_FAMILIES : []),
       ];
-      await page.evaluate(async (families: string[]) => {
+      await opened.evaluate(async (families: string[]) => {
         await Promise.all(families.map((family) => document.fonts.load(`16px "${family}"`).catch(() => [])));
         await document.fonts.ready;
       }, fontFamilies);
-      await page.evaluate(() =>
+      if (cancelled) return null;
+      await opened.evaluate(() =>
         Promise.all([...document.images].map((img) => (img.complete ? null : img.decode().catch(() => null)))),
       );
 
-      const measured = (await page.evaluate(MEASURE_IN_PAGE)) as {
+      if (cancelled) return null;
+      const measured = (await opened.evaluate(MEASURE_IN_PAGE)) as {
         nodes: Record<string, RenderedNode>;
         document: { width: number; height: number };
       };
@@ -229,8 +239,12 @@ export function createStressRenderSession(deadlineAt: number): StressRenderSessi
         );
         return { metrics: null, timedOut: false, unavailable: true };
       }
+      if (!outcome.metrics) {
+        return { metrics: null, timedOut: expired, unavailable: !expired };
+      }
       return { metrics: outcome.metrics, timedOut: false, unavailable: false };
     } finally {
+      cancelled = true;
       if (deadlineTimer !== undefined) clearTimeout(deadlineTimer);
       if (perRecipeTimer !== undefined) clearTimeout(perRecipeTimer);
       const openedPage = page as Page | null;

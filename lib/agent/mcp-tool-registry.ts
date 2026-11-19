@@ -332,7 +332,13 @@ export function registerStudioOsMcpTools(
         itemId: z.string(),
         nodeId: z.string(),
         style: z.record(z.string(), z.unknown()).optional(),
-        responsiveOverrides: z.record(z.enum(["desktop", "mobile"]), z.record(z.string(), z.unknown())).optional(),
+        responsiveOverrides: z
+          .object({
+            desktop: z.record(z.string(), z.unknown()).optional(),
+            mobile: z.record(z.string(), z.unknown()).optional(),
+          })
+          .strict()
+          .optional(),
         content: z.record(z.string(), z.unknown()).optional(),
         name: z.string().optional(),
       },

@@ -45,6 +45,8 @@ export type ReferencePerception = {
     palette?: MeasuredPalette;
     grid?: MeasuredGrid | null;
     type?: MeasuredTypeScale | null;
+    /** Per-run measurements of the designer's lasso regions. Never cached. */
+    regions?: import("./regions").MeasuredRegion[];
   };
   /** From the measured background lightness (measured beats perceived). */
   mode: "light" | "dark" | "unknown";

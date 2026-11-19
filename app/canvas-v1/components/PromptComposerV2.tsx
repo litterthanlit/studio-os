@@ -25,7 +25,7 @@ import {
   isGenerationBaseline,
 } from "@/lib/canvas/taste-edit-tracker";
 import type { TasteEdit } from "@/lib/canvas/taste-edit-tracker";
-import { screenIdForArtboard } from "@/lib/taste/preferences";
+import { regenerationTarget, screenIdForArtboard } from "@/lib/taste/preferences";
 import { applySliderValue, type IntentSliderId } from "@/lib/taste/intent-sliders";
 import { IntentSliders } from "./intent/IntentSliders";
 import { IntentCard } from "./intent/IntentCard";
@@ -674,6 +674,8 @@ export function PromptComposerV2({
       // comes only from the run's real step events.
       const engineReferences = engineReferencesFromItems(referenceItems);
       const engineProjectId = convexProjectId ?? projectId ?? "local";
+      // The page being replaced: its site id carries over and its accepted preferences apply.
+      const replaced = regenerationTarget(items);
       const started = await startEngineRun({
         projectId: engineProjectId,
         prompt: prompt.value.trim(),
@@ -682,6 +684,7 @@ export function PromptComposerV2({
         fidelityMode,
         references: engineReferences,
         ...(Object.keys(briefAnswers).length > 0 ? { answers: briefAnswers } : {}),
+        ...(replaced?.screenId ? { screenId: replaced.screenId } : {}),
         // Signed in, the server reads taste + tokens from design memory; local projects send their cache.
         ...(designServerBacked ? {} : { tasteProfile, designTokens: projectTokens }),
       });
@@ -750,7 +753,7 @@ export function PromptComposerV2({
         throw new Error("No variants returned from generation");
       }
 
-      const siteId = uid("site");
+      const siteId = replaced?.siteId ?? uid("site");
       const nonArtboardItems = items.filter((item) => item.kind !== "artboard");
 
       if (generationMode === "screens") {

@@ -84,6 +84,8 @@ export async function startEngineRun(body: {
   designTokens?: DesignSystemTokens | null;
   /** Answers to brief questions (Intent Card). */
   answers?: Record<string, string>;
+  /** The screen being regenerated ("<siteId>:<name>"): its screen-scoped preferences apply. */
+  screenId?: string;
 }): Promise<{ runId: string; serverBacked: boolean }> {
   const res = await fetch("/api/engine/runs", {
     method: "POST",

@@ -45,7 +45,10 @@
     "proof:engine-pipeline": "npx tsx scripts/engine-pipeline-proof.ts",
     "proof:intent-measure": "npx tsx scripts/intent-measure-proof.ts",
     "proof:intent-engine": "npx tsx scripts/intent-engine-proof.ts",
+    "proof:reference-ignore": "npx tsx scripts/reference-ignore-proof.ts",
+    "proof:intent-regions": "npx tsx scripts/intent-regions-proof.ts",
     "proof:taste-compile": "npx tsx scripts/taste-compile-proof.ts",
+    "proof:taste-degraded": "npx tsx scripts/taste-degraded-proof.ts",
     "proof:preferences": "npx tsx scripts/preferences-proof.ts",
     "proof:model-routes": "npx tsx scripts/model-routes-proof.ts",
     "proof:anthropic-chat": "npx tsx scripts/anthropic-chat-proof.ts",
@@ -83,6 +86,7 @@
     "proof:impl-review": "npx tsx scripts/impl-review-proof.ts",
     "benchmark:v2": "npx tsx scripts/benchmark-v2.ts",
     "proof:benchmark-v2": "npx tsx scripts/benchmark-v2-proof.ts",
+    "proof:eval-queue": "npx tsx scripts/eval-queue-proof.ts",
     "proof:responsive-canvas": "npx tsx scripts/responsive-canvas-proof.ts"
   },
   "dependencies": {

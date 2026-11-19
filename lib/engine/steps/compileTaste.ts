@@ -37,6 +37,8 @@ export const compileTaste: EngineStep<"compileTaste"> = {
     const project = stale && loaded ? { ...loaded, tasteProfile: null } : loaded;
     if (stale) await progress("taste-invalidated", "brief changed");
 
+    const degraded: NonNullable<TasteCheckpoint["degraded"]> = [];
+
     let designTokens = input.designTokens ?? project?.designTokens ?? null;
     let tokensSource: TasteCheckpoint["sources"]["designTokens"] = input.designTokens
       ? "request"
@@ -45,9 +47,11 @@ export const compileTaste: EngineStep<"compileTaste"> = {
         : "default";
     if (!designTokens && assets.length > 0) {
       const analyzed = await deps.analyzeImages(assets.slice(0, 6).map((asset) => asset.url)).catch(() => null);
-      if (analyzed?.ok) {
+      if (analyzed?.ok && !analyzed.fallback) {
         designTokens = analysisToTokens(analyzed.analysis);
         tokensSource = "derived";
+      } else {
+        degraded.push("token-analysis-unavailable");
       }
     }
 
@@ -68,10 +72,12 @@ export const compileTaste: EngineStep<"compileTaste"> = {
         existingTokens: designTokens ?? undefined,
         compositionData: compositionData.length > 0 ? compositionData : undefined,
       });
-      if (extracted.ok) {
+      if (extracted.ok && !extracted.fallback) {
         tasteProfile = extracted.profile;
         tasteSource = "extracted";
         if (brief) await deps.saveDerivedTaste?.(extracted.profile, brief.cacheKey).catch(() => undefined);
+      } else {
+        degraded.push("taste-extraction-unavailable");
       }
     }
 
@@ -94,6 +100,7 @@ export const compileTaste: EngineStep<"compileTaste"> = {
       compositionData,
       layered,
       sources: { tasteProfile: tasteSource, designTokens: tokensSource },
+      ...(degraded.length > 0 ? { degraded } : {}),
     };
   },
 };

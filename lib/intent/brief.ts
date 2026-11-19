@@ -16,6 +16,8 @@ import type {
 import { inferReferenceRole, type IntentProfile, type IntentReferenceRole } from "@/types/intent-profile";
 import { detectConflicts } from "./conflicts";
 import { detectToneConflicts, readPromptTone, readReferenceTone, toneOverrides, type ToneConflict } from "./tone";
+import { typeSizesInCssPx } from "./measure";
+import { measuredRegionFor, overlapsRegion } from "./regions";
 import type { ReferencePerception } from "./perceive";
 
 export type BriefReferenceInput = {
@@ -34,6 +36,8 @@ export type BriefDirective = {
   rule: string;
   value: unknown;
   hardness: "hard" | "soft";
+  /** "fallback": no reference owns this role; the measurement is a hint from the best available reference. */
+  ownership?: "fallback";
   provenance: Provenance;
 };
 
@@ -66,9 +70,17 @@ export function assignRoles(
   perception?: ReferencePerception,
 ): { roles: ReferenceRole[]; roleSource: NonNullable<BriefReference["roleSource"]> } {
   if (ref.weight === "muted") return { roles: ["ignore"], roleSource: "explicit" };
-  if (ref.roles && ref.roles.length > 0) return { roles: ref.roles, roleSource: "explicit" };
-  if (ref.annotation?.trim()) return { roles: [INTENT_TO_BRIEF_ROLE[inferReferenceRole(ref.annotation)]], roleSource: "annotation" };
-  return { roles: inferRolesFromPerception(perception), roleSource: "inferred" };
+  if (ref.roles?.includes("ignore")) return { roles: ["ignore"], roleSource: "explicit" };
+  const base: { roles: ReferenceRole[]; roleSource: NonNullable<BriefReference["roleSource"]> } =
+    ref.roles && ref.roles.length > 0
+      ? { roles: ref.roles, roleSource: "explicit" }
+      : ref.annotation?.trim()
+        ? { roles: [INTENT_TO_BRIEF_ROLE[inferReferenceRole(ref.annotation)]], roleSource: "annotation" }
+        : { roles: inferRolesFromPerception(perception), roleSource: "inferred" };
+  // A lasso region is an explicit statement about its role.
+  const regionRoles = (ref.regions ?? []).map((region) => region.role).filter((role) => role !== "ignore");
+  if (regionRoles.length === 0) return base;
+  return { roles: [...new Set([...regionRoles, ...base.roles])], roleSource: "explicit" };
 }
 
 function toBriefOutputType(outputType: string): BriefOutputType {
@@ -182,6 +194,27 @@ function ownerFor(brief: BriefDraft, role: ReferenceRole): BriefReference | unde
 }
 
 /**
+ * When no reference owns a role, the reference whose measurement can still
+ * inform it: not muted, not ignored, primary before default, in brief order.
+ * Photographs are skipped: their pixels are a scene, not a page.
+ */
+function fallbackSourceFor<T>(
+  brief: BriefDraft,
+  perceptions: Record<string, ReferencePerception | undefined>,
+  pick: (perception: ReferencePerception) => T | null | undefined,
+): { ref: BriefReference; value: T } | undefined {
+  const candidates = brief.references.filter((ref) => ref.weight !== "muted" && !ref.roles.includes("ignore"));
+  const ordered = [...candidates.filter((ref) => ref.weight === "primary"), ...candidates.filter((ref) => ref.weight !== "primary")];
+  for (const ref of ordered) {
+    const perception = perceptions[ref.assetId];
+    if (!perception || perception.composition?.referenceType === "photograph") continue;
+    const value = pick(perception);
+    if (value) return { ref, value };
+  }
+  return undefined;
+}
+
+/**
  * Directives implied by the brief. Numeric facts come only from measurements
  * of the owning reference; HARD only above a confidence threshold. Muted
  * references never contribute.
@@ -189,6 +222,7 @@ function ownerFor(brief: BriefDraft, role: ReferenceRole): BriefReference | unde
 export function briefToDirectives(
   brief: BriefDraft,
   perceptions: Record<string, ReferencePerception | undefined>,
+  options: { targetWidth?: number } = {},
 ): BriefDirective[] {
   const directives: BriefDirective[] = [];
   const conflicts = toneConflictsOf(brief);
@@ -218,27 +252,83 @@ export function briefToDirectives(
   const typeRef = ownerFor(brief, "typography");
   const colorRef = ownerFor(brief, "color");
 
+  const targetWidth = options.targetWidth ?? 1440;
+  const layoutRegion = layoutRef ? measuredRegionFor(perceptions[layoutRef.assetId]?.measured.regions, "layout") : undefined;
   const grid = layoutRef ? perceptions[layoutRef.assetId]?.measured.grid : null;
-  if (layoutRef && grid) {
+  if (layoutRef && layoutRegion?.grid) {
+    const g = layoutRegion.grid;
+    const scale = layoutRegion.imageWidth > 0 ? targetWidth / layoutRegion.imageWidth : 1;
+    const comparable = scale >= 0.4 && scale <= 2.5;
+    const gutter = Math.round(g.gutter * scale);
     directives.push({
       dimension: "layout",
-      rule: `Use a ${grid.columns}-column grid with ${grid.gutter}px gutters and ${grid.marginLeft}px outer margins (measured at ${grid.width}px)`,
-      value: { columns: grid.columns, gutter: grid.gutter, margin: grid.marginLeft, width: grid.width },
-      hardness: grid.confidence >= 0.7 ? "hard" : "soft",
+      rule: comparable
+        ? `Use a ${g.columns}-column grid with ${gutter}px gutters at ${targetWidth}px, from the marked region of ${layoutRef.assetId} (measured at ${layoutRegion.imageWidth}px)`
+        : `Use a ${g.columns}-column grid, from the marked region of ${layoutRef.assetId} (measured at ${layoutRegion.imageWidth}px)`,
+      value: comparable
+        ? { columns: g.columns, gutter, width: targetWidth, measuredWidth: layoutRegion.imageWidth, region: layoutRegion.bbox }
+        : { columns: g.columns, measuredWidth: layoutRegion.imageWidth, region: layoutRegion.bbox },
+      hardness: g.confidence >= 0.7 && comparable ? "hard" : "soft",
+      provenance: { source: "measured", refIds: [layoutRef.assetId], confidence: g.confidence },
+    });
+  } else if (layoutRef && grid) {
+    const scale = grid.width > 0 ? targetWidth / grid.width : 1;
+    // Gutters and margins only carry over between layouts of a similar kind:
+    // a phone screenshot says nothing about desktop gutters, and the reverse.
+    const comparable = scale >= 0.4 && scale <= 2.5;
+    const gutter = Math.round(grid.gutter * scale);
+    const margin = Math.round(grid.marginLeft * scale);
+    directives.push({
+      dimension: "layout",
+      rule: comparable
+        ? `Use a ${grid.columns}-column grid with ${gutter}px gutters and ${margin}px outer margins at ${targetWidth}px (measured at ${grid.width}px)`
+        : `Use a ${grid.columns}-column grid (measured at ${grid.width}px)`,
+      value: comparable
+        ? { columns: grid.columns, gutter, margin, width: targetWidth, measuredWidth: grid.width }
+        : { columns: grid.columns, measuredWidth: grid.width },
+      hardness: grid.confidence >= 0.7 && comparable ? "hard" : "soft",
       provenance: { source: "measured", refIds: [layoutRef.assetId], confidence: grid.confidence },
     });
+  }
+  if (!layoutRef) {
+    const found = fallbackSourceFor(brief, perceptions, (p) => (p.measured.grid && p.measured.grid.confidence >= 0.6 && p.measured.grid.columns >= 2 ? p.measured.grid : null));
+    if (found) {
+      directives.push({
+        dimension: "layout",
+        rule: `No reference was given the layout role; ${found.ref.assetId} measures as a ${found.value.columns}-column grid (measured at ${found.value.width}px)`,
+        value: { columns: found.value.columns, measuredWidth: found.value.width },
+        hardness: "soft",
+        ownership: "fallback",
+        provenance: { source: "measured", refIds: [found.ref.assetId], confidence: found.value.confidence },
+      });
+    }
   }
   const type = typeRef ? perceptions[typeRef.assetId]?.measured.type : null;
   if (typeRef && type?.accepted) {
     directives.push({
       dimension: "typography",
       rule: `Type scale ratio ${type.ratio} (${type.named}); sizes step by ×${type.ratio}`,
-      value: { ratio: type.ratio, sizes: type.sizes },
+      value: { ratio: type.ratio, sizes: type.sizes, cssSizes: typeSizesInCssPx(type) },
       hardness: type.confidence >= 0.6 ? "hard" : "soft",
       provenance: { source: "measured", refIds: [typeRef.assetId], confidence: type.confidence },
     });
   }
-  const palette = colorRef ? perceptions[colorRef.assetId]?.measured.palette : null;
+  if (!typeRef) {
+    const found = fallbackSourceFor(brief, perceptions, (p) => (p.measured.type?.accepted && p.measured.type.confidence >= 0.5 ? p.measured.type : null));
+    if (found) {
+      directives.push({
+        dimension: "typography",
+        rule: `No reference was given the typography role; ${found.ref.assetId} measures a type scale ratio of ${found.value.ratio} (${found.value.named})`,
+        value: { ratio: found.value.ratio },
+        hardness: "soft",
+        ownership: "fallback",
+        provenance: { source: "measured", refIds: [found.ref.assetId], confidence: found.value.confidence },
+      });
+    }
+  }
+  const colorRegion = colorRef ? measuredRegionFor(perceptions[colorRef.assetId]?.measured.regions, "color") : undefined;
+  const palette = colorRegion?.palette ?? (colorRef ? perceptions[colorRef.assetId]?.measured.palette : null);
+  const paletteFrom = colorRef ? (colorRegion ? `the marked region of ${colorRef.assetId}` : colorRef.assetId) : "";
   if (colorRef && palette && palette.swatches.length > 0) {
     const byRole = (role: string) => palette.swatches.find((s) => s.role === role);
     const parts = (["background", "surface", "text", "accent"] as const)
@@ -248,13 +338,30 @@ export function briefToDirectives(
     directives.push({
       dimension: "color",
       rule: saturation
-        ? `Palette structure from ${colorRef.assetId} (${parts.join(", ")}); the brief asks for a ${saturation.brief} palette, so recolor accents to match`
-        : `Palette measured from ${colorRef.assetId}: ${parts.join(", ")}`,
+        ? `Palette structure from ${paletteFrom} (${parts.join(", ")}); the brief asks for a ${saturation.brief} palette, so recolor accents to match`
+        : `Palette measured from ${paletteFrom}: ${parts.join(", ")}`,
       value: palette.swatches.map((s) => ({ hex: s.hex, role: s.role, area: s.area })),
       // A palette the brief contradicts is a structure hint, never a HARD color rule.
       hardness: palette.confidence >= 0.7 && !saturation ? "hard" : "soft",
       provenance: { source: "measured", refIds: [colorRef.assetId], confidence: palette.confidence },
     });
+  }
+  if (!colorRef) {
+    const found = fallbackSourceFor(brief, perceptions, (p) => (p.measured.palette && p.measured.palette.swatches.length > 0 ? p.measured.palette : null));
+    if (found && !toneAxis("saturation")) {
+      const byRole = (role: string) => found.value.swatches.find((s) => s.role === role);
+      const parts = (["background", "surface", "text", "accent"] as const)
+        .map((role) => (byRole(role) ? `${role} ${byRole(role)!.hex} (${Math.round(byRole(role)!.area * 100)}%)` : null))
+        .filter(Boolean);
+      directives.push({
+        dimension: "color",
+        rule: `No reference was given the color role; ${found.ref.assetId} measures as: ${parts.join(", ")}`,
+        value: found.value.swatches.map((s) => ({ hex: s.hex, role: s.role, area: s.area })),
+        hardness: "soft",
+        ownership: "fallback",
+        provenance: { source: "measured", refIds: [found.ref.assetId], confidence: found.value.confidence },
+      });
+    }
   }
 
   const modeConflict = brief.conflicts.find((c) => c.dimension === "mode") ?? brief.conflicts.find((c) => c.dimension === "tone-mode");
@@ -280,14 +387,17 @@ export function briefToDirectives(
     const perception = ref ? perceptions[ref.assetId] : undefined;
     if (!ref || !perception) continue;
     const dimensionFor: Record<string, string[]> = { imagery: ["imagery"], components: ["components", "controls", "navigation", "data-display", "iconography"], mood: ["mood", "density"] };
-    const labels = perception.qualities
-      .filter((q) => dimensionFor[role]!.includes(q.dimension) && q.confidence >= 0.5)
-      .map((q) => q.label)
-      .slice(0, 4);
+    const roleRegions = (ref.regions ?? []).filter((region) => region.role === role).map((region) => region.bbox);
+    const eligible = perception.qualities.filter((q) => dimensionFor[role]!.includes(q.dimension) && q.confidence >= 0.5);
+    const inside = roleRegions.length > 0
+      ? eligible.filter((q) => q.evidence.some((e) => roleRegions.some((bbox) => overlapsRegion(e.bbox, bbox))))
+      : eligible;
+    const located = roleRegions.length > 0 && inside.length > 0;
+    const labels = (located ? inside : eligible).map((q) => q.label).slice(0, 4);
     if (labels.length === 0) continue;
     directives.push({
       dimension: role,
-      rule: `${role} from ${ref.assetId}: ${labels.join("; ")}`,
+      rule: `${role} from ${located ? `the marked region of ${ref.assetId}` : ref.assetId}: ${labels.join("; ")}`,
       value: labels,
       hardness: "soft",
       provenance: { source: "perceived", refIds: [ref.assetId], confidence: 0.6 },

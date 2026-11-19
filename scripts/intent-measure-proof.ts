@@ -10,7 +10,7 @@
  */
 import assert from "node:assert/strict";
 import sharp from "sharp";
-import { deltaE, hexToRgb, measureGrid, measurePalette, measureTypeScale, measureTypeScaleFromBoxes, rgbToOklab } from "../lib/intent/measure";
+import { deltaE, hexToRgb, measureGrid, measurePalette, measureTypeScale, measureTypeScaleFromBoxes, rgbToOklab, typeSizesInCssPx } from "../lib/intent/measure";
 import { setRouterForTesting } from "../lib/ai/model-router";
 
 async function png(svg: string): Promise<Buffer> {
@@ -128,10 +128,42 @@ async function testTypeScale() {
   console.log(`[proof] type: ratio ${measured.ratio} (${measured.named}), sizes ${measured.sizes.join("/")}; inconsistent → rejected`);
 }
 
+function testTypeSizesInCssPx() {
+  // 1. Retina screenshot with labelled body
+  assert.deepEqual(
+    typeSizesInCssPx({
+      sizes: [11, 22, 44, 110],
+      boxes: [
+        { heightPx: 22, role: "body" },
+        { heightPx: 110, role: "display" },
+      ],
+    }),
+    [8, 16, 32, 80],
+    "retina cap heights anchored to labelled body box",
+  );
+  // 2. Half pixel density gives identical CSS px sizes
+  assert.deepEqual(
+    typeSizesInCssPx({
+      sizes: [5.5, 11, 22, 55],
+      boxes: [{ heightPx: 11, role: "body" }],
+    }),
+    [8, 16, 32, 80],
+    "1x screenshot with same proportions yields identical CSS px sizes",
+  );
+  // 3. No body label falls back to smallest cluster
+  assert.deepEqual(typeSizesInCssPx({ sizes: [12, 18, 27] }), [16, 24, 36], "unlabelled boxes anchor to smallest cluster");
+  // 4. Clamps upper bound to 200
+  assert.equal(typeSizesInCssPx({ sizes: [10, 400] })[1], 200, "upper bound clamped at 200px");
+  // 5. Empty sizes
+  assert.deepEqual(typeSizesInCssPx({ sizes: [] }), [], "empty sizes returns empty array");
+  console.log("[proof] typeSizesInCssPx: retina/1x invariance, fallback anchor, clamping, empty OK");
+}
+
 async function main() {
   await testPalette();
   await testGrid();
   await testTypeScale();
+  testTypeSizesInCssPx();
   console.log("intent-measure proof passed");
 }
 

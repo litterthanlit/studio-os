@@ -52,6 +52,26 @@ export function screenIdForArtboard(artboard: { siteId: string; name: string }):
   return `${artboard.siteId}:${artboard.name}`;
 }
 
+/**
+ * The screen a full regeneration replaces. The new artboards reuse its site id,
+ * so "<siteId>:<name>" stays the same across regenerations. `screenId` is set
+ * only for a single page (no app screens): one generation of an app screen set
+ * covers many screens, so no single screen's preferences apply to it.
+ */
+export function regenerationTarget(
+  items: ReadonlyArray<{ kind: string; siteId?: string; name?: string; breakpoint?: string; screenRole?: string }>,
+): { siteId: string; screenId?: string } | null {
+  const artboards = items.filter((item) => item.kind === "artboard" && item.siteId && item.name);
+  if (artboards.length === 0) return null;
+  const target = artboards.find((item) => item.breakpoint === "desktop") ?? artboards[0]!;
+  const siteArtboards = artboards.filter((item) => item.siteId === target.siteId);
+  const isAppSet = siteArtboards.some((item) => Boolean(item.screenRole));
+  return {
+    siteId: target.siteId!,
+    ...(isAppSet ? {} : { screenId: screenIdForArtboard({ siteId: target.siteId!, name: target.name! }) }),
+  };
+}
+
 function valueKey(value: unknown): string {
   return JSON.stringify(value);
 }

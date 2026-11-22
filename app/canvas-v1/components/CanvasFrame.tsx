@@ -15,7 +15,10 @@ type CanvasFrameProps = {
   onPointerDown?: (e: React.PointerEvent, itemId: string, itemX: number, itemY: number) => void;
 };
 
-export function CanvasFrame({ item, zoom, isDragging, onPointerDown }: CanvasFrameProps) {
+const EMPTY_SELECTED_NODE_IDS: string[] = [];
+const FRAME_LABEL_STYLE: React.CSSProperties = { lineHeight: "1.2" };
+
+export const CanvasFrame = React.memo(function CanvasFrame({ item, zoom, isDragging, onPointerDown }: CanvasFrameProps) {
   const { state, dispatch } = useCanvas();
   const isSelected = state.selection.selectedItemIds.includes(item.id);
   const isActive = state.selection.activeItemId === item.id;
@@ -95,28 +98,56 @@ export function CanvasFrame({ item, zoom, isDragging, onPointerDown }: CanvasFra
     [dispatch]
   );
 
+  const wrapperStyle = React.useMemo<React.CSSProperties>(
+    () => ({
+      left: item.x,
+      top: item.y,
+      width: item.width,
+      zIndex: item.zIndex,
+      opacity: isDragging ? 0.6 : 1,
+      cursor: isDragging ? "grabbing" : undefined,
+    }),
+    [item.x, item.y, item.width, item.zIndex, isDragging]
+  );
+
+  const bodyStyle = React.useMemo<React.CSSProperties>(
+    () => ({
+      width: item.width,
+      height: item.height,
+    }),
+    [item.width, item.height]
+  );
+
+  const handleWrapperPointerDown = React.useCallback(
+    (e: React.PointerEvent) => {
+      // Initiate drag if handler is provided
+      if (onPointerDown) {
+        onPointerDown(e, item.id, item.x, item.y);
+        return;
+      }
+      // Fallback: only handle direct clicks on the frame wrapper, not on child nodes
+      if (!(e.target as HTMLElement).dataset.canvasItemId) return;
+      dispatch({ type: "SELECT_ITEM", itemId: item.id });
+    },
+    [dispatch, item.id, item.x, item.y, onPointerDown]
+  );
+
+  const handleBodyClick = React.useCallback(
+    (e: React.MouseEvent) => {
+      e.stopPropagation();
+      if (!(e.target as HTMLElement).closest("[data-node-id]")) {
+        dispatch({ type: "SELECT_ITEM", itemId: item.id });
+      }
+    },
+    [dispatch, item.id]
+  );
+
   return (
     <div
       data-canvas-item-id={item.id}
       className="absolute"
-      style={{
-        left: item.x,
-        top: item.y,
-        width: item.width,
-        zIndex: item.zIndex,
-        opacity: isDragging ? 0.6 : 1,
-        cursor: isDragging ? "grabbing" : undefined,
-      }}
-      onPointerDown={(e) => {
-        // Initiate drag if handler is provided
-        if (onPointerDown) {
-          onPointerDown(e, item.id, item.x, item.y);
-          return;
-        }
-        // Fallback: only handle direct clicks on the frame wrapper, not on child nodes
-        if (!(e.target as HTMLElement).dataset.canvasItemId) return;
-        dispatch({ type: "SELECT_ITEM", itemId: item.id });
-      }}
+      style={wrapperStyle}
+      onPointerDown={handleWrapperPointerDown}
     >
       {/* Frame label — shown above the frame when hovered or selected */}
       <div
@@ -124,7 +155,7 @@ export function CanvasFrame({ item, zoom, isDragging, onPointerDown }: CanvasFra
           "mb-1 font-mono text-[10px] uppercase tracking-[1px] transition-opacity duration-100",
           isSelected ? "text-[#4B57DB] opacity-100" : "text-[var(--text-muted)] opacity-0 hover:opacity-100"
         )}
-        style={{ lineHeight: "1.2" }}
+        style={FRAME_LABEL_STYLE}
       >
         {item.name}
       </div>
@@ -135,23 +166,15 @@ export function CanvasFrame({ item, zoom, isDragging, onPointerDown }: CanvasFra
           "relative",
           isSelected && "outline outline-2 outline-[#4B57DB]"
         )}
-        style={{
-          width: item.width,
-          height: item.height,
-        }}
-        onClick={(e) => {
-          e.stopPropagation();
-          if (!(e.target as HTMLElement).closest("[data-node-id]")) {
-            dispatch({ type: "SELECT_ITEM", itemId: item.id });
-          }
-        }}
+        style={bodyStyle}
+        onClick={handleBodyClick}
       >
         <ComposeDocumentViewV6
           tree={tree}
           components={state.components}
           masterEditDirty={Boolean(state.masterEditSession?.dirty)}
           selectedNodeId={isActive ? state.selection.selectedNodeId : null}
-          selectedNodeIds={isActive ? state.selection.selectedNodeIds : []}
+          selectedNodeIds={isActive ? state.selection.selectedNodeIds : EMPTY_SELECTED_NODE_IDS}
           onSelectNode={handleNodeSelect}
           onToggleNodeSelection={handleToggleNodeSelection}
           onSetSelectedNodes={handleSetSelectedNodes}
@@ -166,4 +189,4 @@ export function CanvasFrame({ item, zoom, isDragging, onPointerDown }: CanvasFra
       </div>
     </div>
   );
-}
+});

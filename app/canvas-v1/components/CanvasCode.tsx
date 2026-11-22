@@ -11,7 +11,7 @@ type CanvasCodeProps = {
   onPointerDown?: (e: React.PointerEvent, itemId: string, x: number, y: number) => void;
 };
 
-export function CanvasCode({ item, isDragging, onPointerDown }: CanvasCodeProps) {
+export const CanvasCode = React.memo(function CanvasCode({ item, isDragging, onPointerDown }: CanvasCodeProps) {
   const { state, dispatch } = useCanvas();
   const isSelected = state.selection.selectedItemIds.includes(item.id);
   const [editing, setEditing] = React.useState(false);
@@ -37,6 +37,17 @@ export function CanvasCode({ item, isDragging, onPointerDown }: CanvasCodeProps)
     });
   }, [dispatch, draft, item.content, item.id]);
 
+  const wrapperStyle = React.useMemo<React.CSSProperties>(
+    () => ({
+      left: item.x,
+      top: item.y,
+      width: item.width,
+      height: item.height,
+      zIndex: item.zIndex,
+    }),
+    [item.x, item.y, item.width, item.height, item.zIndex]
+  );
+
   return (
     <div
       data-canvas-item-id={item.id}
@@ -48,13 +59,7 @@ export function CanvasCode({ item, isDragging, onPointerDown }: CanvasCodeProps)
           : "border-[#EFEFEC] hover:outline hover:outline-1 hover:outline-[#4B57DB]/40",
         isDragging ? "shadow-md" : "shadow-sm",
       )}
-      style={{
-        left: item.x,
-        top: item.y,
-        width: item.width,
-        height: item.height,
-        zIndex: item.zIndex,
-      }}
+      style={wrapperStyle}
       onPointerDown={(e) => {
         if (editing) {
           e.stopPropagation();
@@ -106,4 +111,4 @@ export function CanvasCode({ item, isDragging, onPointerDown }: CanvasCodeProps)
       )}
     </div>
   );
-}
+});

@@ -106,6 +106,34 @@ type CanvasContextValue = {
 
 export const CanvasContext = createContext<CanvasContextValue | null>(null);
 
+export type MemoizedPersistInputs = Pick<
+  UnifiedCanvasState,
+  "schemaVersion" | "items" | "components" | "exportArtifact" | "activeBreakpoint"
+> & {
+  prompt: Pick<UnifiedCanvasState["prompt"], "value" | "siteType" | "history">;
+};
+
+/**
+ * Extract only the persisted canvas slices that feed `hashCanvasPersistState`
+ * (U-01: never depends on viewport, selection, liveSections, or history).
+ */
+export function computeMemoizedPersistInputs(
+  state: MemoizedPersistInputs,
+): MemoizedPersistInputs {
+  return {
+    schemaVersion: state.schemaVersion,
+    items: state.items,
+    components: state.components,
+    exportArtifact: state.exportArtifact,
+    activeBreakpoint: state.activeBreakpoint,
+    prompt: {
+      value: state.prompt.value,
+      siteType: state.prompt.siteType,
+      history: state.prompt.history,
+    },
+  };
+}
+
 // ─── Provider ────────────────────────────────────────────────────────────────
 
 export function CanvasProvider({
@@ -136,8 +164,10 @@ export function CanvasProvider({
   const designerSelectionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastPublishedSelectionKeyRef = useRef<string | null>(null);
 
-  const loadedItemCountRef = useRef(-1);
-  const loadedForProjectRef = useRef<string | null>(null);
+  const hasHydratedRef = useRef(false);
+  const hydratedProjectRef = useRef<string | null>(null);
+  const [hydratedProjectId, setHydratedProjectId] = useState<string | null>(null);
+  const [remoteApplySeq, setRemoteApplySeq] = useState(0);
   const hasInitialReconciledRef = useRef(false);
   const appliedRemoteRevisionRef = useRef<number | null>(null);
   const convexRevisionRef = useRef<number | null>(null);
@@ -192,14 +222,13 @@ export function CanvasProvider({
   }, [projectId]);
 
   const applyLoadedState = useCallback((state: UnifiedCanvasState) => {
-    loadedItemCountRef.current = state.items.length;
     dispatch({ type: "LOAD_STATE", state });
   }, []);
 
   // On mount: load persisted local state synchronously.
   useEffect(() => {
-    loadedItemCountRef.current = -1;
-    loadedForProjectRef.current = projectId;
+    hasHydratedRef.current = false;
+    hydratedProjectRef.current = null;
     hasInitialReconciledRef.current = false;
     appliedRemoteRevisionRef.current = null;
     convexRevisionRef.current = null;
@@ -219,6 +248,7 @@ export function CanvasProvider({
     setMergeConflicts({ conflicts: [], backupFailed: false });
 
     applyLoadedState(loadLocalCanvasState());
+    setHydratedProjectId(projectId);
   }, [applyLoadedState, loadLocalCanvasState, projectId]);
 
   const flushConvexSave = useCallback(async () => {
@@ -389,6 +419,8 @@ export function CanvasProvider({
         convexSaveTimerRef.current = null;
       }
       applyLoadedState(result.state);
+      setHydratedProjectId(projectId);
+      setRemoteApplySeq((seq) => seq + 1);
       saveUnifiedCanvas(projectId, result.state, { touchSyncMeta: false });
       saveCanvasSyncMetadata(projectId, result.meta);
     } else if (initial.pushOnLoad) {
@@ -412,17 +444,53 @@ export function CanvasProvider({
     remoteDoc,
   ]);
 
+  // U-01: Memoize persist fingerprint strictly over persisted slices — never on
+  // viewport, selection, prompt.isGenerating, prompt.liveSections, or history.
+  const persistHash = useMemo(
+    () =>
+      hashCanvasPersistState(
+        computeMemoizedPersistInputs({
+          schemaVersion: reducerState.schemaVersion,
+          items: reducerState.items,
+          components: reducerState.components,
+          exportArtifact: reducerState.exportArtifact,
+          activeBreakpoint: reducerState.activeBreakpoint,
+          prompt: {
+            value: reducerState.prompt.value,
+            siteType: reducerState.prompt.siteType,
+            history: reducerState.prompt.history,
+          },
+        }),
+      ),
+    [
+      reducerState.schemaVersion,
+      reducerState.items,
+      reducerState.components,
+      reducerState.exportArtifact,
+      reducerState.activeBreakpoint,
+      reducerState.prompt.value,
+      reducerState.prompt.siteType,
+      reducerState.prompt.history,
+    ],
+  );
+  const persistHashRef = useRef(persistHash);
+
+  // B-08: Hydration is gated on explicit load commit for `projectId`, NOT on
+  // `items.length > 0`, so deleting down to 0 items still persists cleanly.
+  const isHydrated = hydratedProjectId === projectId;
+
   useEffect(() => {
     latestStateRef.current = reducerState;
-  }, [reducerState]);
+    persistHashRef.current = persistHash;
+    if (isHydrated) {
+      hasHydratedRef.current = true;
+      hydratedProjectRef.current = projectId;
+    }
+  }, [isHydrated, persistHash, projectId, reducerState]);
 
-  // Debounced localStorage cache. Viewport/selection still persist locally.
+  // Debounced localStorage cache. Viewport/selection still persist locally without
+  // re-hashing when `persistHash` has not changed.
   useEffect(() => {
-    const isHydrated =
-      loadedForProjectRef.current === projectId &&
-      loadedItemCountRef.current >= 0 &&
-      (loadedItemCountRef.current === 0 || reducerState.items.length > 0);
-
     if (!isHydrated) return;
 
     if (saveTimerRef.current) {
@@ -430,31 +498,35 @@ export function CanvasProvider({
     }
 
     saveTimerRef.current = setTimeout(() => {
-      const nextState = extractCanvasState(reducerState);
-      const persistHash = hashCanvasPersistState(nextState);
+      saveTimerRef.current = null;
+      const nextState = extractCanvasState(latestStateRef.current);
       const persistDirty =
-        hasInitialReconciledRef.current && persistHash !== lastSavedHashRef.current;
+        hasInitialReconciledRef.current && persistHashRef.current !== lastSavedHashRef.current;
       saveUnifiedCanvas(projectId, nextState, { touchSyncMeta: persistDirty });
     }, LOCAL_CANVAS_SAVE_DEBOUNCE_MS);
 
     return () => {
       if (saveTimerRef.current) {
         clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
       }
     };
-  }, [projectId, reducerState]);
+  }, [
+    isHydrated,
+    persistHash,
+    projectId,
+    reducerState.viewport,
+    reducerState.selection,
+    reducerState.prompt.isOpen,
+    reducerState.prompt.splitRatio,
+  ]);
 
   // Convex save: dirty-fingerprint only, trailing debounce, never on remote apply.
+  // U-01: Depends on memoized `persistHash` (NOT full `reducerState`, viewport, or selection).
   useEffect(() => {
-    const isHydrated =
-      loadedForProjectRef.current === projectId &&
-      loadedItemCountRef.current >= 0 &&
-      (loadedItemCountRef.current === 0 || reducerState.items.length > 0);
-
     if (!isHydrated) return;
 
-    const nextState = extractCanvasState(reducerState);
-    const persistHash = hashCanvasPersistState(nextState);
+    const nextState = extractCanvasState(latestStateRef.current);
     const source = skipConvexSaveRef.current ? "remote-apply" : "local";
     const decision = decideConvexSaveAfterStateChange({
       source,
@@ -492,40 +564,70 @@ export function CanvasProvider({
       convexSaveTimerRef.current = null;
       void flushConvexSave();
     }, CONVEX_SAVE_DEBOUNCE_MS);
-  }, [convexSyncEnabled, flushConvexSave, projectId, reducerState]);
+  }, [convexSyncEnabled, flushConvexSave, isHydrated, persistHash, projectId, remoteApplySeq]);
 
-  // Flush pending dirty save on unmount (HMR, navigation) so state is never lost.
-  useEffect(() => {
-    return () => {
+  const flushLocalAndConvexNow = useCallback(
+    (forceLocalWrite = false) => {
+      if (!hasHydratedRef.current || hydratedProjectRef.current !== projectId) return;
+
+      const hadPendingLocalSave = saveTimerRef.current !== null;
       if (saveTimerRef.current) {
         clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
       }
       if (convexSaveTimerRef.current) {
         clearTimeout(convexSaveTimerRef.current);
         convexSaveTimerRef.current = null;
       }
 
-      const loaded = loadedItemCountRef.current;
-      const current = latestStateRef.current.items.length;
-      if (loaded >= 0 && (loaded === 0 || current >= loaded)) {
-        const nextState = extractCanvasState(latestStateRef.current);
-        const persistHash = hashCanvasPersistState(nextState);
-        const persistDirty =
-          hasInitialReconciledRef.current && persistHash !== lastSavedHashRef.current;
+      const nextState = extractCanvasState(latestStateRef.current);
+      const currentHash = persistHashRef.current;
+      const persistDirty =
+        hasInitialReconciledRef.current && currentHash !== lastSavedHashRef.current;
+
+      if (forceLocalWrite || hadPendingLocalSave || persistDirty) {
         saveUnifiedCanvas(projectId, nextState, { touchSyncMeta: persistDirty });
-        if (
-          persistDirty &&
-          !skipConvexSaveRef.current &&
-          convexSyncEnabled &&
-          convexProjectId &&
-          hasInitialReconciledRef.current
-        ) {
-          pendingConvexStateRef.current = nextState;
-          void flushConvexSave();
-        }
+      }
+
+      if (
+        persistDirty &&
+        !skipConvexSaveRef.current &&
+        convexSyncEnabled &&
+        convexProjectId &&
+        hasInitialReconciledRef.current
+      ) {
+        pendingConvexStateRef.current = nextState;
+        void flushConvexSave();
+      }
+    },
+    [convexProjectId, convexSyncEnabled, flushConvexSave, projectId],
+  );
+
+  // Flush pending dirty save on unmount (HMR, navigation) so state is never lost.
+  useEffect(() => {
+    return () => {
+      flushLocalAndConvexNow(true);
+    };
+  }, [flushLocalAndConvexNow]);
+
+  // B-08: Synchronously flush pending localStorage/Convex writes on pagehide or tab hide
+  // so deletions or edits made right before closing the tab are never lost.
+  useEffect(() => {
+    const handlePageHide = () => {
+      flushLocalAndConvexNow();
+    };
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "hidden") {
+        flushLocalAndConvexNow();
       }
     };
-  }, [convexProjectId, convexSyncEnabled, flushConvexSave, projectId]);
+    window.addEventListener("pagehide", handlePageHide);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    return () => {
+      window.removeEventListener("pagehide", handlePageHide);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
+  }, [flushLocalAndConvexNow]);
 
   // A pointer gesture or inline text edit ended, or a release was missed.
   // Apply a remote change that was waiting for it.
@@ -595,7 +697,7 @@ export function CanvasProvider({
     convexRevisionRef.current = doc.revision;
     // Skip the echo save only when nothing local is left to send.
     skipConvexSaveRef.current = !needsSave;
-    loadedItemCountRef.current = nextState.items.length;
+    setRemoteApplySeq((seq) => seq + 1);
     dispatch({
       type: "APPLY_REMOTE_STATE",
       state: nextState,

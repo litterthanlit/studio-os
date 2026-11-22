@@ -40,7 +40,7 @@ type CanvasReferenceProps = {
   ) => void;
 };
 
-export function CanvasReference({
+export const CanvasReference = React.memo(function CanvasReference({
   item,
   isDragging,
   isResizing,
@@ -75,15 +75,40 @@ export function CanvasReference({
     });
   };
 
+  const wrapperStyle = React.useMemo<React.CSSProperties>(
+    () => ({
+      left: item.x,
+      top: item.y,
+      zIndex: item.zIndex,
+    }),
+    [item.x, item.y, item.zIndex]
+  );
+
+  const cardStyle = React.useMemo<React.CSSProperties>(
+    () => ({
+      width: item.width,
+      height: item.height,
+      opacity: currentWeight === "muted" ? 0.4 : 1,
+      outline: currentWeight === "primary" ? "2px solid #4B57DB" : undefined,
+    }),
+    [item.width, item.height, currentWeight]
+  );
+
+  const xrayBox = React.useMemo(
+    () => ({ width: item.width, height: item.height }),
+    [item.width, item.height]
+  );
+
+  const rolesPanelStyle = React.useMemo<React.CSSProperties>(
+    () => ({ width: Math.max(item.width, 240) }),
+    [item.width]
+  );
+
   return (
     <div
       data-canvas-item-id={item.id}
       className="absolute"
-      style={{
-        left: item.x,
-        top: item.y,
-        zIndex: item.zIndex,
-      }}
+      style={wrapperStyle}
     >
       {/* Reference card */}
       <div
@@ -94,12 +119,7 @@ export function CanvasReference({
             : "border-[#E5E5E0] hover:outline hover:outline-1 hover:outline-[#4B57DB]/40",
           (isDragging || isResizing) ? "shadow-md" : "shadow-sm"
         )}
-        style={{
-          width: item.width,
-          height: item.height,
-          opacity: currentWeight === "muted" ? 0.4 : 1,
-          outline: currentWeight === "primary" ? "2px solid #4B57DB" : undefined,
-        }}
+        style={cardStyle}
         onPointerDown={(e) => onPointerDown?.(e, item.id, item.x, item.y)}
         onClick={(e) => {
           e.stopPropagation();
@@ -120,13 +140,13 @@ export function CanvasReference({
         />
 
         {xray && (
-          <ReferenceXray summary={item.perception} regions={item.regions} natural={natural} box={{ width: item.width, height: item.height }} />
+          <ReferenceXray summary={item.perception} regions={item.regions} natural={natural} box={xrayBox} />
         )}
         {xray && isSelected && lassoRole && (
           <RegionLasso
             role={lassoRole}
             natural={natural}
-            box={{ width: item.width, height: item.height }}
+            box={xrayBox}
             zoom={state.viewport.zoom}
             onCommit={(bbox) => {
               dispatch({ type: "UPDATE_ITEM", itemId: item.id, changes: { regions: addReferenceRegion(item.regions, bbox, lassoRole) } });
@@ -192,7 +212,7 @@ export function CanvasReference({
       {isSelected && (
         <div
           className="mt-1.5 flex flex-col gap-1.5 rounded-[4px] border border-[#E5E5E0] bg-white p-1.5 dark:border-[#333333] dark:bg-[#1A1A1A]"
-          style={{ width: Math.max(item.width, 240) }}
+          style={rolesPanelStyle}
           onPointerDown={(e) => e.stopPropagation()}
         >
           <RoleChips roles={roles} onToggle={setRoles} label={`Roles for ${displayName}`} />
@@ -264,4 +284,4 @@ export function CanvasReference({
       )}
     </div>
   );
-}
+});

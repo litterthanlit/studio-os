@@ -14,7 +14,9 @@ type CanvasTextProps = {
   onPointerDown?: (e: React.PointerEvent, itemId: string, itemX: number, itemY: number) => void;
 };
 
-export function CanvasText({ item, zoom, isDragging, onPointerDown }: CanvasTextProps) {
+const EMPTY_SELECTED_NODE_IDS: string[] = [];
+
+export const CanvasText = React.memo(function CanvasText({ item, zoom, isDragging, onPointerDown }: CanvasTextProps) {
   const { state, dispatch } = useCanvas();
   const isActive = state.selection.activeItemId === item.id;
 
@@ -84,51 +86,68 @@ export function CanvasText({ item, zoom, isDragging, onPointerDown }: CanvasText
     [dispatch]
   );
 
+  const handleDiscardTextEdit = React.useCallback(() => {
+    dispatch({ type: "REMOVE_ITEM", itemId: item.id });
+  }, [dispatch, item.id]);
+
+  const wrapperStyle = React.useMemo<React.CSSProperties>(
+    () => ({
+      left: item.x,
+      top: item.y,
+      width: item.width,
+      height: computedHeight,
+      minHeight: computedHeight ? undefined : 20,
+      zIndex: item.zIndex,
+      opacity: isDragging ? 0.6 : 1,
+      cursor: isDragging ? "grabbing" : "text",
+    }),
+    [item.x, item.y, item.width, computedHeight, item.zIndex, isDragging]
+  );
+
+  const handleWrapperPointerDown = React.useCallback(
+    (e: React.PointerEvent) => {
+      if (onPointerDown) {
+        onPointerDown(e, item.id, item.x, item.y);
+      }
+    },
+    [item.id, item.x, item.y, onPointerDown]
+  );
+
+  const handleWrapperClick = React.useCallback(
+    (e: React.MouseEvent) => {
+      e.stopPropagation();
+      if (!(e.target as HTMLElement).closest("[data-node-id]")) {
+        dispatch({ type: "SELECT_ITEM", itemId: item.id });
+      }
+    },
+    [dispatch, item.id]
+  );
+
   return (
     <div
       data-canvas-item-id={item.id}
       className="absolute"
-      style={{
-        left: item.x,
-        top: item.y,
-        width: item.width,
-        height: computedHeight,
-        minHeight: computedHeight ? undefined : 20,
-        zIndex: item.zIndex,
-        opacity: isDragging ? 0.6 : 1,
-        cursor: isDragging ? "grabbing" : "text",
-      }}
-      onPointerDown={(e) => {
-        if (onPointerDown) {
-          onPointerDown(e, item.id, item.x, item.y);
-        }
-      }}
-      onClick={(e) => {
-        e.stopPropagation();
-        if (!(e.target as HTMLElement).closest("[data-node-id]")) {
-          dispatch({ type: "SELECT_ITEM", itemId: item.id });
-        }
-      }}
+      style={wrapperStyle}
+      onPointerDown={handleWrapperPointerDown}
+      onClick={handleWrapperClick}
     >
       <ComposeDocumentViewV6
         tree={tree}
         components={state.components}
         masterEditDirty={Boolean(state.masterEditSession?.dirty)}
         selectedNodeId={isActive ? state.selection.selectedNodeId : null}
-        selectedNodeIds={isActive ? state.selection.selectedNodeIds : []}
+        selectedNodeIds={isActive ? state.selection.selectedNodeIds : EMPTY_SELECTED_NODE_IDS}
         onSelectNode={handleNodeSelect}
         onToggleNodeSelection={handleToggleNodeSelection}
         onSetSelectedNodes={handleSetSelectedNodes}
         onUpdateContent={handleUpdateContent}
         onUpdateNodeStyle={handleUpdateNodeStyle}
         onPushHistory={handlePushHistory}
-        onDiscardTextEdit={() => {
-          dispatch({ type: "REMOVE_ITEM", itemId: item.id });
-        }}
+        onDiscardTextEdit={handleDiscardTextEdit}
         itemId={item.id}
         zoom={zoom}
         interactive
       />
     </div>
   );
-}
+});

@@ -238,9 +238,15 @@ export function useCanvasKeyboard({
         e.preventDefault();
         if (state.selection.selectedNodeId && state.selection.activeItemId) {
           dispatch({ type: "DUPLICATE_SECTION", itemId: state.selection.activeItemId, nodeId: state.selection.selectedNodeId });
-        } else {
+        } else if (state.selection.selectedItemIds.length > 0) {
+          dispatch({
+            type: "PUSH_HISTORY",
+            description:
+              state.selection.selectedItemIds.length === 1
+                ? "Duplicated item"
+                : "Duplicated items",
+          });
           for (const itemId of state.selection.selectedItemIds) {
-            dispatch({ type: "PUSH_HISTORY", description: "Duplicated item" });
             dispatch({ type: "DUPLICATE_ITEM", itemId });
           }
         }
@@ -470,68 +476,70 @@ export function useCanvasKeyboard({
 
           if (selectedIndices.length === 0) return;
 
-          dispatch({ type: "PUSH_HISTORY", description: "Reordered elements" });
-
           const parentNodeId = parent.id !== tree.id ? parent.id : undefined;
+          const moves: Array<{ nodeId: string; newIndex: number }> = [];
 
           if (isExtreme) {
             // Bring to Front / Send to Back
             if (isForward) {
-              // Move all selected to end, preserving relative order (process from lowest index)
-              const sorted = [...selectedIndices].sort((a, b) => a.idx - b.idx);
-              for (const entry of sorted) {
-                dispatch({
-                  type: "REORDER_NODE",
-                  itemId: activeItem.id,
-                  nodeId: entry.id,
-                  newIndex: siblings.length - 1,
-                  parentNodeId,
-                });
+              const alreadyAtEnd = selectedIndices.every(
+                (entry, i) => entry.idx === siblings.length - selectedIndices.length + i
+              );
+              if (!alreadyAtEnd) {
+                // Move all selected to end, preserving relative order (process from lowest index)
+                const sorted = [...selectedIndices].sort((a, b) => a.idx - b.idx);
+                for (const entry of sorted) {
+                  moves.push({ nodeId: entry.id, newIndex: siblings.length - 1 });
+                }
               }
             } else {
-              // Move all selected to start, preserving relative order (process from highest index)
-              const sorted = [...selectedIndices].sort((a, b) => b.idx - a.idx);
-              for (const entry of sorted) {
-                dispatch({
-                  type: "REORDER_NODE",
-                  itemId: activeItem.id,
-                  nodeId: entry.id,
-                  newIndex: 0,
-                  parentNodeId,
-                });
+              const alreadyAtStart = selectedIndices.every((entry, i) => entry.idx === i);
+              if (!alreadyAtStart) {
+                // Move all selected to start, preserving relative order (process from highest index)
+                const sorted = [...selectedIndices].sort((a, b) => b.idx - a.idx);
+                for (const entry of sorted) {
+                  moves.push({ nodeId: entry.id, newIndex: 0 });
+                }
+              }
+            }
+          } else if (isForward) {
+            // Bring Forward by one position (highest index first to avoid collisions)
+            const sorted = [...selectedIndices].sort((a, b) => b.idx - a.idx);
+            let maxAllowedIndex = siblings.length - 1;
+            for (const entry of sorted) {
+              if (entry.idx < maxAllowedIndex) {
+                moves.push({ nodeId: entry.id, newIndex: entry.idx + 1 });
+                maxAllowedIndex = entry.idx;
+              } else {
+                maxAllowedIndex = entry.idx - 1;
               }
             }
           } else {
-            // Bring Forward / Send Backward by one position
-            if (isForward) {
-              // Process from highest index first to avoid collisions
-              const sorted = [...selectedIndices].sort((a, b) => b.idx - a.idx);
-              for (const entry of sorted) {
-                const newIndex = entry.idx + 1;
-                if (newIndex >= siblings.length) continue;
-                dispatch({
-                  type: "REORDER_NODE",
-                  itemId: activeItem.id,
-                  nodeId: entry.id,
-                  newIndex,
-                  parentNodeId,
-                });
-              }
-            } else {
-              // Process from lowest index first to avoid collisions
-              const sorted = [...selectedIndices].sort((a, b) => a.idx - b.idx);
-              for (const entry of sorted) {
-                const newIndex = entry.idx - 1;
-                if (newIndex < 0) continue;
-                dispatch({
-                  type: "REORDER_NODE",
-                  itemId: activeItem.id,
-                  nodeId: entry.id,
-                  newIndex,
-                  parentNodeId,
-                });
+            // Send Backward by one position (lowest index first to avoid collisions)
+            const sorted = [...selectedIndices].sort((a, b) => a.idx - b.idx);
+            let minAllowedIndex = 0;
+            for (const entry of sorted) {
+              if (entry.idx > minAllowedIndex) {
+                moves.push({ nodeId: entry.id, newIndex: entry.idx - 1 });
+                minAllowedIndex = entry.idx;
+              } else {
+                minAllowedIndex = entry.idx + 1;
               }
             }
+          }
+
+          if (moves.length === 0) return;
+
+          dispatch({ type: "PUSH_HISTORY", description: "Reordered elements" });
+          for (const move of moves) {
+            dispatch({
+              type: "REORDER_NODE",
+              itemId: activeItem.id,
+              nodeId: move.nodeId,
+              newIndex: move.newIndex,
+              parentNodeId,
+              skipHistory: true,
+            });
           }
           return;
         }

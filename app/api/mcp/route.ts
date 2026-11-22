@@ -4,12 +4,15 @@ import {
   authorizeAgentBearerToken,
   isDevAuthBypassEnabled,
 } from "@/lib/agent/agent-api-auth";
-import { handleStudioOsMcpHttpRequest } from "@/lib/agent/mcp-http-server";
+import {
+  handleStudioOsMcpHttpRequest,
+  normalizeMcpAcceptHeader,
+} from "@/lib/agent/mcp-http-server";
 import { consumeServerRouteLimit } from "@/lib/convex/server";
 import { originFromRequest } from "@/lib/agent/mcp-tool-registry";
 
 export const runtime = "nodejs";
-export const maxDuration = 60;
+export const maxDuration = 120;
 
 type AuthedRequest = Request & { auth?: AuthInfo };
 
@@ -89,7 +92,8 @@ const authedHandler = withMcpAuth(
         });
       }
     }
-    return handleStudioOsMcpHttpRequest(req, auth);
+    const requestToHandle = req.method === "POST" ? normalizeMcpAcceptHeader(req) : req;
+    return handleStudioOsMcpHttpRequest(requestToHandle, auth);
   },
   verifyMcpToken,
   { required: true },
@@ -99,8 +103,30 @@ async function handle(req: Request): Promise<Response> {
   return withCors(await authedHandler(req));
 }
 
+export async function GET() {
+  return withCors(
+    new Response(
+      JSON.stringify({
+        jsonrpc: "2.0",
+        error: {
+          code: -32000,
+          message: "Method not allowed: Studio OS MCP runs in stateless mode. Send POST requests.",
+        },
+        id: null,
+      }),
+      {
+        status: 405,
+        headers: {
+          "Content-Type": "application/json",
+          Allow: "POST, OPTIONS",
+        },
+      },
+    ),
+  );
+}
+
 export async function OPTIONS() {
   return new Response(null, { status: 204, headers: CORS_HEADERS });
 }
 
-export { handle as GET, handle as POST, handle as DELETE };
+export { handle as POST, handle as DELETE };

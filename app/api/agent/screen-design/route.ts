@@ -13,6 +13,8 @@ import { designNodeToHTML } from "@/lib/canvas/design-node-to-html";
 import { designNodeToTSX } from "@/lib/canvas/design-node-to-tsx";
 import { normalizeRemoteCanvasState } from "@/lib/canvas/canvas-convex-sync";
 import { agentRateLimitSubject } from "@/lib/agent/agent-rate-limit";
+import { buildCanvasUrl, resolveProjectSlug } from "@/lib/agent/canvas-url";
+import { originFromRequest } from "@/lib/agent/mcp-tool-registry";
 import { API_LIMITS, readGuardedJson } from "@/lib/security/api-guard";
 
 /**
@@ -55,7 +57,10 @@ export async function POST(req: NextRequest) {
   const convexAuth = agentConvexAuthFromResult(auth);
 
   try {
-    const doc = await agentLoadCanvas(convexAuth, auth.projectId!);
+    const [doc, projectSlug] = await Promise.all([
+      agentLoadCanvas(convexAuth, auth.projectId!),
+      resolveProjectSlug(convexAuth, auth.projectId!),
+    ]);
     const canvasState = doc?.state
       ? normalizeRemoteCanvasState(doc.state)
       : normalizeRemoteCanvasState(null);
@@ -66,6 +71,10 @@ export async function POST(req: NextRequest) {
 
     const revision = doc?.revision ?? null;
     await rememberRevision(convexAuth, auth.projectId!, revision);
+    const canvasUrl = buildCanvasUrl(originFromRequest(req), {
+      projectId: projectSlug ?? projectId,
+      itemId: artboardId,
+    });
 
     if (format === "html") {
       const html = designNodeToHTML(tree, nodeIds ? { nodeIdAttributes: true } : undefined);
@@ -75,6 +84,7 @@ export async function POST(req: NextRequest) {
         revision,
         format,
         html,
+        canvasUrl,
         summary: buildCanvasSummary(canvasState),
       });
     }
@@ -101,6 +111,7 @@ export async function POST(req: NextRequest) {
         format,
         tsx,
         componentName: safeName,
+        canvasUrl,
         summary: buildCanvasSummary(canvasState),
       });
     }
@@ -111,6 +122,7 @@ export async function POST(req: NextRequest) {
       revision,
       format,
       pageTree: tree,
+      canvasUrl,
       summary: buildCanvasSummary(canvasState),
     });
   } catch (error) {

@@ -60,9 +60,10 @@ import {
   setMemoryDesignClip,
 } from "@/lib/canvas/design-clipboard";
 import { computeDesignPasteTarget } from "@/lib/canvas/design-paste-target";
-import type { DesignNode } from "@/lib/canvas/design-node";
+import { findDesignNodeById, type DesignNode } from "@/lib/canvas/design-node";
 import { getNodeTree } from "@/lib/canvas/canvas-item-conversion";
 import { MasterEditOverlay } from "./MasterEditOverlay";
+import { AgentSelectionOverlay } from "./AgentSelectionOverlay";
 import { CanvasAssetUploadContext, useCanvasAssetUpload } from "@/lib/canvas/use-canvas-asset-upload";
 import { useDataUrlAssetMigration, withAssetIdentity } from "@/lib/canvas/use-data-url-asset-migration";
 
@@ -84,6 +85,8 @@ function referenceDisplaySize(width: number, height: number): { width: number; h
 
 type UnifiedCanvasViewProps = {
   projectId: string;
+  initialFocusItemId?: string | null;
+  initialFocusNodeId?: string | null;
 };
 
 function createLoadingArtboards(currentItems: CanvasItem[]) {
@@ -112,8 +115,12 @@ function createLoadingArtboards(currentItems: CanvasItem[]) {
   }));
 }
 
-export function UnifiedCanvasView({ projectId }: UnifiedCanvasViewProps) {
-  const { state, dispatch } = useCanvas();
+export function UnifiedCanvasView({
+  projectId,
+  initialFocusItemId,
+  initialFocusNodeId,
+}: UnifiedCanvasViewProps) {
+  const { state, dispatch, agentPresence } = useCanvas();
   const imageUploader = useCanvasAssetUpload(projectId);
   // Existing data-URL images move to file storage in the background once signed in.
   useDataUrlAssetMigration({ items: state.items, uploader: imageUploader, dispatch });
@@ -644,6 +651,39 @@ export function UnifiedCanvasView({ projectId }: UnifiedCanvasViewProps) {
     zoomToFitRef.current = zoomToFit;
     zoomToSelectionRef.current = zoomToSelection;
   }, [zoomToFit, zoomToSelection]);
+
+  // Deep-link focus (?item=&node=): once items load and contain initialFocusItemId,
+  // select that item (and node if present in its tree) once per mount, then smoothly fit it in view.
+  const appliedInitialFocusRef = React.useRef(false);
+  const pendingFocusZoomRef = React.useRef<string | null>(null);
+  React.useEffect(() => {
+    if (appliedInitialFocusRef.current || !initialFocusItemId) return;
+    const targetItem = items.find((item) => item.id === initialFocusItemId);
+    if (!targetItem) return;
+
+    appliedInitialFocusRef.current = true;
+    pendingFocusZoomRef.current = targetItem.id;
+
+    const tree = getNodeTree(targetItem);
+    const hasTargetNode = Boolean(
+      initialFocusNodeId &&
+        tree &&
+        (tree.id === initialFocusNodeId || findDesignNodeById(tree, initialFocusNodeId)),
+    );
+
+    if (hasTargetNode && initialFocusNodeId) {
+      dispatch({ type: "SELECT_NODE", itemId: targetItem.id, nodeId: initialFocusNodeId });
+    } else {
+      dispatch({ type: "SELECT_ITEM", itemId: targetItem.id });
+    }
+  }, [initialFocusItemId, initialFocusNodeId, items, dispatch]);
+
+  React.useEffect(() => {
+    const itemId = pendingFocusZoomRef.current;
+    if (!itemId || state.selection.selectedItemIds[0] !== itemId) return;
+    pendingFocusZoomRef.current = null;
+    zoomToSelectionRef.current?.();
+  }, [state.selection]);
 
   // ── Drag box selection ─────────────────────────────────────────────
 
@@ -1231,6 +1271,13 @@ export function UnifiedCanvasView({ projectId }: UnifiedCanvasViewProps) {
           />
         )}
       </div>
+
+      <AgentSelectionOverlay
+        agentPresence={agentPresence}
+        containerRef={containerRef}
+        viewport={viewport}
+        items={items}
+      />
 
       {/* Section library panel */}
       <AnimatePresence>

@@ -327,9 +327,33 @@ function normalizeStyle(
   return style;
 }
 
+function invalidNodeReason(node: unknown): string {
+  if (!node || typeof node !== "object") return "not an object";
+  const n = node as Record<string, unknown>;
+  if (typeof n.type !== "string" || !VALID_TYPES.has(n.type)) {
+    return `unknown or invalid type "${String(n.type)}"`;
+  }
+  if (typeof n.id !== "string" || n.id.length === 0) {
+    return "missing or empty id";
+  }
+  if (typeof n.name !== "string") {
+    return "missing name";
+  }
+  return "invalid node shape";
+}
+
+function describeRawNode(node: unknown): string {
+  if (!node || typeof node !== "object") return `value=${String(node)}`;
+  const n = node as Record<string, unknown>;
+  const id = typeof n.id === "string" && n.id.length > 0 ? `"${n.id}"` : "missing";
+  const name = typeof n.name === "string" ? `"${n.name}"` : "missing";
+  const type = typeof n.type === "string" ? `"${n.type}"` : String(n.type);
+  return `id=${id}, name=${name}, type=${type}`;
+}
+
 export function validateAndNormalizeDesignTree(
   raw: unknown
-): { ok: true; tree: DesignNode } | { ok: false; reason: string } {
+): { ok: true; tree: DesignNode; warnings: string[] } | { ok: false; reason: string } {
   idCounter = 0;
 
   if (!raw || typeof raw !== "object") {
@@ -357,15 +381,21 @@ export function validateAndNormalizeDesignTree(
   }
 
   const seenIds = new Set<string>();
+  const warnings: string[] = [];
 
-  function normalizeNode(node: unknown): unknown {
-    if (!isValidNode(node)) return null;
+  function normalizeNode(node: unknown, path: string): unknown {
+    if (!isValidNode(node)) {
+      warnings.push(`Dropped invalid node at ${path} (${describeRawNode(node)}): ${invalidNodeReason(node)}`);
+      return null;
+    }
     const n = { ...(node as Record<string, unknown>) };
 
     // Ensure unique ID
     let id = n.id as string;
     if (seenIds.has(id)) {
+      const oldId = id;
       id = ensureUniqueId(n.type as string);
+      warnings.push(`Renamed duplicate node id "${oldId}" to "${id}"`);
     }
     seenIds.add(id);
     n.id = id;
@@ -478,6 +508,9 @@ export function validateAndNormalizeDesignTree(
       }
       delete rawContent.svgMarkup;
       if (elements.length === 0) {
+        warnings.push(
+          `Dropped svg node at ${path} (id="${id}", name="${n.name as string}", type="svg"): empty or invalid SVG elements`
+        );
         return null;
       }
       rawContent.svgViewBox = viewBox;
@@ -488,33 +521,37 @@ export function validateAndNormalizeDesignTree(
     // Recursively normalize children
     if (Array.isArray(n.children)) {
       n.children = n.children
-        .map((child: unknown) => normalizeNode(child))
+        .map((child: unknown, index: number) => normalizeNode(child, `${path}.children[${index}]`))
         .filter(Boolean);
     }
 
     return n;
   }
 
-  const normalized = normalizeNode(root);
+  const rootPath = typeof root.id === "string" && root.id.length > 0 ? root.id : "root";
+  const normalized = normalizeNode(root, rootPath);
   if (!normalized) {
     return { ok: false, reason: "root node failed validation" };
   }
 
-  return { ok: true, tree: normalized as DesignNode };
+  return { ok: true, tree: normalized as DesignNode, warnings };
 }
 
 /**
- * Normalize a single section frame for section-level regeneration.
+ * Normalize a single section frame for section-level regeneration or canvas frame items.
  * Accepts either a wrapped page root or a lone section frame.
+ * Set `options.unwrapSingleChild` to `false` to preserve a 1-child outer frame (e.g. canvas FrameItem).
  */
 export function validateAndNormalizeDesignSectionTree(
-  raw: unknown
-): { ok: true; tree: DesignNode } | { ok: false; reason: string } {
+  raw: unknown,
+  options?: { unwrapSingleChild?: boolean }
+): { ok: true; tree: DesignNode; warnings: string[] } | { ok: false; reason: string } {
+  const unwrapSingleChild = options?.unwrapSingleChild ?? true;
   const fullPage = validateAndNormalizeDesignTree(raw);
   if (fullPage.ok) {
     const tree = fullPage.tree;
-    if (tree.children?.length === 1 && tree.children[0]?.type === "frame") {
-      return { ok: true, tree: tree.children[0] };
+    if (unwrapSingleChild && tree.children?.length === 1 && tree.children[0]?.type === "frame") {
+      return { ok: true, tree: tree.children[0], warnings: fullPage.warnings };
     }
     return fullPage;
   }
@@ -523,9 +560,13 @@ export function validateAndNormalizeDesignSectionTree(
     return fullPage;
   }
 
+  const wrapperId =
+    (raw as Record<string, unknown>).id === "section-wrapper-root"
+      ? "__section-wrapper-root__"
+      : "section-wrapper-root";
   const wrapped = {
     type: "frame",
-    id: "section-wrapper-root",
+    id: wrapperId,
     name: "Root",
     style: { display: "flex", flexDirection: "column", width: 1280 },
     children: [raw],
@@ -540,7 +581,7 @@ export function validateAndNormalizeDesignSectionTree(
     return { ok: false, reason: "section normalization failed" };
   }
 
-  return { ok: true, tree: section };
+  return { ok: true, tree: section, warnings: wrappedResult.warnings };
 }
 
 export function sanitizeUserStyle(style: Partial<DesignNodeStyle>): Partial<DesignNodeStyle> {

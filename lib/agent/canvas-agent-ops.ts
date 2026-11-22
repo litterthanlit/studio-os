@@ -136,18 +136,18 @@ function updateDesignNodeInTree(
 function validateItemTree(
   item: CanvasItem,
   tree: DesignNode,
-): { ok: true; tree: DesignNode } | { ok: false; reason: string } {
+): { ok: true; tree: DesignNode; warnings: string[] } | { ok: false; reason: string } {
   if (item.kind === "artboard") {
     return validateAndNormalizeDesignTree(tree);
   }
   if (item.kind === "frame") {
-    return validateAndNormalizeDesignSectionTree(tree);
+    return validateAndNormalizeDesignSectionTree(tree, { unwrapSingleChild: false });
   }
   if (item.kind === "text") {
     if (tree.type !== "text") {
       return { ok: false, reason: "text item must remain type text" };
     }
-    return { ok: true, tree };
+    return { ok: true, tree, warnings: [] };
   }
   return { ok: false, reason: `item kind ${item.kind} has no DesignNode tree` };
 }
@@ -240,10 +240,11 @@ export function getCanvasNode(
 export function applyCanvasAgentOperations(
   inputState: UnifiedCanvasState | null,
   operations: CanvasAgentOperation[],
-): { state: UnifiedCanvasState; applied: string[]; errors: string[] } {
+): { state: UnifiedCanvasState; applied: string[]; errors: string[]; warnings: string[] } {
   const state = inputState ? structuredClone(inputState) : createEmptyCanvas();
   const applied: string[] = [];
   const errors: string[] = [];
+  const warnings: string[] = [];
 
   for (const operation of operations) {
     if (operation.type === "add_artboard") {
@@ -251,6 +252,9 @@ export function applyCanvasAgentOperations(
       if (!validated.ok) {
         errors.push(`add_artboard: ${validated.reason}`);
         continue;
+      }
+      if (validated.warnings.length > 0) {
+        warnings.push(...validated.warnings);
       }
       const tree = sanitizeTreeStyles(validated.tree);
 
@@ -298,6 +302,9 @@ export function applyCanvasAgentOperations(
       if (!validated.ok) {
         errors.push(`replace_artboard_tree: ${validated.reason}`);
         continue;
+      }
+      if (validated.warnings.length > 0) {
+        warnings.push(...validated.warnings);
       }
       const tree = sanitizeTreeStyles(validated.tree);
 
@@ -417,6 +424,9 @@ export function applyCanvasAgentOperations(
       if (!validated.ok) {
         errors.push(`patch_node: ${validated.reason}`);
         continue;
+      }
+      if (validated.warnings.length > 0) {
+        warnings.push(...validated.warnings);
       }
 
       state.items[itemIndex] = withUpdatedTree(item, validated.tree);
@@ -546,6 +556,7 @@ export function applyCanvasAgentOperations(
     state: stripCanvasForPersistence(state),
     applied,
     errors,
+    warnings,
   };
 }
 

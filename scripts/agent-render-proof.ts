@@ -1,0 +1,436 @@
+/**
+ * Proof gate — Wave 2A / Plan 018: agent render (`get_render`) + canvas deep links (`canvasUrl`).
+ *
+ * Covers:
+ *  1. Pure `buildCanvasUrl` / `parseCanvasDeepLink` cases + round-trip + invalid-id dropping
+ *  2. `get_render` MCP tool native `{ content: [{ type: "image", mimeType: "image/png", data }, { type: "text", text }] }`
+ *  3. Security contract & wiring checks across render, canvas, screen-design, submit-design, and canvas editor focus
+ *  4. Real Chromium render of a sample IR v7 DesignNode tree (full artboard + sharp single-node crop)
+ *  5. Graceful `STUDIO_OS_DISABLE_SCREENSHOT=true` handling
+ *
+ * Run: PUPPETEER_EXECUTABLE_PATH=/usr/bin/google-chrome npx tsx scripts/agent-render-proof.ts
+ */
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import sharp from "sharp";
+import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { buildCanvasUrl, parseCanvasDeepLink } from "../lib/agent/canvas-url";
+import { registerStudioOsMcpTools } from "../lib/agent/mcp-tool-registry";
+import type { DesignNode } from "../lib/canvas/design-node";
+import { sanitizeTreeStyles } from "../lib/canvas/design-tree-validator";
+import { renderDesignTree, tryRenderDesignTree } from "../lib/render/render";
+
+const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const ROOT = process.cwd();
+
+function readSource(relPath: string): string {
+  return readFileSync(path.join(ROOT, relPath), "utf8");
+}
+
+function assertPngMagic(buf: Buffer, label: string) {
+  assert.ok(buf.length >= 8, `${label}: buffer too short`);
+  assert.equal(buf.subarray(0, 8).equals(PNG_MAGIC), true, `${label}: missing PNG magic bytes`);
+}
+
+function testCanvasUrlHelpers() {
+  // 1. Full deep link with project, item, and node
+  const fullUrl = buildCanvasUrl("https://studio-os.io", {
+    projectId: "acme-studio",
+    itemId: "artboard-1",
+    nodeId: "hero-heading",
+  });
+  assert.equal(
+    fullUrl,
+    "https://studio-os.io/canvas?project=acme-studio&item=artboard-1&node=hero-heading",
+    "buildCanvasUrl full deep link",
+  );
+
+  // 2. Trailing slash on origin is normalized; node without item is dropped
+  assert.equal(
+    buildCanvasUrl("https://studio-os.io/", { projectId: "acme" }),
+    "https://studio-os.io/canvas?project=acme",
+    "buildCanvasUrl project-only normalizes origin",
+  );
+  assert.equal(
+    buildCanvasUrl("https://studio-os.io", { projectId: "acme", nodeId: "orphan-node" }),
+    "https://studio-os.io/canvas?project=acme",
+    "buildCanvasUrl drops nodeId when itemId is missing",
+  );
+
+  // 3. Unsafe characters or oversized ids are dropped
+  assert.equal(
+    buildCanvasUrl("https://studio-os.io", { projectId: "acme", itemId: "bad <script>" }),
+    "https://studio-os.io/canvas?project=acme",
+    "buildCanvasUrl drops unsafe itemId",
+  );
+  assert.equal(
+    buildCanvasUrl("https://studio-os.io", {
+      projectId: "acme",
+      itemId: "artboard-1",
+      nodeId: "x".repeat(121),
+    }),
+    "https://studio-os.io/canvas?project=acme&item=artboard-1",
+    "buildCanvasUrl drops overlong nodeId",
+  );
+
+  // 4. parseCanvasDeepLink handles query string, full URL, and URLSearchParams
+  assert.deepEqual(
+    parseCanvasDeepLink("?project=acme-studio&item=artboard-1&node=hero-heading"),
+    { itemId: "artboard-1", nodeId: "hero-heading" },
+    "parseCanvasDeepLink query string",
+  );
+  assert.deepEqual(
+    parseCanvasDeepLink(fullUrl),
+    { itemId: "artboard-1", nodeId: "hero-heading" },
+    "parseCanvasDeepLink full URL round-trip",
+  );
+  assert.deepEqual(
+    parseCanvasDeepLink(new URLSearchParams({ item: "artboard-2" })),
+    { itemId: "artboard-2", nodeId: null },
+    "parseCanvasDeepLink URLSearchParams item only",
+  );
+  assert.deepEqual(
+    parseCanvasDeepLink("?node=hero-heading"),
+    { itemId: null, nodeId: null },
+    "parseCanvasDeepLink drops node when item missing",
+  );
+  assert.deepEqual(
+    parseCanvasDeepLink("?item=bad+id&node=hero"),
+    { itemId: null, nodeId: null },
+    "parseCanvasDeepLink drops invalid item",
+  );
+  assert.deepEqual(
+    parseCanvasDeepLink(`?item=art-1&node=${"a".repeat(121)}`),
+    { itemId: "art-1", nodeId: null },
+    "parseCanvasDeepLink drops overlong node",
+  );
+
+  console.log("  ✓ buildCanvasUrl & parseCanvasDeepLink");
+}
+
+async function testGetRenderMcpToolShape() {
+  type ToolHandler = (
+    args: Record<string, unknown>,
+    extra: Record<string, unknown>,
+  ) => Promise<{ content: Array<Record<string, unknown>>; isError?: boolean }>;
+
+  const handlers = new Map<string, ToolHandler>();
+  const fakeServer = {
+    registerTool(name: string, _config: unknown, handler: ToolHandler) {
+      handlers.set(name, handler);
+    },
+  } as unknown as McpServer;
+
+  registerStudioOsMcpTools(fakeServer, () => ({
+    apiBase: "https://studio-os.test",
+    headers: { Authorization: "Bearer test-token" },
+    defaultProjectId: "proj_123",
+  }));
+
+  const handler = handlers.get("get_render");
+  assert.ok(handler, "get_render tool must be registered");
+
+  const samplePngBase64 = PNG_MAGIC.toString("base64");
+  const originalFetch = globalThis.fetch;
+  let capturedUrl = "";
+  let capturedBody: Record<string, unknown> = {};
+
+  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    capturedUrl = String(input);
+    capturedBody = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+    return new Response(
+      JSON.stringify({
+        projectId: "proj_123",
+        itemId: "artboard-1",
+        artboardId: "artboard-1",
+        nodeId: "hero-heading",
+        revision: 7,
+        width: 420,
+        height: 120,
+        mimeType: "image/png",
+        imageBase64: samplePngBase64,
+        canvasUrl: "https://studio-os.test/canvas?project=acme&item=artboard-1&node=hero-heading",
+        fonts: [{ family: "Geist", loaded: true }],
+        ms: 312,
+      }),
+      { status: 200, headers: { "Content-Type": "application/json" } },
+    );
+  }) as typeof fetch;
+
+  try {
+    const result = await handler(
+      { artboardId: "artboard-1", nodeId: "hero-heading", width: 1280 },
+      {},
+    );
+
+    assert.equal(capturedUrl, "https://studio-os.test/api/agent/render");
+    assert.equal(capturedBody.projectId, "proj_123");
+    assert.equal(capturedBody.artboardId, "artboard-1");
+    assert.equal(capturedBody.nodeId, "hero-heading");
+    assert.equal(capturedBody.width, 1280);
+
+    assert.equal(result.isError, undefined, "get_render should succeed");
+    assert.equal(result.content.length, 2, "get_render should return image + text content blocks");
+
+    const imageBlock = result.content[0];
+    assert.equal(imageBlock.type, "image", "first content block must be native MCP image");
+    assert.equal(imageBlock.mimeType, "image/png", "image block mimeType must be image/png");
+    assert.equal(imageBlock.data, samplePngBase64, "image block data must match imageBase64");
+
+    const textBlock = result.content[1];
+    assert.equal(textBlock.type, "text", "second content block must be text metadata");
+    const parsedMeta = JSON.parse(String(textBlock.text)) as Record<string, unknown>;
+    assert.equal(parsedMeta.imageBase64, undefined, "imageBase64 must not be duplicated in text metadata");
+    assert.equal(
+      parsedMeta.canvasUrl,
+      "https://studio-os.test/canvas?project=acme&item=artboard-1&node=hero-heading",
+    );
+    assert.equal(parsedMeta.width, 420);
+    assert.equal(parsedMeta.height, 120);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  console.log("  ✓ get_render MCP tool native image + metadata content");
+}
+
+function testWiringAndSecurityContract() {
+  const renderRoute = readSource("app/api/agent/render/route.ts");
+  assert.match(renderRoute, /export const runtime = "nodejs"/);
+  assert.match(renderRoute, /export const maxDuration = 60/);
+  assert.match(renderRoute, /authorizeAgentRequest\(req\)/);
+  assert.match(renderRoute, /readGuardedJson/);
+  assert.match(renderRoute, /namespace:\s*"agent-render"/);
+  assert.match(renderRoute, /agentRateLimitSubject\(preAuth\)/);
+  assert.match(renderRoute, /authorizeAgentProjectAccess\(req,\s*projectId,\s*preAuth\)/);
+  assert.match(renderRoute, /sanitizeTreeStyles\(/);
+  assert.match(renderRoute, /renderDesignTree\(/);
+  assert.match(renderRoute, /buildCanvasUrl\(/);
+
+  const canvasRoute = readSource("app/api/agent/canvas/route.ts");
+  const canvasUrlMatches = canvasRoute.match(/canvasUrl/g) ?? [];
+  assert.ok(canvasUrlMatches.length >= 3, "canvas route should attach canvasUrl on get, get_node, and write");
+  assert.match(canvasRoute, /warnings:\s*write\.warnings/, "canvas write route must return warnings");
+
+  const screenDesignRoute = readSource("app/api/agent/screen-design/route.ts");
+  assert.match(screenDesignRoute, /canvasUrl/);
+
+  const submitDesignRoute = readSource("app/api/agent/submit-design/route.ts");
+  assert.match(submitDesignRoute, /canvasUrl/);
+
+  const canvasPage = readSource("app/(canvas-view)/canvas/page.tsx");
+  assert.match(canvasPage, /parseCanvasDeepLink/);
+  assert.match(canvasPage, /initialFocusItemId/);
+  assert.match(canvasPage, /initialFocusNodeId/);
+
+  const canvasClient = readSource("app/canvas-v1/canvas-client.tsx");
+  assert.match(canvasClient, /initialFocusItemId/);
+  assert.match(canvasClient, /initialFocusNodeId/);
+
+  const canvasView = readSource("app/canvas-v1/components/UnifiedCanvasView.tsx");
+  assert.match(canvasView, /initialFocusItemId/);
+  assert.match(canvasView, /initialFocusNodeId/);
+  assert.match(canvasView, /zoomToSelectionRef\.current\?\.\(\)/);
+  const assignIdx = canvasView.indexOf("zoomToSelectionRef.current = zoomToSelection;");
+  const callIdx = canvasView.indexOf("zoomToSelectionRef.current?.();");
+  assert.ok(assignIdx > 0 && callIdx > assignIdx, "deep-link zoom effect must come after zoomToSelectionRef assignment");
+
+  console.log("  ✓ Security contract & deep-link wiring");
+}
+
+const SAMPLE_IR_V7_TREE: DesignNode = {
+  id: "page-root",
+  type: "frame",
+  name: "Editorial Landing",
+  style: {
+    display: "flex",
+    flexDirection: "column",
+    gap: 48,
+    padding: { top: 64, right: 64, bottom: 64, left: 64 },
+    background: "#FAFAF8",
+    width: 1440,
+  },
+  children: [
+    {
+      id: "hero-section",
+      type: "frame",
+      name: "Hero Section",
+      style: {
+        display: "flex",
+        flexDirection: "column",
+        gap: 20,
+        padding: { top: 48, right: 48, bottom: 48, left: 48 },
+        background: "#FFFFFF",
+        borderRadius: 16,
+      },
+      children: [
+        {
+          id: "hero-heading",
+          type: "text",
+          name: "Hero Heading",
+          style: {
+            fontFamily: "Geist",
+            fontSize: 56,
+            fontWeight: 600,
+            foreground: "#141413",
+            width: 520,
+          },
+          content: { text: "Design systems that stay in sync." },
+        },
+        {
+          id: "hero-subcopy",
+          type: "text",
+          name: "Hero Subcopy",
+          style: {
+            fontFamily: "Geist",
+            fontSize: 18,
+            foreground: "#5A5955",
+            width: 640,
+          },
+          content: {
+            text: "Inspect real rendered pixels directly from MCP and jump straight to the exact node on canvas.",
+          },
+        },
+      ],
+    },
+    {
+      id: "feature-row",
+      type: "frame",
+      name: "Feature Row",
+      style: {
+        display: "grid",
+        gridTemplate: "1fr 1fr",
+        gap: 24,
+        height: 420,
+      },
+      children: [
+        {
+          id: "card-left",
+          type: "frame",
+          name: "Card Left",
+          style: {
+            display: "flex",
+            flexDirection: "column",
+            padding: { top: 32, right: 32, bottom: 32, left: 32 },
+            background: "#F2F1ED",
+            borderRadius: 12,
+          },
+          children: [
+            {
+              id: "card-left-title",
+              type: "text",
+              name: "Card Left Title",
+              style: { fontFamily: "Geist", fontSize: 24, foreground: "#141413" },
+              content: { text: "Deterministic Chromium Renders" },
+            },
+          ],
+        },
+        {
+          id: "card-right",
+          type: "frame",
+          name: "Card Right",
+          style: {
+            display: "flex",
+            flexDirection: "column",
+            padding: { top: 32, right: 32, bottom: 32, left: 32 },
+            background: "#141413",
+            borderRadius: 12,
+          },
+          children: [
+            {
+              id: "card-right-title",
+              type: "text",
+              name: "Card Right Title",
+              style: { fontFamily: "Geist", fontSize: 24, foreground: "#FAFAF8" },
+              content: { text: "Deep Links to Any Node" },
+            },
+          ],
+        },
+      ],
+    },
+  ],
+};
+
+async function testChromiumRenderAndCrop() {
+  // Always verify graceful disable behavior via STUDIO_OS_DISABLE_SCREENSHOT=true
+  const previousDisable = process.env.STUDIO_OS_DISABLE_SCREENSHOT;
+  try {
+    process.env.STUDIO_OS_DISABLE_SCREENSHOT = "true";
+    const disabledResult = await tryRenderDesignTree(SAMPLE_IR_V7_TREE, { width: 1440 });
+    assert.equal(disabledResult, null, "tryRenderDesignTree must return null when STUDIO_OS_DISABLE_SCREENSHOT=true");
+    console.log("  ✓ STUDIO_OS_DISABLE_SCREENSHOT=true graceful skip");
+  } finally {
+    if (previousDisable === undefined) delete process.env.STUDIO_OS_DISABLE_SCREENSHOT;
+    else process.env.STUDIO_OS_DISABLE_SCREENSHOT = previousDisable;
+  }
+
+  if (process.env.STUDIO_OS_DISABLE_SCREENSHOT === "true") {
+    console.log("  - SKIP live Chromium render (STUDIO_OS_DISABLE_SCREENSHOT=true)");
+    return;
+  }
+
+  const sanitized = sanitizeTreeStyles(SAMPLE_IR_V7_TREE);
+  const rendered = await renderDesignTree(sanitized, { width: 1440 });
+
+  assert.ok(rendered.png.startsWith("data:image/png;base64,"), "renderDesignTree must return PNG data URL");
+  const fullRawBuffer = Buffer.from(rendered.png.slice("data:image/png;base64,".length), "base64");
+  assertPngMagic(fullRawBuffer, "raw full artboard PNG");
+
+  const rawMeta = await sharp(fullRawBuffer).metadata();
+  assert.equal(rawMeta.format, "png");
+  assert.ok((rawMeta.width ?? 0) >= 1200, `expected raw render width >= 1200, got ${rawMeta.width}`);
+  assert.ok((rawMeta.height ?? 0) >= 500, `expected raw render height >= 500, got ${rawMeta.height}`);
+
+  // Full artboard agent-friendly resize (max 1280x2400)
+  const fullResized = await sharp(fullRawBuffer)
+    .resize({ width: 1280, height: 2400, fit: "inside", withoutEnlargement: true })
+    .png({ compressionLevel: 9 })
+    .toBuffer({ resolveWithObject: true });
+
+  assertPngMagic(fullResized.data, "resized full artboard PNG");
+  assert.ok(fullResized.info.width > 0 && fullResized.info.width <= 1280, "full width capped <= 1280");
+  assert.ok(fullResized.info.height > 0 && fullResized.info.height <= 2400, "full height capped <= 2400");
+
+  // Single-node crop with 16px context pad clamped to image bounds
+  const headingNode = rendered.nodes["hero-heading"];
+  assert.ok(headingNode, "rendered.nodes must contain hero-heading");
+  const srcW = rawMeta.width!;
+  const srcH = rawMeta.height!;
+  const pad = 16;
+  const left = Math.max(0, Math.min(srcW - 1, Math.floor(headingNode.box.x) - pad));
+  const top = Math.max(0, Math.min(srcH - 1, Math.floor(headingNode.box.y) - pad));
+  const right = Math.max(left + 1, Math.min(srcW, Math.ceil(headingNode.box.x + headingNode.box.width) + pad));
+  const bottom = Math.max(top + 1, Math.min(srcH, Math.ceil(headingNode.box.y + headingNode.box.height) + pad));
+
+  const cropped = await sharp(fullRawBuffer)
+    .extract({ left, top, width: right - left, height: bottom - top })
+    .resize({ width: 1280, height: 2400, fit: "inside", withoutEnlargement: true })
+    .png({ compressionLevel: 9 })
+    .toBuffer({ resolveWithObject: true });
+
+  assertPngMagic(cropped.data, "cropped node PNG");
+  assert.ok(cropped.info.width > 0 && cropped.info.height > 0, "cropped dimensions must be non-empty");
+  assert.ok(
+    cropped.info.width < fullResized.info.width && cropped.info.height < fullResized.info.height,
+    `cropped dimensions (${cropped.info.width}x${cropped.info.height}) must be smaller than full artboard (${fullResized.info.width}x${fullResized.info.height})`,
+  );
+
+  console.log(
+    `  ✓ Chromium render + sharp crop (full=${fullResized.info.width}x${fullResized.info.height}, node=${cropped.info.width}x${cropped.info.height}, ms=${rendered.ms})`,
+  );
+}
+
+async function main() {
+  console.log("[proof:agent-render] running...");
+  testCanvasUrlHelpers();
+  await testGetRenderMcpToolShape();
+  testWiringAndSecurityContract();
+  await testChromiumRenderAndCrop();
+  console.log("[proof:agent-render] ok");
+}
+
+main().catch((error) => {
+  console.error("[proof:agent-render] FAILED:", error);
+  process.exit(1);
+});

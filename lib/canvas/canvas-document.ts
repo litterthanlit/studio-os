@@ -29,6 +29,7 @@ export type CanvasDocumentSavePayload = {
 export type CanvasDocumentWriteResult = CanvasDocumentSavePayload & {
   applied: string[];
   errors: string[];
+  warnings: string[];
 };
 
 /**
@@ -62,5 +63,6 @@ export function applyCanvasDocumentWrite(
     ...payload,
     applied: result.applied,
     errors: result.errors,
+    warnings: result.warnings,
   };
 }

@@ -13,6 +13,16 @@ export type StudioOsMcpContext = {
   defaultProjectId?: string;
 };
 
+export const STUDIO_OS_MCP_INSTRUCTIONS = [
+  "Studio OS is a shared web-native design canvas for co-editing with the designer.",
+  "Follow this workflow:",
+  "1. Project discovery: omit projectId when your token is already bound to a project; otherwise call list_projects first.",
+  "2. Read taste and constraints first: call get_design_brief (or check_taste with targetsOnly: true) before designing so your palette, typography, spacing, and IR v7 nodes match the project.",
+  "3. Author or update designs: submit complete IR v7 DesignNode screens with submit_design, or make targeted edits with patch_node / write_canvas.",
+  "4. Inspect and verify: visually inspect rendered output with get_render and verify taste adherence with check_taste (fixing issues and re-checking with previousIssueIds).",
+  "5. Code handoff and co-editing: export React + Tailwind TSX via get_screen_design(format: \"tsx\", nodeIds: true), and pull designer canvas edits back into code with get_selection and get_canvas_changes.",
+].join("\n");
+
 type JsonRecord = Record<string, unknown>;
 
 function textResult(payload: unknown) {
@@ -171,6 +181,46 @@ export function registerStudioOsMcpTools(
           projectId: resolveProjectId(context, args.projectId),
         }),
       ),
+  );
+
+  server.registerTool(
+    "get_render",
+    {
+      description:
+        "Render an artboard or frame (or one node inside it) as a PNG image so you can visually inspect your work. Omit artboardId/itemId to render the first artboard on the canvas. Pass nodeId to crop to one section or element. Also returns a canvasUrl deep link the designer can open.",
+      inputSchema: {
+        projectId: z.string().optional(),
+        artboardId: z.string().optional(),
+        itemId: z.string().optional(),
+        nodeId: z.string().optional(),
+        width: z.number().int().min(320).max(2560).optional(),
+      },
+    },
+    async (args, extra) => {
+      try {
+        const context = resolveContext(extra);
+        const result = await callStudioApi<{
+          imageBase64: string;
+          mimeType?: string;
+          [key: string]: unknown;
+        }>(context, "/api/agent/render", {
+          projectId: resolveProjectId(context, args.projectId),
+          artboardId: args.artboardId,
+          itemId: args.itemId,
+          nodeId: args.nodeId,
+          width: args.width,
+        });
+        const { imageBase64, ...meta } = result;
+        return {
+          content: [
+            { type: "image" as const, data: imageBase64, mimeType: "image/png" as const },
+            { type: "text" as const, text: JSON.stringify(meta, null, 2) },
+          ],
+        };
+      } catch (error) {
+        return errorResult(error instanceof Error ? error.message : "Tool failed");
+      }
+    },
   );
 
   server.registerTool(
@@ -333,30 +383,47 @@ export function registerStudioOsMcpTools(
   );
 
   server.registerTool(
+    "get_selection",
+    {
+      description:
+        "Read what the designer currently has selected on the open canvas (active item, selected node ids, compact item/node context, tree path, and canvasUrl). Call this when the designer says 'this' or 'the selected element'. Returns selection: null when no live editor selection is active.",
+      inputSchema: {
+        projectId: z.string().optional(),
+      },
+    },
+    async (args, extra) =>
+      withContext(extra, (context) =>
+        callStudioApi(context, "/api/agent/presence", {
+          action: "get_selection",
+          projectId: resolveProjectId(context, args.projectId),
+        }),
+      ),
+  );
+
+  server.registerTool(
     "select_on_canvas",
     {
       description:
-        "Request an editor selection (active item and node ids). Not delivered to the open editor yet: the result reports selection.persisted: false until live presence ships.",
+        "Highlight an item or node(s) on the designer's open canvas via live presence (dashed #4B57DB outline + label). Pass null/empty ids to clear. Does not modify the canvas document or bump revision. Reports selection.persisted: true and returns a canvasUrl deep link.",
       inputSchema: {
         projectId: z.string().optional(),
         activeItemId: z.string().nullable().optional(),
         selectedNodeId: z.string().nullable().optional(),
         selectedNodeIds: z.array(z.string()).optional(),
+        selectedItemIds: z.array(z.string()).optional(),
+        actorLabel: z.string().max(80).optional(),
       },
     },
     async (args, extra) =>
       withContext(extra, (context) =>
-        callStudioApi(context, "/api/agent/canvas", {
-          action: "write",
+        callStudioApi(context, "/api/agent/presence", {
+          action: "select_on_canvas",
           projectId: resolveProjectId(context, args.projectId),
-          operations: [
-            {
-              type: "set_selection",
-              activeItemId: args.activeItemId,
-              selectedNodeId: args.selectedNodeId,
-              selectedNodeIds: args.selectedNodeIds,
-            },
-          ],
+          activeItemId: args.activeItemId,
+          selectedNodeId: args.selectedNodeId,
+          selectedNodeIds: args.selectedNodeIds,
+          selectedItemIds: args.selectedItemIds,
+          actorLabel: args.actorLabel,
         }),
       ),
   );
@@ -550,6 +617,55 @@ export function registerStudioOsMcpTools(
     async (args, extra) =>
       withContext(extra, (context) =>
         callStudioApi(context, "/api/agent/check-taste", {
+          ...args,
+          projectId: resolveProjectId(context, args.projectId),
+        }),
+      ),
+  );
+
+  server.registerTool(
+    "get_design_brief",
+    {
+      description:
+        "Load the project's compiled design brief before authoring a screen: taste summary, HARD/SOFT/AVOID directives, measurable taste targets, design tokens, reference and artboard summaries, and the IR v7 DesignNode authoring guide.",
+      inputSchema: {
+        projectId: z.string().optional(),
+        fidelityMode: z.enum(["close", "balanced", "push"]).optional(),
+        appScreen: z.boolean().optional(),
+      },
+    },
+    async (args, extra) =>
+      withContext(extra, (context) =>
+        callStudioApi(context, "/api/agent/design-brief", {
+          ...args,
+          projectId: resolveProjectId(context, args.projectId),
+        }),
+      ),
+  );
+
+  server.registerTool(
+    "submit_design",
+    {
+      description:
+        "Validate, sanitize, optionally resolve photo: media intents, and persist an agent-authored IR v7 DesignNode tree onto the canvas (creates a new artboard or replaces an existing artboardId). Returns { projectId, artboardId, revision, warnings, rebased, persisted, tasteCheck?, summary }.",
+      inputSchema: {
+        projectId: z.string().optional(),
+        name: z.string().optional(),
+        breakpoint: z.enum(["desktop", "mobile"]).optional(),
+        tree: z.record(z.string(), z.unknown()),
+        artboardId: z.string().optional(),
+        resolveMedia: z.boolean().optional(),
+        runTasteCheck: z.boolean().optional(),
+        x: z.number().optional(),
+        y: z.number().optional(),
+        siteId: z.string().optional(),
+        screenRole: z.string().optional(),
+        screenPurpose: z.string().optional(),
+      },
+    },
+    async (args, extra) =>
+      withContext(extra, (context) =>
+        callStudioApi(context, "/api/agent/submit-design", {
           ...args,
           projectId: resolveProjectId(context, args.projectId),
         }),

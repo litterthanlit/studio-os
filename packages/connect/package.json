@@ -1,0 +1,19 @@
+{
+  "name": "studio-os",
+  "version": "0.1.0",
+  "description": "Connect Gemini CLI, Antigravity, Cursor, Claude Code, and OpenAI Codex to Studio OS.",
+  "license": "UNLICENSED",
+  "bin": {
+    "studio-os": "dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=18.17"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json"
+  }
+}

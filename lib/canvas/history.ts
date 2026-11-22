@@ -15,6 +15,8 @@
  * - Pan, zoom, hover, selection changes, in-progress drag: NEVER push to history
  */
 
+import { stableSerialize } from "./canvas-content-hash";
+import { mergeCanvasItems, sanitizeSelection } from "./canvas-merge";
 import type { CanvasItem, UnifiedCanvasState } from "./unified-canvas-state";
 import type { ComponentMaster } from "./design-node";
 
@@ -189,4 +191,43 @@ export function canUndo(stack: HistoryStack): boolean {
 
 export function canRedo(stack: HistoryStack): boolean {
   return stack.cursor < stack.entries.length - 1;
+}
+
+// ─── Remote Rebase (Plan 022) ────────────────────────────────────────────────
+
+/** What changed remotely: the last saved canvas the editor knew, and the canvas that replaced it. */
+export interface RemoteRebase {
+  baseItems: CanvasItem[];
+  remoteItems: CanvasItem[];
+  baseComponents: ComponentMaster[];
+  remoteComponents: ComponentMaster[];
+}
+
+/**
+ * Apply a remote change to every undo/redo snapshot. Afterwards each snapshot contains the
+ * remote change, so undo and redo step through the designer's own edits and can never bring
+ * back a canvas from before the remote write. Where a snapshot and the remote change disagree,
+ * the remote side wins, including deletions.
+ */
+export function rebaseHistoryStack(stack: HistoryStack, rebase: RemoteRebase): HistoryStack {
+  const remoteChangedComponents =
+    stableSerialize(rebase.remoteComponents) !== stableSerialize(rebase.baseComponents);
+  return {
+    ...stack,
+    entries: stack.entries.map((entry) => {
+      const items = mergeCanvasItems({
+        base: rebase.baseItems,
+        local: entry.stateBefore,
+        remote: rebase.remoteItems,
+        whenRemoteDeletedLocalEdited: "drop",
+      }).items;
+      return {
+        ...entry,
+        stateBefore: items,
+        selectionBefore: sanitizeSelection(entry.selectionBefore, items),
+        // Remote wins: when the remote change touched the components, every snapshot takes them.
+        componentsBefore: remoteChangedComponents ? rebase.remoteComponents : entry.componentsBefore,
+      };
+    }),
+  };
 }

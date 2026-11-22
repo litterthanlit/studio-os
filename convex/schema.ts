@@ -553,4 +553,20 @@ export default defineSchema({
   })
     .index("by_user", ["userId"])
     .index("by_hash", ["tokenHash"]),
+
+  // Two-way live presence & selection channel beside canvasDocuments (Plan 017).
+  // Selection writes here NEVER touch canvasDocuments or bump revision.
+  canvasPresence: defineTable({
+    projectId: v.id("projects"),
+    actor: v.union(v.literal("designer"), v.literal("agent")),
+    actorLabel: v.optional(v.string()),
+    activeItemId: v.optional(v.string()),
+    selectedNodeId: v.optional(v.string()),
+    selectedNodeIds: v.optional(v.array(v.string())),
+    selectedItemIds: v.optional(v.array(v.string())),
+    updatedAt: timestamp,
+    expiresAt: timestamp,
+  })
+    .index("by_project", ["projectId"])
+    .index("by_project_actor", ["projectId", "actor"]),
 });

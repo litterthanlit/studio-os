@@ -15,6 +15,7 @@ import {
 import {
   agentLoadCanvas,
   agentLoadCanvasSnapshot,
+  agentSaveAgentSelection,
   agentSaveCanvas,
   rememberRevision,
 } from "@/lib/agent/convex-agent-client";
@@ -23,7 +24,37 @@ import { normalizeRemoteCanvasState } from "@/lib/canvas/canvas-convex-sync";
 import { describeDesignChanges, diffCanvasDesign } from "@/lib/canvas/design-changes";
 import type { TasteProfile } from "@/types/taste-profile";
 import { agentRateLimitSubject } from "@/lib/agent/agent-rate-limit";
+import { buildCanvasUrl, resolveProjectSlug } from "@/lib/agent/canvas-url";
+import { originFromRequest } from "@/lib/agent/mcp-tool-registry";
 import { API_LIMITS, readGuardedJson } from "@/lib/security/api-guard";
+
+function extractWriteFocusTarget(
+  operations: CanvasAgentOperation[],
+  applied: string[],
+): { itemId?: string | null; nodeId?: string | null } {
+  if (operations.length !== 1 || applied.length !== 1) return {};
+  const op = operations[0];
+  if (op.type === "patch_node") {
+    return { itemId: op.itemId, nodeId: op.nodeId };
+  }
+  if (op.type === "set_selection") {
+    return { itemId: op.activeItemId ?? null, nodeId: op.selectedNodeId ?? null };
+  }
+  if (op.type === "replace_artboard_tree") {
+    return { itemId: op.artboardId };
+  }
+  if (op.type === "move_item" || op.type === "rename_item" || op.type === "patch_code") {
+    return { itemId: op.itemId };
+  }
+  const appliedEntry = applied[0] ?? "";
+  if (op.type === "add_artboard" && appliedEntry.startsWith("add_artboard:")) {
+    return { itemId: appliedEntry.slice("add_artboard:".length) };
+  }
+  if (op.type === "add_code_item" && appliedEntry.startsWith("add_code_item:")) {
+    return { itemId: appliedEntry.slice("add_code_item:".length) };
+  }
+  return {};
+}
 
 /**
  * POST /api/agent/canvas
@@ -87,10 +118,11 @@ export async function POST(req: NextRequest) {
   }
 
   const convexAuth = agentConvexAuthFromResult(auth);
+  const origin = originFromRequest(req);
 
   if (action === "get") {
     try {
-      const [doc, design] = await Promise.all([
+      const [doc, design, projectSlug] = await Promise.all([
         agentLoadCanvas(convexAuth, auth.projectId!),
         resolveAgentDesignState({
           auth: convexAuth,
@@ -98,6 +130,7 @@ export async function POST(req: NextRequest) {
           tasteProfile,
           designTokens,
         }),
+        resolveProjectSlug(convexAuth, auth.projectId!),
       ]);
       const canvasState = doc?.state
         ? normalizeRemoteCanvasState(doc.state)
@@ -114,6 +147,7 @@ export async function POST(req: NextRequest) {
         tasteProfile: design.tasteProfile,
         designTokens: design.designTokens,
         designState: design.source,
+        canvasUrl: buildCanvasUrl(origin, { projectId: projectSlug ?? projectId }),
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : "Failed to load canvas";
@@ -126,7 +160,10 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "itemId and nodeId are required" }, { status: 400 });
     }
     try {
-      const doc = await agentLoadCanvas(convexAuth, auth.projectId!);
+      const [doc, projectSlug] = await Promise.all([
+        agentLoadCanvas(convexAuth, auth.projectId!),
+        resolveProjectSlug(convexAuth, auth.projectId!),
+      ]);
       const canvasState = doc?.state
         ? normalizeRemoteCanvasState(doc.state)
         : normalizeRemoteCanvasState(null);
@@ -138,6 +175,11 @@ export async function POST(req: NextRequest) {
         projectId,
         revision: doc?.revision ?? null,
         ...result,
+        canvasUrl: buildCanvasUrl(origin, {
+          projectId: projectSlug ?? projectId,
+          itemId,
+          nodeId,
+        }),
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : "Failed to load node";
@@ -187,12 +229,15 @@ export async function POST(req: NextRequest) {
     try {
       // Without a caller-pinned expectedRevision, a designer save between load and
       // save is rebased: reload, re-apply the same operations, retry (up to 3).
-      const write = await writeCanvasWithRebase({
-        load: () => agentLoadCanvas(convexAuth, auth.projectId!),
-        save: (payload) => agentSaveCanvas(convexAuth, { projectId: auth.projectId!, ...payload }),
-        buildOperations: () => operations,
-        pinnedRevision: typeof expectedRevision === "number" ? expectedRevision : undefined,
-      });
+      const [write, projectSlug] = await Promise.all([
+        writeCanvasWithRebase({
+          load: () => agentLoadCanvas(convexAuth, auth.projectId!),
+          save: (payload) => agentSaveCanvas(convexAuth, { projectId: auth.projectId!, ...payload }),
+          buildOperations: () => operations,
+          pinnedRevision: typeof expectedRevision === "number" ? expectedRevision : undefined,
+        }),
+        resolveProjectSlug(convexAuth, auth.projectId!),
+      ]);
       if (write.applied.length === 0 || !write.save) {
         return NextResponse.json(
           { error: "No operations applied", details: write.errors },
@@ -200,16 +245,50 @@ export async function POST(req: NextRequest) {
         );
       }
 
+      const focus = extractWriteFocusTarget(operations, write.applied);
+      const hasSelectionOp = operations.some((op) => op.type === "set_selection");
+      let presenceSelection: Record<string, unknown> | undefined;
+      if (hasSelectionOp) {
+        try {
+          const savedPresence = await agentSaveAgentSelection(convexAuth, {
+            projectId: auth.projectId!,
+            activeItemId: write.state.selection.activeItemId,
+            selectedNodeId: write.state.selection.selectedNodeId,
+            selectedNodeIds: write.state.selection.selectedNodeIds,
+            selectedItemIds: write.state.selection.selectedItemIds,
+          });
+          presenceSelection = {
+            persisted: true,
+            activeItemId: savedPresence.activeItemId ?? null,
+            selectedNodeId: savedPresence.selectedNodeId ?? null,
+            selectedNodeIds: savedPresence.selectedNodeIds ?? [],
+            selectedItemIds: savedPresence.selectedItemIds ?? [],
+            expiresAt: savedPresence.expiresAt,
+          };
+        } catch {
+          // Best-effort: fall back to write.selection ({ persisted: false, reason }) if presence is unavailable.
+        }
+      }
+
       return NextResponse.json({
         projectId,
         revision: write.save.revision,
         applied: write.applied,
         errors: write.errors,
+        warnings: write.warnings,
         rebased: write.rebased,
         // false when nothing in the saved canvas changed (e.g. a selection-only write).
         persisted: !write.save.unchanged,
-        // Agent selection never reaches the open editor yet; report it honestly.
-        ...(write.selection ? { selection: write.selection } : {}),
+        ...(presenceSelection
+          ? { selection: presenceSelection }
+          : write.selection
+            ? { selection: write.selection }
+            : {}),
+        canvasUrl: buildCanvasUrl(origin, {
+          projectId: projectSlug ?? projectId,
+          itemId: focus.itemId,
+          nodeId: focus.nodeId,
+        }),
         summary: buildCanvasSummary(write.state),
       });
     } catch (error) {

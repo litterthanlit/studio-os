@@ -9,14 +9,19 @@ import {
   CURSOR_PLUGIN_LOCAL_PATH,
   CURSOR_PLUGIN_RESTART_HINT,
   CURSOR_PLUGIN_SOURCE_PATH,
+  GEMINI_EXTENSION_SOURCE_PATH,
   STUDIO_OS_API_TOKEN_ENV,
+  buildAntigravityMcpConfig,
   buildClaudeCodeMcpConfig,
   buildCodexMcpConfig,
+  buildConnectCliCommand,
   buildCursorMcpConfig,
   buildCursorPluginCopyCommand,
   buildCursorPluginEnvCommand,
   buildCursorPluginInstallScript,
   buildCursorPluginSymlinkCommand,
+  buildGeminiCliMcpConfig,
+  buildGeminiExtensionLinkCommand,
   formatJsonSnippet,
 } from "@/lib/agent/mcp-config-snippets";
 import { isConvexCanvasSyncConfigured } from "@/lib/canvas/canvas-convex-sync";
@@ -97,8 +102,15 @@ export function AgentConnectionsSection() {
     setOrigin(window.location.origin);
   }, []);
 
-  const mcpUrl = `${origin || "https://studio-os.io"}/api/mcp`;
+  const siteOrigin = origin || "https://studio-os.io";
+  const mcpUrl = `${siteOrigin}/api/mcp`;
   const snippetToken = plaintext;
+  const connectCliCommand = snippetToken ? buildConnectCliCommand(snippetToken, siteOrigin) : "";
+  const geminiExtensionLink = buildGeminiExtensionLinkCommand();
+  const geminiSnippet = snippetToken ? formatJsonSnippet(buildGeminiCliMcpConfig(mcpUrl, snippetToken)) : "";
+  const antigravitySnippet = snippetToken
+    ? formatJsonSnippet(buildAntigravityMcpConfig(mcpUrl, snippetToken))
+    : "";
   const cursorSnippet = snippetToken ? formatJsonSnippet(buildCursorMcpConfig(mcpUrl, snippetToken)) : "";
   const claudeSnippet = snippetToken ? formatJsonSnippet(buildClaudeCodeMcpConfig(mcpUrl, snippetToken)) : "";
   const codexSnippet = buildCodexMcpConfig(mcpUrl);
@@ -309,6 +321,43 @@ export function AgentConnectionsSection() {
           </div>
         </>
       )}
+
+      <div className="space-y-4 border-t border-border pt-5">
+        <div>
+          <FieldLabel>Gemini CLI & Antigravity</FieldLabel>
+          <FieldHint>
+            Link the native Gemini CLI extension from `{GEMINI_EXTENSION_SOURCE_PATH}` and export `{STUDIO_OS_API_TOKEN_ENV}`, or paste the MCP config into `~/.gemini/settings.json` / `~/.gemini/antigravity/mcp_config.json`.
+          </FieldHint>
+        </div>
+        <CopyBlock
+          label="Link Gemini CLI extension"
+          hint={`Run from the studio-os repo root. Links ${GEMINI_EXTENSION_SOURCE_PATH} with GEMINI.md context and remote MCP.`}
+          value={geminiExtensionLink}
+        />
+        {snippetToken ? (
+          <>
+            <CopyBlock
+              label="Universal connect CLI"
+              hint="Configures all detected agent tools (Gemini CLI, Antigravity, Cursor, Claude Code, Codex) in one step."
+              value={connectCliCommand}
+            />
+            <CopyBlock
+              label="Gemini CLI"
+              hint="~/.gemini/settings.json — uses httpUrl for remote streamable HTTP MCP."
+              value={geminiSnippet}
+            />
+            <CopyBlock
+              label="Antigravity"
+              hint="~/.gemini/antigravity/mcp_config.json — uses serverUrl for remote MCP."
+              value={antigravitySnippet}
+            />
+          </>
+        ) : (
+          <p className="text-[12px] text-text-muted">
+            Generate a token to copy Gemini CLI, Antigravity, and one-command CLI snippets.
+          </p>
+        )}
+      </div>
 
       <div className="space-y-4 border-t border-border pt-5">
         <div>

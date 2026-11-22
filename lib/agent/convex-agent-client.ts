@@ -3,6 +3,9 @@ import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { getConvexClient } from "@/lib/convex/server";
 import { encodeStoredCanvasState, withDecodedCanvasState } from "@/lib/canvas/canvas-state-codec";
+import type { DesignNode } from "@/lib/canvas/design-node";
+import { getNodeTree } from "@/lib/canvas/canvas-item-conversion";
+import type { CanvasItem, UnifiedCanvasState } from "@/lib/canvas/unified-canvas-state";
 
 export type AgentConvexAuth = {
   bearerToken?: string | null;
@@ -284,3 +287,405 @@ export async function agentLoadDesignState(
     client.clearAuth();
   }
 }
+
+// ─── Two-Way Canvas Presence & Selection (Plan 017) ──────────────────────────
+
+export type AgentCanvasPresenceRow = {
+  projectId: Id<"projects">;
+  actor: "designer" | "agent";
+  actorLabel?: string;
+  activeItemId?: string;
+  selectedNodeId?: string;
+  selectedNodeIds?: string[];
+  selectedItemIds?: string[];
+  updatedAt: number;
+  expiresAt: number;
+};
+
+export type AgentCanvasPresenceSnapshot = {
+  designer: AgentCanvasPresenceRow | null;
+  agent: AgentCanvasPresenceRow | null;
+};
+
+export type AgentSelectionSaveArgs = {
+  projectId: Id<"projects">;
+  actorLabel?: string | null;
+  activeItemId?: string | null;
+  selectedNodeId?: string | null;
+  selectedNodeIds?: string[];
+  selectedItemIds?: string[];
+};
+
+export type CanvasSelectionInput = {
+  activeItemId?: string | null;
+  selectedNodeId?: string | null;
+  selectedNodeIds?: string[];
+  selectedItemIds?: string[];
+};
+
+export type CompactSelectedNode = {
+  id: string;
+  type: DesignNode["type"];
+  name: string | null;
+  text?: string;
+  childCount: number;
+};
+
+export type CompactSelectedItem = {
+  id: string;
+  kind: CanvasItem["kind"];
+  name: string | null;
+  breakpoint?: string;
+  screenRole?: string | null;
+};
+
+export type SelectionTargetContext = {
+  item?: CompactSelectedItem;
+  node?: CompactSelectedNode;
+  path?: string[];
+  nodes?: Array<
+    | ({ found: true } & CompactSelectedNode)
+    | { id: string; found: false }
+  >;
+};
+
+function selectionItemName(item: CanvasItem): string | null {
+  if (
+    item.kind === "artboard" ||
+    item.kind === "frame" ||
+    item.kind === "text" ||
+    item.kind === "code"
+  ) {
+    return item.name;
+  }
+  if (item.kind === "note") return item.text.slice(0, 40) || null;
+  if (item.kind === "reference") return item.title ?? null;
+  return null;
+}
+
+function compactItem(item: CanvasItem): CompactSelectedItem {
+  return {
+    id: item.id,
+    kind: item.kind,
+    name: selectionItemName(item),
+    ...(item.kind === "artboard"
+      ? {
+          breakpoint: item.breakpoint,
+          screenRole: item.screenRole ?? null,
+        }
+      : {}),
+  };
+}
+
+function extractCompactNodeText(node: DesignNode): string | undefined {
+  const raw =
+    typeof node.content?.text === "string"
+      ? node.content.text
+      : typeof node.content?.label === "string"
+        ? node.content.label
+        : undefined;
+  if (!raw) return undefined;
+  const trimmed = raw.trim();
+  return trimmed ? trimmed.slice(0, 120) : undefined;
+}
+
+function compactNode(node: DesignNode): CompactSelectedNode {
+  const text = extractCompactNodeText(node);
+  return {
+    id: node.id,
+    type: node.type,
+    name: node.name ?? null,
+    ...(text !== undefined ? { text } : {}),
+    childCount: node.children?.length ?? 0,
+  };
+}
+
+/**
+ * Pure helper: depth-first path from `tree` root down to `targetNodeId`.
+ * Returns null if `targetNodeId` does not exist in `tree`.
+ */
+export function findDesignNodePath(
+  tree: DesignNode,
+  targetNodeId: string,
+): DesignNode[] | null {
+  if (tree.id === targetNodeId) return [tree];
+  if (!tree.children?.length) return null;
+  for (const child of tree.children) {
+    const sub = findDesignNodePath(child, targetNodeId);
+    if (sub) return [tree, ...sub];
+  }
+  return null;
+}
+
+function findNodeInItem(
+  item: CanvasItem,
+  nodeId: string,
+): { node: DesignNode; path: DesignNode[] } | null {
+  const tree = getNodeTree(item);
+  if (!tree) return null;
+  if (nodeId === item.id) {
+    return { node: tree, path: [tree] };
+  }
+  const path = findDesignNodePath(tree, nodeId);
+  if (!path || path.length === 0) return null;
+  return { node: path[path.length - 1]!, path };
+}
+
+function normalizeIdList(values: string[] | undefined): string[] {
+  if (!Array.isArray(values)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const value of values) {
+    if (typeof value !== "string") continue;
+    const trimmed = value.trim();
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    out.push(trimmed);
+    if (out.length >= 50) break;
+  }
+  return out;
+}
+
+/**
+ * Pure helper: build compact item + node + tree path context for `get_selection`.
+ */
+export function describeCanvasSelectionTarget(
+  state: UnifiedCanvasState,
+  selection: CanvasSelectionInput,
+): SelectionTargetContext | null {
+  const selectedItemIds = normalizeIdList(selection.selectedItemIds);
+  const activeItemId =
+    (typeof selection.activeItemId === "string" && selection.activeItemId.trim()) ||
+    selectedItemIds[0] ||
+    null;
+
+  const selectedNodeIds = normalizeIdList(selection.selectedNodeIds);
+  const primaryNodeId =
+    (typeof selection.selectedNodeId === "string" && selection.selectedNodeId.trim()) ||
+    selectedNodeIds[0] ||
+    null;
+  const allNodeIds =
+    primaryNodeId && !selectedNodeIds.includes(primaryNodeId)
+      ? [primaryNodeId, ...selectedNodeIds]
+      : selectedNodeIds;
+
+  let item: CanvasItem | undefined = activeItemId
+    ? state.items.find((entry) => entry.id === activeItemId)
+    : undefined;
+
+  // If only nodeId was provided, find the containing item.
+  if (!item && primaryNodeId) {
+    item = state.items.find((entry) => findNodeInItem(entry, primaryNodeId) !== null);
+  }
+
+  if (!item) return null;
+
+  const result: SelectionTargetContext = {
+    item: compactItem(item),
+  };
+
+  if (primaryNodeId) {
+    const found = findNodeInItem(item, primaryNodeId);
+    if (found) {
+      result.node = compactNode(found.node);
+      result.path = found.path.map((segment) => segment.name?.trim() || segment.id);
+    }
+  }
+
+  if (allNodeIds.length > 1) {
+    result.nodes = allNodeIds.slice(0, 20).map((nodeId) => {
+      const found = findNodeInItem(item, nodeId);
+      if (!found) return { id: nodeId, found: false as const };
+      return { found: true as const, ...compactNode(found.node) };
+    });
+  }
+
+  return result;
+}
+
+export type ValidateSelectionTargetResult =
+  | {
+      ok: true;
+      cleared: boolean;
+      activeItemId: string | null;
+      selectedNodeId: string | null;
+      selectedNodeIds: string[];
+      selectedItemIds: string[];
+    }
+  | {
+      ok: false;
+      error: string;
+      missingItemIds?: string[];
+      missingNodeIds?: string[];
+    };
+
+/**
+ * Pure helper: validate that `select_on_canvas` references existing canvas items/nodes,
+ * or recognize an explicit clear when all fields are null/empty.
+ */
+export function validateCanvasSelectionTarget(
+  state: UnifiedCanvasState,
+  selection: CanvasSelectionInput,
+): ValidateSelectionTargetResult {
+  const rawActiveItemId =
+    typeof selection.activeItemId === "string" && selection.activeItemId.trim()
+      ? selection.activeItemId.trim()
+      : null;
+  const rawSelectedNodeId =
+    typeof selection.selectedNodeId === "string" && selection.selectedNodeId.trim()
+      ? selection.selectedNodeId.trim()
+      : null;
+
+  const selectedItemIds = normalizeIdList(selection.selectedItemIds);
+  if (rawActiveItemId && !selectedItemIds.includes(rawActiveItemId)) {
+    selectedItemIds.unshift(rawActiveItemId);
+  }
+  let activeItemId = rawActiveItemId ?? selectedItemIds[0] ?? null;
+
+  const selectedNodeIds = normalizeIdList(selection.selectedNodeIds);
+  if (rawSelectedNodeId && !selectedNodeIds.includes(rawSelectedNodeId)) {
+    selectedNodeIds.unshift(rawSelectedNodeId);
+  }
+  const selectedNodeId = rawSelectedNodeId ?? selectedNodeIds[0] ?? null;
+
+  if (!activeItemId && !selectedNodeId && selectedNodeIds.length === 0 && selectedItemIds.length === 0) {
+    return {
+      ok: true,
+      cleared: true,
+      activeItemId: null,
+      selectedNodeId: null,
+      selectedNodeIds: [],
+      selectedItemIds: [],
+    };
+  }
+
+  const itemMap = new Map(state.items.map((entry) => [entry.id, entry]));
+  const missingItemIds = selectedItemIds.filter((id) => !itemMap.has(id));
+  if (missingItemIds.length > 0) {
+    return {
+      ok: false,
+      error: `Target canvas item not found: ${missingItemIds.join(", ")}`,
+      missingItemIds,
+    };
+  }
+
+  if (selectedNodeIds.length > 0) {
+    let targetItem = activeItemId ? itemMap.get(activeItemId) : undefined;
+    if (!targetItem) {
+      targetItem = state.items.find((entry) => findNodeInItem(entry, selectedNodeIds[0]!) !== null);
+      if (targetItem) {
+        activeItemId = targetItem.id;
+        if (!selectedItemIds.includes(targetItem.id)) {
+          selectedItemIds.unshift(targetItem.id);
+        }
+      }
+    }
+    if (!targetItem) {
+      return {
+        ok: false,
+        error: `Target node not found: ${selectedNodeIds.join(", ")}`,
+        missingNodeIds: selectedNodeIds,
+      };
+    }
+
+    const missingNodeIds = selectedNodeIds.filter(
+      (nodeId) => findNodeInItem(targetItem!, nodeId) === null,
+    );
+    if (missingNodeIds.length > 0) {
+      return {
+        ok: false,
+        error: `Target node not found in item ${targetItem.id}: ${missingNodeIds.join(", ")}`,
+        missingNodeIds,
+      };
+    }
+  }
+
+  return {
+    ok: true,
+    cleared: false,
+    activeItemId,
+    selectedNodeId,
+    selectedNodeIds,
+    selectedItemIds,
+  };
+}
+
+/** Load active non-expired designer and agent selection presence rows for a project. */
+export async function agentLoadCanvasPresence(
+  auth: AgentConvexAuth,
+  projectId: Id<"projects">,
+): Promise<AgentCanvasPresenceSnapshot> {
+  const client = createAgentConvexClient(auth);
+  if (!client) throw new Error("Convex is not configured");
+
+  try {
+    if (usesOwnerScopedAgentAuth(auth)) {
+      return await client.query(api.canvasPresence.getForUserAgent, {
+        projectId,
+        actingUserId: auth.actingUserId as Id<"users">,
+        serviceSecret: auth.serviceSecret!,
+      });
+    }
+    if (auth.serviceSecret) {
+      return await client.query(api.canvasPresence.getForAgent, {
+        projectId,
+        serviceSecret: auth.serviceSecret,
+      });
+    }
+    if (!auth.bearerToken) {
+      throw new Error("Bearer token or service secret required");
+    }
+    return await client.query(api.canvasPresence.getForProject, { projectId });
+  } finally {
+    client.clearAuth();
+  }
+}
+
+/** Persist the agent's live canvas selection in `canvasPresence` (never bumps canvas revision). */
+export async function agentSaveAgentSelection(
+  auth: AgentConvexAuth,
+  args: AgentSelectionSaveArgs,
+): Promise<AgentCanvasPresenceRow> {
+  const client = createAgentConvexClient(auth);
+  if (!client) throw new Error("Convex is not configured");
+
+  try {
+    if (usesOwnerScopedAgentAuth(auth)) {
+      return await client.mutation(api.canvasPresence.upsertAgentSelectionForUserAgent, {
+        projectId: args.projectId,
+        actingUserId: auth.actingUserId as Id<"users">,
+        serviceSecret: auth.serviceSecret!,
+        actorLabel: args.actorLabel,
+        activeItemId: args.activeItemId,
+        selectedNodeId: args.selectedNodeId,
+        selectedNodeIds: args.selectedNodeIds,
+        selectedItemIds: args.selectedItemIds,
+      });
+    }
+    if (auth.serviceSecret) {
+      return await client.mutation(api.canvasPresence.upsertAgentSelectionForAgent, {
+        projectId: args.projectId,
+        serviceSecret: auth.serviceSecret,
+        actorLabel: args.actorLabel,
+        activeItemId: args.activeItemId,
+        selectedNodeId: args.selectedNodeId,
+        selectedNodeIds: args.selectedNodeIds,
+        selectedItemIds: args.selectedItemIds,
+      });
+    }
+    if (!auth.bearerToken) {
+      throw new Error("Bearer token or service secret required");
+    }
+    return await client.mutation(api.canvasPresence.upsertAgentSelection, {
+      projectId: args.projectId,
+      actorLabel: args.actorLabel,
+      activeItemId: args.activeItemId,
+      selectedNodeId: args.selectedNodeId,
+      selectedNodeIds: args.selectedNodeIds,
+      selectedItemIds: args.selectedItemIds,
+    });
+  } finally {
+    client.clearAuth();
+  }
+}
+

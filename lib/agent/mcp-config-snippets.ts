@@ -1,5 +1,6 @@
 export const CURSOR_PLUGIN_SOURCE_PATH = "extensions/cursor";
 export const CURSOR_PLUGIN_LOCAL_PATH = "~/.cursor/plugins/local/studio-os";
+export const GEMINI_EXTENSION_SOURCE_PATH = "extensions/gemini";
 export const STUDIO_OS_API_TOKEN_ENV = "STUDIO_OS_API_TOKEN";
 export const CURSOR_CONNECT_TOKEN_NAME = "Cursor";
 
@@ -40,6 +41,36 @@ export function buildCursorPluginInstallScript(token?: string | null): string {
   return `${lines.join("\n")}\n`;
 }
 
+export function buildGeminiExtensionLinkCommand(): string {
+  return `gemini extensions link "$(pwd)/${GEMINI_EXTENSION_SOURCE_PATH}"`;
+}
+
+export function buildGeminiCliMcpConfig(mcpUrl: string, token: string) {
+  return {
+    mcpServers: {
+      "studio-os": {
+        httpUrl: mcpUrl,
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+      },
+    },
+  };
+}
+
+export function buildAntigravityMcpConfig(mcpUrl: string, token: string) {
+  return {
+    mcpServers: {
+      "studio-os": {
+        serverUrl: mcpUrl,
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+      },
+    },
+  };
+}
+
 export function buildCursorMcpConfig(mcpUrl: string, token: string) {
   return {
     mcpServers: {
@@ -72,6 +103,27 @@ export function buildCodexMcpConfig(mcpUrl: string) {
 url = "${mcpUrl}"
 bearer_token_env_var = "${STUDIO_OS_API_TOKEN_ENV}"
 `;
+}
+
+export function buildConnectCliCommand(
+  token?: string | null,
+  url?: string,
+  client?: string,
+): string {
+  const parts = ["npx tsx packages/connect/src/cli.ts connect"];
+  if (token) {
+    parts.push(`--token ${shellSingleQuote(token)}`);
+  } else {
+    parts.push(`--token "$${STUDIO_OS_API_TOKEN_ENV}"`);
+  }
+  const trimmedUrl = url?.trim().replace(/\/+$/, "");
+  if (trimmedUrl && trimmedUrl !== "https://studio-os.io") {
+    parts.push(`--url ${shellSingleQuote(trimmedUrl)}`);
+  }
+  if (client && client.trim()) {
+    parts.push(`--client ${shellSingleQuote(client.trim())}`);
+  }
+  return parts.join(" ");
 }
 
 export function formatJsonSnippet(value: unknown): string {

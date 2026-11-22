@@ -1,20 +1,27 @@
 /**
- * Three-way merge of canvas states at the level of canvas items.
+ * Three-way merge of canvas states: per canvas item, and inside each item
+ * node by node and property by property (`mergeDesignTrees` / `mergeNodeTrees`).
  *
  * `base` is the state last known to be in Convex, `local` is the editor's
  * state with unsaved edits, `remote` is the newer revision an agent wrote.
- * Items only the designer changed are kept, items only the agent changed are
- * taken, and when both changed the same item the agent's version wins and the
- * designer's version is reported as a conflict so it can be backed up.
+ * Changes only the designer made are kept, changes only the agent made are
+ * taken, and when both changed the same property differently the agent's value
+ * wins and the designer's version of the item is reported as a conflict so it
+ * can be backed up.
  *
  * Also holds the provider's remote-apply decisions (`syncedBaseFromRemote`,
- * `decideRemoteApply`) and the conflict backup format, so the proof can test them.
+ * `decideRemoteApply`), view-state preservation (`sanitizeSelection`,
+ * `keepLocalViewState`), pointer/typing gesture hold (`createGestureHold`),
+ * and the conflict backup format, so proofs can test them offline.
  *
- * Pure: no React, no DOM. `mergeCanvasStates` does not mutate its inputs.
+ * Pure: no React, no DOM. `mergeCanvasStates` and `mergeDesignTrees` do not
+ * mutate their inputs.
  */
 
 import { hashCanvasPersistState, stableSerialize } from "./canvas-content-hash";
 import { isValidRemoteCanvasState, normalizeRemoteCanvasState } from "./canvas-convex-sync";
+import { getNodeTree, withUpdatedTree } from "./canvas-item-conversion";
+import { findDesignNodeById, type DesignNode } from "./design-node";
 import { createEmptyCanvas, type CanvasItem, type UnifiedCanvasState } from "./unified-canvas-state";
 
 export type CanvasMergeConflict = {
@@ -22,6 +29,8 @@ export type CanvasMergeConflict = {
   kind: "both-edited" | "remote-deleted-local-edited";
   /** The designer's version of the item, kept so it can be backed up. */
   localItem: CanvasItem;
+  /** Set when the item was merged inside and this many of the designer's changes lost to the agent's. */
+  propertyConflicts?: number;
 };
 
 export type CanvasMergeResult = {
@@ -31,76 +40,576 @@ export type CanvasMergeResult = {
   localChangesKept: number;
 };
 
-/** Serialise an item for comparison. `compiledCode` is ignored, as in the persist hash. */
-function itemKey(item: CanvasItem | undefined): string {
-  if (item === undefined) return "undefined";
-  if (item.kind === "artboard" && "compiledCode" in item) {
-    const rest: Record<string, unknown> = { ...item };
-    delete rest.compiledCode;
-    return stableSerialize(rest);
+// ─── Node map & three-way design tree merge (Plan 021) ───────────────────────
+
+export type FlatNode = {
+  id: string;
+  parentId: string | null;
+  /** The node without `children`. */
+  fields: Record<string, unknown>;
+  childIds: string[];
+  /** Whether the node had a `children` array at all, so `[]` and "no key" both survive a round trip. */
+  hasChildrenKey: boolean;
+};
+
+export type NodeMap = { rootId: string; nodes: Map<string, FlatNode> };
+
+/** Flatten a tree into a map keyed by node id. Returns null when two nodes share an id. */
+export function flattenTree(root: DesignNode): NodeMap | null {
+  const nodes = new Map<string, FlatNode>();
+  let duplicate = false;
+  const visit = (node: DesignNode, parentId: string | null) => {
+    if (nodes.has(node.id)) {
+      duplicate = true;
+      return;
+    }
+    const { children, ...fields } = node;
+    nodes.set(node.id, {
+      id: node.id,
+      parentId,
+      fields: fields as Record<string, unknown>,
+      childIds: (children ?? []).map((child) => child.id),
+      hasChildrenKey: Array.isArray(children),
+    });
+    for (const child of children ?? []) visit(child, node.id);
+  };
+  visit(root, null);
+  return duplicate ? null : { rootId: root.id, nodes };
+}
+
+export type MergeCounters = { conflicts: number; localKept: number };
+
+const equal = (a: unknown, b: unknown) => a === b || stableSerialize(a) === stableSerialize(b);
+
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/**
+ * Three-way merge of one value. `depth` is how many object levels may be merged key by key
+ * before the value is treated as one unit. When both sides changed a unit differently, the
+ * remote (agent) value is kept and one conflict is counted.
+ */
+export function mergeValue(
+  base: unknown,
+  local: unknown,
+  remote: unknown,
+  depth: number,
+  counters: MergeCounters,
+): unknown {
+  if (equal(local, base)) return remote;
+  if (equal(remote, base)) {
+    counters.localKept += 1;
+    return local;
   }
-  return stableSerialize(item);
+  if (equal(local, remote)) return remote;
+  if (depth > 0 && isPlainObject(local) && isPlainObject(remote)) {
+    const baseObject = isPlainObject(base) ? base : {};
+    const out: Record<string, unknown> = {};
+    for (const key of new Set([...Object.keys(remote), ...Object.keys(local)])) {
+      const value = mergeValue(baseObject[key], local[key], remote[key], depth - 1, counters);
+      if (value !== undefined) out[key] = value;
+    }
+    return out;
+  }
+  counters.conflicts += 1;
+  return remote;
+}
+
+/** How deep each node field is merged key by key. Fields not listed are one unit. */
+const FIELD_MERGE_DEPTH: Record<string, number> = {
+  style: 1,
+  content: 1,
+  hidden: 1,
+  responsiveOverrides: 2,
+};
+
+function mergeFields(
+  base: Record<string, unknown>,
+  local: Record<string, unknown>,
+  remote: Record<string, unknown>,
+  counters: MergeCounters,
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const key of new Set([...Object.keys(remote), ...Object.keys(local)])) {
+    const value = mergeValue(base[key], local[key], remote[key], FIELD_MERGE_DEPTH[key] ?? 0, counters);
+    if (value !== undefined) out[key] = value;
+  }
+  return out;
+}
+
+export type NodeTreeMergeResult = { tree: DesignNode; conflicts: number; localKept: number };
+
+/**
+ * Three-way merge of one design tree by node id. Returns null when the trees cannot be merged
+ * node by node (duplicate ids, a different root, or a parent cycle). The caller then falls back
+ * to the whole-item rule.
+ */
+export function mergeNodeTrees(args: {
+  base: DesignNode;
+  local: DesignNode;
+  remote: DesignNode;
+}): NodeTreeMergeResult | null {
+  const B = flattenTree(args.base);
+  const L = flattenTree(args.local);
+  const R = flattenTree(args.remote);
+  if (!B || !L || !R) return null;
+  if (B.rootId !== L.rootId || L.rootId !== R.rootId) return null;
+  const rootId = R.rootId;
+  const counters: MergeCounters = { conflicts: 0, localKept: 0 };
+
+  const untouched = (side: NodeMap, id: string) => {
+    const node = side.nodes.get(id);
+    const base = B.nodes.get(id);
+    return (
+      !!node &&
+      !!base &&
+      node.parentId === base.parentId &&
+      equal(node.fields, base.fields) &&
+      equal(node.childIds, base.childIds)
+    );
+  };
+
+  // 1. Which nodes exist in the result.
+  const members = new Set<string>();
+  for (const id of R.nodes.keys()) {
+    if (L.nodes.has(id) || !B.nodes.has(id)) {
+      members.add(id); // on both sides, or added by the agent
+    } else if (untouched(R, id)) {
+      counters.localKept += 1; // the designer deleted it and the agent left it alone: it stays deleted
+    } else {
+      members.add(id); // the designer deleted it, the agent changed it: the agent's node stays
+      counters.conflicts += 1;
+    }
+  }
+  for (const id of L.nodes.keys()) {
+    if (R.nodes.has(id)) continue;
+    if (!B.nodes.has(id)) members.add(id); // added by the designer
+    else if (!untouched(L, id)) counters.conflicts += 1; // the agent deleted a node the designer changed
+  }
+
+  // 2. Each node's parent.
+  const parentOf = new Map<string, string | null>();
+  const parentFromLocal = new Set<string>();
+  for (const id of members) {
+    if (id === rootId) {
+      parentOf.set(id, null);
+      continue;
+    }
+    const local = L.nodes.get(id);
+    const remote = R.nodes.get(id);
+    const base = B.nodes.get(id);
+    if (local && remote) {
+      if (!base || local.parentId === base.parentId || local.parentId === remote.parentId) {
+        parentOf.set(id, remote.parentId);
+      } else if (remote.parentId === base.parentId) {
+        parentOf.set(id, local.parentId); // only the designer moved it
+        parentFromLocal.add(id);
+        counters.localKept += 1;
+      } else {
+        parentOf.set(id, remote.parentId); // both moved it to different places
+        counters.conflicts += 1;
+      }
+    } else if (remote) {
+      parentOf.set(id, remote.parentId);
+    } else {
+      parentOf.set(id, local!.parentId);
+      parentFromLocal.add(id);
+    }
+  }
+
+  // 3. Repair until every node's parent exists in the result.
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const id of [...members]) {
+      if (id === rootId || !members.has(id)) continue;
+      const parentId = parentOf.get(id) as string;
+      if (members.has(parentId)) continue;
+      const remote = R.nodes.get(id);
+      if (remote && parentFromLocal.has(id)) {
+        // The designer moved it under a node the agent removed: put it where the agent has it.
+        parentOf.set(id, remote.parentId);
+        parentFromLocal.delete(id);
+      } else if (remote) {
+        // The agent's node sits under a node the designer deleted: bring that node back.
+        members.add(parentId);
+        parentOf.set(parentId, R.nodes.get(parentId)!.parentId);
+      } else {
+        // The designer added it under a node the agent removed: it goes.
+        members.delete(id);
+        parentOf.delete(id);
+      }
+      counters.conflicts += 1;
+      changed = true;
+    }
+  }
+
+  // 4. A node the designer deleted came back because of the agent's work. Bring back the rest of
+  //    what the agent has under it too, so a deleted section does not return half empty. Nodes the
+  //    designer moved out of it before deleting it stay where the designer put them.
+  //    R.nodes is in parent-first order, so one pass is enough.
+  for (const [id, remote] of R.nodes) {
+    if (members.has(id) || L.nodes.has(id) || !B.nodes.has(id)) continue;
+    const parentId = remote.parentId;
+    if (parentId !== null && members.has(parentId) && !L.nodes.has(parentId)) {
+      members.add(id);
+      parentOf.set(id, parentId);
+    }
+  }
+
+  // 5. Every node must reach the root. A cycle means the two sides moved nodes into each other.
+  for (const id of members) {
+    let current = id;
+    let steps = 0;
+    while (current !== rootId) {
+      const next = parentOf.get(current);
+      if (next == null || ++steps > members.size) return null;
+      current = next;
+    }
+  }
+
+  // 6. Order of children under each parent.
+  const candidates = new Map<string, string[]>();
+  for (const id of members) {
+    const parentId = parentOf.get(id);
+    if (parentId == null) continue;
+    const list = candidates.get(parentId);
+    if (list) list.push(id);
+    else candidates.set(parentId, [id]);
+  }
+  const orderedChildren = new Map<string, string[]>();
+  for (const [parentId, list] of candidates) {
+    const wanted = new Set(list);
+    const baseOrder = B.nodes.get(parentId)?.childIds;
+    const localOrder = L.nodes.get(parentId)?.childIds;
+    const remoteOrder = R.nodes.get(parentId)?.childIds;
+    const remoteChanged = !!remoteOrder && !(baseOrder && equal(remoteOrder, baseOrder));
+    const localChanged = !!localOrder && !(baseOrder && equal(localOrder, baseOrder));
+    const useLocal = !!localOrder && !remoteChanged;
+    const primary = useLocal ? localOrder! : (remoteOrder ?? localOrder ?? []);
+    const out = primary.filter((id) => wanted.has(id));
+    const placed = new Set(out);
+    const insertFrom = (order: string[] | undefined) => {
+      if (!order) return;
+      order.forEach((id, index) => {
+        if (!wanted.has(id) || placed.has(id)) return;
+        let at = 0;
+        for (let i = index - 1; i >= 0; i--) {
+          const position = out.indexOf(order[i]!);
+          if (position >= 0) {
+            at = position + 1;
+            break;
+          }
+        }
+        out.splice(at, 0, id);
+        placed.add(id);
+      });
+    };
+    insertFrom(remoteOrder);
+    insertFrom(localOrder);
+    for (const id of [...list].sort()) {
+      if (!placed.has(id)) out.push(id);
+    }
+    if (useLocal && localChanged) counters.localKept += 1;
+    if (localChanged && remoteChanged) {
+      // Both sides changed this list. It is a conflict only when the designer had reordered children
+      // that were already there and that order was not kept. Adding or removing a child is not a reorder.
+      const inBase = new Set(baseOrder ?? []);
+      const inLocal = new Set(localOrder);
+      const shared = (order: string[]) =>
+        order.filter((id) => inBase.has(id) && inLocal.has(id) && placed.has(id) && parentOf.get(id) === parentId);
+      const designerReordered = !equal(shared(localOrder!), shared(baseOrder ?? []));
+      if (designerReordered && !equal(shared(out), shared(localOrder!))) counters.conflicts += 1;
+    }
+    orderedChildren.set(parentId, out);
+  }
+
+  // 7. Fields, then rebuild the tree.
+  const build = (id: string): DesignNode => {
+    const local = L.nodes.get(id);
+    const remote = R.nodes.get(id);
+    const base = B.nodes.get(id);
+    let fields: Record<string, unknown>;
+    if (local && remote && base) {
+      fields = mergeFields(base.fields, local.fields, remote.fields, counters);
+    } else if (local && remote) {
+      if (!equal(local.fields, remote.fields)) counters.conflicts += 1; // both added the same id
+      fields = remote.fields;
+    } else {
+      fields = (remote ?? local)!.fields;
+    }
+    const childIds = orderedChildren.get(id) ?? [];
+    const hasChildrenKey = childIds.length > 0 || (remote ?? local)!.hasChildrenKey;
+    const node = { ...fields, id } as unknown as DesignNode;
+    if (hasChildrenKey) node.children = childIds.map(build);
+    return node;
+  };
+
+  return { tree: build(rootId), conflicts: counters.conflicts, localKept: counters.localKept };
+}
+
+/** Alias exported for callers referencing design trees directly. */
+export const mergeDesignTrees = mergeNodeTrees;
+
+// ─── Item-level merge (Plan 021) ─────────────────────────────────────────────
+
+/** Item fields that belong to the design tree. They are merged node by node, not as item fields. */
+const TREE_OWNED_KEYS: Record<string, string[]> = {
+  artboard: ["pageTree", "compiledCode"],
+  frame: ["name", "style", "children", "isGroup", "responsiveOverrides", "hidden", "componentRef"],
+  text: ["name", "style", "content", "responsiveOverrides", "hidden"],
+};
+
+type Fields = Record<string, unknown>;
+
+function withoutCompiledCode(item: CanvasItem): unknown {
+  if (item.kind !== "artboard" || !("compiledCode" in item)) return item;
+  const copy: Record<string, unknown> = { ...item };
+  delete copy.compiledCode;
+  return copy;
+}
+
+function sameItem(a: CanvasItem, b: CanvasItem): boolean {
+  return a === b || stableSerialize(withoutCompiledCode(a)) === stableSerialize(withoutCompiledCode(b));
 }
 
 function sameValue(a: unknown, b: unknown): boolean {
   return stableSerialize(a) === stableSerialize(b);
 }
 
-function indexById(items: CanvasItem[]): Map<string, CanvasItem> {
-  const map = new Map<string, CanvasItem>();
-  for (const item of items) map.set(item.id, item);
-  return map;
+/**
+ * Merge two versions of one item that both changed since `base`. Fields of the item are merged
+ * one by one. The design tree is merged node by node. Returns null when that is not possible
+ * (the kind changed, a tree is in the legacy format, or the node merge gave up).
+ */
+export function mergeItemContents(
+  base: CanvasItem,
+  local: CanvasItem,
+  remote: CanvasItem,
+): { item: CanvasItem; conflicts: number } | null {
+  if (base.kind !== local.kind || local.kind !== remote.kind) return null;
+  const counters: MergeCounters = { conflicts: 0, localKept: 0 };
+  const treeKeys = TREE_OWNED_KEYS[remote.kind] ?? [];
+  const b = base as unknown as Fields;
+  const l = local as unknown as Fields;
+  const r = remote as unknown as Fields;
+  const shell: Fields = {};
+  for (const key of new Set([...Object.keys(r), ...Object.keys(l)])) {
+    if (treeKeys.includes(key)) {
+      if (r[key] !== undefined) shell[key] = r[key];
+      continue;
+    }
+    const value = mergeValue(b[key], l[key], r[key], 0, counters);
+    if (value !== undefined) shell[key] = value;
+  }
+  const shellItem = shell as unknown as CanvasItem;
+  if (treeKeys.length === 0) return { item: shellItem, conflicts: counters.conflicts };
+
+  const baseTree = getNodeTree(base);
+  const localTree = getNodeTree(local);
+  const remoteTree = getNodeTree(remote);
+  if (!baseTree || !localTree || !remoteTree) return null;
+  const merged = mergeNodeTrees({ base: baseTree, local: localTree, remote: remoteTree });
+  if (!merged) return null;
+  return { item: withUpdatedTree(shellItem, merged.tree), conflicts: counters.conflicts + merged.conflicts };
 }
 
-/** One row of the merge table for a single item id. */
-function decideItem(
-  id: string,
-  B: CanvasItem | undefined,
-  L: CanvasItem | undefined,
-  R: CanvasItem | undefined,
-): { decision: "remote" | "local" | "drop"; counted: boolean; conflict?: CanvasMergeConflict } {
-  const b = itemKey(B);
-  const l = itemKey(L);
-  const r = itemKey(R);
+export function mergeCanvasItems(args: {
+  base: CanvasItem[];
+  local: CanvasItem[];
+  remote: CanvasItem[];
+  /** "drop" is for undo snapshots (plan 022): an item the agent deleted stays deleted. Default "keep-local". */
+  whenRemoteDeletedLocalEdited?: "keep-local" | "drop";
+}): { items: CanvasItem[]; conflicts: CanvasMergeConflict[]; localChangesKept: number } {
+  const B = new Map(args.base.map((item) => [item.id, item]));
+  const L = new Map(args.local.map((item) => [item.id, item]));
+  const R = new Map(args.remote.map((item) => [item.id, item]));
+  const taken = new Map<string, CanvasItem>();
+  const conflicts: CanvasMergeConflict[] = [];
+  let localChangesKept = 0;
 
-  // Designer did not touch it: the agent's state wins (including deletion).
-  if (l === b) {
-    return { decision: R ? "remote" : "drop", counted: false };
-  }
-
-  if (B) {
-    if (L) {
-      if (r === b) return { decision: "local", counted: true };
-      if (!R) {
-        return {
-          decision: "local",
-          counted: true,
-          conflict: { itemId: id, kind: "remote-deleted-local-edited", localItem: L },
-        };
-      }
-      if (r === l) return { decision: "remote", counted: false };
-      return {
-        decision: "remote",
-        counted: false,
-        conflict: { itemId: id, kind: "both-edited", localItem: L },
-      };
+  for (const id of new Set([...R.keys(), ...L.keys()])) {
+    const b = B.get(id);
+    const l = L.get(id);
+    const r = R.get(id);
+    if (!l) {
+      if (!r) continue;
+      if (!b) taken.set(id, r); // the agent added it
+      else if (sameItem(r, b)) localChangesKept += 1; // the designer deleted it, the agent left it alone
+      else taken.set(id, r); // the designer deleted it, the agent changed it
+      continue;
     }
-    // Designer deleted it.
-    if (r === b) return { decision: "drop", counted: true };
-    // Agent edited it (keep the agent's version) or also deleted it (drop).
-    return { decision: R ? "remote" : "drop", counted: false };
+    if (b && sameItem(l, b)) {
+      if (r) taken.set(id, r); // only the agent may have changed it, or deleted it
+      continue;
+    }
+    if (!b) {
+      if (!r) {
+        taken.set(id, l); // the designer added it
+        localChangesKept += 1;
+      } else {
+        taken.set(id, r);
+        if (!sameItem(l, r)) conflicts.push({ itemId: id, kind: "both-edited", localItem: l });
+      }
+      continue;
+    }
+    // From here: the item is in base and the designer changed it.
+    if (!r) {
+      conflicts.push({ itemId: id, kind: "remote-deleted-local-edited", localItem: l });
+      if (args.whenRemoteDeletedLocalEdited !== "drop") {
+        taken.set(id, l);
+        localChangesKept += 1;
+      }
+      continue;
+    }
+    if (sameItem(r, b)) {
+      taken.set(id, l);
+      localChangesKept += 1;
+      continue;
+    }
+    if (sameItem(r, l)) {
+      taken.set(id, r);
+      continue;
+    }
+    // Both changed it, differently. Merge inside the item.
+    const merged = mergeItemContents(b, l, r);
+    if (!merged) {
+      taken.set(id, r);
+      conflicts.push({ itemId: id, kind: "both-edited", localItem: l });
+      continue;
+    }
+    taken.set(id, merged.item);
+    if (!sameItem(merged.item, r)) localChangesKept += 1;
+    if (merged.conflicts > 0) {
+      conflicts.push({ itemId: id, kind: "both-edited", localItem: l, propertyConflicts: merged.conflicts });
+    }
   }
 
-  // Not in base, present locally: the designer added it.
-  if (!L) return { decision: R ? "remote" : "drop", counted: false };
-  if (!R) return { decision: "local", counted: true };
-  if (r === l) return { decision: "remote", counted: false };
+  // Remote's order first, then what only the designer has, in the designer's order.
+  const items: CanvasItem[] = [];
+  for (const item of args.remote) {
+    const kept = taken.get(item.id);
+    if (kept) items.push(kept);
+  }
+  for (const item of args.local) {
+    if (!R.has(item.id) && taken.has(item.id)) items.push(taken.get(item.id)!);
+  }
+  return { items, conflicts, localChangesKept };
+}
+
+/** The sentence the toast shows after a merge that had conflicts. Empty when there were none. */
+export function describeMergeConflicts(conflicts: CanvasMergeConflict[], backedUp = true): string {
+  if (conflicts.length === 0) return "";
+  const backup = backedUp
+    ? "Your version is backed up in this browser."
+    : "Your version could not be backed up in this browser.";
+  if (conflicts.every((conflict) => typeof conflict.propertyConflicts === "number")) {
+    const total = conflicts.reduce((sum, conflict) => sum + (conflict.propertyConflicts ?? 0), 0);
+    return `Agent changes applied. ${total} of your changes ${total === 1 ? "was" : "were"} replaced by the agent's. ${backup}`;
+  }
+  const count = conflicts.length;
+  return `Agent changes applied. ${count} item${count === 1 ? "" : "s"} you were editing ${count === 1 ? "was" : "were"} also changed by the agent. ${backup}`;
+}
+
+// ─── View state & gesture hold (Plan 022) ────────────────────────────────────
+
+/** Drop selection that points at items or nodes that no longer exist. */
+export function sanitizeSelection(
+  selection: UnifiedCanvasState["selection"],
+  items: CanvasItem[],
+): UnifiedCanvasState["selection"] {
+  const byId = new Map(items.map((item) => [item.id, item]));
+  const activeItem = selection.activeItemId ? byId.get(selection.activeItemId) : undefined;
+  const lostActiveItem = selection.activeItemId !== null && !activeItem;
+  const tree = activeItem ? getNodeTree(activeItem) : null;
+  // A node inside a component instance has the id "<instance id>::<master node id>".
+  // Only the instance is in the stored tree, so look that up. With no tree to check, keep the id.
+  const nodeExists = (nodeId: string) =>
+    !tree || findDesignNodeById(tree, nodeId.split("::")[0] ?? nodeId) !== null;
+  const selectedNodeIds = lostActiveItem ? [] : (selection.selectedNodeIds ?? []).filter(nodeExists);
+  const primary = lostActiveItem ? null : selection.selectedNodeId;
   return {
-    decision: "remote",
-    counted: false,
-    conflict: { itemId: id, kind: "both-edited", localItem: L },
+    ...selection,
+    selectedItemIds: selection.selectedItemIds.filter((id) => byId.has(id)),
+    activeItemId: activeItem ? selection.activeItemId : null,
+    // When the primary node is gone and others survive, the first survivor becomes the primary,
+    // so the primary is always inside the list, as every reducer path keeps it.
+    selectedNodeId: primary !== null && !nodeExists(primary) ? (selectedNodeIds[0] ?? null) : primary,
+    selectedNodeIds,
   };
 }
+
+/** Put the designer's own view (camera, selection, prompt UI/generation status) onto a state from elsewhere. */
+export function keepLocalViewState(next: UnifiedCanvasState, local: UnifiedCanvasState): UnifiedCanvasState {
+  return {
+    ...next,
+    viewport: local.viewport,
+    selection: sanitizeSelection(local.selection, next.items),
+    prompt: {
+      ...next.prompt,
+      isOpen: local.prompt.isOpen,
+      splitRatio: local.prompt.splitRatio,
+      isGenerating: local.prompt.isGenerating,
+      agentSteps: local.prompt.agentSteps,
+      generationResult: local.prompt.generationResult,
+      liveSections: local.prompt.liveSections,
+    },
+  };
+}
+
+/**
+ * Tracks whether the designer is in the middle of a pointer gesture (a drag, a resize, a marquee)
+ * or inline text edit, so a remote change can wait until it ends. No DOM here: the provider feeds
+ * it window events.
+ */
+export function createGestureHold(options: { now: () => number; maxHoldMs?: number }) {
+  const maxHoldMs = options.maxHoldMs ?? 10_000;
+  let downAt: number | null = null;
+  let waiting = false;
+  return {
+    /** A pointer went down. */
+    press() {
+      downAt = options.now();
+    },
+    /** The pointer moved with a button still held. The gesture is alive, so the limit starts again. */
+    touch() {
+      if (downAt !== null) downAt = options.now();
+    },
+    /** True when a press was seen and no release yet. */
+    isDown() {
+      return downAt !== null;
+    },
+    /** True while a pointer is down and was pressed or moved within the limit. */
+    active() {
+      return downAt !== null && options.now() - downAt < maxHoldMs;
+    },
+    /** Remember that a remote change is waiting for the gesture or text edit to end. */
+    hold() {
+      waiting = true;
+    },
+    /** True when a remote change is queued waiting for the interaction to end. */
+    isWaiting() {
+      return waiting;
+    },
+    /** The pointer gesture ended. Returns true when a remote change was waiting. */
+    release() {
+      downAt = null;
+      const wasWaiting = waiting;
+      waiting = false;
+      return wasWaiting;
+    },
+    /** Consume the waiting flag (e.g. after inline text editing ends). Returns true if waiting. */
+    consumeWaiting() {
+      const wasWaiting = waiting;
+      waiting = false;
+      return wasWaiting;
+    },
+  };
+}
+
+export type GestureHold = ReturnType<typeof createGestureHold>;
+
+// ─── Full canvas state merge ─────────────────────────────────────────────────
 
 export function mergeCanvasStates(args: {
   base: UnifiedCanvasState;
@@ -109,45 +618,11 @@ export function mergeCanvasStates(args: {
 }): CanvasMergeResult {
   const { base, local, remote } = args;
 
-  const baseItems = indexById(base.items);
-  const localItems = indexById(local.items);
-  const remoteItems = indexById(remote.items);
-
-  const conflicts: CanvasMergeConflict[] = [];
-  let localChangesKept = 0;
-  const chosen = new Map<string, CanvasItem>();
-
-  const allIds: string[] = [];
-  const seen = new Set<string>();
-  for (const list of [remote.items, local.items, base.items]) {
-    for (const item of list) {
-      if (seen.has(item.id)) continue;
-      seen.add(item.id);
-      allIds.push(item.id);
-    }
-  }
-
-  for (const id of allIds) {
-    const L = localItems.get(id);
-    const R = remoteItems.get(id);
-    const outcome = decideItem(id, baseItems.get(id), L, R);
-    if (outcome.counted) localChangesKept += 1;
-    if (outcome.conflict) conflicts.push(outcome.conflict);
-    if (outcome.decision === "remote" && R) chosen.set(id, R);
-    else if (outcome.decision === "local" && L) chosen.set(id, L);
-  }
-
-  // Remote order first, then local-only items in local order.
-  const items: CanvasItem[] = [];
-  for (const item of remote.items) {
-    const picked = chosen.get(item.id);
-    if (picked) items.push(picked);
-  }
-  for (const item of local.items) {
-    if (remoteItems.has(item.id)) continue;
-    const picked = chosen.get(item.id);
-    if (picked) items.push(picked);
-  }
+  const { items, conflicts, localChangesKept } = mergeCanvasItems({
+    base: base.items,
+    local: local.items,
+    remote: remote.items,
+  });
 
   const pick = <T>(baseValue: T, localValue: T, remoteValue: T): T =>
     !sameValue(localValue, baseValue) && sameValue(remoteValue, baseValue)
@@ -161,17 +636,7 @@ export function mergeCanvasStates(args: {
     history: pick(base.prompt.history, local.prompt.history, remote.prompt.history),
   };
 
-  const mergedIds = new Set(items.map((item) => item.id));
-  const localSelection = local.selection;
-  const activeRemoved =
-    localSelection.activeItemId != null && !mergedIds.has(localSelection.activeItemId);
-  const selection: UnifiedCanvasState["selection"] = {
-    ...localSelection,
-    selectedItemIds: localSelection.selectedItemIds.filter((id) => mergedIds.has(id)),
-    activeItemId: activeRemoved ? null : localSelection.activeItemId,
-    selectedNodeId: activeRemoved ? null : localSelection.selectedNodeId,
-    selectedNodeIds: activeRemoved ? [] : localSelection.selectedNodeIds,
-  };
+  const selection = sanitizeSelection(local.selection, items);
 
   const state: UnifiedCanvasState = {
     ...remote,

@@ -90,7 +90,11 @@
     "proof:ir-v7-primitives": "npx tsx scripts/ir-v7-primitives-proof.ts",
     "proof:responsive-canvas": "npx tsx scripts/responsive-canvas-proof.ts",
     "proof:taste-check": "npx tsx scripts/taste-check-proof.ts",
-    "proof:canvas-changes": "npx tsx scripts/canvas-changes-proof.ts"
+    "proof:canvas-changes": "npx tsx scripts/canvas-changes-proof.ts",
+    "proof:agent-authored-design": "npx tsx scripts/agent-authored-design-proof.ts",
+    "proof:agent-render": "npx tsx scripts/agent-render-proof.ts",
+    "proof:agent-selection-presence": "npx tsx scripts/agent-selection-presence-proof.ts",
+    "proof:studio-connect": "npx tsx scripts/studio-connect-proof.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.78.0",

@@ -1,0 +1,14 @@
+{
+  "name": "studio-os",
+  "version": "0.1.0",
+  "description": "Connect Gemini CLI to the live Studio OS design canvas MCP. Read taste briefs, author IR v7 screens, inspect renders, check taste, and pull canvas edits into code.",
+  "mcpServers": {
+    "studio-os": {
+      "httpUrl": "https://studio-os.io/api/mcp",
+      "headers": {
+        "Authorization": "Bearer ${STUDIO_OS_API_TOKEN}"
+      }
+    }
+  },
+  "contextFileName": "GEMINI.md"
+}

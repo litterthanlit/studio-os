@@ -178,6 +178,22 @@ STUDIO_OS_DISABLE_SCREENSHOT=true npm run proof:taste-check # CI mode: runs all 
 - **Part A (no browser, runs in CI):** verifies target derivation, all four dimension rules and exact shares, chroma-aware palette fix colors, `@font-face` load failures, section padding and shape/shadow rules, verdict and structure composition, issue ordering and 25-issue cap, artboard `patch_node` fixes, no-grade invariants, determinism, and `compared` diffs.
 - **Part B (headless Chromium):** verifies the in-page DOM/style collector (including `oklch()`/`color-mix()`, backdrops, nested sections, broken `@font-face`, responsive overflow, and selector uniqueness), refusals (empty script-only pages, Tailwind CDN, meta refresh, invalid/missing selectors), end-to-end fix loops for HTML and DesignNode artboards, editorial card-grid structure checks, determinism, per-check timing (< 10 s), and `lockDownPage` prerender blocking.
 
+## Agent co-editing, render & Studio Connect proofs
+
+| Command | Covers |
+|---|---|
+| `npm run proof:agent-authored-design` | Compiled agent design brief (`POST /api/agent/design-brief`, `get_design_brief`), agent-authored DesignNode submission (`POST /api/agent/submit-design`, `submit_design`), validation/sanitization, and MCP HTTP Accept normalization. |
+| `npm run proof:agent-render` | Locked-down artboard/node PNG rendering (`POST /api/agent/render`, `get_render`), `canvasUrl` deep links, native MCP image output, and `STUDIO_OS_DISABLE_SCREENSHOT=true` fallback. |
+| `npm run proof:agent-selection-presence` | Two-way live presence & selection (`POST /api/agent/presence`, `get_selection`, `select_on_canvas`), `canvasPresence` TTLs, zero revision bump on `canvasDocuments`, and editor presence wiring. |
+| `npm run proof:studio-connect` | Universal Studio OS Connect CLI (`packages/connect`), Gemini CLI extension (`extensions/gemini`), and multi-ecosystem MCP config snippets (isolated temp dirs + ephemeral loopback mock server). |
+
+```bash
+npm run proof:agent-authored-design
+npm run proof:agent-render                                  # skips Chromium check when STUDIO_OS_DISABLE_SCREENSHOT=true
+npm run proof:agent-selection-presence
+npm run proof:studio-connect
+```
+
 ## CI
 
 `.github/workflows/ci.yml` runs on every pull request and on pushes to `main`:

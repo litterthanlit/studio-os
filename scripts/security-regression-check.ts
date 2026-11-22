@@ -159,6 +159,10 @@ const checks: Array<[string, () => void]> = [
         "runs/[id]",
         "import-html",
         "check-taste",
+        "design-brief",
+        "submit-design",
+        "render",
+        "presence",
       ];
       for (const route of routes) {
         assert.match(source(`app/api/agent/${route}/route.ts`), /subjectKey:\s*agentRateLimitSubject\(/, route);
@@ -168,12 +172,32 @@ const checks: Array<[string, () => void]> = [
   [
     "agent project routes reuse the earlier auth result",
     () => {
-      for (const route of ["canvas", "generate-screen", "generate-screen-set", "review-implementation", "screen-design", "import-html", "check-taste"]) {
+      for (const route of [
+        "canvas",
+        "generate-screen",
+        "generate-screen-set",
+        "review-implementation",
+        "screen-design",
+        "import-html",
+        "check-taste",
+        "design-brief",
+        "submit-design",
+        "render",
+        "presence",
+      ]) {
         assert.match(
           source(`app/api/agent/${route}/route.ts`),
           /authorizeAgentProjectAccess\(req, projectId, preAuth\)/,
           route,
         );
+      }
+    },
+  ],
+  [
+    "agent submit-design and render routes sanitize tree styles",
+    () => {
+      for (const route of ["submit-design", "render"]) {
+        assert.match(source(`app/api/agent/${route}/route.ts`), /sanitizeTreeStyles\(/, route);
       }
     },
   ],

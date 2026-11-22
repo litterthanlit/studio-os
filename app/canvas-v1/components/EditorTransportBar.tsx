@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * EditorTransportBar — floating bottom toolbar for canvas tools.
+ * EditorTransportBar — quiet floating bottom dock for canvas tools, undo/redo, and Direction (K).
  */
 
 import * as React from "react";
@@ -10,98 +10,137 @@ import {
   Hand,
   Frame,
   Type,
+  Undo2,
+  Redo2,
   Sparkles,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
-const TOOL_GROUPS: Array<
-  Array<{
-    id: string;
-    label: string;
-    shortcut: string;
-    icon: React.ComponentType<{ size?: number; strokeWidth?: number }>;
-  }>
-> = [
-  [
-    { id: "select", label: "Cursor", shortcut: "V", icon: MousePointer2 },
-    { id: "hand", label: "Hand", shortcut: "H", icon: Hand },
-  ],
-  [
-    { id: "frame", label: "Frame", shortcut: "F", icon: Frame },
-    { id: "text", label: "Text", shortcut: "T", icon: Type },
-  ],
-  [{ id: "prompt", label: "Direction", shortcut: "K", icon: Sparkles }],
+type CanvasToolDef = {
+  id: string;
+  label: string;
+  shortcut: string;
+  icon: React.ComponentType<{ size?: number; strokeWidth?: number }>;
+};
+
+const CANVAS_TOOLS: CanvasToolDef[] = [
+  { id: "select", label: "Select", shortcut: "V", icon: MousePointer2 },
+  { id: "hand", label: "Hand", shortcut: "H", icon: Hand },
+  { id: "frame", label: "Frame", shortcut: "F", icon: Frame },
+  { id: "text", label: "Text", shortcut: "T", icon: Type },
 ];
 
 type EditorTransportBarProps = {
   activeTool: string;
   onToolChange: (tool: string) => void;
+  canUndo: boolean;
+  canRedo: boolean;
+  onUndo: () => void;
+  onRedo: () => void;
+  promptOpen: boolean;
+  onTogglePrompt: () => void;
 };
 
 export function EditorTransportBar({
   activeTool,
   onToolChange,
+  canUndo,
+  canRedo,
+  onUndo,
+  onRedo,
+  promptOpen,
+  onTogglePrompt,
 }: EditorTransportBarProps) {
   return (
     <div
-      className="absolute bottom-5 left-1/2 z-30 flex -translate-x-1/2 items-center gap-1 rounded-[6px] border-[0.5px] border-border-subtle bg-card-bg px-2 py-1.5 shadow-sm 2xl:bottom-7 2xl:px-2.5 2xl:py-2"
-      style={{ fontFamily: "'IBM Plex Mono', monospace" }}
+      className="absolute bottom-4 left-1/2 z-30 flex -translate-x-1/2 items-center gap-0.5 rounded-[6px] border border-[var(--border-subtle)] bg-[var(--card-bg)] px-1.5 py-1 shadow-sm"
+      role="toolbar"
+      aria-label="Canvas tools"
     >
-      <div
-        className="flex flex-row items-center gap-1"
-        role="toolbar"
-        aria-label="Canvas tools"
-      >
-        {TOOL_GROUPS.map((group, groupIndex) => (
-          <React.Fragment key={group.map((tool) => tool.id).join("-")}>
-            {groupIndex > 0 && (
-              <div
-                className="mx-1 h-5 w-px shrink-0 bg-border-subtle 2xl:mx-1.5"
-                aria-hidden="true"
-              />
-            )}
-            {group.map((tool) => (
-              <TransportToolButton
-                key={tool.id}
-                tool={tool}
-                isActive={activeTool === tool.id}
-                onClick={() => onToolChange(tool.id)}
-              />
-            ))}
-          </React.Fragment>
-        ))}
+      {/* Core canvas tools */}
+      <div className="flex flex-row items-center gap-0.5">
+        {CANVAS_TOOLS.map((tool) => {
+          const Icon = tool.icon;
+          const isActive = activeTool === tool.id;
+          return (
+            <button
+              key={tool.id}
+              type="button"
+              aria-pressed={isActive}
+              aria-label={`${tool.label} (${tool.shortcut})`}
+              title={`${tool.label} (${tool.shortcut})`}
+              onClick={() => onToolChange(tool.id)}
+              className={cn(
+                "flex size-7 cursor-pointer items-center justify-center rounded-[4px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D1E4FC]/40",
+                isActive
+                  ? "bg-[var(--accent-subtle)] text-[var(--accent)]"
+                  : "text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+              )}
+            >
+              <Icon size={16} strokeWidth={1.5} />
+            </button>
+          );
+        })}
       </div>
+
+      <div className="mx-1 h-4 w-px shrink-0 bg-[var(--border-subtle)]" aria-hidden="true" />
+
+      {/* Undo / Redo */}
+      <div className="flex flex-row items-center gap-0.5">
+        <button
+          type="button"
+          onClick={onUndo}
+          disabled={!canUndo}
+          title="Undo (⌘Z)"
+          aria-label="Undo (⌘Z)"
+          className={cn(
+            "flex size-7 items-center justify-center rounded-[4px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D1E4FC]/40",
+            canUndo
+              ? "cursor-pointer text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+              : "cursor-not-allowed text-[var(--text-muted)] opacity-45"
+          )}
+        >
+          <Undo2 size={16} strokeWidth={1.5} />
+        </button>
+        <button
+          type="button"
+          onClick={onRedo}
+          disabled={!canRedo}
+          title="Redo (⌘⇧Z)"
+          aria-label="Redo (⌘⇧Z)"
+          className={cn(
+            "flex size-7 items-center justify-center rounded-[4px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D1E4FC]/40",
+            canRedo
+              ? "cursor-pointer text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+              : "cursor-not-allowed text-[var(--text-muted)] opacity-45"
+          )}
+        >
+          <Redo2 size={16} strokeWidth={1.5} />
+        </button>
+      </div>
+
+      <div className="mx-1 h-4 w-px shrink-0 bg-[var(--border-subtle)]" aria-hidden="true" />
+
+      {/* Direction / Prompt Drawer toggle (K) */}
+      <button
+        type="button"
+        aria-pressed={promptOpen}
+        aria-label="Direction (K)"
+        title="Toggle Direction & Taste Prompt (K)"
+        onClick={onTogglePrompt}
+        className={cn(
+          "flex h-7 cursor-pointer items-center gap-1.5 rounded-[4px] px-2 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D1E4FC]/40",
+          promptOpen
+            ? "bg-[#EDF1FE] text-[#4B57DB] dark:bg-[#4B57DB]/20 dark:text-[#A8B4FC]"
+            : "text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+        )}
+      >
+        <Sparkles size={14} strokeWidth={1.5} className="shrink-0" />
+        <span>Direction</span>
+        <kbd className="rounded-[2px] border border-[var(--border-subtle)] bg-[var(--surface)] px-1 font-mono text-[9px] text-[var(--text-muted)]">
+          K
+        </kbd>
+      </button>
     </div>
-  );
-}
-
-function TransportToolButton({
-  tool,
-  isActive,
-  onClick,
-}: {
-  tool: (typeof TOOL_GROUPS)[number][number];
-  isActive: boolean;
-  onClick: () => void;
-}) {
-  const Icon = tool.icon;
-  const title = tool.shortcut ? `${tool.label} (${tool.shortcut})` : tool.label;
-
-  return (
-    <button
-      type="button"
-      aria-pressed={isActive}
-      aria-label={tool.label}
-      className={cn(
-        "flex size-9 items-center justify-center rounded-[4px] transition-colors 2xl:size-10",
-        isActive
-          ? "bg-accent-subtle text-accent"
-          : "text-text-secondary hover:bg-surface-hover hover:text-text-primary"
-      )}
-      title={title}
-      onClick={onClick}
-    >
-      <Icon size={18} strokeWidth={1.5} />
-    </button>
   );
 }

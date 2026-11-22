@@ -35,16 +35,20 @@ import { CanvasArrow } from "./CanvasArrow";
 import { CanvasFrame } from "./CanvasFrame";
 import { CanvasText } from "./CanvasText";
 import { InspectorPanelV3 } from "./InspectorPanelV3";
+import type { InspectorTabId } from "./inspector/InspectorTabs";
 import { EditorLeftPanel, type EditorLeftTabId } from "./EditorLeftPanel";
 import { EditorTransportBar } from "./EditorTransportBar";
+import { EditorSynthesisStrip } from "./EditorSynthesisStrip";
+import { PromptComposerV2 } from "./PromptComposerV2";
 import { useEditorTheme } from "../hooks/useEditorTheme";
 import { EditorContextStrip } from "./EditorContextStrip";
 import { EditorShortcutsModal } from "./EditorShortcutsModal";
-import { BREAKPOINT_WIDTHS } from "@/lib/canvas/compose";
+import { BREAKPOINT_WIDTHS, findNodeById, isDesignNodeTree, type PageNode } from "@/lib/canvas/compose";
 import { exitAnyActiveTextEditing } from "./ComposeDocumentView";
 import { useReferenceExtractor } from "../hooks/useReferenceExtractor";
 import { useCanvasKeyboard, type ClipboardEntry } from "../hooks/useCanvasKeyboard";
 import { AnimatePresence } from "framer-motion";
+import { Plug, Sparkles, X } from "lucide-react";
 import { SectionLibraryPanel } from "./SectionLibraryPanel";
 import { ComponentGalleryPanel } from "./ComponentGalleryPanel";
 import {
@@ -53,7 +57,6 @@ import {
 } from "@/app/canvas-v1/canvas-selection-tokens";
 import { MiniRail } from "./MiniRail";
 import { WelcomeOverlay, useWelcomeOverlay } from "./WelcomeOverlay";
-import { isDesignNodeTree } from "@/lib/canvas/compose";
 import {
   parseDesignNodesFromClipboard,
   cloneNodesForPaste,
@@ -61,11 +64,12 @@ import {
 } from "@/lib/canvas/design-clipboard";
 import { computeDesignPasteTarget } from "@/lib/canvas/design-paste-target";
 import { findDesignNodeById, type DesignNode } from "@/lib/canvas/design-node";
-import { getNodeTree } from "@/lib/canvas/canvas-item-conversion";
+import { canvasItemToDesignNode, getNodeTree } from "@/lib/canvas/canvas-item-conversion";
 import { MasterEditOverlay } from "./MasterEditOverlay";
 import { AgentSelectionOverlay } from "./AgentSelectionOverlay";
 import { CanvasAssetUploadContext, useCanvasAssetUpload } from "@/lib/canvas/use-canvas-asset-upload";
 import { useDataUrlAssetMigration, withAssetIdentity } from "@/lib/canvas/use-data-url-asset-migration";
+import type { HandlePosition } from "../hooks/useResize";
 
 function uid(prefix: string): string {
   return `${prefix}-${Math.random().toString(36).slice(2, 10)}`;
@@ -120,7 +124,7 @@ export function UnifiedCanvasView({
   initialFocusItemId,
   initialFocusNodeId,
 }: UnifiedCanvasViewProps) {
-  const { state, dispatch, agentPresence } = useCanvas();
+  const { state, dispatch, canUndo, canRedo, agentPresence } = useCanvas();
   const imageUploader = useCanvasAssetUpload(projectId);
   // Existing data-URL images move to file storage in the background once signed in.
   useDataUrlAssetMigration({ items: state.items, uploader: imageUploader, dispatch });
@@ -136,11 +140,14 @@ export function UnifiedCanvasView({
   const { effectiveTheme, preference, cyclePreference } = useEditorTheme();
   const [shortcutsOpen, setShortcutsOpen] = React.useState(false);
 
-  // Panel visibility state
+  // Panel visibility & tab state
   const [showLayers, setShowLayers] = React.useState(true);
   const [leftPanelTab, setLeftPanelTab] = React.useState<EditorLeftTabId>("layers");
+  const [promptDrawerOpen, setPromptDrawerOpen] = React.useState(false);
   const [promptVarySignal, setPromptVarySignal] = React.useState(0);
   const [showInspector, setShowInspector] = React.useState(true);
+  const [inspectorTab, setInspectorTab] = React.useState<InspectorTabId>("design");
+  const [shareScrollSignal, setShareScrollSignal] = React.useState(0);
   const [showComponentGallery, setShowComponentGallery] = React.useState(false);
   const [activeTool, setActiveTool] = React.useState("select");
   const [sectionLibraryInsertIndex, setSectionLibraryInsertIndex] =
@@ -191,15 +198,37 @@ export function UnifiedCanvasView({
     if (activeTool === "marquee") setActiveTool("select");
   }, [activeTool]);
 
-  const openPromptWithInspector = React.useCallback(() => {
-    setShowLayers(true);
-    setLeftPanelTab("prompt");
-    setActiveTool("prompt");
-  }, []);
-
   const handleOpenSectionLibrary = React.useCallback((insertAtIndex: number) => {
     setSectionLibraryInsertIndex(insertAtIndex);
   }, []);
+
+  const handleOpenComponentGallery = React.useCallback(() => {
+    setShowComponentGallery(true);
+  }, []);
+
+  const handleOpenAgentTab = React.useCallback(() => {
+    setShowInspector(true);
+    setInspectorTab("agent");
+  }, []);
+
+  const handleOpenExportTab = React.useCallback(() => {
+    setShowInspector(true);
+    setInspectorTab("export");
+  }, []);
+
+  const handleOpenShare = React.useCallback(() => {
+    setShowInspector(true);
+    setInspectorTab("export");
+    setShareScrollSignal((n) => n + 1);
+  }, []);
+
+  const handleUndo = React.useCallback(() => {
+    dispatch({ type: "UNDO" });
+  }, [dispatch]);
+
+  const handleRedo = React.useCallback(() => {
+    dispatch({ type: "REDO" });
+  }, [dispatch]);
 
   // Discrete zoom flag — enables CSS transition during step/zoom-to-fit/zoom-to-selection actions
   const [isDiscreteZoom, setIsDiscreteZoom] = React.useState(false);
@@ -215,22 +244,52 @@ export function UnifiedCanvasView({
   const promptTextareaRef = React.useRef<HTMLTextAreaElement>(null);
   const promptRetryRef = React.useRef<(() => void) | null>(null);
 
-  // Focus prompt: ensure inspector is visible, focus textarea
-  const handleFocusPrompt = React.useCallback(() => {
-    setShowLayers(true);
-    setLeftPanelTab("prompt");
-    setActiveTool("prompt");
+  const openPromptDrawer = React.useCallback(() => {
+    setPromptDrawerOpen(true);
     setTimeout(() => promptTextareaRef.current?.focus(), 0);
   }, []);
 
+  const togglePromptDrawer = React.useCallback(() => {
+    setPromptDrawerOpen((prev) => {
+      const next = !prev;
+      if (next) {
+        setTimeout(() => promptTextareaRef.current?.focus(), 0);
+      }
+      return next;
+    });
+  }, []);
+
+  const handleToolChange = React.useCallback(
+    (tool: string) => {
+      if (tool === "prompt") {
+        togglePromptDrawer();
+        return;
+      }
+      setActiveTool(tool);
+    },
+    [togglePromptDrawer]
+  );
+
+  // Close floating Direction drawer on Escape (including when focused inside prompt textarea)
+  React.useEffect(() => {
+    if (!promptDrawerOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      setPromptDrawerOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [promptDrawerOpen]);
+
   const handleRetryGeneration = React.useCallback(() => {
+    setPromptDrawerOpen(true);
     promptRetryRef.current?.();
   }, []);
 
   const focusPromptWithPrefill = React.useCallback((prefill: string) => {
-    setShowLayers(true);
-    setLeftPanelTab("prompt");
-    setActiveTool("prompt");
+    setPromptDrawerOpen(true);
     dispatch({ type: "SET_PROMPT", value: prefill });
     setTimeout(() => {
       const textarea = promptTextareaRef.current;
@@ -245,22 +304,39 @@ export function UnifiedCanvasView({
     setPromptVarySignal((v) => v + 1);
   }, []);
 
-  const handleLeftTabChange = React.useCallback(
-    (tab: EditorLeftTabId) => {
-      setLeftPanelTab(tab);
-      if (tab !== "prompt" && activeTool === "prompt") {
-        setActiveTool("select");
-      }
-    },
-    [activeTool]
-  );
+  const promptSelectedNode: DesignNode | PageNode | null = React.useMemo(() => {
+    const selectedIds = state.selection.selectedItemIds ?? [];
+    const selected = items.filter((item) => selectedIds.includes(item.id));
+    const single = selected.length === 1 ? selected[0] : null;
 
-  React.useEffect(() => {
-    if (activeTool === "prompt") {
-      setShowLayers(true);
-      setLeftPanelTab("prompt");
+    let artboard: ArtboardItem | null = null;
+    if (single?.kind === "artboard") {
+      artboard = single as ArtboardItem;
+    } else if (single?.kind === "frame" || single?.kind === "text") {
+      const item = single as FrameItem | TextItem;
+      artboard = {
+        id: item.id,
+        kind: "artboard" as const,
+        x: item.x,
+        y: item.y,
+        width: item.width,
+        height: item.height,
+        zIndex: item.zIndex,
+        locked: item.locked,
+        siteId: item.id,
+        breakpoint: "desktop" as const,
+        name: item.name,
+        pageTree: canvasItemToDesignNode(item),
+        compiledCode: null,
+      } as ArtboardItem;
     }
-  }, [activeTool]);
+
+    if (!artboard || !state.selection.selectedNodeId) return null;
+    if (isDesignNodeTree(artboard.pageTree)) {
+      return findDesignNodeById(artboard.pageTree as unknown as DesignNode, state.selection.selectedNodeId);
+    }
+    return findNodeById(artboard.pageTree as PageNode, state.selection.selectedNodeId);
+  }, [items, state.selection.selectedItemIds, state.selection.selectedNodeId]);
 
   // Stable refs so zoom keyboard shortcuts can call implementations defined after containerRef
   const zoomToFitRef = React.useRef<(() => void) | null>(null);
@@ -277,8 +353,8 @@ export function UnifiedCanvasView({
     dispatch,
     onToggleLayers: () => setShowLayers((v) => !v),
     onToggleInspector: () => setShowInspector((v) => !v),
-    onFocusPrompt: handleFocusPrompt,
-    onSetActiveTool: setActiveTool,
+    onFocusPrompt: openPromptDrawer,
+    onSetActiveTool: handleToolChange,
     zoomToFit: zoomToFitStable,
     zoomToSelection: zoomToSelectionStable,
     clipboard,
@@ -413,6 +489,38 @@ export function UnifiedCanvasView({
       setResizingId(null);
     },
   });
+
+  // Stable callback refs so React.memo canvas items do not re-render on pan/zoom/drag ticks
+  const dragPointerDownRef = React.useRef(dragHandlers.onPointerDown);
+  const resizePointerDownRef = React.useRef(resizeHandlers.onHandlePointerDown);
+  React.useEffect(() => {
+    dragPointerDownRef.current = dragHandlers.onPointerDown;
+  }, [dragHandlers.onPointerDown]);
+  React.useEffect(() => {
+    resizePointerDownRef.current = resizeHandlers.onHandlePointerDown;
+  }, [resizeHandlers.onHandlePointerDown]);
+
+  const handleItemPointerDown = React.useCallback(
+    (e: React.PointerEvent, itemId: string, itemX: number, itemY: number) => {
+      dragPointerDownRef.current(e, itemId, itemX, itemY);
+    },
+    []
+  );
+
+  const handleResizePointerDown = React.useCallback(
+    (
+      e: React.PointerEvent,
+      itemId: string,
+      handle: HandlePosition,
+      itemX: number,
+      itemY: number,
+      itemW: number,
+      itemH: number
+    ) => {
+      resizePointerDownRef.current(e, itemId, handle, itemX, itemY, itemW, itemH);
+    },
+    []
+  );
 
   // ── Canvas gestures (pan/zoom) ─────────────────────────────────────
 
@@ -651,6 +759,36 @@ export function UnifiedCanvasView({
     zoomToFitRef.current = zoomToFit;
     zoomToSelectionRef.current = zoomToSelection;
   }, [zoomToFit, zoomToSelection]);
+
+  const handleResetZoom = React.useCallback(() => {
+    const hasFitTargets = items.some(
+      (i) => i.kind === "artboard" || i.kind === "frame" || i.kind === "text"
+    );
+    if (Math.abs(viewport.zoom - 1) < 0.02 && hasFitTargets) {
+      zoomToFit();
+      return;
+    }
+
+    const container = containerRef.current;
+    if (!container || items.length === 0) {
+      triggerDiscreteZoom();
+      dispatch({ type: "SET_VIEWPORT", pan: { x: 0, y: 0 }, zoom: 1 });
+      return;
+    }
+
+    const centerX = container.clientWidth / 2;
+    const centerY = container.clientHeight / 2;
+    const zoomRatio = 1 / viewport.zoom;
+    triggerDiscreteZoom();
+    dispatch({
+      type: "SET_VIEWPORT",
+      pan: {
+        x: centerX - (centerX - viewport.pan.x) * zoomRatio,
+        y: centerY - (centerY - viewport.pan.y) * zoomRatio,
+      },
+      zoom: 1,
+    });
+  }, [items, viewport.zoom, viewport.pan.x, viewport.pan.y, zoomToFit, containerRef, triggerDiscreteZoom, dispatch]);
 
   // Deep-link focus (?item=&node=): once items load and contain initialFocusItemId,
   // select that item (and node if present in its tree) once per mount, then smoothly fit it in view.
@@ -975,7 +1113,7 @@ export function UnifiedCanvasView({
       data-editor-theme={effectiveTheme}
     >
       <EditorShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
-      {/* Top tool rail (panel toggles + nav) */}
+      {/* Top bar: slim 40px quiet Linear/Vercel chrome */}
       <MiniRail
         projectId={projectId}
         layersVisible={showLayers}
@@ -984,6 +1122,12 @@ export function UnifiedCanvasView({
         onToggleInspector={() => setShowInspector((v) => !v)}
         componentGalleryVisible={showComponentGallery}
         onToggleComponentGallery={() => setShowComponentGallery((v) => !v)}
+        zoom={viewport.zoom}
+        onResetZoom={handleResetZoom}
+        agentPresence={agentPresence}
+        onOpenAgentTab={handleOpenAgentTab}
+        onOpenShare={handleOpenShare}
+        onOpenExport={handleOpenExportTab}
         editorThemePreference={preference}
         onCycleEditorTheme={cyclePreference}
         onOpenShortcuts={() => setShortcutsOpen(true)}
@@ -995,20 +1139,18 @@ export function UnifiedCanvasView({
           <EditorLeftPanel
             projectId={projectId}
             activeTab={leftPanelTab}
-            onTabChange={handleLeftTabChange}
-            promptTextareaRef={promptTextareaRef}
-            promptVarySignal={promptVarySignal}
-            promptRetryRef={promptRetryRef}
-            onRefineWithTastePrefill={focusPromptWithPrefill}
+            onTabChange={setLeftPanelTab}
           />
         )}
 
+      {/* Canvas region (surface + floating chrome overlays) */}
+      <div className="relative flex h-full min-h-0 min-w-0 flex-1 overflow-hidden">
       {/* Canvas surface */}
       <div
         ref={containerRef}
         className={cn(
           "editor-canvas-surface editor-shell-canvas relative h-full min-h-0 min-w-0 flex-1 overflow-hidden bg-canvas-workspace",
-          isDragOver && "ring-1 ring-inset ring-[rgba(59,130,246,0.45)] ring-dashed"
+          isDragOver && "ring-1 ring-inset ring-[rgba(75,87,219,0.45)] ring-dashed"
         )}
       style={{
         backgroundColor: "var(--canvas-color, var(--canvas-workspace))",
@@ -1040,19 +1182,35 @@ export function UnifiedCanvasView({
         breakpointLabel={contextBreakpointLabel}
       />
 
-      {/* Empty canvas state */}
+      {/* Quiet empty canvas onboarding cue */}
       {items.length === 0 && (
-        <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
-          {/* Muted slat-logo placeholder */}
-          <svg width="48" height="48" viewBox="0 0 48 48" fill="none" className="opacity-20 mb-4">
-            <rect x="4" y="8" width="4" height="32" rx="2" fill="#A0A0A0" />
-            <rect x="12" y="4" width="4" height="40" rx="2" fill="#A0A0A0" />
-            <rect x="20" y="6" width="4" height="36" rx="2" fill="#A0A0A0" />
-            <rect x="28" y="4" width="4" height="40" rx="2" fill="#A0A0A0" />
-            <rect x="36" y="8" width="4" height="32" rx="2" fill="#A0A0A0" />
-          </svg>
-          <p className="text-[14px] font-medium text-text">Drop references to teach Studio OS your taste</p>
-          <p className="mt-1 text-[12px] text-text-muted">Then generate from the Direction panel (left) — synthesis uses your references and taste.</p>
+        <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-6">
+          <div className="pointer-events-auto flex max-w-[360px] flex-col items-center text-center">
+            <p className="text-[13px] font-medium text-[var(--text-primary)]">
+              Drop references or connect a coding agent
+            </p>
+            <p className="mt-1 text-[11px] leading-relaxed text-[var(--text-muted)]">
+              Paste or drop images to anchor taste, press <kbd className="rounded-[2px] border border-[var(--border-subtle)] bg-[var(--card-bg)] px-1 font-mono text-[10px]">K</kbd> for Direction, or connect via MCP.
+            </p>
+            <div className="mt-3.5 flex items-center gap-2">
+              <button
+                type="button"
+                onClick={openPromptDrawer}
+                className="flex h-7 cursor-pointer items-center gap-1.5 rounded-[4px] bg-[var(--accent)] px-2.5 text-[11px] font-medium text-white transition-colors hover:bg-[var(--accent-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D1E4FC]/40"
+              >
+                <Sparkles size={13} strokeWidth={1.5} />
+                <span>Direction</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleOpenAgentTab}
+                className="flex h-7 cursor-pointer items-center gap-1.5 rounded-[4px] border border-[var(--border-subtle)] bg-[var(--card-bg)] px-2.5 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D1E4FC]/40"
+              >
+                <Plug size={13} strokeWidth={1.5} />
+                <span>Connect agent</span>
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
@@ -1068,25 +1226,9 @@ export function UnifiedCanvasView({
         }}
         data-canvas-surface="true"
       >
-        {/* Non-interactive system-board cues — behind canvas items */}
-        <div className="pointer-events-none absolute left-0 top-0 z-0 select-none" aria-hidden>
-          <p
-            className="font-serif text-[clamp(2.5rem,4vw,3.75rem)] font-normal leading-[1.05] tracking-tight text-[#1A1A1A]/[0.07]"
-            style={{ transform: "translate(-40px, -20px)" }}
-          >
-            System canvas
-          </p>
-          <div
-            className="absolute rounded-[6px] border-[0.5px] border-[#2563FF]/22 bg-[#EDE9E2]/85 px-3 py-2"
-            style={{ transform: "translate(420px, 48px)", width: 200 }}
-          >
-            <p className="font-mono text-[8px] uppercase tracking-[0.14em] text-[#6B6B6B]/80">Synthesis</p>
-            <p className="mt-1 font-serif text-[15px] text-[#1A1A1A]/35">Refs → taste → layout</p>
-          </div>
-        </div>
         {moodboardBounds && (
           <div
-            className="pointer-events-none absolute select-none rounded-[6px] border border-[#E5E5E0] bg-white/55"
+            className="pointer-events-none absolute select-none rounded-[6px] border border-[var(--border-subtle)] bg-[var(--card-bg)]/55"
             style={{
               left: moodboardBounds.x,
               top: moodboardBounds.y,
@@ -1096,8 +1238,8 @@ export function UnifiedCanvasView({
             }}
             aria-hidden
           >
-            <div className="flex h-[38px] items-center border-b border-[#EFEFEC] px-3">
-              <span className="font-mono text-[10px] uppercase tracking-[1px] text-[#8A8A8A]">
+            <div className="flex h-[36px] items-center border-b border-[var(--border-subtle)] px-3">
+              <span className="font-mono text-[10px] uppercase tracking-[1px] text-[var(--section-label)]">
                 Moodboard
               </span>
             </div>
@@ -1114,8 +1256,8 @@ export function UnifiedCanvasView({
                   isResizing={resizingId === item.id}
                   isAnalyzing={isAnalyzing(item.id)}
                   xray={xray}
-                  onPointerDown={dragHandlers.onPointerDown}
-                  onResizeHandlePointerDown={resizeHandlers.onHandlePointerDown}
+                  onPointerDown={handleItemPointerDown}
+                  onResizeHandlePointerDown={handleResizePointerDown}
                 />
               );
             case "artboard":
@@ -1131,9 +1273,9 @@ export function UnifiedCanvasView({
                   agentSteps={state.prompt.agentSteps}
                   generationResult={state.prompt.generationResult}
                   onOpenSectionLibrary={handleOpenSectionLibrary}
-                  onOpenComponentGallery={() => setShowComponentGallery(true)}
+                  onOpenComponentGallery={handleOpenComponentGallery}
                   onFocusPromptWithPrefill={focusPromptWithPrefill}
-                  onPointerDown={dragHandlers.onPointerDown}
+                  onPointerDown={handleItemPointerDown}
                   onRetry={handleRetryGeneration}
                 />
               );
@@ -1143,7 +1285,7 @@ export function UnifiedCanvasView({
                   key={item.id}
                   item={item}
                   isDragging={draggingId === item.id}
-                  onPointerDown={dragHandlers.onPointerDown}
+                  onPointerDown={handleItemPointerDown}
                 />
               );
             case "code":
@@ -1152,7 +1294,7 @@ export function UnifiedCanvasView({
                   key={item.id}
                   item={item}
                   isDragging={draggingId === item.id}
-                  onPointerDown={dragHandlers.onPointerDown}
+                  onPointerDown={handleItemPointerDown}
                 />
               );
             case "arrow":
@@ -1161,7 +1303,7 @@ export function UnifiedCanvasView({
                   key={item.id}
                   item={item}
                   isDragging={draggingId === item.id}
-                  onPointerDown={dragHandlers.onPointerDown}
+                  onPointerDown={handleItemPointerDown}
                 />
               );
             case "frame":
@@ -1171,7 +1313,7 @@ export function UnifiedCanvasView({
                   item={item as FrameItem}
                   zoom={viewport.zoom}
                   isDragging={draggingId === item.id}
-                  onPointerDown={dragHandlers.onPointerDown}
+                  onPointerDown={handleItemPointerDown}
                 />
               );
             case "text":
@@ -1181,7 +1323,7 @@ export function UnifiedCanvasView({
                   item={item as TextItem}
                   zoom={viewport.zoom}
                   isDragging={draggingId === item.id}
-                  onPointerDown={dragHandlers.onPointerDown}
+                  onPointerDown={handleItemPointerDown}
                 />
               );
             default:
@@ -1229,7 +1371,7 @@ export function UnifiedCanvasView({
         {/* Drag selection rectangle */}
         {dragSelection && (
           <div
-            className="absolute border border-[rgba(59,130,246,0.42)] bg-[rgba(59,130,246,0.05)] pointer-events-none"
+            className="pointer-events-none absolute border border-[rgba(75,87,219,0.42)] bg-[rgba(75,87,219,0.05)]"
             style={{
               left: Math.min(dragSelection.startX, dragSelection.currentX),
               top: Math.min(dragSelection.startY, dragSelection.currentY),
@@ -1278,6 +1420,7 @@ export function UnifiedCanvasView({
         viewport={viewport}
         items={items}
       />
+      </div>
 
       {/* Section library panel */}
       <AnimatePresence>
@@ -1296,15 +1439,72 @@ export function UnifiedCanvasView({
         onClose={() => setShowComponentGallery(false)}
       />
 
+      {/* Floating bottom Direction / Prompt drawer (K) — kept mounted so runs & retry survive toggle */}
+      <div
+        role="dialog"
+        aria-label="Direction & Taste Prompt"
+        aria-hidden={!promptDrawerOpen}
+        className={cn(
+          "absolute bottom-[60px] left-1/2 z-30 flex max-h-[min(68vh,560px)] w-[min(460px,calc(100%-24px))] -translate-x-1/2 flex-col overflow-hidden rounded-[6px] border border-[var(--border-subtle)] bg-[var(--card-bg)] shadow-sm",
+          !promptDrawerOpen && "hidden"
+        )}
+      >
+        <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--topbar-bg)] px-3">
+          <div className="flex items-center gap-2">
+            <Sparkles size={13} strokeWidth={1.5} className="text-[var(--accent)]" />
+            <span className="font-mono text-[10px] uppercase tracking-[1px] text-[var(--section-label)]">
+              Direction
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <kbd className="rounded-[2px] border border-[var(--border-subtle)] bg-[var(--surface)] px-1 font-mono text-[9px] text-[var(--text-muted)]">
+              Esc
+            </kbd>
+            <button
+              type="button"
+              onClick={() => setPromptDrawerOpen(false)}
+              title="Close Direction (Esc)"
+              aria-label="Close Direction"
+              className="flex size-6 cursor-pointer items-center justify-center rounded-[4px] text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D1E4FC]/40"
+            >
+              <X size={14} strokeWidth={1.5} />
+            </button>
+          </div>
+        </div>
+        <EditorSynthesisStrip
+          projectId={projectId}
+          onRefineWithTaste={focusPromptWithPrefill}
+        />
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          <PromptComposerV2
+            textareaRef={promptTextareaRef}
+            selectedNode={promptSelectedNode}
+            projectId={projectId}
+            varySignal={promptVarySignal}
+            retryRef={promptRetryRef}
+          />
+        </div>
+      </div>
+
       <EditorTransportBar
         activeTool={activeTool}
-        onToolChange={setActiveTool}
+        onToolChange={handleToolChange}
+        canUndo={canUndo}
+        canRedo={canRedo}
+        onUndo={handleUndo}
+        onRedo={handleRedo}
+        promptOpen={promptDrawerOpen}
+        onTogglePrompt={togglePromptDrawer}
       />
       </div>
         {showInspector && (
           <InspectorPanelV3
             projectId={projectId}
-            onOpenGenerate={openPromptWithInspector}
+            activeTab={inspectorTab}
+            onTabChange={setInspectorTab}
+            agentActive={Boolean(agentPresence)}
+            shareScrollSignal={shareScrollSignal}
+            onOpenGenerate={openPromptDrawer}
             onBumpPromptVary={bumpPromptVary}
           />
         )}

@@ -94,7 +94,8 @@
     "proof:agent-authored-design": "npx tsx scripts/agent-authored-design-proof.ts",
     "proof:agent-render": "npx tsx scripts/agent-render-proof.ts",
     "proof:agent-selection-presence": "npx tsx scripts/agent-selection-presence-proof.ts",
-    "proof:studio-connect": "npx tsx scripts/studio-connect-proof.ts"
+    "proof:studio-connect": "npx tsx scripts/studio-connect-proof.ts",
+    "proof:canvas-interaction-fixes": "npx tsx scripts/canvas-interaction-fixes-proof.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.78.0",

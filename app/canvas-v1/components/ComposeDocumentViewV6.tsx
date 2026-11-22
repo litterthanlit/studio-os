@@ -333,12 +333,17 @@ function TextContent({ node, isEditing, isSelected = false, onStartEdit, onCommi
   const textRef = React.useRef<HTMLDivElement>(null);
   const originalTextRef = React.useRef<string>("");
   const discardedRef = React.useRef(false);
+  const onCommitEditRef = React.useRef(onCommitEdit);
+  const onDiscardEditRef = React.useRef(onDiscardEdit);
+  onCommitEditRef.current = onCommitEdit;
+  onDiscardEditRef.current = onDiscardEdit;
   const content = node.content;
   const [isHovered, setIsHovered] = React.useState(false);
   const clickCountRef = React.useRef(0);
   const clickTimeoutRef = React.useRef<NodeJS.Timeout | null>(null);
 
-  // Enter edit mode
+  // Enter edit mode (U-08: depend ONLY on `isEditing` so unrelated renders
+  // never re-initialize contentEditable or collapse cursor/selection mid-edit).
   React.useEffect(() => {
     if (!isEditing || !textRef.current) return;
     const el = textRef.current;
@@ -363,7 +368,7 @@ function TextContent({ node, isEditing, isSelected = false, onStartEdit, onCommi
       const newText = el.textContent || "";
       el.contentEditable = "false";
       el.removeAttribute("data-v6-text-editing");
-      onCommitEdit(newText);
+      onCommitEditRef.current(newText);
     };
 
     const shouldDiscardEmptyNewText = () => {
@@ -371,46 +376,48 @@ function TextContent({ node, isEditing, isSelected = false, onStartEdit, onCommi
       const newTrim = (el.textContent || "").trim();
       const startedEmpty =
         origTrim === "" || origTrim === LEGACY_TEXT_PLACEHOLDER;
-      return Boolean(onDiscardEdit) && startedEmpty && newTrim === "";
+      return Boolean(onDiscardEditRef.current) && startedEmpty && newTrim === "";
     };
 
     const handleBlur = () => {
       if (discardedRef.current) return;
-      if (shouldDiscardEmptyNewText() && onDiscardEdit) {
+      if (shouldDiscardEmptyNewText() && onDiscardEditRef.current) {
         discardedRef.current = true;
         el.contentEditable = "false";
         el.removeAttribute("data-v6-text-editing");
         el.removeEventListener("keydown", handleKeyDown);
         el.removeEventListener("blur", handleBlur);
-        onDiscardEdit();
+        onDiscardEditRef.current();
         return;
       }
       commit();
     };
 
     const handleKeyDown = (e: KeyboardEvent) => {
+      // U-08: Do not commit or cancel while IME composition (CJK/accents) is active.
+      if (e.isComposing || e.keyCode === 229) return;
       if (e.key === "Enter" && !e.shiftKey) {
         e.preventDefault();
-        if (shouldDiscardEmptyNewText() && onDiscardEdit) {
+        if (shouldDiscardEmptyNewText() && onDiscardEditRef.current) {
           discardedRef.current = true;
           el.contentEditable = "false";
           el.removeAttribute("data-v6-text-editing");
           el.removeEventListener("keydown", handleKeyDown);
           el.removeEventListener("blur", handleBlur);
-          onDiscardEdit();
+          onDiscardEditRef.current();
           return;
         }
         commit();
       }
       if (e.key === "Escape") {
         e.preventDefault();
-        if (shouldDiscardEmptyNewText() && onDiscardEdit) {
+        if (shouldDiscardEmptyNewText() && onDiscardEditRef.current) {
           discardedRef.current = true;
           el.contentEditable = "false";
           el.removeAttribute("data-v6-text-editing");
           el.removeEventListener("keydown", handleKeyDown);
           el.removeEventListener("blur", handleBlur);
-          onDiscardEdit();
+          onDiscardEditRef.current();
           return;
         }
         el.textContent = originalTextRef.current;
@@ -434,8 +441,10 @@ function TextContent({ node, isEditing, isSelected = false, onStartEdit, onCommi
     return () => {
       el.removeEventListener("keydown", handleKeyDown);
       el.removeEventListener("blur", handleBlur);
+      el.contentEditable = "false";
+      el.removeAttribute("data-v6-text-editing");
     };
-  }, [isEditing, onCommitEdit, onDiscardEdit]);
+  }, [isEditing]);
 
   // Triple-click handler
   const handleClick = React.useCallback((e: React.MouseEvent) => {

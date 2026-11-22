@@ -11,9 +11,20 @@ type CanvasArrowProps = {
   onPointerDown?: (e: React.PointerEvent, itemId: string, x: number, y: number) => void;
 };
 
-export function CanvasArrow({ item, isDragging, onPointerDown }: CanvasArrowProps) {
+export const CanvasArrow = React.memo(function CanvasArrow({ item, isDragging, onPointerDown }: CanvasArrowProps) {
   const { state, dispatch } = useCanvas();
   const isSelected = state.selection.selectedItemIds.includes(item.id);
+
+  const wrapperStyle = React.useMemo<React.CSSProperties>(
+    () => ({
+      left: item.x,
+      top: item.y,
+      width: item.width,
+      height: item.height,
+      zIndex: item.zIndex,
+    }),
+    [item.x, item.y, item.width, item.height, item.zIndex]
+  );
 
   return (
     <svg
@@ -23,13 +34,7 @@ export function CanvasArrow({ item, isDragging, onPointerDown }: CanvasArrowProp
         isSelected && "outline outline-1 outline-[#4B57DB]",
         isDragging && "drop-shadow-md"
       )}
-      style={{
-        left: item.x,
-        top: item.y,
-        width: item.width,
-        height: item.height,
-        zIndex: item.zIndex,
-      }}
+      style={wrapperStyle}
       viewBox={`0 0 ${item.width} ${item.height}`}
       onPointerDown={(e) => onPointerDown?.(e, item.id, item.x, item.y)}
       onClick={(e) => {
@@ -67,4 +72,4 @@ export function CanvasArrow({ item, isDragging, onPointerDown }: CanvasArrowProp
       </defs>
     </svg>
   );
-}
+});

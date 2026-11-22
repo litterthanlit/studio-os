@@ -539,8 +539,9 @@ export function PromptComposerV2({
 
   // ── Generation pipeline ────────────────────────────────────────────
 
-  const handleGenerate = React.useCallback(async () => {
-    if (!prompt.value.trim()) {
+  const handleGenerate = React.useCallback(async (promptOverride?: string) => {
+    const effectivePrompt = (typeof promptOverride === "string" ? promptOverride : prompt.value).trim();
+    if (!effectivePrompt) {
       setError("Add a prompt before generating.");
       return;
     }
@@ -589,7 +590,7 @@ export function PromptComposerV2({
 
         const context = buildSectionContext(tree.children, selectedSection.id);
         const tokens = projectId ? (getProjectState(projectId).canvas?.designTokens ?? {}) as DesignSystemTokens : ({} as DesignSystemTokens);
-        const rawPrompt = prompt.value.trim();
+        const rawPrompt = effectivePrompt;
         const mode = SECTION_REGEN_MODES.find((option) => option.prompt === rawPrompt);
         const intent = mode?.intent ?? "more-like-this";
         if (item.kind === "artboard") {
@@ -657,7 +658,7 @@ export function PromptComposerV2({
     // Snapshot pre-edit state for preview/reject flow
     dispatch({
       type: "START_AI_PREVIEW",
-      prompt: prompt.value.trim(),
+      prompt: effectivePrompt,
       nodeId: selection.selectedNodeId || "",
     });
 
@@ -678,9 +679,9 @@ export function PromptComposerV2({
       const replaced = regenerationTarget(items);
       const started = await startEngineRun({
         projectId: engineProjectId,
-        prompt: prompt.value.trim(),
+        prompt: effectivePrompt,
         siteType: prompt.siteType,
-        siteName: prompt.value.trim().slice(0, 50),
+        siteName: effectivePrompt.slice(0, 50),
         fidelityMode,
         references: engineReferences,
         ...(Object.keys(briefAnswers).length > 0 ? { answers: briefAnswers } : {}),
@@ -779,11 +780,11 @@ export function PromptComposerV2({
         const promptEntry: PromptRun = {
           id: uid("run"),
           createdAt: new Date().toISOString(),
-          prompt: prompt.value.trim(),
+          prompt: effectivePrompt,
           siteType: prompt.siteType,
           referenceItemIds: referenceItems.map((ref) => ref.id),
           siteId,
-          label: `${variants.length} screens — ${prompt.value.trim().slice(0, 30)}`,
+          label: `${variants.length} screens — ${effectivePrompt.slice(0, 30)}`,
           artboards: snapshotArtboards(artboards),
           ...(payload.brief ? { brief: payload.brief } : {}),
         };
@@ -832,13 +833,13 @@ export function PromptComposerV2({
       const promptEntry: PromptRun = {
         id: uid("run"),
         createdAt: new Date().toISOString(),
-        prompt: prompt.value.trim(),
+        prompt: effectivePrompt,
         siteType: prompt.siteType,
         referenceItemIds: referenceItems.map((ref) => ref.id),
         siteId,
-        label: prompt.value.trim().length > 40
-          ? prompt.value.trim().slice(0, 40) + "..."
-          : prompt.value.trim(),
+        label: effectivePrompt.length > 40
+          ? effectivePrompt.slice(0, 40) + "..."
+          : effectivePrompt,
         artboards: snapshotArtboards(artboards),
         ...(payload.brief ? { brief: payload.brief } : {}),
       };
@@ -907,7 +908,7 @@ export function PromptComposerV2({
 
   // Expose handleGenerate to parent via ref for retry wiring
   React.useEffect(() => {
-    if (retryRef) retryRef.current = handleGenerate;
+    if (retryRef) retryRef.current = () => { void handleGenerate(); };
     return () => { if (retryRef) retryRef.current = null; };
   }, [retryRef, handleGenerate]);
 
@@ -941,31 +942,31 @@ export function PromptComposerV2({
     [tasteProfile, projectId, persistDesignState],
   );
 
-  // Restyle: regenerate with the knob delta — the selected section when there
-  // is one (section-level prompt), otherwise the page from its last prompt.
-  const pendingRestyleRef = React.useRef(false);
+  // Restyle (B-18): regenerate with a dedicated restyle instruction derived from
+  // the slider delta and last run — NEVER reading, mutating, or appending onto
+  // whatever draft text is currently in the prompt textarea.
   const handleRestyle = React.useCallback(
     (delta: string) => {
-      const lastPrompt = prompt.history[prompt.history.length - 1]?.label ?? "";
-      const base = selectedSection ? "" : prompt.value.trim() || lastPrompt || "Restyle the current design";
-      const next = selectedSection ? `Restyle this section: ${delta}` : `${base} — restyle: ${delta}`;
+      const lastRun = prompt.history[prompt.history.length - 1];
+      const basePrompt = (lastRun?.prompt || lastRun?.label || "")
+        .split(" — restyle:")[0]
+        .trim();
+      const restylePrompt = selectedSection
+        ? `Restyle this section: ${delta}`
+        : basePrompt
+          ? `${basePrompt} — restyle: ${delta}`
+          : `Restyle the current design: ${delta}`;
       // Write the slider values now so the run reads them from design memory.
       if (sliderSaveTimer.current) {
         clearTimeout(sliderSaveTimer.current);
         sliderSaveTimer.current = null;
         if (projectId && tasteProfile) persistDesignState({ tasteProfile });
       }
-      pendingRestyleRef.current = true;
       skipTasteCheckRef.current = true;
-      dispatch({ type: "SET_PROMPT", value: next });
+      void handleGenerate(restylePrompt);
     },
-    [dispatch, prompt.history, prompt.value, selectedSection, projectId, tasteProfile, persistDesignState],
+    [prompt.history, selectedSection, projectId, tasteProfile, persistDesignState, handleGenerate],
   );
-  React.useEffect(() => {
-    if (!pendingRestyleRef.current) return;
-    pendingRestyleRef.current = false;
-    handleGenerate();
-  }, [prompt.value, handleGenerate]);
   const pendingAnswerRef = React.useRef(false);
   const handleBriefAnswer = React.useCallback((questionId: string, option: string) => {
     pendingAnswerRef.current = true;
@@ -976,14 +977,14 @@ export function PromptComposerV2({
     if (!pendingAnswerRef.current) return;
     pendingAnswerRef.current = false;
     if (!prompt.value.trim()) {
-      const lastPrompt = prompt.history[prompt.history.length - 1]?.label;
+      const lastRun = prompt.history[prompt.history.length - 1];
+      const lastPrompt = lastRun?.prompt || lastRun?.label;
       if (lastPrompt) {
-        pendingRestyleRef.current = true;
-        dispatch({ type: "SET_PROMPT", value: lastPrompt });
+        void handleGenerate(lastPrompt);
         return;
       }
     }
-    handleGenerate();
+    void handleGenerate();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once per answer
   }, [briefAnswers]);
   const intentCard = React.useMemo(() => {
@@ -1235,7 +1236,9 @@ export function PromptComposerV2({
             className="w-full border border-[#E5E5E0] rounded-[4px] bg-white px-3 py-2 pr-9 text-[13px] resize-none outline-none transition-colors focus:border-[#D1E4FC] focus:ring-2 focus:ring-[#D1E4FC]/40 disabled:cursor-wait disabled:opacity-60 dark:bg-[#2A2A2A] dark:border-[#333333] dark:text-[#FFFFFF]"
           />
           <GenerateButtonWithHint
-            onClick={handleGenerate}
+            onClick={() => {
+              void handleGenerate();
+            }}
             disabled={isGenerating || !prompt.value.trim()}
           />
         </div>

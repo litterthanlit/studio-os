@@ -1,31 +1,23 @@
 "use client";
 
 /**
- * V3 Inspector Panel — tabbed right rail (Inspector | Notes | Export).
+ * V3 Inspector Panel — tight 3-tab right rail (Design | Agent | Export).
  */
 
 import * as React from "react";
 import { AnimatePresence } from "framer-motion";
 import {
-  AlignCenter,
-  AlignJustify,
-  AlignLeft,
-  AlignRight,
   ArrowRight,
   BarChart3,
   Code,
-  FileText,
   Frame,
   ImageIcon,
-  Images,
-  MessageSquareText,
   Minus,
   MousePointer2,
   RectangleHorizontal,
   Sparkles,
   SlidersHorizontal,
   StickyNote,
-  SwatchBook,
   Type,
 } from "lucide-react";
 import { useCanvas } from "@/lib/canvas/canvas-context";
@@ -64,7 +56,7 @@ import type { PageNode } from "@/lib/canvas/compose";
 // ─── Shared classes ──────────────────────────────────────────────────────────
 
 const ghostBtnCls =
-  "border border-[var(--border-primary)] rounded-[4px] px-3 py-2 text-[12px] text-[var(--text-secondary)] hover:border-[var(--border-hover)] hover:text-[var(--accent)] transition-colors";
+  "cursor-pointer border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] rounded-[4px] px-2.5 py-1.5 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--inspector-surface-hover)] hover:text-[var(--text-primary)] transition-colors";
 
 type SummaryIcon = React.ComponentType<{
   size?: number;
@@ -120,19 +112,21 @@ function InspectorSelectionSummary({
   onRefineWithTaste,
 }: InspectorSelectionSummaryProps) {
   return (
-    <div className="shrink-0 border-b border-[var(--inspector-border)] bg-[var(--inspector-bg)] px-4 py-3.5">
-      <div className="mb-3 text-[12px] font-semibold tracking-normal text-[var(--text-primary)]">
-        {sectionTitle}
-      </div>
-      <div className="flex items-start gap-3">
-        <div className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] text-[var(--accent)]">
-          <Icon size={15} strokeWidth={1.5} />
+    <div className="shrink-0 border-b border-[var(--inspector-border)] bg-[var(--inspector-bg)] px-3 py-2.5">
+      <div className="flex items-center gap-2">
+        <div className="flex size-6 shrink-0 items-center justify-center rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] text-[var(--accent)]">
+          <Icon size={13} strokeWidth={1.5} />
         </div>
         <div className="min-w-0 flex-1">
-          <div className="truncate text-[12px] font-medium text-[var(--text-primary)]">
-            {title}
+          <div className="flex items-baseline justify-between gap-2">
+            <span className="truncate text-[12px] font-medium text-[var(--text-primary)]">
+              {title}
+            </span>
+            <span className="shrink-0 font-mono text-[9px] uppercase tracking-[0.08em] text-[var(--section-label)]">
+              {sectionTitle}
+            </span>
           </div>
-          <div className="mt-1 text-pretty text-[11px] leading-snug text-[var(--text-muted)]">
+          <div className="truncate text-[10px] leading-snug text-[var(--text-muted)]">
             {meta}
           </div>
         </div>
@@ -142,176 +136,15 @@ function InspectorSelectionSummary({
         <button
           type="button"
           onClick={onRefineWithTaste}
-          className="mt-3 flex h-8 w-full items-center justify-between rounded-[4px] border border-[var(--accent)]/35 bg-[var(--accent-subtle)] px-3 text-[11px] font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent-light)]"
+          className="mt-2 flex h-7 w-full cursor-pointer items-center justify-between rounded-[4px] border border-[var(--accent)]/35 bg-[var(--accent-subtle)] px-2.5 text-[11px] font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent-light)]"
         >
-          <span className="flex items-center gap-2">
-            <Sparkles size={14} strokeWidth={1.5} />
+          <span className="flex items-center gap-1.5">
+            <Sparkles size={13} strokeWidth={1.5} />
             Refine with taste
           </span>
-          <ArrowRight size={14} strokeWidth={1.5} />
+          <ArrowRight size={13} strokeWidth={1.5} />
         </button>
       )}
-    </div>
-  );
-}
-
-function InspectorControlStrip() {
-  const controls = [
-    { label: "Align left", icon: AlignLeft },
-    { label: "Align center", icon: AlignCenter },
-    { label: "Align right", icon: AlignRight },
-    { label: "Distribute", icon: AlignJustify },
-    { label: "Tune", icon: SlidersHorizontal },
-    { label: "Metrics", icon: BarChart3 },
-  ];
-
-  return (
-    <div className="grid h-10 shrink-0 grid-cols-6 border-b border-[var(--inspector-border)] bg-[var(--inspector-bg)] px-4 py-2">
-      {controls.map(({ label, icon: Icon }) => (
-        <button
-          key={label}
-          type="button"
-          title={label}
-          className="flex h-7 items-center justify-center rounded-[4px] text-[var(--text-muted)] transition-colors hover:bg-[var(--inspector-surface-hover)] hover:text-[var(--text-primary)]"
-        >
-          <Icon size={14} strokeWidth={1.8} />
-        </button>
-      ))}
-    </div>
-  );
-}
-
-function HandoffReadinessPanel({
-  artboardCount,
-  referenceCount,
-  hasTokens,
-}: {
-  artboardCount: number;
-  referenceCount: number;
-  hasTokens: boolean;
-}) {
-  const rows = [
-    {
-      label: "Specs",
-      value: artboardCount > 0 ? "Complete" : "Missing",
-      ready: artboardCount > 0,
-      icon: FileText,
-    },
-    {
-      label: "Tokens",
-      value: hasTokens ? "Synced" : "Pending",
-      ready: hasTokens,
-      icon: SwatchBook,
-    },
-    {
-      label: "Assets",
-      value: referenceCount > 0 ? "Ready" : "Add refs",
-      ready: referenceCount > 0,
-      icon: Images,
-    },
-  ];
-
-  return (
-    <div className="border-t border-[var(--inspector-border)] px-4 py-4">
-      <div className="mb-3 text-[11px] font-semibold tracking-normal text-[var(--text-muted)]">
-        Handoff readiness
-      </div>
-      <div className="space-y-2">
-        {rows.map((row) => {
-          const Icon = row.icon;
-          return (
-            <div key={row.label} className="flex items-center justify-between gap-3 text-[11px]">
-              <span className="flex min-w-0 items-center gap-2.5 text-[var(--text-secondary)]">
-                <span
-                  className={
-                    row.ready
-                      ? "flex size-6 shrink-0 items-center justify-center rounded-[4px] bg-[var(--accent-subtle)] text-[var(--accent)]"
-                      : "flex size-6 shrink-0 items-center justify-center rounded-[4px] bg-[var(--inspector-control-bg)] text-[var(--text-muted)]"
-                  }
-                >
-                  <Icon size={13} strokeWidth={1.5} />
-                </span>
-                {row.label}
-              </span>
-              <span className={row.ready ? "text-[var(--text-primary)]" : "text-[var(--text-muted)]"}>
-                {row.value}
-              </span>
-            </div>
-          );
-        })}
-      </div>
-      <button
-        type="button"
-        className="mt-3.5 h-8 w-full rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] text-[11px] font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--inspector-surface-hover)]"
-      >
-        Open handoff spec
-      </button>
-    </div>
-  );
-}
-
-function InspectorNotesPanel({
-  selectionTitle,
-  selectionMeta,
-}: {
-  selectionTitle: string;
-  selectionMeta: string;
-}) {
-  const [draft, setDraft] = React.useState("");
-  const notes = [
-    {
-      id: "spacing",
-      author: "Alex R.",
-      body: "Consider refining token naming for spacing scale before handoff.",
-      time: "Today, 9:15 AM",
-    },
-    {
-      id: "taste",
-      author: "Studio OS",
-      body: "Taste alignment is strong. Typography and layout tokens are ready to consolidate.",
-      time: "System note",
-    },
-  ];
-
-  return (
-    <div className="px-4 py-4">
-      <div className="mb-3 flex items-center gap-2 text-[11px] font-semibold tracking-normal text-[var(--text-muted)]">
-        <MessageSquareText size={14} strokeWidth={1.5} />
-        Context notes
-      </div>
-      <div className="mb-3 rounded-[4px] border border-[var(--inspector-border)] bg-[var(--inspector-surface)] px-3 py-2.5">
-        <div className="text-[12px] font-medium text-[var(--text-primary)]">{selectionTitle}</div>
-        <div className="mt-1 text-[11px] leading-snug text-[var(--text-muted)]">{selectionMeta}</div>
-      </div>
-
-      <div className="space-y-2">
-        {notes.map((note) => (
-          <div
-            key={note.id}
-            className="rounded-[4px] border border-[var(--inspector-border)] bg-[var(--inspector-bg)] px-3 py-2.5"
-          >
-            <div className="mb-1 flex items-center justify-between gap-2">
-              <span className="text-[11px] font-medium text-[var(--text-primary)]">{note.author}</span>
-              <span className="text-[10px] text-[var(--text-muted)]">{note.time}</span>
-            </div>
-            <p className="text-[11px] leading-relaxed text-[var(--text-secondary)]">{note.body}</p>
-          </div>
-        ))}
-      </div>
-
-      <textarea
-        value={draft}
-        onChange={(e) => setDraft(e.target.value)}
-        placeholder="Add selection note..."
-        className="mt-3 min-h-[72px] w-full resize-none rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] px-3 py-2.5 text-[11px] text-[var(--inspector-control-text)] outline-none placeholder:text-[var(--text-placeholder)] focus:border-[var(--accent)]"
-      />
-      <button
-        type="button"
-        className="mt-2 h-8 w-full rounded-[4px] bg-[var(--accent)] text-[11px] font-medium text-white transition-colors hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:opacity-50"
-        disabled={!draft.trim()}
-      >
-        Add note
-      </button>
     </div>
   );
 }
@@ -370,7 +203,7 @@ function dedupeDocumentColors(colors: string[]): string[] {
 
 function EmptySelection({ projectId }: { projectId?: string }) {
   const { state, dispatch } = useCanvas();
-  const [projectName, setProjectName] = React.useState("Project");
+  const [projectName, setProjectName] = React.useState("Untitled");
   const refCount = state.items.filter((i) => i.kind === "reference").length;
   const artboardCount = state.items.filter((i) => i.kind === "artboard").length;
   const noteCount = state.items.filter((i) => i.kind === "note").length;
@@ -378,20 +211,20 @@ function EmptySelection({ projectId }: { projectId?: string }) {
   const zoom = Math.round(state.viewport.zoom * 100);
 
   React.useEffect(() => {
-    setProjectName(projectId ? (getProjectById(projectId)?.name ?? "Project") : "Project");
+    setProjectName(projectId ? (getProjectById(projectId)?.name ?? "Untitled") : "Untitled");
   }, [projectId]);
 
   return (
-    <div className="px-4 py-4">
-      <div className="space-y-4">
+    <div className="px-3 py-3">
+      <div className="space-y-3">
         <div>
           <InspectorLabel>Project</InspectorLabel>
-          <div className="text-[12px] text-text-primary">{projectName}</div>
+          <div className="text-[12px] text-[var(--text-primary)]">{projectName}</div>
         </div>
 
         <div>
           <InspectorLabel>Items</InspectorLabel>
-          <div className="text-pretty text-[12px] leading-snug text-text-secondary">
+          <div className="text-pretty text-[11px] leading-snug text-[var(--text-secondary)]">
             {refCount} reference{refCount !== 1 ? "s" : ""} · {artboardCount} artboard{artboardCount !== 1 ? "s" : ""} · {noteCount} note{noteCount !== 1 ? "s" : ""} · {codeCount} code
           </div>
         </div>
@@ -460,15 +293,15 @@ function ReferenceInspector({ item }: { item: ReferenceItem }) {
   }, 400);
 
   return (
-    <div className="px-4 pb-4">
+    <div className="px-3 pb-3">
       <InspectorSection label="Reference">
         {/* Image preview */}
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
           src={item.imageUrl}
           alt={item.title || "Reference"}
-          className="w-full rounded-[2px] border border-[#E5E5E0] object-cover"
-          style={{ maxHeight: 180 }}
+          className="w-full rounded-[2px] border border-[var(--border-subtle)] object-cover"
+          style={{ maxHeight: 160 }}
         />
       </InspectorSection>
 
@@ -488,18 +321,19 @@ function ReferenceInspector({ item }: { item: ReferenceItem }) {
       {item.extracted && (
         <InspectorSection label="Extracted">
           {item.extracted.colors.length > 0 && (
-            <div className="flex flex-wrap gap-1.5 mb-2">
+            <div className="mb-2 flex flex-wrap gap-1.5">
               {item.extracted.colors.map((color, i) => (
                 <div
                   key={`${color}-${i}`}
-                  className="h-4 w-4 rounded-full border border-[#E5E5E0]"
+                  className="size-4 rounded-[2px] border border-[var(--border-subtle)]"
                   style={{ backgroundColor: color }}
+                  title={color}
                 />
               ))}
             </div>
           )}
           {item.extracted.fonts.length > 0 && (
-            <div className="text-[11px] font-mono text-[#6B6B6B] mb-1">
+            <div className="mb-1 font-mono text-[11px] text-[var(--text-secondary)]">
               {item.extracted.fonts.join(" · ")}
             </div>
           )}
@@ -508,7 +342,7 @@ function ReferenceInspector({ item }: { item: ReferenceItem }) {
               {item.extracted.tags.map((tag) => (
                 <span
                   key={tag}
-                  className="rounded-[2px] bg-[#F5F5F0] px-2 py-0.5 text-[10px] text-[#6B6B6B]"
+                  className="rounded-[2px] bg-[var(--surface)] px-1.5 py-0.5 text-[10px] text-[var(--text-secondary)]"
                 >
                   {tag}
                 </span>
@@ -567,7 +401,7 @@ function ReferenceInspector({ item }: { item: ReferenceItem }) {
           <button
             type="button"
             onClick={() => setLocked((v) => !v)}
-            className="mb-1 flex h-6 w-6 items-center justify-center rounded-[2px] text-[#A0A0A0] hover:text-[#4B57DB] hover:bg-[#F5F5F0] transition-colors"
+            className="mb-1 flex h-6 w-6 cursor-pointer items-center justify-center rounded-[2px] text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--accent)]"
             title={locked ? "Unlock aspect ratio" : "Lock aspect ratio"}
           >
             <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round">
@@ -606,9 +440,14 @@ function ReferenceInspector({ item }: { item: ReferenceItem }) {
 
       {/* Actions */}
       <InspectorDivider />
-      <div className="space-y-2">
+      <div className="space-y-1.5">
         <button
-          className={ghostBtnCls + " w-full" + (item.isStyleRef ? " border-[#4B57DB] text-[#4B57DB]" : "")}
+          type="button"
+          className={
+            ghostBtnCls +
+            " w-full" +
+            (item.isStyleRef ? " border-[var(--accent)] text-[var(--accent)]" : "")
+          }
           onClick={() => {
             dispatch({
               type: "UPDATE_ITEM",
@@ -620,7 +459,8 @@ function ReferenceInspector({ item }: { item: ReferenceItem }) {
           {item.isStyleRef ? "Remove style reference" : "Use as style reference"}
         </button>
         <button
-          className="w-full text-[12px] text-red-500 hover:text-red-600"
+          type="button"
+          className="h-7 w-full cursor-pointer rounded-[4px] text-[11px] font-medium text-[var(--destructive)] transition-colors hover:bg-[var(--surface-hover)]"
           onClick={() => {
             dispatch({ type: "PUSH_HISTORY", description: "Removed reference" });
             dispatch({ type: "REMOVE_ITEM", itemId: item.id });
@@ -633,15 +473,21 @@ function ReferenceInspector({ item }: { item: ReferenceItem }) {
   );
 }
 
-function ArtboardInspector({ item }: { item: ArtboardItem }) {
+function ArtboardInspector({
+  item,
+  onOpenExport,
+}: {
+  item: ArtboardItem;
+  onOpenExport: () => void;
+}) {
   const { dispatch } = useCanvas();
 
   return (
-    <div className="px-4 pb-4">
+    <div className="px-3 pb-3">
       <InspectorSection label={`Artboard · ${item.breakpoint.charAt(0).toUpperCase() + item.breakpoint.slice(1)}`}>
-        <div className="text-[12px] text-[#6B6B6B] space-y-0.5">
-          <div>{item.name}</div>
-          <div className="font-mono text-[10px]">Site: {item.siteId.slice(0, 12)}…</div>
+        <div className="space-y-0.5 text-[11px] text-[var(--text-secondary)]">
+          <div className="text-[var(--text-primary)]">{item.name}</div>
+          <div className="font-mono text-[10px] text-[var(--text-muted)]">Site: {item.siteId.slice(0, 12)}…</div>
         </div>
       </InspectorSection>
 
@@ -683,10 +529,13 @@ function ArtboardInspector({ item }: { item: ArtboardItem }) {
       </InspectorSection>
 
       <InspectorDivider />
-      <div className="flex gap-2">
-        <button className={ghostBtnCls + " flex-1"}>View Code</button>
-        <button className={ghostBtnCls + " flex-1"}>Export</button>
-      </div>
+      <button
+        type="button"
+        onClick={onOpenExport}
+        className={ghostBtnCls + " w-full"}
+      >
+        Export artboard
+      </button>
     </div>
   );
 }
@@ -705,13 +554,21 @@ function formatNodeType(type: string): string {
 
 type InspectorPanelV3Props = {
   projectId?: string;
+  activeTab?: InspectorTabId;
+  onTabChange?: (tab: InspectorTabId) => void;
+  agentActive?: boolean;
+  shareScrollSignal?: number;
   onOpenGenerate?: () => void;
-  /** Bumps PromptComposerV2 vary signal in the left Direction panel (AI preview vary). */
+  /** Bumps PromptComposerV2 vary signal in the Direction drawer (AI preview vary). */
   onBumpPromptVary?: () => void;
 };
 
 export function InspectorPanelV3({
   projectId,
+  activeTab: controlledTab,
+  onTabChange: onControlledTabChange,
+  agentActive = false,
+  shareScrollSignal = 0,
   onOpenGenerate,
   onBumpPromptVary,
 }: InspectorPanelV3Props) {
@@ -735,11 +592,19 @@ export function InspectorPanelV3({
 
   const containerRef = React.useRef<HTMLDivElement>(null);
 
-  // ── Tab state ──────────────────────────────────────────────────────
-  const [activeTab, setActiveTab] = React.useState<InspectorTabId>("design");
-  const handleTabChange = React.useCallback((tab: InspectorTabId) => {
-    setActiveTab(tab);
-  }, []);
+  // ── Tab state (controlled or uncontrolled) ─────────────────────────
+  const [internalTab, setInternalTab] = React.useState<InspectorTabId>("design");
+  const activeTab = controlledTab ?? internalTab;
+  const handleTabChange = React.useCallback(
+    (tab: InspectorTabId) => {
+      if (onControlledTabChange) {
+        onControlledTabChange(tab);
+      } else {
+        setInternalTab(tab);
+      }
+    },
+    [onControlledTabChange]
+  );
 
   // ── Inspector content logic ────────────────────────────────────────
 
@@ -764,10 +629,6 @@ export function InspectorPanelV3({
 
   const artboardItems = React.useMemo(
     () => items.filter((item): item is ArtboardItem => item.kind === "artboard"),
-    [items]
-  );
-  const referenceCount = React.useMemo(
-    () => items.filter((item) => item.kind === "reference").length,
     [items]
   );
 
@@ -837,7 +698,7 @@ export function InspectorPanelV3({
   const selectionSummary = React.useMemo(() => {
     if (selectedDesignNodes.length > 1) {
       return {
-        sectionTitle: "Selection",
+        sectionTitle: "Multi",
         title: `${selectedDesignNodes.length} nodes selected`,
         meta: activeArtboard ? `${activeArtboard.name} · ${artboardBreakpoint}` : "Multi-edit",
         icon: getSelectionSummaryIcon(selectedDesignNodes[0]?.type),
@@ -881,7 +742,7 @@ export function InspectorPanelV3({
       return {
         sectionTitle,
         title: "name" in singleSelected && singleSelected.name ? singleSelected.name : formatNodeType(singleSelected.kind),
-        meta: `${Math.round(singleSelected.width)} x ${Math.round(singleSelected.height)} · canvas object`,
+        meta: `${Math.round(singleSelected.width)} × ${Math.round(singleSelected.height)}`,
         icon: getSelectionSummaryIcon(singleSelected.kind),
         canRefine: singleSelected.kind === "artboard" || singleSelected.kind === "frame" || singleSelected.kind === "text",
       };
@@ -890,7 +751,7 @@ export function InspectorPanelV3({
     return {
       sectionTitle: "Canvas",
       title: "No selection",
-      meta: "Select an object to inspect and refine",
+      meta: "Select a layer or item to inspect",
       icon: getSelectionSummaryIcon(),
       canRefine: false,
     };
@@ -904,6 +765,10 @@ export function InspectorPanelV3({
     });
     onOpenGenerate?.();
   }, [dispatch, onOpenGenerate, selectionSummary.title]);
+
+  const handleOpenExportTab = React.useCallback(() => {
+    handleTabChange("export");
+  }, [handleTabChange]);
 
   let inspectorContent: React.ReactNode;
 
@@ -927,16 +792,18 @@ export function InspectorPanelV3({
       />
     );
   } else if (singleSelected?.kind === "reference") {
-    inspectorContent = <ReferenceInspector item={singleSelected} />;
+    inspectorContent = <ReferenceInspector key={singleSelected.id} item={singleSelected} />;
   } else if (singleSelected?.kind === "code") {
     inspectorContent = <CodeItemInspector item={singleSelected} />;
   } else if (singleSelected?.kind === "artboard") {
-    inspectorContent = <ArtboardInspector item={singleSelected} />;
+    inspectorContent = (
+      <ArtboardInspector item={singleSelected} onOpenExport={handleOpenExportTab} />
+    );
   } else {
     inspectorContent = <EmptySelection projectId={projectId} />;
   }
 
-  // ── Scroll-to on node selection ──────────────────────────────────────
+  // ── Scroll-to on node selection & Share scroll ───────────────────────
   const inspectorScrollRef = React.useRef<HTMLDivElement>(null);
 
   React.useEffect(() => {
@@ -950,6 +817,15 @@ export function InspectorPanelV3({
       target.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "nearest" });
     }
   }, [selection.selectedNodeId]);
+
+  React.useEffect(() => {
+    if (shareScrollSignal === 0 || activeTab !== "export") return;
+    const scrollEl = inspectorScrollRef.current;
+    if (!scrollEl) return;
+    requestAnimationFrame(() => {
+      scrollEl.scrollTo({ top: scrollEl.scrollHeight, behavior: "smooth" });
+    });
+  }, [shareScrollSignal, activeTab]);
 
   const handleAcceptPreview = React.useCallback(() => {
     dispatch({ type: "ACCEPT_AI_PREVIEW" });
@@ -969,36 +845,29 @@ export function InspectorPanelV3({
   // ── Render ─────────────────────────────────────────────────────────
 
   return (
-    <div
+    <aside
       ref={containerRef}
-      className="editor-inspector relative z-20 flex h-full min-h-0 w-[260px] min-w-[260px] max-w-[260px] shrink-0 flex-col border-l border-[var(--sidebar-border)] bg-[var(--inspector-bg)] 2xl:w-[300px] 2xl:min-w-[300px] 2xl:max-w-[300px]"
-      style={{
-        position: "fixed",
-        top: 48,
-        right: "var(--editor-viewport-right-inset, 0px)",
-        bottom: 0,
-        height: "auto",
-        zIndex: 40,
-      }}
+      className="editor-inspector relative z-20 flex h-full min-h-0 w-[272px] min-w-[272px] max-w-[272px] shrink-0 flex-col border-l border-[var(--inspector-border)] bg-[var(--inspector-bg)]"
     >
-      {/* Tabs — shrink-0, never participates in flex distribution */}
-      <InspectorTabs activeTab={activeTab} onTabChange={handleTabChange} />
-      {activeTab === "design" && (selectedDesignNodes.length > 1 || selectedItems.length > 1) && (
-        <InspectorControlStrip />
-      )}
+      {/* 3-tab bar: Design | Agent | Export */}
+      <InspectorTabs
+        activeTab={activeTab}
+        onTabChange={handleTabChange}
+        agentActive={agentActive}
+      />
 
-      {activeTab !== "agent" && (
+      {activeTab === "design" && (
         <InspectorSelectionSummary
           sectionTitle={selectionSummary.sectionTitle}
           title={selectionSummary.title}
           meta={selectionSummary.meta}
           icon={selectionSummary.icon}
-          showTasteAction={activeTab === "design" && selectionSummary.canRefine}
+          showTasteAction={selectionSummary.canRefine}
           onRefineWithTaste={handleRefineWithTaste}
         />
       )}
 
-      {/* Breakpoint badge (below tabs, non-desktop only) — shrink-0 */}
+      {/* Breakpoint badge (below header, non-desktop only) — shrink-0 */}
       {activeTab === "design" && showBreakpointBadge && activeArtboard && (
         <div className="shrink-0">
           <BreakpointBadge
@@ -1011,7 +880,7 @@ export function InspectorPanelV3({
       {/* ── Single content area — flex-1 min-h-0, one mode at a time ── */}
       <div
         ref={inspectorScrollRef}
-        className="flex-1 min-h-0 overflow-y-auto"
+        className="min-h-0 flex-1 overflow-y-auto"
       >
         {activeTab === "design" ? (
           <>
@@ -1027,11 +896,6 @@ export function InspectorPanelV3({
             </AnimatePresence>
 
             <div>{inspectorContent}</div>
-            <HandoffReadinessPanel
-              artboardCount={artboardItems.length}
-              referenceCount={referenceCount}
-              hasTokens={Boolean(projectTokens)}
-            />
           </>
         ) : activeTab === "export" ? (
           <ExportTab
@@ -1042,15 +906,10 @@ export function InspectorPanelV3({
             designTokens={projectTokens}
             tasteProfile={projectTasteProfile}
           />
-        ) : activeTab === "agent" ? (
-          <AgentDesignHarnessPanel projectId={projectId} />
         ) : (
-          <InspectorNotesPanel
-            selectionTitle={selectionSummary.title}
-            selectionMeta={selectionSummary.meta}
-          />
+          <AgentDesignHarnessPanel projectId={projectId} />
         )}
       </div>
-    </div>
+    </aside>
   );
 }

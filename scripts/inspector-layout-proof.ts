@@ -25,10 +25,12 @@
  *       override over a base value offers "Reset to desktop"; a mobile multi-select shows and
  *       toggles the primary's mobile values; no-op cells carry a title and a description.
  *
- * Keyboard: keydowns bubble through the real React handlers (pressKey). Tab, Escape, Backspace,
- * Delete, Enter and Space from a cell, a toggle, a mode button, the clear button or a thumbnail
- * never reach the canvas handler on window and keep their browser default; arrows outside the
- * grid still do. The popover focuses its first thumbnail on open, stays open on a blur with no
+ * Keyboard: keydowns bubble through the real React handlers (pressKey), then through the global
+ * canvas keyboard scope (shouldCanvasHandleKey) under an inspector root, as useCanvasKeyboard does.
+ * Tab, Escape, Backspace, Delete, Enter and Space from a cell, a toggle, a mode button, the clear
+ * button or a thumbnail are not stopped by the section, never reach the canvas handler and keep
+ * their browser default; arrows outside the grid are not stopped either, and Cmd+Z still reaches
+ * the canvas. The popover focuses its first thumbnail on open, stays open on a blur with no
  * relatedTarget (a mouse click in Safari), and closes when focus moves to another control.
  *
  * Run: npm run proof:inspector-layout
@@ -53,6 +55,7 @@ async function main() {
   const { CanvasContext } = await import("../lib/canvas/canvas-context");
   const { findDesignNodeById } = await import("../lib/canvas/design-node");
   const { DesignNodeInspector } = await import("../app/canvas-v1/components/inspector/DesignNodeInspector");
+  const { STUDIO_INSPECTOR_ROOT_PROPS, shouldCanvasHandleKey } = await import("../app/canvas-v1/hooks/canvas-keyboard-scope");
   type CanvasAction = import("../lib/canvas/canvas-reducer").CanvasAction;
   type CanvasReducerState = import("../lib/canvas/canvas-reducer").CanvasReducerState;
   type ArtboardItem = import("../lib/canvas/unified-canvas-state").ArtboardItem;
@@ -158,12 +161,17 @@ async function main() {
     return React.createElement(
       CanvasContext.Provider,
       { value },
-      React.createElement(DesignNodeInspector, {
-        key: `${target.itemId}/${target.nodeIds.join(",")}`,
-        artboard: item,
-        nodes,
-        documentColors: [],
-      }),
+      // The inspector root, as InspectorPanelV3 renders it: the canvas keyboard scope reads it.
+      React.createElement(
+        "div",
+        STUDIO_INSPECTOR_ROOT_PROPS,
+        React.createElement(DesignNodeInspector, {
+          key: `${target.itemId}/${target.nodeIds.join(",")}`,
+          artboard: item,
+          nodes,
+          documentColors: [],
+        }),
+      ),
     );
   }
 
@@ -208,10 +216,12 @@ async function main() {
   const inside = (el: FakeElement) => first(el, (e) => e.tagName === "BUTTON")!;
   /**
    * Bubbles a keydown from `el` through every ancestor's React onKeyDown, as the browser would,
-   * until one stops it. `reachedWindow` is true when nothing stopped it: the canvas keyboard
-   * handler on window would then act on it.
+   * until one stops it. `stoppedLocally` is true when a handler in the inspector stopped it. When
+   * nothing did, the event reaches the canvas keyboard handler on window, which asks the global
+   * scope (shouldCanvasHandleKey, the same function useCanvasKeyboard calls) whether to act:
+   * `reachedCanvas` is that answer.
    */
-  const pressKey = async (el: FakeElement, key: string) => {
+  const pressKey = async (el: FakeElement, key: string, mods: { metaKey?: boolean } = {}) => {
     let stopped = false;
     let prevented = false;
     const event = {
@@ -228,13 +238,19 @@ async function main() {
         if (typeof handler === "function") (handler as (e: unknown) => void)({ ...event, currentTarget: n });
       }
     });
-    return { reachedWindow: !stopped, prevented };
+    const keyEvent = { key, metaKey: mods.metaKey ?? false, ctrlKey: false, altKey: false, shiftKey: false };
+    const reachedCanvas =
+      !stopped &&
+      shouldCanvasHandleKey({ ...keyEvent, target: el as unknown as EventTarget }, document as unknown as Document);
+    return { stoppedLocally: stopped, reachedCanvas, prevented };
   };
   const CANVAS_KEYS = ["Tab", "Escape", "Backspace", "Delete", "Enter", " "];
   const assertKeysStay = async (el: FakeElement, what: string) => {
     for (const key of CANVAS_KEYS) {
       const r = await pressKey(el, key);
-      assert.ok(!r.reachedWindow, `${JSON.stringify(key)} on ${what} does not reach the canvas handler`);
+      // No section-wide stop: the key bubbles to window and the global scope turns it away.
+      assert.ok(!r.stoppedLocally, `${JSON.stringify(key)} on ${what} is not stopped inside the inspector`);
+      assert.ok(!r.reachedCanvas, `${JSON.stringify(key)} on ${what} does not reach the canvas handler`);
       if (key !== "Escape") assert.ok(!r.prevented, `${JSON.stringify(key)} on ${what} keeps its browser default`);
     }
   };
@@ -311,8 +327,12 @@ async function main() {
   await assertKeysStay(button("Stretch"), "the Stretch toggle");
   await assertKeysStay(button("Wrap"), "the Wrap toggle");
   await assertKeysStay(button("Horizontal stack"), "a mode button");
-  // An arrow on a toggle is not the grid's: it reaches the canvas handler as before.
-  assert.ok((await pressKey(button("Stretch"), "ArrowLeft")).reachedWindow, "arrow keys outside the grid are not swallowed");
+  // An arrow on a toggle is not the grid's: nothing in the inspector stops it, and the global scope
+  // keeps it from nudging the node. Undo from a toggle still reaches the canvas.
+  const arrow = await pressKey(button("Stretch"), "ArrowLeft");
+  assert.ok(!arrow.stoppedLocally, "arrow keys outside the grid are not stopped inside the inspector");
+  assert.ok(!arrow.reachedCanvas, "arrow keys from an inspector toggle do not nudge the node");
+  assert.ok((await pressKey(button("Stretch"), "z", { metaKey: true })).reachedCanvas, "Cmd+Z from an inspector toggle reaches the canvas (undo)");
   assert.equal(nodeOf("desk", "stack").style.justifyContent, "flex-start", "Tab/Backspace/Delete do not write");
   // Toggles.
   await click(button("Space between"));
@@ -417,7 +437,7 @@ async function main() {
   assert.ok(document.activeElement === first(panel2, (e) => e.tagName === "BUTTON"), "opening focuses the first thumbnail");
   for (const key of ["Tab", "Backspace", "Delete"]) {
     const r = await pressKey(inside(panel2), key);
-    assert.ok(!r.reachedWindow, `${key} on a thumbnail does not reach the canvas handler (it would ${key === "Tab" ? "walk" : "delete"} the selection)`);
+    assert.ok(!r.reachedCanvas, `${key} on a thumbnail does not reach the canvas handler (it would ${key === "Tab" ? "walk" : "delete"} the selection)`);
     assert.ok(!r.prevented, `${key} on a thumbnail keeps its browser default`);
   }
   assert.ok(first(layout(), byAttr("data-grid-templates")), "Tab/Backspace/Delete leave the popover open");

@@ -47,3 +47,5 @@
 
 - Container-level free layout (needs a model change; breakout is per child today).
 - Margin (needs a model field, renderer, export and validator changes).
+- Per-slot visibility (an eye on fill, text fill and border). The model has no visible flag per colour slot; faking it with alpha 0 loses the alpha on deselect and hides the colour from taste tracking and regeneration. Effects already have `enabled`.
+- Text vertical alignment (needs a model field; faking it with flex fields on text leaks into export and taste scoring).

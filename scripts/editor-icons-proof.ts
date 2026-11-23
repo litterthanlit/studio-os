@@ -5,9 +5,8 @@
  * 1. createSvgProps uses viewBox "0 0 14 14" and stroke "currentColor".
  * 2. No hard-coded colours: fill and stroke are only currentColor or none, and no colour literal appears in any attribute.
  * 3. Stroked <rect>s have no rx (or rx 0).
- * 4. Filled <rect>s (fill="currentColor") have rx 0.3.
+ * 4. Filled <rect>s (fill="currentColor") have rx 0.3 (none today; the rule guards future additions).
  * 5. Icon signature defaults are size = 14 and strokeWidth = 1.3.
- * 6. The sidebars use IconSettings, not lucide-react's Settings.
  *
  * The 0.5 coordinate grid is deliberately not checked (some curves need finer values).
  *
@@ -17,7 +16,6 @@ import { readFileSync } from "node:fs";
 import ts from "typescript";
 
 const ICONS_FILE = "app/canvas-v1/components/EditorIcons.tsx";
-const SIDEBAR_FILES = ["components/navigation/sidebar.tsx", "components/AppSidebar.tsx"];
 const failures: string[] = [];
 const fail = (message: string) => failures.push(message);
 
@@ -132,27 +130,11 @@ function checkIcons(file: ts.SourceFile) {
   return { iconCount, rectCount };
 }
 
-function checkSidebar(path: string) {
-  const file = parse(path);
-  for (const stmt of file.statements) {
-    if (!ts.isImportDeclaration(stmt) || !ts.isStringLiteral(stmt.moduleSpecifier) || stmt.moduleSpecifier.text !== "lucide-react") continue;
-    const bindings = stmt.importClause?.namedBindings;
-    if (bindings && ts.isNamedImports(bindings)) {
-      for (const el of bindings.elements) {
-        if ((el.propertyName ?? el.name).text === "Settings") fail(`${path}: imports Settings from lucide-react; use IconSettings from EditorIcons`);
-      }
-    }
-  }
-  const text = file.text;
-  if (!/\bIconSettings\b/.test(text)) fail(`${path}: does not use IconSettings`);
-}
-
 const { iconCount, rectCount } = checkIcons(parse(ICONS_FILE));
-for (const path of SIDEBAR_FILES) checkSidebar(path);
 
 if (failures.length > 0) {
   console.error(`editor-icons proof FAILED (${failures.length}):`);
   for (const message of failures) console.error(`  - ${message}`);
   process.exit(1);
 }
-console.log(`editor-icons proof: ${iconCount} icons, ${rectCount} rects, ${SIDEBAR_FILES.length} sidebars OK`);
+console.log(`editor-icons proof: ${iconCount} icons, ${rectCount} rects OK`);

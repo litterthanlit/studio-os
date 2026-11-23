@@ -50,12 +50,11 @@ export function IconPlus({ size = 14, strokeWidth = 1.3, className }: EditorIcon
   );
 }
 
-/** Artboard: a short name-label stroke above a full frame, after the tab slat in the logo */
+/** `#` frame glyph: two vertical and two horizontal lines that run past their crossings */
 export function IconArtboardFrame({ size = 14, strokeWidth = 1.3, className }: EditorIconProps) {
   return (
     <svg {...createSvgProps(size, strokeWidth, className)}>
-      <path d="M1.5 1.5h4" />
-      <rect x="1.5" y="4" width="11" height="8.5" />
+      <path d="M4.5 1.5v11M9.5 1.5v11M1.5 4.5h11M1.5 9.5h11" />
     </svg>
   );
 }
@@ -199,13 +198,12 @@ export function IconHandPalm({ size = 14, strokeWidth = 1.3, className }: Editor
   );
 }
 
-/** Miniature Studio OS mark for Direction / Refine / generate: a short tab slat over two full-width slats, filled */
+/** AI sparkle for Direction / Refine / generate: a 4-point star with concave sides and a small plus at top right */
 export function IconSparkDiamond({ size = 14, strokeWidth = 1.3, className }: EditorIconProps) {
   return (
     <svg {...createSvgProps(size, strokeWidth, className)}>
-      <rect x="1.5" y="2.5" width="5.5" height="2" rx="0.3" fill="currentColor" stroke="none" />
-      <rect x="1.5" y="6" width="11" height="2" rx="0.3" fill="currentColor" stroke="none" />
-      <rect x="1.5" y="9.5" width="11" height="2" rx="0.3" fill="currentColor" stroke="none" />
+      <path d="M6.5 2.5Q7.75 6.25 11.5 7.5Q7.75 8.75 6.5 12.5Q5.25 8.75 1.5 7.5Q5.25 6.25 6.5 2.5Z" />
+      <path d="M11.5 1.5v2M10.5 2.5h2" />
     </svg>
   );
 }
@@ -246,11 +244,11 @@ export function IconMoonMinimal({ size = 14, strokeWidth = 1.3, className }: Edi
   );
 }
 
-/** Sun: small disc with eight short rays set well apart from it (light theme) */
+/** Sun: disc with eight short rays set apart from it (light theme) */
 export function IconSunMinimal({ size = 14, strokeWidth = 1.3, className }: EditorIconProps) {
   return (
     <svg {...createSvgProps(size, strokeWidth, className)}>
-      <circle cx="7" cy="7" r="2" />
+      <circle cx="7" cy="7" r="2.5" />
       <path d="M7 1.5v1M7 11.5v1M1.5 7h1M11.5 7h1M3.1 3.1l.7.7M10.2 10.2l.7.7M10.9 3.1l-.7.7M3.8 10.2l-.7.7" />
     </svg>
   );
@@ -262,17 +260,6 @@ export function IconMonitorMinimal({ size = 14, strokeWidth = 1.3, className }: 
     <svg {...createSvgProps(size, strokeWidth, className)}>
       <rect x="1.5" y="2" width="11" height="7.5" />
       <path d="M7 9.5v2.5M4.5 12h5" />
-    </svg>
-  );
-}
-
-/** Settings: two slider rails, each with a rectangular knob, after the logo slats */
-export function IconSettings({ size = 14, strokeWidth = 1.3, className }: EditorIconProps) {
-  return (
-    <svg {...createSvgProps(size, strokeWidth, className)}>
-      <path d="M1.5 4.5h5M10.5 4.5h2M1.5 9.5h2M7.5 9.5h5" />
-      <rect x="6.5" y="3" width="4" height="3" />
-      <rect x="3.5" y="8" width="4" height="3" />
     </svg>
   );
 }

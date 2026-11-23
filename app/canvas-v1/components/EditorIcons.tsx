@@ -610,3 +610,44 @@ export function IconPadVertical({ size = 14, strokeWidth = 1.1, className }: Edi
     </svg>
   );
 }
+
+/** Space between: two uprights with the items pushed apart between them */
+export function IconSpaceBetween({ size = 14, strokeWidth = 1.1, className }: EditorIconProps) {
+  return (
+    <svg {...createSvgProps(size, strokeWidth, className)}>
+      <path d="M2.5 2.5v9M11.5 2.5v9" />
+      <rect x="4.5" y="5" width="1.5" height="4" />
+      <rect x="8" y="5" width="1.5" height="4" />
+    </svg>
+  );
+}
+
+/** Stretch: the items reach across the cross axis, between two rules */
+export function IconAlignStretch({ size = 14, strokeWidth = 1.1, className }: EditorIconProps) {
+  return (
+    <svg {...createSvgProps(size, strokeWidth, className)}>
+      <path d="M2.5 2.5h9M2.5 11.5h9" />
+      <rect x="4.5" y="4.5" width="1.5" height="5" />
+      <rect x="8" y="4.5" width="1.5" height="5" />
+    </svg>
+  );
+}
+
+/** Wrap: a line that runs out and turns back onto the next line */
+export function IconWrap({ size = 14, strokeWidth = 1.1, className }: EditorIconProps) {
+  return (
+    <svg {...createSvgProps(size, strokeWidth, className)}>
+      <path d="M2.5 3.5h9M2.5 7h7.25a1.75 1.75 0 0 1 0 3.5H7M8 9l-1.5 1.5L8 12" />
+    </svg>
+  );
+}
+
+/** Grid templates: a frame split into a header band and two cells */
+export function IconTemplates({ size = 14, strokeWidth = 1.1, className }: EditorIconProps) {
+  return (
+    <svg {...createSvgProps(size, strokeWidth, className)}>
+      <rect x="2.5" y="2.5" width="9" height="9" />
+      <path d="M2.5 6.5h9M6.5 6.5v5" />
+    </svg>
+  );
+}

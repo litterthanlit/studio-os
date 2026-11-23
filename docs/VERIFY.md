@@ -101,6 +101,20 @@ Live check:
 1. Select two frames with different top and bottom padding. Change horizontal padding in the Layout section. Expected: both frames get the new left and right; each keeps its own top and bottom.
 2. On a mobile artboard, change one padding side of a frame that already has mobile padding. Expected: only that side changes on mobile, and the desktop artboard is unchanged.
 
+## Canvas interaction fixes
+
+Structural edits (paste, insert, duplicate, delete, group, reorder, reparent, align, distribute, instances) sync only to an artboard's responsive counterparts (`responsiveSyncArtboardIds` in `lib/canvas/canvas-reducer.ts`). A site group with a repeated breakpoint or any `screenRole`/`screenPurpose` is an app screen set, and edits stay on the screen they were made on. A counterpart is skipped when the paste anchor is missing there, or when a grouped selection is not valid there (not absolute, not direct children of one parent, no measurable bounds). Multi-select Cmd+[ / Cmd+] plans its moves with `planMultiSelectReorder` and pushes no history when nothing would move, including on canvas frame items. The proof also covers the persist hash (U-01), empty-canvas persistence (B-08), single undo for batched reorder and duplicate (U-06), IME-safe text editing (U-08) and Restyle (B-18).
+
+```bash
+npm run proof:canvas-interaction-fixes
+```
+
+Live check:
+
+1. Generate an app screen set. Copy a layer on Home and paste it at the page root. Expected: only Home gets the layer.
+2. On a site with desktop and mobile artboards, paste at the root of desktop. Expected: mobile gets the same layer at the same position.
+3. Close the tab right after deleting every item on a canvas, then reopen. Expected: the canvas is empty (the pagehide flush and hydration gate are not covered offline).
+
 ## Agent presence (debut track 3)
 
 Agent writes stamp document-level authorship on the same `canvasDocuments` row: `lastWriter: "agent"`, `lastAgentAt`, `lastAgentRevision`. The signed-in editor reads this from the reactive `loadCanvas` query (no polling). Human undo must not persist over a newer agent revision. Authorship is not written on `contentHash` no-ops.

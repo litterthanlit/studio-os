@@ -51,6 +51,95 @@ type FlashNodeOutlinesEventDetail = {
   nodeIds: string[];
 };
 
+export type MultiSelectReorderPlan = {
+  parentNodeId: string | undefined;
+  moves: Array<{ nodeId: string; newIndex: number }>;
+};
+
+/**
+ * Cmd+[ / Cmd+] with several nodes selected: the REORDER_NODE moves to dispatch, or
+ * null when nothing would change. REORDER_NODE only reorders artboard trees, so any
+ * other item kind returns null (no history entry for a no-op).
+ */
+export function planMultiSelectReorder(
+  item: CanvasItem,
+  selectedNodeIds: string[],
+  { isForward, isExtreme }: { isForward: boolean; isExtreme: boolean }
+): MultiSelectReorderPlan | null {
+  if (item.kind !== "artboard") return null;
+  const tree = getNodeTree(item);
+  if (!tree) return null;
+
+  const normalized = normalizeSelection(selectedNodeIds, tree);
+  if (normalized.length === 0) return null;
+
+  const parent = allSameParent(normalized, tree);
+  if (!parent) return null; // cross-parent — z-order disabled
+
+  const siblings = parent.children ?? [];
+  const selectedSet = new Set(normalized);
+  const selectedIndices = siblings
+    .map((child, idx) => ({ id: child.id, idx }))
+    .filter((entry) => selectedSet.has(entry.id));
+
+  if (selectedIndices.length === 0) return null;
+
+  const parentNodeId = parent.id !== tree.id ? parent.id : undefined;
+  const moves: Array<{ nodeId: string; newIndex: number }> = [];
+
+  if (isExtreme) {
+    // Bring to Front / Send to Back
+    if (isForward) {
+      const alreadyAtEnd = selectedIndices.every(
+        (entry, i) => entry.idx === siblings.length - selectedIndices.length + i
+      );
+      if (!alreadyAtEnd) {
+        // Move all selected to end, preserving relative order (process from lowest index)
+        const sorted = [...selectedIndices].sort((a, b) => a.idx - b.idx);
+        for (const entry of sorted) {
+          moves.push({ nodeId: entry.id, newIndex: siblings.length - 1 });
+        }
+      }
+    } else {
+      const alreadyAtStart = selectedIndices.every((entry, i) => entry.idx === i);
+      if (!alreadyAtStart) {
+        // Move all selected to start, preserving relative order (process from highest index)
+        const sorted = [...selectedIndices].sort((a, b) => b.idx - a.idx);
+        for (const entry of sorted) {
+          moves.push({ nodeId: entry.id, newIndex: 0 });
+        }
+      }
+    }
+  } else if (isForward) {
+    // Bring Forward by one position (highest index first to avoid collisions)
+    const sorted = [...selectedIndices].sort((a, b) => b.idx - a.idx);
+    let maxAllowedIndex = siblings.length - 1;
+    for (const entry of sorted) {
+      if (entry.idx < maxAllowedIndex) {
+        moves.push({ nodeId: entry.id, newIndex: entry.idx + 1 });
+        maxAllowedIndex = entry.idx;
+      } else {
+        maxAllowedIndex = entry.idx - 1;
+      }
+    }
+  } else {
+    // Send Backward by one position (lowest index first to avoid collisions)
+    const sorted = [...selectedIndices].sort((a, b) => a.idx - b.idx);
+    let minAllowedIndex = 0;
+    for (const entry of sorted) {
+      if (entry.idx > minAllowedIndex) {
+        moves.push({ nodeId: entry.id, newIndex: entry.idx - 1 });
+        minAllowedIndex = entry.idx;
+      } else {
+        minAllowedIndex = entry.idx + 1;
+      }
+    }
+  }
+
+  if (moves.length === 0) return null;
+  return { parentNodeId, moves };
+}
+
 const STYLE_COPY_KEYS: Array<keyof PageNodeStyle> = [
   "background",
   "foreground",
@@ -461,83 +550,20 @@ export function useCanvasKeyboard({
           state.selection.activeItemId &&
           reorderTree
         ) {
-          const tree = reorderTree;
-          const normalized = normalizeSelection(state.selection.selectedNodeIds, tree);
-          if (normalized.length === 0) return;
-
-          const parent = allSameParent(normalized, tree);
-          if (!parent) return; // cross-parent — z-order disabled
-
-          const siblings = parent.children ?? [];
-          const selectedSet = new Set(normalized);
-          const selectedIndices = siblings
-            .map((child, idx) => ({ id: child.id, idx }))
-            .filter((entry) => selectedSet.has(entry.id));
-
-          if (selectedIndices.length === 0) return;
-
-          const parentNodeId = parent.id !== tree.id ? parent.id : undefined;
-          const moves: Array<{ nodeId: string; newIndex: number }> = [];
-
-          if (isExtreme) {
-            // Bring to Front / Send to Back
-            if (isForward) {
-              const alreadyAtEnd = selectedIndices.every(
-                (entry, i) => entry.idx === siblings.length - selectedIndices.length + i
-              );
-              if (!alreadyAtEnd) {
-                // Move all selected to end, preserving relative order (process from lowest index)
-                const sorted = [...selectedIndices].sort((a, b) => a.idx - b.idx);
-                for (const entry of sorted) {
-                  moves.push({ nodeId: entry.id, newIndex: siblings.length - 1 });
-                }
-              }
-            } else {
-              const alreadyAtStart = selectedIndices.every((entry, i) => entry.idx === i);
-              if (!alreadyAtStart) {
-                // Move all selected to start, preserving relative order (process from highest index)
-                const sorted = [...selectedIndices].sort((a, b) => b.idx - a.idx);
-                for (const entry of sorted) {
-                  moves.push({ nodeId: entry.id, newIndex: 0 });
-                }
-              }
-            }
-          } else if (isForward) {
-            // Bring Forward by one position (highest index first to avoid collisions)
-            const sorted = [...selectedIndices].sort((a, b) => b.idx - a.idx);
-            let maxAllowedIndex = siblings.length - 1;
-            for (const entry of sorted) {
-              if (entry.idx < maxAllowedIndex) {
-                moves.push({ nodeId: entry.id, newIndex: entry.idx + 1 });
-                maxAllowedIndex = entry.idx;
-              } else {
-                maxAllowedIndex = entry.idx - 1;
-              }
-            }
-          } else {
-            // Send Backward by one position (lowest index first to avoid collisions)
-            const sorted = [...selectedIndices].sort((a, b) => a.idx - b.idx);
-            let minAllowedIndex = 0;
-            for (const entry of sorted) {
-              if (entry.idx > minAllowedIndex) {
-                moves.push({ nodeId: entry.id, newIndex: entry.idx - 1 });
-                minAllowedIndex = entry.idx;
-              } else {
-                minAllowedIndex = entry.idx + 1;
-              }
-            }
-          }
-
-          if (moves.length === 0) return;
+          const plan = planMultiSelectReorder(activeItem, state.selection.selectedNodeIds, {
+            isForward,
+            isExtreme,
+          });
+          if (!plan) return;
 
           dispatch({ type: "PUSH_HISTORY", description: "Reordered elements" });
-          for (const move of moves) {
+          for (const move of plan.moves) {
             dispatch({
               type: "REORDER_NODE",
               itemId: activeItem.id,
               nodeId: move.nodeId,
               newIndex: move.newIndex,
-              parentNodeId,
+              parentNodeId: plan.parentNodeId,
               skipHistory: true,
             });
           }

@@ -221,7 +221,7 @@ Lucide only. Sidebar: 18px `strokeWidth={1}`. Elsewhere: 16px `strokeWidth={1.5}
 ## Constraints (DO NOT violate)
 
 - `PUSH_HISTORY` BEFORE the mutation it records
-- All structural actions sync across same-`siteId` artboards
+- All structural actions sync across same-`siteId` responsive counterparts (desktop/mobile). App screen sets also share a `siteId` but never sync; use `responsiveSyncArtboardIds()` in `lib/canvas/canvas-reducer.ts`
 - Text nodes: double-click goes straight to contentEditable, NO popover
 - Keep UI in the design system — no new colors, no emojis
 - No `rounded-xl` or `rounded-lg`. Inside the editor (`app/canvas-v1`), use the semantic token classes from `app/globals.css` so dark mode works. Elsewhere, use the hex values from the Design System section directly.

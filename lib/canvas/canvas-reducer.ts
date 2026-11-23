@@ -395,20 +395,55 @@ function deepCloneApplyingIdMap<T extends TreeNode>(
 }
 
 /**
- * Sync a structural pageTree transform across the target artboard and all sibling
- * artboards sharing its `siteId`. Siblings where `transform` returns null are kept as-is.
+ * Ids of the artboards a structural edit on `sourceArtboard` applies to: the source
+ * itself plus its responsive counterparts (the desktop/mobile pair of one page).
+ *
+ * App screen sets also share one siteId across several artboards (multi-screen
+ * generation), but each screen is a different page, so nothing syncs between them.
+ * Same rule as `migrateToSingleArtboard`: a site group with a repeated breakpoint or
+ * any screen role/purpose is a screen set.
+ */
+export function responsiveSyncArtboardIds(
+  items: CanvasItem[],
+  sourceArtboard: ArtboardItem
+): Set<string> {
+  const ids = new Set<string>([sourceArtboard.id]);
+  if (!sourceArtboard.siteId) return ids;
+  const group = items.filter(
+    (item): item is ArtboardItem =>
+      item.kind === "artboard" && item.siteId === sourceArtboard.siteId
+  );
+  const breakpoints = new Set(group.map((a) => a.breakpoint));
+  const isScreenSet =
+    breakpoints.size < group.length || group.some((a) => a.screenRole || a.screenPurpose);
+  if (isScreenSet) return ids;
+  for (const artboard of group) ids.add(artboard.id);
+  return ids;
+}
+
+function isResponsiveSyncTarget(
+  items: CanvasItem[],
+  sourceArtboard: ArtboardItem,
+  item: CanvasItem
+): boolean {
+  if (item.id === sourceArtboard.id) return true;
+  if (item.kind !== "artboard" || item.siteId !== sourceArtboard.siteId) return false;
+  return responsiveSyncArtboardIds(items, sourceArtboard).has(item.id);
+}
+
+/**
+ * Sync a structural pageTree transform across the target artboard and its responsive
+ * counterparts (see `responsiveSyncArtboardIds`). Siblings where `transform` returns
+ * null are kept as-is.
  */
 function syncSiteArtboardTrees(
   items: CanvasItem[],
   sourceArtboard: ArtboardItem,
   transform: (pageTree: TreeNode, item: ArtboardItem) => TreeNode | null
 ): CanvasItem[] {
+  const syncIds = responsiveSyncArtboardIds(items, sourceArtboard);
   return items.map((item) => {
-    if (item.kind !== "artboard") return item;
-    const isTarget = item.id === sourceArtboard.id;
-    const isSibling =
-      !isTarget && Boolean(sourceArtboard.siteId) && item.siteId === sourceArtboard.siteId;
-    if (!isTarget && !isSibling) return item;
+    if (item.kind !== "artboard" || !syncIds.has(item.id)) return item;
     const nextTree = transform(item.pageTree, item);
     return nextTree ? { ...item, pageTree: nextTree } : item;
   });
@@ -1293,7 +1328,7 @@ export function canvasReducer(
       return {
         ...updated,
         items: updated.items.map((item) => {
-          if (item.kind !== "artboard" || item.id === source.id || item.siteId !== source.siteId) {
+          if (item.kind !== "artboard" || item.id === source.id || !isResponsiveSyncTarget(state.items, source, item)) {
             return item;
           }
           const tree = getNodeTree(item);
@@ -1465,7 +1500,7 @@ export function canvasReducer(
       return {
         ...state,
         items: state.items.map((item) => {
-          if (item.kind !== "artboard" || item.siteId !== artboard.siteId) {
+          if (item.kind !== "artboard" || !isResponsiveSyncTarget(state.items, artboard, item)) {
             return item;
           }
 
@@ -1566,7 +1601,7 @@ export function canvasReducer(
       return {
         ...state,
         items: state.items.map((item) => {
-          if (item.kind !== "artboard" || item.siteId !== artboard.siteId) {
+          if (item.kind !== "artboard" || !isResponsiveSyncTarget(state.items, artboard, item)) {
             return item;
           }
 
@@ -1652,11 +1687,9 @@ export function canvasReducer(
 
       return {
         ...state,
-        items: state.items.map((item) => {
-          if (item.kind !== "artboard" || item.siteId !== artboard.siteId) return item;
-          const nextTree = tryInsert(item.pageTree);
-          return nextTree ? { ...item, pageTree: nextTree } : item;
-        }),
+        items: syncSiteArtboardTrees(state.items, artboard, (pageTree, item) =>
+          item.id === artboard.id ? sourceInsertedTree : tryInsert(pageTree)
+        ),
         selection: selectionAfterInsert,
         history: historyAfterInsert,
         updatedAt: now(),
@@ -1726,6 +1759,12 @@ export function canvasReducer(
         ...state,
         items: syncSiteArtboardTrees(state.items, artboard, (pageTree, item) => {
           if (item.id === artboard.id) return sourcePastedTree;
+          // Skip a counterpart whose paste anchor is missing instead of appending at the end.
+          if (action.insertAfterId) {
+            const anchorParent =
+              parentKey === undefined ? pageTree : findDesignNodeById(pageTree as DesignNode, parentKey);
+            if (!anchorParent?.children?.some((c) => c.id === action.insertAfterId)) return null;
+          }
           const siblingNodes = JSON.parse(JSON.stringify(action.nodes)) as TreeNode[];
           return pasteDesignNodesInTree(
             pageTree,
@@ -1923,7 +1962,7 @@ export function canvasReducer(
       return {
         ...state,
         items: state.items.map((item) => {
-          if (item.kind !== "artboard" || item.siteId !== artboard.siteId) return item;
+          if (item.kind !== "artboard" || !isResponsiveSyncTarget(state.items, artboard, item)) return item;
           return { ...item, pageTree: removeSections(item.pageTree) };
         }),
         selection: selectionAfterDel,
@@ -2239,7 +2278,7 @@ export function canvasReducer(
       return {
         ...state,
         items: state.items.map((item) => {
-          if (item.kind !== "artboard" || item.siteId !== alignArtboard.siteId) return item;
+          if (item.kind !== "artboard" || !isResponsiveSyncTarget(state.items, alignArtboard, item)) return item;
           return { ...item, pageTree: applyPositions(item.pageTree) };
         }),
         history: historyAfterAlign,
@@ -2284,7 +2323,7 @@ export function canvasReducer(
       return {
         ...state,
         items: state.items.map((item) => {
-          if (item.kind !== "artboard" || item.siteId !== distArtboard.siteId) return item;
+          if (item.kind !== "artboard" || !isResponsiveSyncTarget(state.items, distArtboard, item)) return item;
           return { ...item, pageTree: applyDistPositions(item.pageTree) };
         }),
         history: historyAfterDist,
@@ -2330,12 +2369,23 @@ export function canvasReducer(
 
       // Build group for a given artboard's pageTree using that artboard's own nodes/bounds
       // so desktop/mobile responsive overrides and positions are preserved (U-05).
-      const applyGroup = (pageTree: TreeNode): TreeNode | null => {
+      const applyGroup = (pageTree: TreeNode, isSource: boolean): TreeNode | null => {
         const tree = pageTree as DesignNode;
         const treeParent = findDesignNodeById(tree, targetParentId);
         if (!treeParent) return null;
 
-        const treeBounds = getSelectionBounds(groupNormalized, tree) ?? bounds;
+        // A counterpart is grouped only when the selection is valid there too: every node
+        // absolute, a direct child of the same parent, and with measurable bounds. Otherwise
+        // the group would take the source's bounds or duplicate nested ids.
+        let treeBounds = bounds;
+        if (!isSource) {
+          const parentChildIds = new Set((treeParent.children ?? []).map((c) => c.id));
+          if (!groupNormalized.every((id) => parentChildIds.has(id))) return null;
+          if (!allAbsolute(groupNormalized, tree)) return null;
+          const siblingBounds = getSelectionBounds(groupNormalized, tree);
+          if (!siblingBounds) return null;
+          treeBounds = siblingBounds;
+        }
         const treeChildren: DesignNode[] = [];
         for (const nodeId of groupNormalized) {
           const node = findDesignNodeById(tree, nodeId);
@@ -2388,6 +2438,9 @@ export function canvasReducer(
         });
       };
 
+      const sourceGroupedTree = applyGroup(groupArtboard.pageTree, true);
+      if (!sourceGroupedTree) return state;
+
       const historyAfterGroup = pushHistory(
         state.history,
         "Grouped nodes",
@@ -2398,8 +2451,8 @@ export function canvasReducer(
 
       return {
         ...state,
-        items: syncSiteArtboardTrees(state.items, groupArtboard, (pageTree) =>
-          applyGroup(pageTree)
+        items: syncSiteArtboardTrees(state.items, groupArtboard, (pageTree, item) =>
+          item.id === groupArtboard.id ? sourceGroupedTree : applyGroup(pageTree, false)
         ),
         selection: {
           ...state.selection,
@@ -2743,7 +2796,7 @@ export function canvasReducer(
       return {
         ...stateH,
         items: stateH.items.map((item) => {
-          if (item.kind !== "artboard" || item.siteId !== artboard.siteId) return item;
+          if (item.kind !== "artboard" || !isResponsiveSyncTarget(stateH.items, artboard, item)) return item;
           if (item.id === itemId) return { ...item, pageTree: newTree };
           return {
             ...item,
@@ -2792,7 +2845,7 @@ export function canvasReducer(
       return {
         ...stateH,
         items: stateH.items.map((item) => {
-          if (item.kind !== "artboard" || item.siteId !== artboard.siteId) return item;
+          if (item.kind !== "artboard" || !isResponsiveSyncTarget(stateH.items, artboard, item)) return item;
           const tree = item.pageTree as DesignNode;
           const children = [...(tree.children ?? [])];
           const inst: DesignNode = item.id === itemId
@@ -2870,7 +2923,7 @@ export function canvasReducer(
       return {
         ...stateH,
         items: stateH.items.map((item) => {
-          if (item.kind !== "artboard" || item.siteId !== artboard.siteId) return item;
+          if (item.kind !== "artboard" || !isResponsiveSyncTarget(stateH.items, artboard, item)) return item;
           if (item.id === itemId) return { ...item, pageTree: newTree };
           // For other artboards in same site, detach same-master instances
           const otherTree = item.pageTree as DesignNode;

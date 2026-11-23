@@ -13,9 +13,15 @@ import {
   createInitialReducerState,
 } from "../lib/canvas/canvas-reducer";
 import { hashCanvasPersistState } from "../lib/canvas/canvas-content-hash";
+import { computeMemoizedPersistInputs } from "../lib/canvas/canvas-context";
+import { decideConvexSaveAfterStateChange } from "../lib/canvas/canvas-save-policy";
+import { planMultiSelectReorder } from "../app/canvas-v1/hooks/useCanvasKeyboard";
 import {
   createEmptyCanvas,
+  loadUnifiedCanvas,
+  saveUnifiedCanvas,
   type ArtboardItem,
+  type FrameItem,
   type NoteItem,
   type UnifiedCanvasState,
 } from "../lib/canvas/unified-canvas-state";
@@ -78,83 +84,26 @@ function makeNote(id: string, x: number): NoteItem {
   };
 }
 
+function persistHashOf(state: UnifiedCanvasState): string {
+  return hashCanvasPersistState(computeMemoizedPersistInputs(state));
+}
+
 function testU01ZeroReserializationOnPanZoomSelection() {
-  const ctx = read("lib/canvas/canvas-context.tsx");
-
-  // 1. Exported pure helper exists and omits non-persisted slices.
-  assert.match(ctx, /export function computeMemoizedPersistInputs\(/);
-
-  // 2. persistHash is memoized strictly over persisted slices.
-  const memoMatch = ctx.match(
-    /const persistHash = useMemo\(\s*\(\) =>\s*hashCanvasPersistState\([\s\S]*?\),\s*\[([\s\S]*?)\],\s*\);/,
-  );
-  assert.ok(memoMatch, "persistHash must be memoized with useMemo");
-  const memoDeps = memoMatch[1];
-  for (const requiredDep of [
-    "reducerState.items",
-    "reducerState.components",
-    "reducerState.prompt.value",
-    "reducerState.prompt.siteType",
-    "reducerState.activeBreakpoint",
-  ]) {
-    assert.ok(memoDeps.includes(requiredDep), `persistHash memo must include ${requiredDep}`);
-  }
-  for (const forbiddenDep of [
-    "viewport",
-    "selection",
-    "isGenerating",
-    "liveSections",
-    "history",
-  ]) {
-    if (forbiddenDep === "history") {
-      // prompt.history is persisted; top-level reducerState.history is NOT.
-      assert.doesNotMatch(
-        memoDeps,
-        /reducerState\.history\b/,
-        "persistHash memo must NOT depend on reducerState.history",
-      );
-    } else {
-      assert.ok(
-        !memoDeps.includes(forbiddenDep),
-        `persistHash memo must NOT depend on ${forbiddenDep}`,
-      );
-    }
-  }
-
-  // 3. Convex save effect depends on persistHash & projectId, NOT full reducerState or viewport.
-  const convexEffectMatch = ctx.match(
-    /\/\/ Convex save:[\s\S]*?useEffect\(\(\) => \{([\s\S]*?)\}, \[([^\]]+)\]\);/,
-  );
-  assert.ok(convexEffectMatch, "Convex save useEffect must exist");
-  const convexBody = convexEffectMatch[1];
-  const convexDeps = convexEffectMatch[2];
-  assert.doesNotMatch(
-    convexBody,
-    /hashCanvasPersistState\(/,
-    "Convex save effect must reuse memoized persistHash instead of re-hashing",
-  );
-  assert.ok(convexDeps.includes("persistHash"), "Convex save effect must depend on persistHash");
-  assert.ok(convexDeps.includes("projectId"), "Convex save effect must depend on projectId");
-  assert.doesNotMatch(
-    convexDeps,
-    /\breducerState\b/,
-    "Convex save effect must NOT depend on full reducerState or reducerState.viewport",
-  );
-
-  // 4. LocalStorage debounced save timer does not re-call hashCanvasPersistState.
-  const localEffectMatch = ctx.match(
-    /\/\/ Debounced localStorage cache\.[\s\S]*?useEffect\(\(\) => \{([\s\S]*?)\}, \[([^\]]+)\]\);/,
-  );
-  assert.ok(localEffectMatch, "Debounced localStorage save effect must exist");
-  assert.doesNotMatch(
-    localEffectMatch[1],
-    /hashCanvasPersistState\(/,
-    "LocalStorage save timer must read memoized persistHashRef instead of re-hashing",
-  );
-
-  // 5. Hash stability check: viewport/selection/liveSections mutations leave hash unchanged.
+  // The provider memoizes `hashCanvasPersistState(computeMemoizedPersistInputs(...))`.
+  // Behavioral check of that pure pipeline: non-persisted slices never reach the hash,
+  // persisted slices always do, and an unchanged hash never schedules a Convex save.
+  // Not covered offline: the useMemo/useEffect dependency arrays in canvas-context.tsx
+  // (they need a React render; manual check: pan/zoom with the network tab open).
   const base = createEmptyCanvas();
-  const baseHash = hashCanvasPersistState(base);
+  const inputs = computeMemoizedPersistInputs(base);
+  for (const key of ["viewport", "selection", "history"]) {
+    assert.ok(!(key in inputs), `persist inputs must not carry ${key}`);
+  }
+  for (const key of ["isGenerating", "liveSections", "isOpen", "splitRatio"]) {
+    assert.ok(!(key in inputs.prompt), `persist inputs must not carry prompt.${key}`);
+  }
+
+  const baseHash = persistHashOf(base);
   const panned: UnifiedCanvasState = {
     ...base,
     viewport: { pan: { x: 420, y: -180 }, zoom: 1.75 },
@@ -172,41 +121,76 @@ function testU01ZeroReserializationOnPanZoomSelection() {
       ],
     },
   };
-  assert.equal(hashCanvasPersistState(panned), baseHash);
+  assert.equal(persistHashOf(panned), baseHash, "pan/zoom/selection/live sections must not change the hash");
+  assert.equal(
+    decideConvexSaveAfterStateChange({ source: "local", persistHash: persistHashOf(panned), lastSavedHash: baseHash }).schedule,
+    false,
+    "an unchanged persist hash must not schedule a Convex save",
+  );
+
+  const edited: UnifiedCanvasState = { ...panned, items: [makeNote("note-1", 0)] };
+  assert.notEqual(persistHashOf(edited), baseHash, "an items change must change the hash");
+  assert.notEqual(
+    persistHashOf({ ...base, prompt: { ...base.prompt, value: "a landing page" } }),
+    baseHash,
+    "a prompt.value change must change the hash",
+  );
   console.log("  ok  U-01: zero re-serialization on pan/zoom/selection");
 }
 
-function testB08EmptyCanvasPersistenceAndPagehideFlush() {
-  const ctx = read("lib/canvas/canvas-context.tsx");
+function installLocalStorageShim(): () => void {
+  const store = new Map<string, string>();
+  const g = globalThis as { window?: unknown; localStorage?: unknown };
+  const previous = { window: g.window, localStorage: g.localStorage };
+  const localStorage = {
+    getItem: (k: string) => (store.has(k) ? store.get(k)! : null),
+    setItem: (k: string, v: string) => void store.set(k, String(v)),
+    removeItem: (k: string) => void store.delete(k),
+    clear: () => store.clear(),
+    key: (i: number) => Array.from(store.keys())[i] ?? null,
+    get length() {
+      return store.size;
+    },
+  };
+  g.window = { localStorage };
+  g.localStorage = localStorage;
+  return () => {
+    g.window = previous.window;
+    g.localStorage = previous.localStorage;
+  };
+}
 
-  assert.doesNotMatch(
-    ctx,
-    /loadedItemCountRef\.current === 0 \|\| reducerState\.items\.length > 0/,
-    "B-08: must not gate hydration on reducerState.items.length > 0",
+function testB08EmptyCanvasPersistenceAndPagehideFlush() {
+  // Behavioral: deleting the last item is a persisted change (new hash, schedules a save)
+  // and an empty canvas round-trips through the local cache as empty.
+  // Not covered offline: the hydration gate and the pagehide/visibilitychange listeners
+  // live in CanvasProvider effects; they need a browser (manual check: delete every item,
+  // close the tab within the debounce window, reopen).
+  let state = createInitialReducerState({
+    ...createEmptyCanvas(),
+    items: [makeNote("note-1", 0)],
+  });
+  const withItemHash = persistHashOf(state);
+  state = canvasReducer(state, { type: "REMOVE_ITEM", itemId: "note-1" });
+  assert.equal(state.items.length, 0);
+  const emptyHash = persistHashOf(state);
+  assert.notEqual(emptyHash, withItemHash, "deleting the last item must change the persist hash");
+  assert.equal(
+    decideConvexSaveAfterStateChange({ source: "local", persistHash: emptyHash, lastSavedHash: withItemHash }).schedule,
+    true,
+    "deleting the last item must schedule a Convex save",
   );
-  assert.doesNotMatch(
-    ctx,
-    /current >= loaded/,
-    "B-08: unmount flush must not skip when items were deleted",
-  );
-  assert.match(ctx, /hasHydratedRef/, "B-08: explicit hasHydratedRef must track load commit");
-  assert.match(ctx, /hydratedProjectRef/, "B-08: hydratedProjectRef must scope hydration per project");
-  assert.match(
-    ctx,
-    /window\.addEventListener\("pagehide"/,
-    "B-08: must register pagehide flush listener",
-  );
-  assert.match(
-    ctx,
-    /document\.addEventListener\("visibilitychange"/,
-    "B-08: must register visibilitychange flush listener",
-  );
-  assert.match(
-    ctx,
-    /document\.visibilityState === "hidden"/,
-    "B-08: visibilitychange must flush when hidden",
-  );
-  console.log("  ok  B-08: deleting all items persists + pagehide/visibilitychange flush");
+
+  const restore = installLocalStorageShim();
+  try {
+    saveUnifiedCanvas("proj-b08", { ...createEmptyCanvas(), items: [makeNote("note-1", 0)] });
+    assert.equal(loadUnifiedCanvas("proj-b08").items.length, 1);
+    saveUnifiedCanvas("proj-b08", { ...createEmptyCanvas(), items: [] });
+    assert.equal(loadUnifiedCanvas("proj-b08").items.length, 0, "an empty canvas must load back empty");
+  } finally {
+    restore();
+  }
+  console.log("  ok  B-08: deleting all items persists (hash, save decision, local round-trip)");
 }
 
 function testU05SiteArtboardStructuralSync() {
@@ -426,19 +410,22 @@ function testU06SingleUndoForMultiSelectReorderAndMultiDuplicate() {
     "U-06: PUSH_HISTORY must NOT be dispatched inside the duplicate loop",
   );
 
-  // 2. Source check: multi-select reorder computes moves first, bails on 0 moves, pushes once, passes skipHistory.
-  const reorderMatch = kb.match(
-    /\/\/ Multi-select z-order[\s\S]*?\/\/ Single-select z-order/,
+  // 2. Behavioral: the multi-select move planner returns no plan when nothing would move,
+  // so the hook pushes no history entry; otherwise it plans moves applied under one entry.
+  const planBoard = makeArtboard("ab-plan", "site-plan", "desktop", [
+    { id: "p1", type: "frame", name: "P1", style: {} },
+    { id: "p2", type: "frame", name: "P2", style: {} },
+    { id: "p3", type: "frame", name: "P3", style: {} },
+  ]);
+  assert.equal(
+    planMultiSelectReorder(planBoard, ["p2", "p3"], { isForward: true, isExtreme: true }),
+    null,
+    "U-06: bring-to-front on nodes already at the front must plan nothing",
   );
-  assert.ok(reorderMatch, "Multi-select z-order block must exist");
-  const reorderBlock = reorderMatch[0];
-  const emptyGuardIdx = reorderBlock.indexOf("if (moves.length === 0) return;");
-  const reorderPushIdx = reorderBlock.indexOf('type: "PUSH_HISTORY"');
-  const reorderLoopIdx = reorderBlock.indexOf("for (const move of moves)");
-  assert.ok(emptyGuardIdx > 0, "U-06: must guard against empty moves before pushing history");
-  assert.ok(reorderPushIdx > emptyGuardIdx, "U-06: PUSH_HISTORY must come AFTER empty moves guard");
-  assert.ok(reorderLoopIdx > reorderPushIdx, "U-06: PUSH_HISTORY must come BEFORE reorder dispatch loop");
-  assert.match(reorderBlock, /skipHistory:\s*true/, "U-06: batched REORDER_NODE calls must pass skipHistory: true");
+  assert.deepEqual(
+    planMultiSelectReorder(planBoard, ["p1", "p2"], { isForward: true, isExtreme: false }),
+    { parentNodeId: undefined, moves: [{ nodeId: "p2", newIndex: 2 }, { nodeId: "p1", newIndex: 1 }] },
+  );
 
   // 3. Behavioral reducer test: batched reorder with skipHistory creates ONE undo entry.
   const board = makeArtboard("ab-1", "site-1", "desktop", [
@@ -473,6 +460,169 @@ function testU06SingleUndoForMultiSelectReorderAndMultiDuplicate() {
   assert.equal(sd.items.length, 2, "single UNDO must remove all duplicated items");
 
   console.log("  ok  U-06: single undo entry for multi-select reorder & multi-duplicate");
+}
+
+function makeScreen(id: string, name: string, children: DesignNode[]): ArtboardItem {
+  return { ...makeArtboard(id, "site-app", "desktop", children), name, screenRole: name.toLowerCase() };
+}
+
+const boardTree = (s: { items: UnifiedCanvasState["items"] }, id: string) =>
+  (s.items.find((i): i is ArtboardItem => i.kind === "artboard" && i.id === id)!.pageTree as DesignNode);
+
+const childIds = (tree: DesignNode) => (tree.children ?? []).map((c) => c.id);
+
+function testScreenSetStructuralEditsStayOnOneScreen() {
+  // Multi-screen generation gives every screen the same siteId (lib/engine/steps/persist.ts).
+  const home = makeScreen("ab-home", "Home", [{ id: "home-hero", type: "frame", name: "Hero", style: {} }]);
+  const settings = makeScreen("ab-settings", "Settings", [{ id: "settings-form", type: "frame", name: "Form", style: {} }]);
+  const profile = makeScreen("ab-profile", "Profile", [{ id: "profile-card", type: "frame", name: "Card", style: {} }]);
+  let state = createInitialReducerState({ ...createEmptyCanvas(), items: [home, settings, profile] });
+
+  state = canvasReducer(state, {
+    type: "PASTE_DESIGN_NODES",
+    itemId: "ab-home",
+    nodes: [{ id: "pasted-banner", type: "frame", name: "Banner", style: {} }],
+    insertAfterId: "home-hero",
+  });
+  assert.deepEqual(childIds(boardTree(state, "ab-home")), ["home-hero", "pasted-banner"]);
+  assert.deepEqual(childIds(boardTree(state, "ab-settings")), ["settings-form"], "paste must not leak into Settings");
+  assert.deepEqual(childIds(boardTree(state, "ab-profile")), ["profile-card"], "paste must not leak into Profile");
+
+  state = canvasReducer(state, {
+    type: "INSERT_SECTION",
+    itemId: "ab-home",
+    section: { id: "inserted-footer", type: "frame", name: "Footer", style: {} },
+  });
+  assert.deepEqual(childIds(boardTree(state, "ab-home")), ["home-hero", "pasted-banner", "inserted-footer"]);
+  assert.deepEqual(childIds(boardTree(state, "ab-settings")), ["settings-form"], "insert must not leak into Settings");
+
+  // Same rule without screen roles: two desktop boards on one site are a screen set.
+  const a = makeArtboard("ab-a", "site-dup", "desktop", [{ id: "a-1", type: "frame", name: "A", style: {} }]);
+  const b = makeArtboard("ab-b", "site-dup", "desktop", [{ id: "b-1", type: "frame", name: "B", style: {} }]);
+  let dup = createInitialReducerState({ ...createEmptyCanvas(), items: [a, b] });
+  dup = canvasReducer(dup, {
+    type: "PASTE_DESIGN_NODES",
+    itemId: "ab-a",
+    nodes: [{ id: "pasted-x", type: "frame", name: "X", style: {} }],
+    insertAfterId: "a-1",
+  });
+  assert.deepEqual(childIds(boardTree(dup, "ab-b")), ["b-1"], "paste must not leak between same-breakpoint boards");
+  console.log("  ok  screen sets: paste and insert stay on the edited screen");
+}
+
+function testResponsivePairPasteSyncsAndSkipsMissingAnchor() {
+  const desktop = makeArtboard("ab-d", "site-pair", "desktop", [
+    { id: "hero", type: "frame", name: "Hero", style: {} },
+    { id: "features", type: "frame", name: "Features", style: {} },
+  ]);
+  const mobile = makeArtboard("ab-m", "site-pair", "mobile", [
+    { id: "hero", type: "frame", name: "Hero", style: {} },
+    { id: "features", type: "frame", name: "Features", style: {} },
+  ]);
+  let state = createInitialReducerState({ ...createEmptyCanvas(), items: [desktop, mobile] });
+  state = canvasReducer(state, {
+    type: "PASTE_DESIGN_NODES",
+    itemId: "ab-d",
+    nodes: [{ id: "pasted-1", type: "frame", name: "P", style: {} }],
+    insertAfterId: "hero",
+  });
+  assert.deepEqual(childIds(boardTree(state, "ab-d")), ["hero", "pasted-1", "features"]);
+  assert.deepEqual(childIds(boardTree(state, "ab-m")), ["hero", "pasted-1", "features"], "mobile counterpart must still sync");
+
+  // Anchor exists only on desktop: the mobile counterpart is skipped, not appended to.
+  const d2 = makeArtboard("ab-d2", "site-pair2", "desktop", [
+    { id: "hero", type: "frame", name: "Hero", style: {} },
+    { id: "desktop-only", type: "frame", name: "Desktop only", style: {} },
+  ]);
+  const m2 = makeArtboard("ab-m2", "site-pair2", "mobile", [{ id: "hero", type: "frame", name: "Hero", style: {} }]);
+  let s2 = createInitialReducerState({ ...createEmptyCanvas(), items: [d2, m2] });
+  s2 = canvasReducer(s2, {
+    type: "PASTE_DESIGN_NODES",
+    itemId: "ab-d2",
+    nodes: [{ id: "pasted-2", type: "frame", name: "P", style: {} }],
+    insertAfterId: "desktop-only",
+  });
+  assert.deepEqual(childIds(boardTree(s2, "ab-d2")), ["hero", "desktop-only", "pasted-2"]);
+  assert.deepEqual(childIds(boardTree(s2, "ab-m2")), ["hero"], "missing anchor must skip the counterpart");
+  console.log("  ok  responsive pair: paste syncs; counterpart without the anchor is skipped");
+}
+
+function testGroupSkipsCounterpartWhereSelectionIsInvalid() {
+  const abs = (id: string, x: number, y: number, extra: Partial<DesignNode["style"]> = {}): DesignNode => ({
+    id,
+    type: "frame",
+    name: id,
+    style: { position: "absolute", x, y, width: 200, height: 100, ...extra },
+  });
+  const selection = {
+    activeItemId: "ab-d",
+    selectedNodeId: "box-a",
+    selectedNodeIds: ["box-a", "box-b"],
+    selectedItemIds: [],
+  };
+
+  // 1. Mobile nodes use fill/hug sizes: no measurable bounds there.
+  const desktop = makeArtboard("ab-d", "site-g", "desktop", [abs("box-a", 100, 100), abs("box-b", 400, 200)]);
+  const mobileFill = makeArtboard("ab-m", "site-g", "mobile", [
+    abs("box-a", 0, 0, { width: "fill", height: "hug" }),
+    abs("box-b", 0, 0, { width: "fill", height: "hug" }),
+  ]);
+  let state = createInitialReducerState({ ...createEmptyCanvas(), items: [desktop, mobileFill], selection });
+  state = canvasReducer(state, { type: "GROUP_NODES", itemId: "ab-d" });
+  const groupId = state.selection.selectedNodeId!;
+  assert.ok(findDesignNodeById(boardTree(state, "ab-d"), groupId)?.isGroup, "desktop must be grouped");
+  assert.equal(findDesignNodeById(boardTree(state, "ab-m"), groupId), null, "mobile without bounds must be skipped");
+  assert.deepEqual(childIds(boardTree(state, "ab-m")), ["box-a", "box-b"]);
+
+  // 2. Mobile nests box-b under another frame: not direct children of the same parent.
+  const mobileNested = makeArtboard("ab-m", "site-g", "mobile", [
+    abs("box-a", 10, 10),
+    { id: "wrapper", type: "frame", name: "Wrapper", style: {}, children: [abs("box-b", 20, 20)] },
+  ]);
+  let s2 = createInitialReducerState({ ...createEmptyCanvas(), items: [desktop, mobileNested], selection });
+  s2 = canvasReducer(s2, { type: "GROUP_NODES", itemId: "ab-d" });
+  const mTree = boardTree(s2, "ab-m");
+  assert.equal(findDesignNodeById(mTree, s2.selection.selectedNodeId!), null, "mobile with a nested node must be skipped");
+  let boxBCount = 0;
+  const walk = (n: DesignNode) => {
+    if (n.id === "box-b") boxBCount++;
+    n.children?.forEach(walk);
+  };
+  walk(mTree);
+  assert.equal(boxBCount, 1, "grouping must not duplicate box-b on mobile");
+  console.log("  ok  GROUP_NODES: counterpart skipped where the selection is invalid");
+}
+
+function testKeyboardReorderOnFrameItemPushesNoHistory() {
+  const frame: FrameItem = {
+    id: "frame-1",
+    kind: "frame",
+    x: 0,
+    y: 0,
+    width: 400,
+    height: 300,
+    zIndex: 1,
+    locked: false,
+    name: "Frame",
+    style: { display: "flex" },
+    children: [
+      { id: "f1", type: "frame", name: "F1", style: {} },
+      { id: "f2", type: "frame", name: "F2", style: {} },
+      { id: "f3", type: "frame", name: "F3", style: {} },
+    ],
+  };
+  // REORDER_NODE only reorders artboard trees, so the planner must return no plan for
+  // a frame item; the hook then dispatches neither PUSH_HISTORY nor REORDER_NODE.
+  assert.equal(
+    planMultiSelectReorder(frame, ["f1", "f2"], { isForward: true, isExtreme: false }),
+    null,
+    "multi-select reorder on a frame item must plan nothing",
+  );
+  let state = createInitialReducerState({ ...createEmptyCanvas(), items: [frame] });
+  const before = state;
+  state = canvasReducer(state, { type: "REORDER_NODE", itemId: "frame-1", nodeId: "f2", newIndex: 2, skipHistory: true });
+  assert.equal(state, before, "REORDER_NODE is a no-op on frame items (why the planner refuses them)");
+  console.log("  ok  keyboard reorder on a frame item pushes no history");
 }
 
 function testU08ImeSafeTextEditingAndStableEffect() {
@@ -548,9 +698,13 @@ function main() {
   testB08EmptyCanvasPersistenceAndPagehideFlush();
   testU05SiteArtboardStructuralSync();
   testU06SingleUndoForMultiSelectReorderAndMultiDuplicate();
+  testScreenSetStructuralEditsStayOnOneScreen();
+  testResponsivePairPasteSyncsAndSkipsMissingAnchor();
+  testGroupSkipsCounterpartWhereSelectionIsInvalid();
+  testKeyboardReorderOnFrameItemPushesNoHistory();
   testU08ImeSafeTextEditingAndStableEffect();
   testB18RestyleDoesNotPollutePromptBox();
-  console.log("proof:canvas-interaction-fixes passed (6/6)");
+  console.log("proof:canvas-interaction-fixes passed (10/10)");
 }
 
 main();

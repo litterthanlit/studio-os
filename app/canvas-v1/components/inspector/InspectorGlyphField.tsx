@@ -348,6 +348,7 @@ export function InspectorIconSegmented<T extends string = string>({
   disabled?: boolean;
   className?: string;
 }) {
+  const showReset = Boolean(hasOverride && !disabled);
   return (
     <div
       role="group"
@@ -358,6 +359,7 @@ export function InspectorIconSegmented<T extends string = string>({
       className={cn(
         "relative grid h-[26px] auto-cols-fr grid-flow-col gap-[2px] rounded-[4px] bg-[var(--inspector-control-bg)] p-[2px]",
         disabled && "cursor-not-allowed opacity-50",
+        showReset && "pl-[18px]",
         className
       )}
     >
@@ -383,14 +385,14 @@ export function InspectorIconSegmented<T extends string = string>({
           </button>
         );
       })}
-      {hasOverride && !disabled && (
-        // 16px hit area around the 5px dot, centred on the control's top-left corner.
+      {showReset && (
+        // 16px hit area around the 5px dot, in space the group reserves on its left.
         <button
           type="button"
           data-override-reset
           title={OVERRIDE_TITLE}
           aria-label={`Reset ${ariaLabel} override`}
-          className="absolute -left-[8px] -top-[5px] flex h-4 w-4 cursor-pointer items-center justify-center rounded-[2px] outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-light)]"
+          className="absolute left-[1px] top-1/2 flex h-4 w-4 -translate-y-1/2 cursor-pointer items-center justify-center rounded-[2px] outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-light)]"
           onClick={(e) => {
             e.stopPropagation();
             onResetOverride?.();

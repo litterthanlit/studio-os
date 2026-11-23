@@ -30,11 +30,10 @@ export function InspectorDrawerSection({
   const bodyId = React.useId();
 
   return (
-    <section
+    <div
       data-inspector-section={title}
-      aria-label={title}
       className={cn(
-        "overflow-hidden border-b border-[var(--inspector-border)] bg-[var(--inspector-bg)]",
+        "border-b border-[var(--inspector-border)] bg-[var(--inspector-bg)]",
         className
       )}
     >
@@ -45,7 +44,7 @@ export function InspectorDrawerSection({
             aria-expanded={open}
             aria-controls={bodyId}
             onClick={() => setOpen((v) => !v)}
-            className="flex min-h-9 min-w-0 flex-1 cursor-pointer items-center rounded-[2px] text-left text-[12px] font-medium tracking-normal text-[var(--text-primary)] outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-light)]"
+            className="flex min-h-9 min-w-0 flex-1 cursor-pointer items-center rounded-[2px] text-left text-[12px] font-medium tracking-normal text-[var(--text-primary)] outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent-light)]"
           >
             {title}
           </button>
@@ -64,6 +63,6 @@ export function InspectorDrawerSection({
       <div id={bodyId} hidden={!open} className="bg-[var(--inspector-bg)]">
         {children}
       </div>
-    </section>
+    </div>
   );
 }

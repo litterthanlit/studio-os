@@ -305,6 +305,8 @@ type PromptComposerV2Props = {
   compactFloating?: boolean;
   /** Optional close callback; renders the compact Esc pill in the header when provided. */
   onClose?: () => void;
+  /** False while the host hides the composer (e.g. Direction drawer closed); dismisses the taste dialog. */
+  open?: boolean;
 };
 
 export function PromptComposerV2({
@@ -315,6 +317,7 @@ export function PromptComposerV2({
   retryRef,
   compactFloating = false,
   onClose,
+  open = true,
 }: PromptComposerV2Props) {
   const { state, dispatch } = useCanvas();
   const { prompt, items, selection } = state;
@@ -400,6 +403,15 @@ export function PromptComposerV2({
 
   // Taste feedback loop state
   const [showTasteFeedback, setShowTasteFeedback] = React.useState(false);
+  // The host hiding the composer cancels the pending generation, like Escape in the dialog.
+  const [wasOpen, setWasOpen] = React.useState(open);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (!open) setShowTasteFeedback(false);
+  }
+  // Last prompt handleGenerate ran with, so retry and the taste dialog reuse it
+  // (a restyle passes its prompt directly and never writes prompt.value).
+  const lastEffectivePromptRef = React.useRef<string | null>(null);
 
   const applyTasteOverrides = React.useCallback(
     (edits: TasteEdit[]) => {
@@ -502,6 +514,7 @@ export function PromptComposerV2({
       return;
     }
 
+    lastEffectivePromptRef.current = effectivePrompt;
     setError(null);
 
     // ── Taste feedback detection ───────────────────────────────────────
@@ -864,7 +877,7 @@ export function PromptComposerV2({
 
   // Expose handleGenerate to parent via ref for retry wiring
   React.useEffect(() => {
-    if (retryRef) retryRef.current = () => { void handleGenerate(); };
+    if (retryRef) retryRef.current = () => { void handleGenerate(lastEffectivePromptRef.current ?? undefined); };
     return () => { if (retryRef) retryRef.current = null; };
   }, [retryRef, handleGenerate]);
 
@@ -1019,20 +1032,20 @@ export function PromptComposerV2({
       }
     >
       {/* Taste Feedback Dialog */}
-      {showTasteFeedback && state.pendingTasteEdits && state.pendingTasteEdits.length > 0 && (
+      {open && showTasteFeedback && state.pendingTasteEdits && state.pendingTasteEdits.length > 0 && (
         <TasteFeedbackDialog
           edits={state.pendingTasteEdits}
           onApplyAll={() => {
             applyTasteOverrides(state.pendingTasteEdits!);
             setShowTasteFeedback(false);
             skipTasteCheckRef.current = true;
-            handleGenerate();
+            void handleGenerate(lastEffectivePromptRef.current ?? undefined);
           }}
           onSkip={() => {
             setShowTasteFeedback(false);
             dispatch({ type: "SET_PENDING_TASTE_EDITS", edits: [] });
             skipTasteCheckRef.current = true;
-            handleGenerate();
+            void handleGenerate(lastEffectivePromptRef.current ?? undefined);
           }}
           onDismiss={() => {
             setShowTasteFeedback(false);

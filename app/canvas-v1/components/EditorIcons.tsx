@@ -50,11 +50,11 @@ export function IconPlus({ size = 14, strokeWidth = 1.3, className }: EditorIcon
   );
 }
 
-/** `#` frame glyph: two vertical and two horizontal lines that run past their crossings */
+/** `#` frame glyph: a large middle square with short overhangs past each crossing */
 export function IconArtboardFrame({ size = 14, strokeWidth = 1.3, className }: EditorIconProps) {
   return (
     <svg {...createSvgProps(size, strokeWidth, className)}>
-      <path d="M4.5 1.5v11M9.5 1.5v11M1.5 4.5h11M1.5 9.5h11" />
+      <path d="M3.5 2v10M10.5 2v10M2 3.5h10M2 10.5h10" />
     </svg>
   );
 }
@@ -208,20 +208,20 @@ export function IconSparkDiamond({ size = 14, strokeWidth = 1.3, className }: Ed
   );
 }
 
-/** Undo arrow: hook back to the left */
+/** Undo arrow: straight run to the right, tight corners, back along the bottom; arrowhead at left */
 export function IconUndoArrow({ size = 14, strokeWidth = 1.3, className }: EditorIconProps) {
   return (
     <svg {...createSvgProps(size, strokeWidth, className)}>
-      <path d="M2.5 5.5h6a3 3 0 1 1 0 6H6M5 3 2.5 5.5 5 8" />
+      <path d="M2.5 5.5h8a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1H6M5 3 2.5 5.5 5 8" />
     </svg>
   );
 }
 
-/** Redo arrow: hook forward to the right */
+/** Redo arrow: mirror of the undo arrow, arrowhead at right */
 export function IconRedoArrow({ size = 14, strokeWidth = 1.3, className }: EditorIconProps) {
   return (
     <svg {...createSvgProps(size, strokeWidth, className)}>
-      <path d="M11.5 5.5h-6a3 3 0 1 0 0 6H8M9 3l2.5 2.5L9 8" />
+      <path d="M11.5 5.5h-8a1 1 0 0 0-1 1v4a1 1 0 0 0 1 1H8M9 3l2.5 2.5L9 8" />
     </svg>
   );
 }
@@ -260,6 +260,34 @@ export function IconMonitorMinimal({ size = 14, strokeWidth = 1.3, className }: 
     <svg {...createSvgProps(size, strokeWidth, className)}>
       <rect x="1.5" y="2" width="11" height="7.5" />
       <path d="M7 9.5v2.5M4.5 12h5" />
+    </svg>
+  );
+}
+
+/** Share: open-top box with an arrow rising out of it */
+export function IconShare({ size = 14, strokeWidth = 1.3, className }: EditorIconProps) {
+  return (
+    <svg {...createSvgProps(size, strokeWidth, className)}>
+      <path d="M2.5 7.5v5h9v-5M7 1.5v7.5M4.5 4 7 1.5 9.5 4" />
+    </svg>
+  );
+}
+
+/** Export: arrow pointing down into an open tray */
+export function IconExport({ size = 14, strokeWidth = 1.3, className }: EditorIconProps) {
+  return (
+    <svg {...createSvgProps(size, strokeWidth, className)}>
+      <path d="M7 1.5V9M4 6l3 3 3-3M2 9.5v3h10v-3" />
+    </svg>
+  );
+}
+
+/** Help: question mark in a circle */
+export function IconHelp({ size = 14, strokeWidth = 1.3, className }: EditorIconProps) {
+  return (
+    <svg {...createSvgProps(size, strokeWidth, className)}>
+      <circle cx="7" cy="7" r="5.5" />
+      <path d="M5.25 5.75a1.75 1.75 0 0 1 3.5 0c0 1.25-1.75 1.5-1.75 2.25M7 10h.01" />
     </svg>
   );
 }

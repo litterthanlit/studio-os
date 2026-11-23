@@ -125,7 +125,8 @@ The Layout section (`app/canvas-v1/components/inspector/LayoutSection.tsx`) has 
 - space-between: a cell sets only `alignItems`, and the whole main-axis line lights;
 - stretch (and an unset `alignItems`, which renders as stretch) lights the whole cross-axis line, and a cell then sets only `justifyContent`; only the Stretch toggle replaces it; baseline lights no cell and is named under the grid; values outside the model's list (an AI's `space-around`) light nothing on that axis, are named, and are never rewritten by reading them;
 - grid containers: the model has no `justifyItems`, and `justifyContent` moves tracks rather than items, so a cell sets only `alignItems` from its row and the whole row lights; a `justifyContent` left on a grid is named under the grid with a clear button;
-- writes drop keys whose value would not change (so a breakpoint gains no overrides for untouched fields), and a multi-selection maps the clicked cell per node;
+- writes drop keys whose value would not change (so a breakpoint gains no overrides for untouched fields), and a multi-selection maps the clicked cell per node (clearing track alignment touches only its grid nodes);
+- the section root stops Tab, Escape, Backspace, Delete, Enter and Space from reaching the canvas keyboard handler, without preventing their default;
 - `gap` is a number or `"row column"`; equal values write one number, and 0 stays 0.
 
 ```bash

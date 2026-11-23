@@ -21,9 +21,15 @@
  *       stretch (explicit or unset); on mobile only changed keys become overrides and a repeat click
  *       writes nothing; mobile gap 0 survives a JSON round trip and shows its override.
  *
- * Keyboard (in (b) and (e)): Tab, Backspace and Delete on a cell or a thumbnail stop before the
- * canvas handler on window without losing their browser default; the popover focuses its first
- * thumbnail on open and closes when focus leaves it.
+ *   (h) re-review cases: clearing track alignment in a mixed selection touches only grids; an
+ *       override over a base value offers "Reset to desktop"; a mobile multi-select shows and
+ *       toggles the primary's mobile values; no-op cells carry a title and a description.
+ *
+ * Keyboard: keydowns bubble through the real React handlers (pressKey). Tab, Escape, Backspace,
+ * Delete, Enter and Space from a cell, a toggle, a mode button, the clear button or a thumbnail
+ * never reach the canvas handler on window and keep their browser default; arrows outside the
+ * grid still do. The popover focuses its first thumbnail on open, stays open on a blur with no
+ * relatedTarget (a mouse click in Safari), and closes when focus moves to another control.
  *
  * Run: npm run proof:inspector-layout
  */
@@ -99,6 +105,9 @@ async function main() {
         { id: "rowA", type: "frame", name: "Row A", style: { display: "flex", flexDirection: "row", justifyContent: "center", alignItems: "center" }, children: [] },
         { id: "colB", type: "frame", name: "Column B", style: { display: "flex", flexDirection: "column", justifyContent: "center", alignItems: "center" }, children: [] },
         { id: "stretched", type: "frame", name: "Stretched", style: { display: "flex", flexDirection: "column", justifyContent: "center", alignItems: "stretch" }, children: [] },
+        { id: "gridJ", type: "frame", name: "Grid J", style: { display: "grid", justifyContent: "space-between" }, children: [] },
+        { id: "stackJ", type: "frame", name: "Stack J", style: { display: "flex", flexDirection: "row", justifyContent: "space-between" }, children: [] },
+        { id: "both", type: "frame", name: "Both", style: { display: "flex", flexDirection: "row", justifyContent: "space-between", alignItems: "stretch" }, children: [] },
         { id: "unsetAlign", type: "frame", name: "Unset align", style: { display: "flex", flexDirection: "row" }, children: [] },
         {
           id: "inst",
@@ -111,6 +120,22 @@ async function main() {
       artboard("mob", "mobile", [
         { id: "stack", type: "frame", name: "Stack", style: stackStyle(), children: [] },
         { id: "mgrid", type: "frame", name: "Grid", style: { display: "grid", justifyContent: "space-between" }, children: [] },
+        {
+          id: "mgrid2",
+          type: "frame",
+          name: "Grid 2",
+          style: { display: "grid", justifyContent: "center" },
+          responsiveOverrides: { mobile: { justifyContent: "space-between" } },
+          children: [],
+        },
+        ...["m1", "m2"].map((id) => ({
+          id,
+          type: "frame" as const,
+          name: id,
+          style: { display: "flex" as const, flexDirection: "row" as const, alignItems: "center" as const },
+          responsiveOverrides: { mobile: { alignItems: "stretch" as const } },
+          children: [],
+        })),
       ]),
     ],
   };
@@ -181,6 +206,38 @@ async function main() {
 
   type Handler = "onChange" | "onClick" | "onKeyDown" | "onBlur";
   const inside = (el: FakeElement) => first(el, (e) => e.tagName === "BUTTON")!;
+  /**
+   * Bubbles a keydown from `el` through every ancestor's React onKeyDown, as the browser would,
+   * until one stops it. `reachedWindow` is true when nothing stopped it: the canvas keyboard
+   * handler on window would then act on it.
+   */
+  const pressKey = async (el: FakeElement, key: string) => {
+    let stopped = false;
+    let prevented = false;
+    const event = {
+      key,
+      target: el,
+      nativeEvent: {},
+      preventDefault: () => (prevented = true),
+      stopPropagation: () => (stopped = true),
+    };
+    await act(async () => {
+      for (let n: FakeElement | null = el; n && !stopped; n = n.parentNode as FakeElement | null) {
+        if (!(n as FakeElement).tagName) break;
+        const handler = Object.keys(n).some((k) => k.startsWith("__reactProps$")) ? reactProps(n).onKeyDown : undefined;
+        if (typeof handler === "function") (handler as (e: unknown) => void)({ ...event, currentTarget: n });
+      }
+    });
+    return { reachedWindow: !stopped, prevented };
+  };
+  const CANVAS_KEYS = ["Tab", "Escape", "Backspace", "Delete", "Enter", " "];
+  const assertKeysStay = async (el: FakeElement, what: string) => {
+    for (const key of CANVAS_KEYS) {
+      const r = await pressKey(el, key);
+      assert.ok(!r.reachedWindow, `${JSON.stringify(key)} on ${what} does not reach the canvas handler`);
+      if (key !== "Escape") assert.ok(!r.prevented, `${JSON.stringify(key)} on ${what} keeps its browser default`);
+    }
+  };
   const fire = async (el: FakeElement, handler: Handler, extra: Record<string, unknown> = {}) => {
     const t = { value: (extra.value as string) ?? "", checked: false };
     await act(async () => {
@@ -249,13 +306,13 @@ async function main() {
   assert.equal(reactProps(cells()[4]).tabIndex, 0, "the focused cell is the tab stop");
   // Tab leaves the grid with the browser's default and never reaches the canvas handler, which
   // would walk the canvas selection; Backspace/Delete would delete the node.
-  for (const key of ["Tab", "Backspace", "Delete"]) {
-    let stopped = false;
-    let prevented = false;
-    await fire(grid, "onKeyDown", { key, stopPropagation: () => (stopped = true), preventDefault: () => (prevented = true) });
-    assert.ok(stopped, `${key} on a cell stops at the grid`);
-    assert.ok(!prevented, `${key} on a cell keeps its browser default (Tab moves focus out)`);
-  }
+  // Escape and Enter/Space too, from every kind of control in the section.
+  await assertKeysStay(cells()[4], "a cell");
+  await assertKeysStay(button("Stretch"), "the Stretch toggle");
+  await assertKeysStay(button("Wrap"), "the Wrap toggle");
+  await assertKeysStay(button("Horizontal stack"), "a mode button");
+  // An arrow on a toggle is not the grid's: it reaches the canvas handler as before.
+  assert.ok((await pressKey(button("Stretch"), "ArrowLeft")).reachedWindow, "arrow keys outside the grid are not swallowed");
   assert.equal(nodeOf("desk", "stack").style.justifyContent, "flex-start", "Tab/Backspace/Delete do not write");
   // Toggles.
   await click(button("Space between"));
@@ -359,23 +416,23 @@ async function main() {
   const panel2 = first(layout(), byAttr("data-grid-templates"))!;
   assert.ok(document.activeElement === first(panel2, (e) => e.tagName === "BUTTON"), "opening focuses the first thumbnail");
   for (const key of ["Tab", "Backspace", "Delete"]) {
-    let stopped = false;
-    let prevented = false;
-    await fire(templatesButton().parentNode as FakeElement, "onKeyDown", {
-      key,
-      stopPropagation: () => (stopped = true),
-      preventDefault: () => (prevented = true),
-    });
-    assert.ok(stopped, `${key} on a thumbnail does not reach the canvas handler (it would ${key === "Tab" ? "walk" : "delete"} the selection)`);
-    assert.ok(!prevented, `${key} keeps its browser default`);
+    const r = await pressKey(inside(panel2), key);
+    assert.ok(!r.reachedWindow, `${key} on a thumbnail does not reach the canvas handler (it would ${key === "Tab" ? "walk" : "delete"} the selection)`);
+    assert.ok(!r.prevented, `${key} on a thumbnail keeps its browser default`);
   }
   assert.ok(first(layout(), byAttr("data-grid-templates")), "Tab/Backspace/Delete leave the popover open");
   const wrapper = templatesButton().parentNode as FakeElement;
   await fire(wrapper, "onBlur", { relatedTarget: inside(panel2), currentTarget: wrapper });
   assert.ok(first(layout(), byAttr("data-grid-templates")), "focus moving inside the popover keeps it open");
+  // Safari / Firefox-mac: a mouse click on a thumbnail blurs with relatedTarget null first.
   await fire(wrapper, "onBlur", { relatedTarget: null, currentTarget: wrapper });
-  assert.ok(first(layout(), byAttr("data-grid-templates")) === null, "focus leaving the popover closes it");
-  assert.equal(String(reactProps(input("Grid columns")).value), "2fr 1fr", "C shows a custom template as written");
+  assert.ok(first(layout(), byAttr("data-grid-templates")), "a blur with no relatedTarget (mouse click in Safari) keeps the popover open");
+  await click(first(first(layout(), byAttr("data-grid-templates"))!, (e) => e.tagName === "BUTTON" && e.getAttribute("title") === "1:2")!);
+  assert.equal(nodeOf("desk", "grid").style.gridTemplate, "1fr 2fr", "a second thumbnail click applies its template");
+  assert.equal(reactProps(first(layout(), byAttr("data-grid-templates"))!).tabIndex, -1, "the panel takes focus on padding clicks (tabIndex -1)");
+  await fire(wrapper, "onBlur", { relatedTarget: cells()[0], currentTarget: wrapper });
+  assert.ok(first(layout(), byAttr("data-grid-templates")) === null, "focus moving to another control closes the popover");
+  assert.equal(String(reactProps(input("Grid columns")).value), "1fr 2fr", "C shows a custom template as written");
   await type(input("Grid columns"), "4");
   await fire(input("Grid columns"), "onBlur");
   assert.equal(nodeOf("desk", "grid").style.gridTemplate, "repeat(4, 1fr)", "C = 4 writes repeat(4, 1fr)");
@@ -471,9 +528,44 @@ async function main() {
   assert.ok(first(field("Column gap"), byAttr("data-override-reset")), "mobile gap 0 shows the override marker");
   results.push("(g4) mobile: a cross-axis click writes only alignItems, a repeat click writes nothing, mode writes only flexDirection, gap 0 saves and shows its override");
 
+  // ── (h) re-review cases ────────────────────────────────────────────────────
+  // Clearing track alignment in a mixed selection touches only grid nodes.
+  await show("desk", ["gridJ", "stackJ"]);
+  await assertKeysStay(first(layout(), byAttr("data-clear-grid-justify"))!, "the clear button");
+  await click(first(layout(), byAttr("data-clear-grid-justify"))!);
+  assert.equal(nodeOf("desk", "gridJ").style.justifyContent, undefined, "mixed clear: the grid loses its track alignment");
+  assert.equal(nodeOf("desk", "stackJ").style.justifyContent, "space-between", "mixed clear: the stack keeps space-between");
+  // On mobile, an override on top of a base value: the button resets to desktop.
+  await show("mob", "mgrid2");
+  const clearBtn = () => first(layout(), byAttr("data-clear-grid-justify"));
+  assert.equal(clearBtn()?.getAttribute("title"), "Reset to desktop", "override over a base value: the button says Reset to desktop");
+  await click(clearBtn()!);
+  assert.ok(!("justifyContent" in (nodeOf("mob", "mgrid2").responsiveOverrides?.mobile ?? {})), "Reset to desktop removes the override");
+  assert.equal(clearBtn()?.getAttribute("title"), "Clear track alignment", "the base value is then offered as a clear");
+  // Mobile multi-select shows the primary's mobile values, so toggles write.
+  await show("mob", ["m1", "m2"]);
+  assert.equal(button("Stretch").getAttribute("aria-pressed"), "true", "mobile multi-select shows Stretch from the override");
+  await click(button("Stretch"));
+  for (const id of ["m1", "m2"]) {
+    assert.equal(nodeOf("mob", id).responsiveOverrides?.mobile?.alignItems, "flex-start", `mobile multi-select: Stretch off writes ${id}'s override`);
+    assert.equal(nodeOf("mob", id).style.alignItems, "center", `mobile multi-select: ${id}'s base is untouched`);
+  }
+  // No-op cells explain themselves.
+  await show("desk", "both");
+  assert.ok(cells().every((c) => c.getAttribute("title") === "Turn off Stretch or Space between to place items"), "stretch + space-between: every cell says why it does nothing");
+  assert.ok(reactProps(cells()[0])["aria-describedby"], "the hint is also described for screen readers");
+  await show("desk", "stretched");
+  const titled = cells().filter((c) => c.getAttribute("title") === "Stretch fills the cross axis").length;
+  const litCount = pressed().filter(Boolean).length;
+  assert.ok(titled === litCount && titled === 3, "stretch only: the lit cross-axis line says Stretch fills the cross axis, the rest say nothing");
+  results.push(
+    "(h) clear touches only grids in a mixed selection; a mobile override reads Reset to desktop; mobile multi-select toggles write; " +
+      "no-op cells carry hints; the clear button and toggles keep canvas keys",
+  );
+
   await act(async () => root.unmount());
   for (const line of results) console.log(line);
-  console.log("inspector-layout proof: 10/10 checks passed");
+  console.log("inspector-layout proof: 11/11 checks passed");
 }
 
 main().then(

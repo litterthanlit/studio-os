@@ -43,6 +43,16 @@ async function isActiveUser(ctx: MutationCtx, userId: Id<"users">): Promise<bool
   return Boolean(user && user.status === "active");
 }
 
+/** Revokes a grant and drops its spent refresh-token rows, which matter only while the grant is live. */
+async function revokeGrantRow(ctx: MutationCtx, grantId: Id<"oauthGrants">, time: number) {
+  await ctx.db.patch(grantId, { revokedAt: time });
+  const spent = await ctx.db
+    .query("oauthSpentRefreshTokens")
+    .withIndex("by_grant", (q) => q.eq("grantId", grantId))
+    .collect();
+  for (const row of spent) await ctx.db.delete(row._id);
+}
+
 async function issueTokens(time: number) {
   const accessToken = generateOAuthAccessToken();
   const refreshToken = generateOAuthRefreshToken();
@@ -170,7 +180,7 @@ export const exchangeCode = mutation({
         .withIndex("by_code", (q) => q.eq("codeId", row._id))
         .first();
       if (issuedGrant && issuedGrant.revokedAt == null) {
-        await ctx.db.patch(issuedGrant._id, { revokedAt: now() });
+        await revokeGrantRow(ctx, issuedGrant._id, now());
         await writeAuditLog(ctx, {
           actorId: issuedGrant.userId,
           action: "oauth.codeReuse",
@@ -237,13 +247,14 @@ export const refresh = mutation({
       .withIndex("by_refresh_hash", (q) => q.eq("refreshTokenHash", tokenHash))
       .unique();
     if (!grant) {
-      // Reuse of a rotated refresh token: someone else may hold the current one. End the grant.
-      const rotated = await ctx.db
-        .query("oauthGrants")
-        .withIndex("by_previous_refresh_hash", (q) => q.eq("previousRefreshTokenHash", tokenHash))
-        .unique();
+      // Reuse of any rotated refresh token: someone else may hold the current one. End the grant.
+      const spent = await ctx.db
+        .query("oauthSpentRefreshTokens")
+        .withIndex("by_hash", (q) => q.eq("tokenHash", tokenHash))
+        .first();
+      const rotated = spent ? await ctx.db.get(spent.grantId) : null;
       if (rotated && rotated.revokedAt == null) {
-        await ctx.db.patch(rotated._id, { revokedAt: time });
+        await revokeGrantRow(ctx, rotated._id, time);
         await writeAuditLog(ctx, {
           actorId: rotated.userId,
           action: "oauth.refreshReuse",
@@ -265,10 +276,10 @@ export const refresh = mutation({
       accessTokenHash: issued.accessTokenHash,
       accessExpiresAt: issued.accessExpiresAt,
       refreshTokenHash: issued.refreshTokenHash,
-      previousRefreshTokenHash: grant.refreshTokenHash,
       refreshExpiresAt: issued.refreshExpiresAt,
       lastUsedAt: time,
     });
+    await ctx.db.insert("oauthSpentRefreshTokens", { tokenHash: grant.refreshTokenHash, grantId: grant._id, spentAt: time });
     return {
       accessToken: issued.accessToken,
       refreshToken: issued.refreshToken,
@@ -334,7 +345,7 @@ export const revokeToken = mutation({
         .withIndex("by_refresh_hash", (q) => q.eq("refreshTokenHash", args.tokenHash))
         .unique());
     if (grant && grant.revokedAt == null) {
-      await ctx.db.patch(grant._id, { revokedAt: now() });
+      await revokeGrantRow(ctx, grant._id, now());
     }
     return { ok: true as const };
   },
@@ -379,7 +390,7 @@ export const revokeGrant = mutation({
     const grant = await ctx.db.get(args.grantId);
     if (!grant || grant.userId !== user._id) throw new Error("GRANT_NOT_FOUND");
     if (grant.revokedAt != null) return { ok: true as const };
-    await ctx.db.patch(args.grantId, { revokedAt: now() });
+    await revokeGrantRow(ctx, args.grantId, now());
     await writeAuditLog(ctx, {
       actorId: user._id,
       action: "oauth.revokeGrant",

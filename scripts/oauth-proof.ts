@@ -21,6 +21,7 @@ import { installConvexAuthStub, FakeConvex, seedOwner } from "./lib/fake-convex"
 import { hashAgentAccessToken } from "../lib/agent/agent-token";
 import { authorizePathForSignIn, buildAuthorizeRedirect, checkAuthorizeRequest } from "../lib/oauth/authorize";
 import { safeRedirectPath } from "../lib/utils";
+import { readCappedBody } from "../lib/oauth/http";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { UnauthorizedError, type OAuthClientProvider } from "@modelcontextprotocol/sdk/client/auth.js";
@@ -136,6 +137,8 @@ async function metadataCases() {
 type Modules = Record<string, Record<string, unknown>>;
 
 const rateLimitCalls: Array<{ route: string; subjectKey: string; limit: number }> = [];
+/** Convex functions ("module:function") the bridge makes throw, to stand in for an outage. */
+const failingFunctions = new Set<string>();
 
 /**
  * Routes `ConvexHttpClient` calls made by the route handlers to the real convex/* handlers on
@@ -149,6 +152,7 @@ function bridgeConvexHttpClient(db: FakeConvex, modules: Modules) {
       rateLimitCalls.push({ route: String(args.route), subjectKey: String(args.subjectKey), limit: Number(args.limit) });
       return { allowed: true, retryAfterMs: 0, remaining: 1 };
     }
+    if (failingFunctions.has(`${moduleName}:${fnName}`)) throw new Error("proof: Convex unavailable");
     const fn = modules[moduleName]?.[fnName];
     if (!fn) throw new Error(`proof bridge: no handler for ${moduleName}:${fnName}`);
     const previous = db.identity;
@@ -310,6 +314,36 @@ async function endpointCases(db: FakeConvex, oauth: any) {
   assert.ok(!rateLimitCalls.some((c) => c.subjectKey === `client:${clientId}`), "no budget a stranger can exhaust by client_id alone");
   assert.ok(rateLimitCalls.some((c) => c.route === "oauth-register" && c.subjectKey === "ip:203.0.113.7"));
 
+  // A chunked body with no Content-Length: the reader stops as soon as it passes 16 KB.
+  let chunksPulled = 0;
+  const chunked = new Request(`${ORIGIN}/api/oauth/token`, {
+    method: "POST",
+    body: new ReadableStream<Uint8Array>({
+      pull(controller) {
+        chunksPulled += 1;
+        if (chunksPulled > 64) controller.close();
+        else controller.enqueue(new Uint8Array(1024).fill(120));
+      },
+    }),
+    duplex: "half",
+  } as RequestInit);
+  assert.equal(chunked.headers.get("content-length"), null);
+  assert.equal(await readCappedBody(chunked), null, "chunked body over 16 KB");
+  assert.ok(chunksPulled <= 18, `reader stopped early (pulled ${chunksPulled} of 64 chunks)`);
+  const split = new TextEncoder().encode("token=é");
+  const small = new Request(`${ORIGIN}/api/oauth/revoke`, {
+    method: "POST",
+    body: new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(split.slice(0, split.length - 1));
+        controller.enqueue(split.slice(split.length - 1));
+        controller.close();
+      },
+    }),
+    duplex: "half",
+  } as RequestInit);
+  assert.equal(await readCappedBody(small), "token=é", "a character split across chunks decodes whole");
+
   // Bodies over 16 KB are refused.
   const oversized = "x".repeat(17 * 1024);
   await expectError(await exchange(await approve(), { pad: oversized }), "invalid_request", "token body over 16 KB");
@@ -379,6 +413,26 @@ async function endpointCases(db: FakeConvex, oauth: any) {
   assert.equal(await resolve(rotated.access_token), null, "replay revokes the live access token");
   await expectError(await refresh(rotated.refresh_token), "invalid_grant", "replay revokes the current refresh token");
 
+  // Any spent refresh token counts, not only the last one: three rotations, then the first token.
+  const chain = [await (await exchange(await approve())).json()];
+  for (let i = 0; i < 3; i++) {
+    const next = await refresh(chain[chain.length - 1].refresh_token);
+    assert.equal(next.status, 200, `rotation ${i + 1}`);
+    chain.push(await next.json());
+  }
+  const chainAccessHash = await hashAgentAccessToken(chain[3].access_token);
+  const chainGrant = db.rows("oauthGrants").find((g) => g.accessTokenHash === chainAccessHash)!;
+  assert.equal(db.rows("oauthSpentRefreshTokens").filter((r) => r.grantId === chainGrant._id).length, 3);
+  assert.equal((await resolve(chain[3].access_token)).userId, alice.userId);
+  await expectError(await refresh(chain[0].refresh_token), "invalid_grant", "refresh token three rotations old");
+  assert.equal(await resolve(chain[3].access_token), null, "an old spent refresh token revokes the grant");
+  await expectError(await refresh(chain[3].refresh_token), "invalid_grant", "the current refresh token dies with the grant");
+  assert.equal(
+    db.rows("oauthSpentRefreshTokens").filter((r) => r.grantId === chainGrant._id).length,
+    0,
+    "a revoked grant's spent rows are deleted",
+  );
+
   // Expiry and status.
   const freshTokens = await (await exchange(await approve())).json();
   const grantFor = async (accessToken: string) => {
@@ -396,12 +450,33 @@ async function endpointCases(db: FakeConvex, oauth: any) {
   assert.equal(await resolve(suspendTokens.access_token), null, "suspended user");
   await db.ctx().db.patch(alice.userId, { status: "active" });
 
-  // Revocation (RFC 7009): by access or refresh token, and 200 for anything.
+  // Revocation (RFC 7009): 200 for a revoked, unknown or already revoked token; 400 without a token;
+  // 503 when it could not be recorded, so the client knows to retry.
   const revokeTokens = await (await exchange(await approve())).json();
   assert.equal((await revoke(formRequest("/api/oauth/revoke", { token: revokeTokens.refresh_token }))).status, 200);
   assert.equal(await resolve(revokeTokens.access_token), null, "revoked by refresh token");
-  assert.equal((await revoke(formRequest("/api/oauth/revoke", { token: "sos_oat_unknown" }))).status, 200);
-  assert.equal((await revoke(formRequest("/api/oauth/revoke", {}))).status, 200);
+  assert.equal((await revoke(formRequest("/api/oauth/revoke", { token: revokeTokens.refresh_token }))).status, 200, "already revoked");
+  assert.equal((await revoke(formRequest("/api/oauth/revoke", { token: "sos_oat_unknown" }))).status, 200, "unknown token");
+  await expectError(await revoke(formRequest("/api/oauth/revoke", {})), "invalid_request", "missing token");
+
+  const outageTokens = await (await exchange(await approve())).json();
+  const expect503 = async (res: Response, label: string) => {
+    assert.equal(res.status, 503, label);
+    assert.equal((await res.json()).error, "temporarily_unavailable", label);
+  };
+  const convexUrl = process.env.NEXT_PUBLIC_CONVEX_URL;
+  delete process.env.NEXT_PUBLIC_CONVEX_URL;
+  await expect503(await revoke(formRequest("/api/oauth/revoke", { token: outageTokens.access_token })), "no Convex client");
+  process.env.NEXT_PUBLIC_CONVEX_URL = convexUrl;
+  delete process.env.CONVEX_INTERNAL_API_SECRET;
+  await expect503(await revoke(formRequest("/api/oauth/revoke", { token: outageTokens.access_token })), "no service secret");
+  process.env.CONVEX_INTERNAL_API_SECRET = SECRET;
+  failingFunctions.add("oauth:revokeToken");
+  await expect503(await revoke(formRequest("/api/oauth/revoke", { token: outageTokens.access_token })), "mutation throws");
+  failingFunctions.delete("oauth:revokeToken");
+  assert.equal((await resolve(outageTokens.access_token)).userId, alice.userId, "nothing was revoked during the outage");
+  assert.equal((await revoke(formRequest("/api/oauth/revoke", { token: outageTokens.access_token }))).status, 200, "retry succeeds");
+  assert.equal(await resolve(outageTokens.access_token), null);
 
   // Settings: listMyGrants shows only the caller's live grants; revokeGrant ends access at once.
   const listedTokens = await (await exchange(await approve({ projectId: undefined }))).json();

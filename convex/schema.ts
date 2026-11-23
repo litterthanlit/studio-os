@@ -586,7 +586,6 @@ export default defineSchema({
     accessTokenHash: v.string(),
     accessExpiresAt: timestamp,
     refreshTokenHash: v.string(),
-    previousRefreshTokenHash: v.optional(v.string()),
     refreshExpiresAt: timestamp,
     createdAt: timestamp,
     lastUsedAt: v.optional(timestamp),
@@ -594,9 +593,19 @@ export default defineSchema({
   })
     .index("by_access_hash", ["accessTokenHash"])
     .index("by_refresh_hash", ["refreshTokenHash"])
-    .index("by_previous_refresh_hash", ["previousRefreshTokenHash"])
     .index("by_code", ["codeId"])
     .index("by_user", ["userId"]),
+
+  // Every refresh token a grant has rotated away. Presenting one revokes the grant (OAuth 2.1 §4.3.1).
+  // Rows are deleted when the grant is revoked; rows of grants that simply expire wait for the cleanup cron
+  // noted in plan 033 and match nothing live in the meantime.
+  oauthSpentRefreshTokens: defineTable({
+    tokenHash: v.string(),
+    grantId: v.id("oauthGrants"),
+    spentAt: timestamp,
+  })
+    .index("by_hash", ["tokenHash"])
+    .index("by_grant", ["grantId"]),
 
   // Two-way live presence & selection channel beside canvasDocuments (Plan 017).
   // Selection writes here NEVER touch canvasDocuments or bump revision.

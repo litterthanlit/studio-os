@@ -66,28 +66,33 @@ export function MasterEditOverlay({
   const masterName = master?.name ?? "Component";
 
   return (
-    <div className="fixed inset-0 z-50 flex flex-col bg-white/80 backdrop-blur-[2px]">
+    <div className="fixed inset-0 z-50 flex flex-col bg-black/45">
       {/* Top banner */}
-      <div className="flex items-center justify-between px-4 py-2 bg-[#FEF3C7] border-b border-[#F59E0B]/30">
+      <div className="flex h-10 shrink-0 items-center justify-between border-b border-amber-500/35 bg-[var(--topbar-bg)] px-4">
         <div className="flex items-center gap-2">
-          <div className="w-2 h-2 rounded-full bg-[#F59E0B]" />
-          <span className="text-[13px] font-medium text-[#92400E]">
+          <div className="h-2 w-2 rounded-full bg-amber-500" />
+          <span className="rounded-[2px] bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wide text-amber-500">
+            Master
+          </span>
+          <span className="text-[12.5px] font-medium text-[var(--text-primary)]">
             Editing: {masterName}
           </span>
           {masterEditSession.dirty && (
-            <span className="text-[11px] text-[#B45309]">(unsaved changes)</span>
+            <span className="font-mono text-[10.5px] text-amber-500">(unsaved changes)</span>
           )}
         </div>
-        <div className="flex gap-2">
+        <div className="flex items-center gap-2">
           <button
+            type="button"
             onClick={() => dispatch({ type: "CANCEL_MASTER_EDIT" })}
-            className="text-[12px] text-[#6B6B6B] border border-[#E5E5E0] rounded-[4px] px-3 py-1 hover:border-[#D1E4FC] hover:text-[#4B57DB] bg-white"
+            className="h-7 cursor-pointer rounded-[4px] border border-[var(--border-control)] bg-[var(--inspector-control-bg)] px-2.5 text-[11.5px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
           >
             Cancel
           </button>
           <button
+            type="button"
             onClick={() => dispatch({ type: "COMMIT_MASTER_EDIT" })}
-            className="text-[12px] text-white bg-[#4B57DB] rounded-[4px] px-3 py-1 hover:bg-[#3D49C7]"
+            className="h-7 cursor-pointer rounded-[4px] bg-[var(--accent)] px-3 text-[11.5px] font-medium text-white transition-colors hover:bg-[var(--accent-hover)]"
           >
             Done
           </button>
@@ -95,12 +100,15 @@ export function MasterEditOverlay({
       </div>
 
       {/* Master tree preview area */}
-      <div className="flex-1 overflow-auto flex items-start justify-center p-8">
-        <div className="border-2 border-[#F59E0B] rounded-lg bg-white p-4 shadow-sm min-w-[320px]">
+      <div className="flex flex-1 items-start justify-center overflow-auto p-8">
+        <div
+          className="min-w-[320px] rounded-[6px] border-2 border-amber-500 bg-[var(--card-bg)] p-4"
+          style={{ boxShadow: "var(--float-shadow)" }}
+        >
           {master ? (
             <RenderMasterNode node={master.tree} />
           ) : (
-            <p className="text-[13px] text-[#A0A0A0]">Master not found</p>
+            <p className="text-[12px] text-[var(--text-muted)]">Master not found</p>
           )}
         </div>
       </div>

@@ -44,16 +44,17 @@ function ActionButton({
     <button
       type="button"
       title={label}
+      aria-label={label}
       disabled={disabled}
       onClick={onClick}
       className={cn(
-        "flex items-center justify-center w-[26px] h-[26px] border rounded-[2px] transition-colors",
+        "flex h-[26px] w-[26px] items-center justify-center rounded-[4px] border transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50",
         disabled
-          ? "text-[#D1D1D1] cursor-not-allowed bg-[#FAFAF8] border-[#E5E5E0]"
-          : "bg-white border-[#E5E5E0] text-[#6B6B6B] hover:border-[#D1E4FC] hover:text-[#4B57DB]"
+          ? "cursor-not-allowed border-[var(--border-subtle)] bg-[var(--inspector-control-bg)] text-[var(--text-muted)] opacity-45"
+          : "cursor-pointer border-[var(--border-control)] bg-[var(--inspector-control-bg)] text-[var(--text-secondary)] hover:border-[var(--accent)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
       )}
     >
-      <Icon size={14} strokeWidth={1.5} />
+      <Icon size={13} strokeWidth={1.5} />
     </button>
   );
 }
@@ -133,10 +134,10 @@ export function MultiSelectActionBar() {
   if (selectedNodeIds.length < 2) return null;
 
   return (
-    <div className="border-b border-[#E5E5E0] bg-[#F5F5F0]">
+    <div className="border-b border-[var(--border-subtle)] bg-[var(--topbar-bg)]">
       {/* Header */}
       <div className="px-3 pt-2.5 pb-1.5">
-        <span className="font-mono text-[10px] uppercase tracking-[1px] text-[#A0A0A0]">
+        <span className="font-mono text-[10px] uppercase tracking-[0.06em] text-[var(--text-muted)]">
           {selectedNodeIds.length} nodes selected
         </span>
       </div>
@@ -163,7 +164,7 @@ export function MultiSelectActionBar() {
             onClick={() => handleAlign("right")}
           />
 
-          <div className="w-px h-4 bg-[#E5E5E0] mx-0.5" />
+          <div className="mx-0.5 h-4 w-px bg-[var(--border-subtle)]" />
 
           <ActionButton
             icon={AlignVerticalJustifyStart}
@@ -202,7 +203,7 @@ export function MultiSelectActionBar() {
             onClick={() => handleDistribute("vertical")}
           />
 
-          <div className="w-px h-4 bg-[#E5E5E0] mx-0.5" />
+          <div className="mx-0.5 h-4 w-px bg-[var(--border-subtle)]" />
 
           {canUngroup ? (
             <ActionButton

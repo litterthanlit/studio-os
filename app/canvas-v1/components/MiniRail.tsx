@@ -13,6 +13,8 @@ import {
   Download,
   Plug,
   HelpCircle,
+  ChevronDown,
+  Check,
 } from "lucide-react";
 import type { EditorThemePreference } from "@/lib/editor-theme-preference";
 import type { AgentPresenceSelection } from "@/lib/canvas/canvas-context";
@@ -66,7 +68,11 @@ type MiniRailProps = {
   componentGalleryVisible?: boolean;
   onToggleComponentGallery?: () => void;
   zoom: number;
-  onResetZoom: () => void;
+  onResetZoom?: () => void;
+  onZoomIn?: () => void;
+  onZoomOut?: () => void;
+  onSetZoom?: (zoom: number) => void;
+  onFitToView?: () => void;
   agentPresence?: AgentPresenceSelection | null;
   onOpenAgentTab: () => void;
   onOpenShare: () => void;
@@ -109,6 +115,44 @@ function RailButton({
   );
 }
 
+function ZoomMenuItem({
+  label,
+  shortcut,
+  active,
+  onSelect,
+}: {
+  label: string;
+  shortcut?: string;
+  active?: boolean;
+  onSelect: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      role="menuitem"
+      onClick={onSelect}
+      className={cn(
+        "flex h-7 w-full cursor-pointer items-center justify-between gap-4 rounded-[3px] px-2.5 text-left text-[11.5px] transition-colors",
+        active
+          ? "bg-[var(--accent-subtle)] font-medium text-[var(--accent-text)]"
+          : "text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+      )}
+    >
+      <span className="flex items-center gap-1.5">
+        <span className="flex w-3 shrink-0 items-center justify-center" aria-hidden="true">
+          {active && <Check size={11} strokeWidth={2} className="text-[var(--accent-text)]" />}
+        </span>
+        <span>{label}</span>
+      </span>
+      {shortcut && (
+        <span className="shrink-0 font-mono text-[10px] tracking-[0.02em] text-[var(--text-muted)]">
+          {shortcut}
+        </span>
+      )}
+    </button>
+  );
+}
+
 export function MiniRail({
   projectId,
   layersVisible,
@@ -119,6 +163,10 @@ export function MiniRail({
   onToggleComponentGallery,
   zoom,
   onResetZoom,
+  onZoomIn,
+  onZoomOut,
+  onSetZoom,
+  onFitToView,
   agentPresence = null,
   onOpenAgentTab,
   onOpenShare,
@@ -135,16 +183,50 @@ export function MiniRail({
         : Monitor;
 
   const [projectName, setProjectName] = React.useState("Untitled");
+  const [zoomMenuOpen, setZoomMenuOpen] = React.useState(false);
+  const zoomMenuRef = React.useRef<HTMLDivElement>(null);
+  const zoomButtonRef = React.useRef<HTMLButtonElement>(null);
 
   React.useEffect(() => {
     setProjectName(projectId ? getProjectById(projectId)?.name ?? "Untitled" : "Untitled");
   }, [projectId]);
 
+  React.useEffect(() => {
+    if (!zoomMenuOpen) return;
+
+    const handlePointerDown = (e: MouseEvent) => {
+      if (zoomMenuRef.current && !zoomMenuRef.current.contains(e.target as Node)) {
+        setZoomMenuOpen(false);
+      }
+    };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        setZoomMenuOpen(false);
+        zoomButtonRef.current?.focus();
+      }
+    };
+
+    document.addEventListener("mousedown", handlePointerDown, true);
+    window.addEventListener("keydown", handleKeyDown, true);
+    return () => {
+      document.removeEventListener("mousedown", handlePointerDown, true);
+      window.removeEventListener("keydown", handleKeyDown, true);
+    };
+  }, [zoomMenuOpen]);
+
   const zoomPercent = `${Math.round(zoom * 100)}%`;
   const agentLabel = agentPresence?.actorLabel?.trim() || "Agent active";
 
+  const handleSelectZoomAction = (action: () => void) => {
+    action();
+    setZoomMenuOpen(false);
+  };
+
   return (
-    <header className="z-30 flex h-10 w-full min-w-0 max-w-full shrink-0 flex-row items-center justify-between gap-2 overflow-hidden border-b border-[var(--border-subtle)] bg-[var(--topbar-bg)] px-2.5">
+    <header className="relative z-30 flex h-10 w-full min-w-0 max-w-full shrink-0 flex-row items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--topbar-bg)] px-2.5">
       {/* Left: mark, / divider, project name, rail toggles, insert */}
       <div className="flex min-w-0 flex-1 flex-row items-center gap-1.5">
         <Link
@@ -232,15 +314,99 @@ export function MiniRail({
 
       {/* Right: Zoom, Share, Export, Theme, Shortcuts */}
       <div className="flex flex-1 shrink-0 flex-row items-center justify-end gap-1">
-        <button
-          type="button"
-          onClick={onResetZoom}
-          title="Reset zoom to 100% (click again to fit)"
-          aria-label={`Canvas zoom ${zoomPercent}. Click to reset zoom`}
-          className="flex h-[26px] min-w-[44px] cursor-pointer items-center justify-center rounded-[4px] px-2 font-mono text-[11px] tabular-nums text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50"
-        >
-          {zoomPercent}
-        </button>
+        <div ref={zoomMenuRef} className="relative">
+          <button
+            ref={zoomButtonRef}
+            type="button"
+            onClick={() => setZoomMenuOpen((open) => !open)}
+            onKeyDown={(e) => {
+              if (e.key === "ArrowDown" && !zoomMenuOpen) {
+                e.preventDefault();
+                setZoomMenuOpen(true);
+              }
+            }}
+            title="Zoom options"
+            aria-label={`Canvas zoom ${zoomPercent}. Open zoom menu`}
+            aria-haspopup="menu"
+            aria-expanded={zoomMenuOpen}
+            className={cn(
+              "flex h-[26px] min-w-[54px] cursor-pointer items-center justify-center gap-1 rounded-[4px] px-2 font-mono text-[11px] tabular-nums transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50",
+              zoomMenuOpen
+                ? "bg-[var(--surface-hover)] text-[var(--text-primary)]"
+                : "text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+            )}
+          >
+            <span>{zoomPercent}</span>
+            <ChevronDown
+              size={10}
+              strokeWidth={1.75}
+              className={cn(
+                "shrink-0 text-[var(--text-muted)] transition-transform duration-150",
+                zoomMenuOpen && "rotate-180"
+              )}
+              aria-hidden="true"
+            />
+          </button>
+
+          {zoomMenuOpen && (
+            <div
+              role="menu"
+              aria-label="Zoom options"
+              data-studio-context-menu-open="true"
+              className="absolute right-0 top-full z-50 mt-1.5 w-[184px] rounded-[4px] border border-[var(--border-subtle)] bg-[var(--card-bg)] p-1 shadow-[var(--float-shadow)]"
+            >
+              <ZoomMenuItem
+                label="Zoom in"
+                shortcut="⌘+"
+                onSelect={() => handleSelectZoomAction(() => onZoomIn?.())}
+              />
+              <ZoomMenuItem
+                label="Zoom out"
+                shortcut="⌘-"
+                onSelect={() => handleSelectZoomAction(() => onZoomOut?.())}
+              />
+              <div className="my-1 h-px bg-[var(--border-subtle)]" role="separator" />
+              <ZoomMenuItem
+                label="Zoom to 50%"
+                active={Math.abs(zoom - 0.5) < 0.015}
+                onSelect={() => handleSelectZoomAction(() => onSetZoom?.(0.5))}
+              />
+              <ZoomMenuItem
+                label="Zoom to 100%"
+                shortcut="⌘0"
+                active={Math.abs(zoom - 1) < 0.015}
+                onSelect={() =>
+                  handleSelectZoomAction(() => {
+                    if (onSetZoom) {
+                      onSetZoom(1);
+                    } else {
+                      onResetZoom?.();
+                    }
+                  })
+                }
+              />
+              <ZoomMenuItem
+                label="Zoom to 200%"
+                active={Math.abs(zoom - 2) < 0.015}
+                onSelect={() => handleSelectZoomAction(() => onSetZoom?.(2))}
+              />
+              <div className="my-1 h-px bg-[var(--border-subtle)]" role="separator" />
+              <ZoomMenuItem
+                label="Fit to view"
+                shortcut="⇧1"
+                onSelect={() =>
+                  handleSelectZoomAction(() => {
+                    if (onFitToView) {
+                      onFitToView();
+                    } else {
+                      onResetZoom?.();
+                    }
+                  })
+                }
+              />
+            </div>
+          )}
+        </div>
 
         <button
           type="button"

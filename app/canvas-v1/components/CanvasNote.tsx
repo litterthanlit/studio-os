@@ -11,9 +11,29 @@ type CanvasNoteProps = {
   onPointerDown?: (e: React.PointerEvent, itemId: string, x: number, y: number) => void;
 };
 
+const DEFAULT_NOTE_PAPER = "#FAF3D8";
+
+function isDarkHex(hex: string): boolean {
+  const clean = hex.trim().replace(/^#/, "");
+  const full =
+    clean.length === 3
+      ? clean
+          .split("")
+          .map((ch) => ch + ch)
+          .join("")
+      : clean;
+  if (!/^[0-9a-fA-F]{6}$/.test(full)) return false;
+  const r = parseInt(full.slice(0, 2), 16);
+  const g = parseInt(full.slice(2, 4), 16);
+  const b = parseInt(full.slice(4, 6), 16);
+  return 0.299 * r + 0.587 * g + 0.114 * b < 135;
+}
+
 export const CanvasNote = React.memo(function CanvasNote({ item, isDragging, onPointerDown }: CanvasNoteProps) {
   const { state, dispatch } = useCanvas();
   const isSelected = state.selection.selectedItemIds.includes(item.id);
+  const paperColor = item.color || DEFAULT_NOTE_PAPER;
+  const darkSurface = isDarkHex(paperColor);
 
   const wrapperStyle = React.useMemo<React.CSSProperties>(
     () => ({
@@ -22,20 +42,25 @@ export const CanvasNote = React.memo(function CanvasNote({ item, isDragging, onP
       width: item.width,
       height: item.height,
       zIndex: item.zIndex,
-      backgroundColor: item.color || "#FEF3C7",
+      backgroundColor: paperColor,
+      color: darkSurface ? "#F4F4F5" : "#1F1D1A",
+      boxShadow: isDragging
+        ? "var(--float-shadow)"
+        : "var(--artboard-shadow, 0 1px 2px rgba(0,0,0,0.06), 0 8px 20px rgba(0,0,0,0.08))",
     }),
-    [item.x, item.y, item.width, item.height, item.zIndex, item.color]
+    [item.x, item.y, item.width, item.height, item.zIndex, paperColor, darkSurface, isDragging]
   );
 
   return (
     <div
       data-canvas-item-id={item.id}
       className={cn(
-        "absolute cursor-pointer rounded-[4px] border p-3 text-[13px] leading-relaxed transition-[border-color,box-shadow,shadow] duration-150",
+        "absolute cursor-pointer overflow-hidden rounded-[4px] border p-3 text-[12.5px] leading-[1.55] transition-[border-color,box-shadow] duration-150",
         isSelected
-          ? "outline outline-1 outline-[#4B57DB] border-[#4B57DB]"
-          : "border-[#E5E5E0] hover:outline hover:outline-1 hover:outline-[#4B57DB]/40",
-        isDragging ? "shadow-md" : "shadow-sm"
+          ? "border-[#4B57DB] outline outline-1 outline-[#4B57DB]"
+          : darkSurface
+            ? "border-white/15 hover:outline hover:outline-1 hover:outline-[#4B57DB]/45"
+            : "border-black/10 hover:outline hover:outline-1 hover:outline-[#4B57DB]/45"
       )}
       style={wrapperStyle}
       onPointerDown={(e) => onPointerDown?.(e, item.id, item.x, item.y)}

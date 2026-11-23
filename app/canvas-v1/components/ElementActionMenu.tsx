@@ -88,63 +88,75 @@ export function ElementActionMenu({
 
   if (!pos) return null;
 
+  const portalTarget =
+    typeof document !== "undefined"
+      ? (document.querySelector(".editor-shell") ?? document.body)
+      : null;
+
+  if (!portalTarget) return null;
+
   const rowClass =
-    "px-3 py-2 text-[12px] text-[#1A1A1A] hover:bg-[#F5F5F0] cursor-pointer flex items-center gap-2 w-full text-left";
-  const iconProps = { size: 14, className: "text-[#A0A0A0]", strokeWidth: 1.5 };
+    "flex h-7 w-full cursor-pointer items-center gap-2 rounded-[4px] px-2 text-left text-[11.5px] text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50";
+  const iconProps = { size: 13, className: "shrink-0 text-[var(--text-muted)]", strokeWidth: 1.5 };
 
   return ReactDOM.createPortal(
     <motion.div
       ref={menuRef}
-      initial={{ opacity: 0, scale: 0.95, y: -4 }}
+      role="menu"
+      initial={{ opacity: 0, scale: 0.96, y: -3 }}
       animate={{ opacity: 1, scale: 1, y: 0 }}
-      exit={{ opacity: 0, scale: 0.95, y: -4 }}
+      exit={{ opacity: 0, scale: 0.96, y: -3 }}
       transition={{ duration: 0.1 }}
       style={{
         position: "fixed",
         top: pos.top,
         left: pos.left,
         zIndex: 50,
+        boxShadow: "var(--float-shadow)",
       }}
-      className="bg-white border border-[#E5E5E0] rounded-[4px] shadow-md min-w-[160px] max-w-[200px] py-1"
+      className="min-w-[172px] max-w-[220px] rounded-[6px] border border-[var(--border-control)] bg-[var(--card-bg)] p-1"
     >
       {isMediaNode && (
-        <button className={rowClass} onClick={onReplaceImage}>
+        <button type="button" role="menuitem" className={rowClass} onClick={onReplaceImage}>
           <ImageUp {...iconProps} /> Replace Image
         </button>
       )}
 
-      <button className={rowClass} onClick={onEditWithAI}>
+      <button type="button" role="menuitem" className={rowClass} onClick={onEditWithAI}>
         <Sparkles {...iconProps} /> Edit With AI
       </button>
 
       {isSectionNode && (
         <>
-          <div className="my-1 border-t border-[#E5E5E0]" />
-          <button className={rowClass} onClick={onAddSectionBelow}>
+          <div role="separator" className="my-1 h-px bg-[var(--border-subtle)]" />
+          <button type="button" role="menuitem" className={rowClass} onClick={onAddSectionBelow}>
             <Plus {...iconProps} /> Add Section Below
           </button>
           {!isFirstSection && (
-            <button className={rowClass} onClick={onMoveUp}>
+            <button type="button" role="menuitem" className={rowClass} onClick={onMoveUp}>
               <ChevronUp {...iconProps} /> Move Up
             </button>
           )}
           {!isLastSection && (
-            <button className={rowClass} onClick={onMoveDown}>
+            <button type="button" role="menuitem" className={rowClass} onClick={onMoveDown}>
               <ChevronDown {...iconProps} /> Move Down
             </button>
           )}
-          <button className={rowClass} onClick={onDuplicate}>
+          <button type="button" role="menuitem" className={rowClass} onClick={onDuplicate}>
             <Copy {...iconProps} /> Duplicate
           </button>
+          <div role="separator" className="my-1 h-px bg-[var(--border-subtle)]" />
           <button
-            className="px-3 py-2 text-[12px] text-red-500 hover:text-red-600 hover:bg-[#F5F5F0] cursor-pointer flex items-center gap-2 w-full text-left"
+            type="button"
+            role="menuitem"
+            className="flex h-7 w-full cursor-pointer items-center gap-2 rounded-[4px] px-2 text-left text-[11.5px] text-red-500 transition-colors hover:bg-red-500/10 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-red-500/40"
             onClick={onDelete}
           >
-            <Trash2 size={14} strokeWidth={1.5} className="text-red-400" /> Delete
+            <Trash2 size={13} strokeWidth={1.5} className="shrink-0 text-red-500" /> Delete
           </button>
         </>
       )}
     </motion.div>,
-    document.body
+    portalTarget
   );
 }

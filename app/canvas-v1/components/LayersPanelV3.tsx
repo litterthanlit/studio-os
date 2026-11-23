@@ -332,6 +332,10 @@ function DesignTreeNode({
       {showDropAbove && <DropIndicatorLine />}
       <button
         type="button"
+        role="treeitem"
+        aria-selected={isPrimary || isSecondary}
+        aria-expanded={hasChildren ? expanded : undefined}
+        aria-level={depth}
         data-layer-id={node.id}
         data-layer-node-id={node.id}
         data-layer-parent-id={parentId}
@@ -365,6 +369,7 @@ function DesignTreeNode({
       >
         {hasChildren && (
           <span
+            data-layer-toggle="true"
             onClick={(e) => { e.stopPropagation(); onToggleExpanded(node.id); }}
             className={cn(
               "-ml-1 flex h-4 w-4 shrink-0 items-center justify-center rounded-[3px] transition-colors",
@@ -432,7 +437,7 @@ function DesignTreeNode({
         )}
       </button>
       {expanded && hasChildren && (
-        <div className="ml-2.5 space-y-0.5 border-l border-[var(--border-subtle)] pl-1.5">
+        <div role="group" className="ml-2.5 space-y-0.5 border-l border-[var(--border-subtle)] pl-1.5">
           {node.children!.map((child, childIdx) => (
             <DesignTreeNode
               key={child.id} node={child} depth={depth + 1}
@@ -499,6 +504,11 @@ function TreeNode({
     <>
       <button
         type="button"
+        role="treeitem"
+        aria-selected={isSelected}
+        aria-expanded={hasChildren ? expanded : undefined}
+        aria-level={depth}
+        data-layer-id={node.id}
         onClick={() => onSelectNode(itemId, node.id)}
         className={cn(
           "group flex h-[26px] w-full cursor-pointer select-none items-center gap-1.5 rounded-[4px] px-2 text-left text-[11.5px] transition-colors duration-100",
@@ -507,6 +517,7 @@ function TreeNode({
       >
         {hasChildren && (
           <span
+            data-layer-toggle="true"
             onClick={(e) => { e.stopPropagation(); setExpanded(!expanded); }}
             className={cn(
               "-ml-1 flex h-4 w-4 shrink-0 items-center justify-center rounded-[3px] transition-colors",
@@ -528,7 +539,7 @@ function TreeNode({
         </span>
       </button>
       {expanded && hasChildren && (
-        <div className="ml-2.5 space-y-0.5 border-l border-[var(--border-subtle)] pl-1.5">
+        <div role="group" className="ml-2.5 space-y-0.5 border-l border-[var(--border-subtle)] pl-1.5">
           {node.children!.map((child) => (
             <TreeNode key={child.id} node={child} depth={depth + 1} selectedNodeId={selectedNodeId} itemId={itemId} onSelectNode={onSelectNode} />
           ))}
@@ -548,6 +559,7 @@ function Group({ label, count, defaultOpen, children }: {
     <div className="mb-1">
       <button
         type="button"
+        aria-expanded={open}
         onClick={() => setOpen(!open)}
         className="flex h-7 w-full cursor-pointer items-center gap-1.5 rounded-[4px] px-2 text-left font-mono text-[9.5px] uppercase tracking-[0.1em] text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)]"
       >
@@ -613,7 +625,7 @@ function ArtboardDesignTree({
   if (!resolvedTree.children?.length) return null;
 
   return (
-    <div className="ml-2.5 mt-0.5 space-y-0.5 border-l border-[var(--border-subtle)] pl-1.5">
+    <div role="group" className="ml-2.5 mt-0.5 space-y-0.5 border-l border-[var(--border-subtle)] pl-1.5">
       {resolvedTree.children.map((child, childIdx) => (
         <DesignTreeNode
           key={child.id}
@@ -688,7 +700,7 @@ function CanvasItemDesignTree({
   if (!resolvedTree.children?.length) return null;
 
   return (
-    <div className="ml-2.5 mt-0.5 space-y-0.5 border-l border-[var(--border-subtle)] pl-1.5">
+    <div role="group" className="ml-2.5 mt-0.5 space-y-0.5 border-l border-[var(--border-subtle)] pl-1.5">
       {resolvedTree.children.map((child, childIdx) => (
         <DesignTreeNode
           key={child.id}
@@ -1116,6 +1128,124 @@ export function LayersPanelV3({
     return () => window.removeEventListener("keydown", handleEscape);
   }, [draggedId, dragHook]);
 
+  // ── Keyboard navigation for layers tree (WAI-ARIA TreeView) ──
+  const handleTreeKeyDown = React.useCallback((e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    const target = e.target as HTMLElement | null;
+    if (
+      target &&
+      (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)
+    ) {
+      return;
+    }
+
+    const { key } = e;
+    if (
+      key !== "ArrowDown" &&
+      key !== "ArrowUp" &&
+      key !== "ArrowRight" &&
+      key !== "ArrowLeft" &&
+      key !== "Home" &&
+      key !== "End"
+    ) {
+      return;
+    }
+
+    const container = e.currentTarget;
+    const rows = Array.from(
+      container.querySelectorAll<HTMLElement>('[role="treeitem"]')
+    ).filter((el) => el.offsetParent !== null);
+    if (rows.length === 0) return;
+
+    const activeRow =
+      (target?.closest('[role="treeitem"]') as HTMLElement | null) ??
+      rows.find((row) => row.getAttribute("aria-selected") === "true") ??
+      null;
+    const currentIndex = activeRow ? rows.indexOf(activeRow) : -1;
+
+    const focusAndSelectRow = (row: HTMLElement | undefined) => {
+      if (!row) return;
+      row.focus();
+      row.scrollIntoView({ block: "nearest" });
+      row.click();
+    };
+
+    if (key === "ArrowDown") {
+      e.preventDefault();
+      e.stopPropagation();
+      const nextIndex = currentIndex < 0 ? 0 : Math.min(rows.length - 1, currentIndex + 1);
+      focusAndSelectRow(rows[nextIndex]);
+      return;
+    }
+
+    if (key === "ArrowUp") {
+      e.preventDefault();
+      e.stopPropagation();
+      const prevIndex = currentIndex <= 0 ? 0 : currentIndex - 1;
+      focusAndSelectRow(rows[prevIndex]);
+      return;
+    }
+
+    if (key === "Home") {
+      e.preventDefault();
+      e.stopPropagation();
+      focusAndSelectRow(rows[0]);
+      return;
+    }
+
+    if (key === "End") {
+      e.preventDefault();
+      e.stopPropagation();
+      focusAndSelectRow(rows[rows.length - 1]);
+      return;
+    }
+
+    if (key === "ArrowRight") {
+      if (!activeRow) return;
+      const expandedAttr = activeRow.getAttribute("aria-expanded");
+      if (expandedAttr === "false") {
+        e.preventDefault();
+        e.stopPropagation();
+        const toggle = activeRow.querySelector<HTMLElement>('[data-layer-toggle="true"]');
+        toggle?.click();
+      } else if (expandedAttr === "true" && currentIndex >= 0 && currentIndex + 1 < rows.length) {
+        e.preventDefault();
+        e.stopPropagation();
+        focusAndSelectRow(rows[currentIndex + 1]);
+      }
+      return;
+    }
+
+    if (key === "ArrowLeft") {
+      if (!activeRow) return;
+      const expandedAttr = activeRow.getAttribute("aria-expanded");
+      if (expandedAttr === "true") {
+        e.preventDefault();
+        e.stopPropagation();
+        const toggle = activeRow.querySelector<HTMLElement>('[data-layer-toggle="true"]');
+        toggle?.click();
+        return;
+      }
+
+      e.preventDefault();
+      e.stopPropagation();
+      const parentId = activeRow.getAttribute("data-layer-parent-id");
+      if (parentId) {
+        const parentRow = rows.find((row) => row.getAttribute("data-layer-id") === parentId);
+        if (parentRow) {
+          focusAndSelectRow(parentRow);
+          return;
+        }
+      }
+
+      const parentGroup = activeRow.closest('[role="group"]');
+      const prevSibling = parentGroup?.previousElementSibling as HTMLElement | null;
+      if (prevSibling?.getAttribute("role") === "treeitem") {
+        focusAndSelectRow(prevSibling);
+      }
+    }
+  }, []);
+
   return (
     <div
       className={cn(
@@ -1174,7 +1304,12 @@ export function LayersPanelV3({
         onPointerUp={dragHook.handlePointerUp}
         onPointerCancel={dragHook.handlePointerCancel}
       >
-        <div className="space-y-0.5 p-1.5">
+        <div
+          role="tree"
+          aria-label="Canvas layers"
+          onKeyDown={handleTreeKeyDown}
+          className="space-y-0.5 p-1.5"
+        >
           {/* Canvas group — loose frame/text items on the canvas surface */}
           {canvasDesignItems.length > 0 && (
             <Group label="Canvas" count={canvasDesignItems.length} defaultOpen>
@@ -1184,6 +1319,9 @@ export function LayersPanelV3({
                   <div key={item.id}>
                     <button
                       type="button"
+                      role="treeitem"
+                      aria-selected={canvasRowSelected}
+                      aria-level={1}
                       data-layer-id={item.id}
                       onClick={() => handleSelectItem(item.id)}
                       className={cn(
@@ -1239,6 +1377,9 @@ export function LayersPanelV3({
                   <div key={artboard.id} className="space-y-0.5">
                     <button
                       type="button"
+                      role="treeitem"
+                      aria-selected={siteRowSelected}
+                      aria-level={1}
                       data-layer-id={artboard.id}
                       onClick={() => handleSelectItem(artboard.id)}
                       className={cn(
@@ -1283,7 +1424,7 @@ export function LayersPanelV3({
                           />
                         )
                       : artboard.pageTree.children && artboard.pageTree.children.length > 0 && (
-                          <div className="ml-2.5 mt-0.5 space-y-0.5 border-l border-[var(--border-subtle)] pl-1.5">
+                          <div role="group" className="ml-2.5 mt-0.5 space-y-0.5 border-l border-[var(--border-subtle)] pl-1.5">
                             {artboard.pageTree.children.map((child) => (
                               <TreeNode
                                 key={child.id}
@@ -1312,6 +1453,9 @@ export function LayersPanelV3({
                   <button
                     key={ref.id}
                     type="button"
+                    role="treeitem"
+                    aria-selected={refSelected}
+                    aria-level={1}
                     data-layer-id={ref.id}
                     onClick={() => handleSelectItem(ref.id)}
                     className={cn(
@@ -1348,6 +1492,9 @@ export function LayersPanelV3({
                   <button
                     key={note.id}
                     type="button"
+                    role="treeitem"
+                    aria-selected={noteSelected}
+                    aria-level={1}
                     data-layer-id={note.id}
                     onClick={() => handleSelectItem(note.id)}
                     className={cn(
@@ -1381,6 +1528,9 @@ export function LayersPanelV3({
                 <button
                   key={code.id}
                   type="button"
+                  role="treeitem"
+                  aria-selected={codeSelected}
+                  aria-level={1}
                   data-layer-id={code.id}
                   onClick={() => handleSelectItem(code.id)}
                   className={cn(

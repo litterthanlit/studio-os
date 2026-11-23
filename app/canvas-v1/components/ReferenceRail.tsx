@@ -22,7 +22,7 @@ export function ReferenceRail({ references }: ReferenceRailProps) {
   if (references.length === 0) {
     return (
       <div className="px-3 py-2">
-        <p className="text-[11px] text-[#A0A0A0]">
+        <p className="text-[11px] leading-snug text-[var(--text-muted)]">
           Drop 3-4 references to build a Taste Brief before generation
         </p>
         <OnboardingHint
@@ -51,7 +51,7 @@ export function ReferenceRail({ references }: ReferenceRailProps) {
   return (
     <div className="px-3 py-2">
       {/* Mono-kicker header */}
-      <span className="font-mono text-[10px] uppercase tracking-[1px] text-[#8A8A8A] block mb-1.5">
+      <span className="mono-kicker mb-1.5 block">
         {countLabel}
       </span>
 
@@ -61,31 +61,34 @@ export function ReferenceRail({ references }: ReferenceRailProps) {
           const colors = ref.extracted?.colors ?? [];
 
           return (
-            <div key={ref.id} className="shrink-0 flex flex-col items-center gap-0.5">
-              {/* Thumbnail */}
+            <div key={ref.id} className="flex shrink-0 flex-col items-center gap-0.5">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src={ref.imageUrl}
                 alt={ref.title ?? ""}
-                className="w-10 h-10 rounded-[2px] object-cover"
+                className="h-10 w-10 rounded-[4px] border border-[var(--inspector-border)] bg-[var(--inspector-control-bg)] object-cover"
                 draggable={false}
               />
 
               {/* Assigned roles (role chips, 1.8) */}
               {ref.roles && ref.roles.length > 0 && (
-                <span className="max-w-10 truncate font-mono text-[8px] uppercase leading-[10px] text-[#4B57DB]" title={ref.roles.join(", ")}>
+                <span
+                  className="max-w-10 truncate font-mono text-[8.5px] uppercase leading-[11px] text-[var(--accent-text)]"
+                  title={ref.roles.join(", ")}
+                >
                   {ref.roles[0] === "typography" ? "type" : ref.roles[0]}
                   {ref.roles.length > 1 ? `+${ref.roles.length - 1}` : ""}
                 </span>
               )}
 
-              {/* Color dots (up to 3, 50% opacity per spec) */}
+              {/* Color dots (up to 3) */}
               {colors.length > 0 && (
                 <div className="flex gap-0.5">
                   {colors.slice(0, 3).map((color, i) => (
                     <div
                       key={i}
-                      className="w-1.5 h-1.5 rounded-full"
-                      style={{ backgroundColor: color, opacity: 0.5 }}
+                      className="h-1.5 w-1.5 rounded-full ring-1 ring-black/15"
+                      style={{ backgroundColor: color, opacity: 0.75 }}
                     />
                   ))}
                 </div>
@@ -96,8 +99,8 @@ export function ReferenceRail({ references }: ReferenceRailProps) {
 
         {/* Overflow badge */}
         {overflowCount > 0 && (
-          <div className="shrink-0 w-10 h-10 rounded-[2px] bg-[#F5F5F0] border border-[#E5E5E0] flex items-center justify-center">
-            <span className="text-[10px] font-mono text-[#6B6B6B]">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[4px] border border-[var(--inspector-border)] bg-[var(--inspector-control-bg)]">
+            <span className="font-mono text-[10px] tabular-nums text-[var(--text-secondary)]">
               +{overflowCount}
             </span>
           </div>

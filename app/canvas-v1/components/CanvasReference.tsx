@@ -90,8 +90,12 @@ export const CanvasReference = React.memo(function CanvasReference({
       height: item.height,
       opacity: currentWeight === "muted" ? 0.4 : 1,
       outline: currentWeight === "primary" ? "2px solid #4B57DB" : undefined,
+      boxShadow:
+        isDragging || isResizing
+          ? "var(--float-shadow)"
+          : "var(--artboard-shadow, 0 1px 2px rgba(0,0,0,0.06), 0 8px 20px rgba(0,0,0,0.08))",
     }),
-    [item.width, item.height, currentWeight]
+    [item.width, item.height, currentWeight, isDragging, isResizing]
   );
 
   const xrayBox = React.useMemo(
@@ -100,7 +104,10 @@ export const CanvasReference = React.memo(function CanvasReference({
   );
 
   const rolesPanelStyle = React.useMemo<React.CSSProperties>(
-    () => ({ width: Math.max(item.width, 240) }),
+    () => ({
+      width: Math.max(item.width, 240),
+      boxShadow: "var(--float-shadow)",
+    }),
     [item.width]
   );
 
@@ -113,11 +120,10 @@ export const CanvasReference = React.memo(function CanvasReference({
       {/* Reference card */}
       <div
         className={cn(
-          "canvas-reference group relative cursor-pointer rounded-[4px] border overflow-hidden bg-white transition-[border-color,box-shadow,shadow,opacity] duration-150",
+          "canvas-reference group relative cursor-pointer overflow-hidden rounded-[4px] border bg-[var(--card-bg)] transition-[border-color,box-shadow,opacity] duration-150",
           isSelected
-            ? "outline outline-1 outline-[#4B57DB] border-[#4B57DB]"
-            : "border-[#E5E5E0] hover:outline hover:outline-1 hover:outline-[#4B57DB]/40",
-          (isDragging || isResizing) ? "shadow-md" : "shadow-sm"
+            ? "border-[#4B57DB] outline outline-1 outline-[#4B57DB]"
+            : "border-[var(--border-control)] hover:outline hover:outline-1 hover:outline-[#4B57DB]/45"
         )}
         style={cardStyle}
         onPointerDown={(e) => onPointerDown?.(e, item.id, item.x, item.y)}
@@ -158,42 +164,48 @@ export const CanvasReference = React.memo(function CanvasReference({
 
         {/* Annotation pin */}
         {item.annotation && (
-          <div className="absolute bottom-2 right-2 h-2.5 w-2.5 rounded-full bg-[#4B57DB] shadow-sm" />
+          <div className="absolute bottom-2 right-2 h-2.5 w-2.5 rounded-full bg-[#4B57DB] ring-1 ring-white/40" />
         )}
 
         {/* Analyzing indicator — pulsing dot */}
         {isAnalyzing && (
-          <div className="absolute top-2 left-2 h-2 w-2 rounded-full bg-[#4B57DB] opacity-60 animate-pulse" />
+          <div className="absolute top-2 left-2 h-2 w-2 rounded-full bg-[#4B57DB] opacity-70 animate-pulse" />
         )}
 
         {/* Style ref badge — moved to top-left to avoid overlap with weight toggle */}
         {(item.isStyleRef || isAutoWeighted) && (
-          <div className="absolute top-2 left-2 rounded-[2px] bg-[#4B57DB] px-1.5 py-0.5 text-[8px] font-mono uppercase tracking-wider text-white">
+          <div className="absolute top-2 left-2 rounded-[3px] bg-[#4B57DB] px-1.5 py-0.5 font-mono text-[8.5px] uppercase tracking-[0.06em] text-white">
             {item.isStyleRef ? "Style" : "AI"}
           </div>
         )}
 
-        {/* Weight toggle — top-right corner */}
+        {/* Weight toggle — subtle star badge in top-right corner */}
         <button
+          type="button"
           onClick={handleWeightToggle}
           className={cn(
-            "absolute top-2 right-2 flex h-5 w-5 items-center justify-center rounded-[2px] transition-opacity",
+            "absolute top-2 right-2 flex h-5 w-5 cursor-pointer items-center justify-center rounded-[3px] border border-white/15 transition-opacity",
             currentWeight === "default" ? "opacity-0 group-hover:opacity-100" : "opacity-100"
           )}
           style={{
             background:
-              currentWeight === "primary" ? "#4B57DB"
-              : currentWeight === "muted" ? "rgba(0,0,0,0.4)"
-              : "rgba(0,0,0,0.3)",
+              currentWeight === "primary"
+                ? "#4B57DB"
+                : currentWeight === "muted"
+                  ? "rgba(17,17,19,0.72)"
+                  : "rgba(17,17,19,0.58)",
           }}
           title={
-            currentWeight === "primary" ? "Primary reference (click to mute)"
-            : currentWeight === "muted" ? "Muted (click to reset)"
-            : "Click to star as primary"
+            currentWeight === "primary"
+              ? "Primary reference (click to mute)"
+              : currentWeight === "muted"
+                ? "Muted (click to reset)"
+                : "Click to star as primary"
           }
         >
-          {currentWeight === "primary" && <Star size={12} fill="#FFF" stroke="none" />}
-          {currentWeight === "muted" && <span style={{ color: "#FFF", fontSize: 10 }}>×</span>}
+          {currentWeight === "primary" && <Star size={11} fill="#FFFFFF" stroke="none" />}
+          {currentWeight === "default" && <Star size={11} stroke="#FFFFFF" strokeWidth={1.6} fill="none" />}
+          {currentWeight === "muted" && <span className="font-mono text-[10px] leading-none text-white">×</span>}
         </button>
       </div>
 
@@ -211,7 +223,7 @@ export const CanvasReference = React.memo(function CanvasReference({
       {/* Roles, regions and X-ray facts for the selected reference (1.8) */}
       {isSelected && (
         <div
-          className="mt-1.5 flex flex-col gap-1.5 rounded-[4px] border border-[#E5E5E0] bg-white p-1.5 dark:border-[#333333] dark:bg-[#1A1A1A]"
+          className="mt-1.5 flex flex-col gap-1.5 rounded-[4px] border border-[var(--border-control)] bg-[var(--card-bg)] p-2"
           style={rolesPanelStyle}
           onPointerDown={(e) => e.stopPropagation()}
         >
@@ -230,8 +242,10 @@ export const CanvasReference = React.memo(function CanvasReference({
                       setLassoRole(lassoRole === role ? null : role);
                     }}
                     className={
-                      "rounded-[2px] border px-1.5 py-0.5 font-mono text-[10px] uppercase outline-none focus-visible:ring-2 focus-visible:ring-[#D1E4FC] " +
-                      (lassoRole === role ? "border-[#4B57DB] bg-[#EDF1FE] text-[#4B57DB]" : "border-[#E5E5E0] bg-white text-[#6B6B6B] hover:border-[#4B57DB]")
+                      "cursor-pointer rounded-[3px] border px-1.5 py-0.5 font-mono text-[10px] uppercase outline-none transition-colors focus-visible:ring-2 focus-visible:ring-[#D1E4FC] " +
+                      (lassoRole === role
+                        ? "border-[#4B57DB] bg-[var(--accent-subtle)] text-[var(--accent-text)]"
+                        : "border-[var(--border-control)] bg-[var(--inspector-control-bg)] text-[var(--text-secondary)] hover:border-[#4B57DB]/60 hover:text-[var(--text-primary)]")
                     }
                   >
                     {role === "typography" ? "Type" : role}
@@ -241,7 +255,10 @@ export const CanvasReference = React.memo(function CanvasReference({
               {(item.regions ?? []).length > 0 && (
                 <ul className="flex flex-wrap gap-1" aria-label="Regions">
                   {(item.regions ?? []).map((region, index) => (
-                    <li key={index} className="flex items-center gap-1 rounded-[2px] border border-[#E5E5E0] px-1 font-mono text-[10px] uppercase text-[#6B6B6B]">
+                    <li
+                      key={index}
+                      className="flex items-center gap-1 rounded-[3px] border border-[var(--border-control)] bg-[var(--inspector-control-bg)] px-1.5 py-0.5 font-mono text-[10px] uppercase text-[var(--text-secondary)]"
+                    >
                       {`${region.role} ${index + 1}`}
                       <button
                         type="button"
@@ -250,7 +267,7 @@ export const CanvasReference = React.memo(function CanvasReference({
                           e.stopPropagation();
                           dispatch({ type: "UPDATE_ITEM", itemId: item.id, changes: { regions: removeReferenceRegion(item.regions, index) } });
                         }}
-                        className="text-[#A0A0A0] outline-none hover:text-[#1A1A1A] focus-visible:ring-2 focus-visible:ring-[#D1E4FC]"
+                        className="cursor-pointer text-[var(--text-muted)] outline-none transition-colors hover:text-[var(--text-primary)] focus-visible:ring-2 focus-visible:ring-[#D1E4FC]"
                       >
                         ×
                       </button>
@@ -259,7 +276,10 @@ export const CanvasReference = React.memo(function CanvasReference({
                 </ul>
               )}
               {item.perception && (
-                <ul className="flex flex-col gap-0.5 border-t border-[#EFEFEC] pt-1 text-[10px] text-[#6B6B6B] dark:border-[#333333] dark:text-[#A0A0A0]" aria-label="Measured facts">
+                <ul
+                  className="flex flex-col gap-0.5 border-t border-[var(--border-subtle)] pt-1.5 text-[10px] leading-snug text-[var(--text-secondary)]"
+                  aria-label="Measured facts"
+                >
                   {xrayFacts(item.perception).map((fact) => (
                     <li key={fact}>{fact}</li>
                   ))}
@@ -272,11 +292,11 @@ export const CanvasReference = React.memo(function CanvasReference({
 
       {/* Extracted color dots — below the card, outside the border */}
       {extractedColors.length > 0 && (
-        <div className="mt-1.5 flex gap-1 opacity-60">
+        <div className="mt-1.5 flex gap-1 opacity-80">
           {extractedColors.slice(0, 5).map((color, i) => (
             <div
               key={`${color}-${i}`}
-              className="h-1.5 w-1.5 rounded-full"
+              className="h-1.5 w-1.5 rounded-full ring-1 ring-black/15"
               style={{ backgroundColor: color }}
             />
           ))}

@@ -332,6 +332,19 @@ const RADIUS_CORNERS = [
   { key: "BL", label: "Bottom left radius" },
 ] as const;
 
+/** The rendered element of a node inside one canvas item (desktop and mobile share node ids). */
+function findRenderedNode(itemId: string, nodeId: string): Element | null {
+  return document.querySelector(`[data-canvas-item-id="${itemId}"] [data-node-id="${nodeId}"]`);
+}
+
+/** Transform with default parts dropped and keys in a fixed order, for equality checks. */
+function normalizeTransform(t: TransformValue | undefined): TransformValue {
+  const out: TransformValue = {};
+  if (t?.rotate) out.rotate = t.rotate;
+  if (t?.scale && !(t.scale.x === 1 && t.scale.y === 1)) out.scale = { x: t.scale.x, y: t.scale.y };
+  return out;
+}
+
 /** Size limits accept a number (px) or a CSS string; empty clears. */
 function parseSizeLimit(raw: string): number | string | undefined {
   if (raw === "") return undefined;
@@ -978,18 +991,37 @@ export function DesignNodeInspector({
       : isNonDesktop
         ? overrides?.transform
         : undefined;
-  const hasRotateOverride = transformOverride?.rotate !== undefined;
+  /**
+   * The transform an override sits on: the desktop style, or the master node for an instance
+   * child. Overrides merge shallowly, so an override's `transform` replaces this one whole.
+   */
+  const baseTransform: TransformValue | undefined = React.useMemo(() => {
+    if (isMultiSelect) return undefined;
+    if (isInstanceChild) {
+      const master = instanceContext?.master;
+      if (!master) return undefined;
+      const baseTree = getInstanceBaseTree(master, instanceContext.instanceNode.componentRef?.presetId);
+      return findDesignNodeById(baseTree, instanceContext.masterNodeId)?.style.transform;
+    }
+    return primaryNode.style.transform;
+  }, [isMultiSelect, isInstanceChild, instanceContext, primaryNode.style.transform]);
+  const baseRotate = baseTransform?.rotate ?? 0;
+  /** Rotation is overridden when the override's effective rotate differs from the base's. */
+  const hasRotateOverride =
+    transformOverride !== undefined && (transformOverride.rotate ?? 0) !== baseRotate;
 
-  /** Reset only the rotate part of a transform override; a scale override survives. */
+  /** Put the base rotation back in the transform override; a scale override survives. */
   function resetRotateOverride() {
-    if (!transformOverride || transformOverride.rotate === undefined) return;
-    const rest: TransformValue = { ...transformOverride };
-    delete rest.rotate;
-    if (Object.keys(rest).length === 0) {
+    if (!transformOverride) return;
+    const next: TransformValue = { ...transformOverride };
+    if (baseRotate) next.rotate = baseRotate;
+    else delete next.rotate;
+    const sameAsBase = JSON.stringify(normalizeTransform(next)) === JSON.stringify(normalizeTransform(baseTransform));
+    if (Object.keys(next).length === 0 || sameAsBase) {
       resetOverride("transform");
       return;
     }
-    applyImmediate({ transform: rest }, "Reset rotation override");
+    applyImmediate({ transform: next }, "Reset rotation override");
   }
 
   const updateTransformOrigin = (x: number, y: number) => {
@@ -1020,7 +1052,7 @@ export function DesignNodeInspector({
 
   // ── Size: W/H sizing modes and the min/max/ratio extras ──
   function measureNodeSize(axis: "width" | "height"): number {
-    const el = document.querySelector(`[data-node-id="${primaryNode.id}"]`);
+    const el = findRenderedNode(artboard.id, primaryNode.id);
     return el ? Math.round(el.getBoundingClientRect()[axis] / zoom) : 200;
   }
 
@@ -1036,17 +1068,48 @@ export function DesignNodeInspector({
   }
 
   // Hug/Fill fields show the rendered size as a muted placeholder (prototype: "1440 Fill").
+  // A ResizeObserver on each selected node's element (border box: layout px, unaffected by the
+  // canvas zoom transform) keeps it current through content, font and parent changes. The result
+  // is keyed by artboard and selection, so a stale reading never shows for another selection.
   const widthMode = getSizingMode(style.width);
   const heightMode = getSizingMode(style.height);
-  const [measuredSize, setMeasuredSize] = React.useState<{ width: number; height: number } | null>(null);
-  React.useLayoutEffect(() => {
-    if (widthMode === "fixed" && heightMode === "fixed") return;
-    const el = document.querySelector(`[data-node-id="${primaryNode.id}"]`);
-    if (!el) return;
-    const rect = el.getBoundingClientRect();
-    const next = { width: Math.round(rect.width / zoom), height: Math.round(rect.height / zoom) };
-    setMeasuredSize((prev) => (prev && prev.width === next.width && prev.height === next.height ? prev : next));
-  }, [primaryNode.id, widthMode, heightMode, zoom, style.width, style.height]);
+  const measureKey = [artboard.id, ...nodeIds].join("\n");
+  const needsMeasure = widthMode !== "fixed" || heightMode !== "fixed";
+  const [measured, setMeasured] = React.useState<{
+    key: string;
+    sizes: Record<string, { width: number; height: number }>;
+  } | null>(null);
+  React.useEffect(() => {
+    if (!needsMeasure || typeof ResizeObserver === "undefined") return;
+    const [itemId, ...ids] = measureKey.split("\n");
+    const targets = ids
+      .map((id) => [id, findRenderedNode(itemId, id)] as const)
+      .filter((entry): entry is readonly [string, Element] => entry[1] !== null);
+    if (targets.length === 0) return;
+    const idByElement = new Map<Element, string>(targets.map(([id, el]) => [el, id]));
+    const observer = new ResizeObserver((entries) => {
+      setMeasured((prev) => {
+        const sizes = { ...(prev?.key === measureKey ? prev.sizes : {}) };
+        for (const entry of entries) {
+          const id = idByElement.get(entry.target);
+          const box = entry.borderBoxSize?.[0];
+          if (!id || !box) continue;
+          sizes[id] = { width: Math.round(box.inlineSize), height: Math.round(box.blockSize) };
+        }
+        return { key: measureKey, sizes };
+      });
+    });
+    for (const [, el] of targets) observer.observe(el, { box: "border-box" });
+    return () => observer.disconnect();
+  }, [measureKey, needsMeasure]);
+
+  /** Placeholder for a Hug/Fill field: the measured size, "Mixed" when the selection differs. */
+  function measuredPlaceholder(axis: "width" | "height"): string {
+    if (!measured || measured.key !== measureKey) return "—";
+    const values = nodeIds.map((id) => measured.sizes[id]?.[axis]);
+    if (values.some((v) => v === undefined)) return "—";
+    return values.every((v) => v === values[0]) ? String(values[0]) : "Mixed";
+  }
 
   const [sizeExtrasOpen, setSizeExtrasOpen] = React.useState(false);
   const sizeExtrasSet =
@@ -1260,7 +1323,13 @@ export function DesignNodeInspector({
           title="Size"
           actions={
             <InspectorIconButton
-              label={showSizeExtras ? "Hide min, max and ratio" : "Min, max and ratio"}
+              label={
+                sizeExtrasSet
+                  ? "Min, max and ratio stay open while set"
+                  : showSizeExtras
+                    ? "Hide min, max and ratio"
+                    : "Min, max and ratio"
+              }
               pressed={showSizeExtras}
               disabled={sizeExtrasSet}
               disabledReason="Min, max and ratio stay open while any of them is set"
@@ -1295,7 +1364,7 @@ export function DesignNodeInspector({
                           : (style[axis] as number)
                     }
                     mixed={isMultiSelect && comparison?.status === "mixed"}
-                    placeholder={mode === "fixed" ? "0" : measuredSize ? String(measuredSize[axis]) : "—"}
+                    placeholder={mode === "fixed" ? "0" : measuredPlaceholder(axis)}
                     min={0}
                     scrubOrigin={() => measureNodeSize(axis)}
                     hasOverride={hasOverride(axis)}
@@ -1496,6 +1565,7 @@ export function DesignNodeInspector({
                 const options = explicitWeight != null && !FONT_WEIGHTS.some((w) => w.value === explicitWeight)
                   ? [...FONT_WEIGHTS, { value: explicitWeight, label: String(explicitWeight) }].sort((a, b) => a.value - b.value)
                   : FONT_WEIGHTS;
+                const weightInheritsByReset = isInstanceChild || isNonDesktop;
                 const inheritedLabel = inheritedWeight != null
                   ? FONT_WEIGHTS.find((w) => w.value === inheritedWeight)?.label ?? String(inheritedWeight)
                   : null;
@@ -1511,6 +1581,12 @@ export function DesignNodeInspector({
                       const raw = e.target.value;
                       if (raw === WEIGHT_MIXED) return;
                       if (raw === "") {
+                        // On a breakpoint or an instance child, "inherit" means dropping the
+                        // override; writing undefined there would store a hidden override.
+                        if (weightInheritsByReset) {
+                          if (hasOverride("fontWeight")) resetOverride("fontWeight");
+                          return;
+                        }
                         applyImmediate({ fontWeight: undefined }, "Inherit font weight");
                         return;
                       }
@@ -1523,7 +1599,9 @@ export function DesignNodeInspector({
                         Mixed
                       </option>
                     )}
-                    <option value="">{inheritedLabel ? `Inherit (${inheritedLabel})` : "Inherit"}</option>
+                    <option value="" disabled={weightInheritsByReset && !hasOverride("fontWeight")}>
+                      {inheritedLabel ? `Inherit (${inheritedLabel})` : "Inherit"}
+                    </option>
                     {options.map((w) => (
                       <option key={w.value} value={String(w.value)}>
                         {w.label}

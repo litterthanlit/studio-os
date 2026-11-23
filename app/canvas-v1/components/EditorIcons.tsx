@@ -100,11 +100,11 @@ export function IconFrameBox({ size = 14, strokeWidth = 1.1, className }: Editor
   );
 }
 
-/** Serif `T` with a foot */
+/** Text: a plain T, one top bar and one stem */
 export function IconTextSerif({ size = 14, strokeWidth = 1.1, className }: EditorIconProps) {
   return (
     <svg {...createSvgProps(size, strokeWidth, className)}>
-      <path d="M3 3.5v-1h8v1M7 2.5v9M5.5 11.5h3" />
+      <path d="M3 3h8M7 3v8" />
     </svg>
   );
 }
@@ -193,7 +193,7 @@ export function IconCursorArrow({ size = 14, strokeWidth = 1.1, className }: Edi
 export function IconHandPalm({ size = 14, strokeWidth = 1.1, className }: EditorIconProps) {
   return (
     <svg {...createSvgProps(size, strokeWidth, className)}>
-      <path d="M4.5 8.5V4a1 1 0 0 1 2 0V7V2.5a1 1 0 0 1 2 0V7V3a1 1 0 0 1 2 0V7V4.5a1 1 0 0 1 2 0V9a3.5 3.5 0 0 1-3.5 3.5H7a3 3 0 0 1-2.16-.92L1.8 8.75a1 1 0 0 1 1.5-1.3Z" />
+      <path d="M4.5 8.5V4a1 1 0 0 1 2 0V7V2.5a1 1 0 0 1 2 0V7V3a1 1 0 0 1 2 0V7V4.5a1 1 0 0 1 2 0V9a3.5 3.5 0 0 1-3.5 3.5H6.75a3 3 0 0 1-2.16-.92L1.7 9a1 1 0 0 1 1.45-1.35Z" />
     </svg>
   );
 }

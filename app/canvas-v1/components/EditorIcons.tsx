@@ -590,3 +590,23 @@ export function IconTextVAlignBottom({ size = 14, strokeWidth = 1.1, className }
     </svg>
   );
 }
+
+/** Horizontal padding: bars left and right of an inner box */
+export function IconPadHorizontal({ size = 14, strokeWidth = 1.1, className }: EditorIconProps) {
+  return (
+    <svg {...createSvgProps(size, strokeWidth, className)}>
+      <path d="M2.5 2.5v9M11.5 2.5v9" />
+      <rect x="5" y="4.5" width="4" height="5" />
+    </svg>
+  );
+}
+
+/** Vertical padding: bars above and below an inner box */
+export function IconPadVertical({ size = 14, strokeWidth = 1.1, className }: EditorIconProps) {
+  return (
+    <svg {...createSvgProps(size, strokeWidth, className)}>
+      <path d="M2.5 2.5h9M2.5 11.5h9" />
+      <rect x="4.5" y="5" width="5" height="4" />
+    </svg>
+  );
+}

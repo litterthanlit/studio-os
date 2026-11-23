@@ -17,6 +17,11 @@ The repository must be readable by you. To try a local checkout, run `/plugin ma
 
 Run `/mcp`, choose `studio-os`, then Authenticate. Your browser opens; choose Allow.
 
+## Commands
+
+- `/studio-os:pull-canvas-changes [revision]` applies the designer's canvas edits to your code.
+- `/studio-os:check-taste <target>` checks a page or component against your taste profile.
+
 ## Uninstall
 
 ```

@@ -6,6 +6,7 @@
 // Plex Mono labels on solid white, no blur. Facts are also listed as text.
 
 import * as React from "react";
+import { IconLassoRegion, IconXRay } from "@/components/icons/studio-icons";
 import { coverTransform, xrayFacts, type PerceptionSummary, type ReferenceRegion } from "@/lib/intent/reference-actions";
 
 const LINE = "rgba(75, 87, 219, 0.6)";
@@ -28,7 +29,10 @@ export function ReferenceXray({ summary, regions = [], natural, box }: Reference
   if (!summary) {
     return (
       <div className="pointer-events-none absolute inset-0" aria-hidden="true">
-        <span className={labelClass} style={{ left: 8, top: 8 }}>NOT ANALYZED YET · GENERATE ONCE</span>
+        <span className={`${labelClass} inline-flex items-center gap-1`} style={{ left: 8, top: 8 }}>
+          <IconXRay size={10} strokeWidth={1.35} className="shrink-0" />
+          NOT ANALYZED YET · GENERATE ONCE
+        </span>
       </div>
     );
   }
@@ -74,7 +78,10 @@ export function ReferenceXray({ summary, regions = [], natural, box }: Reference
         {/* Type ladder */}
         {summary.type && (
           <div className="absolute right-2 top-9 flex flex-col gap-0.5 border border-[#4B57DB]/60 bg-white px-1.5 py-1">
-            <span className="font-mono text-[10px] leading-[14px] text-[#4B57DB]">{`×${summary.type.ratio}`}</span>
+            <span className="inline-flex items-center gap-1 font-mono text-[10px] leading-[14px] text-[#4B57DB]">
+              <IconXRay size={10} strokeWidth={1.35} className="shrink-0" />
+              {`×${summary.type.ratio}`}
+            </span>
             {sizes.map((size) => (
               <div key={size} className="flex items-center gap-1">
                 <div style={{ width: Math.max(4, (size / maxSize) * 40), height: 1, background: LINE }} />
@@ -90,7 +97,10 @@ export function ReferenceXray({ summary, regions = [], natural, box }: Reference
           const b = fit.toCard(region.bbox[0] + region.bbox[2], region.bbox[1] + region.bbox[3]);
           return (
             <div key={`region-${i}`} className="absolute" style={{ left: a.x, top: a.y, width: b.x - a.x, height: b.y - a.y, border: `1px solid ${LINE}` }}>
-              <span className={labelClass} style={{ left: -1, top: -15 }}>{region.role.toUpperCase()}</span>
+              <span className={`${labelClass} inline-flex items-center gap-1`} style={{ left: -1, top: -15 }}>
+                <IconLassoRegion size={10} strokeWidth={1.35} className="shrink-0" />
+                {region.role.toUpperCase()}
+              </span>
             </div>
           );
         })}

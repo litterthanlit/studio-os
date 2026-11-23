@@ -6,18 +6,13 @@
  */
 
 import * as React from "react";
+import { Group, Ungroup } from "lucide-react";
 import {
-  AlignHorizontalJustifyStart,
-  AlignHorizontalJustifyCenter,
-  AlignHorizontalJustifyEnd,
-  AlignVerticalJustifyStart,
-  AlignVerticalJustifyCenter,
-  AlignVerticalJustifyEnd,
-  AlignHorizontalSpaceBetween,
-  AlignVerticalSpaceBetween,
-  Group,
-  Ungroup,
-} from "lucide-react";
+  IconAlignCenter,
+  IconAlignLeft,
+  IconAlignRight,
+  IconDistribute,
+} from "@/components/icons/studio-icons";
 import { cn } from "@/lib/utils";
 import { useCanvas } from "@/lib/canvas/canvas-context";
 import { allAbsolute, allSameParent } from "@/lib/canvas/multi-select-helpers";
@@ -31,11 +26,13 @@ import type { AlignDirection, DistributeAxis } from "@/lib/canvas/multi-select-h
 
 function ActionButton({
   icon: Icon,
+  iconClassName,
   label,
   disabled,
   onClick,
 }: {
   icon: React.ComponentType<{ size?: number; strokeWidth?: number; className?: string }>;
+  iconClassName?: string;
   label: string;
   disabled?: boolean;
   onClick: () => void;
@@ -54,7 +51,7 @@ function ActionButton({
           : "cursor-pointer border-[var(--border-control)] bg-[var(--inspector-control-bg)] text-[var(--text-secondary)] hover:border-[var(--accent)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
       )}
     >
-      <Icon size={13} strokeWidth={1.5} />
+      <Icon size={13.5} strokeWidth={1.35} className={iconClassName} />
     </button>
   );
 }
@@ -146,19 +143,19 @@ export function MultiSelectActionBar() {
       <div className="px-3 pb-1.5">
         <div className="flex items-center gap-1">
           <ActionButton
-            icon={AlignHorizontalJustifyStart}
+            icon={IconAlignLeft}
             label="Align Left"
             disabled={!canAlign}
             onClick={() => handleAlign("left")}
           />
           <ActionButton
-            icon={AlignHorizontalJustifyCenter}
+            icon={IconAlignCenter}
             label="Align Center Horizontal"
             disabled={!canAlign}
             onClick={() => handleAlign("centerH")}
           />
           <ActionButton
-            icon={AlignHorizontalJustifyEnd}
+            icon={IconAlignRight}
             label="Align Right"
             disabled={!canAlign}
             onClick={() => handleAlign("right")}
@@ -167,19 +164,22 @@ export function MultiSelectActionBar() {
           <div className="mx-0.5 h-4 w-px bg-[var(--border-subtle)]" />
 
           <ActionButton
-            icon={AlignVerticalJustifyStart}
+            icon={IconAlignLeft}
+            iconClassName="rotate-90"
             label="Align Top"
             disabled={!canAlign}
             onClick={() => handleAlign("top")}
           />
           <ActionButton
-            icon={AlignVerticalJustifyCenter}
+            icon={IconAlignCenter}
+            iconClassName="rotate-90"
             label="Align Center Vertical"
             disabled={!canAlign}
             onClick={() => handleAlign("centerV")}
           />
           <ActionButton
-            icon={AlignVerticalJustifyEnd}
+            icon={IconAlignRight}
+            iconClassName="rotate-90"
             label="Align Bottom"
             disabled={!canAlign}
             onClick={() => handleAlign("bottom")}
@@ -191,13 +191,14 @@ export function MultiSelectActionBar() {
       <div className="px-3 pb-2.5">
         <div className="flex items-center gap-1">
           <ActionButton
-            icon={AlignHorizontalSpaceBetween}
+            icon={IconDistribute}
             label="Distribute Horizontal"
             disabled={!canDistribute}
             onClick={() => handleDistribute("horizontal")}
           />
           <ActionButton
-            icon={AlignVerticalSpaceBetween}
+            icon={IconDistribute}
+            iconClassName="rotate-90"
             label="Distribute Vertical"
             disabled={!canDistribute}
             onClick={() => handleDistribute("vertical")}

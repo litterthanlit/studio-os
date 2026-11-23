@@ -5,16 +5,18 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 import {
-  Layers,
-  Wand2,
-  Home,
-  FolderOpen,
-  Settings,
   Search,
   ChevronsLeft,
   ChevronsRight,
-  LayoutGrid,
 } from "lucide-react";
+import {
+  IconDirection,
+  IconGrid4,
+  IconHome,
+  IconProjects,
+  IconSettings,
+  type StudioIconComponent,
+} from "@/components/icons/studio-icons";
 import { cn } from "@/lib/utils";
 import { useCanvasStage } from "@/lib/canvas-stage-context";
 import {
@@ -100,7 +102,7 @@ function NavItem({
   href,
   tooltip,
 }: {
-  icon: React.ElementType;
+  icon: StudioIconComponent;
   label: string;
   active: boolean;
   disabled?: boolean;
@@ -127,7 +129,6 @@ function NavItem({
   const iconEl = (
     <Icon
       size={18}
-      strokeWidth={1}
       className={cn(
         "shrink-0 transition-colors duration-150",
         active ? "text-accent" : "text-text-muted group-hover:text-text-secondary"
@@ -186,9 +187,9 @@ function NavItem({
 // ─── Dashboard Sidebar Content ────────────────────────────────────────────────
 
 const DASH_NAV = [
-  { href: "/home", label: "Home", icon: Home },
-  { href: "/projects", label: "Projects", icon: FolderOpen },
-  { href: "/component-gallery", label: "Components", icon: LayoutGrid },
+  { href: "/home", label: "Home", icon: IconHome },
+  { href: "/projects", label: "Projects", icon: IconProjects },
+  { href: "/component-gallery", label: "Components", icon: IconGrid4 },
 ];
 
 interface SidebarProject {
@@ -440,7 +441,7 @@ function DashboardSidebarContent({
 
         {/* Settings */}
         <NavItem
-          icon={Settings}
+          icon={IconSettings}
           label="Settings"
           active={pathname === "/settings" || pathname.startsWith("/settings/")}
           expanded={expanded}
@@ -496,13 +497,13 @@ function CanvasSidebarContent({
   const items = [
     {
       label: "Collect",
-      icon: Layers,
+      icon: IconProjects,
       stage: "collect" as const,
       activeStages: ["collect"] as string[],
     },
     {
       label: "Compose",
-      icon: Wand2,
+      icon: IconDirection,
       stage: "compose" as const,
       activeStages: ["compose"] as string[],
     },
@@ -598,7 +599,7 @@ function CanvasSidebarContent({
         className={cn("border-t border-border pt-2 pb-3", railPx)}
       >
         <NavItem
-          icon={Settings}
+          icon={IconSettings}
           label="Settings"
           active={pathname === "/settings" || pathname.startsWith("/settings/")}
           expanded={expanded}

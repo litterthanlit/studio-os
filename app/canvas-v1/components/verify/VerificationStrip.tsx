@@ -2,7 +2,13 @@
 
 import * as React from "react";
 import { createPortal } from "react-dom";
-import { CircleCheck, CircleX, Layers, ScanSearch, TriangleAlert, Wand2, X } from "lucide-react";
+import { CircleX, TriangleAlert, X } from "lucide-react";
+import {
+  IconDirection,
+  IconEye,
+  IconTasteCheck,
+  IconXRay,
+} from "@/components/icons/studio-icons";
 import { cn } from "@/lib/utils";
 import type { DesignNode } from "@/lib/canvas/design-node";
 import { findDesignNodeById } from "@/lib/canvas/design-node";
@@ -141,7 +147,7 @@ export function VerificationStrip(props: VerificationStripProps) {
                 className="inline-flex items-center gap-1 text-[11px] font-medium"
                 style={{ color: STATUS_COLORS.pass }}
               >
-                <CircleCheck size={13} strokeWidth={1.6} aria-hidden /> All checks pass
+                <IconTasteCheck size={13.5} strokeWidth={1.4} /> All checks pass
               </span>
             ) : (
               <span
@@ -170,7 +176,7 @@ export function VerificationStrip(props: VerificationStripProps) {
                   onClick={() => applyFixes(fixable)}
                   className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-[4px] bg-[#4B57DB] px-2 text-[10.5px] font-medium text-white transition-colors hover:bg-[var(--accent-hover)]"
                 >
-                  <Wand2 size={11} strokeWidth={1.6} aria-hidden /> Fix {fixable.length}
+                  <IconDirection size={12} strokeWidth={1.4} /> Fix {fixable.length}
                 </button>
               ) : null}
               <button
@@ -186,7 +192,7 @@ export function VerificationStrip(props: VerificationStripProps) {
                     : "border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] text-[var(--text-secondary)] hover:bg-[var(--inspector-surface-hover)] hover:text-[var(--text-primary)]"
                 )}
               >
-                <Layers size={12} strokeWidth={1.6} aria-hidden />
+                <IconEye size={13} strokeWidth={1.35} />
               </button>
               <button
                 type="button"
@@ -195,7 +201,7 @@ export function VerificationStrip(props: VerificationStripProps) {
                 title="Rescan"
                 className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-hover)] hover:bg-[var(--inspector-surface-hover)] hover:text-[var(--text-primary)]"
               >
-                <ScanSearch size={12} strokeWidth={1.6} aria-hidden />
+                <IconXRay size={13} strokeWidth={1.35} />
               </button>
               <button
                 type="button"
@@ -292,7 +298,7 @@ export function VerificationStrip(props: VerificationStripProps) {
                   : `${totalIssues} ${totalIssues === 1 ? "issue" : "issues"} found — click to inspect`
               }
               className={cn(
-                "inline-flex h-5 cursor-pointer items-center rounded-[3px] border px-1.5 font-mono text-[9.5px] leading-none tabular-nums transition-colors",
+                "inline-flex h-5 cursor-pointer items-center gap-1 rounded-[3px] border px-1.5 font-mono text-[9.5px] leading-none tabular-nums transition-colors",
                 totalIssues === 0
                   ? "border-[#22C55E]/25 bg-[#22C55E]/12 text-[#22C55E] hover:bg-[#22C55E]/20"
                   : counts.error > 0
@@ -300,15 +306,23 @@ export function VerificationStrip(props: VerificationStripProps) {
                     : "border-[#F59E0B]/30 bg-[#F59E0B]/12 text-[#F59E0B] hover:bg-[#F59E0B]/20"
               )}
             >
-              {totalIssues === 0 ? "on-taste" : `${totalIssues} ${totalIssues === 1 ? "issue" : "issues"}`}
+              {totalIssues === 0 ? (
+                <>
+                  <IconTasteCheck size={10.5} strokeWidth={1.4} className="shrink-0" />
+                  <span>on-taste</span>
+                </>
+              ) : (
+                `${totalIssues} ${totalIssues === 1 ? "issue" : "issues"}`
+              )}
             </button>
             <button
               type="button"
               onClick={runScan}
               title="Rescan contrast, overflow, spacing, tokens, and a11y"
-              className="inline-flex h-5 cursor-pointer items-center rounded-[3px] border border-[var(--border-subtle)] bg-[var(--card-bg)] px-1.5 font-mono text-[9.5px] leading-none text-[var(--text-secondary)] transition-colors hover:border-[var(--border-hover)] hover:text-[var(--text-primary)]"
+              className="inline-flex h-5 cursor-pointer items-center gap-1 rounded-[3px] border border-[var(--border-subtle)] bg-[var(--card-bg)] px-1.5 font-mono text-[9.5px] leading-none text-[var(--text-secondary)] transition-colors hover:border-[var(--border-hover)] hover:text-[var(--text-primary)]"
             >
-              Scan
+              <IconXRay size={10.5} strokeWidth={1.35} className="shrink-0" />
+              <span>Scan</span>
             </button>
           </>
         ) : (
@@ -316,9 +330,10 @@ export function VerificationStrip(props: VerificationStripProps) {
             type="button"
             onClick={runScan}
             title="Scan contrast, overflow, spacing, tokens, and a11y"
-            className="inline-flex h-5 cursor-pointer items-center rounded-[3px] border border-[var(--border-subtle)] bg-[var(--card-bg)] px-1.5 font-mono text-[9.5px] leading-none text-[var(--text-secondary)] transition-colors hover:border-[var(--border-hover)] hover:text-[var(--text-primary)]"
+            className="inline-flex h-5 cursor-pointer items-center gap-1 rounded-[3px] border border-[var(--border-subtle)] bg-[var(--card-bg)] px-1.5 font-mono text-[9.5px] leading-none text-[var(--text-secondary)] transition-colors hover:border-[var(--border-hover)] hover:text-[var(--text-primary)]"
           >
-            Scan
+            <IconXRay size={10.5} strokeWidth={1.35} className="shrink-0" />
+            <span>Scan</span>
           </button>
         )}
       </div>

@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { Star } from "lucide-react";
+import { IconLassoRegion, IconMuteRef, IconStarRef } from "@/components/icons/studio-icons";
 import { cn } from "@/lib/utils";
 import { useCanvas } from "@/lib/canvas/canvas-context";
 import { getEffectiveReferenceWeight } from "@/lib/canvas/unified-canvas-state";
@@ -203,9 +203,9 @@ export const CanvasReference = React.memo(function CanvasReference({
                 : "Click to star as primary"
           }
         >
-          {currentWeight === "primary" && <Star size={11} fill="#FFFFFF" stroke="none" />}
-          {currentWeight === "default" && <Star size={11} stroke="#FFFFFF" strokeWidth={1.6} fill="none" />}
-          {currentWeight === "muted" && <span className="font-mono text-[10px] leading-none text-white">×</span>}
+          {currentWeight === "primary" && <IconStarRef size={12} strokeWidth={1.35} duotone className="text-white" />}
+          {currentWeight === "default" && <IconStarRef size={12} strokeWidth={1.35} duotone={false} className="text-white/90" />}
+          {currentWeight === "muted" && <IconMuteRef size={12} strokeWidth={1.35} className="text-white" />}
         </button>
       </div>
 
@@ -231,7 +231,10 @@ export const CanvasReference = React.memo(function CanvasReference({
           {xray && (
             <>
               <div className="flex flex-wrap items-center gap-1">
-                <span className="mono-kicker mr-1">Region</span>
+                <span className="mono-kicker mr-1 inline-flex items-center gap-1">
+                  <IconLassoRegion size={11} strokeWidth={1.35} className="shrink-0" />
+                  Region
+                </span>
                 {REGION_ROLES.map((role) => (
                   <button
                     key={role}

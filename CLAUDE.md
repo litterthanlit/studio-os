@@ -150,7 +150,7 @@ Dark mode: `@custom-variant dark` in `globals.css` ties Tailwind's `dark:` to `[
 `rounded-[2px]` (inputs), `rounded-[4px]` (cards/buttons), `rounded-[6px]` (containers). No `rounded-xl` or pill shapes.
 
 ### Icons
-Lucide only. Sidebar: 18px `strokeWidth={1}`. Elsewhere: 16px `strokeWidth={1.5}`.
+Use the **Studio OS Icon System** (`components/icons/studio-icons.tsx` — 51 bespoke `16×16` architectural glyphs, `1.25px` stroke, subtle duotone structural fills on by default with `duotone={false}` for pure stroke). Editor aliases re-export from `app/canvas-v1/components/EditorIcons.tsx`. Sidebar: `size={17}`–`18`. Editor/inspector: `size={13}`–`16`. Fall back to `lucide-react` only for rare utility glyphs not yet in `studio-icons.tsx`.
 
 ### Rules
 1. Violet-blue `#4B57DB` is the ONLY accent color

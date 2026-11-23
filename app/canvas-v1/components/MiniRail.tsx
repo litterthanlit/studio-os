@@ -8,13 +8,17 @@ import type { AgentPresenceSelection } from "@/lib/canvas/canvas-context";
 import { getProjectById } from "@/lib/project-store";
 import { cn } from "@/lib/utils";
 import {
-  IconMonitorMinimal,
-  IconMoonMinimal,
+  IconExport,
+  IconMcpSignal,
+  IconMonitor,
+  IconMoon,
   IconPanelLeft,
   IconPanelRight,
   IconPlus,
-  IconSunMinimal,
-} from "./EditorIcons";
+  IconShare,
+  IconShortcuts,
+  IconSun,
+} from "@/components/icons/studio-icons";
 
 function LogoMark({ size = 16 }: { size?: number }) {
   const h = Math.round(size / 1.53);
@@ -172,10 +176,10 @@ export function MiniRail({
 }: MiniRailProps) {
   const ThemeIcon =
     editorThemePreference === "light"
-      ? IconSunMinimal
+      ? IconSun
       : editorThemePreference === "dark"
-        ? IconMoonMinimal
-        : IconMonitorMinimal;
+        ? IconMoon
+        : IconMonitor;
 
   const [projectName, setProjectName] = React.useState("Untitled");
   const [zoomMenuOpen, setZoomMenuOpen] = React.useState(false);
@@ -297,6 +301,7 @@ export function MiniRail({
               style={{ animation: "studio-breathe 2.4s ease-in-out infinite" }}
               aria-hidden="true"
             />
+            <IconMcpSignal size={13.5} strokeWidth={1.3} className="shrink-0 text-[#4B57DB]" />
             <span className="truncate text-[11.5px] font-medium text-[var(--text-primary)]">
               {agentLabel}
             </span>
@@ -309,13 +314,10 @@ export function MiniRail({
             type="button"
             onClick={onOpenAgentTab}
             title="Connect a coding agent via MCP"
-            className="pointer-events-auto flex h-9 cursor-pointer items-center gap-2 rounded-[6px] border border-[var(--border-subtle)] bg-[var(--topbar-bg)] px-3 text-[11.5px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-control)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50"
+            className="pointer-events-auto flex h-9 cursor-pointer items-center gap-1.5 rounded-[6px] border border-[var(--border-subtle)] bg-[var(--topbar-bg)] px-3 text-[11.5px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-control)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50"
             style={{ boxShadow: "var(--pill-shadow)" }}
           >
-            <span
-              className="size-1.5 shrink-0 rounded-full bg-[var(--text-muted)] opacity-70"
-              aria-hidden="true"
-            />
+            <IconMcpSignal size={13.5} strokeWidth={1.3} className="shrink-0 text-[var(--text-muted)]" />
             <span>Connect agent</span>
           </button>
         )}
@@ -426,9 +428,10 @@ export function MiniRail({
             type="button"
             onClick={onOpenShare}
             title="Share & publish"
-            className="hidden h-[26px] cursor-pointer items-center rounded-[4px] px-2 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50 sm:flex"
+            className="hidden h-[26px] cursor-pointer items-center gap-1.5 rounded-[4px] px-2 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50 sm:flex"
           >
-            Share
+            <IconShare size={13} strokeWidth={1.3} className="shrink-0" />
+            <span>Share</span>
           </button>
 
           <button
@@ -436,9 +439,10 @@ export function MiniRail({
             onClick={onOpenExport}
             title="Export code & tokens"
             aria-label="Export"
-            className="flex h-[26px] cursor-pointer items-center rounded-[4px] bg-[var(--accent)] px-2.5 text-[11px] font-medium text-white transition-colors hover:bg-[var(--accent-hover)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50"
+            className="flex h-[26px] cursor-pointer items-center gap-1.5 rounded-[4px] bg-[var(--accent)] px-2.5 text-[11px] font-medium text-white transition-colors hover:bg-[var(--accent-hover)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50"
           >
-            Export
+            <IconExport size={13} strokeWidth={1.35} className="shrink-0" />
+            <span>Export</span>
           </button>
 
           {(onCycleEditorTheme || onOpenShortcuts) && (
@@ -461,9 +465,7 @@ export function MiniRail({
               title="Keyboard shortcuts (?)"
               active={false}
             >
-              <span className="font-mono text-[11px] font-medium leading-none" aria-hidden="true">
-                ?
-              </span>
+              <IconShortcuts size={13.5} strokeWidth={1.3} />
             </RailButton>
           )}
         </div>

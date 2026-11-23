@@ -6,6 +6,8 @@ This repo has no external project-memory service. Continuity for the next coding
 
 ## Last updated
 
+2026-11-23 (Studio OS Bespoke Icon System v1.0 on `feat/studio-os-icon-system`): Added `components/icons/studio-icons.tsx` (51 custom `16×16` architectural duotone glyphs, `1.25px` stroke, `duotone={false}` pure-stroke option, `STUDIO_ICON_CATALOG`), re-exported editor aliases from `app/canvas-v1/components/EditorIcons.tsx`, wired bespoke glyphs across editor/inspector/sidebars, updated `CLAUDE.md` `### Icons` spec, and added `proof:studio-icons`.
+
 2026-11-22 (Production UI/UX Polish on `feat/production-ui-ux-polish`, after PRs #68, #69, #70 merged to `main`): Eliminated all remaining dark-mode breaks, off-spec radii (`rounded-lg`/`rounded-xl`), `backdrop-blur`, and hardcoded light chrome across 45 editor files (`DesignNodeInspector` + 8 inspector primitives + adaptive `ColorPickerPopover`, all 15 menus/popovers/toolbars/modals with `.editor-shell` portal scoping, `CanvasArtboard`/`VerificationStrip`/`CanvasCode`/`CanvasNote`/`CanvasReference` + `Intent`/`Taste` sub-panels); added WCAG AA muted contrast (`>= 5.0:1`), `.editor-shell :focus-visible` & `prefers-reduced-motion` (`U-09`), ARIA keyboard `LayersPanelV3` tree navigation, Figma-style Zoom preset popover in `MiniRail`, Next.js production `error.tsx`/`not-found.tsx`/`loading.tsx` boundaries (`U-02`), and `proof:editor-polish` (7/7).
 
 2026-11-22 (PR 1 — M2A Agent Fluency, Agent-Authored Loop, Gemini/All-Clients Connect & Live Co-Editing on `feat/dogfood-mcp-gemini-coedit`): Landed MCP protocol hardening (`Accept` normalization, `maxDuration=120`, shared `STUDIO_OS_MCP_INSTRUCTIONS`), `B-09`/`B-16` validator & agent-ops fixes, Agent-Authored IR v7 loop (`get_design_brief`, `submit_design`, `proof:agent-authored-design`), Plan `018` (`get_render` native MCP image content + `canvasUrl` deep links, `proof:agent-render`), Plan `017` (`canvasPresence` two-way selection + `get_selection` + live `select_on_canvas` overlay, `proof:agent-selection-presence`), Plan `020` extended (`packages/connect` CLI + `extensions/gemini/` native Gemini CLI extension + multi-client UI for Gemini CLI, Antigravity, Cursor, Claude Code, Codex, `proof:studio-connect`), and Plans `021` + `022` (node-by-node artboard merge, undo/redo rebasing, camera/selection/prompt preservation, pointer/text gesture hold, `proof:canvas-merge` 49/49).
@@ -162,6 +164,7 @@ Paths the next agent should open instead of rediscovering the tree from `extensi
 - `lib/taste/intent-sliders.ts`
 - `app/canvas-v1/components/intent/ReferenceXray.tsx`
 - `app/canvas-v1/components/ComposeDocumentViewV6.tsx`
+- `components/icons/studio-icons.tsx`
 - `extensions/cursor/README.md`
 
 ## Plugin vs coding agents

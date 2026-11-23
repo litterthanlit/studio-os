@@ -2,13 +2,18 @@
 
 import * as React from "react";
 import { motion } from "framer-motion";
-import { Layers, Wand2, Settings } from "lucide-react";
+import {
+  IconDirection,
+  IconProjects,
+  IconSettings,
+  type StudioIconComponent,
+} from "@/components/icons/studio-icons";
 import { cn } from "@/lib/utils";
 import type { CanvasStage } from "@/lib/canvas/compose";
 
 interface NavItem {
   label: string;
-  icon: React.ElementType;
+  icon: StudioIconComponent;
   stage: CanvasStage;
   activeStages: CanvasStage[];
 }
@@ -16,13 +21,13 @@ interface NavItem {
 const NAV_ITEMS: NavItem[] = [
   {
     label: "Collect",
-    icon: Layers,
+    icon: IconProjects,
     stage: "collect",
     activeStages: ["collect"],
   },
   {
     label: "Compose",
-    icon: Wand2,
+    icon: IconDirection,
     stage: "compose",
     activeStages: ["compose"],
   },
@@ -89,7 +94,6 @@ export function AppSidebar({ stage, onStageChange, availability }: AppSidebarPro
             >
               <Icon
                 size={18}
-                strokeWidth={1}
                 className={cn(
                   "shrink-0 transition-colors duration-150",
                   isActive ? "text-[#4B57DB]" : "text-[#A0A0A0]"
@@ -119,9 +123,8 @@ export function AppSidebar({ stage, onStageChange, availability }: AppSidebarPro
             expanded ? "px-2" : "justify-center px-0"
           )}
         >
-          <Settings
+          <IconSettings
             size={18}
-            strokeWidth={1}
             className="shrink-0 text-[#A0A0A0] transition-colors duration-150"
           />
           <motion.span

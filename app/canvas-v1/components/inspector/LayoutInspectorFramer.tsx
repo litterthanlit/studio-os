@@ -7,13 +7,16 @@
 
 import * as React from "react";
 import {
-  ArrowLeftRight,
-  ArrowUpDown,
-  AlignStartVertical,
-  AlignCenterVertical,
-  AlignEndVertical,
-  StretchVertical,
-} from "lucide-react";
+  IconAlignCenter,
+  IconAlignLeft,
+  IconAlignRight,
+  IconGap,
+  IconGrow,
+  IconPaddingSides,
+  IconStackH,
+  IconStackV,
+  type StudioIconComponent,
+} from "@/components/icons/studio-icons";
 import { cn } from "@/lib/utils";
 import type { DesignNodeStyle } from "@/lib/canvas/design-node";
 import {
@@ -47,13 +50,13 @@ const JUSTIFY_OPTIONS: { value: NonNullable<DesignNodeStyle["justifyContent"]>; 
 
 const ALIGN_OPTIONS: {
   value: NonNullable<DesignNodeStyle["alignItems"]>;
-  Icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
+  Icon: StudioIconComponent;
   title: string;
 }[] = [
-  { value: "flex-start", Icon: AlignStartVertical, title: "Start" },
-  { value: "center", Icon: AlignCenterVertical, title: "Center" },
-  { value: "flex-end", Icon: AlignEndVertical, title: "End" },
-  { value: "stretch", Icon: StretchVertical, title: "Stretch" },
+  { value: "flex-start", Icon: IconAlignLeft, title: "Start" },
+  { value: "center", Icon: IconAlignCenter, title: "Center" },
+  { value: "flex-end", Icon: IconAlignRight, title: "End" },
+  { value: "stretch", Icon: IconGrow, title: "Stretch" },
 ];
 
 export function LayoutInspectorFramer({
@@ -103,14 +106,38 @@ export function LayoutInspectorFramer({
             onResetOverride={() => resetOverride("flexDirection")}
             disabled={isForbiddenField("flexDirection")}
           >
-            <InspectorSegmented
-              value={style.flexDirection || "column"}
-              options={[
-                { value: "row", label: "", icon: ArrowLeftRight },
-                { value: "column", label: "", icon: ArrowUpDown },
-              ]}
-              onChange={(v) => applyImmediate({ flexDirection: v as "row" | "column" }, "Changed direction")}
-            />
+            <div
+              className="flex items-center rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] p-[2px] gap-[2px] h-[26px] w-full"
+              role="group"
+              aria-label="Flex direction"
+            >
+              {(
+                [
+                  { value: "row", title: "Horizontal", Icon: IconStackH },
+                  { value: "column", title: "Vertical", Icon: IconStackV },
+                ] as const
+              ).map(({ value, title, Icon }) => {
+                const active = (style.flexDirection || "column") === value;
+                return (
+                  <button
+                    key={value}
+                    type="button"
+                    title={title}
+                    aria-label={title}
+                    aria-pressed={active}
+                    className={cn(
+                      "flex-1 h-[20px] flex items-center justify-center rounded-[2px] transition-colors duration-100 cursor-pointer",
+                      active
+                        ? "bg-[var(--seg-active-bg)] text-[var(--accent-text)] shadow-[var(--shadow-xs)]"
+                        : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                    )}
+                    onClick={() => applyImmediate({ flexDirection: value }, "Changed direction")}
+                  >
+                    <Icon size={13.5} strokeWidth={1.35} />
+                  </button>
+                );
+              })}
+            </div>
           </InspectorFieldRow>
         )}
 
@@ -148,11 +175,14 @@ export function LayoutInspectorFramer({
           >
             {ALIGN_OPTIONS.map(({ value, Icon, title }) => {
               const active = alignVal === value;
+              const isRow = isFlex && style.flexDirection === "row";
               return (
                 <button
                   key={value}
                   type="button"
                   title={title}
+                  aria-label={title}
+                  aria-pressed={active}
                   className={cn(
                     "flex-1 h-[20px] flex items-center justify-center rounded-[2px] transition-colors duration-100 cursor-pointer",
                     active
@@ -161,7 +191,7 @@ export function LayoutInspectorFramer({
                   )}
                   onClick={() => applyImmediate({ alignItems: value }, "Changed align")}
                 >
-                  <Icon className="h-3.5 w-3.5" strokeWidth={2} />
+                  <Icon size={13.5} strokeWidth={1.35} className={isRow ? "rotate-90" : undefined} />
                 </button>
               );
             })}
@@ -246,7 +276,14 @@ export function LayoutInspectorFramer({
             )}
             <button
               type="button"
-              className="w-5 h-[26px] shrink-0 flex items-center justify-center rounded-[4px] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--inspector-surface-hover)] transition-colors cursor-pointer"
+              aria-pressed={isSplit}
+              aria-label={isSplit ? "Uniform gap" : "Split row and column gap"}
+              className={cn(
+                "w-5 h-[26px] shrink-0 flex items-center justify-center rounded-[4px] transition-colors cursor-pointer",
+                isSplit
+                  ? "bg-[var(--accent-subtle)] text-[var(--accent-text)]"
+                  : "text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--inspector-surface-hover)]"
+              )}
               onClick={() => {
                 if (isSplit) {
                   applyImmediate({ gap: rowGap }, "Set uniform gap");
@@ -256,9 +293,11 @@ export function LayoutInspectorFramer({
               }}
               title={isSplit ? "Uniform gap" : "Split row and column gap"}
             >
-              <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5">
-                {isSplit ? <path d="M3 6h6" /> : <path d="M3 6h6M6 3v6" />}
-              </svg>
+              {isSplit ? (
+                <IconPaddingSides size={12.5} strokeWidth={1.35} />
+              ) : (
+                <IconGap size={12.5} strokeWidth={1.35} />
+              )}
             </button>
           </div>
         </InspectorFieldRow>

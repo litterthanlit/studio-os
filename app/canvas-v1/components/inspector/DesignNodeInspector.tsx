@@ -13,18 +13,12 @@ import { artboardBreakpoint } from "@/lib/canvas/responsive-tree";
 import { buildPaddingStylePatch } from "@/lib/canvas/canvas-reducer";
 import * as React from "react";
 import {
-  AlignLeft,
-  AlignCenter,
-  AlignRight,
-  AlignJustify,
   Plus,
   Minus,
   Maximize2,
   Link2,
   Unlink2,
   X,
-  Square,
-  BoxSelect,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useCanvas } from "@/lib/canvas/canvas-context";
@@ -36,6 +30,32 @@ import {
   InspectorTextInput,
 } from "./InspectorField";
 import { LayoutInspectorFramer } from "./LayoutInspectorFramer";
+import {
+  FORBIDDEN_FIELD_TITLE,
+  InspectorGlyphNumberField,
+  InspectorGlyphSelect,
+  InspectorGlyphTextField,
+  InspectorIconButton,
+  InspectorIconSegmented,
+  InspectorSubLabel,
+  type InspectorUnitOption,
+} from "./InspectorGlyphField";
+import {
+  IconBlend,
+  IconLetterSpacing,
+  IconLineHeight,
+  IconOpacity,
+  IconPlus,
+  IconRadius,
+  IconRadiusCorners,
+  IconRatioLock,
+  IconRatioUnlink,
+  IconRotation,
+  IconTextAlignCenter,
+  IconTextAlignJustify,
+  IconTextAlignLeft,
+  IconTextAlignRight,
+} from "../EditorIcons";
 import { InspectorSectionCluster } from "./InspectorSectionCluster";
 import { InspectorDrawerSection } from "./InspectorDrawerSection";
 import { GradientEditor } from "./GradientEditor";
@@ -277,6 +297,59 @@ function getSizingMode(value: number | "hug" | "fill" | undefined): SizingMode {
   if (value === "hug") return "hug";
   if (typeof value === "number") return "fixed";
   return "hug";
+}
+
+// ── Inspector row constants ─────────────────────────────────────────────────
+
+const SECTION_BODY = "flex flex-col gap-2 px-4 pb-3";
+const BREAKOUT_ONLY_TITLE = "X and Y apply in Breakout";
+
+const SIZING_OPTIONS: Array<InspectorUnitOption<SizingMode>> = [
+  { value: "fixed", label: "Fixed", display: "" },
+  { value: "hug", label: "Hug" },
+  { value: "fill", label: "Fill" },
+];
+
+const FONT_WEIGHTS: Array<{ value: number; label: string }> = [
+  { value: 100, label: "Thin" },
+  { value: 200, label: "Extra Light" },
+  { value: 300, label: "Light" },
+  { value: 400, label: "Regular" },
+  { value: 500, label: "Medium" },
+  { value: 600, label: "Semibold" },
+  { value: 700, label: "Bold" },
+  { value: 800, label: "Extra Bold" },
+  { value: 900, label: "Black" },
+];
+
+/** Placeholder value for a weight select over a mixed selection; never written. */
+const WEIGHT_MIXED = "__mixed";
+
+const RADIUS_CORNERS = [
+  { key: "TL", label: "Top left radius" },
+  { key: "TR", label: "Top right radius" },
+  { key: "BR", label: "Bottom right radius" },
+  { key: "BL", label: "Bottom left radius" },
+] as const;
+
+/** The rendered element of a node inside one canvas item (desktop and mobile share node ids). */
+function findRenderedNode(itemId: string, nodeId: string): Element | null {
+  return document.querySelector(`[data-canvas-item-id="${itemId}"] [data-node-id="${nodeId}"]`);
+}
+
+/** Transform with default parts dropped and keys in a fixed order, for equality checks. */
+function normalizeTransform(t: TransformValue | undefined): TransformValue {
+  const out: TransformValue = {};
+  if (t?.rotate) out.rotate = t.rotate;
+  if (t?.scale && !(t.scale.x === 1 && t.scale.y === 1)) out.scale = { x: t.scale.x, y: t.scale.y };
+  return out;
+}
+
+/** Size limits accept a number (px) or a CSS string; empty clears. */
+function parseSizeLimit(raw: string): number | string | undefined {
+  if (raw === "") return undefined;
+  const num = Number(raw);
+  return isNaN(num) ? raw : num;
 }
 
 // ── Polygon presets ─────────────────────────────────────────────────────────
@@ -910,6 +983,47 @@ export function DesignNodeInspector({
     updateStyle({ transform: Object.keys(merged).length > 0 ? merged : undefined });
   };
 
+  /** The transform override at this breakpoint (or on this instance child), if any. */
+  const transformOverride: TransformValue | undefined = isMultiSelect
+    ? undefined
+    : isInstanceChild
+      ? (instanceContext?.overrides?.style as Partial<DesignNodeStyle> | undefined)?.transform
+      : isNonDesktop
+        ? overrides?.transform
+        : undefined;
+  /**
+   * The transform an override sits on: the desktop style, or the master node for an instance
+   * child. Overrides merge shallowly, so an override's `transform` replaces this one whole.
+   */
+  const baseTransform: TransformValue | undefined = React.useMemo(() => {
+    if (isMultiSelect) return undefined;
+    if (isInstanceChild) {
+      const master = instanceContext?.master;
+      if (!master) return undefined;
+      const baseTree = getInstanceBaseTree(master, instanceContext.instanceNode.componentRef?.presetId);
+      return findDesignNodeById(baseTree, instanceContext.masterNodeId)?.style.transform;
+    }
+    return primaryNode.style.transform;
+  }, [isMultiSelect, isInstanceChild, instanceContext, primaryNode.style.transform]);
+  const baseRotate = baseTransform?.rotate ?? 0;
+  /** Rotation is overridden when the override's effective rotate differs from the base's. */
+  const hasRotateOverride =
+    transformOverride !== undefined && (transformOverride.rotate ?? 0) !== baseRotate;
+
+  /** Put the base rotation back in the transform override; a scale override survives. */
+  function resetRotateOverride() {
+    if (!transformOverride) return;
+    const next: TransformValue = { ...transformOverride };
+    if (baseRotate) next.rotate = baseRotate;
+    else delete next.rotate;
+    const sameAsBase = JSON.stringify(normalizeTransform(next)) === JSON.stringify(normalizeTransform(baseTransform));
+    if (Object.keys(next).length === 0 || sameAsBase) {
+      resetOverride("transform");
+      return;
+    }
+    applyImmediate({ transform: next }, "Reset rotation override");
+  }
+
   const updateTransformOrigin = (x: number, y: number) => {
     // Default is center (50,50) — remove if resetting to default
     if (x === 50 && y === 50) {
@@ -934,6 +1048,111 @@ export function DesignNodeInspector({
         "Switched to flow"
       );
     }
+  }
+
+  // ── Size: W/H sizing modes and the min/max/ratio extras ──
+  function measureNodeSize(axis: "width" | "height"): number {
+    const el = findRenderedNode(artboard.id, primaryNode.id);
+    return el ? Math.round(el.getBoundingClientRect()[axis] / zoom) : 200;
+  }
+
+  function setSizingMode(axis: "width" | "height", mode: SizingMode) {
+    const noun = axis === "width" ? "width" : "height";
+    if (mode === "fill") {
+      applyImmediate({ [axis]: "fill" }, `Set ${noun} to Fill`);
+    } else if (mode === "hug") {
+      applyImmediate({ [axis]: "hug" }, `Set ${noun} to Hug`);
+    } else {
+      applyImmediate({ [axis]: measureNodeSize(axis) }, `Set ${noun} to Fixed`);
+    }
+  }
+
+  // Hug/Fill fields show the rendered size as a muted placeholder (prototype: "1440 Fill").
+  // A ResizeObserver on each selected node's element (border box: layout px, unaffected by the
+  // canvas zoom transform) keeps it current through content, font and parent changes. The result
+  // is keyed by artboard and selection, so a stale reading never shows for another selection.
+  const widthMode = getSizingMode(style.width);
+  const heightMode = getSizingMode(style.height);
+  const measureKey = [artboard.id, ...nodeIds].join("\n");
+  const needsMeasure = widthMode !== "fixed" || heightMode !== "fixed";
+  const [measured, setMeasured] = React.useState<{
+    key: string;
+    sizes: Record<string, { width: number; height: number }>;
+  } | null>(null);
+  React.useEffect(() => {
+    if (!needsMeasure || typeof ResizeObserver === "undefined") return;
+    const [itemId, ...ids] = measureKey.split("\n");
+    const targets = ids
+      .map((id) => [id, findRenderedNode(itemId, id)] as const)
+      .filter((entry): entry is readonly [string, Element] => entry[1] !== null);
+    if (targets.length === 0) return;
+    const idByElement = new Map<Element, string>(targets.map(([id, el]) => [el, id]));
+    const observer = new ResizeObserver((entries) => {
+      setMeasured((prev) => {
+        const sizes = { ...(prev?.key === measureKey ? prev.sizes : {}) };
+        for (const entry of entries) {
+          const id = idByElement.get(entry.target);
+          const box = entry.borderBoxSize?.[0];
+          if (!id || !box) continue;
+          sizes[id] = { width: Math.round(box.inlineSize), height: Math.round(box.blockSize) };
+        }
+        return { key: measureKey, sizes };
+      });
+    });
+    for (const [, el] of targets) observer.observe(el, { box: "border-box" });
+    return () => observer.disconnect();
+  }, [measureKey, needsMeasure]);
+
+  /** Placeholder for a Hug/Fill field: the measured size, "Mixed" when the selection differs. */
+  function measuredPlaceholder(axis: "width" | "height"): string {
+    if (!measured || measured.key !== measureKey) return "—";
+    const values = nodeIds.map((id) => measured.sizes[id]?.[axis]);
+    if (values.some((v) => v === undefined)) return "—";
+    return values.every((v) => v === values[0]) ? String(values[0]) : "Mixed";
+  }
+
+  const [sizeExtrasOpen, setSizeExtrasOpen] = React.useState(false);
+  const sizeExtrasSet =
+    style.minWidth != null || style.minHeight != null || style.maxWidth != null || style.aspectRatio != null;
+  const showSizeExtras = sizeExtrasOpen || sizeExtrasSet;
+
+  // ── Radius: one value, or four corners ──
+  const radiusCorners = React.useMemo(() => {
+    const br = style.borderRadius;
+    const parts = typeof br === "string" ? br.trim().split(/\s+/).filter(Boolean) : null;
+    const isFour = parts?.length === 4;
+    const values = isFour
+      ? parts!.map((v) => parseFloat(v) || 0)
+      : [Number(br) || 0, Number(br) || 0, Number(br) || 0, Number(br) || 0];
+    return { isFour, parts, values };
+  }, [style.borderRadius]);
+
+  function handleCornerChange(i: number, raw: string) {
+    const next = [...radiusCorners.values];
+    next[i] = parseFloat(raw) || 0;
+    if (next.every((v) => v === next[0])) {
+      applyImmediate({ borderRadius: next[0] }, "Set border radius");
+      setRadiusIndividualMode(false);
+    } else {
+      applyImmediate({ borderRadius: next.join(" ") }, "Set corner radius");
+    }
+  }
+
+  function handleRadiusModeChange(mode: "uniform" | "individual") {
+    const brValue = style.borderRadius;
+    if (mode === "individual") {
+      const base =
+        typeof brValue === "number"
+          ? brValue
+          : radiusCorners.isFour
+            ? parseFloat(radiusCorners.parts![0]) || 0
+            : parseFloat(String(brValue).split(/\s+/)[0]) || 0;
+      applyImmediate({ borderRadius: `${base} ${base} ${base} ${base}` }, "Individual corner radii");
+      setRadiusIndividualMode(true);
+      return;
+    }
+    applyImmediate({ borderRadius: radiusCorners.values[0] }, "Uniform border radius");
+    setRadiusIndividualMode(false);
   }
 
   return (
@@ -1019,8 +1238,55 @@ export function DesignNodeInspector({
         <InspectorSectionCluster isFirst ariaLabel="Frame">
       {/* ── POSITION ─────────────────────────────────────────────────── */}
       <InspectorDrawerSection title="Position">
-        <div className="px-4 space-y-1.5 pb-3">
-          <InspectorFieldRow label="Mode" disabled={isForbiddenField("position")}>
+        <div className={SECTION_BODY}>
+          <div className="grid grid-cols-3 gap-1.5">
+            <InspectorGlyphNumberField
+              leading="X"
+              label="X"
+              value={isBreakout ? style.x ?? 0 : ""}
+              placeholder={isBreakout ? "0" : "—"}
+              hasOverride={hasOverride("x")}
+              onResetOverride={() => resetOverride("x")}
+              disabled={isForbiddenField("x") || !isBreakout}
+              disabledReason={isForbiddenField("x") ? undefined : BREAKOUT_ONLY_TITLE}
+              onChange={(e) => updateStyle({ x: Number(e.target.value) || 0 })}
+              onBlur={() => history.flush()}
+            />
+            <InspectorGlyphNumberField
+              leading="Y"
+              label="Y"
+              value={isBreakout ? style.y ?? 0 : ""}
+              placeholder={isBreakout ? "0" : "—"}
+              hasOverride={hasOverride("y")}
+              onResetOverride={() => resetOverride("y")}
+              disabled={isForbiddenField("y") || !isBreakout}
+              disabledReason={isForbiddenField("y") ? undefined : BREAKOUT_ONLY_TITLE}
+              onChange={(e) => updateStyle({ y: Number(e.target.value) || 0 })}
+              onBlur={() => history.flush()}
+            />
+            {/* Rotation shows where the old Transform › Rotate row did (sections.showSize). */}
+            {sections.showSize && (
+              <InspectorGlyphNumberField
+                leading={<IconRotation />}
+                label="Rotation"
+                unit="°"
+                value={style.transform?.rotate ?? 0}
+                placeholder="0"
+                hasOverride={hasRotateOverride}
+                onResetOverride={resetRotateOverride}
+                disabled={isForbiddenField("transform")}
+                onChange={(e) => updateTransform({ rotate: Number(e.target.value) || 0 })}
+                onBlur={() => history.flush()}
+              />
+            )}
+          </div>
+
+          <div
+            className={cn(isForbiddenField("position") && "cursor-not-allowed opacity-50")}
+            title={isForbiddenField("position") ? FORBIDDEN_FIELD_TITLE : undefined}
+            data-inspector-segmented="Position mode"
+            data-disabled={isForbiddenField("position") ? "true" : undefined}
+          >
             <InspectorSegmented
               value={isBreakout ? "absolute" : "relative"}
               options={[
@@ -1028,358 +1294,182 @@ export function DesignNodeInspector({
                 { value: "absolute", label: "Breakout" },
               ]}
               onChange={togglePositionMode}
+              disabled={isForbiddenField("position")}
             />
-          </InspectorFieldRow>
+          </div>
 
           {isBreakout && (
-            <>
-              <div className="grid grid-cols-2 gap-2">
-                <InspectorFieldRow
-                  label="X"
-                  hasOverride={hasOverride("x")}
-                  onResetOverride={() => resetOverride("x")}
-                  disabled={isForbiddenField("x")}
-                >
-                  <InspectorNumberInput
-                    value={style.x ?? 0}
-                    placeholder="0"
-                    onChange={(e) => updateStyle({ x: Number(e.target.value) || 0 })}
-                    onBlur={() => history.flush()}
-                  />
-                </InspectorFieldRow>
-                <InspectorFieldRow
-                  label="Y"
-                  hasOverride={hasOverride("y")}
-                  onResetOverride={() => resetOverride("y")}
-                  disabled={isForbiddenField("y")}
-                >
-                  <InspectorNumberInput
-                    value={style.y ?? 0}
-                    placeholder="0"
-                    onChange={(e) => updateStyle({ y: Number(e.target.value) || 0 })}
-                    onBlur={() => history.flush()}
-                  />
-                </InspectorFieldRow>
-              </div>
-              <InspectorFieldRow
-                label="Z-Index"
+            <div className="grid grid-cols-3 gap-1.5">
+              <InspectorGlyphNumberField
+                leading="Z"
+                label="Z-index"
+                value={style.zIndex ?? 1}
+                placeholder="1"
+                min={0}
                 hasOverride={hasOverride("zIndex")}
                 onResetOverride={() => resetOverride("zIndex")}
                 disabled={isForbiddenField("zIndex")}
-              >
-                <InspectorNumberInput
-                  value={style.zIndex ?? 1}
-                  placeholder="1"
-                  min={0}
-                  onChange={(e) => updateStyle({ zIndex: Number(e.target.value) || undefined })}
-                  onBlur={() => history.flush()}
-                />
-              </InspectorFieldRow>
-            </>
+                onChange={(e) => updateStyle({ zIndex: Number(e.target.value) || undefined })}
+                onBlur={() => history.flush()}
+              />
+            </div>
           )}
         </div>
       </InspectorDrawerSection>
 
       {/* ── SIZE ──────────────────────────────────────────────────────── */}
       {sections.showSize && (
-        <InspectorDrawerSection title="Size">
-          <div className="px-4 space-y-1.5 pb-3">
-            {/* Width & Height with inline aspect-ratio lock (zero wasted middle row) */}
-            <div className="flex items-center gap-1.5">
-              <div className="min-w-0 flex-1 space-y-1.5">
-                {/* Width */}
-                <div
-                  className={cn(
-                    "flex min-h-[26px] items-center gap-1.5 text-[11px]",
-                    isForbiddenField("width") && "pointer-events-none opacity-50"
-                  )}
-                  title={isForbiddenField("width") ? "Controlled by master component" : undefined}
-                >
-                  <span className="flex w-[22px] shrink-0 items-center gap-1 font-mono text-[10.5px] text-[var(--text-muted)]">
-                    {hasOverride("width") && !isForbiddenField("width") && (
-                      <button
-                        type="button"
-                        title="Overridden — click to reset to desktop"
-                        className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--accent)] transition-shadow hover:ring-2 hover:ring-[var(--accent-subtle)]"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          resetOverride("width");
-                        }}
-                      />
-                    )}
-                    W
-                  </span>
-                  <InspectorSegmentedSmall
-                    value={getSizingMode(style.width)}
-                    options={[
-                      { value: "fixed", label: "Fixed" },
-                      { value: "hug", label: "Hug" },
-                      { value: "fill", label: "Fill" },
-                    ]}
-                    onChange={(mode) => {
-                      if (mode === "fill") {
-                        applyImmediate({ width: "fill" }, "Set width to Fill");
-                      } else if (mode === "hug") {
-                        applyImmediate({ width: "hug" }, "Set width to Hug");
+        <InspectorDrawerSection
+          title="Size"
+          actions={
+            <InspectorIconButton
+              label={
+                sizeExtrasSet
+                  ? "Min, max and ratio stay open while set"
+                  : showSizeExtras
+                    ? "Hide min, max and ratio"
+                    : "Min, max and ratio"
+              }
+              pressed={showSizeExtras}
+              disabled={sizeExtrasSet}
+              disabledReason="Min, max and ratio stay open while any of them is set"
+              onClick={() => setSizeExtrasOpen((open) => !open)}
+            >
+              <IconPlus />
+            </InspectorIconButton>
+          }
+        >
+          <div className={SECTION_BODY}>
+            {/* W and H: one field each, Fixed/Hug/Fill in the unit menu, ratio lock beside */}
+            <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_24px] items-center gap-1.5">
+              {(["width", "height"] as const).map((axis) => {
+                const mode = getSizingMode(style[axis]);
+                const comparison = comparisons?.[axis];
+                return (
+                  <InspectorGlyphNumberField
+                    key={axis}
+                    leading={axis === "width" ? "W" : "H"}
+                    label={axis === "width" ? "Width" : "Height"}
+                    unitMenu={{
+                      value: mode,
+                      options: SIZING_OPTIONS,
+                      onChange: (next) => setSizingMode(axis, next as SizingMode),
+                      ariaLabel: axis === "width" ? "Width sizing" : "Height sizing",
+                    }}
+                    value={
+                      mode !== "fixed"
+                        ? ""
+                        : isMultiSelect
+                          ? (comparison?.sharedValue as number | "") ?? ""
+                          : (style[axis] as number)
+                    }
+                    mixed={isMultiSelect && comparison?.status === "mixed"}
+                    placeholder={mode === "fixed" ? "0" : measuredPlaceholder(axis)}
+                    min={0}
+                    scrubOrigin={() => measureNodeSize(axis)}
+                    hasOverride={hasOverride(axis)}
+                    onResetOverride={() => resetOverride(axis)}
+                    disabled={isForbiddenField(axis)}
+                    onChange={(e) => {
+                      const next = Number(e.target.value) || 0;
+                      const ratio = whRatioRef.current;
+                      if (whLocked && ratio != null) {
+                        updateStyle(
+                          axis === "width"
+                            ? { width: next, height: Math.max(0, Math.round(next * ratio)) }
+                            : { height: next, width: Math.max(0, Math.round(next / ratio)) }
+                        );
                       } else {
-                        const el = document.querySelector(`[data-node-id="${primaryNode.id}"]`);
-                        const measured = el ? Math.round(el.getBoundingClientRect().width / zoom) : 200;
-                        applyImmediate({ width: measured }, "Set width to Fixed");
+                        updateStyle({ [axis]: next });
                       }
                     }}
-                    className="min-w-0 flex-1"
+                    onBlur={() => history.flush()}
                   />
-                  {getSizingMode(style.width) === "fixed" ? (
-                    <InspectorNumberInput
-                      value={isMultiSelect
-                        ? (comparisons?.width?.sharedValue as number | "") ?? ""
-                        : typeof style.width === "number" ? style.width : ""
-                      }
-                      mixed={isMultiSelect && comparisons?.width?.status === "mixed"}
-                      placeholder="0"
-                      min={0}
-                      className="w-[48px] shrink-0 text-right"
-                      onChange={(e) => {
-                        const w = Number(e.target.value) || 0;
-                        if (whLocked && whRatioRef.current != null) {
-                          updateStyle({
-                            width: w,
-                            height: Math.max(0, Math.round(w * whRatioRef.current)),
-                          });
-                        } else {
-                          updateStyle({ width: w });
-                        }
-                      }}
-                      onBlur={() => history.flush()}
-                    />
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const el = document.querySelector(`[data-node-id="${primaryNode.id}"]`);
-                        const measured = el ? Math.round(el.getBoundingClientRect().width / zoom) : 200;
-                        applyImmediate({ width: measured }, "Reset width to measured");
-                      }}
-                      className="h-[26px] w-[48px] shrink-0 cursor-pointer rounded-[4px] border border-transparent text-center font-mono text-[11px] tabular-nums text-[var(--text-muted)] transition-colors hover:border-[var(--inspector-control-border)] hover:bg-[var(--inspector-control-bg)] hover:text-[var(--text-primary)]"
-                      title="Reset to measured value"
-                    >
-                      —
-                    </button>
-                  )}
-                </div>
-
-                {/* Height */}
-                <div
-                  className={cn(
-                    "flex min-h-[26px] items-center gap-1.5 text-[11px]",
-                    isForbiddenField("height") && "pointer-events-none opacity-50"
-                  )}
-                  title={isForbiddenField("height") ? "Controlled by master component" : undefined}
-                >
-                  <span className="flex w-[22px] shrink-0 items-center gap-1 font-mono text-[10.5px] text-[var(--text-muted)]">
-                    {hasOverride("height") && !isForbiddenField("height") && (
-                      <button
-                        type="button"
-                        title="Overridden — click to reset to desktop"
-                        className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--accent)] transition-shadow hover:ring-2 hover:ring-[var(--accent-subtle)]"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          resetOverride("height");
-                        }}
-                      />
-                    )}
-                    H
-                  </span>
-                  <InspectorSegmentedSmall
-                    value={getSizingMode(style.height)}
-                    options={[
-                      { value: "fixed", label: "Fixed" },
-                      { value: "hug", label: "Hug" },
-                      { value: "fill", label: "Fill" },
-                    ]}
-                    onChange={(mode) => {
-                      if (mode === "fill") {
-                        applyImmediate({ height: "fill" }, "Set height to Fill");
-                      } else if (mode === "hug") {
-                        applyImmediate({ height: "hug" }, "Set height to Hug");
-                      } else {
-                        const el = document.querySelector(`[data-node-id="${primaryNode.id}"]`);
-                        const measured = el ? Math.round(el.getBoundingClientRect().height / zoom) : 200;
-                        applyImmediate({ height: measured }, "Set height to Fixed");
-                      }
-                    }}
-                    className="min-w-0 flex-1"
-                  />
-                  {getSizingMode(style.height) === "fixed" ? (
-                    <InspectorNumberInput
-                      value={isMultiSelect
-                        ? (comparisons?.height?.sharedValue as number | "") ?? ""
-                        : typeof style.height === "number" ? style.height : ""
-                      }
-                      mixed={isMultiSelect && comparisons?.height?.status === "mixed"}
-                      placeholder="0"
-                      min={0}
-                      className="w-[48px] shrink-0 text-right"
-                      onChange={(e) => {
-                        const h = Number(e.target.value) || 0;
-                        if (whLocked && whRatioRef.current != null) {
-                          updateStyle({
-                            height: h,
-                            width: Math.max(0, Math.round(h / whRatioRef.current)),
-                          });
-                        } else {
-                          updateStyle({ height: h });
-                        }
-                      }}
-                      onBlur={() => history.flush()}
-                    />
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const el = document.querySelector(`[data-node-id="${primaryNode.id}"]`);
-                        const measured = el ? Math.round(el.getBoundingClientRect().height / zoom) : 200;
-                        applyImmediate({ height: measured }, "Reset height to measured");
-                      }}
-                      className="h-[26px] w-[48px] shrink-0 cursor-pointer rounded-[4px] border border-transparent text-center font-mono text-[11px] tabular-nums text-[var(--text-muted)] transition-colors hover:border-[var(--inspector-control-border)] hover:bg-[var(--inspector-control-bg)] hover:text-[var(--text-primary)]"
-                      title="Reset to measured value"
-                    >
-                      —
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              {/* Compact inline aspect-ratio lock beside W & H */}
-              <button
-                type="button"
+                );
+              })}
+              <InspectorIconButton
+                label={whLocked ? "Unlock width and height" : "Lock width and height proportion"}
+                pressed={whLocked}
                 onClick={() => {
                   if (!whLocked) {
                     const w = typeof style.width === "number" ? style.width : null;
                     const h = typeof style.height === "number" ? style.height : null;
-                    if (w != null && h != null && w > 0) {
-                      whRatioRef.current = h / w;
-                    } else {
-                      whRatioRef.current = null;
-                    }
+                    whRatioRef.current = w != null && h != null && w > 0 ? h / w : null;
                   }
                   setWhLocked((v) => !v);
                 }}
-                aria-pressed={whLocked}
-                aria-label={whLocked ? "Unlock width and height" : "Lock width and height proportion"}
-                className={cn(
-                  "flex h-[26px] w-[24px] shrink-0 cursor-pointer items-center justify-center rounded-[4px] border transition-colors",
-                  whLocked
-                    ? "border-[var(--accent)] bg-[var(--accent-subtle)] text-[var(--accent-text)]"
-                    : "border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] text-[var(--text-muted)] hover:border-[var(--border-hover)] hover:text-[var(--text-primary)]"
-                )}
-                title={whLocked ? "Unlock width and height" : "Lock width and height proportion"}
               >
-                {whLocked ? <Link2 size={12} strokeWidth={1.6} /> : <Unlink2 size={12} strokeWidth={1.5} />}
-              </button>
+                {whLocked ? <IconRatioLock /> : <IconRatioUnlink />}
+              </InspectorIconButton>
             </div>
 
-            {/* Aspect Ratio */}
-            <InspectorFieldRow
-              label="Ratio"
-              hasOverride={hasOverride("aspectRatio")}
-              onResetOverride={() => resetOverride("aspectRatio")}
-            >
-              <div className="w-24">
-                <InspectorSelect
-                  value={String(style.aspectRatio ?? "")}
-                  onChange={(e) => {
-                    const v = e.target.value;
-                    const val = v === "" ? undefined : v;
-                    applyImmediate({ aspectRatio: val }, `Set aspect ratio ${v || "auto"}`);
-                  }}
-                >
-                  <option value="">Auto</option>
-                  <option value="16/9">16:9</option>
-                  <option value="4/3">4:3</option>
-                  <option value="1">1:1</option>
-                  <option value="9/16">9:16</option>
-                  <option value="3/2">3:2</option>
-                </InspectorSelect>
-              </div>
-            </InspectorFieldRow>
-
-            {/* Max Width */}
-            <InspectorFieldRow
-              label="Max W"
-              hasOverride={hasOverride("maxWidth")}
-              onResetOverride={() => resetOverride("maxWidth")}
-            >
-              <InspectorTextInput
-                value={style.maxWidth != null ? String(style.maxWidth) : ""}
-                placeholder="none"
-                onChange={(e) => {
-                  const v = e.target.value;
-                  if (v === "") {
-                    updateStyle({ maxWidth: undefined });
-                  } else {
-                    const num = Number(v);
-                    updateStyle({ maxWidth: isNaN(num) ? v : num });
-                  }
-                }}
-                onBlur={(e) => {
-                  const v = e.target.value;
-                  if (v === "") {
-                    applyImmediate({ maxWidth: undefined }, "Remove max width");
-                  } else {
-                    const num = Number(v);
-                    applyImmediate({ maxWidth: isNaN(num) ? v : num }, `Set max width ${v}`);
-                  }
-                }}
-              />
-            </InspectorFieldRow>
-
-            <div className="grid grid-cols-2 gap-2">
-              <InspectorFieldRow label="Min W" hasOverride={hasOverride("minWidth")} onResetOverride={() => resetOverride("minWidth")}>
-                <InspectorTextInput
-                  value={style.minWidth != null ? String(style.minWidth) : ""}
-                  placeholder="—"
-                  onChange={(e) => {
-                    const v = e.target.value;
-                    if (v === "") updateStyle({ minWidth: undefined });
-                    else {
-                      const num = Number(v);
-                      updateStyle({ minWidth: isNaN(num) ? v : num });
-                    }
-                  }}
-                  onBlur={(e) => {
-                    const v = e.target.value;
-                    if (v === "") applyImmediate({ minWidth: undefined }, "Remove min width");
-                    else {
-                      const num = Number(v);
-                      applyImmediate({ minWidth: isNaN(num) ? v : num }, `Set min width ${v}`);
-                    }
-                  }}
-                />
-              </InspectorFieldRow>
-              <InspectorFieldRow label="Min H" hasOverride={hasOverride("minHeight")} onResetOverride={() => resetOverride("minHeight")}>
-                <InspectorTextInput
-                  value={style.minHeight != null ? String(style.minHeight) : ""}
-                  placeholder="—"
-                  onChange={(e) => {
-                    const v = e.target.value;
-                    if (v === "") updateStyle({ minHeight: undefined });
-                    else {
-                      const num = Number(v);
-                      updateStyle({ minHeight: isNaN(num) ? v : num });
-                    }
-                  }}
-                  onBlur={(e) => {
-                    const v = e.target.value;
-                    if (v === "") applyImmediate({ minHeight: undefined }, "Remove min height");
-                    else {
-                      const num = Number(v);
-                      applyImmediate({ minHeight: isNaN(num) ? v : num }, `Set min height ${v}`);
-                    }
-                  }}
-                />
-              </InspectorFieldRow>
-            </div>
+            {showSizeExtras && (
+              <>
+                <InspectorSubLabel>Min</InspectorSubLabel>
+                <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_24px] gap-1.5">
+                  {(["minWidth", "minHeight"] as const).map((prop) => (
+                    <InspectorGlyphTextField
+                      key={prop}
+                      leading={prop === "minWidth" ? "W" : "H"}
+                      label={prop === "minWidth" ? "Min width" : "Min height"}
+                      value={style[prop] != null ? String(style[prop]) : ""}
+                      placeholder="—"
+                      hasOverride={hasOverride(prop)}
+                      onResetOverride={() => resetOverride(prop)}
+                      onChange={(e) => updateStyle({ [prop]: parseSizeLimit(e.target.value) })}
+                      onBlur={(e) => {
+                        const v = e.target.value;
+                        const noun = prop === "minWidth" ? "min width" : "min height";
+                        applyImmediate(
+                          { [prop]: parseSizeLimit(v) },
+                          v === "" ? `Remove ${noun}` : `Set ${noun} ${v}`
+                        );
+                      }}
+                    />
+                  ))}
+                </div>
+                <InspectorSubLabel>Max</InspectorSubLabel>
+                <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_24px] gap-1.5">
+                  <InspectorGlyphTextField
+                    leading="W"
+                    label="Max width"
+                    value={style.maxWidth != null ? String(style.maxWidth) : ""}
+                    placeholder="none"
+                    hasOverride={hasOverride("maxWidth")}
+                    onResetOverride={() => resetOverride("maxWidth")}
+                    onChange={(e) => updateStyle({ maxWidth: parseSizeLimit(e.target.value) })}
+                    onBlur={(e) => {
+                      const v = e.target.value;
+                      applyImmediate(
+                        { maxWidth: parseSizeLimit(v) },
+                        v === "" ? "Remove max width" : `Set max width ${v}`
+                      );
+                    }}
+                  />
+                </div>
+                <InspectorSubLabel>Aspect ratio</InspectorSubLabel>
+                <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_24px] gap-1.5">
+                  <InspectorGlyphSelect
+                    leading="R"
+                    label="Aspect ratio"
+                    value={String(style.aspectRatio ?? "")}
+                    hasOverride={hasOverride("aspectRatio")}
+                    onResetOverride={() => resetOverride("aspectRatio")}
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      applyImmediate({ aspectRatio: v === "" ? undefined : v }, `Set aspect ratio ${v || "auto"}`);
+                    }}
+                  >
+                    <option value="">Auto</option>
+                    <option value="16/9">16:9</option>
+                    <option value="4/3">4:3</option>
+                    <option value="1">1:1</option>
+                    <option value="9/16">9:16</option>
+                    <option value="3/2">3:2</option>
+                  </InspectorGlyphSelect>
+                </div>
+              </>
+            )}
           </div>
         </InspectorDrawerSection>
       )}
@@ -1435,181 +1525,307 @@ export function DesignNodeInspector({
       {sections.showTypography && (
         <InspectorSectionCluster ariaLabel="Typography">
         <InspectorDrawerSection title="Typography">
-          <div className="px-4 space-y-1.5 pb-3">
-            {/* Font Family */}
-            <InspectorFieldRow 
+          <div className={SECTION_BODY}>
+            <InspectorGlyphSelect
+              leading="Ff"
               label="Font"
-              hasOverride={hasOverride("fontFamily")} 
+              hasOverride={hasOverride("fontFamily")}
               onResetOverride={() => resetOverride("fontFamily")}
+              value={isMultiSelect
+                ? (comparisons?.fontFamily?.sharedValue as string | "") ?? ""
+                : style.fontFamily || resolved?.fontFamily || ""
+              }
+              onChange={(e) => {
+                updateStyle({ fontFamily: e.target.value || undefined });
+              }}
             >
-              <InspectorSelect
-                value={isMultiSelect
-                  ? (comparisons?.fontFamily?.sharedValue as string | "") ?? ""
-                  : style.fontFamily || resolved?.fontFamily || ""
-                }
-                onChange={(e) => {
-                  updateStyle({ fontFamily: (e.target as HTMLSelectElement).value || undefined });
-                }}
-              >
-                {!style.fontFamily && resolved?.fontFamily ? (
-                  <option value={resolved.fontFamily}>{resolved.fontFamily} (inherited)</option>
-                ) : (
-                  <option value="">Default</option>
-                )}
-                {getFontsByCategory().map(({ category, label, fonts }) => (
-                  <optgroup key={category} label={label}>
-                    {fonts.map((f) => (
-                      <option key={f.value} value={f.value}>
-                        {f.family}
+              {!style.fontFamily && resolved?.fontFamily ? (
+                <option value={resolved.fontFamily}>{resolved.fontFamily} (inherited)</option>
+              ) : (
+                <option value="">Default</option>
+              )}
+              {getFontsByCategory().map(({ category, label, fonts }) => (
+                <optgroup key={category} label={label}>
+                  {fonts.map((f) => (
+                    <option key={f.value} value={f.value}>
+                      {f.family}
+                    </option>
+                  ))}
+                </optgroup>
+              ))}
+            </InspectorGlyphSelect>
+
+            <div className="grid grid-cols-2 gap-1.5">
+              {(() => {
+                const weightMixed = isMultiSelect && comparisons?.fontWeight?.status === "mixed";
+                const explicitWeight = isMultiSelect
+                  ? (comparisons?.fontWeight?.sharedValue as number | undefined)
+                  : style.fontWeight;
+                const inheritedWeight = isMultiSelect ? undefined : resolved?.fontWeight;
+                const options = explicitWeight != null && !FONT_WEIGHTS.some((w) => w.value === explicitWeight)
+                  ? [...FONT_WEIGHTS, { value: explicitWeight, label: String(explicitWeight) }].sort((a, b) => a.value - b.value)
+                  : FONT_WEIGHTS;
+                const weightInheritsByReset = isInstanceChild || isNonDesktop;
+                const inheritedLabel = inheritedWeight != null
+                  ? FONT_WEIGHTS.find((w) => w.value === inheritedWeight)?.label ?? String(inheritedWeight)
+                  : null;
+                return (
+                  <InspectorGlyphSelect
+                    leading="Wt"
+                    label="Font weight"
+                    hasOverride={hasOverride("fontWeight")}
+                    onResetOverride={() => resetOverride("fontWeight")}
+                    value={weightMixed ? WEIGHT_MIXED : explicitWeight != null ? String(explicitWeight) : ""}
+                    selectClassName={cn(!weightMixed && explicitWeight == null && "text-[var(--text-muted)]")}
+                    onChange={(e) => {
+                      const raw = e.target.value;
+                      if (raw === WEIGHT_MIXED) return;
+                      if (raw === "") {
+                        // On a breakpoint or an instance child, "inherit" means dropping the
+                        // override; writing undefined there would store a hidden override.
+                        if (weightInheritsByReset) {
+                          if (hasOverride("fontWeight")) resetOverride("fontWeight");
+                          return;
+                        }
+                        applyImmediate({ fontWeight: undefined }, "Inherit font weight");
+                        return;
+                      }
+                      const next = Number(raw);
+                      if (next) applyImmediate({ fontWeight: next }, "Changed font weight");
+                    }}
+                  >
+                    {weightMixed && (
+                      <option value={WEIGHT_MIXED} disabled>
+                        Mixed
+                      </option>
+                    )}
+                    <option value="" disabled={weightInheritsByReset && !hasOverride("fontWeight")}>
+                      {inheritedLabel ? `Inherit (${inheritedLabel})` : "Inherit"}
+                    </option>
+                    {options.map((w) => (
+                      <option key={w.value} value={String(w.value)}>
+                        {w.label}
                       </option>
                     ))}
-                  </optgroup>
-                ))}
-              </InspectorSelect>
-            </InspectorFieldRow>
-
-            {/* Weight + Size */}
-            <div className="grid grid-cols-2 gap-2">
-              <InspectorFieldRow 
-                label="Weight"
-                hasOverride={hasOverride("fontWeight")} 
-                onResetOverride={() => resetOverride("fontWeight")}
-              >
-                <InspectorNumberInput
-                  value={isMultiSelect
-                    ? (comparisons?.fontWeight?.sharedValue as number | "") ?? ""
-                    : style.fontWeight ?? resolved?.fontWeight ?? ""
-                  }
-                  mixed={isMultiSelect && comparisons?.fontWeight?.status === "mixed"}
-                  placeholder="400"
-                  min={100}
-                  max={900}
-                  step={100}
-                  className={cn(!isMultiSelect && resolved?.isInherited.fontWeight && style.fontWeight == null && "text-[var(--text-muted)]")}
-                  onChange={(e) => updateStyle({ fontWeight: Number(e.target.value) || undefined })}
-                  onBlur={() => history.flush()}
-                />
-              </InspectorFieldRow>
-              <InspectorFieldRow 
-                label="Size"
-                hasOverride={hasOverride("fontSize")} 
+                  </InspectorGlyphSelect>
+                );
+              })()}
+              <InspectorGlyphNumberField
+                leading="Aa"
+                label="Font size"
+                unit="px"
+                value={isMultiSelect
+                  ? (comparisons?.fontSize?.sharedValue as number | "") ?? ""
+                  : style.fontSize ?? resolved?.fontSize ?? ""
+                }
+                mixed={isMultiSelect && comparisons?.fontSize?.status === "mixed"}
+                placeholder="16"
+                min={1}
+                inputClassName={cn(!isMultiSelect && resolved?.isInherited.fontSize && style.fontSize == null && "text-[var(--text-muted)]")}
+                hasOverride={hasOverride("fontSize")}
                 onResetOverride={() => resetOverride("fontSize")}
-              >
-                <InspectorNumberInput
-                  value={isMultiSelect
-                    ? (comparisons?.fontSize?.sharedValue as number | "") ?? ""
-                    : style.fontSize ?? resolved?.fontSize ?? ""
-                  }
-                  mixed={isMultiSelect && comparisons?.fontSize?.status === "mixed"}
-                  placeholder="16"
-                  min={1}
-                  className={cn(!isMultiSelect && resolved?.isInherited.fontSize && style.fontSize == null && "text-[var(--text-muted)]")}
-                  onChange={(e) => updateStyle({ fontSize: Number(e.target.value) || undefined })}
-                  onBlur={() => history.flush()}
-                />
-              </InspectorFieldRow>
+                onChange={(e) => updateStyle({ fontSize: Number(e.target.value) || undefined })}
+                onBlur={() => history.flush()}
+              />
             </div>
 
-            {/* Line Height + Tracking */}
-            <div className="grid grid-cols-2 gap-2">
-              <InspectorFieldRow 
-                label="Height"
-                hasOverride={hasOverride("lineHeight")} 
+            <div className="grid grid-cols-2 gap-1.5">
+              <InspectorGlyphNumberField
+                leading={<IconLineHeight />}
+                label="Line height"
+                value={isMultiSelect
+                  ? (comparisons?.lineHeight?.sharedValue as number | "") ?? ""
+                  : style.lineHeight ?? ""
+                }
+                mixed={isMultiSelect && comparisons?.lineHeight?.status === "mixed"}
+                placeholder="Auto"
+                step={0.1}
+                hasOverride={hasOverride("lineHeight")}
                 onResetOverride={() => resetOverride("lineHeight")}
-              >
-                <InspectorNumberInput
-                  value={isMultiSelect
-                    ? (comparisons?.lineHeight?.sharedValue as number | "") ?? ""
-                    : style.lineHeight ?? ""
-                  }
-                  mixed={isMultiSelect && comparisons?.lineHeight?.status === "mixed"}
-                  placeholder="Auto"
-                  step={0.1}
-                  onChange={(e) => updateStyle({ lineHeight: Number(e.target.value) || undefined })}
-                  onBlur={() => history.flush()}
-                />
-              </InspectorFieldRow>
-              <InspectorFieldRow 
-                label="Tracking"
-                hasOverride={hasOverride("letterSpacing")} 
+                onChange={(e) => updateStyle({ lineHeight: Number(e.target.value) || undefined })}
+                onBlur={() => history.flush()}
+              />
+              <InspectorGlyphNumberField
+                leading={<IconLetterSpacing />}
+                label="Letter spacing"
+                unit="px"
+                value={isMultiSelect
+                  ? (comparisons?.letterSpacing?.sharedValue as number | "") ?? ""
+                  : style.letterSpacing ?? ""
+                }
+                mixed={isMultiSelect && comparisons?.letterSpacing?.status === "mixed"}
+                placeholder="0"
+                step={0.1}
+                hasOverride={hasOverride("letterSpacing")}
                 onResetOverride={() => resetOverride("letterSpacing")}
-              >
-                <InspectorNumberInput
-                  value={isMultiSelect
-                    ? (comparisons?.letterSpacing?.sharedValue as number | "") ?? ""
-                    : style.letterSpacing ?? ""
-                  }
-                  mixed={isMultiSelect && comparisons?.letterSpacing?.status === "mixed"}
-                  placeholder="0"
-                  step={0.1}
-                  onChange={(e) => updateStyle({ letterSpacing: Number(e.target.value) || undefined })}
-                  onBlur={() => history.flush()}
-                />
-              </InspectorFieldRow>
+                onChange={(e) => updateStyle({ letterSpacing: Number(e.target.value) || undefined })}
+                onBlur={() => history.flush()}
+              />
             </div>
 
-            {/* Text Align */}
-            <InspectorFieldRow 
-              label="Align"
-              hasOverride={hasOverride("textAlign")} 
+            <InspectorIconSegmented
+              ariaLabel="Text align"
+              value={style.textAlign}
+              hasOverride={hasOverride("textAlign")}
               onResetOverride={() => resetOverride("textAlign")}
-            >
-              <div className="flex w-full h-[26px] items-center rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] p-[2px] gap-[2px]">
-                {[
-                  { value: "left" as const, icon: AlignLeft, title: "Left" },
-                  { value: "center" as const, icon: AlignCenter, title: "Center" },
-                  { value: "right" as const, icon: AlignRight, title: "Right" },
-                  { value: "justify" as const, icon: AlignJustify, title: "Justify" },
-                ].map((opt) => (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    title={opt.title}
-                    onClick={() => applyImmediate({ textAlign: opt.value }, "Changed text align")}
-                    className={cn(
-                      "flex flex-1 h-[20px] items-center justify-center rounded-[2px] transition-colors cursor-pointer",
-                      style.textAlign === opt.value
-                        ? "bg-[var(--seg-active-bg)] text-[var(--accent-text)] shadow-[var(--shadow-xs)]"
-                        : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                    )}
+              options={[
+                { value: "left", icon: <IconTextAlignLeft />, label: "Align left" },
+                { value: "center", icon: <IconTextAlignCenter />, label: "Align centre" },
+                { value: "right", icon: <IconTextAlignRight />, label: "Align right" },
+                { value: "justify", icon: <IconTextAlignJustify />, label: "Justify" },
+              ]}
+              onChange={(v) => applyImmediate({ textAlign: v }, "Changed text align")}
+            />
+
+            <div className="grid grid-cols-2 gap-1.5">
+              <InspectorIconSegmented
+                ariaLabel="Font style"
+                value={style.fontStyle || "normal"}
+                hasOverride={hasOverride("fontStyle")}
+                onResetOverride={() => resetOverride("fontStyle")}
+                options={[
+                  { value: "normal", icon: <span className="text-[11px]">Normal</span>, label: "Normal" },
+                  { value: "italic", icon: <span className="text-[11px] italic">Italic</span>, label: "Italic" },
+                ]}
+                onChange={(v) => applyImmediate({ fontStyle: v }, "Changed font style")}
+              />
+              <InspectorIconSegmented
+                ariaLabel="Text decoration"
+                value={style.textDecoration || "none"}
+                hasOverride={hasOverride("textDecoration")}
+                onResetOverride={() => resetOverride("textDecoration")}
+                options={[
+                  { value: "none", icon: <span className="text-[11px]">None</span>, label: "No decoration" },
+                  { value: "underline", icon: <span className="text-[11px] underline">Under</span>, label: "Underline" },
+                ]}
+                onChange={(v) => applyImmediate({ textDecoration: v }, "Changed decoration")}
+              />
+            </div>
+          </div>
+        </InspectorDrawerSection>
+        </InspectorSectionCluster>
+      )}
+
+      {/* ── APPEARANCE (opacity, radius, blend) ──────────────────────── */}
+      {sections.showAppearance && (
+        <InspectorSectionCluster ariaLabel="Appearance">
+        <InspectorDrawerSection title="Appearance">
+          <div className={SECTION_BODY}>
+            <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_24px] items-center gap-1.5">
+              <InspectorGlyphNumberField
+                leading={<IconOpacity />}
+                label="Opacity"
+                unit="%"
+                value={isMultiSelect
+                  ? comparisons?.opacity?.sharedValue != null
+                    ? Math.round((comparisons.opacity.sharedValue as number) * 100)
+                    : 100
+                  : style.opacity != null ? Math.round((style.opacity ?? 1) * 100) : 100
+                }
+                mixed={isMultiSelect && comparisons?.opacity?.status === "mixed"}
+                placeholder="100"
+                min={0}
+                max={100}
+                hasOverride={hasOverride("opacity")}
+                onResetOverride={() => resetOverride("opacity")}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  if (val === "") {
+                    updateStyle({ opacity: undefined });
+                  } else {
+                    const pct = Math.min(100, Math.max(0, Number(val)));
+                    updateStyle({ opacity: pct >= 100 ? undefined : pct / 100 });
+                  }
+                }}
+                onBlur={() => history.flush()}
+              />
+              {primaryNode.type !== "divider" && (
+                <>
+                  <InspectorGlyphNumberField
+                    leading={radiusIndividualMode ? <IconRadiusCorners /> : <IconRadius />}
+                    label="Corner radius"
+                    value={
+                      radiusIndividualMode
+                        ? ""
+                        : isMultiSelect
+                          ? (comparisons?.borderRadius?.sharedValue as number | "") ?? ""
+                          : radiusCorners.isFour
+                            ? radiusCorners.values[0] || ""
+                            : style.borderRadius ?? ""
+                    }
+                    mixed={isMultiSelect && comparisons?.borderRadius?.status === "mixed"}
+                    placeholder={radiusIndividualMode ? "Mixed" : "0"}
+                    min={0}
+                    max={999}
+                    disabled={radiusIndividualMode}
+                    disabledReason="Edit each corner below"
+                    hasOverride={hasOverride("borderRadius")}
+                    onResetOverride={() => resetOverride("borderRadius")}
+                    onChange={(e) => updateStyle({ borderRadius: Number(e.target.value) || undefined })}
+                    onBlur={() => history.flush()}
+                  />
+                  <InspectorIconButton
+                    label={radiusIndividualMode ? "Same radius on all corners" : "Radius per corner"}
+                    pressed={radiusIndividualMode}
+                    onClick={() => handleRadiusModeChange(radiusIndividualMode ? "uniform" : "individual")}
                   >
-                    <opt.icon size={12} />
-                  </button>
+                    <IconRadiusCorners />
+                  </InspectorIconButton>
+                </>
+              )}
+            </div>
+
+            {primaryNode.type !== "divider" && radiusIndividualMode && (
+              <div className="grid grid-cols-4 gap-1.5" role="group" aria-label="Per-corner radius">
+                {RADIUS_CORNERS.map(({ key, label }, i) => (
+                  <InspectorGlyphNumberField
+                    key={key}
+                    leading={key}
+                    label={label}
+                    value={radiusCorners.values[i]}
+                    placeholder="0"
+                    min={0}
+                    max={999}
+                    hasOverride={hasOverride("borderRadius")}
+                    onResetOverride={() => resetOverride("borderRadius")}
+                    onChange={(e) => handleCornerChange(i, e.target.value)}
+                    onBlur={() => history.flush()}
+                  />
                 ))}
               </div>
-            </InspectorFieldRow>
+            )}
 
-            {/* Font Style + Decoration */}
-            <div className="grid grid-cols-2 gap-2">
-              <InspectorFieldRow 
-                label="Style"
-                hasOverride={hasOverride("fontStyle")} 
-                onResetOverride={() => resetOverride("fontStyle")}
-              >
-                <InspectorSegmentedSmall
-                  value={style.fontStyle || "normal"}
-                  options={[
-                    { value: "normal", label: "Normal" },
-                    { value: "italic", label: "Italic" },
-                  ]}
-                  onChange={(v) => applyImmediate({ fontStyle: v as "normal" | "italic" }, "Changed font style")}
-                />
-              </InspectorFieldRow>
-              <InspectorFieldRow 
-                label="Deco"
-                hasOverride={hasOverride("textDecoration")} 
-                onResetOverride={() => resetOverride("textDecoration")}
-              >
-                <InspectorSegmentedSmall
-                  value={style.textDecoration || "none"}
-                  options={[
-                    { value: "none", label: "None" },
-                    { value: "underline", label: "Underline" },
-                  ]}
-                  onChange={(v) => applyImmediate({ textDecoration: v as "none" | "underline" }, "Changed decoration")}
-                />
-              </InspectorFieldRow>
-            </div>
+            <InspectorGlyphSelect
+              leading={<IconBlend />}
+              label="Blend mode"
+              value={primaryNode.style.blendMode ?? "normal"}
+              onChange={(e) => {
+                const val = e.target.value;
+                updateStyle({ blendMode: val === "normal" ? undefined : (val as DesignNodeStyle["blendMode"]) });
+                history.flush();
+              }}
+            >
+              <optgroup label="Common">
+                <option value="normal">Normal</option>
+                <option value="multiply">Multiply</option>
+                <option value="screen">Screen</option>
+                <option value="overlay">Overlay</option>
+                <option value="darken">Darken</option>
+                <option value="lighten">Lighten</option>
+                <option value="soft-light">Soft Light</option>
+              </optgroup>
+              <optgroup label="More">
+                <option value="color-dodge">Color Dodge</option>
+                <option value="color-burn">Color Burn</option>
+                <option value="hard-light">Hard Light</option>
+                <option value="difference">Difference</option>
+                <option value="exclusion">Exclusion</option>
+                <option value="hue">Hue</option>
+                <option value="saturation">Saturation</option>
+                <option value="color">Color</option>
+                <option value="luminosity">Luminosity</option>
+              </optgroup>
+            </InspectorGlyphSelect>
           </div>
         </InspectorDrawerSection>
         </InspectorSectionCluster>
@@ -1889,150 +2105,6 @@ export function DesignNodeInspector({
                 Layer
               </span>
             </div>
-            {/* Radius — Framer-style: one field + mode toggle, or 4 corners when "individual" */}
-            {primaryNode.type !== "divider" && (
-              <InspectorFieldRow
-                label="Radius"
-                className="!h-auto min-h-0 items-start py-0.5"
-                hasOverride={hasOverride("borderRadius")}
-                onResetOverride={() => resetOverride("borderRadius")}
-              >
-                {(() => {
-                  const brValue = style.borderRadius;
-                  const brString = String(brValue ?? 0);
-                  const brParts = typeof brValue === "string" ? brString.trim().split(/\s+/).filter(Boolean) : null;
-                  const corners =
-                    brParts?.length === 4
-                      ? brParts.map((v) => parseFloat(v) || 0)
-                      : [
-                          Number(brValue) || 0,
-                          Number(brValue) || 0,
-                          Number(brValue) || 0,
-                          Number(brValue) || 0,
-                        ];
-
-                  function handleCornerChange(i: number, raw: string) {
-                    const newVal = parseFloat(raw) || 0;
-                    const next = [...corners] as [number, number, number, number];
-                    next[i] = newVal;
-                    if (next.every((v) => v === next[0])) {
-                      applyImmediate({ borderRadius: next[0] }, "Set border radius");
-                      setRadiusIndividualMode(false);
-                    } else {
-                      applyImmediate(
-                        { borderRadius: next.join(" ") },
-                        "Set corner radius"
-                      );
-                    }
-                  }
-
-                  function handleRadiusModeChange(mode: "uniform" | "individual") {
-                    if (mode === "individual") {
-                      const base =
-                        typeof brValue === "number"
-                          ? brValue
-                          : brParts?.length === 4
-                            ? parseFloat(brParts[0]) || 0
-                            : parseFloat(String(brValue).split(/\s+/)[0]) || 0;
-                      applyImmediate(
-                        { borderRadius: `${base} ${base} ${base} ${base}` },
-                        "Individual corner radii"
-                      );
-                      setRadiusIndividualMode(true);
-                      return;
-                    }
-                    applyImmediate({ borderRadius: corners[0] }, "Uniform border radius");
-                    setRadiusIndividualMode(false);
-                  }
-
-                  const modeValue = radiusIndividualMode ? "individual" : "uniform";
-
-                  return (
-                    <div className="flex w-full min-w-0 items-end gap-2">
-                      <div className="min-w-0 flex-1">
-                        {!radiusIndividualMode ? (
-                          <div className="relative">
-                            <InspectorNumberInput
-                              id="inspector-border-radius-custom"
-                              value={
-                                isMultiSelect
-                                  ? (comparisons?.borderRadius?.sharedValue as number | "") ?? ""
-                                  : typeof style.borderRadius === "string" &&
-                                      String(style.borderRadius).trim().split(/\s+/).length === 4
-                                    ? parseFloat(String(style.borderRadius).trim().split(/\s+/)[0]) || ""
-                                    : style.borderRadius ?? ""
-                              }
-                              mixed={isMultiSelect && comparisons?.borderRadius?.status === "mixed"}
-                              placeholder="0"
-                              min={0}
-                              max={999}
-                              className="w-full pr-7"
-                              aria-label="Border radius in pixels — all corners"
-                              onChange={(e) =>
-                                updateStyle({ borderRadius: Number(e.target.value) || undefined })
-                              }
-                              onBlur={() => history.flush()}
-                            />
-                            <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-mono tabular-nums text-[var(--text-muted)]">
-                              px
-                            </span>
-                          </div>
-                        ) : (
-                          <div className="flex flex-col gap-0.5">
-                            <div
-                              className="flex h-[26px] overflow-hidden rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] divide-x divide-[var(--inspector-control-border)]"
-                              role="group"
-                              aria-label="Per-corner radius"
-                            >
-                              {(["TL", "TR", "BR", "BL"] as const).map((label, i) => (
-                                <InspectorNumberInput
-                                  key={label}
-                                  value={corners[i]}
-                                  placeholder="0"
-                                  min={0}
-                                  max={999}
-                                  className={cn(
-                                    "h-[24px] min-h-0 flex-1 rounded-none border-0 bg-transparent px-1 text-center font-mono tabular-nums shadow-none",
-                                    "focus:z-[1] focus:ring-1 focus:ring-inset focus:ring-[var(--accent)]",
-                                  )}
-                                  aria-label={`${label} corner radius`}
-                                  onChange={(e) => handleCornerChange(i, e.target.value)}
-                                  onBlur={() => history.flush()}
-                                />
-                              ))}
-                            </div>
-                            <div className="grid grid-cols-4 gap-0 text-center text-[9px] font-mono text-[var(--text-muted)]">
-                              {(["TL", "TR", "BR", "BL"] as const).map((label) => (
-                                <span key={label}>{label}</span>
-                              ))}
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                      <InspectorSegmentedSmall
-                        className="w-[72px] shrink-0"
-                        value={modeValue}
-                        mixed={isMultiSelect && comparisons?.borderRadius?.status === "mixed"}
-                        onChange={(v) => handleRadiusModeChange(v as "uniform" | "individual")}
-                        options={[
-                          {
-                            value: "uniform",
-                            label: "",
-                            icon: Square,
-                          },
-                          {
-                            value: "individual",
-                            label: "",
-                            icon: BoxSelect,
-                          },
-                        ]}
-                      />
-                    </div>
-                  );
-                })()}
-              </InspectorFieldRow>
-            )}
-
             {/* Border */}
             {primaryNode.type === "divider" ? (
               <InspectorFieldRow label="Color">
@@ -2096,72 +2168,6 @@ export function DesignNodeInspector({
                 )}
               </>
             )}
-
-            {/* Opacity */}
-            <InspectorFieldRow
-              label="Opacity"
-              hasOverride={hasOverride("opacity")}
-              onResetOverride={() => resetOverride("opacity")}
-            >
-              <div className="relative flex-1">
-                <InspectorNumberInput
-                  value={isMultiSelect
-                    ? comparisons?.opacity?.sharedValue != null
-                      ? Math.round((comparisons.opacity.sharedValue as number) * 100)
-                      : 100
-                    : style.opacity != null ? Math.round((style.opacity ?? 1) * 100) : 100
-                  }
-                  mixed={isMultiSelect && comparisons?.opacity?.status === "mixed"}
-                  placeholder="100"
-                  min={0}
-                  max={100}
-                  className="pr-6"
-                  onChange={(e) => {
-                    const val = (e.target as HTMLInputElement).value;
-                    if (val === "") {
-                      updateStyle({ opacity: undefined });
-                    } else {
-                      const pct = Math.min(100, Math.max(0, Number(val)));
-                      updateStyle({ opacity: pct >= 100 ? undefined : pct / 100 });
-                    }
-                  }}
-                  onBlur={() => history.flush()}
-                />
-                <span className="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-mono tabular-nums text-[var(--text-muted)]">%</span>
-              </div>
-            </InspectorFieldRow>
-
-            <InspectorFieldRow label="Blend">
-              <InspectorSelect
-                value={primaryNode.style.blendMode ?? "normal"}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  updateStyle({ blendMode: val === "normal" ? undefined : (val as DesignNodeStyle["blendMode"]) });
-                  history.flush();
-                }}
-              >
-                <optgroup label="Common">
-                  <option value="normal">Normal</option>
-                  <option value="multiply">Multiply</option>
-                  <option value="screen">Screen</option>
-                  <option value="overlay">Overlay</option>
-                  <option value="darken">Darken</option>
-                  <option value="lighten">Lighten</option>
-                  <option value="soft-light">Soft Light</option>
-                </optgroup>
-                <optgroup label="More">
-                  <option value="color-dodge">Color Dodge</option>
-                  <option value="color-burn">Color Burn</option>
-                  <option value="hard-light">Hard Light</option>
-                  <option value="difference">Difference</option>
-                  <option value="exclusion">Exclusion</option>
-                  <option value="hue">Hue</option>
-                  <option value="saturation">Saturation</option>
-                  <option value="color">Color</option>
-                  <option value="luminosity">Luminosity</option>
-                </optgroup>
-              </InspectorSelect>
-            </InspectorFieldRow>
 
             <InspectorFieldRow
               label="Overflow"
@@ -2695,20 +2701,8 @@ export function DesignNodeInspector({
           <InspectorDrawerSection title="Transform">
             <div className="px-4 space-y-1.5 pb-3">
               <p className="-mt-0.5 text-[11px] leading-snug text-[var(--text-muted)]">
-                Rotate and scale how the layer looks on the canvas; origin is the pivot. Does not change layout size.
+                Scale how the layer looks on the canvas; origin is the pivot for scale and rotation (rotation is in Position). Does not change layout size.
               </p>
-              {/* Rotate */}
-              <InspectorFieldRow label="Rotate">
-                <div className="flex items-center gap-1">
-                  <InspectorNumberInput
-                    className="w-16"
-                    value={style.transform?.rotate ?? 0}
-                    onChange={(e) => updateTransform({ rotate: Number(e.target.value) || 0 })}
-                    onBlur={() => history.flush()}
-                  />
-                  <span className="text-[11px] font-mono text-[var(--text-muted)]">deg</span>
-                </div>
-              </InspectorFieldRow>
 
               {/* Scale X / Y */}
               <InspectorFieldRow label="Scale">

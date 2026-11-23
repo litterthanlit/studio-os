@@ -7,7 +7,7 @@
 import * as React from "react";
 import { cn } from "@/lib/utils";
 import { InspectorNumberInput } from "./InspectorField";
-import { IconPaddingSides } from "../EditorIcons";
+import { IconPadHorizontal, IconPadVertical, IconPaddingSides } from "../EditorIcons";
 import type { DesignNodeStyle } from "@/lib/canvas/design-node";
 
 type SpacingDiagramProps = {
@@ -67,10 +67,11 @@ export function SpacingDiagram({
       <div className="grid grid-cols-[1fr_1fr_24px] items-center gap-1.5">
         <div className="relative">
           <span
-            className="pointer-events-none absolute left-2 top-1/2 z-10 -translate-y-1/2 font-mono text-[9.5px] uppercase text-[var(--text-muted)]"
+            data-field-leading
+            className="pointer-events-none absolute left-[7px] top-1/2 z-10 flex -translate-y-1/2 text-[var(--text-muted)]"
             aria-hidden="true"
           >
-            X
+            <IconPadHorizontal size={12} strokeWidth={1.1} />
           </span>
           <InspectorNumberInput
             aria-label="Horizontal padding (px)"
@@ -79,16 +80,17 @@ export function SpacingDiagram({
             min={0}
             onChange={(e) => handleAxisChange("x", e.target.value)}
             onBlur={onHistoryFlush}
-            className="h-[26px] w-full pl-5 pr-2 text-right font-mono text-[11px] tabular-nums"
+            className="h-[26px] w-full pl-6 pr-2 text-right font-mono text-[11px] tabular-nums"
           />
         </div>
 
         <div className="relative">
           <span
-            className="pointer-events-none absolute left-2 top-1/2 z-10 -translate-y-1/2 font-mono text-[9.5px] uppercase text-[var(--text-muted)]"
+            data-field-leading
+            className="pointer-events-none absolute left-[7px] top-1/2 z-10 flex -translate-y-1/2 text-[var(--text-muted)]"
             aria-hidden="true"
           >
-            Y
+            <IconPadVertical size={12} strokeWidth={1.1} />
           </span>
           <InspectorNumberInput
             aria-label="Vertical padding (px)"
@@ -97,7 +99,7 @@ export function SpacingDiagram({
             min={0}
             onChange={(e) => handleAxisChange("y", e.target.value)}
             onBlur={onHistoryFlush}
-            className="h-[26px] w-full pl-5 pr-2 text-right font-mono text-[11px] tabular-nums"
+            className="h-[26px] w-full pl-6 pr-2 text-right font-mono text-[11px] tabular-nums"
           />
         </div>
 

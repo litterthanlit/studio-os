@@ -26,6 +26,7 @@
     "proof:agent-platform": "npx tsx scripts/agent-platform-proof.ts",
     "proof:agent-rate-limit": "npx tsx scripts/agent-rate-limit-proof.ts",
     "proof:agent-token-expiry": "npx tsx scripts/agent-token-expiry-proof.ts",
+    "proof:oauth": "npx tsx scripts/oauth-proof.ts",
     "proof:app-ui-capability": "npx tsx scripts/app-ui-capability-proof.ts",
     "proof:code-export": "npx tsx scripts/code-export-proof.ts",
     "proof:code-on-canvas": "npx tsx scripts/code-on-canvas-proof.ts",

@@ -223,12 +223,14 @@ STUDIO_OS_DISABLE_SCREENSHOT=true npm run proof:taste-check # CI mode: runs all 
 | `npm run proof:agent-render` | Locked-down artboard/node PNG rendering (`POST /api/agent/render`, `get_render`), `canvasUrl` deep links, native MCP image output, and `STUDIO_OS_DISABLE_SCREENSHOT=true` fallback. |
 | `npm run proof:agent-selection-presence` | Two-way live presence & selection (`POST /api/agent/presence`, `get_selection`, `select_on_canvas`), `canvasPresence` TTLs, zero revision bump on `canvasDocuments`, and editor presence wiring. |
 | `npm run proof:studio-connect` | Universal Studio OS Connect CLI (`packages/connect`), Gemini CLI extension (`extensions/gemini`), and multi-ecosystem MCP config snippets (isolated temp dirs + ephemeral loopback mock server). |
+| `npm run proof:oauth` | OAuth sign-in for MCP clients (plan 033): PKCE, redirect URI rules, codes, refresh rotation and reuse detection, revocation, discovery documents, and the MCP SDK client end to end against the route handlers with Convex faked. |
 
 ```bash
 npm run proof:agent-authored-design
 npm run proof:agent-render                                  # skips Chromium check when STUDIO_OS_DISABLE_SCREENSHOT=true
 npm run proof:agent-selection-presence
 npm run proof:studio-connect
+npm run proof:oauth
 ```
 
 ## CI

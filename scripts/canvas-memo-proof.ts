@@ -511,18 +511,30 @@ async function main() {
   }
   // canvas-store.tsx writes the render's state during the provider's render; that is sound only
   // while canvas state never changes in a render React can yield or discard (a transition).
-  const editorSources = execFileSync("git", ["ls-files", "app/canvas-v1", "lib/canvas"], { cwd: root, encoding: "utf8" })
+  // Scan the editor dirs plus every file anywhere that touches canvas dispatch or context.
+  const trackedSources = execFileSync("git", ["ls-files", "app", "lib", "components"], { cwd: root, encoding: "utf8" })
     .split("\n")
     // canvas-store.tsx states the rule in its comments.
     .filter((file) => /\.(ts|tsx)$/.test(file) && file !== "lib/canvas/canvas-store.tsx");
-  for (const file of editorSources) {
+  const inEditorDirs = (file: string) => file.startsWith("app/canvas-v1/") || file.startsWith("lib/canvas/");
+  const touchesCanvasState =
+    /lib\/canvas\/canvas-(context|store)["']|\b(useCanvas|useCanvasDispatch|useOptionalCanvasDispatch)\b/;
+  const transitionPattern = /\b(startTransition|useTransition|useDeferredValue)\b/;
+  let scanned = 0;
+  for (const file of trackedSources) {
     const src = readFileSync(join(root, file), "utf8");
+    if (!inEditorDirs(file) && !touchesCanvasState.test(src)) continue;
+    scanned += 1;
     assert.doesNotMatch(
       src,
-      /\b(startTransition|useTransition|useDeferredValue)\b/,
-      `${file}: no transitions in the editor (canvas dispatches must render at blocking priority; see canvas-store.tsx)`,
+      transitionPattern,
+      `${file}: canvas dispatches must not run inside a transition (startTransition / useTransition / useDeferredValue). ` +
+        "canvas-store.tsx selectors read in-render state, which is tear-free only while canvas state never changes in a " +
+        "discarded render. A transition used only for non-canvas local state is safe, but move it to a file that does not " +
+        "touch canvas state, or update this guard deliberately.",
     );
   }
+  assert.ok(scanned > 20, `transition guard scanned ${scanned} files; the file discovery is broken`);
   const artboard = readFileSync(join(root, "app/canvas-v1/components/CanvasArtboard.tsx"), "utf8");
   assert.match(artboard, /getCanvasState\(\)\.items/, "artboard reads items at upload time, not from a render closure");
   const reference = readFileSync(join(root, "app/canvas-v1/components/CanvasReference.tsx"), "utf8");

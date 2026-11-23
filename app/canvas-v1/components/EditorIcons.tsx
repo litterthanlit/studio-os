@@ -100,11 +100,11 @@ export function IconFrameBox({ size = 14, strokeWidth = 1.1, className }: Editor
   );
 }
 
-/** Text: a plain T, one top bar and one stem */
+/** Serif `T` with a foot */
 export function IconTextSerif({ size = 14, strokeWidth = 1.1, className }: EditorIconProps) {
   return (
     <svg {...createSvgProps(size, strokeWidth, className)}>
-      <path d="M3 3h8M7 3v8" />
+      <path d="M3 3.5v-1h8v1M7 2.5v9M5.5 11.5h3" />
     </svg>
   );
 }

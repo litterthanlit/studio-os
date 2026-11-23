@@ -14,6 +14,17 @@ import { buildAuthorizationServerMetadata, buildProtectedResourceMetadata } from
 import { OAuthMetadataSchema, OAuthProtectedResourceMetadataSchema } from "@modelcontextprotocol/sdk/shared/auth.js";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { NextRequest } from "next/server";
+import { ConvexHttpClient } from "convex/browser";
+import { getFunctionName } from "convex/server";
+import { installConvexAuthStub, FakeConvex, seedOwner } from "./lib/fake-convex";
+import { hashAgentAccessToken } from "../lib/agent/agent-token";
+
+installConvexAuthStub();
+process.env.CONVEX_INTERNAL_API_SECRET = "proof-secret";
+process.env.NEXT_PUBLIC_CONVEX_URL = "https://oauth-proof-123.convex.cloud";
+process.env.STUDIO_OS_DEV_AUTH_BYPASS = "false";
+const SECRET = "proof-secret";
 
 const ORIGIN = "http://localhost:3000";
 
@@ -100,7 +111,12 @@ async function metadataCases() {
   assert.deepEqual(server.token_endpoint_auth_methods_supported, ["none"]);
   assert.deepEqual(buildProtectedResourceMetadata(ORIGIN).authorization_servers, [server.issuer]);
 
-  const endpoints = [buildProtectedResourceMetadata(ORIGIN).resource];
+  const endpoints = [
+    server.token_endpoint,
+    server.registration_endpoint!,
+    server.revocation_endpoint!,
+    buildProtectedResourceMetadata(ORIGIN).resource,
+  ];
   for (const url of endpoints) {
     assert.ok(routeFileFor(url), `no route file serves ${url}`);
   }
@@ -110,10 +126,268 @@ async function metadataCases() {
   console.log("[proof:oauth] metadata: documents parse with the SDK schemas, every endpoint has a route file, proxy lets them through");
 }
 
+type Modules = Record<string, Record<string, unknown>>;
+
+/**
+ * Routes `ConvexHttpClient` calls made by the route handlers to the real convex/* handlers on
+ * FakeConvex. Service-secret calls run with no identity; `setAuth(userId)` signs in as that user.
+ */
+function bridgeConvexHttpClient(db: FakeConvex, modules: Modules) {
+  const proto = ConvexHttpClient.prototype as any;
+  const call = async function (this: any, ref: unknown, args: Record<string, unknown> = {}) {
+    const [moduleName, fnName] = getFunctionName(ref as any).split(":");
+    if (moduleName === "providerSecurity") return { allowed: true, retryAfterMs: 0, remaining: 1 };
+    const fn = modules[moduleName]?.[fnName];
+    if (!fn) throw new Error(`proof bridge: no handler for ${moduleName}:${fnName}`);
+    const previous = db.identity;
+    db.as(this.__proofUser ?? null);
+    try {
+      return await db.run(fn, args);
+    } finally {
+      db.identity = previous;
+    }
+  };
+  proto.query = call;
+  proto.mutation = call;
+  proto.setAuth = function (this: any, token: string) {
+    this.__proofUser = token;
+  };
+  proto.clearAuth = function (this: any) {
+    this.__proofUser = null;
+  };
+}
+
+function formRequest(path: string, fields: Record<string, string>): NextRequest {
+  return new NextRequest(`${ORIGIN}${path}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded", "x-forwarded-for": "203.0.113.7" },
+    body: new URLSearchParams(fields).toString(),
+  });
+}
+
+function jsonRequest(path: string, body: unknown): NextRequest {
+  return new NextRequest(`${ORIGIN}${path}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-forwarded-for": "203.0.113.7" },
+    body: JSON.stringify(body),
+  });
+}
+
+async function endpointCases(db: FakeConvex, oauth: any) {
+  const register = (await import("../app/api/oauth/register/route")).POST;
+  const token = (await import("../app/api/oauth/token/route")).POST;
+  const revoke = (await import("../app/api/oauth/revoke/route")).POST;
+  const RESOURCE = `${ORIGIN}/api/mcp`;
+  const REDIRECT = "http://127.0.0.1:33418/callback";
+
+  // Registration.
+  const refusedRegistrations: Array<[unknown, string]> = [
+    [{ redirect_uris: ["myapp://cb"] }, "invalid_redirect_uri"],
+    [{ redirect_uris: ["http://example.com/cb"] }, "invalid_redirect_uri"],
+    [{ redirect_uris: [REDIRECT], token_endpoint_auth_method: "client_secret_basic" }, "invalid_client_metadata"],
+    [{ redirect_uris: [REDIRECT], grant_types: ["client_credentials"] }, "invalid_client_metadata"],
+    [{ client_name: "no uris" }, "invalid_client_metadata"],
+  ];
+  for (const [body, error] of refusedRegistrations) {
+    const res = await register(jsonRequest("/api/oauth/register", body));
+    assert.equal(res.status, 400, JSON.stringify(body));
+    assert.equal((await res.json()).error, error);
+  }
+  const registered = await register(
+    jsonRequest("/api/oauth/register", { client_name: "Claude Code (studio-os)", redirect_uris: [REDIRECT] }),
+  );
+  assert.equal(registered.status, 201);
+  const clientInfo = await registered.json();
+  assert.match(clientInfo.client_id, /^soc_[0-9a-f]{32}$/);
+  assert.equal(clientInfo.token_endpoint_auth_method, "none");
+  assert.equal(clientInfo.client_secret, undefined, "no client secret is issued");
+  const clientId: string = clientInfo.client_id;
+
+  const alice = seedOwner(db, "alice");
+  const bob = seedOwner(db, "bob");
+
+  const verifier = "proof-verifier-0123456789-abcdefghijklmnopqrstuvwxyz";
+  const challenge = await s256Challenge(verifier);
+  const approve = async (overrides: Record<string, unknown> = {}) => {
+    db.as(alice.userId);
+    const { code } = await db.run<{ code: string }>(oauth.approve, {
+      clientId,
+      redirectUri: REDIRECT,
+      codeChallenge: challenge,
+      projectId: alice.projectId,
+      resource: RESOURCE,
+      ...overrides,
+    });
+    db.as(null);
+    return code;
+  };
+  const exchange = (code: string, overrides: Record<string, string> = {}) =>
+    token(
+      formRequest("/api/oauth/token", {
+        grant_type: "authorization_code",
+        code,
+        client_id: clientId,
+        redirect_uri: REDIRECT,
+        code_verifier: verifier,
+        resource: RESOURCE,
+        ...overrides,
+      }),
+    );
+  const expectError = async (res: Response, error: string, label: string) => {
+    assert.equal(res.status, 400, label);
+    const body = await res.json();
+    assert.equal(body.error, error, label);
+    return body;
+  };
+
+  // Approve refuses an unknown client, an unregistered redirect URI, a project the user cannot read
+  // and a challenge that is not S256.
+  db.as(alice.userId);
+  assert.match(await db.fails(oauth.approve, { clientId: "soc_nope", redirectUri: REDIRECT, codeChallenge: challenge }), /INVALID_CLIENT/);
+  assert.match(await db.fails(oauth.approve, { clientId, redirectUri: "https://evil.com/cb", codeChallenge: challenge }), /INVALID_REDIRECT_URI/);
+  assert.match(await db.fails(oauth.approve, { clientId, redirectUri: REDIRECT, codeChallenge: verifier }), /INVALID_CODE_CHALLENGE/);
+  assert.match(
+    await db.fails(oauth.approve, { clientId, redirectUri: REDIRECT, codeChallenge: challenge, projectId: bob.projectId }),
+    /PROJECT_FORBIDDEN/,
+  );
+  db.as(null);
+  assert.match(await db.fails(oauth.approve, { clientId, redirectUri: REDIRECT, codeChallenge: challenge }), /UNAUTHENTICATED/);
+
+  // The happy path, then the same code again.
+  const code = await approve();
+  const first = await exchange(code);
+  assert.equal(first.status, 200);
+  assert.equal(first.headers.get("cache-control"), "no-store");
+  const tokens = await first.json();
+  assert.match(tokens.access_token, /^sos_oat_[0-9a-f]{64}$/);
+  assert.match(tokens.refresh_token, /^sos_ort_[0-9a-f]{64}$/);
+  assert.equal(tokens.token_type, "Bearer");
+  assert.equal(tokens.expires_in, 3600);
+  assert.equal(tokens.scope, "studio-os");
+  await expectError(await exchange(code), "invalid_grant", "code used twice");
+
+  // The loopback port may differ between registration and the authorization request.
+  const otherPort = "http://127.0.0.1:50999/callback";
+  const portCode = await approve({ redirectUri: otherPort });
+  assert.equal((await exchange(portCode, { redirect_uri: otherPort })).status, 200, "loopback port may differ");
+
+  // Refusals, each with a fresh code. Every one answers invalid_grant without saying why.
+  const expired = await approve();
+  const codeRows = () => db.rows("oauthCodes");
+  const expiredHash = await hashAgentAccessToken(expired);
+  const row = codeRows().find((r) => r.codeHash === expiredHash)!;
+  await db.ctx().db.patch(row._id, { expiresAt: Date.now() - 1 });
+  await expectError(await exchange(expired), "invalid_grant", "code after 60 s");
+
+  const badVerifier = await approve();
+  const wrongVerifierBody = await expectError(
+    await exchange(badVerifier, { code_verifier: `${verifier.slice(0, -1)}X` }),
+    "invalid_grant",
+    "wrong verifier",
+  );
+  assert.equal(wrongVerifierBody.error_description, undefined, "the error does not say which check failed");
+  await expectError(await exchange(badVerifier), "invalid_grant", "a code spent on a failed attempt stays spent");
+
+  await expectError(await exchange(await approve(), { redirect_uri: "http://127.0.0.1:33418/other" }), "invalid_grant", "redirect_uri mismatch");
+  await expectError(await exchange(await approve(), { client_id: "soc_00000000000000000000000000000000" }), "invalid_grant", "wrong client_id");
+  await expectError(await exchange(await approve(), { resource: "http://localhost:3000/api/other" }), "invalid_target", "resource at token");
+  await expectError(await exchange(await approve({ resource: "http://evil.example/api/mcp" })), "invalid_grant", "resource stored at authorize");
+  await expectError(
+    await token(formRequest("/api/oauth/token", { grant_type: "password", client_id: clientId, username: "a", password: "b" })),
+    "unsupported_grant_type",
+    "grant_type",
+  );
+  await expectError(
+    await token(formRequest("/api/oauth/token", { grant_type: "authorization_code", client_id: clientId, code: "x" })),
+    "invalid_request",
+    "missing verifier",
+  );
+
+  // Access token resolution.
+  const resolve = (accessToken: string) =>
+    hashAgentAccessToken(accessToken).then((tokenHash) => db.run(oauth.resolveAccessToken, { tokenHash, serviceSecret: SECRET }));
+  const resolved = await resolve(tokens.access_token);
+  assert.equal(resolved.userId, alice.userId);
+  assert.equal(resolved.projectId, alice.projectId, "the grant is bound to the approved project");
+  assert.ok(resolved.expiresAt > Date.now() + 3500 * 1000 && resolved.expiresAt <= Date.now() + 3600 * 1000);
+  await assert.rejects(() => db.run(oauth.resolveAccessToken, { tokenHash: "x", serviceSecret: "wrong" }), /FORBIDDEN/);
+
+  // Refresh rotates both tokens; the old access token stops working.
+  const refresh = (refreshToken: string, overrides: Record<string, string> = {}) =>
+    token(formRequest("/api/oauth/token", { grant_type: "refresh_token", refresh_token: refreshToken, client_id: clientId, ...overrides }));
+  const rotatedRes = await refresh(tokens.refresh_token);
+  assert.equal(rotatedRes.status, 200);
+  const rotated = await rotatedRes.json();
+  assert.notEqual(rotated.access_token, tokens.access_token);
+  assert.notEqual(rotated.refresh_token, tokens.refresh_token);
+  assert.equal(await resolve(tokens.access_token), null, "the previous access token is replaced");
+  assert.equal((await resolve(rotated.access_token)).userId, alice.userId);
+  await expectError(await refresh(rotated.refresh_token, { client_id: "soc_00000000000000000000000000000000" }), "invalid_grant", "refresh with another client");
+
+  // Replaying the rotated-away refresh token revokes the grant, including its live access token.
+  await expectError(await refresh(tokens.refresh_token), "invalid_grant", "refresh replay");
+  assert.equal(await resolve(rotated.access_token), null, "replay revokes the live access token");
+  await expectError(await refresh(rotated.refresh_token), "invalid_grant", "replay revokes the current refresh token");
+
+  // Expiry and status.
+  const freshTokens = await (await exchange(await approve())).json();
+  const grantFor = async (accessToken: string) => {
+    const hash = await hashAgentAccessToken(accessToken);
+    return db.rows("oauthGrants").find((g) => g.accessTokenHash === hash)!;
+  };
+  const grant = await grantFor(freshTokens.access_token);
+  await db.ctx().db.patch(grant._id, { accessExpiresAt: Date.now() - 1 });
+  assert.deepEqual(await resolve(freshTokens.access_token), { expired: true });
+  await db.ctx().db.patch(grant._id, { refreshExpiresAt: Date.now() - 1 });
+  await expectError(await refresh(freshTokens.refresh_token), "invalid_grant", "expired refresh token");
+
+  const suspendTokens = await (await exchange(await approve())).json();
+  await db.ctx().db.patch(alice.userId, { status: "disabled" });
+  assert.equal(await resolve(suspendTokens.access_token), null, "suspended user");
+  await db.ctx().db.patch(alice.userId, { status: "active" });
+
+  // Revocation (RFC 7009): by access or refresh token, and 200 for anything.
+  const revokeTokens = await (await exchange(await approve())).json();
+  assert.equal((await revoke(formRequest("/api/oauth/revoke", { token: revokeTokens.refresh_token }))).status, 200);
+  assert.equal(await resolve(revokeTokens.access_token), null, "revoked by refresh token");
+  assert.equal((await revoke(formRequest("/api/oauth/revoke", { token: "sos_oat_unknown" }))).status, 200);
+  assert.equal((await revoke(formRequest("/api/oauth/revoke", {}))).status, 200);
+
+  // Settings: listMyGrants shows only the caller's live grants; revokeGrant ends access at once.
+  const listedTokens = await (await exchange(await approve({ projectId: undefined }))).json();
+  db.as(alice.userId);
+  const listed = await db.run<any[]>(oauth.listMyGrants, {});
+  const listedGrant = await grantFor(listedTokens.access_token);
+  assert.ok(listed.some((g) => g._id === listedGrant._id && g.clientName === "Claude Code (studio-os)" && g.projectId === undefined));
+  assert.ok(listed.every((g) => !("accessTokenHash" in g) && !("refreshTokenHash" in g)), "no hashes leave Convex");
+  db.as(bob.userId);
+  assert.deepEqual(await db.run(oauth.listMyGrants, {}), []);
+  assert.match(await db.fails(oauth.revokeGrant, { grantId: listedGrant._id }), /GRANT_NOT_FOUND/);
+  db.as(alice.userId);
+  await db.run(oauth.revokeGrant, { grantId: listedGrant._id });
+  db.as(null);
+  assert.equal(await resolve(listedTokens.access_token), null, "revoked in Settings");
+
+  console.log(
+    "[proof:oauth] endpoints: registration rules, single-use 60 s codes bound to client, redirect URI, verifier and resource; " +
+      "refresh rotation with reuse detection; expiry, suspension, revocation and Settings grants",
+  );
+  return { clientId, alice, bob, verifier, challenge, REDIRECT, RESOURCE };
+}
+
 async function main() {
   await pkceCases();
   redirectUriCases();
   await metadataCases();
+
+  const db = new FakeConvex();
+  const modules: Modules = {
+    oauth: await import("../convex/oauth"),
+    agentTokens: await import("../convex/agentTokens"),
+    projects: await import("../convex/projects"),
+  };
+  bridgeConvexHttpClient(db, modules);
+  await endpointCases(db, modules.oauth);
   console.log("[proof:oauth] ok");
 }
 

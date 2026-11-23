@@ -37,32 +37,41 @@ export function TasteMemoryPanel({ convexProjectId }: { convexProjectId: string 
     );
 
   return (
-    <section aria-label="Taste memory" className="border-b border-[#E5E5E0] dark:border-[#333333]">
+    <section aria-label="Taste memory" className="border-b border-[var(--inspector-border)]">
       <button
         type="button"
         aria-expanded={open}
         aria-controls={panelId}
         onClick={() => setOpen((v) => !v)}
-        className="flex w-full items-center justify-between px-3 py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-[#D1E4FC]"
+        className="flex w-full cursor-pointer items-center justify-between px-3 py-2 text-left outline-none transition-colors hover:bg-[var(--inspector-control-bg)] focus-visible:ring-2 focus-visible:ring-[#D1E4FC]"
       >
         <span className="mono-kicker">Taste memory</span>
-        {proposed > 0 && <span className="font-mono text-[10px] text-[#4B57DB]">{`${proposed} to review`}</span>}
+        {proposed > 0 && (
+          <span className="font-mono text-[9.5px] tabular-nums text-[var(--accent-text)]">
+            {`${proposed} to review`}
+          </span>
+        )}
       </button>
       {open && (
         <ul id={panelId} className="flex flex-col px-3 pb-2">
           {visible.map((p) => (
-            <li key={p.id} className="flex flex-col gap-1 border-b border-[#EFEFEC] py-2 last:border-b-0 dark:border-[#2A2A2A]">
-              <p className="text-[12px] leading-[16px] text-[#1A1A1A] dark:text-[#D0D0D0]">{preferenceSentence(p)}</p>
+            <li
+              key={p.id}
+              className="flex flex-col gap-1.5 border-b border-[var(--border-subtle)] py-2 last:border-b-0"
+            >
+              <p className="text-[11.5px] leading-[16px] text-[var(--text-primary)]">{preferenceSentence(p)}</p>
               <div className="flex items-center gap-1.5">
                 {p.status === "accepted" ? (
-                  <span className="font-mono text-[10px] uppercase text-[#4B57DB]">Accepted</span>
+                  <span className="font-mono text-[9.5px] uppercase tracking-[0.06em] text-[var(--accent-text)]">
+                    Accepted
+                  </span>
                 ) : (
                   <button
                     type="button"
                     onClick={() => update(p, "accepted")}
-                    className="flex items-center gap-1 rounded-[4px] border border-[#E5E5E0] bg-white px-1.5 py-0.5 text-[11px] text-[#1A1A1A] outline-none hover:border-[#4B57DB] focus-visible:ring-2 focus-visible:ring-[#D1E4FC] dark:border-[#333333] dark:bg-[#222222] dark:text-[#D0D0D0]"
+                    className="flex h-6 cursor-pointer items-center gap-1 rounded-[4px] border border-[var(--inspector-border)] bg-[var(--inspector-control-bg)] px-2 text-[11px] font-medium text-[var(--text-primary)] outline-none transition-colors hover:border-[#4B57DB] hover:bg-[var(--inspector-surface-hover)] focus-visible:ring-2 focus-visible:ring-[#D1E4FC]"
                   >
-                    <Check size={16} strokeWidth={1.5} aria-hidden="true" />
+                    <Check size={12} strokeWidth={1.75} aria-hidden="true" />
                     Accept
                   </button>
                 )}
@@ -70,9 +79,9 @@ export function TasteMemoryPanel({ convexProjectId }: { convexProjectId: string 
                   type="button"
                   onClick={() => update(p, "rejected")}
                   aria-label={p.status === "accepted" ? `Forget: ${p.rule}` : `Reject: ${p.rule}`}
-                  className="flex items-center gap-1 rounded-[4px] border border-[#E5E5E0] bg-white px-1.5 py-0.5 text-[11px] text-[#6B6B6B] outline-none hover:border-[#4B57DB] focus-visible:ring-2 focus-visible:ring-[#D1E4FC] dark:border-[#333333] dark:bg-[#222222] dark:text-[#A0A0A0]"
+                  className="flex h-6 cursor-pointer items-center gap-1 rounded-[4px] border border-[var(--inspector-border)] bg-transparent px-2 text-[11px] text-[var(--text-secondary)] outline-none transition-colors hover:border-[var(--border-hover)] hover:bg-[var(--inspector-control-bg)] hover:text-[var(--text-primary)] focus-visible:ring-2 focus-visible:ring-[#D1E4FC]"
                 >
-                  <X size={16} strokeWidth={1.5} aria-hidden="true" />
+                  <X size={12} strokeWidth={1.75} aria-hidden="true" />
                   {p.status === "accepted" ? "Forget" : "Reject"}
                 </button>
                 <label className="sr-only" htmlFor={`${panelId}-${p.id}`}>
@@ -83,9 +92,13 @@ export function TasteMemoryPanel({ convexProjectId }: { convexProjectId: string 
                   value={p.scope.level}
                   onChange={(e) => {
                     const level = e.target.value as PreferenceScopeLevel;
-                    update(p, p.status, level === "screen" ? { level, ...(p.scope.targetId ? { targetId: p.scope.targetId } : {}) } : { level });
+                    update(
+                      p,
+                      p.status,
+                      level === "screen" ? { level, ...(p.scope.targetId ? { targetId: p.scope.targetId } : {}) } : { level },
+                    );
                   }}
-                  className="ml-auto rounded-[2px] border border-[#E5E5E0] bg-white px-1 py-0.5 text-[10px] text-[#6B6B6B] outline-none focus:border-[#D1E4FC] focus:ring-2 focus:ring-[#D1E4FC]/40 dark:border-[#333333] dark:bg-[#2A2A2A] dark:text-[#D0D0D0]"
+                  className="ml-auto h-6 cursor-pointer rounded-[4px] border border-[var(--inspector-border)] bg-[var(--inspector-control-bg)] px-1.5 font-mono text-[10px] text-[var(--text-secondary)] outline-none transition-colors focus:border-[#4B57DB] focus-visible:ring-2 focus-visible:ring-[#D1E4FC]"
                 >
                   {SCOPES.filter((s) => s.level !== "screen" || p.scope.level === "screen").map((s) => (
                     <option key={s.level} value={s.level}>

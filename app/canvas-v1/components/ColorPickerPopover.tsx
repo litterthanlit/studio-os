@@ -560,6 +560,9 @@ export function ColorPickerPopover({
     return null;
   }
 
+  const portalTarget =
+    (anchorEl?.closest(".editor-shell") as HTMLElement | null) ?? document.body;
+
   return createPortal(
     <AnimatePresence>
       {open && anchorEl ? (
@@ -574,8 +577,9 @@ export function ColorPickerPopover({
             top: position?.top ?? VIEWPORT_PADDING,
             left: position?.left ?? VIEWPORT_PADDING,
             width: POPOVER_WIDTH,
+            boxShadow: "var(--float-shadow, var(--shadow-lg))",
           }}
-          className="z-[100] rounded-[8px] border border-[#333] bg-[#1A1A1A] p-3 shadow-xl"
+          className="z-[100] rounded-[6px] border border-[var(--border-control,var(--border))] bg-[var(--card-bg)] p-3 text-[var(--text-primary)]"
           onMouseDown={(e) => e.stopPropagation()}
         >
           {/* ── 1. Saturation x Brightness Gradient ─────────────────── */}
@@ -590,7 +594,7 @@ export function ColorPickerPopover({
               ref={gradientRef}
               width={GRADIENT_WIDTH}
               height={GRADIENT_HEIGHT}
-              className="h-full w-full cursor-crosshair rounded-[4px]"
+              className="h-full w-full cursor-crosshair rounded-[4px] ring-1 ring-inset ring-black/10"
               onMouseDown={(e) => {
                 gradDragging.current = true;
                 pickFromGradient(e.clientX, e.clientY);
@@ -614,7 +618,7 @@ export function ColorPickerPopover({
               ref={hueRef}
               width={GRADIENT_WIDTH}
               height={SLIDER_HEIGHT}
-              className="h-full w-full cursor-pointer rounded-full"
+              className="h-full w-full cursor-pointer rounded-full ring-1 ring-inset ring-black/10"
               onMouseDown={(e) => {
                 hueDragging.current = true;
                 pickFromHue(e.clientX);
@@ -637,7 +641,7 @@ export function ColorPickerPopover({
               ref={opacityRef}
               width={GRADIENT_WIDTH}
               height={SLIDER_HEIGHT}
-              className="h-full w-full cursor-pointer rounded-full"
+              className="h-full w-full cursor-pointer rounded-full ring-1 ring-inset ring-black/10"
               onMouseDown={(e) => {
                 opacityDragging.current = true;
                 pickFromOpacity(e.clientX);
@@ -656,9 +660,9 @@ export function ColorPickerPopover({
 
           {/* ── 4. Hex Input + Opacity Display ──────────────────────── */}
           <div className="mt-2.5 flex items-center gap-1.5">
-            <div className="flex flex-1 items-center gap-1 rounded-[4px] border border-[#444] bg-[#2A2A2A] px-2 py-1">
-              <span className="select-none text-[11px] text-[#888]">HEX</span>
-              <span className="text-[12px] text-[#666]">#</span>
+            <div className="flex h-[26px] flex-1 items-center gap-1 rounded-[4px] border border-[var(--inspector-control-border,var(--border))] bg-[var(--inspector-control-bg,var(--bg-input))] px-2 transition-colors focus-within:border-[var(--accent)]">
+              <span className="select-none font-mono text-[10px] text-[var(--text-muted)]">HEX</span>
+              <span className="font-mono text-[11px] text-[var(--text-muted)]">#</span>
               <input
                 type="text"
                 value={hexInput}
@@ -673,11 +677,11 @@ export function ColorPickerPopover({
                 }}
                 maxLength={6}
                 spellCheck={false}
-                className="w-full bg-transparent text-[12px] font-mono text-white outline-none placeholder:text-[#555]"
+                className="w-full bg-transparent text-[11px] font-mono tabular-nums text-[var(--inspector-control-text,var(--text-primary))] outline-none placeholder:text-[var(--text-placeholder)]"
               />
             </div>
-            <div className="flex items-center rounded-[4px] border border-[#444] bg-[#2A2A2A] px-2 py-1">
-              <span className="text-[12px] font-mono text-white">
+            <div className="flex h-[26px] items-center rounded-[4px] border border-[var(--inspector-control-border,var(--border))] bg-[var(--inspector-control-bg,var(--bg-input))] px-2">
+              <span className="text-[11px] font-mono tabular-nums text-[var(--inspector-control-text,var(--text-primary))]">
                 {opacity}%
               </span>
             </div>
@@ -686,9 +690,9 @@ export function ColorPickerPopover({
           {/* ── 5. Document Colors ──────────────────────────────────── */}
           {documentSwatches.length > 0 && (
             <>
-              <div className="my-2 h-px bg-[#333]" />
+              <div className="my-2 h-px bg-[var(--inspector-border,var(--border-subtle))]" />
               <div>
-                <span className="mb-1.5 block font-mono text-[9px] uppercase tracking-[0.18em] text-[#666]">
+                <span className="mb-1.5 block font-mono text-[9px] uppercase tracking-[0.18em] text-[var(--text-muted)]">
                   Document Colors
                 </span>
                 <div className="flex flex-wrap gap-1.5">
@@ -696,7 +700,7 @@ export function ColorPickerPopover({
                     <button
                       key={color}
                       type="button"
-                      className="h-5 w-5 rounded-full border border-[#444] transition-shadow hover:ring-2 hover:ring-[#555]"
+                      className="h-5 w-5 cursor-pointer rounded-full border border-[var(--inspector-control-border,var(--border))] transition-shadow hover:ring-2 hover:ring-[var(--accent)]/40"
                       style={{ backgroundColor: color }}
                       onClick={() => applySwatchColor(color)}
                       aria-label={`Select ${color}`}
@@ -708,33 +712,27 @@ export function ColorPickerPopover({
           )}
 
           {/* ── 6. Default Colors ──────────────────────────────────── */}
-          <div className="my-2 h-px bg-[#333]" />
+          <div className="my-2 h-px bg-[var(--inspector-border,var(--border-subtle))]" />
           <div>
-            <span className="mb-1.5 block font-mono text-[9px] uppercase tracking-[0.18em] text-[#666]">
+            <span className="mb-1.5 block font-mono text-[9px] uppercase tracking-[0.18em] text-[var(--text-muted)]">
               Defaults
             </span>
             <div className="grid grid-cols-6 gap-1.5">
-              {DEFAULT_COLORS.map((color) => {
-                const isWhite = color.toUpperCase() === "#FFFFFF";
-                return (
-                  <button
-                    key={color}
-                    type="button"
-                    className="h-5 w-5 cursor-pointer rounded-[2px] border border-[#444] transition-shadow hover:ring-2 hover:ring-[#555]"
-                    style={{
-                      backgroundColor: color,
-                      borderColor: isWhite ? "#555" : "#444",
-                    }}
-                    onClick={() => applySwatchColor(color)}
-                    aria-label={`Select ${color}`}
-                  />
-                );
-              })}
+              {DEFAULT_COLORS.map((color) => (
+                <button
+                  key={color}
+                  type="button"
+                  className="h-5 w-5 cursor-pointer rounded-[2px] border border-[var(--inspector-control-border,var(--border))] transition-shadow hover:ring-2 hover:ring-[var(--accent)]/40"
+                  style={{ backgroundColor: color }}
+                  onClick={() => applySwatchColor(color)}
+                  aria-label={`Select ${color}`}
+                />
+              ))}
             </div>
           </div>
         </motion.div>
       ) : null}
     </AnimatePresence>,
-    document.body
+    portalTarget
   );
 }

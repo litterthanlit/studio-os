@@ -789,6 +789,40 @@ export function UnifiedCanvasView({
     });
   }, [items, viewport.zoom, viewport.pan.x, viewport.pan.y, zoomToFit, containerRef, triggerDiscreteZoom, dispatch]);
 
+  const handleSetZoom = React.useCallback(
+    (targetZoom: number) => {
+      const clampedZoom = Math.max(0.1, Math.min(8, targetZoom));
+      const container = containerRef.current;
+      if (!container || items.length === 0) {
+        triggerDiscreteZoom();
+        dispatch({ type: "SET_VIEWPORT", pan: { x: 0, y: 0 }, zoom: clampedZoom });
+        return;
+      }
+
+      const centerX = container.clientWidth / 2;
+      const centerY = container.clientHeight / 2;
+      const zoomRatio = clampedZoom / viewport.zoom;
+      triggerDiscreteZoom();
+      dispatch({
+        type: "SET_VIEWPORT",
+        pan: {
+          x: centerX - (centerX - viewport.pan.x) * zoomRatio,
+          y: centerY - (centerY - viewport.pan.y) * zoomRatio,
+        },
+        zoom: clampedZoom,
+      });
+    },
+    [items.length, viewport.zoom, viewport.pan.x, viewport.pan.y, containerRef, triggerDiscreteZoom, dispatch]
+  );
+
+  const handleZoomIn = React.useCallback(() => {
+    handleSetZoom(viewport.zoom * 1.25);
+  }, [handleSetZoom, viewport.zoom]);
+
+  const handleZoomOut = React.useCallback(() => {
+    handleSetZoom(viewport.zoom / 1.25);
+  }, [handleSetZoom, viewport.zoom]);
+
   // Deep-link focus (?item=&node=): once items load and contain initialFocusItemId,
   // select that item (and node if present in its tree) once per mount, then smoothly fit it in view.
   const appliedInitialFocusRef = React.useRef(false);
@@ -1123,6 +1157,10 @@ export function UnifiedCanvasView({
         onToggleComponentGallery={() => setShowComponentGallery((v) => !v)}
         zoom={viewport.zoom}
         onResetZoom={handleResetZoom}
+        onZoomIn={handleZoomIn}
+        onZoomOut={handleZoomOut}
+        onSetZoom={handleSetZoom}
+        onFitToView={zoomToFit}
         agentPresence={agentPresence}
         onOpenAgentTab={handleOpenAgentTab}
         onOpenShare={handleOpenShare}

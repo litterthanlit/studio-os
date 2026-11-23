@@ -335,35 +335,44 @@ function InstanceRootBanner({
     }
   }, [confirming]);
   return (
-    <div className="px-4 py-3 border-b border-[#EFEFEC]">
+    <div className="px-4 py-3 border-b border-[var(--inspector-border)]">
       <div className="flex items-center gap-2">
-        <span className="text-[12px] font-medium text-[#1A1A1A]">{context.master?.name}</span>
-        <span className="text-[11px] text-[#A0A0A0]">Component Instance</span>
+        <span className="text-[11px] font-medium text-[var(--text-primary)]">{context.master?.name}</span>
+        <span className="text-[11px] text-[var(--text-muted)]">Component Instance</span>
       </div>
       {overriddenMasterNodeCount > 0 ? (
-        <div className="mt-1.5 text-[11px] text-[#6B6B6B]">
+        <div className="mt-1.5 text-[11px] text-[var(--text-secondary)]">
           {overriddenMasterNodeCount} nested override{overriddenMasterNodeCount !== 1 ? "s" : ""}
         </div>
       ) : (
-        <div className="mt-1.5 text-[11px] text-[#A0A0A0]">No local overrides</div>
+        <div className="mt-1.5 text-[11px] text-[var(--text-muted)]">No local overrides</div>
       )}
-      <div className="flex flex-wrap gap-2 mt-2">
-        <button onClick={onEditMaster} className="text-[12px] text-[#6B6B6B] border border-[#E5E5E0] rounded-[4px] px-2 py-1 hover:border-[#D1E4FC] hover:text-[#4B57DB]">
+      <div className="flex flex-wrap gap-1.5 mt-2">
+        <button
+          type="button"
+          onClick={onEditMaster}
+          className="h-[26px] text-[11px] text-[var(--text-secondary)] bg-[var(--inspector-control-bg)] border border-[var(--inspector-control-border)] rounded-[4px] px-2 hover:border-[var(--accent)] hover:text-[var(--accent-text)] transition-colors cursor-pointer"
+        >
           Edit Master
         </button>
         {overriddenMasterNodeCount > 0 && (
           <button
             type="button"
             onClick={onResetAllOverrides}
-            className="text-[12px] text-[#6B6B6B] border border-[#E5E5E0] rounded-[4px] px-2 py-1 hover:border-[#D1E4FC] hover:text-[#4B57DB]"
+            className="h-[26px] text-[11px] text-[var(--text-secondary)] bg-[var(--inspector-control-bg)] border border-[var(--inspector-control-border)] rounded-[4px] px-2 hover:border-[var(--accent)] hover:text-[var(--accent-text)] transition-colors cursor-pointer"
           >
             Reset all to master
           </button>
         )}
         <button
+          type="button"
           onClick={() => confirming ? onDetach() : setConfirming(true)}
-          className="text-[12px] border border-[#E5E5E0] rounded-[4px] px-2 py-1"
-          style={{ color: confirming ? "#EF4444" : "#6B6B6B" }}
+          className={cn(
+            "h-[26px] text-[11px] bg-[var(--inspector-control-bg)] border rounded-[4px] px-2 transition-colors cursor-pointer",
+            confirming
+              ? "border-[var(--destructive)]/50 text-[var(--destructive)]"
+              : "border-[var(--inspector-control-border)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+          )}
         >
           {confirming ? "Confirm detach?" : "Detach"}
         </button>
@@ -386,11 +395,15 @@ function InstanceChildBanner({
 }) {
   const hasOverrides = isNonEmptyOverride(context.overrides);
   return (
-    <div className="px-4 py-2 border-b border-[#EFEFEC]">
-      <span className="text-[12px] text-[#1A1A1A]">{nodeName}</span>
-      <span className="text-[11px] text-[#A0A0A0] ml-1">in {context.master?.name}</span>
+    <div className="px-4 py-2 border-b border-[var(--inspector-border)]">
+      <span className="text-[11px] font-medium text-[var(--text-primary)]">{nodeName}</span>
+      <span className="text-[11px] text-[var(--text-muted)] ml-1">in {context.master?.name}</span>
       {hasOverrides && (
-        <button onClick={onResetOverrides} className="text-[11px] text-[#4B57DB] ml-2 hover:underline">
+        <button
+          type="button"
+          onClick={onResetOverrides}
+          className="text-[11px] text-[var(--accent-text)] ml-2 hover:underline cursor-pointer"
+        >
           Reset Overrides
         </button>
       )}
@@ -940,8 +953,8 @@ export function DesignNodeInspector({
         instanceRootContext.master.presets.length > 0 &&
         !isMultiSelect &&
         instanceRootContext.instanceNode.componentRef && (
-          <div className="px-4 py-2 border-b border-[#EFEFEC]">
-            <div className="text-[10px] uppercase tracking-[1px] text-[#A0A0A0] mb-1.5">Preset</div>
+          <div className="px-4 py-2 border-b border-[var(--inspector-border)]">
+            <div className="text-[10px] font-mono uppercase tracking-[1px] text-[var(--text-muted)] mb-1.5">Preset</div>
             <InspectorSelect
               aria-label="Component preset"
               value={instanceRootContext.instanceNode.componentRef.presetId ?? ""}
@@ -972,14 +985,22 @@ export function DesignNodeInspector({
         />
       )}
       {isInstanceRoot && instanceRootContext?.isStale && (
-        <div className="mx-4 mt-2 p-3 bg-[#FEF3C7] rounded-[4px]">
-          <div className="text-[12px] font-medium text-[#92400E]">Master updated</div>
-          <div className="text-[11px] text-[#92400E]/70 mt-0.5">Some overrides may no longer apply.</div>
+        <div className="mx-4 mt-2 p-3 bg-amber-500/12 border border-amber-500/30 rounded-[4px]">
+          <div className="text-[11px] font-medium text-amber-700 dark:text-amber-300">Master updated</div>
+          <div className="text-[11px] text-amber-700/80 dark:text-amber-300/80 mt-0.5">Some overrides may no longer apply.</div>
           <div className="flex gap-2 mt-2">
-            <button onClick={handleAcceptUpdate} className="text-[11px] text-[#92400E] border border-[#92400E]/30 rounded-[4px] px-2 py-1 hover:bg-[#92400E]/10">
+            <button
+              type="button"
+              onClick={handleAcceptUpdate}
+              className="h-[26px] text-[11px] text-amber-700 dark:text-amber-300 border border-amber-500/40 rounded-[4px] px-2 hover:bg-amber-500/15 transition-colors cursor-pointer"
+            >
               Accept Update
             </button>
-            <button onClick={handleDetach} className="text-[11px] text-[#92400E] hover:underline">
+            <button
+              type="button"
+              onClick={handleDetach}
+              className="h-[26px] text-[11px] text-amber-700 dark:text-amber-300 hover:underline cursor-pointer"
+            >
               Detach
             </button>
           </div>
@@ -1120,7 +1141,7 @@ export function DesignNodeInspector({
                       const measured = el ? Math.round(el.getBoundingClientRect().width / zoom) : 200;
                       applyImmediate({ width: measured }, "Reset width to measured");
                     }}
-                    className="h-6 px-2 text-[11px] font-mono text-[#A0A0A0] hover:text-[#1A1A1A] dark:text-[#666666] dark:hover:text-[#D0D0D0] transition-colors"
+                    className="h-[26px] px-2 text-[11px] font-mono tabular-nums text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
                     title="Reset to measured value"
                   >
                     —
@@ -1145,14 +1166,14 @@ export function DesignNodeInspector({
                   setWhLocked((v) => !v);
                 }}
                 className={cn(
-                  "flex h-7 w-7 items-center justify-center rounded-lg border transition-colors",
+                  "flex h-[26px] w-[26px] items-center justify-center rounded-[4px] border transition-colors cursor-pointer",
                   whLocked
-                    ? "border-[#4B57DB] bg-[#EDF1FE] text-[#4B57DB] dark:bg-[#222244]/80 dark:border-[#4B57DB]"
-                    : "border-[#E5E5E0] bg-[#F8F8F6] text-[#A0A0A0] hover:border-[#D1D1CC] dark:border-[#444444] dark:bg-[#2A2A2A]"
+                    ? "border-[var(--accent)] bg-[var(--accent-subtle)] text-[var(--accent-text)]"
+                    : "border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] text-[var(--text-muted)] hover:border-[var(--border-hover)] hover:text-[var(--text-primary)]"
                 )}
                 title={whLocked ? "Unlock width and height" : "Lock width and height proportion"}
               >
-                <Link2 size={14} strokeWidth={1.75} />
+                <Link2 size={13} strokeWidth={1.75} />
               </button>
             </div>
 
@@ -1215,7 +1236,7 @@ export function DesignNodeInspector({
                       const measured = el ? Math.round(el.getBoundingClientRect().height / zoom) : 200;
                       applyImmediate({ height: measured }, "Reset height to measured");
                     }}
-                    className="h-6 px-2 text-[11px] font-mono text-[#A0A0A0] hover:text-[#1A1A1A] dark:text-[#666666] dark:hover:text-[#D0D0D0] transition-colors"
+                    className="h-[26px] px-2 text-[11px] font-mono tabular-nums text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
                     title="Reset to measured value"
                   >
                     —
@@ -1276,7 +1297,6 @@ export function DesignNodeInspector({
                     applyImmediate({ maxWidth: isNaN(num) ? v : num }, `Set max width ${v}`);
                   }
                 }}
-                style={{ fontFamily: "'IBM Plex Mono', monospace" }}
               />
             </InspectorFieldRow>
 
@@ -1301,7 +1321,6 @@ export function DesignNodeInspector({
                       applyImmediate({ minWidth: isNaN(num) ? v : num }, `Set min width ${v}`);
                     }
                   }}
-                  style={{ fontFamily: "'IBM Plex Mono', monospace" }}
                 />
               </InspectorFieldRow>
               <InspectorFieldRow label="Min H" hasOverride={hasOverride("minHeight")} onResetOverride={() => resetOverride("minHeight")}>
@@ -1324,7 +1343,6 @@ export function DesignNodeInspector({
                       applyImmediate({ minHeight: isNaN(num) ? v : num }, `Set min height ${v}`);
                     }
                   }}
-                  style={{ fontFamily: "'IBM Plex Mono', monospace" }}
                 />
               </InspectorFieldRow>
             </div>
@@ -1431,7 +1449,7 @@ export function DesignNodeInspector({
                   min={100}
                   max={900}
                   step={100}
-                  className={cn(!isMultiSelect && resolved?.isInherited.fontWeight && style.fontWeight == null && "text-[#A0A0A0] dark:text-[#666666]")}
+                  className={cn(!isMultiSelect && resolved?.isInherited.fontWeight && style.fontWeight == null && "text-[var(--text-muted)]")}
                   onChange={(e) => updateStyle({ fontWeight: Number(e.target.value) || undefined })}
                   onBlur={() => history.flush()}
                 />
@@ -1449,7 +1467,7 @@ export function DesignNodeInspector({
                   mixed={isMultiSelect && comparisons?.fontSize?.status === "mixed"}
                   placeholder="16"
                   min={1}
-                  className={cn(!isMultiSelect && resolved?.isInherited.fontSize && style.fontSize == null && "text-[#A0A0A0] dark:text-[#666666]")}
+                  className={cn(!isMultiSelect && resolved?.isInherited.fontSize && style.fontSize == null && "text-[var(--text-muted)]")}
                   onChange={(e) => updateStyle({ fontSize: Number(e.target.value) || undefined })}
                   onBlur={() => history.flush()}
                 />
@@ -1500,7 +1518,7 @@ export function DesignNodeInspector({
               hasOverride={hasOverride("textAlign")} 
               onResetOverride={() => resetOverride("textAlign")}
             >
-              <div className="flex gap-0.5">
+              <div className="flex w-full h-[26px] items-center rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] p-[2px] gap-[2px]">
                 {[
                   { value: "left" as const, icon: AlignLeft, title: "Left" },
                   { value: "center" as const, icon: AlignCenter, title: "Center" },
@@ -1513,10 +1531,10 @@ export function DesignNodeInspector({
                     title={opt.title}
                     onClick={() => applyImmediate({ textAlign: opt.value }, "Changed text align")}
                     className={cn(
-                      "flex h-6 w-6 items-center justify-center rounded-lg transition-colors",
+                      "flex flex-1 h-[20px] items-center justify-center rounded-[2px] transition-colors cursor-pointer",
                       style.textAlign === opt.value
-                        ? "bg-white text-[#1A1A1A] shadow-[0_1px_2px_rgba(0,0,0,0.06)] dark:bg-[#333333] dark:text-[#FFFFFF]"
-                        : "bg-[#F5F5F0] dark:bg-[#2A2A2A] text-[#6B6B6B] dark:text-[#999999] hover:bg-[#EFEFEC] dark:hover:bg-[#333333]"
+                        ? "bg-[var(--seg-active-bg)] text-[var(--accent-text)] shadow-[var(--shadow-xs)]"
+                        : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                     )}
                   >
                     <opt.icon size={12} />
@@ -1662,12 +1680,12 @@ export function DesignNodeInspector({
             {primaryNode.type === "frame" && (
               <div className="pt-2">
                 {!style.coverImage ? (
-                  <div className="flex items-center justify-between h-7">
-                    <span className="text-[11px] text-[#6B6B6B] dark:text-[#999999]">Image</span>
+                  <div className="flex items-center justify-between h-[26px]">
+                    <span className="text-[11px] text-[var(--text-muted)]">Image</span>
                     <button
                       type="button"
                       onClick={() => applyImmediate({ coverImage: "https://", coverSize: "cover" }, "Added cover image")}
-                      className="h-6 w-6 flex items-center justify-center rounded-lg bg-[#F5F5F0] dark:bg-[#2A2A2A] text-[#6B6B6B] dark:text-[#999999] hover:bg-[#EFEFEC] dark:hover:bg-[#333333] transition-colors"
+                      className="h-[26px] w-[26px] flex items-center justify-center rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] text-[var(--text-secondary)] hover:bg-[var(--inspector-surface-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
                     >
                       <Plus size={12} />
                     </button>
@@ -1675,11 +1693,11 @@ export function DesignNodeInspector({
                 ) : (
                   <div className="space-y-2">
                     <div className="flex items-center justify-between">
-                      <span className="text-[11px] text-[#6B6B6B] dark:text-[#999999]">Image</span>
+                      <span className="text-[11px] text-[var(--text-muted)]">Image</span>
                       <button
                         type="button"
                         onClick={() => applyImmediate({ coverImage: undefined, coverSize: undefined, coverPosition: undefined, scrimEnabled: undefined }, "Removed cover image")}
-                        className="h-6 w-6 flex items-center justify-center rounded-lg text-[#A0A0A0] hover:text-red-500 transition-colors"
+                        className="h-[26px] w-[26px] flex items-center justify-center rounded-[4px] text-[var(--text-muted)] hover:bg-[var(--inspector-surface-hover)] hover:text-[var(--destructive)] transition-colors cursor-pointer"
                       >
                         <Minus size={12} />
                       </button>
@@ -1693,7 +1711,7 @@ export function DesignNodeInspector({
                     />
 
                     {style.coverImage && style.coverImage !== "https://" && (
-                      <div className="w-full h-[60px] rounded-lg border border-[#E5E5E0] dark:border-[#333333] overflow-hidden bg-[#F5F5F0] dark:bg-[#2A2A2A]">
+                      <div className="w-full h-[60px] rounded-[4px] border border-[var(--inspector-control-border)] overflow-hidden bg-[var(--inspector-control-bg)]">
                         {/* eslint-disable-next-line @next/next/no-img-element */}
                         <img
                           src={style.coverImage}
@@ -1742,7 +1760,7 @@ export function DesignNodeInspector({
                                 applyImmediate({ scrimEnabled: false }, "Disable scrim");
                               }
                             }}
-                            className="accent-[#4B57DB] w-3.5 h-3.5"
+                            className="accent-[var(--accent)] w-3.5 h-3.5 cursor-pointer"
                           />
                           {style.scrimEnabled && (
                             <>
@@ -1771,29 +1789,30 @@ export function DesignNodeInspector({
               </div>
             )}
 
-            <div className="pt-3 mt-1 border-t border-[var(--border-subtle)] dark:border-[#2A2A2A]">
+            <div className="pt-3 mt-1 border-t border-[var(--inspector-border)]">
               <span className="text-[11px] font-medium tracking-normal text-[var(--text-muted)]">
                 Effects
               </span>
             </div>
-            <div className="grid grid-cols-2 gap-2">
-              <button type="button" onClick={() => addEffect("dropShadow")} className="h-7 rounded-lg border border-[#E5E5E0] text-[11px]">+ Drop Shadow</button>
-              <button type="button" onClick={() => addEffect("innerShadow")} className="h-7 rounded-lg border border-[#E5E5E0] text-[11px]">+ Inner Shadow</button>
-              <button type="button" onClick={() => addEffect("layerBlur")} className="h-7 rounded-lg border border-[#E5E5E0] text-[11px]">+ Layer Blur</button>
-              <button type="button" onClick={() => addEffect("backgroundBlur")} className="h-7 rounded-lg border border-[#E5E5E0] text-[11px]">+ Background Blur</button>
+            <div className="grid grid-cols-2 gap-1.5">
+              <button type="button" onClick={() => addEffect("dropShadow")} className="h-[26px] rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] text-[11px] text-[var(--text-secondary)] hover:bg-[var(--inspector-surface-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer">+ Drop Shadow</button>
+              <button type="button" onClick={() => addEffect("innerShadow")} className="h-[26px] rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] text-[11px] text-[var(--text-secondary)] hover:bg-[var(--inspector-surface-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer">+ Inner Shadow</button>
+              <button type="button" onClick={() => addEffect("layerBlur")} className="h-[26px] rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] text-[11px] text-[var(--text-secondary)] hover:bg-[var(--inspector-surface-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer">+ Layer Blur</button>
+              <button type="button" onClick={() => addEffect("backgroundBlur")} className="h-[26px] rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] text-[11px] text-[var(--text-secondary)] hover:bg-[var(--inspector-surface-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer">+ Background Blur</button>
             </div>
 
             {isMultiSelect && comparisons?.effects?.status === "mixed" && (
-              <div className="text-[11px] text-[#A0A0A0]">Mixed effects across selection.</div>
+              <div className="text-[11px] text-[var(--text-muted)]">Mixed effects across selection.</div>
             )}
 
             {activeEffects.map((effect, index) => (
-              <div key={effect.id} className="rounded-lg border border-[#E5E5E0] p-2 space-y-2">
+              <div key={effect.id} className="rounded-[4px] border border-[var(--inspector-border)] bg-[var(--inspector-surface)] p-2 space-y-2">
                 <div className="flex items-center gap-2">
                   <input
                     type="checkbox"
                     checked={effect.enabled !== false}
                     onChange={(e) => updateEffect(effect.id, { enabled: e.target.checked })}
+                    className="accent-[var(--accent)] w-3.5 h-3.5 cursor-pointer"
                   />
                   <InspectorSelect
                     value={effect.type}
@@ -1808,9 +1827,9 @@ export function DesignNodeInspector({
                     <option value="layerBlur">Layer Blur</option>
                     <option value="backgroundBlur">Background Blur</option>
                   </InspectorSelect>
-                  <button type="button" onClick={() => moveEffect(effect.id, "up")} disabled={index === 0} className="text-[11px]">Up</button>
-                  <button type="button" onClick={() => moveEffect(effect.id, "down")} disabled={index === activeEffects.length - 1} className="text-[11px]">Down</button>
-                  <button type="button" onClick={() => removeEffect(effect.id)} className="text-[11px] text-red-500">Remove</button>
+                  <button type="button" onClick={() => moveEffect(effect.id, "up")} disabled={index === 0} className="text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-40 cursor-pointer">Up</button>
+                  <button type="button" onClick={() => moveEffect(effect.id, "down")} disabled={index === activeEffects.length - 1} className="text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-40 cursor-pointer">Down</button>
+                  <button type="button" onClick={() => removeEffect(effect.id)} className="text-[11px] text-[var(--destructive)] hover:underline cursor-pointer">Remove</button>
                 </div>
 
                 {(effect.type === "dropShadow" || effect.type === "innerShadow") ? (
@@ -1829,7 +1848,7 @@ export function DesignNodeInspector({
               </div>
             ))}
 
-            <div className="pt-3 mt-1 border-t border-[var(--border-subtle)] dark:border-[#2A2A2A]">
+            <div className="pt-3 mt-1 border-t border-[var(--inspector-border)]">
               <span className="text-[11px] font-medium tracking-normal text-[var(--text-muted)]">
                 Layer
               </span>
@@ -1918,14 +1937,14 @@ export function DesignNodeInspector({
                               }
                               onBlur={() => history.flush()}
                             />
-                            <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-mono text-[#A0A0A0] dark:text-[#666666]">
+                            <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-mono tabular-nums text-[var(--text-muted)]">
                               px
                             </span>
                           </div>
                         ) : (
                           <div className="flex flex-col gap-0.5">
                             <div
-                              className="flex overflow-hidden rounded-lg border border-[#E8E8E8] bg-[#F3F3F3] dark:border-[#333333] dark:bg-[#2A2A2A] divide-x divide-[#E8E8E8] dark:divide-[#333333]"
+                              className="flex h-[26px] overflow-hidden rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] divide-x divide-[var(--inspector-control-border)]"
                               role="group"
                               aria-label="Per-corner radius"
                             >
@@ -1937,8 +1956,8 @@ export function DesignNodeInspector({
                                   min={0}
                                   max={999}
                                   className={cn(
-                                    "min-h-9 flex-1 rounded-none border-0 bg-transparent text-center shadow-none",
-                                    "focus:z-[1] focus:ring-1 focus:ring-inset focus:ring-[#4B57DB]",
+                                    "h-[24px] min-h-0 flex-1 rounded-none border-0 bg-transparent px-1 text-center font-mono tabular-nums shadow-none",
+                                    "focus:z-[1] focus:ring-1 focus:ring-inset focus:ring-[var(--accent)]",
                                   )}
                                   aria-label={`${label} corner radius`}
                                   onChange={(e) => handleCornerChange(i, e.target.value)}
@@ -1946,7 +1965,7 @@ export function DesignNodeInspector({
                                 />
                               ))}
                             </div>
-                            <div className="grid grid-cols-4 gap-0 text-center text-[9px] font-mono text-[#A0A0A0] dark:text-[#666666]">
+                            <div className="grid grid-cols-4 gap-0 text-center text-[9px] font-mono text-[var(--text-muted)]">
                               {(["TL", "TR", "BR", "BL"] as const).map((label) => (
                                 <span key={label}>{label}</span>
                               ))}
@@ -1991,12 +2010,12 @@ export function DesignNodeInspector({
             ) : (
               <>
                 {!hasBorder ? (
-                  <div className="flex items-center justify-between h-7">
-                    <span className="text-[11px] text-[#6B6B6B] dark:text-[#999999]">Border</span>
+                  <div className="flex items-center justify-between h-[26px]">
+                    <span className="text-[11px] text-[var(--text-muted)]">Border</span>
                     <button
                       type="button"
                       onClick={addBorder}
-                      className="h-6 w-6 flex items-center justify-center rounded-lg bg-[#F5F5F0] dark:bg-[#2A2A2A] text-[#6B6B6B] dark:text-[#999999] hover:bg-[#EFEFEC] dark:hover:bg-[#333333] transition-colors"
+                      className="h-[26px] w-[26px] flex items-center justify-center rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] text-[var(--text-secondary)] hover:bg-[var(--inspector-surface-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
                     >
                       <Plus size={12} />
                     </button>
@@ -2004,11 +2023,11 @@ export function DesignNodeInspector({
                 ) : (
                   <div className="space-y-2">
                     <div className="flex items-center justify-between">
-                      <span className="text-[11px] text-[#6B6B6B] dark:text-[#999999]">Border</span>
+                      <span className="text-[11px] text-[var(--text-muted)]">Border</span>
                       <button
                         type="button"
                         onClick={removeBorder}
-                        className="h-6 w-6 flex items-center justify-center rounded-lg text-[#A0A0A0] hover:text-red-500 transition-colors"
+                        className="h-[26px] w-[26px] flex items-center justify-center rounded-[4px] text-[var(--text-muted)] hover:bg-[var(--inspector-surface-hover)] hover:text-[var(--destructive)] transition-colors cursor-pointer"
                       >
                         <Minus size={12} />
                       </button>
@@ -2072,7 +2091,7 @@ export function DesignNodeInspector({
                   }}
                   onBlur={() => history.flush()}
                 />
-                <span className="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-mono text-[#A0A0A0] dark:text-[#666666]">%</span>
+                <span className="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-mono tabular-nums text-[var(--text-muted)]">%</span>
               </div>
             </InspectorFieldRow>
 
@@ -2126,7 +2145,7 @@ export function DesignNodeInspector({
             </InspectorFieldRow>
 
             {/* ── Clip mask (sub-block inside Styles) ───────────────── */}
-            <div className="pt-3 mt-1 border-t border-[var(--border-subtle)] dark:border-[#2A2A2A]">
+            <div className="pt-3 mt-1 border-t border-[var(--inspector-border)]">
               <span className="text-[11px] font-medium tracking-normal text-[var(--text-muted)]">
                 Clip mask
               </span>
@@ -2177,9 +2196,9 @@ export function DesignNodeInspector({
                         value={c.radius}
                         onChange={(e) => updateClipCircle({ radius: Number(e.target.value) || 0 })}
                         onBlur={() => history.flush()}
-                        className="w-full border border-[#E5E5E0] rounded-lg bg-white px-2 py-1 text-[12px] focus:border-[#D1E4FC] pr-6"
+                        className="h-[26px] w-full border border-[var(--inspector-control-border)] rounded-[4px] bg-[var(--inspector-control-bg)] px-[7px] py-0 pr-6 font-mono tabular-nums text-[11px] text-[var(--inspector-control-text)] outline-none transition-colors focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]/20 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
                       />
-                      <span className="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-mono text-[#A0A0A0]">%</span>
+                      <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-mono tabular-nums text-[var(--text-muted)]">%</span>
                     </div>
                   </InspectorFieldRow>
                   <div className="flex gap-2">
@@ -2190,9 +2209,9 @@ export function DesignNodeInspector({
                           value={c.cx}
                           onChange={(e) => updateClipCircle({ cx: Number(e.target.value) || 0 })}
                           onBlur={() => history.flush()}
-                          className="w-full border border-[#E5E5E0] rounded-lg bg-white px-2 py-1 text-[12px] focus:border-[#D1E4FC] pr-6"
+                          className="h-[26px] w-full border border-[var(--inspector-control-border)] rounded-[4px] bg-[var(--inspector-control-bg)] px-[7px] py-0 pr-6 font-mono tabular-nums text-[11px] text-[var(--inspector-control-text)] outline-none transition-colors focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]/20 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
                         />
-                        <span className="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-mono text-[#A0A0A0]">%</span>
+                        <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-mono tabular-nums text-[var(--text-muted)]">%</span>
                       </div>
                     </InspectorFieldRow>
                     <InspectorFieldRow label="CY" className="flex-1">
@@ -2202,9 +2221,9 @@ export function DesignNodeInspector({
                           value={c.cy}
                           onChange={(e) => updateClipCircle({ cy: Number(e.target.value) || 0 })}
                           onBlur={() => history.flush()}
-                          className="w-full border border-[#E5E5E0] rounded-lg bg-white px-2 py-1 text-[12px] focus:border-[#D1E4FC] pr-6"
+                          className="h-[26px] w-full border border-[var(--inspector-control-border)] rounded-[4px] bg-[var(--inspector-control-bg)] px-[7px] py-0 pr-6 font-mono tabular-nums text-[11px] text-[var(--inspector-control-text)] outline-none transition-colors focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]/20 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
                         />
-                        <span className="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-mono text-[#A0A0A0]">%</span>
+                        <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-mono tabular-nums text-[var(--text-muted)]">%</span>
                       </div>
                     </InspectorFieldRow>
                   </div>
@@ -2229,9 +2248,9 @@ export function DesignNodeInspector({
                           value={el.rx}
                           onChange={(e) => updateClipEllipse({ rx: Number(e.target.value) || 0 })}
                           onBlur={() => history.flush()}
-                          className="w-full border border-[#E5E5E0] rounded-lg bg-white px-2 py-1 text-[12px] focus:border-[#D1E4FC] pr-6"
+                          className="h-[26px] w-full border border-[var(--inspector-control-border)] rounded-[4px] bg-[var(--inspector-control-bg)] px-[7px] py-0 pr-6 font-mono tabular-nums text-[11px] text-[var(--inspector-control-text)] outline-none transition-colors focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]/20 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
                         />
-                        <span className="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-mono text-[#A0A0A0]">%</span>
+                        <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-mono tabular-nums text-[var(--text-muted)]">%</span>
                       </div>
                     </InspectorFieldRow>
                     <InspectorFieldRow label="RY" className="flex-1">
@@ -2241,9 +2260,9 @@ export function DesignNodeInspector({
                           value={el.ry}
                           onChange={(e) => updateClipEllipse({ ry: Number(e.target.value) || 0 })}
                           onBlur={() => history.flush()}
-                          className="w-full border border-[#E5E5E0] rounded-lg bg-white px-2 py-1 text-[12px] focus:border-[#D1E4FC] pr-6"
+                          className="h-[26px] w-full border border-[var(--inspector-control-border)] rounded-[4px] bg-[var(--inspector-control-bg)] px-[7px] py-0 pr-6 font-mono tabular-nums text-[11px] text-[var(--inspector-control-text)] outline-none transition-colors focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]/20 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
                         />
-                        <span className="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-mono text-[#A0A0A0]">%</span>
+                        <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-mono tabular-nums text-[var(--text-muted)]">%</span>
                       </div>
                     </InspectorFieldRow>
                   </div>
@@ -2255,9 +2274,9 @@ export function DesignNodeInspector({
                           value={el.cx}
                           onChange={(e) => updateClipEllipse({ cx: Number(e.target.value) || 0 })}
                           onBlur={() => history.flush()}
-                          className="w-full border border-[#E5E5E0] rounded-lg bg-white px-2 py-1 text-[12px] focus:border-[#D1E4FC] pr-6"
+                          className="h-[26px] w-full border border-[var(--inspector-control-border)] rounded-[4px] bg-[var(--inspector-control-bg)] px-[7px] py-0 pr-6 font-mono tabular-nums text-[11px] text-[var(--inspector-control-text)] outline-none transition-colors focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]/20 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
                         />
-                        <span className="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-mono text-[#A0A0A0]">%</span>
+                        <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-mono tabular-nums text-[var(--text-muted)]">%</span>
                       </div>
                     </InspectorFieldRow>
                     <InspectorFieldRow label="CY" className="flex-1">
@@ -2267,9 +2286,9 @@ export function DesignNodeInspector({
                           value={el.cy}
                           onChange={(e) => updateClipEllipse({ cy: Number(e.target.value) || 0 })}
                           onBlur={() => history.flush()}
-                          className="w-full border border-[#E5E5E0] rounded-lg bg-white px-2 py-1 text-[12px] focus:border-[#D1E4FC] pr-6"
+                          className="h-[26px] w-full border border-[var(--inspector-control-border)] rounded-[4px] bg-[var(--inspector-control-bg)] px-[7px] py-0 pr-6 font-mono tabular-nums text-[11px] text-[var(--inspector-control-text)] outline-none transition-colors focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]/20 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
                         />
-                        <span className="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-mono text-[#A0A0A0]">%</span>
+                        <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-mono tabular-nums text-[var(--text-muted)]">%</span>
                       </div>
                     </InspectorFieldRow>
                   </div>
@@ -2300,9 +2319,9 @@ export function DesignNodeInspector({
                             value={ins.top}
                             onChange={(e) => updateClipInset({ top: Number(e.target.value) || 0 })}
                             onBlur={() => history.flush()}
-                            className="w-full border border-[#E5E5E0] rounded-lg bg-white px-2 py-1 text-[12px] focus:border-[#D1E4FC] pr-6"
+                            className="h-[26px] w-full border border-[var(--inspector-control-border)] rounded-[4px] bg-[var(--inspector-control-bg)] px-[7px] py-0 pr-6 font-mono tabular-nums text-[11px] text-[var(--inspector-control-text)] outline-none transition-colors focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]/20 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
                           />
-                          <span className="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-mono text-[#A0A0A0]">%</span>
+                          <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-mono tabular-nums text-[var(--text-muted)]">%</span>
                         </div>
                       </InspectorFieldRow>
                       <InspectorFieldRow label="R" className="flex-1">
@@ -2312,9 +2331,9 @@ export function DesignNodeInspector({
                             value={ins.right}
                             onChange={(e) => updateClipInset({ right: Number(e.target.value) || 0 })}
                             onBlur={() => history.flush()}
-                            className="w-full border border-[#E5E5E0] rounded-lg bg-white px-2 py-1 text-[12px] focus:border-[#D1E4FC] pr-6"
+                            className="h-[26px] w-full border border-[var(--inspector-control-border)] rounded-[4px] bg-[var(--inspector-control-bg)] px-[7px] py-0 pr-6 font-mono tabular-nums text-[11px] text-[var(--inspector-control-text)] outline-none transition-colors focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]/20 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
                           />
-                          <span className="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-mono text-[#A0A0A0]">%</span>
+                          <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-mono tabular-nums text-[var(--text-muted)]">%</span>
                         </div>
                       </InspectorFieldRow>
                     </div>
@@ -2322,14 +2341,14 @@ export function DesignNodeInspector({
                       type="button"
                       onClick={() => setInsetLinked(!insetLinked)}
                       className={cn(
-                        "p-0.5 rounded-lg transition-colors",
+                        "h-[26px] w-[26px] shrink-0 flex items-center justify-center rounded-[4px] border transition-colors cursor-pointer",
                         insetLinked
-                          ? "text-[#4B57DB] hover:bg-[#EDF1FE]"
-                          : "text-[#A0A0A0] hover:text-[#6B6B6B]"
+                          ? "border-[var(--accent)] bg-[var(--accent-subtle)] text-[var(--accent-text)]"
+                          : "border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                       )}
                       title={insetLinked ? "Unlock sides" : "Lock sides"}
                     >
-                      {insetLinked ? <Link2 size={14} strokeWidth={1.5} /> : <Unlink2 size={14} strokeWidth={1.5} />}
+                      {insetLinked ? <Link2 size={13} strokeWidth={1.5} /> : <Unlink2 size={13} strokeWidth={1.5} />}
                     </button>
                   </div>
                   <div className="flex gap-2">
@@ -2340,9 +2359,9 @@ export function DesignNodeInspector({
                           value={ins.bottom}
                           onChange={(e) => updateClipInset({ bottom: Number(e.target.value) || 0 })}
                           onBlur={() => history.flush()}
-                          className="w-full border border-[#E5E5E0] rounded-lg bg-white px-2 py-1 text-[12px] focus:border-[#D1E4FC] pr-6"
+                          className="h-[26px] w-full border border-[var(--inspector-control-border)] rounded-[4px] bg-[var(--inspector-control-bg)] px-[7px] py-0 pr-6 font-mono tabular-nums text-[11px] text-[var(--inspector-control-text)] outline-none transition-colors focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]/20 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
                         />
-                        <span className="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-mono text-[#A0A0A0]">%</span>
+                        <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-mono tabular-nums text-[var(--text-muted)]">%</span>
                       </div>
                     </InspectorFieldRow>
                     <InspectorFieldRow label="L" className="flex-1">
@@ -2352,9 +2371,9 @@ export function DesignNodeInspector({
                           value={ins.left}
                           onChange={(e) => updateClipInset({ left: Number(e.target.value) || 0 })}
                           onBlur={() => history.flush()}
-                          className="w-full border border-[#E5E5E0] rounded-lg bg-white px-2 py-1 text-[12px] focus:border-[#D1E4FC] pr-6"
+                          className="h-[26px] w-full border border-[var(--inspector-control-border)] rounded-[4px] bg-[var(--inspector-control-bg)] px-[7px] py-0 pr-6 font-mono tabular-nums text-[11px] text-[var(--inspector-control-text)] outline-none transition-colors focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]/20 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
                         />
-                        <span className="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-mono text-[#A0A0A0]">%</span>
+                        <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-mono tabular-nums text-[var(--text-muted)]">%</span>
                       </div>
                     </InspectorFieldRow>
                   </div>
@@ -2365,9 +2384,9 @@ export function DesignNodeInspector({
                         value={ins.borderRadius ?? 0}
                         onChange={(e) => updateClipInset({ borderRadius: Number(e.target.value) || 0 })}
                         onBlur={() => history.flush()}
-                        className="w-full border border-[#E5E5E0] rounded-lg bg-white px-2 py-1 text-[12px] focus:border-[#D1E4FC] pr-7"
+                        className="h-[26px] w-full border border-[var(--inspector-control-border)] rounded-[4px] bg-[var(--inspector-control-bg)] px-[7px] py-0 pr-7 font-mono tabular-nums text-[11px] text-[var(--inspector-control-text)] outline-none transition-colors focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]/20 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
                       />
-                      <span className="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-mono text-[#A0A0A0]">px</span>
+                      <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-mono tabular-nums text-[var(--text-muted)]">px</span>
                     </div>
                   </InspectorFieldRow>
                 </div>
@@ -2385,34 +2404,35 @@ export function DesignNodeInspector({
                 <div className="space-y-1.5 mt-1">
                   {/* Presets dropdown */}
                   <div className="flex items-center gap-2">
-                    <span className="text-[11px] text-[#6B6B6B] w-14">Preset</span>
-                    <select
-                      value=""
-                      onChange={(e) => {
-                        const preset = POLYGON_PRESETS[e.target.value];
-                        if (preset) {
-                          updateClipPolygon([...preset.map((p) => ({ ...p }))]);
-                          history.flush();
-                        }
-                      }}
-                      className="flex-1 border border-[#E5E5E0] rounded-lg bg-white px-2 py-1 text-[12px] focus:border-[#D1E4FC] focus:ring-1 focus:ring-[#D1E4FC]/40"
-                    >
-                      <option value="" disabled>Choose preset...</option>
-                      <option value="triangle">Triangle</option>
-                      <option value="diamond">Diamond</option>
-                      <option value="pentagon">Pentagon</option>
-                      <option value="hexagon">Hexagon</option>
-                      <option value="star">Star</option>
-                      <option value="arrow">Arrow</option>
-                      <option value="chevron">Chevron</option>
-                    </select>
+                    <span className="text-[11px] text-[var(--text-muted)] w-14">Preset</span>
+                    <div className="flex-1 min-w-0">
+                      <InspectorSelect
+                        value=""
+                        onChange={(e) => {
+                          const preset = POLYGON_PRESETS[e.target.value];
+                          if (preset) {
+                            updateClipPolygon([...preset.map((p) => ({ ...p }))]);
+                            history.flush();
+                          }
+                        }}
+                      >
+                        <option value="" disabled>Choose preset...</option>
+                        <option value="triangle">Triangle</option>
+                        <option value="diamond">Diamond</option>
+                        <option value="pentagon">Pentagon</option>
+                        <option value="hexagon">Hexagon</option>
+                        <option value="star">Star</option>
+                        <option value="arrow">Arrow</option>
+                        <option value="chevron">Chevron</option>
+                      </InspectorSelect>
+                    </div>
                   </div>
 
                   {/* Point list */}
                   <div className="space-y-1">
                     {points.map((pt, idx) => (
                       <div key={idx} className="flex items-center gap-1">
-                        <span className="text-[10px] font-mono text-[#A0A0A0] w-4 text-right">{idx + 1}</span>
+                        <span className="text-[10px] font-mono tabular-nums text-[var(--text-muted)] w-4 text-right">{idx + 1}</span>
                         <div className="flex gap-1 flex-1">
                           <div className="relative flex-1">
                             <input
@@ -2423,9 +2443,9 @@ export function DesignNodeInspector({
                                 updateClipPolygon(next);
                               }}
                               onBlur={() => history.flush()}
-                              className="w-full border border-[#E5E5E0] rounded-lg bg-white px-2 py-1 text-[12px] focus:border-[#D1E4FC] pr-6"
+                              className="h-[26px] w-full border border-[var(--inspector-control-border)] rounded-[4px] bg-[var(--inspector-control-bg)] px-[7px] py-0 pr-6 font-mono tabular-nums text-[11px] text-[var(--inspector-control-text)] outline-none transition-colors focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]/20 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
                             />
-                            <span className="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-mono text-[#A0A0A0]">X</span>
+                            <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-mono text-[var(--text-muted)]">X</span>
                           </div>
                           <div className="relative flex-1">
                             <input
@@ -2436,9 +2456,9 @@ export function DesignNodeInspector({
                                 updateClipPolygon(next);
                               }}
                               onBlur={() => history.flush()}
-                              className="w-full border border-[#E5E5E0] rounded-lg bg-white px-2 py-1 text-[12px] focus:border-[#D1E4FC] pr-6"
+                              className="h-[26px] w-full border border-[var(--inspector-control-border)] rounded-[4px] bg-[var(--inspector-control-bg)] px-[7px] py-0 pr-6 font-mono tabular-nums text-[11px] text-[var(--inspector-control-text)] outline-none transition-colors focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]/20 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
                             />
-                            <span className="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-mono text-[#A0A0A0]">Y</span>
+                            <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-mono text-[var(--text-muted)]">Y</span>
                           </div>
                         </div>
                         {points.length > 3 && (
@@ -2448,7 +2468,7 @@ export function DesignNodeInspector({
                               updateClipPolygon(points.filter((_, i) => i !== idx));
                               history.flush();
                             }}
-                            className="p-0.5 text-[#A0A0A0] hover:text-red-500 transition-colors"
+                            className="p-0.5 text-[var(--text-muted)] hover:text-[var(--destructive)] transition-colors cursor-pointer"
                             title="Remove point"
                           >
                             <X size={12} strokeWidth={1.5} />
@@ -2465,7 +2485,7 @@ export function DesignNodeInspector({
                       updateClipPolygon([...points, { x: 50, y: 50 }]);
                       history.flush();
                     }}
-                    className="flex items-center gap-1 text-[11px] text-[#6B6B6B] hover:text-[#4B57DB] transition-colors"
+                    className="flex items-center gap-1 text-[11px] text-[var(--text-secondary)] hover:text-[var(--accent-text)] transition-colors cursor-pointer"
                   >
                     <Plus size={12} strokeWidth={1.5} />
                     <span>Add point</span>
@@ -2474,26 +2494,26 @@ export function DesignNodeInspector({
               );
             })()}
 
-            <div className="pt-3 mt-1 border-t border-[var(--border-subtle)] dark:border-[#2A2A2A]">
+            <div className="pt-3 mt-1 border-t border-[var(--inspector-border)]">
               <span className="text-[11px] font-medium tracking-normal text-[var(--text-muted)]">
                 Selection colors
               </span>
             </div>
             <div className="flex flex-col gap-1.5 pb-1">
               {selectionColorsList.map(({ hex, key }) => (
-                <div key={`${key}-${hex}`} className="flex items-center gap-2 min-h-7">
+                <div key={`${key}-${hex}`} className="flex items-center gap-2 min-h-[26px]">
                   <span
-                    className="h-5 w-5 shrink-0 rounded-[3px] border border-[#E5E5E0] dark:border-[#444444]"
+                    className="h-5 w-5 shrink-0 rounded-[2px] border border-[var(--inspector-control-border)]"
                     style={{ backgroundColor: hex }}
                   />
-                  <span className="font-mono text-[12px] text-[#1A1A1A] dark:text-[#D0D0D0] flex-1 truncate uppercase">
+                  <span className="font-mono tabular-nums text-[11px] text-[var(--text-primary)] flex-1 truncate uppercase">
                     {hex}
                   </span>
-                  <span className="text-[11px] text-[#8A8A8A]">100%</span>
+                  <span className="font-mono tabular-nums text-[11px] text-[var(--text-muted)]">100%</span>
                 </div>
               ))}
               {selectionColorsList.length === 0 && (
-                <span className="text-[11px] text-[#A0A0A0]">No solid colors in selection</span>
+                <span className="text-[11px] text-[var(--text-muted)]">No solid colors in selection</span>
               )}
             </div>
           </div>
@@ -2581,6 +2601,7 @@ export function DesignNodeInspector({
                     type="checkbox"
                     checked={Boolean(primaryNode.content?.checked)}
                     onChange={(e) => updateContent({ checked: e.target.checked }, "Toggled input")}
+                    className="accent-[var(--accent)] w-3.5 h-3.5 cursor-pointer"
                   />
                 </InspectorFieldRow>
               ) : (
@@ -2623,7 +2644,7 @@ export function DesignNodeInspector({
                 />
               </InspectorFieldRow>
               <InspectorFieldRow label="Shapes">
-                <span className="text-[11px] text-[#6B6B6B]">
+                <span className="text-[11px] font-mono tabular-nums text-[var(--text-muted)]">
                   {primaryNode.content?.svgElements?.length ?? 0} primitives
                 </span>
               </InspectorFieldRow>
@@ -2637,7 +2658,7 @@ export function DesignNodeInspector({
         <InspectorSectionCluster ariaLabel="Transform">
           <InspectorDrawerSection title="Transform">
             <div className="px-4 space-y-1.5 pb-3">
-              <p className="-mt-0.5 text-[11px] leading-snug text-[#8A8A8A] dark:text-[#888888]">
+              <p className="-mt-0.5 text-[11px] leading-snug text-[var(--text-muted)]">
                 Rotate and scale how the layer looks on the canvas; origin is the pivot. Does not change layout size.
               </p>
               {/* Rotate */}
@@ -2649,15 +2670,15 @@ export function DesignNodeInspector({
                     onChange={(e) => updateTransform({ rotate: Number(e.target.value) || 0 })}
                     onBlur={() => history.flush()}
                   />
-                  <span className="text-[11px] text-[#6B6B6B]">deg</span>
+                  <span className="text-[11px] font-mono text-[var(--text-muted)]">deg</span>
                 </div>
               </InspectorFieldRow>
 
               {/* Scale X / Y */}
               <InspectorFieldRow label="Scale">
                 <div className="flex items-center gap-1">
-                  <div className="flex items-center gap-0.5">
-                    <span className="text-[11px] text-[#6B6B6B]">X</span>
+                  <div className="flex items-center gap-1">
+                    <span className="text-[11px] font-mono text-[var(--text-muted)]">X</span>
                     <InspectorNumberInput
                       className="w-14"
                       step={0.01}
@@ -2677,17 +2698,17 @@ export function DesignNodeInspector({
                     type="button"
                     onClick={() => setScaleLocked(!scaleLocked)}
                     className={cn(
-                      "p-0.5 rounded-lg transition-colors",
+                      "h-[26px] w-[26px] shrink-0 flex items-center justify-center rounded-[4px] border transition-colors cursor-pointer",
                       scaleLocked
-                        ? "text-[#4B57DB] hover:bg-[#EDF1FE]"
-                        : "text-[#A0A0A0] hover:text-[#6B6B6B]"
+                        ? "border-[var(--accent)] bg-[var(--accent-subtle)] text-[var(--accent-text)]"
+                        : "border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                     )}
                     title={scaleLocked ? "Unlock scale" : "Lock scale"}
                   >
-                    {scaleLocked ? <Link2 size={14} strokeWidth={1.5} /> : <Unlink2 size={14} strokeWidth={1.5} />}
+                    {scaleLocked ? <Link2 size={13} strokeWidth={1.5} /> : <Unlink2 size={13} strokeWidth={1.5} />}
                   </button>
-                  <div className="flex items-center gap-0.5">
-                    <span className="text-[11px] text-[#6B6B6B]">Y</span>
+                  <div className="flex items-center gap-1">
+                    <span className="text-[11px] font-mono text-[var(--text-muted)]">Y</span>
                     <InspectorNumberInput
                       className="w-14"
                       step={0.01}
@@ -2708,7 +2729,7 @@ export function DesignNodeInspector({
 
               {/* Transform Origin — 3x3 grid */}
               <InspectorFieldRow label="Origin">
-                <div className="inline-grid grid-cols-3 gap-[6px] p-1 border border-[#E5E5E0] rounded-lg bg-white">
+                <div className="inline-grid grid-cols-3 gap-[6px] p-1.5 border border-[var(--inspector-control-border)] rounded-[4px] bg-[var(--inspector-control-bg)]">
                   {[
                     [0, 0], [50, 0], [100, 0],
                     [0, 50], [50, 50], [100, 50],
@@ -2723,10 +2744,10 @@ export function DesignNodeInspector({
                         type="button"
                         onClick={() => updateTransformOrigin(ox, oy)}
                         className={cn(
-                          "w-[8px] h-[8px] rounded-full transition-colors",
+                          "w-[8px] h-[8px] rounded-full transition-colors cursor-pointer",
                           isActive
-                            ? "bg-[#4B57DB]"
-                            : "bg-[#D0D0D0] hover:bg-[#6B6B6B]"
+                            ? "bg-[var(--accent)]"
+                            : "bg-[var(--text-muted)]/40 hover:bg-[var(--text-primary)]"
                         )}
                         title={`Origin ${ox}% ${oy}%`}
                       />

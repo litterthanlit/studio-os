@@ -102,7 +102,7 @@ function IconToggleGroup({
   onChange: (value: string) => void;
 }) {
   return (
-    <div className="flex gap-0.5">
+    <div className="inline-flex h-[26px] items-center rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] p-[2px] gap-[2px]">
       {options.map((opt) => (
         <button
           key={opt.value}
@@ -110,10 +110,10 @@ function IconToggleGroup({
           title={opt.title}
           onClick={() => onChange(opt.value)}
           className={cn(
-            "flex h-7 w-7 items-center justify-center rounded-[2px] transition-colors",
+            "flex h-[20px] w-6 items-center justify-center rounded-[2px] transition-colors cursor-pointer",
             value === opt.value
-              ? "bg-white text-[#1A1A1A] shadow-[0_1px_2px_rgba(0,0,0,0.06)] dark:bg-[#333333] dark:text-[#FFFFFF]"
-              : "bg-[#FAFAF8] text-[#6B6B6B] border border-[#E5E5E0] hover:bg-[#F5F5F0] hover:text-[#1A1A1A] dark:bg-[#222222] dark:text-[#D0D0D0] dark:border-[#333333] dark:hover:bg-[#2A2A2A] dark:hover:text-[#FFFFFF]"
+              ? "bg-[var(--seg-active-bg)] text-[var(--accent-text)] shadow-[var(--shadow-xs)]"
+              : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
           )}
         >
           {opt.icon}
@@ -141,13 +141,13 @@ function InlineAddableRow({
   if (!hasValue) {
     return (
       <div className="flex items-center justify-between">
-        <span className="text-[10px] uppercase tracking-wide text-[#8A8A8A] font-mono dark:text-[#666666]">
+        <span className="text-[10px] uppercase tracking-wide text-[var(--text-muted)] font-mono">
           {label}
         </span>
         <button
           type="button"
           onClick={onAdd}
-          className="text-[#A0A0A0] hover:text-[#4B57DB] transition-colors dark:text-[#555555]"
+          className="text-[var(--text-muted)] hover:text-[var(--accent-text)] transition-colors cursor-pointer"
         >
           <Plus size={12} />
         </button>
@@ -158,13 +158,13 @@ function InlineAddableRow({
   return (
     <div>
       <div className="flex items-center justify-between mb-1">
-        <span className="text-[10px] uppercase tracking-wide text-[#8A8A8A] font-mono dark:text-[#666666]">
+        <span className="text-[10px] uppercase tracking-wide text-[var(--text-muted)] font-mono">
           {label}
         </span>
         <button
           type="button"
           onClick={onRemove}
-          className="text-[#A0A0A0] hover:text-red-500 transition-colors dark:text-[#555555]"
+          className="text-[var(--text-muted)] hover:text-[var(--destructive)] transition-colors cursor-pointer"
         >
           <Minus size={12} />
         </button>
@@ -293,7 +293,7 @@ export function InspectorSkeleton({
       {/* ── BREAKPOINT LABEL ─────────────────────────────────────────── */}
       {isNonDesktop && (
         <div className="px-4 pt-3 pb-1">
-          <span className="text-[10px] uppercase tracking-[1px] text-[#8A8A8A] font-mono dark:text-[#666666]">
+          <span className="text-[10px] uppercase tracking-[1px] text-[var(--text-muted)] font-mono">
             Mobile ({BREAKPOINT_WIDTHS[bp]}px)
           </span>
         </div>
@@ -429,7 +429,7 @@ export function InspectorSkeleton({
           <div className="space-y-1.5">
           {/* Row 1: Font family — full width with label */}
           <div className="space-y-0.5">
-            <span className="text-[9px] text-[#A0A0A0] font-mono uppercase tracking-wider dark:text-[#666666]">Font</span>
+            <span className="text-[9px] text-[var(--text-muted)] font-mono uppercase tracking-wider">Font</span>
             <InspectorSelect
               value={style.fontFamily || ""}
               onChange={(e) => {
@@ -452,7 +452,7 @@ export function InspectorSkeleton({
           {/* Row 2: Weight + Size — labeled */}
           <div className="grid grid-cols-[1fr_60px] gap-1.5">
             <div className="space-y-0.5">
-              <span className="text-[9px] text-[#A0A0A0] font-mono uppercase tracking-wider dark:text-[#666666]">Weight</span>
+              <span className="text-[9px] text-[var(--text-muted)] font-mono uppercase tracking-wider">Weight</span>
               <InspectorSelect
                 value={String(style.fontWeight ?? "")}
                 onChange={(e) => {
@@ -469,7 +469,7 @@ export function InspectorSkeleton({
               </InspectorSelect>
             </div>
             <div className="space-y-0.5">
-              <span className="text-[9px] text-[#A0A0A0] font-mono uppercase tracking-wider dark:text-[#666666]">Size</span>
+              <span className="text-[9px] text-[var(--text-muted)] font-mono uppercase tracking-wider">Size</span>
               <InspectorNumberInput
                 value={style.fontSize ?? ""}
                 placeholder="auto"
@@ -486,7 +486,7 @@ export function InspectorSkeleton({
           {/* Row 3: Line Height + Tracking — labeled, no icon symbols */}
           <div className="grid grid-cols-2 gap-1.5">
             <div className="space-y-0.5">
-              <span className="text-[9px] text-[#A0A0A0] font-mono uppercase tracking-wider dark:text-[#666666]">Height</span>
+              <span className="text-[9px] text-[var(--text-muted)] font-mono uppercase tracking-wider">Height</span>
               <InspectorNumberInput
                 value={style.lineHeight ?? ""}
                 placeholder="Auto"
@@ -500,7 +500,7 @@ export function InspectorSkeleton({
               />
             </div>
             <div className="space-y-0.5">
-              <span className="text-[9px] text-[#A0A0A0] font-mono uppercase tracking-wider dark:text-[#666666]">Tracking</span>
+              <span className="text-[9px] text-[var(--text-muted)] font-mono uppercase tracking-wider">Tracking</span>
               <InspectorNumberInput
                 value={style.letterSpacing ?? ""}
                 placeholder="0"
@@ -518,7 +518,7 @@ export function InspectorSkeleton({
           {/* Row 4: Align + Style — labeled */}
           <div className="grid grid-cols-2 gap-1.5">
             <div className="space-y-0.5">
-              <span className="text-[9px] text-[#A0A0A0] font-mono uppercase tracking-wider dark:text-[#666666]">Align</span>
+              <span className="text-[9px] text-[var(--text-muted)] font-mono uppercase tracking-wider">Align</span>
               <IconToggleGroup
                 value={style.align || "left"}
                 onChange={(v) => {
@@ -535,16 +535,16 @@ export function InspectorSkeleton({
               />
             </div>
             <div className="space-y-0.5">
-              <span className="text-[9px] text-[#A0A0A0] font-mono uppercase tracking-wider dark:text-[#666666]">Style</span>
-              <div className="flex gap-0.5">
+              <span className="text-[9px] text-[var(--text-muted)] font-mono uppercase tracking-wider">Style</span>
+              <div className="inline-flex h-[26px] items-center rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] p-[2px] gap-[2px]">
                 <button
                   type="button"
                   title="Bold"
                   className={cn(
-                    "flex h-7 w-7 items-center justify-center rounded-[2px] text-[12px] font-bold transition-colors",
+                    "flex h-[20px] w-6 items-center justify-center rounded-[2px] text-[11px] font-bold transition-colors cursor-pointer",
                     (style.fontWeight ?? 400) >= 700
-                      ? "bg-white text-[#1A1A1A] shadow-[0_1px_2px_rgba(0,0,0,0.06)] dark:bg-[#333333] dark:text-[#FFFFFF]"
-                      : "bg-[#FAFAF8] text-[#6B6B6B] border border-[#E5E5E0] hover:bg-[#F5F5F0] hover:text-[#1A1A1A] dark:bg-[#222222] dark:text-[#D0D0D0] dark:border-[#333333] dark:hover:bg-[#2A2A2A] dark:hover:text-[#FFFFFF]"
+                      ? "bg-[var(--seg-active-bg)] text-[var(--text-primary)] shadow-[var(--shadow-xs)]"
+                      : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                   )}
                   onClick={() => {
                     applyImmediateStyleChange(
@@ -559,10 +559,10 @@ export function InspectorSkeleton({
                   type="button"
                   title="Italic"
                   className={cn(
-                    "flex h-7 w-7 items-center justify-center rounded-[2px] text-[12px] font-medium transition-colors",
+                    "flex h-[20px] w-6 items-center justify-center rounded-[2px] text-[11px] font-medium transition-colors cursor-pointer",
                     style.fontStyle === "italic"
-                      ? "bg-white text-[#1A1A1A] shadow-[0_1px_2px_rgba(0,0,0,0.06)] dark:bg-[#333333] dark:text-[#FFFFFF]"
-                      : "bg-[#FAFAF8] text-[#6B6B6B] border border-[#E5E5E0] hover:bg-[#F5F5F0] hover:text-[#1A1A1A] dark:bg-[#222222] dark:text-[#D0D0D0] dark:border-[#333333] dark:hover:bg-[#2A2A2A] dark:hover:text-[#FFFFFF]"
+                      ? "bg-[var(--seg-active-bg)] text-[var(--text-primary)] shadow-[var(--shadow-xs)]"
+                      : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                   )}
                   style={{ fontStyle: "italic" }}
                   onClick={() => {
@@ -578,10 +578,10 @@ export function InspectorSkeleton({
                   type="button"
                   title="Underline"
                   className={cn(
-                    "flex h-7 w-7 items-center justify-center rounded-[2px] text-[12px] font-medium transition-colors",
+                    "flex h-[20px] w-6 items-center justify-center rounded-[2px] text-[11px] font-medium transition-colors cursor-pointer",
                     style.textDecoration === "underline"
-                      ? "bg-white text-[#1A1A1A] shadow-[0_1px_2px_rgba(0,0,0,0.06)] dark:bg-[#333333] dark:text-[#FFFFFF]"
-                      : "bg-[#FAFAF8] text-[#6B6B6B] border border-[#E5E5E0] hover:bg-[#F5F5F0] hover:text-[#1A1A1A] dark:bg-[#222222] dark:text-[#D0D0D0] dark:border-[#333333] dark:hover:bg-[#2A2A2A] dark:hover:text-[#FFFFFF]"
+                      ? "bg-[var(--seg-active-bg)] text-[var(--text-primary)] shadow-[var(--shadow-xs)]"
+                      : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                   )}
                   style={{ textDecoration: "underline" }}
                   onClick={() => {
@@ -693,7 +693,7 @@ export function InspectorSkeleton({
             }}
             onBlur={() => history.flush()}
           />
-          <span className="text-[10px] text-[#A0A0A0] font-mono mt-0.5 block">%</span>
+          <span className="text-[10px] text-[var(--text-muted)] font-mono tabular-nums mt-0.5 block">%</span>
         </div>
 
         {/* Radius */}
@@ -768,7 +768,7 @@ export function InspectorSkeleton({
         <SectionRule label="VISIBILITY" />
         <div className="space-y-1.5 px-4 py-2">
           <label className="flex items-center justify-between py-1 cursor-pointer">
-            <span className="text-[12px] text-[#1A1A1A] dark:text-[#D0D0D0]">Hide on Mobile</span>
+            <span className="text-[11px] text-[var(--text-primary)]">Hide on Mobile</span>
             <input
               type="checkbox"
               checked={node.hidden?.mobile ?? false}
@@ -780,7 +780,7 @@ export function InspectorSkeleton({
                   breakpoint: "mobile",
                 })
               }
-              className="accent-[#4B57DB] w-3.5 h-3.5 cursor-pointer"
+              className="accent-[var(--accent)] w-3.5 h-3.5 cursor-pointer"
             />
           </label>
         </div>

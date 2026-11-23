@@ -63,34 +63,50 @@ export function GradientEditor({ value, onChange }: GradientEditorProps) {
   return (
     <div className="flex flex-col gap-2">
       {/* Type + Interpolation row */}
-      <div className="flex items-center gap-2">
-        <div className="flex rounded-[2px] border border-[#E5E5E0] text-[11px]">
+      <div className="flex items-center gap-1.5">
+        <div className="flex h-[26px] flex-1 items-center rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] p-[2px] gap-[2px] text-[11px]">
           <button
             type="button"
-            className={`px-2 py-0.5 ${value.type === "linear" ? "bg-[#4B57DB] text-white" : "text-[#6B6B6B]"}`}
+            className={`flex-1 h-[20px] rounded-[2px] px-1.5 font-medium transition-colors cursor-pointer ${
+              value.type === "linear"
+                ? "bg-[var(--seg-active-bg)] text-[var(--text-primary)] shadow-[var(--shadow-xs)]"
+                : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+            }`}
             onClick={() => updateField("type", "linear")}
           >
             Linear
           </button>
           <button
             type="button"
-            className={`px-2 py-0.5 ${value.type === "radial" ? "bg-[#4B57DB] text-white" : "text-[#6B6B6B]"}`}
+            className={`flex-1 h-[20px] rounded-[2px] px-1.5 font-medium transition-colors cursor-pointer ${
+              value.type === "radial"
+                ? "bg-[var(--seg-active-bg)] text-[var(--text-primary)] shadow-[var(--shadow-xs)]"
+                : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+            }`}
             onClick={() => updateField("type", "radial")}
           >
             Radial
           </button>
         </div>
-        <div className="flex rounded-[2px] border border-[#E5E5E0] text-[11px]">
+        <div className="flex h-[26px] flex-1 items-center rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] p-[2px] gap-[2px] text-[11px]">
           <button
             type="button"
-            className={`px-2 py-0.5 ${(!value.interpolation || value.interpolation === "srgb") ? "bg-[#4B57DB] text-white" : "text-[#6B6B6B]"}`}
+            className={`flex-1 h-[20px] rounded-[2px] px-1.5 font-medium transition-colors cursor-pointer ${
+              !value.interpolation || value.interpolation === "srgb"
+                ? "bg-[var(--seg-active-bg)] text-[var(--text-primary)] shadow-[var(--shadow-xs)]"
+                : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+            }`}
             onClick={() => updateField("interpolation", "srgb")}
           >
             sRGB
           </button>
           <button
             type="button"
-            className={`px-2 py-0.5 ${value.interpolation === "oklch" ? "bg-[#4B57DB] text-white" : "text-[#6B6B6B]"}`}
+            className={`flex-1 h-[20px] rounded-[2px] px-1.5 font-medium transition-colors cursor-pointer ${
+              value.interpolation === "oklch"
+                ? "bg-[var(--seg-active-bg)] text-[var(--text-primary)] shadow-[var(--shadow-xs)]"
+                : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+            }`}
             onClick={() => updateField("interpolation", "oklch")}
           >
             OKLCh
@@ -101,31 +117,31 @@ export function GradientEditor({ value, onChange }: GradientEditorProps) {
       {/* Angle (linear only) */}
       {value.type === "linear" && (
         <div className="flex items-center gap-2">
-          <span className="text-[11px] text-[#6B6B6B] w-10">Angle</span>
+          <span className="text-[11px] text-[var(--text-muted)] w-10">Angle</span>
           <input
             type="number"
             value={value.angle ?? 180}
             onChange={(e) => updateField("angle", Number(e.target.value) || 0)}
-            className="w-16 border border-[#E5E5E0] rounded-[2px] bg-white px-2 py-1 text-[12px] focus:border-[#D1E4FC] focus:ring-1 focus:ring-[#D1E4FC]/40"
+            className="h-[26px] w-16 border border-[var(--inspector-control-border)] rounded-[4px] bg-[var(--inspector-control-bg)] px-[7px] py-0 font-mono tabular-nums text-[11px] text-[var(--inspector-control-text)] outline-none transition-colors focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]/20 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
           />
-          <span className="text-[11px] text-[#A0A0A0]">deg</span>
+          <span className="text-[11px] font-mono text-[var(--text-muted)]">deg</span>
         </div>
       )}
 
       {/* Gradient preview bar */}
       <div
-        className="h-4 w-full rounded-[2px] border border-[#E5E5E0]"
+        className="h-4 w-full rounded-[4px] border border-[var(--inspector-control-border)]"
         style={{ background: previewCSS }}
       />
 
       {/* Stop list */}
-      <div className="flex flex-col gap-1">
+      <div className="flex flex-col gap-1.5">
         {stops.map((stop, i) => (
           <div key={i} className="flex items-center gap-1.5">
             {/* Color swatch button — opens ColorPickerPopover */}
             <button
               type="button"
-              className="h-5 w-5 rounded-[2px] border border-[#E5E5E0] flex-shrink-0"
+              className="h-[26px] w-[26px] rounded-[4px] border border-[var(--inspector-control-border)] shrink-0 cursor-pointer"
               style={{ backgroundColor: stop.color }}
               onClick={(event) => {
                 const nextIndex = openStopIndex === i ? null : i;
@@ -154,14 +170,14 @@ export function GradientEditor({ value, onChange }: GradientEditorProps) {
                   position: Math.max(0, Math.min(100, Number(e.target.value) || 0)),
                 })
               }
-              className="w-12 border border-[#E5E5E0] rounded-[2px] bg-white px-1.5 py-0.5 text-[11px] focus:border-[#D1E4FC] focus:ring-1 focus:ring-[#D1E4FC]/40"
+              className="h-[26px] w-14 border border-[var(--inspector-control-border)] rounded-[4px] bg-[var(--inspector-control-bg)] px-1.5 py-0 font-mono tabular-nums text-[11px] text-[var(--inspector-control-text)] outline-none transition-colors focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]/20 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
             />
-            <span className="text-[10px] text-[#A0A0A0]">%</span>
+            <span className="text-[10px] font-mono text-[var(--text-muted)]">%</span>
             {stops.length > 2 && (
               <button
                 type="button"
                 onClick={() => removeStop(i)}
-                className="ml-auto text-[11px] text-[#A0A0A0] hover:text-red-500"
+                className="ml-auto text-[11px] text-[var(--text-muted)] hover:text-[var(--destructive)] transition-colors cursor-pointer"
               >
                 x
               </button>
@@ -175,7 +191,7 @@ export function GradientEditor({ value, onChange }: GradientEditorProps) {
         <button
           type="button"
           onClick={addStop}
-          className="text-[11px] text-[#6B6B6B] hover:text-[#4B57DB] self-start"
+          className="text-[11px] text-[var(--text-secondary)] hover:text-[var(--accent-text)] transition-colors self-start cursor-pointer"
         >
           + Add stop
         </button>

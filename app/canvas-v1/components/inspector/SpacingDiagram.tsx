@@ -23,7 +23,7 @@ type SpacingDiagramProps = {
 };
 
 const edgeInputClass =
-  "h-6 w-full min-w-[2.25rem] max-w-[3rem] cursor-text text-center text-[11px] tabular-nums px-1 py-0 pr-1";
+  "h-[26px] w-full min-w-[2.25rem] max-w-[3rem] cursor-text text-center font-mono text-[11px] tabular-nums px-1 py-0 pr-1";
 
 function PadField({
   side,
@@ -72,7 +72,7 @@ export function SpacingDiagram({
 
   return (
     <div className="space-y-2">
-      <div className="rounded-[6px] border border-dashed border-[#E5E5E0] bg-[#FAFAF8] p-2.5 dark:border-[#404040] dark:bg-[#1A1A1A]">
+      <div className="rounded-[6px] border border-dashed border-[var(--inspector-control-border)] bg-[var(--inspector-surface)] p-2.5">
         <div className="flex flex-col gap-2">
           <div className="flex justify-center px-2">
             <div className="w-full max-w-[3rem]">
@@ -97,7 +97,7 @@ export function SpacingDiagram({
 
             <div className="flex min-h-0 min-w-0 flex-1 items-center justify-center px-2">
               <div
-                className="h-5 w-12 shrink-0 rounded-[3px] bg-[#EFEFEC] dark:bg-[#333333]"
+                className="h-5 w-12 shrink-0 rounded-[2px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)]"
                 aria-hidden
               />
             </div>
@@ -130,7 +130,7 @@ export function SpacingDiagram({
           <button
             type="button"
             onClick={onResetOverride}
-            className="text-[10px] font-mono text-[#4B57DB] hover:underline"
+            className="text-[10px] font-mono text-[var(--accent-text)] hover:underline cursor-pointer"
           >
             Reset padding
           </button>

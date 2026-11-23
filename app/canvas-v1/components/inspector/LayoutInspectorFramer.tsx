@@ -142,9 +142,7 @@ export function LayoutInspectorFramer({
           disabled={isForbiddenField("alignItems")}
         >
           <div
-            className={cn(
-              "flex rounded-md bg-[#EBEBE8] dark:bg-[#2A2A2A] p-0.5 gap-0.5 h-6 min-h-[24px] w-full shadow-[inset_0_1px_0_rgba(255,255,255,0.6)] dark:shadow-none"
-            )}
+            className="flex items-center rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] p-[2px] gap-[2px] h-[26px] w-full"
             role="group"
             aria-label="Align items"
           >
@@ -156,10 +154,10 @@ export function LayoutInspectorFramer({
                   type="button"
                   title={title}
                   className={cn(
-                    "flex-1 flex items-center justify-center rounded-md transition-all duration-100",
+                    "flex-1 h-[20px] flex items-center justify-center rounded-[2px] transition-colors duration-100 cursor-pointer",
                     active
-                      ? "bg-white text-[#4B57DB] shadow-[0_1px_3px_rgba(0,0,0,0.1)] dark:bg-[#333333] dark:text-[#7B8CFF]"
-                      : "text-[#8A8A8A] hover:text-[#5C5C5C] dark:text-[#666666] dark:hover:text-[#D0D0D0]"
+                      ? "bg-[var(--seg-active-bg)] text-[var(--accent-text)] shadow-[var(--shadow-xs)]"
+                      : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                   )}
                   onClick={() => applyImmediate({ alignItems: value }, "Changed align")}
                 >
@@ -241,14 +239,14 @@ export function LayoutInspectorFramer({
                   }}
                   onMouseUp={() => historyFlush()}
                   onKeyUp={() => historyFlush()}
-                  className="w-14 shrink-0 h-1 accent-[#4B57DB] cursor-pointer"
+                  className="w-14 shrink-0 h-1 accent-[var(--accent)] cursor-pointer"
                   aria-label="Gap"
                 />
               </div>
             )}
             <button
               type="button"
-              className="w-5 h-5 shrink-0 flex items-center justify-center text-text-muted hover:text-text-primary"
+              className="w-5 h-[26px] shrink-0 flex items-center justify-center rounded-[4px] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--inspector-surface-hover)] transition-colors cursor-pointer"
               onClick={() => {
                 if (isSplit) {
                   applyImmediate({ gap: rowGap }, "Set uniform gap");
@@ -275,20 +273,20 @@ export function LayoutInspectorFramer({
               )}
               title={isForbiddenField("gridTemplate") ? "Controlled by master component" : undefined}
             >
-              <div className="flex items-start min-h-7 gap-2.5 py-0.5">
+              <div className="flex items-start min-h-[26px] gap-2 py-0.5">
                 <span
                   className={cn(
-                    "w-14 shrink-0 pt-1 text-[11px] font-normal flex items-start gap-1.5",
+                    "w-[54px] shrink-0 pt-[5px] text-[10.5px] font-normal leading-tight flex items-center gap-1.5",
                     isForbiddenField("gridTemplate")
-                      ? "text-[#A0A0A0]"
-                      : "text-[#6B6B6B] dark:text-[#999999]"
+                      ? "text-[var(--text-placeholder)] opacity-60"
+                      : "text-[var(--text-muted)]"
                   )}
                 >
                   {hasOverride("gridTemplate") && !isForbiddenField("gridTemplate") && (
                     <button
                       type="button"
                       title="Overridden — click to reset to desktop"
-                      className="w-1.5 h-1.5 rounded-full bg-[#4B57DB] shrink-0 hover:ring-2 hover:ring-[#D1E4FC] dark:hover:ring-[#222244] transition-shadow"
+                      className="w-1.5 h-1.5 rounded-full bg-[var(--accent)] shrink-0 hover:ring-2 hover:ring-[var(--accent-subtle)] transition-shadow"
                       onClick={(e) => {
                         e.stopPropagation();
                         resetOverride("gridTemplate");
@@ -324,7 +322,6 @@ export function LayoutInspectorFramer({
                     v ? `Set grid rows: ${v}` : "Remove grid rows"
                   );
                 }}
-                style={{ fontFamily: "'IBM Plex Mono', monospace" }}
               />
             </InspectorFieldRow>
           </>
@@ -354,7 +351,7 @@ export function LayoutInspectorFramer({
         )}
 
         {trailingContent != null ? (
-          <div className="border-t border-[var(--border-subtle)] dark:border-[#2A2A2A] pt-3 mt-1">{trailingContent}</div>
+          <div className="border-t border-[var(--inspector-border)] pt-3 mt-1">{trailingContent}</div>
         ) : null}
 
       </div>

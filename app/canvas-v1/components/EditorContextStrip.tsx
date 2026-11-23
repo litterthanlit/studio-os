@@ -53,7 +53,7 @@ export function EditorContextStrip({
   return (
     <div
       className={cn(
-        "pointer-events-none absolute left-3 right-3 top-3 z-[30] flex max-w-[min(100%,42rem)] items-center gap-1 rounded-[4px] border border-[var(--border-subtle)] bg-[var(--card-bg)]/95 px-2.5 py-1.5 text-[11px] shadow-sm backdrop-blur-[2px]",
+        "pointer-events-none absolute left-3 right-3 top-3 z-[30] flex max-w-[min(100%,42rem)] items-center gap-1 rounded-[4px] border border-[var(--border-control)] bg-[var(--card-bg)] px-2.5 py-1 text-[11px] shadow-sm",
         className
       )}
     >
@@ -64,7 +64,7 @@ export function EditorContextStrip({
         <React.Fragment key={seg.id}>
           <ChevronRight
             size={10}
-            className="shrink-0 text-[var(--border-primary)]"
+            className="shrink-0 text-[var(--text-muted)] opacity-60"
             strokeWidth={1.5}
           />
           <span
@@ -79,7 +79,7 @@ export function EditorContextStrip({
           </span>
         </React.Fragment>
       ))}
-      <span className="ml-auto shrink-0 rounded-[2px] bg-[var(--accent-subtle)] px-1.5 py-0.5 font-mono text-[9px] uppercase tracking-wide text-[var(--accent)]">
+      <span className="ml-auto shrink-0 rounded-[2px] bg-[var(--accent-subtle)] px-1.5 py-0.5 font-mono text-[9px] uppercase tracking-wide text-[var(--accent-text)]">
         {last.type}
       </span>
     </div>

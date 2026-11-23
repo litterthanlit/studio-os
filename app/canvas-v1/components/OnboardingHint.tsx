@@ -55,13 +55,8 @@ export function OnboardingHint({ hintKey, text, className }: OnboardingHintProps
     <div
       role="status"
       onClick={handleDismiss}
-      className={`
-        text-[12px] text-[#6B6B6B] bg-[#FFFFFF] border border-[#E5E5E0]
-        rounded-[4px] px-3 py-1.5 shadow-sm cursor-pointer
-        transition-opacity duration-200
-        ${className ?? ""}
-      `.trim()}
-      style={{ fontFamily: "var(--font-geist-sans), system-ui, sans-serif" }}
+      className={`cursor-pointer rounded-[4px] border border-[var(--border-control)] bg-[var(--card-bg)] px-2.5 py-1.5 text-[11.5px] text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] ${className ?? ""}`.trim()}
+      style={{ boxShadow: "var(--float-shadow)" }}
     >
       {text}
     </div>

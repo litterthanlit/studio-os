@@ -44,8 +44,11 @@ export const CanvasCode = React.memo(function CanvasCode({ item, isDragging, onP
       width: item.width,
       height: item.height,
       zIndex: item.zIndex,
+      boxShadow: isDragging
+        ? "var(--float-shadow)"
+        : "var(--artboard-shadow, 0 1px 2px rgba(0,0,0,0.06), 0 8px 20px rgba(0,0,0,0.08))",
     }),
-    [item.x, item.y, item.width, item.height, item.zIndex]
+    [item.x, item.y, item.width, item.height, item.zIndex, isDragging]
   );
 
   return (
@@ -53,11 +56,10 @@ export const CanvasCode = React.memo(function CanvasCode({ item, isDragging, onP
       data-canvas-item-id={item.id}
       data-code-item="true"
       className={cn(
-        "absolute flex flex-col overflow-hidden rounded-[4px] border bg-white transition-[border-color,box-shadow] duration-150",
+        "absolute flex flex-col overflow-hidden rounded-[4px] border bg-[var(--card-bg)] transition-[border-color,box-shadow] duration-150",
         isSelected
           ? "border-[#4B57DB] outline outline-1 outline-[#4B57DB]"
-          : "border-[#EFEFEC] hover:outline hover:outline-1 hover:outline-[#4B57DB]/40",
-        isDragging ? "shadow-md" : "shadow-sm",
+          : "border-[var(--border-control)] hover:outline hover:outline-1 hover:outline-[#4B57DB]/45",
       )}
       style={wrapperStyle}
       onPointerDown={(e) => {
@@ -81,8 +83,8 @@ export const CanvasCode = React.memo(function CanvasCode({ item, isDragging, onP
         setEditing(true);
       }}
     >
-      <div className="flex h-7 shrink-0 items-center justify-between border-b border-[#EFEFEC] bg-[#FAFAF8] px-2.5">
-        <span className="truncate text-[12px] font-medium text-[#1A1A1A]">{item.name}</span>
+      <div className="flex h-7 shrink-0 items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--inspector-surface)] px-2.5">
+        <span className="truncate text-[11.5px] font-medium text-[var(--text-primary)]">{item.name}</span>
         <span className="mono-kicker ml-2 shrink-0">{item.language}</span>
       </div>
       {editing ? (
@@ -100,12 +102,12 @@ export const CanvasCode = React.memo(function CanvasCode({ item, isDragging, onP
           }}
           onPointerDown={(e) => e.stopPropagation()}
           spellCheck={false}
-          className="min-h-0 flex-1 resize-none bg-white px-2.5 py-2 font-mono text-[11px] leading-relaxed text-[#1A1A1A] outline-none"
+          className="min-h-0 flex-1 resize-none bg-[var(--card-bg)] px-2.5 py-2 font-mono text-[11px] leading-relaxed text-[var(--text-primary)] outline-none"
         />
       ) : (
-        <pre className="min-h-0 flex-1 overflow-hidden whitespace-pre-wrap break-words px-2.5 py-2 font-mono text-[11px] leading-relaxed text-[#1A1A1A]">
+        <pre className="min-h-0 flex-1 overflow-hidden whitespace-pre-wrap break-words bg-[var(--card-bg)] px-2.5 py-2 font-mono text-[11px] leading-relaxed text-[var(--text-primary)]">
           {item.content || (
-            <span className="text-[#A0A0A0]">Double-click to edit</span>
+            <span className="text-[var(--text-placeholder)]">Double-click to edit</span>
           )}
         </pre>
       )}

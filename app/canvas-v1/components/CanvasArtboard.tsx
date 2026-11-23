@@ -85,7 +85,6 @@ export const CanvasArtboard = React.memo(function CanvasArtboard({
 
   /** V6 renderer is driven by tree shape, not tokens — sample / pre-analysis projects have DesignNode trees but null tokens. */
   const usesV6Renderer = isDesignNodeTree(displayTree);
-  const rendererMode = usesV6Renderer ? "v6" : tokens ? "legacy" : "no-tokens";
 
   // Mobile artboards are mobile-native: they keep their own width and label.
   // Desktop artboards follow the editor's breakpoint toggle.
@@ -96,8 +95,11 @@ export const CanvasArtboard = React.memo(function CanvasArtboard({
     [displayTree, activeBreakpoint],
   );
   const breakpointWidth = BREAKPOINT_WIDTHS[activeBreakpoint];
-  const label = `${activeBreakpoint.toUpperCase()} · ${breakpointWidth}PX`;
-  const isDesktop = activeBreakpoint === "desktop";
+  const breakpointHeight = Math.round(
+    item.height || (activeBreakpoint === "mobile" ? 812 : 900)
+  );
+  const artboardName =
+    item.name?.trim() || `${activeBreakpoint.charAt(0).toUpperCase()}${activeBreakpoint.slice(1)}`;
 
   // ── Handoff sequence state ─────────────────────────────────────────
   // Tracks the transition from animation → real content
@@ -313,9 +315,12 @@ export const CanvasArtboard = React.memo(function CanvasArtboard({
   const bodyStyle = React.useMemo<React.CSSProperties>(
     () => ({
       background: warmBg ? "#F5F5F4" : "#FFFFFF",
+      boxShadow: isDragging
+        ? "var(--float-shadow)"
+        : "var(--artboard-shadow, 0 1px 2px rgba(0,0,0,0.06), 0 12px 32px rgba(0,0,0,0.08))",
       transition: handoffState === "normalizing" ? "background 150ms ease" : "none",
     }),
-    [warmBg, handoffState]
+    [warmBg, handoffState, isDragging]
   );
 
   const contentFadeStyle = React.useMemo<React.CSSProperties>(
@@ -356,13 +361,25 @@ export const CanvasArtboard = React.memo(function CanvasArtboard({
   return (
     <div
       data-canvas-item-id={item.id}
-      className={cn("absolute", isDragging && "shadow-md")}
+      className="absolute"
       style={wrapperStyle}
       onPointerDown={handleWrapperPointerDown}
     >
       {/* Artboard header */}
-      <div className="mb-2 font-mono text-[10px] uppercase tracking-[1px] text-[var(--text-muted)] relative">
-        {label}
+      <div className="relative mb-2 flex items-baseline gap-2 select-none">
+        <span
+          className={cn(
+            "truncate text-[11px] font-medium leading-none tracking-[-0.005em] transition-colors",
+            isSelected || isActiveArtboard
+              ? "text-[var(--accent-text)]"
+              : "text-[var(--text-secondary)]"
+          )}
+        >
+          {artboardName}
+        </span>
+        <span className="shrink-0 font-mono text-[10px] tabular-nums leading-none text-[var(--text-muted)]">
+          {breakpointWidth} × {breakpointHeight}
+        </span>
         {/* Variant carousel — floats above the artboard header */}
         {variantPreview && <VariantCarousel itemId={item.id} />}
       </div>
@@ -371,11 +388,10 @@ export const CanvasArtboard = React.memo(function CanvasArtboard({
       <div
         className={cn(
           "canvas-artboard relative",
-          isDesktop ? "border-t border-t-[rgba(59,130,246,0.72)]" : "border-t border-t-[var(--border-primary)]",
-          isSelected && "outline outline-1 outline-[rgba(59,130,246,0.78)]",
-          isActiveArtboard && "editing",
-          // Template fallback: persistent amber border
-          isTemplateFallback && !isGenerating && "outline outline-2 outline-[#F59E0B]"
+          isTemplateFallback && !isGenerating
+            ? "outline outline-2 outline-[#F59E0B]"
+            : (isSelected || isActiveArtboard) && "outline outline-1 outline-[#4B57DB]",
+          isActiveArtboard && "editing"
         )}
         style={bodyStyle}
         onClick={handleBodyClick}
@@ -461,7 +477,7 @@ export const CanvasArtboard = React.memo(function CanvasArtboard({
                 />
               ) : (
                 <div
-                  className="flex items-center justify-center bg-[#F5F5F0] text-[13px] text-[#A0A0A0]"
+                  className="flex items-center justify-center bg-[var(--inspector-control-bg)] text-[12px] text-[var(--text-muted)]"
                   style={emptyTokensStyle}
                 >
                   No design tokens available

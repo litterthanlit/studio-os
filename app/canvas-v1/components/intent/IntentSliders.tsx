@@ -43,25 +43,32 @@ export function IntentSliders({ tasteProfile, appOutput, baselineKey, disabled, 
   const panelId = React.useId();
 
   return (
-    <section aria-label="Intent sliders" className="border-b border-[#E5E5E0] dark:border-[#333333]">
+    <section aria-label="Intent sliders" className="border-b border-[var(--inspector-border)]">
       <button
         type="button"
         aria-expanded={open}
         aria-controls={panelId}
         onClick={() => setOpen((v) => !v)}
-        className="flex w-full items-center justify-between px-3 py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-[#D1E4FC]"
+        className="flex w-full cursor-pointer items-center justify-between px-3 py-2 text-left outline-none transition-colors hover:bg-[var(--inspector-control-bg)] focus-visible:ring-2 focus-visible:ring-[#D1E4FC]"
       >
         <span className="mono-kicker">Intent</span>
         <span className="flex items-center gap-2">
-          {delta && <span className="font-mono text-[10px] text-[#4B57DB]">changed</span>}
-          <ChevronDown size={16} strokeWidth={1.5} className={`text-[#A0A0A0] transition-transform ${open ? "rotate-180" : ""}`} aria-hidden="true" />
+          {delta && <span className="font-mono text-[9.5px] uppercase tracking-[0.06em] text-[var(--accent-text)]">changed</span>}
+          <ChevronDown
+            size={14}
+            strokeWidth={1.6}
+            className={`text-[var(--text-muted)] transition-transform ${open ? "rotate-180" : ""}`}
+            aria-hidden="true"
+          />
         </span>
       </button>
 
       {open && (
-        <div id={panelId} className="flex flex-col gap-2.5 px-3 pb-3">
+        <div id={panelId} className="flex flex-col gap-2.5 px-3 pb-3 pt-1">
           {!tasteProfile && (
-            <p className="text-[11px] text-[#6B6B6B] dark:text-[#A0A0A0]">Generate or refresh taste first — sliders adjust a taste profile.</p>
+            <p className="text-[11px] leading-snug text-[var(--text-muted)]">
+              Generate or refresh taste first — sliders adjust a taste profile.
+            </p>
           )}
           {sliders.map((slider) => {
             const id = `${panelId}-${slider.id}`;
@@ -69,10 +76,10 @@ export function IntentSliders({ tasteProfile, appOutput, baselineKey, disabled, 
             return (
               <div key={slider.id} className="flex flex-col gap-1">
                 <div className="flex items-center justify-between">
-                  <label htmlFor={id} className="text-[11px] text-[#1A1A1A] dark:text-[#D0D0D0]">
+                  <label htmlFor={id} className="text-[11px] font-medium text-[var(--text-primary)]">
                     {slider.label}
                   </label>
-                  <span className="font-mono text-[10px] tabular-nums text-[#A0A0A0]" aria-hidden="true">
+                  <span className="font-mono text-[10px] tabular-nums text-[var(--text-muted)]" aria-hidden="true">
                     {value}
                   </span>
                 </div>
@@ -86,9 +93,9 @@ export function IntentSliders({ tasteProfile, appOutput, baselineKey, disabled, 
                   disabled={inactive}
                   aria-valuetext={`${value} of 100 (${slider.low} to ${slider.high})`}
                   onChange={(e) => onChange(slider.id, Number(e.target.value))}
-                  className="h-4 w-full cursor-pointer accent-[#4B57DB] outline-none focus-visible:ring-2 focus-visible:ring-[#D1E4FC] disabled:cursor-not-allowed disabled:opacity-50"
+                  className="h-4 w-full cursor-pointer accent-[#4B57DB] outline-none focus-visible:ring-2 focus-visible:ring-[#D1E4FC] disabled:cursor-not-allowed disabled:opacity-45"
                 />
-                <div className="flex justify-between text-[10px] text-[#A0A0A0]" aria-hidden="true">
+                <div className="flex justify-between text-[9.5px] text-[var(--text-muted)]" aria-hidden="true">
                   <span>{slider.low}</span>
                   <span>{slider.high}</span>
                 </div>
@@ -104,9 +111,9 @@ export function IntentSliders({ tasteProfile, appOutput, baselineKey, disabled, 
                 setBaseline(values);
               }}
               title={delta ? `Restyle: ${delta}` : "Move a slider to restyle"}
-              className="mt-1 flex items-center justify-center gap-1.5 rounded-[4px] border border-[#E5E5E0] bg-white px-2 py-1.5 text-[11px] text-[#1A1A1A] outline-none transition-colors hover:border-[#4B57DB] focus-visible:ring-2 focus-visible:ring-[#D1E4FC] disabled:cursor-not-allowed disabled:opacity-50 dark:border-[#333333] dark:bg-[#222222] dark:text-[#D0D0D0]"
+              className="mt-1 flex h-7 cursor-pointer items-center justify-center gap-1.5 rounded-[4px] border border-[var(--inspector-border)] bg-[var(--inspector-control-bg)] px-2.5 text-[11px] font-medium text-[var(--text-primary)] outline-none transition-colors hover:border-[#4B57DB] hover:bg-[var(--inspector-surface-hover)] focus-visible:ring-2 focus-visible:ring-[#D1E4FC] disabled:cursor-not-allowed disabled:opacity-45"
             >
-              <Wand2 size={16} strokeWidth={1.5} aria-hidden="true" />
+              <Wand2 size={13} strokeWidth={1.6} aria-hidden="true" className="text-[var(--accent-text)]" />
               Restyle
             </button>
           )}

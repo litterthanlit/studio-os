@@ -39,18 +39,18 @@ function PresetButton({
       title={label}
       onClick={onClick}
       className={cn(
-        "flex items-end gap-[2px] h-[36px] rounded-[2px] border px-1.5 py-1 transition-colors",
+        "flex items-end gap-[2px] h-[36px] rounded-[4px] border px-1.5 py-1 transition-colors cursor-pointer",
         isActive
-          ? "border-[#4B57DB] bg-[#D1E4FC]/30 dark:bg-[#222244]/50"
-          : "border-[#E5E5E0] dark:border-[#333333] bg-[#FAFAF8] dark:bg-[#222222] hover:border-[#D1D1CC] dark:hover:border-[#444444]"
+          ? "border-[var(--accent)] bg-[var(--accent-subtle)]"
+          : "border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] hover:border-[var(--border-hover)] hover:bg-[var(--inspector-surface-hover)]"
       )}
     >
       {fractions.map((fr, i) => (
         <div
           key={i}
           className={cn(
-            "rounded-[1px] min-w-[4px]",
-            isActive ? "bg-[#4B57DB]/60" : "bg-[#A0A0A0]/30 dark:bg-[#666666]/30"
+            "rounded-[2px] min-w-[4px]",
+            isActive ? "bg-[var(--accent)]/60" : "bg-[var(--text-muted)]/35"
           )}
           style={{
             flex: fr / total,
@@ -96,7 +96,7 @@ export function GridTemplatePicker({
       <InspectorTextInput
         value={value || ""}
         placeholder="Custom: 1fr 2fr 1fr"
-        className={cn(isCustom && "border-[#4B57DB]")}
+        className={cn(isCustom && "border-[var(--accent)]")}
         onChange={(e) => {
           const v = (e.target as HTMLInputElement).value;
           onChange(v || undefined);

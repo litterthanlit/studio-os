@@ -4,7 +4,7 @@ import React from "react";
 import { RotateCw } from "lucide-react";
 import type { TasteProfile } from "@/types/taste-profile";
 import type { FidelityMode } from "@/lib/canvas/directive-compiler";
-import { InspectorSegmented } from "./inspector/InspectorSegmented";
+import { InspectorSegmentedControl } from "./inspector/InspectorField";
 
 interface TasteCardProps {
   tasteProfile: TasteProfile | null;
@@ -16,7 +16,7 @@ interface TasteCardProps {
   hasReferences: boolean;
 }
 
-const FIDELITY_OPTIONS = [
+const FIDELITY_OPTIONS: Array<{ value: FidelityMode; label: string }> = [
   { value: "close", label: "Safe" },
   { value: "balanced", label: "Balanced" },
   { value: "push", label: "Creative" },
@@ -34,8 +34,8 @@ export function TasteCard({
   // Empty state — no taste profile
   if (!tasteProfile) {
     return (
-      <div className="px-3 py-3">
-        <p className="text-[11px] text-[#A0A0A0]">
+      <div className="px-3 py-2.5">
+        <p className="text-[11px] leading-snug text-[var(--text-muted)]">
           Add references and generate to extract your taste profile
         </p>
       </div>
@@ -77,23 +77,23 @@ export function TasteCard({
   const extraAvoidCount = Math.max(0, avoid.length - 3);
 
   return (
-    <div className="px-3 pt-3 pb-2">
+    <div className="px-3 pt-2.5 pb-2.5">
       {/* Header: TASTE label + archetype + refresh */}
-      <div className="flex items-center justify-between mb-2">
-        <div className="flex items-center gap-2 min-w-0">
-          <span className="font-mono text-[10px] uppercase tracking-[1px] text-[#8A8A8A] shrink-0">
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="mono-kicker shrink-0">
             Taste
           </span>
 
           {/* Archetype badge */}
           {isLowConfidence ? (
-            <span className="text-[11px] text-[#A0A0A0] truncate">
+            <span className="truncate text-[11px] text-[var(--text-muted)]">
               {archetypeMatch} · {Math.round(archetypeConfidence * 100)}% (low confidence)
             </span>
           ) : (
-            <span className="bg-[#F5F5F0] text-[#1A1A1A] text-[11px] font-medium rounded-[4px] px-2 py-0.5 truncate">
+            <span className="truncate rounded-[4px] border border-[var(--inspector-border)] bg-[var(--inspector-control-bg)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-primary)]">
               {archetypeMatch}
-              <span className="text-[#A0A0A0] text-[11px] font-mono ml-1">
+              <span className="ml-1 font-mono text-[10px] tabular-nums text-[var(--text-muted)]">
                 {Math.round(archetypeConfidence * 100)}%
               </span>
             </span>
@@ -102,16 +102,17 @@ export function TasteCard({
 
         {/* Refresh button */}
         <button
+          type="button"
           onClick={onRefresh}
           disabled={isRefreshing || !hasReferences}
-          className={`shrink-0 p-1 rounded-[4px] transition-colors ${
+          className={`shrink-0 rounded-[4px] p-1 transition-colors ${
             !hasReferences
-              ? "text-[#E5E5E0] cursor-default"
+              ? "cursor-default text-[var(--text-placeholder)]"
               : isRefreshing
-                ? "text-[#A0A0A0] cursor-wait"
+                ? "cursor-wait text-[var(--text-muted)]"
                 : refreshError
-                  ? "text-red-500"
-                  : "text-[#A0A0A0] hover:text-[#4B57DB] cursor-pointer"
+                  ? "cursor-pointer text-[var(--destructive)]"
+                  : "cursor-pointer text-[var(--text-muted)] hover:bg-[var(--inspector-control-bg)] hover:text-[var(--accent-text)]"
           }`}
           title="Refresh taste profile"
         >
@@ -122,27 +123,27 @@ export function TasteCard({
         </button>
       </div>
 
-      <div className="mb-2 rounded-[4px] border border-[#E5E5E0] bg-white/70 px-2.5 py-2 dark:border-[#333333] dark:bg-[#202020]">
+      <div className="mb-2 rounded-[4px] border border-[var(--inspector-border)] bg-[var(--inspector-control-bg)] px-2.5 py-2">
         <div className="mb-1 flex items-center justify-between gap-2">
-          <span className="font-mono text-[10px] uppercase tracking-[1px] text-[#8A8A8A]">
+          <span className="font-mono text-[9.5px] uppercase tracking-[0.08em] text-[var(--text-muted)]">
             Taste brief
           </span>
-          <span className="font-mono text-[10px] text-[#A0A0A0]">
+          <span className="font-mono text-[9.5px] tabular-nums text-[var(--text-muted)]">
             {referenceCount} refs · {Math.round(confidence * 100)}%
           </span>
         </div>
-        <p className="text-[11px] leading-snug text-[#4A4A4A] dark:text-[#D0D0D0]">
+        <p className="text-[11px] leading-snug text-[var(--text-secondary)]">
           {summary || `A ${archetypeMatch} direction from ${dominantReferenceType} references.`}
         </p>
       </div>
 
       {/* Adjective pills — limit 5 */}
       {adjectives.length > 0 && (
-        <div className="flex flex-wrap gap-1 mb-2">
+        <div className="mb-2 flex flex-wrap gap-1">
           {adjectives.slice(0, 5).map((adj) => (
             <span
               key={adj}
-              className="bg-[#D1E4FC]/30 text-[#4B57DB] text-[10px] rounded-[2px] px-1.5 py-0.5"
+              className="rounded-[4px] border border-[#4B57DB]/25 bg-[var(--accent-subtle)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--accent-text)]"
             >
               {adj}
             </span>
@@ -152,11 +153,11 @@ export function TasteCard({
 
       {/* Color swatches */}
       {colors.length > 0 && (
-        <div className="flex items-center gap-1.5 mb-2">
+        <div className="mb-2 flex items-center gap-1.5">
           {colors.slice(0, 6).map((color, i) => (
             <div
               key={i}
-              className="w-3 h-3 rounded-full border border-[#E5E5E0] shrink-0"
+              className="h-3.5 w-3.5 shrink-0 rounded-[3px] border border-[var(--inspector-border)]"
               style={{ backgroundColor: color }}
               title={color}
             />
@@ -165,20 +166,20 @@ export function TasteCard({
       )}
 
       {/* Layout traits */}
-      <div className="flex flex-wrap gap-x-3 gap-y-0.5 mb-2 text-[11px] text-[#6B6B6B]">
+      <div className="mb-2 flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-[var(--text-muted)]">
         {layoutBias.density && (
           <span>
-            Density: <span className="text-[#1A1A1A]">{layoutBias.density}</span>
+            Density: <span className="text-[var(--text-primary)]">{layoutBias.density}</span>
           </span>
         )}
         {layoutBias.heroStyle && (
           <span>
-            Hero: <span className="text-[#1A1A1A]">{layoutBias.heroStyle}</span>
+            Hero: <span className="text-[var(--text-primary)]">{layoutBias.heroStyle}</span>
           </span>
         )}
         {layoutBias.whitespaceIntent && (
           <span>
-            Space: <span className="text-[#1A1A1A]">{layoutBias.whitespaceIntent}</span>
+            Space: <span className="text-[var(--text-primary)]">{layoutBias.whitespaceIntent}</span>
           </span>
         )}
       </div>
@@ -192,11 +193,11 @@ export function TasteCard({
 
       {/* Avoid list */}
       {visibleAvoids.length > 0 && (
-        <div className="text-[11px] text-[#A0A0A0] mb-2">
+        <div className="mb-2 text-[11px] text-[var(--text-muted)]">
           <span>Avoids: </span>
           {visibleAvoids.map((item, i) => (
             <React.Fragment key={item}>
-              <span className="text-red-400/70">{item}</span>
+              <span className="text-[var(--destructive)]/80">{item}</span>
               {i < visibleAvoids.length - 1 && <span>, </span>}
             </React.Fragment>
           ))}
@@ -212,17 +213,18 @@ export function TasteCard({
       )}
 
       {warnings.length > 0 && (
-        <div className="mb-2 rounded-[4px] bg-amber-50 px-2 py-1.5 text-[10px] leading-snug text-amber-800 dark:bg-amber-950/30 dark:text-amber-200">
+        <div className="mb-2 rounded-[4px] border border-[#F59E0B]/30 bg-[#F59E0B]/10 px-2 py-1.5 text-[10.5px] leading-snug text-[var(--text-secondary)]">
           {warnings[0]}
         </div>
       )}
 
       {/* Fidelity selector */}
       <div className="pt-1">
-        <InspectorSegmented
+        <InspectorSegmentedControl
+          ariaLabel="Taste fidelity"
           value={fidelityMode}
           options={FIDELITY_OPTIONS}
-          onChange={(v) => onFidelityChange(v as FidelityMode)}
+          onChange={onFidelityChange}
         />
       </div>
     </div>
@@ -231,11 +233,11 @@ export function TasteCard({
 
 function TasteBriefTrait({ label, value }: { label: string; value: string }) {
   return (
-    <div className="rounded-[3px] bg-[#F5F5F0] px-2 py-1 dark:bg-[#242424]">
-      <div className="font-mono uppercase tracking-[0.08em] text-[#A0A0A0]">
+    <div className="rounded-[4px] border border-[var(--inspector-border)] bg-[var(--inspector-control-bg)] px-2 py-1">
+      <div className="font-mono text-[9px] uppercase tracking-[0.08em] text-[var(--text-muted)]">
         {label}
       </div>
-      <div className="truncate text-[#4A4A4A] dark:text-[#D0D0D0]" title={value}>
+      <div className="truncate text-[10.5px] text-[var(--text-primary)]" title={value}>
         {value}
       </div>
     </div>

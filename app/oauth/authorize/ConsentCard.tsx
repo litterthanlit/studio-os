@@ -1,0 +1,123 @@
+"use client";
+
+import * as React from "react";
+
+export type ConsentProject = { _id: string; name: string };
+
+export const ALL_PROJECTS = "";
+
+export function ConsentShell({ children }: { children: React.ReactNode }) {
+  return (
+    <main className="flex min-h-screen items-center justify-center bg-bg-primary px-4 py-10">
+      <div className="w-full max-w-[400px] rounded-[6px] border border-border bg-card-bg p-6">{children}</div>
+    </main>
+  );
+}
+
+export function ConsentMessage({ title, body }: { title: string; body: string }) {
+  return (
+    <ConsentShell>
+      <p className="mono-kicker">Connect an agent</p>
+      <h1 className="mt-3 text-[17px] font-medium tracking-[-0.01em] text-text-primary">{title}</h1>
+      <p className="mt-2 text-[13px] leading-relaxed text-text-secondary">{body}</p>
+    </ConsentShell>
+  );
+}
+
+export function ConsentCard({
+  clientName,
+  redirectHost,
+  accountLabel,
+  projects,
+  projectId,
+  onProjectChange,
+  onAllow,
+  onDeny,
+  busy,
+  error,
+}: {
+  clientName: string;
+  redirectHost: string;
+  accountLabel?: string;
+  projects: ConsentProject[];
+  projectId: string;
+  onProjectChange: (projectId: string) => void;
+  onAllow: () => void;
+  onDeny: () => void;
+  busy: boolean;
+  error?: string | null;
+}) {
+  React.useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !busy) onDeny();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [busy, onDeny]);
+
+  const selected = projects.find((project) => project._id === projectId);
+
+  return (
+    <ConsentShell>
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (!busy) onAllow();
+        }}
+      >
+        <p className="mono-kicker">Connect an agent</p>
+        <h1 className="mt-3 break-words text-[17px] font-medium tracking-[-0.01em] text-text-primary">
+          {clientName} wants to use Studio OS
+        </h1>
+        <p className="mt-1.5 break-all font-mono text-[12px] text-text-secondary">{redirectHost}</p>
+
+        <label htmlFor="oauth-project" className="mt-5 block text-[12px] font-medium text-text-secondary">
+          Project
+        </label>
+        <select
+          id="oauth-project"
+          value={projectId}
+          onChange={(event) => onProjectChange(event.target.value)}
+          disabled={busy}
+          className="mt-1.5 w-full rounded-[2px] border border-border bg-bg-input px-3 py-2 text-[13px] text-text-primary outline-none transition-colors focus:border-[#D1E4FC] focus:ring-2 focus:ring-[#D1E4FC]/40"
+        >
+          {projects.map((project) => (
+            <option key={project._id} value={project._id}>
+              {project.name}
+            </option>
+          ))}
+          <option value={ALL_PROJECTS}>All my projects</option>
+        </select>
+
+        <p className="mt-3 text-[12px] leading-relaxed text-text-secondary">
+          It will be able to read and edit the canvas and generate designs in{" "}
+          {selected ? <span className="text-text-primary">{selected.name}</span> : "all your projects"}, until you revoke it in
+          Settings.
+        </p>
+
+        {error && <p className="mt-3 text-[12px] text-destructive">{error}</p>}
+
+        <div className="mt-5 flex gap-2">
+          <button
+            type="button"
+            onClick={onDeny}
+            disabled={busy}
+            className="h-9 flex-1 cursor-pointer rounded-[4px] border border-border bg-card-bg text-[13px] font-medium text-text-secondary transition-colors hover:border-border-hover hover:text-text-primary disabled:opacity-50"
+          >
+            Deny
+          </button>
+          <button
+            type="submit"
+            autoFocus
+            disabled={busy}
+            className="h-9 flex-1 cursor-pointer rounded-[4px] bg-button-primary-bg text-[13px] font-medium text-button-primary-text transition-colors hover:bg-accent-hover disabled:opacity-50"
+          >
+            {busy ? "Allowing…" : "Allow"}
+          </button>
+        </div>
+
+        {accountLabel && <p className="mt-4 text-[11px] text-text-muted">Signed in as {accountLabel}</p>}
+      </form>
+    </ConsentShell>
+  );
+}

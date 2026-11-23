@@ -6,12 +6,13 @@ import {
 } from "@modelcontextprotocol/sdk/shared/auth.js";
 import { generateProtectedResourceMetadata } from "mcp-handler";
 import { OAUTH_SCOPE } from "./tokens";
-
-export const OAUTH_AUTHORIZE_PATH = "/oauth/authorize";
-export const OAUTH_TOKEN_PATH = "/api/oauth/token";
-export const OAUTH_REGISTER_PATH = "/api/oauth/register";
-export const OAUTH_REVOKE_PATH = "/api/oauth/revoke";
-export const MCP_RESOURCE_PATH = "/api/mcp";
+import {
+  OAUTH_AUTHORIZE_PATH,
+  OAUTH_REGISTER_PATH,
+  OAUTH_REVOKE_PATH,
+  OAUTH_TOKEN_PATH,
+  mcpResourceUrl,
+} from "./paths";
 
 export const OAUTH_METADATA_HEADERS = {
   "Content-Type": "application/json",
@@ -20,10 +21,6 @@ export const OAUTH_METADATA_HEADERS = {
   "Access-Control-Allow-Methods": "GET, OPTIONS",
   "Access-Control-Allow-Headers": "*",
 };
-
-export function mcpResourceUrl(origin: string): string {
-  return `${origin}${MCP_RESOURCE_PATH}`;
-}
 
 export function buildProtectedResourceMetadata(origin: string): OAuthProtectedResourceMetadata {
   return OAuthProtectedResourceMetadataSchema.parse(

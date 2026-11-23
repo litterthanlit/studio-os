@@ -3,7 +3,7 @@ import { api } from "@/convex/_generated/api";
 import { getConvexClient } from "@/lib/convex/server";
 import { originFromRequest } from "@/lib/agent/mcp-tool-registry";
 import { oauthError, oauthJson, oauthOptions, oauthRateLimit, readFormBody } from "@/lib/oauth/http";
-import { mcpResourceUrl } from "@/lib/oauth/metadata";
+import { mcpResourceUrl } from "@/lib/oauth/paths";
 import { OAUTH_SCOPE } from "@/lib/oauth/tokens";
 
 export const runtime = "nodejs";

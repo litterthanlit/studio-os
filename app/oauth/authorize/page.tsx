@@ -1,0 +1,126 @@
+"use client";
+
+import * as React from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { useMutation, useQuery } from "convex/react";
+import { api } from "@/convex/_generated/api";
+import type { Id } from "@/convex/_generated/dataModel";
+import { isConvexConfigured } from "@/lib/convex/is-configured";
+import { authorizePathForSignIn, buildAuthorizeRedirect, checkAuthorizeRequest } from "@/lib/oauth/authorize";
+import { redirectUriHost } from "@/lib/oauth/redirect-uri";
+import { ALL_PROJECTS, ConsentCard, ConsentMessage, type ConsentProject } from "./ConsentCard";
+
+export default function OAuthAuthorizePage() {
+  return (
+    <React.Suspense>
+      {isConvexConfigured() ? (
+        <AuthorizeContent />
+      ) : (
+        <ConsentMessage title="Sign-in is not configured" body="This Studio OS deployment has no Convex backend, so agents cannot sign in here." />
+      )}
+    </React.Suspense>
+  );
+}
+
+function AuthorizeContent() {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const clientId = searchParams.get("client_id") ?? "";
+  const currentUser = useQuery(api.users.current, {});
+  const client = useQuery(api.oauth.getClient, clientId ? { clientId } : "skip");
+  const projects = useQuery(api.projects.listMine, currentUser ? {} : "skip");
+  const approve = useMutation(api.oauth.approve);
+
+  const [chosenProjectId, setChosenProjectId] = React.useState<string | null>(null);
+  const [busy, setBusy] = React.useState(false);
+  const [error, setError] = React.useState<string | null>(null);
+
+  const origin = typeof window === "undefined" ? "" : window.location.origin;
+  const check = React.useMemo(
+    () => (client === undefined && clientId ? null : checkAuthorizeRequest(searchParams, client ?? null, origin)),
+    [client, clientId, searchParams, origin],
+  );
+
+  const sortedProjects: ConsentProject[] = React.useMemo(
+    () =>
+      [...((projects ?? []) as Array<{ _id: string; name: string; updatedAt?: number }>)]
+        .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))
+        .map((project) => ({ _id: project._id, name: project.name })),
+    [projects],
+  );
+  const projectId = chosenProjectId ?? sortedProjects[0]?._id ?? ALL_PROJECTS;
+
+  React.useEffect(() => {
+    if (check?.kind === "redirect-error") {
+      window.location.replace(
+        buildAuthorizeRedirect(check.redirectUri, {
+          error: check.error,
+          error_description: check.description,
+          state: check.state,
+          iss: origin,
+        }),
+      );
+    }
+  }, [check, origin]);
+
+  React.useEffect(() => {
+    if (check?.kind === "ok" && currentUser === null) {
+      router.replace(`/auth/login?next=${encodeURIComponent(authorizePathForSignIn(searchParams))}`);
+    }
+  }, [check, currentUser, router, searchParams]);
+
+  const request = check?.kind === "ok" ? check.request : null;
+
+  const handleDeny = React.useCallback(() => {
+    if (!request) return;
+    window.location.assign(
+      buildAuthorizeRedirect(request.redirectUri, { error: "access_denied", state: request.state, iss: origin }),
+    );
+  }, [request, origin]);
+
+  async function handleAllow() {
+    if (!request || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const { code } = await approve({
+        clientId: request.clientId,
+        redirectUri: request.redirectUri,
+        codeChallenge: request.codeChallenge,
+        projectId: projectId ? (projectId as Id<"projects">) : undefined,
+        resource: request.resource,
+      });
+      window.location.assign(buildAuthorizeRedirect(request.redirectUri, { code, state: request.state, iss: origin }));
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "";
+      setError(
+        message.includes("PROJECT_")
+          ? "You cannot connect that project. Pick another one."
+          : "Could not approve the connection. Try again.",
+      );
+      setBusy(false);
+    }
+  }
+
+  if (check?.kind === "show-error") {
+    return <ConsentMessage title="This connection cannot continue" body={check.message} />;
+  }
+  if (!request || currentUser === undefined || currentUser === null || projects === undefined) {
+    return <ConsentMessage title="Checking the connection" body="One moment." />;
+  }
+
+  return (
+    <ConsentCard
+      clientName={client?.clientName ?? "An app"}
+      redirectHost={redirectUriHost(request.redirectUri)}
+      accountLabel={currentUser.email ?? currentUser.name ?? undefined}
+      projects={sortedProjects}
+      projectId={projectId}
+      onProjectChange={setChosenProjectId}
+      onAllow={() => void handleAllow()}
+      onDeny={handleDeny}
+      busy={busy}
+      error={error}
+    />
+  );
+}

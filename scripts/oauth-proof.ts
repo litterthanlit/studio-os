@@ -19,6 +19,8 @@ import { ConvexHttpClient } from "convex/browser";
 import { getFunctionName } from "convex/server";
 import { installConvexAuthStub, FakeConvex, seedOwner } from "./lib/fake-convex";
 import { hashAgentAccessToken } from "../lib/agent/agent-token";
+import { authorizePathForSignIn, buildAuthorizeRedirect, checkAuthorizeRequest } from "../lib/oauth/authorize";
+import { safeRedirectPath } from "../lib/utils";
 
 installConvexAuthStub();
 process.env.CONVEX_INTERNAL_API_SECRET = "proof-secret";
@@ -112,6 +114,7 @@ async function metadataCases() {
   assert.deepEqual(buildProtectedResourceMetadata(ORIGIN).authorization_servers, [server.issuer]);
 
   const endpoints = [
+    server.authorization_endpoint,
     server.token_endpoint,
     server.registration_endpoint!,
     server.revocation_endpoint!,
@@ -375,10 +378,70 @@ async function endpointCases(db: FakeConvex, oauth: any) {
   return { clientId, alice, bob, verifier, challenge, REDIRECT, RESOURCE };
 }
 
+async function consentCases() {
+  const challenge = await s256Challenge(RFC_VERIFIER);
+  const client = { redirectUris: ["http://localhost:5173/callback"] };
+  const base = {
+    response_type: "code",
+    client_id: "soc_0123456789abcdef0123456789abcdef",
+    redirect_uri: "http://localhost:5173/callback",
+    code_challenge: challenge,
+    code_challenge_method: "S256",
+    state: "xyz",
+    resource: `${ORIGIN}/api/mcp`,
+  };
+  const check = (overrides: Record<string, string | null>, known = client) => {
+    const params = new URLSearchParams(base);
+    for (const [key, value] of Object.entries(overrides)) {
+      if (value === null) params.delete(key);
+      else params.set(key, value);
+    }
+    return checkAuthorizeRequest(params, known, ORIGIN);
+  };
+
+  assert.equal(check({}).kind, "ok");
+  assert.equal(check({ redirect_uri: "http://localhost:6000/callback" }).kind, "ok", "loopback port may differ");
+  assert.equal(check({ resource: null }).kind, "ok", "resource is optional");
+  // Unknown client or redirect URI: shown on the page, never redirected to.
+  assert.equal(check({}, null as any).kind, "show-error");
+  assert.equal(check({ redirect_uri: "https://evil.com/callback" }).kind, "show-error");
+  assert.equal(check({ client_id: null }, null as any).kind, "show-error");
+  const redirected = (overrides: Record<string, string | null>) => {
+    const result = check(overrides);
+    assert.equal(result.kind, "redirect-error", JSON.stringify(overrides));
+    return result.kind === "redirect-error" ? result.error : "";
+  };
+  assert.equal(redirected({ response_type: "token" }), "unsupported_response_type");
+  assert.equal(redirected({ code_challenge_method: "plain" }), "invalid_request");
+  assert.equal(redirected({ code_challenge: null }), "invalid_request");
+  assert.equal(redirected({ resource: `${ORIGIN}/api/other` }), "invalid_target");
+
+  assert.equal(
+    buildAuthorizeRedirect("http://127.0.0.1:1234/cb?keep=1", { code: "c", state: "s t", iss: ORIGIN, error: undefined }),
+    "http://127.0.0.1:1234/cb?keep=1&code=c&state=s+t&iss=http%3A%2F%2Flocalhost%3A3000",
+  );
+
+  // Sign-in returns to the consent page: the login page reads `next` with searchParams.get and
+  // passes it through safeRedirectPath.
+  const consentPath = authorizePathForSignIn(new URLSearchParams(base));
+  assert.match(consentPath, /redirect_uri=http%3A%2F%2Flocalhost%3A5173%2Fcallback/);
+  const loginUrl = new URL(`${ORIGIN}/auth/login?next=${encodeURIComponent(consentPath)}`);
+  assert.equal(safeRedirectPath(loginUrl.searchParams.get("next")), consentPath);
+  // A client that did not encode its redirect_uri still gets back to the consent page.
+  const raw = new URL(`${ORIGIN}/oauth/authorize?client_id=soc_x&redirect_uri=http://localhost:5173/callback`);
+  const rawPath = authorizePathForSignIn(raw.searchParams);
+  assert.equal(safeRedirectPath(rawPath), rawPath);
+
+  const pageSrc = readFileSync("app/oauth/authorize/page.tsx", "utf8");
+  assert.match(pageSrc, /<React\.Suspense>/, "useSearchParams sits inside Suspense");
+  console.log("[proof:oauth] consent: request checks, no redirect to unknown URIs, sign-in returns to the consent page");
+}
+
 async function main() {
   await pkceCases();
   redirectUriCases();
   await metadataCases();
+  await consentCases();
 
   const db = new FakeConvex();
   const modules: Modules = {

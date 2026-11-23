@@ -103,7 +103,13 @@ Live check:
 
 ## Inspector rows
 
-The Position, Size, Appearance and Typography rows use the glyph field (`app/canvas-v1/components/inspector/InspectorGlyphField.tsx`): a 26px box with a leading glyph or mono letter, the value, and an optional unit or unit menu. W and H carry Fixed/Hug/Fill in their unit menu and write `width`/`height` as a measured number, `"hug"` or `"fill"`. The proof mounts the real `DesignNodeInspector` on the real reducer and checks that every numeric field in those sections has a glyph or letter, that the W/H menus write the right values with history pushed before the change, that an override's reset control clears it, and that fields an instance may not override stay disabled.
+The Position, Size, Appearance and Typography rows use the glyph field (`app/canvas-v1/components/inspector/InspectorGlyphField.tsx`): a 26px box with a leading glyph or mono letter, the value, and an optional unit or unit menu. W and H carry Fixed/Hug/Fill in their unit menu and write `width`/`height` as a measured number, `"hug"` or `"fill"`. The proof mounts the real `DesignNodeInspector` on the real reducer and checks:
+
+- every numeric field, select and text input in those sections has a glyph or letter;
+- the W/H menus write the right values with history pushed before the change, show the measured size in Hug/Fill, and write only the mobile override on a mobile artboard;
+- each override reset clears exactly its own override (width, font size, font family, font weight, and rotate without the scale beside it), and the weight "Inherit" option clears the weight;
+- fields an instance may not override stay disabled, and an instance child's edits land in its override map;
+- Typography offers no vertical-align control, and no control writes `display`, `flexDirection` or `justifyContent` on a text node.
 
 ```bash
 npm run proof:inspector-rows

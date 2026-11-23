@@ -6,14 +6,22 @@
  * CanvasProvider does). Handlers are called through the props React stores on each DOM node, the
  * same functions a browser event would reach. Checks:
  *
- *   (a) every numeric field in Position, Size, Appearance and Typography renders a leading glyph or
- *       letter, for a frame (breakout, per-corner radius) and a text node;
+ *   (a) every numeric field, select and text input in Position, Size, Appearance and Typography
+ *       renders a leading glyph or letter, for a frame (breakout, per-corner radius, min/max open)
+ *       and a text node;
  *   (b) the W/H unit menus write `width`/`height` as "hug", "fill" or a measured number through the
- *       reducer, typing a number writes a number, and each menu change pushes history BEFORE the
- *       mutation (the history entry holds the value from before the change);
- *   (c) a breakpoint override's reset control clears the override (width, font size);
+ *       reducer, typing a number writes a number, each menu change pushes history BEFORE the
+ *       mutation, Hug/Fill fields show the measured size as placeholder, and on a mobile artboard
+ *       the menu writes `responsiveOverrides.mobile` only;
+ *   (c) override resets clear exactly their own override: width, font size, font family and font
+ *       weight on mobile, rotate without the scale beside it; the weight select's "Inherit" clears
+ *       the weight back to undefined;
  *   (d) fields an instance may not override (X, Y, W, H, Z, position mode) render disabled with the
- *       "Controlled by master component" title, while allowed ones (rotation, opacity) stay enabled.
+ *       "Controlled by master component" title, while allowed ones stay enabled; on an instance
+ *       child, edits land in the instance's override map (filtered by filterAllowedOverrides) and
+ *       the override reset clears them;
+ *   (e) Typography offers no vertical-align control, and no control in Position, Size, Appearance
+ *       or Typography writes display / flexDirection / justifyContent on a text node.
  *
  * Run: npm run proof:inspector-rows
  */
@@ -284,7 +292,13 @@ async function main() {
     name: "Card",
     category: "card",
     source: "user",
-    tree: { id: "master-root", type: "frame", name: "Card", style: {} },
+    tree: {
+      id: "master-root",
+      type: "frame",
+      name: "Card",
+      style: {},
+      children: [{ id: "master-child", type: "text", name: "Label", content: { text: "Label" }, style: { fontSize: 16 } }],
+    },
     version: 1,
     createdAt: "2026-11-23T00:00:00.000Z",
     updatedAt: "2026-11-23T00:00:00.000Z",
@@ -300,10 +314,25 @@ async function main() {
           id: "box",
           type: "frame",
           name: "Box",
-          style: { position: "absolute", x: 10, y: 20, width: 400, height: 200, borderRadius: "8 8 0 0", opacity: 0.5 },
+          style: {
+            position: "absolute",
+            x: 10,
+            y: 20,
+            width: 400,
+            height: 200,
+            minWidth: 50,
+            borderRadius: "8 8 0 0",
+            opacity: 0.5,
+          },
           children: [],
         },
-        { id: "title", type: "text", name: "Title", content: { text: "Hello" }, style: { fontSize: 32, lineHeight: 1.1 } },
+        {
+          id: "title",
+          type: "text",
+          name: "Title",
+          content: { text: "Hello" },
+          style: { fontSize: 32, lineHeight: 1.1, fontWeight: 700 },
+        },
         {
           id: "inst",
           type: "frame",
@@ -311,14 +340,25 @@ async function main() {
           style: { position: "absolute", x: 0, y: 0, width: 300, height: 100 },
           componentRef: { masterId: "master-1", masterVersion: 1, overrides: {} },
         },
+        {
+          id: "inst2",
+          type: "frame",
+          name: "Card instance 2",
+          style: {},
+          componentRef: {
+            masterId: "master-1",
+            masterVersion: 1,
+            overrides: { "master-child": { style: { opacity: 0.5 } } },
+          },
+        },
       ]),
       artboard("mob", "mobile", [
         {
           id: "m-box",
           type: "frame",
           name: "Mobile box",
-          style: { width: 400, height: 200 },
-          responsiveOverrides: { mobile: { width: 100 } },
+          style: { width: 400, height: 200, transform: { rotate: 5 } },
+          responsiveOverrides: { mobile: { width: 100, transform: { rotate: 15, scale: { x: 2, y: 2 } } } },
         },
         {
           id: "m-title",
@@ -326,14 +366,23 @@ async function main() {
           name: "Mobile title",
           content: { text: "Hi" },
           style: { fontSize: 32 },
-          responsiveOverrides: { mobile: { fontSize: 20 } },
+          responsiveOverrides: { mobile: { width: 150, fontSize: 20, fontFamily: "Inter", fontWeight: 600 } },
         },
       ]),
     ],
   };
 
+  /** A resolved instance child, as the inspector panel passes it (composite id, not in pageTree). */
+  const instanceChild: DesignNode = {
+    id: "inst2::master-child",
+    type: "text",
+    name: "Label",
+    content: { text: "Label" },
+    style: { fontSize: 16, opacity: 0.5 },
+  };
+
   let current: CanvasReducerState = createInitialReducerState(initial);
-  let target = { itemId: "desk", nodeId: "box" };
+  let target: { itemId: string; nodeId: string; node?: DesignNode } = { itemId: "desk", nodeId: "box" };
   let rerender: () => void = () => {};
 
   function Harness() {
@@ -345,7 +394,7 @@ async function main() {
     const [, force] = React.useState(0);
     rerender = () => force((n) => n + 1);
     const item = state.items.find((i) => i.id === target.itemId) as ArtboardItem;
-    const node = findDesignNodeById(item.pageTree as DesignNode, target.nodeId);
+    const node = target.node ?? findDesignNodeById(item.pageTree as DesignNode, target.nodeId);
     assert.ok(node, `node ${target.nodeId} exists`);
     const value = { state, dispatch, canUndo: false, canRedo: false, agentPresence: null };
     return React.createElement(
@@ -366,8 +415,8 @@ async function main() {
   const root = createRoot(container as unknown as globalThis.HTMLElement);
   await act(async () => root.render(React.createElement(Harness)));
 
-  const show = async (itemId: string, nodeId: string) => {
-    target = { itemId, nodeId };
+  const show = async (itemId: string, nodeId: string, node?: DesignNode) => {
+    target = { itemId, nodeId, node };
     await act(async () => rerender());
   };
   const nodeOf = (itemId: string, nodeId: string) => {
@@ -387,30 +436,59 @@ async function main() {
 
   const results: string[] = [];
 
-  // ── (a) every numeric field carries a glyph or a letter ──────────────────
-  const checkGlyphs = (label: string, sections: string[], minimum: number) => {
-    let numeric = 0;
+  const fire = async (el: FakeElement, handler: "onChange" | "onClick", value = "") => {
+    const target = { value, checked: false };
+    await act(async () => {
+      (reactProps(el)[handler] as (e: unknown) => void)({
+        ...noopEvent,
+        target,
+        currentTarget: target,
+        nativeEvent: {},
+      });
+    });
+  };
+  const resetIn = (label: string) => first(field(label), byAttr("data-override-reset"));
+  const clickReset = async (label: string) => {
+    const btn = resetIn(label);
+    assert.ok(btn, `"${label}" shows its override reset control`);
+    await fire(btn, "onClick");
+  };
+
+  // ── (a) every field carries a glyph or a letter ──────────────────────────
+  const isFieldControl = (el: FakeElement) =>
+    el.tagName === "SELECT" ||
+    (el.tagName === "INPUT" && (inputType(el) === "number" || inputType(el) === "text"));
+  const checkGlyphs = (label: string, sections: string[], minimum: { number: number; select: number; text: number }) => {
+    const counts = { number: 0, select: 0, text: 0 };
     for (const title of sections) {
       const sec = section(title);
-      for (const input of all(sec, (el) => el.tagName === "INPUT" && inputType(el) === "number")) {
-        numeric += 1;
-        const name = input.getAttribute("aria-label") ?? "(unnamed)";
-        const shell = closest(input, byAttr("data-inspector-field"));
-        assert.ok(shell && sec.contains(shell), `${label} › ${title}: numeric field "${name}" sits in a glyph field`);
+      for (const control of all(sec, isFieldControl)) {
+        const kind = control.tagName === "SELECT" ? "select" : (inputType(control) as "number" | "text");
+        counts[kind] += 1;
+        const name = control.getAttribute("aria-label") ?? reactProps(control)["aria-label"] ?? "(unnamed)";
+        const shell = closest(control, byAttr("data-inspector-field"));
+        assert.ok(shell && sec.contains(shell), `${label} › ${title}: ${kind} "${name}" sits in a glyph field`);
         const leading = first(shell, byAttr("data-field-leading"));
-        assert.ok(leading, `${label} › ${title}: field "${name}" renders a leading glyph or letter`);
+        assert.ok(leading, `${label} › ${title}: ${kind} "${name}" renders a leading glyph or letter`);
         const hasGlyph = all(leading, (el) => el.tagName === "SVG").length > 0 || leading.textContent.trim().length > 0;
-        assert.ok(hasGlyph, `${label} › ${title}: field "${name}" leading slot is not empty`);
+        assert.ok(hasGlyph, `${label} › ${title}: ${kind} "${name}" leading slot is not empty`);
       }
     }
-    assert.ok(numeric >= minimum, `${label}: found ${numeric} numeric fields, expected at least ${minimum}`);
-    return numeric;
+    for (const kind of ["number", "select", "text"] as const) {
+      assert.ok(counts[kind] >= minimum[kind], `${label}: found ${counts[kind]} ${kind} fields, expected at least ${minimum[kind]}`);
+    }
+    return counts;
   };
   await show("desk", "box");
-  const frameCount = checkGlyphs("frame", ["Position", "Size", "Appearance"], 12); // X Y rot Z W H opacity radius TL TR BR BL
+  // number: X Y rot Z W H opacity radius TL TR BR BL; select: W/H menus, ratio, blend; text: min W, min H, max W
+  const frameCount = checkGlyphs("frame", ["Position", "Size", "Appearance"], { number: 12, select: 4, text: 3 });
   await show("desk", "title");
-  const textCount = checkGlyphs("text", ["Position", "Size", "Appearance", "Typography"], 10); // X Y rot W H opacity radius size lh ls
-  results.push(`(a) glyphs: ${frameCount} numeric fields on a frame, ${textCount} on a text node, each with a glyph or letter`);
+  // number: X Y rot W H opacity radius size lh ls; select: W/H menus, blend, font, weight
+  const textCount = checkGlyphs("text", ["Position", "Size", "Appearance", "Typography"], { number: 10, select: 5, text: 0 });
+  results.push(
+    `(a) glyphs: frame ${frameCount.number} numeric / ${frameCount.select} select / ${frameCount.text} text fields, ` +
+      `text node ${textCount.number} / ${textCount.select} / ${textCount.text}, each with a glyph or letter`,
+  );
 
   // ── (b) W/H unit menus write through the reducer, history first ──────────
   await show("desk", "box");
@@ -421,10 +499,7 @@ async function main() {
   };
   const chooseUnit = async (label: string, value: string) => {
     const before = current.history.entries.length;
-    const select = unitMenu(label);
-    await act(async () => {
-      (reactProps(select).onChange as (e: unknown) => void)({ target: { value }, currentTarget: { value } });
-    });
+    await fire(unitMenu(label), "onChange", value);
     assert.equal(current.history.entries.length, before + 1, `${label} → ${value}: one history entry`);
   };
   const lastHistoryValue = (axis: "width" | "height") => {
@@ -432,11 +507,21 @@ async function main() {
     const item = entry.stateBefore.find((i) => i.id === "desk") as ArtboardItem;
     return findDesignNodeById(item.pageTree as DesignNode, "box")!.style[axis];
   };
+  const numberInput = (label: string) => {
+    const input = first(field(label), (el) => el.tagName === "INPUT");
+    assert.ok(input, `${label} has an input`);
+    return input;
+  };
   for (const [label, axis] of [["Width", "width"], ["Height", "height"]] as const) {
     const start = nodeOf("desk", "box").style[axis];
     await chooseUnit(label, "hug");
     assert.equal(nodeOf("desk", "box").style[axis], "hug", `${label} menu "Hug" writes "hug"`);
     assert.equal(lastHistoryValue(axis), start, `${label} → hug: history recorded the value before the change`);
+    assert.equal(
+      reactProps(numberInput(label)).placeholder,
+      String(MEASURED[axis]),
+      `${label} in Hug shows the measured size as placeholder`,
+    );
     await chooseUnit(label, "fill");
     assert.equal(nodeOf("desk", "box").style[axis], "fill", `${label} menu "Fill" writes "fill"`);
     assert.equal(lastHistoryValue(axis), "hug", `${label} → fill: history recorded "hug" first`);
@@ -447,30 +532,71 @@ async function main() {
   }
   // Typing a number while Hug writes a number (Fixed).
   await chooseUnit("Width", "hug");
-  const widthInput = first(field("Width"), (el) => el.tagName === "INPUT");
-  assert.ok(widthInput);
-  await act(async () => {
-    (reactProps(widthInput).onChange as (e: unknown) => void)({ target: { value: "250" }, currentTarget: { value: "250" } });
-  });
+  await fire(numberInput("Width"), "onChange", "250");
   assert.equal(nodeOf("desk", "box").style.width, 250, "typing 250 into W writes the number 250");
-  results.push(`(b) unit menus: W and H write "hug", "fill" and a measured number (${MEASURED.width}/${MEASURED.height}); typing writes a number; history is pushed before each change`);
-
-  // ── (c) override reset clears the override ───────────────────────────────
+  // The Size + cannot hide min/max while a value is set (box has minWidth).
+  const sizePlus = first(section("Size"), (el) => el.tagName === "BUTTON" && /min, max and ratio/i.test(el.getAttribute("aria-label") ?? ""));
+  assert.ok(sizePlus, "Size has a min/max toggle");
+  assert.equal(reactProps(sizePlus).disabled, true, "Size + is disabled while a min/max/ratio value is set");
+  assert.match(sizePlus.getAttribute("title") ?? "", /stay open while/, "Size + says why it is disabled");
+  // On a mobile artboard the menu writes the mobile override only.
   await show("mob", "m-box");
-  const resetIn = (label: string) => first(field(label), byAttr("data-override-reset"));
-  assert.ok(resetIn("Width"), "mobile W shows its override reset control");
-  assert.equal(resetIn("Height"), null, "mobile H (not overridden) shows no reset control");
-  await act(async () => (reactProps(resetIn("Width")!).onClick as (e: unknown) => void)(noopEvent));
+  await chooseUnit("Height", "hug");
+  assert.equal(nodeOf("mob", "m-box").responsiveOverrides?.mobile?.height, "hug", "mobile H → hug writes responsiveOverrides.mobile.height");
+  assert.equal(nodeOf("mob", "m-box").style.height, 200, "mobile H → hug leaves the base height untouched");
+  results.push(
+    `(b) unit menus: W and H write "hug", "fill" and a measured number (${MEASURED.width}/${MEASURED.height}); ` +
+      "Hug shows the measured placeholder; typing writes a number; history is pushed before each change; " +
+      "on mobile only the override changes",
+  );
+
+  // ── (c) override reset clears exactly its own override ───────────────────
+  await show("mob", "m-box");
+  assert.equal(resetIn("Height") !== null, true, "mobile H now overridden (from (b))");
+  await clickReset("Width");
   assert.equal(nodeOf("mob", "m-box").responsiveOverrides?.mobile?.width, undefined, "reset clears the mobile width override");
   assert.equal(nodeOf("mob", "m-box").style.width, 400, "base width untouched by the reset");
-  assert.equal(resetIn("Width"), null, "W reset control disappears once the override is gone");
-  await show("mob", "m-title");
-  assert.ok(resetIn("Font size"), "mobile font size shows its override reset control");
-  await act(async () => (reactProps(resetIn("Font size")!).onClick as (e: unknown) => void)(noopEvent));
-  assert.equal(nodeOf("mob", "m-title").responsiveOverrides?.mobile?.fontSize, undefined, "reset clears the mobile font size override");
-  results.push("(c) override reset: W and font size reset controls clear their mobile overrides");
+  assert.deepEqual(
+    nodeOf("mob", "m-box").responsiveOverrides?.mobile?.transform,
+    { rotate: 15, scale: { x: 2, y: 2 } },
+    "resetting width leaves the transform override alone",
+  );
+  assert.ok(resetIn("Width") === null, "W reset control disappears once the override is gone");
+  await clickReset("Rotation");
+  assert.deepEqual(
+    nodeOf("mob", "m-box").responsiveOverrides?.mobile?.transform,
+    { scale: { x: 2, y: 2 } },
+    "rotation reset clears rotate and keeps the mobile scale override",
+  );
+  assert.deepEqual(nodeOf("mob", "m-box").style.transform, { rotate: 5 }, "rotation reset leaves the base transform alone");
+  assert.ok(resetIn("Rotation") === null, "rotation reset control disappears once rotate is no longer overridden");
 
-  // ── (d) forbidden fields stay disabled inside an instance ────────────────
+  await show("mob", "m-title");
+  await clickReset("Font size");
+  const titleOverride = () => nodeOf("mob", "m-title").responsiveOverrides?.mobile;
+  assert.equal(titleOverride()?.fontSize, undefined, "reset clears the mobile font size override");
+  assert.equal(titleOverride()?.width, 150, "resetting font size leaves the mobile width override");
+  await clickReset("Font");
+  assert.equal(titleOverride()?.fontFamily, undefined, "reset clears the mobile font family override");
+  await clickReset("Font weight");
+  assert.equal(titleOverride()?.fontWeight, undefined, "reset clears the mobile font weight override");
+  assert.equal(titleOverride()?.width, 150, "font resets leave the mobile width override");
+
+  // Weight "Inherit" clears an explicit weight back to undefined.
+  await show("desk", "title");
+  const weightSelect = first(field("Font weight"), (el) => el.tagName === "SELECT");
+  assert.ok(weightSelect);
+  assert.ok(weightSelect.options.some((o) => o.value === "" && /^Inherit/.test(o.textContent)), "weight select offers Inherit");
+  await fire(weightSelect, "onChange", "");
+  assert.equal(nodeOf("desk", "title").style.fontWeight, undefined, "weight Inherit writes undefined");
+  await fire(first(field("Font weight"), (el) => el.tagName === "SELECT")!, "onChange", "500");
+  assert.equal(nodeOf("desk", "title").style.fontWeight, 500, "weight select writes a number");
+  results.push(
+    "(c) override reset: width, rotate (scale kept), font size (width kept), font family and font weight clear only " +
+      "their own mobile override; weight Inherit writes undefined",
+  );
+
+  // ── (d) forbidden fields and instance children ───────────────────────────
   await show("desk", "inst");
   const isDisabled = (label: string) => {
     const shell = field(label);
@@ -486,15 +612,77 @@ async function main() {
     assert.ok(isDisabled(label), `instance: "${label}" is disabled and titled "Controlled by master component"`);
   }
   const modeSeg = first(container, byAttr("data-inspector-segmented", "Position mode"));
-  assert.equal(modeSeg?.getAttribute("data-disabled"), "true", "instance: Flow/Breakout is disabled");
+  assert.equal(modeSeg?.getAttribute("data-disabled"), "true", "instance: Flow/Breakout is marked disabled");
+  const modeButtons = all(modeSeg!, (el) => el.tagName === "BUTTON");
+  assert.ok(modeButtons.length === 2 && modeButtons.every((btn) => reactProps(btn).disabled === true), "instance: Flow/Breakout buttons are disabled");
   for (const label of ["Rotation", "Opacity", "Corner radius"]) {
     assert.ok(!isDisabled(label), `instance: allowed field "${label}" stays enabled`);
   }
-  results.push("(d) forbidden fields: X, Y, Z, W, H and position mode disabled in an instance; rotation, opacity, radius enabled");
+
+  await show("desk", "inst2::master-child", instanceChild);
+  const instOverrides = () => {
+    const inst = nodeOf("desk", "inst2");
+    return inst.componentRef!.overrides["master-child"]?.style as Record<string, unknown> | undefined;
+  };
+  assert.ok(isDisabled("Width"), "instance child: W is disabled");
+  await fire(numberInput("Font size"), "onChange", "22");
+  assert.equal(instOverrides()?.fontSize, 22, "instance child: font size lands in the instance's override map");
+  assert.equal(
+    (current.components[0].tree.children![0].style as Record<string, unknown>).fontSize,
+    16,
+    "instance child: the master tree in state is untouched",
+  );
+  // A forbidden key sent through the same path is dropped by filterAllowedOverrides.
+  await fire(unitMenu("Width"), "onChange", "fill");
+  assert.equal(instOverrides()?.width, undefined, "instance child: a forbidden width write is filtered out");
+  await clickReset("Opacity");
+  assert.equal(instOverrides()?.opacity, undefined, "instance child: opacity reset clears that override");
+  assert.equal(instOverrides()?.fontSize, 22, "instance child: opacity reset keeps the font size override");
+  results.push(
+    "(d) forbidden fields: X, Y, Z, W, H and position mode disabled in an instance; rotation, opacity, radius enabled; " +
+      "instance child edits land in its override map, a forbidden write is filtered, reset clears one override",
+  );
+
+  // ── (e) no vertical align for text, and nothing writes flex keys on text ──
+  await show("desk", "title");
+  const typography = section("Typography");
+  // Compare booleans, not elements: printing a DOM node with its React fiber in an assertion
+  // message runs out of memory.
+  const verticalAlignControl = first(typography, (el) =>
+    /vertical align|text to (top|middle|bottom)/i.test(el.getAttribute("aria-label") ?? ""),
+  );
+  assert.ok(verticalAlignControl === null, "Typography offers no vertical-align control");
+  const FLEX_KEYS = ["display", "flexDirection", "justifyContent"] as const;
+  const flexKeysOn = (nodeStyle: Record<string, unknown>) => FLEX_KEYS.filter((key) => key in nodeStyle);
+  let exercised = 0;
+  for (const title of ["Position", "Size", "Appearance", "Typography"]) {
+    // Re-query after each action: the tree re-renders.
+    const controlsNow = () =>
+      all(section(title), (el) => el.tagName === "BUTTON" || el.tagName === "SELECT" || el.tagName === "INPUT");
+    const total = controlsNow().length;
+    for (let i = 0; i < total; i += 1) {
+      const el = controlsNow()[i];
+      if (!el) break;
+      const props = reactProps(el);
+      if (props.disabled === true) continue;
+      if (el.tagName === "SELECT") {
+        for (const option of el.options) if (option.value !== "__mixed") await fire(el, "onChange", option.value);
+      } else if (el.tagName === "INPUT" && typeof props.onChange === "function") {
+        await fire(el, "onChange", "12");
+      } else if (typeof props.onClick === "function") {
+        await fire(el, "onClick");
+      } else continue;
+      exercised += 1;
+      const offending = flexKeysOn(nodeOf("desk", "title").style as Record<string, unknown>);
+      assert.deepEqual(offending, [], `${title} control "${el.getAttribute("aria-label") ?? el.textContent}" wrote ${offending.join(", ")} on a text node`);
+    }
+  }
+  assert.ok(exercised >= 20, `exercised ${exercised} controls on the text node, expected at least 20`);
+  results.push(`(e) no vertical-align control; ${exercised} controls on a text node never wrote display, flexDirection or justifyContent`);
 
   await act(async () => root.unmount());
   for (const line of results) console.log(line);
-  console.log("inspector-rows proof: 4/4 checks passed");
+  console.log("inspector-rows proof: 5/5 checks passed");
 }
 
 main().then(

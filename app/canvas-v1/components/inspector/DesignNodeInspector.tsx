@@ -55,9 +55,6 @@ import {
   IconTextAlignJustify,
   IconTextAlignLeft,
   IconTextAlignRight,
-  IconTextVAlignBottom,
-  IconTextVAlignMiddle,
-  IconTextVAlignTop,
 } from "../EditorIcons";
 import { InspectorSectionCluster } from "./InspectorSectionCluster";
 import { InspectorDrawerSection } from "./InspectorDrawerSection";
@@ -325,6 +322,9 @@ const FONT_WEIGHTS: Array<{ value: number; label: string }> = [
   { value: 900, label: "Black" },
 ];
 
+/** Placeholder value for a weight select over a mixed selection; never written. */
+const WEIGHT_MIXED = "__mixed";
+
 const RADIUS_CORNERS = [
   { key: "TL", label: "Top left radius" },
   { key: "TR", label: "Top right radius" },
@@ -337,24 +337,6 @@ function parseSizeLimit(raw: string): number | string | undefined {
   if (raw === "") return undefined;
   const num = Number(raw);
   return isNaN(num) ? raw : num;
-}
-
-type TextVerticalAlign = "top" | "middle" | "bottom";
-
-/** Text vertical align reads the column flex box's justifyContent (no model field of its own). */
-function textVerticalAlign(style: DesignNodeStyle): TextVerticalAlign {
-  if (style.justifyContent === "center") return "middle";
-  if (style.justifyContent === "flex-end") return "bottom";
-  return "top";
-}
-
-function textVerticalAlignPatch(align: TextVerticalAlign): Partial<DesignNodeStyle> {
-  if (align === "top") return { justifyContent: undefined };
-  return {
-    display: "flex",
-    flexDirection: "column",
-    justifyContent: align === "middle" ? "center" : "flex-end",
-  };
 }
 
 // ── Polygon presets ─────────────────────────────────────────────────────────
@@ -988,6 +970,28 @@ export function DesignNodeInspector({
     updateStyle({ transform: Object.keys(merged).length > 0 ? merged : undefined });
   };
 
+  /** The transform override at this breakpoint (or on this instance child), if any. */
+  const transformOverride: TransformValue | undefined = isMultiSelect
+    ? undefined
+    : isInstanceChild
+      ? (instanceContext?.overrides?.style as Partial<DesignNodeStyle> | undefined)?.transform
+      : isNonDesktop
+        ? overrides?.transform
+        : undefined;
+  const hasRotateOverride = transformOverride?.rotate !== undefined;
+
+  /** Reset only the rotate part of a transform override; a scale override survives. */
+  function resetRotateOverride() {
+    if (!transformOverride || transformOverride.rotate === undefined) return;
+    const rest: TransformValue = { ...transformOverride };
+    delete rest.rotate;
+    if (Object.keys(rest).length === 0) {
+      resetOverride("transform");
+      return;
+    }
+    applyImmediate({ transform: rest }, "Reset rotation override");
+  }
+
   const updateTransformOrigin = (x: number, y: number) => {
     // Default is center (50,50) — remove if resetting to default
     if (x === 50 && y === 50) {
@@ -1030,6 +1034,19 @@ export function DesignNodeInspector({
       applyImmediate({ [axis]: measureNodeSize(axis) }, `Set ${noun} to Fixed`);
     }
   }
+
+  // Hug/Fill fields show the rendered size as a muted placeholder (prototype: "1440 Fill").
+  const widthMode = getSizingMode(style.width);
+  const heightMode = getSizingMode(style.height);
+  const [measuredSize, setMeasuredSize] = React.useState<{ width: number; height: number } | null>(null);
+  React.useLayoutEffect(() => {
+    if (widthMode === "fixed" && heightMode === "fixed") return;
+    const el = document.querySelector(`[data-node-id="${primaryNode.id}"]`);
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const next = { width: Math.round(rect.width / zoom), height: Math.round(rect.height / zoom) };
+    setMeasuredSize((prev) => (prev && prev.width === next.width && prev.height === next.height ? prev : next));
+  }, [primaryNode.id, widthMode, heightMode, zoom, style.width, style.height]);
 
   const [sizeExtrasOpen, setSizeExtrasOpen] = React.useState(false);
   const sizeExtrasSet =
@@ -1074,9 +1091,6 @@ export function DesignNodeInspector({
     applyImmediate({ borderRadius: radiusCorners.values[0] }, "Uniform border radius");
     setRadiusIndividualMode(false);
   }
-
-  // Vertical align is offered for text only; it is stored as a column flex box's justifyContent.
-  const showTextVerticalAlign = (isMultiSelect ? nodes : [primaryNode]).every((n) => n.type === "text");
 
   return (
     <div data-inspector-first-section className="space-y-0 py-0">
@@ -1187,22 +1201,25 @@ export function DesignNodeInspector({
               onChange={(e) => updateStyle({ y: Number(e.target.value) || 0 })}
               onBlur={() => history.flush()}
             />
-            <InspectorGlyphNumberField
-              leading={<IconRotation />}
-              label="Rotation"
-              unit="°"
-              value={style.transform?.rotate ?? 0}
-              placeholder="0"
-              hasOverride={hasOverride("transform")}
-              onResetOverride={() => resetOverride("transform")}
-              disabled={isForbiddenField("transform")}
-              onChange={(e) => updateTransform({ rotate: Number(e.target.value) || 0 })}
-              onBlur={() => history.flush()}
-            />
+            {/* Rotation shows where the old Transform › Rotate row did (sections.showSize). */}
+            {sections.showSize && (
+              <InspectorGlyphNumberField
+                leading={<IconRotation />}
+                label="Rotation"
+                unit="°"
+                value={style.transform?.rotate ?? 0}
+                placeholder="0"
+                hasOverride={hasRotateOverride}
+                onResetOverride={resetRotateOverride}
+                disabled={isForbiddenField("transform")}
+                onChange={(e) => updateTransform({ rotate: Number(e.target.value) || 0 })}
+                onBlur={() => history.flush()}
+              />
+            )}
           </div>
 
           <div
-            className={cn(isForbiddenField("position") && "pointer-events-none opacity-50")}
+            className={cn(isForbiddenField("position") && "cursor-not-allowed opacity-50")}
             title={isForbiddenField("position") ? FORBIDDEN_FIELD_TITLE : undefined}
             data-inspector-segmented="Position mode"
             data-disabled={isForbiddenField("position") ? "true" : undefined}
@@ -1214,6 +1231,7 @@ export function DesignNodeInspector({
                 { value: "absolute", label: "Breakout" },
               ]}
               onChange={togglePositionMode}
+              disabled={isForbiddenField("position")}
             />
           </div>
 
@@ -1244,6 +1262,8 @@ export function DesignNodeInspector({
             <InspectorIconButton
               label={showSizeExtras ? "Hide min, max and ratio" : "Min, max and ratio"}
               pressed={showSizeExtras}
+              disabled={sizeExtrasSet}
+              disabledReason="Min, max and ratio stay open while any of them is set"
               onClick={() => setSizeExtrasOpen((open) => !open)}
             >
               <IconPlus />
@@ -1275,7 +1295,7 @@ export function DesignNodeInspector({
                           : (style[axis] as number)
                     }
                     mixed={isMultiSelect && comparison?.status === "mixed"}
-                    placeholder={mode === "fixed" ? "0" : "—"}
+                    placeholder={mode === "fixed" ? "0" : measuredSize ? String(measuredSize[axis]) : "—"}
                     min={0}
                     scrubOrigin={() => measureNodeSize(axis)}
                     hasOverride={hasOverride(axis)}
@@ -1438,6 +1458,7 @@ export function DesignNodeInspector({
         <InspectorDrawerSection title="Typography">
           <div className={SECTION_BODY}>
             <InspectorGlyphSelect
+              leading="Ff"
               label="Font"
               hasOverride={hasOverride("fontFamily")}
               onResetOverride={() => resetOverride("fontFamily")}
@@ -1468,27 +1489,41 @@ export function DesignNodeInspector({
             <div className="grid grid-cols-2 gap-1.5">
               {(() => {
                 const weightMixed = isMultiSelect && comparisons?.fontWeight?.status === "mixed";
-                const weightValue = isMultiSelect
+                const explicitWeight = isMultiSelect
                   ? (comparisons?.fontWeight?.sharedValue as number | undefined)
-                  : style.fontWeight ?? resolved?.fontWeight;
-                const options = weightValue != null && !FONT_WEIGHTS.some((w) => w.value === weightValue)
-                  ? [...FONT_WEIGHTS, { value: weightValue, label: String(weightValue) }].sort((a, b) => a.value - b.value)
+                  : style.fontWeight;
+                const inheritedWeight = isMultiSelect ? undefined : resolved?.fontWeight;
+                const options = explicitWeight != null && !FONT_WEIGHTS.some((w) => w.value === explicitWeight)
+                  ? [...FONT_WEIGHTS, { value: explicitWeight, label: String(explicitWeight) }].sort((a, b) => a.value - b.value)
                   : FONT_WEIGHTS;
+                const inheritedLabel = inheritedWeight != null
+                  ? FONT_WEIGHTS.find((w) => w.value === inheritedWeight)?.label ?? String(inheritedWeight)
+                  : null;
                 return (
                   <InspectorGlyphSelect
+                    leading="Wt"
                     label="Font weight"
                     hasOverride={hasOverride("fontWeight")}
                     onResetOverride={() => resetOverride("fontWeight")}
-                    value={weightMixed || weightValue == null ? "" : String(weightValue)}
-                    selectClassName={cn(
-                      !isMultiSelect && resolved?.isInherited.fontWeight && style.fontWeight == null && "text-[var(--text-muted)]"
-                    )}
+                    value={weightMixed ? WEIGHT_MIXED : explicitWeight != null ? String(explicitWeight) : ""}
+                    selectClassName={cn(!weightMixed && explicitWeight == null && "text-[var(--text-muted)]")}
                     onChange={(e) => {
-                      const next = Number(e.target.value);
+                      const raw = e.target.value;
+                      if (raw === WEIGHT_MIXED) return;
+                      if (raw === "") {
+                        applyImmediate({ fontWeight: undefined }, "Inherit font weight");
+                        return;
+                      }
+                      const next = Number(raw);
                       if (next) applyImmediate({ fontWeight: next }, "Changed font weight");
                     }}
                   >
-                    {(weightMixed || weightValue == null) && <option value="">{weightMixed ? "Mixed" : "Weight"}</option>}
+                    {weightMixed && (
+                      <option value={WEIGHT_MIXED} disabled>
+                        Mixed
+                      </option>
+                    )}
+                    <option value="">{inheritedLabel ? `Inherit (${inheritedLabel})` : "Inherit"}</option>
                     {options.map((w) => (
                       <option key={w.value} value={String(w.value)}>
                         {w.label}
@@ -1550,36 +1585,19 @@ export function DesignNodeInspector({
               />
             </div>
 
-            <div className={cn("grid gap-1.5", showTextVerticalAlign ? "grid-cols-[4fr_3fr]" : "grid-cols-1")}>
-              <InspectorIconSegmented
-                ariaLabel="Text align"
-                value={style.textAlign}
-                hasOverride={hasOverride("textAlign")}
-                onResetOverride={() => resetOverride("textAlign")}
-                options={[
-                  { value: "left", icon: <IconTextAlignLeft />, label: "Align left" },
-                  { value: "center", icon: <IconTextAlignCenter />, label: "Align centre" },
-                  { value: "right", icon: <IconTextAlignRight />, label: "Align right" },
-                  { value: "justify", icon: <IconTextAlignJustify />, label: "Justify" },
-                ]}
-                onChange={(v) => applyImmediate({ textAlign: v }, "Changed text align")}
-              />
-              {showTextVerticalAlign && (
-                <InspectorIconSegmented
-                  ariaLabel="Vertical align"
-                  value={textVerticalAlign(style)}
-                  hasOverride={hasOverride("justifyContent")}
-                  onResetOverride={() => resetOverride("justifyContent")}
-                  disabled={isForbiddenField("justifyContent")}
-                  options={[
-                    { value: "top", icon: <IconTextVAlignTop />, label: "Text to top" },
-                    { value: "middle", icon: <IconTextVAlignMiddle />, label: "Text to middle" },
-                    { value: "bottom", icon: <IconTextVAlignBottom />, label: "Text to bottom" },
-                  ]}
-                  onChange={(v) => applyImmediate(textVerticalAlignPatch(v), "Changed vertical align")}
-                />
-              )}
-            </div>
+            <InspectorIconSegmented
+              ariaLabel="Text align"
+              value={style.textAlign}
+              hasOverride={hasOverride("textAlign")}
+              onResetOverride={() => resetOverride("textAlign")}
+              options={[
+                { value: "left", icon: <IconTextAlignLeft />, label: "Align left" },
+                { value: "center", icon: <IconTextAlignCenter />, label: "Align centre" },
+                { value: "right", icon: <IconTextAlignRight />, label: "Align right" },
+                { value: "justify", icon: <IconTextAlignJustify />, label: "Justify" },
+              ]}
+              onChange={(v) => applyImmediate({ textAlign: v }, "Changed text align")}
+            />
 
             <div className="grid grid-cols-2 gap-1.5">
               <InspectorIconSegmented

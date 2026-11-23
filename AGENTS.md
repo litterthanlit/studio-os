@@ -475,3 +475,13 @@ The COO / Architect asks Nick before:
 | 2026-04-10 (session 3) | **Grid Maturity + Inspector Polish (Tier 3) — code complete.** Web-native validator expansion (CSS grid up to 12 cols, auto-fill/auto-fit/minmax, string borderRadius "8 0 8 0", string gap "16 24", overflow enum). Source flag (`user`/`generated`) for escape hatch. 7 new inspector controls: individual corner radii, overflow, flex grow/shrink, aspect ratio, max width, object fit, scrim. Grid presets 6→10. Grid template rows. Split column/row gaps. 9 commits. QA pending. |
 | 2026-09-06 | **Coding-agent session continuity.** `SESSION.md` is the in-repo resume (replaces the missing checkpoint). Entry docs point here first; `npm run proof:session-continuity` fails if that contract drifts. Plugin folder is MCP-only. |
 | 2026-09-24 | **M1 (Phase 1) code complete** on PR #23: engine pipeline, Design Memory, Intent Engine (measure, perceive, brief), layered taste compile, learned preferences, model routes plus a cacheable prefix, Live Build streaming, intent sliders, and X-ray / role chips / Intent Card / Taste Memory. 10 task commits, each with its `proof:*` gate. |
+
+<!-- BEGIN:nextjs-agent-rules -->
+
+## This is NOT the Next.js you know
+
+This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` (resolved from this file's directory; in monorepos the `next` package may not be visible from the repo root) before writing any code. Heed deprecation notices.
+
+This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
+
+<!-- END:nextjs-agent-rules -->

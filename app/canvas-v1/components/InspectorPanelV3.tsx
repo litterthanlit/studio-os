@@ -6,19 +6,21 @@
 
 import * as React from "react";
 import { AnimatePresence } from "framer-motion";
+import { Code, StickyNote } from "lucide-react";
 import {
-  BarChart3,
-  Code,
-  Frame,
-  ImageIcon,
-  Minus,
-  MousePointer2,
-  RectangleHorizontal,
-  Sparkles,
-  SlidersHorizontal,
-  StickyNote,
-  Type,
-} from "lucide-react";
+  IconArtboardFrame,
+  IconButtonCapsule,
+  IconCursorArrow,
+  IconDividerLine,
+  IconGrid4,
+  IconImageHorizon,
+  IconInputField,
+  IconSparkDiamond,
+  IconStackH,
+  IconStackV,
+  IconTextSerif,
+  IconVectorPen,
+} from "./EditorIcons";
 import { useCanvas } from "@/lib/canvas/canvas-context";
 import { findNodeById, BREAKPOINT_WIDTHS, isDesignNodeTree } from "@/lib/canvas/compose";
 import type { DesignSystemTokens } from "@/lib/canvas/generate-system";
@@ -66,33 +68,37 @@ type SummaryIcon = React.ComponentType<{
   className?: string;
 }>;
 
-function getSelectionSummaryIcon(kind?: string): SummaryIcon {
+function getSelectionSummaryIcon(
+  kind?: string,
+  style?: Pick<DesignNode["style"], "display" | "flexDirection">
+): SummaryIcon {
   switch (kind) {
     case "frame":
-      return Frame;
+      if (style?.display === "grid") return IconGrid4;
+      if (style?.flexDirection === "row") return IconStackH;
+      return IconStackV;
     case "text":
-      return Type;
+      return IconTextSerif;
     case "image":
     case "reference":
-      return ImageIcon;
+      return IconImageHorizon;
     case "button":
-      return RectangleHorizontal;
+      return IconButtonCapsule;
     case "divider":
-      return Minus;
+      return IconDividerLine;
     case "icon":
-      return Sparkles;
-    case "input":
-      return SlidersHorizontal;
     case "svg":
-      return BarChart3;
+      return IconVectorPen;
+    case "input":
+      return IconInputField;
     case "note":
       return StickyNote;
     case "code":
       return Code;
     case "artboard":
-      return Frame;
+      return IconArtboardFrame;
     default:
-      return MousePointer2;
+      return IconCursorArrow;
   }
 }
 
@@ -115,7 +121,7 @@ function InspectorSelectionSummary({
     <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--inspector-border)] bg-[var(--inspector-bg)] px-3 py-2.5">
       <div className="flex min-w-0 items-center gap-2">
         <div className="flex size-6 shrink-0 items-center justify-center rounded-[4px] bg-[var(--accent-subtle)] text-[var(--accent-text,var(--accent))]">
-          <Icon size={12.5} strokeWidth={1.7} />
+          <Icon size={12.5} strokeWidth={1.35} />
         </div>
         <div className="min-w-0">
           <div className="truncate text-[12px] font-medium leading-tight text-[var(--text-primary)]">
@@ -133,9 +139,9 @@ function InspectorSelectionSummary({
           onClick={onRefineWithTaste}
           className="flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] px-2 text-[10.5px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--inspector-surface-hover)] hover:text-[var(--text-primary)]"
         >
-          <Sparkles
-            size={10.5}
-            strokeWidth={1.7}
+          <IconSparkDiamond
+            size={10}
+            strokeWidth={1.4}
             className="text-[var(--accent-text,var(--accent))]"
           />
           Refine
@@ -741,7 +747,7 @@ export function InspectorPanelV3({
       return {
         title: `${selectedDesignNodes.length} layers`,
         meta: activeArtboard ? `MULTI · ${artboardBreakpoint.toUpperCase()}` : "MULTI-EDIT",
-        icon: getSelectionSummaryIcon(selectedDesignNodes[0]?.type),
+        icon: getSelectionSummaryIcon(selectedDesignNodes[0]?.type, selectedDesignNodes[0]?.style),
         canRefine: true,
       };
     }
@@ -749,10 +755,16 @@ export function InspectorPanelV3({
     if (selectedDesignNodes.length === 1) {
       const node = selectedDesignNodes[0];
       const nodeTitle = node.name || formatNodeType(node.type);
+      const kindMeta =
+        node.type === "frame"
+          ? node.style.display === "grid"
+            ? "GRID"
+            : "STACK"
+          : formatNodeType(node.type).toUpperCase();
       return {
         title: nodeTitle,
-        meta: `${formatNodeType(node.type).toUpperCase()} · ${artboardBreakpoint.toUpperCase()}`,
-        icon: getSelectionSummaryIcon(node.type),
+        meta: `${kindMeta} · ${artboardBreakpoint.toUpperCase()}`,
+        icon: getSelectionSummaryIcon(node.type, node.style),
         canRefine: true,
       };
     }
@@ -882,7 +894,8 @@ export function InspectorPanelV3({
   return (
     <aside
       ref={containerRef}
-      className="editor-inspector relative z-20 flex h-full min-h-0 w-[264px] min-w-[264px] max-w-[264px] shrink-0 flex-col border-l border-[var(--inspector-border)] bg-[var(--inspector-bg)]"
+      className="editor-inspector absolute top-[58px] right-3 bottom-3 z-20 flex w-[256px] flex-col overflow-hidden rounded-[6px] border border-[var(--inspector-border)] bg-[var(--inspector-bg)]"
+      style={{ boxShadow: "var(--island-shadow)" }}
     >
       {/* 3-tab bar: Design | Agent | Export */}
       <InspectorTabs

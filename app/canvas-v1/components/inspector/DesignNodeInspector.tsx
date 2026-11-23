@@ -739,16 +739,19 @@ export function DesignNodeInspector({
     });
   }
 
-  function updatePadding(side: "top" | "right" | "bottom" | "left", value: number | undefined) {
-    const description = isMultiSelect 
-      ? `Styled ${nodes.length} nodes padding` 
+  function updatePaddingPatch(patch: Partial<NonNullable<DesignNodeStyle["padding"]>>) {
+    const description = isMultiSelect
+      ? `Styled ${nodes.length} nodes padding`
       : `Styled ${primaryNode.type} padding`;
     history.begin(description);
-    
-    // For padding, we need to merge with existing padding values
-    // In multi-select, we apply the same padding to all nodes
-    const paddingPatch = { padding: { [side]: value } };
-    batchUpdate.updateStyle(paddingPatch as Partial<DesignNodeStyle>);
+
+    batchUpdate.updateStyle({
+      padding: { ...(style.padding ?? {}), ...patch },
+    });
+  }
+
+  function updatePadding(side: "top" | "right" | "bottom" | "left", value: number | undefined) {
+    updatePaddingPatch({ [side]: value });
   }
 
   // ── Border addable state ──
@@ -1082,75 +1085,173 @@ export function DesignNodeInspector({
       {sections.showSize && (
         <InspectorDrawerSection title="Size">
           <div className="px-4 space-y-1.5 pb-3">
-            {/* Width */}
-            <InspectorFieldRow
-              label="W"
-              hasOverride={hasOverride("width")}
-              onResetOverride={() => resetOverride("width")}
-              disabled={isForbiddenField("width")}
-            >
-              <div className="flex items-center gap-2">
-                <InspectorSegmented
-                  value={getSizingMode(style.width)}
-                  options={[
-                    { value: "fixed", label: "Fixed" },
-                    { value: "hug", label: "Hug" },
-                    { value: "fill", label: "Fill" },
-                  ]}
-                  onChange={(mode) => {
-                    if (mode === "fill") {
-                      applyImmediate({ width: "fill" }, "Set width to Fill");
-                    } else if (mode === "hug") {
-                      applyImmediate({ width: "hug" }, "Set width to Hug");
-                    } else {
-                      const el = document.querySelector(`[data-node-id="${primaryNode.id}"]`);
-                      const measured = el ? Math.round(el.getBoundingClientRect().width / zoom) : 200;
-                      applyImmediate({ width: measured }, "Set width to Fixed");
-                    }
-                  }}
-                  className="flex-1"
-                />
-                {getSizingMode(style.width) === "fixed" ? (
-                  <InspectorNumberInput
-                    value={isMultiSelect
-                      ? (comparisons?.width?.sharedValue as number | "") ?? ""
-                      : typeof style.width === "number" ? style.width : ""
-                    }
-                    mixed={isMultiSelect && comparisons?.width?.status === "mixed"}
-                    placeholder="0"
-                    min={0}
-                    className="w-16"
-                    onChange={(e) => {
-                      const w = Number(e.target.value) || 0;
-                      if (whLocked && whRatioRef.current != null) {
-                        updateStyle({
-                          width: w,
-                          height: Math.max(0, Math.round(w * whRatioRef.current)),
-                        });
+            {/* Width & Height with inline aspect-ratio lock (zero wasted middle row) */}
+            <div className="flex items-center gap-1.5">
+              <div className="min-w-0 flex-1 space-y-1.5">
+                {/* Width */}
+                <div
+                  className={cn(
+                    "flex min-h-[26px] items-center gap-1.5 text-[11px]",
+                    isForbiddenField("width") && "pointer-events-none opacity-50"
+                  )}
+                  title={isForbiddenField("width") ? "Controlled by master component" : undefined}
+                >
+                  <span className="flex w-[22px] shrink-0 items-center gap-1 font-mono text-[10.5px] text-[var(--text-muted)]">
+                    {hasOverride("width") && !isForbiddenField("width") && (
+                      <button
+                        type="button"
+                        title="Overridden — click to reset to desktop"
+                        className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--accent)] transition-shadow hover:ring-2 hover:ring-[var(--accent-subtle)]"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          resetOverride("width");
+                        }}
+                      />
+                    )}
+                    W
+                  </span>
+                  <InspectorSegmentedSmall
+                    value={getSizingMode(style.width)}
+                    options={[
+                      { value: "fixed", label: "Fixed" },
+                      { value: "hug", label: "Hug" },
+                      { value: "fill", label: "Fill" },
+                    ]}
+                    onChange={(mode) => {
+                      if (mode === "fill") {
+                        applyImmediate({ width: "fill" }, "Set width to Fill");
+                      } else if (mode === "hug") {
+                        applyImmediate({ width: "hug" }, "Set width to Hug");
                       } else {
-                        updateStyle({ width: w });
+                        const el = document.querySelector(`[data-node-id="${primaryNode.id}"]`);
+                        const measured = el ? Math.round(el.getBoundingClientRect().width / zoom) : 200;
+                        applyImmediate({ width: measured }, "Set width to Fixed");
                       }
                     }}
-                    onBlur={() => history.flush()}
+                    className="min-w-0 flex-1"
                   />
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const el = document.querySelector(`[data-node-id="${primaryNode.id}"]`);
-                      const measured = el ? Math.round(el.getBoundingClientRect().width / zoom) : 200;
-                      applyImmediate({ width: measured }, "Reset width to measured");
-                    }}
-                    className="h-[26px] px-2 text-[11px] font-mono tabular-nums text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
-                    title="Reset to measured value"
-                  >
-                    —
-                  </button>
-                )}
-              </div>
-            </InspectorFieldRow>
+                  {getSizingMode(style.width) === "fixed" ? (
+                    <InspectorNumberInput
+                      value={isMultiSelect
+                        ? (comparisons?.width?.sharedValue as number | "") ?? ""
+                        : typeof style.width === "number" ? style.width : ""
+                      }
+                      mixed={isMultiSelect && comparisons?.width?.status === "mixed"}
+                      placeholder="0"
+                      min={0}
+                      className="w-[48px] shrink-0 text-right"
+                      onChange={(e) => {
+                        const w = Number(e.target.value) || 0;
+                        if (whLocked && whRatioRef.current != null) {
+                          updateStyle({
+                            width: w,
+                            height: Math.max(0, Math.round(w * whRatioRef.current)),
+                          });
+                        } else {
+                          updateStyle({ width: w });
+                        }
+                      }}
+                      onBlur={() => history.flush()}
+                    />
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const el = document.querySelector(`[data-node-id="${primaryNode.id}"]`);
+                        const measured = el ? Math.round(el.getBoundingClientRect().width / zoom) : 200;
+                        applyImmediate({ width: measured }, "Reset width to measured");
+                      }}
+                      className="h-[26px] w-[48px] shrink-0 cursor-pointer rounded-[4px] border border-transparent text-center font-mono text-[11px] tabular-nums text-[var(--text-muted)] transition-colors hover:border-[var(--inspector-control-border)] hover:bg-[var(--inspector-control-bg)] hover:text-[var(--text-primary)]"
+                      title="Reset to measured value"
+                    >
+                      —
+                    </button>
+                  )}
+                </div>
 
-            <div className="flex justify-center py-0.5">
+                {/* Height */}
+                <div
+                  className={cn(
+                    "flex min-h-[26px] items-center gap-1.5 text-[11px]",
+                    isForbiddenField("height") && "pointer-events-none opacity-50"
+                  )}
+                  title={isForbiddenField("height") ? "Controlled by master component" : undefined}
+                >
+                  <span className="flex w-[22px] shrink-0 items-center gap-1 font-mono text-[10.5px] text-[var(--text-muted)]">
+                    {hasOverride("height") && !isForbiddenField("height") && (
+                      <button
+                        type="button"
+                        title="Overridden — click to reset to desktop"
+                        className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--accent)] transition-shadow hover:ring-2 hover:ring-[var(--accent-subtle)]"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          resetOverride("height");
+                        }}
+                      />
+                    )}
+                    H
+                  </span>
+                  <InspectorSegmentedSmall
+                    value={getSizingMode(style.height)}
+                    options={[
+                      { value: "fixed", label: "Fixed" },
+                      { value: "hug", label: "Hug" },
+                      { value: "fill", label: "Fill" },
+                    ]}
+                    onChange={(mode) => {
+                      if (mode === "fill") {
+                        applyImmediate({ height: "fill" }, "Set height to Fill");
+                      } else if (mode === "hug") {
+                        applyImmediate({ height: "hug" }, "Set height to Hug");
+                      } else {
+                        const el = document.querySelector(`[data-node-id="${primaryNode.id}"]`);
+                        const measured = el ? Math.round(el.getBoundingClientRect().height / zoom) : 200;
+                        applyImmediate({ height: measured }, "Set height to Fixed");
+                      }
+                    }}
+                    className="min-w-0 flex-1"
+                  />
+                  {getSizingMode(style.height) === "fixed" ? (
+                    <InspectorNumberInput
+                      value={isMultiSelect
+                        ? (comparisons?.height?.sharedValue as number | "") ?? ""
+                        : typeof style.height === "number" ? style.height : ""
+                      }
+                      mixed={isMultiSelect && comparisons?.height?.status === "mixed"}
+                      placeholder="0"
+                      min={0}
+                      className="w-[48px] shrink-0 text-right"
+                      onChange={(e) => {
+                        const h = Number(e.target.value) || 0;
+                        if (whLocked && whRatioRef.current != null) {
+                          updateStyle({
+                            height: h,
+                            width: Math.max(0, Math.round(h / whRatioRef.current)),
+                          });
+                        } else {
+                          updateStyle({ height: h });
+                        }
+                      }}
+                      onBlur={() => history.flush()}
+                    />
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const el = document.querySelector(`[data-node-id="${primaryNode.id}"]`);
+                        const measured = el ? Math.round(el.getBoundingClientRect().height / zoom) : 200;
+                        applyImmediate({ height: measured }, "Reset height to measured");
+                      }}
+                      className="h-[26px] w-[48px] shrink-0 cursor-pointer rounded-[4px] border border-transparent text-center font-mono text-[11px] tabular-nums text-[var(--text-muted)] transition-colors hover:border-[var(--inspector-control-border)] hover:bg-[var(--inspector-control-bg)] hover:text-[var(--text-primary)]"
+                      title="Reset to measured value"
+                    >
+                      —
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Compact inline aspect-ratio lock beside W & H */}
               <button
                 type="button"
                 onClick={() => {
@@ -1165,85 +1266,19 @@ export function DesignNodeInspector({
                   }
                   setWhLocked((v) => !v);
                 }}
+                aria-pressed={whLocked}
+                aria-label={whLocked ? "Unlock width and height" : "Lock width and height proportion"}
                 className={cn(
-                  "flex h-[26px] w-[26px] items-center justify-center rounded-[4px] border transition-colors cursor-pointer",
+                  "flex h-[26px] w-[24px] shrink-0 cursor-pointer items-center justify-center rounded-[4px] border transition-colors",
                   whLocked
                     ? "border-[var(--accent)] bg-[var(--accent-subtle)] text-[var(--accent-text)]"
                     : "border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] text-[var(--text-muted)] hover:border-[var(--border-hover)] hover:text-[var(--text-primary)]"
                 )}
                 title={whLocked ? "Unlock width and height" : "Lock width and height proportion"}
               >
-                <Link2 size={13} strokeWidth={1.75} />
+                {whLocked ? <Link2 size={12} strokeWidth={1.6} /> : <Unlink2 size={12} strokeWidth={1.5} />}
               </button>
             </div>
-
-            {/* Height */}
-            <InspectorFieldRow
-              label="H"
-              hasOverride={hasOverride("height")}
-              onResetOverride={() => resetOverride("height")}
-              disabled={isForbiddenField("height")}
-            >
-              <div className="flex items-center gap-2">
-                <InspectorSegmented
-                  value={getSizingMode(style.height)}
-                  options={[
-                    { value: "fixed", label: "Fixed" },
-                    { value: "hug", label: "Hug" },
-                    { value: "fill", label: "Fill" },
-                  ]}
-                  onChange={(mode) => {
-                    if (mode === "fill") {
-                      applyImmediate({ height: "fill" }, "Set height to Fill");
-                    } else if (mode === "hug") {
-                      applyImmediate({ height: "hug" }, "Set height to Hug");
-                    } else {
-                      const el = document.querySelector(`[data-node-id="${primaryNode.id}"]`);
-                      const measured = el ? Math.round(el.getBoundingClientRect().height / zoom) : 200;
-                      applyImmediate({ height: measured }, "Set height to Fixed");
-                    }
-                  }}
-                  className="flex-1"
-                />
-                {getSizingMode(style.height) === "fixed" ? (
-                  <InspectorNumberInput
-                    value={isMultiSelect
-                      ? (comparisons?.height?.sharedValue as number | "") ?? ""
-                      : typeof style.height === "number" ? style.height : ""
-                    }
-                    mixed={isMultiSelect && comparisons?.height?.status === "mixed"}
-                    placeholder="0"
-                    min={0}
-                    className="w-16"
-                    onChange={(e) => {
-                      const h = Number(e.target.value) || 0;
-                      if (whLocked && whRatioRef.current != null) {
-                        updateStyle({
-                          height: h,
-                          width: Math.max(0, Math.round(h / whRatioRef.current)),
-                        });
-                      } else {
-                        updateStyle({ height: h });
-                      }
-                    }}
-                    onBlur={() => history.flush()}
-                  />
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const el = document.querySelector(`[data-node-id="${primaryNode.id}"]`);
-                      const measured = el ? Math.round(el.getBoundingClientRect().height / zoom) : 200;
-                      applyImmediate({ height: measured }, "Reset height to measured");
-                    }}
-                    className="h-[26px] px-2 text-[11px] font-mono tabular-nums text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
-                    title="Reset to measured value"
-                  >
-                    —
-                  </button>
-                )}
-              </div>
-            </InspectorFieldRow>
 
             {/* Aspect Ratio */}
             <InspectorFieldRow
@@ -1369,6 +1404,7 @@ export function DesignNodeInspector({
                     node={primaryNode}
                     style={style}
                     onPaddingChange={updatePadding}
+                    onPaddingPatch={updatePaddingPatch}
                     onHistoryFlush={() => history.flush()}
                     hasOverride={hasOverride("padding")}
                     onResetOverride={() => resetOverride("padding")}
@@ -1379,11 +1415,12 @@ export function DesignNodeInspector({
           ) : (
             sections.showSpacing && (
               <InspectorDrawerSection title="Layout">
-                <div className="px-4 pb-1">
+                <div className="px-4 pb-3">
                   <SpacingDiagram
                     node={primaryNode}
                     style={style}
                     onPaddingChange={updatePadding}
+                    onPaddingPatch={updatePaddingPatch}
                     onHistoryFlush={() => history.flush()}
                     hasOverride={hasOverride("padding")}
                     onResetOverride={() => resetOverride("padding")}

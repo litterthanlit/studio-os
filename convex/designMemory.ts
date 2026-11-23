@@ -43,36 +43,46 @@ async function projectForAgent(ctx: AnyCtx, projectId: Id<"projects">, actingUse
   return project as Doc<"projects">;
 }
 
-function accessTrio<Args extends Record<string, any>>(
+function trioDefinitions<Args extends Record<string, any>>(
   kind: "query" | "mutation",
   args: PropertyValidators,
   handler: Handler<any, Args>,
 ) {
-  const register = (kind === "query" ? query : mutation) as typeof mutation;
-  const owner = register({
-    args: { projectId: v.id("projects"), ...args },
-    handler: async (ctx: any, a: any) => {
-      const { project } = kind === "query" ? await canReadProject(ctx, a.projectId) : await canWriteProject(ctx, a.projectId);
-      return handler(ctx, { project, ownerId: project.ownerId }, a);
+  return {
+    owner: {
+      args: { projectId: v.id("projects"), ...args },
+      handler: async (ctx: any, a: any) => {
+        const { project } = kind === "query" ? await canReadProject(ctx, a.projectId) : await canWriteProject(ctx, a.projectId);
+        return handler(ctx, { project, ownerId: project.ownerId }, a);
+      },
     },
-  });
-  const forAgent = register({
-    args: { projectId: v.id("projects"), serviceSecret: v.string(), ...args },
-    handler: async (ctx: any, a: any) => {
-      assertServiceSecret(a.serviceSecret);
-      const project = await projectForAgent(ctx, a.projectId);
-      return handler(ctx, { project, ownerId: project.ownerId }, a);
+    forAgent: {
+      args: { projectId: v.id("projects"), serviceSecret: v.string(), ...args },
+      handler: async (ctx: any, a: any) => {
+        assertServiceSecret(a.serviceSecret);
+        const project = await projectForAgent(ctx, a.projectId);
+        return handler(ctx, { project, ownerId: project.ownerId }, a);
+      },
     },
-  });
-  const forUserAgent = register({
-    args: { projectId: v.id("projects"), actingUserId: v.id("users"), serviceSecret: v.string(), ...args },
-    handler: async (ctx: any, a: any) => {
-      assertServiceSecret(a.serviceSecret);
-      const project = await projectForAgent(ctx, a.projectId, a.actingUserId);
-      return handler(ctx, { project, ownerId: project.ownerId }, a);
+    forUserAgent: {
+      args: { projectId: v.id("projects"), actingUserId: v.id("users"), serviceSecret: v.string(), ...args },
+      handler: async (ctx: any, a: any) => {
+        assertServiceSecret(a.serviceSecret);
+        const project = await projectForAgent(ctx, a.projectId, a.actingUserId);
+        return handler(ctx, { project, ownerId: project.ownerId }, a);
+      },
     },
-  });
-  return { owner, forAgent, forUserAgent };
+  };
+}
+
+function queryTrio<Args extends Record<string, any>>(args: PropertyValidators, handler: Handler<any, Args>) {
+  const defs = trioDefinitions("query", args, handler);
+  return { owner: query(defs.owner), forAgent: query(defs.forAgent), forUserAgent: query(defs.forUserAgent) };
+}
+
+function mutationTrio<Args extends Record<string, any>>(args: PropertyValidators, handler: Handler<any, Args>) {
+  const defs = trioDefinitions("mutation", args, handler);
+  return { owner: mutation(defs.owner), forAgent: mutation(defs.forAgent), forUserAgent: mutation(defs.forUserAgent) };
 }
 
 // ── Internal helpers (shared by the trios and convex/designState.ts) ─────────
@@ -203,7 +213,7 @@ function publicPreference(row: any) {
 
 // ── Snapshot ──────────────────────────────────────────────────────────────
 
-const snapshot = accessTrio("query", {}, async (ctx, access) => {
+const snapshot = queryTrio({}, async (ctx, access) => {
   const projectId = access.project._id;
   const [tasteLayers, tokenSets, brief, accepted] = await Promise.all([
     listTasteLayers(ctx, projectId),
@@ -242,7 +252,7 @@ export const getSnapshotForUserAgent = snapshot.forUserAgent;
 
 // ── Briefs (versioned; every save is a new version) ──────────────────────
 
-const saveBriefTrio = accessTrio("mutation", { brief: v.any() }, async (ctx, access, args: { brief: any }) => {
+const saveBriefTrio = mutationTrio({ brief: v.any() }, async (ctx, access, args: { brief: any }) => {
   assertSize(args.brief, "brief");
   const previous = await latestBrief(ctx, access.project._id);
   const version = (previous?.version ?? 0) + 1;
@@ -265,8 +275,7 @@ export const saveBriefForUserAgent = saveBriefTrio.forUserAgent;
 // ── Taste layers ──────────────────────────────────────────────────────────
 
 const tasteLayerKind = v.union(v.literal("derived"), v.literal("explicit"), v.literal("learned"));
-const saveTasteLayerTrio = accessTrio(
-  "mutation",
+const saveTasteLayerTrio = mutationTrio(
   { kind: tasteLayerKind, data: v.any(), provenance: v.array(v.any()), cacheKey: v.optional(v.string()) },
   async (ctx, access, args: any) => ({
     layerId: await upsertTasteLayer(ctx, access, {
@@ -283,8 +292,7 @@ export const saveTasteLayerForUserAgent = saveTasteLayerTrio.forUserAgent;
 
 // ── Token sets ────────────────────────────────────────────────────────────
 
-const saveTokenSetTrio = accessTrio(
-  "mutation",
+const saveTokenSetTrio = mutationTrio(
   { name: v.optional(v.string()), tokens: v.any(), dtcg: v.optional(v.any()), modes: v.optional(v.any()) },
   async (ctx, access, args: any) => ({
     tokenSetId: await upsertTokenSet(ctx, access, {
@@ -301,8 +309,7 @@ export const saveTokenSetForUserAgent = saveTokenSetTrio.forUserAgent;
 
 // ── Reference analyses (cached per owner + content hash + analyzer version) ──
 
-const getAnalysisTrio = accessTrio(
-  "query",
+const getAnalysisTrio = queryTrio(
   { assetHash: v.string(), analyzerVersion: v.string() },
   async (ctx, access, args: any) => {
     const row = await ctx.db
@@ -320,8 +327,7 @@ export const getReferenceAnalysis = getAnalysisTrio.owner;
 export const getReferenceAnalysisForAgent = getAnalysisTrio.forAgent;
 export const getReferenceAnalysisForUserAgent = getAnalysisTrio.forUserAgent;
 
-const saveAnalysisTrio = accessTrio(
-  "mutation",
+const saveAnalysisTrio = mutationTrio(
   {
     assetHash: v.string(),
     analyzerVersion: v.string(),
@@ -363,8 +369,7 @@ export const saveReferenceAnalysisForUserAgent = saveAnalysisTrio.forUserAgent;
 
 const preferenceStatus = v.union(v.literal("proposed"), v.literal("accepted"), v.literal("rejected"));
 
-const listPreferencesTrio = accessTrio(
-  "query",
+const listPreferencesTrio = queryTrio(
   {
     status: v.optional(preferenceStatus),
     /** Also the owner's user-scoped rows from other projects (they apply everywhere). */
@@ -399,8 +404,7 @@ export const listPreferences = listPreferencesTrio.owner;
 export const listPreferencesForAgent = listPreferencesTrio.forAgent;
 export const listPreferencesForUserAgent = listPreferencesTrio.forUserAgent;
 
-const proposePreferenceTrio = accessTrio(
-  "mutation",
+const proposePreferenceTrio = mutationTrio(
   {
     dimension: v.string(),
     rule: v.string(),
@@ -454,8 +458,7 @@ export const proposePreference = proposePreferenceTrio.owner;
 export const proposePreferenceForAgent = proposePreferenceTrio.forAgent;
 export const proposePreferenceForUserAgent = proposePreferenceTrio.forUserAgent;
 
-const setPreferenceStatusTrio = accessTrio(
-  "mutation",
+const setPreferenceStatusTrio = mutationTrio(
   {
     preferenceId: v.id("preferences"),
     status: preferenceStatus,
@@ -483,7 +486,7 @@ export const setPreferenceStatusForUserAgent = setPreferenceStatusTrio.forUserAg
 
 // ── Migration from 0.4 projectDesignState ─────────────────────────────────
 
-const migrateTrio = accessTrio("mutation", {}, async (ctx, access) => migrateProjectDesignStateRow(ctx, access));
+const migrateTrio = mutationTrio({}, async (ctx, access) => migrateProjectDesignStateRow(ctx, access));
 export const migrateProjectDesignState = migrateTrio.owner;
 export const migrateProjectDesignStateForAgent = migrateTrio.forAgent;
 export const migrateProjectDesignStateForUserAgent = migrateTrio.forUserAgent;

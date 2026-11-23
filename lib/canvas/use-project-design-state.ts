@@ -34,7 +34,7 @@ export function useProjectDesignState(
   const serverBacked = signedIn && Boolean(convexProjectId);
   const remote = useQuery(
     api.designState.get,
-    serverBacked ? { projectId: convexProjectId } : "skip",
+    signedIn && convexProjectId ? { projectId: convexProjectId } : "skip",
   ) as RemoteDesignState | undefined;
   const saveDesignState = useMutation(api.designState.save);
 

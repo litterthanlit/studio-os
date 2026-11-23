@@ -3,6 +3,8 @@
 // Convex file storage so the canvas document holds a URL instead of a data URL.
 // Browser-only helpers (canvas, crypto.subtle) with injectable transport.
 
+import type { Id } from "@/convex/_generated/dataModel";
+
 export const MAX_UPLOAD_LONGEST_SIDE = 2048;
 
 export type PreparedImage = {
@@ -15,7 +17,7 @@ export type PreparedImage = {
 
 export type UploadedCanvasAsset = {
   imageUrl: string;
-  storageId?: string;
+  storageId?: Id<"_storage">;
   contentHash: string;
   width: number;
   height: number;
@@ -24,13 +26,13 @@ export type UploadedCanvasAsset = {
 export type CanvasAssetTransport = {
   generateUploadUrl: () => Promise<string>;
   register: (args: {
-    storageId: string;
+    storageId: Id<"_storage">;
     contentHash: string;
     width: number;
     height: number;
-  }) => Promise<{ url: string; storageId: string; contentHash: string }>;
+  }) => Promise<{ url: string; storageId: Id<"_storage">; contentHash: string }>;
   /** POST the bytes; defaults to fetch. */
-  post?: (uploadUrl: string, blob: Blob, contentType: string) => Promise<{ storageId: string }>;
+  post?: (uploadUrl: string, blob: Blob, contentType: string) => Promise<{ storageId: Id<"_storage"> }>;
 };
 
 /** Scale so the longest side is at most `maxSide`; never upscale. */
@@ -98,7 +100,7 @@ export async function prepareImageForUpload(input: Blob): Promise<PreparedImage>
 async function defaultPost(uploadUrl: string, blob: Blob, contentType: string) {
   const res = await fetch(uploadUrl, { method: "POST", headers: { "Content-Type": contentType }, body: blob });
   if (!res.ok) throw new Error(`Upload failed (${res.status})`);
-  const data = (await res.json()) as { storageId?: string };
+  const data = (await res.json()) as { storageId?: Id<"_storage"> };
   if (!data.storageId) throw new Error("Upload returned no storageId");
   return { storageId: data.storageId };
 }

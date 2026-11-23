@@ -366,20 +366,36 @@ export const CanvasArtboard = React.memo(function CanvasArtboard({
       onPointerDown={handleWrapperPointerDown}
     >
       {/* Artboard header */}
-      <div className="relative mb-2 flex items-baseline gap-2 select-none">
-        <span
-          className={cn(
-            "truncate text-[11px] font-medium leading-none tracking-[-0.005em] transition-colors",
-            isSelected || isActiveArtboard
-              ? "text-[var(--accent-text)]"
-              : "text-[var(--text-secondary)]"
-          )}
-        >
-          {artboardName}
-        </span>
-        <span className="shrink-0 font-mono text-[10px] tabular-nums leading-none text-[var(--text-muted)]">
-          {breakpointWidth} × {breakpointHeight}
-        </span>
+      <div className="relative mb-2 flex items-center justify-between gap-2 select-none">
+        <div className="flex min-w-0 items-baseline gap-2">
+          <span
+            className={cn(
+              "truncate text-[11px] font-medium leading-none tracking-[-0.005em] transition-colors",
+              isSelected || isActiveArtboard
+                ? "text-[var(--accent-text)]"
+                : "text-[var(--text-secondary)]"
+            )}
+          >
+            {artboardName}
+          </span>
+          <span className="shrink-0 font-mono text-[10px] tabular-nums leading-none text-[var(--text-muted)]">
+            {breakpointWidth} × {breakpointHeight}
+          </span>
+        </div>
+        {usesV6Renderer && !isGenerating && (isSelected || isActiveArtboard) ? (
+          <VerificationStrip
+            itemId={item.id}
+            tree={renderTree as DesignNode}
+            breakpoint={activeBreakpoint}
+            width={breakpointWidth}
+            zoom={state.viewport.zoom}
+            tokens={tokens}
+            contentRef={contentRef}
+            dispatch={dispatch}
+            fixesDisabledReason={variantPreview ? "Pick a variant to apply fixes" : null}
+            compact
+          />
+        ) : null}
         {/* Variant carousel — floats above the artboard header */}
         {variantPreview && <VariantCarousel itemId={item.id} />}
       </div>
@@ -396,20 +412,6 @@ export const CanvasArtboard = React.memo(function CanvasArtboard({
         style={bodyStyle}
         onClick={handleBodyClick}
       >
-        {usesV6Renderer && !isGenerating && (isSelected || isActiveArtboard) ? (
-          <VerificationStrip
-            itemId={item.id}
-            tree={renderTree as DesignNode}
-            breakpoint={activeBreakpoint}
-            width={breakpointWidth}
-            zoom={state.viewport.zoom}
-            tokens={tokens}
-            contentRef={contentRef}
-            dispatch={dispatch}
-            fixesDisabledReason={variantPreview ? "Pick a variant to apply fixes" : null}
-          />
-        ) : null}
-
         {/* Template fallback badge */}
         {isTemplateFallback && !isGenerating && (
           <div

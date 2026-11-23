@@ -2,26 +2,21 @@
 
 import * as React from "react";
 import Link from "next/link";
-import {
-  PanelLeft,
-  PanelRight,
-  Sun,
-  Moon,
-  Monitor,
-  Plus,
-  Share2,
-  Download,
-  Plug,
-  HelpCircle,
-  ChevronDown,
-  Check,
-} from "lucide-react";
+import { Check, ChevronDown } from "lucide-react";
 import type { EditorThemePreference } from "@/lib/editor-theme-preference";
 import type { AgentPresenceSelection } from "@/lib/canvas/canvas-context";
 import { getProjectById } from "@/lib/project-store";
 import { cn } from "@/lib/utils";
+import {
+  IconMonitorMinimal,
+  IconMoonMinimal,
+  IconPanelLeft,
+  IconPanelRight,
+  IconPlus,
+  IconSunMinimal,
+} from "./EditorIcons";
 
-function LogoMark({ size = 20 }: { size?: number }) {
+function LogoMark({ size = 16 }: { size?: number }) {
   const h = Math.round(size / 1.53);
   return (
     <svg
@@ -103,7 +98,7 @@ function RailButton({
       aria-label={title}
       aria-pressed={active}
       className={cn(
-        "flex size-[26px] shrink-0 cursor-pointer items-center justify-center rounded-[4px] border-none transition-colors duration-120 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50",
+        "flex size-[26px] shrink-0 cursor-pointer items-center justify-center rounded-[4px] border-none transition-colors duration-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50",
         active
           ? "bg-[var(--accent-subtle)] text-[var(--accent-text)]"
           : "bg-transparent text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]",
@@ -177,10 +172,10 @@ export function MiniRail({
 }: MiniRailProps) {
   const ThemeIcon =
     editorThemePreference === "light"
-      ? Sun
+      ? IconSunMinimal
       : editorThemePreference === "dark"
-        ? Moon
-        : Monitor;
+        ? IconMoonMinimal
+        : IconMonitorMinimal;
 
   const [projectName, setProjectName] = React.useState("Untitled");
   const [zoomMenuOpen, setZoomMenuOpen] = React.useState(false);
@@ -219,6 +214,9 @@ export function MiniRail({
 
   const zoomPercent = `${Math.round(zoom * 100)}%`;
   const agentLabel = agentPresence?.actorLabel?.trim() || "Agent active";
+  const agentSubLabel = agentPresence?.selectedNodeId
+    ? `${agentPresence.selectedNodeId} · MCP`
+    : "MCP";
 
   const handleSelectZoomAction = (action: () => void) => {
     action();
@@ -226,230 +224,249 @@ export function MiniRail({
   };
 
   return (
-    <header className="relative z-30 flex h-10 w-full min-w-0 max-w-full shrink-0 flex-row items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--topbar-bg)] px-2.5">
-      {/* Left: mark, / divider, project name, rail toggles, insert */}
-      <div className="flex min-w-0 flex-1 flex-row items-center gap-1.5">
-        <Link
-          href="/home"
-          title="Back to projects"
-          aria-label="Studio OS Home"
-          className="flex size-7 shrink-0 items-center justify-center rounded-[4px] transition-colors hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50"
+    <header className="pointer-events-none absolute inset-x-3 top-3 z-30 flex items-center justify-between gap-2">
+      {/* Left Floating Pill: Mark + Project + Rail toggles + Insert */}
+      <div className="pointer-events-none flex min-w-0 flex-1 items-center justify-start">
+        <div
+          className="pointer-events-auto flex h-9 max-w-full items-center gap-1 rounded-[6px] border border-[var(--border-subtle)] bg-[var(--topbar-bg)] px-1.5"
+          style={{ boxShadow: "var(--pill-shadow)" }}
         >
-          <LogoMark size={20} />
-        </Link>
-
-        <span
-          className="select-none text-[11px] text-[var(--border-secondary)]"
-          aria-hidden="true"
-        >
-          /
-        </span>
-
-        <span
-          className="max-w-[168px] truncate px-1 text-[12px] font-medium tracking-[-0.01em] text-[var(--text-primary)]"
-          title={projectName}
-        >
-          {projectName}
-        </span>
-
-        <div className="mx-1 h-3.5 w-px shrink-0 bg-[var(--border-subtle)]" aria-hidden="true" />
-
-        <div className="flex flex-row items-center gap-0.5">
-          <RailButton
-            active={layersVisible}
-            onClick={onToggleLayers}
-            title="Toggle Layers (L)"
+          <Link
+            href="/home"
+            title="Back to projects"
+            aria-label="Studio OS Home"
+            className="flex size-[26px] shrink-0 items-center justify-center rounded-[4px] transition-colors hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50"
           >
-            <PanelLeft size={14} strokeWidth={1.6} />
-          </RailButton>
+            <LogoMark size={16} />
+          </Link>
 
-          <RailButton
-            active={inspectorVisible}
-            onClick={onToggleInspector}
-            title="Toggle Inspector (I)"
+          <span
+            className="max-w-[156px] truncate px-1 text-[12px] font-medium tracking-[-0.01em] text-[var(--text-primary)]"
+            title={projectName}
           >
-            <PanelRight size={14} strokeWidth={1.6} />
-          </RailButton>
+            {projectName}
+          </span>
 
-          {onToggleComponentGallery && (
+          <div className="mx-0.5 h-3.5 w-px shrink-0 bg-[var(--border-subtle)]" aria-hidden="true" />
+
+          <div className="flex flex-row items-center gap-0.5">
             <RailButton
-              active={componentGalleryVisible}
-              onClick={onToggleComponentGallery}
-              title="Insert Component (+)"
+              active={layersVisible}
+              onClick={onToggleLayers}
+              title="Toggle Layers (L)"
             >
-              <Plus size={14} strokeWidth={1.7} />
+              <IconPanelLeft size={14} strokeWidth={1.3} />
             </RailButton>
-          )}
+
+            <RailButton
+              active={inspectorVisible}
+              onClick={onToggleInspector}
+              title="Toggle Inspector (I)"
+            >
+              <IconPanelRight size={14} strokeWidth={1.3} />
+            </RailButton>
+
+            {onToggleComponentGallery && (
+              <RailButton
+                active={componentGalleryVisible}
+                onClick={onToggleComponentGallery}
+                title="Insert Component (+)"
+              >
+                <IconPlus size={14} strokeWidth={1.4} />
+              </RailButton>
+            )}
+          </div>
         </div>
       </div>
 
-      {/* Center: Live Agent Status Pill */}
-      <div className="flex shrink-0 items-center justify-center">
+      {/* Center Floating Pill: Live MCP Agent Presence */}
+      <div className="pointer-events-none flex shrink-0 items-center justify-center">
         {agentPresence ? (
           <button
             type="button"
             onClick={onOpenAgentTab}
             title="Open Agent inspector"
-            className="flex h-[26px] max-w-[260px] cursor-pointer items-center gap-2 rounded-[4px] border border-[#4B57DB]/30 bg-[var(--accent-subtle)] px-2.5 text-[11px] font-medium text-[var(--accent-text)] transition-colors hover:border-[#4B57DB]/55 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50"
+            className="pointer-events-auto flex h-9 max-w-[280px] cursor-pointer items-center gap-2 rounded-[6px] border bg-[var(--topbar-bg)] px-3 transition-colors hover:bg-[var(--inspector-surface)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50"
+            style={{
+              boxShadow: "var(--pill-shadow)",
+              borderColor: "rgba(75, 87, 219, 0.32)",
+            }}
           >
             <span
-              className="size-1.5 shrink-0 animate-pulse rounded-full bg-[#4B57DB]"
+              className="size-2 shrink-0 rounded-full bg-[#4B57DB]"
+              style={{ animation: "studio-breathe 2.4s ease-in-out infinite" }}
               aria-hidden="true"
             />
-            <span className="truncate">{agentLabel}</span>
-            <span className="shrink-0 font-mono text-[9.5px] opacity-70">MCP</span>
+            <span className="truncate text-[11.5px] font-medium text-[var(--text-primary)]">
+              {agentLabel}
+            </span>
+            <span className="max-w-[110px] shrink-0 truncate font-mono text-[10px] text-[var(--text-muted)]">
+              {agentSubLabel}
+            </span>
           </button>
         ) : (
           <button
             type="button"
             onClick={onOpenAgentTab}
             title="Connect a coding agent via MCP"
-            className="flex h-[26px] cursor-pointer items-center gap-1.5 rounded-[4px] border border-[var(--border-subtle)] bg-[var(--inspector-control-bg)] px-2.5 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-control)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50"
+            className="pointer-events-auto flex h-9 cursor-pointer items-center gap-2 rounded-[6px] border border-[var(--border-subtle)] bg-[var(--topbar-bg)] px-3 text-[11.5px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-control)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50"
+            style={{ boxShadow: "var(--pill-shadow)" }}
           >
-            <Plug size={12.5} strokeWidth={1.6} className="shrink-0 text-[var(--text-muted)]" />
+            <span
+              className="size-1.5 shrink-0 rounded-full bg-[var(--text-muted)] opacity-70"
+              aria-hidden="true"
+            />
             <span>Connect agent</span>
           </button>
         )}
       </div>
 
-      {/* Right: Zoom, Share, Export, Theme, Shortcuts */}
-      <div className="flex flex-1 shrink-0 flex-row items-center justify-end gap-1">
-        <div ref={zoomMenuRef} className="relative">
-          <button
-            ref={zoomButtonRef}
-            type="button"
-            onClick={() => setZoomMenuOpen((open) => !open)}
-            onKeyDown={(e) => {
-              if (e.key === "ArrowDown" && !zoomMenuOpen) {
-                e.preventDefault();
-                setZoomMenuOpen(true);
-              }
-            }}
-            title="Zoom options"
-            aria-label={`Canvas zoom ${zoomPercent}. Open zoom menu`}
-            aria-haspopup="menu"
-            aria-expanded={zoomMenuOpen}
-            className={cn(
-              "flex h-[26px] min-w-[54px] cursor-pointer items-center justify-center gap-1 rounded-[4px] px-2 font-mono text-[11px] tabular-nums transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50",
-              zoomMenuOpen
-                ? "bg-[var(--surface-hover)] text-[var(--text-primary)]"
-                : "text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
-            )}
-          >
-            <span>{zoomPercent}</span>
-            <ChevronDown
-              size={10}
-              strokeWidth={1.75}
+      {/* Right Floating Pill: Zoom + Share + Export + Theme + Shortcuts */}
+      <div className="pointer-events-none flex flex-1 shrink-0 items-center justify-end">
+        <div
+          className="pointer-events-auto flex h-9 items-center gap-1 rounded-[6px] border border-[var(--border-subtle)] bg-[var(--topbar-bg)] px-1.5"
+          style={{ boxShadow: "var(--pill-shadow)" }}
+        >
+          <div ref={zoomMenuRef} className="relative">
+            <button
+              ref={zoomButtonRef}
+              type="button"
+              onClick={() => setZoomMenuOpen((open) => !open)}
+              onKeyDown={(e) => {
+                if (e.key === "ArrowDown" && !zoomMenuOpen) {
+                  e.preventDefault();
+                  setZoomMenuOpen(true);
+                }
+              }}
+              title="Zoom options"
+              aria-label={`Canvas zoom ${zoomPercent}. Open zoom menu`}
+              aria-haspopup="menu"
+              aria-expanded={zoomMenuOpen}
               className={cn(
-                "shrink-0 text-[var(--text-muted)] transition-transform duration-150",
-                zoomMenuOpen && "rotate-180"
+                "flex h-[26px] min-w-[52px] cursor-pointer items-center justify-center gap-1 rounded-[4px] px-2 font-mono text-[11px] tabular-nums transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50",
+                zoomMenuOpen
+                  ? "bg-[var(--surface-hover)] text-[var(--text-primary)]"
+                  : "text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
               )}
-              aria-hidden="true"
-            />
+            >
+              <span>{zoomPercent}</span>
+              <ChevronDown
+                size={10}
+                strokeWidth={1.6}
+                className={cn(
+                  "shrink-0 text-[var(--text-muted)] transition-transform duration-150",
+                  zoomMenuOpen && "rotate-180"
+                )}
+                aria-hidden="true"
+              />
+            </button>
+
+            {zoomMenuOpen && (
+              <div
+                role="menu"
+                aria-label="Zoom options"
+                data-studio-context-menu-open="true"
+                className="absolute right-0 top-full z-50 mt-2 w-[184px] rounded-[6px] border border-[var(--border-subtle)] bg-[var(--card-bg)] p-1"
+                style={{ boxShadow: "var(--island-shadow)" }}
+              >
+                <ZoomMenuItem
+                  label="Zoom in"
+                  shortcut="⌘+"
+                  onSelect={() => handleSelectZoomAction(() => onZoomIn?.())}
+                />
+                <ZoomMenuItem
+                  label="Zoom out"
+                  shortcut="⌘-"
+                  onSelect={() => handleSelectZoomAction(() => onZoomOut?.())}
+                />
+                <div className="my-1 h-px bg-[var(--border-subtle)]" role="separator" />
+                <ZoomMenuItem
+                  label="Zoom to 50%"
+                  active={Math.abs(zoom - 0.5) < 0.015}
+                  onSelect={() => handleSelectZoomAction(() => onSetZoom?.(0.5))}
+                />
+                <ZoomMenuItem
+                  label="Zoom to 100%"
+                  shortcut="⌘0"
+                  active={Math.abs(zoom - 1) < 0.015}
+                  onSelect={() =>
+                    handleSelectZoomAction(() => {
+                      if (onSetZoom) {
+                        onSetZoom(1);
+                      } else {
+                        onResetZoom?.();
+                      }
+                    })
+                  }
+                />
+                <ZoomMenuItem
+                  label="Zoom to 200%"
+                  active={Math.abs(zoom - 2) < 0.015}
+                  onSelect={() => handleSelectZoomAction(() => onSetZoom?.(2))}
+                />
+                <div className="my-1 h-px bg-[var(--border-subtle)]" role="separator" />
+                <ZoomMenuItem
+                  label="Fit to view"
+                  shortcut="⇧1"
+                  onSelect={() =>
+                    handleSelectZoomAction(() => {
+                      if (onFitToView) {
+                        onFitToView();
+                      } else {
+                        onResetZoom?.();
+                      }
+                    })
+                  }
+                />
+              </div>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={onOpenShare}
+            title="Share & publish"
+            className="hidden h-[26px] cursor-pointer items-center rounded-[4px] px-2 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50 sm:flex"
+          >
+            Share
           </button>
 
-          {zoomMenuOpen && (
-            <div
-              role="menu"
-              aria-label="Zoom options"
-              data-studio-context-menu-open="true"
-              className="absolute right-0 top-full z-50 mt-1.5 w-[184px] rounded-[4px] border border-[var(--border-subtle)] bg-[var(--card-bg)] p-1 shadow-[var(--float-shadow)]"
+          <button
+            type="button"
+            onClick={onOpenExport}
+            title="Export code & tokens"
+            aria-label="Export"
+            className="flex h-[26px] cursor-pointer items-center rounded-[4px] bg-[var(--accent)] px-2.5 text-[11px] font-medium text-white transition-colors hover:bg-[var(--accent-hover)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50"
+          >
+            Export
+          </button>
+
+          {(onCycleEditorTheme || onOpenShortcuts) && (
+            <div className="mx-0.5 h-3.5 w-px shrink-0 bg-[var(--border-subtle)]" aria-hidden="true" />
+          )}
+
+          {onCycleEditorTheme && (
+            <RailButton
+              onClick={onCycleEditorTheme}
+              title={`Theme: ${editorThemePreference} (click to cycle)`}
+              active={false}
             >
-              <ZoomMenuItem
-                label="Zoom in"
-                shortcut="⌘+"
-                onSelect={() => handleSelectZoomAction(() => onZoomIn?.())}
-              />
-              <ZoomMenuItem
-                label="Zoom out"
-                shortcut="⌘-"
-                onSelect={() => handleSelectZoomAction(() => onZoomOut?.())}
-              />
-              <div className="my-1 h-px bg-[var(--border-subtle)]" role="separator" />
-              <ZoomMenuItem
-                label="Zoom to 50%"
-                active={Math.abs(zoom - 0.5) < 0.015}
-                onSelect={() => handleSelectZoomAction(() => onSetZoom?.(0.5))}
-              />
-              <ZoomMenuItem
-                label="Zoom to 100%"
-                shortcut="⌘0"
-                active={Math.abs(zoom - 1) < 0.015}
-                onSelect={() =>
-                  handleSelectZoomAction(() => {
-                    if (onSetZoom) {
-                      onSetZoom(1);
-                    } else {
-                      onResetZoom?.();
-                    }
-                  })
-                }
-              />
-              <ZoomMenuItem
-                label="Zoom to 200%"
-                active={Math.abs(zoom - 2) < 0.015}
-                onSelect={() => handleSelectZoomAction(() => onSetZoom?.(2))}
-              />
-              <div className="my-1 h-px bg-[var(--border-subtle)]" role="separator" />
-              <ZoomMenuItem
-                label="Fit to view"
-                shortcut="⇧1"
-                onSelect={() =>
-                  handleSelectZoomAction(() => {
-                    if (onFitToView) {
-                      onFitToView();
-                    } else {
-                      onResetZoom?.();
-                    }
-                  })
-                }
-              />
-            </div>
+              <ThemeIcon size={13.5} strokeWidth={1.35} />
+            </RailButton>
+          )}
+
+          {onOpenShortcuts && (
+            <RailButton
+              onClick={onOpenShortcuts}
+              title="Keyboard shortcuts (?)"
+              active={false}
+            >
+              <span className="font-mono text-[11px] font-medium leading-none" aria-hidden="true">
+                ?
+              </span>
+            </RailButton>
           )}
         </div>
-
-        <button
-          type="button"
-          onClick={onOpenShare}
-          title="Share & publish"
-          className="hidden h-[26px] cursor-pointer items-center gap-1.5 rounded-[4px] px-2 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50 sm:flex"
-        >
-          <Share2 size={12.5} strokeWidth={1.6} />
-          <span>Share</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={onOpenExport}
-          title="Export code & tokens"
-          aria-label="Export"
-          className="flex h-[26px] cursor-pointer items-center gap-1.5 rounded-[4px] bg-[var(--accent)] px-2.5 text-[11px] font-medium text-white transition-colors hover:bg-[var(--accent-hover)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50"
-        >
-          <Download size={12} strokeWidth={1.8} />
-          <span className="hidden md:inline">Export</span>
-        </button>
-
-        <div className="mx-1 h-3.5 w-px shrink-0 bg-[var(--border-subtle)]" aria-hidden="true" />
-
-        {onCycleEditorTheme && (
-          <RailButton
-            onClick={onCycleEditorTheme}
-            title={`Theme: ${editorThemePreference} (click to cycle)`}
-            active={false}
-          >
-            <ThemeIcon size={14} strokeWidth={1.6} />
-          </RailButton>
-        )}
-
-        {onOpenShortcuts && (
-          <RailButton
-            onClick={onOpenShortcuts}
-            title="Keyboard shortcuts (?)"
-            active={false}
-          >
-            <HelpCircle size={14} strokeWidth={1.6} />
-          </RailButton>
-        )}
       </div>
     </header>
   );

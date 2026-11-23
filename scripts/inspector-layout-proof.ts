@@ -15,7 +15,15 @@
  *   (e) the templates popover opens from its button, a thumbnail writes gridTemplate, the C field
  *       writes repeat(N, 1fr), and Escape closes the popover with focus back on the button;
  *   (f) on a component instance, mode, alignment, gap, wrap, space-between and template controls
- *       are disabled, while padding (an allowed override) stays enabled.
+ *       are disabled, while padding (an allowed override) stays enabled;
+ *   (g) review cases: a justifyContent left on a grid is named and cleared (flex-start override on
+ *       mobile); a multi-selection with mixed directions maps the cell per node; a cell keeps
+ *       stretch (explicit or unset); on mobile only changed keys become overrides and a repeat click
+ *       writes nothing; mobile gap 0 survives a JSON round trip and shows its override.
+ *
+ * Keyboard (in (b) and (e)): Tab, Backspace and Delete on a cell or a thumbnail stop before the
+ * canvas handler on window without losing their browser default; the popover focuses its first
+ * thumbnail on open and closes when focus leaves it.
  *
  * Run: npm run proof:inspector-layout
  */
@@ -86,7 +94,12 @@ async function main() {
       artboard("desk", "desktop", [
         { id: "stack", type: "frame", name: "Stack", style: stackStyle(), children: [] },
         { id: "split", type: "frame", name: "Split gap", style: { display: "flex", flexDirection: "row", gap: "16 24" }, children: [] },
-        { id: "grid", type: "frame", name: "Grid", style: { display: "grid", gridTemplate: "repeat(3, 1fr)", justifyContent: "center" }, children: [] },
+        { id: "grid", type: "frame", name: "Grid", style: { display: "grid", gridTemplate: "repeat(3, 1fr)" }, children: [] },
+        { id: "between", type: "frame", name: "Between", style: { display: "flex", flexDirection: "row", justifyContent: "space-between", alignItems: "center" }, children: [] },
+        { id: "rowA", type: "frame", name: "Row A", style: { display: "flex", flexDirection: "row", justifyContent: "center", alignItems: "center" }, children: [] },
+        { id: "colB", type: "frame", name: "Column B", style: { display: "flex", flexDirection: "column", justifyContent: "center", alignItems: "center" }, children: [] },
+        { id: "stretched", type: "frame", name: "Stretched", style: { display: "flex", flexDirection: "column", justifyContent: "center", alignItems: "stretch" }, children: [] },
+        { id: "unsetAlign", type: "frame", name: "Unset align", style: { display: "flex", flexDirection: "row" }, children: [] },
         {
           id: "inst",
           type: "frame",
@@ -95,12 +108,15 @@ async function main() {
           componentRef: { masterId: "master-1", masterVersion: 1, overrides: {} },
         },
       ]),
-      artboard("mob", "mobile", [{ id: "stack", type: "frame", name: "Stack", style: stackStyle(), children: [] }]),
+      artboard("mob", "mobile", [
+        { id: "stack", type: "frame", name: "Stack", style: stackStyle(), children: [] },
+        { id: "mgrid", type: "frame", name: "Grid", style: { display: "grid", justifyContent: "space-between" }, children: [] },
+      ]),
     ],
   };
 
   let current: CanvasReducerState = createInitialReducerState(initial);
-  let target = { itemId: "desk", nodeId: "stack" };
+  let target = { itemId: "desk", nodeIds: ["stack"] };
   let rerender: () => void = () => {};
 
   function Harness() {
@@ -112,15 +128,15 @@ async function main() {
     const [, force] = React.useState(0);
     rerender = () => force((n) => n + 1);
     const item = state.items.find((i) => i.id === target.itemId) as ArtboardItem;
-    const node = findDesignNodeById(item.pageTree as DesignNode, target.nodeId)!;
+    const nodes = target.nodeIds.map((id) => findDesignNodeById(item.pageTree as DesignNode, id)!);
     const value = { state, dispatch, canUndo: false, canRedo: false, agentPresence: null };
     return React.createElement(
       CanvasContext.Provider,
       { value },
       React.createElement(DesignNodeInspector, {
-        key: `${target.itemId}/${target.nodeId}`,
+        key: `${target.itemId}/${target.nodeIds.join(",")}`,
         artboard: item,
-        nodes: [node],
+        nodes,
         documentColors: [],
       }),
     );
@@ -131,8 +147,8 @@ async function main() {
   const root = createRoot(container as unknown as globalThis.HTMLElement);
   await act(async () => root.render(React.createElement(Harness)));
 
-  const show = async (itemId: string, nodeId: string) => {
-    target = { itemId, nodeId };
+  const show = async (itemId: string, nodeId: string | string[]) => {
+    target = { itemId, nodeIds: Array.isArray(nodeId) ? nodeId : [nodeId] };
     await act(async () => rerender());
   };
   const nodeOf = (itemId: string, nodeId: string) => {
@@ -164,6 +180,7 @@ async function main() {
   const pressed = () => cells().map((c) => c.getAttribute("aria-pressed") === "true");
 
   type Handler = "onChange" | "onClick" | "onKeyDown" | "onBlur";
+  const inside = (el: FakeElement) => first(el, (e) => e.tagName === "BUTTON")!;
   const fire = async (el: FakeElement, handler: Handler, extra: Record<string, unknown> = {}) => {
     const t = { value: (extra.value as string) ?? "", checked: false };
     await act(async () => {
@@ -225,11 +242,21 @@ async function main() {
   let arrowStopped = false;
   await fire(grid, "onKeyDown", { key: "ArrowRight", stopPropagation: () => (arrowStopped = true) });
   assert.ok(arrowStopped, "arrow keys stop at the grid (the canvas handler would nudge the node)");
-  assert.equal(document.activeElement, cells()[7], "ArrowRight moves focus to the next cell");
+  assert.ok(document.activeElement === cells()[7], "ArrowRight moves focus to the next cell");
   await fire(grid, "onKeyDown", { key: "ArrowUp" });
-  assert.equal(document.activeElement, cells()[4], "ArrowUp moves focus to the cell above");
+  assert.ok(document.activeElement === cells()[4], "ArrowUp moves focus to the cell above");
   assert.equal(nodeOf("desk", "stack").style.justifyContent, "flex-start", "arrow keys do not write");
   assert.equal(reactProps(cells()[4]).tabIndex, 0, "the focused cell is the tab stop");
+  // Tab leaves the grid with the browser's default and never reaches the canvas handler, which
+  // would walk the canvas selection; Backspace/Delete would delete the node.
+  for (const key of ["Tab", "Backspace", "Delete"]) {
+    let stopped = false;
+    let prevented = false;
+    await fire(grid, "onKeyDown", { key, stopPropagation: () => (stopped = true), preventDefault: () => (prevented = true) });
+    assert.ok(stopped, `${key} on a cell stops at the grid`);
+    assert.ok(!prevented, `${key} on a cell keeps its browser default (Tab moves focus out)`);
+  }
+  assert.equal(nodeOf("desk", "stack").style.justifyContent, "flex-start", "Tab/Backspace/Delete do not write");
   // Toggles.
   await click(button("Space between"));
   assert.equal(nodeOf("desk", "stack").style.justifyContent, "space-between", "Space between writes space-between");
@@ -274,7 +301,7 @@ async function main() {
   assert.ok(first(layout(), (e) => e.getAttribute("aria-label") === "Space between") === null, "no space-between on a grid");
   await click(cells()[5]); // middle row, right column
   assert.equal(nodeOf("desk", "grid").style.alignItems, "center", "grid cell writes alignItems from its row");
-  assert.equal(nodeOf("desk", "grid").style.justifyContent, "center", "grid cell leaves justifyContent as it was");
+  assert.equal(nodeOf("desk", "grid").style.justifyContent, undefined, "grid cell never writes justifyContent");
   assert.deepEqual(pressed(), [false, false, false, true, true, true, false, false, false], "grid lights the whole row");
   results.push(
     "(b) alignment: cells write justify/align by direction with history first; arrows move focus only; space-between, stretch " +
@@ -325,7 +352,29 @@ async function main() {
   await fire(templatesButton().parentNode as FakeElement, "onKeyDown", { key: "Escape", stopPropagation: () => (escStopped = true) });
   assert.ok(first(layout(), byAttr("data-grid-templates")) === null, "Escape closes the popover");
   assert.ok(escStopped, "Escape stops at the popover (the canvas handler would deselect the node)");
-  assert.equal(document.activeElement, templatesButton(), "focus returns to the Templates button");
+  assert.ok(document.activeElement === templatesButton(), "focus returns to the Templates button");
+  // Opening focuses the first thumbnail; Tab, Backspace and Delete stay away from the canvas
+  // handler; focus leaving the popover closes it.
+  await click(templatesButton());
+  const panel2 = first(layout(), byAttr("data-grid-templates"))!;
+  assert.ok(document.activeElement === first(panel2, (e) => e.tagName === "BUTTON"), "opening focuses the first thumbnail");
+  for (const key of ["Tab", "Backspace", "Delete"]) {
+    let stopped = false;
+    let prevented = false;
+    await fire(templatesButton().parentNode as FakeElement, "onKeyDown", {
+      key,
+      stopPropagation: () => (stopped = true),
+      preventDefault: () => (prevented = true),
+    });
+    assert.ok(stopped, `${key} on a thumbnail does not reach the canvas handler (it would ${key === "Tab" ? "walk" : "delete"} the selection)`);
+    assert.ok(!prevented, `${key} keeps its browser default`);
+  }
+  assert.ok(first(layout(), byAttr("data-grid-templates")), "Tab/Backspace/Delete leave the popover open");
+  const wrapper = templatesButton().parentNode as FakeElement;
+  await fire(wrapper, "onBlur", { relatedTarget: inside(panel2), currentTarget: wrapper });
+  assert.ok(first(layout(), byAttr("data-grid-templates")), "focus moving inside the popover keeps it open");
+  await fire(wrapper, "onBlur", { relatedTarget: null, currentTarget: wrapper });
+  assert.ok(first(layout(), byAttr("data-grid-templates")) === null, "focus leaving the popover closes it");
   assert.equal(String(reactProps(input("Grid columns")).value), "2fr 1fr", "C shows a custom template as written");
   await type(input("Grid columns"), "4");
   await fire(input("Grid columns"), "onBlur");
@@ -349,9 +398,82 @@ async function main() {
   assert.ok(padLabels.length > 0 && padLabels.every((l) => field(l).getAttribute("data-disabled") !== "true"), "instance: padding stays enabled");
   results.push("(f) instance: mode, alignment cells, space-between, stretch, wrap, gap and grow/shrink are disabled with the master title; padding stays enabled");
 
+
+  // ── (g) review cases ───────────────────────────────────────────────────────
+  // Grid with a justifyContent left from a stack: named, and clearable.
+  await show("desk", "between");
+  await click(button("Grid"));
+  assert.equal(nodeOf("desk", "between").style.justifyContent, "space-between", "switching to grid keeps justifyContent");
+  const note = () => first(layout(), byAttr("data-align-note"));
+  assert.match(note()?.textContent ?? "", /space-between/, "the grid names the leftover justifyContent");
+  await click(first(layout(), byAttr("data-clear-grid-justify"))!);
+  assert.equal(nodeOf("desk", "between").style.justifyContent, undefined, "Clear removes it on desktop");
+  assert.ok(first(layout(), byAttr("data-clear-grid-justify")) === null, "nothing left to clear");
+  // On mobile, clearing a base value writes flex-start into the override (undefined would not save).
+  await show("mob", "mgrid");
+  assert.match(note()?.textContent ?? "", /space-between/, "mobile grid names the base justifyContent");
+  await click(first(layout(), byAttr("data-clear-grid-justify"))!);
+  assert.equal(nodeOf("mob", "mgrid").responsiveOverrides?.mobile?.justifyContent, "flex-start", "mobile clear writes flex-start into the override");
+  assert.equal(nodeOf("mob", "mgrid").style.justifyContent, "space-between", "mobile clear leaves the base");
+  assert.ok(first(layout(), byAttr("data-clear-grid-justify")) === null, "mobile: nothing left to clear");
+  results.push("(g1) grid: a leftover justifyContent is named and cleared (undefined on desktop, flex-start override on mobile)");
+
+  // Multi-select with mixed directions maps per node.
+  await show("desk", ["rowA", "colB"]);
+  before = current.history.entries.length;
+  await click(cells()[2]); // top right on screen
+  assert.deepEqual(
+    [nodeOf("desk", "rowA").style.justifyContent, nodeOf("desk", "rowA").style.alignItems],
+    ["flex-end", "flex-start"],
+    "row node: top-right is justify end, align start",
+  );
+  assert.deepEqual(
+    [nodeOf("desk", "colB").style.justifyContent, nodeOf("desk", "colB").style.alignItems],
+    ["flex-start", "flex-end"],
+    "column node: top-right is justify start, align end (not mirrored from the row node)",
+  );
+  assert.equal(current.history.entries.length, before + 1, "one history entry for the multi-select click");
+  results.push("(g2) multi-select with mixed directions: each node gets its own mapping of the clicked cell, one history entry");
+
+  // A cell keeps stretch: explicit and unset alignItems.
+  await show("desk", "stretched");
+  await click(cells()[6]); // bottom left, column stack
+  assert.deepEqual(
+    [nodeOf("desk", "stretched").style.justifyContent, nodeOf("desk", "stretched").style.alignItems],
+    ["flex-end", "stretch"],
+    "explicit stretch: a cell writes only justifyContent",
+  );
+  await show("desk", "unsetAlign");
+  await click(cells()[4]);
+  assert.equal(nodeOf("desk", "unsetAlign").style.justifyContent, "center", "unset align: a cell writes justifyContent");
+  assert.ok(!("alignItems" in nodeOf("desk", "unsetAlign").style), "unset align: a cell does not write alignItems");
+  results.push("(g3) stretch (explicit or unset) survives a cell click; only justifyContent is written");
+
+  // Mobile: only the changed axis becomes an override; an unchanged click writes nothing.
+  await show("mob", "stack");
+  await click(cells()[5]); // column stack, row 1 (justify center = base), column 2
+  const mobOv = () => nodeOf("mob", "stack").responsiveOverrides?.mobile ?? {};
+  assert.equal(mobOv().alignItems, "flex-end", "mobile cross-axis change writes alignItems");
+  assert.ok(!("justifyContent" in mobOv()), "mobile cross-axis change does not write justifyContent into the override");
+  before = current.history.entries.length;
+  await click(cells()[5]);
+  assert.equal(current.history.entries.length, before, "clicking the lit cell again pushes no history");
+  await click(button("Horizontal stack"));
+  assert.equal(mobOv().flexDirection, "row", "mobile mode writes flexDirection");
+  assert.ok(!("display" in mobOv()), "mobile mode does not copy an unchanged display into the override");
+  // Gap 0 on mobile is a real override and survives a save.
+  await type(input("Column gap"), "0");
+  await type(input("Row gap"), "0");
+  assert.equal(mobOv().gap, 0, "mobile gap 0 writes 0");
+  const saved = JSON.parse(JSON.stringify(current.items)) as ArtboardItem[];
+  const savedMob = findDesignNodeById(saved.find((i) => i.id === "mob")!.pageTree as DesignNode, "stack")!;
+  assert.equal(savedMob.responsiveOverrides?.mobile?.gap, 0, "mobile gap 0 survives a JSON round trip");
+  assert.ok(first(field("Column gap"), byAttr("data-override-reset")), "mobile gap 0 shows the override marker");
+  results.push("(g4) mobile: a cross-axis click writes only alignItems, a repeat click writes nothing, mode writes only flexDirection, gap 0 saves and shows its override");
+
   await act(async () => root.unmount());
   for (const line of results) console.log(line);
-  console.log("inspector-layout proof: 6/6 checks passed");
+  console.log("inspector-layout proof: 10/10 checks passed");
 }
 
 main().then(

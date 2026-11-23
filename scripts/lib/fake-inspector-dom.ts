@@ -141,6 +141,21 @@ class FakeElement extends FakeNode {
   set className(value: string) {
     this.setAttribute("class", value);
   }
+  /** Tag-name selectors only ("button"), enough for components that focus their first control. */
+  querySelector(selector: string): FakeElement | null {
+    const tag = selector.toUpperCase();
+    const find = (n: FakeNode): FakeElement | null => {
+      for (const c of n.childNodes) {
+        if (c instanceof FakeElement) {
+          if (c.tagName === tag) return c;
+          const hit = find(c);
+          if (hit) return hit;
+        }
+      }
+      return null;
+    };
+    return find(this);
+  }
   focus() {
     this.ownerDocument.activeElement = this;
   }

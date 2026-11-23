@@ -28,7 +28,6 @@
 import assert from "node:assert/strict";
 import {
   type FakeElement,
-  type FakeNode,
   MEASURED,
   MEASURED_MOBILE,
   all,

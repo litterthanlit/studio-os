@@ -2,7 +2,10 @@
 
 /**
  * Compact inspector sections: flat stacked rows with divider lines.
- * Title is 12px medium; optional header actions sit before the collapse chevron.
+ *
+ * Header row: a disclosure button (12px medium title + chevron, aria-expanded) and, beside it,
+ * optional action buttons. The actions are siblings of the disclosure button, not nested in it,
+ * so each is its own tab stop with its own accessible name.
  */
 
 import * as React from "react";
@@ -18,49 +21,49 @@ export function InspectorDrawerSection({
 }: {
   title: string;
   defaultOpen?: boolean;
-  /** Header buttons (e.g. a `+` that reveals more fields). Clicks do not toggle the section. */
+  /** Header buttons (e.g. a `+` that reveals more fields). */
   actions?: React.ReactNode;
   children: React.ReactNode;
   className?: string;
 }) {
   const [open, setOpen] = React.useState(defaultOpen);
+  const bodyId = React.useId();
 
   return (
-    <details
+    <section
       data-inspector-section={title}
+      aria-label={title}
       className={cn(
         "overflow-hidden border-b border-[var(--inspector-border)] bg-[var(--inspector-bg)]",
         className
       )}
-      open={open}
-      onToggle={(e) => setOpen(e.currentTarget.open)}
     >
-      <summary
-        className={cn(
-          "group/section list-none cursor-pointer flex items-center justify-between gap-2 select-none [&::-webkit-details-marker]:hidden",
-          "min-h-9 px-4 py-1.5",
-        )}
-      >
-        <h3 className="text-[12px] font-medium tracking-normal text-[var(--text-primary)]">
-          {title}
-        </h3>
-        <span className="flex shrink-0 items-center gap-0.5">
-          {/* Action buttons call preventDefault so a click does not toggle the section. */}
-          {actions != null && <span className="flex items-center gap-0.5">{actions}</span>}
-          <span
-            className={cn(
-              "flex h-6 w-4 items-center justify-center text-[var(--text-muted)] transition-transform group-hover/section:text-[var(--text-primary)]",
-              !open && "-rotate-90"
-            )}
-            aria-hidden
+      <div className="flex min-h-9 items-center gap-0.5 pl-4 pr-3">
+        <h3 className="flex min-w-0 flex-1">
+          <button
+            type="button"
+            aria-expanded={open}
+            aria-controls={bodyId}
+            onClick={() => setOpen((v) => !v)}
+            className="flex min-h-9 min-w-0 flex-1 cursor-pointer items-center rounded-[2px] text-left text-[12px] font-medium tracking-normal text-[var(--text-primary)] outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-light)]"
           >
-            <IconChevronDown size={12} />
-          </span>
-        </span>
-      </summary>
-      <div className="bg-[var(--inspector-bg)]">
+            {title}
+          </button>
+        </h3>
+        {actions != null && <div className="flex items-center gap-0.5">{actions}</div>}
+        <button
+          type="button"
+          tabIndex={-1}
+          aria-hidden
+          onClick={() => setOpen((v) => !v)}
+          className="flex h-6 w-4 cursor-pointer items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+        >
+          <IconChevronDown size={12} className={cn("transition-transform", !open && "-rotate-90")} />
+        </button>
+      </div>
+      <div id={bodyId} hidden={!open} className="bg-[var(--inspector-bg)]">
         {children}
       </div>
-    </details>
+    </section>
   );
 }

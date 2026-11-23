@@ -63,9 +63,11 @@ function Leading({
   label,
   showReset,
   onReset,
+  disabled,
 }: {
   leading: React.ReactNode;
   label: string;
+  disabled?: boolean;
   showReset: boolean;
   onReset?: () => void;
 }) {
@@ -98,7 +100,7 @@ function Leading({
   return (
     <span
       data-field-leading
-      title={label}
+      title={disabled ? undefined : label}
       aria-hidden
       className="flex h-[18px] w-[14px] shrink-0 items-center justify-center text-[var(--text-muted)]"
     >
@@ -155,7 +157,7 @@ export function InspectorGlyphField({
       className={cn(
         "flex h-[26px] min-w-0 items-center gap-1.5 rounded-[2px] border border-transparent bg-[var(--inspector-control-bg)] pl-[6px] pr-[6px] transition-colors",
         "hover:border-[var(--inspector-control-border)] focus-within:border-[var(--accent-light)] focus-within:ring-2 focus-within:ring-[var(--accent-light)]/40 focus-within:hover:border-[var(--accent-light)]",
-        disabled && "pointer-events-none opacity-50",
+        disabled && "cursor-not-allowed opacity-50 hover:border-transparent",
         className
       )}
     >
@@ -165,6 +167,7 @@ export function InspectorGlyphField({
           label={label}
           showReset={Boolean(hasOverride && !disabled)}
           onReset={onResetOverride}
+          disabled={disabled}
         />
       )}
       {children}
@@ -354,7 +357,7 @@ export function InspectorIconSegmented<T extends string = string>({
       title={disabled ? FORBIDDEN_FIELD_TITLE : undefined}
       className={cn(
         "relative grid h-[26px] auto-cols-fr grid-flow-col gap-[2px] rounded-[4px] bg-[var(--inspector-control-bg)] p-[2px]",
-        disabled && "pointer-events-none opacity-50",
+        disabled && "cursor-not-allowed opacity-50",
         className
       )}
     >
@@ -370,7 +373,7 @@ export function InspectorIconSegmented<T extends string = string>({
             disabled={disabled}
             onClick={() => onChange(opt.value)}
             className={cn(
-              "flex h-[22px] min-w-0 cursor-pointer items-center justify-center rounded-[2px] transition-colors",
+              "flex h-[22px] min-w-0 cursor-pointer items-center justify-center rounded-[2px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-light)] disabled:cursor-not-allowed",
               active
                 ? "bg-[var(--seg-active-bg)] text-[var(--text-primary)] shadow-[var(--shadow-xs)]"
                 : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
@@ -381,17 +384,20 @@ export function InspectorIconSegmented<T extends string = string>({
         );
       })}
       {hasOverride && !disabled && (
+        // 16px hit area around the 5px dot, centred on the control's top-left corner.
         <button
           type="button"
           data-override-reset
           title={OVERRIDE_TITLE}
           aria-label={`Reset ${ariaLabel} override`}
-          className="absolute -left-[3px] top-[3px] h-[5px] w-[5px] cursor-pointer rounded-full bg-[var(--accent)]"
+          className="absolute -left-[8px] -top-[5px] flex h-4 w-4 cursor-pointer items-center justify-center rounded-[2px] outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-light)]"
           onClick={(e) => {
             e.stopPropagation();
             onResetOverride?.();
           }}
-        />
+        >
+          <span className="h-[5px] w-[5px] rounded-full bg-[var(--accent)]" aria-hidden />
+        </button>
       )}
     </div>
   );
@@ -403,6 +409,7 @@ export function InspectorIconButton({
   pressed,
   onClick,
   disabled,
+  disabledReason,
   children,
   className,
 }: {
@@ -410,6 +417,8 @@ export function InspectorIconButton({
   pressed?: boolean;
   onClick: () => void;
   disabled?: boolean;
+  /** Tooltip while disabled; defaults to "Controlled by master component". */
+  disabledReason?: string;
   children: React.ReactNode;
   className?: string;
 }) {
@@ -417,7 +426,7 @@ export function InspectorIconButton({
     <button
       type="button"
       aria-label={label}
-      title={disabled ? FORBIDDEN_FIELD_TITLE : label}
+      title={disabled ? disabledReason ?? FORBIDDEN_FIELD_TITLE : label}
       aria-pressed={pressed}
       disabled={disabled}
       onClick={(e) => {
@@ -426,7 +435,7 @@ export function InspectorIconButton({
         onClick();
       }}
       className={cn(
-        "flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-[4px] transition-colors disabled:cursor-not-allowed disabled:opacity-50",
+        "flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-[4px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-light)] disabled:cursor-not-allowed disabled:opacity-50",
         pressed
           ? "bg-[var(--accent-subtle)] text-[var(--accent-text)]"
           : "text-[var(--text-secondary)] hover:bg-[var(--inspector-surface-hover)] hover:text-[var(--text-primary)]",

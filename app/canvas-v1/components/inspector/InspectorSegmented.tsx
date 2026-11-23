@@ -33,6 +33,8 @@ type InspectorSegmentedProps = {
   onChange: (value: string) => void;
   className?: string;
   mixed?: boolean;
+  /** Disables every segment (not focusable, not clickable). */
+  disabled?: boolean;
 };
 
 export function InspectorSegmented({
@@ -41,6 +43,7 @@ export function InspectorSegmented({
   onChange,
   className,
   mixed,
+  disabled,
 }: InspectorSegmentedProps) {
   return (
     <div className={cn("flex w-full", trackCls, className)}>
@@ -50,8 +53,10 @@ export function InspectorSegmented({
           <button
             key={opt.value}
             type="button"
+            disabled={disabled}
+            aria-pressed={isSelected}
             className={cn(
-              "flex-1 h-[20px] min-h-0 rounded-[2px] px-1.5 text-[11px] font-medium text-center transition-colors duration-100 flex items-center justify-center cursor-pointer",
+              "flex-1 h-[20px] min-h-0 rounded-[2px] px-1.5 text-[11px] font-medium text-center transition-colors duration-100 flex items-center justify-center cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-light)] disabled:cursor-not-allowed",
               isSelected
                 ? opt.icon
                   ? pillSelectedIconCls

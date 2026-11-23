@@ -1,15 +1,15 @@
 "use client";
 
 import React from "react";
-import { useCanvas } from "@/lib/canvas/canvas-context";
+import { useCanvasDispatch, useCanvasSelector } from "@/lib/canvas/canvas-store";
 
 type VariantCarouselProps = {
   itemId: string;
 };
 
 export function VariantCarousel({ itemId }: VariantCarouselProps) {
-  const { state, dispatch } = useCanvas();
-  const { variantPreview } = state;
+  const dispatch = useCanvasDispatch();
+  const variantPreview = useCanvasSelector((s) => s.variantPreview);
 
   if (!variantPreview || variantPreview.itemId !== itemId) return null;
 

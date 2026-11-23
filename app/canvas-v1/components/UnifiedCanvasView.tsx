@@ -45,7 +45,7 @@ import { IconSparkDiamond } from "./EditorIcons";
 import { findNodeById, isDesignNodeTree, type PageNode } from "@/lib/canvas/compose";
 import { exitAnyActiveTextEditing } from "./ComposeDocumentView";
 import { useReferenceExtractor } from "../hooks/useReferenceExtractor";
-import { useCanvasKeyboard, type ClipboardEntry } from "../hooks/useCanvasKeyboard";
+import { isModalDialogOpen, useCanvasKeyboard, type ClipboardEntry } from "../hooks/useCanvasKeyboard";
 import { AnimatePresence } from "framer-motion";
 import { Plug, X } from "lucide-react";
 import { SectionLibraryPanel } from "./SectionLibraryPanel";
@@ -1078,6 +1078,8 @@ export function UnifiedCanvasView({
     const handlePaste = async (e: ClipboardEvent) => {
       const tag = (e.target as HTMLElement)?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || (e.target as HTMLElement)?.isContentEditable) return;
+      // Never paste nodes or references onto the canvas behind a modal dialog.
+      if (isModalDialogOpen(document)) return;
 
       const textPlain = e.clipboardData?.getData("text/plain") ?? "";
       const parsedNodes = parseDesignNodesFromClipboard(textPlain);

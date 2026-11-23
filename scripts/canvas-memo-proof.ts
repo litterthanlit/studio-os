@@ -7,20 +7,24 @@
  * tick. Items now read slices through lib/canvas/canvas-store.tsx (useCanvasSelector) and
  * re-render only when a slice they use changes.
  *
- * Renders the real CanvasNote, CanvasArrow and CanvasCode with react-dom/client on a minimal
- * in-memory DOM, under CanvasStoreProvider fed by the real canvasReducer. The parent re-renders
- * on every dispatch, as UnifiedCanvasView does. A counter wrapped around each memo's inner
+ * Renders the real CanvasNote, CanvasArrow, CanvasCode and CanvasArtboard (V6 tree) with
+ * react-dom/client on a minimal in-memory DOM, under CanvasStoreProvider fed by the real
+ * canvasReducer. The parent re-renders on every dispatch, as UnifiedCanvasView does, and like it
+ * provides CanvasAssetUploadContext from the real useCanvasAssetUpload hook: a provider value
+ * rebuilt on each shell render re-renders every consumer, memo or not. A counter wrapped around each memo's inner
  * function counts real renders (a React.memo bail-out never calls it).
  * A control component that reads the whole state through a context (the old useCanvas shape)
  * must re-render on pan, which shows the counter would catch the old defect.
  *
- * Not covered here: CanvasArtboard, CanvasFrame, CanvasText and CanvasReference (their
- * renderers need a real browser DOM). They use the same hooks; see the source checks below.
+ * Not mounted here: CanvasFrame, CanvasText and CanvasReference. They use the same hooks; see
+ * the source checks below.
  *
  * Run: npm run proof:canvas-memo
  */
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -70,6 +74,19 @@ class FakeNode {
   }
   addEventListener() {}
   removeEventListener() {}
+  remove() {
+    this.parentNode?.removeChild(this);
+  }
+  querySelector() {
+    return null;
+  }
+  querySelectorAll() {
+    return [];
+  }
+  contains(other: FakeNode | null): boolean {
+    for (let node = other; node; node = node.parentNode) if (node === this) return true;
+    return false;
+  }
   get textContent(): string {
     return this.childNodes.map((child) => child.textContent).join("");
   }
@@ -133,12 +150,18 @@ class FakeDocument extends FakeNode {
   activeElement: FakeElement | null = null;
   defaultView: unknown = null;
   documentElement: FakeElement;
+  head: FakeElement;
   body: FakeElement;
   constructor() {
     super(9, "#document", null);
     this.documentElement = new FakeElement("html", this);
+    this.head = new FakeElement("head", this);
     this.body = new FakeElement("body", this);
+    this.documentElement.appendChild(this.head);
     this.documentElement.appendChild(this.body);
+  }
+  getElementById() {
+    return null;
   }
   createElement(tag: string) {
     return new FakeElement(tag, this);
@@ -153,7 +176,18 @@ class FakeDocument extends FakeNode {
 
 const document = new FakeDocument();
 class HTMLIFrameElement {}
-const fakeWindow = { document, HTMLIFrameElement, event: undefined, addEventListener() {}, removeEventListener() {} };
+const fakeWindow = {
+  document,
+  HTMLIFrameElement,
+  event: undefined,
+  addEventListener() {},
+  removeEventListener() {},
+  setTimeout,
+  clearTimeout,
+  requestAnimationFrame: (callback: (time: number) => void) => setTimeout(() => callback(Date.now()), 0),
+  cancelAnimationFrame: (handle: ReturnType<typeof setTimeout>) => clearTimeout(handle),
+  getComputedStyle: () => ({ getPropertyValue: () => "" }),
+};
 document.defaultView = fakeWindow;
 Object.assign(globalThis, { window: fakeWindow, document, IS_REACT_ACT_ENVIRONMENT: true });
 
@@ -178,19 +212,47 @@ async function main() {
   type UnifiedCanvasState = import("../lib/canvas/unified-canvas-state").UnifiedCanvasState;
   type NoteItem = import("../lib/canvas/unified-canvas-state").NoteItem;
   type ArrowItem = import("../lib/canvas/unified-canvas-state").ArrowItem;
-  const { CanvasStoreProvider, useCanvasStateGetter } = await import("../lib/canvas/canvas-store");
+  const { CanvasStoreProvider, useCanvasSelector, useCanvasStateGetter } = await import("../lib/canvas/canvas-store");
   const { CanvasNote } = await import("../app/canvas-v1/components/CanvasNote");
   const { CanvasArrow } = await import("../app/canvas-v1/components/CanvasArrow");
   const { CanvasCode } = await import("../app/canvas-v1/components/CanvasCode");
+  const { CanvasArtboard } = await import("../app/canvas-v1/components/CanvasArtboard");
+  const { CanvasAssetUploadContext, useCanvasAssetUpload, useCanvasImageUploader } = await import(
+    "../lib/canvas/use-canvas-asset-upload"
+  );
+  // The CommonJS instance, the one lib/ resolves under tsx (an ESM import would get a second
+  // copy with its own ConvexContext).
+  const { ConvexProvider } = createRequire(import.meta.url)("convex/react") as typeof import("convex/react");
+  type ArtboardItem = import("../lib/canvas/unified-canvas-state").ArtboardItem;
+  type CanvasImageUploader = import("../lib/canvas/use-canvas-asset-upload").CanvasImageUploader;
   const { act } = React;
 
   const base = { y: 0, width: 160, height: 120, zIndex: 1, locked: false };
   const note = (id: string, x: number): NoteItem => ({ ...base, id, kind: "note", x, text: id, color: "#FFF7D6" });
   const arrow: ArrowItem = { ...base, id: "arrow-1", kind: "arrow", x: 600, color: "#1A1A1A" };
   const code = createCodeItem({ id: "code-1", x: 800, content: "const a = 1;" });
+  const artboardItem: ArtboardItem = {
+    ...base,
+    id: "artboard-1",
+    kind: "artboard",
+    x: 1200,
+    width: 1440,
+    height: 900,
+    siteId: "site-1",
+    breakpoint: "desktop",
+    name: "Home",
+    pageTree: {
+      id: "root",
+      type: "frame",
+      name: "Page",
+      style: { width: "fill" },
+      children: [{ id: "hero-text", type: "text", name: "Hero", content: { text: "Hello" }, style: {} }],
+    },
+  };
   const initial: UnifiedCanvasState = {
     ...createEmptyCanvas(),
-    items: [note("note-1", 0), note("note-2", 200), note("note-3", 400), arrow, code],
+    viewport: { pan: { x: 0, y: 0 }, zoom: 1 },
+    items: [note("note-1", 0), note("note-2", 200), note("note-3", 400), arrow, code, artboardItem],
   };
   const ids = initial.items.map((item) => item.id);
 
@@ -199,7 +261,7 @@ async function main() {
   // Count calls of each memoized component's inner function: that is a real re-render, while a
   // bail-out by React.memo never calls it. (React.Profiler would also fire on bail-outs.)
   type MemoObject = { type: (props: { item: { id: string } }) => React.ReactNode };
-  for (const component of [CanvasNote, CanvasArrow, CanvasCode] as unknown as MemoObject[]) {
+  for (const component of [CanvasNote, CanvasArrow, CanvasCode, CanvasArtboard] as unknown as MemoObject[]) {
     const inner = component.type;
     assert.equal(typeof inner, "function", "item component is a React.memo object");
     component.type = (props) => {
@@ -231,6 +293,42 @@ async function main() {
   }
   const MemoGetterProbe = React.memo(GetterProbe);
 
+  // Not memoized: renders in every pass. Its layout effect must see, through the getter, the
+  // state it was rendered with (the store commits before any layout effect runs).
+  const layoutMismatches: string[] = [];
+  function LayoutEffectProbe() {
+    const pan = useCanvasSelector((s) => s.viewport.pan);
+    const getState = useCanvasStateGetter();
+    React.useLayoutEffect(() => {
+      if (getState().viewport.pan !== pan) layoutMismatches.push(JSON.stringify(pan));
+    });
+    return null;
+  }
+
+  // Suspends while `suspended` is set and the gate is pending: used to make React discard a render.
+  let gate: Promise<void> = Promise.resolve();
+  function Suspender({ suspended }: { suspended: boolean }) {
+    if (suspended) React.use(gate);
+    return null;
+  }
+  let setSuspendedRef: (value: boolean) => void = () => {
+    throw new Error("not mounted");
+  };
+  const renderedPans: number[] = [];
+
+  // Every value the editor shell puts on CanvasAssetUploadContext, in render order. The shell
+  // (UnifiedCanvasView) calls the real useCanvasAssetUpload on each of its renders, like Harness.
+  const uploaderValues: CanvasImageUploader[] = [];
+  function UploaderProbe() {
+    useCanvasImageUploader();
+    bump("uploader-probe");
+    return null;
+  }
+  const MemoUploaderProbe = React.memo(UploaderProbe);
+  // ConvexProvider only puts the client on context. Signed out (no NEXT_PUBLIC_CONVEX_URL) the
+  // hook skips its query and never calls the mutations, so a stub client is enough.
+  const convexStub = {} as unknown as import("convex/react").ConvexReactClient;
+
   const onPointerDown = () => {};
   function Harness() {
     const [reducerState, dispatch] = React.useReducer(
@@ -239,13 +337,21 @@ async function main() {
       createInitialReducerState,
     );
     dispatchRef = dispatch;
+    const [suspended, setSuspended] = React.useState(false);
+    setSuspendedRef = setSuspended;
+    const imageUploader = useCanvasAssetUpload("canvas-memo-proof");
+    uploaderValues.push(imageUploader);
     // CanvasProvider strips `history`; the items under test never read it.
     const state: UnifiedCanvasState = reducerState;
+    renderedPans.push(state.viewport.pan.x);
     const children = React.createElement(
       FullStateContext.Provider,
       { value: state },
       React.createElement(MemoControl),
       React.createElement(MemoGetterProbe),
+      React.createElement(MemoUploaderProbe),
+      React.createElement(LayoutEffectProbe),
+      React.createElement(React.Suspense, { fallback: null }, React.createElement(Suspender, { suspended })),
       ...state.items.map((item) => {
         const props = { key: item.id, isDragging: false, onPointerDown };
         return item.kind === "note"
@@ -254,18 +360,30 @@ async function main() {
             ? React.createElement(CanvasArrow, { ...props, item })
             : item.kind === "code"
               ? React.createElement(CanvasCode, { ...props, item })
-              : null;
+              : item.kind === "artboard"
+                ? React.createElement(CanvasArtboard, { ...props, item, tokens: null })
+                : null;
       }),
     );
-    return React.createElement(CanvasStoreProvider, { state, dispatch }, children);
+    return React.createElement(
+      CanvasAssetUploadContext.Provider,
+      { value: imageUploader },
+      React.createElement(CanvasStoreProvider, { state, dispatch }, children),
+    );
   }
 
   const container = document.createElement("div");
   document.body.appendChild(container);
   const reactRoot = createRoot(container as unknown as HTMLElement);
   await act(async () => {
-    reactRoot.render(React.createElement(Harness));
+    reactRoot.render(React.createElement(ConvexProvider, { client: convexStub }, React.createElement(Harness)));
   });
+  const sameUploader = (label: string) =>
+    assert.ok(
+      uploaderValues.every((value) => value === uploaderValues[0]),
+      `${label}: useCanvasAssetUpload must return the same object across renders with the same inputs (got ${new Set(uploaderValues).size} distinct)`,
+    );
+  sameUploader("mount");
   for (const id of ids) assert.equal(count(id), 1, `${id} mounts once`);
 
   const send = async (...actions: CanvasAction[]) => {
@@ -286,12 +404,19 @@ async function main() {
     await send({ type: "SET_VIEWPORT", pan: { x: tick * 40, y: tick * -25 }, zoom: 1 });
     expectOnly(`pan tick ${tick}`, []);
     assert.ok(count("control") >= 1, "control: a full-state context consumer re-renders on pan");
+    // The shell re-rendered, so it called useCanvasAssetUpload again. Same inputs must give the
+    // same object, or every artboard (a CanvasAssetUploadContext consumer) re-renders on pan.
+    assert.equal(count("uploader-probe"), 0, `pan tick ${tick}: CanvasAssetUploadContext consumers must not re-render`);
   }
+  assert.ok(uploaderValues.length >= 4, "the shell re-rendered on each pan tick");
+  sameUploader("pan");
   assert.deepEqual(getterRef().viewport.pan, { x: 120, y: -75 }, "getter reads the latest state");
 
-  // 2. Zoom: note, arrow and code render nothing zoom-dependent.
+  // 2. Zoom: note, arrow and code render nothing zoom-dependent. The artboard passes zoom to
+  // the V6 renderer (counter-scaled chrome), so it re-renders, once.
   await send({ type: "SET_VIEWPORT", pan: { x: 120, y: -75 }, zoom: 1.5 });
-  expectOnly("zoom", []);
+  expectOnly("zoom", ["artboard-1"]);
+  assert.equal(count("artboard-1"), 1, "zoom: artboard renders once");
 
   // 3. Drag ticks on note-1 re-render note-1 only.
   await send({ type: "MOVE_ITEM", itemId: "note-1", x: 10, y: 10 });
@@ -326,6 +451,41 @@ async function main() {
   await send({ type: "SET_VIEWPORT", pan: { x: 0, y: 0 }, zoom: 1.5 });
   expectOnly("pan with selection", []);
 
+  // 7. Editing inside the artboard: selecting a node re-renders the artboard; panning while it
+  // is the active item with a selected node re-renders nothing.
+  await send({ type: "SELECT_NODE", itemId: "artboard-1", nodeId: "hero-text" });
+  assert.ok(count("artboard-1") >= 1, "select node: artboard-1 re-renders");
+  await send({ type: "SET_VIEWPORT", pan: { x: 30, y: 30 }, zoom: 1.5 });
+  expectOnly("pan with an active artboard", []);
+  assert.equal(count("uploader-probe"), 0, "pan with an active artboard: upload context consumers skip");
+
+  // 8. Layout effects read, through the getter, the state their render used.
+  assert.deepEqual(layoutMismatches, [], "getter in a layout effect returns the state just committed");
+
+  // 9. A render React discards never reaches the getter. Canvas dispatches never run in a
+  // transition (source check below); this forces one, with a suspending sibling, so React
+  // renders the provider with the new state and then throws that render away.
+  const panBefore = getterRef().viewport.pan;
+  let release: () => void = () => {};
+  gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  renderedPans.length = 0;
+  await act(async () => {
+    React.startTransition(() => {
+      dispatchRef({ type: "SET_VIEWPORT", pan: { x: 999, y: 999 }, zoom: 1.5 });
+      setSuspendedRef(true);
+    });
+  });
+  assert.ok(renderedPans.includes(999), "the discarded render did render the provider with the new state");
+  assert.equal(getterRef().viewport.pan, panBefore, "getter returns committed state, not a discarded render's");
+  await act(async () => {
+    release();
+    await gate;
+  });
+  assert.deepEqual(getterRef().viewport.pan, { x: 999, y: 999 }, "getter returns the state once React commits it");
+  await act(async () => setSuspendedRef(false));
+
   await act(async () => reactRoot.unmount());
 
   // ─── Source checks for the items this harness cannot mount ─────────────────
@@ -343,12 +503,32 @@ async function main() {
     assert.doesNotMatch(src, /useContext\(CanvasContext\)/, `${hook} must not subscribe to the canvas context`);
     assert.match(src, /useOptionalCanvasDispatch\(\)/, `${hook} reads dispatch only`);
   }
+  // Children the items render (legacy renderer, variant tabs, the insertion quick picker) would
+  // re-render on every update through useCanvas() even when the item itself bails out.
+  for (const child of ["ComposeDocumentView", "VariantCarousel", "ComponentQuickPicker"]) {
+    const src = readFileSync(join(root, `app/canvas-v1/components/${child}.tsx`), "utf8");
+    assert.doesNotMatch(src, /\buseCanvas\(\)/, `${child} must not subscribe to the whole canvas context`);
+  }
+  // canvas-store.tsx writes the render's state during the provider's render; that is sound only
+  // while canvas state never changes in a render React can yield or discard (a transition).
+  const editorSources = execFileSync("git", ["ls-files", "app/canvas-v1", "lib/canvas"], { cwd: root, encoding: "utf8" })
+    .split("\n")
+    // canvas-store.tsx states the rule in its comments.
+    .filter((file) => /\.(ts|tsx)$/.test(file) && file !== "lib/canvas/canvas-store.tsx");
+  for (const file of editorSources) {
+    const src = readFileSync(join(root, file), "utf8");
+    assert.doesNotMatch(
+      src,
+      /\b(startTransition|useTransition|useDeferredValue)\b/,
+      `${file}: no transitions in the editor (canvas dispatches must render at blocking priority; see canvas-store.tsx)`,
+    );
+  }
   const artboard = readFileSync(join(root, "app/canvas-v1/components/CanvasArtboard.tsx"), "utf8");
   assert.match(artboard, /getCanvasState\(\)\.items/, "artboard reads items at upload time, not from a render closure");
   const reference = readFileSync(join(root, "app/canvas-v1/components/CanvasReference.tsx"), "utf8");
   assert.match(reference, /lassoActive \? s\.viewport\.zoom : 1/, "references subscribe to zoom only while lassoing");
 
-  console.log("canvas-memo proof: ok (pan, zoom, drag, selection; 7 items source-checked)");
+  console.log("canvas-memo proof: ok (pan, zoom, drag, selection, upload context; 7 items source-checked)");
 }
 
 main().catch((error) => {

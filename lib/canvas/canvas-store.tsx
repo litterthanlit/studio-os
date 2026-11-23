@@ -11,20 +11,32 @@
  * dispatch it puts on `CanvasContext`.
  */
 
-import React, { createContext, useContext, useLayoutEffect, useState, useSyncExternalStore } from "react";
+import React, {
+  createContext,
+  useContext,
+  useInsertionEffect,
+  useLayoutEffect,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import type { CanvasAction } from "./canvas-reducer";
 import type { UnifiedCanvasState } from "./unified-canvas-state";
 
 type CanvasStore = {
+  /** Committed state, for event handlers, effects and async callbacks. */
   getState: () => UnifiedCanvasState;
+  /** State of the provider's latest render, for render-time reads (useCanvasSelector). */
+  getRenderState: () => UnifiedCanvasState;
   subscribe: (listener: () => void) => () => void;
   dispatch: React.Dispatch<CanvasAction>;
 };
 
 type CanvasStoreHandle = {
   store: CanvasStore;
-  /** Record the state the provider is rendering, so children rendered in the same pass read it. */
-  setState: (state: UnifiedCanvasState) => void;
+  /** Render phase: record the state the provider is rendering, for children in the same pass. */
+  setRenderState: (state: UnifiedCanvasState) => void;
+  /** Commit phase: the rendered state is now on screen. */
+  commit: (state: UnifiedCanvasState) => void;
   /** Tell subscribers the state changed. No-op when it has not changed since the last call. */
   notify: () => void;
 };
@@ -33,12 +45,14 @@ function createCanvasStore(
   initialState: UnifiedCanvasState,
   dispatch: React.Dispatch<CanvasAction>,
 ): CanvasStoreHandle {
-  let current = initialState;
+  let rendered = initialState;
+  let committed = initialState;
   let notified = initialState;
   const listeners = new Set<() => void>();
   return {
     store: {
-      getState: () => current,
+      getState: () => committed,
+      getRenderState: () => rendered,
       subscribe: (listener) => {
         listeners.add(listener);
         return () => {
@@ -47,12 +61,16 @@ function createCanvasStore(
       },
       dispatch,
     },
-    setState: (state) => {
-      current = state;
+    setRenderState: (state) => {
+      rendered = state;
+    },
+    commit: (state) => {
+      committed = state;
+      rendered = state;
     },
     notify: () => {
-      if (notified === current) return;
-      notified = current;
+      if (notified === committed) return;
+      notified = committed;
       listeners.forEach((listener) => listener());
     },
   };
@@ -62,6 +80,26 @@ const CanvasStoreContext = createContext<CanvasStore | null>(null);
 
 /**
  * `dispatch` must be stable for the provider's lifetime (the store keeps the first one).
+ *
+ * Why the store keeps two states, and why it does not tear:
+ *
+ * - `rendered` is written during the provider's render. A memoized child that renders in the
+ *   same pass (its props changed) reads its slices from it, so its props and its slices come
+ *   from the same state. Reading the committed state there would mix the new `item` prop with
+ *   the previous selection for one commit.
+ * - `committed` is written in an insertion effect, which runs only for a render React commits
+ *   and runs before every layout effect in the tree. `getState()` (handlers, effects, async
+ *   callbacks) therefore never returns the state of a render React discarded, and a child's
+ *   layout effect already sees the state it was rendered with.
+ * - The layout effect then wakes the subscribers React skipped, before paint.
+ *
+ * The render-phase write is safe only while the provider's state never changes in a render
+ * React can yield or discard. Canvas state changes come from useReducer dispatches, which run
+ * at blocking priority (sync, continuous, default lanes render without yielding and always
+ * commit) unless they are wrapped in a transition. So canvas dispatches must not be wrapped in
+ * `startTransition`/`useTransition`/`useDeferredValue`; scripts/canvas-memo-proof.ts checks the
+ * editor sources for them. A blocking render that React commits leaves `rendered` equal to the
+ * committed state, so a render pass that does not include the provider reads committed state.
  */
 export function CanvasStoreProvider({
   state,
@@ -73,10 +111,10 @@ export function CanvasStoreProvider({
   children?: React.ReactNode;
 }) {
   const [handle] = useState(() => createCanvasStore(state, dispatch));
-  // Latest-value write during render: memoized children that do render in this pass (their
-  // props changed) read the same state as `useCanvas()` consumers. The layout effect then wakes
-  // the subscribers React skipped, before paint.
-  handle.setState(state);
+  handle.setRenderState(state);
+  useInsertionEffect(() => {
+    handle.commit(state);
+  }, [handle, state]);
   useLayoutEffect(() => {
     handle.notify();
   }, [handle, state]);
@@ -108,13 +146,13 @@ export function useOptionalCanvasDispatch(): React.Dispatch<CanvasAction> | null
  */
 export function useCanvasSelector<T>(selector: (state: UnifiedCanvasState) => T): T {
   const store = useCanvasStore();
-  const getSnapshot = () => selector(store.getState());
+  const getSnapshot = () => selector(store.getRenderState());
   return useSyncExternalStore(store.subscribe, getSnapshot, getSnapshot);
 }
 
 /**
- * Read the latest canvas state at event time without subscribing to it. Call the returned
- * function inside event handlers and async callbacks, never during render.
+ * Read the committed canvas state without subscribing to it. Call the returned function inside
+ * event handlers, effects and async callbacks, never during render.
  */
 export function useCanvasStateGetter(): () => UnifiedCanvasState {
   return useCanvasStore().getState;

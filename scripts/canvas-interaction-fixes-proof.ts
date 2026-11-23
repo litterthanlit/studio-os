@@ -15,14 +15,17 @@ import {
 import { hashCanvasPersistState } from "../lib/canvas/canvas-content-hash";
 import { computeMemoizedPersistInputs } from "../lib/canvas/canvas-context";
 import { decideConvexSaveAfterStateChange } from "../lib/canvas/canvas-save-policy";
-import { planMultiSelectReorder } from "../app/canvas-v1/hooks/useCanvasKeyboard";
+import { isModalDialogOpen, planMultiSelectReorder } from "../app/canvas-v1/hooks/useCanvasKeyboard";
 import {
   createEmptyCanvas,
+  getEffectiveReferenceWeight,
+  nextCycledReferenceWeight,
   loadUnifiedCanvas,
   saveUnifiedCanvas,
   type ArtboardItem,
   type FrameItem,
   type NoteItem,
+  type ReferenceItem,
   type UnifiedCanvasState,
 } from "../lib/canvas/unified-canvas-state";
 import {
@@ -555,6 +558,76 @@ function testDuplicatedArtboardDoesNotBreakResponsivePair() {
   console.log("  ok  DUPLICATE_ITEM: an artboard copy leaves its desktop/mobile pair syncing");
 }
 
+function testReferenceCardWeightCycleAlwaysChangesAndUndoes() {
+  // The canvas card's weight button cycles the effective weight default → primary → muted →
+  // default. An automatic weight (referenceConfidence) must not swallow a click: clearing the
+  // explicit weight on an auto-muted ref would resolve to muted again.
+  const ref = (confidence?: "high" | "low"): ReferenceItem => ({
+    id: "ref-1",
+    kind: "reference",
+    x: 0,
+    y: 0,
+    width: 200,
+    height: 150,
+    zIndex: 1,
+    locked: false,
+    imageUrl: "data:image/png;base64,",
+    ...(confidence
+      ? {
+          compositionAnalysis: {
+            referenceType: "poster",
+            referenceConfidence: confidence,
+            era: "contemporary",
+            analyzedAt: "2026-11-23T00:00:00.000Z",
+          } as ReferenceItem["compositionAnalysis"],
+        }
+      : {}),
+  });
+  const cycle = (start: ReferenceItem) => {
+    const seen = [getEffectiveReferenceWeight(start)];
+    let state = createInitialReducerState({ ...createEmptyCanvas(), items: [start] });
+    for (let click = 0; click < 3; click += 1) {
+      const current = state.items[0] as ReferenceItem;
+      // What CanvasReference.handleWeightToggle dispatches.
+      state = canvasReducer(state, { type: "PUSH_HISTORY", description: "Updated reference weight" });
+      state = canvasReducer(state, { type: "UPDATE_ITEM", itemId: current.id, changes: { weight: nextCycledReferenceWeight(current) } });
+      seen.push(getEffectiveReferenceWeight(state.items[0] as ReferenceItem));
+    }
+    return { seen, state };
+  };
+
+  assert.deepEqual(cycle(ref()).seen, ["default", "primary", "muted", "default"], "plain reference cycles");
+  assert.equal((cycle(ref()).state.items[0] as ReferenceItem).weight, undefined, "plain reference ends with no stored weight");
+  assert.deepEqual(cycle(ref("low")).seen, ["muted", "default", "primary", "muted"], "auto-muted reference: first click unmutes");
+  assert.deepEqual(cycle(ref("high")).seen, ["primary", "muted", "default", "primary"], "auto-primary reference cycles");
+
+  // Each click is one undo step.
+  let { state } = cycle(ref("low"));
+  state = canvasReducer(state, { type: "UNDO" });
+  assert.equal(getEffectiveReferenceWeight(state.items[0] as ReferenceItem), "primary", "undo reverts the last click");
+  state = canvasReducer(state, { type: "UNDO" });
+  state = canvasReducer(state, { type: "UNDO" });
+  assert.equal(getEffectiveReferenceWeight(state.items[0] as ReferenceItem), "muted", "undo back to the auto weight");
+
+  const src = read("app/canvas-v1/components/CanvasReference.tsx");
+  assert.match(src, /PUSH_HISTORY[\s\S]{0,200}UPDATE_ITEM[\s\S]{0,120}nextCycledReferenceWeight\(item\)/, "the card pushes history, then writes the cycled weight");
+  console.log("  ok  reference card: weight cycle never no-ops on an auto weight; each click undoes");
+}
+
+function testModalDialogBlocksCanvasKeysSpacePanAndPaste() {
+  const docWith = (selectors: string[]) => ({ querySelector: (q: string) => (selectors.includes(q) ? ({} as Element) : null) });
+  assert.equal(isModalDialogOpen(docWith(['[role="dialog"][aria-modal="true"]'])), true, "aria-modal dialog counts");
+  assert.equal(isModalDialogOpen(docWith([])), false, "no dialog");
+  // Each window-level canvas input checks the guard before acting.
+  const keyboard = read("app/canvas-v1/hooks/useCanvasKeyboard.ts");
+  assert.match(keyboard, /if \(isModalDialogOpen\(document\)\)/, "shortcuts");
+  const gestures = read("app/canvas-v1/hooks/useCanvasGestures.ts");
+  assert.match(gestures, /e\.code === "Space"[\s\S]{0,400}isModalDialogOpen\(document\)\) return;[\s\S]{0,40}e\.preventDefault\(\);[\s\S]{0,20}spaceHeldRef\.current = true/, "Space-to-pan returns before arming the pan");
+  const view = read("app/canvas-v1/components/UnifiedCanvasView.tsx");
+  assert.match(view, /const handlePaste = async[\s\S]{0,400}isModalDialogOpen\(document\)\) return;[\s\S]{0,120}getData\("text\/plain"\)/, "native paste returns before reading the clipboard");
+  console.log("  ok  aria-modal dialog: shortcuts, Space-to-pan and paste stay off the canvas");
+}
+
 function testResponsivePairPasteSyncsAndSkipsMissingAnchor() {
   const desktop = makeArtboard("ab-d", "site-pair", "desktop", [
     { id: "hero", type: "frame", name: "Hero", style: {} },
@@ -747,11 +820,13 @@ function main() {
   testScreenSetDeleteAndDuplicateSectionStayOnOneScreen();
   testResponsivePairPasteSyncsAndSkipsMissingAnchor();
   testDuplicatedArtboardDoesNotBreakResponsivePair();
+  testReferenceCardWeightCycleAlwaysChangesAndUndoes();
+  testModalDialogBlocksCanvasKeysSpacePanAndPaste();
   testGroupSkipsCounterpartWhereSelectionIsInvalid();
   testKeyboardReorderOnFrameItemPushesNoHistory();
   testU08ImeSafeTextEditingAndStableEffect();
   testB18RestyleDoesNotPollutePromptBox();
-  console.log("proof:canvas-interaction-fixes passed (12/12)");
+  console.log("proof:canvas-interaction-fixes passed (14/14)");
 }
 
 main();

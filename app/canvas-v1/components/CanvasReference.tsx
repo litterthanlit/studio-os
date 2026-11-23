@@ -4,7 +4,7 @@ import * as React from "react";
 import { Star } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useCanvasDispatch, useCanvasSelector } from "@/lib/canvas/canvas-store";
-import { getEffectiveReferenceWeight } from "@/lib/canvas/unified-canvas-state";
+import { getEffectiveReferenceWeight, nextCycledReferenceWeight } from "@/lib/canvas/unified-canvas-state";
 import type { ReferenceItem } from "@/lib/canvas/unified-canvas-state";
 import type { HandlePosition } from "../hooks/useResize";
 import { ResizeHandles } from "./ResizeHandles";
@@ -64,17 +64,14 @@ export const CanvasReference = React.memo(function CanvasReference({
 
   const currentWeight = getEffectiveReferenceWeight(item);
   const isAutoWeighted = !item.weight && currentWeight !== "default";
-  const nextWeight =
-    currentWeight === "default" ? "primary"
-    : currentWeight === "primary" ? "muted"
-    : "default";
 
   const handleWeightToggle = (e: React.MouseEvent) => {
     e.stopPropagation();
+    dispatch({ type: "PUSH_HISTORY", description: "Updated reference weight" });
     dispatch({
       type: "UPDATE_ITEM",
       itemId: item.id,
-      changes: { weight: nextWeight === "default" ? undefined : nextWeight },
+      changes: { weight: nextCycledReferenceWeight(item) },
     });
   };
 

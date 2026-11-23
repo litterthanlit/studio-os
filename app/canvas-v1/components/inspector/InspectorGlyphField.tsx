@@ -109,7 +109,8 @@ function Leading({
   );
 }
 
-function UnitMenu({ menu, disabled }: { menu: InspectorUnitMenu; disabled?: boolean }) {
+/** A unit or kind menu at the end of a field: the shown text, a chevron and a hidden native select. */
+export function UnitMenu({ menu, disabled }: { menu: InspectorUnitMenu; disabled?: boolean }) {
   const current = menu.options.find((o) => o.value === menu.value);
   const shown = current ? current.display ?? current.label : menu.value;
   return (

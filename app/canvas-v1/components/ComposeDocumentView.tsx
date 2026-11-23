@@ -20,6 +20,7 @@ import type { DesignSystemTokens } from "@/lib/canvas/generate-system";
 import { useCanvas } from "@/lib/canvas/canvas-context";
 // NodeFormatToolbar removed — text formatting now handled entirely by inspector panel
 import { SectionActionRail } from "./SectionActionRail";
+import { responsiveSyncArtboardIds } from "@/lib/canvas/canvas-reducer";
 import { ContextMenu } from "./ContextMenu";
 import { InsertionBar } from "./InsertionBar";
 import {
@@ -1761,12 +1762,7 @@ export function ComposeDocumentView({
           item.kind === "artboard" && item.id === activeItemId
       );
       const syncedArtboardIds = sourceArtboard
-        ? canvasState.items
-            .filter(
-              (item): item is typeof canvasState.items[number] & { kind: "artboard"; id: string; siteId: string } =>
-                item.kind === "artboard" && item.siteId === sourceArtboard.siteId
-            )
-            .map((item) => item.id)
+        ? [...responsiveSyncArtboardIds(canvasState.items, sourceArtboard)]
         : [activeItemId];
 
       dispatch({ type: "PUSH_HISTORY", description: "Duplicated element" });
@@ -1803,12 +1799,7 @@ export function ComposeDocumentView({
           item.kind === "artboard" && item.id === activeItemId
       );
       const syncedArtboardIds = sourceArtboard
-        ? canvasState.items
-            .filter(
-              (item): item is typeof canvasState.items[number] & { kind: "artboard"; id: string; siteId: string } =>
-                item.kind === "artboard" && item.siteId === sourceArtboard.siteId
-            )
-            .map((item) => item.id)
+        ? [...responsiveSyncArtboardIds(canvasState.items, sourceArtboard)]
         : [activeItemId];
 
       dispatch({ type: "PUSH_HISTORY", description: "Removed element" });

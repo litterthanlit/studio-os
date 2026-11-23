@@ -10,6 +10,7 @@ import { artboardBreakpoint, resolveBreakpointTree } from "@/lib/canvas/responsi
 import { ComposeDocumentViewV6, exitAnyActiveTextEditingV6 } from "./ComposeDocumentViewV6";
 import { BREAKPOINT_WIDTHS, findNodeById, isDesignNodeTree } from "@/lib/canvas/compose";
 import type { ArtboardItem, GenerationResult } from "@/lib/canvas/unified-canvas-state";
+import { responsiveSyncArtboardIds } from "@/lib/canvas/canvas-reducer";
 import type { DesignNode } from "@/lib/canvas/design-node";
 import { getGenerationStage } from "@/lib/canvas/unified-canvas-state";
 import type { DesignSystemTokens } from "@/lib/canvas/generate-system";
@@ -276,12 +277,14 @@ export const CanvasArtboard = React.memo(function CanvasArtboard({
     (nodeId: string, file: File) => {
       const applyMediaUrl = (mediaUrl: string) => {
         // Read at upload completion, not render: the site's artboards may have changed meanwhile.
-        const syncedArtboardIds = getCanvasState().items
-          .filter(
-            (canvasItem): canvasItem is ArtboardItem =>
-              canvasItem.kind === "artboard" && canvasItem.siteId === item.siteId
-          )
-          .map((canvasItem) => canvasItem.id);
+        const liveItems = getCanvasState().items;
+        const liveSource = liveItems.find(
+          (canvasItem): canvasItem is ArtboardItem =>
+            canvasItem.kind === "artboard" && canvasItem.id === item.id
+        );
+        const syncedArtboardIds = liveSource
+          ? [...responsiveSyncArtboardIds(liveItems, liveSource)]
+          : [item.id];
 
         dispatch({ type: "PUSH_HISTORY", description: "Replaced image" });
         syncedArtboardIds.forEach((itemId) => {

@@ -293,6 +293,10 @@ export function UnifiedCanvasView({
     setShareScrollSignal((n) => n + 1);
   }, []);
 
+  const handleShareScrollConsumed = React.useCallback(() => {
+    setShareScrollSignal(0);
+  }, []);
+
   const handleUndo = React.useCallback(() => {
     dispatch({ type: "UNDO" });
   }, [dispatch]);
@@ -1503,6 +1507,7 @@ export function UnifiedCanvasView({
           onTabChange={setInspectorTab}
           agentActive={Boolean(agentPresence)}
           shareScrollSignal={shareScrollSignal}
+          onShareScrollConsumed={handleShareScrollConsumed}
           onOpenGenerate={openPromptDrawer}
           onBumpPromptVary={bumpPromptVary}
         />

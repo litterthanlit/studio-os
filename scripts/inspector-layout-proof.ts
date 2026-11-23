@@ -102,8 +102,8 @@ async function main() {
         { id: "split", type: "frame", name: "Split gap", style: { display: "flex", flexDirection: "row", gap: "16 24" }, children: [] },
         { id: "grid", type: "frame", name: "Grid", style: { display: "grid", gridTemplate: "repeat(3, 1fr)" }, children: [] },
         { id: "between", type: "frame", name: "Between", style: { display: "flex", flexDirection: "row", justifyContent: "space-between", alignItems: "center" }, children: [] },
-        { id: "rowA", type: "frame", name: "Row A", style: { display: "flex", flexDirection: "row", justifyContent: "center", alignItems: "center" }, children: [] },
-        { id: "colB", type: "frame", name: "Column B", style: { display: "flex", flexDirection: "column", justifyContent: "center", alignItems: "center" }, children: [] },
+        { id: "rowA", type: "frame", name: "Row A", style: { gap: "8 4", display: "flex", flexDirection: "row", justifyContent: "center", alignItems: "center" }, children: [] },
+        { id: "colB", type: "frame", name: "Column B", style: { gap: "24 12", display: "flex", flexDirection: "column", justifyContent: "center", alignItems: "center" }, children: [] },
         { id: "stretched", type: "frame", name: "Stretched", style: { display: "flex", flexDirection: "column", justifyContent: "center", alignItems: "stretch" }, children: [] },
         { id: "gridJ", type: "frame", name: "Grid J", style: { display: "grid", justifyContent: "space-between" }, children: [] },
         { id: "stackJ", type: "frame", name: "Stack J", style: { display: "flex", flexDirection: "row", justifyContent: "space-between" }, children: [] },
@@ -491,6 +491,22 @@ async function main() {
   );
   assert.equal(current.history.entries.length, before + 1, "one history entry for the multi-select click");
   results.push("(g2) multi-select with mixed directions: each node gets its own mapping of the clicked cell, one history entry");
+
+  await click(button("Horizontal stack"));
+  assert.equal(nodeOf("desk", "colB").style.flexDirection, "row", "the primary mode applies to the other stack");
+  before = current.history.entries.length;
+  await click(button("Horizontal stack"));
+  assert.equal(current.history.entries.length, before, "matching modes produce no history entry");
+
+  await type(input("Row gap"), "10");
+  assert.equal(nodeOf("desk", "rowA").style.gap, "10 4");
+  assert.equal(nodeOf("desk", "colB").style.gap, "10 12", "row edits preserve different column gaps");
+  await show("desk", "colB");
+  await type(input("Row gap"), "24");
+  await show("desk", ["rowA", "colB"]);
+  await type(input("Column gap"), "6");
+  assert.equal(nodeOf("desk", "rowA").style.gap, "10 6");
+  assert.equal(nodeOf("desk", "colB").style.gap, "24 6", "column edits preserve different row gaps");
 
   // A cell keeps stretch: explicit and unset alignItems.
   await show("desk", "stretched");

@@ -82,7 +82,7 @@ export type LayoutSectionProps = {
    * the current value are dropped; nothing is written or pushed to history when none is left).
    * Alignment depends on each node's direction, so a multi-selection maps per node.
    */
-  applyDerived: (make: (style: DesignNodeStyle) => Partial<DesignNodeStyle>, description: string) => void;
+  applyDerived: (make: (style: DesignNodeStyle) => Partial<DesignNodeStyle>, description: string, burst?: boolean) => void;
   /** True on a non-desktop breakpoint, where writing undefined would not survive a save. */
   isBreakpoint: boolean;
   updateStyle: (patch: Partial<DesignNodeStyle>) => void;
@@ -433,7 +433,7 @@ export function LayoutSection({
   };
 
   function writeGap(next: Partial<typeof gap>) {
-    updateStyle({ gap: formatGap({ ...gap, ...next }) });
+    applyDerived((own) => ({ gap: formatGap({ ...parseGap(own.gap), ...next }) }), "Changed gap", true);
   }
 
   const linkButton = showPadding ? (
@@ -467,9 +467,8 @@ export function LayoutSection({
               hasOverride={hasOverride("display") || hasOverride("flexDirection")}
               onResetOverride={() => resetMany("display", "flexDirection")}
               onChange={(next) => {
-                if (next === mode) return;
                 const label = MODE_OPTIONS.find((o) => o.value === next)!.label;
-                applyDerived(() => layoutModePatch(next), `Layout: ${label.toLowerCase()}`);
+                applyDerived((own) => layoutModeOf(own) === next ? {} : layoutModePatch(next), `Layout: ${label.toLowerCase()}`);
               }}
             />
 

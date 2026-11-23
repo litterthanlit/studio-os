@@ -801,10 +801,12 @@ export function DesignNodeInspector({
    * value are dropped, so a breakpoint never gains overrides for fields the click did not change,
    * and nothing is written or pushed to history when no key is left.
    */
-  function applyDerived(make: (style: DesignNodeStyle) => Partial<DesignNodeStyle>, description: string) {
+  function applyDerived(make: (style: DesignNodeStyle) => Partial<DesignNodeStyle>, description: string, burst = false) {
     if (!isMultiSelect) {
       const patch = changedOnly(make(layoutStyle), layoutStyle);
-      if (Object.keys(patch).length > 0) applyImmediate(patch, description);
+      if (Object.keys(patch).length === 0) return;
+      if (burst) updateStyle(patch);
+      else applyImmediate(patch, description);
       return;
     }
     const writes = nodes
@@ -814,8 +816,11 @@ export function DesignNodeInspector({
       })
       .filter((w) => Object.keys(w.patch).length > 0);
     if (writes.length === 0) return;
-    history.flush();
-    dispatch({ type: "PUSH_HISTORY", description });
+    if (burst) history.begin(description);
+    else {
+      history.flush();
+      dispatch({ type: "PUSH_HISTORY", description });
+    }
     for (const { nodeId, patch } of writes) {
       dispatch({ type: "UPDATE_NODE_STYLE", itemId: artboard.id, nodeId, style: patch });
     }

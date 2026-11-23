@@ -84,7 +84,8 @@ export function LayoutInspectorFramer({
 
   return (
     <InspectorDrawerSection title="Layout">
-      <div className="px-4 space-y-1.5 pb-3">
+      {/* gap-1 plus each row's 2px vertical padding: 8px between rows, as in the rebuilt sections. */}
+      <div className="flex flex-col gap-1 px-4 pb-3">
         <InspectorFieldRow label="Type" disabled={isForbiddenField("display")}>
           <InspectorSegmented
             value={display}

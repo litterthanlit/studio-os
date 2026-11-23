@@ -166,8 +166,31 @@ class FakeElement extends FakeNode {
   }
 }
 
-/** Measured size the inspector reads when switching W/H to Fixed (`[data-node-id]` rect / zoom). */
+/**
+ * Rendered sizes the fake DOM reports, per canvas item: what the inspector reads when switching
+ * W/H to Fixed (rect / zoom) and what its ResizeObserver reports for the Hug/Fill placeholder.
+ * Desktop and mobile artboards share node ids, so different sizes per item prove the lookup is
+ * scoped to the inspected artboard. "title" is wider so a multi-select of box + title differs.
+ */
 const MEASURED = { width: 321, height: 123 };
+const MEASURED_MOBILE = { width: 343, height: 80 };
+function measuredFor(itemId: string, nodeId: string) {
+  const base = itemId === "mob" ? MEASURED_MOBILE : MEASURED;
+  return nodeId === "title" ? { ...base, width: 500 } : base;
+}
+type FakeRendered = { itemId: string; nodeId: string; getBoundingClientRect: () => { width: number; height: number } };
+const SCOPED_NODE = /^\[data-canvas-item-id="([^"]+)"\] \[data-node-id="([^"]+)"\]$/;
+
+/** ResizeObserver stub: reports the fake rendered size of each observed node once, on observe. */
+class FakeResizeObserver {
+  constructor(private callback: (entries: unknown[]) => void) {}
+  observe(target: FakeRendered) {
+    const size = measuredFor(target.itemId, target.nodeId);
+    queueMicrotask(() => this.callback([{ target, borderBoxSize: [{ inlineSize: size.width, blockSize: size.height }] }]));
+  }
+  unobserve() {}
+  disconnect() {}
+}
 
 class FakeDocument extends FakeNode {
   activeElement: FakeElement | null = null;
@@ -186,9 +209,12 @@ class FakeDocument extends FakeNode {
   getElementById() {
     return null;
   }
-  querySelector(selector: string) {
-    if (selector.startsWith("[data-node-id=")) return { getBoundingClientRect: () => ({ ...MEASURED }) };
-    return null;
+  /** Only the artboard-scoped node lookup resolves; an unscoped `[data-node-id]` query finds nothing. */
+  querySelector(selector: string): FakeRendered | null {
+    const match = SCOPED_NODE.exec(selector);
+    if (!match) return null;
+    const [, itemId, nodeId] = match;
+    return { itemId, nodeId, getBoundingClientRect: () => ({ ...measuredFor(itemId, nodeId) }) };
   }
   querySelectorAll() {
     return [];
@@ -222,7 +248,13 @@ const fakeWindow = {
   matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
 };
 document.defaultView = fakeWindow;
-Object.assign(globalThis, { window: fakeWindow, document, HTMLElement, IS_REACT_ACT_ENVIRONMENT: true });
+Object.assign(globalThis, {
+  window: fakeWindow,
+  document,
+  HTMLElement,
+  ResizeObserver: FakeResizeObserver,
+  IS_REACT_ACT_ENVIRONMENT: true,
+});
 
 // ─── DOM helpers ─────────────────────────────────────────────────────────────
 
@@ -265,6 +297,8 @@ async function main() {
   const { createEmptyCanvas } = await import("../lib/canvas/unified-canvas-state");
   const { CanvasContext } = await import("../lib/canvas/canvas-context");
   const { findDesignNodeById } = await import("../lib/canvas/design-node");
+  const { resolveBreakpointTree } = await import("../lib/canvas/responsive-tree");
+  const { resolveInstance } = await import("../lib/canvas/component-resolver");
   const { DesignNodeInspector } = await import("../app/canvas-v1/components/inspector/DesignNodeInspector");
   type CanvasAction = import("../lib/canvas/canvas-reducer").CanvasAction;
   type CanvasReducerState = import("../lib/canvas/canvas-reducer").CanvasReducerState;
@@ -297,7 +331,15 @@ async function main() {
       type: "frame",
       name: "Card",
       style: {},
-      children: [{ id: "master-child", type: "text", name: "Label", content: { text: "Label" }, style: { fontSize: 16 } }],
+      children: [
+        {
+          id: "master-child",
+          type: "text",
+          name: "Label",
+          content: { text: "Label" },
+          style: { fontSize: 16, transform: { rotate: 10 } },
+        },
+      ],
     },
     version: 1,
     createdAt: "2026-11-23T00:00:00.000Z",
@@ -353,6 +395,7 @@ async function main() {
         },
       ]),
       artboard("mob", "mobile", [
+        { id: "box", type: "frame", name: "Box (mobile)", style: { width: "fill", height: 120 }, children: [] },
         {
           id: "m-box",
           type: "frame",
@@ -372,17 +415,22 @@ async function main() {
     ],
   };
 
-  /** A resolved instance child, as the inspector panel passes it (composite id, not in pageTree). */
-  const instanceChild: DesignNode = {
-    id: "inst2::master-child",
-    type: "text",
-    name: "Label",
-    content: { text: "Label" },
-    style: { fontSize: 16, opacity: 0.5 },
+  /** The resolved instance child, as the inspector panel sees it (composite id, from the resolver). */
+  const instanceChild = (state: CanvasReducerState): DesignNode => {
+    const item = state.items.find((i) => i.id === "desk") as ArtboardItem;
+    const inst = findDesignNodeById(item.pageTree as DesignNode, "inst2")!;
+    const resolved = resolveInstance(inst, state.components[0]);
+    return findDesignNodeById(resolved, "inst2::master-child")!;
   };
 
   let current: CanvasReducerState = createInitialReducerState(initial);
-  let target: { itemId: string; nodeId: string; node?: DesignNode } = { itemId: "desk", nodeId: "box" };
+  type Target = {
+    itemId: string;
+    nodeIds: string[];
+    /** Builds the node(s) from state instead of looking them up in the item's tree. */
+    resolve?: (state: CanvasReducerState) => DesignNode;
+  };
+  let target: Target = { itemId: "desk", nodeIds: ["box"] };
   let rerender: () => void = () => {};
 
   function Harness() {
@@ -394,17 +442,19 @@ async function main() {
     const [, force] = React.useState(0);
     rerender = () => force((n) => n + 1);
     const item = state.items.find((i) => i.id === target.itemId) as ArtboardItem;
-    const node = target.node ?? findDesignNodeById(item.pageTree as DesignNode, target.nodeId);
-    assert.ok(node, `node ${target.nodeId} exists`);
+    const nodes = target.resolve
+      ? [target.resolve(state)]
+      : target.nodeIds.map((id) => findDesignNodeById(item.pageTree as DesignNode, id)!);
+    assert.ok(nodes.every(Boolean), `nodes ${target.nodeIds.join(", ")} exist`);
     const value = { state, dispatch, canUndo: false, canRedo: false, agentPresence: null };
     return React.createElement(
       CanvasContext.Provider,
       { value },
       // key: remount per node, as the inspector panel does when the selection changes
       React.createElement(DesignNodeInspector, {
-        key: `${target.itemId}/${target.nodeId}`,
+        key: `${target.itemId}/${target.nodeIds.join(",")}`,
         artboard: item,
-        nodes: [node],
+        nodes,
         documentColors: [],
       }),
     );
@@ -415,8 +465,8 @@ async function main() {
   const root = createRoot(container as unknown as globalThis.HTMLElement);
   await act(async () => root.render(React.createElement(Harness)));
 
-  const show = async (itemId: string, nodeId: string, node?: DesignNode) => {
-    target = { itemId, nodeId, node };
+  const show = async (itemId: string, nodeId: string | string[], resolve?: Target["resolve"]) => {
+    target = { itemId, nodeIds: Array.isArray(nodeId) ? nodeId : [nodeId], resolve };
     await act(async () => rerender());
   };
   const nodeOf = (itemId: string, nodeId: string) => {
@@ -539,11 +589,28 @@ async function main() {
   assert.ok(sizePlus, "Size has a min/max toggle");
   assert.equal(reactProps(sizePlus).disabled, true, "Size + is disabled while a min/max/ratio value is set");
   assert.match(sizePlus.getAttribute("title") ?? "", /stay open while/, "Size + says why it is disabled");
+  assert.match(sizePlus.getAttribute("aria-label") ?? "", /stay open while set/, "Size + names its disabled state");
+  // Multi-select with different rendered widths: the Hug placeholder says Mixed.
+  await show("desk", ["box", "title"]);
+  await fire(unitMenu("Width"), "onChange", "hug");
+  assert.equal(reactProps(numberInput("Width")).placeholder, "Mixed", "multi-select Hug with different widths shows Mixed");
+  await show("desk", "box");
+  await chooseUnit("Width", "fixed");
   // On a mobile artboard the menu writes the mobile override only.
   await show("mob", "m-box");
   await chooseUnit("Height", "hug");
   assert.equal(nodeOf("mob", "m-box").responsiveOverrides?.mobile?.height, "hug", "mobile H → hug writes responsiveOverrides.mobile.height");
   assert.equal(nodeOf("mob", "m-box").style.height, 200, "mobile H → hug leaves the base height untouched");
+  // The mobile artboard has its own "box" (same id as the desktop one) at Fill width.
+  await show("mob", "box");
+  assert.equal(
+    reactProps(numberInput("Width")).placeholder,
+    String(MEASURED_MOBILE.width),
+    "mobile Fill placeholder reads the mobile artboard's node, not the desktop one with the same id",
+  );
+  await chooseUnit("Width", "fixed");
+  assert.equal(nodeOf("mob", "box").responsiveOverrides?.mobile?.width, MEASURED_MOBILE.width, "mobile Fixed writes the mobile node's measured width");
+  await show("mob", "m-box");
   results.push(
     `(b) unit menus: W and H write "hug", "fill" and a measured number (${MEASURED.width}/${MEASURED.height}); ` +
       "Hug shows the measured placeholder; typing writes a number; history is pushed before each change; " +
@@ -563,10 +630,13 @@ async function main() {
   );
   assert.ok(resetIn("Width") === null, "W reset control disappears once the override is gone");
   await clickReset("Rotation");
+  // Overrides merge shallowly: the resolved transform must keep the base rotate and the mobile scale.
+  const resolvedMobile = () =>
+    findDesignNodeById(resolveBreakpointTree((current.items.find((i) => i.id === "mob") as ArtboardItem).pageTree as DesignNode, "mobile"), "m-box")!;
   assert.deepEqual(
-    nodeOf("mob", "m-box").responsiveOverrides?.mobile?.transform,
-    { scale: { x: 2, y: 2 } },
-    "rotation reset clears rotate and keeps the mobile scale override",
+    resolvedMobile().style.transform,
+    { rotate: 5, scale: { x: 2, y: 2 } },
+    "after the rotation reset the mobile box renders at the desktop rotation (5) with the mobile scale (2)",
   );
   assert.deepEqual(nodeOf("mob", "m-box").style.transform, { rotate: 5 }, "rotation reset leaves the base transform alone");
   assert.ok(resetIn("Rotation") === null, "rotation reset control disappears once rotate is no longer overridden");
@@ -581,6 +651,18 @@ async function main() {
   await clickReset("Font weight");
   assert.equal(titleOverride()?.fontWeight, undefined, "reset clears the mobile font weight override");
   assert.equal(titleOverride()?.width, 150, "font resets leave the mobile width override");
+  // Weight Inherit on mobile drops the override; it never stores a hidden fontWeight: undefined.
+  const mobileWeight = () => first(field("Font weight"), (el) => el.tagName === "SELECT")!;
+  const inheritOption = () => mobileWeight().options.find((o) => o.value === "")!;
+  assert.equal(reactProps(inheritOption()).disabled, true, "mobile weight Inherit is unavailable without an override");
+  await fire(mobileWeight(), "onChange", "");
+  assert.ok(!("fontWeight" in (titleOverride() ?? {})), "mobile Inherit without an override writes nothing");
+  await fire(mobileWeight(), "onChange", "700");
+  assert.equal(titleOverride()?.fontWeight, 700, "mobile weight writes the mobile override");
+  assert.equal(reactProps(inheritOption()).disabled, false, "mobile weight Inherit is offered once overridden");
+  await fire(mobileWeight(), "onChange", "");
+  assert.ok(!("fontWeight" in (titleOverride() ?? {})), "mobile Inherit removes the fontWeight override key");
+  assert.equal(titleOverride()?.width, 150, "mobile Inherit leaves the width override");
 
   // Weight "Inherit" clears an explicit weight back to undefined.
   await show("desk", "title");
@@ -592,8 +674,8 @@ async function main() {
   await fire(first(field("Font weight"), (el) => el.tagName === "SELECT")!, "onChange", "500");
   assert.equal(nodeOf("desk", "title").style.fontWeight, 500, "weight select writes a number");
   results.push(
-    "(c) override reset: width, rotate (scale kept), font size (width kept), font family and font weight clear only " +
-      "their own mobile override; weight Inherit writes undefined",
+    "(c) override reset: width, rotate (base rotate restored, scale kept), font size (width kept), font family and " +
+      "font weight clear only their own mobile override; weight Inherit writes undefined on desktop and drops the override on mobile",
   );
 
   // ── (d) forbidden fields and instance children ───────────────────────────
@@ -647,9 +729,31 @@ async function main() {
   await clickReset("Opacity");
   assert.equal(instOverrides()?.opacity, undefined, "instance child: opacity reset clears that override");
   assert.equal(instOverrides()?.fontSize, 22, "instance child: opacity reset keeps the font size override");
+
+  // Rotation on an instance child: master rotate 10. A scale edit copies the resolved rotate into
+  // the override; that is not a rotate override.
+  const scaleX = first(section("Transform"), (el) => el.tagName === "INPUT" && inputType(el) === "number");
+  assert.ok(scaleX, "Transform has a scale input");
+  await fire(scaleX, "onChange", "2");
+  assert.deepEqual(instOverrides()?.transform, { rotate: 10, scale: { x: 2, y: 2 } }, "instance child: scale edit stores the full transform");
+  assert.ok(resetIn("Rotation") === null, "instance child: a scale edit shows no rotate-override marker");
+  await fire(numberInput("Rotation"), "onChange", "30");
+  assert.equal((instOverrides()?.transform as { rotate?: number }).rotate, 30, "instance child: rotation writes the override");
+  await clickReset("Rotation");
+  const resolvedChild = instanceChild(current).style.transform;
+  assert.deepEqual(resolvedChild, { rotate: 10, scale: { x: 2, y: 2 } }, "instance child: rotation reset keeps the master's 10 and the scale");
+  assert.ok(resetIn("Rotation") === null, "instance child: rotate marker gone after reset");
+
+  // Weight Inherit on an instance child drops the override key.
+  const childWeight = () => first(field("Font weight"), (el) => el.tagName === "SELECT")!;
+  await fire(childWeight(), "onChange", "700");
+  assert.equal(instOverrides()?.fontWeight, 700, "instance child: weight writes the override");
+  await fire(childWeight(), "onChange", "");
+  assert.ok(!("fontWeight" in (instOverrides() ?? {})), "instance child: Inherit removes the fontWeight override key");
   results.push(
     "(d) forbidden fields: X, Y, Z, W, H and position mode disabled in an instance; rotation, opacity, radius enabled; " +
-      "instance child edits land in its override map, a forbidden write is filtered, reset clears one override",
+      "instance child edits land in its override map, a forbidden write is filtered, reset clears one override, " +
+      "rotation reset keeps the master rotate, Inherit drops the weight override",
   );
 
   // ── (e) no vertical align for text, and nothing writes flex keys on text ──

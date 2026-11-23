@@ -106,8 +106,8 @@ Live check:
 The Position, Size, Appearance and Typography rows use the glyph field (`app/canvas-v1/components/inspector/InspectorGlyphField.tsx`): a 26px box with a leading glyph or mono letter, the value, and an optional unit or unit menu. W and H carry Fixed/Hug/Fill in their unit menu and write `width`/`height` as a measured number, `"hug"` or `"fill"`. The proof mounts the real `DesignNodeInspector` on the real reducer and checks:
 
 - every numeric field, select and text input in those sections has a glyph or letter;
-- the W/H menus write the right values with history pushed before the change, show the measured size in Hug/Fill, and write only the mobile override on a mobile artboard;
-- each override reset clears exactly its own override (width, font size, font family, font weight, and rotate without the scale beside it), and the weight "Inherit" option clears the weight;
+- the W/H menus write the right values with history pushed before the change, show the measured size of the node in the inspected artboard (or "Mixed") in Hug/Fill, and write only the mobile override on a mobile artboard;
+- each override reset clears exactly its own override (width, font size, font family, font weight, and rotate without the scale beside it; the resolved transform keeps the base or master rotation), and the weight "Inherit" option clears the weight on desktop and drops the override on mobile or an instance child;
 - fields an instance may not override stay disabled, and an instance child's edits land in its override map;
 - Typography offers no vertical-align control, and no control writes `display`, `flexDirection` or `justifyContent` on a text node.
 

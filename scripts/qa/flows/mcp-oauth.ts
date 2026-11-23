@@ -1,6 +1,7 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { UnauthorizedError, type OAuthClientProvider } from "@modelcontextprotocol/sdk/client/auth.js";
+import { InvalidGrantError } from "@modelcontextprotocol/sdk/server/auth/errors.js";
 import type { OAuthClientInformationMixed, OAuthTokens } from "@modelcontextprotocol/sdk/shared/auth.js";
 import type { QaFlow } from "../types";
 import { createProject } from "../editor";
@@ -81,6 +82,8 @@ export const mcpOauth: QaFlow = {
       const allow = page.getByRole("button", { name: "Allow" });
       await allow.waitFor({ state: "visible", timeout: 30_000 });
       await session.shot("mcp-oauth-consent");
+      // ConsentCard ignores Allow for ALLOW_ARMING_MS (500 ms) after mount or becoming visible.
+      await page.waitForTimeout(750);
       await allow.click();
       await page.waitForURL((url) => url.href.startsWith(REDIRECT), { timeout: 30_000 });
     } finally {
@@ -107,7 +110,8 @@ export const mcpOauth: QaFlow = {
     check(revoked.status === 200, "revocation answers 200");
     const afterRevoke = await connect().then(
       () => "connected",
-      (error) => (error instanceof UnauthorizedError ? "unauthorized" : String(error)),
+      // The provider still holds a refresh token, so the SDK may try it first and get invalid_grant.
+      (error) => (error instanceof UnauthorizedError || error instanceof InvalidGrantError ? "unauthorized" : String(error)),
     );
     check(afterRevoke === "unauthorized", `a revoked grant cannot connect (${afterRevoke})`);
   },

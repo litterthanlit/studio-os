@@ -29,7 +29,7 @@ import {
   InspectorColorField,
   InspectorTextInput,
 } from "./InspectorField";
-import { LayoutInspectorFramer } from "./LayoutInspectorFramer";
+import { LayoutSection } from "./LayoutSection";
 import {
   FORBIDDEN_FIELD_TITLE,
   InspectorGlyphNumberField,
@@ -61,7 +61,6 @@ import { InspectorDrawerSection } from "./InspectorDrawerSection";
 import { GradientEditor } from "./GradientEditor";
 import { InspectorSegmented, InspectorSegmentedSmall } from "./InspectorSegmented";
 import { BreakpointBadge } from "./BreakpointBadge";
-import { SpacingDiagram } from "./SpacingDiagram";
 import { getFontsByCategory } from "@/lib/canvas/font-library";
 import type { ArtboardItem } from "@/lib/canvas/unified-canvas-state";
 import type { BlurEffect, DesignNode, DesignNodeStyle, Breakpoint, EffectEntry, EffectType, ShadowEffect, GradientValue, TransformValue, ClipPathValue } from "@/lib/canvas/design-node";
@@ -701,6 +700,12 @@ export function DesignNodeInspector({
   const isNonDesktop = breakpoint !== "desktop";
   const overrides = primaryNode.responsiveOverrides?.[breakpoint];
 
+  /** Layout shows what renders at this breakpoint: the override merges over the base shallowly. */
+  const layoutStyle = React.useMemo<DesignNodeStyle>(
+    () => (isNonDesktop && overrides && !isMultiSelect ? { ...style, ...overrides } : style),
+    [isNonDesktop, overrides, isMultiSelect, style]
+  );
+
   function hasOverride(property: keyof DesignNodeStyle): boolean {
     // No overrides shown in multi-select mode
     if (isMultiSelect) return false;
@@ -820,10 +825,6 @@ export function DesignNodeInspector({
     history.begin(description);
 
     batchUpdate.updateStyle(buildPaddingStylePatch(patch));
-  }
-
-  function updatePadding(side: "top" | "right" | "bottom" | "left", value: number | undefined) {
-    updatePaddingPatch({ [side]: value });
   }
 
   // ── Border addable state ──
@@ -1475,49 +1476,22 @@ export function DesignNodeInspector({
       )}
         </InspectorSectionCluster>
 
-      {/* ── LAYOUT (stack/grid + padding last) ───────────────────────── */}
+      {/* ── LAYOUT (mode, alignment, gap, grid, padding) ──────────────── */}
       {(sections.showSpacing || sections.showLayout) && (
         <InspectorSectionCluster ariaLabel="Layout">
-          {sections.showLayout ? (
-            <LayoutInspectorFramer
-              style={style}
-              applyImmediate={applyImmediate}
-              updateStyle={updateStyle}
-              historyFlush={() => history.flush()}
-              hasOverride={hasOverride}
-              resetOverride={resetOverride}
-              isForbiddenField={isForbiddenField}
-              trailingContent={
-                sections.showSpacing ? (
-                  <SpacingDiagram
-                    node={primaryNode}
-                    style={style}
-                    onPaddingChange={updatePadding}
-                    onPaddingPatch={updatePaddingPatch}
-                    onHistoryFlush={() => history.flush()}
-                    hasOverride={hasOverride("padding")}
-                    onResetOverride={() => resetOverride("padding")}
-                  />
-                ) : undefined
-              }
-            />
-          ) : (
-            sections.showSpacing && (
-              <InspectorDrawerSection title="Layout">
-                <div className="px-4 pb-3">
-                  <SpacingDiagram
-                    node={primaryNode}
-                    style={style}
-                    onPaddingChange={updatePadding}
-                    onPaddingPatch={updatePaddingPatch}
-                    onHistoryFlush={() => history.flush()}
-                    hasOverride={hasOverride("padding")}
-                    onResetOverride={() => resetOverride("padding")}
-                  />
-                </div>
-              </InspectorDrawerSection>
-            )
-          )}
+          <LayoutSection
+            style={layoutStyle}
+            showLayout={sections.showLayout}
+            showPadding={sections.showSpacing}
+            selectionKey={`${artboard.id}/${nodeIds.join(",")}`}
+            applyImmediate={applyImmediate}
+            updateStyle={updateStyle}
+            updatePaddingPatch={updatePaddingPatch}
+            historyFlush={() => history.flush()}
+            hasOverride={hasOverride}
+            resetOverride={resetOverride}
+            isForbiddenField={isForbiddenField}
+          />
         </InspectorSectionCluster>
       )}
 

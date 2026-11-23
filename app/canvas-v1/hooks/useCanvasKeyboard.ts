@@ -3,7 +3,7 @@
 /**
  * V3 Canvas Keyboard Shortcuts — all keyboard shortcuts for the unified canvas.
  *
- * Shortcuts don't fire when a text input/textarea/contentEditable is focused.
+ * Which keys reach the canvas depends on the focused element: see canvas-keyboard-scope.ts.
  */
 
 import { useEffect } from "react";
@@ -37,6 +37,7 @@ import {
   getParent,
   cycleSiblingSelection,
 } from "@/lib/canvas/nested-selection";
+import { installFocusModalityTracking, shouldCanvasHandleKey } from "./canvas-keyboard-scope";
 
 export const ENTER_TEXT_EDIT_MODE_EVENT = "studio:enter-edit-mode";
 export const FLASH_NODE_OUTLINES_EVENT = "studio:flash-node-outlines";
@@ -199,6 +200,10 @@ export function useCanvasKeyboard({
   clipboard: clipboardState,
   setClipboard,
 }: KeyboardOptions) {
+  // Separate from the handler effect below, which re-runs on every state change: re-installing
+  // there would drop the record of which element was focused by a pointer.
+  useEffect(() => installFocusModalityTracking(document), []);
+
   useEffect(() => {
     const getActiveItem = (): CanvasItem | null =>
       state.selection.activeItemId
@@ -281,23 +286,15 @@ export function useCanvasKeyboard({
       );
     };
 
-    const isEditingText = () => {
-      const activeElement = document.activeElement as HTMLElement | null;
-      return (
-        activeElement?.getAttribute("contenteditable") === "true" ||
-        activeElement?.tagName === "INPUT" ||
-        activeElement?.tagName === "TEXTAREA"
-      );
-    };
-
     const hasBlockingPopoverOpen = () =>
       Boolean(document.querySelector("[data-studio-context-menu-open='true']"));
 
     const handler = (e: KeyboardEvent) => {
       const isMeta = e.metaKey || e.ctrlKey;
-      const isEditing = isEditingText();
 
-      if (isEditing) {
+      // Text fields, menus and dialogs own every key; the inspector passes only undo/redo; other
+      // buttons and tabs keep Escape/Tab/Enter/Space/arrows. See canvas-keyboard-scope.ts.
+      if (!shouldCanvasHandleKey(e)) {
         return;
       }
 

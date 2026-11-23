@@ -22,44 +22,40 @@ export function InspectorTabs({
   agentActive = false,
 }: InspectorTabsProps) {
   return (
-    <div
-      className="flex h-9 shrink-0 items-stretch border-b border-[var(--inspector-border)] bg-[var(--inspector-bg)] px-1"
-      role="tablist"
-      aria-label="Inspector"
-    >
-      {tabs.map((tab) => {
-        const isActive = activeTab === tab.id;
-        return (
-          <button
-            key={tab.id}
-            type="button"
-            role="tab"
-            aria-selected={isActive}
-            id={`inspector-tab-${tab.id}`}
-            onClick={() => onTabChange(tab.id)}
-            className={cn(
-              "relative flex flex-1 cursor-pointer items-center justify-center gap-1.5 border-none bg-transparent px-2 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/40",
-              isActive
-                ? "text-[var(--text-primary)]"
-                : "text-[var(--text-muted)] hover:text-[var(--text-secondary)]"
-            )}
-          >
-            {tab.id === "agent" && agentActive && (
-              <span
-                className="size-1.5 shrink-0 rounded-full bg-[#4B57DB]"
-                aria-hidden="true"
-              />
-            )}
-            <span>{tab.label}</span>
-            {isActive && (
-              <span
-                className="pointer-events-none absolute inset-x-2 bottom-0 h-[1.5px] bg-[var(--accent)]"
-                aria-hidden="true"
-              />
-            )}
-          </button>
-        );
-      })}
+    <div className="flex h-9 shrink-0 items-center border-b border-[var(--inspector-border)] bg-[var(--inspector-bg)] px-2">
+      <div
+        className="grid w-full grid-cols-3 gap-[2px] rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] p-[2px]"
+        role="tablist"
+        aria-label="Inspector"
+      >
+        {tabs.map((tab) => {
+          const isActive = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={isActive}
+              id={`inspector-tab-${tab.id}`}
+              onClick={() => onTabChange(tab.id)}
+              className={cn(
+                "flex h-[20px] cursor-pointer items-center justify-center gap-1 rounded-[2.5px] px-1.5 text-[10.5px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/40",
+                isActive
+                  ? "bg-[var(--seg-active-bg)] text-[var(--text-primary)] shadow-xs"
+                  : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+              )}
+            >
+              {tab.id === "agent" && agentActive && (
+                <span
+                  className="size-1.5 shrink-0 rounded-full bg-[#4B57DB]"
+                  aria-hidden="true"
+                />
+              )}
+              <span>{tab.label}</span>
+            </button>
+          );
+        })}
+      </div>
     </div>
   );
 }

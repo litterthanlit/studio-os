@@ -40,14 +40,14 @@ import { EditorLeftPanel, type EditorLeftTabId } from "./EditorLeftPanel";
 import { EditorTransportBar } from "./EditorTransportBar";
 import { PromptComposerV2 } from "./PromptComposerV2";
 import { useEditorTheme } from "../hooks/useEditorTheme";
-import { EditorContextStrip } from "./EditorContextStrip";
 import { EditorShortcutsModal } from "./EditorShortcutsModal";
-import { BREAKPOINT_WIDTHS, findNodeById, isDesignNodeTree, type PageNode } from "@/lib/canvas/compose";
+import { IconSparkDiamond } from "./EditorIcons";
+import { findNodeById, isDesignNodeTree, type PageNode } from "@/lib/canvas/compose";
 import { exitAnyActiveTextEditing } from "./ComposeDocumentView";
 import { useReferenceExtractor } from "../hooks/useReferenceExtractor";
 import { useCanvasKeyboard, type ClipboardEntry } from "../hooks/useCanvasKeyboard";
 import { AnimatePresence } from "framer-motion";
-import { Plug, Sparkles, X } from "lucide-react";
+import { Plug, X } from "lucide-react";
 import { SectionLibraryPanel } from "./SectionLibraryPanel";
 import { ComponentGalleryPanel } from "./ComponentGalleryPanel";
 import {
@@ -1095,19 +1095,6 @@ export function UnifiedCanvasView({
 
   // ── Click on empty canvas → deselect ───────────────────────────────
 
-  const activeArtboard = React.useMemo((): ArtboardItem | null => {
-    const id = state.selection.activeItemId;
-    if (!id) return null;
-    const item = items.find((i) => i.kind === "artboard" && i.id === id);
-    return item ? (item as ArtboardItem) : null;
-  }, [state.selection.activeItemId, items]);
-
-  const contextBreakpointLabel = React.useMemo(() => {
-    if (!activeArtboard) return "";
-    const w = BREAKPOINT_WIDTHS[activeArtboard.breakpoint] ?? activeArtboard.width;
-    return `${activeArtboard.breakpoint} · ${w}px`;
-  }, [activeArtboard]);
-
   React.useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "?") return;
@@ -1140,85 +1127,44 @@ export function UnifiedCanvasView({
   return (
     <CanvasAssetUploadContext.Provider value={imageUploader}>
     <div
-      className="editor-shell flex h-full min-h-0 w-[100dvw] min-w-0 max-w-[100dvw] flex-col overflow-hidden bg-[var(--sidebar-bg)] text-[var(--text-primary)]"
+      className="editor-shell relative flex h-full min-h-0 w-[100dvw] min-w-0 max-w-[100dvw] overflow-hidden bg-[var(--canvas-workspace)] text-[var(--text-primary)]"
       style={shellViewportStyle}
       data-theme={effectiveTheme}
       data-editor-theme={effectiveTheme}
     >
       <EditorShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
-      {/* Top bar: slim 40px quiet Linear/Vercel chrome */}
-      <MiniRail
-        projectId={projectId}
-        layersVisible={showLayers}
-        onToggleLayers={() => setShowLayers((v) => !v)}
-        inspectorVisible={showInspector}
-        onToggleInspector={() => setShowInspector((v) => !v)}
-        componentGalleryVisible={showComponentGallery}
-        onToggleComponentGallery={() => setShowComponentGallery((v) => !v)}
-        zoom={viewport.zoom}
-        onResetZoom={handleResetZoom}
-        onZoomIn={handleZoomIn}
-        onZoomOut={handleZoomOut}
-        onSetZoom={handleSetZoom}
-        onFitToView={zoomToFit}
-        agentPresence={agentPresence}
-        onOpenAgentTab={handleOpenAgentTab}
-        onOpenShare={handleOpenShare}
-        onOpenExport={handleOpenExportTab}
-        editorThemePreference={preference}
-        onCycleEditorTheme={cyclePreference}
-        onOpenShortcuts={() => setShortcutsOpen(true)}
-      />
 
-      {/* Editor row: Layers | Canvas | Inspector */}
-      <div className="editor-row relative flex min-h-0 min-w-0 flex-1 flex-row overflow-hidden">
-        {showLayers && (
-          <EditorLeftPanel
-            projectId={projectId}
-            activeTab={leftPanelTab}
-            onTabChange={setLeftPanelTab}
-          />
-        )}
-
-      {/* Canvas region (surface + floating chrome overlays) */}
-      <div className="relative flex h-full min-h-0 min-w-0 flex-1 overflow-hidden">
-      {/* Canvas surface */}
+      {/* Full-bleed edge-to-edge infinite canvas surface underneath floating chrome */}
       <div
         ref={containerRef}
         className={cn(
-          "editor-canvas-surface editor-shell-canvas relative h-full min-h-0 min-w-0 flex-1 overflow-hidden bg-canvas-workspace",
+          "editor-canvas-surface editor-shell-canvas relative h-full min-h-0 w-full min-w-0 flex-1 overflow-hidden bg-canvas-workspace",
           isDragOver && "ring-1 ring-inset ring-[rgba(75,87,219,0.45)] ring-dashed"
         )}
-      style={{
-        backgroundColor: "var(--canvas-color, var(--canvas-workspace))",
-      }}
-      onClick={handleCanvasClick}
-      onMouseDown={handleDragSelectDown}
-      onPointerDown={(e) => {
-        canvasFrameDraw.handlePointerDown(e);
-        canvasTextPlace.handlePointerDown(e);
-        handlePointerDown(e);
-      }}
-      onPointerMove={(e) => {
-        canvasFrameDraw.handlePointerMove(e);
-        canvasTextPlace.handlePointerMove(e);
-      }}
-      onPointerUp={(e) => {
-        canvasFrameDraw.handlePointerUp(e);
-        canvasTextPlace.handlePointerUp(e);
-      }}
-      onAuxClick={(e) => { if (e.button === 1) e.preventDefault(); }}
-      onDragOver={handleDragOver}
-      onDragLeave={handleDragLeave}
-      onDrop={handleDrop}
-      data-canvas-surface="true"
-    >
-      <EditorContextStrip
-        activeArtboard={activeArtboard}
-        selectedNodeId={state.selection.selectedNodeId}
-        breakpointLabel={contextBreakpointLabel}
-      />
-
+        style={{
+          backgroundColor: "var(--canvas-color, var(--canvas-workspace))",
+        }}
+        onClick={handleCanvasClick}
+        onMouseDown={handleDragSelectDown}
+        onPointerDown={(e) => {
+          canvasFrameDraw.handlePointerDown(e);
+          canvasTextPlace.handlePointerDown(e);
+          handlePointerDown(e);
+        }}
+        onPointerMove={(e) => {
+          canvasFrameDraw.handlePointerMove(e);
+          canvasTextPlace.handlePointerMove(e);
+        }}
+        onPointerUp={(e) => {
+          canvasFrameDraw.handlePointerUp(e);
+          canvasTextPlace.handlePointerUp(e);
+        }}
+        onAuxClick={(e) => { if (e.button === 1) e.preventDefault(); }}
+        onDragOver={handleDragOver}
+        onDragLeave={handleDragLeave}
+        onDrop={handleDrop}
+        data-canvas-surface="true"
+      >
       {/* Quiet empty canvas onboarding cue */}
       {items.length === 0 && (
         <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-6">
@@ -1235,7 +1181,7 @@ export function UnifiedCanvasView({
                 onClick={openPromptDrawer}
                 className="flex h-7 cursor-pointer items-center gap-1.5 rounded-[4px] bg-[var(--accent)] px-2.5 text-[11px] font-medium text-white transition-colors hover:bg-[var(--accent-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D1E4FC]/40"
               >
-                <Sparkles size={13} strokeWidth={1.5} />
+                <IconSparkDiamond size={12.5} strokeWidth={1.4} />
                 <span>Direction</span>
               </button>
               <button
@@ -1464,6 +1410,52 @@ export function UnifiedCanvasView({
       />
       </div>
 
+      {/* Floating top chrome: 3 quiet Paper × UI3 pills */}
+      <MiniRail
+        projectId={projectId}
+        layersVisible={showLayers}
+        onToggleLayers={() => setShowLayers((v) => !v)}
+        inspectorVisible={showInspector}
+        onToggleInspector={() => setShowInspector((v) => !v)}
+        componentGalleryVisible={showComponentGallery}
+        onToggleComponentGallery={() => setShowComponentGallery((v) => !v)}
+        zoom={viewport.zoom}
+        onResetZoom={handleResetZoom}
+        onZoomIn={handleZoomIn}
+        onZoomOut={handleZoomOut}
+        onSetZoom={handleSetZoom}
+        onFitToView={zoomToFit}
+        agentPresence={agentPresence}
+        onOpenAgentTab={handleOpenAgentTab}
+        onOpenShare={handleOpenShare}
+        onOpenExport={handleOpenExportTab}
+        editorThemePreference={preference}
+        onCycleEditorTheme={cyclePreference}
+        onOpenShortcuts={() => setShortcutsOpen(true)}
+      />
+
+      {/* Floating Left Island (Layers / Sources) */}
+      {showLayers && (
+        <EditorLeftPanel
+          projectId={projectId}
+          activeTab={leftPanelTab}
+          onTabChange={setLeftPanelTab}
+        />
+      )}
+
+      {/* Floating Right Island (Design / Agent / Export) */}
+      {showInspector && (
+        <InspectorPanelV3
+          projectId={projectId}
+          activeTab={inspectorTab}
+          onTabChange={setInspectorTab}
+          agentActive={Boolean(agentPresence)}
+          shareScrollSignal={shareScrollSignal}
+          onOpenGenerate={openPromptDrawer}
+          onBumpPromptVary={bumpPromptVary}
+        />
+      )}
+
       {/* Section library panel */}
       <AnimatePresence>
         {sectionLibraryInsertIndex !== null && (
@@ -1487,20 +1479,20 @@ export function UnifiedCanvasView({
         aria-label="Direction & Taste Prompt"
         aria-hidden={!promptDrawerOpen}
         className={cn(
-          "absolute bottom-[58px] left-1/2 z-30 flex max-h-[min(68vh,560px)] w-[500px] max-w-[calc(100%-24px)] -translate-x-1/2 flex-col overflow-hidden rounded-[6px] border border-[var(--border-control)] bg-[var(--topbar-bg)]",
+          "absolute bottom-[58px] left-1/2 z-30 flex max-h-[min(68vh,560px)] w-[500px] max-w-[calc(100%-24px)] -translate-x-1/2 flex-col overflow-hidden rounded-[6px] border border-[var(--border-subtle)] bg-[var(--topbar-bg)]",
           !promptDrawerOpen && "hidden"
         )}
-        style={{ boxShadow: "var(--float-shadow)" }}
+        style={{ boxShadow: "var(--island-shadow)" }}
       >
         <div className="flex h-8 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--inspector-surface)] px-2.5">
           <div className="flex items-center gap-2">
-            <Sparkles size={12.5} strokeWidth={1.6} className="text-[var(--accent-text)]" />
+            <IconSparkDiamond size={12} strokeWidth={1.35} className="text-[var(--accent-text)]" />
             <span className="font-mono text-[9.5px] uppercase tracking-[0.1em] text-[var(--text-muted)]">
               Direction
             </span>
           </div>
           <div className="flex items-center gap-1.5">
-            <kbd className="rounded-[3px] bg-[var(--inspector-control-bg)] px-1.5 py-0.5 font-mono text-[9.5px] text-[var(--text-muted)]">
+            <kbd className="rounded-[3px] border border-[var(--border-subtle)] bg-[var(--inspector-control-bg)] px-1.5 py-0.5 font-mono text-[9.5px] text-[var(--text-muted)]">
               Esc
             </kbd>
             <button
@@ -1526,6 +1518,7 @@ export function UnifiedCanvasView({
         </div>
       </div>
 
+      {/* Bottom floating tool dock */}
       <EditorTransportBar
         activeTool={activeTool}
         onToolChange={handleToolChange}
@@ -1536,19 +1529,6 @@ export function UnifiedCanvasView({
         promptOpen={promptDrawerOpen}
         onTogglePrompt={togglePromptDrawer}
       />
-      </div>
-        {showInspector && (
-          <InspectorPanelV3
-            projectId={projectId}
-            activeTab={inspectorTab}
-            onTabChange={setInspectorTab}
-            agentActive={Boolean(agentPresence)}
-            shareScrollSignal={shareScrollSignal}
-            onOpenGenerate={openPromptDrawer}
-            onBumpPromptVary={bumpPromptVary}
-          />
-        )}
-      </div>
 
       {/* Master edit mode overlay (Track 3) */}
       {state.masterEditSession && (

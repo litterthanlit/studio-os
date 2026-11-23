@@ -8,10 +8,25 @@
 import { screenIdForArtboard } from "@/lib/taste/preferences";
 import * as React from "react";
 import {
-  Monitor, Smartphone, ChevronRight, Layout, Type,
+  ChevronRight, Layout, Type,
   AlignLeft, RectangleHorizontal, Grid3X3, Star, MessageSquare,
-  CreditCard, Layers, Image as ImageIcon, StickyNote, Minus, Diamond, X, Square, Code,
+  CreditCard, Layers, StickyNote, Diamond, X, Code,
 } from "lucide-react";
+import {
+  IconArtboardFrame,
+  IconButtonCapsule,
+  IconDesktopDevice,
+  IconDividerLine,
+  IconFrameBox,
+  IconGrid4,
+  IconImageHorizon,
+  IconInputField,
+  IconMobileDevice,
+  IconStackH,
+  IconStackV,
+  IconTextSerif,
+  IconVectorPen,
+} from "./EditorIcons";
 import { cn } from "@/lib/utils";
 import { useCanvas } from "@/lib/canvas/canvas-context";
 import { BREAKPOINT_WIDTHS, isDesignNodeTree } from "@/lib/canvas/compose";
@@ -102,22 +117,26 @@ function formatLabel(node: PageNode): string {
 
 // ─── DesignNode type → icon ─────────────────────────────────────────────────
 
-function DesignNodeIcon({ type, active }: { type: DesignNode["type"]; active?: boolean }) {
+function DesignNodeIcon({ node, active }: { node: DesignNode; active?: boolean }) {
   const cls = cn(
     "shrink-0",
     active ? "text-[var(--accent-text)]" : "text-[var(--text-muted)]"
   );
-  const props = { size: 12, strokeWidth: 1.5, className: cls } as const;
-  switch (type) {
-    case "frame": return <Layers {...props} />;
-    case "text": return <Type {...props} />;
-    case "image": return <ImageIcon {...props} />;
-    case "button": return <RectangleHorizontal {...props} />;
-    case "divider": return <Minus {...props} />;
-    case "icon": return <Star {...props} />;
-    case "input": return <AlignLeft {...props} />;
-    case "svg": return <Diamond {...props} />;
-    default: return <Layout {...props} />;
+  const props = { size: 13, strokeWidth: 1.3, className: cls } as const;
+  switch (node.type) {
+    case "frame": {
+      if (node.style?.display === "grid") return <IconGrid4 {...props} />;
+      if (node.style?.flexDirection === "row") return <IconStackH {...props} />;
+      return <IconStackV {...props} />;
+    }
+    case "text": return <IconTextSerif {...props} />;
+    case "image": return <IconImageHorizon {...props} />;
+    case "button": return <IconButtonCapsule {...props} />;
+    case "divider": return <IconDividerLine {...props} />;
+    case "input": return <IconInputField {...props} />;
+    case "svg":
+    case "icon": return <IconVectorPen {...props} />;
+    default: return <IconFrameBox {...props} />;
   }
 }
 
@@ -393,7 +412,7 @@ function DesignTreeNode({
                 strokeWidth={1.5}
               />
             )
-          : <DesignNodeIcon type={node.type} active={isPrimary || isSecondary} />
+          : <DesignNodeIcon node={node} active={isPrimary || isSecondary} />
         }
         <span
           className={cn(
@@ -477,15 +496,15 @@ function BreakpointIcon({
   selected?: boolean;
 }) {
   const props = {
-    size: 12,
-    strokeWidth: 1.5,
+    size: 13,
+    strokeWidth: 1.3,
     className: cn(
       "shrink-0",
       selected ? "text-[var(--accent-text)]" : "text-[var(--text-muted)]",
     ),
   } as const;
-  if (bp === "mobile") return <Smartphone {...props} />;
-  return <Monitor {...props} />;
+  if (bp === "mobile") return <IconMobileDevice {...props} />;
+  return <IconArtboardFrame {...props} />;
 }
 
 // ─── Recursive Tree Node ─────────────────────────────────────────────────────
@@ -1276,7 +1295,7 @@ export function LayersPanelV3({
                   : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
               )}
             >
-              <Monitor size={11} strokeWidth={1.6} />
+              <IconDesktopDevice size={11} strokeWidth={1.3} />
             </button>
             <button
               type="button"
@@ -1289,7 +1308,7 @@ export function LayersPanelV3({
                   : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
               )}
             >
-              <Smartphone size={11} strokeWidth={1.6} />
+              <IconMobileDevice size={11} strokeWidth={1.3} />
             </button>
           </div>
         </div>
@@ -1330,8 +1349,8 @@ export function LayersPanelV3({
                       )}
                     >
                       {item.kind === "frame"
-                        ? <Square size={12} strokeWidth={1.5} className={cn("shrink-0", canvasRowSelected ? "text-[var(--accent-text)]" : "text-[var(--text-muted)]")} />
-                        : <Type size={12} strokeWidth={1.5} className={cn("shrink-0", canvasRowSelected ? "text-[var(--accent-text)]" : "text-[var(--text-muted)]")} />
+                        ? <IconFrameBox size={13} strokeWidth={1.3} className={cn("shrink-0", canvasRowSelected ? "text-[var(--accent-text)]" : "text-[var(--text-muted)]")} />
+                        : <IconTextSerif size={13} strokeWidth={1.3} className={cn("shrink-0", canvasRowSelected ? "text-[var(--accent-text)]" : "text-[var(--text-muted)]")} />
                       }
                       <span
                         className={cn(
@@ -1521,53 +1540,56 @@ export function LayersPanelV3({
             </Group>
           )}
 
-          <Group label="Code" count={codeItems.length} defaultOpen>
-            {codeItems.map((code) => {
-              const codeSelected = selection.selectedItemIds.includes(code.id);
-              return (
-                <button
-                  key={code.id}
-                  type="button"
-                  role="treeitem"
-                  aria-selected={codeSelected}
-                  aria-level={1}
-                  data-layer-id={code.id}
-                  onClick={() => handleSelectItem(code.id)}
-                  className={cn(
-                    "flex h-[26px] w-full cursor-pointer select-none items-center gap-1.5 rounded-[4px] px-2 text-left text-[11.5px] transition-colors duration-100",
-                    codeSelected ? LAYER_ROW_SELECTED : LAYER_ROW_DEFAULT
-                  )}
-                >
-                  <Code
-                    size={12}
-                    strokeWidth={1.5}
-                    className={cn("shrink-0", codeSelected ? "text-[var(--accent-text)]" : "text-[var(--text-muted)]")}
-                  />
-                  <span
+          {/* Code group — hidden when empty to keep fresh projects clean */}
+          {codeItems.length > 0 && (
+            <Group label="Code" count={codeItems.length} defaultOpen>
+              {codeItems.map((code) => {
+                const codeSelected = selection.selectedItemIds.includes(code.id);
+                return (
+                  <button
+                    key={code.id}
+                    type="button"
+                    role="treeitem"
+                    aria-selected={codeSelected}
+                    aria-level={1}
+                    data-layer-id={code.id}
+                    onClick={() => handleSelectItem(code.id)}
                     className={cn(
-                      "min-w-0 flex-1 truncate text-[11.5px] leading-none",
-                      codeSelected && "font-medium text-[var(--accent-text)]"
+                      "flex h-[26px] w-full cursor-pointer select-none items-center gap-1.5 rounded-[4px] px-2 text-left text-[11.5px] transition-colors duration-100",
+                      codeSelected ? LAYER_ROW_SELECTED : LAYER_ROW_DEFAULT
                     )}
                   >
-                    {code.name}
-                  </span>
-                  <span className="shrink-0 font-mono text-[9.5px] uppercase tracking-[0.06em] text-[var(--text-muted)]">
-                    {code.language}
-                  </span>
-                </button>
-              );
-            })}
-            <button
-              type="button"
-              onClick={() => {
-                dispatch({ type: "PUSH_HISTORY", description: "Add code" });
-                dispatch({ type: "ADD_CODE" });
-              }}
-              className="flex h-[26px] w-full cursor-pointer select-none items-center gap-1.5 rounded-[4px] px-2 text-left text-[11.5px] text-[var(--text-muted)] transition-colors duration-100 hover:bg-[var(--inspector-control-bg)] hover:text-[var(--text-primary)]"
-            >
-              + Add code
-            </button>
-          </Group>
+                    <Code
+                      size={12}
+                      strokeWidth={1.5}
+                      className={cn("shrink-0", codeSelected ? "text-[var(--accent-text)]" : "text-[var(--text-muted)]")}
+                    />
+                    <span
+                      className={cn(
+                        "min-w-0 flex-1 truncate text-[11.5px] leading-none",
+                        codeSelected && "font-medium text-[var(--accent-text)]"
+                      )}
+                    >
+                      {code.name}
+                    </span>
+                    <span className="shrink-0 font-mono text-[9.5px] uppercase tracking-[0.06em] text-[var(--text-muted)]">
+                      {code.language}
+                    </span>
+                  </button>
+                );
+              })}
+              <button
+                type="button"
+                onClick={() => {
+                  dispatch({ type: "PUSH_HISTORY", description: "Add code" });
+                  dispatch({ type: "ADD_CODE" });
+                }}
+                className="flex h-[26px] w-full cursor-pointer select-none items-center gap-1.5 rounded-[4px] px-2 text-left text-[11.5px] text-[var(--text-muted)] transition-colors duration-100 hover:bg-[var(--inspector-control-bg)] hover:text-[var(--text-primary)]"
+              >
+                + Add code
+              </button>
+            </Group>
+          )}
         </div>
       </div>
 

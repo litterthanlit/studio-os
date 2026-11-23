@@ -98,6 +98,20 @@ export function buildClaudeCodeMcpConfig(mcpUrl: string, token: string) {
   };
 }
 
+/**
+ * One terminal command that registers Studio OS with Claude Code for every
+ * project (user scope). `--header` is variadic in the Claude CLI, so it goes
+ * after the name and URL or it swallows them.
+ */
+export function buildClaudeCodeAddCommand(mcpUrl: string, token?: string | null): string {
+  const auth = token ? `Authorization: Bearer ${token}` : `Authorization: Bearer $${STUDIO_OS_API_TOKEN_ENV}`;
+  const header = token ? shellSingleQuote(auth) : `"${auth}"`;
+  return `claude mcp add --transport http --scope user studio-os ${shellSingleQuote(mcpUrl)} --header ${header}`;
+}
+
+export const CLAUDE_CODE_VERIFY_HINT =
+  "Paste it in any terminal, then start claude and run /mcp: studio-os should show connected. Ask Claude to “read my Studio OS selection” to try it.";
+
 export function buildCodexMcpConfig(mcpUrl: string) {
   return `[mcp_servers.studio-os]
 url = "${mcpUrl}"

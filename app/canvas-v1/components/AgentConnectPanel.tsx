@@ -13,6 +13,8 @@ import {
   GEMINI_EXTENSION_SOURCE_PATH,
   STUDIO_OS_API_TOKEN_ENV,
   buildAntigravityMcpConfig,
+  CLAUDE_CODE_VERIFY_HINT,
+  buildClaudeCodeAddCommand,
   buildClaudeCodeMcpConfig,
   buildCodexMcpConfig,
   buildConnectCliCommand,
@@ -30,7 +32,7 @@ type AgentConnectPanelProps = {
   projectId?: string;
 };
 
-type AgentClientTab = "gemini" | "antigravity" | "cursor" | "claude" | "codex";
+type AgentClientTab = "claude" | "gemini" | "antigravity" | "cursor" | "codex";
 
 type ClientMeta = {
   id: AgentClientTab;
@@ -43,6 +45,15 @@ type ClientMeta = {
 };
 
 const AGENT_CLIENTS: ClientMeta[] = [
+  {
+    id: "claude",
+    tabLabel: "Claude",
+    tabTitle: "Claude Code",
+    tokenName: "Claude Code",
+    connectLabel: "Connect Claude Code",
+    signInLabel: "Sign in to connect Claude Code",
+    configPath: "~/.claude.json",
+  },
   {
     id: "gemini",
     tabLabel: "Gemini",
@@ -69,15 +80,6 @@ const AGENT_CLIENTS: ClientMeta[] = [
     connectLabel: "Connect Cursor",
     signInLabel: "Sign in to connect Cursor",
     configPath: "~/.cursor/mcp.json",
-  },
-  {
-    id: "claude",
-    tabLabel: "Claude",
-    tabTitle: "Claude Code",
-    tokenName: "Claude Code",
-    connectLabel: "Connect Claude Code",
-    signInLabel: "Sign in to connect Claude Code",
-    configPath: "~/.claude.json",
   },
   {
     id: "codex",
@@ -138,7 +140,7 @@ export function AgentConnectPanel({ projectId }: AgentConnectPanelProps) {
   const convexProjectId = useConvexProjectId(projectId ?? "", Boolean(projectId) && convexEnabled);
   const createToken = useMutation(api.agentTokens.create);
 
-  const [selectedClient, setSelectedClient] = React.useState<AgentClientTab>("gemini");
+  const [selectedClient, setSelectedClient] = React.useState<AgentClientTab>("claude");
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [plaintext, setPlaintext] = React.useState<string | null>(null);
@@ -169,6 +171,7 @@ export function AgentConnectPanel({ projectId }: AgentConnectPanelProps) {
   const cursorSymlink = buildCursorPluginSymlinkCommand();
   const cursorCopy = buildCursorPluginCopyCommand();
   const cursorInstall = buildCursorPluginInstallScript(plaintext);
+  const claudeAddCommand = plaintext ? buildClaudeCodeAddCommand(mcpUrl, plaintext) : "";
   const claudeMcpSnippet = plaintext
     ? formatJsonSnippet(buildClaudeCodeMcpConfig(mcpUrl, plaintext))
     : "";
@@ -195,6 +198,10 @@ export function AgentConnectPanel({ projectId }: AgentConnectPanelProps) {
         projectId: convexProjectId,
       });
       setPlaintext(result.token);
+      if (activeClient.id === "claude") {
+        // Claude Code connects with one pasted command; put it on the clipboard now.
+        await copyValue("claude-add", buildClaudeCodeAddCommand(mcpUrl, result.token));
+      }
     } catch (err) {
       const message = err instanceof Error ? err.message : "Could not create token";
       if (message.includes("TOKEN_LIMIT_REACHED")) {
@@ -263,8 +270,14 @@ export function AgentConnectPanel({ projectId }: AgentConnectPanelProps) {
         <p className="text-[11px] leading-[1.45] text-[var(--text-secondary)]">
           One click mints a project-bound token for{" "}
           <span className="font-medium text-[var(--text-primary)]">{activeClient.tokenName}</span>{" "}
-          and generates config for{" "}
-          <code className="font-mono text-[10px] text-[var(--text-primary)]">{activeClient.configPath}</code>.
+          {activeClient.id === "claude" ? (
+            <>and copies one command that adds Studio OS to Claude Code.</>
+          ) : (
+            <>
+              and generates config for{" "}
+              <code className="font-mono text-[10px] text-[var(--text-primary)]">{activeClient.configPath}</code>.
+            </>
+          )}
         </p>
       )}
 
@@ -295,22 +308,41 @@ export function AgentConnectPanel({ projectId }: AgentConnectPanelProps) {
       {plaintext && (
         <div className="mt-3">
           <p className="text-[11px] leading-relaxed text-[var(--text-secondary)]">
-            Copy this token now. It cannot be shown again. It expires in 90 days.
+            {activeClient.id === "claude"
+              ? "The command below holds your token and is on your clipboard. The token cannot be shown again and expires in 90 days."
+              : "Copy this token now. It cannot be shown again. It expires in 90 days."}
           </p>
+          {activeClient.id === "claude" && (
+            <>
+              <CopyRow
+                label="Paste in your terminal"
+                value={claudeAddCommand}
+                copied={copiedKey === "claude-add"}
+                onCopy={() => void copyValue("claude-add", claudeAddCommand)}
+                accent
+              />
+              <p className="mt-1.5 text-[11px] leading-relaxed text-[var(--text-secondary)]">
+                {CLAUDE_CODE_VERIFY_HINT}
+              </p>
+            </>
+          )}
+
           <CopyRow
             label="Token"
             value={plaintext}
             copied={copiedKey === "token"}
             onCopy={() => void copyValue("token", plaintext)}
-            accent
+            accent={activeClient.id !== "claude"}
           />
 
-          <CopyRow
-            label="One-command connect CLI"
-            value={connectCliCommand}
-            copied={copiedKey === "cli"}
-            onCopy={() => void copyValue("cli", connectCliCommand)}
-          />
+          {activeClient.id !== "claude" && (
+            <CopyRow
+              label="One-command connect CLI"
+              value={connectCliCommand}
+              copied={copiedKey === "cli"}
+              onCopy={() => void copyValue("cli", connectCliCommand)}
+            />
+          )}
 
           {activeClient.id === "gemini" && (
             <>
@@ -378,7 +410,7 @@ export function AgentConnectPanel({ projectId }: AgentConnectPanelProps) {
 
           {activeClient.id === "claude" && (
             <CopyRow
-              label="~/.claude.json (or .mcp.json)"
+              label="Or a project .mcp.json"
               value={claudeMcpSnippet}
               copied={copiedKey === "claude-json"}
               onCopy={() => void copyValue("claude-json", claudeMcpSnippet)}

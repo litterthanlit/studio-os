@@ -17,7 +17,7 @@ Studio OS is a live design canvas. The designer sees the canvas in a browser whi
 3. **Author or edit on the canvas**:
    - New IR v7 screen/artboard: call `submit_design` (when available) following the brief and token set, or `generate_screen` / `generate_screen_set` for server-side generation (async: poll `get_run` until `complete`, `partial`, or `failed`; never re-issue a running job).
    - Surgical edits: inspect with `get_node`, then update with `patch_node` (`style`, `content`, `name`).
-   - Multi-step canvas updates: batch operations (`patch_node`, `move_item`, `select_on_canvas`, `delete_item`, …) with `write_canvas`.
+   - Multi-step canvas updates: batch operations (`patch_node`, `move_item`, `set_selection`, `delete_item`, …) with `write_canvas`.
 4. **Verify visually and against taste**:
    - Call `get_render` after writes to inspect the rendered artboard.
    - Call `check_taste` (first with `targetsOnly: true` if needed, then against the artboard) and apply returned fixes until `verdict` is `on-taste`.

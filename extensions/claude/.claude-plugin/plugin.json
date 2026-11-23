@@ -1,0 +1,13 @@
+{
+  "name": "studio-os",
+  "version": "0.1.0",
+  "description": "Connect Claude Code to your Studio OS canvas. Sign in once in the browser; no token to paste.",
+  "author": {
+    "name": "Studio OS",
+    "url": "https://studio-os.io"
+  },
+  "homepage": "https://studio-os.io",
+  "repository": "https://github.com/litterthanlit/studio-os",
+  "license": "MIT",
+  "keywords": ["studio-os", "mcp", "canvas", "design"]
+}

@@ -554,6 +554,59 @@ export default defineSchema({
     .index("by_user", ["userId"])
     .index("by_hash", ["tokenHash"]),
 
+  // OAuth sign-in for MCP clients (plan 033). Public clients only; tokens are stored as SHA-256 hashes.
+  oauthClients: defineTable({
+    clientId: v.string(),
+    clientName: v.string(),
+    redirectUris: v.array(v.string()),
+    createdAt: timestamp,
+    lastUsedAt: v.optional(timestamp),
+  }).index("by_client_id", ["clientId"]),
+
+  oauthCodes: defineTable({
+    codeHash: v.string(),
+    clientId: v.string(),
+    userId: v.id("users"),
+    projectId: v.optional(v.id("projects")),
+    redirectUri: v.string(),
+    codeChallenge: v.string(),
+    resource: v.optional(v.string()),
+    expiresAt: timestamp,
+    usedAt: v.optional(timestamp),
+  }).index("by_hash", ["codeHash"]),
+
+  oauthGrants: defineTable({
+    userId: v.id("users"),
+    clientId: v.string(),
+    clientName: v.string(),
+    /** The authorization code that created the grant; a replay of that code revokes it. */
+    codeId: v.optional(v.id("oauthCodes")),
+    projectId: v.optional(v.id("projects")),
+    resource: v.optional(v.string()),
+    accessTokenHash: v.string(),
+    accessExpiresAt: timestamp,
+    refreshTokenHash: v.string(),
+    refreshExpiresAt: timestamp,
+    createdAt: timestamp,
+    lastUsedAt: v.optional(timestamp),
+    revokedAt: v.optional(timestamp),
+  })
+    .index("by_access_hash", ["accessTokenHash"])
+    .index("by_refresh_hash", ["refreshTokenHash"])
+    .index("by_code", ["codeId"])
+    .index("by_user", ["userId"]),
+
+  // Every refresh token a grant has rotated away. Presenting one revokes the grant (OAuth 2.1 §4.3.1).
+  // Rows are deleted when the grant is revoked; rows of grants that simply expire wait for the cleanup cron
+  // noted in plan 033 and match nothing live in the meantime.
+  oauthSpentRefreshTokens: defineTable({
+    tokenHash: v.string(),
+    grantId: v.id("oauthGrants"),
+    spentAt: timestamp,
+  })
+    .index("by_hash", ["tokenHash"])
+    .index("by_grant", ["grantId"]),
+
   // Two-way live presence & selection channel beside canvasDocuments (Plan 017).
   // Selection writes here NEVER touch canvasDocuments or bump revision.
   canvasPresence: defineTable({

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef } from "react";
 import { isModalDialogOpen } from "./useCanvasKeyboard";
+import { shouldCanvasHandleKey } from "./canvas-keyboard-scope";
 
 type GestureCallbacks = {
   onPan: (delta: { dx: number; dy: number }) => void;
@@ -147,8 +148,8 @@ export function useCanvasGestures(options: GestureCallbacks) {
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.code === "Space" && !e.repeat) {
-        const tag = (e.target as HTMLElement)?.tagName;
-        if (tag === "INPUT" || tag === "TEXTAREA" || (e.target as HTMLElement)?.isContentEditable) return;
+        // Space belongs to text fields, the inspector and keyboard-focused controls, not the canvas.
+        if (!shouldCanvasHandleKey(e)) return;
         // A modal dialog owns the keyboard: Space activates its focused button, it does not pan.
         if (isModalDialogOpen(document)) return;
         e.preventDefault();

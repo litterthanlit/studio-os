@@ -24,9 +24,11 @@
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { ConvexHttpClient } from "convex/browser";
+import type { Id } from "../convex/_generated/dataModel";
 import { anyApi } from "convex/server";
 import { createEmptyCanvas, type ReferenceItem, type UnifiedCanvasState } from "../lib/canvas/unified-canvas-state";
 import { applyCanvasDocumentWrite, prepareCanvasDocumentSave } from "../lib/canvas/canvas-document";
+import { withDecodedCanvasState } from "../lib/canvas/canvas-state-codec";
 import type { DesignNode } from "../lib/canvas/design-node";
 import { fitWithin, uploadPreparedImage } from "../lib/canvas/reference-upload";
 import { referencesNeedingUpload, withAssetIdentity } from "../lib/canvas/use-data-url-asset-migration";
@@ -122,6 +124,16 @@ async function liveSave(state: UnifiedCanvasState): Promise<{ outcome: "saved" |
 }
 
 async function partA() {
+  const decoded = withDecodedCanvasState({ id: "proof", state: '{"items":[]}' });
+  assert.deepEqual(decoded, { id: "proof", state: { items: [] } });
+  // @ts-expect-error Decoded JSON cannot be used as a string before narrowing.
+  const serialized: string = decoded.state;
+  assert.notEqual(typeof serialized, "string");
+  const legacy = { id: "proof", state: { items: [] } };
+  assert.equal(withDecodedCanvasState(legacy), legacy);
+  assert.equal(withDecodedCanvasState(null), null);
+  assert.equal(withDecodedCanvasState(undefined), undefined);
+
   const deep = deepCanvas(12);
   const photo = referenceCanvas(dataUrlOfBytes(1_150_000)); // ~1.5 MB once base64-encoded
   const a = measure(deep);
@@ -167,7 +179,7 @@ async function partB() {
     generateUploadUrl: async () => "https://proof.convex.cloud/api/storage/upload?token=proof",
     post: async (_url, blob) => {
       uploadedBytes = blob.size;
-      return { storageId: "kg2proofstorageid" };
+      return { storageId: "kg2proofstorageid" as Id<"_storage"> };
     },
     register: async (args) => ({
       url: `https://proof.convex.cloud/api/storage/${args.storageId}`,

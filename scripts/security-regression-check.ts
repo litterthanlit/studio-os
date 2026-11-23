@@ -350,6 +350,35 @@ const checks: Array<[string, () => void]> = [
     },
   ],
   [
+    "OAuth access tokens are routed before the Convex JWT fallthrough on both agent auth paths",
+    () => {
+      const src = source("lib/agent/agent-api-auth.ts");
+      for (const fn of ["authorizeAgentBearerToken", "authorizeAgentRequest"]) {
+        const start = src.indexOf(`export async function ${fn}(`);
+        assert.ok(start >= 0, `${fn} not found`);
+        const end = src.indexOf("\nexport ", start + 1);
+        const body = src.slice(start, end === -1 ? undefined : end);
+        const oauthBranch = body.indexOf("isAgentOAuthAccessToken(token)");
+        const jwtFallthrough = body.indexOf("authorizeConvexJwt(token)");
+        assert.ok(oauthBranch >= 0, `${fn} must branch on isAgentOAuthAccessToken`);
+        assert.ok(jwtFallthrough > oauthBranch, `${fn} must check sos_oat_ before authorizeConvexJwt`);
+      }
+      assert.match(src, /api\.oauth\.resolveAccessToken/);
+    },
+  ],
+  [
+    "OAuth code exchange verifies the PKCE verifier and only accepts public S256 clients",
+    () => {
+      const convex = source("convex/oauth.ts");
+      const exchange = convex.slice(convex.indexOf("export const exchangeCode"), convex.indexOf("export const refresh"));
+      assert.match(exchange, /verifyPkceS256\(args\.codeVerifier, row\.codeChallenge\)/);
+      assert.match(exchange, /usedAt/);
+      const metadata = source("lib/oauth/metadata.ts");
+      assert.match(metadata, /code_challenge_methods_supported: \["S256"\]/);
+      assert.match(metadata, /token_endpoint_auth_methods_supported: \["none"\]/);
+    },
+  ],
+  [
     "anonymous auth provider is gated behind ENABLE_ANON_DEV_AUTH",
     () => {
       const src = source("convex/auth.ts");

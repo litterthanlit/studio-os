@@ -6,6 +6,8 @@ This repo has no external project-memory service. Continuity for the next coding
 
 ## Last updated
 
+2026-11-23 (`claude/funny-darwin-nem91q`): `convex/_generated/` is now real Convex codegen output, not the hand-written `anyApi` stub, so every `api.*` call is type-checked. Fixed the 12 type errors this exposed at their root (query trios in `convex/designMemory.ts` were typed as mutations; `withDecodedCanvasState` widened `null` to `undefined`; admin Pinterest page read a `message` the actions never return; storage ids branded as `Id<"_storage">`). After changing anything in `convex/`, run `npx convex dev --once` (with no login, `CONVEX_AGENT_MODE=anonymous` makes a throwaway local deployment) and commit `convex/_generated/`; the CI job `convex-codegen` fails if it is stale.
+
 2026-11-22 (Production UI/UX Polish on `feat/production-ui-ux-polish`, after PRs #68, #69, #70 merged to `main`): Eliminated all remaining dark-mode breaks, off-spec radii (`rounded-lg`/`rounded-xl`), `backdrop-blur`, and hardcoded light chrome across 45 editor files (`DesignNodeInspector` + 8 inspector primitives + adaptive `ColorPickerPopover`, all 15 menus/popovers/toolbars/modals with `.editor-shell` portal scoping, `CanvasArtboard`/`VerificationStrip`/`CanvasCode`/`CanvasNote`/`CanvasReference` + `Intent`/`Taste` sub-panels); added WCAG AA muted contrast (`>= 5.0:1`), `.editor-shell :focus-visible` & `prefers-reduced-motion` (`U-09`), ARIA keyboard `LayersPanelV3` tree navigation, Figma-style Zoom preset popover in `MiniRail`, Next.js production `error.tsx`/`not-found.tsx`/`loading.tsx` boundaries (`U-02`), and `proof:editor-polish` (7/7).
 
 2026-11-22 (PR 1 — M2A Agent Fluency, Agent-Authored Loop, Gemini/All-Clients Connect & Live Co-Editing on `feat/dogfood-mcp-gemini-coedit`): Landed MCP protocol hardening (`Accept` normalization, `maxDuration=120`, shared `STUDIO_OS_MCP_INSTRUCTIONS`), `B-09`/`B-16` validator & agent-ops fixes, Agent-Authored IR v7 loop (`get_design_brief`, `submit_design`, `proof:agent-authored-design`), Plan `018` (`get_render` native MCP image content + `canvasUrl` deep links, `proof:agent-render`), Plan `017` (`canvasPresence` two-way selection + `get_selection` + live `select_on_canvas` overlay, `proof:agent-selection-presence`), Plan `020` extended (`packages/connect` CLI + `extensions/gemini/` native Gemini CLI extension + multi-client UI for Gemini CLI, Antigravity, Cursor, Claude Code, Codex, `proof:studio-connect`), and Plans `021` + `022` (node-by-node artboard merge, undo/redo rebasing, camera/selection/prompt preservation, pointer/text gesture hold, `proof:canvas-merge` 49/49).
@@ -80,6 +82,7 @@ Studio OS is a **design harness**: references → taste extraction → HARD/SOFT
 - Do not rebuild PageNode / V5
 - Do not invent canvas / digest / attn surfaces
 - Do not skip proof gates that already exist
+- `convex/_generated/` is committed real codegen; never hand-edit it or restore the stub
 - Convex is truth; localStorage is cache only. (`docs/superpowers/specs/2026-11-07-design-files-in-repo.md` proposes making the repository the truth for repo-linked projects; parked per CEO decision 2026-11-19.)
 
 ## Where to read (in order)

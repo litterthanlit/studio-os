@@ -15,6 +15,8 @@ import {
   CURSOR_PLUGIN_SOURCE_PATH,
   STUDIO_OS_API_TOKEN_ENV,
   buildClaudeCodeAddCommand,
+  buildClaudeCodeOAuthAddCommand,
+  CLAUDE_CODE_PLUGIN_INSTALL,
   buildClaudeCodeMcpConfig,
   buildCodexMcpConfig,
   buildCursorMcpConfig,
@@ -194,6 +196,11 @@ function testMcpSnippets() {
     `claude mcp add --transport http --scope user studio-os '${url}' --header 'Authorization: Bearer ${token}'`,
   );
   assert.match(buildClaudeCodeAddCommand(url, null), /--header "Authorization: Bearer \$STUDIO_OS_API_TOKEN"$/);
+  assert.equal(buildClaudeCodeOAuthAddCommand(url), `claude mcp add --transport http --scope user studio-os '${url}'`);
+  assert.equal(
+    CLAUDE_CODE_PLUGIN_INSTALL,
+    "claude plugin marketplace add litterthanlit/studio-os && claude plugin install studio-os@studio-os",
+  );
   const codex = buildCodexMcpConfig(url);
   assert.ok(codex.includes(`bearer_token_env_var = "${STUDIO_OS_API_TOKEN_ENV}"`));
   assert.ok(codex.includes(url));

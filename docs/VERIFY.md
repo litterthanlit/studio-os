@@ -117,6 +117,25 @@ npm run proof:inspector-rows
 
 Live check: select a section, then a text node, in light and dark. Every field shows its glyph; switching W to Hug or Fill and back to Fixed keeps the measured size; on a mobile artboard the accent glyph on an overridden field resets it.
 
+## Canvas keyboard scope
+
+The canvas shortcut handler (`app/canvas-v1/hooks/useCanvasKeyboard.ts`) and both Space-to-pan listeners (`useCanvasGestures.ts`, `ComposeDocumentViewV6.tsx`) ask `shouldCanvasHandleKey` in `app/canvas-v1/hooks/canvas-keyboard-scope.ts` whether a key is theirs, based on the event target (or the focused element). Text fields, selects, contenteditable (`isContentEditable`, so `contenteditable="false"` islands are not text), dialogs, menus, listboxes and sliders keep every key. Inside the inspector root (`data-studio-inspector`, also put on the color picker when it opens from the inspector, since it portals outside the `<aside>`) only Cmd/Ctrl+Z and Cmd/Ctrl+Shift+Z reach the canvas. Other buttons, links, tabs, radios and tree rows keep Escape, Tab, Enter, Space, arrows, Home and End unless they were focused by a pointer; after a mouse click those keys go to the canvas. Focus modality is tracked by `installFocusModalityTracking` (installed by `useCanvasKeyboard`, reference-counted per document): a `focusin` right after a `pointerdown`/`mousedown` on or around the focused element is pointer focus; any other `focusin` (Tab, programmatic or roving focus such as the layers tree's `row.focus(); row.click()`) is keyboard focus, and a synthetic `.click()` never counts as pointer focus. It does not read `:focus-visible`, because real Chrome turns that on for the focused element as soon as any key is pressed, before keydown listeners run. Tool letters, Delete and Cmd shortcuts always reach the canvas. Rendered design content (`[data-node-id]`, including design `<button>` nodes) counts as canvas. The proof registers happy-dom as the DOM (no browser), mounts the real hooks and the real color picker with react-dom on a real canvas state, focuses each target by keyboard or mouse and fires real key events. Mouse focus dispatches `pointerdown` and `mousedown` on the element and then focuses it; keyboard focus is a plain `.focus()`. It checks:
+
+- the classifier puts inputs, selects, contenteditable and menu/dialog content in text-entry, inspector controls in inspector, design nodes and `contenteditable="false"` islands in canvas, and toolbar buttons, links and tree rows in control; the modality tracker marks pointer focus only after a pointerdown, ignores synthetic clicks, survives a double install and is removed on the last cleanup, and with no tracker every focus counts as keyboard;
+- from an inspector button, radio group, radio or select (keyboard or mouse focus): Escape, Tab, arrows, Cmd+arrows, Delete and V dispatch nothing; Cmd/Ctrl+Z undoes and Cmd+Shift+Z redoes (not from the select);
+- from body and from a design `<button data-node-id>`: Escape, Tab, Cmd+arrow and Delete dispatch their canvas actions;
+- from a keyboard-focused toolbar button or layer row: Tab, Escape and Enter dispatch nothing; mouse-focused, they reach the canvas; V and Delete work either way;
+- after a mouse click on a layer row, the tree's own ArrowDown path (`focus(); click()`) moves focus to the next row, which then keeps Escape and Tab;
+- from an input or contenteditable design text: nothing;
+- the color picker opened from the inspector carries the marker and its swatches pass only undo/redo; opened from elsewhere it does not; its Escape closes it without the canvas walking the selection up;
+- Space pans (held, default prevented) from body and design content, not from an inspector control, a keyboard-focused button or an input, and keyup always clears the held state.
+
+```bash
+npm run proof:canvas-keyboard-scope
+```
+
+Live check: select a text node, click a segmented control in the inspector, then press the arrow keys, Escape, Tab and Space. Expected: the control responds, the canvas selection stays and the canvas does not pan. Press Cmd+Z: the toggle is undone. Open a fill color picker, click a swatch, press Delete: nothing is deleted; press Escape: the picker closes and the selection stays. Click a design button on the canvas and press Escape: the selection walks up to its parent. Click a layer row or toolbar button with the mouse, then press Escape: the selection walks up. Tab to a toolbar button with the keyboard, then press Escape or Enter: the canvas is untouched. Press V or Delete from either: the tool changes or the node is deleted.
+
 ## Inspector layout
 
 The Layout section (`app/canvas-v1/components/inspector/LayoutSection.tsx`) has a mode row (vertical stack, horizontal stack, grid), a 3×3 alignment grid with Space-between, Stretch and Wrap toggles, column and row gap fields, C/R track fields with the grid templates in a popover, Grow/Shrink, and padding per side with a link toggle in the header. The grid's mapping lives in `lib/canvas/alignment-grid.ts`:
@@ -258,13 +277,25 @@ STUDIO_OS_DISABLE_SCREENSHOT=true npm run proof:taste-check # CI mode: runs all 
 | `npm run proof:agent-render` | Locked-down artboard/node PNG rendering (`POST /api/agent/render`, `get_render`), `canvasUrl` deep links, native MCP image output, and `STUDIO_OS_DISABLE_SCREENSHOT=true` fallback. |
 | `npm run proof:agent-selection-presence` | Two-way live presence & selection (`POST /api/agent/presence`, `get_selection`, `select_on_canvas`), `canvasPresence` TTLs, zero revision bump on `canvasDocuments`, and editor presence wiring. |
 | `npm run proof:studio-connect` | Universal Studio OS Connect CLI (`packages/connect`), Gemini CLI extension (`extensions/gemini`), and multi-ecosystem MCP config snippets (isolated temp dirs + ephemeral loopback mock server). |
+| `npm run proof:oauth` | OAuth sign-in for MCP clients (plan 033): PKCE, redirect URI rules, codes, refresh rotation and reuse detection, revocation, discovery documents, and the MCP SDK client end to end against the route handlers with Convex faked. |
 
 ```bash
 npm run proof:agent-authored-design
 npm run proof:agent-render                                  # skips Chromium check when STUDIO_OS_DISABLE_SCREENSHOT=true
 npm run proof:agent-selection-presence
 npm run proof:studio-connect
+npm run proof:oauth
 ```
+
+## Claude Code plugin (plan 034)
+
+`extensions/claude/` and `.claude-plugin/marketplace.json` install Studio OS in Claude Code with the canvas skill. The proof checks that both manifests parse, the server entry is a bare `http` URL ending in `/api/mcp` with no headers, no file holds a token string, and the skill has frontmatter.
+
+```bash
+npm run proof:claude-plugin
+```
+
+Live check, in a throwaway home folder: `HOME=$(mktemp -d) claude plugin validate ./extensions/claude`, then `claude plugin marketplace add "$(pwd)"` and `claude plugin install studio-os@studio-os`.
 
 ## CI
 

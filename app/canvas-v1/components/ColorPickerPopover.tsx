@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { createPortal } from "react-dom";
+import { STUDIO_INSPECTOR_ROOT_PROPS, STUDIO_INSPECTOR_SELECTOR } from "../hooks/canvas-keyboard-scope";
 import { AnimatePresence, motion } from "framer-motion";
 
 // ─── Constants ───────────────────────────────────────────────────────────────
@@ -437,7 +438,11 @@ export function ColorPickerPopover({
   React.useEffect(() => {
     if (!open) return;
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
+      if (event.key !== "Escape") return;
+      // The canvas Escape handler on window skips defaultPrevented events, so closing the picker
+      // does not also walk the canvas selection up (focus is on body after a gradient drag).
+      event.preventDefault();
+      onClose();
     };
     document.addEventListener("keydown", handleKeyDown);
     return () => document.removeEventListener("keydown", handleKeyDown);
@@ -562,12 +567,18 @@ export function ColorPickerPopover({
 
   const portalTarget =
     (anchorEl?.closest(".editor-shell") as HTMLElement | null) ?? document.body;
+  // Portaled outside the inspector <aside>, so it carries the inspector marker itself when opened
+  // from the inspector: canvas shortcuts then leave its swatches and buttons alone.
+  const inspectorScopeProps = anchorEl?.closest(STUDIO_INSPECTOR_SELECTOR)
+    ? STUDIO_INSPECTOR_ROOT_PROPS
+    : undefined;
 
   return createPortal(
     <AnimatePresence>
       {open && anchorEl ? (
         <motion.div
           ref={popoverRef}
+          {...inspectorScopeProps}
           initial={{ opacity: 0, scale: 0.95 }}
           animate={{ opacity: 1, scale: 1 }}
           exit={{ opacity: 0, scale: 0.95 }}

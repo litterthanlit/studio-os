@@ -53,6 +53,7 @@ import type {
   TextItem,
 } from "@/lib/canvas/unified-canvas-state";
 import { canvasItemToDesignNode } from "@/lib/canvas/canvas-item-conversion";
+import { STUDIO_INSPECTOR_ROOT_PROPS } from "../hooks/canvas-keyboard-scope";
 import type { PageNode } from "@/lib/canvas/compose";
 
 // ─── Shared classes ──────────────────────────────────────────────────────────
@@ -900,6 +901,7 @@ export function InspectorPanelV3({
   return (
     <aside
       ref={containerRef}
+      {...STUDIO_INSPECTOR_ROOT_PROPS}
       className="editor-inspector absolute top-[58px] right-3 bottom-3 z-20 flex w-[256px] flex-col overflow-hidden rounded-[6px] border border-[var(--inspector-border)] bg-[var(--inspector-bg)]"
       style={{ boxShadow: "var(--island-shadow)" }}
     >

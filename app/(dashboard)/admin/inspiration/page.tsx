@@ -103,7 +103,7 @@ export default function AdminInspirationPage() {
     try {
       const data = await importPinterestBoard({ boardId: selectedBoardId, boardName: board?.name, limit: 5 });
       if (data.scored === 0) {
-        setBoardResult(data.message || "No new pins scored");
+        setBoardResult(data.errors?.[0] ?? "No new pins scored");
       } else {
         setBoardResult(`✓ Scored ${data.scored} pins · ${data.approved} approved and added to Daily Inspiration`);
       }
@@ -123,7 +123,7 @@ export default function AdminInspirationPage() {
     try {
       const data = await scorePinterest({ query: searchQuery.trim(), limit: 5 });
       if (data.scored === 0) {
-        setPinterestResult(data.message || "No new pins scored");
+        setPinterestResult(data.errors?.[0] ?? "No new pins scored");
       } else {
         setPinterestResult(
           `✓ Scored ${data.scored} pins · ${data.approved} approved and added to Daily Inspiration`

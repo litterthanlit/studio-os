@@ -24,6 +24,7 @@
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { ConvexHttpClient } from "convex/browser";
+import type { Id } from "../convex/_generated/dataModel";
 import { anyApi } from "convex/server";
 import { createEmptyCanvas, type ReferenceItem, type UnifiedCanvasState } from "../lib/canvas/unified-canvas-state";
 import { applyCanvasDocumentWrite, prepareCanvasDocumentSave } from "../lib/canvas/canvas-document";
@@ -167,7 +168,7 @@ async function partB() {
     generateUploadUrl: async () => "https://proof.convex.cloud/api/storage/upload?token=proof",
     post: async (_url, blob) => {
       uploadedBytes = blob.size;
-      return { storageId: "kg2proofstorageid" };
+      return { storageId: "kg2proofstorageid" as Id<"_storage"> };
     },
     register: async (args) => ({
       url: `https://proof.convex.cloud/api/storage/${args.storageId}`,

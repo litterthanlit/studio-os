@@ -1,5 +1,4 @@
 import { NextRequest, NextResponse } from "next/server";
-import type { Doc } from "@/convex/_generated/dataModel";
 import {
   agentConvexAuthFromResult,
   authorizeAgentRequest,
@@ -7,6 +6,8 @@ import {
 import { agentListProjects } from "@/lib/agent/convex-agent-client";
 import { agentRateLimitSubject } from "@/lib/agent/agent-rate-limit";
 import { API_LIMITS, readGuardedJson } from "@/lib/security/api-guard";
+
+type AgentProject = Awaited<ReturnType<typeof agentListProjects>>[number];
 
 /**
  * POST /api/agent/projects
@@ -47,7 +48,7 @@ export async function POST(req: NextRequest) {
   try {
     const projects = await agentListProjects(agentConvexAuthFromResult(auth));
     return NextResponse.json({
-      projects: projects.map((project: Doc<"projects">) => ({
+      projects: projects.map((project: AgentProject) => ({
         id: project._id,
         name: project.name,
         slug: project.slug,

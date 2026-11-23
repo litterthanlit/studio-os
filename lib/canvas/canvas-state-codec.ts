@@ -17,9 +17,7 @@ export function decodeStoredCanvasState(stored: unknown): unknown {
 }
 
 /** A loaded canvas document with its `state` decoded. */
-export function withDecodedCanvasState<T extends { state?: unknown }>(doc: T): T;
-export function withDecodedCanvasState<T extends { state?: unknown }>(doc: T | null | undefined): T | null | undefined;
-export function withDecodedCanvasState<T extends { state?: unknown }>(doc: T | null | undefined): T | null | undefined {
+export function withDecodedCanvasState<D extends { state?: unknown } | null | undefined>(doc: D): D {
   if (!doc || typeof doc.state !== "string") return doc;
   return { ...doc, state: decodeStoredCanvasState(doc.state) };
 }

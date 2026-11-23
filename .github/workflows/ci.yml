@@ -34,6 +34,32 @@ jobs:
       - name: Build
         run: npm run build
 
+  convex-codegen:
+    # convex/_generated is committed real codegen output. Regenerate it against a
+    # throwaway local deployment and fail if the committed files are stale.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Regenerate convex/_generated
+        run: npx convex dev --once
+        env:
+          CONVEX_AGENT_MODE: anonymous
+      - name: Committed codegen is up to date
+        run: |
+          if [ -n "$(git status --porcelain -- convex/_generated)" ]; then
+            git status --porcelain -- convex/_generated
+            git --no-pager diff -- convex/_generated
+            echo "convex/_generated is stale: run 'npx convex dev --once' and commit the result." >&2
+            exit 1
+          fi
+      - run: npm run typecheck
+
   chromium-smoke:
     runs-on: ubuntu-latest
     timeout-minutes: 20

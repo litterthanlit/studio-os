@@ -11,8 +11,10 @@ const ROOT = path.resolve(__dirname, "..");
 const PLUGIN_DIR = path.join(ROOT, "extensions/claude");
 const FORBIDDEN = ["sos_live_", "sos_oat_", "Bearer ", "STUDIO_OS_API_TOKEN"];
 
-function readJson(file: string): any {
-  return JSON.parse(readFileSync(file, "utf8"));
+type Json = Record<string, unknown>;
+
+function readJson(file: string): Json {
+  return JSON.parse(readFileSync(file, "utf8")) as Json;
 }
 
 function walk(dir: string): string[] {
@@ -23,26 +25,29 @@ function walk(dir: string): string[] {
 }
 
 function testManifests() {
-  const marketplace = readJson(path.join(ROOT, ".claude-plugin/marketplace.json"));
+  const marketplace = readJson(path.join(ROOT, ".claude-plugin/marketplace.json")) as {
+    name?: unknown;
+    plugins?: { name: string; source: string }[];
+  };
   assert.equal(typeof marketplace.name, "string", "marketplace has a name");
   assert.ok(Array.isArray(marketplace.plugins) && marketplace.plugins.length > 0, "marketplace lists a plugin");
-  for (const entry of marketplace.plugins) {
+  for (const entry of marketplace.plugins ?? []) {
     const dir = path.join(ROOT, entry.source);
     assert.ok(existsSync(dir) && statSync(dir).isDirectory(), `marketplace source exists: ${entry.source}`);
   }
-  const plugin = readJson(path.join(PLUGIN_DIR, ".claude-plugin/plugin.json"));
+  const plugin = readJson(path.join(PLUGIN_DIR, ".claude-plugin/plugin.json")) as { name?: unknown; version?: unknown };
   assert.equal(typeof plugin.name, "string", "plugin.json has a name");
   assert.equal(typeof plugin.version, "string", "plugin.json has a version");
   assert.ok(
-    marketplace.plugins.some((entry: { name: string }) => entry.name === plugin.name),
+    (marketplace.plugins ?? []).some((entry) => entry.name === plugin.name),
     "marketplace entry name matches plugin.json name",
   );
   console.log("[proof] manifests: marketplace.json and plugin.json parse, source exists, names match");
 }
 
 function testMcpConfig() {
-  const config = readJson(path.join(PLUGIN_DIR, ".mcp.json"));
-  const servers = Object.entries(config.mcpServers ?? {}) as [string, any][];
+  const config = readJson(path.join(PLUGIN_DIR, ".mcp.json")) as { mcpServers?: Record<string, Json> };
+  const servers = Object.entries(config.mcpServers ?? {});
   assert.equal(servers.length, 1, "exactly one MCP server");
   const [, server] = servers[0];
   assert.equal(server.type, "http", "server type is http");

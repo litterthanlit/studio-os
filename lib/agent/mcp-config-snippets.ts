@@ -114,6 +114,12 @@ export function buildClaudeCodeOAuthAddCommand(mcpUrl: string): string {
   return `claude mcp add --transport http --scope user studio-os ${shellSingleQuote(mcpUrl)}`;
 }
 
+/** Two lines to type in Claude Code: installs the plugin (server plus the studio-canvas skill). */
+export const CLAUDE_CODE_PLUGIN_INSTALL = [
+  "/plugin marketplace add litterthanlit/studio-os",
+  "/plugin install studio-os@studio-os",
+].join("\n");
+
 export const CLAUDE_CODE_OAUTH_HINT =
   "Then run /mcp in Claude Code and choose Authenticate. Your browser opens Studio OS to approve it.";
 

@@ -14,6 +14,7 @@ import {
   STUDIO_OS_API_TOKEN_ENV,
   buildAntigravityMcpConfig,
   CLAUDE_CODE_OAUTH_HINT,
+  CLAUDE_CODE_PLUGIN_INSTALL,
   CLAUDE_CODE_VERIFY_HINT,
   CLAUDE_CONNECTOR_HINT,
   buildClaudeCodeAddCommand,
@@ -277,6 +278,12 @@ export function AgentConnectPanel({ projectId }: AgentConnectPanelProps) {
             accent
           />
           <p className="mt-1.5 text-[11px] leading-relaxed text-[var(--text-secondary)]">{CLAUDE_CODE_OAUTH_HINT}</p>
+          <CopyRow
+            label="Or install the plugin (adds the canvas skill)"
+            value={CLAUDE_CODE_PLUGIN_INSTALL}
+            copied={copiedKey === "claude-plugin"}
+            onCopy={() => void copyValue("claude-plugin", CLAUDE_CODE_PLUGIN_INSTALL)}
+          />
           <CopyRow
             label="claude.ai or Claude Desktop"
             value={mcpUrl}

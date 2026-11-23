@@ -113,9 +113,9 @@ function UnitMenu({ menu, disabled }: { menu: InspectorUnitMenu; disabled?: bool
   const current = menu.options.find((o) => o.value === menu.value);
   const shown = current ? current.display ?? current.label : menu.value;
   return (
-    <span className="relative flex h-full shrink-0 items-center gap-px text-[11px] text-[var(--text-muted)] hover:text-[var(--text-primary)]">
+    <span className="relative -ml-1 flex h-full shrink-0 items-center gap-px text-[11px] text-[var(--text-muted)] hover:text-[var(--text-primary)]">
       {shown && <span aria-hidden>{shown}</span>}
-      <IconChevronDown size={12} />
+      <IconChevronDown size={11} className="-mr-0.5" />
       <select
         data-unit-menu
         aria-label={menu.ariaLabel}

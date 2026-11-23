@@ -157,9 +157,9 @@ Two sources, nothing else:
 
 Rules for the bespoke set, enforced by `npm run proof:editor-icons`:
 1. `viewBox="0 0 14 14"`, `stroke="currentColor"`, no hard-coded colors. Default 14px, stroke 1.1; callers pass 1.1 too, with no per-call bumps.
-2. Square line caps and miter joins (set in `createSvgProps`), so ends and corners are crisp like the logo's flat slats. Stroked rects have no `rx`; filled rects use `rx="0.3"`. Where a miter spikes (the sparkle's tips), set `strokeMiterlimit` on that path rather than going back to round. With square caps, end an arrow's shaft inside its arrowhead.
+2. Square line caps and round joins (set in `createSvgProps`): line ends are flat like the logo's slats, while corners and arrow tips get a slight softening so the set isn't knife-edged. Stroked rects have no `rx`; filled rects use `rx="0.3"`. With square caps, end an arrow's shaft inside its arrowhead.
 3. Coordinates sit on 0.5 increments where the shape allows, so lines stay crisp at 11–14px.
-4. Use the metaphor designers already know from Figma, Framer and Paper: `#` for frame, a sparkle for AI, a hand for pan, a gear for settings. Brand comes from the drawing style, never from inventing a new symbol. No pills.
+4. Use the metaphor designers already know from Figma, Framer and Paper: `#` for frame, a compass for Direction, a hand for pan, a gear for settings. Brand comes from the drawing style, never from inventing a new symbol. No pills.
 5. Check new glyphs at 11, 13 and 14px in the real editor before merging.
 
 ### Rules

@@ -15,7 +15,7 @@ function createSvgProps(size: number, strokeWidth: number, className?: string) {
     stroke: "currentColor",
     strokeWidth,
     strokeLinecap: "square" as const,
-    strokeLinejoin: "miter" as const,
+    strokeLinejoin: "round" as const,
     className,
     "aria-hidden": true as const,
   };
@@ -198,12 +198,12 @@ export function IconHandPalm({ size = 14, strokeWidth = 1.1, className }: Editor
   );
 }
 
-/** AI sparkle for Direction / Refine / generate: a 4-point star with concave sides and a small plus at top right */
-export function IconSparkDiamond({ size = 14, strokeWidth = 1.1, className }: EditorIconProps) {
+/** Compass for Direction: a circle with a tilted diamond needle */
+export function IconCompass({ size = 14, strokeWidth = 1.1, className }: EditorIconProps) {
   return (
     <svg {...createSvgProps(size, strokeWidth, className)}>
-      <path d="M6.5 2.5Q7.75 6.25 11.5 7.5Q7.75 8.75 6.5 12.5Q5.25 8.75 1.5 7.5Q5.25 6.25 6.5 2.5Z" strokeMiterlimit="2" />
-      <path d="M11.5 1.5v2M10.5 2.5h2" />
+      <circle cx="7" cy="7" r="5.5" />
+      <path d="M9.25 4.75 8 8 4.75 9.25 6 6Z" />
     </svg>
   );
 }

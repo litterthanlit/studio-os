@@ -214,9 +214,8 @@ export function MiniRail({
 
   const zoomPercent = `${Math.round(zoom * 100)}%`;
   const agentLabel = agentPresence?.actorLabel?.trim() || "Agent active";
-  const agentSubLabel = agentPresence?.selectedNodeId
-    ? `${agentPresence.selectedNodeId} · MCP`
-    : "MCP";
+  // The presence row only carries node ids, which mean nothing to a designer.
+  const agentSubLabel = "MCP";
 
   const handleSelectZoomAction = (action: () => void) => {
     action();

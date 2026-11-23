@@ -280,6 +280,48 @@ function updateNodeInTree<T extends TreeNode>(
   return { ...node, children: updatedChildren } as T;
 }
 
+/**
+ * The style patch the inspector sends for a padding edit: only the sides that changed.
+ * applyNodeStylePatch merges them per node, so spreading the primary node's padding in here
+ * would copy its other sides onto every selected node.
+ */
+export function buildPaddingStylePatch(
+  patch: Partial<NonNullable<DesignNodeStyle["padding"]>>,
+): Partial<DesignNodeStyle> {
+  return { padding: { ...patch } };
+}
+
+type StylableNode = {
+  style?: Partial<DesignNodeStyle>;
+  responsiveOverrides?: Partial<Record<Breakpoint, Partial<DesignNodeStyle>>>;
+};
+
+/**
+ * Applies a style patch to one node at a breakpoint (UPDATE_NODE_STYLE and its batch form).
+ * Desktop edits write `style`; other breakpoints write `responsiveOverrides[breakpoint]`.
+ * Every key replaces, except `padding`, which merges per side with that node's own padding, so
+ * a single-side or multi-select edit never copies another node's sides. A side set to
+ * `undefined` in the patch is cleared. The renderer merges an override over style shallowly
+ * (resolveBreakpointTree), so an override `padding` replaces the base padding whole: the first
+ * padding override on a node starts from its base padding so untouched sides keep rendering.
+ */
+export function applyNodeStylePatch<T extends TreeNode>(node: T, patch: Partial<DesignNodeStyle>, breakpoint: Breakpoint): T {
+  const current = node as unknown as StylableNode;
+  const paddingPatch = patch.padding;
+  if (breakpoint === "desktop") {
+    const style: Partial<DesignNodeStyle> = { ...current.style, ...patch };
+    if (paddingPatch) style.padding = { ...current.style?.padding, ...paddingPatch };
+    return { ...node, style } as T;
+  }
+  const existing = current.responsiveOverrides?.[breakpoint];
+  const override: Partial<DesignNodeStyle> = { ...existing, ...patch };
+  if (paddingPatch) override.padding = { ...(existing?.padding ?? current.style?.padding), ...paddingPatch };
+  return {
+    ...node,
+    responsiveOverrides: { ...current.responsiveOverrides, [breakpoint]: override },
+  } as T;
+}
+
 function reorderTopLevelSections(
   pageTree: TreeNode,
   nodeId: string,
@@ -1268,21 +1310,7 @@ export function canvasReducer(
     case "UPDATE_NODE_STYLE": {
       const breakpoint = artboardBreakpoint(state.items.find((i) => i.id === action.itemId && i.kind === "artboard") as { breakpoint?: string } | undefined, getActiveBreakpoint(state));
       const treeUpdater = <T extends TreeNode>(tree: T): T =>
-        updateNodeInTree(tree, action.nodeId, (node) => {
-          if (breakpoint === "desktop") {
-            return { ...node, style: { ...node.style, ...action.style } };
-          }
-          return {
-            ...node,
-            responsiveOverrides: {
-              ...node.responsiveOverrides,
-              [breakpoint]: {
-                ...node.responsiveOverrides?.[breakpoint],
-                ...action.style,
-              },
-            },
-          };
-        });
+        updateNodeInTree(tree, action.nodeId, (node) => applyNodeStylePatch(node, action.style, breakpoint));
 
       // Artboards: update only the active artboard (one artboard per site)
       const targetItem = state.items.find((i) => i.id === action.itemId);
@@ -1311,21 +1339,7 @@ export function canvasReducer(
       const treeUpdater = <T extends TreeNode>(pageTree: T): T => {
         let result = pageTree;
         for (const nodeId of nodeIds) {
-          result = updateNodeInTree(result, nodeId, (node) => {
-            if (breakpoint === "desktop") {
-              return { ...node, style: { ...node.style, ...action.style } };
-            }
-            return {
-              ...node,
-              responsiveOverrides: {
-                ...node.responsiveOverrides,
-                [breakpoint]: {
-                  ...node.responsiveOverrides?.[breakpoint],
-                  ...action.style,
-                },
-              },
-            };
-          });
+          result = updateNodeInTree(result, nodeId, (node) => applyNodeStylePatch(node, action.style, breakpoint));
         }
         return result;
       };

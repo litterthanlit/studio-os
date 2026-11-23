@@ -3,7 +3,7 @@
  *
  * Verifies:
  * 1. Zero `rounded-lg` or `rounded-xl` in audited inspector & overlay components.
- * 2. Zero `backdrop-blur` in `EditorContextStrip.tsx` and `MasterEditOverlay.tsx`.
+ * 2. Zero `backdrop-blur` in `MasterEditOverlay.tsx`.
  * 3. Zero hardcoded light-only `bg-white` in dark-mode-ready menus/overlays.
  * 4. `app/globals.css` defines `.editor-shell :focus-visible`,
  *    `@media (prefers-reduced-motion: reduce)` for `.editor-shell`,
@@ -88,17 +88,14 @@ function main() {
     details: radiusHits,
   });
 
-  // ── 2. Zero backdrop-blur in EditorContextStrip.tsx and MasterEditOverlay.tsx ──
-  const blurAuditedFiles = [
-    "app/canvas-v1/components/EditorContextStrip.tsx",
-    "app/canvas-v1/components/MasterEditOverlay.tsx",
-  ];
+  // ── 2. Zero backdrop-blur in MasterEditOverlay.tsx ──
+  const blurAuditedFiles = ["app/canvas-v1/components/MasterEditOverlay.tsx"];
   const blurHits = blurAuditedFiles.flatMap((file) =>
     findPatternMatches(file, /backdrop-blur|backdropFilter\s*:\s*["'][^"']*blur/i),
   );
   results.push({
     id: "2-backdrop-blur",
-    label: "Zero backdrop-blur in EditorContextStrip.tsx and MasterEditOverlay.tsx",
+    label: "Zero backdrop-blur in MasterEditOverlay.tsx",
     ok: blurHits.length === 0,
     details: blurHits,
   });

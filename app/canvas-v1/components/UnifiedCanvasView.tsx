@@ -118,6 +118,78 @@ function createLoadingArtboards(currentItems: CanvasItem[]) {
   }));
 }
 
+// ── Visible canvas rect ─────────────────────────────────────────────
+// The canvas surface is full-bleed under floating chrome (top pills, bottom
+// tool dock, left/right islands). Fit and zoom math target the uncovered
+// rect. The islands are measured from the DOM so hidden panels and the
+// <=920px collapse (left panel 40px, inspector display:none) are handled.
+
+const CHROME_GAP = 12;
+const TOP_CHROME_INSET = 48; // MiniRail: top-3 h-9
+const BOTTOM_CHROME_INSET = 48; // EditorTransportBar: bottom-3 h-9
+
+type VisibleCanvasRect = { x: number; y: number; width: number; height: number };
+
+function getVisibleCanvasRect(container: HTMLElement): VisibleCanvasRect {
+  const viewW = container.clientWidth;
+  const viewH = container.clientHeight;
+  const containerRect = container.getBoundingClientRect();
+  const shell = container.parentElement;
+
+  let left = 0;
+  let right = viewW;
+  const leftPanel = shell?.querySelector<HTMLElement>(":scope > .editor-left-panel");
+  if (leftPanel) {
+    const r = leftPanel.getBoundingClientRect();
+    if (r.width > 0) left = Math.max(left, r.right - containerRect.left + CHROME_GAP);
+  }
+  const inspector = shell?.querySelector<HTMLElement>(":scope > .editor-inspector");
+  if (inspector) {
+    const r = inspector.getBoundingClientRect();
+    if (r.width > 0) right = Math.min(right, r.left - containerRect.left - CHROME_GAP);
+  }
+
+  const top = TOP_CHROME_INSET + CHROME_GAP;
+  const bottom = viewH - BOTTOM_CHROME_INSET - CHROME_GAP;
+
+  // Degenerate viewport (tiny window): fall back to the whole surface.
+  if (right - left < 120 || bottom - top < 120) {
+    return { x: 0, y: 0, width: viewW, height: viewH };
+  }
+  return { x: left, y: top, width: right - left, height: bottom - top };
+}
+
+/** Pan/zoom that fits a canvas-space box inside the visible rect with padding. */
+function fitBoxInVisibleRect(
+  container: HTMLElement,
+  box: { x: number; y: number; width: number; height: number },
+  padding: number,
+  maxZoom: number,
+): { pan: { x: number; y: number }; zoom: number } {
+  const view = getVisibleCanvasRect(container);
+  // Keep the padding from eating most of a narrow visible rect.
+  const padX = Math.min(padding, view.width * 0.15);
+  const padY = Math.min(padding, view.height * 0.15);
+  const newZoom = Math.min(
+    (view.width - padX * 2) / Math.max(box.width, 1),
+    (view.height - padY * 2) / Math.max(box.height, 1),
+    maxZoom,
+  );
+  const zoom = Math.max(0.1, Math.min(8, newZoom));
+  return {
+    pan: {
+      x: view.x + (view.width - box.width * zoom) / 2 - box.x * zoom,
+      y: view.y + (view.height - box.height * zoom) / 2 - box.y * zoom,
+    },
+    zoom,
+  };
+}
+
+function getVisibleCanvasCenter(container: HTMLElement): { x: number; y: number } {
+  const view = getVisibleCanvasRect(container);
+  return { x: view.x + view.width / 2, y: view.y + view.height / 2 };
+}
+
 export function UnifiedCanvasView({
   projectId,
   initialFocusItemId,
@@ -564,10 +636,7 @@ export function UnifiedCanvasView({
     if (!container) return;
 
     const targetZoom = 0.48;
-    const center = {
-      x: container.clientWidth / 2,
-      y: container.clientHeight / 2,
-    };
+    const center = getVisibleCanvasCenter(container);
     const zoomRatio = targetZoom / viewport.zoom;
 
     window.localStorage.setItem(storageKey, "done");
@@ -678,25 +747,18 @@ export function UnifiedCanvasView({
       maxY = Math.max(maxY, ab.y + ab.height);
     }
 
-    const contentW = maxX - minX;
-    const contentH = maxY - minY;
     const container = containerRef.current;
     if (!container) return;
 
-    const viewW = container.clientWidth;
-    const viewH = container.clientHeight;
-    const newZoom = Math.min((viewW - PADDING * 2) / contentW, (viewH - PADDING * 2) / contentH, 3);
-    const clampedZoom = Math.max(0.1, Math.min(8, newZoom));
-
-    const newPanX = (viewW - contentW * clampedZoom) / 2 - minX * clampedZoom;
-    const newPanY = (viewH - contentH * clampedZoom) / 2 - minY * clampedZoom;
+    const { pan, zoom } = fitBoxInVisibleRect(
+      container,
+      { x: minX, y: minY, width: maxX - minX, height: maxY - minY },
+      PADDING,
+      3,
+    );
 
     triggerDiscreteZoom();
-    dispatch({
-      type: "SET_VIEWPORT",
-      pan: { x: newPanX, y: newPanY },
-      zoom: clampedZoom,
-    });
+    dispatch({ type: "SET_VIEWPORT", pan, zoom });
   }, [items, containerRef, dispatch, triggerDiscreteZoom]);
 
   // ── Zoom-to-selection: zoom to selected item or selected node ────────
@@ -712,14 +774,9 @@ export function UnifiedCanvasView({
         const PADDING = 124;
         const container = containerRef.current;
         if (!container) return;
-        const viewW = container.clientWidth;
-        const viewH = container.clientHeight;
-        const newZoom = Math.min((viewW - PADDING * 2) / item.width, (viewH - PADDING * 2) / item.height, 2.5);
-        const clampedZoom = Math.max(0.1, Math.min(8, newZoom));
-        const newPanX = (viewW - item.width * clampedZoom) / 2 - item.x * clampedZoom;
-        const newPanY = (viewH - item.height * clampedZoom) / 2 - item.y * clampedZoom;
+        const { pan, zoom } = fitBoxInVisibleRect(container, item, PADDING, 2.5);
         triggerDiscreteZoom();
-        dispatch({ type: "SET_VIEWPORT", pan: { x: newPanX, y: newPanY }, zoom: clampedZoom });
+        dispatch({ type: "SET_VIEWPORT", pan, zoom });
         return;
       }
     }
@@ -732,19 +789,16 @@ export function UnifiedCanvasView({
         const containerRect = container.getBoundingClientRect();
         const nodeRect = nodeEl.getBoundingClientRect();
         const PADDING = 124;
-        const viewW = container.clientWidth;
-        const viewH = container.clientHeight;
         // Convert screen rect to canvas coords
-        const nodeCanvasX = (nodeRect.left - containerRect.left - viewport.pan.x) / viewport.zoom;
-        const nodeCanvasY = (nodeRect.top - containerRect.top - viewport.pan.y) / viewport.zoom;
-        const nodeCanvasW = nodeRect.width / viewport.zoom;
-        const nodeCanvasH = nodeRect.height / viewport.zoom;
-        const newZoom = Math.min((viewW - PADDING * 2) / nodeCanvasW, (viewH - PADDING * 2) / nodeCanvasH, 2.5);
-        const clampedZoom = Math.max(0.1, Math.min(8, newZoom));
-        const newPanX = (viewW - nodeCanvasW * clampedZoom) / 2 - nodeCanvasX * clampedZoom;
-        const newPanY = (viewH - nodeCanvasH * clampedZoom) / 2 - nodeCanvasY * clampedZoom;
+        const nodeBox = {
+          x: (nodeRect.left - containerRect.left - viewport.pan.x) / viewport.zoom,
+          y: (nodeRect.top - containerRect.top - viewport.pan.y) / viewport.zoom,
+          width: nodeRect.width / viewport.zoom,
+          height: nodeRect.height / viewport.zoom,
+        };
+        const { pan, zoom } = fitBoxInVisibleRect(container, nodeBox, PADDING, 2.5);
         triggerDiscreteZoom();
-        dispatch({ type: "SET_VIEWPORT", pan: { x: newPanX, y: newPanY }, zoom: clampedZoom });
+        dispatch({ type: "SET_VIEWPORT", pan, zoom });
         return;
       }
     }
@@ -775,8 +829,7 @@ export function UnifiedCanvasView({
       return;
     }
 
-    const centerX = container.clientWidth / 2;
-    const centerY = container.clientHeight / 2;
+    const { x: centerX, y: centerY } = getVisibleCanvasCenter(container);
     const zoomRatio = 1 / viewport.zoom;
     triggerDiscreteZoom();
     dispatch({
@@ -799,8 +852,7 @@ export function UnifiedCanvasView({
         return;
       }
 
-      const centerX = container.clientWidth / 2;
-      const centerY = container.clientHeight / 2;
+      const { x: centerX, y: centerY } = getVisibleCanvasCenter(container);
       const zoomRatio = clampedZoom / viewport.zoom;
       triggerDiscreteZoom();
       dispatch({

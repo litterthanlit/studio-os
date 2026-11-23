@@ -88,6 +88,19 @@ Live check (signed-in project with `convexProjectId`):
 4. Agent write: `POST /api/agent/canvas` `{ action: "write", operations: [{ type: "patch_code", itemId, content: "..." }], expectedRevision: N }`.
 5. Same row: `revision` is N+1 and the code item content matches the patch. Reload the editor: the patched text is still there (remote SoT, not a local-only draft).
 
+## Inspector padding edits
+
+`UPDATE_NODE_STYLE` and `UPDATE_NODE_STYLE_BATCH` merge `padding` per side with each node's own padding (`applyNodeStylePatch` in `lib/canvas/canvas-reducer.ts`); every other style key replaces. The inspector sends only the sides that changed (`buildPaddingStylePatch`). On a mobile artboard the patch merges into `responsiveOverrides.mobile.padding`, and a node's first padding override starts from its base padding, because the renderer merges an override over style shallowly.
+
+```bash
+npm run proof:padding-merge
+```
+
+Live check:
+
+1. Select two frames with different top and bottom padding. Change horizontal padding in the Layout section. Expected: both frames get the new left and right; each keeps its own top and bottom.
+2. On a mobile artboard, change one padding side of a frame that already has mobile padding. Expected: only that side changes on mobile, and the desktop artboard is unchanged.
+
 ## Agent presence (debut track 3)
 
 Agent writes stamp document-level authorship on the same `canvasDocuments` row: `lastWriter: "agent"`, `lastAgentAt`, `lastAgentRevision`. The signed-in editor reads this from the reactive `loadCanvas` query (no polling). Human undo must not persist over a newer agent revision. Authorship is not written on `contentHash` no-ops.
@@ -128,7 +141,7 @@ npm run judge:agreement -- --file pairs.json
 
 - **Renderer** (`lib/render/render.ts`): PNG, per-node boxes and DOM metrics in headless Chromium; fixed locale, timezone and motion; cached by (tree hash, viewport). `proof:render-parity` holds it to the canvas pixel for pixel. `GET /api/render/probe` (signed in) checks server Chromium on a deployment; `?concurrency=3` reproduces cold-start renders, `?judge=1` runs the live judge.
 - **Checks** (`lib/verify`): contrast, tokens, spacing, overflow, touch targets, alignment, headings, alt text, consistency. `proof:verify-checks`.
-- **Verification strip** (editor): select an artboard → Scan. The strip measures the artboard as drawn (`lib/render/measure.ts`, shared with the server), lists issues, applies fixes as one undoable step (`proof:verify-fix-history`) and outlines issue nodes. During Base/Pushed comparison it scans the shown variant and waits for a pick before fixing.
+- **Verification strip** (editor): select an artboard → Scan. The strip measures the artboard as drawn (`lib/render/measure.ts`, shared with the server), lists issues, applies fixes as one undoable step (`proof:verify-fix-history`) and outlines issue nodes. During Base/Pushed comparison it scans the shown variant and waits for a pick before fixing; at the mobile width the strip hides during comparison so it does not cover the variant tabs.
 - **Visual loop v3** (`lib/canvas/visual-loop-v3.ts`): auto-fixes, then regenerates only flagged sections and keeps a repair only when the independent judge prefers it. Runs inside generation when `MODEL_ROUTE_PAIRWISE_JUDGE`'s key is configured, bounded by the run deadline. `proof:visual-loop-v3`.
 - **Implementation review** (`POST /api/agent/review-implementation`, MCP `review_implementation`): renders the approved artboard at the screenshot's viewport; fails on a missing approved control, overall drift above 30 % or a confident judge preference for the design; flags stale reviews by artboard hash. `proof:impl-review`.
 

@@ -150,7 +150,18 @@ Dark mode: `@custom-variant dark` in `globals.css` ties Tailwind's `dark:` to `[
 `rounded-[2px]` (inputs), `rounded-[4px]` (cards/buttons), `rounded-[6px]` (containers). No `rounded-xl` or pill shapes.
 
 ### Icons
-Lucide only. Sidebar: 18px `strokeWidth={1}`. Elsewhere: 16px `strokeWidth={1.5}`.
+Two sources, nothing else:
+
+- **Bespoke set** in `app/canvas-v1/components/EditorIcons.tsx`, drawn to match the logo mark (`public/studio-os-mark.svg`: stacked slats with tight corners and a half-width tab slat on top). Use it for editor tools, element types, panels, theme and settings. Add a new glyph here rather than reaching for Lucide when it names a Studio OS concept.
+- **Lucide** for generic utility glyphs (chevrons, close, copy, trash, alignment). Sidebar: 18px `strokeWidth={1}`. Elsewhere: 16px `strokeWidth={1.5}`.
+
+Rules for the bespoke set, enforced by `npm run proof:editor-icons`:
+1. `viewBox="0 0 14 14"`, `stroke="currentColor"`, no hard-coded colors. Default 14px, stroke 1.3.
+2. Stroked rects have `rx="0"` (no `rx`). The round stroke join gives the visible corner (stroke/2), which matches the logo's tight corners. Never round a frame further.
+3. Filled bars (the logo-mark glyph `IconSparkDiamond`) use `rx="0.3"`, which is 15% of bar height and the logo's own ratio.
+4. Coordinates sit on 0.5 increments where the shape allows, so lines stay crisp at 11–14px.
+5. No pills, no sparkles, no gears. The mark is the generate glyph; settings is slider rails; the sun has detached rays so it never reads as a gear.
+6. Check new glyphs at 11, 13 and 14px next to the logo before merging.
 
 ### Rules
 1. Violet-blue `#4B57DB` is the ONLY accent color

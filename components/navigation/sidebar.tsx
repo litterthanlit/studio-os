@@ -9,13 +9,13 @@ import {
   Wand2,
   Home,
   FolderOpen,
-  Settings,
   Search,
   ChevronsLeft,
   ChevronsRight,
   LayoutGrid,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { IconSettings } from "@/app/canvas-v1/components/EditorIcons";
 import { useCanvasStage } from "@/lib/canvas-stage-context";
 import {
   PROFILE_STORAGE_KEY,
@@ -440,7 +440,7 @@ function DashboardSidebarContent({
 
         {/* Settings */}
         <NavItem
-          icon={Settings}
+          icon={IconSettings}
           label="Settings"
           active={pathname === "/settings" || pathname.startsWith("/settings/")}
           expanded={expanded}
@@ -598,7 +598,7 @@ function CanvasSidebarContent({
         className={cn("border-t border-border pt-2 pb-3", railPx)}
       >
         <NavItem
-          icon={Settings}
+          icon={IconSettings}
           label="Settings"
           active={pathname === "/settings" || pathname.startsWith("/settings/")}
           expanded={expanded}

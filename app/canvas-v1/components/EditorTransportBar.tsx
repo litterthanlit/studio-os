@@ -10,8 +10,8 @@ import {
   IconArtboardFrame,
   IconCursorArrow,
   IconHandPalm,
+  IconPrompt,
   IconRedoArrow,
-  IconSparkDiamond,
   IconTextSerif,
   IconUndoArrow,
   type EditorIconProps,
@@ -26,10 +26,10 @@ type CanvasToolDef = {
 };
 
 const CANVAS_TOOLS: CanvasToolDef[] = [
-  { id: "select", label: "Select", shortcut: "V", icon: IconCursorArrow, strokeWidth: 1.35 },
-  { id: "hand", label: "Hand", shortcut: "H", icon: IconHandPalm, strokeWidth: 1.3 },
-  { id: "frame", label: "Frame", shortcut: "F", icon: IconArtboardFrame, strokeWidth: 1.3 },
-  { id: "text", label: "Text", shortcut: "T", icon: IconTextSerif, strokeWidth: 1.35 },
+  { id: "select", label: "Select", shortcut: "V", icon: IconCursorArrow, strokeWidth: 1.1 },
+  { id: "hand", label: "Hand", shortcut: "H", icon: IconHandPalm, strokeWidth: 1.1 },
+  { id: "frame", label: "Frame", shortcut: "F", icon: IconArtboardFrame, strokeWidth: 1.1 },
+  { id: "text", label: "Text", shortcut: "T", icon: IconTextSerif, strokeWidth: 1.1 },
 ];
 
 type EditorTransportBarProps = {
@@ -103,7 +103,7 @@ export function EditorTransportBar({
               : "cursor-not-allowed text-[var(--text-muted)] opacity-40"
           )}
         >
-          <IconUndoArrow size={13} strokeWidth={1.35} />
+          <IconUndoArrow size={13} strokeWidth={1.1} />
         </button>
         <button
           type="button"
@@ -118,7 +118,7 @@ export function EditorTransportBar({
               : "cursor-not-allowed text-[var(--text-muted)] opacity-40"
           )}
         >
-          <IconRedoArrow size={13} strokeWidth={1.35} />
+          <IconRedoArrow size={13} strokeWidth={1.1} />
         </button>
       </div>
 
@@ -138,7 +138,7 @@ export function EditorTransportBar({
             : "text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
         )}
       >
-        <IconSparkDiamond size={12} strokeWidth={1.35} className="shrink-0" />
+        <IconPrompt size={12} strokeWidth={1.1} className="shrink-0" />
         <span>Direction</span>
         <kbd className="rounded-[3px] border border-[var(--border-subtle)] bg-[var(--inspector-control-bg)] px-1 py-[1px] font-mono text-[9.5px] leading-none text-[var(--text-muted)]">
           K

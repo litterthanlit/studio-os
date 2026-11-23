@@ -8,11 +8,14 @@ import type { AgentPresenceSelection } from "@/lib/canvas/canvas-context";
 import { getProjectById } from "@/lib/project-store";
 import { cn } from "@/lib/utils";
 import {
+  IconExport,
+  IconHelp,
   IconMonitorMinimal,
   IconMoonMinimal,
   IconPanelLeft,
   IconPanelRight,
   IconPlus,
+  IconShare,
   IconSunMinimal,
 } from "./EditorIcons";
 
@@ -254,7 +257,7 @@ export function MiniRail({
               onClick={onToggleLayers}
               title="Toggle Layers (L)"
             >
-              <IconPanelLeft size={14} strokeWidth={1.3} />
+              <IconPanelLeft size={14} strokeWidth={1.1} />
             </RailButton>
 
             <RailButton
@@ -262,7 +265,7 @@ export function MiniRail({
               onClick={onToggleInspector}
               title="Toggle Inspector (I)"
             >
-              <IconPanelRight size={14} strokeWidth={1.3} />
+              <IconPanelRight size={14} strokeWidth={1.1} />
             </RailButton>
 
             {onToggleComponentGallery && (
@@ -271,7 +274,7 @@ export function MiniRail({
                 onClick={onToggleComponentGallery}
                 title="Insert Component (+)"
               >
-                <IconPlus size={14} strokeWidth={1.4} />
+                <IconPlus size={14} strokeWidth={1.1} />
               </RailButton>
             )}
           </div>
@@ -425,9 +428,10 @@ export function MiniRail({
             type="button"
             onClick={onOpenShare}
             title="Share & publish"
-            className="hidden h-[26px] cursor-pointer items-center rounded-[4px] px-2 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50 sm:flex"
+            className="hidden h-[26px] cursor-pointer items-center gap-1.5 rounded-[4px] px-2 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50 sm:flex"
           >
-            Share
+            <IconShare size={13.5} strokeWidth={1.1} />
+            <span>Share</span>
           </button>
 
           <button
@@ -435,9 +439,10 @@ export function MiniRail({
             onClick={onOpenExport}
             title="Export code & tokens"
             aria-label="Export"
-            className="flex h-[26px] cursor-pointer items-center rounded-[4px] bg-[var(--accent)] px-2.5 text-[11px] font-medium text-white transition-colors hover:bg-[var(--accent-hover)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50"
+            className="flex h-[26px] cursor-pointer items-center gap-1.5 rounded-[4px] bg-[var(--accent)] px-2.5 text-[11px] font-medium text-white transition-colors hover:bg-[var(--accent-hover)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50"
           >
-            Export
+            <IconExport size={13.5} strokeWidth={1.1} />
+            <span className="hidden md:inline">Export</span>
           </button>
 
           {(onCycleEditorTheme || onOpenShortcuts) && (
@@ -450,7 +455,7 @@ export function MiniRail({
               title={`Theme: ${editorThemePreference} (click to cycle)`}
               active={false}
             >
-              <ThemeIcon size={13.5} strokeWidth={1.35} />
+              <ThemeIcon size={13.5} strokeWidth={1.1} />
             </RailButton>
           )}
 
@@ -460,9 +465,7 @@ export function MiniRail({
               title="Keyboard shortcuts (?)"
               active={false}
             >
-              <span className="font-mono text-[11px] font-medium leading-none" aria-hidden="true">
-                ?
-              </span>
+              <IconHelp size={13.5} strokeWidth={1.1} />
             </RailButton>
           )}
         </div>

@@ -114,7 +114,7 @@ export function SpacingDiagram({
               : "border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] text-[var(--text-muted)] hover:border-[var(--border-hover)] hover:text-[var(--text-primary)]"
           )}
         >
-          <IconPaddingSides size={12} strokeWidth={1.35} />
+          <IconPaddingSides size={12} strokeWidth={1.1} />
         </button>
       </div>
 

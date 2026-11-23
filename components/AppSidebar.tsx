@@ -2,7 +2,8 @@
 
 import * as React from "react";
 import { motion } from "framer-motion";
-import { Layers, Wand2, Settings } from "lucide-react";
+import { Layers, Wand2 } from "lucide-react";
+import { IconSettings } from "@/app/canvas-v1/components/EditorIcons";
 import { cn } from "@/lib/utils";
 import type { CanvasStage } from "@/lib/canvas/compose";
 
@@ -119,7 +120,7 @@ export function AppSidebar({ stage, onStageChange, availability }: AppSidebarPro
             expanded ? "px-2" : "justify-center px-0"
           )}
         >
-          <Settings
+          <IconSettings
             size={18}
             strokeWidth={1}
             className="shrink-0 text-[#A0A0A0] transition-colors duration-150"

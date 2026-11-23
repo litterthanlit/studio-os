@@ -117,6 +117,23 @@ npm run proof:inspector-rows
 
 Live check: select a section, then a text node, in light and dark. Every field shows its glyph; switching W to Hug or Fill and back to Fixed keeps the measured size; on a mobile artboard the accent glyph on an overridden field resets it.
 
+## Inspector layout
+
+The Layout section (`app/canvas-v1/components/inspector/LayoutSection.tsx`) has a mode row (vertical stack, horizontal stack, grid), a 3×3 alignment grid with Space-between, Stretch and Wrap toggles, column and row gap fields, C/R track fields with the grid templates in a popover, Grow/Shrink, and padding per side with a link toggle in the header. The grid's mapping lives in `lib/canvas/alignment-grid.ts`:
+
+- horizontal stack: column → `justifyContent`, row → `alignItems`; vertical stack: row → `justifyContent`, column → `alignItems`;
+- space-between: a cell sets only `alignItems`, and the whole main-axis line lights;
+- stretch (and an unset `alignItems`, which renders as stretch) lights the whole cross-axis line; baseline lights no cell and is named under the grid; values outside the model's list (an AI's `space-around`) light nothing on that axis, are named, and are never rewritten by reading them;
+- grid containers: the model has no `justifyItems`, and `justifyContent` moves tracks rather than items, so a cell sets only `alignItems` from its row and the whole row lights;
+- `gap` is a number or `"row column"`; equal values write one number.
+
+```bash
+npm run proof:alignment-grid    # every cell × direction both ways, space-between, stretch/baseline, grid, AI values, gap and track fields
+npm run proof:inspector-layout  # the real inspector on the real reducer: mode row, cells (desktop and mobile override), toggles, padding link, split gap, templates popover, instance-forbidden fields
+```
+
+Live check: select a stack section, click cells in both directions, toggle Space between, Stretch and Wrap, and link padding; select a grid section and open Templates (Escape closes it and returns focus). On a mobile artboard, a cell click shows the accent reset dot on the grid. Check light and dark.
+
 ## Canvas interaction fixes
 
 Structural edits (paste, insert, duplicate, delete, group, reorder, reparent, align, distribute, instances) sync only to an artboard's responsive counterparts (`responsiveSyncArtboardIds` in `lib/canvas/canvas-reducer.ts`). A site group with a repeated breakpoint or any `screenRole`/`screenPurpose` is an app screen set, and edits stay on the screen they were made on. A counterpart is skipped when the paste anchor is missing there, or when a grouped selection is not valid there (not absolute, not direct children of one parent, no measurable bounds). Multi-select Cmd+[ / Cmd+] plans its moves with `planMultiSelectReorder` and pushes no history when nothing would move, including on canvas frame items. The proof also covers the persist hash (U-01), empty-canvas persistence (B-08), single undo for batched reorder and duplicate (U-06), IME-safe text editing (U-08) and Restyle (B-18).

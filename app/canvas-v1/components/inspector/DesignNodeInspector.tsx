@@ -703,8 +703,8 @@ export function DesignNodeInspector({
 
   /** Layout shows what renders at this breakpoint: the override merges over the base shallowly. */
   const layoutStyle = React.useMemo<DesignNodeStyle>(
-    () => (isNonDesktop && overrides && !isMultiSelect ? { ...style, ...overrides } : style),
-    [isNonDesktop, overrides, isMultiSelect, style]
+    () => (isNonDesktop && overrides ? { ...style, ...overrides } : style),
+    [isNonDesktop, overrides, style]
   );
 
   function hasOverride(property: keyof DesignNodeStyle): boolean {

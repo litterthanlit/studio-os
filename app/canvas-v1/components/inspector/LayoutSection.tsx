@@ -122,23 +122,30 @@ function numberOrUndefined(raw: string): number | undefined {
 // ── Alignment grid ──────────────────────────────────────────────────────────
 
 /**
- * Keys the canvas keyboard handler on window would act on while focus sits on an inspector button:
- * Tab walks the canvas selection, Backspace/Delete delete the node, Enter/Space enter it, arrows
- * nudge it. Stopping propagation leaves the browser's own behaviour (Tab moves focus, Enter/Space
- * click) intact.
+ * Keys the canvas keyboard handler on window acts on even while focus sits on an inspector button:
+ * Tab walks the canvas selection, Escape deselects, Backspace/Delete delete the node, Enter/Space
+ * enter it. The section root stops their propagation (never their default), so Tab still moves
+ * focus, Enter/Space still click and text inputs behave as before. Arrow keys are handled by the
+ * alignment grid itself.
  */
-const CANVAS_KEYS = new Set(["Tab", "Backspace", "Delete", "Enter", " "]);
+const CANVAS_KEYS = new Set(["Tab", "Escape", "Backspace", "Delete", "Enter", " "]);
+
+const BOTH_FILL_HINT = "Turn off Stretch or Space between to place items";
+const STRETCH_HINT = "Stretch fills the cross axis";
 
 function AlignmentGrid({
   style,
   disabled,
   onPick,
   onClearGridJustify,
+  clearLabel,
 }: {
   style: DesignNodeStyle;
   disabled: boolean;
   onPick: (cell: AlignCell) => void;
   onClearGridJustify: () => void;
+  /** Tooltip for the clear button ("Reset to desktop" when it resets a breakpoint override). */
+  clearLabel: string;
 }) {
   const display = styleToDisplay(style);
   const firstLit = display.lit.findIndex(Boolean);
@@ -146,11 +153,16 @@ function AlignmentGrid({
   const tabStop = focusIndex ?? (firstLit >= 0 ? firstLit : 4);
   const cellRefs = React.useRef<Array<HTMLButtonElement | null>>([]);
 
+  // A stack with both stretch and space-between fills both axes: a cell has nothing to place.
+  const bothFill = display.mode !== "grid" && display.stretch && display.spaceBetween;
+  const groupHint = disabled ? undefined : bothFill ? BOTH_FILL_HINT : undefined;
+  const hintIds = { both: React.useId(), stretch: React.useId() };
+  const describedBy = (hint: string | undefined) =>
+    hint === BOTH_FILL_HINT ? hintIds.both : hint === STRETCH_HINT ? hintIds.stretch : undefined;
+  const cellHint = (lit: boolean) =>
+    disabled ? undefined : bothFill ? BOTH_FILL_HINT : display.mode !== "grid" && display.stretch && lit ? STRETCH_HINT : undefined;
+
   function onKeyDown(e: React.KeyboardEvent<HTMLDivElement>) {
-    if (CANVAS_KEYS.has(e.key)) {
-      e.stopPropagation();
-      return;
-    }
     const delta: Record<string, [number, number]> = {
       ArrowUp: [-1, 0],
       ArrowDown: [1, 0],
@@ -175,7 +187,8 @@ function AlignmentGrid({
         aria-label={display.mode === "grid" ? "Align items in their cells" : "Alignment"}
         data-alignment-grid={display.mode}
         data-disabled={disabled ? "true" : undefined}
-        title={disabled ? FORBIDDEN_FIELD_TITLE : undefined}
+        title={disabled ? FORBIDDEN_FIELD_TITLE : groupHint}
+        aria-describedby={describedBy(groupHint)}
         onKeyDown={onKeyDown}
         className={cn(
           "grid h-[84px] w-[84px] grid-cols-3 grid-rows-3 rounded-[4px] bg-[var(--inspector-control-bg)] p-[3px]",
@@ -194,6 +207,8 @@ function AlignmentGrid({
               data-align-cell={i}
               aria-label={cellLabel(cell, display.mode)}
               aria-pressed={lit}
+              title={cellHint(lit)}
+              aria-describedby={describedBy(cellHint(lit))}
               tabIndex={i === tabStop ? 0 : -1}
               disabled={disabled}
               onFocus={() => setFocusIndex(i)}
@@ -216,21 +231,23 @@ function AlignmentGrid({
           );
         })}
       </div>
+      <span id={hintIds.both} className="sr-only">
+        {BOTH_FILL_HINT}
+      </span>
+      <span id={hintIds.stretch} className="sr-only">
+        {STRETCH_HINT}
+      </span>
       {display.note && (
-        <span className="mt-1 flex max-w-[84px] items-center gap-1">
-          <span
-            data-align-note
-            className="min-w-0 truncate font-mono text-[10px] text-[var(--text-muted)]"
-            title={`Stored value: ${display.note}`}
-          >
+        <span className="mt-1 flex w-[84px] flex-col items-start gap-0.5">
+          <span data-align-note className="w-full break-words font-mono text-[10px] leading-[13px] text-[var(--text-muted)]">
             {display.note}
           </span>
           {display.gridJustify && !disabled && (
             <button
               type="button"
               data-clear-grid-justify
-              aria-label={`Clear track alignment (${display.gridJustify})`}
-              title="Clear track alignment: the cells cannot show it on a grid"
+              aria-label={`${clearLabel} (track alignment ${display.gridJustify})`}
+              title={clearLabel}
               onClick={onClearGridJustify}
               className="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-[4px] text-[var(--text-muted)] outline-none hover:bg-[var(--inspector-surface-hover)] hover:text-[var(--text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--accent-light)]"
             >
@@ -334,15 +351,15 @@ function TemplatesPopover({
           e.preventDefault();
           e.stopPropagation();
           close(true);
-        } else if (CANVAS_KEYS.has(e.key)) {
-          // Tab moves focus, Enter/Space pick a thumbnail, Backspace/Delete do nothing here:
-          // none of them may reach the canvas handler (which would walk or delete the selection).
-          e.stopPropagation();
         }
       }}
       onBlur={(e) => {
-        // Focus leaving the button and the panel closes the popover.
-        if (open && !e.currentTarget.contains(e.relatedTarget as Node | null)) close(false);
+        // Focus moving to another control closes the popover. Safari and Firefox on macOS do not
+        // focus a button on mousedown, so a click on a thumbnail blurs with relatedTarget null;
+        // that must not close it before the click lands. Outside clicks close it through the
+        // document mousedown listener.
+        const next = e.relatedTarget as Node | null;
+        if (open && next && !e.currentTarget.contains(next)) close(false);
       }}
     >
       <button
@@ -371,6 +388,7 @@ function TemplatesPopover({
           id={panelId}
           role="dialog"
           aria-label="Grid templates"
+          tabIndex={-1}
           data-grid-templates
           className="absolute right-0 top-[30px] z-20 w-[208px] rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--card-bg)] p-1.5 shadow-[var(--shadow-sm)]"
         >
@@ -430,6 +448,13 @@ export function LayoutSection({
   ) : null;
 
   return (
+    // Stops the canvas keys (see CANVAS_KEYS) for every control in the section, header included.
+    <div
+      data-layout-section
+      onKeyDown={(e) => {
+        if (CANVAS_KEYS.has(e.key)) e.stopPropagation();
+      }}
+    >
     <InspectorDrawerSection title="Layout" actions={linkButton}>
       <div className={SECTION_BODY}>
         {showLayout && (
@@ -454,14 +479,21 @@ export function LayoutSection({
                   style={style}
                   disabled={alignForbidden}
                   onPick={(cell) => applyDerived((own) => cellToStyle(cell, own), "Changed alignment")}
+                  clearLabel={hasOverride("justifyContent") ? "Reset to desktop" : "Clear track alignment"}
                   onClearGridJustify={() => {
-                    // An override is reset; otherwise clear it (on a breakpoint undefined would not
-                    // survive a save, so flex-start, which the display does not name, is written).
+                    // An override is reset. Otherwise clear it, on grid nodes only (a mixed
+                    // selection may hold stacks). On a breakpoint undefined would not survive a
+                    // save, so flex-start is written: the only position value the type allows,
+                    // it acts as `start` in grid CSS and the display does not name it.
                     if (hasOverride("justifyContent")) resetOverride("justifyContent");
-                    else applyDerived(() => ({ justifyContent: isBreakpoint ? "flex-start" : undefined }), "Cleared track alignment");
+                    else
+                      applyDerived(
+                        (own) => (layoutModeOf(own) === "grid" ? { justifyContent: isBreakpoint ? "flex-start" : undefined } : {}),
+                        "Cleared track alignment"
+                      );
                   }}
                 />
-                <div className="flex gap-0.5" role="group" aria-label="Alignment options">
+                <div className="flex flex-wrap gap-0.5" role="group" aria-label="Alignment options">
                   {!isGrid && (
                     <InspectorIconButton
                       label="Space between"
@@ -505,7 +537,7 @@ export function LayoutSection({
                       title="Overridden — click to reset to desktop"
                       aria-label="Reset alignment override"
                       onClick={() => resetMany("alignItems", "justifyContent")}
-                      className="flex h-6 w-4 cursor-pointer items-center justify-center rounded-[2px] outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-light)]"
+                      className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[2px] outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-light)]"
                     >
                       <span className="h-[5px] w-[5px] rounded-full bg-[var(--accent)]" aria-hidden />
                     </button>
@@ -653,5 +685,6 @@ export function LayoutSection({
         )}
       </div>
     </InspectorDrawerSection>
+    </div>
   );
 }

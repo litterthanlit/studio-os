@@ -88,7 +88,7 @@ function SourcesTab({
               disabled={!canUpload || isUploading}
               className="mt-3 flex h-[26px] cursor-pointer items-center gap-1.5 rounded-[4px] border border-[var(--border-subtle)] bg-[var(--inspector-control-bg)] px-2.5 text-[11px] font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50 disabled:cursor-not-allowed disabled:opacity-45"
             >
-              <IconPlus size={12} strokeWidth={1.4} />
+              <IconPlus size={12} strokeWidth={1.1} />
               <span>{isUploading ? "Adding…" : "Add images"}</span>
             </button>
           </div>
@@ -333,7 +333,7 @@ export function EditorLeftPanel({
                   : "bg-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
               )}
             >
-              <IconDesktopDevice size={11} strokeWidth={1.3} />
+              <IconDesktopDevice size={11} strokeWidth={1.1} />
             </button>
             <button
               type="button"
@@ -348,7 +348,7 @@ export function EditorLeftPanel({
                   : "bg-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
               )}
             >
-              <IconMobileDevice size={11} strokeWidth={1.3} />
+              <IconMobileDevice size={11} strokeWidth={1.1} />
             </button>
           </div>
         ) : (
@@ -359,7 +359,7 @@ export function EditorLeftPanel({
             title="Add reference images"
             className="flex h-6 shrink-0 cursor-pointer items-center gap-0.5 rounded-[4px] px-1.5 text-[10.5px] font-medium text-[var(--accent-text)] transition-colors hover:bg-[var(--inspector-control-bg)] disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50"
           >
-            <IconPlus size={11} strokeWidth={1.4} />
+            <IconPlus size={11} strokeWidth={1.1} />
             <span>{isUploading ? "Adding…" : "Add"}</span>
           </button>
         )}

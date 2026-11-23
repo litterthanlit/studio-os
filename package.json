@@ -77,6 +77,7 @@
     "proof:prompt-only-directives": "npx tsx scripts/prompt-only-directives-proof.ts",
     "proof:render-parity": "npx tsx scripts/render-parity-proof.ts",
     "proof:canvas-memo": "npx tsx scripts/canvas-memo-proof.ts",
+    "proof:editor-icons": "npx tsx scripts/editor-icons-proof.ts",
     "proof:responsive-export": "npx tsx scripts/responsive-export-proof.ts",
     "proof:flex-grow": "npx tsx scripts/flex-grow-proof.ts",
     "proof:verify-checks": "npx tsx scripts/verify-checks-proof.ts",

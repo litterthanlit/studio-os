@@ -41,7 +41,7 @@ import { EditorTransportBar } from "./EditorTransportBar";
 import { PromptComposerV2 } from "./PromptComposerV2";
 import { useEditorTheme } from "../hooks/useEditorTheme";
 import { EditorShortcutsModal } from "./EditorShortcutsModal";
-import { IconSparkDiamond } from "./EditorIcons";
+import { IconPrompt } from "./EditorIcons";
 import { findNodeById, isDesignNodeTree, type PageNode } from "@/lib/canvas/compose";
 import { exitAnyActiveTextEditing } from "./ComposeDocumentView";
 import { useReferenceExtractor } from "../hooks/useReferenceExtractor";
@@ -1239,7 +1239,7 @@ export function UnifiedCanvasView({
                 onClick={openPromptDrawer}
                 className="flex h-7 cursor-pointer items-center gap-1.5 rounded-[4px] bg-[var(--accent)] px-2.5 text-[11px] font-medium text-white transition-colors hover:bg-[var(--accent-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D1E4FC]/40"
               >
-                <IconSparkDiamond size={12.5} strokeWidth={1.4} />
+                <IconPrompt size={12.5} strokeWidth={1.1} />
                 <span>Direction</span>
               </button>
               <button
@@ -1546,7 +1546,7 @@ export function UnifiedCanvasView({
       >
         <div className="flex h-8 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--inspector-surface)] px-2.5">
           <div className="flex items-center gap-2">
-            <IconSparkDiamond size={12} strokeWidth={1.35} className="text-[var(--accent-text)]" />
+            <IconPrompt size={12} strokeWidth={1.1} className="text-[var(--accent-text)]" />
             <span className="font-mono text-[9.5px] uppercase tracking-[0.1em] text-[var(--text-muted)]">
               Direction
             </span>

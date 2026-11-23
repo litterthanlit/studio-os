@@ -236,3 +236,7 @@ npm run proof:studio-connect
 `.github/workflows/ci.yml` runs on every pull request and on pushes to `main`:
 `npm ci`, `npm run lint`, `npm run typecheck`, `npm run proof:all`, `npm run build`.
 It uses no secrets. Proofs that need Chromium skip that part in CI (`STUDIO_OS_DISABLE_SCREENSHOT=true`); run them locally with Chromium before merging render changes. Some proofs also skip live checks that need a dev server on port 3000, Convex or model API keys; the `proof:all` summary names every proof that skipped a check. `npm run proof:all -- --strict` fails when any proof skipped a check, so it only passes in a fully provisioned local run.
+
+## Editor icons
+
+- Bespoke icon set rules (viewBox, currentColor, rect corner radii, default size and stroke, sidebar settings glyph): `npm run proof:editor-icons`. Rules live in CLAUDE.md "Icons".

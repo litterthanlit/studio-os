@@ -150,7 +150,17 @@ Dark mode: `@custom-variant dark` in `globals.css` ties Tailwind's `dark:` to `[
 `rounded-[2px]` (inputs), `rounded-[4px]` (cards/buttons), `rounded-[6px]` (containers). No `rounded-xl` or pill shapes.
 
 ### Icons
-Lucide only. Sidebar: 18px `strokeWidth={1}`. Elsewhere: 16px `strokeWidth={1.5}`.
+Two sources, nothing else:
+
+- **Bespoke set** in `app/canvas-v1/components/EditorIcons.tsx` for editor tools, element types, panels, theme and Settings (`IconSettings`, also used in the dashboard sidebars). Its style (tight corners, one stroke weight) follows the logo mark (`public/studio-os-mark.svg`); its metaphors do not.
+- **Lucide** for everything else: generic utility glyphs (chevrons, close, copy, trash, alignment). Sidebar: 18px `strokeWidth={1}`. Elsewhere: 16px `strokeWidth={1.5}`.
+
+Rules for the bespoke set, enforced by `npm run proof:editor-icons`:
+1. `viewBox="0 0 14 14"`, `stroke="currentColor"`, no hard-coded colors. Default 14px, stroke 1.1; callers pass 1.1 too, with no per-call bumps.
+2. Square line caps and round joins (set in `createSvgProps`): line ends are flat like the logo's slats, while corners and arrow tips get a slight softening so the set isn't knife-edged. Stroked rects have no `rx`; filled rects use `rx="0.3"`. With square caps, end an arrow's shaft inside its arrowhead.
+3. Coordinates sit on 0.5 increments where the shape allows, so lines stay crisp at 11–14px.
+4. Use the metaphor designers already know from Figma, Framer and Paper: `#` for frame, a prompt box (`>_`) for Direction, a hand for pan, a gear for settings. Brand comes from the drawing style, never from inventing a new symbol. No pills.
+5. Check new glyphs at 11, 13 and 14px in the real editor before merging.
 
 ### Rules
 1. Violet-blue `#4B57DB` is the ONLY accent color

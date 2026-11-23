@@ -51,6 +51,11 @@ type FlashNodeOutlinesEventDetail = {
   nodeIds: string[];
 };
 
+/** True while a modal dialog (`role="dialog"` + `aria-modal="true"`) is mounted. */
+export function isModalDialogOpen(doc: Pick<Document, "querySelector">): boolean {
+  return doc.querySelector('[role="dialog"][aria-modal="true"]') !== null;
+}
+
 export type MultiSelectReorderPlan = {
   parentNodeId: string | undefined;
   moves: Array<{ nodeId: string; newIndex: number }>;
@@ -293,6 +298,12 @@ export function useCanvasKeyboard({
       const isEditing = isEditingText();
 
       if (isEditing) {
+        return;
+      }
+
+      // A modal dialog owns the keyboard: Delete, undo and tool keys must not edit the
+      // canvas behind it. Each modal handles its own Escape with its own listener.
+      if (isModalDialogOpen(document)) {
         return;
       }
 

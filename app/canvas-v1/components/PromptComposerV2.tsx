@@ -412,6 +412,8 @@ export function PromptComposerV2({
   // Last prompt handleGenerate ran with, so retry and the taste dialog reuse it
   // (a restyle passes its prompt directly and never writes prompt.value).
   const lastEffectivePromptRef = React.useRef<string | null>(null);
+  // Whether that run skipped taste edit detection (a restyle does), so retry matches it.
+  const lastRunSkippedTasteCheckRef = React.useRef(false);
 
   const applyTasteOverrides = React.useCallback(
     (edits: TasteEdit[]) => {
@@ -515,6 +517,7 @@ export function PromptComposerV2({
     }
 
     lastEffectivePromptRef.current = effectivePrompt;
+    lastRunSkippedTasteCheckRef.current = skipTasteCheckRef.current;
     setError(null);
 
     // ── Taste feedback detection ───────────────────────────────────────
@@ -877,7 +880,12 @@ export function PromptComposerV2({
 
   // Expose handleGenerate to parent via ref for retry wiring
   React.useEffect(() => {
-    if (retryRef) retryRef.current = () => { void handleGenerate(lastEffectivePromptRef.current ?? undefined); };
+    if (retryRef) {
+      retryRef.current = () => {
+        skipTasteCheckRef.current = lastRunSkippedTasteCheckRef.current;
+        void handleGenerate(lastEffectivePromptRef.current ?? undefined);
+      };
+    }
     return () => { if (retryRef) retryRef.current = null; };
   }, [retryRef, handleGenerate]);
 

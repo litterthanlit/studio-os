@@ -510,6 +510,51 @@ function testScreenSetStructuralEditsStayOnOneScreen() {
   console.log("  ok  screen sets: paste and insert stay on the edited screen");
 }
 
+function testScreenSetDeleteAndDuplicateSectionStayOnOneScreen() {
+  // Generated screens can share node ids (a common nav). Section edits on one screen
+  // must not reach the same id on the other screens of the set.
+  const nav = (): DesignNode => ({ id: "nav", type: "frame", name: "Nav", style: {} });
+  const home = makeScreen("ab-home", "Home", [nav(), { id: "home-hero", type: "frame", name: "Hero", style: {} }]);
+  const settings = makeScreen("ab-settings", "Settings", [nav(), { id: "settings-form", type: "frame", name: "Form", style: {} }]);
+  let state = createInitialReducerState({
+    ...createEmptyCanvas(),
+    items: [home, settings],
+    selection: { activeItemId: "ab-home", selectedNodeId: "nav", selectedNodeIds: ["nav"], selectedItemIds: [] },
+  });
+
+  state = canvasReducer(state, { type: "DUPLICATE_SECTION", itemId: "ab-home", nodeId: "nav" });
+  assert.equal(boardTree(state, "ab-home").children?.length, 3, "Home gets the duplicated nav");
+  assert.deepEqual(childIds(boardTree(state, "ab-settings")), ["nav", "settings-form"], "duplicate must not leak into Settings");
+
+  state = canvasReducer(state, { type: "DELETE_SECTION", itemId: "ab-home", nodeId: "nav" });
+  assert.ok(!childIds(boardTree(state, "ab-home")).includes("nav"), "Home loses its nav");
+  assert.deepEqual(childIds(boardTree(state, "ab-settings")), ["nav", "settings-form"], "delete must not leak into Settings");
+  console.log("  ok  screen sets: delete and duplicate section stay on the edited screen");
+}
+
+function testDuplicatedArtboardDoesNotBreakResponsivePair() {
+  const desktop = makeArtboard("ab-d", "site-pair", "desktop", [{ id: "hero", type: "frame", name: "Hero", style: {} }]);
+  const mobile = makeArtboard("ab-m", "site-pair", "mobile", [{ id: "hero", type: "frame", name: "Hero", style: {} }]);
+  let state = createInitialReducerState({ ...createEmptyCanvas(), items: [desktop, mobile] });
+
+  state = canvasReducer(state, { type: "DUPLICATE_ITEM", itemId: "ab-d" });
+  const copy = state.items.find(
+    (i): i is ArtboardItem => i.kind === "artboard" && i.id !== "ab-d" && i.id !== "ab-m"
+  );
+  assert.ok(copy, "DUPLICATE_ITEM adds an artboard copy");
+  assert.notEqual(copy.siteId, "site-pair", "the copy is a standalone page with its own siteId");
+
+  state = canvasReducer(state, {
+    type: "INSERT_SECTION",
+    itemId: "ab-d",
+    section: { id: "inserted-cta", type: "frame", name: "CTA", style: {} },
+  });
+  assert.deepEqual(childIds(boardTree(state, "ab-d")), ["hero", "inserted-cta"]);
+  assert.deepEqual(childIds(boardTree(state, "ab-m")), ["hero", "inserted-cta"], "the real pair must keep syncing");
+  assert.deepEqual(childIds(boardTree(state, copy.id)), ["hero"], "the copy must not receive the edit");
+  console.log("  ok  DUPLICATE_ITEM: an artboard copy leaves its desktop/mobile pair syncing");
+}
+
 function testResponsivePairPasteSyncsAndSkipsMissingAnchor() {
   const desktop = makeArtboard("ab-d", "site-pair", "desktop", [
     { id: "hero", type: "frame", name: "Hero", style: {} },
@@ -699,12 +744,14 @@ function main() {
   testU05SiteArtboardStructuralSync();
   testU06SingleUndoForMultiSelectReorderAndMultiDuplicate();
   testScreenSetStructuralEditsStayOnOneScreen();
+  testScreenSetDeleteAndDuplicateSectionStayOnOneScreen();
   testResponsivePairPasteSyncsAndSkipsMissingAnchor();
+  testDuplicatedArtboardDoesNotBreakResponsivePair();
   testGroupSkipsCounterpartWhereSelectionIsInvalid();
   testKeyboardReorderOnFrameItemPushesNoHistory();
   testU08ImeSafeTextEditingAndStableEffect();
   testB18RestyleDoesNotPollutePromptBox();
-  console.log("proof:canvas-interaction-fixes passed (10/10)");
+  console.log("proof:canvas-interaction-fixes passed (12/12)");
 }
 
 main();

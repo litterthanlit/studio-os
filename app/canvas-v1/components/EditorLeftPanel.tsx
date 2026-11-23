@@ -55,7 +55,10 @@ function SourcesTab({
   const toggleWeight = React.useCallback(
     (refItem: ReferenceItem, target: "primary" | "muted") => {
       const current = getEffectiveReferenceWeight(refItem);
-      const nextWeight = current === target ? undefined : target;
+      // Clearing an explicit weight can fall back to an automatic one (from
+      // referenceConfidence), so turning off an automatic weight writes "default".
+      const nextWeight =
+        refItem.weight === target ? undefined : current === target ? "default" : target;
       dispatch({ type: "PUSH_HISTORY", description: "Updated reference weight" });
       dispatch({
         type: "UPDATE_ITEM",

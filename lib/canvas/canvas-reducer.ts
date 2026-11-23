@@ -962,6 +962,10 @@ export function canvasReducer(
         x: original.x + 20,
         y: original.y + 20,
         zIndex: maxZ + 1,
+        // A copied artboard is a standalone page. Keeping the siteId would add a
+        // repeated breakpoint to the original's group, which turns a desktop/mobile
+        // pair into a screen set and stops it syncing.
+        ...(original.kind === "artboard" ? { siteId: uid("site") } : {}),
       } as CanvasItem;
 
       return {

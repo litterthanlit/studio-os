@@ -121,7 +121,7 @@ function InspectorSelectionSummary({
     <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--inspector-border)] bg-[var(--inspector-bg)] px-3 py-2.5">
       <div className="flex min-w-0 items-center gap-2">
         <div className="flex size-6 shrink-0 items-center justify-center rounded-[4px] bg-[var(--accent-subtle)] text-[var(--accent-text,var(--accent))]">
-          <Icon size={12.5} strokeWidth={1.35} />
+          <Icon size={12.5} strokeWidth={1.1} />
         </div>
         <div className="min-w-0">
           <div className="truncate text-[12px] font-medium leading-tight text-[var(--text-primary)]">
@@ -141,7 +141,7 @@ function InspectorSelectionSummary({
         >
           <IconSparkDiamond
             size={10}
-            strokeWidth={1.4}
+            strokeWidth={1.1}
             className="text-[var(--accent-text,var(--accent))]"
           />
           Refine

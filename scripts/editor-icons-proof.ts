@@ -6,7 +6,7 @@
  * 2. No hard-coded colours: fill and stroke are only currentColor or none, and no colour literal appears in any attribute.
  * 3. Stroked <rect>s have no rx (or rx 0).
  * 4. Filled <rect>s (fill="currentColor") have rx 0.3 (none today; the rule guards future additions).
- * 5. Icon signature defaults are size = 14 and strokeWidth = 1.3.
+ * 5. Icon signature defaults are size = 14 and strokeWidth = 1.1.
  *
  * The 0.5 coordinate grid is deliberately not checked (some curves need finer values).
  *
@@ -86,7 +86,7 @@ function checkIcons(file: ts.SourceFile) {
           const key = (el.propertyName ?? el.name).getText(file);
           defaults.set(key, literalText(el.initializer));
         }
-        const expected: Record<string, string> = { size: "14", strokeWidth: "1.3" };
+        const expected: Record<string, string> = { size: "14", strokeWidth: "1.1" };
         for (const [attr, want] of Object.entries(expected)) {
           if (!defaults.has(attr)) continue;
           const got = defaults.get(attr);

@@ -14,15 +14,15 @@ function createSvgProps(size: number, strokeWidth: number, className?: string) {
     fill: "none",
     stroke: "currentColor",
     strokeWidth,
-    strokeLinecap: "round" as const,
-    strokeLinejoin: "round" as const,
+    strokeLinecap: "square" as const,
+    strokeLinejoin: "miter" as const,
     className,
     "aria-hidden": true as const,
   };
 }
 
 /** Panel frame with a left rail divider at x=5 */
-export function IconPanelLeft({ size = 14, strokeWidth = 1.3, className }: EditorIconProps) {
+export function IconPanelLeft({ size = 14, strokeWidth = 1.1, className }: EditorIconProps) {
   return (
     <svg {...createSvgProps(size, strokeWidth, className)}>
       <rect x="1.5" y="2" width="11" height="10" />
@@ -32,7 +32,7 @@ export function IconPanelLeft({ size = 14, strokeWidth = 1.3, className }: Edito
 }
 
 /** Panel frame with a right rail divider at x=9 */
-export function IconPanelRight({ size = 14, strokeWidth = 1.3, className }: EditorIconProps) {
+export function IconPanelRight({ size = 14, strokeWidth = 1.1, className }: EditorIconProps) {
   return (
     <svg {...createSvgProps(size, strokeWidth, className)}>
       <rect x="1.5" y="2" width="11" height="10" />
@@ -42,7 +42,7 @@ export function IconPanelRight({ size = 14, strokeWidth = 1.3, className }: Edit
 }
 
 /** Plus sign */
-export function IconPlus({ size = 14, strokeWidth = 1.3, className }: EditorIconProps) {
+export function IconPlus({ size = 14, strokeWidth = 1.1, className }: EditorIconProps) {
   return (
     <svg {...createSvgProps(size, strokeWidth, className)}>
       <path d="M7 3v8M3 7h8" />
@@ -51,7 +51,7 @@ export function IconPlus({ size = 14, strokeWidth = 1.3, className }: EditorIcon
 }
 
 /** `#` frame glyph: a large middle square with short overhangs past each crossing */
-export function IconArtboardFrame({ size = 14, strokeWidth = 1.3, className }: EditorIconProps) {
+export function IconArtboardFrame({ size = 14, strokeWidth = 1.1, className }: EditorIconProps) {
   return (
     <svg {...createSvgProps(size, strokeWidth, className)}>
       <path d="M3.5 2v10M10.5 2v10M2 3.5h10M2 10.5h10" />
@@ -60,7 +60,7 @@ export function IconArtboardFrame({ size = 14, strokeWidth = 1.3, className }: E
 }
 
 /** Two full-width slats stacked vertically (vertical auto-layout), after the logo slats */
-export function IconStackV({ size = 14, strokeWidth = 1.3, className }: EditorIconProps) {
+export function IconStackV({ size = 14, strokeWidth = 1.1, className }: EditorIconProps) {
   return (
     <svg {...createSvgProps(size, strokeWidth, className)}>
       <rect x="1.5" y="2.5" width="11" height="3.5" />
@@ -70,7 +70,7 @@ export function IconStackV({ size = 14, strokeWidth = 1.3, className }: EditorIc
 }
 
 /** Two side-by-side columns (horizontal auto-layout) */
-export function IconStackH({ size = 14, strokeWidth = 1.3, className }: EditorIconProps) {
+export function IconStackH({ size = 14, strokeWidth = 1.1, className }: EditorIconProps) {
   return (
     <svg {...createSvgProps(size, strokeWidth, className)}>
       <rect x="2" y="2.5" width="4" height="9" />
@@ -80,7 +80,7 @@ export function IconStackH({ size = 14, strokeWidth = 1.3, className }: EditorIc
 }
 
 /** 2×2 cells (CSS grid) */
-export function IconGrid4({ size = 14, strokeWidth = 1.3, className }: EditorIconProps) {
+export function IconGrid4({ size = 14, strokeWidth = 1.1, className }: EditorIconProps) {
   return (
     <svg {...createSvgProps(size, strokeWidth, className)}>
       <rect x="2" y="2" width="4" height="4" />
@@ -92,7 +92,7 @@ export function IconGrid4({ size = 14, strokeWidth = 1.3, className }: EditorIco
 }
 
 /** Single square frame (generic container) */
-export function IconFrameBox({ size = 14, strokeWidth = 1.3, className }: EditorIconProps) {
+export function IconFrameBox({ size = 14, strokeWidth = 1.1, className }: EditorIconProps) {
   return (
     <svg {...createSvgProps(size, strokeWidth, className)}>
       <rect x="2" y="2" width="10" height="10" />
@@ -101,7 +101,7 @@ export function IconFrameBox({ size = 14, strokeWidth = 1.3, className }: Editor
 }
 
 /** Serif `T` with a foot */
-export function IconTextSerif({ size = 14, strokeWidth = 1.3, className }: EditorIconProps) {
+export function IconTextSerif({ size = 14, strokeWidth = 1.1, className }: EditorIconProps) {
   return (
     <svg {...createSvgProps(size, strokeWidth, className)}>
       <path d="M3 3.5v-1h8v1M7 2.5v9M5.5 11.5h3" />
@@ -110,7 +110,7 @@ export function IconTextSerif({ size = 14, strokeWidth = 1.3, className }: Edito
 }
 
 /** Image frame with a sun dot and a straight-segment horizon */
-export function IconImageHorizon({ size = 14, strokeWidth = 1.3, className }: EditorIconProps) {
+export function IconImageHorizon({ size = 14, strokeWidth = 1.1, className }: EditorIconProps) {
   return (
     <svg {...createSvgProps(size, strokeWidth, className)}>
       <rect x="2" y="2.5" width="10" height="9" />
@@ -121,7 +121,7 @@ export function IconImageHorizon({ size = 14, strokeWidth = 1.3, className }: Ed
 }
 
 /** Button rect with a short centred label stroke */
-export function IconButtonCapsule({ size = 14, strokeWidth = 1.3, className }: EditorIconProps) {
+export function IconButtonCapsule({ size = 14, strokeWidth = 1.1, className }: EditorIconProps) {
   return (
     <svg {...createSvgProps(size, strokeWidth, className)}>
       <rect x="1.5" y="4" width="11" height="6" />
@@ -131,7 +131,7 @@ export function IconButtonCapsule({ size = 14, strokeWidth = 1.3, className }: E
 }
 
 /** Horizontal rule with end ticks */
-export function IconDividerLine({ size = 14, strokeWidth = 1.3, className }: EditorIconProps) {
+export function IconDividerLine({ size = 14, strokeWidth = 1.1, className }: EditorIconProps) {
   return (
     <svg {...createSvgProps(size, strokeWidth, className)}>
       <path d="M1.5 7h11M1.5 5v4M12.5 5v4" />
@@ -140,7 +140,7 @@ export function IconDividerLine({ size = 14, strokeWidth = 1.3, className }: Edi
 }
 
 /** Input frame with a text cursor tick */
-export function IconInputField({ size = 14, strokeWidth = 1.3, className }: EditorIconProps) {
+export function IconInputField({ size = 14, strokeWidth = 1.1, className }: EditorIconProps) {
   return (
     <svg {...createSvgProps(size, strokeWidth, className)}>
       <rect x="1.5" y="3.5" width="11" height="7" />
@@ -150,7 +150,7 @@ export function IconInputField({ size = 14, strokeWidth = 1.3, className }: Edit
 }
 
 /** Pen-tool nib built from straight segments, with a slit, a node dot and a base bar (`svg` / `icon`) */
-export function IconVectorPen({ size = 14, strokeWidth = 1.3, className }: EditorIconProps) {
+export function IconVectorPen({ size = 14, strokeWidth = 1.1, className }: EditorIconProps) {
   return (
     <svg {...createSvgProps(size, strokeWidth, className)}>
       <path d="M7 1.5 10.5 6.5 9 10H5L3.5 6.5Z" />
@@ -162,7 +162,7 @@ export function IconVectorPen({ size = 14, strokeWidth = 1.3, className }: Edito
 }
 
 /** Monitor screen with a stand bar */
-export function IconDesktopDevice({ size = 14, strokeWidth = 1.3, className }: EditorIconProps) {
+export function IconDesktopDevice({ size = 14, strokeWidth = 1.1, className }: EditorIconProps) {
   return (
     <svg {...createSvgProps(size, strokeWidth, className)}>
       <rect x="1.5" y="2" width="11" height="8" />
@@ -172,7 +172,7 @@ export function IconDesktopDevice({ size = 14, strokeWidth = 1.3, className }: E
 }
 
 /** Phone outline */
-export function IconMobileDevice({ size = 14, strokeWidth = 1.3, className }: EditorIconProps) {
+export function IconMobileDevice({ size = 14, strokeWidth = 1.1, className }: EditorIconProps) {
   return (
     <svg {...createSvgProps(size, strokeWidth, className)}>
       <rect x="4" y="1.5" width="6" height="11" />
@@ -181,7 +181,7 @@ export function IconMobileDevice({ size = 14, strokeWidth = 1.3, className }: Ed
 }
 
 /** Pointer arrow */
-export function IconCursorArrow({ size = 14, strokeWidth = 1.3, className }: EditorIconProps) {
+export function IconCursorArrow({ size = 14, strokeWidth = 1.1, className }: EditorIconProps) {
   return (
     <svg {...createSvgProps(size, strokeWidth, className)}>
       <path d="M2.5 2l3.8 10 1.4-4 4-1.4L2.5 2Z" />
@@ -190,7 +190,7 @@ export function IconCursorArrow({ size = 14, strokeWidth = 1.3, className }: Edi
 }
 
 /** Pan hand drawn as one path: four fingers of varied length with flat tips, a palm and a thumb */
-export function IconHandPalm({ size = 14, strokeWidth = 1.3, className }: EditorIconProps) {
+export function IconHandPalm({ size = 14, strokeWidth = 1.1, className }: EditorIconProps) {
   return (
     <svg {...createSvgProps(size, strokeWidth, className)}>
       <path d="M4.5 9V3.8q0-.8.8-.8h.4q.8 0 .8.8V6.5V2.3q0-.8.8-.8h.4q.8 0 .8.8V6V3.3q0-.8.8-.8h.4q.8 0 .8.8V6.5V4.8q0-.8.8-.8h.4q.8 0 .8.8V8.5a4 4 0 0 1-4 4H7.2q-1.6 0-2.6-1L1.6 8.9a.9.9 0 0 1 1.3-1.3L4.5 9.2" />
@@ -199,35 +199,35 @@ export function IconHandPalm({ size = 14, strokeWidth = 1.3, className }: Editor
 }
 
 /** AI sparkle for Direction / Refine / generate: a 4-point star with concave sides and a small plus at top right */
-export function IconSparkDiamond({ size = 14, strokeWidth = 1.3, className }: EditorIconProps) {
+export function IconSparkDiamond({ size = 14, strokeWidth = 1.1, className }: EditorIconProps) {
   return (
     <svg {...createSvgProps(size, strokeWidth, className)}>
-      <path d="M6.5 2.5Q7.75 6.25 11.5 7.5Q7.75 8.75 6.5 12.5Q5.25 8.75 1.5 7.5Q5.25 6.25 6.5 2.5Z" />
+      <path d="M6.5 2.5Q7.75 6.25 11.5 7.5Q7.75 8.75 6.5 12.5Q5.25 8.75 1.5 7.5Q5.25 6.25 6.5 2.5Z" strokeMiterlimit="2" />
       <path d="M11.5 1.5v2M10.5 2.5h2" />
     </svg>
   );
 }
 
 /** Undo arrow: straight run to the right, tight corners, back along the bottom; arrowhead at left */
-export function IconUndoArrow({ size = 14, strokeWidth = 1.3, className }: EditorIconProps) {
+export function IconUndoArrow({ size = 14, strokeWidth = 1.1, className }: EditorIconProps) {
   return (
     <svg {...createSvgProps(size, strokeWidth, className)}>
-      <path d="M2.5 5.5h8a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1H6M5 3 2.5 5.5 5 8" />
+      <path d="M3.5 5.5h7a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1H6M5 3 2.5 5.5 5 8" />
     </svg>
   );
 }
 
 /** Redo arrow: mirror of the undo arrow, arrowhead at right */
-export function IconRedoArrow({ size = 14, strokeWidth = 1.3, className }: EditorIconProps) {
+export function IconRedoArrow({ size = 14, strokeWidth = 1.1, className }: EditorIconProps) {
   return (
     <svg {...createSvgProps(size, strokeWidth, className)}>
-      <path d="M11.5 5.5h-8a1 1 0 0 0-1 1v4a1 1 0 0 0 1 1H8M9 3l2.5 2.5L9 8" />
+      <path d="M10.5 5.5h-7a1 1 0 0 0-1 1v4a1 1 0 0 0 1 1H8M9 3l2.5 2.5L9 8" />
     </svg>
   );
 }
 
 /** Four separate edges (per-side padding toggle) */
-export function IconPaddingSides({ size = 14, strokeWidth = 1.3, className }: EditorIconProps) {
+export function IconPaddingSides({ size = 14, strokeWidth = 1.1, className }: EditorIconProps) {
   return (
     <svg {...createSvgProps(size, strokeWidth, className)}>
       <path d="M3.5 2h7M3.5 12h7M2 3.5v7M12 3.5v7" />
@@ -236,7 +236,7 @@ export function IconPaddingSides({ size = 14, strokeWidth = 1.3, className }: Ed
 }
 
 /** Crescent moon (dark theme) */
-export function IconMoonMinimal({ size = 14, strokeWidth = 1.3, className }: EditorIconProps) {
+export function IconMoonMinimal({ size = 14, strokeWidth = 1.1, className }: EditorIconProps) {
   return (
     <svg {...createSvgProps(size, strokeWidth, className)}>
       <path d="M11.8 8.6A5.1 5.1 0 0 1 5.4 2.2a5.1 5.1 0 1 0 6.4 6.4Z" />
@@ -245,7 +245,7 @@ export function IconMoonMinimal({ size = 14, strokeWidth = 1.3, className }: Edi
 }
 
 /** Sun: disc with eight short rays set apart from it (light theme) */
-export function IconSunMinimal({ size = 14, strokeWidth = 1.3, className }: EditorIconProps) {
+export function IconSunMinimal({ size = 14, strokeWidth = 1.1, className }: EditorIconProps) {
   return (
     <svg {...createSvgProps(size, strokeWidth, className)}>
       <circle cx="7" cy="7" r="2.5" />
@@ -255,7 +255,7 @@ export function IconSunMinimal({ size = 14, strokeWidth = 1.3, className }: Edit
 }
 
 /** Monitor on a stand (system theme) */
-export function IconMonitorMinimal({ size = 14, strokeWidth = 1.3, className }: EditorIconProps) {
+export function IconMonitorMinimal({ size = 14, strokeWidth = 1.1, className }: EditorIconProps) {
   return (
     <svg {...createSvgProps(size, strokeWidth, className)}>
       <rect x="1.5" y="2" width="11" height="7.5" />
@@ -265,25 +265,25 @@ export function IconMonitorMinimal({ size = 14, strokeWidth = 1.3, className }: 
 }
 
 /** Share: open-top box with an arrow rising out of it */
-export function IconShare({ size = 14, strokeWidth = 1.3, className }: EditorIconProps) {
+export function IconShare({ size = 14, strokeWidth = 1.1, className }: EditorIconProps) {
   return (
     <svg {...createSvgProps(size, strokeWidth, className)}>
-      <path d="M2.5 7.5v5h9v-5M7 1.5v7.5M4.5 4 7 1.5 9.5 4" />
+      <path d="M2.5 7.5v5h9v-5M7 2.5V9M4.5 4 7 1.5 9.5 4" />
     </svg>
   );
 }
 
 /** Export: arrow pointing down into an open tray */
-export function IconExport({ size = 14, strokeWidth = 1.3, className }: EditorIconProps) {
+export function IconExport({ size = 14, strokeWidth = 1.1, className }: EditorIconProps) {
   return (
     <svg {...createSvgProps(size, strokeWidth, className)}>
-      <path d="M7 1.5V9M4 6l3 3 3-3M2 9.5v3h10v-3" />
+      <path d="M7 1.5V8M4 6l3 3 3-3M2 9.5v3h10v-3" />
     </svg>
   );
 }
 
 /** Help: question mark in a circle */
-export function IconHelp({ size = 14, strokeWidth = 1.3, className }: EditorIconProps) {
+export function IconHelp({ size = 14, strokeWidth = 1.1, className }: EditorIconProps) {
   return (
     <svg {...createSvgProps(size, strokeWidth, className)}>
       <circle cx="7" cy="7" r="5.5" />

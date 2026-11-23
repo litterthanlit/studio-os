@@ -122,7 +122,7 @@ function DesignNodeIcon({ node, active }: { node: DesignNode; active?: boolean }
     "shrink-0",
     active ? "text-[var(--accent-text)]" : "text-[var(--text-muted)]"
   );
-  const props = { size: 13, strokeWidth: 1.3, className: cls } as const;
+  const props = { size: 13, strokeWidth: 1.1, className: cls } as const;
   switch (node.type) {
     case "frame": {
       if (node.style?.display === "grid") return <IconGrid4 {...props} />;
@@ -497,7 +497,7 @@ function BreakpointIcon({
 }) {
   const props = {
     size: 13,
-    strokeWidth: 1.3,
+    strokeWidth: 1.1,
     className: cn(
       "shrink-0",
       selected ? "text-[var(--accent-text)]" : "text-[var(--text-muted)]",
@@ -1295,7 +1295,7 @@ export function LayersPanelV3({
                   : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
               )}
             >
-              <IconDesktopDevice size={11} strokeWidth={1.3} />
+              <IconDesktopDevice size={11} strokeWidth={1.1} />
             </button>
             <button
               type="button"
@@ -1308,7 +1308,7 @@ export function LayersPanelV3({
                   : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
               )}
             >
-              <IconMobileDevice size={11} strokeWidth={1.3} />
+              <IconMobileDevice size={11} strokeWidth={1.1} />
             </button>
           </div>
         </div>
@@ -1349,8 +1349,8 @@ export function LayersPanelV3({
                       )}
                     >
                       {item.kind === "frame"
-                        ? <IconFrameBox size={13} strokeWidth={1.3} className={cn("shrink-0", canvasRowSelected ? "text-[var(--accent-text)]" : "text-[var(--text-muted)]")} />
-                        : <IconTextSerif size={13} strokeWidth={1.3} className={cn("shrink-0", canvasRowSelected ? "text-[var(--accent-text)]" : "text-[var(--text-muted)]")} />
+                        ? <IconFrameBox size={13} strokeWidth={1.1} className={cn("shrink-0", canvasRowSelected ? "text-[var(--accent-text)]" : "text-[var(--text-muted)]")} />
+                        : <IconTextSerif size={13} strokeWidth={1.1} className={cn("shrink-0", canvasRowSelected ? "text-[var(--accent-text)]" : "text-[var(--text-muted)]")} />
                       }
                       <span
                         className={cn(

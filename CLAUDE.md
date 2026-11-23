@@ -156,8 +156,8 @@ Two sources, nothing else:
 - **Lucide** for everything else, including Settings and generic utility glyphs (chevrons, close, copy, trash, alignment). Sidebar: 18px `strokeWidth={1}`. Elsewhere: 16px `strokeWidth={1.5}`.
 
 Rules for the bespoke set, enforced by `npm run proof:editor-icons`:
-1. `viewBox="0 0 14 14"`, `stroke="currentColor"`, no hard-coded colors. Default 14px, stroke 1.3.
-2. Stroked rects have `rx="0"` (no `rx`). The round stroke join gives the visible corner (stroke/2), which matches the logo's tight corners. Filled rects use `rx="0.3"`.
+1. `viewBox="0 0 14 14"`, `stroke="currentColor"`, no hard-coded colors. Default 14px, stroke 1.1; callers pass 1.1 too, with no per-call bumps.
+2. Square line caps and miter joins (set in `createSvgProps`), so ends and corners are crisp like the logo's flat slats. Stroked rects have no `rx`; filled rects use `rx="0.3"`. Where a miter spikes (the sparkle's tips), set `strokeMiterlimit` on that path rather than going back to round. With square caps, end an arrow's shaft inside its arrowhead.
 3. Coordinates sit on 0.5 increments where the shape allows, so lines stay crisp at 11–14px.
 4. Use the metaphor designers already know from Figma, Framer and Paper: `#` for frame, a sparkle for AI, a hand for pan, a gear for settings. Brand comes from the drawing style, never from inventing a new symbol. No pills.
 5. Check new glyphs at 11, 13 and 14px in the real editor before merging.

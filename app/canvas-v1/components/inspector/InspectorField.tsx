@@ -166,8 +166,17 @@ export function InspectorNumberInput({
   onChange,
   value,
   placeholder,
+  bare,
+  scrubOrigin,
   ...props
-}: React.InputHTMLAttributes<HTMLInputElement> & { unit?: string; mixed?: boolean }) {
+}: React.InputHTMLAttributes<HTMLInputElement> & {
+  unit?: string;
+  mixed?: boolean;
+  /** Borderless input that fills a field shell (InspectorGlyphField supplies the box). */
+  bare?: boolean;
+  /** Start value for a scrub when the input is empty (e.g. a measured size for Hug/Fill). */
+  scrubOrigin?: () => number;
+}) {
   const inputRef = React.useRef<HTMLInputElement>(null);
   const [focused, setFocused] = React.useState(false);
   const valueOnFocusRef = React.useRef<string>("");
@@ -221,7 +230,7 @@ export function InspectorNumberInput({
 
     const startX = e.clientX;
     const rawStart = inputRef.current?.value ?? "";
-    const startValue = rawStart === "" ? 0 : Number(rawStart);
+    const startValue = rawStart === "" ? (scrubOrigin?.() ?? 0) : Number(rawStart);
     const safeStart = Number.isFinite(startValue) ? startValue : 0;
     let hasDragged = false;
 
@@ -303,6 +312,29 @@ export function InspectorNumberInput({
   const isMixed = mixed && !mixedCleared;
   const displayValue = isMixed ? "" : value;
   const displayPlaceholder = isMixed ? "—" : placeholder;
+
+  if (bare) {
+    return (
+      <input
+        ref={inputRef}
+        type="number"
+        {...props}
+        value={displayValue}
+        placeholder={displayPlaceholder}
+        onMouseDown={handleMouseDown}
+        onFocus={handleFocus}
+        onBlur={handleBlur}
+        onKeyDown={handleKeyDown}
+        onChange={handleChange}
+        className={cn(
+          "h-full w-full min-w-0 flex-1 border-0 bg-transparent p-0 text-left text-[12px] tabular-nums text-[var(--inspector-control-text)] placeholder:text-[var(--text-placeholder)] outline-none disabled:cursor-not-allowed [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none",
+          focused ? "cursor-text" : "cursor-ew-resize",
+          isMixed && "placeholder:text-[var(--text-muted)]",
+          className
+        )}
+      />
+    );
+  }
 
   return (
     <div className="relative flex items-center">

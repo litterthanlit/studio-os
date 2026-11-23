@@ -137,9 +137,12 @@ function AlignmentGrid({
       ArrowLeft: [0, -1],
       ArrowRight: [0, 1],
     };
+    // The canvas keyboard handler on window would nudge or enter the selection; keep these here.
+    if (e.key === "Enter" || e.key === " ") e.stopPropagation();
     const move = delta[e.key];
     if (!move) return;
     e.preventDefault();
+    e.stopPropagation();
     const row = Math.min(2, Math.max(0, Math.floor(tabStop / 3) + move[0]));
     const col = Math.min(2, Math.max(0, (tabStop % 3) + move[1]));
     const next = row * 3 + col;
@@ -301,7 +304,20 @@ function TemplatesPopover({
   }, [open, close]);
 
   return (
-    <div className="relative">
+    <div
+      className="relative"
+      onKeyDown={(e) => {
+        // The canvas keyboard handler on window uses Escape to deselect and Tab to walk siblings;
+        // inside the popover they close it and move focus.
+        if (e.key === "Escape" && open) {
+          e.preventDefault();
+          e.stopPropagation();
+          close(true);
+        } else if (e.key === "Tab" && open) {
+          e.stopPropagation();
+        }
+      }}
+    >
       <button
         ref={buttonRef}
         type="button"
@@ -329,13 +345,6 @@ function TemplatesPopover({
           role="dialog"
           aria-label="Grid templates"
           data-grid-templates
-          onKeyDown={(e) => {
-            if (e.key === "Escape") {
-              e.preventDefault();
-              e.stopPropagation();
-              close(true);
-            }
-          }}
           className="absolute right-0 top-[30px] z-20 w-[208px] rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--card-bg)] p-1.5 shadow-[var(--shadow-sm)]"
         >
           <GridTemplatePicker value={value} onChange={onChange} onCommit={onCommit} />

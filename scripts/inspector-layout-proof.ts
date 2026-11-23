@@ -222,7 +222,9 @@ async function main() {
   // Keyboard: arrows move focus, not the value.
   const grid = first(layout(), byAttr("data-alignment-grid"))!;
   await fire(cells()[6], "onFocus" as Handler);
-  await fire(grid, "onKeyDown", { key: "ArrowRight" });
+  let arrowStopped = false;
+  await fire(grid, "onKeyDown", { key: "ArrowRight", stopPropagation: () => (arrowStopped = true) });
+  assert.ok(arrowStopped, "arrow keys stop at the grid (the canvas handler would nudge the node)");
   assert.equal(document.activeElement, cells()[7], "ArrowRight moves focus to the next cell");
   await fire(grid, "onKeyDown", { key: "ArrowUp" });
   assert.equal(document.activeElement, cells()[4], "ArrowUp moves focus to the cell above");
@@ -318,8 +320,11 @@ async function main() {
   assert.equal(nodeOf("desk", "grid").style.gridTemplate, "2fr 1fr", "the 2:1 thumbnail writes gridTemplate");
   assert.equal(current.history.entries.length, before + 1, "a thumbnail pushes one history entry");
   assert.equal(historyBefore("desk", "grid").style.gridTemplate, "repeat(3, 1fr)", "history holds the template before");
-  await fire(first(layout(), byAttr("data-grid-templates"))!, "onKeyDown", { key: "Escape" });
+  // The key bubbles from the button or a thumbnail to the popover's wrapper.
+  let escStopped = false;
+  await fire(templatesButton().parentNode as FakeElement, "onKeyDown", { key: "Escape", stopPropagation: () => (escStopped = true) });
   assert.ok(first(layout(), byAttr("data-grid-templates")) === null, "Escape closes the popover");
+  assert.ok(escStopped, "Escape stops at the popover (the canvas handler would deselect the node)");
   assert.equal(document.activeElement, templatesButton(), "focus returns to the Templates button");
   assert.equal(String(reactProps(input("Grid columns")).value), "2fr 1fr", "C shows a custom template as written");
   await type(input("Grid columns"), "4");

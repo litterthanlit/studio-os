@@ -50,6 +50,7 @@ import { useTextPlace, type TextPlaceCommitPayload } from "@/app/canvas-v1/hooks
 import { resolveInsertTargetForRawTree } from "@/lib/canvas/design-canvas-hit";
 import { useCanvasReparentAltDrag } from "@/app/canvas-v1/hooks/useCanvasReparentAltDrag";
 import { useNestedSelection } from "../hooks/useNestedSelection";
+import { shouldCanvasHandleKey } from "../hooks/canvas-keyboard-scope";
 import { NestedHoverPreview } from "./NestedHoverPreview";
 import {
   CANVAS_SEL_CARET,
@@ -1383,8 +1384,8 @@ export function ComposeDocumentViewV6({
   React.useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.code === "Space" && !e.repeat) {
-        const tag = (e.target as HTMLElement)?.tagName;
-        if (tag === "INPUT" || tag === "TEXTAREA" || (e.target as HTMLElement)?.isContentEditable) return;
+        // Same rule as the canvas pan in useCanvasGestures: only Space the canvas owns.
+        if (!shouldCanvasHandleKey(e)) return;
         spaceHeldRef.current = true;
       }
     };

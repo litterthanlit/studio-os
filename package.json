@@ -100,7 +100,8 @@
     "proof:canvas-interaction-fixes": "npx tsx scripts/canvas-interaction-fixes-proof.ts",
     "proof:editor-polish": "npx tsx scripts/editor-polish-proof.ts",
     "proof:padding-merge": "npx tsx scripts/padding-merge-proof.ts",
-    "proof:inspector-rows": "npx tsx scripts/inspector-rows-proof.ts"
+    "proof:inspector-rows": "npx tsx scripts/inspector-rows-proof.ts",
+    "proof:canvas-keyboard-scope": "npx tsx scripts/canvas-keyboard-scope-proof.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.78.0",
@@ -143,6 +144,7 @@
     "agentation": "^3.0.1",
     "eslint": "^9",
     "eslint-config-next": "16.4.6",
+    "happy-dom": "^21.0.4",
     "playwright": "1.63.0",
     "tailwindcss": "^4",
     "tsx": "^4.21.0",

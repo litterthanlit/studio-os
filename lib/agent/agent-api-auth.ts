@@ -2,7 +2,11 @@ import { NextRequest } from "next/server";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { getConvexClient } from "@/lib/convex/server";
-import { hashAgentAccessToken, isAgentPersonalAccessToken } from "@/lib/agent/agent-token";
+import {
+  hashAgentAccessToken,
+  isAgentOAuthAccessToken,
+  isAgentPersonalAccessToken,
+} from "@/lib/agent/agent-token";
 
 export type AgentAuthResult =
   | {
@@ -13,6 +17,8 @@ export type AgentAuthResult =
       devBypass: boolean;
       bearerToken?: string;
       serviceSecret?: string;
+      /** When the credential stops working (ms). Set for OAuth access tokens. */
+      expiresAt?: number;
     }
   | { ok: false; status: number; error: string };
 
@@ -61,6 +67,39 @@ async function authorizeAgentPersonalAccessToken(token: string): Promise<AgentAu
   }
 }
 
+async function authorizeAgentOAuthAccessToken(token: string): Promise<AgentAuthResult> {
+  const serviceSecret = process.env.CONVEX_INTERNAL_API_SECRET?.trim();
+  const client = getConvexClient();
+  if (!client || !serviceSecret) {
+    return { ok: false, status: 503, error: "Convex is not configured" };
+  }
+
+  try {
+    const resolved = await client.mutation(api.oauth.resolveAccessToken, {
+      tokenHash: await hashAgentAccessToken(token),
+      serviceSecret,
+    });
+    if (resolved && "expired" in resolved && resolved.expired) {
+      return { ok: false, status: 401, error: "Token expired" };
+    }
+    if (!resolved?.userId) {
+      return { ok: false, status: 401, error: "Invalid auth token" };
+    }
+    return {
+      ok: true,
+      userId: resolved.userId,
+      actingUserId: resolved.userId,
+      boundProjectId: resolved.projectId ?? undefined,
+      devBypass: false,
+      bearerToken: token,
+      serviceSecret,
+      expiresAt: resolved.expiresAt,
+    };
+  } catch {
+    return { ok: false, status: 401, error: "Invalid auth token" };
+  }
+}
+
 async function authorizeConvexJwt(token: string): Promise<AgentAuthResult> {
   const client = getConvexClient();
   if (!client) {
@@ -86,6 +125,10 @@ export async function authorizeAgentBearerToken(token: string | null | undefined
     return authorizeAgentPersonalAccessToken(token);
   }
 
+  if (token && isAgentOAuthAccessToken(token)) {
+    return authorizeAgentOAuthAccessToken(token);
+  }
+
   if (token) {
     return authorizeConvexJwt(token);
   }
@@ -107,6 +150,10 @@ export async function authorizeAgentRequest(req: NextRequest | Request): Promise
   const token = extractBearerToken(req);
   if (token && isAgentPersonalAccessToken(token)) {
     return authorizeAgentPersonalAccessToken(token);
+  }
+
+  if (token && isAgentOAuthAccessToken(token)) {
+    return authorizeAgentOAuthAccessToken(token);
   }
 
   if (isDevAuthBypassEnabled()) {

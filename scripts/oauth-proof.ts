@@ -21,6 +21,10 @@ import { installConvexAuthStub, FakeConvex, seedOwner } from "./lib/fake-convex"
 import { hashAgentAccessToken } from "../lib/agent/agent-token";
 import { authorizePathForSignIn, buildAuthorizeRedirect, checkAuthorizeRequest } from "../lib/oauth/authorize";
 import { safeRedirectPath } from "../lib/utils";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { UnauthorizedError, type OAuthClientProvider } from "@modelcontextprotocol/sdk/client/auth.js";
+import type { OAuthClientInformationMixed, OAuthTokens } from "@modelcontextprotocol/sdk/shared/auth.js";
 
 installConvexAuthStub();
 process.env.CONVEX_INTERNAL_API_SECRET = "proof-secret";
@@ -437,6 +441,189 @@ async function consentCases() {
   console.log("[proof:oauth] consent: request checks, no redirect to unknown URIs, sign-in returns to the consent page");
 }
 
+type RouteHandler = (req: any) => Promise<Response> | Response;
+
+/** In-process fetch: requests to ORIGIN go to the app router handlers, nothing leaves the process. */
+async function routerFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  const req = new Request(input instanceof Request ? input : String(input), init);
+  const url = new URL(req.url);
+  assert.equal(url.origin, ORIGIN, `unexpected request to ${url.href}`);
+  const routes: Record<string, Record<string, unknown>> = {
+    "/.well-known/oauth-protected-resource": await import("../app/.well-known/oauth-protected-resource/route"),
+    "/.well-known/oauth-protected-resource/api/mcp": await import("../app/.well-known/oauth-protected-resource/api/mcp/route"),
+    "/.well-known/oauth-authorization-server": await import("../app/.well-known/oauth-authorization-server/route"),
+    "/api/oauth/register": await import("../app/api/oauth/register/route"),
+    "/api/oauth/token": await import("../app/api/oauth/token/route"),
+    "/api/oauth/revoke": await import("../app/api/oauth/revoke/route"),
+    "/api/mcp": await import("../app/api/mcp/route"),
+    "/api/agent/projects": await import("../app/api/agent/projects/route"),
+  };
+  const handler = routes[url.pathname]?.[req.method] as RouteHandler | undefined;
+  if (!handler) return new Response("not found", { status: 404 });
+  return handler(new NextRequest(req));
+}
+
+class ProofProvider implements OAuthClientProvider {
+  info?: OAuthClientInformationMixed;
+  saved?: OAuthTokens;
+  verifier = "";
+  authorizationUrl?: URL;
+  readonly redirectUrl = "http://127.0.0.1:33418/callback";
+  readonly clientMetadata = {
+    client_name: "Proof client",
+    redirect_uris: [this.redirectUrl],
+    grant_types: ["authorization_code", "refresh_token"],
+    response_types: ["code"],
+    token_endpoint_auth_method: "none",
+  };
+  clientInformation() {
+    return this.info;
+  }
+  saveClientInformation(info: OAuthClientInformationMixed) {
+    this.info = info;
+  }
+  tokens() {
+    return this.saved;
+  }
+  saveTokens(tokens: OAuthTokens) {
+    this.saved = tokens;
+  }
+  redirectToAuthorization(url: URL) {
+    this.authorizationUrl = url;
+  }
+  saveCodeVerifier(verifier: string) {
+    this.verifier = verifier;
+  }
+  codeVerifier() {
+    return this.verifier;
+  }
+}
+
+/** Does what the consent page does when the designer clicks Allow, and returns the redirect. */
+async function approveLikeConsentPage(db: FakeConvex, oauth: any, userId: string, authorizationUrl: URL, projectId?: string) {
+  const client = await db.run(oauth.getClient, { clientId: authorizationUrl.searchParams.get("client_id") ?? "" });
+  const check = checkAuthorizeRequest(authorizationUrl.searchParams, client, ORIGIN);
+  assert.equal(check.kind, "ok", JSON.stringify(check));
+  if (check.kind !== "ok") throw new Error("unreachable");
+  db.as(userId);
+  const { code } = await db.run<{ code: string }>(oauth.approve, {
+    clientId: check.request.clientId,
+    redirectUri: check.request.redirectUri,
+    codeChallenge: check.request.codeChallenge,
+    projectId,
+    resource: check.request.resource,
+  });
+  db.as(null);
+  return new URL(buildAuthorizeRedirect(check.request.redirectUri, { code, state: check.request.state, iss: ORIGIN }));
+}
+
+async function connect(provider: ProofProvider) {
+  const transport = new StreamableHTTPClientTransport(new URL(`${ORIGIN}/api/mcp`), {
+    authProvider: provider,
+    fetch: routerFetch,
+  });
+  const client = new Client({ name: "oauth-proof", version: "1.0.0" });
+  await client.connect(transport);
+  return { client, transport };
+}
+
+async function endToEndCases(db: FakeConvex, oauth: any) {
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = routerFetch as typeof fetch;
+  try {
+    const carol = seedOwner(db, "carol");
+    const dave = seedOwner(db, "dave");
+
+    // A bare request gets the 401 that starts discovery.
+    const bare = await routerFetch(`${ORIGIN}/api/mcp`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+    });
+    assert.equal(bare.status, 401);
+    assert.match(bare.headers.get("www-authenticate") ?? "", /resource_metadata="http:\/\/localhost:3000\/\.well-known\/oauth-protected-resource"/);
+
+    // The SDK client discovers, registers and asks for the browser.
+    const provider = new ProofProvider();
+    await assert.rejects(() => connect(provider), UnauthorizedError);
+    assert.ok(provider.authorizationUrl, "the client asked to open the browser");
+    assert.match(provider.info?.client_id ?? "", /^soc_/);
+    assert.equal(provider.authorizationUrl!.origin + provider.authorizationUrl!.pathname, `${ORIGIN}/oauth/authorize`);
+    assert.equal(provider.authorizationUrl!.searchParams.get("resource"), `${ORIGIN}/api/mcp`);
+
+    // The designer allows it for one project; the client finishes with the code.
+    const callback = await approveLikeConsentPage(db, oauth, carol.userId, provider.authorizationUrl!, carol.projectId);
+    assert.equal(callback.searchParams.get("iss"), ORIGIN);
+    const pending = new StreamableHTTPClientTransport(new URL(`${ORIGIN}/api/mcp`), { authProvider: provider, fetch: routerFetch });
+    await pending.finishAuth(callback.searchParams.get("code")!);
+    assert.match(provider.saved?.access_token ?? "", /^sos_oat_/);
+
+    const { client } = await connect(provider);
+    const tools = await client.listTools();
+    assert.ok(tools.tools.some((tool) => tool.name === "list_projects"), "tools are listed with the OAuth access token");
+    const listed = await client.callTool({ name: "list_projects", arguments: {} });
+    assert.notEqual(listed.isError, true, JSON.stringify(listed));
+    assert.match(JSON.stringify(listed.content), new RegExp(carol.projectId));
+    await client.close();
+
+    // Project binding is enforced exactly like a bound personal access token.
+    const { authorizeAgentProjectAccess, authorizeAgentRequest } = await import("../lib/agent/agent-api-auth");
+    const bearer = (token: string) =>
+      new Request(`${ORIGIN}/api/agent/canvas`, { method: "POST", headers: { Authorization: `Bearer ${token}` } });
+    const access = provider.saved!.access_token;
+    const own = await authorizeAgentProjectAccess(bearer(access), carol.projectId);
+    assert.equal(own.ok, true, JSON.stringify(own));
+    const other = await authorizeAgentProjectAccess(bearer(access), dave.projectId);
+    assert.deepEqual(other.ok ? null : other.status, 403);
+
+    // Expired access token: 401 invalid_token on /api/mcp and "Token expired" on /api/agent/*.
+    const grant = db.rows("oauthGrants").find((g) => g.userId === carol.userId)!;
+    await db.ctx().db.patch(grant._id, { accessExpiresAt: Date.now() - 1 });
+    const expiredAgent = await authorizeAgentRequest(bearer(access));
+    assert.deepEqual(expiredAgent, { ok: false, status: 401, error: "Token expired" });
+    const expiredMcp = await routerFetch(`${ORIGIN}/api/mcp`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${access}`,
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+    });
+    assert.equal(expiredMcp.status, 401);
+    assert.match(expiredMcp.headers.get("www-authenticate") ?? "", /error="invalid_token"/);
+
+    // The client refreshes on its own and keeps working.
+    const again = await connect(provider);
+    assert.ok((await again.client.listTools()).tools.length > 0, "refreshed silently");
+    assert.notEqual(provider.saved!.access_token, access);
+    await again.client.close();
+
+    // Revoked in Settings: the next call fails with 401 at once.
+    db.as(carol.userId);
+    await db.run(oauth.revokeGrant, { grantId: grant._id });
+    db.as(null);
+    const revoked = await authorizeAgentRequest(bearer(provider.saved!.access_token));
+    assert.equal(revoked.ok ? 200 : revoked.status, 401);
+
+    // Personal access tokens keep working on the same paths.
+    const tokens = await import("../convex/agentTokens");
+    db.as(carol.userId);
+    const pat = await db.run<{ token: string }>(tokens.create, { name: "pat", projectId: carol.projectId });
+    db.as(null);
+    const patAuth = await authorizeAgentRequest(bearer(pat.token));
+    assert.equal(patAuth.ok, true);
+    assert.equal(patAuth.ok && patAuth.boundProjectId, carol.projectId);
+    assert.equal(patAuth.ok && patAuth.expiresAt, undefined);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+  console.log(
+    "[proof:oauth] end to end: SDK client discovers, registers, is approved, lists tools and projects, " +
+      "refreshes after expiry, stops at revocation; bound project enforced; PATs unchanged",
+  );
+}
+
 async function main() {
   await pkceCases();
   redirectUriCases();
@@ -451,6 +638,7 @@ async function main() {
   };
   bridgeConvexHttpClient(db, modules);
   await endpointCases(db, modules.oauth);
+  await endToEndCases(db, modules.oauth);
   console.log("[proof:oauth] ok");
 }
 

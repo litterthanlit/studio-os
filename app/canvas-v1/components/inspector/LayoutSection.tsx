@@ -1,0 +1,689 @@
+"use client";
+
+/**
+ * Layout section (inspector rebuild, step 2).
+ *
+ * - Mode: one icon row (vertical stack, horizontal stack, grid) writing display + flexDirection.
+ * - Alignment: a 3×3 grid mapped by lib/canvas/alignment-grid.ts, with Space-between, Wrap and
+ *   Stretch toggles under it. On a grid container the cells set only alignItems (by row).
+ * - Gap: column and row fields over `gap` (a number, or "row column").
+ * - Grid: C and R fields for the track lists, and the ten templates in a popover.
+ * - Grow/Shrink for a stack.
+ * - Padding: four sides, or one field while the header link is on.
+ *
+ * Every write goes through the inspector's `applyDerived` / `applyImmediate` (history first, then one
+ * mutation, nothing when the value would not change) or
+ * `updateStyle` (a typing burst that pushes history once at its start), so breakpoint overrides,
+ * instance overrides and responsive sync behave as for every other field.
+ *
+ * `data-alignment-grid`, `data-align-cell`, `data-layout-padding` and `data-grid-templates`
+ * are read by scripts/inspector-layout-proof.ts.
+ */
+
+import * as React from "react";
+import { cn } from "@/lib/utils";
+import type { DesignNodeStyle } from "@/lib/canvas/design-node";
+import {
+  cellLabel,
+  cellToStyle,
+  fieldToTracks,
+  formatGap,
+  layoutModeOf,
+  layoutModePatch,
+  parseGap,
+  spaceBetweenPatch,
+  stretchPatch,
+  styleToDisplay,
+  tracksToField,
+  type AlignCell,
+  type AlignIndex,
+  type LayoutMode,
+} from "@/lib/canvas/alignment-grid";
+import {
+  IconAlignStretch,
+  IconFlowColumn,
+  IconFlowGrid,
+  IconFlowRow,
+  IconMinus,
+  IconGapColumn,
+  IconGapRow,
+  IconPadBottom,
+  IconPadLeft,
+  IconPadRight,
+  IconPadTop,
+  IconPaddingSides,
+  IconSpaceBetween,
+  IconTemplates,
+  IconWrap,
+} from "../EditorIcons";
+import { InspectorDrawerSection } from "./InspectorDrawerSection";
+import {
+  FORBIDDEN_FIELD_TITLE,
+  InspectorGlyphNumberField,
+  InspectorGlyphTextField,
+  InspectorIconButton,
+  InspectorIconSegmented,
+} from "./InspectorGlyphField";
+import { GridTemplatePicker } from "./GridTemplatePicker";
+
+type Padding = NonNullable<DesignNodeStyle["padding"]>;
+type Side = keyof Padding;
+
+export type LayoutSectionProps = {
+  /** The style as rendered at the inspected breakpoint (base merged with that breakpoint's override). */
+  style: DesignNodeStyle;
+  showLayout: boolean;
+  showPadding: boolean;
+  /** Changes when the selection changes; resets the padding link. */
+  selectionKey: string;
+  applyImmediate: (patch: Partial<DesignNodeStyle>, description: string) => void;
+  /**
+   * Writes a patch derived from each selected node's own style at this breakpoint (keys equal to
+   * the current value are dropped; nothing is written or pushed to history when none is left).
+   * Alignment depends on each node's direction, so a multi-selection maps per node.
+   */
+  applyDerived: (make: (style: DesignNodeStyle) => Partial<DesignNodeStyle>, description: string, burst?: boolean) => void;
+  /** True on a non-desktop breakpoint, where writing undefined would not survive a save. */
+  isBreakpoint: boolean;
+  updateStyle: (patch: Partial<DesignNodeStyle>) => void;
+  updatePaddingPatch: (patch: Partial<Padding>) => void;
+  historyFlush: () => void;
+  hasOverride: (property: keyof DesignNodeStyle) => boolean;
+  resetOverride: (property: keyof DesignNodeStyle) => void;
+  isForbiddenField: (field: string) => boolean;
+};
+
+const SECTION_BODY = "flex flex-col gap-2 px-4 pb-3";
+
+const MODE_OPTIONS: Array<{ value: LayoutMode; icon: React.ReactNode; label: string }> = [
+  { value: "column", icon: <IconFlowColumn />, label: "Vertical stack" },
+  { value: "row", icon: <IconFlowRow />, label: "Horizontal stack" },
+  { value: "grid", icon: <IconFlowGrid />, label: "Grid" },
+];
+
+const SIDES: Array<{ side: Side; label: string; icon: React.ReactNode }> = [
+  { side: "top", label: "Top padding", icon: <IconPadTop /> },
+  { side: "right", label: "Right padding", icon: <IconPadRight /> },
+  { side: "bottom", label: "Bottom padding", icon: <IconPadBottom /> },
+  { side: "left", label: "Left padding", icon: <IconPadLeft /> },
+];
+
+function sidesEqual(p: Padding | undefined): boolean {
+  const v = [p?.top, p?.right, p?.bottom, p?.left].map((n) => n ?? 0);
+  return v.every((n) => n === v[0]);
+}
+
+function numberOrUndefined(raw: string): number | undefined {
+  if (raw.trim() === "") return undefined;
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : undefined;
+}
+
+// ── Alignment grid ──────────────────────────────────────────────────────────
+
+/**
+ * Keys the canvas keyboard handler on window acts on even while focus sits on an inspector button:
+ * Tab walks the canvas selection, Escape deselects, Backspace/Delete delete the node, Enter/Space
+ * enter it. The section root stops their propagation (never their default), so Tab still moves
+ * focus, Enter/Space still click and text inputs behave as before. Arrow keys are handled by the
+ * alignment grid itself.
+ */
+const CANVAS_KEYS = new Set(["Tab", "Escape", "Backspace", "Delete", "Enter", " "]);
+
+const BOTH_FILL_HINT = "Turn off Stretch or Space between to place items";
+const STRETCH_HINT = "Stretch fills the cross axis";
+
+function AlignmentGrid({
+  style,
+  disabled,
+  onPick,
+  onClearGridJustify,
+  clearLabel,
+}: {
+  style: DesignNodeStyle;
+  disabled: boolean;
+  onPick: (cell: AlignCell) => void;
+  onClearGridJustify: () => void;
+  /** Tooltip for the clear button ("Reset to desktop" when it resets a breakpoint override). */
+  clearLabel: string;
+}) {
+  const display = styleToDisplay(style);
+  const firstLit = display.lit.findIndex(Boolean);
+  const [focusIndex, setFocusIndex] = React.useState<number | null>(null);
+  const tabStop = focusIndex ?? (firstLit >= 0 ? firstLit : 4);
+  const cellRefs = React.useRef<Array<HTMLButtonElement | null>>([]);
+
+  // A stack with both stretch and space-between fills both axes: a cell has nothing to place.
+  const bothFill = display.mode !== "grid" && display.stretch && display.spaceBetween;
+  const groupHint = disabled ? undefined : bothFill ? BOTH_FILL_HINT : undefined;
+  const hintIds = { both: React.useId(), stretch: React.useId() };
+  const describedBy = (hint: string | undefined) =>
+    hint === BOTH_FILL_HINT ? hintIds.both : hint === STRETCH_HINT ? hintIds.stretch : undefined;
+  const cellHint = (lit: boolean) =>
+    disabled ? undefined : bothFill ? BOTH_FILL_HINT : display.mode !== "grid" && display.stretch && lit ? STRETCH_HINT : undefined;
+
+  function onKeyDown(e: React.KeyboardEvent<HTMLDivElement>) {
+    const delta: Record<string, [number, number]> = {
+      ArrowUp: [-1, 0],
+      ArrowDown: [1, 0],
+      ArrowLeft: [0, -1],
+      ArrowRight: [0, 1],
+    };
+    const move = delta[e.key];
+    if (!move) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const row = Math.min(2, Math.max(0, Math.floor(tabStop / 3) + move[0]));
+    const col = Math.min(2, Math.max(0, (tabStop % 3) + move[1]));
+    const next = row * 3 + col;
+    setFocusIndex(next);
+    cellRefs.current[next]?.focus();
+  }
+
+  return (
+    <div className="flex flex-col items-start">
+      <div
+        role="group"
+        aria-label={display.mode === "grid" ? "Align items in their cells" : "Alignment"}
+        data-alignment-grid={display.mode}
+        data-disabled={disabled ? "true" : undefined}
+        title={disabled ? FORBIDDEN_FIELD_TITLE : groupHint}
+        aria-describedby={describedBy(groupHint)}
+        onKeyDown={onKeyDown}
+        className={cn(
+          "grid h-[84px] w-[84px] grid-cols-3 grid-rows-3 rounded-[4px] bg-[var(--inspector-control-bg)] p-[3px]",
+          disabled && "cursor-not-allowed opacity-50"
+        )}
+      >
+        {display.lit.map((lit, i) => {
+          const cell: AlignCell = { row: Math.floor(i / 3) as AlignIndex, col: (i % 3) as AlignIndex };
+          return (
+            <button
+              key={i}
+              ref={(el) => {
+                cellRefs.current[i] = el;
+              }}
+              type="button"
+              data-align-cell={i}
+              aria-label={cellLabel(cell, display.mode)}
+              aria-pressed={lit}
+              title={cellHint(lit)}
+              aria-describedby={describedBy(cellHint(lit))}
+              tabIndex={i === tabStop ? 0 : -1}
+              disabled={disabled}
+              onFocus={() => setFocusIndex(i)}
+              onClick={() => onPick(cell)}
+              className={cn(
+                "group flex min-h-6 min-w-6 cursor-pointer items-center justify-center rounded-[2px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-[var(--accent-light)] disabled:cursor-not-allowed",
+                lit ? "text-[var(--accent)]" : "text-[var(--text-muted)] hover:text-[var(--text-secondary)]"
+              )}
+            >
+              {lit ? (
+                <span aria-hidden className="flex w-3 flex-col gap-[2.5px]">
+                  <span className="h-[1.5px] w-3 bg-current" />
+                  <span className="h-[1.5px] w-2 bg-current" />
+                  <span className="h-[1.5px] w-2.5 bg-current" />
+                </span>
+              ) : (
+                <span aria-hidden className="h-[3px] w-[3px] rounded-full bg-current" />
+              )}
+            </button>
+          );
+        })}
+      </div>
+      <span id={hintIds.both} className="sr-only">
+        {BOTH_FILL_HINT}
+      </span>
+      <span id={hintIds.stretch} className="sr-only">
+        {STRETCH_HINT}
+      </span>
+      {display.note && (
+        <span className="mt-1 flex w-[84px] flex-col items-start gap-0.5">
+          <span data-align-note className="w-full break-words font-mono text-[10px] leading-[13px] text-[var(--text-muted)]">
+            {display.note}
+          </span>
+          {display.gridJustify && !disabled && (
+            <button
+              type="button"
+              data-clear-grid-justify
+              aria-label={`${clearLabel} (track alignment ${display.gridJustify})`}
+              title={clearLabel}
+              onClick={onClearGridJustify}
+              className="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-[4px] text-[var(--text-muted)] outline-none hover:bg-[var(--inspector-surface-hover)] hover:text-[var(--text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--accent-light)]"
+            >
+              <IconMinus size={12} />
+            </button>
+          )}
+        </span>
+      )}
+    </div>
+  );
+}
+
+// ── Draft text field (grid tracks) ──────────────────────────────────────────
+
+function TrackField({
+  leading,
+  label,
+  value,
+  placeholder,
+  disabled,
+  hasOverride,
+  onResetOverride,
+  onCommit,
+}: {
+  leading: string;
+  label: string;
+  value: string;
+  placeholder: string;
+  disabled?: boolean;
+  hasOverride?: boolean;
+  onResetOverride?: () => void;
+  onCommit: (text: string) => void;
+}) {
+  const [draft, setDraft] = React.useState<string | null>(null);
+  const commit = () => {
+    if (draft !== null && draft !== value) onCommit(draft);
+    setDraft(null);
+  };
+  return (
+    <InspectorGlyphTextField
+      leading={leading}
+      label={label}
+      value={draft ?? value}
+      placeholder={placeholder}
+      disabled={disabled}
+      hasOverride={hasOverride}
+      onResetOverride={onResetOverride}
+      title={value || undefined}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") commit();
+        if (e.key === "Escape") setDraft(null);
+      }}
+    />
+  );
+}
+
+// ── Templates popover ───────────────────────────────────────────────────────
+
+function TemplatesPopover({
+  value,
+  disabled,
+  onChange,
+  onCommit,
+}: {
+  value: string;
+  disabled: boolean;
+  onChange: (value: string | undefined) => void;
+  onCommit: () => void;
+}) {
+  const [open, setOpen] = React.useState(false);
+  const buttonRef = React.useRef<HTMLButtonElement>(null);
+  const panelRef = React.useRef<HTMLDivElement>(null);
+  const panelId = React.useId();
+
+  const close = React.useCallback((returnFocus: boolean) => {
+    setOpen(false);
+    if (returnFocus) buttonRef.current?.focus();
+  }, []);
+
+  React.useEffect(() => {
+    if (!open) return;
+    // Opening moves focus to the first thumbnail.
+    panelRef.current?.querySelector<HTMLButtonElement>("button")?.focus();
+    function onPointerDown(e: MouseEvent) {
+      const t = e.target as Node;
+      if (panelRef.current?.contains(t) || buttonRef.current?.contains(t)) return;
+      close(false);
+    }
+    document.addEventListener("mousedown", onPointerDown);
+    return () => document.removeEventListener("mousedown", onPointerDown);
+  }, [open, close]);
+
+  return (
+    <div
+      className="relative"
+      onKeyDown={(e) => {
+        if (e.key === "Escape" && open) {
+          // Closing is this popover's job; the canvas handler on window would deselect the node.
+          e.preventDefault();
+          e.stopPropagation();
+          close(true);
+        }
+      }}
+      onBlur={(e) => {
+        // Focus moving to another control closes the popover. Safari and Firefox on macOS do not
+        // focus a button on mousedown, so a click on a thumbnail blurs with relatedTarget null;
+        // that must not close it before the click lands. Outside clicks close it through the
+        // document mousedown listener.
+        const next = e.relatedTarget as Node | null;
+        if (open && next && !e.currentTarget.contains(next)) close(false);
+      }}
+    >
+      <button
+        ref={buttonRef}
+        type="button"
+        data-grid-templates-button
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-controls={open ? panelId : undefined}
+        disabled={disabled}
+        title={disabled ? FORBIDDEN_FIELD_TITLE : "Grid templates"}
+        onClick={() => setOpen((v) => !v)}
+        className={cn(
+          "flex h-[26px] w-full cursor-pointer items-center gap-1.5 rounded-[4px] px-[6px] text-[12px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-[var(--accent-light)] disabled:cursor-not-allowed disabled:opacity-50",
+          open
+            ? "bg-[var(--accent-subtle)] text-[var(--accent-text)]"
+            : "text-[var(--text-secondary)] hover:bg-[var(--inspector-surface-hover)] hover:text-[var(--text-primary)]"
+        )}
+      >
+        <IconTemplates />
+        Templates
+      </button>
+      {open && (
+        <div
+          ref={panelRef}
+          id={panelId}
+          role="dialog"
+          aria-label="Grid templates"
+          tabIndex={-1}
+          data-grid-templates
+          className="absolute right-0 top-[30px] z-20 w-[208px] rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--card-bg)] p-1.5 shadow-[var(--shadow-sm)]"
+        >
+          <GridTemplatePicker value={value} onChange={onChange} onCommit={onCommit} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── Section ─────────────────────────────────────────────────────────────────
+
+export function LayoutSection({
+  style,
+  showLayout,
+  showPadding,
+  selectionKey,
+  applyImmediate,
+  applyDerived,
+  isBreakpoint,
+  updateStyle,
+  updatePaddingPatch,
+  historyFlush,
+  hasOverride,
+  resetOverride,
+  isForbiddenField,
+}: LayoutSectionProps) {
+  const mode = layoutModeOf(style);
+  const isGrid = mode === "grid";
+  const display = styleToDisplay(style);
+  const gap = parseGap(style.gap);
+  const padding = style.padding;
+
+  // The link is UI state for one selection: a new selection starts from whether its sides match.
+  const [link, setLink] = React.useState(() => ({ key: selectionKey, linked: sidesEqual(padding) }));
+  const linked = link.key === selectionKey ? link.linked : sidesEqual(padding);
+
+  const modeForbidden = isForbiddenField("display") || isForbiddenField("flexDirection");
+  const alignForbidden = isForbiddenField("alignItems") || (!isGrid && isForbiddenField("justifyContent"));
+  const resetMany = (...props: Array<keyof DesignNodeStyle>) => {
+    for (const p of props) if (hasOverride(p)) resetOverride(p);
+  };
+
+  function writeGap(next: Partial<typeof gap>) {
+    applyDerived((own) => ({ gap: formatGap({ ...parseGap(own.gap), ...next }) }), "Changed gap", true);
+  }
+
+  const linkButton = showPadding ? (
+    <InspectorIconButton
+      label={linked ? "Edit each padding side" : "Same padding on all sides"}
+      pressed={linked}
+      disabled={isForbiddenField("padding")}
+      onClick={() => setLink({ key: selectionKey, linked: !linked })}
+    >
+      <IconPaddingSides />
+    </InspectorIconButton>
+  ) : null;
+
+  return (
+    // Stops the canvas keys (see CANVAS_KEYS) for every control in the section, header included.
+    <div
+      data-layout-section
+      onKeyDown={(e) => {
+        if (CANVAS_KEYS.has(e.key)) e.stopPropagation();
+      }}
+    >
+    <InspectorDrawerSection title="Layout" actions={linkButton}>
+      <div className={SECTION_BODY}>
+        {showLayout && (
+          <>
+            <InspectorIconSegmented
+              ariaLabel="Layout mode"
+              value={mode}
+              options={MODE_OPTIONS}
+              disabled={modeForbidden}
+              hasOverride={hasOverride("display") || hasOverride("flexDirection")}
+              onResetOverride={() => resetMany("display", "flexDirection")}
+              onChange={(next) => {
+                const label = MODE_OPTIONS.find((o) => o.value === next)!.label;
+                applyDerived((own) => layoutModeOf(own) === next ? {} : layoutModePatch(next), `Layout: ${label.toLowerCase()}`);
+              }}
+            />
+
+            <div className="grid grid-cols-[84px_minmax(0,1fr)] items-start gap-1.5">
+              <div className="flex flex-col items-start gap-1">
+                <AlignmentGrid
+                  style={style}
+                  disabled={alignForbidden}
+                  onPick={(cell) => applyDerived((own) => cellToStyle(cell, own), "Changed alignment")}
+                  clearLabel={hasOverride("justifyContent") ? "Reset to desktop" : "Clear track alignment"}
+                  onClearGridJustify={() => {
+                    // An override is reset. Otherwise clear it, on grid nodes only (a mixed
+                    // selection may hold stacks). On a breakpoint undefined would not survive a
+                    // save, so flex-start is written: the only position value the type allows,
+                    // it acts as `start` in grid CSS and the display does not name it.
+                    if (hasOverride("justifyContent")) resetOverride("justifyContent");
+                    else
+                      applyDerived(
+                        (own) => (layoutModeOf(own) === "grid" ? { justifyContent: isBreakpoint ? "flex-start" : undefined } : {}),
+                        "Cleared track alignment"
+                      );
+                  }}
+                />
+                <div className="flex flex-wrap gap-0.5" role="group" aria-label="Alignment options">
+                  {!isGrid && (
+                    <InspectorIconButton
+                      label="Space between"
+                      pressed={display.spaceBetween}
+                      disabled={isForbiddenField("justifyContent")}
+                      onClick={() =>
+                        applyDerived(() => spaceBetweenPatch(!display.spaceBetween), display.spaceBetween ? "Packed items" : "Space between")
+                      }
+                    >
+                      <IconSpaceBetween className={cn(mode === "column" && "rotate-90")} />
+                    </InspectorIconButton>
+                  )}
+                  <InspectorIconButton
+                    label="Stretch"
+                    pressed={display.stretch}
+                    disabled={isForbiddenField("alignItems")}
+                    onClick={() => applyDerived(() => stretchPatch(!display.stretch), display.stretch ? "Stopped stretch" : "Stretch items")}
+                  >
+                    <IconAlignStretch className={cn(mode === "column" && "rotate-90")} />
+                  </InspectorIconButton>
+                  {!isGrid && (
+                    <InspectorIconButton
+                      label="Wrap"
+                      pressed={style.flexWrap === "wrap"}
+                      disabled={isForbiddenField("flexWrap")}
+                      onClick={() =>
+                        applyDerived(
+                          () => ({ flexWrap: style.flexWrap === "wrap" ? "nowrap" : "wrap" }),
+                          style.flexWrap === "wrap" ? "No wrap" : "Wrap"
+                        )
+                      }
+                    >
+                      <IconWrap />
+                    </InspectorIconButton>
+                  )}
+                  {(hasOverride("alignItems") || hasOverride("justifyContent")) && !alignForbidden && (
+                    // 24px hit area around the 5px dot, beside the toggles rather than over a cell.
+                    <button
+                      type="button"
+                      data-override-reset
+                      title="Overridden — click to reset to desktop"
+                      aria-label="Reset alignment override"
+                      onClick={() => resetMany("alignItems", "justifyContent")}
+                      className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[2px] outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-light)]"
+                    >
+                      <span className="h-[5px] w-[5px] rounded-full bg-[var(--accent)]" aria-hidden />
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex min-w-0 flex-col gap-1.5">
+                <InspectorGlyphNumberField
+                  leading={<IconGapColumn />}
+                  label="Column gap"
+                  value={gap.column}
+                  placeholder="0"
+                  min={0}
+                  disabled={isForbiddenField("gap")}
+                  hasOverride={hasOverride("gap")}
+                  onResetOverride={() => resetOverride("gap")}
+                  onChange={(e) => writeGap({ column: numberOrUndefined(e.target.value) ?? 0 })}
+                  onBlur={historyFlush}
+                />
+                <InspectorGlyphNumberField
+                  leading={<IconGapRow />}
+                  label="Row gap"
+                  value={gap.row}
+                  placeholder="0"
+                  min={0}
+                  disabled={isForbiddenField("gap")}
+                  hasOverride={hasOverride("gap")}
+                  onResetOverride={() => resetOverride("gap")}
+                  onChange={(e) => writeGap({ row: numberOrUndefined(e.target.value) ?? 0 })}
+                  onBlur={historyFlush}
+                />
+                {isGrid && (
+                  <TemplatesPopover
+                    value={style.gridTemplate ?? ""}
+                    disabled={isForbiddenField("gridTemplate")}
+                    onChange={(v) => updateStyle({ gridTemplate: v })}
+                    onCommit={historyFlush}
+                  />
+                )}
+              </div>
+            </div>
+
+            {isGrid && (
+              <div className="grid grid-cols-2 gap-1.5">
+                <TrackField
+                  leading="C"
+                  label="Grid columns"
+                  value={tracksToField(style.gridTemplate, "columns")}
+                  placeholder="1"
+                  disabled={isForbiddenField("gridTemplate")}
+                  hasOverride={hasOverride("gridTemplate")}
+                  onResetOverride={() => resetOverride("gridTemplate")}
+                  onCommit={(text) => {
+                    const next = fieldToTracks(text, "columns");
+                    applyImmediate({ gridTemplate: next }, next ? `Grid columns: ${next}` : "Removed grid columns");
+                  }}
+                />
+                <TrackField
+                  leading="R"
+                  label="Grid rows"
+                  value={tracksToField(style.gridTemplateRows, "rows")}
+                  placeholder="auto"
+                  disabled={isForbiddenField("gridTemplateRows")}
+                  hasOverride={hasOverride("gridTemplateRows")}
+                  onResetOverride={() => resetOverride("gridTemplateRows")}
+                  onCommit={(text) => {
+                    const next = fieldToTracks(text, "rows");
+                    applyImmediate({ gridTemplateRows: next }, next ? `Grid rows: ${next}` : "Removed grid rows");
+                  }}
+                />
+              </div>
+            )}
+
+            {!isGrid && (
+              <div className="grid grid-cols-2 gap-1.5">
+                <InspectorGlyphNumberField
+                  leading="G"
+                  label="Flex grow"
+                  value={style.flexGrow ?? 0}
+                  min={0}
+                  step={1}
+                  disabled={isForbiddenField("flexGrow")}
+                  hasOverride={hasOverride("flexGrow")}
+                  onResetOverride={() => resetOverride("flexGrow")}
+                  onChange={(e) => updateStyle({ flexGrow: numberOrUndefined(e.target.value) ?? 0 })}
+                  onBlur={historyFlush}
+                />
+                <InspectorGlyphNumberField
+                  leading="S"
+                  label="Flex shrink"
+                  value={style.flexShrink ?? 1}
+                  min={0}
+                  step={1}
+                  disabled={isForbiddenField("flexShrink")}
+                  hasOverride={hasOverride("flexShrink")}
+                  onResetOverride={() => resetOverride("flexShrink")}
+                  onChange={(e) => updateStyle({ flexShrink: numberOrUndefined(e.target.value) ?? 1 })}
+                  onBlur={historyFlush}
+                />
+              </div>
+            )}
+          </>
+        )}
+
+        {showPadding && (
+          <div className="flex flex-col gap-1.5" role="group" aria-label="Padding" data-layout-padding={linked ? "linked" : "sides"}>
+            <span className="-mb-0.5 block text-[11px] text-[var(--text-muted)]">Padding</span>
+            {linked ? (
+              <InspectorGlyphNumberField
+                leading={<IconPaddingSides />}
+                label="Padding, all sides"
+                value={sidesEqual(padding) ? padding?.top ?? "" : ""}
+                placeholder={sidesEqual(padding) ? "0" : "Mixed"}
+                min={0}
+                disabled={isForbiddenField("padding")}
+                hasOverride={hasOverride("padding")}
+                onResetOverride={() => resetOverride("padding")}
+                onChange={(e) => {
+                  const v = numberOrUndefined(e.target.value);
+                  updatePaddingPatch({ top: v, right: v, bottom: v, left: v });
+                }}
+                onBlur={historyFlush}
+              />
+            ) : (
+              <div className="grid grid-cols-2 gap-1.5">
+                {SIDES.map(({ side, label, icon }) => (
+                  <InspectorGlyphNumberField
+                    key={side}
+                    leading={icon}
+                    label={label}
+                    value={padding?.[side] ?? ""}
+                    placeholder="0"
+                    min={0}
+                    disabled={isForbiddenField("padding")}
+                    hasOverride={hasOverride("padding")}
+                    onResetOverride={() => resetOverride("padding")}
+                    onChange={(e) => updatePaddingPatch({ [side]: numberOrUndefined(e.target.value) })}
+                    onBlur={historyFlush}
+                  />
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </InspectorDrawerSection>
+    </div>
+  );
+}

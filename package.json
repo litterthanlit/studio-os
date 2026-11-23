@@ -103,7 +103,9 @@
     "proof:editor-polish": "npx tsx scripts/editor-polish-proof.ts",
     "proof:padding-merge": "npx tsx scripts/padding-merge-proof.ts",
     "proof:inspector-rows": "npx tsx scripts/inspector-rows-proof.ts",
-    "proof:canvas-keyboard-scope": "npx tsx scripts/canvas-keyboard-scope-proof.ts"
+    "proof:canvas-keyboard-scope": "npx tsx scripts/canvas-keyboard-scope-proof.ts",
+    "proof:alignment-grid": "npx tsx scripts/alignment-grid-proof.ts",
+    "proof:inspector-layout": "npx tsx scripts/inspector-layout-proof.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.78.0",

@@ -16,7 +16,8 @@
  *       history entry per edit burst, pushed before the change;
  *   (b) remove: Fill clears background and gradient, Border clears colour and width, Text fill
  *       clears foreground; each section collapses to its header with a `+`; history first;
- *   (c) add: `+` writes the default (fill #FFFFFF, border #E5E5E0 at 1px, text fill the nearest
+ *   (c) add: `+` writes the default (fill #FFFFFF, also over "transparent", which reads as empty;
+ *       border #E5E5E0 at 1px, text fill the nearest
  *       ancestor's colour, else #1A1A1A), and the `+` is gone while a value exists;
  *   (d) eye: hiding writes the same colour at alpha 0 (hex unchanged, row says Show); showing
  *       restores the alpha it had (50% here); after a remount it restores 100%; a gradient fill
@@ -126,6 +127,7 @@ async function main() {
           children: [],
         },
         { id: "named", type: "frame", name: "Named", style: { background: "white" }, children: [] },
+        { id: "clear", type: "frame", name: "Clear", style: { background: "transparent" }, children: [] },
         {
           id: "gradShow",
           type: "frame",
@@ -321,6 +323,10 @@ async function main() {
   await click("Add border");
   assert.deepEqual([styleOf("desk", "box").borderColor, styleOf("desk", "box").borderWidth], ["#E5E5E0", 1], "+ Border writes #E5E5E0 at 1px");
   assert.ok(find("Add border", "BUTTON") === null, "+ Border disappears once the border exists");
+  await show("desk", "clear");
+  assert.ok(find("Fill colour") === null, "a transparent fill reads as empty");
+  await click("Add fill");
+  assert.equal(styleOf("desk", "clear").background, "#FFFFFF", "+ Fill replaces transparent with #FFFFFF");
   await show("desk", "title");
   await click("Add text fill");
   assert.equal(styleOf("desk", "title").foreground, "#334455", "+ Text fill writes the parent's text colour");

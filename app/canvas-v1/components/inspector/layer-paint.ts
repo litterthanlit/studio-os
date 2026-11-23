@@ -15,6 +15,13 @@ const RGB = /^rgba?\(\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+
 const clampAlpha = (a: number) => Math.min(1, Math.max(0, a));
 const toHexByte = (n: number) => Math.round(Math.min(255, Math.max(0, n))).toString(16).padStart(2, "0");
 
+/** "transparent" and "none" paint nothing: the slot reads as empty, so its row offers `+`. */
+export function isEmptyPaint(value: string | undefined | null): boolean {
+  if (!value) return true;
+  const v = value.trim().toLowerCase();
+  return v === "" || v === "transparent" || v === "none";
+}
+
 /** Parses #rgb, #rgba, #rrggbb, #rrggbbaa, rgb() and rgba(). Anything else (names, var()) is null. */
 export function parsePaint(value: string | undefined | null): ParsedPaint | null {
   if (!value) return null;

@@ -21,7 +21,7 @@ import {
   InspectorTextInput,
 } from "./InspectorField";
 import { InspectorLayerRow } from "./InspectorLayerRow";
-import { formatPaint, isPaintHidden, parsePaint, withAlpha } from "./layer-paint";
+import { formatPaint, isEmptyPaint, isPaintHidden, parsePaint, withAlpha } from "./layer-paint";
 import { LayoutSection } from "./LayoutSection";
 import { changedOnly } from "@/lib/canvas/alignment-grid";
 import {
@@ -899,7 +899,10 @@ export function DesignNodeInspector({
 
   /** The slot across the selection: shared value ("" when mixed), mixed, any node has one. */
   function paintOf(key: PaintKey) {
-    const values = nodes.map((n) => ownStyle(n)[key] ?? "");
+    const values = nodes.map((n) => {
+      const value = ownStyle(n)[key];
+      return isEmptyPaint(value) ? "" : value!;
+    });
     const mixed = values.some((v) => v !== values[0]);
     return { value: mixed ? "" : values[0], mixed, present: values.some(Boolean) };
   }

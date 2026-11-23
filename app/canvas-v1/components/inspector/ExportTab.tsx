@@ -5,7 +5,7 @@ import Link from "next/link";
 import { nanoid } from "nanoid";
 import { useMutation } from "convex/react";
 import { api } from "@/convex/_generated/api";
-import { InspectorSegmented } from "./InspectorSegmented";
+import { InspectorSegmentedControl } from "./InspectorField";
 import { designNodeToHTML } from "@/lib/canvas/design-node-to-html";
 import { designNodeToTSX } from "@/lib/canvas/design-node-to-tsx";
 import {
@@ -28,7 +28,6 @@ import {
 import { runExportPreflight } from "@/lib/canvas/export-preflight";
 import { buildExportZipBlob } from "@/lib/canvas/build-export-zip";
 import { OnboardingHint } from "../OnboardingHint";
-import { StudioButton } from "@/components/ui/studio-button";
 
 type ExportTabProps = {
   artboard: ArtboardItem | null;
@@ -226,8 +225,8 @@ export function ExportTab({
 
   if (!rawTree) {
     return (
-      <div className="px-4 py-4">
-        <p className="text-[11px] text-text-muted">
+      <div className="p-3">
+        <p className="text-[11px] leading-[1.5] text-[var(--text-muted)]">
           Export is available for V6 layouts. Generate a new site to use this feature.
         </p>
       </div>
@@ -235,21 +234,22 @@ export function ExportTab({
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-3 px-4 py-4">
+    <div className="flex h-full min-h-0 flex-col gap-3 p-3">
       <OnboardingHint
         hintKey="export-seen"
         text="Copy HTML or React + Tailwind, download a ZIP, or publish a read-only link (sign-in required)"
       />
 
       <div>
-        <span className="text-[11px] tracking-normal text-[#6B6B6B] dark:text-[#999999] mb-1 block">
+        <span className="mono-kicker mb-1.5 block text-[9.5px] tracking-[0.1em] text-[var(--text-muted)]">
           Format
         </span>
-        <InspectorSegmented
+        <InspectorSegmentedControl
+          ariaLabel="Export format"
           value={opts.format}
           options={[
-            { value: "html", label: "HTML" },
             { value: "react-tailwind", label: "React + Tailwind" },
+            { value: "html", label: "HTML" },
           ]}
           onChange={(v) =>
             setOpts((o) => ({ ...o, format: v as ExportOptions["format"] }))
@@ -258,10 +258,11 @@ export function ExportTab({
       </div>
 
       <div>
-        <span className="text-[11px] tracking-normal text-[#6B6B6B] dark:text-[#999999] mb-1 block">
+        <span className="mono-kicker mb-1.5 block text-[9.5px] tracking-[0.1em] text-[var(--text-muted)]">
           Scope
         </span>
-        <InspectorSegmented
+        <InspectorSegmentedControl
+          ariaLabel="Export scope"
           value={opts.scope}
           options={[
             { value: "full", label: "Full page" },
@@ -275,14 +276,15 @@ export function ExportTab({
 
       {opts.format === "html" && (
         <div>
-          <span className="text-[11px] tracking-normal text-[#6B6B6B] dark:text-[#999999] mb-1 block">
+          <span className="mono-kicker mb-1.5 block text-[9.5px] tracking-[0.1em] text-[var(--text-muted)]">
             Output
           </span>
-          <InspectorSegmented
+          <InspectorSegmentedControl
+            ariaLabel="HTML output mode"
             value={opts.outputMode}
             options={[
-              { value: "fragment", label: "HTML fragment" },
-              { value: "document", label: "HTML document" },
+              { value: "fragment", label: "Fragment" },
+              { value: "document", label: "Document" },
             ]}
             onChange={(v) =>
               setOpts((o) => ({ ...o, outputMode: v as ExportOptions["outputMode"] }))
@@ -293,14 +295,15 @@ export function ExportTab({
 
       {showBreakpointRow && (
         <div>
-          <span className="text-[11px] tracking-normal text-[#6B6B6B] dark:text-[#999999] mb-1 block">
-            Breakpoint source
+          <span className="mono-kicker mb-1.5 block text-[9.5px] tracking-[0.1em] text-[var(--text-muted)]">
+            Breakpoint
           </span>
-          <InspectorSegmented
+          <InspectorSegmentedControl
+            ariaLabel="Breakpoint source"
             value={opts.breakpointSource}
             options={[
               { value: "desktop", label: "Desktop" },
-              { value: "active", label: "Active artboard" },
+              { value: "active", label: "Active" },
             ]}
             onChange={(v) =>
               setOpts((o) => ({
@@ -314,7 +317,7 @@ export function ExportTab({
 
       {externalImageCount > 0 && (
         <p
-          className="text-[11px] text-amber-800 dark:text-amber-200/90 bg-amber-50 dark:bg-amber-950/40 border border-amber-200/80 dark:border-amber-800/50 rounded-[4px] px-2 py-2"
+          className="rounded-[4px] border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-[10.5px] leading-snug text-amber-600 dark:text-amber-300"
           role="status"
         >
           This export references {externalImageCount} external{" "}
@@ -323,35 +326,41 @@ export function ExportTab({
         </p>
       )}
 
-      <div className="rounded-[4px] border border-[var(--border-primary)] bg-[var(--surface-secondary)] px-2.5 py-2">
+      <div className="rounded-[4px] border border-[var(--inspector-border)] bg-[var(--inspector-control-bg)] px-2.5 py-2">
         <div className="mb-1 flex items-center justify-between gap-2">
-          <span className="text-[11px] tracking-normal text-[#6B6B6B] dark:text-[#999999]">
+          <span className="mono-kicker text-[9.5px] tracking-[0.1em] text-[var(--text-muted)]">
             Publish preflight
           </span>
-          <span className={preflight.ready ? "text-[10px] text-emerald-600 dark:text-emerald-400" : "text-[10px] text-amber-700 dark:text-amber-300"}>
+          <span
+            className={
+              preflight.ready
+                ? "font-mono text-[9.5px] text-[#22C55E]"
+                : "font-mono text-[9.5px] text-amber-500"
+            }
+          >
             {preflight.ready ? "Ready" : "Needs review"}
           </span>
         </div>
         {preflight.issues.length === 0 ? (
-          <p className="text-[11px] text-text-muted">
+          <p className="text-[10.5px] leading-[1.45] text-[var(--text-muted)]">
             No blocking issues found. Preview the page before sending it to a client.
           </p>
         ) : (
-          <div className="space-y-1.5">
+          <div className="space-y-1">
             {preflight.issues.slice(0, 4).map((issue) => (
-              <div key={issue.id} className="text-[11px] leading-snug">
+              <div key={issue.id} className="text-[10.5px] leading-snug">
                 <span
                   className={
                     issue.severity === "error"
-                      ? "text-red-600 dark:text-red-400"
+                      ? "text-[var(--destructive)]"
                       : issue.severity === "warning"
-                        ? "text-amber-700 dark:text-amber-300"
-                        : "text-text-muted"
+                        ? "text-amber-500"
+                        : "text-[var(--text-muted)]"
                   }
                 >
                   {issue.label}
                 </span>
-                <span className="text-text-muted"> — {issue.detail}</span>
+                <span className="text-[var(--text-muted)]"> — {issue.detail}</span>
               </div>
             ))}
           </div>
@@ -359,7 +368,7 @@ export function ExportTab({
       </div>
 
       {selectionNotOnSourceTree && (
-        <p className="text-[11px] text-text-muted">
+        <p className="text-[11px] leading-[1.45] text-[var(--text-muted)]">
           This selection is not on the{" "}
           {opts.breakpointSource === "desktop" ? "desktop" : "active"} artboard
           tree. Switch to Full page, change breakpoint source, or select a node
@@ -368,61 +377,61 @@ export function ExportTab({
       )}
 
       {opts.scope === "selection" && !selectedNodeId && !selectionNotOnSourceTree ? (
-        <p className="text-[11px] text-text-muted">Select a node to export</p>
+        <p className="text-[11px] text-[var(--text-muted)]">Select a node to export</p>
       ) : hasExportContent && !selectionNotOnSourceTree ? (
         <>
-          <pre
-            className="text-[11px] text-[#6B6B6B] dark:text-[#D0D0D0] bg-[#F5F5F0] dark:bg-[#222222] rounded-[4px] p-3 overflow-x-auto whitespace-pre-wrap break-all overflow-y-auto flex-1 min-h-0"
-            style={{ fontFamily: "'IBM Plex Mono', monospace" }}
-          >
+          <pre className="min-h-[96px] flex-1 overflow-x-auto overflow-y-auto whitespace-pre-wrap break-all rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] p-2.5 font-mono text-[10px] leading-[1.55] text-[var(--text-secondary)]">
             {exportPreview}
           </pre>
 
           {clipboardError && (
-            <p className="text-[11px] text-red-600 dark:text-red-400">{clipboardError}</p>
+            <p className="text-[11px] text-[var(--destructive)]">{clipboardError}</p>
           )}
 
-          <StudioButton
-            type="button"
-            variant="primary"
-            className="w-full shrink-0 text-[12px]"
-            onClick={handleCopy}
-          >
-            {copied
-              ? "Copied!"
-              : opts.format === "react-tailwind"
-                ? "Copy TSX"
-                : "Copy HTML"}
-          </StudioButton>
+          <div className="shrink-0 space-y-1.5">
+            <button
+              type="button"
+              className="flex h-7 w-full cursor-pointer items-center justify-center rounded-[4px] bg-[#4B57DB] px-2.5 text-[11px] font-medium text-white transition-colors hover:bg-[#3D49C7]"
+              onClick={handleCopy}
+            >
+              {copied
+                ? "Copied!"
+                : opts.format === "react-tailwind"
+                  ? "Copy TSX"
+                  : "Copy HTML"}
+            </button>
 
-          <StudioButton
-            type="button"
-            variant="secondary"
-            className="w-full shrink-0 text-[12px]"
-            onClick={handleDownloadZip}
-            disabled={zipLoading || publishLoading}
-          >
-            {zipLoading ? "Building ZIP…" : "Download ZIP"}
-          </StudioButton>
+            <button
+              type="button"
+              className="flex h-7 w-full cursor-pointer items-center justify-center rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] px-2.5 text-[11px] font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--inspector-surface-hover)] disabled:pointer-events-none disabled:opacity-50"
+              onClick={handleDownloadZip}
+              disabled={zipLoading || publishLoading}
+            >
+              {zipLoading
+                ? "Building ZIP…"
+                : opts.format === "react-tailwind"
+                  ? "Download ZIP + Tokens"
+                  : "Download ZIP"}
+            </button>
+          </div>
 
-          <div className="border-t border-[var(--border-primary)] pt-3 mt-1 space-y-2">
-            <span className="text-[11px] tracking-normal text-[#6B6B6B] dark:text-[#999999] block">
+          <div className="shrink-0 space-y-1.5 border-t border-[var(--inspector-border)] pt-2.5">
+            <span className="mono-kicker block text-[9.5px] tracking-[0.1em] text-[var(--text-muted)]">
               Publish
             </span>
-            <StudioButton
+            <button
               type="button"
-              variant="secondary"
-              className="w-full shrink-0 text-[12px]"
+              className="flex h-7 w-full cursor-pointer items-center justify-center rounded-[4px] border border-[var(--inspector-control-border)] bg-transparent px-2.5 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--inspector-control-bg)] hover:text-[var(--text-primary)] disabled:pointer-events-none disabled:opacity-50"
               onClick={handlePublish}
               disabled={publishLoading || zipLoading || !preflight.ready}
             >
               {publishLoading ? "Publishing…" : "Publish link"}
-            </StudioButton>
+            </button>
             {publishNeedsSignIn && (
-              <p className="text-[11px] text-text-muted">
+              <p className="text-[11px] text-[var(--text-muted)]">
                 <Link
                   href="/auth/login"
-                  className="text-[#4B57DB] dark:text-[#7B8CFF] underline underline-offset-2"
+                  className="text-[var(--accent-text,var(--accent))] underline underline-offset-2"
                 >
                   Sign in
                 </Link>{" "}
@@ -430,34 +439,32 @@ export function ExportTab({
               </p>
             )}
             {publishError && !publishNeedsSignIn && (
-              <p className="text-[11px] text-red-600 dark:text-red-400 break-words">
+              <p className="break-words text-[11px] text-[var(--destructive)]">
                 {publishError}
               </p>
             )}
             {publishUrl && (
-              <div className="space-y-2">
-                <p className="text-[10px] text-text-muted font-mono break-all">
+              <div className="space-y-1.5">
+                <p className="break-all rounded-[4px] border border-[var(--inspector-border)] bg-[var(--inspector-control-bg)] px-2 py-1.5 font-mono text-[10px] text-[var(--text-secondary)]">
                   {publishUrl}
                 </p>
-                <div className="flex gap-2">
-                  <StudioButton
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
                     type="button"
-                    variant="secondary"
-                    className="flex-1 text-[12px]"
+                    className="flex h-7 cursor-pointer items-center justify-center rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] px-2 text-[11px] font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--inspector-surface-hover)]"
                     onClick={handleCopyPublishUrl}
                   >
                     {linkCopied ? "Copied!" : "Copy link"}
-                  </StudioButton>
-                  <StudioButton
+                  </button>
+                  <button
                     type="button"
-                    variant="ghost"
-                    className="flex-1 text-[12px]"
+                    className="flex h-7 cursor-pointer items-center justify-center rounded-[4px] border border-[var(--inspector-control-border)] bg-transparent px-2 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--inspector-control-bg)] hover:text-[var(--text-primary)]"
                     onClick={() =>
                       window.open(publishUrl, "_blank", "noopener,noreferrer")
                     }
                   >
                     Open
-                  </StudioButton>
+                  </button>
                 </div>
               </div>
             )}

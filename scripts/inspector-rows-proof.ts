@@ -633,7 +633,16 @@ async function main() {
     "instance child: the master tree in state is untouched",
   );
   // A forbidden key sent through the same path is dropped by filterAllowedOverrides.
-  await fire(unitMenu("Width"), "onChange", "fill");
+  // The reducer warns "[Track3] Rejected override for forbidden field"; keep it out of the proof's output.
+  const warn = console.warn;
+  const warnings: unknown[] = [];
+  console.warn = (...args: unknown[]) => warnings.push(args.join(" "));
+  try {
+    await fire(unitMenu("Width"), "onChange", "fill");
+  } finally {
+    console.warn = warn;
+  }
+  assert.ok(warnings.some((w) => /forbidden field: width/.test(String(w))), "instance child: the forbidden width write was rejected");
   assert.equal(instOverrides()?.width, undefined, "instance child: a forbidden width write is filtered out");
   await clickReset("Opacity");
   assert.equal(instOverrides()?.opacity, undefined, "instance child: opacity reset clears that override");

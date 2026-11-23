@@ -26,8 +26,6 @@ type VerificationStripProps = {
   dispatch: (action: CanvasAction) => void;
   /** Fixes edit the committed tree, so they wait while variants are being compared. */
   fixesDisabledReason?: string | null;
-  /** Compact inline pill mode for the artboard header row (default: true). */
-  compact?: boolean;
 };
 
 type ScanState = {
@@ -47,12 +45,14 @@ function scanArtboard(props: VerificationStripProps): ScanState | null {
 }
 
 /**
- * Compact inline verification pill + issues popover and issue heatmap for one artboard.
+ * Verification pill + issues popover and issue heatmap for one artboard. The pill row is
+ * anchored to the bottom-right of the artboard header (its parent must be positioned) and
+ * counter-scaled by 1/zoom so it keeps a constant on-screen size inside the zoomed canvas.
  * Scans the artboard as the canvas draws it (lib/render/measure + lib/verify), re-scans after
  * every change once scanned, and applies fixes as one undoable step.
  */
 export function VerificationStrip(props: VerificationStripProps) {
-  const { tree, zoom, dispatch, itemId, compact = true } = props;
+  const { tree, zoom, dispatch, itemId } = props;
   const [scan, setScan] = React.useState<ScanState | null>(null);
   const [expanded, setExpanded] = React.useState(false);
   const [heatmap, setHeatmap] = React.useState(true);
@@ -109,27 +109,19 @@ export function VerificationStrip(props: VerificationStripProps) {
   };
 
   const scale = 1 / Math.max(zoom, 0.05);
+  const pillColor =
+    totalIssues === 0 ? STATUS_COLORS.pass : counts.error > 0 ? STATUS_COLORS.error : STATUS_COLORS.warning;
   const heatmapNode =
     scan && heatmap ? (
       <IssueHeatmap issues={issues} metrics={scan.metrics} onSelect={selectNode} zoom={zoom} />
     ) : null;
   const heatmapOverlay =
-    heatmapNode && scan?.portalHost
-      ? createPortal(heatmapNode, scan.portalHost)
-      : !compact
-        ? heatmapNode
-        : null;
+    heatmapNode && scan?.portalHost ? createPortal(heatmapNode, scan.portalHost) : null;
 
   const issuesPopover =
     expanded && scan ? (
-      <div
-        className="absolute right-0 bottom-full z-30"
-        style={{
-          transform: `scale(${scale})`,
-          transformOrigin: "right bottom",
-          marginBottom: 6 / Math.max(zoom, 0.05),
-        }}
-      >
+      // Lives inside the counter-scaled pill row, so it needs no scale of its own.
+      <div className="absolute right-0 bottom-full z-30 mb-1.5">
         <div
           className="w-[340px] overflow-hidden rounded-[6px] border border-[var(--border-control)] bg-[var(--card-bg)] text-[var(--text-secondary)]"
           style={{ boxShadow: "var(--island-shadow, var(--float-shadow))" }}
@@ -271,9 +263,8 @@ export function VerificationStrip(props: VerificationStripProps) {
       {heatmapOverlay}
       <div
         ref={containerRef}
-        className={cn(
-          compact ? "relative flex shrink-0 items-center gap-1.5" : "absolute right-0 bottom-full z-20 mb-1.5 flex items-center gap-1.5"
-        )}
+        className="absolute right-0 bottom-0 z-20 flex items-center gap-1.5"
+        style={{ transform: `scale(${scale})`, transformOrigin: "right bottom" }}
         onPointerDown={(event) => event.stopPropagation()}
         onClick={(event) => event.stopPropagation()}
       >
@@ -288,19 +279,13 @@ export function VerificationStrip(props: VerificationStripProps) {
               onClick={() => setExpanded((value) => !value)}
               title={
                 totalIssues === 0
-                  ? "All checks passed — click to inspect"
+                  ? "0 issues: contrast, overflow, spacing, tokens and a11y checks pass — click to inspect"
                   : `${totalIssues} ${totalIssues === 1 ? "issue" : "issues"} found — click to inspect`
               }
-              className={cn(
-                "inline-flex h-5 cursor-pointer items-center rounded-[3px] border px-1.5 font-mono text-[9.5px] leading-none tabular-nums transition-colors",
-                totalIssues === 0
-                  ? "border-[#22C55E]/25 bg-[#22C55E]/12 text-[#22C55E] hover:bg-[#22C55E]/20"
-                  : counts.error > 0
-                    ? "border-[#EF4444]/30 bg-[#EF4444]/12 text-[#EF4444] hover:bg-[#EF4444]/20"
-                    : "border-[#F59E0B]/30 bg-[#F59E0B]/12 text-[#F59E0B] hover:bg-[#F59E0B]/20"
-              )}
+              className="inline-flex h-5 cursor-pointer items-center rounded-[3px] border border-[color-mix(in_srgb,var(--pill-status)_30%,transparent)] bg-[color-mix(in_srgb,var(--pill-status)_12%,transparent)] px-1.5 font-mono text-[9.5px] leading-none tabular-nums text-[var(--pill-status)] transition-colors hover:bg-[color-mix(in_srgb,var(--pill-status)_20%,transparent)]"
+              style={{ "--pill-status": pillColor } as React.CSSProperties}
             >
-              {totalIssues === 0 ? "on-taste" : `${totalIssues} ${totalIssues === 1 ? "issue" : "issues"}`}
+              {`${totalIssues} ${totalIssues === 1 ? "issue" : "issues"}`}
             </button>
             <button
               type="button"

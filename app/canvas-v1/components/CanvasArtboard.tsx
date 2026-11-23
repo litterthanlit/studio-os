@@ -38,6 +38,8 @@ type CanvasArtboardProps = {
 
 const EMPTY_SELECTED_NODE_IDS: string[] = [];
 const NOOP = () => {};
+/** On-screen px reserved in the artboard header for the counter-scaled checks pill row. */
+const VERIFICATION_PILL_RESERVE = 112;
 const TEMPLATE_BADGE_STYLE: React.CSSProperties = {
   background: "#F59E0B",
   fontSize: 10,
@@ -358,6 +360,13 @@ export const CanvasArtboard = React.memo(function CanvasArtboard({
     [dispatch, item.id]
   );
 
+  // At the 375px mobile width the counter-scaled pill row would cover the (unscaled) variant
+  // carousel at low zoom, so it hides during Base/Pushed comparison there. At 1440px they only
+  // meet below the 0.1 minimum zoom.
+  const variantCarouselCrowded = Boolean(variantPreview) && activeBreakpoint !== "desktop";
+  const showVerification =
+    usesV6Renderer && !isGenerating && (isSelected || isActiveArtboard) && !variantCarouselCrowded;
+
   return (
     <div
       data-canvas-item-id={item.id}
@@ -367,7 +376,12 @@ export const CanvasArtboard = React.memo(function CanvasArtboard({
     >
       {/* Artboard header */}
       <div className="relative mb-2 flex items-center justify-between gap-2 select-none">
-        <div className="flex min-w-0 items-baseline gap-2">
+        {/* The checks pill row sits absolutely at the header's right end, counter-scaled;
+            reserve its on-screen width so it never covers the name. */}
+        <div
+          className="flex min-w-0 items-baseline gap-2"
+          style={showVerification ? { paddingRight: VERIFICATION_PILL_RESERVE / Math.max(state.viewport.zoom, 0.05) } : undefined}
+        >
           <span
             className={cn(
               "truncate text-[11px] font-medium leading-none tracking-[-0.005em] transition-colors",
@@ -382,7 +396,7 @@ export const CanvasArtboard = React.memo(function CanvasArtboard({
             {breakpointWidth} × {breakpointHeight}
           </span>
         </div>
-        {usesV6Renderer && !isGenerating && (isSelected || isActiveArtboard) ? (
+        {showVerification ? (
           <VerificationStrip
             itemId={item.id}
             tree={renderTree as DesignNode}
@@ -393,7 +407,6 @@ export const CanvasArtboard = React.memo(function CanvasArtboard({
             contentRef={contentRef}
             dispatch={dispatch}
             fixesDisabledReason={variantPreview ? "Pick a variant to apply fixes" : null}
-            compact
           />
         ) : null}
         {/* Variant carousel — floats above the artboard header */}

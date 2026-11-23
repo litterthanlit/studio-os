@@ -10,6 +10,7 @@
  */
 
 import { artboardBreakpoint } from "@/lib/canvas/responsive-tree";
+import { buildPaddingStylePatch } from "@/lib/canvas/canvas-reducer";
 import * as React from "react";
 import {
   AlignLeft,
@@ -745,9 +746,7 @@ export function DesignNodeInspector({
       : `Styled ${primaryNode.type} padding`;
     history.begin(description);
 
-    batchUpdate.updateStyle({
-      padding: { ...(style.padding ?? {}), ...patch },
-    });
+    batchUpdate.updateStyle(buildPaddingStylePatch(patch));
   }
 
   function updatePadding(side: "top" | "right" | "bottom" | "left", value: number | undefined) {

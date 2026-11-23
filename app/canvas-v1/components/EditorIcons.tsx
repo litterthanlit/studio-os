@@ -198,12 +198,12 @@ export function IconHandPalm({ size = 14, strokeWidth = 1.1, className }: Editor
   );
 }
 
-/** Compass for Direction: a circle with a tilted diamond needle */
-export function IconCompass({ size = 14, strokeWidth = 1.1, className }: EditorIconProps) {
+/** Prompt for Direction: a box holding a `>` caret and an underscore cursor */
+export function IconPrompt({ size = 14, strokeWidth = 1.1, className }: EditorIconProps) {
   return (
     <svg {...createSvgProps(size, strokeWidth, className)}>
-      <circle cx="7" cy="7" r="5.5" />
-      <path d="M9.25 4.75 8 8 4.75 9.25 6 6Z" />
+      <rect x="1.5" y="2.5" width="11" height="9" />
+      <path d="M4 5.5 5.5 7 4 8.5M7 8.5h3" />
     </svg>
   );
 }

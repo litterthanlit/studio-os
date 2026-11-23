@@ -10,12 +10,12 @@ import { Code, StickyNote } from "lucide-react";
 import {
   IconArtboardFrame,
   IconButtonCapsule,
-  IconCompass,
   IconCursorArrow,
   IconDividerLine,
   IconGrid4,
   IconImageHorizon,
   IconInputField,
+  IconPrompt,
   IconStackH,
   IconStackV,
   IconTextSerif,
@@ -139,7 +139,7 @@ function InspectorSelectionSummary({
           onClick={onRefineWithTaste}
           className="flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] px-2 text-[10.5px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--inspector-surface-hover)] hover:text-[var(--text-primary)]"
         >
-          <IconCompass
+          <IconPrompt
             size={10}
             strokeWidth={1.1}
             className="text-[var(--accent-text,var(--accent))]"

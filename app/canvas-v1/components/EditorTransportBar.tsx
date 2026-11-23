@@ -8,9 +8,9 @@ import * as React from "react";
 import { cn } from "@/lib/utils";
 import {
   IconArtboardFrame,
-  IconCompass,
   IconCursorArrow,
   IconHandPalm,
+  IconPrompt,
   IconRedoArrow,
   IconTextSerif,
   IconUndoArrow,
@@ -138,7 +138,7 @@ export function EditorTransportBar({
             : "text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
         )}
       >
-        <IconCompass size={12} strokeWidth={1.1} className="shrink-0" />
+        <IconPrompt size={12} strokeWidth={1.1} className="shrink-0" />
         <span>Direction</span>
         <kbd className="rounded-[3px] border border-[var(--border-subtle)] bg-[var(--inspector-control-bg)] px-1 py-[1px] font-mono text-[9.5px] leading-none text-[var(--text-muted)]">
           K

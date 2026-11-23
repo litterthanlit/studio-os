@@ -233,6 +233,16 @@ npm run proof:studio-connect
 npm run proof:oauth
 ```
 
+## Claude Code plugin (plan 034)
+
+`extensions/claude/` and `.claude-plugin/marketplace.json` install Studio OS in Claude Code with the canvas skill. The proof checks that both manifests parse, the server entry is a bare `http` URL ending in `/api/mcp` with no headers, no file holds a token string, and the skill has frontmatter.
+
+```bash
+npm run proof:claude-plugin
+```
+
+Live check, in a throwaway home folder: `HOME=$(mktemp -d) claude plugin validate ./extensions/claude`, then `claude plugin marketplace add "$(pwd)"` and `claude plugin install studio-os@studio-os`.
+
 ## CI
 
 `.github/workflows/ci.yml` runs on every pull request and on pushes to `main`:

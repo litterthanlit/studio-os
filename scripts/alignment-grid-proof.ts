@@ -7,13 +7,13 @@
  *   (b) space-between: a cell writes only alignItems, keeps space-between, and the lit cells are
  *       the whole line along the main axis; the toggle round-trips;
  *   (c) stretch and baseline: stretch lights the line along the cross axis (all nine with
- *       space-between), baseline lights nothing and names itself; neither value is rewritten by
+ *       space-between) and a cell keeps it, writing only justifyContent; baseline lights nothing and names itself; neither value is rewritten by
  *       reading it, and the stretch toggle round-trips;
  *   (d) grid containers: a cell writes only alignItems from its row and never justifyContent; the
- *       whole row lights;
+ *       whole row lights; a leftover justifyContent is named;
  *   (e) AI-style values: "start"/"end" display as their cell, "space-around", "left" and an unset
  *       style display without inventing a cell and keep the value named;
- *   (f) gap "row column" and grid track fields round-trip exactly.
+ *   (f) changedOnly; gap "row column" (0 stays 0) and grid track fields round-trip exactly.
  *
  * Run: npm run proof:alignment-grid
  */
@@ -22,6 +22,7 @@ import {
   ALIGN_POSITIONS,
   cellLabel,
   cellToStyle,
+  changedOnly,
   fieldToTracks,
   formatGap,
   layoutModePatch,
@@ -65,8 +66,8 @@ for (const direction of ["row", "column"] as const) {
   }
 }
 // Screen orientation: top-right in a row is justify end + align start; in a column justify start + align end.
-assert.deepEqual(cellToStyle({ row: 0, col: 2 }, { flexDirection: "row" }), { justifyContent: "flex-end", alignItems: "flex-start" });
-assert.deepEqual(cellToStyle({ row: 0, col: 2 }, { flexDirection: "column" }), { justifyContent: "flex-start", alignItems: "flex-end" });
+assert.deepEqual(cellToStyle({ row: 0, col: 2 }, { flexDirection: "row", alignItems: "center" }), { justifyContent: "flex-end", alignItems: "flex-start" });
+assert.deepEqual(cellToStyle({ row: 0, col: 2 }, { flexDirection: "column", alignItems: "center" }), { justifyContent: "flex-start", alignItems: "flex-end" });
 assert.equal(new Set(idx.flatMap((r) => idx.map((c) => cellLabel({ row: r, col: c }, "row")))).size, 9, "nine distinct cell labels");
 results.push(`(a) ${cellChecks} cell × direction round trips; top-right maps to justify end/align start in a row, justify start/align end in a column`);
 
@@ -113,10 +114,27 @@ for (const direction of ["row", "column"] as const) {
   assert.equal(bd.stretch, false);
 }
 assert.equal(styleToDisplay({ flexDirection: "row" }).stretch, true, "unset alignItems displays as stretch (what flex renders)");
+// A cell keeps stretch: it writes only the main axis, explicit stretch or unset alike.
+for (const direction of ["row", "column"] as const) {
+  for (const alignItems of ["stretch", undefined] as const) {
+    for (const row of idx) {
+      for (const col of idx) {
+        const main = direction === "row" ? col : row;
+        const patch = cellToStyle({ row, col }, { flexDirection: direction, justifyContent: "center", alignItems });
+        assert.deepEqual(patch, { justifyContent: ALIGN_POSITIONS[main] }, `${direction} ${alignItems ?? "unset"} align: cell (${row},${col}) writes only justifyContent`);
+      }
+    }
+  }
+  assert.deepEqual(
+    cellToStyle({ row: 0, col: 0 }, { flexDirection: direction, justifyContent: "space-between", alignItems: "stretch" }),
+    {},
+    `${direction} space-between + stretch: a cell writes nothing (only the toggles change them)`,
+  );
+}
 const unStretched = { flexDirection: "row" as const, alignItems: "stretch" as const, ...stretchPatch(false) };
 assert.equal(unStretched.alignItems, "flex-start", "stretch off writes flex-start");
 assert.equal({ ...unStretched, ...stretchPatch(true) }.alignItems, "stretch", "stretch on writes stretch");
-results.push("(c) stretch lights the cross-axis line (nine with space-between), unset displays as stretch, baseline lights nothing and is named; toggles round-trip");
+results.push("(c) stretch lights the cross-axis line (nine with space-between); a cell keeps stretch (explicit or unset) and writes only justifyContent; baseline lights nothing and is named; toggles round-trip");
 
 // (d) grid containers
 for (const row of idx) {
@@ -128,11 +146,18 @@ for (const row of idx) {
     assert.deepEqual(litCells({ ...grid, ...patch }), [0, 1, 2].map((c) => row * 3 + c), `grid lights row ${row}`);
   }
 }
-assert.equal(cellLabel({ row: 0, col: 0 }, "grid"), cellLabel({ row: 0, col: 2 }, "grid"), "grid cells in one row share a label");
+assert.equal(new Set(idx.flatMap((r) => idx.map((c) => cellLabel({ row: r, col: c }, "grid")))).size, 9, "grid cells have nine distinct labels (row and column word)");
+// A justifyContent left on a grid is named so it can be cleared.
+const leftover = styleToDisplay({ display: "grid", justifyContent: "space-between", alignItems: "center" });
+assert.equal(leftover.gridJustify, "space-between", "grid names a stored justifyContent");
+assert.match(leftover.note ?? "", /space-between/, "the note shows it");
+assert.equal(styleToDisplay({ display: "grid", justifyContent: "flex-start" }).gridJustify, null, "flex-start (what clearing writes on a breakpoint) is not named");
+assert.equal(styleToDisplay({ display: "grid" }).gridJustify, null, "unset is not named");
+assert.equal(styleToDisplay({ display: "flex", justifyContent: "space-between" }).gridJustify, null, "stacks never report gridJustify");
 assert.deepEqual(layoutModePatch("grid"), { display: "grid" });
 assert.deepEqual(layoutModePatch("row"), { display: "flex", flexDirection: "row" });
 assert.deepEqual(layoutModePatch("column"), { display: "flex", flexDirection: "column" });
-results.push("(d) grid: cells write alignItems from the row only, never justifyContent; the row lights; mode patches write display + flexDirection");
+results.push("(d) grid: cells write alignItems from the row only, never justifyContent; the row lights; a leftover justifyContent is named; mode patches write display + flexDirection");
 
 // (e) AI-style values
 const ai = (style: Record<string, unknown>) => style as AlignmentStyle;
@@ -160,7 +185,7 @@ const gapCases: Array<[unknown, { row: number; column: number }]> = [
 for (const [gap, pair] of gapCases) assert.deepEqual(parseGap(gap as never), pair, `parseGap(${JSON.stringify(gap)})`);
 assert.equal(formatGap({ row: 16, column: 24 }), "16 24", "split gap writes \"row column\"");
 assert.equal(formatGap({ row: 24, column: 24 }), 24, "equal gaps write a single number");
-assert.equal(formatGap({ row: 0, column: 0 }), undefined, "zero gap clears the field");
+assert.equal(formatGap({ row: 0, column: 0 }), 0, "zero gap writes 0 (a real override on a breakpoint, survives JSON)");
 assert.equal(formatGap(parseGap("16 24")), "16 24", '"16 24" round-trips exactly');
 assert.equal(formatGap(parseGap(32)), 32, "32 round-trips exactly");
 assert.equal(tracksToField("repeat(3, 1fr)", "columns"), "3");
@@ -172,7 +197,14 @@ assert.equal(fieldToTracks(" ", "rows"), undefined);
 for (const t of ["repeat(3, 1fr)", "2fr 1fr", "repeat(auto-fill, minmax(200px, 1fr))"]) {
   assert.equal(fieldToTracks(tracksToField(t, "columns"), "columns"), t, `${t} round-trips through the C field`);
 }
-results.push('(f) gap: "16 24" ↔ row 16 / column 24, equal sides write one number; C/R fields round-trip repeat(N) and custom templates');
+// changedOnly drops keys whose value would not change.
+assert.deepEqual(
+  changedOnly({ justifyContent: "center", alignItems: "flex-end" }, { justifyContent: "center", alignItems: "center" }),
+  { alignItems: "flex-end" },
+  "changedOnly keeps only the changed key",
+);
+assert.deepEqual(changedOnly({ display: "flex", flexDirection: "row" }, { display: "flex", flexDirection: "row" }), {}, "an unchanged patch is empty");
+results.push('(f) changedOnly drops unchanged keys; gap: "16 24" ↔ row 16 / column 24, equal sides write one number; C/R fields round-trip repeat(N) and custom templates');
 
 for (const line of results) console.log(line);
 console.log("alignment-grid proof: 6/6 checks passed");

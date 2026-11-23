@@ -128,8 +128,8 @@ function SourcesTab() {
       />
 
       {/* Compact subheader with counts + Add button */}
-      <div className="flex h-8 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-3">
-        <span className="truncate font-mono text-[10px] uppercase tracking-[1px] text-[var(--section-label)]">
+      <div className="flex h-8 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-2.5">
+        <span className="truncate font-mono text-[9.5px] uppercase tracking-[0.1em] text-[var(--text-muted)]">
           {countSummary}
         </span>
         <button
@@ -137,9 +137,9 @@ function SourcesTab() {
           onClick={() => fileInputRef.current?.click()}
           disabled={!imageUploader || isUploading}
           title="Add reference images"
-          className="flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-[4px] border border-[var(--border-subtle)] bg-[var(--surface)] px-1.5 text-[10px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D1E4FC]/40"
+          className="flex shrink-0 cursor-pointer items-center gap-0.5 rounded-[3px] px-1 py-0.5 text-[10.5px] font-medium text-[var(--accent-text)] transition-opacity hover:opacity-80 disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50"
         >
-          <Plus size={12} strokeWidth={1.5} />
+          <Plus size={11} strokeWidth={2} />
           <span>{isUploading ? "Adding…" : "Add"}</span>
         </button>
       </div>
@@ -148,7 +148,7 @@ function SourcesTab() {
       <div className="min-h-0 flex-1 overflow-y-auto p-2">
         {refs.length === 0 ? (
           <div className="flex flex-col items-center justify-center rounded-[4px] border border-dashed border-[var(--border-subtle)] px-3 py-6 text-center">
-            <Upload size={16} strokeWidth={1.5} className="mb-2 text-[var(--text-muted)]" />
+            <Upload size={15} strokeWidth={1.5} className="mb-2 text-[var(--text-muted)]" />
             <p className="text-[11px] font-medium text-[var(--text-secondary)]">
               No references yet
             </p>
@@ -159,14 +159,14 @@ function SourcesTab() {
               type="button"
               onClick={() => fileInputRef.current?.click()}
               disabled={!imageUploader || isUploading}
-              className="mt-3 flex h-7 cursor-pointer items-center gap-1.5 rounded-[4px] border border-[var(--border-subtle)] bg-[var(--surface)] px-2.5 text-[11px] font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D1E4FC]/40"
+              className="mt-3 flex h-[26px] cursor-pointer items-center gap-1.5 rounded-[4px] border border-[var(--border-subtle)] bg-[var(--inspector-control-bg)] px-2.5 text-[11px] font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50"
             >
-              <Plus size={13} strokeWidth={1.5} />
+              <Plus size={12} strokeWidth={1.7} />
               <span>Add images</span>
             </button>
           </div>
         ) : (
-          <div className="space-y-1">
+          <div className="space-y-1.5">
             {refs.map((refItem) => {
               const selected = state.selection.selectedItemIds.includes(refItem.id);
               const weight = getEffectiveReferenceWeight(refItem);
@@ -186,15 +186,17 @@ function SourcesTab() {
                     }
                   }}
                   className={cn(
-                    "group flex cursor-pointer items-center gap-2 rounded-[4px] border px-1.5 py-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D1E4FC]/40",
+                    "group flex cursor-pointer items-center gap-2.5 rounded-[4px] border p-1.5 transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50",
                     selected
                       ? "border-[var(--accent)] bg-[var(--accent-subtle)]"
-                      : "border-transparent bg-transparent hover:border-[var(--border-subtle)] hover:bg-[var(--surface-hover)]",
-                    isMuted && "opacity-55"
+                      : isPrimary
+                        ? "border-[var(--border-subtle)] bg-[var(--inspector-control-bg)] hover:border-[var(--border-control)]"
+                        : "border-[var(--border-subtle)] bg-[var(--surface)] hover:border-[var(--border-control)] hover:bg-[var(--inspector-control-bg)]",
+                    isMuted && "opacity-60"
                   )}
                 >
-                  {/* 40px thumbnail */}
-                  <div className="size-10 shrink-0 overflow-hidden rounded-[2px] border border-[var(--border-subtle)] bg-[var(--surface)]">
+                  {/* 32px swatch/thumb */}
+                  <div className="size-8 shrink-0 overflow-hidden rounded-[3px] border border-[var(--border-control)] bg-[var(--inspector-control-bg)]">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
                       src={refItem.imageUrl}
@@ -205,15 +207,20 @@ function SourcesTab() {
 
                   {/* Metadata */}
                   <div className="min-w-0 flex-1">
-                    <div className="truncate text-[11px] font-medium text-[var(--text-primary)]">
+                    <div className="truncate text-[11px] font-medium leading-tight text-[var(--text-primary)]">
                       {refItem.title || "Untitled"}
                     </div>
-                    <div className="mt-0.5 truncate font-mono text-[9px] uppercase tracking-[0.06em] text-[var(--text-muted)]">
-                      {isPrimary ? "Primary · 2x" : isMuted ? "Muted · 0x" : "Active · 1x"}
+                    <div
+                      className={cn(
+                        "mt-0.5 truncate font-mono text-[9.5px] tabular-nums",
+                        isPrimary ? "text-[var(--accent-text)]" : "text-[var(--text-muted)]"
+                      )}
+                    >
+                      {isPrimary ? "2x · Primary" : isMuted ? "Muted" : "1x · Active"}
                     </div>
                   </div>
 
-                  {/* Star / Mute weight controls */}
+                  {/* Subtle star / mute weight controls */}
                   <div className="flex shrink-0 items-center gap-0.5">
                     <button
                       type="button"
@@ -225,15 +232,15 @@ function SourcesTab() {
                         toggleWeight(refItem, "primary");
                       }}
                       className={cn(
-                        "flex size-6 cursor-pointer items-center justify-center rounded-[4px] transition-colors",
+                        "flex size-[22px] cursor-pointer items-center justify-center rounded-[3px] transition-colors",
                         isPrimary
-                          ? "text-[var(--accent)] bg-[var(--accent-subtle)]"
-                          : "text-[var(--text-muted)] opacity-60 hover:bg-[var(--surface)] hover:text-[var(--text-primary)] group-hover:opacity-100"
+                          ? "bg-[var(--accent-subtle)] text-[var(--accent-text)]"
+                          : "text-[var(--text-muted)] opacity-55 hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] group-hover:opacity-100 focus-visible:opacity-100"
                       )}
                     >
                       <Star
-                        size={13}
-                        strokeWidth={1.5}
+                        size={12}
+                        strokeWidth={1.6}
                         className={isPrimary ? "fill-current" : undefined}
                       />
                     </button>
@@ -247,13 +254,13 @@ function SourcesTab() {
                         toggleWeight(refItem, "muted");
                       }}
                       className={cn(
-                        "flex size-6 cursor-pointer items-center justify-center rounded-[4px] transition-colors",
+                        "flex size-[22px] cursor-pointer items-center justify-center rounded-[3px] transition-colors",
                         isMuted
-                          ? "text-[var(--text-primary)] bg-[var(--surface)]"
-                          : "text-[var(--text-muted)] opacity-60 hover:bg-[var(--surface)] hover:text-[var(--text-primary)] group-hover:opacity-100"
+                          ? "bg-[var(--surface-hover)] text-[var(--text-primary)]"
+                          : "text-[var(--text-muted)] opacity-55 hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] group-hover:opacity-100 focus-visible:opacity-100"
                       )}
                     >
-                      <EyeOff size={13} strokeWidth={1.5} />
+                      <EyeOff size={12} strokeWidth={1.6} />
                     </button>
                   </div>
                 </div>
@@ -279,10 +286,10 @@ export function EditorLeftPanel({
   );
 
   return (
-    <aside className="editor-left-panel relative z-20 flex h-full min-h-0 w-[240px] min-w-[240px] max-w-[240px] shrink-0 flex-col border-r border-[var(--border-subtle)] bg-[var(--sidebar-bg)]">
-      {/* Top segmented 2-tab header: Layers | Sources */}
+    <aside className="editor-left-panel relative z-20 flex h-full min-h-0 w-[228px] min-w-[228px] max-w-[228px] shrink-0 flex-col border-r border-[var(--border-subtle)] bg-[var(--sidebar-bg)]">
+      {/* Top 2-tab bar: Layers | Sources */}
       <div
-        className="flex h-9 shrink-0 items-stretch border-b border-[var(--border-subtle)] bg-[var(--sidebar-bg)] px-1"
+        className="grid h-9 shrink-0 grid-cols-2 border-b border-[var(--border-subtle)] bg-[var(--sidebar-bg)]"
         role="tablist"
         aria-label="Left sidebar"
       >
@@ -301,7 +308,7 @@ export function EditorLeftPanel({
               aria-selected={isActive}
               onClick={() => onTabChange(tab.id)}
               className={cn(
-                "relative flex flex-1 cursor-pointer items-center justify-center gap-1.5 border-none bg-transparent px-2 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/40",
+                "relative flex cursor-pointer items-center justify-center gap-1.5 border-none bg-transparent text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/40",
                 isActive
                   ? "text-[var(--text-primary)]"
                   : "text-[var(--text-muted)] hover:text-[var(--text-secondary)]"
@@ -309,13 +316,13 @@ export function EditorLeftPanel({
             >
               <span>{tab.label}</span>
               {tab.count !== null && (
-                <span className="font-mono text-[10px] tabular-nums text-[var(--text-muted)]">
+                <span className="rounded-[2px] bg-[var(--inspector-control-bg)] px-1 font-mono text-[9.5px] tabular-nums text-[var(--text-secondary)]">
                   {tab.count}
                 </span>
               )}
               {isActive && (
                 <span
-                  className="pointer-events-none absolute inset-x-2 bottom-0 h-[1.5px] bg-[var(--accent)]"
+                  className="pointer-events-none absolute inset-x-3 bottom-0 h-[1.5px] bg-[#4B57DB]"
                   aria-hidden="true"
                 />
               )}
@@ -328,11 +335,11 @@ export function EditorLeftPanel({
       <div className="editor-left-panel-content flex min-h-0 min-w-0 flex-1 flex-col">
         {activeTab === "layers" && (
           <>
-            <div className="flex h-8 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-3">
-              <span className="font-mono text-[10px] uppercase tracking-[1px] text-[var(--section-label)]">
+            <div className="flex h-8 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-2.5">
+              <span className="font-mono text-[9.5px] uppercase tracking-[0.1em] text-[var(--text-muted)]">
                 Tree
               </span>
-              <div className="flex h-[22px] overflow-hidden rounded-[2px] border border-[var(--border-control)]">
+              <div className="grid w-[58px] grid-cols-2 gap-[2px] rounded-[4px] border border-[var(--border-subtle)] bg-[var(--inspector-control-bg)] p-[2px]">
                 <button
                   type="button"
                   title="Desktop breakpoint"
@@ -340,13 +347,13 @@ export function EditorLeftPanel({
                   aria-pressed={activeBreakpoint === "desktop"}
                   onClick={() => dispatch({ type: "SET_ACTIVE_BREAKPOINT", breakpoint: "desktop" })}
                   className={cn(
-                    "flex w-6 cursor-pointer items-center justify-center transition-colors",
+                    "flex h-[20px] cursor-pointer items-center justify-center rounded-[3px] transition-colors",
                     activeBreakpoint === "desktop"
-                      ? "bg-[var(--accent-subtle)] text-[var(--accent)]"
-                      : "bg-[var(--card-bg)] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                      ? "bg-[var(--seg-active-bg)] text-[var(--text-primary)] shadow-[0_1px_2px_rgba(0,0,0,0.12)]"
+                      : "bg-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                   )}
                 >
-                  <Monitor size={12} strokeWidth={1.5} />
+                  <Monitor size={11} strokeWidth={1.7} />
                 </button>
                 <button
                   type="button"
@@ -355,13 +362,13 @@ export function EditorLeftPanel({
                   aria-pressed={activeBreakpoint === "mobile"}
                   onClick={() => dispatch({ type: "SET_ACTIVE_BREAKPOINT", breakpoint: "mobile" })}
                   className={cn(
-                    "flex w-6 cursor-pointer items-center justify-center border-l border-[var(--border-control)] transition-colors",
+                    "flex h-[20px] cursor-pointer items-center justify-center rounded-[3px] transition-colors",
                     activeBreakpoint === "mobile"
-                      ? "bg-[var(--accent-subtle)] text-[var(--accent)]"
-                      : "bg-[var(--card-bg)] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                      ? "bg-[var(--seg-active-bg)] text-[var(--text-primary)] shadow-[0_1px_2px_rgba(0,0,0,0.12)]"
+                      : "bg-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                   )}
                 >
-                  <Smartphone size={12} strokeWidth={1.5} />
+                  <Smartphone size={11} strokeWidth={1.7} />
                 </button>
               </div>
             </div>

@@ -9,7 +9,7 @@
  */
 
 import * as React from "react";
-import { ArrowRight, RefreshCw } from "lucide-react";
+import { Loader2, RefreshCw } from "lucide-react";
 import { useCanvas } from "@/lib/canvas/canvas-context";
 import { BREAKPOINT_WIDTHS } from "@/lib/canvas/compose";
 import type { DesignNode } from "@/lib/canvas/design-node";
@@ -207,50 +207,6 @@ function relativeTime(iso: string): string {
   return `${days}d ago`;
 }
 
-function getSuggestionChips(
-  selectedNode: PageNode | DesignNode | null,
-  hasArtboards: boolean
-): string[] {
-  if (!selectedNode) {
-    if (hasArtboards) return ["Tighten spacing", "Make this more premium", "Make this more editorial"];
-    return ["Explore directions", "Generate an editorial portfolio", "Create a premium launch page"];
-  }
-
-  const nodeType = selectedNode.type;
-
-  switch (nodeType) {
-    case "heading":
-      return ["Make it shorter", "More professional tone", "Add a number or stat"];
-    case "paragraph":
-      if ((selectedNode as PageNode).name?.toLowerCase().includes("kicker"))
-        return ["Make it punchier", "Add urgency", "Use action words"];
-      return ["Simplify this", "Make it more persuasive", "Add a call to action"];
-    case "button":
-      return ["More urgent CTA", "Softer tone", "Add an emoji"];
-    case "feature-grid":
-    case "feature-card":
-      return ["Add 2 more features", "Switch to 2-column layout", "Add icons to each card"];
-    case "testimonial-grid":
-    case "testimonial-card":
-      return ["Make testimonials longer", "Add company names", "Add star ratings"];
-    case "pricing-grid":
-    case "pricing-tier":
-      return ["Highlight the middle tier", "Add a free plan", "Simplify the pricing"];
-    case "section":
-      if ((selectedNode as PageNode).content?.mediaUrl)
-        return ["A hero photo", "An abstract pattern", "A product screenshot"];
-      return ["Tighten spacing", "Make this more premium", "More like the primary reference"];
-    case "text":
-      return ["Simplify this", "Make it more persuasive", "Add a call to action"];
-    case "frame":
-      return ["Tighten spacing", "Make this more premium", "More like the primary reference"];
-    case "image":
-      return ["A hero photo", "An abstract pattern", "A product screenshot"];
-    default:
-      return ["Redesign this section", "Change the layout", "Add more content"];
-  }
-}
-
 const SECTION_REGEN_MODES = [
   {
     label: "Tighten",
@@ -274,14 +230,16 @@ const SECTION_REGEN_MODES = [
   },
 ];
 
-// ─── Generate Button with Onboarding Hint ─────────────────────────────────────
+// ─── Run Button with Onboarding Hint (aligned flex CTA — zero text clipping) ──
 
-function GenerateButtonWithHint({
+function RunButtonWithHint({
   onClick,
   disabled,
+  isGenerating,
 }: {
   onClick: () => void;
   disabled: boolean;
+  isGenerating: boolean;
 }) {
   const [showHint, setShowHint] = React.useState(false);
   const hintKey = "generate-seen";
@@ -301,46 +259,36 @@ function GenerateButtonWithHint({
 
   return (
     <div
-      className="absolute right-2 bottom-2"
+      className="relative shrink-0"
       onMouseEnter={handleMouseEnter}
       onMouseLeave={handleMouseLeave}
     >
       <button
+        type="button"
         onClick={onClick}
         disabled={disabled}
-        className="text-[#4B57DB] hover:bg-[#D1E4FC]/30 rounded-[2px] p-1 disabled:opacity-30 transition-colors dark:hover:bg-[#222244]/30"
+        className="flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-[4px] bg-[var(--accent)] px-2.5 text-[11px] font-medium text-white transition-colors hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:opacity-40"
       >
-        <ArrowRight size={14} strokeWidth={1.5} />
+        {isGenerating ? (
+          <>
+            <Loader2 size={12} strokeWidth={1.8} className="animate-spin" />
+            <span>Running</span>
+          </>
+        ) : (
+          <>
+            <span>Run</span>
+            <span className="font-mono text-[9.5px] opacity-80">⌘↵</span>
+          </>
+        )}
       </button>
-      {showHint && (
+      {showHint && !isGenerating && (
         <div
-          className="absolute bottom-full right-0 mb-1 whitespace-nowrap text-[12px] text-[#6B6B6B] bg-[#FFFFFF] border border-[#E5E5E0] rounded-[4px] px-3 py-1.5 shadow-sm pointer-events-none dark:bg-[#1A1A1A] dark:border-[#333333] dark:text-[#D0D0D0]"
+          className="pointer-events-none absolute bottom-full right-0 mb-1.5 whitespace-nowrap rounded-[4px] border border-[var(--border-subtle)] bg-[var(--card-bg)] px-2.5 py-1 text-[11px] text-[var(--text-secondary)] shadow-sm"
           style={{ fontFamily: "var(--font-geist-sans), system-ui, sans-serif" }}
         >
           Generate an editable site from your references, Taste Brief, and prompt
         </div>
       )}
-    </div>
-  );
-}
-
-function LaunchLoopStrip() {
-  const steps = ["References", "Taste Brief", "Generate", "Edit", "Publish"];
-
-  return (
-    <div className="px-3 py-2 border-b border-[#E5E5E0] dark:border-[#333333]">
-      <div className="flex flex-wrap items-center gap-1.5">
-        {steps.map((step, index) => (
-          <React.Fragment key={step}>
-            <span className="rounded-[3px] bg-[#F5F5F0] px-1.5 py-1 text-[10px] font-mono uppercase tracking-[0.6px] text-[#6B6B6B] dark:bg-[#222222] dark:text-[#D0D0D0]">
-              {step}
-            </span>
-            {index < steps.length - 1 && (
-              <span className="text-[10px] text-[#A0A0A0]">-&gt;</span>
-            )}
-          </React.Fragment>
-        ))}
-      </div>
     </div>
   );
 }
@@ -353,6 +301,10 @@ type PromptComposerV2Props = {
   projectId: string;
   varySignal: number;
   retryRef: React.MutableRefObject<(() => void) | null>;
+  /** Compact floating Direction drawer mode (auto-height, collapsible Intent details). */
+  compactFloating?: boolean;
+  /** Optional close callback; renders the compact Esc pill in the header when provided. */
+  onClose?: () => void;
 };
 
 export function PromptComposerV2({
@@ -361,6 +313,8 @@ export function PromptComposerV2({
   projectId,
   varySignal = 0,
   retryRef,
+  compactFloating = false,
+  onClose,
 }: PromptComposerV2Props) {
   const { state, dispatch } = useCanvas();
   const { prompt, items, selection } = state;
@@ -368,6 +322,7 @@ export function PromptComposerV2({
   const isGenerating = prompt.isGenerating ?? false;
 
   const [error, setError] = React.useState<string | null>(null);
+  const [intentOpen, setIntentOpen] = React.useState(false);
   const historyEndRef = React.useRef<HTMLDivElement>(null);
   const projectTokens = React.useMemo(
     () => (projectId ? getProjectState(projectId).canvas?.designTokens ?? null : null),
@@ -513,11 +468,12 @@ export function PromptComposerV2({
   }, [isRefreshingTaste, usableRefCount, weightedReferenceItems, projectId, prompt.value, tasteProfile, persistDesignState]);
 
   const hasArtboards = items.some((i) => i.kind === "artboard");
-  const chips = getSuggestionChips(selectedNode, hasArtboards);
 
-  const refSummary = referenceItems.length > 0
-    ? `${referenceItems.length} ref${referenceItems.length !== 1 ? "s" : ""} as context`
-    : "No references";
+  const contextStatus = referenceItems.length > 0
+    ? `${referenceItems.length} ref${referenceItems.length !== 1 ? "s" : ""}${tasteProfile ? " · Taste active" : ""}`
+    : tasteProfile
+      ? "No refs yet · Taste active"
+      : "No refs yet";
 
   // Scroll history to bottom on new entry
   React.useEffect(() => {
@@ -1033,19 +989,35 @@ export function PromptComposerV2({
     const el = textareaRef.current;
     if (!el) return;
     el.style.height = "auto";
-    const lineHeight = 20;
-    const maxHeight = lineHeight * 4; // max 4 rows
-    el.style.height = Math.min(el.scrollHeight, maxHeight) + "px";
+    const minHeight = 35; // 2 clean rows at 12px * 1.45
+    const maxHeight = 88; // ~5 rows cap
+    const nextHeight = Math.max(minHeight, Math.min(el.scrollHeight, maxHeight));
+    el.style.height = `${nextHeight}px`;
   }, [textareaRef]);
 
   React.useEffect(() => {
     adjustTextareaHeight();
   }, [prompt.value, adjustTextareaHeight]);
 
+  const targetNodeLabel = selectedSection?.name ?? selectedNode?.name ?? null;
+  const promptPlaceholder = selectedSection
+    ? `Describe a change for ${selectedSection.name}...`
+    : targetNodeLabel
+      ? `Describe a change for ${targetNodeLabel} or the whole page...`
+      : "Describe a change for this screen or the whole page...";
+
+  const previewRefs = referenceItems.slice(0, 4);
+
   // ── Render ─────────────────────────────────────────────────────────
 
   return (
-    <div className="flex flex-col h-full min-h-0">
+    <div
+      className={
+        compactFloating
+          ? "flex flex-col bg-[var(--card-bg)]"
+          : "flex h-full min-h-0 flex-col bg-[var(--card-bg)]"
+      }
+    >
       {/* Taste Feedback Dialog */}
       {showTasteFeedback && state.pendingTasteEdits && state.pendingTasteEdits.length > 0 && (
         <TasteFeedbackDialog
@@ -1068,39 +1040,214 @@ export function PromptComposerV2({
         />
       )}
 
-      {/* Header */}
-      <div className="shrink-0 px-3 pt-3 pb-1">
-        <span className="font-mono text-[10px] uppercase tracking-[1px] text-[#A0A0A0] dark:text-[#666666]">
-          Prompt
-        </span>
+      {/* Top 32px context strip: ref stack + taste status | fidelity + Esc */}
+      <div className="flex h-8 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--inspector-surface)] px-2.5">
+        <div className="flex min-w-0 items-center gap-2">
+          {previewRefs.length > 0 && (
+            <div className="flex shrink-0 -space-x-1">
+              {previewRefs.map((ref) =>
+                ref.imageUrl ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    key={ref.id}
+                    src={ref.imageUrl}
+                    alt=""
+                    className="h-4 w-4 rounded-[2px] border border-[var(--card-bg)] object-cover"
+                  />
+                ) : (
+                  <span
+                    key={ref.id}
+                    className="h-4 w-4 rounded-[2px] border border-[var(--border-subtle)] bg-[var(--inspector-control-bg)]"
+                  />
+                )
+              )}
+            </div>
+          )}
+          <span className="truncate font-mono text-[10px] tabular-nums text-[var(--text-secondary)]">
+            {contextStatus}
+          </span>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-1.5">
+          <select
+            aria-label="Fidelity mode"
+            value={fidelityMode}
+            onChange={(e) => handleFidelityChange(e.target.value as FidelityMode)}
+            className="h-[22px] cursor-pointer rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] px-1.5 font-mono text-[10px] text-[var(--text-secondary)] outline-none transition-colors focus:border-[var(--accent)]"
+          >
+            <option value="balanced">Balanced</option>
+            <option value="close">Close</option>
+            <option value="push">Push</option>
+          </select>
+          {onClose && (
+            <button
+              type="button"
+              onClick={onClose}
+              title="Close Direction (Esc)"
+              aria-label="Close Direction"
+              className="flex h-[22px] cursor-pointer items-center rounded-[3px] border border-[var(--border-subtle)] bg-[var(--inspector-control-bg)] px-1.5 font-mono text-[9.5px] text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)]"
+            >
+              Esc
+            </button>
+          )}
+        </div>
       </div>
 
-      {/* Section regeneration indicator */}
+      {/* Section regeneration bar (when a root-level section is selected) */}
       {selectedSection && (
-        <div
-          className="shrink-0"
-          style={{
-            padding: "6px 12px",
-            fontSize: 11,
-            fontFamily: "var(--font-geist-mono)",
-            color: "#4B57DB",
-            borderBottom: "1px solid rgba(75, 87, 219, 0.2)",
-            display: "flex",
-            alignItems: "center",
-            gap: 6,
-          }}
-        >
-          <RefreshCw size={12} strokeWidth={1.5} />
-          Regenerating: {selectedSection.name}
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-1.5 border-b border-[var(--border-subtle)] bg-[var(--accent-subtle)] px-2.5 py-1.5">
+          <div className="flex min-w-0 items-center gap-1.5 font-mono text-[10px] text-[var(--accent-text)]">
+            <RefreshCw size={11} strokeWidth={1.6} className="shrink-0" />
+            <span className="truncate">Section regen · {selectedSection.name}</span>
+          </div>
+          <div className="flex items-center gap-1">
+            {SECTION_REGEN_MODES.map((mode) => (
+              <button
+                key={mode.label}
+                type="button"
+                disabled={isGenerating}
+                onClick={() => {
+                  dispatch({ type: "SET_PROMPT", value: mode.prompt });
+                  textareaRef.current?.focus();
+                }}
+                className="h-5 cursor-pointer rounded-[3px] border border-[var(--border-subtle)] bg-[var(--card-bg)] px-1.5 text-[10px] text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)] disabled:opacity-40"
+              >
+                {mode.label}
+              </button>
+            ))}
+          </div>
         </div>
       )}
 
-      {/* Scrollable area: history + chips */}
-      <div className="flex-1 overflow-y-auto px-3 min-h-0">
-        {/* Taste Intelligence surfaces — scroll with content */}
-        <div className="-mx-3">
-          <LaunchLoopStrip />
-          <div className="border-b border-[#E5E5E0] dark:border-[#333333]">
+      {/* Main Prompt Input + Bottom Micro-Strip */}
+      <div className="shrink-0 p-2.5">
+        <div className="flex items-end gap-2 rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] p-2 transition-colors focus-within:border-[var(--accent)]">
+          <textarea
+            ref={textareaRef}
+            id="prompt-textarea"
+            value={prompt.value}
+            onChange={(e) => {
+              dispatch({ type: "SET_PROMPT", value: e.target.value });
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && (!e.shiftKey || e.metaKey || e.ctrlKey)) {
+                e.preventDefault();
+                if (!isGenerating && prompt.value.trim()) {
+                  void handleGenerate();
+                }
+              } else if (e.key === "Escape" && onClose) {
+                e.preventDefault();
+                onClose();
+              }
+            }}
+            placeholder={promptPlaceholder}
+            rows={2}
+            disabled={isGenerating}
+            className="flex-1 resize-none bg-transparent text-[12px] leading-[1.45] text-[var(--text-primary)] placeholder:text-[var(--text-placeholder)] outline-none disabled:cursor-wait disabled:opacity-60"
+          />
+          <RunButtonWithHint
+            onClick={() => {
+              void handleGenerate();
+            }}
+            disabled={isGenerating || !prompt.value.trim()}
+            isGenerating={isGenerating}
+          />
+        </div>
+
+        {/* Bottom micro-strip: 3 quiet suggestion chips + collapsible Intent toggle */}
+        <div className="mt-2 flex items-center justify-between gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              disabled={isGenerating}
+              onClick={() => {
+                dispatch({ type: "SET_PROMPT", value: "Tighten spacing" });
+                textareaRef.current?.focus();
+              }}
+              className="h-[22px] cursor-pointer rounded-[3px] border border-[var(--border-subtle)] bg-[var(--inspector-control-bg)] px-2 text-[10.5px] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-secondary)] hover:text-[var(--text-primary)] disabled:opacity-40"
+            >
+              Tighten spacing
+            </button>
+            <button
+              type="button"
+              disabled={isGenerating}
+              onClick={() => {
+                dispatch({ type: "SET_PROMPT", value: "More editorial" });
+                textareaRef.current?.focus();
+              }}
+              className="h-[22px] cursor-pointer rounded-[3px] border border-[var(--border-subtle)] bg-[var(--inspector-control-bg)] px-2 text-[10.5px] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-secondary)] hover:text-[var(--text-primary)] disabled:opacity-40"
+            >
+              More editorial
+            </button>
+            <button
+              type="button"
+              disabled={isGenerating}
+              onClick={() => {
+                if (hasArtboards) {
+                  handleRestyle("refined hierarchy, tighter contrast, and cleaner rhythm");
+                } else {
+                  dispatch({ type: "SET_PROMPT", value: "Restyle with stronger visual direction" });
+                  textareaRef.current?.focus();
+                }
+              }}
+              className="h-[22px] cursor-pointer rounded-[3px] border border-[var(--border-subtle)] bg-[var(--inspector-control-bg)] px-2 text-[10.5px] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-secondary)] hover:text-[var(--text-primary)] disabled:opacity-40"
+            >
+              Restyle
+            </button>
+          </div>
+
+          <button
+            type="button"
+            aria-expanded={intentOpen}
+            onClick={() => setIntentOpen((prev) => !prev)}
+            className="flex shrink-0 cursor-pointer items-center gap-1 font-mono text-[9.5px] uppercase tracking-[0.06em] text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)]"
+          >
+            {intentCard?.question && (
+              <span className="h-1.5 w-1.5 rounded-full bg-[var(--accent)]" aria-hidden="true" />
+            )}
+            <span>Intent {intentOpen ? "▴" : "▾"}</span>
+          </button>
+        </div>
+
+        {/* Inline error */}
+        {error && (
+          <div className="mt-1.5 text-[11px] text-[var(--destructive)]">{error}</div>
+        )}
+
+        {/* Live engine step progress */}
+        {isGenerating && (
+          <div className="mt-1.5 flex items-center gap-1.5 font-mono text-[10px] text-[var(--text-muted)]">
+            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--accent)]" />
+            <span className="truncate">
+              {agentSteps[agentSteps.length - 1]?.replace(/\.\.\.$/, "\u2026") || getGenerationStageLabel(getGenerationStage(agentSteps))}
+            </span>
+          </div>
+        )}
+      </div>
+
+      {/* Collapsible Intent Drawer: IntentSliders, IntentCard, TasteMemory, TasteCard, SiteType, History */}
+      {intentOpen && (
+        <div
+          className={
+            compactFloating
+              ? "max-h-[340px] overflow-y-auto border-t border-[var(--border-subtle)] bg-[var(--sidebar-bg)]"
+              : "min-h-0 flex-1 overflow-y-auto border-t border-[var(--border-subtle)] bg-[var(--sidebar-bg)]"
+          }
+        >
+          <IntentSliders
+            tasteProfile={tasteProfile}
+            appOutput={appOutput}
+            baselineKey={sliderBaselineKey}
+            disabled={isGenerating}
+            onChange={handleSliderChange}
+            onRestyle={items.some((item) => item.kind === "artboard") ? handleRestyle : undefined}
+          />
+          {intentCard && (
+            <IntentCard model={intentCard} disabled={isGenerating} onAnswer={handleBriefAnswer} />
+          )}
+          {convexProjectId && <TasteMemoryPanel convexProjectId={convexProjectId} />}
+
+          <div className="border-t border-[var(--border-subtle)]">
             <TasteCard
               tasteProfile={tasteProfile}
               fidelityMode={fidelityMode}
@@ -1111,145 +1258,65 @@ export function PromptComposerV2({
               hasReferences={usableRefCount > 0}
             />
           </div>
-          <IntentSliders
-            tasteProfile={tasteProfile}
-            appOutput={appOutput}
-            baselineKey={sliderBaselineKey}
-            disabled={isGenerating}
-            onChange={handleSliderChange}
-            onRestyle={items.some((item) => item.kind === "artboard") ? handleRestyle : undefined}
-          />
-          {intentCard && <IntentCard model={intentCard} disabled={isGenerating} onAnswer={handleBriefAnswer} />}
-          {convexProjectId && <TasteMemoryPanel convexProjectId={convexProjectId} />}
-          <div className="border-b border-[#E5E5E0] dark:border-[#333333]">
-            <ReferenceRail references={referenceItems} />
-          </div>
-        </div>
 
-        {selectedSection && (
-          <div className="my-2 rounded-[4px] border border-[#D1E4FC] bg-[#F7FAFF] p-2 dark:border-[#29336F] dark:bg-[#171B2E]">
-            <div className="mb-1.5 flex items-center justify-between gap-2">
-              <span className="font-mono text-[10px] uppercase tracking-[1px] text-[#4B57DB] dark:text-[#91A0FF]">
-                Section regen
-              </span>
-              <span className="truncate text-[10px] text-[#6B6B6B] dark:text-[#A0A0A0]">
-                {selectedSection.name}
-              </span>
+          {referenceItems.length > 0 && (
+            <div className="border-t border-[var(--border-subtle)]">
+              <ReferenceRail references={referenceItems} />
             </div>
-            <div className="grid grid-cols-2 gap-1.5">
-              {SECTION_REGEN_MODES.map((mode) => (
-                <button
-                  key={mode.label}
-                  type="button"
-                  onClick={() => dispatch({ type: "SET_PROMPT", value: mode.prompt })}
-                  className="rounded-[3px] bg-white px-2 py-1.5 text-left text-[11px] text-[#1A1A1A] shadow-sm transition-colors hover:bg-[#EEF4FF] dark:bg-[#222222] dark:text-[#D0D0D0] dark:hover:bg-[#2A2F4D]"
-                >
-                  {mode.label}
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
+          )}
 
-        {/* Prompt history */}
-        {prompt.history.length > 0 && (
-          <div className="space-y-1 mb-3">
-            {prompt.history.map((run) => (
-              <div
-                key={run.id}
-                className="rounded-[2px] px-2 py-1.5 hover:bg-[#F5F5F0] transition-colors dark:hover:bg-[#2A2A2A]"
-              >
-                <div className="text-[12px] text-[#1A1A1A] truncate dark:text-[#D0D0D0]">
-                  &ldquo;{run.label}&rdquo;
-                </div>
-                <div className="flex items-center justify-between mt-0.5">
-                  <span className="text-[10px] text-[#A0A0A0] font-mono dark:text-[#666666]">
-                    {run.referenceItemIds.length} ref{run.referenceItemIds.length !== 1 ? "s" : ""} · {relativeTime(run.createdAt)}
-                  </span>
-                  <button
-                    onClick={() => handleRestore(run)}
-                    className="text-[11px] text-[#4B57DB] hover:underline"
-                  >
-                    Restore
-                  </button>
-                </div>
-              </div>
-            ))}
-            <div ref={historyEndRef} />
-          </div>
-        )}
-
-        {/* Suggestion chips */}
-        <div className="flex flex-wrap gap-1.5 py-2">
-          {chips.map((chip) => (
-            <button
-              key={chip}
-              onClick={() => dispatch({ type: "SET_PROMPT", value: chip })}
-              className="bg-[#F5F5F0] text-[#6B6B6B] rounded-[4px] px-2.5 py-1 text-[11px] hover:bg-[#E5E5E0] hover:text-[#1A1A1A] cursor-pointer transition-colors dark:bg-[#222222] dark:text-[#D0D0D0] dark:hover:bg-[#333333] dark:hover:text-[#FFFFFF]"
-            >
-              {chip}
-            </button>
-          ))}
-        </div>
-
-        {/* Context row: refs + site type */}
-        <div className="flex items-center gap-2 py-1">
-          <span className="text-[10px] text-[#A0A0A0] dark:text-[#666666]">{refSummary}</span>
-          <select
-            value={prompt.siteType}
-            onChange={(e) => dispatch({ type: "SET_SITE_TYPE", siteType: e.target.value as SiteType })}
-            className="ml-auto rounded-[2px] border border-[#E5E5E0] bg-white px-1.5 py-0.5 text-[10px] text-[#6B6B6B] outline-none focus:border-[#D1E4FC] dark:bg-[#2A2A2A] dark:border-[#333333] dark:text-[#D0D0D0]"
-          >
-            {SITE_TYPE_OPTIONS.map((opt) => (
-              <option key={opt.value} value={opt.value}>{opt.label}</option>
-            ))}
-          </select>
-        </div>
-
-        {/* Error */}
-        {error && (
-          <div className="text-[11px] text-red-500 py-1">{error}</div>
-        )}
-      </div>
-
-      {/* Input area (pinned to bottom) */}
-      <div className="shrink-0 px-3 pb-3 pt-2">
-        <div className="relative">
-          <textarea
-            ref={textareaRef}
-            id="prompt-textarea"
-            value={prompt.value}
-            onChange={(e) => {
-              dispatch({ type: "SET_PROMPT", value: e.target.value });
-            }}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey) {
-                  e.preventDefault();
-                  if (!isGenerating) {
-                    handleGenerate();
-                  }
-                }
-              }}
-            placeholder="What would you like to change?"
-            rows={1}
-            disabled={isGenerating}
-            className="w-full border border-[#E5E5E0] rounded-[4px] bg-white px-3 py-2 pr-9 text-[13px] resize-none outline-none transition-colors focus:border-[#D1E4FC] focus:ring-2 focus:ring-[#D1E4FC]/40 disabled:cursor-wait disabled:opacity-60 dark:bg-[#2A2A2A] dark:border-[#333333] dark:text-[#FFFFFF]"
-          />
-          <GenerateButtonWithHint
-            onClick={() => {
-              void handleGenerate();
-            }}
-            disabled={isGenerating || !prompt.value.trim()}
-          />
-        </div>
-        {isGenerating && (
-          <div className="py-2">
-            <span style={{ fontSize: 11, color: "#A0A0A0" }}>
-              {agentSteps[agentSteps.length - 1]?.replace(/\.\.\.$/, "\u2026") || getGenerationStageLabel(getGenerationStage(agentSteps))}
+          {/* Output site type */}
+          <div className="flex items-center justify-between gap-2 border-t border-[var(--border-subtle)] px-2.5 py-2">
+            <span className="font-mono text-[9.5px] uppercase tracking-[0.08em] text-[var(--text-muted)]">
+              Site type
             </span>
+            <select
+              aria-label="Site type"
+              value={prompt.siteType}
+              onChange={(e) => dispatch({ type: "SET_SITE_TYPE", siteType: e.target.value as SiteType })}
+              className="h-[22px] cursor-pointer rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] px-1.5 font-mono text-[10px] text-[var(--text-secondary)] outline-none focus:border-[var(--accent)]"
+            >
+              {SITE_TYPE_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>{opt.label}</option>
+              ))}
+            </select>
           </div>
-        )}
-      </div>
+
+          {/* Prompt history */}
+          {prompt.history.length > 0 && (
+            <div className="border-t border-[var(--border-subtle)] p-2">
+              <div className="mb-1 px-1 font-mono text-[9.5px] uppercase tracking-[0.08em] text-[var(--text-muted)]">
+                Recent runs
+              </div>
+              <div className="space-y-0.5">
+                {prompt.history.map((run) => (
+                  <div
+                    key={run.id}
+                    className="rounded-[4px] px-2 py-1.5 transition-colors hover:bg-[var(--inspector-control-bg)]"
+                  >
+                    <div className="truncate text-[11.5px] text-[var(--text-primary)]">
+                      &ldquo;{run.label}&rdquo;
+                    </div>
+                    <div className="mt-0.5 flex items-center justify-between gap-2">
+                      <span className="font-mono text-[9.5px] tabular-nums text-[var(--text-muted)]">
+                        {run.referenceItemIds.length} ref{run.referenceItemIds.length !== 1 ? "s" : ""} · {relativeTime(run.createdAt)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleRestore(run)}
+                        className="cursor-pointer text-[10.5px] font-medium text-[var(--accent-text)] hover:underline"
+                      >
+                        Restore
+                      </button>
+                    </div>
+                  </div>
+                ))}
+                <div ref={historyEndRef} />
+              </div>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }

@@ -53,7 +53,8 @@ export function EditorTransportBar({
 }: EditorTransportBarProps) {
   return (
     <div
-      className="absolute bottom-4 left-1/2 z-30 flex -translate-x-1/2 items-center gap-0.5 rounded-[6px] border border-[var(--border-subtle)] bg-[var(--card-bg)] px-1.5 py-1 shadow-sm"
+      className="absolute bottom-3.5 left-1/2 z-30 flex h-9 -translate-x-1/2 items-center gap-0.5 rounded-[6px] border border-[var(--border-control)] bg-[var(--topbar-bg)] px-1.5"
+      style={{ boxShadow: "var(--float-shadow)" }}
       role="toolbar"
       aria-label="Canvas tools"
     >
@@ -71,13 +72,13 @@ export function EditorTransportBar({
               title={`${tool.label} (${tool.shortcut})`}
               onClick={() => onToolChange(tool.id)}
               className={cn(
-                "flex size-7 cursor-pointer items-center justify-center rounded-[4px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D1E4FC]/40",
+                "flex size-[26px] cursor-pointer items-center justify-center rounded-[4px] transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50",
                 isActive
-                  ? "bg-[var(--accent-subtle)] text-[var(--accent)]"
+                  ? "bg-[var(--accent-subtle)] text-[var(--accent-text)]"
                   : "text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
               )}
             >
-              <Icon size={16} strokeWidth={1.5} />
+              <Icon size={13.5} strokeWidth={1.65} />
             </button>
           );
         })}
@@ -94,13 +95,13 @@ export function EditorTransportBar({
           title="Undo (⌘Z)"
           aria-label="Undo (⌘Z)"
           className={cn(
-            "flex size-7 items-center justify-center rounded-[4px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D1E4FC]/40",
+            "flex size-[26px] items-center justify-center rounded-[4px] transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50",
             canUndo
               ? "cursor-pointer text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
-              : "cursor-not-allowed text-[var(--text-muted)] opacity-45"
+              : "cursor-not-allowed text-[var(--text-muted)] opacity-40"
           )}
         >
-          <Undo2 size={16} strokeWidth={1.5} />
+          <Undo2 size={13} strokeWidth={1.7} />
         </button>
         <button
           type="button"
@@ -109,13 +110,13 @@ export function EditorTransportBar({
           title="Redo (⌘⇧Z)"
           aria-label="Redo (⌘⇧Z)"
           className={cn(
-            "flex size-7 items-center justify-center rounded-[4px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D1E4FC]/40",
+            "flex size-[26px] items-center justify-center rounded-[4px] transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50",
             canRedo
               ? "cursor-pointer text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
-              : "cursor-not-allowed text-[var(--text-muted)] opacity-45"
+              : "cursor-not-allowed text-[var(--text-muted)] opacity-40"
           )}
         >
-          <Redo2 size={16} strokeWidth={1.5} />
+          <Redo2 size={13} strokeWidth={1.7} />
         </button>
       </div>
 
@@ -129,15 +130,15 @@ export function EditorTransportBar({
         title="Toggle Direction & Taste Prompt (K)"
         onClick={onTogglePrompt}
         className={cn(
-          "flex h-7 cursor-pointer items-center gap-1.5 rounded-[4px] px-2 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D1E4FC]/40",
+          "flex h-[26px] cursor-pointer items-center gap-1.5 rounded-[4px] px-2.5 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50",
           promptOpen
-            ? "bg-[#EDF1FE] text-[#4B57DB] dark:bg-[#4B57DB]/20 dark:text-[#A8B4FC]"
+            ? "bg-[var(--accent-subtle)] text-[var(--accent-text)]"
             : "text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
         )}
       >
-        <Sparkles size={14} strokeWidth={1.5} className="shrink-0" />
+        <Sparkles size={12.5} strokeWidth={1.6} className="shrink-0" />
         <span>Direction</span>
-        <kbd className="rounded-[2px] border border-[var(--border-subtle)] bg-[var(--surface)] px-1 font-mono text-[9px] text-[var(--text-muted)]">
+        <kbd className="rounded-[2px] bg-[var(--inspector-control-bg)] px-1 font-mono text-[9.5px] text-[var(--text-muted)]">
           K
         </kbd>
       </button>

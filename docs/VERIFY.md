@@ -101,6 +101,16 @@ Live check:
 1. Select two frames with different top and bottom padding. Change horizontal padding in the Layout section. Expected: both frames get the new left and right; each keeps its own top and bottom.
 2. On a mobile artboard, change one padding side of a frame that already has mobile padding. Expected: only that side changes on mobile, and the desktop artboard is unchanged.
 
+## Inspector rows
+
+The Position, Size, Appearance and Typography rows use the glyph field (`app/canvas-v1/components/inspector/InspectorGlyphField.tsx`): a 26px box with a leading glyph or mono letter, the value, and an optional unit or unit menu. W and H carry Fixed/Hug/Fill in their unit menu and write `width`/`height` as a measured number, `"hug"` or `"fill"`. The proof mounts the real `DesignNodeInspector` on the real reducer and checks that every numeric field in those sections has a glyph or letter, that the W/H menus write the right values with history pushed before the change, that an override's reset control clears it, and that fields an instance may not override stay disabled.
+
+```bash
+npm run proof:inspector-rows
+```
+
+Live check: select a section, then a text node, in light and dark. Every field shows its glyph; switching W to Hug or Fill and back to Fixed keeps the measured size; on a mobile artboard the accent glyph on an overridden field resets it.
+
 ## Canvas interaction fixes
 
 Structural edits (paste, insert, duplicate, delete, group, reorder, reparent, align, distribute, instances) sync only to an artboard's responsive counterparts (`responsiveSyncArtboardIds` in `lib/canvas/canvas-reducer.ts`). A site group with a repeated breakpoint or any `screenRole`/`screenPurpose` is an app screen set, and edits stay on the screen they were made on. A counterpart is skipped when the paste anchor is missing there, or when a grouped selection is not valid there (not absolute, not direct children of one parent, no measurable bounds). Multi-select Cmd+[ / Cmd+] plans its moves with `planMultiSelectReorder` and pushes no history when nothing would move, including on canvas frame items. The proof also covers the persist hash (U-01), empty-canvas persistence (B-08), single undo for batched reorder and duplicate (U-06), IME-safe text editing (U-08) and Restyle (B-18).

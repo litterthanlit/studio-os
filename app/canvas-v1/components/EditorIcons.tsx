@@ -193,7 +193,7 @@ export function IconCursorArrow({ size = 14, strokeWidth = 1.1, className }: Edi
 export function IconHandPalm({ size = 14, strokeWidth = 1.1, className }: EditorIconProps) {
   return (
     <svg {...createSvgProps(size, strokeWidth, className)}>
-      <path d="M4.5 8.5V4a1 1 0 0 1 2 0V7V2.5a1 1 0 0 1 2 0V7V3a1 1 0 0 1 2 0V7V4.5a1 1 0 0 1 2 0V9a3.5 3.5 0 0 1-3.5 3.5H8a3.5 3.5 0 0 1-2.8-1.4L1.8 7.6a1 1 0 0 1 1.6-1.2L4.5 8.5" />
+      <path d="M3.75 8.25L4.5 6.5V4a1 1 0 0 1 2 0V7V2.5a1 1 0 0 1 2 0V7V3a1 1 0 0 1 2 0V7V4.5a1 1 0 0 1 2 0V9a3.5 3.5 0 0 1-3.5 3.5H8a3.5 3.5 0 0 1-2.8-1.4L1.7 7.6a1 1 0 0 1 1.5-1.3Z" />
     </svg>
   );
 }

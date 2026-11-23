@@ -40,7 +40,7 @@ Organize every call around returned records. Treat extra fields as opaque; do no
 4. **Author or patch on the canvas.**
    - To create an IR v7 screen directly, use `submit_design` (when available).
    - For small edits, read the target with `get_node` and update only returned fields with `patch_node`.
-   - For batched canvas mutations (`move_item`, `select_on_canvas`, `delete_item`, `patch_node`), use `write_canvas`.
+   - For batched canvas mutations (`move_item`, `set_selection`, `delete_item`, `patch_node`), use `write_canvas`.
    - For server-side generation (`generate_screen`, `generate_screen_set`), poll `get_run` with the returned `runId` until `status` is `complete`, `partial`, or `failed`. Never re-issue a running job.
 5. **Verify visually and against taste.**
    - Call `get_render` after writes to inspect the rendered artboard.

@@ -199,7 +199,7 @@ function testMcpSnippets() {
   assert.equal(buildClaudeCodeOAuthAddCommand(url), `claude mcp add --transport http --scope user studio-os '${url}'`);
   assert.equal(
     CLAUDE_CODE_PLUGIN_INSTALL,
-    "/plugin marketplace add litterthanlit/studio-os\n/plugin install studio-os@studio-os",
+    "claude plugin marketplace add litterthanlit/studio-os && claude plugin install studio-os@studio-os",
   );
   const codex = buildCodexMcpConfig(url);
   assert.ok(codex.includes(`bearer_token_env_var = "${STUDIO_OS_API_TOKEN_ENV}"`));

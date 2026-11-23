@@ -53,6 +53,11 @@ function testMcpConfig() {
   assert.equal(server.type, "http", "server type is http");
   assert.match(String(server.url), /\/api\/mcp$/, "server url ends in /api/mcp");
   assert.ok(!("headers" in server), "server has no headers key");
+  assert.deepEqual(Object.keys(server).sort(), ["type", "url"], "server has only type and url (no headersHelper, oauth or env)");
+  assert.ok(!readFileSync(path.join(PLUGIN_DIR, ".mcp.json"), "utf8").includes("${"), ".mcp.json has no ${} substitutions");
+  const manifest = readJson(path.join(PLUGIN_DIR, ".claude-plugin/plugin.json"));
+  assert.ok(!("mcpServers" in manifest), "plugin.json declares no mcpServers");
+  assert.ok(!("hooks" in manifest), "plugin.json declares no hooks");
   console.log("[proof] mcp: one http server at /api/mcp with no headers");
 }
 

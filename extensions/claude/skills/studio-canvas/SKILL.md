@@ -42,11 +42,11 @@ Organize every call around returned records. Treat extra fields as opaque; do no
 3. **Author or patch on the canvas.**
    - To create an IR v7 screen directly, use `submit_design`.
    - For small edits, read the target with `get_node` and update only returned fields with `patch_node`.
-   - For batched canvas mutations (`move_item`, `select_on_canvas`, `delete_item`, `patch_node`), use `write_canvas`.
+   - For batched canvas mutations (`move_item`, `set_selection`, `delete_item`, `patch_node`), use `write_canvas`.
    - For server-side generation (`generate_screen`, `generate_screen_set`), poll `get_run` with the returned `runId` until `status` is `complete`, `partial`, or `failed`. Never re-issue a running job.
 4. **Verify visually and against taste.**
    - Call `get_render` after writes to inspect the rendered artboard.
-   - Call `check_taste` (use `targetsOnly: true` before designing if helpful, then check the artboard and re-check with `previousIssueIds` until `verdict` is `on-taste`).
+   - Call `check_taste` (use `targetsOnly: true` before designing if helpful, then check the artboard and re-check with `previousIssueIds` until `verdict` is `on-taste`; stop after two rounds and report what is left).
 5. **Pull designer edits into code.**
    - Before changing code after the designer edited the canvas, call `get_canvas_changes` with your saved `revision`.
    - Call `get_screen_design` to fetch structured screen specs or React + Tailwind TSX.

@@ -150,6 +150,11 @@ function testPluginIsNotArchitectureSource() {
     pluginReadme.includes("live") || pluginReadme.includes("MCP"),
     "plugin README should still describe the live MCP"
   );
+  const claudeReadme = readRepoFile("extensions/claude/README.md");
+  assert.ok(
+    claudeReadme.includes("Do not start here") && claudeReadme.includes("SESSION.md"),
+    "Claude plugin README must say not to start here and point to SESSION.md"
+  );
 
   const skill = readRepoFile("extensions/cursor/skills/studio-canvas/SKILL.md");
   assert.ok(

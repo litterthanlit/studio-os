@@ -6,12 +6,22 @@ Connects Claude Code to your Studio OS canvas and adds the `studio-canvas` skill
 
 ## Install
 
+In your terminal:
+
+```
+claude plugin marketplace add litterthanlit/studio-os && claude plugin install studio-os@studio-os
+```
+
+Or inside Claude Code:
+
 ```
 /plugin marketplace add litterthanlit/studio-os
 /plugin install studio-os@studio-os
 ```
 
-The repository must be readable by you. To try a local checkout, run `/plugin marketplace add /path/to/studio-os` instead.
+The repository must be readable by you. To try a local checkout, use its path instead of `litterthanlit/studio-os`.
+
+If you already ran `claude mcp add ... studio-os`, Claude Code uses that entry. Run `claude mcp remove studio-os` to use the plugin's.
 
 ## Sign in
 

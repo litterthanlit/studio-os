@@ -5,8 +5,9 @@ argument-hint: "[revision]"
 
 Pull the designer's canvas edits into this codebase.
 
-1. Find the revision to compare from. Use `$ARGUMENTS` if it is a number. Otherwise use the last `revision` returned by `get_canvas`, `get_screen_design` or `get_canvas_changes` earlier in this conversation. If there is none, call `get_canvas` to show the current revision, say there is nothing earlier to compare, and ask which revision to start from. Do not guess a revision.
+1. Find the revision to compare from. Use `$ARGUMENTS` if it is a number. Otherwise use the last `revision` returned by `get_canvas`, `get_screen_design` or `get_canvas_changes` earlier in this conversation. If there is none, take a baseline now: find the artboard with `get_canvas`, then call `get_screen_design` with `format: "tsx"` and `nodeIds: true` and keep its `revision`. Tell the designer that this is the baseline, that nothing has changed since it, and to run this command again after the next canvas edit. Stop there.
 2. Call `get_canvas_changes` with that `sinceRevision`.
 3. For each change, find the matching element in this repo. Match by the node id in square brackets (`data-node-id`) when the code was exported with `get_screen_design` and `nodeIds: true`; otherwise match by the item name and node name path.
 4. Make the same CSS-level change in the code. If you cannot find the element, list it and do not edit anything for it.
-5. Keep the new `revision` from the result and report what you changed and what you skipped.
+5. If the result has `exact: false`, the comparison started from an older stored state and may list changes you already have; say so and check each against the code. If `changes` is null, there is no usable comparison; take a new baseline as in step 1.
+6. Keep the new `revision` from the result and report what you changed and what you skipped.

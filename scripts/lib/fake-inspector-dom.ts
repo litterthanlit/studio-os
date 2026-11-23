@@ -171,7 +171,8 @@ class FakeElement extends FakeNode {
   }
   /** Popovers look for `.editor-shell` (none here, so they portal to body); the keyboard scope for the inspector root. */
   closest(selector: string): FakeElement | null {
-    for (let n: FakeNode | null = this; n; n = n.parentNode) {
+    if (this.matches(selector)) return this;
+    for (let n = this.parentNode; n; n = n.parentNode) {
       if (n instanceof FakeElement && n.matches(selector)) return n;
     }
     return null;

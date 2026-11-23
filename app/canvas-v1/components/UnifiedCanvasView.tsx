@@ -38,7 +38,6 @@ import { InspectorPanelV3 } from "./InspectorPanelV3";
 import type { InspectorTabId } from "./inspector/InspectorTabs";
 import { EditorLeftPanel, type EditorLeftTabId } from "./EditorLeftPanel";
 import { EditorTransportBar } from "./EditorTransportBar";
-import { EditorSynthesisStrip } from "./EditorSynthesisStrip";
 import { PromptComposerV2 } from "./PromptComposerV2";
 import { useEditorTheme } from "../hooks/useEditorTheme";
 import { EditorContextStrip } from "./EditorContextStrip";
@@ -1228,19 +1227,24 @@ export function UnifiedCanvasView({
       >
         {moodboardBounds && (
           <div
-            className="pointer-events-none absolute select-none rounded-[6px] border border-[var(--border-subtle)] bg-[var(--card-bg)]/55"
+            className="pointer-events-none absolute select-none rounded-[6px] border border-dashed"
             style={{
               left: moodboardBounds.x,
               top: moodboardBounds.y,
               width: moodboardBounds.width,
               height: moodboardBounds.height,
               zIndex: 0,
+              backgroundColor: "var(--moodboard-bg)",
+              borderColor: "var(--moodboard-border)",
             }}
             aria-hidden
           >
-            <div className="flex h-[36px] items-center border-b border-[var(--border-subtle)] px-3">
-              <span className="font-mono text-[10px] uppercase tracking-[1px] text-[var(--section-label)]">
+            <div className="flex h-[34px] items-center justify-between px-3">
+              <span className="font-mono text-[9.5px] uppercase tracking-[0.12em] text-[var(--text-muted)]">
                 Moodboard
+              </span>
+              <span className="font-mono text-[9.5px] tabular-nums text-[var(--text-muted)]">
+                {items.filter((i) => i.kind === "reference").length}
               </span>
             </div>
           </div>
@@ -1445,19 +1449,20 @@ export function UnifiedCanvasView({
         aria-label="Direction & Taste Prompt"
         aria-hidden={!promptDrawerOpen}
         className={cn(
-          "absolute bottom-[60px] left-1/2 z-30 flex max-h-[min(68vh,560px)] w-[min(460px,calc(100%-24px))] -translate-x-1/2 flex-col overflow-hidden rounded-[6px] border border-[var(--border-subtle)] bg-[var(--card-bg)] shadow-sm",
+          "absolute bottom-[58px] left-1/2 z-30 flex max-h-[min(68vh,560px)] w-[500px] max-w-[calc(100%-24px)] -translate-x-1/2 flex-col overflow-hidden rounded-[6px] border border-[var(--border-control)] bg-[var(--topbar-bg)]",
           !promptDrawerOpen && "hidden"
         )}
+        style={{ boxShadow: "var(--float-shadow)" }}
       >
-        <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--topbar-bg)] px-3">
+        <div className="flex h-8 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--inspector-surface)] px-2.5">
           <div className="flex items-center gap-2">
-            <Sparkles size={13} strokeWidth={1.5} className="text-[var(--accent)]" />
-            <span className="font-mono text-[10px] uppercase tracking-[1px] text-[var(--section-label)]">
+            <Sparkles size={12.5} strokeWidth={1.6} className="text-[var(--accent-text)]" />
+            <span className="font-mono text-[9.5px] uppercase tracking-[0.1em] text-[var(--text-muted)]">
               Direction
             </span>
           </div>
           <div className="flex items-center gap-1.5">
-            <kbd className="rounded-[2px] border border-[var(--border-subtle)] bg-[var(--surface)] px-1 font-mono text-[9px] text-[var(--text-muted)]">
+            <kbd className="rounded-[3px] bg-[var(--inspector-control-bg)] px-1.5 py-0.5 font-mono text-[9.5px] text-[var(--text-muted)]">
               Esc
             </kbd>
             <button
@@ -1465,16 +1470,12 @@ export function UnifiedCanvasView({
               onClick={() => setPromptDrawerOpen(false)}
               title="Close Direction (Esc)"
               aria-label="Close Direction"
-              className="flex size-6 cursor-pointer items-center justify-center rounded-[4px] text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D1E4FC]/40"
+              className="flex size-[22px] cursor-pointer items-center justify-center rounded-[4px] text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50"
             >
-              <X size={14} strokeWidth={1.5} />
+              <X size={13} strokeWidth={1.6} />
             </button>
           </div>
         </div>
-        <EditorSynthesisStrip
-          projectId={projectId}
-          onRefineWithTaste={focusPromptWithPrefill}
-        />
         <div className="min-h-0 flex-1 overflow-y-auto">
           <PromptComposerV2
             textareaRef={promptTextareaRef}
@@ -1482,6 +1483,7 @@ export function UnifiedCanvasView({
             projectId={projectId}
             varySignal={promptVarySignal}
             retryRef={promptRetryRef}
+            compactFloating
           />
         </div>
       </div>

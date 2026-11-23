@@ -7,7 +7,6 @@
 import * as React from "react";
 import { AnimatePresence } from "framer-motion";
 import {
-  ArrowRight,
   BarChart3,
   Code,
   Frame,
@@ -23,6 +22,7 @@ import {
 import { useCanvas } from "@/lib/canvas/canvas-context";
 import { findNodeById, BREAKPOINT_WIDTHS, isDesignNodeTree } from "@/lib/canvas/compose";
 import type { DesignSystemTokens } from "@/lib/canvas/generate-system";
+import type { TasteProfile } from "@/types/taste-profile";
 import { findDesignNodeById } from "@/lib/canvas/design-node";
 import type { DesignNode } from "@/lib/canvas/design-node";
 import { DesignNodeInspector } from "./inspector/DesignNodeInspector";
@@ -56,7 +56,9 @@ import type { PageNode } from "@/lib/canvas/compose";
 // ─── Shared classes ──────────────────────────────────────────────────────────
 
 const ghostBtnCls =
-  "cursor-pointer border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] rounded-[4px] px-2.5 py-1.5 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--inspector-surface-hover)] hover:text-[var(--text-primary)] transition-colors";
+  "h-7 inline-flex items-center justify-center cursor-pointer border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] rounded-[4px] px-2 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--inspector-surface-hover)] hover:text-[var(--text-primary)] transition-colors";
+
+const DEFAULT_OVERVIEW_SWATCHES = ["#141416", "#FAFAF8", "#233348", "#4B57DB"];
 
 type SummaryIcon = React.ComponentType<{
   size?: number;
@@ -95,7 +97,6 @@ function getSelectionSummaryIcon(kind?: string): SummaryIcon {
 }
 
 type InspectorSelectionSummaryProps = {
-  sectionTitle: string;
   title: string;
   meta: string;
   icon: SummaryIcon;
@@ -104,7 +105,6 @@ type InspectorSelectionSummaryProps = {
 };
 
 function InspectorSelectionSummary({
-  sectionTitle,
   title,
   meta,
   icon: Icon,
@@ -112,21 +112,16 @@ function InspectorSelectionSummary({
   onRefineWithTaste,
 }: InspectorSelectionSummaryProps) {
   return (
-    <div className="shrink-0 border-b border-[var(--inspector-border)] bg-[var(--inspector-bg)] px-3 py-2.5">
-      <div className="flex items-center gap-2">
-        <div className="flex size-6 shrink-0 items-center justify-center rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] text-[var(--accent)]">
-          <Icon size={13} strokeWidth={1.5} />
+    <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--inspector-border)] bg-[var(--inspector-bg)] px-3 py-2.5">
+      <div className="flex min-w-0 items-center gap-2">
+        <div className="flex size-6 shrink-0 items-center justify-center rounded-[4px] bg-[var(--accent-subtle)] text-[var(--accent-text,var(--accent))]">
+          <Icon size={12.5} strokeWidth={1.7} />
         </div>
-        <div className="min-w-0 flex-1">
-          <div className="flex items-baseline justify-between gap-2">
-            <span className="truncate text-[12px] font-medium text-[var(--text-primary)]">
-              {title}
-            </span>
-            <span className="shrink-0 font-mono text-[9px] uppercase tracking-[0.08em] text-[var(--section-label)]">
-              {sectionTitle}
-            </span>
+        <div className="min-w-0">
+          <div className="truncate text-[12px] font-medium leading-tight text-[var(--text-primary)]">
+            {title}
           </div>
-          <div className="truncate text-[10px] leading-snug text-[var(--text-muted)]">
+          <div className="truncate font-mono text-[9.5px] uppercase tracking-[0.04em] text-[var(--text-muted)]">
             {meta}
           </div>
         </div>
@@ -136,13 +131,14 @@ function InspectorSelectionSummary({
         <button
           type="button"
           onClick={onRefineWithTaste}
-          className="mt-2 flex h-7 w-full cursor-pointer items-center justify-between rounded-[4px] border border-[var(--accent)]/35 bg-[var(--accent-subtle)] px-2.5 text-[11px] font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent-light)]"
+          className="flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] px-2 text-[10.5px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--inspector-surface-hover)] hover:text-[var(--text-primary)]"
         >
-          <span className="flex items-center gap-1.5">
-            <Sparkles size={13} strokeWidth={1.5} />
-            Refine with taste
-          </span>
-          <ArrowRight size={13} strokeWidth={1.5} />
+          <Sparkles
+            size={10.5}
+            strokeWidth={1.7}
+            className="text-[var(--accent-text,var(--accent))]"
+          />
+          Refine
         </button>
       )}
     </div>
@@ -198,83 +194,130 @@ function dedupeDocumentColors(colors: string[]): string[] {
   return [...uniqueColors.values()];
 }
 
+function deriveOverviewSwatches(
+  tasteProfile: TasteProfile | null | undefined,
+  documentColors: string[]
+): string[] {
+  const candidates: string[] = [];
+
+  if (tasteProfile?.userOverrides?.palette?.length) {
+    candidates.push(...tasteProfile.userOverrides.palette);
+  }
+  const suggested = tasteProfile?.colorBehavior?.suggestedColors;
+  if (suggested) {
+    if (suggested.text) candidates.push(suggested.text);
+    if (suggested.background) candidates.push(suggested.background);
+    if (suggested.surface) candidates.push(suggested.surface);
+    if (suggested.accent) candidates.push(suggested.accent);
+    if (suggested.secondary) candidates.push(suggested.secondary);
+  }
+  if (documentColors.length > 0) {
+    candidates.push(...documentColors);
+  }
+
+  const deduped = dedupeDocumentColors(candidates);
+  const result = deduped.slice(0, 4);
+  for (const fallback of DEFAULT_OVERVIEW_SWATCHES) {
+    if (result.length >= 4) break;
+    if (!result.includes(fallback)) result.push(fallback);
+  }
+  return result.slice(0, 4);
+}
+
 
 // ─── Inspector Sub-panels ────────────────────────────────────────────────────
 
-function EmptySelection({ projectId }: { projectId?: string }) {
+function EmptySelection({
+  projectId,
+  tasteProfile,
+  documentColors,
+}: {
+  projectId?: string;
+  tasteProfile?: TasteProfile | null;
+  documentColors: string[];
+}) {
   const { state, dispatch } = useCanvas();
   const [projectName, setProjectName] = React.useState("Untitled");
   const refCount = state.items.filter((i) => i.kind === "reference").length;
   const artboardCount = state.items.filter((i) => i.kind === "artboard").length;
-  const noteCount = state.items.filter((i) => i.kind === "note").length;
-  const codeCount = state.items.filter((i) => i.kind === "code").length;
-  const zoom = Math.round(state.viewport.zoom * 100);
 
   React.useEffect(() => {
     setProjectName(projectId ? (getProjectById(projectId)?.name ?? "Untitled") : "Untitled");
   }, [projectId]);
 
+  const paletteSwatches = React.useMemo(
+    () => deriveOverviewSwatches(tasteProfile, documentColors),
+    [tasteProfile, documentColors]
+  );
+
   return (
-    <div className="px-3 py-3">
-      <div className="space-y-3">
-        <div>
-          <InspectorLabel>Project</InspectorLabel>
-          <div className="text-[12px] text-[var(--text-primary)]">{projectName}</div>
+    <div className="space-y-3.5 p-3">
+      <div>
+        <div className="mb-1.5 font-mono text-[9.5px] uppercase tracking-[0.1em] text-[var(--text-muted)]">
+          Canvas
         </div>
-
-        <div>
-          <InspectorLabel>Items</InspectorLabel>
-          <div className="text-pretty text-[11px] leading-snug text-[var(--text-secondary)]">
-            {refCount} reference{refCount !== 1 ? "s" : ""} · {artboardCount} artboard{artboardCount !== 1 ? "s" : ""} · {noteCount} note{noteCount !== 1 ? "s" : ""} · {codeCount} code
+        <div className="space-y-1.5 rounded-[4px] border border-[var(--inspector-border)] bg-[var(--inspector-control-bg)] p-2.5">
+          <div className="flex items-center justify-between gap-2 text-[11.5px]">
+            <span className="truncate font-medium text-[var(--text-primary)]">
+              {projectName}
+            </span>
+            <span className="shrink-0 font-mono tabular-nums text-[10px] text-[var(--text-muted)]">
+              {artboardCount} {artboardCount === 1 ? "screen" : "screens"} · {refCount}{" "}
+              {refCount === 1 ? "ref" : "refs"}
+            </span>
+          </div>
+          <div className="flex items-center gap-1 pt-1">
+            {paletteSwatches.map((swatch, idx) => (
+              <span
+                key={`${swatch}-${idx}`}
+                title={swatch}
+                className="h-3 flex-1 rounded-[2px] border border-[var(--inspector-border)]"
+                style={{ backgroundColor: swatch }}
+              />
+            ))}
           </div>
         </div>
+      </div>
 
-        <div>
-          <InspectorLabel>Zoom</InspectorLabel>
-          <div className="flex flex-wrap items-center gap-2">
-            <InspectorNumberInput
-              value={zoom}
-              onChange={(e) => {
-                const pct = Number((e.target as HTMLInputElement).value);
-                if (pct > 0) {
-                  dispatch({
-                    type: "SET_VIEWPORT",
-                    pan: state.viewport.pan,
-                    zoom: pct / 100,
-                  });
-                }
-              }}
-              className="w-[64px]"
-            />
-            <button
-              type="button"
-              className={ghostBtnCls}
-              onClick={() => {
-                dispatch({
-                  type: "SET_VIEWPORT",
-                  pan: { x: 0, y: 0 },
-                  zoom: 0.42,
-                });
-              }}
-            >
-              Fit to View
-            </button>
-          </div>
+      <div>
+        <div className="mb-1.5 font-mono text-[9.5px] uppercase tracking-[0.1em] text-[var(--text-muted)]">
+          Taste Profile
         </div>
+        {tasteProfile?.summary ? (
+          <p className="text-[11px] leading-[1.5] text-[var(--text-secondary)]">
+            {tasteProfile.summary}
+          </p>
+        ) : (
+          <p className="text-[11px] leading-[1.5] text-[var(--text-muted)]">
+            Drop references onto the canvas to compile a taste profile, or connect an agent in the Agent tab.
+          </p>
+        )}
+      </div>
 
-        <div>
-          <InspectorLabel>Code</InspectorLabel>
-          <button
-            type="button"
-            className={ghostBtnCls + " w-full"}
-            onClick={() => {
-              dispatch({ type: "PUSH_HISTORY", description: "Add code" });
-              dispatch({ type: "ADD_CODE" });
-            }}
-          >
-            Add code
-          </button>
-        </div>
+      <div className="grid grid-cols-2 gap-1.5 pt-0.5">
+        <button
+          type="button"
+          className={ghostBtnCls}
+          onClick={() => {
+            dispatch({
+              type: "SET_VIEWPORT",
+              pan: { x: 0, y: 0 },
+              zoom: 0.42,
+            });
+          }}
+        >
+          Fit view
+        </button>
+        <button
+          type="button"
+          className={ghostBtnCls}
+          onClick={() => {
+            dispatch({ type: "PUSH_HISTORY", description: "Add code" });
+            dispatch({ type: "ADD_CODE" });
+          }}
+        >
+          + Add code
+        </button>
       </div>
     </div>
   );
@@ -575,9 +618,7 @@ export function InspectorPanelV3({
   const { state, dispatch } = useCanvas();
   const { selection, items, prompt } = state;
   const [projectTokens, setProjectTokens] = React.useState<DesignSystemTokens | null>(null);
-  const [projectTasteProfile, setProjectTasteProfile] = React.useState<
-    import("@/types/taste-profile").TasteProfile | null
-  >(null);
+  const [projectTasteProfile, setProjectTasteProfile] = React.useState<TasteProfile | null>(null);
 
   React.useEffect(() => {
     if (!projectId) {
@@ -698,9 +739,8 @@ export function InspectorPanelV3({
   const selectionSummary = React.useMemo(() => {
     if (selectedDesignNodes.length > 1) {
       return {
-        sectionTitle: "Multi",
-        title: `${selectedDesignNodes.length} nodes selected`,
-        meta: activeArtboard ? `${activeArtboard.name} · ${artboardBreakpoint}` : "Multi-edit",
+        title: `${selectedDesignNodes.length} layers`,
+        meta: activeArtboard ? `MULTI · ${artboardBreakpoint.toUpperCase()}` : "MULTI-EDIT",
         icon: getSelectionSummaryIcon(selectedDesignNodes[0]?.type),
         canRefine: true,
       };
@@ -708,15 +748,10 @@ export function InspectorPanelV3({
 
     if (selectedDesignNodes.length === 1) {
       const node = selectedDesignNodes[0];
-      const nodeTitle = node.name || node.type;
-      const context =
-        activeArtboard && activeArtboard.name !== nodeTitle
-          ? `${activeArtboard.name} · editable layer`
-          : "editable layer";
+      const nodeTitle = node.name || formatNodeType(node.type);
       return {
-        sectionTitle: formatNodeType(node.type),
         title: nodeTitle,
-        meta: context,
+        meta: `${formatNodeType(node.type).toUpperCase()} · ${artboardBreakpoint.toUpperCase()}`,
         icon: getSelectionSummaryIcon(node.type),
         canRefine: true,
       };
@@ -724,47 +759,41 @@ export function InspectorPanelV3({
 
     if (selectedNode) {
       const nodeTitle = selectedNode.name || formatNodeType(selectedNode.type);
-      const context =
-        activeArtboard && activeArtboard.name !== nodeTitle
-          ? `${activeArtboard.name} · ${artboardBreakpoint}`
-          : artboardBreakpoint;
       return {
-        sectionTitle: formatNodeType(selectedNode.type),
         title: nodeTitle,
-        meta: activeArtboard ? context : "Page node",
+        meta: `${formatNodeType(selectedNode.type).toUpperCase()} · ${artboardBreakpoint.toUpperCase()}`,
         icon: getSelectionSummaryIcon(selectedNode.type),
         canRefine: true,
       };
     }
 
     if (singleSelected) {
-      const sectionTitle = formatNodeType(singleSelected.kind);
+      const kindLabel = formatNodeType(singleSelected.kind).toUpperCase();
       return {
-        sectionTitle,
-        title: "name" in singleSelected && singleSelected.name ? singleSelected.name : formatNodeType(singleSelected.kind),
-        meta: `${Math.round(singleSelected.width)} × ${Math.round(singleSelected.height)}`,
+        title:
+          "name" in singleSelected && singleSelected.name
+            ? singleSelected.name
+            : formatNodeType(singleSelected.kind),
+        meta: `${kindLabel} · ${Math.round(singleSelected.width)} × ${Math.round(singleSelected.height)}`,
         icon: getSelectionSummaryIcon(singleSelected.kind),
-        canRefine: singleSelected.kind === "artboard" || singleSelected.kind === "frame" || singleSelected.kind === "text",
+        canRefine:
+          singleSelected.kind === "artboard" ||
+          singleSelected.kind === "frame" ||
+          singleSelected.kind === "text",
       };
     }
 
-    return {
-      sectionTitle: "Canvas",
-      title: "No selection",
-      meta: "Select a layer or item to inspect",
-      icon: getSelectionSummaryIcon(),
-      canRefine: false,
-    };
+    return null;
   }, [activeArtboard, artboardBreakpoint, selectedDesignNodes, selectedNode, singleSelected]);
 
   const handleRefineWithTaste = React.useCallback(() => {
-    const target = selectionSummary.title === "No selection" ? "the current canvas" : selectionSummary.title;
+    const target = selectionSummary?.title ?? "the current canvas";
     dispatch({
       type: "SET_PROMPT",
       value: `Refine ${target} with the active taste profile. Preserve the intent, tighten hierarchy, improve spacing, and make the result feel more Studio OS: precise, editorial, and production-ready.`,
     });
     onOpenGenerate?.();
-  }, [dispatch, onOpenGenerate, selectionSummary.title]);
+  }, [dispatch, onOpenGenerate, selectionSummary?.title]);
 
   const handleOpenExportTab = React.useCallback(() => {
     handleTabChange("export");
@@ -800,7 +829,13 @@ export function InspectorPanelV3({
       <ArtboardInspector item={singleSelected} onOpenExport={handleOpenExportTab} />
     );
   } else {
-    inspectorContent = <EmptySelection projectId={projectId} />;
+    inspectorContent = (
+      <EmptySelection
+        projectId={projectId}
+        tasteProfile={projectTasteProfile}
+        documentColors={documentColors}
+      />
+    );
   }
 
   // ── Scroll-to on node selection & Share scroll ───────────────────────
@@ -847,7 +882,7 @@ export function InspectorPanelV3({
   return (
     <aside
       ref={containerRef}
-      className="editor-inspector relative z-20 flex h-full min-h-0 w-[272px] min-w-[272px] max-w-[272px] shrink-0 flex-col border-l border-[var(--inspector-border)] bg-[var(--inspector-bg)]"
+      className="editor-inspector relative z-20 flex h-full min-h-0 w-[264px] min-w-[264px] max-w-[264px] shrink-0 flex-col border-l border-[var(--inspector-border)] bg-[var(--inspector-bg)]"
     >
       {/* 3-tab bar: Design | Agent | Export */}
       <InspectorTabs
@@ -856,9 +891,8 @@ export function InspectorPanelV3({
         agentActive={agentActive}
       />
 
-      {activeTab === "design" && (
+      {activeTab === "design" && selectionSummary && (
         <InspectorSelectionSummary
-          sectionTitle={selectionSummary.sectionTitle}
           title={selectionSummary.title}
           meta={selectionSummary.meta}
           icon={selectionSummary.icon}

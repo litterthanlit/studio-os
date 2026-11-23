@@ -25,7 +25,6 @@ import {
   formatJsonSnippet,
 } from "@/lib/agent/mcp-config-snippets";
 import { InspectorSection } from "./inspector/InspectorField";
-import { StudioButton } from "@/components/ui/studio-button";
 
 type AgentConnectPanelProps = {
   projectId?: string;
@@ -36,6 +35,7 @@ type AgentClientTab = "gemini" | "antigravity" | "cursor" | "claude" | "codex";
 type ClientMeta = {
   id: AgentClientTab;
   tabLabel: string;
+  tabTitle?: string;
   tokenName: string;
   connectLabel: string;
   signInLabel: string;
@@ -46,6 +46,7 @@ const AGENT_CLIENTS: ClientMeta[] = [
   {
     id: "gemini",
     tabLabel: "Gemini",
+    tabTitle: "Gemini CLI",
     tokenName: "Gemini CLI",
     connectLabel: "Connect Gemini CLI",
     signInLabel: "Sign in to connect Gemini CLI",
@@ -53,7 +54,8 @@ const AGENT_CLIENTS: ClientMeta[] = [
   },
   {
     id: "antigravity",
-    tabLabel: "Antigravity",
+    tabLabel: "AG",
+    tabTitle: "Antigravity",
     tokenName: "Antigravity",
     connectLabel: "Connect Antigravity",
     signInLabel: "Sign in to connect Antigravity",
@@ -62,6 +64,7 @@ const AGENT_CLIENTS: ClientMeta[] = [
   {
     id: "cursor",
     tabLabel: "Cursor",
+    tabTitle: "Cursor",
     tokenName: CURSOR_CONNECT_TOKEN_NAME,
     connectLabel: "Connect Cursor",
     signInLabel: "Sign in to connect Cursor",
@@ -70,6 +73,7 @@ const AGENT_CLIENTS: ClientMeta[] = [
   {
     id: "claude",
     tabLabel: "Claude",
+    tabTitle: "Claude Code",
     tokenName: "Claude Code",
     connectLabel: "Connect Claude Code",
     signInLabel: "Sign in to connect Claude Code",
@@ -78,6 +82,7 @@ const AGENT_CLIENTS: ClientMeta[] = [
   {
     id: "codex",
     tabLabel: "Codex",
+    tabTitle: "Codex",
     tokenName: "Codex",
     connectLabel: "Connect Codex",
     signInLabel: "Sign in to connect Codex",
@@ -101,24 +106,23 @@ function CopyRow({
   return (
     <div className="mt-2">
       <div className="mb-1 flex items-center justify-between gap-2">
-        <div className="text-[10px] uppercase tracking-[1px] text-[var(--text-secondary)]">
+        <div className="truncate font-mono text-[9.5px] uppercase tracking-[0.06em] text-[var(--text-muted)]">
           {label}
         </div>
-        <StudioButton
+        <button
           type="button"
-          variant="secondary"
-          className="h-6 shrink-0 px-2 text-[10px]"
+          className="h-5 shrink-0 cursor-pointer rounded-[3px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] px-1.5 text-[10px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--inspector-surface-hover)] hover:text-[var(--text-primary)] disabled:pointer-events-none disabled:opacity-40"
           onClick={onCopy}
           disabled={!value}
         >
           {copied ? "Copied" : "Copy"}
-        </StudioButton>
+        </button>
       </div>
       <pre
         className={
           accent
-            ? "max-h-24 overflow-auto rounded-[2px] border border-[#4B57DB] bg-[var(--inspector-control-bg)] px-2 py-1.5 font-mono text-[10px] leading-relaxed text-[var(--inspector-control-text)] whitespace-pre-wrap break-all"
-            : "max-h-28 overflow-auto rounded-[2px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] px-2 py-1.5 font-mono text-[10px] leading-relaxed text-[var(--inspector-control-text)] whitespace-pre-wrap"
+            ? "max-h-24 overflow-auto rounded-[4px] border border-[#4B57DB]/60 bg-[var(--inspector-control-bg)] p-2 font-mono text-[10px] leading-[1.5] text-[var(--text-primary)] whitespace-pre-wrap break-all"
+            : "max-h-28 overflow-auto rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] p-2 font-mono text-[10px] leading-[1.5] text-[var(--text-secondary)] whitespace-pre-wrap break-all"
         }
       >
         {value}
@@ -222,7 +226,7 @@ export function AgentConnectPanel({ projectId }: AgentConnectPanelProps) {
       <div
         role="tablist"
         aria-label="Agent client"
-        className="mb-2 flex flex-wrap gap-1 rounded-[4px] border border-[var(--inspector-border)] bg-[var(--inspector-surface)] p-1"
+        className="mb-2 grid grid-cols-5 gap-[2px] rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] p-[2px]"
       >
         {AGENT_CLIENTS.map((client) => {
           const active = client.id === activeClient.id;
@@ -232,11 +236,13 @@ export function AgentConnectPanel({ projectId }: AgentConnectPanelProps) {
               type="button"
               role="tab"
               aria-selected={active}
+              title={client.tabTitle ?? client.tokenName}
+              aria-label={client.tabTitle ?? client.tokenName}
               onClick={() => setSelectedClient(client.id)}
               className={
                 active
-                  ? "flex-1 rounded-[2px] bg-[#4B57DB] px-1.5 py-1 text-[10px] font-medium text-white transition-colors"
-                  : "flex-1 rounded-[2px] px-1.5 py-1 text-[10px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--inspector-control-bg)] hover:text-[var(--text-primary)]"
+                  ? "flex h-[22px] min-w-0 cursor-pointer items-center justify-center truncate whitespace-nowrap rounded-[3px] bg-[var(--seg-active-bg,var(--inspector-surface-hover))] px-0.5 text-[9.5px] font-medium text-[var(--text-primary)] shadow-[var(--shadow-xs)] transition-colors"
+                  : "flex h-[22px] min-w-0 cursor-pointer items-center justify-center truncate whitespace-nowrap rounded-[3px] px-0.5 text-[9.5px] font-medium text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)]"
               }
             >
               {client.tabLabel}
@@ -246,34 +252,33 @@ export function AgentConnectPanel({ projectId }: AgentConnectPanelProps) {
       </div>
 
       {!currentUser ? (
-        <p className="text-[11px] leading-relaxed text-[var(--text-secondary)]">
+        <p className="text-[11px] leading-[1.45] text-[var(--text-secondary)]">
           Sign in to mint a project-bound token and copy ready-to-paste MCP setup for {activeClient.tokenName}.
         </p>
       ) : !displayId ? (
-        <p className="text-[11px] leading-relaxed text-[var(--text-secondary)]">
+        <p className="text-[11px] leading-[1.45] text-[var(--text-secondary)]">
           This project is not synced yet — create or reopen it while signed in, then connect {activeClient.tokenName}.
         </p>
       ) : (
-        <p className="text-[11px] leading-relaxed text-[var(--text-secondary)]">
+        <p className="text-[11px] leading-[1.45] text-[var(--text-secondary)]">
           One click mints a project-bound token for{" "}
           <span className="font-medium text-[var(--text-primary)]">{activeClient.tokenName}</span>{" "}
           and generates config for{" "}
-          <code className="font-mono text-[10px]">{activeClient.configPath}</code>.
+          <code className="font-mono text-[10px] text-[var(--text-primary)]">{activeClient.configPath}</code>.
         </p>
       )}
 
       {!currentUser ? (
         <a
           href={loginHref}
-          className="mt-2 inline-flex rounded-[4px] bg-[#4B57DB] px-3 py-1.5 text-[11px] font-medium text-white hover:bg-[#3D49C7]"
+          className="mt-2 inline-flex h-7 w-full items-center justify-center rounded-[4px] bg-[#4B57DB] px-2.5 text-[11px] font-medium text-white transition-colors hover:bg-[#3D49C7]"
         >
           {activeClient.signInLabel}
         </a>
       ) : (
-        <StudioButton
+        <button
           type="button"
-          variant="primary"
-          className="mt-2 h-8 w-full px-3 text-[12px]"
+          className="mt-2 inline-flex h-7 w-full cursor-pointer items-center justify-center rounded-[4px] bg-[#4B57DB] px-2.5 text-[11px] font-medium text-white transition-colors hover:bg-[#3D49C7] disabled:pointer-events-none disabled:opacity-50"
           onClick={() => void handleConnect()}
           disabled={!canConnect || busy}
         >
@@ -282,10 +287,10 @@ export function AgentConnectPanel({ projectId }: AgentConnectPanelProps) {
             : plaintext
               ? "Generate another token"
               : activeClient.connectLabel}
-        </StudioButton>
+        </button>
       )}
 
-      {error && <p className="mt-2 text-[11px] text-red-500">{error}</p>}
+      {error && <p className="mt-2 text-[11px] text-[var(--destructive)]">{error}</p>}
 
       {plaintext && (
         <div className="mt-3">
@@ -401,7 +406,7 @@ export function AgentConnectPanel({ projectId }: AgentConnectPanelProps) {
 
       <a
         href="/settings"
-        className="mt-2 inline-flex text-[11px] text-[#4B57DB] hover:underline"
+        className="mt-2.5 inline-flex text-[10.5px] font-medium text-[var(--accent-text,var(--accent))] hover:underline"
       >
         Manage tokens in Settings
       </a>

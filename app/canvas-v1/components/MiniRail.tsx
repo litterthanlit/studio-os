@@ -3,7 +3,7 @@
 import * as React from "react";
 import Link from "next/link";
 import {
-  Layers,
+  PanelLeft,
   PanelRight,
   Sun,
   Moon,
@@ -97,10 +97,10 @@ function RailButton({
       aria-label={title}
       aria-pressed={active}
       className={cn(
-        "flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-[4px] border-none transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D1E4FC]/40",
+        "flex size-[26px] shrink-0 cursor-pointer items-center justify-center rounded-[4px] border-none transition-colors duration-120 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50",
         active
-          ? "bg-[var(--accent-subtle)] text-[var(--accent)]"
-          : "bg-transparent text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]",
+          ? "bg-[var(--accent-subtle)] text-[var(--accent-text)]"
+          : "bg-transparent text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]",
         className
       )}
     >
@@ -145,21 +145,26 @@ export function MiniRail({
 
   return (
     <header className="z-30 flex h-10 w-full min-w-0 max-w-full shrink-0 flex-row items-center justify-between gap-2 overflow-hidden border-b border-[var(--border-subtle)] bg-[var(--topbar-bg)] px-2.5">
-      {/* Left: mark, project name, panel toggles, insert */}
-      <div className="flex min-w-0 flex-1 flex-row items-center gap-1">
+      {/* Left: mark, / divider, project name, rail toggles, insert */}
+      <div className="flex min-w-0 flex-1 flex-row items-center gap-1.5">
         <Link
           href="/home"
           title="Back to projects"
           aria-label="Studio OS Home"
-          className="flex size-7 shrink-0 items-center justify-center rounded-[4px] transition-colors hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D1E4FC]/40"
+          className="flex size-7 shrink-0 items-center justify-center rounded-[4px] transition-colors hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50"
         >
           <LogoMark size={20} />
         </Link>
 
-        <div className="mx-1 h-3.5 w-px shrink-0 bg-[var(--border-subtle)]" aria-hidden="true" />
+        <span
+          className="select-none text-[11px] text-[var(--border-secondary)]"
+          aria-hidden="true"
+        >
+          /
+        </span>
 
         <span
-          className="max-w-[160px] truncate text-[12px] font-medium text-[var(--text-primary)]"
+          className="max-w-[168px] truncate px-1 text-[12px] font-medium tracking-[-0.01em] text-[var(--text-primary)]"
           title={projectName}
         >
           {projectName}
@@ -173,7 +178,7 @@ export function MiniRail({
             onClick={onToggleLayers}
             title="Toggle Layers (L)"
           >
-            <Layers size={16} strokeWidth={1.5} />
+            <PanelLeft size={14} strokeWidth={1.6} />
           </RailButton>
 
           <RailButton
@@ -181,16 +186,16 @@ export function MiniRail({
             onClick={onToggleInspector}
             title="Toggle Inspector (I)"
           >
-            <PanelRight size={16} strokeWidth={1.5} />
+            <PanelRight size={14} strokeWidth={1.6} />
           </RailButton>
 
           {onToggleComponentGallery && (
             <RailButton
               active={componentGalleryVisible}
               onClick={onToggleComponentGallery}
-              title="Insert Components"
+              title="Insert Component (+)"
             >
-              <Plus size={16} strokeWidth={1.5} />
+              <Plus size={14} strokeWidth={1.7} />
             </RailButton>
           )}
         </div>
@@ -203,19 +208,23 @@ export function MiniRail({
             type="button"
             onClick={onOpenAgentTab}
             title="Open Agent inspector"
-            className="flex h-7 max-w-[240px] cursor-pointer items-center gap-2 rounded-[4px] border border-[var(--accent)]/35 bg-[var(--accent-subtle)] px-2.5 text-[11px] font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--accent)]/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D1E4FC]/40"
+            className="flex h-[26px] max-w-[260px] cursor-pointer items-center gap-2 rounded-[4px] border border-[#4B57DB]/30 bg-[var(--accent-subtle)] px-2.5 text-[11px] font-medium text-[var(--accent-text)] transition-colors hover:border-[#4B57DB]/55 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50"
           >
-            <span className="size-1.5 shrink-0 rounded-full bg-[#4B57DB]" aria-hidden="true" />
+            <span
+              className="size-1.5 shrink-0 animate-pulse rounded-full bg-[#4B57DB]"
+              aria-hidden="true"
+            />
             <span className="truncate">{agentLabel}</span>
+            <span className="shrink-0 font-mono text-[9.5px] opacity-70">MCP</span>
           </button>
         ) : (
           <button
             type="button"
             onClick={onOpenAgentTab}
             title="Connect a coding agent via MCP"
-            className="flex h-7 cursor-pointer items-center gap-1.5 rounded-[4px] border border-[var(--border-subtle)] bg-[var(--surface)] px-2.5 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D1E4FC]/40"
+            className="flex h-[26px] cursor-pointer items-center gap-1.5 rounded-[4px] border border-[var(--border-subtle)] bg-[var(--inspector-control-bg)] px-2.5 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-control)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50"
           >
-            <Plug size={13} strokeWidth={1.5} className="shrink-0 text-[var(--text-muted)]" />
+            <Plug size={12.5} strokeWidth={1.6} className="shrink-0 text-[var(--text-muted)]" />
             <span>Connect agent</span>
           </button>
         )}
@@ -228,20 +237,18 @@ export function MiniRail({
           onClick={onResetZoom}
           title="Reset zoom to 100% (click again to fit)"
           aria-label={`Canvas zoom ${zoomPercent}. Click to reset zoom`}
-          className="flex h-7 min-w-[44px] cursor-pointer items-center justify-center rounded-[4px] px-1.5 font-mono text-[11px] tabular-nums text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D1E4FC]/40"
+          className="flex h-[26px] min-w-[44px] cursor-pointer items-center justify-center rounded-[4px] px-2 font-mono text-[11px] tabular-nums text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50"
         >
           {zoomPercent}
         </button>
-
-        <div className="mx-0.5 h-3.5 w-px shrink-0 bg-[var(--border-subtle)]" aria-hidden="true" />
 
         <button
           type="button"
           onClick={onOpenShare}
           title="Share & publish"
-          className="hidden h-7 cursor-pointer items-center gap-1.5 rounded-[4px] px-2 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D1E4FC]/40 sm:flex"
+          className="hidden h-[26px] cursor-pointer items-center gap-1.5 rounded-[4px] px-2 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50 sm:flex"
         >
-          <Share2 size={14} strokeWidth={1.5} />
+          <Share2 size={12.5} strokeWidth={1.6} />
           <span>Share</span>
         </button>
 
@@ -250,13 +257,13 @@ export function MiniRail({
           onClick={onOpenExport}
           title="Export code & tokens"
           aria-label="Export"
-          className="flex h-7 cursor-pointer items-center gap-1.5 rounded-[4px] bg-[var(--accent)] px-2.5 text-[11px] font-medium text-white transition-colors hover:bg-[var(--accent-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D1E4FC]/40"
+          className="flex h-[26px] cursor-pointer items-center gap-1.5 rounded-[4px] bg-[var(--accent)] px-2.5 text-[11px] font-medium text-white transition-colors hover:bg-[var(--accent-hover)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50"
         >
-          <Download size={14} strokeWidth={1.5} />
+          <Download size={12} strokeWidth={1.8} />
           <span className="hidden md:inline">Export</span>
         </button>
 
-        <div className="mx-0.5 h-3.5 w-px shrink-0 bg-[var(--border-subtle)]" aria-hidden="true" />
+        <div className="mx-1 h-3.5 w-px shrink-0 bg-[var(--border-subtle)]" aria-hidden="true" />
 
         {onCycleEditorTheme && (
           <RailButton
@@ -264,7 +271,7 @@ export function MiniRail({
             title={`Theme: ${editorThemePreference} (click to cycle)`}
             active={false}
           >
-            <ThemeIcon size={16} strokeWidth={1.5} />
+            <ThemeIcon size={14} strokeWidth={1.6} />
           </RailButton>
         )}
 
@@ -274,7 +281,7 @@ export function MiniRail({
             title="Keyboard shortcuts (?)"
             active={false}
           >
-            <HelpCircle size={16} strokeWidth={1.5} />
+            <HelpCircle size={14} strokeWidth={1.6} />
           </RailButton>
         )}
       </div>

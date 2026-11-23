@@ -11,7 +11,8 @@
  * - Grow/Shrink for a stack.
  * - Padding: four sides, or one field while the header link is on.
  *
- * Every write goes through the inspector's `applyImmediate` (history first, then one mutation) or
+ * Every write goes through the inspector's `applyDerived` / `applyImmediate` (history first, then one
+ * mutation, nothing when the value would not change) or
  * `updateStyle` (a typing burst that pushes history once at its start), so breakpoint overrides,
  * instance overrides and responsive sync behave as for every other field.
  *
@@ -43,6 +44,7 @@ import {
   IconFlowColumn,
   IconFlowGrid,
   IconFlowRow,
+  IconMinus,
   IconGapColumn,
   IconGapRow,
   IconPadBottom,
@@ -75,6 +77,14 @@ export type LayoutSectionProps = {
   /** Changes when the selection changes; resets the padding link. */
   selectionKey: string;
   applyImmediate: (patch: Partial<DesignNodeStyle>, description: string) => void;
+  /**
+   * Writes a patch derived from each selected node's own style at this breakpoint (keys equal to
+   * the current value are dropped; nothing is written or pushed to history when none is left).
+   * Alignment depends on each node's direction, so a multi-selection maps per node.
+   */
+  applyDerived: (make: (style: DesignNodeStyle) => Partial<DesignNodeStyle>, description: string) => void;
+  /** True on a non-desktop breakpoint, where writing undefined would not survive a save. */
+  isBreakpoint: boolean;
   updateStyle: (patch: Partial<DesignNodeStyle>) => void;
   updatePaddingPatch: (patch: Partial<Padding>) => void;
   historyFlush: () => void;
@@ -111,18 +121,24 @@ function numberOrUndefined(raw: string): number | undefined {
 
 // ── Alignment grid ──────────────────────────────────────────────────────────
 
+/**
+ * Keys the canvas keyboard handler on window would act on while focus sits on an inspector button:
+ * Tab walks the canvas selection, Backspace/Delete delete the node, Enter/Space enter it, arrows
+ * nudge it. Stopping propagation leaves the browser's own behaviour (Tab moves focus, Enter/Space
+ * click) intact.
+ */
+const CANVAS_KEYS = new Set(["Tab", "Backspace", "Delete", "Enter", " "]);
+
 function AlignmentGrid({
   style,
   disabled,
-  hasOverride,
-  onResetOverride,
   onPick,
+  onClearGridJustify,
 }: {
   style: DesignNodeStyle;
   disabled: boolean;
-  hasOverride: boolean;
-  onResetOverride: () => void;
   onPick: (cell: AlignCell) => void;
+  onClearGridJustify: () => void;
 }) {
   const display = styleToDisplay(style);
   const firstLit = display.lit.findIndex(Boolean);
@@ -131,14 +147,16 @@ function AlignmentGrid({
   const cellRefs = React.useRef<Array<HTMLButtonElement | null>>([]);
 
   function onKeyDown(e: React.KeyboardEvent<HTMLDivElement>) {
+    if (CANVAS_KEYS.has(e.key)) {
+      e.stopPropagation();
+      return;
+    }
     const delta: Record<string, [number, number]> = {
       ArrowUp: [-1, 0],
       ArrowDown: [1, 0],
       ArrowLeft: [0, -1],
       ArrowRight: [0, 1],
     };
-    // The canvas keyboard handler on window would nudge or enter the selection; keep these here.
-    if (e.key === "Enter" || e.key === " ") e.stopPropagation();
     const move = delta[e.key];
     if (!move) return;
     e.preventDefault();
@@ -151,7 +169,7 @@ function AlignmentGrid({
   }
 
   return (
-    <div className="relative">
+    <div className="flex flex-col items-start">
       <div
         role="group"
         aria-label={display.mode === "grid" ? "Align items in their cells" : "Alignment"}
@@ -198,25 +216,27 @@ function AlignmentGrid({
           );
         })}
       </div>
-      {hasOverride && !disabled && (
-        <button
-          type="button"
-          data-override-reset
-          title="Overridden — click to reset to desktop"
-          aria-label="Reset alignment override"
-          onClick={onResetOverride}
-          className="absolute -right-[5px] -top-[5px] flex h-4 w-4 cursor-pointer items-center justify-center rounded-[2px] outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-light)]"
-        >
-          <span className="h-[5px] w-[5px] rounded-full bg-[var(--accent)]" aria-hidden />
-        </button>
-      )}
       {display.note && (
-        <span
-          data-align-note
-          className="mt-1 block max-w-[84px] truncate font-mono text-[10px] text-[var(--text-muted)]"
-          title={`Stored value: ${display.note}`}
-        >
-          {display.note}
+        <span className="mt-1 flex max-w-[84px] items-center gap-1">
+          <span
+            data-align-note
+            className="min-w-0 truncate font-mono text-[10px] text-[var(--text-muted)]"
+            title={`Stored value: ${display.note}`}
+          >
+            {display.note}
+          </span>
+          {display.gridJustify && !disabled && (
+            <button
+              type="button"
+              data-clear-grid-justify
+              aria-label={`Clear track alignment (${display.gridJustify})`}
+              title="Clear track alignment: the cells cannot show it on a grid"
+              onClick={onClearGridJustify}
+              className="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-[4px] text-[var(--text-muted)] outline-none hover:bg-[var(--inspector-surface-hover)] hover:text-[var(--text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--accent-light)]"
+            >
+              <IconMinus size={12} />
+            </button>
+          )}
         </span>
       )}
     </div>
@@ -294,6 +314,8 @@ function TemplatesPopover({
 
   React.useEffect(() => {
     if (!open) return;
+    // Opening moves focus to the first thumbnail.
+    panelRef.current?.querySelector<HTMLButtonElement>("button")?.focus();
     function onPointerDown(e: MouseEvent) {
       const t = e.target as Node;
       if (panelRef.current?.contains(t) || buttonRef.current?.contains(t)) return;
@@ -307,15 +329,20 @@ function TemplatesPopover({
     <div
       className="relative"
       onKeyDown={(e) => {
-        // The canvas keyboard handler on window uses Escape to deselect and Tab to walk siblings;
-        // inside the popover they close it and move focus.
         if (e.key === "Escape" && open) {
+          // Closing is this popover's job; the canvas handler on window would deselect the node.
           e.preventDefault();
           e.stopPropagation();
           close(true);
-        } else if (e.key === "Tab" && open) {
+        } else if (CANVAS_KEYS.has(e.key)) {
+          // Tab moves focus, Enter/Space pick a thumbnail, Backspace/Delete do nothing here:
+          // none of them may reach the canvas handler (which would walk or delete the selection).
           e.stopPropagation();
         }
+      }}
+      onBlur={(e) => {
+        // Focus leaving the button and the panel closes the popover.
+        if (open && !e.currentTarget.contains(e.relatedTarget as Node | null)) close(false);
       }}
     >
       <button
@@ -362,6 +389,8 @@ export function LayoutSection({
   showPadding,
   selectionKey,
   applyImmediate,
+  applyDerived,
+  isBreakpoint,
   updateStyle,
   updatePaddingPatch,
   historyFlush,
@@ -415,7 +444,7 @@ export function LayoutSection({
               onChange={(next) => {
                 if (next === mode) return;
                 const label = MODE_OPTIONS.find((o) => o.value === next)!.label;
-                applyImmediate(layoutModePatch(next), `Layout: ${label.toLowerCase()}`);
+                applyDerived(() => layoutModePatch(next), `Layout: ${label.toLowerCase()}`);
               }}
             />
 
@@ -424,9 +453,13 @@ export function LayoutSection({
                 <AlignmentGrid
                   style={style}
                   disabled={alignForbidden}
-                  hasOverride={hasOverride("alignItems") || hasOverride("justifyContent")}
-                  onResetOverride={() => resetMany("alignItems", "justifyContent")}
-                  onPick={(cell) => applyImmediate(cellToStyle(cell, style), "Changed alignment")}
+                  onPick={(cell) => applyDerived((own) => cellToStyle(cell, own), "Changed alignment")}
+                  onClearGridJustify={() => {
+                    // An override is reset; otherwise clear it (on a breakpoint undefined would not
+                    // survive a save, so flex-start, which the display does not name, is written).
+                    if (hasOverride("justifyContent")) resetOverride("justifyContent");
+                    else applyDerived(() => ({ justifyContent: isBreakpoint ? "flex-start" : undefined }), "Cleared track alignment");
+                  }}
                 />
                 <div className="flex gap-0.5" role="group" aria-label="Alignment options">
                   {!isGrid && (
@@ -435,7 +468,7 @@ export function LayoutSection({
                       pressed={display.spaceBetween}
                       disabled={isForbiddenField("justifyContent")}
                       onClick={() =>
-                        applyImmediate(spaceBetweenPatch(!display.spaceBetween), display.spaceBetween ? "Packed items" : "Space between")
+                        applyDerived(() => spaceBetweenPatch(!display.spaceBetween), display.spaceBetween ? "Packed items" : "Space between")
                       }
                     >
                       <IconSpaceBetween className={cn(mode === "column" && "rotate-90")} />
@@ -445,7 +478,7 @@ export function LayoutSection({
                     label="Stretch"
                     pressed={display.stretch}
                     disabled={isForbiddenField("alignItems")}
-                    onClick={() => applyImmediate(stretchPatch(!display.stretch), display.stretch ? "Stopped stretch" : "Stretch items")}
+                    onClick={() => applyDerived(() => stretchPatch(!display.stretch), display.stretch ? "Stopped stretch" : "Stretch items")}
                   >
                     <IconAlignStretch className={cn(mode === "column" && "rotate-90")} />
                   </InspectorIconButton>
@@ -455,14 +488,27 @@ export function LayoutSection({
                       pressed={style.flexWrap === "wrap"}
                       disabled={isForbiddenField("flexWrap")}
                       onClick={() =>
-                        applyImmediate(
-                          { flexWrap: style.flexWrap === "wrap" ? "nowrap" : "wrap" },
+                        applyDerived(
+                          () => ({ flexWrap: style.flexWrap === "wrap" ? "nowrap" : "wrap" }),
                           style.flexWrap === "wrap" ? "No wrap" : "Wrap"
                         )
                       }
                     >
                       <IconWrap />
                     </InspectorIconButton>
+                  )}
+                  {(hasOverride("alignItems") || hasOverride("justifyContent")) && !alignForbidden && (
+                    // 24px hit area around the 5px dot, beside the toggles rather than over a cell.
+                    <button
+                      type="button"
+                      data-override-reset
+                      title="Overridden — click to reset to desktop"
+                      aria-label="Reset alignment override"
+                      onClick={() => resetMany("alignItems", "justifyContent")}
+                      className="flex h-6 w-4 cursor-pointer items-center justify-center rounded-[2px] outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-light)]"
+                    >
+                      <span className="h-[5px] w-[5px] rounded-full bg-[var(--accent)]" aria-hidden />
+                    </button>
                   )}
                 </div>
               </div>
@@ -493,45 +539,46 @@ export function LayoutSection({
                   onBlur={historyFlush}
                 />
                 {isGrid && (
-                  <>
-                    <div className="grid grid-cols-2 gap-1.5">
-                      <TrackField
-                        leading="C"
-                        label="Grid columns"
-                        value={tracksToField(style.gridTemplate, "columns")}
-                        placeholder="1"
-                        disabled={isForbiddenField("gridTemplate")}
-                        hasOverride={hasOverride("gridTemplate")}
-                        onResetOverride={() => resetOverride("gridTemplate")}
-                        onCommit={(text) => {
-                          const next = fieldToTracks(text, "columns");
-                          applyImmediate({ gridTemplate: next }, next ? `Grid columns: ${next}` : "Removed grid columns");
-                        }}
-                      />
-                      <TrackField
-                        leading="R"
-                        label="Grid rows"
-                        value={tracksToField(style.gridTemplateRows, "rows")}
-                        placeholder="auto"
-                        disabled={isForbiddenField("gridTemplateRows")}
-                        hasOverride={hasOverride("gridTemplateRows")}
-                        onResetOverride={() => resetOverride("gridTemplateRows")}
-                        onCommit={(text) => {
-                          const next = fieldToTracks(text, "rows");
-                          applyImmediate({ gridTemplateRows: next }, next ? `Grid rows: ${next}` : "Removed grid rows");
-                        }}
-                      />
-                    </div>
-                    <TemplatesPopover
-                      value={style.gridTemplate ?? ""}
-                      disabled={isForbiddenField("gridTemplate")}
-                      onChange={(v) => updateStyle({ gridTemplate: v })}
-                      onCommit={historyFlush}
-                    />
-                  </>
+                  <TemplatesPopover
+                    value={style.gridTemplate ?? ""}
+                    disabled={isForbiddenField("gridTemplate")}
+                    onChange={(v) => updateStyle({ gridTemplate: v })}
+                    onCommit={historyFlush}
+                  />
                 )}
               </div>
             </div>
+
+            {isGrid && (
+              <div className="grid grid-cols-2 gap-1.5">
+                <TrackField
+                  leading="C"
+                  label="Grid columns"
+                  value={tracksToField(style.gridTemplate, "columns")}
+                  placeholder="1"
+                  disabled={isForbiddenField("gridTemplate")}
+                  hasOverride={hasOverride("gridTemplate")}
+                  onResetOverride={() => resetOverride("gridTemplate")}
+                  onCommit={(text) => {
+                    const next = fieldToTracks(text, "columns");
+                    applyImmediate({ gridTemplate: next }, next ? `Grid columns: ${next}` : "Removed grid columns");
+                  }}
+                />
+                <TrackField
+                  leading="R"
+                  label="Grid rows"
+                  value={tracksToField(style.gridTemplateRows, "rows")}
+                  placeholder="auto"
+                  disabled={isForbiddenField("gridTemplateRows")}
+                  hasOverride={hasOverride("gridTemplateRows")}
+                  onResetOverride={() => resetOverride("gridTemplateRows")}
+                  onCommit={(text) => {
+                    const next = fieldToTracks(text, "rows");
+                    applyImmediate({ gridTemplateRows: next }, next ? `Grid rows: ${next}` : "Removed grid rows");
+                  }}
+                />
+              </div>
+            )}
 
             {!isGrid && (
               <div className="grid grid-cols-2 gap-1.5">

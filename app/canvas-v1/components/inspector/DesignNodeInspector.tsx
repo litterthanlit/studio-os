@@ -30,6 +30,7 @@ import {
   InspectorTextInput,
 } from "./InspectorField";
 import { LayoutSection } from "./LayoutSection";
+import { changedOnly } from "@/lib/canvas/alignment-grid";
 import {
   FORBIDDEN_FIELD_TITLE,
   InspectorGlyphNumberField,
@@ -795,6 +796,32 @@ export function DesignNodeInspector({
   }
 
   /**
+   * Layout writes derived from each node's own style at this breakpoint (alignment depends on the
+   * direction, so a multi-selection with mixed directions maps per node). Keys equal to the current
+   * value are dropped, so a breakpoint never gains overrides for fields the click did not change,
+   * and nothing is written or pushed to history when no key is left.
+   */
+  function applyDerived(make: (style: DesignNodeStyle) => Partial<DesignNodeStyle>, description: string) {
+    if (!isMultiSelect) {
+      const patch = changedOnly(make(layoutStyle), layoutStyle);
+      if (Object.keys(patch).length > 0) applyImmediate(patch, description);
+      return;
+    }
+    const writes = nodes
+      .map((node) => {
+        const own = isNonDesktop ? { ...node.style, ...node.responsiveOverrides?.[breakpoint] } : node.style;
+        return { nodeId: node.id, patch: changedOnly(make(own), own) };
+      })
+      .filter((w) => Object.keys(w.patch).length > 0);
+    if (writes.length === 0) return;
+    history.flush();
+    dispatch({ type: "PUSH_HISTORY", description });
+    for (const { nodeId, patch } of writes) {
+      dispatch({ type: "UPDATE_NODE_STYLE", itemId: artboard.id, nodeId, style: patch });
+    }
+  }
+
+  /**
    * Content edits for icon/input/svg nodes. Only the edited fields mirror to same-site artboards.
    * `burst` groups a typing/stepping run into one undo step (flush on blur).
    */
@@ -1485,6 +1512,8 @@ export function DesignNodeInspector({
             showPadding={sections.showSpacing}
             selectionKey={`${artboard.id}/${nodeIds.join(",")}`}
             applyImmediate={applyImmediate}
+            applyDerived={applyDerived}
+            isBreakpoint={isNonDesktop}
             updateStyle={updateStyle}
             updatePaddingPatch={updatePaddingPatch}
             historyFlush={() => history.flush()}

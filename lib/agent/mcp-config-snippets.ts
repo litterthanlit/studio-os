@@ -109,6 +109,17 @@ export function buildClaudeCodeAddCommand(mcpUrl: string, token?: string | null)
   return `claude mcp add --transport http --scope user studio-os ${shellSingleQuote(mcpUrl)} --header ${header}`;
 }
 
+/** Registers Studio OS with no token: Claude Code signs in through the browser on first use. */
+export function buildClaudeCodeOAuthAddCommand(mcpUrl: string): string {
+  return `claude mcp add --transport http --scope user studio-os ${shellSingleQuote(mcpUrl)}`;
+}
+
+export const CLAUDE_CODE_OAUTH_HINT =
+  "Then run /mcp in Claude Code and choose Authenticate. Your browser opens Studio OS to approve it.";
+
+export const CLAUDE_CONNECTOR_HINT =
+  "In claude.ai or Claude Desktop, open Settings → Connectors → Add custom connector and paste this URL.";
+
 export const CLAUDE_CODE_VERIFY_HINT =
   "Paste it in any terminal, then start claude and run /mcp: studio-os should show connected. Ask Claude to “read my Studio OS selection” to try it.";
 

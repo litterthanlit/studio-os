@@ -436,6 +436,13 @@ async function consentCases() {
   const rawPath = authorizePathForSignIn(raw.searchParams);
   assert.equal(safeRedirectPath(rawPath), rawPath);
 
+  const panelSrc = readFileSync("app/canvas-v1/components/AgentConnectPanel.tsx", "utf8");
+  assert.match(panelSrc, /buildClaudeCodeOAuthAddCommand\(mcpUrl\)/);
+  assert.match(panelSrc, /Use a token instead/);
+  const settingsSrc = readFileSync("app/(dashboard)/settings/AgentConnectionsSection.tsx", "utf8");
+  assert.match(settingsSrc, /api\.oauth\.listMyGrants/);
+  assert.match(settingsSrc, /api\.oauth\.revokeGrant/);
+
   const pageSrc = readFileSync("app/oauth/authorize/page.tsx", "utf8");
   assert.match(pageSrc, /<React\.Suspense>/, "useSearchParams sits inside Suspense");
   console.log("[proof:oauth] consent: request checks, no redirect to unknown URIs, sign-in returns to the consent page");

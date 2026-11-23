@@ -55,12 +55,12 @@ function SourcesTab({
   const toggleWeight = React.useCallback(
     (refItem: ReferenceItem, target: "primary" | "muted") => {
       const current = getEffectiveReferenceWeight(refItem);
-      const nextWeight = current === target ? "default" : target;
+      const nextWeight = current === target ? undefined : target;
       dispatch({ type: "PUSH_HISTORY", description: "Updated reference weight" });
       dispatch({
         type: "UPDATE_ITEM",
         itemId: refItem.id,
-        changes: { weight: nextWeight } as Partial<ReferenceItem>,
+        changes: { weight: nextWeight },
       });
     },
     [dispatch]
@@ -100,17 +100,8 @@ function SourcesTab({
               return (
                 <div
                   key={refItem.id}
-                  onClick={() => dispatch({ type: "SELECT_ITEM", itemId: refItem.id })}
-                  role="button"
-                  tabIndex={0}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.preventDefault();
-                      dispatch({ type: "SELECT_ITEM", itemId: refItem.id });
-                    }
-                  }}
                   className={cn(
-                    "group flex cursor-pointer items-center gap-2 rounded-[4px] border p-1.5 transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50",
+                    "group flex items-center gap-2 rounded-[4px] border p-1.5 transition-colors focus-within:ring-1 focus-within:ring-[var(--accent)]/50",
                     selected
                       ? "border-[var(--accent)] bg-[var(--accent-subtle)]"
                       : isPrimary
@@ -119,6 +110,12 @@ function SourcesTab({
                     isMuted && "opacity-60"
                   )}
                 >
+                  <button
+                    type="button"
+                    onClick={() => dispatch({ type: "SELECT_ITEM", itemId: refItem.id })}
+                    aria-current={selected || undefined}
+                    className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-[3px] bg-transparent p-0 text-left focus-visible:outline-none"
+                  >
                   {/* 28px swatch/thumb */}
                   <div className="size-7 shrink-0 overflow-hidden rounded-[3px] border border-[var(--border-control)] bg-[var(--inspector-control-bg)]">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -143,6 +140,7 @@ function SourcesTab({
                       {isPrimary ? "2x · Primary" : isMuted ? "Muted" : "1x · Active"}
                     </div>
                   </div>
+                  </button>
 
                   {/* Subtle star / mute weight controls */}
                   <div className="flex shrink-0 items-center gap-0.5">
@@ -151,10 +149,7 @@ function SourcesTab({
                       title={isPrimary ? "Remove star weight" : "Star as primary reference (2x)"}
                       aria-label={isPrimary ? "Remove star weight" : "Star as primary reference"}
                       aria-pressed={isPrimary}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        toggleWeight(refItem, "primary");
-                      }}
+                      onClick={() => toggleWeight(refItem, "primary")}
                       className={cn(
                         "flex size-[22px] cursor-pointer items-center justify-center rounded-[3px] transition-colors",
                         isPrimary
@@ -173,10 +168,7 @@ function SourcesTab({
                       title={isMuted ? "Unmute reference" : "Mute reference from taste (0x)"}
                       aria-label={isMuted ? "Unmute reference" : "Mute reference"}
                       aria-pressed={isMuted}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        toggleWeight(refItem, "muted");
-                      }}
+                      onClick={() => toggleWeight(refItem, "muted")}
                       className={cn(
                         "flex size-[22px] cursor-pointer items-center justify-center rounded-[3px] transition-colors",
                         isMuted
@@ -206,6 +198,7 @@ export function EditorLeftPanel({
   const imageUploader = useCanvasImageUploader();
   const fileInputRef = React.useRef<HTMLInputElement>(null);
   const [isUploading, setIsUploading] = React.useState(false);
+  const [uploadError, setUploadError] = React.useState<string | null>(null);
 
   const activeBreakpoint = state.activeBreakpoint ?? "desktop";
   const refCount = React.useMemo(
@@ -220,6 +213,9 @@ export function EditorLeftPanel({
       if (files.length === 0) return;
 
       setIsUploading(true);
+      setUploadError(null);
+      let failed = 0;
+      let pushedHistory = false;
       try {
         const pendingRefs: ReferenceItem[] = [];
         for (let i = 0; i < files.length; i++) {
@@ -238,11 +234,21 @@ export function EditorLeftPanel({
             });
             const storedRef = withAssetIdentity(refItem, asset);
             pendingRefs.push(storedRef);
-            dispatch({ type: "PUSH_HISTORY", description: "Added reference" });
+            if (!pushedHistory) {
+              dispatch({ type: "PUSH_HISTORY", description: "Added references" });
+              pushedHistory = true;
+            }
             dispatch({ type: "ADD_ITEM", item: storedRef });
           } catch {
-            // Skip files that fail to process
+            failed += 1;
           }
+        }
+        if (failed > 0) {
+          setUploadError(
+            failed === files.length
+              ? "Upload failed. Try again."
+              : `${failed} of ${files.length} images failed to upload.`
+          );
         }
       } finally {
         setIsUploading(false);
@@ -355,6 +361,15 @@ export function EditorLeftPanel({
           </button>
         )}
       </div>
+
+      {uploadError && (
+        <div
+          role="alert"
+          className="shrink-0 border-b border-[var(--border-subtle)] px-2 py-1.5 text-[10.5px] leading-snug text-[var(--text-secondary)]"
+        >
+          {uploadError}
+        </div>
+      )}
 
       {/* Mode content */}
       <div className="editor-left-panel-content flex min-h-0 min-w-0 flex-1 flex-col">

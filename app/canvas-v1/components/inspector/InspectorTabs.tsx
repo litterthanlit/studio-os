@@ -47,7 +47,7 @@ export function InspectorTabs({
             >
               {tab.id === "agent" && agentActive && (
                 <span
-                  className="size-1.5 shrink-0 rounded-full bg-[#4B57DB]"
+                  className="size-1.5 shrink-0 rounded-full bg-[var(--accent)]"
                   aria-hidden="true"
                 />
               )}

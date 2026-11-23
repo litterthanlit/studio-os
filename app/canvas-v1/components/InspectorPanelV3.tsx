@@ -865,8 +865,12 @@ export function InspectorPanelV3({
     }
   }, [selection.selectedNodeId]);
 
+  const lastShareScrollSignalRef = React.useRef(0);
+
   React.useEffect(() => {
     if (shareScrollSignal === 0 || activeTab !== "export") return;
+    if (lastShareScrollSignalRef.current === shareScrollSignal) return;
+    lastShareScrollSignalRef.current = shareScrollSignal;
     const scrollEl = inspectorScrollRef.current;
     if (!scrollEl) return;
     requestAnimationFrame(() => {

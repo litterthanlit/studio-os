@@ -3,6 +3,8 @@
  * Custom schemes, http to other hosts, fragments and userinfo are refused.
  */
 
+export const MAX_REDIRECT_URIS = 10;
+
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
 function parse(uri: string): URL | null {

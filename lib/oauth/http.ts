@@ -24,12 +24,23 @@ export function oauthOptions(): Response {
   return new Response(null, { status: 204, headers: OAUTH_CORS_HEADERS });
 }
 
-export async function readFormBody(req: Request): Promise<URLSearchParams | null> {
+export const OAUTH_MAX_BODY_BYTES = 16 * 1024;
+
+/** Reads a request body, or returns null when it is larger than OAUTH_MAX_BODY_BYTES or unreadable. */
+export async function readCappedBody(req: Request): Promise<string | null> {
+  const declared = Number(req.headers.get("content-length") ?? 0);
+  if (declared > OAUTH_MAX_BODY_BYTES) return null;
   try {
-    return new URLSearchParams(await req.text());
+    const raw = await req.text();
+    return new TextEncoder().encode(raw).length > OAUTH_MAX_BODY_BYTES ? null : raw;
   } catch {
     return null;
   }
+}
+
+export async function readFormBody(req: Request): Promise<URLSearchParams | null> {
+  const raw = await readCappedBody(req);
+  return raw === null ? null : new URLSearchParams(raw);
 }
 
 export function clientIp(req: NextRequest | Request): string {

@@ -6,6 +6,9 @@ export type ConsentProject = { _id: string; name: string };
 
 export const ALL_PROJECTS = "";
 
+/** Allow is the focused default button, so a keypress already in flight must not approve. */
+const ALLOW_ARMING_MS = 500;
+
 export function ConsentShell({ children }: { children: React.ReactNode }) {
   return (
     <main className="flex min-h-screen items-center justify-center bg-bg-primary px-4 py-10">
@@ -47,6 +50,16 @@ export function ConsentCard({
   busy: boolean;
   error?: string | null;
 }) {
+  const armedAt = React.useRef(0);
+  React.useEffect(() => {
+    armedAt.current = performance.now() + ALLOW_ARMING_MS;
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") armedAt.current = performance.now() + ALLOW_ARMING_MS;
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, []);
+
   React.useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape" && !busy) onDeny();
@@ -62,14 +75,16 @@ export function ConsentCard({
       <form
         onSubmit={(event) => {
           event.preventDefault();
-          if (!busy) onAllow();
+          if (!busy && performance.now() >= armedAt.current) onAllow();
         }}
       >
         <p className="mono-kicker">Connect an agent</p>
         <h1 className="mt-3 break-words text-[17px] font-medium tracking-[-0.01em] text-text-primary">
           {clientName} wants to use Studio OS
         </h1>
-        <p className="mt-1.5 break-all font-mono text-[12px] text-text-secondary">{redirectHost}</p>
+        <p className="mt-1.5 break-all text-[12px] text-text-secondary">
+          Returns to <span className="font-mono">{redirectHost}</span>
+        </p>
 
         <label htmlFor="oauth-project" className="mt-5 block text-[12px] font-medium text-text-secondary">
           Project

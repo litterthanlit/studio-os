@@ -135,6 +135,8 @@ async function metadataCases() {
 
 type Modules = Record<string, Record<string, unknown>>;
 
+const rateLimitCalls: Array<{ route: string; subjectKey: string; limit: number }> = [];
+
 /**
  * Routes `ConvexHttpClient` calls made by the route handlers to the real convex/* handlers on
  * FakeConvex. Service-secret calls run with no identity; `setAuth(userId)` signs in as that user.
@@ -143,7 +145,10 @@ function bridgeConvexHttpClient(db: FakeConvex, modules: Modules) {
   const proto = ConvexHttpClient.prototype as any;
   const call = async function (this: any, ref: unknown, args: Record<string, unknown> = {}) {
     const [moduleName, fnName] = getFunctionName(ref as any).split(":");
-    if (moduleName === "providerSecurity") return { allowed: true, retryAfterMs: 0, remaining: 1 };
+    if (moduleName === "providerSecurity") {
+      rateLimitCalls.push({ route: String(args.route), subjectKey: String(args.subjectKey), limit: Number(args.limit) });
+      return { allowed: true, retryAfterMs: 0, remaining: 1 };
+    }
     const fn = modules[moduleName]?.[fnName];
     if (!fn) throw new Error(`proof bridge: no handler for ${moduleName}:${fnName}`);
     const previous = db.identity;
@@ -194,6 +199,7 @@ async function endpointCases(db: FakeConvex, oauth: any) {
     [{ redirect_uris: [REDIRECT], token_endpoint_auth_method: "client_secret_basic" }, "invalid_client_metadata"],
     [{ redirect_uris: [REDIRECT], grant_types: ["client_credentials"] }, "invalid_client_metadata"],
     [{ client_name: "no uris" }, "invalid_client_metadata"],
+    [{ redirect_uris: Array.from({ length: 11 }, (_, i) => `http://127.0.0.1/cb${i}`) }, "invalid_redirect_uri"],
   ];
   for (const [body, error] of refusedRegistrations) {
     const res = await register(jsonRequest("/api/oauth/register", body));
@@ -257,6 +263,20 @@ async function endpointCases(db: FakeConvex, oauth: any) {
     await db.fails(oauth.approve, { clientId, redirectUri: REDIRECT, codeChallenge: challenge, projectId: bob.projectId }),
     /PROJECT_FORBIDDEN/,
   );
+  const bobShared = db.insertRaw("projects", {
+    ownerId: bob.userId,
+    name: "bob's shared project",
+    slug: "bob-shared",
+    visibility: "shared",
+    status: "active",
+    createdAt: db.now(),
+    updatedAt: db.now(),
+  });
+  assert.match(
+    await db.fails(oauth.approve, { clientId, redirectUri: REDIRECT, codeChallenge: challenge, projectId: bobShared }),
+    /PROJECT_FORBIDDEN/,
+    "a project shared by another user cannot be bound (owner-only, like a PAT)",
+  );
   db.as(null);
   assert.match(await db.fails(oauth.approve, { clientId, redirectUri: REDIRECT, codeChallenge: challenge }), /UNAUTHENTICATED/);
 
@@ -271,7 +291,30 @@ async function endpointCases(db: FakeConvex, oauth: any) {
   assert.equal(tokens.token_type, "Bearer");
   assert.equal(tokens.expires_in, 3600);
   assert.equal(tokens.scope, "studio-os");
-  await expectError(await exchange(code), "invalid_grant", "code used twice");
+
+  // Presenting a spent code again is refused and revokes the grant that code issued.
+  const replayed = await approve();
+  const replayedTokens = await (await exchange(replayed)).json();
+  await expectError(await exchange(replayed), "invalid_grant", "code used twice");
+  assert.equal(
+    await hashAgentAccessToken(replayedTokens.access_token).then((tokenHash) =>
+      db.run(oauth.resolveAccessToken, { tokenHash, serviceSecret: SECRET }),
+    ),
+    null,
+    "a replayed code revokes the grant it issued",
+  );
+
+  // Rate limits: the token endpoint keys its per-client budget by IP too; revoke is limited by IP.
+  assert.ok(rateLimitCalls.some((c) => c.route === "oauth-token" && c.subjectKey === `ip:203.0.113.7|client:${clientId}`));
+  assert.ok(rateLimitCalls.some((c) => c.route === "oauth-token-ip" && c.subjectKey === "ip:203.0.113.7"));
+  assert.ok(!rateLimitCalls.some((c) => c.subjectKey === `client:${clientId}`), "no budget a stranger can exhaust by client_id alone");
+  assert.ok(rateLimitCalls.some((c) => c.route === "oauth-register" && c.subjectKey === "ip:203.0.113.7"));
+
+  // Bodies over 16 KB are refused.
+  const oversized = "x".repeat(17 * 1024);
+  await expectError(await exchange(await approve(), { pad: oversized }), "invalid_request", "token body over 16 KB");
+  await expectError(await revoke(formRequest("/api/oauth/revoke", { token: oversized })), "invalid_request", "revoke body over 16 KB");
+  assert.ok(rateLimitCalls.some((c) => c.route === "oauth-revoke" && c.subjectKey === "ip:203.0.113.7"));
 
   // The loopback port may differ between registration and the authorization request.
   const otherPort = "http://127.0.0.1:50999/callback";
@@ -442,6 +485,11 @@ async function consentCases() {
   const settingsSrc = readFileSync("app/(dashboard)/settings/AgentConnectionsSection.tsx", "utf8");
   assert.match(settingsSrc, /api\.oauth\.listMyGrants/);
   assert.match(settingsSrc, /api\.oauth\.revokeGrant/);
+
+  const cardSrc = readFileSync("app/oauth/authorize/ConsentCard.tsx", "utf8");
+  assert.match(cardSrc, /Returns to/);
+  assert.match(cardSrc, /performance\.now\(\) >= armedAt\.current/, "Allow ignores activations right after mount or tab focus");
+  assert.match(cardSrc, /visibilitychange/);
 
   const pageSrc = readFileSync("app/oauth/authorize/page.tsx", "utf8");
   assert.match(pageSrc, /<React\.Suspense>/, "useSearchParams sits inside Suspense");

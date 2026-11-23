@@ -2,7 +2,7 @@ import { NextRequest } from "next/server";
 import { api } from "@/convex/_generated/api";
 import { getConvexClient } from "@/lib/convex/server";
 import { originFromRequest } from "@/lib/agent/mcp-tool-registry";
-import { oauthError, oauthJson, oauthOptions, oauthRateLimit, readFormBody } from "@/lib/oauth/http";
+import { clientIp, oauthError, oauthJson, oauthOptions, oauthRateLimit, readFormBody } from "@/lib/oauth/http";
 import { mcpResourceUrl } from "@/lib/oauth/paths";
 import { OAUTH_SCOPE } from "@/lib/oauth/tokens";
 
@@ -12,7 +12,7 @@ type Issued = { accessToken: string; refreshToken: string; expiresIn: number } |
 
 export async function POST(req: NextRequest) {
   const form = await readFormBody(req);
-  if (!form) return oauthError(400, "invalid_request", "Body must be application/x-www-form-urlencoded");
+  if (!form) return oauthError(400, "invalid_request", "Body must be application/x-www-form-urlencoded, at most 16 KB");
 
   const grantType = form.get("grant_type");
   const clientId = form.get("client_id")?.trim();
@@ -21,7 +21,11 @@ export async function POST(req: NextRequest) {
     return oauthError(400, "unsupported_grant_type");
   }
 
-  const limited = await oauthRateLimit("oauth-token", `client:${clientId}`, 120);
+  // client_id is public, so the per-client budget is also keyed by IP: a stranger cannot spend a real client's refreshes.
+  const ip = clientIp(req);
+  const limited =
+    (await oauthRateLimit("oauth-token-ip", `ip:${ip}`, 600)) ??
+    (await oauthRateLimit("oauth-token", `ip:${ip}|client:${clientId}`, 120));
   if (limited) return limited;
 
   const expectedResource = mcpResourceUrl(originFromRequest(req));

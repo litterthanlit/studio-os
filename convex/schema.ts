@@ -579,6 +579,8 @@ export default defineSchema({
     userId: v.id("users"),
     clientId: v.string(),
     clientName: v.string(),
+    /** The authorization code that created the grant; a replay of that code revokes it. */
+    codeId: v.optional(v.id("oauthCodes")),
     projectId: v.optional(v.id("projects")),
     resource: v.optional(v.string()),
     accessTokenHash: v.string(),
@@ -593,6 +595,7 @@ export default defineSchema({
     .index("by_access_hash", ["accessTokenHash"])
     .index("by_refresh_hash", ["refreshTokenHash"])
     .index("by_previous_refresh_hash", ["previousRefreshTokenHash"])
+    .index("by_code", ["codeId"])
     .index("by_user", ["userId"]),
 
   // Two-way live presence & selection channel beside canvasDocuments (Plan 017).

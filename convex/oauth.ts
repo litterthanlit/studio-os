@@ -2,9 +2,9 @@ import { v } from "convex/values";
 import { mutation, query } from "./_generated/server";
 import type { MutationCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
-import { canReadProject, now, requireUser, writeAuditLog } from "./authHelpers";
+import { now, requireUser, writeAuditLog } from "./authHelpers";
 import { isValidS256Challenge, verifyPkceS256 } from "../lib/oauth/pkce";
-import { isAllowedRedirectUri, matchesRegisteredRedirectUri } from "../lib/oauth/redirect-uri";
+import { MAX_REDIRECT_URIS, isAllowedRedirectUri, matchesRegisteredRedirectUri } from "../lib/oauth/redirect-uri";
 import {
   OAUTH_ACCESS_TTL_MS,
   OAUTH_CODE_TTL_MS,
@@ -17,7 +17,6 @@ import {
 } from "../lib/oauth/tokens";
 
 const MAX_CLIENT_NAME_LENGTH = 80;
-const MAX_REDIRECT_URIS = 10;
 const LAST_USED_STAMP_MS = 60 * 1000;
 
 const issuedTokens = v.object({
@@ -115,7 +114,11 @@ export const approve = mutation({
       throw new Error("INVALID_REDIRECT_URI");
     }
     if (!isValidS256Challenge(args.codeChallenge)) throw new Error("INVALID_CODE_CHALLENGE");
-    if (args.projectId) await canReadProject(ctx, args.projectId);
+    if (args.projectId) {
+      const project = await ctx.db.get(args.projectId);
+      if (!project || project.status === "deleted") throw new Error("PROJECT_NOT_FOUND");
+      if (project.ownerId !== user._id) throw new Error("PROJECT_FORBIDDEN");
+    }
 
     const code = generateOAuthCode();
     const time = now();
@@ -159,7 +162,25 @@ export const exchangeCode = mutation({
       .query("oauthCodes")
       .withIndex("by_hash", (q) => q.eq("codeHash", codeHash))
       .unique();
-    if (!row || row.usedAt != null) return null;
+    if (!row) return null;
+    if (row.usedAt != null) {
+      // A spent code presented again may have been stolen: end the grant it issued (OAuth 2.1 §4.1.3).
+      const issuedGrant = await ctx.db
+        .query("oauthGrants")
+        .withIndex("by_code", (q) => q.eq("codeId", row._id))
+        .first();
+      if (issuedGrant && issuedGrant.revokedAt == null) {
+        await ctx.db.patch(issuedGrant._id, { revokedAt: now() });
+        await writeAuditLog(ctx, {
+          actorId: issuedGrant.userId,
+          action: "oauth.codeReuse",
+          targetTable: "oauthGrants",
+          targetId: issuedGrant._id,
+          metadata: { clientId: issuedGrant.clientId },
+        });
+      }
+      return null;
+    }
 
     const time = now();
     // A code is spent on its first presentation, even a failed one.
@@ -178,6 +199,7 @@ export const exchangeCode = mutation({
       userId: row.userId,
       clientId: client.clientId,
       clientName: client.clientName,
+      codeId: row._id,
       projectId: row.projectId,
       resource: row.resource ?? args.resource,
       accessTokenHash: issued.accessTokenHash,

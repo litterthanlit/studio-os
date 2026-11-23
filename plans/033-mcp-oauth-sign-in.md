@@ -267,7 +267,7 @@ oauthGrants: defineTable({
 |---|---|---|---|
 | `registerClient` | mutation, service secret | `/api/oauth/register` | inserts a validated client and returns it |
 | `getClient` | query, public | consent page | `{ clientName, redirectUris }` or null; never anything else |
-| `approve` | mutation, `requireUser` | consent page | checks the client, the redirect URI (rule 2) and that the user can read `projectId` (`canReadProject`); inserts a code; returns the plaintext code once |
+| `approve` | mutation, `requireUser` | consent page | checks the client, the redirect URI (rule 2) and that the user owns `projectId` (the PAT rule in `agentTokens.create`: `PROJECT_NOT_FOUND`, `PROJECT_FORBIDDEN`); inserts a code; returns the plaintext code once |
 | `exchangeCode` | mutation, service secret | `/api/oauth/token` | finds the code by hash; refuses it if used, expired, the client or redirect URI differs, or the PKCE verifier fails; marks it used; creates the grant; returns both plaintext tokens |
 | `refresh` | mutation, service secret | `/api/oauth/token` | rule 4, including reuse detection |
 | `resolveAccessToken` | mutation, service secret | `lib/agent/agent-api-auth.ts` | same return shape as `agentTokens.resolve`; checks `revokedAt`, `accessExpiresAt` and `user.status`; stamps `lastUsedAt` at most once a minute |

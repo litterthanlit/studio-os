@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { cn } from "@/lib/utils";
-import { useCanvas } from "@/lib/canvas/canvas-context";
+import { useCanvasDispatch, useCanvasSelector } from "@/lib/canvas/canvas-store";
 import type { NoteItem } from "@/lib/canvas/unified-canvas-state";
 
 type CanvasNoteProps = {
@@ -30,8 +30,8 @@ function isDarkHex(hex: string): boolean {
 }
 
 export const CanvasNote = React.memo(function CanvasNote({ item, isDragging, onPointerDown }: CanvasNoteProps) {
-  const { state, dispatch } = useCanvas();
-  const isSelected = state.selection.selectedItemIds.includes(item.id);
+  const dispatch = useCanvasDispatch();
+  const isSelected = useCanvasSelector((s) => s.selection.selectedItemIds.includes(item.id));
   const paperColor = item.color || DEFAULT_NOTE_PAPER;
   const darkSurface = isDarkHex(paperColor);
 

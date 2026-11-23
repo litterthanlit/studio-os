@@ -3,7 +3,7 @@
 import * as React from "react";
 import { Star } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { useCanvas } from "@/lib/canvas/canvas-context";
+import { useCanvasDispatch, useCanvasSelector } from "@/lib/canvas/canvas-store";
 import { getEffectiveReferenceWeight } from "@/lib/canvas/unified-canvas-state";
 import type { ReferenceItem } from "@/lib/canvas/unified-canvas-state";
 import type { HandlePosition } from "../hooks/useResize";
@@ -49,14 +49,17 @@ export const CanvasReference = React.memo(function CanvasReference({
   onPointerDown,
   onResizeHandlePointerDown,
 }: CanvasReferenceProps) {
-  const { state, dispatch } = useCanvas();
+  const dispatch = useCanvasDispatch();
   const [natural, setNatural] = React.useState<{ width: number; height: number } | null>(null);
   const [lassoRole, setLassoRole] = React.useState<ReferenceRole | null>(null);
   const roles = item.roles ?? [];
   const displayName = item.title || "reference";
   const setRoles = (role: ReferenceRole) =>
     dispatch({ type: "UPDATE_ITEM", itemId: item.id, changes: { roles: toggleReferenceRole(item.roles, role) } });
-  const isSelected = state.selection.selectedItemIds.includes(item.id);
+  const isSelected = useCanvasSelector((s) => s.selection.selectedItemIds.includes(item.id));
+  // Zoom only feeds the region lasso; other references select a constant and skip zoom changes.
+  const lassoActive = xray && isSelected && lassoRole !== null;
+  const lassoZoom = useCanvasSelector((s) => (lassoActive ? s.viewport.zoom : 1));
   const extractedColors = item.extracted?.colors ?? [];
 
   const currentWeight = getEffectiveReferenceWeight(item);
@@ -153,7 +156,7 @@ export const CanvasReference = React.memo(function CanvasReference({
             role={lassoRole}
             natural={natural}
             box={xrayBox}
-            zoom={state.viewport.zoom}
+            zoom={lassoZoom}
             onCommit={(bbox) => {
               dispatch({ type: "UPDATE_ITEM", itemId: item.id, changes: { regions: addReferenceRegion(item.regions, bbox, lassoRole) } });
               setLassoRole(null);

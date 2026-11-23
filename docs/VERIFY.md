@@ -115,6 +115,16 @@ Live check:
 2. On a site with desktop and mobile artboards, paste at the root of desktop. Expected: mobile gets the same layer at the same position.
 3. Close the tab right after deleting every item on a canvas, then reopen. Expected: the canvas is empty (the pagehide flush and hydration gate are not covered offline).
 
+## Canvas item memoization
+
+The 7 canvas item components (`CanvasArtboard`, `CanvasReference`, `CanvasFrame`, `CanvasText`, `CanvasCode`, `CanvasNote`, `CanvasArrow`) do not call `useCanvas()`. They read dispatch and small state slices from `lib/canvas/canvas-store.tsx` (`useCanvasDispatch`, `useCanvasSelector`, `useCanvasStateGetter`), so pan, zoom (except artboards and lasso-mode references), other items' drags and unrelated selection changes do not re-render them. The proof mounts the real `CanvasNote`, `CanvasArrow` and `CanvasCode` against the real reducer and counts renders; the four larger items are covered by source checks only.
+
+```bash
+npm run proof:canvas-memo
+```
+
+Live check: with React DevTools "Highlight updates" on, pan and zoom the canvas, drag one item, and select another. Expected: only the dragged or (de)selected item highlights; artboards also highlight on zoom.
+
 ## Agent presence (debut track 3)
 
 Agent writes stamp document-level authorship on the same `canvasDocuments` row: `lastWriter: "agent"`, `lastAgentAt`, `lastAgentRevision`. The signed-in editor reads this from the reactive `loadCanvas` query (no polling). Human undo must not persist over a newer agent revision. Authorship is not written on `contentHash` no-ops.

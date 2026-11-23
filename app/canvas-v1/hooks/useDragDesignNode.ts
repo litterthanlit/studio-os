@@ -9,8 +9,8 @@
  * Gracefully does nothing when no CanvasProvider is present (e.g. test-v6 page).
  */
 
-import { useCallback, useRef, useEffect, useContext, useState } from "react";
-import { CanvasContext } from "@/lib/canvas/canvas-context";
+import { useCallback, useRef, useEffect, useState } from "react";
+import { useOptionalCanvasDispatch } from "@/lib/canvas/canvas-store";
 import { findDesignNodeById, findDesignNodeParent, type DesignNode, type DesignNodeStyle } from "@/lib/canvas/design-node";
 import { allAbsolute } from "@/lib/canvas/multi-select-helpers";
 
@@ -85,10 +85,11 @@ export function useDragDesignNode(options: UseDragDesignNodeOptions) {
     onSelectNode,
   } = options;
 
-  // Use context directly — returns null when no CanvasProvider (e.g. test-v6 page).
+  // Null when there is no CanvasProvider (e.g. test-v6 page).
   // This avoids the throw from useCanvas() so the hook is safe in all contexts.
-  const canvasCtx = useContext(CanvasContext);
-  const dispatch = canvasCtx?.dispatch ?? null;
+  // Dispatch only: subscribing to the full context would re-render every V6 renderer on each
+  // reducer update (pan, zoom, other items' drags) and defeat the memoized canvas items.
+  const dispatch = useOptionalCanvasDispatch();
 
   const draggingRef = useRef<DragState | null>(null);
   const [isDragging, setIsDragging] = useState(false);

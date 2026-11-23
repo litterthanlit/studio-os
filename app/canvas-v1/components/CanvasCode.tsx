@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { cn } from "@/lib/utils";
-import { useCanvas } from "@/lib/canvas/canvas-context";
+import { useCanvasDispatch, useCanvasSelector } from "@/lib/canvas/canvas-store";
 import type { CodeItem } from "@/lib/canvas/unified-canvas-state";
 
 type CanvasCodeProps = {
@@ -12,8 +12,8 @@ type CanvasCodeProps = {
 };
 
 export const CanvasCode = React.memo(function CanvasCode({ item, isDragging, onPointerDown }: CanvasCodeProps) {
-  const { state, dispatch } = useCanvas();
-  const isSelected = state.selection.selectedItemIds.includes(item.id);
+  const dispatch = useCanvasDispatch();
+  const isSelected = useCanvasSelector((s) => s.selection.selectedItemIds.includes(item.id));
   const [editing, setEditing] = React.useState(false);
   const [draft, setDraft] = React.useState(item.content);
   const textareaRef = React.useRef<HTMLTextAreaElement>(null);

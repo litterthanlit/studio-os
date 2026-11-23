@@ -455,7 +455,7 @@ export function LayoutSection({
         if (CANVAS_KEYS.has(e.key)) e.stopPropagation();
       }}
     >
-    <InspectorDrawerSection title="Layout" actions={linkButton}>
+    <InspectorDrawerSection title={showLayout ? "Layout" : "Padding"} actions={linkButton}>
       <div className={SECTION_BODY}>
         {showLayout && (
           <>
@@ -644,7 +644,7 @@ export function LayoutSection({
 
         {showPadding && (
           <div className="flex flex-col gap-1.5" role="group" aria-label="Padding" data-layout-padding={linked ? "linked" : "sides"}>
-            <span className="-mb-0.5 block text-[11px] text-[var(--text-muted)]">Padding</span>
+            {showLayout && <span className="-mb-0.5 block text-[11px] text-[var(--text-muted)]">Padding</span>}
             {linked ? (
               <InspectorGlyphNumberField
                 leading={<IconPaddingSides />}

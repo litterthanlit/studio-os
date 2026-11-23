@@ -10,6 +10,12 @@
 import assert from "node:assert/strict";
 import { isValidCodeVerifier, s256Challenge, verifyPkceS256 } from "../lib/oauth/pkce";
 import { isAllowedRedirectUri, matchesRegisteredRedirectUri } from "../lib/oauth/redirect-uri";
+import { buildAuthorizationServerMetadata, buildProtectedResourceMetadata } from "../lib/oauth/metadata";
+import { OAuthMetadataSchema, OAuthProtectedResourceMetadataSchema } from "@modelcontextprotocol/sdk/shared/auth.js";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+
+const ORIGIN = "http://localhost:3000";
 
 // RFC 7636 Appendix B.
 const RFC_VERIFIER = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
@@ -62,9 +68,52 @@ function redirectUriCases() {
   console.log("[proof:oauth] redirect URIs: loopback and https accepted, the rest refused; loopback port may differ");
 }
 
+/** Maps an endpoint URL on ORIGIN to the app router file that serves it. */
+function routeFileFor(url: string): string | null {
+  const path = new URL(url).pathname;
+  for (const candidate of [join("app", path, "route.ts"), join("app", path, "page.tsx")]) {
+    if (existsSync(candidate)) return candidate;
+  }
+  return null;
+}
+
+async function metadataCases() {
+  const { GET: getResource } = await import("../app/.well-known/oauth-protected-resource/route");
+  const { GET: getResourceSuffixed } = await import("../app/.well-known/oauth-protected-resource/api/mcp/route");
+  const { GET: getServer } = await import("../app/.well-known/oauth-authorization-server/route");
+
+  for (const get of [getResource, getResourceSuffixed]) {
+    const res = get(new Request(`${ORIGIN}/.well-known/oauth-protected-resource`));
+    assert.equal(res.headers.get("cache-control"), "public, max-age=300");
+    const body = OAuthProtectedResourceMetadataSchema.parse(await res.json());
+    assert.equal(body.resource, `${ORIGIN}/api/mcp`);
+    assert.deepEqual(body.authorization_servers, [ORIGIN]);
+    assert.deepEqual(body.scopes_supported, ["studio-os"]);
+  }
+
+  const server = OAuthMetadataSchema.parse(
+    await getServer(new Request(`${ORIGIN}/.well-known/oauth-authorization-server`)).json(),
+  );
+  assert.deepEqual(server, buildAuthorizationServerMetadata(ORIGIN));
+  assert.equal(server.issuer, ORIGIN);
+  assert.deepEqual(server.code_challenge_methods_supported, ["S256"]);
+  assert.deepEqual(server.token_endpoint_auth_methods_supported, ["none"]);
+  assert.deepEqual(buildProtectedResourceMetadata(ORIGIN).authorization_servers, [server.issuer]);
+
+  const endpoints = [buildProtectedResourceMetadata(ORIGIN).resource];
+  for (const url of endpoints) {
+    assert.ok(routeFileFor(url), `no route file serves ${url}`);
+  }
+
+  const proxySrc = readFileSync("proxy.ts", "utf8");
+  assert.match(proxySrc, /PUBLIC_PREFIXES = \[[^\]]*"\/\.well-known"[^\]]*"\/oauth"/);
+  console.log("[proof:oauth] metadata: documents parse with the SDK schemas, every endpoint has a route file, proxy lets them through");
+}
+
 async function main() {
   await pkceCases();
   redirectUriCases();
+  await metadataCases();
   console.log("[proof:oauth] ok");
 }
 

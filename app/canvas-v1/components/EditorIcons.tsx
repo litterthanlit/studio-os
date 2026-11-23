@@ -189,11 +189,11 @@ export function IconCursorArrow({ size = 14, strokeWidth = 1.1, className }: Edi
   );
 }
 
-/** Pan hand drawn as one path: four fingers of varied length with flat tips, a palm and a thumb */
+/** Pan hand: one outline with four round-tipped fingers of varied length and a thumb angled out */
 export function IconHandPalm({ size = 14, strokeWidth = 1.1, className }: EditorIconProps) {
   return (
     <svg {...createSvgProps(size, strokeWidth, className)}>
-      <path d="M4.5 9V3.8q0-.8.8-.8h.4q.8 0 .8.8V6.5V2.3q0-.8.8-.8h.4q.8 0 .8.8V6V3.3q0-.8.8-.8h.4q.8 0 .8.8V6.5V4.8q0-.8.8-.8h.4q.8 0 .8.8V8.5a4 4 0 0 1-4 4H7.2q-1.6 0-2.6-1L1.6 8.9a.9.9 0 0 1 1.3-1.3L4.5 9.2" />
+      <path d="M4.5 8.5V4a1 1 0 0 1 2 0V7V2.5a1 1 0 0 1 2 0V7V3a1 1 0 0 1 2 0V7V4.5a1 1 0 0 1 2 0V9a3.5 3.5 0 0 1-3.5 3.5H8a3.5 3.5 0 0 1-2.8-1.4L1.8 7.6a1 1 0 0 1 1.6-1.2L4.5 8.5" />
     </svg>
   );
 }
@@ -288,6 +288,16 @@ export function IconHelp({ size = 14, strokeWidth = 1.1, className }: EditorIcon
     <svg {...createSvgProps(size, strokeWidth, className)}>
       <circle cx="7" cy="7" r="5.5" />
       <path d="M5.25 5.75a1.75 1.75 0 0 1 3.5 0c0 1.25-1.75 1.5-1.75 2.25M7 10h.01" />
+    </svg>
+  );
+}
+
+/** Settings: a gear ring of eight flat teeth around a round hub */
+export function IconSettings({ size = 14, strokeWidth = 1.1, className }: EditorIconProps) {
+  return (
+    <svg {...createSvgProps(size, strokeWidth, className)}>
+      <path d="M5.81 2.56L6.06 1.07L7.94 1.07L8.19 2.56A4.6 4.6 0 0 1 9.3 3.02L10.53 2.15L11.85 3.47L10.98 4.7A4.6 4.6 0 0 1 11.44 5.81L12.93 6.06L12.93 7.94L11.44 8.19A4.6 4.6 0 0 1 10.98 9.3L11.85 10.53L10.53 11.85L9.3 10.98A4.6 4.6 0 0 1 8.19 11.44L7.94 12.93L6.06 12.93L5.81 11.44A4.6 4.6 0 0 1 4.7 10.98L3.47 11.85L2.15 10.53L3.02 9.3A4.6 4.6 0 0 1 2.56 8.19L1.07 7.94L1.07 6.06L2.56 5.81A4.6 4.6 0 0 1 3.02 4.7L2.15 3.47L3.47 2.15L4.7 3.02A4.6 4.6 0 0 1 5.81 2.56Z" />
+      <circle cx="7" cy="7" r="2" />
     </svg>
   );
 }

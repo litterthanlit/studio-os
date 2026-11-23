@@ -152,8 +152,8 @@ Dark mode: `@custom-variant dark` in `globals.css` ties Tailwind's `dark:` to `[
 ### Icons
 Two sources, nothing else:
 
-- **Bespoke set** in `app/canvas-v1/components/EditorIcons.tsx` for editor tools, element types, panels and theme. Its style (tight corners, one stroke weight) follows the logo mark (`public/studio-os-mark.svg`); its metaphors do not.
-- **Lucide** for everything else, including Settings and generic utility glyphs (chevrons, close, copy, trash, alignment). Sidebar: 18px `strokeWidth={1}`. Elsewhere: 16px `strokeWidth={1.5}`.
+- **Bespoke set** in `app/canvas-v1/components/EditorIcons.tsx` for editor tools, element types, panels, theme and Settings (`IconSettings`, also used in the dashboard sidebars). Its style (tight corners, one stroke weight) follows the logo mark (`public/studio-os-mark.svg`); its metaphors do not.
+- **Lucide** for everything else: generic utility glyphs (chevrons, close, copy, trash, alignment). Sidebar: 18px `strokeWidth={1}`. Elsewhere: 16px `strokeWidth={1.5}`.
 
 Rules for the bespoke set, enforced by `npm run proof:editor-icons`:
 1. `viewBox="0 0 14 14"`, `stroke="currentColor"`, no hard-coded colors. Default 14px, stroke 1.1; callers pass 1.1 too, with no per-call bumps.

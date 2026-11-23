@@ -16,8 +16,15 @@ export function decodeStoredCanvasState(stored: unknown): unknown {
   }
 }
 
-/** A loaded canvas document with its `state` decoded. */
-export function withDecodedCanvasState<D extends { state?: unknown } | null | undefined>(doc: D): D {
+type CanvasDocument = { state?: unknown };
+type DecodedDocument<D> = {
+  [K in keyof D]: K extends "state" ? DecodedState<D[K]> : D[K];
+};
+type DecodedState<S> = S extends string ? unknown : S;
+
+/** Preserve document metadata and nullability. Serialized JSON needs narrowing after decoding. */
+export function withDecodedCanvasState<D extends CanvasDocument | null | undefined>(doc: D): DecodedDocument<D>;
+export function withDecodedCanvasState(doc: CanvasDocument | null | undefined) {
   if (!doc || typeof doc.state !== "string") return doc;
   return { ...doc, state: decodeStoredCanvasState(doc.state) };
 }

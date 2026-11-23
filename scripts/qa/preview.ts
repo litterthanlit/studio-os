@@ -19,8 +19,9 @@ import { promptOnly } from "./flows/prompt-only";
 import { mobileArtboard } from "./flows/mobile-artboard";
 import { verifyStrip } from "./flows/verify-strip";
 import { implReview } from "./flows/impl-review";
+import { mcpOauth } from "./flows/mcp-oauth";
 
-const FLOWS: QaFlow[] = [renderProbe, generate, exportZip, judge, toneConflict, screenSet, promptOnly, mobileArtboard, verifyStrip, implReview];
+const FLOWS: QaFlow[] = [renderProbe, generate, exportZip, judge, toneConflict, screenSet, promptOnly, mobileArtboard, verifyStrip, implReview, mcpOauth];
 
 async function main() {
   const [baseUrl, ...requested] = process.argv.slice(2);

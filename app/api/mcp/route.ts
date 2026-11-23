@@ -47,6 +47,7 @@ async function verifyMcpToken(req: Request, bearerToken?: string): Promise<AuthI
       token: bearerToken,
       clientId: auth.actingUserId ?? auth.userId ?? "studio-os",
       scopes: ["studio-os"],
+      expiresAt: auth.expiresAt ? Math.floor(auth.expiresAt / 1000) : undefined,
       extra: {
         apiBase,
         actingUserId: auth.actingUserId ?? auth.userId,

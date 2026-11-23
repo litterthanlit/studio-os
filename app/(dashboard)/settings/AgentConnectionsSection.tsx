@@ -88,6 +88,8 @@ export function AgentConnectionsSection() {
   const projects = useQuery(api.projects.listMine, convexReady && currentUser ? {} : "skip");
   const createToken = useMutation(api.agentTokens.create);
   const revokeToken = useMutation(api.agentTokens.revoke);
+  const grants = useQuery(api.oauth.listMyGrants, convexReady && currentUser ? {} : "skip");
+  const revokeGrant = useMutation(api.oauth.revokeGrant);
 
   const [name, setName] = React.useState(CURSOR_CONNECT_TOKEN_NAME);
   const [projectId, setProjectId] = React.useState("");
@@ -153,6 +155,14 @@ export function AgentConnectionsSection() {
     }
   }
 
+  async function handleRevokeGrant(grantId: Id<"oauthGrants">) {
+    try {
+      await revokeGrant({ grantId });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not revoke access");
+    }
+  }
+
   if (convexReady && currentUser === undefined) {
     return <p className="text-[13px] text-text-muted">Loading agent connections…</p>;
   }
@@ -163,7 +173,7 @@ export function AgentConnectionsSection() {
     <div className="space-y-5">
       <div>
         <p className="text-[13px] text-text-secondary">
-          Cursor installs from `{CURSOR_PLUGIN_SOURCE_PATH}` with `{STUDIO_OS_API_TOKEN_ENV}`. Prefer Connect Cursor on the canvas for a project-bound token. Claude and Codex still use snippets below.
+          Cursor installs from `{CURSOR_PLUGIN_SOURCE_PATH}` with `{STUDIO_OS_API_TOKEN_ENV}`. Prefer Connect Cursor on the canvas for a project-bound token. Claude Code connects from Connect Agent on the canvas by signing in through the browser, with no token. Codex still uses the snippet below.
         </p>
         <FieldHint>
           Tokens are shown once. Bound tokens skip projectId on every tool call. Revoke unused tokens here.
@@ -275,6 +285,47 @@ export function AgentConnectionsSection() {
               </pre>
             </div>
           )}
+
+          <div>
+            <FieldLabel>Signed-in agents</FieldLabel>
+            {(grants ?? []).length === 0 ? (
+              <p className="text-[12px] text-text-muted">
+                No agent has signed in yet. Agents that connect through the browser are listed here.
+              </p>
+            ) : (
+              <ul className="divide-y divide-border rounded-[4px] border border-border">
+                {(grants ?? []).map((grant: {
+                  _id: Id<"oauthGrants">;
+                  clientName: string;
+                  projectId?: string;
+                  createdAt: number;
+                  lastUsedAt?: number;
+                }) => {
+                  const bound = (projects ?? []).find((project: { _id: string }) => project._id === grant.projectId);
+                  const lastUsed = grant.lastUsedAt
+                    ? `Last used ${new Date(grant.lastUsedAt).toLocaleDateString()}`
+                    : "Not used yet";
+                  return (
+                    <li key={grant._id} className="flex items-center justify-between gap-3 px-3 py-2.5">
+                      <div className="min-w-0">
+                        <div className="truncate text-[13px] text-text-primary">{grant.clientName}</div>
+                        <div className="mt-0.5 font-mono text-[11px] text-text-muted">
+                          {bound ? bound.name : grant.projectId ? "one project" : "all projects"} · {lastUsed}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void handleRevokeGrant(grant._id)}
+                        className="shrink-0 text-[12px] text-red-500 transition-colors hover:text-red-600"
+                      >
+                        Revoke
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
 
           <div>
             <FieldLabel>Tokens</FieldLabel>

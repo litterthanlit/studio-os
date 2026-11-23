@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 
-const PUBLIC_PREFIXES = ["/auth", "/onboarding", "/share", "/published"];
+const PUBLIC_PREFIXES = ["/auth", "/onboarding", "/share", "/published", "/.well-known", "/oauth"];
 const PUBLIC_EXACT = ["/", "/privacy", "/robots.txt", "/sitemap.xml", "/manifest.webmanifest", "/icon.svg"];
 
 function isPublic(pathname: string): boolean {

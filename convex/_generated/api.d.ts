@@ -24,6 +24,7 @@ import type * as inspiration from "../inspiration.js";
 import type * as inspirationAdmin from "../inspirationAdmin.js";
 import type * as inspirationAdminActions from "../inspirationAdminActions.js";
 import type * as modelCalls from "../modelCalls.js";
+import type * as oauth from "../oauth.js";
 import type * as projects from "../projects.js";
 import type * as providerSecurity from "../providerSecurity.js";
 import type * as providerTokens from "../providerTokens.js";
@@ -55,6 +56,7 @@ declare const fullApi: ApiFromModules<{
   inspirationAdmin: typeof inspirationAdmin;
   inspirationAdminActions: typeof inspirationAdminActions;
   modelCalls: typeof modelCalls;
+  oauth: typeof oauth;
   projects: typeof projects;
   providerSecurity: typeof providerSecurity;
   providerTokens: typeof providerTokens;

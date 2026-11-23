@@ -4,7 +4,8 @@
  * props a browser event would reach. Importing this module installs `window`, `document`,
  * `HTMLElement` and `ResizeObserver` on globalThis, so import it before React.
  *
- * Used by scripts/inspector-rows-proof.ts and scripts/inspector-layout-proof.ts.
+ * Used by scripts/inspector-rows-proof.ts, scripts/inspector-layout-proof.ts and
+ * scripts/inspector-layers-proof.ts.
  */
 import assert from "node:assert/strict";
 

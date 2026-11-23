@@ -145,7 +145,7 @@ The Layout section (`app/canvas-v1/components/inspector/LayoutSection.tsx`) has 
 - stretch (and an unset `alignItems`, which renders as stretch) lights the whole cross-axis line, and a cell then sets only `justifyContent`; only the Stretch toggle replaces it; baseline lights no cell and is named under the grid; values outside the model's list (an AI's `space-around`) light nothing on that axis, are named, and are never rewritten by reading them;
 - grid containers: the model has no `justifyItems`, and `justifyContent` moves tracks rather than items, so a cell sets only `alignItems` from its row and the whole row lights; a `justifyContent` left on a grid is named under the grid with a clear button;
 - writes drop keys whose value would not change (so a breakpoint gains no overrides for untouched fields), and a multi-selection maps the clicked cell per node (clearing track alignment touches only its grid nodes);
-- the section root stops Tab, Escape, Backspace, Delete, Enter and Space from reaching the canvas keyboard handler, without preventing their default;
+- Tab, Escape, Backspace, Delete, Enter and Space on its controls never reach the canvas: the section stops nothing itself (only the grid's arrows and the templates popover's Escape); the global canvas keyboard scope turns them away because focus is inside the inspector root, and their default is kept;
 - `gap` is a number or `"row column"`; equal values write one number, and 0 stays 0.
 
 ```bash
@@ -154,6 +154,35 @@ npm run proof:inspector-layout  # the real inspector on the real reducer: mode r
 ```
 
 Live check: select a stack section, click cells in both directions, toggle Space between, Stretch and Wrap, and link padding; select a grid section and open Templates (Escape closes it and returns focus). On a mobile artboard, a cell click shows the accent reset dot on the grid. Check light and dark.
+
+## Inspector layers
+
+Fill, Text fill and Border are layer rows (`app/canvas-v1/components/inspector/InspectorLayerRow.tsx`): a swatch that opens the colour picker, the hex, the opacity, an eye and a minus. The DesignNode style holds one colour string per slot (`background`, `foreground`, `borderColor`) and no visibility flag, so (`layer-paint.ts`):
+
+- opacity is the colour's alpha: `#RRGGBB` at 100%, `rgba(r, g, b, a)` below;
+- the section header `+` adds the slot's one value (fill `#FFFFFF`, border `#E5E5E0` at 1px, text fill the nearest ancestor's colour or `#1A1A1A`) and is gone while a value exists; an empty section is a single header row;
+- the eye writes the same colour at alpha 0, and Show puts back the alpha it had (remembered for the selection; 100% after a reload). A gradient fill has no eye; a colour that is not hex or rgb (a CSS name) has a disabled one;
+- the fill row's chevron switches Solid and Gradient; the gradient editor and the frame image fill (URL, size, position, scrim) sit under the row; border width sits behind the border row's disclosure (the model has no border style; borders render solid).
+
+Shadow and Effects are one header row with a `+` until used, then list their entries (type, eye on the effect's own `enabled`, reorder within the section, remove; X, Y, blur, spread and colour, or the blur radius). Text nodes lead with Typography and show padding in a Padding section instead of Layout. Overflow and the clip mask sit under Appearance; Selection colours is last. Overflow, object fit and the scrim, which an instance may not override, are disabled inside one. The rows read the style as it renders at the active breakpoint and write the breakpoint override there.
+
+The proof mounts the real `DesignNodeInspector` on the real reducer and checks:
+
+- hex and opacity on each row write the colour string, with history pushed before the change;
+- remove clears the slot (fill also clears the gradient, border also its width) and the section collapses to its `+`;
+- `+` writes the default and disappears;
+- the eye writes alpha 0 and back, restores the remembered alpha (or 100% after a remount), is absent on a gradient and disabled on a named colour;
+- on a mobile artboard hex, opacity, eye, remove and `+` write `responsiveOverrides.mobile` only, the row shows the override and its dot resets it;
+- instance-forbidden fields (overflow, object fit, scrim) are disabled with the master title, the rows stay enabled, and an instance child's edit lands in its override map;
+- a text node shows Typography first, no Layout, a Padding section; a frame shows Position, Size, Layout, Appearance, Fill, Border; Selection colours is last;
+- Shadow and Effects add, edit, switch type (all four effect types), hide, reorder and collapse again;
+- every field the old Styles, Effects and Layer blocks had is reachable (the proof lists them; selects must offer the option it picks).
+
+```bash
+npm run proof:inspector-layers
+```
+
+Live check: select a section, then a text node, in light and dark. Add a fill, hide it (the canvas loses it, the hex stays), show it, remove it; add a border and open its width; add a shadow and a blur. On a mobile artboard, an edited fill shows the accent dot, which resets it.
 
 ## Canvas interaction fixes
 

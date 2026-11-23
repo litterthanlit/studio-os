@@ -1449,7 +1449,7 @@ export function DesignNodeInspector({
                         ))}
                       </div>
                       <InspectorLayerRow
-                        label={`${name} colour`}
+                        label={name}
                         color={effect.color}
                         documentColors={documentColors}
                         disabled={forbidden}
@@ -2485,7 +2485,7 @@ export function DesignNodeInspector({
                       <div
                         className={cn("flex items-center gap-1.5", isForbiddenField("scrimEnabled") && "cursor-not-allowed opacity-50")}
                         title={isForbiddenField("scrimEnabled") ? FORBIDDEN_FIELD_TITLE : undefined}
-                        data-inspector-field="Scrim"
+                        data-inspector-field="Scrim toggle"
                         data-disabled={isForbiddenField("scrimEnabled") ? "true" : undefined}
                       >
                         <label className="flex h-6 shrink-0 cursor-pointer items-center gap-1.5 text-[11px] text-[var(--text-secondary)]">

@@ -45,7 +45,7 @@ import { IconPrompt } from "./EditorIcons";
 import { findNodeById, isDesignNodeTree, type PageNode } from "@/lib/canvas/compose";
 import { exitAnyActiveTextEditing } from "./ComposeDocumentView";
 import { useReferenceExtractor } from "../hooks/useReferenceExtractor";
-import { useCanvasKeyboard, type ClipboardEntry } from "../hooks/useCanvasKeyboard";
+import { isModalDialogOpen, useCanvasKeyboard, type ClipboardEntry } from "../hooks/useCanvasKeyboard";
 import { AnimatePresence } from "framer-motion";
 import { Plug, X } from "lucide-react";
 import { SectionLibraryPanel } from "./SectionLibraryPanel";
@@ -293,6 +293,10 @@ export function UnifiedCanvasView({
     setShareScrollSignal((n) => n + 1);
   }, []);
 
+  const handleShareScrollConsumed = React.useCallback(() => {
+    setShareScrollSignal(0);
+  }, []);
+
   const handleUndo = React.useCallback(() => {
     dispatch({ type: "UNDO" });
   }, [dispatch]);
@@ -321,14 +325,14 @@ export function UnifiedCanvasView({
   }, []);
 
   const togglePromptDrawer = React.useCallback(() => {
-    setPromptDrawerOpen((prev) => {
-      const next = !prev;
-      if (next) {
-        setTimeout(() => promptTextareaRef.current?.focus(), 0);
-      }
-      return next;
-    });
-  }, []);
+    // Read the committed value instead of using an updater: the focus side effect
+    // must not live inside a state updater (StrictMode runs updaters twice).
+    if (promptDrawerOpen) {
+      setPromptDrawerOpen(false);
+    } else {
+      openPromptDrawer();
+    }
+  }, [promptDrawerOpen, openPromptDrawer]);
 
   const handleToolChange = React.useCallback(
     (tool: string) => {
@@ -341,18 +345,18 @@ export function UnifiedCanvasView({
     [togglePromptDrawer]
   );
 
-  // Close floating Direction drawer on Escape (including when focused inside prompt textarea)
-  React.useEffect(() => {
-    if (!promptDrawerOpen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      e.preventDefault();
-      e.stopPropagation();
-      setPromptDrawerOpen(false);
-    };
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [promptDrawerOpen]);
+  // Close the Direction drawer on Escape pressed inside it (attached to the drawer as
+  // onKeyDown, bubble phase). Escape elsewhere belongs to the canvas, text editing, drags
+  // and overlays, most of which do not preventDefault, so a window-level check could
+  // not tell whether they handled it. Inner handlers that consume Escape (the portaled
+  // taste dialog) preventDefault; IME composition Escape cancels the composition only.
+  const handlePromptDrawerKeyDown = React.useCallback((e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== "Escape" || e.defaultPrevented) return;
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+    // Marks it handled so useCanvasKeyboard does not also walk the selection up.
+    e.preventDefault();
+    setPromptDrawerOpen(false);
+  }, []);
 
   const handleRetryGeneration = React.useCallback(() => {
     setPromptDrawerOpen(true);
@@ -1074,6 +1078,8 @@ export function UnifiedCanvasView({
     const handlePaste = async (e: ClipboardEvent) => {
       const tag = (e.target as HTMLElement)?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || (e.target as HTMLElement)?.isContentEditable) return;
+      // Never paste nodes or references onto the canvas behind a modal dialog.
+      if (isModalDialogOpen(document)) return;
 
       const textPlain = e.clipboardData?.getData("text/plain") ?? "";
       const parsedNodes = parseDesignNodesFromClipboard(textPlain);
@@ -1503,6 +1509,7 @@ export function UnifiedCanvasView({
           onTabChange={setInspectorTab}
           agentActive={Boolean(agentPresence)}
           shareScrollSignal={shareScrollSignal}
+          onShareScrollConsumed={handleShareScrollConsumed}
           onOpenGenerate={openPromptDrawer}
           onBumpPromptVary={bumpPromptVary}
         />
@@ -1535,6 +1542,7 @@ export function UnifiedCanvasView({
           !promptDrawerOpen && "hidden"
         )}
         style={{ boxShadow: "var(--island-shadow)" }}
+        onKeyDown={handlePromptDrawerKeyDown}
       >
         <div className="flex h-8 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--inspector-surface)] px-2.5">
           <div className="flex items-center gap-2">
@@ -1566,6 +1574,7 @@ export function UnifiedCanvasView({
             varySignal={promptVarySignal}
             retryRef={promptRetryRef}
             compactFloating
+            open={promptDrawerOpen}
           />
         </div>
       </div>

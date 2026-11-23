@@ -71,6 +71,7 @@ import {
   hashCanvasPersistState,
 } from "./canvas-save-policy";
 import { useConvexProjectId } from "./use-convex-project-id";
+import { CanvasStoreProvider } from "./canvas-store";
 import { ExternalCanvasUpdateToast } from "@/app/canvas-v1/components/ExternalCanvasUpdateToast";
 import { AgentCanvasPresence } from "@/app/canvas-v1/components/AgentCanvasPresence";
 import {
@@ -951,52 +952,56 @@ export function CanvasProvider({
     return hasTarget ? rawAgentPresence : null;
   }, [rawAgentPresence, selectionPresenceNowMs]);
 
+  const canvasState = useMemo(() => extractCanvasState(reducerState), [reducerState]);
+
   const contextValue: CanvasContextValue = useMemo(
     () => ({
-      state: extractCanvasState(reducerState),
+      state: canvasState,
       dispatch: dispatchGuarded,
       canUndo: canUndoState(reducerState),
       canRedo: canRedoState(reducerState),
       agentPresence,
     }),
-    [agentPresence, dispatchGuarded, reducerState],
+    [agentPresence, canvasState, dispatchGuarded, reducerState],
   );
 
   return (
-    <CanvasContext.Provider value={contextValue}>
-      {children}
-      <AgentCanvasPresence
-        visible={presence.visible}
-        headline={presence.headline}
-        meta={presence.meta}
-      />
-      <ExternalCanvasUpdateToast
-        visible={toastVisible}
-        message={toastMessage}
-        actionLabel={showMergeConflicts ? "OK" : "Reload"}
-        onReload={() => {
-          setPresencePreview((current) => (current === "toast" ? null : current));
-          if (showMergeConflicts) {
-            // OK acknowledges the merge. A newer revision that is still waiting (master edit
-            // open, or saving blocked) keeps the standard toast up; otherwise it hides.
+    <CanvasStoreProvider state={canvasState} dispatch={dispatchGuarded}>
+      <CanvasContext.Provider value={contextValue}>
+        {children}
+        <AgentCanvasPresence
+          visible={presence.visible}
+          headline={presence.headline}
+          meta={presence.meta}
+        />
+        <ExternalCanvasUpdateToast
+          visible={toastVisible}
+          message={toastMessage}
+          actionLabel={showMergeConflicts ? "OK" : "Reload"}
+          onReload={() => {
+            setPresencePreview((current) => (current === "toast" ? null : current));
+            if (showMergeConflicts) {
+              // OK acknowledges the merge. A newer revision that is still waiting (master edit
+              // open, or saving blocked) keeps the standard toast up; otherwise it hides.
+              setMergeConflicts({ conflicts: [], backupFailed: false });
+              setExternalUpdateVisible(
+                convexWriteBlockedRef.current ||
+                  shouldPromptExternalReload(appliedRemoteRevisionRef.current, remoteRevisionRef.current),
+              );
+              return;
+            }
+            handleExternalReload();
+          }}
+          onDismiss={() => {
+            setPresencePreview((current) => (current === "toast" ? null : current));
+            // A dismissed toast must never leave the tab unable to save.
+            if (convexWriteBlockedRef.current) applyNewerRemote();
             setMergeConflicts({ conflicts: [], backupFailed: false });
-            setExternalUpdateVisible(
-              convexWriteBlockedRef.current ||
-                shouldPromptExternalReload(appliedRemoteRevisionRef.current, remoteRevisionRef.current),
-            );
-            return;
-          }
-          handleExternalReload();
-        }}
-        onDismiss={() => {
-          setPresencePreview((current) => (current === "toast" ? null : current));
-          // A dismissed toast must never leave the tab unable to save.
-          if (convexWriteBlockedRef.current) applyNewerRemote();
-          setMergeConflicts({ conflicts: [], backupFailed: false });
-          setExternalUpdateVisible(false);
-        }}
-      />
-    </CanvasContext.Provider>
+            setExternalUpdateVisible(false);
+          }}
+        />
+      </CanvasContext.Provider>
+    </CanvasStoreProvider>
   );
 }
 

@@ -36,7 +36,10 @@ export function useCanvasAssetUpload(projectId: string): CanvasImageUploader {
   }, [convexProjectId, generateUploadUrl, register, signedIn]);
 
   const upload = useCallback((image: Blob) => uploadCanvasImage(image, transport), [transport]);
-  return { upload, serverBacked: Boolean(transport), transport };
+  // Stable across renders with the same transport: UnifiedCanvasView re-renders on every reducer
+  // update and provides this value to CanvasAssetUploadContext, so a fresh object here would
+  // re-render every memoized artboard on each pan tick.
+  return useMemo(() => ({ upload, serverBacked: Boolean(transport), transport }), [transport, upload]);
 }
 
 /** Provided by UnifiedCanvasView so nested surfaces (artboards) upload the same way. */

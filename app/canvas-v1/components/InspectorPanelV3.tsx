@@ -607,6 +607,8 @@ type InspectorPanelV3Props = {
   onTabChange?: (tab: InspectorTabId) => void;
   agentActive?: boolean;
   shareScrollSignal?: number;
+  /** Called once the inspector has acted on `shareScrollSignal`; the parent resets it. */
+  onShareScrollConsumed?: () => void;
   onOpenGenerate?: () => void;
   /** Bumps PromptComposerV2 vary signal in the Direction drawer (AI preview vary). */
   onBumpPromptVary?: () => void;
@@ -618,6 +620,7 @@ export function InspectorPanelV3({
   onTabChange: onControlledTabChange,
   agentActive = false,
   shareScrollSignal = 0,
+  onShareScrollConsumed,
   onOpenGenerate,
   onBumpPromptVary,
 }: InspectorPanelV3Props) {
@@ -867,12 +870,15 @@ export function InspectorPanelV3({
 
   React.useEffect(() => {
     if (shareScrollSignal === 0 || activeTab !== "export") return;
+    // The parent owns the signal and clears it here, so a remount of the inspector
+    // never replays a Share click that was already handled.
+    onShareScrollConsumed?.();
     const scrollEl = inspectorScrollRef.current;
     if (!scrollEl) return;
     requestAnimationFrame(() => {
       scrollEl.scrollTo({ top: scrollEl.scrollHeight, behavior: "smooth" });
     });
-  }, [shareScrollSignal, activeTab]);
+  }, [shareScrollSignal, activeTab, onShareScrollConsumed]);
 
   const handleAcceptPreview = React.useCallback(() => {
     dispatch({ type: "ACCEPT_AI_PREVIEW" });

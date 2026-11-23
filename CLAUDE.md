@@ -196,7 +196,7 @@ Rules for the bespoke set, enforced by `npm run proof:editor-icons`:
 ### Inspector & Panels
 | File | Purpose |
 |------|---------|
-| `app/canvas-v1/components/InspectorPanelV3.tsx` | Right rail — Design/CSS/Export tabs |
+| `app/canvas-v1/components/InspectorPanelV3.tsx` | Right rail — Design/Agent/Export tabs |
 | `app/canvas-v1/components/inspector/DesignNodeInspector.tsx` | V6 inspector — all property sections |
 | `app/canvas-v1/components/LayersPanelV3.tsx` | Tree navigator — Site/Canvas/References/Notes groups |
 | `app/canvas-v1/components/PromptComposerV2.tsx` | Generation pipeline + taste feedback dialog trigger |
@@ -231,7 +231,7 @@ Rules for the bespoke set, enforced by `npm run proof:editor-icons`:
 ## Constraints (DO NOT violate)
 
 - `PUSH_HISTORY` BEFORE the mutation it records
-- All structural actions sync across same-`siteId` artboards
+- All structural actions sync across same-`siteId` responsive counterparts (desktop/mobile). App screen sets also share a `siteId` but never sync; use `responsiveSyncArtboardIds()` in `lib/canvas/canvas-reducer.ts`
 - Text nodes: double-click goes straight to contentEditable, NO popover
 - Keep UI in the design system — no new colors, no emojis
 - No `rounded-xl` or `rounded-lg`. Inside the editor (`app/canvas-v1`), use the semantic token classes from `app/globals.css` so dark mode works. Elsewhere, use the hex values from the Design System section directly.

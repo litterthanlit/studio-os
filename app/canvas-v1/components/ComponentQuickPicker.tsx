@@ -12,7 +12,7 @@ import {
 import { cloneDesignNode } from "@/lib/canvas/design-node";
 import { getBuiltinMasters } from "@/lib/canvas/component-builtins";
 import type { ComponentMaster } from "@/lib/canvas/design-node";
-import { useCanvas } from "@/lib/canvas/canvas-context";
+import { useCanvasDispatch, useCanvasSelector } from "@/lib/canvas/canvas-store";
 
 const BUILTIN_ICONS: Record<string, React.ElementType> = {
   "builtin-hero": Layout,
@@ -38,12 +38,14 @@ export function ComponentQuickPicker({
   onDismiss,
   onInsert,
 }: ComponentQuickPickerProps) {
-  const { state, dispatch } = useCanvas();
+  const dispatch = useCanvasDispatch();
+  const components = useCanvasSelector((s) => s.components);
+  const itemId = useCanvasSelector((s) => s.selection.activeItemId);
   const menuRef = React.useRef<HTMLDivElement>(null);
 
   const builtinMasters: ComponentMaster[] = getBuiltinMasters();
   // Recent user masters (last 3, newest first)
-  const recentUserMasters: ComponentMaster[] = state.components
+  const recentUserMasters: ComponentMaster[] = components
     .filter((c) => c.source === "user")
     .slice(-3)
     .reverse();
@@ -53,7 +55,6 @@ export function ComponentQuickPicker({
     []
   );
 
-  const itemId = state.selection.activeItemId;
 
   // Position below anchor, centered
   const left = Math.max(8, anchorRect.left + anchorRect.width / 2 - 110);

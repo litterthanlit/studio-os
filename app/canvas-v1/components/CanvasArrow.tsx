@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { cn } from "@/lib/utils";
-import { useCanvas } from "@/lib/canvas/canvas-context";
+import { useCanvasDispatch, useCanvasSelector } from "@/lib/canvas/canvas-store";
 import type { ArrowItem } from "@/lib/canvas/unified-canvas-state";
 
 type CanvasArrowProps = {
@@ -12,8 +12,8 @@ type CanvasArrowProps = {
 };
 
 export const CanvasArrow = React.memo(function CanvasArrow({ item, isDragging, onPointerDown }: CanvasArrowProps) {
-  const { state, dispatch } = useCanvas();
-  const isSelected = state.selection.selectedItemIds.includes(item.id);
+  const dispatch = useCanvasDispatch();
+  const isSelected = useCanvasSelector((s) => s.selection.selectedItemIds.includes(item.id));
 
   const wrapperStyle = React.useMemo<React.CSSProperties>(
     () => ({

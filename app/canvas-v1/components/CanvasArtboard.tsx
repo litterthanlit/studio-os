@@ -4,12 +4,13 @@ import { LiveBuildPreview } from "./live-build/LiveBuildPreview";
 import { useCanvasImageUploader } from "@/lib/canvas/use-canvas-asset-upload";
 import * as React from "react";
 import { cn } from "@/lib/utils";
-import { useCanvas } from "@/lib/canvas/canvas-context";
+import { useCanvasDispatch, useCanvasSelector, useCanvasStateGetter } from "@/lib/canvas/canvas-store";
 import { ComposeDocumentView, exitAnyActiveTextEditing } from "./ComposeDocumentView";
 import { artboardBreakpoint, resolveBreakpointTree } from "@/lib/canvas/responsive-tree";
 import { ComposeDocumentViewV6, exitAnyActiveTextEditingV6 } from "./ComposeDocumentViewV6";
 import { BREAKPOINT_WIDTHS, findNodeById, isDesignNodeTree } from "@/lib/canvas/compose";
 import type { ArtboardItem, GenerationResult } from "@/lib/canvas/unified-canvas-state";
+import { responsiveSyncArtboardIds } from "@/lib/canvas/canvas-reducer";
 import type { DesignNode } from "@/lib/canvas/design-node";
 import { getGenerationStage } from "@/lib/canvas/unified-canvas-state";
 import type { DesignSystemTokens } from "@/lib/canvas/generate-system";
@@ -74,13 +75,16 @@ export const CanvasArtboard = React.memo(function CanvasArtboard({
   onFocusPromptWithPrefill,
   onRetry,
 }: CanvasArtboardProps) {
-  const { state, dispatch } = useCanvas();
-  const isSelected = state.selection.selectedItemIds.includes(item.id);
-  const isActiveArtboard = state.selection.activeItemId === item.id;
+  const dispatch = useCanvasDispatch();
+  const getCanvasState = useCanvasStateGetter();
+  const isSelected = useCanvasSelector((s) => s.selection.selectedItemIds.includes(item.id));
+  const isActiveArtboard = useCanvasSelector((s) => s.selection.activeItemId === item.id);
   const contentRef = React.useRef<HTMLDivElement>(null);
 
   // Variant preview: if this artboard is showing variants, display the active variant tree
-  const variantPreview = state.variantPreview?.itemId === item.id ? state.variantPreview : null;
+  const variantPreview = useCanvasSelector((s) =>
+    s.variantPreview?.itemId === item.id ? s.variantPreview : null
+  );
   const displayTree = variantPreview
     ? (variantPreview.variants[variantPreview.activeIndex]?.tree ?? item.pageTree)
     : item.pageTree;
@@ -90,7 +94,18 @@ export const CanvasArtboard = React.memo(function CanvasArtboard({
 
   // Mobile artboards are mobile-native: they keep their own width and label.
   // Desktop artboards follow the editor's breakpoint toggle.
-  const activeBreakpoint = artboardBreakpoint(item, state.activeBreakpoint);
+  const editorBreakpoint = useCanvasSelector((s) => s.activeBreakpoint);
+  const activeBreakpoint = artboardBreakpoint(item, editorBreakpoint);
+  const zoom = useCanvasSelector((s) => s.viewport.zoom);
+  const components = useCanvasSelector((s) => s.components);
+  const masterEditDirty = useCanvasSelector((s) => Boolean(s.masterEditSession?.dirty));
+  // Node selection only matters to the active artboard outside variant preview; the others
+  // select constants and skip node-selection changes.
+  const editsNodes = isActiveArtboard && !variantPreview;
+  const selectedNodeId = useCanvasSelector((s) => (editsNodes ? s.selection.selectedNodeId : null));
+  const selectedNodeIds = useCanvasSelector((s) =>
+    editsNodes ? s.selection.selectedNodeIds : EMPTY_SELECTED_NODE_IDS
+  );
   // What the artboard shows at this breakpoint: mobile overrides applied, as in the export.
   const renderTree = React.useMemo(
     () => (isDesignNodeTree(displayTree) ? resolveBreakpointTree(displayTree as DesignNode, activeBreakpoint) : displayTree),
@@ -261,12 +276,15 @@ export const CanvasArtboard = React.memo(function CanvasArtboard({
   const handleReplaceNodeImage = React.useCallback(
     (nodeId: string, file: File) => {
       const applyMediaUrl = (mediaUrl: string) => {
-        const syncedArtboardIds = state.items
-          .filter(
-            (canvasItem): canvasItem is ArtboardItem =>
-              canvasItem.kind === "artboard" && canvasItem.siteId === item.siteId
-          )
-          .map((canvasItem) => canvasItem.id);
+        // Read at upload completion, not render: the site's artboards may have changed meanwhile.
+        const liveItems = getCanvasState().items;
+        const liveSource = liveItems.find(
+          (canvasItem): canvasItem is ArtboardItem =>
+            canvasItem.kind === "artboard" && canvasItem.id === item.id
+        );
+        const syncedArtboardIds = liveSource
+          ? [...responsiveSyncArtboardIds(liveItems, liveSource)]
+          : [item.id];
 
         dispatch({ type: "PUSH_HISTORY", description: "Replaced image" });
         syncedArtboardIds.forEach((itemId) => {
@@ -300,7 +318,7 @@ export const CanvasArtboard = React.memo(function CanvasArtboard({
       };
       reader.readAsDataURL(file);
     },
-    [dispatch, imageUploader, item.pageTree, item.siteId, state.items]
+    [dispatch, getCanvasState, imageUploader, item.pageTree, item.siteId]
   );
 
   const wrapperStyle = React.useMemo<React.CSSProperties>(
@@ -380,7 +398,7 @@ export const CanvasArtboard = React.memo(function CanvasArtboard({
             reserve its on-screen width so it never covers the name. */}
         <div
           className="flex min-w-0 items-baseline gap-2"
-          style={showVerification ? { paddingRight: VERIFICATION_PILL_RESERVE / Math.max(state.viewport.zoom, 0.05) } : undefined}
+          style={showVerification ? { paddingRight: VERIFICATION_PILL_RESERVE / Math.max(zoom, 0.05) } : undefined}
         >
           <span
             className={cn(
@@ -402,7 +420,7 @@ export const CanvasArtboard = React.memo(function CanvasArtboard({
             tree={renderTree as DesignNode}
             breakpoint={activeBreakpoint}
             width={breakpointWidth}
-            zoom={state.viewport.zoom}
+            zoom={zoom}
             tokens={tokens}
             contentRef={contentRef}
             dispatch={dispatch}
@@ -458,10 +476,10 @@ export const CanvasArtboard = React.memo(function CanvasArtboard({
               {usesV6Renderer ? (
                 <ComposeDocumentViewV6
                   tree={renderTree as DesignNode}
-                  components={state.components}
-                  masterEditDirty={Boolean(state.masterEditSession?.dirty)}
-                  selectedNodeId={isActiveArtboard && !variantPreview ? state.selection.selectedNodeId : null}
-                  selectedNodeIds={isActiveArtboard && !variantPreview ? state.selection.selectedNodeIds : EMPTY_SELECTED_NODE_IDS}
+                  components={components}
+                  masterEditDirty={masterEditDirty}
+                  selectedNodeId={selectedNodeId}
+                  selectedNodeIds={selectedNodeIds}
                   onSelectNode={variantPreview ? NOOP : handleNodeSelect}
                   onToggleNodeSelection={variantPreview ? NOOP : handleToggleNodeSelection}
                   onSetSelectedNodes={variantPreview ? NOOP : handleSetSelectedNodes}
@@ -470,7 +488,7 @@ export const CanvasArtboard = React.memo(function CanvasArtboard({
                   onPushHistory={handlePushHistory}
                   onDiscardTextEdit={variantPreview ? undefined : handleDiscardTextEdit}
                   itemId={item.id}
-                  zoom={state.viewport.zoom}
+                  zoom={zoom}
                   canvasTool={variantPreview ? "select" : activeTool}
                   onInsertSection={variantPreview ? NOOP : handleInsertSectionV6}
                   onOpenGallery={variantPreview ? undefined : onOpenComponentGallery}
@@ -481,7 +499,7 @@ export const CanvasArtboard = React.memo(function CanvasArtboard({
                   pageTree={displayTree}
                   tokens={tokens}
                   breakpoint={item.breakpoint}
-                  selectedNodeId={isActiveArtboard && !variantPreview ? state.selection.selectedNodeId : null}
+                  selectedNodeId={selectedNodeId}
                   onSelectNode={variantPreview ? NOOP : handleNodeSelect}
                   onUpdateContent={variantPreview ? NOOP : handleNodeContentUpdate}
                   onReorderSection={variantPreview ? NOOP : handleSectionReorder}

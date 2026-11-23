@@ -1,6 +1,7 @@
 "use client";
 
 import React from "react";
+import { createPortal } from "react-dom";
 import type { TasteEdit } from "@/lib/canvas/taste-edit-tracker";
 
 interface TasteFeedbackDialogProps {
@@ -11,8 +12,63 @@ interface TasteFeedbackDialogProps {
 }
 
 export function TasteFeedbackDialog({ edits, onApplyAll, onSkip, onDismiss }: TasteFeedbackDialogProps) {
-  return (
+  const panelRef = React.useRef<HTMLDivElement>(null);
+  // Take focus so Escape reaches this dialog rather than the prompt textarea behind it.
+  // On close, hand focus back to whatever had it before the dialog opened.
+  React.useEffect(() => {
+    const previouslyFocused =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    panelRef.current?.focus();
+    return () => {
+      if (previouslyFocused?.isConnected) previouslyFocused.focus();
+    };
+  }, []);
+
+  // Keep Tab inside the dialog: wrap from the last button to the first and back.
+  const trapTab = (e: React.KeyboardEvent) => {
+    if (e.key !== "Tab" || !panelRef.current) return;
+    const focusable = Array.from(
+      panelRef.current.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+      )
+    );
+    if (focusable.length === 0) {
+      e.preventDefault();
+      return;
+    }
+    const first = focusable[0]!;
+    const last = focusable[focusable.length - 1]!;
+    const active = document.activeElement;
+    const inside = active instanceof Node && panelRef.current.contains(active);
+    if (e.shiftKey && (active === first || active === panelRef.current || !inside)) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && (active === last || !inside)) {
+      e.preventDefault();
+      first.focus();
+    }
+  };
+
+  // Portaled to body: the host (the Direction drawer) has a transform and overflow-hidden,
+  // which would clip a position:fixed overlay to the drawer. The dialog only opens after
+  // a user action, so it never renders on the server; the guard keeps SSR safe anyway.
+  if (typeof document === "undefined") return null;
+  return createPortal(
     <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Taste changes detected"
+      onKeyDown={(e) => {
+        if (e.key === "Tab") {
+          trapTab(e);
+          return;
+        }
+        if (e.key !== "Escape" || e.nativeEvent.isComposing) return;
+        // Handled here: React events bubble through the portal to the drawer, so mark it.
+        e.preventDefault();
+        e.stopPropagation();
+        onDismiss();
+      }}
       style={{
         position: "fixed",
         inset: 0,
@@ -25,8 +81,11 @@ export function TasteFeedbackDialog({ edits, onApplyAll, onSkip, onDismiss }: Ta
       onClick={onDismiss}
     >
       <div
+        ref={panelRef}
+        tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
         style={{
+          outline: "none",
           background: "#1A1A1A",
           border: "1px solid rgba(255,255,255,0.1)",
           borderRadius: 8,
@@ -120,6 +179,7 @@ export function TasteFeedbackDialog({ edits, onApplyAll, onSkip, onDismiss }: Ta
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

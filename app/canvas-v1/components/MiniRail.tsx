@@ -291,11 +291,11 @@ export function MiniRail({
             className="pointer-events-auto flex h-9 max-w-[280px] cursor-pointer items-center gap-2 rounded-[6px] border bg-[var(--topbar-bg)] px-3 transition-colors hover:bg-[var(--inspector-surface)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50"
             style={{
               boxShadow: "var(--pill-shadow)",
-              borderColor: "rgba(75, 87, 219, 0.32)",
+              borderColor: "rgba(var(--accent-rgb), 0.32)",
             }}
           >
             <span
-              className="size-2 shrink-0 rounded-full bg-[#4B57DB]"
+              className="size-2 shrink-0 rounded-full bg-[var(--accent)]"
               style={{ animation: "studio-breathe 2.4s ease-in-out infinite" }}
               aria-hidden="true"
             />
@@ -453,7 +453,6 @@ export function MiniRail({
             <RailButton
               onClick={onCycleEditorTheme}
               title={`Theme: ${editorThemePreference} (click to cycle)`}
-              active={false}
             >
               <ThemeIcon size={13.5} strokeWidth={1.1} />
             </RailButton>
@@ -463,7 +462,6 @@ export function MiniRail({
             <RailButton
               onClick={onOpenShortcuts}
               title="Keyboard shortcuts (?)"
-              active={false}
             >
               <IconHelp size={13.5} strokeWidth={1.1} />
             </RailButton>

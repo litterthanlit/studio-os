@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useContext } from "react";
-import { CanvasContext } from "@/lib/canvas/canvas-context";
+import { useEffect } from "react";
+import { useOptionalCanvasDispatch } from "@/lib/canvas/canvas-store";
 import { findDesignNodeById, findDesignNodeParent, type DesignNode } from "@/lib/canvas/design-node";
 
 function isUnderSubtree(root: DesignNode, subtreeRootId: string, queryId: string): boolean {
@@ -54,8 +54,9 @@ export function useCanvasReparentAltDrag({
   interactive,
   containerRef,
 }: Opts) {
-  const canvasCtx = useContext(CanvasContext);
-  const dispatch = canvasCtx?.dispatch ?? null;
+  // Dispatch only: subscribing to the full context would re-render every V6 renderer on each
+  // reducer update (pan, zoom, other items' drags) and defeat the memoized canvas items.
+  const dispatch = useOptionalCanvasDispatch();
 
   useEffect(() => {
     if (!interactive || !itemId || !dispatch) return;

@@ -2,7 +2,7 @@
 
 import React from "react";
 import type { TextItem } from "@/lib/canvas/unified-canvas-state";
-import { useCanvas } from "@/lib/canvas/canvas-context";
+import { useCanvasDispatch, useCanvasSelector } from "@/lib/canvas/canvas-store";
 import { canvasItemToDesignNode } from "@/lib/canvas/canvas-item-conversion";
 import { ComposeDocumentViewV6 } from "./ComposeDocumentViewV6";
 import type { DesignNode, DesignNodeStyle } from "@/lib/canvas/design-node";
@@ -17,8 +17,15 @@ type CanvasTextProps = {
 const EMPTY_SELECTED_NODE_IDS: string[] = [];
 
 export const CanvasText = React.memo(function CanvasText({ item, zoom, isDragging, onPointerDown }: CanvasTextProps) {
-  const { state, dispatch } = useCanvas();
-  const isActive = state.selection.activeItemId === item.id;
+  const dispatch = useCanvasDispatch();
+  const isActive = useCanvasSelector((s) => s.selection.activeItemId === item.id);
+  const components = useCanvasSelector((s) => s.components);
+  const masterEditDirty = useCanvasSelector((s) => Boolean(s.masterEditSession?.dirty));
+  // Node selection only matters to the active item; other items select constants and skip it.
+  const selectedNodeId = useCanvasSelector((s) => (isActive ? s.selection.selectedNodeId : null));
+  const selectedNodeIds = useCanvasSelector((s) =>
+    isActive ? s.selection.selectedNodeIds : EMPTY_SELECTED_NODE_IDS
+  );
 
   const tree = React.useMemo(() => canvasItemToDesignNode(item), [item]);
 
@@ -133,10 +140,10 @@ export const CanvasText = React.memo(function CanvasText({ item, zoom, isDraggin
     >
       <ComposeDocumentViewV6
         tree={tree}
-        components={state.components}
-        masterEditDirty={Boolean(state.masterEditSession?.dirty)}
-        selectedNodeId={isActive ? state.selection.selectedNodeId : null}
-        selectedNodeIds={isActive ? state.selection.selectedNodeIds : EMPTY_SELECTED_NODE_IDS}
+        components={components}
+        masterEditDirty={masterEditDirty}
+        selectedNodeId={selectedNodeId}
+        selectedNodeIds={selectedNodeIds}
         onSelectNode={handleNodeSelect}
         onToggleNodeSelection={handleToggleNodeSelection}
         onSetSelectedNodes={handleSetSelectedNodes}

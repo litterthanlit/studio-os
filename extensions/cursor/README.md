@@ -65,7 +65,7 @@ Data shape:
 | Canvas | `{ projectId, revision?, summary \| canvasState }` | `get_canvas` |
 | DesignNode | `{ id, style?, content?, name? }` | `get_node`, `patch_node` |
 
-`get_canvas` omits `canvasState` unless `includeState: true`. Use `write_canvas` when you need batched ops (`move_item`, `delete_item`, `select_on_canvas`, …).
+`get_canvas` omits `canvasState` unless `includeState: true`. Use `write_canvas` when you need batched ops (`move_item`, `delete_item`, `set_selection`, …).
 
 Skill: `skills/studio-canvas/SKILL.md` (invoke when connecting or editing the canvas).
 

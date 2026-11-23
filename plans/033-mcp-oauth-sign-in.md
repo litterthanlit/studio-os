@@ -193,9 +193,10 @@ Rules:
 4. **Tokens** are opaque random strings with prefixes `sos_oat_` (access, 1
    hour) and `sos_ort_` (refresh, 30 days from last use). Only SHA-256 hashes
    are stored (`hashAgentAccessToken` in `lib/agent/agent-token.ts` already
-   does this). Each refresh rotates both. Presenting a refresh token that was
-   already rotated away revokes the whole grant (OAuth 2.1 §4.3.1 reuse
-   detection).
+   does this). Each refresh rotates both. Presenting any refresh token the
+   grant has already rotated away, however many rotations ago, revokes the
+   whole grant (OAuth 2.1 §4.3.1 reuse detection). Spent refresh-token hashes
+   are kept in `oauthSpentRefreshTokens` until the grant is revoked.
 5. **One grant per approval**, bound to one project by default. The consent
    page lists the user's projects, most recently opened first, plus "All my
    projects", which leaves the grant unbound so the agent uses `list_projects`.
@@ -248,7 +249,6 @@ oauthGrants: defineTable({
   accessTokenHash: v.string(),
   accessExpiresAt: timestamp,
   refreshTokenHash: v.string(),
-  previousRefreshTokenHash: v.optional(v.string()),
   refreshExpiresAt: timestamp,
   createdAt: timestamp,
   lastUsedAt: v.optional(timestamp),
@@ -256,8 +256,15 @@ oauthGrants: defineTable({
 })
   .index("by_access_hash", ["accessTokenHash"])
   .index("by_refresh_hash", ["refreshTokenHash"])
-  .index("by_previous_refresh_hash", ["previousRefreshTokenHash"])
   .index("by_user", ["userId"]),
+
+oauthSpentRefreshTokens: defineTable({
+  tokenHash: v.string(),
+  grantId: v.id("oauthGrants"),
+  spentAt: timestamp,
+})
+  .index("by_hash", ["tokenHash"])
+  .index("by_grant", ["grantId"]),
 ```
 
 `convex/oauth.ts`. Import helpers from `./authHelpers`, not `./auth` (see plan
@@ -267,7 +274,7 @@ oauthGrants: defineTable({
 |---|---|---|---|
 | `registerClient` | mutation, service secret | `/api/oauth/register` | inserts a validated client and returns it |
 | `getClient` | query, public | consent page | `{ clientName, redirectUris }` or null; never anything else |
-| `approve` | mutation, `requireUser` | consent page | checks the client, the redirect URI (rule 2) and that the user can read `projectId` (`canReadProject`); inserts a code; returns the plaintext code once |
+| `approve` | mutation, `requireUser` | consent page | checks the client, the redirect URI (rule 2) and that the user owns `projectId` (the PAT rule in `agentTokens.create`: `PROJECT_NOT_FOUND`, `PROJECT_FORBIDDEN`); inserts a code; returns the plaintext code once |
 | `exchangeCode` | mutation, service secret | `/api/oauth/token` | finds the code by hash; refuses it if used, expired, the client or redirect URI differs, or the PKCE verifier fails; marks it used; creates the grant; returns both plaintext tokens |
 | `refresh` | mutation, service secret | `/api/oauth/token` | rule 4, including reuse detection |
 | `resolveAccessToken` | mutation, service secret | `lib/agent/agent-api-auth.ts` | same return shape as `agentTokens.resolve`; checks `revokedAt`, `accessExpiresAt` and `user.status`; stamps `lastUsedAt` at most once a minute |

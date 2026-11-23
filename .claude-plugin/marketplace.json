@@ -1,0 +1,15 @@
+{
+  "name": "studio-os",
+  "description": "Studio OS plugins for Claude Code",
+  "owner": {
+    "name": "Studio OS",
+    "url": "https://studio-os.io"
+  },
+  "plugins": [
+    {
+      "name": "studio-os",
+      "source": "./extensions/claude",
+      "description": "Connect Claude Code to your Studio OS canvas, with a skill for reading the brief and pulling canvas edits into code."
+    }
+  ]
+}

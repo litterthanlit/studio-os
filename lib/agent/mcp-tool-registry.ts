@@ -17,9 +17,9 @@ export const STUDIO_OS_MCP_INSTRUCTIONS = [
   "Studio OS is a shared web-native design canvas for co-editing with the designer.",
   "Follow this workflow:",
   "1. Project discovery: omit projectId when your token is already bound to a project; otherwise call list_projects first.",
-  "2. Read taste and constraints first: call get_design_brief (or check_taste with targetsOnly: true) before designing so your palette, typography, spacing, and IR v7 nodes match the project.",
+  "2. Read taste, constraints, and visual references first: call get_design_brief (or check_taste with targetsOnly: true) and, when the project has references, call get_references so you see the actual reference pixels, weights, roles, and designer annotations before designing.",
   "3. Author or update designs: submit complete IR v7 DesignNode screens with submit_design, or make targeted edits with patch_node / write_canvas.",
-  "4. Inspect and verify: visually inspect rendered output with get_render and verify taste adherence with check_taste (fixing issues and re-checking with previousIssueIds).",
+  "4. Run critique_design for deterministic checks. Pass the design author's actual model or provider in authorModel to request a visual critique from a different model family. Inspect visually with get_render and verify taste rules with check_taste (re-checking with previousIssueIds until clean).",
   "5. Code handoff and co-editing: export React + Tailwind TSX via get_screen_design(format: \"tsx\", nodeIds: true), and pull designer canvas edits back into code with get_selection and get_canvas_changes.",
 ].join("\n");
 
@@ -670,6 +670,171 @@ export function registerStudioOsMcpTools(
           projectId: resolveProjectId(context, args.projectId),
         }),
       ),
+  );
+
+  server.registerTool(
+    "get_references",
+    {
+      description:
+        "Visually inspect the project's moodboard reference images as native MCP image content (up to 4 non-muted references, primary first) with their labels, weights, roles, designer annotations, and optional X-ray lasso region crops. Call this alongside get_design_brief before designing so you see the actual reference pixels.",
+      inputSchema: {
+        projectId: z.string().optional(),
+        referenceIds: z.array(z.string()).min(1).max(4).optional(),
+        includeMuted: z.boolean().optional(),
+        maxWidth: z.number().int().min(320).max(1280).optional(),
+        includeRegions: z.boolean().optional(),
+      },
+    },
+    async (args, extra) => {
+      try {
+        const context = resolveContext(extra);
+        const result = await callStudioApi<{
+          projectId: string;
+          revision: number | null;
+          totalReferences: number;
+          returnedCount: number;
+          canvasUrl: string;
+          skipped: Array<{ id: string; reason: string }>;
+          references: Array<{
+            index: number;
+            id: string;
+            title: string | null;
+            weight: string;
+            roles: string[];
+            annotation: string | null;
+            width: number;
+            height: number;
+            mimeType: string;
+            imageBase64: string;
+            label: string;
+            regionCount: number;
+            regionCrops: Array<{
+              regionIndex: number;
+              role: string;
+              bbox: [number, number, number, number];
+              width: number;
+              height: number;
+              mimeType: string;
+              imageBase64: string;
+              label: string;
+            }>;
+          }>;
+        }>(context, "/api/agent/references", {
+          projectId: resolveProjectId(context, args.projectId),
+          referenceIds: args.referenceIds,
+          includeMuted: args.includeMuted,
+          maxWidth: args.maxWidth,
+          includeRegions: args.includeRegions,
+        });
+
+        const metadata = {
+          projectId: result.projectId,
+          revision: result.revision,
+          totalReferences: result.totalReferences,
+          returnedCount: result.returnedCount,
+          skipped: result.skipped,
+          canvasUrl: result.canvasUrl,
+          references: result.references.map((ref) => ({
+            index: ref.index,
+            id: ref.id,
+            title: ref.title,
+            weight: ref.weight,
+            roles: ref.roles,
+            annotation: ref.annotation,
+            width: ref.width,
+            height: ref.height,
+            mimeType: ref.mimeType,
+            label: ref.label,
+            regionCount: ref.regionCount,
+            regions: ref.regionCrops.map((crop) => ({
+              regionIndex: crop.regionIndex,
+              role: crop.role,
+              bbox: crop.bbox,
+              width: crop.width,
+              height: crop.height,
+              mimeType: crop.mimeType,
+              label: crop.label,
+            })),
+          })),
+        };
+
+        const content: Array<
+          | { type: "text"; text: string }
+          | { type: "image"; data: string; mimeType: string }
+        > = [{ type: "text", text: JSON.stringify(metadata, null, 2) }];
+
+        for (const ref of result.references) {
+          content.push({ type: "text", text: ref.label });
+          content.push({
+            type: "image",
+            data: ref.imageBase64,
+            mimeType: ref.mimeType || "image/jpeg",
+          });
+          for (const crop of ref.regionCrops) {
+            content.push({ type: "text", text: crop.label });
+            content.push({
+              type: "image",
+              data: crop.imageBase64,
+              mimeType: crop.mimeType || "image/jpeg",
+            });
+          }
+        }
+
+        return { content };
+      } catch (error) {
+        return errorResult(error instanceof Error ? error.message : "Tool failed");
+      }
+    },
+  );
+
+  server.registerTool(
+    "critique_design",
+    {
+      description:
+        "Render an artboard or frame and run deterministic layout, accessibility, and taste checks. Supply the design author's actual model or provider in authorModel (e.g. 'anthropic', 'openai', or 'google') to also request a visual critique from a different model family against project references and directives. Visual issues include mapped sectionIds and nodeIds. When authorModel is missing or unknown, only deterministic checks run.",
+      inputSchema: {
+        projectId: z.string().optional(),
+        artboardId: z.string().optional(),
+        itemId: z.string().optional(),
+        prompt: z.string().optional(),
+        authorModel: z.string().describe("The design author's model or provider, such as openai/gpt-5. Required for a cross-family visual critique.").optional(),
+        width: z.number().int().min(320).max(2560).optional(),
+        fidelityMode: z.enum(["close", "balanced", "push"]).optional(),
+        includeImage: z.boolean().optional(),
+      },
+    },
+    async (args, extra) => {
+      try {
+        const context = resolveContext(extra);
+        const result = await callStudioApi<{
+          imageBase64?: string;
+          mimeType?: string;
+          [key: string]: unknown;
+        }>(context, "/api/agent/critique-design", {
+          projectId: resolveProjectId(context, args.projectId),
+          artboardId: args.artboardId,
+          itemId: args.itemId,
+          prompt: args.prompt,
+          authorModel: args.authorModel?.trim() || undefined,
+          width: args.width,
+          fidelityMode: args.fidelityMode,
+          includeImage: args.includeImage,
+        });
+
+        const { imageBase64, mimeType, ...meta } = result;
+        if (args.includeImage && typeof imageBase64 === "string" && imageBase64.length > 0) {
+          return {
+            content: [
+              { type: "image" as const, data: imageBase64, mimeType: mimeType || "image/png" },
+              { type: "text" as const, text: JSON.stringify(meta, null, 2) },
+            ],
+          };
+        }
+        return textResult(meta);
+      } catch (error) {
+        return errorResult(error instanceof Error ? error.message : "Tool failed");
+      }
+    },
   );
 
   server.registerTool(

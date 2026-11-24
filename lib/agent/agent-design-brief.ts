@@ -23,6 +23,9 @@ export type AgentDesignBriefReference = {
   title?: string | null;
   weight?: string;
   imageUrl?: string;
+  annotation?: string | null;
+  roles?: string[];
+  regionCount?: number;
 };
 
 export type AgentDesignBriefScreen = {
@@ -193,6 +196,9 @@ export function buildAgentDesignBrief(input: BuildAgentDesignBriefInput): AgentD
     title: ref.title ?? null,
     weight: ref.weight ?? "default",
     ...(ref.imageUrl ? { imageUrl: ref.imageUrl } : {}),
+    ...(ref.annotation ? { annotation: ref.annotation } : {}),
+    ...(ref.roles && ref.roles.length > 0 ? { roles: ref.roles } : {}),
+    ...(typeof ref.regionCount === "number" && ref.regionCount > 0 ? { regionCount: ref.regionCount } : {}),
   }));
 
   const existingScreens = (input.existingScreens ?? []).map((screen) => ({

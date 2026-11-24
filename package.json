@@ -109,7 +109,9 @@
     "proof:alignment-grid": "npx tsx scripts/alignment-grid-proof.ts",
     "proof:inspector-layout": "npx tsx scripts/inspector-layout-proof.ts",
     "proof:inspector-layers": "npx tsx scripts/inspector-layers-proof.ts",
-    "proof:inspector-taste": "npx tsx scripts/inspector-taste-proof.ts"
+    "proof:inspector-taste": "npx tsx scripts/inspector-taste-proof.ts",
+    "proof:agent-references": "npx tsx scripts/agent-references-proof.ts",
+    "proof:agent-critique": "npx tsx scripts/agent-critique-proof.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.78.0",

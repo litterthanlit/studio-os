@@ -56,3 +56,43 @@ export async function consumeAgentDailyCaps(
   }
   return { allowed: true };
 }
+
+export function agentDailyCritiqueCaps() {
+  return {
+    perUser: positiveIntFromEnv("STUDIO_OS_AGENT_DAILY_CRITIQUES", 100),
+    global: positiveIntFromEnv("STUDIO_OS_GLOBAL_DAILY_CRITIQUES", 2000),
+  };
+}
+
+/**
+ * Separate daily caps for cross-family visual critique calls so design review loops
+ * do not eat into generation quota. Called only when the LLM judge actually runs.
+ */
+export async function consumeAgentDailyCritiqueCaps(
+  subjectKey: string,
+  limiter: typeof consumeServerRouteLimit = consumeServerRouteLimit,
+): Promise<{ allowed: true } | { allowed: false; retryAfterSeconds: number; scope: "user" | "global" }> {
+  const caps = agentDailyCritiqueCaps();
+  const base = { windowMs: DAY_MS, provider: "internal" as const, costCategory: "free" as const, costUnits: 0 };
+  const user = await limiter({
+    ...base,
+    namespace: "agent-critique-day",
+    route: "agent-critique-day",
+    subjectKey,
+    limit: caps.perUser,
+  });
+  if (!user.allowed) {
+    return { allowed: false, retryAfterSeconds: Math.ceil(user.retryAfterMs / 1000), scope: "user" };
+  }
+  const global = await limiter({
+    ...base,
+    namespace: "agent-critique-day-global",
+    route: "agent-critique-day-global",
+    subjectKey: "global",
+    limit: caps.global,
+  });
+  if (!global.allowed) {
+    return { allowed: false, retryAfterSeconds: Math.ceil(global.retryAfterMs / 1000), scope: "global" };
+  }
+  return { allowed: true };
+}

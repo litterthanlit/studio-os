@@ -174,6 +174,9 @@ export function buildCanvasSummary(state: UnifiedCanvasState) {
       title: reference.title ?? null,
       imageUrl: reference.imageUrl,
       weight: reference.weight ?? "default",
+      ...(reference.annotation?.trim() ? { annotation: reference.annotation.trim() } : {}),
+      ...(reference.roles && reference.roles.length > 0 ? { roles: reference.roles } : {}),
+      ...(reference.regions && reference.regions.length > 0 ? { regionCount: reference.regions.length } : {}),
     }));
 
   const codeItems = state.items.filter(isCodeItem).map((item) => ({

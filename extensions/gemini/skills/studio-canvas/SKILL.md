@@ -43,7 +43,7 @@ Organize every call around returned records. Treat extra fields as opaque; do no
    - For batched canvas mutations (`move_item`, `set_selection`, `delete_item`, `patch_node`), use `write_canvas`.
    - For server-side generation (`generate_screen`, `generate_screen_set`), poll `get_run` with the returned `runId` until `status` is `complete`, `partial`, or `failed`. Never re-issue a running job.
 5. **Verify visually and against taste.**
-   - Call `critique_design` (pass `authorModel: "google"`) for an unbiased cross-family visual critique + deterministic layout/a11y checks mapped to `sectionIds`/`nodeIds` and `patch_node` fixes.
+   - Call `critique_design` for deterministic layout, accessibility, and taste checks. Pass the design author's actual model or provider in `authorModel` (for example, `"google"` for a Gemini-authored design) to request visual critique from a different model family.
    - Call `get_render` after writes to inspect the rendered artboard.
    - Call `check_taste` (use `targetsOnly: true` before designing if helpful, then check the artboard and re-check with `previousIssueIds` until `verdict` is `on-taste`).
 6. **Pull designer edits into code.**

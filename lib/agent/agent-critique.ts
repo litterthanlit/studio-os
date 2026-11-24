@@ -7,13 +7,15 @@
 import { createHash } from "node:crypto";
 import {
   hasModelKey,
-  modelFamily,
   modelFor,
   type ModelRoute,
 } from "@/lib/ai/model-router";
-import type { DesignNode } from "@/lib/canvas/design-node";
+import { BREAKPOINT_WIDTHS, type Breakpoint } from "@/lib/canvas/compose";
+import { resolveTree as resolveComponentTree } from "@/lib/canvas/component-resolver";
+import type { ComponentMaster, DesignNode } from "@/lib/canvas/design-node";
 import type { DesignSystemTokens } from "@/lib/canvas/generate-system";
 import { sanitizeTreeStyles } from "@/lib/canvas/design-tree-validator";
+import { artboardBreakpoint, resolveBreakpointTree } from "@/lib/canvas/responsive-tree";
 import type { CanvasItem } from "@/lib/canvas/unified-canvas-state";
 import { renderDesignTree } from "@/lib/render/render";
 import type { RenderResult } from "@/lib/render/types";
@@ -27,6 +29,7 @@ import {
   type JudgeCriterion,
 } from "@/lib/verify/judge";
 import { runChecks } from "@/lib/verify/scan";
+import { indexTree } from "@/lib/verify/tree";
 import type { ScanIssue, ScanReport } from "@/lib/verify/types";
 import type { TasteProfile } from "@/types/taste-profile";
 import {
@@ -96,56 +99,27 @@ export type AgentCritiqueResult = {
 
 const FALLBACK_GOOGLE_JUDGE = "google/gemini-2.5-pro";
 const DEFAULT_JUDGE_TIMEOUT_MS = 45_000;
+export const MIN_CRITIQUE_WIDTH = 320;
+export const MAX_CRITIQUE_WIDTH = 2560;
+const MOBILE_VIEWPORT_MAX = 480;
+const KNOWN_MODEL_FAMILIES = new Set([
+  "anthropic", "openai", "google", "deepseek", "meta-llama", "mistralai", "qwen", "x-ai",
+]);
 
-/**
- * Normalize an author model string or MCP client name into a canonical provider family.
- * Defaults to "anthropic" when unknown/empty so `pairwiseJudge` (OpenAI GPT-5) is chosen.
- */
-export function normalizeAuthorFamily(input?: string | null): string {
+/** Recognize an explicit provider or model identifier. An MCP host does not disclose its model. */
+export function normalizeAuthorFamily(input?: string | null): string | null {
   const raw = (input ?? "").trim().toLowerCase();
-  if (!raw) return "anthropic";
-
-  if (raw.includes("/")) {
-    const family = modelFamily(raw).trim();
-    if (family) return family;
-  }
-
-  if (
-    raw === "anthropic" ||
-    raw.includes("claude") ||
-    raw.includes("sonnet") ||
-    raw.includes("opus") ||
-    raw.includes("haiku")
-  ) {
-    return "anthropic";
-  }
-
-  if (
-    raw === "openai" ||
-    raw.includes("codex") ||
-    raw.includes("gpt") ||
-    raw.includes("chatgpt") ||
-    /^o[134](?:$|[-_\s])/.test(raw)
-  ) {
-    return "openai";
-  }
-
-  if (
-    raw === "google" ||
-    raw.includes("gemini") ||
-    raw.includes("antigravity")
-  ) {
-    return "google";
-  }
-
-  // Generic IDE hosts (cursor, windsurf, etc.) don't reveal the underlying model;
-  // default to anthropic (most common default) unless the caller passes authorModel.
-  return "anthropic";
+  const family = raw.match(/^([a-z][a-z0-9-]*)(?:\/[a-z0-9][a-z0-9._:+-]*)?$/)?.[1];
+  const canonical = family === "xai" ? "x-ai" : family;
+  if (canonical && KNOWN_MODEL_FAMILIES.has(canonical)) return canonical;
+  if (/^(?:claude(?:-(?:\d|sonnet|opus|haiku)[a-z0-9.-]*)?|(?:sonnet|opus|haiku)(?:-\d[a-z0-9.-]*)?)$/.test(raw)) return "anthropic";
+  if (/^(?:gpt(?:-\d[a-z0-9.+-]*)?|o[134](?:-[a-z0-9.-]+)*|codex-mini-latest)$/.test(raw)) return "openai";
+  if (/^gemini(?:-\d[a-z0-9.-]*)?$/.test(raw)) return "google";
+  return null;
 }
 
 /**
- * Pick a configured vision model guaranteed to be from a DIFFERENT provider family
- * than `authorModel` / `clientName`. Never silently returns a same-family model.
+ * Pick a configured vision model from a different provider family than the known author.
  */
 export function resolveIndependentCritiqueModel(
   authorInput?: string | null,
@@ -162,10 +136,11 @@ export function resolveIndependentCritiqueModel(
     }
   | {
       available: false;
-      reason: "no-cross-family-model-configured";
+      reason: "author-model-unknown" | "no-cross-family-model-configured";
       authorFamily: string;
     } {
   const authorFamily = normalizeAuthorFamily(authorInput);
+  if (!authorFamily) return { available: false, reason: "author-model-unknown", authorFamily: "unknown" };
   const checkKey = options.hasKey ?? hasModelKey;
   const route = options.routeModel ?? modelFor;
 
@@ -174,8 +149,8 @@ export function resolveIndependentCritiqueModel(
   );
 
   for (const candidate of candidates) {
-    const judgeFamily = modelFamily(candidate);
-    if (judgeFamily === authorFamily) continue;
+    const judgeFamily = normalizeAuthorFamily(candidate);
+    if (!judgeFamily || judgeFamily === authorFamily) continue;
     if (!checkKey(candidate)) continue;
     // Double-check with the canonical guard from lib/verify/judge.ts.
     assertIndependentJudge(candidate, `${authorFamily}/author`);
@@ -192,6 +167,33 @@ export function resolveIndependentCritiqueModel(
     reason: "no-cross-family-model-configured",
     authorFamily,
   };
+}
+
+/** Use the canvas breakpoint unless a width was requested. Native mobile artboards stay mobile. */
+export function resolveCritiqueViewport(
+  item: CanvasItem,
+  requestedWidth: number | undefined,
+  activeBreakpoint: Breakpoint,
+): { width: number; breakpoint: Breakpoint } {
+  const width = requestedWidth === undefined ? undefined : Math.round(requestedWidth);
+  const requestedBreakpoint = width === undefined ? activeBreakpoint : width <= MOBILE_VIEWPORT_MAX ? "mobile" : "desktop";
+  const artboard = item.kind === "artboard" ? item : null;
+  const breakpoint = artboardBreakpoint(artboard, requestedBreakpoint);
+  const fallbackWidth = artboard
+    ? BREAKPOINT_WIDTHS[breakpoint]
+    : Math.max(MIN_CRITIQUE_WIDTH, Math.min(MAX_CRITIQUE_WIDTH, Math.round(item.width || BREAKPOINT_WIDTHS.desktop)));
+  return { width: width ?? fallbackWidth, breakpoint };
+}
+
+/** Freeze the selected styles so HTML export cannot apply a different breakpoint at this width. */
+function materializeCritiqueTree(tree: DesignNode, components: ComponentMaster[], breakpoint: Breakpoint): DesignNode {
+  const resolved = resolveBreakpointTree(resolveComponentTree(tree, components), breakpoint);
+  function stripOverrides(node: DesignNode): DesignNode {
+    const { responsiveOverrides: _overrides, ...rest } = node;
+    void _overrides;
+    return node.children ? { ...rest, children: node.children.map(stripOverrides) } : rest;
+  }
+  return sanitizeTreeStyles(stripOverrides(resolved));
 }
 
 /**
@@ -278,9 +280,15 @@ export function mapRegionToDesignNodes(
   return { sectionIds, nodeIds };
 }
 
-export function formatCheckIssueForAgent(itemId: string, issue: ScanIssue): AgentCheckIssue {
+function formatCheckIssueForAgent(
+  itemId: string,
+  issue: ScanIssue,
+  sourceNode: DesignNode | undefined,
+  breakpoint: Breakpoint,
+): AgentCheckIssue {
   const patches = issue.fix?.patches ?? [];
-  const matching = patches.filter((patch) => patch.nodeId === issue.nodeId);
+  // Component descendants exist in the critique tree only; patch_node edits the saved tree.
+  const matching = sourceNode ? patches.filter((patch) => patch.nodeId === issue.nodeId) : [];
   let patchNode: AgentCheckIssue["patchNode"];
 
   if (matching.length > 0) {
@@ -298,11 +306,15 @@ export function formatCheckIssueForAgent(itemId: string, issue: ScanIssue): Agen
         hasContent = true;
       }
     }
-    if (hasStyle || hasContent) {
+    const overrides = sourceNode?.responsiveOverrides?.mobile;
+    const styleWritable = hasStyle && (
+      breakpoint !== "mobile" || !overrides || !Object.keys(mergedStyle).some((key) => Object.hasOwn(overrides, key))
+    );
+    if (styleWritable || hasContent) {
       patchNode = {
         itemId,
         nodeId: issue.nodeId,
-        ...(hasStyle ? { style: mergedStyle } : {}),
+        ...(styleWritable ? { style: mergedStyle } : {}),
         ...(hasContent ? { content: mergedContent } : {}),
       };
     }
@@ -388,32 +400,36 @@ export async function executeAgentCritiqueDesign(
     itemId: string;
     tree: DesignNode;
     width: number;
-    breakpoint: "desktop" | "mobile";
+    breakpoint: Breakpoint;
     prompt: string;
     briefText?: string;
     tasteProfile?: TasteProfile | null;
     designTokens?: DesignSystemTokens | null;
     canvasItems: CanvasItem[];
+    components?: ComponentMaster[];
     authorModel?: string | null;
     includeImage?: boolean;
   },
   deps: ExecuteAgentCritiqueDeps = {},
 ): Promise<AgentCritiqueResult> {
-  const sanitizedTree = sanitizeTreeStyles(args.tree);
-  const artboardHash = computeArtboardCritiqueHash(sanitizedTree, args.width);
+  const critiqueTree = materializeCritiqueTree(args.tree, args.components ?? [], args.breakpoint);
+  const artboardHash = computeArtboardCritiqueHash(critiqueTree, args.width);
   const warnings: string[] = [];
 
   const renderFn = deps.render ?? ((tree, vp) => renderDesignTree(tree, { width: vp.width }));
-  const rendered = await renderFn(sanitizedTree, { width: args.width });
+  const rendered = await renderFn(critiqueTree, { width: args.width });
 
   // 1. Deterministic structural/layout/a11y checks
   const scan = runChecks({
-    tree: sanitizedTree,
+    tree: critiqueTree,
     breakpoint: args.breakpoint,
     render: rendered,
     ...(args.designTokens ? { tokens: args.designTokens } : {}),
   });
-  const checkIssues = scan.issues.map((issue) => formatCheckIssueForAgent(args.itemId, issue));
+  const sourceNodes = indexTree(args.tree).byId;
+  const checkIssues = scan.issues.map((issue) =>
+    formatCheckIssueForAgent(args.itemId, issue, sourceNodes.get(issue.nodeId)?.node, args.breakpoint),
+  );
 
   // 2. Deterministic taste check (if project has a taste profile)
   let tasteResult: TasteCheckResult | null = null;
@@ -422,7 +438,7 @@ export async function executeAgentCritiqueDesign(
       const tasteFn = deps.runTasteCheck ?? checkTaste;
       tasteResult = await tasteFn({
         taste: args.tasteProfile,
-        source: { kind: "artboard", tree: sanitizedTree, width: args.width },
+        source: { kind: "artboard", tree: critiqueTree, width: args.width },
       });
     } catch (error) {
       const msg = error instanceof Error ? error.message : "unknown error";
@@ -432,29 +448,30 @@ export async function executeAgentCritiqueDesign(
     warnings.push("Taste check skipped: project has no taste profile yet");
   }
 
-  // 3. Prepare top 4 non-muted references as safe data URLs for the cross-family judge
-  let judgeReferences: Array<{ url: string; label: string }> = [];
-  try {
-    const preparedRefs = await prepareAgentReferences({
-      items: args.canvasItems,
-      maxWidth: 768,
-      includeRegions: false,
-      fetchImage: deps.fetchImage,
-    });
-    judgeReferences = judgeReferencesFromPrepared(preparedRefs);
-    for (const skipped of preparedRefs.skipped) {
-      warnings.push(`Reference ${skipped.id} skipped for visual critique: ${skipped.reason}`);
-    }
-  } catch (error) {
-    const msg = error instanceof Error ? error.message : "unknown error";
-    warnings.push(`Reference preparation skipped: ${msg}`);
-  }
-
-  // 4. Cross-family vision judge (strictly independent — never same-family)
+  // Prepare references only when a cross-family vision judge can run.
   const resolved = resolveIndependentCritiqueModel(args.authorModel, {
     hasKey: deps.hasKey,
     routeModel: deps.routeModel,
   });
+
+  let judgeReferences: Array<{ url: string; label: string }> = [];
+  if (resolved.available) {
+    try {
+      const preparedRefs = await prepareAgentReferences({
+        items: args.canvasItems,
+        maxWidth: 768,
+        includeRegions: false,
+        fetchImage: deps.fetchImage,
+      });
+      judgeReferences = judgeReferencesFromPrepared(preparedRefs);
+      for (const skipped of preparedRefs.skipped) {
+        warnings.push(`Reference ${skipped.id} skipped for visual critique: ${skipped.reason}`);
+      }
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : "unknown error";
+      warnings.push(`Reference preparation skipped: ${msg}`);
+    }
+  }
 
   let visualJudge: AgentVisualJudgeResult;
   if (!resolved.available) {
@@ -464,9 +481,9 @@ export async function executeAgentCritiqueDesign(
       reason: resolved.reason,
       authorFamily: resolved.authorFamily,
     };
-    warnings.push(
-      `Cross-family visual judge unavailable for author family "${resolved.authorFamily}"; returning deterministic checks only.`,
-    );
+    warnings.push(resolved.reason === "author-model-unknown"
+      ? "Returning deterministic checks only. Supply the design author's model or provider in authorModel to request a cross-family visual critique."
+      : `Cross-family visual judge unavailable for author family "${resolved.authorFamily}". Returning deterministic checks only.`);
   } else {
     const budget = deps.consumeJudgeBudget
       ? await deps.consumeJudgeBudget()
@@ -499,7 +516,7 @@ export async function executeAgentCritiqueDesign(
         );
 
         const mappedRegions: AgentCritiqueRegionIssue[] = verdict.regionIssues.map((region) => {
-          const mapped = mapRegionToDesignNodes(sanitizedTree, rendered, region.bbox);
+          const mapped = mapRegionToDesignNodes(critiqueTree, rendered, region.bbox);
           return {
             bbox: region.bbox,
             issue: region.issue,

@@ -19,7 +19,7 @@ export const STUDIO_OS_MCP_INSTRUCTIONS = [
   "1. Project discovery: omit projectId when your token is already bound to a project; otherwise call list_projects first.",
   "2. Read taste, constraints, and visual references first: call get_design_brief (or check_taste with targetsOnly: true) and, when the project has references, call get_references so you see the actual reference pixels, weights, roles, and designer annotations before designing.",
   "3. Author or update designs: submit complete IR v7 DesignNode screens with submit_design, or make targeted edits with patch_node / write_canvas.",
-  "4. Inspect and get an unbiased critique: run critique_design (pass your model family in authorModel so Studio OS uses a different model family to critique the render against references + deterministic checks), inspect visually with get_render, and verify taste rules with check_taste (re-checking with previousIssueIds until clean).",
+  "4. Run critique_design for deterministic checks. Pass the design author's actual model or provider in authorModel to request a visual critique from a different model family. Inspect visually with get_render and verify taste rules with check_taste (re-checking with previousIssueIds until clean).",
   "5. Code handoff and co-editing: export React + Tailwind TSX via get_screen_design(format: \"tsx\", nodeIds: true), and pull designer canvas edits back into code with get_selection and get_canvas_changes.",
 ].join("\n");
 
@@ -791,13 +791,13 @@ export function registerStudioOsMcpTools(
     "critique_design",
     {
       description:
-        "Get an unbiased server-side visual critique of an artboard or frame: renders it in Chromium, runs deterministic layout/a11y checks (with patch_node fixes) and taste checks, and calls a strictly cross-family vision judge against the project's top references and directives. Every visual region issue is mapped back to concrete sectionIds and nodeIds. Pass your model family in authorModel (e.g. 'anthropic', 'openai', or 'google') so the server picks a different model family to review your work.",
+        "Render an artboard or frame and run deterministic layout, accessibility, and taste checks. Supply the design author's actual model or provider in authorModel (e.g. 'anthropic', 'openai', or 'google') to also request a visual critique from a different model family against project references and directives. Visual issues include mapped sectionIds and nodeIds. When authorModel is missing or unknown, only deterministic checks run.",
       inputSchema: {
         projectId: z.string().optional(),
         artboardId: z.string().optional(),
         itemId: z.string().optional(),
         prompt: z.string().optional(),
-        authorModel: z.string().optional(),
+        authorModel: z.string().describe("The design author's model or provider, such as openai/gpt-5. Required for a cross-family visual critique.").optional(),
         width: z.number().int().min(320).max(2560).optional(),
         fidelityMode: z.enum(["close", "balanced", "push"]).optional(),
         includeImage: z.boolean().optional(),
@@ -806,11 +806,6 @@ export function registerStudioOsMcpTools(
     async (args, extra) => {
       try {
         const context = resolveContext(extra);
-        const clientName = (
-          server as { server?: { getClientVersion?: () => { name?: string } | undefined } }
-        ).server?.getClientVersion?.()?.name;
-        const resolvedAuthorModel = args.authorModel?.trim() || clientName || undefined;
-
         const result = await callStudioApi<{
           imageBase64?: string;
           mimeType?: string;
@@ -820,7 +815,7 @@ export function registerStudioOsMcpTools(
           artboardId: args.artboardId,
           itemId: args.itemId,
           prompt: args.prompt,
-          authorModel: resolvedAuthorModel,
+          authorModel: args.authorModel?.trim() || undefined,
           width: args.width,
           fidelityMode: args.fidelityMode,
           includeImage: args.includeImage,

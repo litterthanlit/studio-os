@@ -3,16 +3,14 @@
  *
  * Covers:
  *  1. `normalizeAuthorFamily` & `resolveIndependentCritiqueModel`:
- *     - Anthropic/Claude author → OpenAI judge
- *     - OpenAI/Codex author → Anthropic judge
- *     - Gemini/Antigravity author → OpenAI judge
- *     - No cross-family key configured → degrades cleanly (`available: false`, NEVER same-family)
+ *     - Recognized author models use a different configured provider family
+ *     - Unknown models and MCP host names produce deterministic checks only
  *  2. `mapRegionToDesignNodes`: maps normalized judge bboxes to concrete `sectionIds` + leaf `nodeIds`
  *  3. `computeCritiqueVerdict`: full `pass` / `revise` / `fail` matrix
- *  4. `executeAgentCritiqueDesign`: end-to-end orchestration with deterministic `runChecks`, `patchNode` output,
- *     data-URL reference forwarding, cross-family judge, degraded fallback, and budget denial
+ *  4. `executeAgentCritiqueDesign`: one resolved component/breakpoint tree, deterministic checks,
+ *     applicable patchNode fixes, cross-family judge, degraded fallback, and budget ordering
  *  5. Separate daily critique cap (`agentDailyCritiqueCaps`, `consumeAgentDailyCritiqueCaps`, env override)
- *  6. MCP `critique_design` tool: explicit `authorModel`, `clientInfo.name` fallback, `includeImage: true` native PNG
+ *  6. MCP `critique_design` tool: explicit `authorModel` and `includeImage: true` native PNG
  *  7. Security & rate-limit wiring check on `app/api/agent/critique-design/route.ts`
  *
  * Run: npm run proof:agent-critique
@@ -27,6 +25,7 @@ import {
   executeAgentCritiqueDesign,
   mapRegionToDesignNodes,
   normalizeAuthorFamily,
+  resolveCritiqueViewport,
   resolveIndependentCritiqueModel,
 } from "../lib/agent/agent-critique";
 import {
@@ -34,10 +33,11 @@ import {
   consumeAgentDailyCritiqueCaps,
 } from "../lib/agent/agent-rate-limit";
 import { registerStudioOsMcpTools } from "../lib/agent/mcp-tool-registry";
-import type { DesignNode } from "../lib/canvas/design-node";
-import type { ReferenceItem } from "../lib/canvas/unified-canvas-state";
+import { findDesignNodeById, type ComponentMaster, type DesignNode } from "../lib/canvas/design-node";
+import type { ArtboardItem, ReferenceItem } from "../lib/canvas/unified-canvas-state";
 import type { consumeServerRouteLimit } from "../lib/convex/server";
 import type { RenderResult } from "../lib/render/types";
+import { buildRenderDocument } from "../lib/render/render";
 import type { TasteCheckResult } from "../lib/taste-check/types";
 import type { TasteProfile } from "../types/taste-profile";
 
@@ -141,32 +141,39 @@ function sampleRender(pngDataUrl: string): RenderResult {
 
 function testCrossFamilyModelSelection() {
   assert.equal(normalizeAuthorFamily("anthropic/claude-sonnet-4-6"), "anthropic");
-  assert.equal(normalizeAuthorFamily("claude-code"), "anthropic");
+  assert.equal(normalizeAuthorFamily("claude-sonnet-4-6"), "anthropic");
   assert.equal(normalizeAuthorFamily("openai/gpt-5"), "openai");
-  assert.equal(normalizeAuthorFamily("codex-cli"), "openai");
+  assert.equal(normalizeAuthorFamily("gpt-5-codex"), "openai");
   assert.equal(normalizeAuthorFamily("google/gemini-2.5-pro"), "google");
-  assert.equal(normalizeAuthorFamily("antigravity"), "google");
-  assert.equal(normalizeAuthorFamily(null), "anthropic");
+  assert.equal(normalizeAuthorFamily("gemini-2.5-pro"), "google");
+  for (const input of [null, "", "cursor", "claude-code", "codex-cli", "antigravity", "cursor/auto", "custom/provider", "openai/"]) {
+    assert.equal(normalizeAuthorFamily(input), null, `${input} does not identify an author family`);
+    assert.deepEqual(resolveIndependentCritiqueModel(input, { hasKey: () => true }), {
+      available: false,
+      reason: "author-model-unknown",
+      authorFamily: "unknown",
+    });
+  }
 
   const bothKeys = (m: string) => m.startsWith("openai/") || m.startsWith("anthropic/");
   const onlyOpenAi = (m: string) => m.startsWith("openai/");
 
   // Anthropic author → OpenAI judge
-  const r1 = resolveIndependentCritiqueModel("claude-code", { hasKey: bothKeys });
+  const r1 = resolveIndependentCritiqueModel("claude-sonnet-4-6", { hasKey: bothKeys });
   assert.equal(r1.available, true);
   if (!r1.available) throw new Error("unreachable");
   assert.equal(r1.authorFamily, "anthropic");
   assert.equal(r1.judgeFamily, "openai");
 
-  // OpenAI / Codex author → Anthropic judge
-  const r2 = resolveIndependentCritiqueModel("codex", { hasKey: bothKeys });
+  // OpenAI author → Anthropic judge
+  const r2 = resolveIndependentCritiqueModel("openai", { hasKey: bothKeys });
   assert.equal(r2.available, true);
   if (!r2.available) throw new Error("unreachable");
   assert.equal(r2.authorFamily, "openai");
   assert.equal(r2.judgeFamily, "anthropic");
 
-  // Gemini / Antigravity author → OpenAI judge
-  const r3 = resolveIndependentCritiqueModel("gemini-cli", { hasKey: bothKeys });
+  // Gemini author → OpenAI judge
+  const r3 = resolveIndependentCritiqueModel("gemini-2.5-pro", { hasKey: bothKeys });
   assert.equal(r3.available, true);
   if (!r3.available) throw new Error("unreachable");
   assert.equal(r3.authorFamily, "google");
@@ -178,6 +185,11 @@ function testCrossFamilyModelSelection() {
   if (r4.available) throw new Error("unreachable");
   assert.equal(r4.reason, "no-cross-family-model-configured");
   assert.equal(r4.authorFamily, "openai");
+
+  const configuredRoutes = (route: string) => route === "pairwiseJudge" ? "gpt-5" : "unknown/vision";
+  const r5 = resolveIndependentCritiqueModel("openai", { hasKey: () => true, routeModel: configuredRoutes });
+  assert.ok(r5.available);
+  assert.equal(r5.judgeFamily, "google", "bare same-family models and unknown families are skipped");
 
   console.log("  ✓ cross-family judge selection enforces strict model-family independence");
 }
@@ -257,6 +269,33 @@ function testVerdictMatrix() {
   console.log("  ✓ computeCritiqueVerdict pass/revise/fail matrix verified");
 }
 
+function sampleTasteCheck(): TasteCheckResult {
+  return {
+    resultVersion: 1,
+    verdict: "on-taste",
+    readings: [
+      { id: "palette", state: "match", reading: "Matches palette" },
+      { id: "typography", state: "match", reading: "Inter" },
+      { id: "spacing", state: "match", reading: "64-80px" },
+      { id: "shape", state: "match", reading: "0-8px" },
+    ],
+    issues: [],
+    moreIssues: 0,
+    structure: [],
+    responsive: [],
+    notChecked: [],
+    targets: {
+      palette: ["#ffffff", "#111111"],
+      headingFont: "Inter",
+      bodyFont: "Inter",
+      sectionPadding: { min: 48, max: 96 },
+      radius: { min: 0, max: 12 },
+      noShadow: false,
+    },
+    widths: [1440],
+  };
+}
+
 async function testExecuteCritiqueEndToEnd() {
   const pngBuf = await sharp({
     create: { width: 100, height: 100, channels: 3, background: { r: 245, g: 245, b: 245 } },
@@ -284,31 +323,8 @@ async function testExecuteCritiqueEndToEnd() {
   let receivedGeneratorModel = "";
   let receivedJudgeModel = "";
   let receivedRefUrls: string[] = [];
-
-  const mockTaste: TasteCheckResult = {
-    resultVersion: 1,
-    verdict: "on-taste",
-    readings: [
-      { id: "palette", state: "match", reading: "Matches palette" },
-      { id: "typography", state: "match", reading: "Inter" },
-      { id: "spacing", state: "match", reading: "64-80px" },
-      { id: "shape", state: "match", reading: "0-8px" },
-    ],
-    issues: [],
-    moreIssues: 0,
-    structure: [],
-    responsive: [],
-    notChecked: [],
-    targets: {
-      palette: ["#ffffff", "#111111"],
-      headingFont: "Inter",
-      bodyFont: "Inter",
-      sectionPadding: { min: 48, max: 96 },
-      radius: { min: 0, max: 12 },
-      noShadow: false,
-    },
-    widths: [1440],
-  };
+  const order: string[] = [];
+  const mockTaste = sampleTasteCheck();
 
   const result = await executeAgentCritiqueDesign(
     {
@@ -320,14 +336,25 @@ async function testExecuteCritiqueEndToEnd() {
       briefText: "HARD: crisp hierarchy",
       tasteProfile: { summary: "Minimal" } as TasteProfile,
       canvasItems: [refItem],
-      authorModel: "codex-cli",
+      authorModel: "openai/gpt-5",
       includeImage: true,
     },
     {
-      render: async () => sampleRender(pngDataUrl),
-      runTasteCheck: async () => mockTaste,
+      render: async () => {
+        order.push("render");
+        return sampleRender(pngDataUrl);
+      },
+      runTasteCheck: async () => {
+        order.push("taste");
+        return mockTaste;
+      },
       hasKey: (m) => m.startsWith("anthropic/") || m.startsWith("openai/"),
+      consumeJudgeBudget: async () => {
+        order.push("budget");
+        return { allowed: true };
+      },
       runJudge: async (_candidate, ctx, options) => {
+        order.push("judge");
         receivedGeneratorModel = ctx.generatorModel;
         receivedJudgeModel = options?.model ?? "";
         receivedRefUrls = (ctx.references ?? []).map((r) => r.url);
@@ -352,6 +379,7 @@ async function testExecuteCritiqueEndToEnd() {
   assert.equal(receivedJudgeModel, "anthropic/claude-sonnet-4-6");
   assert.equal(receivedRefUrls.length, 1);
   assert.ok(receivedRefUrls[0]!.startsWith("data:image/jpeg;base64,"), "judge receives data-URL references");
+  assert.deepEqual(order, ["render", "taste", "budget", "judge"], "quota is consumed immediately before calling the judge");
 
   assert.equal(result.visualJudge.available, true);
   if (!result.visualJudge.available) throw new Error("unreachable");
@@ -389,7 +417,140 @@ async function testExecuteCritiqueEndToEnd() {
   assert.equal(degraded.visualJudge.independent, false);
   assert.ok(degraded.checks.issues.length > 0, "deterministic checks still run in degraded mode");
 
-  console.log("  ✓ executeAgentCritiqueDesign end-to-end, patchNode fixes, and degraded fallback verified");
+  const args = { itemId: "art-1", tree: sampleTree(), width: 1440, breakpoint: "desktop", prompt: "Landing hero" } as const;
+  const neverCalled = () => { throw new Error("Unexpected judge or quota call"); };
+  for (const authorModel of [undefined, "cursor"]) {
+    const unknown = await executeAgentCritiqueDesign({ ...args, canvasItems: [refItem], authorModel }, {
+      render: async () => sampleRender(pngDataUrl),
+      hasKey: () => true,
+      consumeJudgeBudget: neverCalled,
+      runJudge: neverCalled,
+      fetchImage: neverCalled,
+    });
+    assert.deepEqual(unknown.visualJudge, { available: false, independent: false, reason: "author-model-unknown", authorFamily: "unknown" });
+    assert.ok(unknown.checks.issues.length > 0, "unknown authors still get deterministic issues");
+    assert.ok(unknown.warnings.some((warning) => warning.includes("authorModel")), "unknown authors get guidance");
+    assert.equal(unknown.referenceCountUsed, 0);
+  }
+
+  await assert.rejects(executeAgentCritiqueDesign({ ...args, canvasItems: [], authorModel: "openai" }, {
+    render: async () => { throw new Error("Render unavailable"); },
+    hasKey: () => true,
+    consumeJudgeBudget: neverCalled,
+    runJudge: neverCalled,
+  }), /Render unavailable/, "failed rendering does not spend quota");
+
+  const denied = await executeAgentCritiqueDesign({ ...args, canvasItems: [], authorModel: "openai" }, {
+    render: async () => sampleRender(pngDataUrl),
+    hasKey: () => true,
+    consumeJudgeBudget: async () => ({ allowed: false, reason: "daily quota exhausted" }),
+    runJudge: neverCalled,
+  });
+  assert.deepEqual(denied.visualJudge, { available: false, independent: false, reason: "daily quota exhausted", authorFamily: "openai" });
+
+  console.log("  ✓ critique runs deterministic checks before spending quota and skips judging unknown authors");
+}
+
+async function testCritiqueTreeAndViewport() {
+  const tree = sampleTree();
+  const hero = tree.children![0]!;
+  hero.responsiveOverrides = { mobile: { padding: { top: 13 } } };
+  const master: ComponentMaster = {
+    id: "master",
+    name: "Content card",
+    category: "card",
+    source: "user",
+    version: 1,
+    createdAt: "2026-11-24T00:00:00.000Z",
+    updatedAt: "2026-11-24T00:00:00.000Z",
+    tree: {
+      id: "card",
+      name: "Card",
+      type: "frame",
+      style: {},
+      children: [{
+        id: "label",
+        name: "Label",
+        type: "text",
+        content: { text: "Master copy" },
+        style: { padding: { top: 7 }, fontSize: 24 },
+        responsiveOverrides: { mobile: { fontSize: 16 } },
+      }],
+    },
+  };
+  const instance: DesignNode = {
+    id: "instance",
+    name: "Card instance",
+    type: "frame",
+    style: {},
+    componentRef: { masterId: master.id, masterVersion: 1, overrides: { label: { content: { text: "Instance copy" } } } },
+  };
+  hero.children!.push(instance);
+
+  const item: ArtboardItem = {
+    id: "art-1", kind: "artboard", siteId: "site-1", name: "Page", breakpoint: "desktop", x: 0, y: 0,
+    width: 1440, height: 900, zIndex: 0, locked: false, pageTree: tree,
+  };
+  assert.deepEqual(resolveCritiqueViewport(item, undefined, "mobile"), { width: 375, breakpoint: "mobile" });
+  assert.deepEqual(resolveCritiqueViewport(item, 900, "mobile"), { width: 900, breakpoint: "desktop" });
+  assert.deepEqual(resolveCritiqueViewport({ ...item, breakpoint: "mobile" }, 900, "desktop"), { width: 900, breakpoint: "mobile" });
+  const viewport = resolveCritiqueViewport(item, 390, "desktop");
+  assert.deepEqual(viewport, { width: 390, breakpoint: "mobile" });
+
+  const componentLabel = "instance::label";
+  let renderedTree: DesignNode | undefined;
+  const result = await executeAgentCritiqueDesign({
+    itemId: item.id, tree, ...viewport,
+    prompt: "Review component at mobile width", canvasItems: [item], components: [master],
+    authorModel: "google", tasteProfile: { summary: "Minimal" } as TasteProfile,
+  }, {
+    render: async (materialized, { width }) => {
+      renderedTree = materialized;
+      assert.equal(width, 390, "render keeps the explicit 390px viewport");
+      assert.equal(findDesignNodeById(materialized, "sec-hero")?.style.padding?.top, 13);
+      assert.equal(findDesignNodeById(materialized, componentLabel)?.style.fontSize, 16, "instance uses mobile styles from its master");
+      const html = buildRenderDocument(materialized);
+      assert.match(html, /Instance copy/, "render includes live component content overrides");
+      assert.match(html, /padding-top: 13px/, "the mobile padding reaches the markup at 390px");
+      assert.doesNotMatch(html, /@media \(max-width:/, "responsive CSS cannot reapply another breakpoint");
+      const render = sampleRender("data:image/png;base64,AAAA");
+      render.nodes[componentLabel] = { ...render.nodes["hero-sub"]!, id: componentLabel };
+      return render;
+    },
+    runTasteCheck: async ({ source }) => {
+      assert.equal(source.kind, "artboard");
+      assert.strictEqual(source.tree, renderedTree, "taste evaluates the same materialized tree");
+      assert.equal(source.width, 390);
+      return { ...sampleTasteCheck(), widths: [390] };
+    },
+    hasKey: (model) => model.startsWith("openai/"),
+    runJudge: async () => ({
+      judgeModel: "openai/gpt-5", scores: { intent: 8, craft: 8, hierarchy: 8, originality: 8 }, rationale: "Good",
+      regionIssues: [{ candidateId: item.id, bbox: [0.03, 0.16, 0.5, 0.08], issue: "Label" }],
+    }),
+  });
+
+  const mobileSpacing = result.checks.issues.find((issue) => issue.id === "spacing:sec-hero");
+  assert.match(mobileSpacing?.message ?? "", /13px/, "spacing scan inspects mobile padding");
+  assert.equal(mobileSpacing?.patchNode, undefined, "patch_node cannot update the active mobile override");
+  const componentSpacing = result.checks.issues.find((issue) => issue.id === `spacing:${componentLabel}`);
+  assert.ok(componentSpacing, "deterministic scan includes component descendants");
+  assert.equal(componentSpacing.patchNode, undefined, "patch_node cannot update a materialized component child");
+  assert.ok(result.visualJudge.available && result.visualJudge.regionIssues[0]?.nodeIds.includes(componentLabel), "judge regions include component descendants");
+  assert.deepEqual(result.tasteCheck?.widths, [390], "taste check completed on the mobile viewport");
+  assert.equal(hero.style.padding?.top, 80, "materializing critique does not mutate the saved tree");
+
+  await executeAgentCritiqueDesign({
+    itemId: item.id, tree, width: 375, breakpoint: "desktop", prompt: "Desktop style", canvasItems: [item],
+  }, {
+    render: async (materialized) => {
+      const html = buildRenderDocument(materialized);
+      assert.match(html, /padding-top: 80px/, "the desktop style stays active even at a narrow width");
+      assert.doesNotMatch(html, /padding-top: 13px/);
+      return sampleRender("data:image/png;base64,AAAA");
+    },
+  });
+  console.log("  ✓ component content, viewport styles, checks, taste, and visual issue mapping agree");
 }
 
 async function testSeparateDailyCritiqueCaps() {
@@ -420,7 +581,7 @@ async function testSeparateDailyCritiqueCaps() {
   console.log("  ✓ separate daily critique caps (STUDIO_OS_AGENT_DAILY_CRITIQUES) verified");
 }
 
-async function testCritiqueMcpToolAndClientInfoFallback() {
+async function testCritiqueMcpToolAuthorModel() {
   type ToolHandler = (
     args: Record<string, unknown>,
     extra: Record<string, unknown>,
@@ -462,14 +623,14 @@ async function testCritiqueMcpToolAndClientInfoFallback() {
       );
     }) as typeof fetch;
 
-    // 1. Omitted authorModel falls back to MCP clientInfo.name ("codex-cli")
+    // An MCP host is not the author model.
     const r1 = await handler({ artboardId: "art-1" }, {});
     assert.equal(r1.isError, undefined);
-    assert.equal(postedBodies[0]!.authorModel, "codex-cli");
+    assert.ok(!Object.hasOwn(postedBodies[0]!, "authorModel"));
     assert.equal(r1.content.length, 1);
     assert.equal(r1.content[0]!.type, "text");
 
-    // 2. Explicit authorModel overrides clientInfo.name; includeImage returns native PNG block
+    // Explicit authorModel is forwarded, and includeImage returns a native PNG block.
     const r2 = await handler({ artboardId: "art-1", authorModel: "gemini", includeImage: true }, {});
     assert.equal(postedBodies[1]!.authorModel, "gemini");
     assert.equal(r2.content.length, 2);
@@ -480,7 +641,7 @@ async function testCritiqueMcpToolAndClientInfoFallback() {
     globalThis.fetch = originalFetch;
   }
 
-  console.log("  ✓ critique_design MCP tool forwards authorModel / clientInfo.name and optional image");
+  console.log("  ✓ critique_design MCP tool forwards explicit authorModel and optional image");
 }
 
 function testRouteSecurityWiring() {
@@ -489,7 +650,8 @@ function testRouteSecurityWiring() {
   const guardAt = src.search(/readGuardedJson[<(]/);
   assert.ok(authAt >= 0 && guardAt > authAt, "authenticates before rate-limit guard");
   assert.match(src, /subjectKey:\s*agentRateLimitSubject\(/, "rate-limits by user subject");
-  assert.match(src, /consumeAgentDailyCritiqueCaps\(/, "uses separate daily critique cap");
+  assert.match(src, /consumeJudgeBudget:\s*async\s*\(\)\s*=>\s*{\s*if \(dailySubject\) {\s*const daily = await consumeAgentDailyCritiqueCaps\(/, "uses the engine's deferred judge-budget seam");
+  assert.match(src, /if \(error instanceof DailyCritiqueLimitError\)[\s\S]*?status: 429, headers: { "Retry-After": String\(error.retryAfterSeconds\)/, "cap denials retain the 429 response and retry header");
   assert.match(src, /STUDIO_OS_DISABLE_SCREENSHOT/, "honors STUDIO_OS_DISABLE_SCREENSHOT");
   console.log("  ✓ /api/agent/critique-design security & rate-limit wiring verified");
 }
@@ -500,8 +662,9 @@ async function main() {
   testRegionToNodeMapping();
   testVerdictMatrix();
   await testExecuteCritiqueEndToEnd();
+  await testCritiqueTreeAndViewport();
   await testSeparateDailyCritiqueCaps();
-  await testCritiqueMcpToolAndClientInfoFallback();
+  await testCritiqueMcpToolAuthorModel();
   testRouteSecurityWiring();
   console.log("agent-critique proof passed");
 }

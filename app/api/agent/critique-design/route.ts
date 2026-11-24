@@ -6,7 +6,9 @@ import {
 } from "@/lib/agent/agent-api-auth";
 import {
   executeAgentCritiqueDesign,
-  resolveIndependentCritiqueModel,
+  MAX_CRITIQUE_WIDTH,
+  MIN_CRITIQUE_WIDTH,
+  resolveCritiqueViewport,
 } from "@/lib/agent/agent-critique";
 import { buildAgentDesignBrief } from "@/lib/agent/agent-design-brief";
 import { resolveAgentDesignState } from "@/lib/agent/agent-design-state";
@@ -19,7 +21,6 @@ import { agentLoadCanvas } from "@/lib/agent/convex-agent-client";
 import { originFromRequest } from "@/lib/agent/mcp-tool-registry";
 import { normalizeRemoteCanvasState } from "@/lib/canvas/canvas-convex-sync";
 import { getNodeTree } from "@/lib/canvas/canvas-item-conversion";
-import { BREAKPOINT_WIDTHS } from "@/lib/canvas/compose";
 import type { FidelityMode } from "@/lib/canvas/directive-compiler";
 import type { CanvasItem } from "@/lib/canvas/unified-canvas-state";
 import { createDesignMemoryClient } from "@/lib/design-memory/client";
@@ -29,11 +30,12 @@ import { compileLayeredTaste, type LayeredTaste, type LearnedRule } from "@/lib/
 export const runtime = "nodejs";
 export const maxDuration = 120;
 
-const MIN_VIEWPORT_WIDTH = 320;
-const MAX_VIEWPORT_WIDTH = 2560;
-
-function clamp(value: number, min: number, max: number): number {
-  return Math.max(min, Math.min(max, value));
+class DailyCritiqueLimitError extends Error {
+  constructor(scope: "user" | "global", readonly retryAfterSeconds: number) {
+    super(scope === "user"
+      ? "Daily visual critique limit reached for this account"
+      : "Studio OS is at its daily visual critique capacity");
+  }
 }
 
 function isBrowserUnavailableError(error: unknown): boolean {
@@ -100,10 +102,8 @@ function stripDataUrlPrefix(dataUrl: string): string {
  * POST /api/agent/critique-design
  * Body: { projectId, artboardId?, itemId?, prompt?, authorModel?, width?, fidelityMode?, includeImage? }
  *
- * Unbiased server-side visual critique: renders the artboard, runs deterministic layout/a11y
- * checks (`runChecks`) and taste checks (`checkTaste`), and invokes a strictly cross-family
- * vision judge (`critique`) against the project's top references + directives, mapping every
- * visual region issue back to concrete DesignNode sectionIds and nodeIds.
+ * Renders the design and runs layout, accessibility and taste checks. With a known author model,
+ * a judge from a different family reviews the render against the project's references and directives.
  */
 export async function POST(req: NextRequest) {
   const preAuth = await authorizeAgentRequest(req);
@@ -165,11 +165,11 @@ export async function POST(req: NextRequest) {
     width !== undefined &&
     (typeof width !== "number" ||
       !Number.isFinite(width) ||
-      width < MIN_VIEWPORT_WIDTH ||
-      width > MAX_VIEWPORT_WIDTH)
+      width < MIN_CRITIQUE_WIDTH ||
+      width > MAX_CRITIQUE_WIDTH)
   ) {
     return NextResponse.json(
-      { error: `width must be a number between ${MIN_VIEWPORT_WIDTH} and ${MAX_VIEWPORT_WIDTH}` },
+      { error: `width must be a number between ${MIN_CRITIQUE_WIDTH} and ${MAX_CRITIQUE_WIDTH}` },
       { status: 400 },
     );
   }
@@ -197,25 +197,7 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  // Enforce separate daily critique cap only when a cross-family LLM judge will run.
   const dailySubject = agentRateLimitSubject(preAuth);
-  const judgePlan = resolveIndependentCritiqueModel(
-    typeof authorModel === "string" ? authorModel : null,
-  );
-  if (dailySubject && judgePlan.available) {
-    const daily = await consumeAgentDailyCritiqueCaps(dailySubject);
-    if (!daily.allowed) {
-      return NextResponse.json(
-        {
-          error:
-            daily.scope === "user"
-              ? "Daily visual critique limit reached for this account"
-              : "Studio OS is at its daily visual critique capacity",
-        },
-        { status: 429, headers: { "Retry-After": String(daily.retryAfterSeconds) } },
-      );
-    }
-  }
 
   const requestedItemId =
     (typeof artboardId === "string" && artboardId.trim()) ||
@@ -263,25 +245,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const breakpoint: "desktop" | "mobile" =
-      target.item.kind === "artboard" && target.item.breakpoint === "mobile"
-        ? "mobile"
-        : typeof width === "number" && width <= 480
-          ? "mobile"
-          : "desktop";
-
-    const renderWidth =
-      typeof width === "number"
-        ? Math.round(width)
-        : target.item.kind === "artboard"
-          ? target.item.breakpoint === "mobile"
-            ? BREAKPOINT_WIDTHS.mobile
-            : BREAKPOINT_WIDTHS.desktop
-          : clamp(
-              Math.round(target.item.width || BREAKPOINT_WIDTHS.desktop),
-              MIN_VIEWPORT_WIDTH,
-              MAX_VIEWPORT_WIDTH,
-            );
+    const viewport = resolveCritiqueViewport(target.item, width, canvasState.activeBreakpoint);
 
     const layeredTaste: LayeredTaste | null =
       learned.length > 0
@@ -311,19 +275,30 @@ export async function POST(req: NextRequest) {
         ? prompt.trim().slice(0, 1200)
         : defaultPromptParts.join(" — ") || "Critique this screen against the project taste and references.";
 
-    const critiqueResult = await executeAgentCritiqueDesign({
-      itemId: target.item.id,
-      tree: target.tree,
-      width: renderWidth,
-      breakpoint,
-      prompt: resolvedPrompt,
-      briefText: formatDirectivesText(brief),
-      tasteProfile: layeredTaste?.tasteProfile ?? design.tasteProfile,
-      designTokens: brief.tokens,
-      canvasItems: canvasState.items,
-      authorModel: typeof authorModel === "string" ? authorModel : null,
-      includeImage: includeImage === true,
-    });
+    const critiqueResult = await executeAgentCritiqueDesign(
+      {
+        itemId: target.item.id,
+        tree: target.tree,
+        ...viewport,
+        prompt: resolvedPrompt,
+        briefText: formatDirectivesText(brief),
+        tasteProfile: layeredTaste?.tasteProfile ?? design.tasteProfile,
+        designTokens: brief.tokens,
+        canvasItems: canvasState.items,
+        components: canvasState.components,
+        authorModel: typeof authorModel === "string" ? authorModel : null,
+        includeImage: includeImage === true,
+      },
+      {
+        consumeJudgeBudget: async () => {
+          if (dailySubject) {
+            const daily = await consumeAgentDailyCritiqueCaps(dailySubject);
+            if (!daily.allowed) throw new DailyCritiqueLimitError(daily.scope, daily.retryAfterSeconds);
+          }
+          return { allowed: true };
+        },
+      },
+    );
 
     const canvasUrl = buildCanvasUrl(originFromRequest(req), {
       projectId: projectSlug ?? projectId,
@@ -344,6 +319,12 @@ export async function POST(req: NextRequest) {
         : {}),
     });
   } catch (error) {
+    if (error instanceof DailyCritiqueLimitError) {
+      return NextResponse.json(
+        { error: error.message },
+        { status: 429, headers: { "Retry-After": String(error.retryAfterSeconds) } },
+      );
+    }
     if (isBrowserUnavailableError(error)) {
       return NextResponse.json(
         { error: "Rendering is unavailable on this deployment" },

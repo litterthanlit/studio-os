@@ -30,6 +30,7 @@ import {
   type InspectorUnitMenu,
 } from "./InspectorGlyphField";
 import { formatPaint, normalizeTypedHex, parsePaint } from "./layer-paint";
+import { TasteBadge, type FieldTaste } from "./InspectorTaste";
 
 const OVERRIDE_TITLE = "Overridden — click to reset to desktop";
 const SIX_DIGITS = /^#?[0-9a-f]{6}$/i;
@@ -85,6 +86,7 @@ export function InspectorLayerRow({
   kindMenu,
   gradient,
   extra,
+  taste,
 }: {
   /** "Fill", "Text fill", "Border", "drop shadow": names the field, its inputs and buttons. */
   label: string;
@@ -114,7 +116,11 @@ export function InspectorLayerRow({
   gradient?: { css: string; text: string };
   /** Buttons between the field and the minus (the border width disclosure). */
   extra?: React.ReactNode;
+  /** Palette token or taste mark for the colour (lib/taste/inspector-taste.ts). */
+  taste?: FieldTaste;
 }) {
+  const tasteUid = React.useId();
+  const tasteId = taste && !mixed && !gradient ? `taste-${tasteUid}` : undefined;
   const parsed = mixed ? null : parsePaint(color);
   const empty = !color;
   const shownHex = mixed ? "" : parsed ? parsed.hex : color;
@@ -211,6 +217,7 @@ export function InspectorLayerRow({
           <input
             type="text"
             aria-label={`${label} colour`}
+            aria-describedby={tasteId}
             value={draft ?? shownHex}
             placeholder={mixed ? "Mixed" : "none"}
             disabled={disabled}
@@ -254,6 +261,7 @@ export function InspectorLayerRow({
             }}
             className="h-full min-w-0 flex-1 border-0 bg-transparent p-0 font-mono text-[11px] uppercase tabular-nums text-[var(--inspector-control-text)] placeholder:normal-case placeholder:text-[var(--text-placeholder)] outline-none"
           />
+          {taste && tasteId && <TasteBadge taste={taste} id={tasteId} />}
           <span className="flex w-[38px] shrink-0 items-center justify-end gap-px">
             <InspectorNumberInput
               bare

@@ -58,6 +58,15 @@ import {
   IconTextAlignRight,
 } from "../EditorIcons";
 import { InspectorSectionCluster } from "./InspectorSectionCluster";
+import { TasteHintLine, TasteTip } from "./InspectorTaste";
+import {
+  fieldTaste,
+  inspectorTaste,
+  NO_TASTE,
+  tasteHintFor,
+  type TasteField,
+} from "@/lib/taste/inspector-taste";
+import type { TasteProfile } from "@/types/taste-profile";
 import { InspectorDrawerSection } from "./InspectorDrawerSection";
 import { GradientEditor } from "./GradientEditor";
 import { InspectorSegmented } from "./InspectorSegmented";
@@ -643,12 +652,15 @@ type DesignNodeInspectorProps = {
   artboard: ArtboardItem;
   nodes: DesignNode[];  // Changed from node: DesignNode to support multi-select
   documentColors: string[];
+  /** The project's taste profile: marks, tokens, off-taste hints and the spacing scale. */
+  tasteProfile?: TasteProfile | null;
 };
 
 export function DesignNodeInspector({
   artboard,
   nodes,
   documentColors,
+  tasteProfile,
 }: DesignNodeInspectorProps) {
   const { dispatch, state: canvasState } = useCanvas();
   const zoom = canvasState.viewport.zoom || 1;
@@ -974,6 +986,34 @@ export function DesignNodeInspector({
     history.flush();
     dispatch({ type: "PUSH_HISTORY", description });
     writeStyle(allowed);
+  }
+
+  // ── Taste layer (single selection with a profile): see lib/taste/inspector-taste.ts ──
+  const tasteTree = isDesignNodeTree(artboard.pageTree) ? (artboard.pageTree as DesignNode) : null;
+  const isSection = Boolean(
+    tasteTree && tasteTree.id !== primaryNode.id && findDesignNodeParent(tasteTree, primaryNode.id)?.id === tasteTree.id
+  );
+  const taste = React.useMemo(
+    () =>
+      isMultiSelect || !tasteProfile
+        ? NO_TASTE
+        : inspectorTaste(effectiveStyle, primaryNode.type, tasteProfile, { isSection }),
+    [isMultiSelect, tasteProfile, effectiveStyle, primaryNode.type, isSection]
+  );
+  const tasteOf = (field: TasteField) => fieldTaste(taste, field);
+
+  /** The off-taste line for these fields; its fix is one undo step through the normal write path. */
+  function tasteHint(fields: TasteField | TasteField[]) {
+    const hint = tasteHintFor(taste, fields);
+    if (!hint) return null;
+    const forbidden = Object.keys(hint.patch).some((key) => isForbiddenField(key));
+    return (
+      <TasteHintLine
+        hint={hint}
+        disabled={forbidden}
+        onFix={() => applyImmediate(hint.patch, `Taste fix: ${hint.fixLabel.toLowerCase()}`)}
+      />
+    );
   }
 
   /**
@@ -1591,7 +1631,9 @@ export function DesignNodeInspector({
             onOpacityChange={(a) => setPaintOpacity("foreground", a, "text fill")}
             onCommit={commitPaint}
             onRemove={() => clearSlot(TEXT_FILL_CLEARS, "Removed text fill")}
+            taste={tasteOf("foreground")}
           />
+          {tasteHint("foreground")}
         </div>
       </InspectorDrawerSection>
     </InspectorSectionCluster>
@@ -1885,6 +1927,7 @@ export function DesignNodeInspector({
         <InspectorGlyphSelect
           leading="Ff"
           label="Font"
+          taste={tasteOf("fontFamily")}
           hasOverride={hasOverride("fontFamily")}
           onResetOverride={() => resetOverride("fontFamily")}
           value={isMultiSelect
@@ -1980,6 +2023,7 @@ export function DesignNodeInspector({
             inputClassName={cn(!isMultiSelect && resolved?.isInherited.fontSize && effectiveStyle.fontSize == null && "text-[var(--text-muted)]")}
             hasOverride={hasOverride("fontSize")}
             onResetOverride={() => resetOverride("fontSize")}
+            taste={tasteOf("fontSize")}
             onChange={(e) => updateStyle({ fontSize: Number(e.target.value) || undefined })}
             onBlur={() => history.flush()}
           />
@@ -2064,6 +2108,7 @@ export function DesignNodeInspector({
 
   return (
     <div data-inspector-first-section className="space-y-0 py-0">
+      {(taste.marks.length > 0 || taste.tokens.length > 0) && <TasteTip />}
       {/* ── Instance banners ──────────────────────────────────────────── */}
       {isInstanceRoot && instanceRootContext && instanceRootContext.instanceNode.componentRef && (
         <InstanceRootBanner
@@ -2400,6 +2445,15 @@ export function DesignNodeInspector({
             hasOverride={hasOverride}
             resetOverride={resetOverride}
             isForbiddenField={isForbiddenField}
+            taste={
+              taste === NO_TASTE
+                ? undefined
+                : {
+                    field: tasteOf,
+                    spacingScale: taste.spacingScale,
+                    paddingHint: tasteHint(["paddingTop", "paddingBottom"]),
+                  }
+            }
           />
         </InspectorSectionCluster>
       )}
@@ -2462,6 +2516,7 @@ export function DesignNodeInspector({
                     disabledReason="Edit each corner below"
                     hasOverride={hasOverride("borderRadius")}
                     onResetOverride={() => resetOverride("borderRadius")}
+                    taste={radiusIndividualMode ? undefined : tasteOf("borderRadius")}
                     onChange={(e) => updateStyle({ borderRadius: Number(e.target.value) || undefined })}
                     onBlur={() => history.flush()}
                   />
@@ -2475,6 +2530,7 @@ export function DesignNodeInspector({
                 </>
               )}
             </div>
+            {tasteHint("borderRadius")}
 
             {primaryNode.type !== "divider" && radiusIndividualMode && (
               <div className="grid grid-cols-4 gap-1.5" role="group" aria-label="Per-corner radius">
@@ -2638,6 +2694,7 @@ export function DesignNodeInspector({
                   onHexRevert={revertPaintHex}
                   onOpacityChange={(a) => setPaintOpacity("background", a, "fill")}
                   onCommit={commitPaint}
+                  taste={tasteOf("background")}
                   onRemove={() => clearSlot(FILL_CLEARS, "Removed fill")}
                   removeDisabledReason={fillRemoveBlocked}
                   kindMenu={{
@@ -2660,6 +2717,7 @@ export function DesignNodeInspector({
                   }
                 />
               )}
+              {hasFill && !fillGradient && tasteHint("background")}
               {fillGradient && (
                 <GradientEditor value={fillGradient} onChange={(gradient) => updateStyle({ gradient })} />
               )}
@@ -2862,6 +2920,7 @@ export function DesignNodeInspector({
                 onHexRevert={revertPaintHex}
                 onOpacityChange={(a) => setPaintOpacity("borderColor", a, "border")}
                 onCommit={commitPaint}
+                taste={tasteOf("borderColor")}
                 onRemove={() => clearSlot(BORDER_CLEARS, "Removed border")}
                 extra={
                   <InspectorIconButton
@@ -2874,6 +2933,7 @@ export function DesignNodeInspector({
                   </InspectorIconButton>
                 }
               />
+              {tasteHint("borderColor")}
               {borderExtrasOpen && (
                 <div id={borderExtrasId} className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_24px] gap-1.5" data-border-extras>
                   <InspectorGlyphNumberField

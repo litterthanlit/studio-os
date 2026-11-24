@@ -28,7 +28,7 @@ import type { TasteProfile } from "@/types/taste-profile";
 import { findDesignNodeById } from "@/lib/canvas/design-node";
 import type { DesignNode } from "@/lib/canvas/design-node";
 import { DesignNodeInspector } from "./inspector/DesignNodeInspector";
-import { getProjectState, getProjectById } from "@/lib/project-store";
+import { getProjectState, getProjectById, PROJECT_STATE_UPDATED_EVENT } from "@/lib/project-store";
 import {
   InspectorSection,
   InspectorLabel,
@@ -636,9 +636,15 @@ export function InspectorPanelV3({
       setProjectTasteProfile(null);
       return;
     }
-    const projectState = getProjectState(projectId);
-    setProjectTokens(projectState.canvas?.designTokens ?? null);
-    setProjectTasteProfile(projectState.canvas?.tasteProfile ?? null);
+    const sync = () => {
+      const projectState = getProjectState(projectId);
+      setProjectTokens(projectState.canvas?.designTokens ?? null);
+      setProjectTasteProfile(projectState.canvas?.tasteProfile ?? null);
+    };
+    sync();
+    // A taste refresh or a confirmed taste edit rewrites project state; the taste layer follows it.
+    window.addEventListener(PROJECT_STATE_UPDATED_EVENT, sync);
+    return () => window.removeEventListener(PROJECT_STATE_UPDATED_EVENT, sync);
   }, [projectId]);
 
   const containerRef = React.useRef<HTMLDivElement>(null);
@@ -825,6 +831,7 @@ export function InspectorPanelV3({
           artboard={activeArtboard}
           nodes={selectedDesignNodes}
           documentColors={documentColors}
+          tasteProfile={projectTasteProfile}
         />
       </>
     );

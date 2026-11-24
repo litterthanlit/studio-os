@@ -21,6 +21,7 @@ import * as React from "react";
 import { cn } from "@/lib/utils";
 import { IconChevronDown } from "../EditorIcons";
 import { InspectorNumberInput } from "./InspectorField";
+import { TasteBadge, type FieldTaste } from "./InspectorTaste";
 
 export const FORBIDDEN_FIELD_TITLE = "Controlled by master component";
 const OVERRIDE_TITLE = "Overridden — click to reset to desktop";
@@ -58,8 +59,18 @@ type ShellProps = {
   unitMenu?: InspectorUnitMenu;
   className?: string;
   title?: string;
+  /** Taste mark or token for this value (lib/taste/inspector-taste.ts); its source describes the input. */
+  taste?: FieldTaste;
+  /** Id of the taste description; the wrapper puts it in its input's aria-describedby. */
+  tasteId?: string;
   children: React.ReactNode;
 };
+
+/** The id a field's input uses for its taste description, or undefined when it has none. */
+function useTasteId(taste: FieldTaste | undefined) {
+  const id = React.useId();
+  return taste ? `taste-${id}` : undefined;
+}
 
 function Leading({
   leading,
@@ -157,6 +168,8 @@ export function InspectorGlyphField({
   unitMenu,
   className,
   title,
+  taste,
+  tasteId,
   children,
 }: ShellProps) {
   return (
@@ -182,6 +195,7 @@ export function InspectorGlyphField({
         />
       )}
       {children}
+      {taste && tasteId && <TasteBadge taste={taste} id={tasteId} />}
       {unitMenu ? (
         <UnitMenu menu={unitMenu} disabled={disabled} />
       ) : unit ? (
@@ -193,7 +207,7 @@ export function InspectorGlyphField({
   );
 }
 
-type NumberFieldProps = Omit<ShellProps, "children"> &
+type NumberFieldProps = Omit<ShellProps, "children" | "tasteId"> &
   Omit<React.ComponentProps<typeof InspectorNumberInput>, "bare" | "unit" | "title"> & {
     inputClassName?: string;
   };
@@ -211,10 +225,14 @@ export function InspectorGlyphNumberField({
   className,
   title,
   inputClassName,
+  taste,
   ...inputProps
 }: NumberFieldProps) {
+  const tasteId = useTasteId(taste);
   return (
     <InspectorGlyphField
+      taste={taste}
+      tasteId={tasteId}
       leading={leading}
       label={label}
       hasOverride={hasOverride}
@@ -231,13 +249,14 @@ export function InspectorGlyphNumberField({
         bare
         disabled={disabled}
         aria-label={label}
+        aria-describedby={tasteId}
         className={inputClassName}
       />
     </InspectorGlyphField>
   );
 }
 
-type SelectFieldProps = Omit<ShellProps, "children" | "unit" | "unitMenu"> &
+type SelectFieldProps = Omit<ShellProps, "children" | "unit" | "unitMenu" | "tasteId"> &
   Omit<React.SelectHTMLAttributes<HTMLSelectElement>, "title"> & {
     selectClassName?: string;
   };
@@ -253,11 +272,15 @@ export function InspectorGlyphSelect({
   className,
   title,
   selectClassName,
+  taste,
   children,
   ...selectProps
 }: SelectFieldProps) {
+  const tasteId = useTasteId(taste);
   return (
     <InspectorGlyphField
+      taste={taste}
+      tasteId={tasteId}
       leading={leading}
       label={label}
       hasOverride={hasOverride}
@@ -271,6 +294,7 @@ export function InspectorGlyphSelect({
         <select
           {...selectProps}
           aria-label={label}
+          aria-describedby={tasteId}
           disabled={disabled}
           className={cn(
             "h-full w-full min-w-0 cursor-pointer appearance-none truncate border-0 bg-transparent p-0 pr-4 text-[12px] text-[var(--inspector-control-text)] outline-none disabled:cursor-not-allowed",
@@ -288,7 +312,7 @@ export function InspectorGlyphSelect({
   );
 }
 
-type TextFieldProps = Omit<ShellProps, "children"> &
+type TextFieldProps = Omit<ShellProps, "children" | "taste" | "tasteId"> &
   Omit<React.InputHTMLAttributes<HTMLInputElement>, "title"> & { inputClassName?: string };
 
 /** Glyph field with a free text input (values that may be a number or a CSS string). */

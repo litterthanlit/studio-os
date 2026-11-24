@@ -336,13 +336,14 @@ function mobileResponsivePrefix(): string {
 /**
  * A mobile override of "" over a desktop value removes it on mobile (the inspector's Remove on a
  * breakpoint). designStyleToCSS writes nothing for "", so the desktop class would still apply;
- * these classes take it back, as the HTML export's `revert` does.
+ * these classes take it back, as the HTML export's `revert` does (colours only; see below).
  */
 const MOBILE_CLEARED_CLASSES: Array<[keyof DesignNodeStyle, string]> = [
   ["background", "bg-transparent"],
   ["foreground", "text-inherit"],
   ["borderColor", "border-transparent"],
-  ["fontFamily", "font-[inherit]"],
+  // Not fontFamily: the desktop font is an inline style, which a class cannot override. A font
+  // cleared on mobile keeps the desktop font in the TSX export (docs/VERIFY.md).
 ];
 
 function isClearedValue(value: unknown): boolean {

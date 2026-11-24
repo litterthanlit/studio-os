@@ -811,10 +811,11 @@ async function main() {
   assert.match(html, /@media \(max-width: 375px\)[\s\S]*background-color: revert !important/, "HTML: the mobile rule reverts the background");
   assert.match(html, /@media \(max-width: 375px\)[\s\S]*color: revert !important/, "HTML: the mobile rule reverts the text colour");
   const tsx = designNodeToTSX(mobTree);
-  const fontReset = "max-[375px]:[font-family:inherit]!";
+  const fontReset = "[@media(max-width:375px)]:[font-family:inherit]!";
   assert.ok(tsx.includes(fontReset), "TSX exports the mobile family reset");
   const { compile } = await import("tailwindcss");
   const css = (await compile("@tailwind utilities;")).build([fontReset]);
+  assert.match(css, /@media\s*\(max-width:\s*375px\)/, "font reset includes the mobile breakpoint itself");
   assert.match(css, /font-family:\s*inherit\s*!important/, "mobile font reset overrides the desktop inline family");
   assert.match(tsx, /bg-\[#FAFAF8\][^"]*max-\[375px\]:bg-transparent/, "TSX: the mobile class clears the background");
   assert.match(tsx, /text-\[#AA0000\][^"]*max-\[375px\]:text-inherit/, "TSX: the mobile class clears the text colour");

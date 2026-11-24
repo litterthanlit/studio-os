@@ -342,8 +342,6 @@ const MOBILE_CLEARED_CLASSES: Array<[keyof DesignNodeStyle, string]> = [
   ["background", "bg-transparent"],
   ["foreground", "text-inherit"],
   ["borderColor", "border-transparent"],
-  // The desktop family is an inline style, so its responsive reset must win the cascade.
-  ["fontFamily", "[font-family:inherit]!"],
 ];
 
 function isClearedValue(value: unknown): boolean {
@@ -355,6 +353,10 @@ function responsiveClassesForNode(node: DesignNode): string[] {
   if (!mobile || Object.keys(mobile).length === 0) return [];
   const css = designStyleToCSS(mobile as DesignNodeStyle);
   const classes = cssToTailwindAndInline(css, mobileResponsivePrefix()).classes;
+  // Match the HTML export's inclusive breakpoint and override the desktop inline family.
+  if (mobile.fontFamily === "" && node.style.fontFamily) {
+    classes.push(`[@media(max-width:${MOBILE_MAX}px)]:[font-family:inherit]!`);
+  }
   for (const [key, cls] of MOBILE_CLEARED_CLASSES) {
     const base = node.style[key];
     if (key in mobile && isClearedValue(mobile[key]) && typeof base === "string" && !isClearedValue(base)) {

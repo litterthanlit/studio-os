@@ -122,6 +122,7 @@ function useDebouncedHistoryBurst(
 ) {
   const timerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const burstActiveRef = React.useRef(false);
+  const holdRef = React.useRef(false);
   const callbackRef = React.useRef(pushHistory);
 
   React.useEffect(() => {
@@ -136,8 +137,9 @@ function useDebouncedHistoryBurst(
       }
       if (timerRef.current) clearTimeout(timerRef.current);
       timerRef.current = setTimeout(() => {
-        burstActiveRef.current = false;
         timerRef.current = null;
+        if (holdRef.current) return;
+        burstActiveRef.current = false;
       }, delay);
     },
     [delay]
@@ -147,6 +149,12 @@ function useDebouncedHistoryBurst(
     if (timerRef.current) clearTimeout(timerRef.current);
     timerRef.current = null;
     burstActiveRef.current = false;
+    holdRef.current = false;
+  }, []);
+
+  /** Keeps the current burst open past the delay until flush (an edit whose Escape must revert it). */
+  const hold = React.useCallback(() => {
+    holdRef.current = true;
   }, []);
 
   React.useEffect(() => {
@@ -157,7 +165,7 @@ function useDebouncedHistoryBurst(
     };
   }, []);
 
-  return { begin, flush };
+  return { begin, flush, hold };
 }
 
 /**
@@ -333,6 +341,60 @@ const SHADOW_FIELDS = [
   { key: "blur", leading: "B", label: "blur" },
   { key: "spread", leading: "S", label: "spread" },
 ] as const;
+
+/**
+ * What "no value" is stored as in an override (a breakpoint or an instance child) when the base
+ * has a value. JSON saves drop `undefined`, so writing it would bring the base back after a reload.
+ * Keys listed here have an explicit neutral value; string colour and font keys store "" (renders
+ * nothing / inherits); any other key drops the override, so the base value shows.
+ */
+const OVERRIDE_NEUTRAL: Partial<Record<keyof DesignNodeStyle, unknown>> = {
+  opacity: 1,
+  borderRadius: 0,
+  borderWidth: 0,
+  letterSpacing: 0,
+  blur: 0,
+  effects: [],
+  shadow: "",
+  blendMode: "normal",
+  transform: {},
+  transformOrigin: { x: 50, y: 50 },
+  minWidth: 0,
+  minHeight: 0,
+  maxWidth: "none",
+  aspectRatio: "auto",
+};
+const OVERRIDE_EMPTY_STRING = new Set<keyof DesignNodeStyle>([
+  "background",
+  "foreground",
+  "borderColor",
+  "fontFamily",
+  "coverImage",
+  "coverPosition",
+  "scrimColor",
+]);
+
+function isUnsetValue(value: unknown): boolean {
+  return value === undefined || value === null || (typeof value === "string" && isEmptyPaint(value));
+}
+
+/** Splits a patch for an override: values to set, and keys to drop (the base shows again). */
+function overridePatch(
+  patch: Partial<DesignNodeStyle>,
+  base: DesignNodeStyle | null | undefined
+): { set: Partial<DesignNodeStyle>; drop: Array<keyof DesignNodeStyle> } {
+  const set: Record<string, unknown> = {};
+  const drop: Array<keyof DesignNodeStyle> = [];
+  for (const [rawKey, value] of Object.entries(patch)) {
+    const key = rawKey as keyof DesignNodeStyle;
+    if (value !== undefined) set[key] = value;
+    else if (isUnsetValue(base?.[key])) drop.push(key);
+    else if (key in OVERRIDE_NEUTRAL) set[key] = OVERRIDE_NEUTRAL[key];
+    else if (OVERRIDE_EMPTY_STRING.has(key)) set[key] = "";
+    else drop.push(key);
+  }
+  return { set: set as Partial<DesignNodeStyle>, drop };
+}
 
 /**
  * How "none" is stored for each key of a slot on a breakpoint or an instance child, where an
@@ -632,12 +694,19 @@ export function DesignNodeInspector({
     const nums = parts.map((p) => parseFloat(p) || 0);
     return !nums.every((n) => n === nums[0]);
   }
-  const [radiusIndividualMode, setRadiusIndividualMode] = React.useState(() =>
-    borderRadiusLooksIndividual(effectiveStyle.borderRadius)
-  );
-  React.useEffect(() => {
-    setRadiusIndividualMode(borderRadiusLooksIndividual(effectiveStyle.borderRadius));
-  }, [nodeIds.join(","), primaryNode.id, breakpoint]);
+  /**
+   * Per-corner mode follows the value, so undo and reset re-derive it: unequal corners always show
+   * per corner; four equal corners ("6 6 6 6", written by the per-corner toggle) show per corner
+   * while the toggle chose it for this selection and breakpoint.
+   */
+  const radiusModeKey = `${artboard.id}/${nodeIds.join(",")}/${breakpoint}`;
+  const [radiusCornersChosen, setRadiusCornersChosen] = React.useState<string | null>(null);
+  const isFourPartRadius = (br: unknown) =>
+    typeof br === "string" && br.trim().split(/\s+/).filter(Boolean).length === 4;
+  const radiusIndividualMode =
+    borderRadiusLooksIndividual(effectiveStyle.borderRadius) ||
+    (radiusCornersChosen === radiusModeKey && isFourPartRadius(effectiveStyle.borderRadius));
+  const setRadiusIndividualMode = (on: boolean) => setRadiusCornersChosen(on ? radiusModeKey : null);
   const sections = isMultiSelect ? classifyMultiSelect(nodes) : classifyDesignNode(primaryNode);
   const selectionColorsList = React.useMemo(() => collectSelectionColors(nodes), [nodes]);
 
@@ -755,6 +824,13 @@ export function DesignNodeInspector({
   const isForbiddenField = (field: string) =>
     isInsideInstance && !ALLOWED_STYLE_FIELDS.has(field);
 
+  // The master node an instance child's override sits on.
+  const instanceMasterStyle = React.useMemo<DesignNodeStyle | null>(() => {
+    if (!isInstanceChild || !instanceContext?.master) return null;
+    const baseTree = getInstanceBaseTree(instanceContext.master, instanceContext.instanceNode.componentRef?.presetId);
+    return findDesignNodeById(baseTree, instanceContext.masterNodeId)?.style ?? null;
+  }, [isInstanceChild, instanceContext]);
+
   const activeEffects = React.useMemo(
     () => normalizeLegacyEffects(effectiveStyle) ?? [],
     [effectiveStyle]
@@ -808,44 +884,75 @@ export function DesignNodeInspector({
     400
   );
 
-  function updateStyle(patch: Partial<DesignNodeStyle>) {
+  /**
+   * Writes a style patch without touching history. On desktop it goes to the node(s) as is. In an
+   * override (a breakpoint, or an instance child) an `undefined` never reaches the override, since
+   * a save would drop it: see overridePatch.
+   */
+  function writeStyle(patch: Partial<DesignNodeStyle>) {
     if (isInstanceChild) {
-      const filtered = filterAllowedOverrides({ style: patch } as NodeOverride);
-      if (filtered.style && Object.keys(filtered.style).length > 0) {
-        history.begin(`Styled instance override`);
-        batchUpdate.updateInstanceOverride(
-          instanceContext!.instanceId,
-          instanceContext!.masterNodeId,
-          filtered
-        );
-      }
+      const { set, drop } = overridePatch(patch, instanceMasterStyle);
+      dispatch({
+        type: "SET_INSTANCE_OVERRIDE_KEYS",
+        itemId: artboard.id,
+        instanceId: instanceContext!.instanceId,
+        masterNodeId: instanceContext!.masterNodeId,
+        set,
+        remove: drop,
+        skipHistory: true,
+      });
       return;
     }
-    // Use batch update for unified single/multi-select handling
-    const description = isMultiSelect 
-      ? `Styled ${nodes.length} nodes` 
-      : `Styled ${primaryNode.type}`;
+    if (!isNonDesktop || !Object.values(patch).some((v) => v === undefined)) {
+      batchUpdate.updateStyle(patch);
+      return;
+    }
+    for (const node of nodes) writeNodeStyle(node, patch);
+  }
+
+  /** One node's write at this breakpoint (multi-select layout writes differ per node). */
+  function writeNodeStyle(node: DesignNode, patch: Partial<DesignNodeStyle>) {
+    if (!isNonDesktop) {
+      dispatch({ type: "UPDATE_NODE_STYLE", itemId: artboard.id, nodeId: node.id, style: patch });
+      return;
+    }
+    const { set, drop } = overridePatch(patch, node.style);
+    if (Object.keys(set).length > 0) {
+      dispatch({ type: "UPDATE_NODE_STYLE", itemId: artboard.id, nodeId: node.id, style: set });
+    }
+    const override = node.responsiveOverrides?.[breakpoint];
+    for (const key of drop) {
+      if (override && key in override) {
+        dispatch({ type: "RESET_NODE_STYLE_OVERRIDE", itemId: artboard.id, nodeId: node.id, breakpoint, property: key, skipHistory: true });
+      }
+    }
+  }
+
+  /** Keeps only the keys an instance child may override (warns about the rest, as before). */
+  function allowedPatch(patch: Partial<DesignNodeStyle>): Partial<DesignNodeStyle> | null {
+    if (!isInstanceChild) return patch;
+    const filtered = filterAllowedOverrides({ style: patch } as NodeOverride).style;
+    return filtered && Object.keys(filtered).length > 0 ? (filtered as Partial<DesignNodeStyle>) : null;
+  }
+
+  function updateStyle(patch: Partial<DesignNodeStyle>) {
+    const allowed = allowedPatch(patch);
+    if (!allowed) return;
+    const description = isInstanceChild
+      ? "Styled instance override"
+      : isMultiSelect
+        ? `Styled ${nodes.length} nodes`
+        : `Styled ${primaryNode.type}`;
     history.begin(description);
-    batchUpdate.updateStyle(patch);
+    writeStyle(allowed);
   }
 
   function applyImmediate(patch: Partial<DesignNodeStyle>, description: string) {
-    if (isInstanceChild) {
-      const filtered = filterAllowedOverrides({ style: patch } as NodeOverride);
-      if (filtered.style && Object.keys(filtered.style).length > 0) {
-        history.flush();
-        dispatch({ type: "PUSH_HISTORY", description });
-        batchUpdate.updateInstanceOverride(
-          instanceContext!.instanceId,
-          instanceContext!.masterNodeId,
-          filtered
-        );
-      }
-      return;
-    }
+    const allowed = allowedPatch(patch);
+    if (!allowed) return;
     history.flush();
     dispatch({ type: "PUSH_HISTORY", description });
-    batchUpdate.updateStyle(patch);
+    writeStyle(allowed);
   }
 
   /**
@@ -865,7 +972,7 @@ export function DesignNodeInspector({
     const writes = nodes
       .map((node) => {
         const own = isNonDesktop ? { ...node.style, ...node.responsiveOverrides?.[breakpoint] } : node.style;
-        return { nodeId: node.id, patch: changedOnly(make(own), own) };
+        return { node, patch: changedOnly(make(own), own) };
       })
       .filter((w) => Object.keys(w.patch).length > 0);
     if (writes.length === 0) return;
@@ -874,9 +981,7 @@ export function DesignNodeInspector({
       history.flush();
       dispatch({ type: "PUSH_HISTORY", description });
     }
-    for (const { nodeId, patch } of writes) {
-      dispatch({ type: "UPDATE_NODE_STYLE", itemId: artboard.id, nodeId, style: patch });
-    }
+    for (const { node, patch } of writes) writeNodeStyle(node, patch);
   }
 
   /**
@@ -936,77 +1041,54 @@ export function DesignNodeInspector({
     }, `Changed ${noun} opacity`, true);
   }
 
-  // The master node an instance child's override sits on.
-  const instanceMasterStyle = React.useMemo<DesignNodeStyle | null>(() => {
-    if (!isInstanceChild || !instanceContext?.master) return null;
-    const baseTree = getInstanceBaseTree(instanceContext.master, instanceContext.instanceNode.componentRef?.presetId);
-    return findDesignNodeById(baseTree, instanceContext.masterNodeId)?.style ?? null;
-  }, [isInstanceChild, instanceContext]);
-
   /**
-   * Rewrites keys of the instance child's style override in one UPDATE_NODE (no history of its
-   * own): a value sets the key, undefined deletes it, so the master value shows again.
+   * Hex typing writes per node, keeping each node's alpha. The first write snapshots what each
+   * node stored and holds the edit burst open until the hex field commits, so Escape can put the
+   * snapshot back inside that one undo step, however long the pauses between keystrokes.
    */
-  function writeInstanceOverrideKeys(values: Partial<Record<keyof DesignNodeStyle, unknown>>) {
-    const ctx = instanceContext!;
-    const ref = ctx.instanceNode.componentRef!;
-    const entry = { ...ref.overrides[ctx.masterNodeId] };
-    const nextStyle: Record<string, unknown> = { ...(entry.style ?? {}) };
-    for (const [key, value] of Object.entries(values)) {
-      if (value === undefined) delete nextStyle[key];
-      else nextStyle[key] = value;
-    }
-    if (Object.keys(nextStyle).length > 0) entry.style = nextStyle as NodeOverride["style"];
-    else delete entry.style;
-    const nextOverrides = { ...ref.overrides };
-    if (entry.style || entry.content || entry.hidden) nextOverrides[ctx.masterNodeId] = entry;
-    else delete nextOverrides[ctx.masterNodeId];
-    dispatch({
-      type: "UPDATE_NODE",
-      itemId: artboard.id,
-      nodeId: ctx.instanceNode.id,
-      changes: { componentRef: { ...ref, overrides: nextOverrides } } as Record<string, unknown>,
-    });
-  }
-
-  /**
-   * Hex typing writes per node, keeping each node's alpha. The first write of a burst snapshots
-   * what each node stored, so Escape can put it back inside the same burst (no undo step).
-   */
-  type HexSnapshot = { key: PaintKey; entries: Array<{ nodeId: string; had: boolean; value: string | undefined }> };
+  type HexSnapshot = { key: PaintKey; entries: Array<{ node: DesignNode; had: boolean; value: string | undefined }> };
   const hexSnapshotRef = React.useRef<HexSnapshot | null>(null);
 
   function storedEntry(node: DesignNode, key: PaintKey) {
     if (isInstanceChild) {
       const ov = instanceContext?.overrides?.style as Partial<DesignNodeStyle> | undefined;
-      return { nodeId: node.id, had: ov !== undefined && key in ov, value: ov?.[key] };
+      return { node, had: ov !== undefined && key in ov, value: ov?.[key] };
     }
     if (isNonDesktop) {
       const ov = node.responsiveOverrides?.[breakpoint];
-      return { nodeId: node.id, had: ov !== undefined && key in ov, value: ov?.[key] };
+      return { node, had: ov !== undefined && key in ov, value: ov?.[key] };
     }
-    return { nodeId: node.id, had: true, value: node.style[key] };
+    return { node, had: true, value: node.style[key] };
   }
 
   function setPaintHex(key: PaintKey, hex: string, noun: string) {
     if (hexSnapshotRef.current?.key !== key) {
       hexSnapshotRef.current = { key, entries: nodes.map((n) => storedEntry(n, key)) };
     }
+    history.hold();
     applyDerived((own) => ({ [key]: formatPaint(hex, parsePaint(own[key])?.alpha ?? 1) }), `Changed ${noun}`, true);
   }
 
+  /** Puts the snapshot back with no history of its own (the burst already holds the undo step). */
   function revertPaintHex(key: PaintKey) {
     const snapshot = hexSnapshotRef.current;
     if (!snapshot || snapshot.key !== key) return;
     if (isInstanceChild) {
       const entry = snapshot.entries[0];
-      writeInstanceOverrideKeys({ [key]: entry.had ? entry.value : undefined });
+      dispatch({
+        type: "SET_INSTANCE_OVERRIDE_KEYS",
+        itemId: artboard.id,
+        instanceId: instanceContext!.instanceId,
+        masterNodeId: instanceContext!.masterNodeId,
+        ...(entry.had ? { set: { [key]: entry.value } } : { remove: [key] }),
+        skipHistory: true,
+      });
     } else {
       for (const entry of snapshot.entries) {
         if (entry.had) {
-          dispatch({ type: "UPDATE_NODE_STYLE", itemId: artboard.id, nodeId: entry.nodeId, style: { [key]: entry.value } });
+          dispatch({ type: "UPDATE_NODE_STYLE", itemId: artboard.id, nodeId: entry.node.id, style: { [key]: entry.value } });
         } else {
-          dispatch({ type: "RESET_NODE_STYLE_OVERRIDE", itemId: artboard.id, nodeId: entry.nodeId, breakpoint, property: key });
+          dispatch({ type: "RESET_NODE_STYLE_OVERRIDE", itemId: artboard.id, nodeId: entry.node.id, breakpoint, property: key, skipHistory: true });
         }
       }
     }
@@ -1018,63 +1100,49 @@ export function DesignNodeInspector({
     history.flush();
   }
 
-  /**
-   * How "none" is stored for each key of a slot. On a breakpoint or an instance child an override
-   * of `undefined` is dropped by every JSON save, so the base would come back; "" and 0 survive
-   * and render nothing. A gradient has no such value (null): where it comes from the base it
-   * cannot be removed here.
-   */
-  const isUnset = (value: unknown) =>
-    value === undefined || value === null || (typeof value === "string" && isEmptyPaint(value));
-
+  /** A gradient has no storable "none": where it comes from the base, it cannot be removed here. */
   function clearBlockedReason(clears: SlotClear[]): string | undefined {
     for (const { key, empty } of clears) {
       if (empty !== null) continue;
       if (isInstanceChild) {
-        if (!isUnset(instanceMasterStyle?.[key])) return "Set by the master component; remove it in the master";
-      } else if (isNonDesktop && nodes.some((n) => !isUnset(n.style[key]))) {
+        if (!isUnsetValue(instanceMasterStyle?.[key])) return "Set by the master component; remove it in the master";
+      } else if (isNonDesktop && nodes.some((n) => !isUnsetValue(n.style[key]))) {
         return "Set on desktop; remove it on the desktop artboard";
       }
     }
     return undefined;
   }
 
+  /**
+   * Remove: one undo step. On desktop the keys are deleted; in an override writeStyle stores ""
+   * or 0 over a base value and drops the key where the base has none (see overridePatch).
+   */
   function clearSlot(clears: SlotClear[], description: string) {
     if (clearBlockedReason(clears)) return;
-    if (isInstanceChild) {
-      // Master has no value: drop the override key. Master has one: store the empty value.
-      const values: Partial<Record<keyof DesignNodeStyle, unknown>> = {};
-      for (const { key, empty } of clears) values[key] = isUnset(instanceMasterStyle?.[key]) ? undefined : empty;
-      history.flush();
-      dispatch({ type: "PUSH_HISTORY", description });
-      writeInstanceOverrideKeys(values);
-      return;
-    }
-    if (isNonDesktop) {
-      history.flush();
-      dispatch({ type: "PUSH_HISTORY", description });
-      for (const node of nodes) {
-        const patch: Partial<DesignNodeStyle> = {};
-        for (const { key, empty } of clears) {
-          if (isUnset(node.style[key])) {
-            // Base has no value: removing means dropping the override.
-            if (node.responsiveOverrides?.[breakpoint] && key in node.responsiveOverrides[breakpoint]!) {
-              dispatch({ type: "RESET_NODE_STYLE_OVERRIDE", itemId: artboard.id, nodeId: node.id, breakpoint, property: key });
-            }
-          } else if (empty !== null) {
-            (patch as Record<string, unknown>)[key] = empty;
-          }
-        }
-        if (Object.keys(patch).length > 0) {
-          dispatch({ type: "UPDATE_NODE_STYLE", itemId: artboard.id, nodeId: node.id, style: patch });
-        }
-      }
-      return;
-    }
     applyImmediate(
       Object.fromEntries(clears.map(({ key }) => [key, undefined])) as Partial<DesignNodeStyle>,
       description
     );
+  }
+
+  /** The header dot: drops every overridden key of a slot in one undo step. */
+  function resetSlot(keys: Array<keyof DesignNodeStyle>, label: string) {
+    history.flush();
+    if (isInstanceChild) {
+      dispatch({
+        type: "SET_INSTANCE_OVERRIDE_KEYS",
+        itemId: artboard.id,
+        instanceId: instanceContext!.instanceId,
+        masterNodeId: instanceContext!.masterNodeId,
+        remove: keys,
+        description: `Reset ${label} override`,
+      });
+      return;
+    }
+    dispatch({ type: "PUSH_HISTORY", description: `Reset ${label} override` });
+    for (const key of keys) {
+      dispatch({ type: "RESET_NODE_STYLE_OVERRIDE", itemId: artboard.id, nodeId: primaryNode.id, breakpoint, property: key, skipHistory: true });
+    }
   }
 
   /** Text colour a text node shows without its own: the nearest ancestor's, else the ink default. */
@@ -1462,7 +1530,7 @@ export function DesignNodeInspector({
   function slotOverrideDot(label: string, keys: Array<keyof DesignNodeStyle>) {
     const overridden = keys.filter((key) => hasOverride(key));
     if (overridden.length === 0) return null;
-    return <OverrideResetDot label={label} onReset={() => overridden.forEach((key) => resetOverride(key))} />;
+    return <OverrideResetDot label={label} onReset={() => resetSlot(overridden, label)} />;
   }
 
   const textFillSection = showStylesTextColorRow ? (

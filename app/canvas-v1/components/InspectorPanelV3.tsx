@@ -636,10 +636,23 @@ export function InspectorPanelV3({
       setProjectTasteProfile(null);
       return;
     }
+    // Project state is rewritten on every save: only a changed profile or token set re-renders.
+    let tokensJson: string | null = null;
+    let profileJson: string | null = null;
     const sync = () => {
       const projectState = getProjectState(projectId);
-      setProjectTokens(projectState.canvas?.designTokens ?? null);
-      setProjectTasteProfile(projectState.canvas?.tasteProfile ?? null);
+      const tokens = projectState.canvas?.designTokens ?? null;
+      const profile = projectState.canvas?.tasteProfile ?? null;
+      const nextTokens = JSON.stringify(tokens);
+      const nextProfile = JSON.stringify(profile);
+      if (nextTokens !== tokensJson) {
+        tokensJson = nextTokens;
+        setProjectTokens(tokens);
+      }
+      if (nextProfile !== profileJson) {
+        profileJson = nextProfile;
+        setProjectTasteProfile(profile);
+      }
     };
     sync();
     // A taste refresh or a confirmed taste edit rewrites project state; the taste layer follows it.

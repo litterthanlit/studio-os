@@ -58,6 +58,7 @@ import {
   IconTextAlignRight,
 } from "../EditorIcons";
 import { InspectorSectionCluster } from "./InspectorSectionCluster";
+import { getNodeTree } from "@/lib/canvas/canvas-item-conversion";
 import { TasteHintLine, TasteTip } from "./InspectorTaste";
 import {
   fieldTaste,
@@ -989,16 +990,21 @@ export function DesignNodeInspector({
   }
 
   // ── Taste layer (single selection with a profile): see lib/taste/inspector-taste.ts ──
-  const tasteTree = isDesignNodeTree(artboard.pageTree) ? (artboard.pageTree as DesignNode) : null;
+  // Sections exist only on real artboards: InspectorPanelV3 wraps canvas frame and text items in a
+  // synthetic artboard with the same id, which is not an artboard item in the canvas.
+  const realArtboard = canvasState.items.find((item) => item.id === artboard.id && item.kind === "artboard");
+  const pageTree = realArtboard ? getNodeTree(realArtboard) : null;
   const isSection = Boolean(
-    tasteTree && tasteTree.id !== primaryNode.id && findDesignNodeParent(tasteTree, primaryNode.id)?.id === tasteTree.id
+    pageTree && pageTree.id !== primaryNode.id && findDesignNodeParent(pageTree, primaryNode.id)?.id === pageTree.id
   );
+  const pageWidth = realArtboard ? artboard.width : undefined;
+  const showTaste = !isMultiSelect && Boolean(tasteProfile);
   const taste = React.useMemo(
     () =>
-      isMultiSelect || !tasteProfile
+      !showTaste || !tasteProfile
         ? NO_TASTE
-        : inspectorTaste(effectiveStyle, primaryNode.type, tasteProfile, { isSection }),
-    [isMultiSelect, tasteProfile, effectiveStyle, primaryNode.type, isSection]
+        : inspectorTaste(effectiveStyle, primaryNode.type, tasteProfile, { isSection, pageWidth }),
+    [showTaste, tasteProfile, effectiveStyle, primaryNode.type, isSection, pageWidth]
   );
   const tasteOf = (field: TasteField) => fieldTaste(taste, field);
 
@@ -1011,6 +1017,7 @@ export function DesignNodeInspector({
       <TasteHintLine
         hint={hint}
         disabled={forbidden}
+        disabledReason={FORBIDDEN_FIELD_TITLE}
         onFix={() => applyImmediate(hint.patch, `Taste fix: ${hint.fixLabel.toLowerCase()}`)}
       />
     );
@@ -1957,8 +1964,8 @@ export function DesignNodeInspector({
         <div
           className={cn(
             "grid gap-1.5",
-            // A type-scale token needs room beside the size.
-            tasteOf("fontSize")?.token ? "grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)]" : "grid-cols-2"
+            // A measured type scale keeps a token slot beside the size, in one template.
+            taste.typeScale ? "grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)]" : "grid-cols-2"
           )}
         >
           {(() => {
@@ -2030,6 +2037,7 @@ export function DesignNodeInspector({
             hasOverride={hasOverride("fontSize")}
             onResetOverride={() => resetOverride("fontSize")}
             taste={tasteOf("fontSize")}
+            tokenSlot={taste.typeScale}
             onChange={(e) => updateStyle({ fontSize: Number(e.target.value) || undefined })}
             onBlur={() => history.flush()}
           />
@@ -2114,7 +2122,8 @@ export function DesignNodeInspector({
 
   return (
     <div data-inspector-first-section className="space-y-0 py-0">
-      {(taste.marks.length > 0 || taste.tokens.length > 0) && <TasteTip />}
+      {/* Mounted for any single selection with a profile, so edits never shift the panel. */}
+      {showTaste && <TasteTip />}
       {/* ── Instance banners ──────────────────────────────────────────── */}
       {isInstanceRoot && instanceRootContext && instanceRootContext.instanceNode.componentRef && (
         <InstanceRootBanner
@@ -2457,6 +2466,7 @@ export function DesignNodeInspector({
                 : {
                     field: tasteOf,
                     spacingScale: taste.spacingScale,
+                    isSection,
                     paddingHint: tasteHint(["paddingTop", "paddingBottom"]),
                   }
             }

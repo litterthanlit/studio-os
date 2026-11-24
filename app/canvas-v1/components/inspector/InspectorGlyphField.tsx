@@ -63,6 +63,11 @@ type ShellProps = {
   taste?: FieldTaste;
   /** Id of the taste description; the wrapper puts it in its input's aria-describedby. */
   tasteId?: string;
+  /**
+   * Keep a fixed slot at the end for a taste token, holding the unit while there is none, so the
+   * field never changes size as the value moves on and off a scale step.
+   */
+  tokenSlot?: boolean;
   children: React.ReactNode;
 };
 
@@ -170,6 +175,7 @@ export function InspectorGlyphField({
   title,
   taste,
   tasteId,
+  tokenSlot,
   children,
 }: ShellProps) {
   return (
@@ -195,8 +201,25 @@ export function InspectorGlyphField({
         />
       )}
       {children}
-      {taste && tasteId && <TasteBadge taste={taste} id={tasteId} />}
-      {unitMenu ? (
+      {tokenSlot ? (
+        <span data-token-slot className="flex w-[52px] shrink-0 items-center justify-end">
+          {taste?.token && tasteId ? (
+            <TasteBadge taste={taste} id={tasteId} />
+          ) : (
+            <>
+              {taste && tasteId && <TasteBadge taste={taste} id={tasteId} />}
+              {unit && (
+                <span className="text-[11px] text-[var(--text-muted)]" aria-hidden>
+                  {unit}
+                </span>
+              )}
+            </>
+          )}
+        </span>
+      ) : (
+        taste && tasteId && <TasteBadge taste={taste} id={tasteId} />
+      )}
+      {tokenSlot ? null : unitMenu ? (
         <UnitMenu menu={unitMenu} disabled={disabled} />
       ) : unit ? (
         <span className="shrink-0 text-[11px] text-[var(--text-muted)]" aria-hidden>
@@ -226,6 +249,7 @@ export function InspectorGlyphNumberField({
   title,
   inputClassName,
   taste,
+  tokenSlot,
   ...inputProps
 }: NumberFieldProps) {
   const tasteId = useTasteId(taste);
@@ -233,14 +257,14 @@ export function InspectorGlyphNumberField({
     <InspectorGlyphField
       taste={taste}
       tasteId={tasteId}
+      tokenSlot={tokenSlot}
       leading={leading}
       label={label}
       hasOverride={hasOverride}
       onResetOverride={onResetOverride}
       disabled={disabled}
       disabledReason={disabledReason}
-      // A token names the value (as in the prototype), so it takes the unit's place.
-      unit={taste?.token ? undefined : unit}
+      unit={unit}
       unitMenu={unitMenu}
       className={className}
       title={title}
@@ -251,13 +275,13 @@ export function InspectorGlyphNumberField({
         disabled={disabled}
         aria-label={label}
         aria-describedby={tasteId}
-        className={cn(taste?.token && "w-[28px] min-w-[28px] flex-none", inputClassName)}
+        className={cn(tokenSlot && "min-w-[26px]", inputClassName)}
       />
     </InspectorGlyphField>
   );
 }
 
-type SelectFieldProps = Omit<ShellProps, "children" | "unit" | "unitMenu" | "tasteId"> &
+type SelectFieldProps = Omit<ShellProps, "children" | "unit" | "unitMenu" | "tasteId" | "tokenSlot"> &
   Omit<React.SelectHTMLAttributes<HTMLSelectElement>, "title"> & {
     selectClassName?: string;
   };
@@ -313,7 +337,7 @@ export function InspectorGlyphSelect({
   );
 }
 
-type TextFieldProps = Omit<ShellProps, "children" | "taste" | "tasteId"> &
+type TextFieldProps = Omit<ShellProps, "children" | "taste" | "tasteId" | "tokenSlot"> &
   Omit<React.InputHTMLAttributes<HTMLInputElement>, "title"> & { inputClassName?: string };
 
 /** Glyph field with a free text input (values that may be a number or a CSS string). */

@@ -72,6 +72,11 @@ import type { SpacingScale, TasteField } from "@/lib/taste/inspector-taste";
 export type LayoutTaste = {
   field: (field: TasteField) => FieldTaste | undefined;
   spacingScale: SpacingScale | null;
+  /**
+   * A top-level section: with split padding a pick writes top and bottom only (the profile's
+   * section rhythm is vertical). Elsewhere a pick writes all four sides.
+   */
+  isSection: boolean;
   /** The off-taste line for section padding, drawn under the padding fields. */
   paddingHint?: React.ReactNode;
 };
@@ -428,6 +433,8 @@ export function LayoutSection({
   // The link is UI state for one selection: a new selection starts from whether its sides match.
   const [link, setLink] = React.useState(() => ({ key: selectionKey, linked: sidesEqual(padding) }));
   const linked = link.key === selectionKey ? link.linked : sidesEqual(padding);
+  /** Scale picks write top and bottom only on a section with split padding. */
+  const verticalPicks = Boolean(taste?.isSection) && !linked;
 
   const modeForbidden = isForbiddenField("display") || isForbiddenField("flexDirection");
   const alignForbidden = isForbiddenField("alignItems") || (!isGrid && isForbiddenField("justifyContent"));
@@ -648,22 +655,24 @@ export function LayoutSection({
           <div className="flex flex-col gap-1.5" role="group" aria-label="Padding" data-layout-padding={linked ? "linked" : "sides"}>
             {(showLayout || taste?.spacingScale) && (
               <span className="-mb-0.5 block text-[11px] text-[var(--text-muted)]">
-                {taste?.spacingScale ? (showLayout ? "Padding · taste scale" : "Taste scale") : "Padding"}
+                {taste?.spacingScale
+                  ? `${showLayout ? "Padding · taste scale" : "Taste scale"}${verticalPicks ? " · top & bottom" : ""}`
+                  : "Padding"}
               </span>
             )}
             {taste?.spacingScale && (
               <TasteScalePicks
                 scale={taste.spacingScale}
                 current={
-                  linked
-                    ? sidesEqual(padding) ? padding?.top ?? null : null
-                    : padding?.top === padding?.bottom ? padding?.top ?? null : null
+                  verticalPicks
+                    ? padding?.top === padding?.bottom ? padding?.top ?? null : null
+                    : sidesEqual(padding) ? padding?.top ?? null : null
                 }
-                target={linked ? "all sides" : "top and bottom"}
+                target={verticalPicks ? "top and bottom" : "all sides"}
                 disabled={isForbiddenField("padding")}
                 onPick={(v) =>
                   applyImmediate(
-                    { padding: linked ? { top: v, right: v, bottom: v, left: v } : { ...padding, top: v, bottom: v } },
+                    { padding: verticalPicks ? { ...padding, top: v, bottom: v } : { top: v, right: v, bottom: v, left: v } },
                     "Padding from taste scale"
                   )
                 }

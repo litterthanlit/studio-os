@@ -24,7 +24,7 @@ export type { FieldTaste };
 export function TasteBadge({ taste, id }: { taste: FieldTaste; id: string }) {
   const description = taste.token
     ? `${taste.token}: ${taste.source}`
-    : `From taste: ${taste.source}`;
+    : taste.source.charAt(0).toUpperCase() + taste.source.slice(1);
   return (
     <>
       {taste.token ? (
@@ -56,13 +56,17 @@ export function TasteHintLine({
   hint,
   onFix,
   disabled,
+  disabledReason,
 }: {
   hint: TasteHint;
   onFix: () => void;
   disabled?: boolean;
+  /** Tooltip on a disabled fix (a field an instance may not override). */
+  disabledReason?: string;
 }) {
   return (
     <div
+      role="status"
       data-taste-hint={hint.field}
       className="flex items-center justify-between gap-1.5 rounded-[2px] bg-[var(--inspector-control-bg)] py-[5px] pl-2 pr-1.5 text-[11.5px] leading-[1.35] text-[var(--text-secondary)]"
     >
@@ -72,7 +76,7 @@ export function TasteHintLine({
       <button
         type="button"
         aria-label={hint.fixAccessibleLabel}
-        title={hint.fixAccessibleLabel}
+        title={disabled ? disabledReason : hint.fixAccessibleLabel}
         disabled={disabled}
         onClick={(e) => {
           e.preventDefault();

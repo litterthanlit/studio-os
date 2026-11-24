@@ -1,13 +1,18 @@
 "use client";
 
 /**
- * One paint layer as a compact row (inspector rebuild, step 3): a swatch that opens the colour
- * picker, the hex, the opacity, then an eye and a minus beside the field.
+ * One paint slot as a compact row (inspector rebuild, step 3): a swatch that opens the colour
+ * picker, the Solid/Gradient menu right after it (fill only), the hex, the opacity, then a minus
+ * beside the field.
  *
- * The DesignNode style holds one colour string per slot (see layer-paint.ts), so a row edits that
- * string: hex and opacity both write it, the eye writes the same colour at alpha 0 (and back), the
- * minus is the caller's remove. A gradient replaces the swatch and hex with a read-only preview;
- * the gradient editor sits below the row.
+ * The DesignNode style holds one colour string per slot (see layer-paint.ts): hex and opacity both
+ * write that string, and the minus is the caller's remove. There is no eye: the model has no
+ * per-slot visibility flag (opacity and remove cover the need). A gradient replaces the swatch and
+ * hex with a read-only preview; the gradient editor sits below the row.
+ *
+ * Hex typing writes live only once six digits are typed; three digits expand on commit (blur or
+ * Enter). Escape asks the caller to put back the value from before focus, inside the same edit
+ * burst, so the revert adds no undo step.
  *
  * Attributes read by scripts/inspector-layers-proof.ts: `data-inspector-field` (the label) on the
  * field, `data-layer-row` on the row, `data-override-reset` on the override dot.
@@ -16,7 +21,7 @@
 import * as React from "react";
 import { cn } from "@/lib/utils";
 import { ColorPickerPopover } from "../ColorPickerPopover";
-import { IconEye, IconEyeOff, IconMinus } from "../EditorIcons";
+import { IconMinus } from "../EditorIcons";
 import { InspectorNumberInput } from "./InspectorField";
 import {
   FORBIDDEN_FIELD_TITLE,
@@ -27,12 +32,39 @@ import {
 import { formatPaint, normalizeTypedHex, parsePaint } from "./layer-paint";
 
 const OVERRIDE_TITLE = "Overridden — click to reset to desktop";
-const UNPARSEABLE_EYE = "Only a hex or rgb colour can be hidden";
+const SIX_DIGITS = /^#?[0-9a-f]{6}$/i;
+const CHECKER = "repeating-conic-gradient(var(--inspector-border) 0% 25%, transparent 0% 50%)";
 
-export type LayerVisibility = {
-  hidden: boolean;
-  onToggle: () => void;
-};
+/** The accent dot that resets an override; also used in a collapsed section header. */
+export function OverrideResetDot({
+  label,
+  onReset,
+  className,
+}: {
+  label: string;
+  onReset: () => void;
+  className?: string;
+}) {
+  return (
+    <button
+      type="button"
+      data-override-reset
+      title={OVERRIDE_TITLE}
+      aria-label={`Reset ${label} override`}
+      onClick={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        onReset();
+      }}
+      className={cn(
+        "flex h-6 w-[14px] shrink-0 cursor-pointer items-center justify-center rounded-[2px] outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-light)]",
+        className
+      )}
+    >
+      <span className="h-[5px] w-[5px] rounded-full bg-[var(--accent)]" aria-hidden />
+    </button>
+  );
+}
 
 export function InspectorLayerRow({
   label,
@@ -40,53 +72,70 @@ export function InspectorLayerRow({
   mixed,
   documentColors,
   onChange,
+  onHexChange,
+  onHexRevert,
   onOpacityChange,
   onCommit,
   hasOverride,
   onResetOverride,
   disabled,
-  visibility,
   onRemove,
+  removeDisabledReason,
   kindMenu,
   gradient,
   extra,
 }: {
-  /** "Fill", "Text fill", "Border", "Shadow colour": names the field, its inputs and buttons. */
+  /** "Fill", "Text fill", "Border", "drop shadow": names the field, its inputs and buttons. */
   label: string;
   /** The stored value; "" when the slot is empty. */
   color: string;
   mixed?: boolean;
   documentColors?: string[];
-  /** Live write while typing, scrubbing or picking (the caller groups it into one undo step). */
+  /** Live write from the picker, and from the hex when no onHexChange is given. */
   onChange: (color: string) => void;
-  /** Opacity edits; defaults to writing the current hex at the new alpha through onChange. */
+  /** A typed six-digit hex ("AABBCC"); the caller keeps each node's own alpha. */
+  onHexChange?: (hex: string) => void;
+  /** Escape in the hex: put back what the slot held before focus. */
+  onHexRevert?: () => void;
+  /** Opacity edits (0–1); defaults to writing the current hex at the new alpha through onChange. */
   onOpacityChange?: (alpha: number) => void;
   /** End of an edit burst (blur, Enter, picker closed). */
   onCommit: () => void;
   hasOverride?: boolean;
   onResetOverride?: () => void;
   disabled?: boolean;
-  /** The eye. `null` keeps its column empty (a gradient has no alpha to hide with). */
-  visibility?: LayerVisibility | null;
   onRemove?: () => void;
-  /** Solid / Gradient, shown as a chevron at the end of the field. */
+  /** Remove cannot be stored here (e.g. a desktop gradient on mobile); the button says why. */
+  removeDisabledReason?: string;
+  /** Solid / Gradient, shown as a chevron right after the swatch. */
   kindMenu?: InspectorUnitMenu;
   gradient?: { css: string; text: string };
-  /** Buttons between the field and the eye (the border width disclosure). */
+  /** Buttons between the field and the minus (the border width disclosure). */
   extra?: React.ReactNode;
 }) {
   const parsed = mixed ? null : parsePaint(color);
   const empty = !color;
-  const hidden = visibility?.hidden === true;
   const shownHex = mixed ? "" : parsed ? parsed.hex : color;
   const shownPct = parsed ? String(Math.round(parsed.alpha * 100)) : "";
 
   const [draft, setDraft] = React.useState<string | null>(null);
+  /** The value from before focus, and whether this focus wrote anything. */
+  const focusRef = React.useRef<{ color: string; wrote: boolean; reverted: boolean } | null>(null);
   const [open, setOpen] = React.useState(false);
   const [swatchEl, setSwatchEl] = React.useState<HTMLButtonElement | null>(null);
 
+  const writeHex = (hex: string) => {
+    if (focusRef.current) focusRef.current.wrote = true;
+    if (onHexChange) onHexChange(hex);
+    else onChange(formatPaint(hex, parsed?.alpha ?? 1));
+  };
+  const opacityChange = (alpha: number) => {
+    if (onOpacityChange) onOpacityChange(alpha);
+    else if (parsed) onChange(formatPaint(parsed.hex, alpha));
+  };
+
   const extraCount = React.Children.count(extra);
-  const columns = extraCount + (visibility !== undefined ? 1 : 0) + (onRemove ? 1 : 0);
+  const columns = extraCount + (onRemove ? 1 : 0);
 
   const field = (
     <div
@@ -100,21 +149,8 @@ export function InspectorLayerRow({
         disabled && "cursor-not-allowed opacity-50 hover:border-transparent"
       )}
     >
-      {hasOverride && !disabled && (
-        <button
-          type="button"
-          data-override-reset
-          title={OVERRIDE_TITLE}
-          aria-label={`Reset ${label} override`}
-          onClick={(e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            onResetOverride?.();
-          }}
-          className="absolute -left-[3px] top-1/2 flex h-4 w-[9px] -translate-y-1/2 cursor-pointer items-center justify-center"
-        >
-          <span className="h-[5px] w-[5px] rounded-full bg-[var(--accent)]" aria-hidden />
-        </button>
+      {hasOverride && !disabled && onResetOverride && (
+        <OverrideResetDot label={label} onReset={onResetOverride} className="absolute -left-[3px] top-1/2 h-4 w-[9px] -translate-y-1/2" />
       )}
 
       {gradient ? (
@@ -137,25 +173,18 @@ export function InspectorLayerRow({
             "relative h-[14px] w-[14px] shrink-0 cursor-pointer overflow-hidden rounded-[2px] border border-[var(--inspector-control-border)] disabled:cursor-not-allowed",
             (empty || mixed) && "border-dashed"
           )}
-          style={
-            mixed
-              ? { backgroundImage: "repeating-conic-gradient(var(--inspector-border) 0% 25%, transparent 0% 50%)", backgroundSize: "6px 6px" }
-              : undefined
-          }
+          style={mixed ? { backgroundImage: CHECKER, backgroundSize: "6px 6px" } : undefined}
         >
           {!mixed && !empty && (
             <>
               {/* checker under the colour so a translucent paint reads as translucent */}
-              <span
-                aria-hidden
-                className="absolute inset-0"
-                style={{ backgroundImage: "repeating-conic-gradient(var(--inspector-border) 0% 25%, transparent 0% 50%)", backgroundSize: "6px 6px" }}
-              />
+              <span aria-hidden className="absolute inset-0" style={{ backgroundImage: CHECKER, backgroundSize: "6px 6px" }} />
               <span aria-hidden className="absolute inset-0" style={{ backgroundColor: color }} />
             </>
           )}
         </button>
       )}
+      {kindMenu && <UnitMenu menu={kindMenu} disabled={disabled} />}
       {!gradient && (
         <ColorPickerPopover
           open={open}
@@ -181,28 +210,44 @@ export function InspectorLayerRow({
             placeholder={mixed ? "Mixed" : "none"}
             disabled={disabled}
             spellCheck={false}
-            onFocus={() => setDraft(shownHex)}
+            onFocus={() => {
+              focusRef.current = { color, wrote: false, reverted: false };
+              setDraft(shownHex);
+            }}
             onChange={(e) => {
               const next = e.target.value;
               setDraft(next);
-              const hex = normalizeTypedHex(next);
-              if (hex) onChange(formatPaint(hex, parsed?.alpha ?? 1));
+              // Live only at six digits: "AB" on its way to "ABCDEF" must not flash #AABB…
+              if (SIX_DIGITS.test(next.trim())) writeHex(next.trim().replace(/^#/, "").toUpperCase());
             }}
-            onBlur={() => {
+            onBlur={(e) => {
+              const focus = focusRef.current;
+              focusRef.current = null;
               setDraft(null);
+              // Three digits expand on commit.
+              const typed = e.target.value.trim();
+              if (!focus?.reverted && /^#?[0-9a-f]{3}$/i.test(typed)) {
+                const hex = normalizeTypedHex(typed);
+                if (hex) {
+                  if (onHexChange) onHexChange(hex);
+                  else onChange(formatPaint(hex, parsed?.alpha ?? 1));
+                }
+              }
               onCommit();
             }}
             onKeyDown={(e) => {
               if (e.key === "Enter") e.currentTarget.blur();
               if (e.key === "Escape") {
-                setDraft(shownHex);
+                const focus = focusRef.current;
+                if (focus) {
+                  focus.reverted = true;
+                  if (focus.wrote) onHexRevert?.();
+                }
+                setDraft(null);
                 e.currentTarget.blur();
               }
             }}
-            className={cn(
-              "h-full min-w-0 flex-1 border-0 bg-transparent p-0 font-mono text-[11px] uppercase tabular-nums text-[var(--inspector-control-text)] placeholder:normal-case placeholder:text-[var(--text-placeholder)] outline-none",
-              hidden && "text-[var(--text-muted)]"
-            )}
+            className="h-full min-w-0 flex-1 border-0 bg-transparent p-0 font-mono text-[11px] uppercase tabular-nums text-[var(--inspector-control-text)] placeholder:normal-case placeholder:text-[var(--text-placeholder)] outline-none"
           />
           <span className="flex w-[38px] shrink-0 items-center justify-end gap-px">
             <InspectorNumberInput
@@ -212,17 +257,16 @@ export function InspectorLayerRow({
               placeholder={mixed ? "—" : "100"}
               min={0}
               max={100}
-              disabled={disabled || !parsed}
+              disabled={disabled || (!parsed && !(mixed && onOpacityChange))}
               onChange={(e) => {
                 const raw = e.target.value;
                 if (raw === "") return;
                 const pct = Math.min(100, Math.max(0, Number(raw)));
                 if (!Number.isFinite(pct)) return;
-                if (onOpacityChange) onOpacityChange(pct / 100);
-                else if (parsed) onChange(formatPaint(parsed.hex, pct / 100));
+                opacityChange(pct / 100);
               }}
               onBlur={() => onCommit()}
-              className={cn("text-right", hidden && "text-[var(--text-muted)]")}
+              className="text-right"
             />
             <span className="text-[11px] text-[var(--text-muted)]" aria-hidden>
               %
@@ -230,7 +274,6 @@ export function InspectorLayerRow({
           </span>
         </>
       )}
-      {kindMenu && <UnitMenu menu={kindMenu} disabled={disabled} />}
     </div>
   );
 
@@ -244,20 +287,13 @@ export function InspectorLayerRow({
     >
       {field}
       {extra}
-      {visibility === null ? (
-        <span aria-hidden />
-      ) : visibility ? (
-        <InspectorIconButton
-          label={hidden ? `Show ${label}` : `Hide ${label}`}
-          onClick={visibility.onToggle}
-          disabled={disabled || (!parsed && !mixed)}
-          disabledReason={disabled ? undefined : UNPARSEABLE_EYE}
-        >
-          {hidden ? <IconEyeOff /> : <IconEye />}
-        </InspectorIconButton>
-      ) : null}
       {onRemove && (
-        <InspectorIconButton label={`Remove ${label}`} onClick={onRemove} disabled={disabled}>
+        <InspectorIconButton
+          label={`Remove ${label}`}
+          onClick={onRemove}
+          disabled={disabled || Boolean(removeDisabledReason)}
+          disabledReason={disabled ? undefined : removeDisabledReason}
+        >
           <IconMinus />
         </InspectorIconButton>
       )}

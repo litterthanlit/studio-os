@@ -3,8 +3,8 @@
  *
  * The DesignNode style stores one CSS colour string per slot (`background`, `foreground`,
  * `borderColor`). Opacity lives in that string: "#RRGGBB" at 100%, `rgba(r, g, b, a)` below it,
- * the same convention InspectorColorField and the colour picker already write. A layer is hidden
- * when its alpha is 0; there is no separate visibility flag in the model.
+ * the same convention InspectorColorField and the colour picker already write. The model has no
+ * per-slot visibility flag, so the rows offer no eye.
  */
 
 export type ParsedPaint = { hex: string; alpha: number };
@@ -67,10 +67,4 @@ export function normalizeTypedHex(raw: string): string | null {
 export function withAlpha(value: string | undefined, alpha: number): string | null {
   const parsed = parsePaint(value);
   return parsed ? formatPaint(parsed.hex, alpha) : null;
-}
-
-/** Hidden means alpha 0. Unparseable or empty values are not hidden. */
-export function isPaintHidden(value: string | undefined): boolean {
-  const parsed = parsePaint(value);
-  return parsed !== null && parsed.alpha === 0;
 }

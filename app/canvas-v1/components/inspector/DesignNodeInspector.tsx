@@ -20,8 +20,8 @@ import {
   InspectorSelect,
   InspectorTextInput,
 } from "./InspectorField";
-import { InspectorLayerRow } from "./InspectorLayerRow";
-import { formatPaint, isEmptyPaint, isPaintHidden, parsePaint, withAlpha } from "./layer-paint";
+import { InspectorLayerRow, OverrideResetDot } from "./InspectorLayerRow";
+import { formatPaint, isEmptyPaint, parsePaint, withAlpha } from "./layer-paint";
 import { LayoutSection } from "./LayoutSection";
 import { changedOnly } from "@/lib/canvas/alignment-grid";
 import {
@@ -334,6 +334,23 @@ const SHADOW_FIELDS = [
   { key: "spread", leading: "S", label: "spread" },
 ] as const;
 
+/**
+ * How "none" is stored for each key of a slot on a breakpoint or an instance child, where an
+ * override of `undefined` does not survive a JSON save: "" and 0 do and render nothing. A gradient
+ * has no such value (null).
+ */
+type SlotClear = { key: keyof DesignNodeStyle; empty: "" | 0 | null };
+const FILL_CLEARS: SlotClear[] = [
+  { key: "background", empty: "" },
+  { key: "gradient", empty: null },
+];
+const GRADIENT_CLEARS: SlotClear[] = [{ key: "gradient", empty: null }];
+const BORDER_CLEARS: SlotClear[] = [
+  { key: "borderColor", empty: "" },
+  { key: "borderWidth", empty: 0 },
+];
+const TEXT_FILL_CLEARS: SlotClear[] = [{ key: "foreground", empty: "" }];
+
 function isShadowEffect(effect: EffectEntry): effect is ShadowEffect {
   return effect.type === "dropShadow" || effect.type === "innerShadow";
 }
@@ -591,6 +608,22 @@ export function DesignNodeInspector({
   // For single-select, use the node's style directly; for multi-select, use primary node style
   const style = primaryNode.style;
 
+  // ── Breakpoint override helpers ──
+  const breakpoint: Breakpoint = artboardBreakpoint(artboard, canvasState.activeBreakpoint);
+  const isNonDesktop = breakpoint !== "desktop";
+  const overrides = primaryNode.responsiveOverrides?.[breakpoint];
+
+  /** What renders at this breakpoint: the override merges over the base shallowly. */
+  const layoutStyle = React.useMemo<DesignNodeStyle>(
+    () => (isNonDesktop && overrides ? { ...style, ...overrides } : style),
+    [isNonDesktop, overrides, style]
+  );
+  /**
+   * The style every value field reads (Layout, Appearance, Typography, the fill rows, effects), so
+   * a breakpoint shows its own values; Position and Size still read the base.
+   */
+  const effectiveStyle = layoutStyle;
+
   // ── Radius: uniform vs individual — individual only when 4 numeric tokens are not all equal ──
   function borderRadiusLooksIndividual(br: unknown): boolean {
     if (br == null) return false;
@@ -600,11 +633,11 @@ export function DesignNodeInspector({
     return !nums.every((n) => n === nums[0]);
   }
   const [radiusIndividualMode, setRadiusIndividualMode] = React.useState(() =>
-    borderRadiusLooksIndividual(primaryNode.style.borderRadius)
+    borderRadiusLooksIndividual(effectiveStyle.borderRadius)
   );
   React.useEffect(() => {
-    setRadiusIndividualMode(borderRadiusLooksIndividual(primaryNode.style.borderRadius));
-  }, [nodeIds.join(","), primaryNode.id]);
+    setRadiusIndividualMode(borderRadiusLooksIndividual(effectiveStyle.borderRadius));
+  }, [nodeIds.join(","), primaryNode.id, breakpoint]);
   const sections = isMultiSelect ? classifyMultiSelect(nodes) : classifyDesignNode(primaryNode);
   const selectionColorsList = React.useMemo(() => collectSelectionColors(nodes), [nodes]);
 
@@ -722,18 +755,6 @@ export function DesignNodeInspector({
   const isForbiddenField = (field: string) =>
     isInsideInstance && !ALLOWED_STYLE_FIELDS.has(field);
 
-  // ── Breakpoint override helpers ──
-  const breakpoint: Breakpoint = artboardBreakpoint(artboard, canvasState.activeBreakpoint);
-  const isNonDesktop = breakpoint !== "desktop";
-  const overrides = primaryNode.responsiveOverrides?.[breakpoint];
-
-  /** Layout shows what renders at this breakpoint: the override merges over the base shallowly. */
-  const layoutStyle = React.useMemo<DesignNodeStyle>(
-    () => (isNonDesktop && overrides ? { ...style, ...overrides } : style),
-    [isNonDesktop, overrides, style]
-  );
-  /** What renders at this breakpoint; the fill, border, shadow and effects rows read it. */
-  const effectiveStyle = layoutStyle;
   const activeEffects = React.useMemo(
     () => normalizeLegacyEffects(effectiveStyle) ?? [],
     [effectiveStyle]
@@ -907,33 +928,7 @@ export function DesignNodeInspector({
     return { value: mixed ? "" : values[0], mixed, present: values.some(Boolean) };
   }
 
-  /** Hidden when every value in the selection is at alpha 0. */
-  function paintHidden(key: PaintKey) {
-    const values = nodes.map((n) => ownStyle(n)[key]).filter(Boolean);
-    return values.length > 0 && values.every((v) => isPaintHidden(v));
-  }
-
-  /**
-   * The alpha a layer had when its eye hid it, keyed by selection, slot and hex, so Show puts the
-   * same opacity back. UI memory only: after a reload a hidden layer shows at 100%.
-   */
-  const shownAlphaRef = React.useRef(new Map<string, number>());
-
-  function togglePaintHidden(key: PaintKey, noun: string) {
-    const hide = !paintHidden(key);
-    applyDerived((own) => {
-      const parsed = parsePaint(own[key]);
-      if (!parsed) return {};
-      const memoryKey = `${selectionKey}|${key}|${parsed.hex}`;
-      if (hide) {
-        if (parsed.alpha > 0) shownAlphaRef.current.set(memoryKey, parsed.alpha);
-        return { [key]: formatPaint(parsed.hex, 0) };
-      }
-      if (parsed.alpha > 0) return {};
-      return { [key]: formatPaint(parsed.hex, shownAlphaRef.current.get(memoryKey) ?? 1) };
-    }, hide ? `Hid ${noun}` : `Showed ${noun}`);
-  }
-
+  /** Opacity per node: each node keeps its own hex. */
   function setPaintOpacity(key: PaintKey, alpha: number, noun: string) {
     applyDerived((own) => {
       const parsed = parsePaint(own[key]);
@@ -941,17 +936,158 @@ export function DesignNodeInspector({
     }, `Changed ${noun} opacity`, true);
   }
 
+  // The master node an instance child's override sits on.
+  const instanceMasterStyle = React.useMemo<DesignNodeStyle | null>(() => {
+    if (!isInstanceChild || !instanceContext?.master) return null;
+    const baseTree = getInstanceBaseTree(instanceContext.master, instanceContext.instanceNode.componentRef?.presetId);
+    return findDesignNodeById(baseTree, instanceContext.masterNodeId)?.style ?? null;
+  }, [isInstanceChild, instanceContext]);
+
+  /**
+   * Rewrites keys of the instance child's style override in one UPDATE_NODE (no history of its
+   * own): a value sets the key, undefined deletes it, so the master value shows again.
+   */
+  function writeInstanceOverrideKeys(values: Partial<Record<keyof DesignNodeStyle, unknown>>) {
+    const ctx = instanceContext!;
+    const ref = ctx.instanceNode.componentRef!;
+    const entry = { ...ref.overrides[ctx.masterNodeId] };
+    const nextStyle: Record<string, unknown> = { ...(entry.style ?? {}) };
+    for (const [key, value] of Object.entries(values)) {
+      if (value === undefined) delete nextStyle[key];
+      else nextStyle[key] = value;
+    }
+    if (Object.keys(nextStyle).length > 0) entry.style = nextStyle as NodeOverride["style"];
+    else delete entry.style;
+    const nextOverrides = { ...ref.overrides };
+    if (entry.style || entry.content || entry.hidden) nextOverrides[ctx.masterNodeId] = entry;
+    else delete nextOverrides[ctx.masterNodeId];
+    dispatch({
+      type: "UPDATE_NODE",
+      itemId: artboard.id,
+      nodeId: ctx.instanceNode.id,
+      changes: { componentRef: { ...ref, overrides: nextOverrides } } as Record<string, unknown>,
+    });
+  }
+
+  /**
+   * Hex typing writes per node, keeping each node's alpha. The first write of a burst snapshots
+   * what each node stored, so Escape can put it back inside the same burst (no undo step).
+   */
+  type HexSnapshot = { key: PaintKey; entries: Array<{ nodeId: string; had: boolean; value: string | undefined }> };
+  const hexSnapshotRef = React.useRef<HexSnapshot | null>(null);
+
+  function storedEntry(node: DesignNode, key: PaintKey) {
+    if (isInstanceChild) {
+      const ov = instanceContext?.overrides?.style as Partial<DesignNodeStyle> | undefined;
+      return { nodeId: node.id, had: ov !== undefined && key in ov, value: ov?.[key] };
+    }
+    if (isNonDesktop) {
+      const ov = node.responsiveOverrides?.[breakpoint];
+      return { nodeId: node.id, had: ov !== undefined && key in ov, value: ov?.[key] };
+    }
+    return { nodeId: node.id, had: true, value: node.style[key] };
+  }
+
+  function setPaintHex(key: PaintKey, hex: string, noun: string) {
+    if (hexSnapshotRef.current?.key !== key) {
+      hexSnapshotRef.current = { key, entries: nodes.map((n) => storedEntry(n, key)) };
+    }
+    applyDerived((own) => ({ [key]: formatPaint(hex, parsePaint(own[key])?.alpha ?? 1) }), `Changed ${noun}`, true);
+  }
+
+  function revertPaintHex(key: PaintKey) {
+    const snapshot = hexSnapshotRef.current;
+    if (!snapshot || snapshot.key !== key) return;
+    if (isInstanceChild) {
+      const entry = snapshot.entries[0];
+      writeInstanceOverrideKeys({ [key]: entry.had ? entry.value : undefined });
+    } else {
+      for (const entry of snapshot.entries) {
+        if (entry.had) {
+          dispatch({ type: "UPDATE_NODE_STYLE", itemId: artboard.id, nodeId: entry.nodeId, style: { [key]: entry.value } });
+        } else {
+          dispatch({ type: "RESET_NODE_STYLE_OVERRIDE", itemId: artboard.id, nodeId: entry.nodeId, breakpoint, property: key });
+        }
+      }
+    }
+    hexSnapshotRef.current = null;
+  }
+
+  function commitPaint() {
+    hexSnapshotRef.current = null;
+    history.flush();
+  }
+
+  /**
+   * How "none" is stored for each key of a slot. On a breakpoint or an instance child an override
+   * of `undefined` is dropped by every JSON save, so the base would come back; "" and 0 survive
+   * and render nothing. A gradient has no such value (null): where it comes from the base it
+   * cannot be removed here.
+   */
+  const isUnset = (value: unknown) =>
+    value === undefined || value === null || (typeof value === "string" && isEmptyPaint(value));
+
+  function clearBlockedReason(clears: SlotClear[]): string | undefined {
+    for (const { key, empty } of clears) {
+      if (empty !== null) continue;
+      if (isInstanceChild) {
+        if (!isUnset(instanceMasterStyle?.[key])) return "Set by the master component; remove it in the master";
+      } else if (isNonDesktop && nodes.some((n) => !isUnset(n.style[key]))) {
+        return "Set on desktop; remove it on the desktop artboard";
+      }
+    }
+    return undefined;
+  }
+
+  function clearSlot(clears: SlotClear[], description: string) {
+    if (clearBlockedReason(clears)) return;
+    if (isInstanceChild) {
+      // Master has no value: drop the override key. Master has one: store the empty value.
+      const values: Partial<Record<keyof DesignNodeStyle, unknown>> = {};
+      for (const { key, empty } of clears) values[key] = isUnset(instanceMasterStyle?.[key]) ? undefined : empty;
+      history.flush();
+      dispatch({ type: "PUSH_HISTORY", description });
+      writeInstanceOverrideKeys(values);
+      return;
+    }
+    if (isNonDesktop) {
+      history.flush();
+      dispatch({ type: "PUSH_HISTORY", description });
+      for (const node of nodes) {
+        const patch: Partial<DesignNodeStyle> = {};
+        for (const { key, empty } of clears) {
+          if (isUnset(node.style[key])) {
+            // Base has no value: removing means dropping the override.
+            if (node.responsiveOverrides?.[breakpoint] && key in node.responsiveOverrides[breakpoint]!) {
+              dispatch({ type: "RESET_NODE_STYLE_OVERRIDE", itemId: artboard.id, nodeId: node.id, breakpoint, property: key });
+            }
+          } else if (empty !== null) {
+            (patch as Record<string, unknown>)[key] = empty;
+          }
+        }
+        if (Object.keys(patch).length > 0) {
+          dispatch({ type: "UPDATE_NODE_STYLE", itemId: artboard.id, nodeId: node.id, style: patch });
+        }
+      }
+      return;
+    }
+    applyImmediate(
+      Object.fromEntries(clears.map(({ key }) => [key, undefined])) as Partial<DesignNodeStyle>,
+      description
+    );
+  }
+
   /** Text colour a text node shows without its own: the nearest ancestor's, else the ink default. */
-  const inheritedForeground = React.useMemo(() => {
+  function inheritedForeground(): string {
     if (!tree || isMultiSelect) return DEFAULT_TEXT_FILL;
     let parent = findDesignNodeParent(tree, primaryNode.id);
     while (parent) {
       const value = parent.responsiveOverrides?.[breakpoint]?.foreground ?? parent.style.foreground;
-      if (value) return value;
+      if (value && !isEmptyPaint(value)) return value;
       parent = findDesignNodeParent(tree, parent.id);
     }
     return DEFAULT_TEXT_FILL;
-  }, [tree, isMultiSelect, primaryNode.id, breakpoint]);
+  }
 
   const fillPaint = paintOf("background");
   const textPaint = paintOf("foreground");
@@ -959,16 +1095,19 @@ export function DesignNodeInspector({
   const fillGradient = effectiveStyle.gradient;
   const hasFill = fillPaint.present || Boolean(fillGradient);
   const hasBorder = borderPaint.present;
+  const fillRemoveBlocked = clearBlockedReason(FILL_CLEARS);
+  const solidBlocked = fillGradient ? clearBlockedReason(GRADIENT_CLEARS) : undefined;
 
   // Border width lives behind a disclosure on the border row; open while it differs from 1px.
   const [borderExtras, setBorderExtras] = React.useState<{ key: string; open: boolean } | null>(null);
   const borderWidthSet =
     (effectiveStyle.borderWidth != null && effectiveStyle.borderWidth !== 1) || hasOverride("borderWidth");
   const borderExtrasOpen = borderExtras?.key === selectionKey ? borderExtras.open : borderWidthSet;
+  const borderExtrasId = React.useId();
 
   function setFillKind(kind: string) {
     if (kind === "solid") {
-      if (fillGradient) applyImmediate({ gradient: undefined }, "Switched to solid fill");
+      if (fillGradient) clearSlot(GRADIENT_CLEARS, "Switched to solid fill");
       return;
     }
     if (fillGradient) return;
@@ -1276,14 +1415,14 @@ export function DesignNodeInspector({
 
   // ── Radius: one value, or four corners ──
   const radiusCorners = React.useMemo(() => {
-    const br = style.borderRadius;
+    const br = effectiveStyle.borderRadius;
     const parts = typeof br === "string" ? br.trim().split(/\s+/).filter(Boolean) : null;
     const isFour = parts?.length === 4;
     const values = isFour
       ? parts!.map((v) => parseFloat(v) || 0)
       : [Number(br) || 0, Number(br) || 0, Number(br) || 0, Number(br) || 0];
     return { isFour, parts, values };
-  }, [style.borderRadius]);
+  }, [effectiveStyle.borderRadius]);
 
   function handleCornerChange(i: number, raw: string) {
     const next = [...radiusCorners.values];
@@ -1297,7 +1436,7 @@ export function DesignNodeInspector({
   }
 
   function handleRadiusModeChange(mode: "uniform" | "individual") {
-    const brValue = style.borderRadius;
+    const brValue = effectiveStyle.borderRadius;
     if (mode === "individual") {
       const base =
         typeof brValue === "number"
@@ -1316,6 +1455,16 @@ export function DesignNodeInspector({
   // ── Section order follows the selection: text leads with Typography and its text fill ──
   const textFirst = nodes.every((n) => n.type === "text");
 
+  /**
+   * The override dot for a collapsed slot: a breakpoint or instance child that removed the base
+   * value shows an empty header, and the dot brings the base value back.
+   */
+  function slotOverrideDot(label: string, keys: Array<keyof DesignNodeStyle>) {
+    const overridden = keys.filter((key) => hasOverride(key));
+    if (overridden.length === 0) return null;
+    return <OverrideResetDot label={label} onReset={() => overridden.forEach((key) => resetOverride(key))} />;
+  }
+
   const textFillSection = showStylesTextColorRow ? (
     <InspectorSectionCluster ariaLabel="Text fill">
       <InspectorDrawerSection
@@ -1323,13 +1472,16 @@ export function DesignNodeInspector({
         empty={!textPaint.present}
         actions={
           !textPaint.present ? (
-            <InspectorIconButton
-              label="Add text fill"
-              disabled={isForbiddenField("foreground")}
-              onClick={() => applyImmediate({ foreground: inheritedForeground }, "Added text fill")}
-            >
-              <IconPlus />
-            </InspectorIconButton>
+            <>
+              {slotOverrideDot("Text fill", ["foreground"])}
+              <InspectorIconButton
+                label="Add text fill"
+                disabled={isForbiddenField("foreground")}
+                onClick={() => applyImmediate({ foreground: inheritedForeground() }, "Added text fill")}
+              >
+                <IconPlus />
+              </InspectorIconButton>
+            </>
           ) : null
         }
       >
@@ -1343,10 +1495,11 @@ export function DesignNodeInspector({
             onResetOverride={() => resetOverride("foreground")}
             disabled={isForbiddenField("foreground")}
             onChange={(c) => updateStyle({ foreground: c })}
+            onHexChange={(hex) => setPaintHex("foreground", hex, "text fill")}
+            onHexRevert={() => revertPaintHex("foreground")}
             onOpacityChange={(a) => setPaintOpacity("foreground", a, "text fill")}
-            onCommit={() => history.flush()}
-            visibility={{ hidden: paintHidden("foreground"), onToggle: () => togglePaintHidden("foreground", "text fill") }}
-            onRemove={() => applyImmediate({ foreground: undefined }, "Removed text fill")}
+            onCommit={commitPaint}
+            onRemove={() => clearSlot(TEXT_FILL_CLEARS, "Removed text fill")}
           />
         </div>
       </InspectorDrawerSection>
@@ -1357,7 +1510,8 @@ export function DesignNodeInspector({
     const shadow = title === "Shadow";
     const list = activeEffects.filter((effect) => isShadowEffect(effect) === shadow);
     const forbidden = isForbiddenField("effects");
-    const mixedNote = isMultiSelect && comparisons?.effects?.status === "mixed";
+    // Shadow and Effects share one `effects` list: the mixed note shows once, under Shadow.
+    const mixedNote = shadow && isMultiSelect && comparisons?.effects?.status === "mixed";
     return (
       <InspectorSectionCluster ariaLabel={title}>
         <InspectorDrawerSection
@@ -1639,13 +1793,13 @@ export function DesignNodeInspector({
           onResetOverride={() => resetOverride("fontFamily")}
           value={isMultiSelect
             ? (comparisons?.fontFamily?.sharedValue as string | "") ?? ""
-            : style.fontFamily || resolved?.fontFamily || ""
+            : effectiveStyle.fontFamily || resolved?.fontFamily || ""
           }
           onChange={(e) => {
             updateStyle({ fontFamily: e.target.value || undefined });
           }}
         >
-          {!style.fontFamily && resolved?.fontFamily ? (
+          {!effectiveStyle.fontFamily && resolved?.fontFamily ? (
             <option value={resolved.fontFamily}>{resolved.fontFamily} (inherited)</option>
           ) : (
             <option value="">Default</option>
@@ -1666,7 +1820,7 @@ export function DesignNodeInspector({
             const weightMixed = isMultiSelect && comparisons?.fontWeight?.status === "mixed";
             const explicitWeight = isMultiSelect
               ? (comparisons?.fontWeight?.sharedValue as number | undefined)
-              : style.fontWeight;
+              : effectiveStyle.fontWeight;
             const inheritedWeight = isMultiSelect ? undefined : resolved?.fontWeight;
             const options = explicitWeight != null && !FONT_WEIGHTS.some((w) => w.value === explicitWeight)
               ? [...FONT_WEIGHTS, { value: explicitWeight, label: String(explicitWeight) }].sort((a, b) => a.value - b.value)
@@ -1722,12 +1876,12 @@ export function DesignNodeInspector({
             unit="px"
             value={isMultiSelect
               ? (comparisons?.fontSize?.sharedValue as number | "") ?? ""
-              : style.fontSize ?? resolved?.fontSize ?? ""
+              : effectiveStyle.fontSize ?? resolved?.fontSize ?? ""
             }
             mixed={isMultiSelect && comparisons?.fontSize?.status === "mixed"}
             placeholder="16"
             min={1}
-            inputClassName={cn(!isMultiSelect && resolved?.isInherited.fontSize && style.fontSize == null && "text-[var(--text-muted)]")}
+            inputClassName={cn(!isMultiSelect && resolved?.isInherited.fontSize && effectiveStyle.fontSize == null && "text-[var(--text-muted)]")}
             hasOverride={hasOverride("fontSize")}
             onResetOverride={() => resetOverride("fontSize")}
             onChange={(e) => updateStyle({ fontSize: Number(e.target.value) || undefined })}
@@ -1741,7 +1895,7 @@ export function DesignNodeInspector({
             label="Line height"
             value={isMultiSelect
               ? (comparisons?.lineHeight?.sharedValue as number | "") ?? ""
-              : style.lineHeight ?? ""
+              : effectiveStyle.lineHeight ?? ""
             }
             mixed={isMultiSelect && comparisons?.lineHeight?.status === "mixed"}
             placeholder="Auto"
@@ -1757,7 +1911,7 @@ export function DesignNodeInspector({
             unit="px"
             value={isMultiSelect
               ? (comparisons?.letterSpacing?.sharedValue as number | "") ?? ""
-              : style.letterSpacing ?? ""
+              : effectiveStyle.letterSpacing ?? ""
             }
             mixed={isMultiSelect && comparisons?.letterSpacing?.status === "mixed"}
             placeholder="0"
@@ -1771,7 +1925,7 @@ export function DesignNodeInspector({
 
         <InspectorIconSegmented
           ariaLabel="Text align"
-          value={style.textAlign}
+          value={effectiveStyle.textAlign}
           hasOverride={hasOverride("textAlign")}
           onResetOverride={() => resetOverride("textAlign")}
           options={[
@@ -1786,7 +1940,7 @@ export function DesignNodeInspector({
         <div className="grid grid-cols-2 gap-1.5">
           <InspectorIconSegmented
             ariaLabel="Font style"
-            value={style.fontStyle || "normal"}
+            value={effectiveStyle.fontStyle || "normal"}
             hasOverride={hasOverride("fontStyle")}
             onResetOverride={() => resetOverride("fontStyle")}
             options={[
@@ -1797,7 +1951,7 @@ export function DesignNodeInspector({
           />
           <InspectorIconSegmented
             ariaLabel="Text decoration"
-            value={style.textDecoration || "none"}
+            value={effectiveStyle.textDecoration || "none"}
             hasOverride={hasOverride("textDecoration")}
             onResetOverride={() => resetOverride("textDecoration")}
             options={[
@@ -2171,7 +2325,7 @@ export function DesignNodeInspector({
                   ? comparisons?.opacity?.sharedValue != null
                     ? Math.round((comparisons.opacity.sharedValue as number) * 100)
                     : 100
-                  : style.opacity != null ? Math.round((style.opacity ?? 1) * 100) : 100
+                  : effectiveStyle.opacity != null ? Math.round((effectiveStyle.opacity ?? 1) * 100) : 100
                 }
                 mixed={isMultiSelect && comparisons?.opacity?.status === "mixed"}
                 placeholder="100"
@@ -2202,7 +2356,7 @@ export function DesignNodeInspector({
                           ? (comparisons?.borderRadius?.sharedValue as number | "") ?? ""
                           : radiusCorners.isFour
                             ? radiusCorners.values[0] || ""
-                            : style.borderRadius ?? ""
+                            : effectiveStyle.borderRadius ?? ""
                     }
                     mixed={isMultiSelect && comparisons?.borderRadius?.status === "mixed"}
                     placeholder={radiusIndividualMode ? "Mixed" : "0"}
@@ -2250,7 +2404,7 @@ export function DesignNodeInspector({
               <InspectorGlyphSelect
                 leading={<IconBlend />}
                 label="Blend mode"
-                value={primaryNode.style.blendMode ?? "normal"}
+                value={effectiveStyle.blendMode ?? "normal"}
                 onChange={(e) => {
                   const val = e.target.value;
                   updateStyle({ blendMode: val === "normal" ? undefined : (val as DesignNodeStyle["blendMode"]) });
@@ -2352,13 +2506,16 @@ export function DesignNodeInspector({
             empty={!hasFill && primaryNode.type !== "frame"}
             actions={
               !hasFill ? (
-                <InspectorIconButton
-                  label="Add fill"
-                  disabled={isForbiddenField("background")}
-                  onClick={() => applyImmediate({ background: DEFAULT_FILL }, "Added fill")}
-                >
-                  <IconPlus />
-                </InspectorIconButton>
+                <>
+                  {slotOverrideDot("Fill", ["background", "gradient"])}
+                  <InspectorIconButton
+                    label="Add fill"
+                    disabled={isForbiddenField("background")}
+                    onClick={() => applyImmediate({ background: DEFAULT_FILL }, "Added fill")}
+                  >
+                    <IconPlus />
+                  </InspectorIconButton>
+                </>
               ) : null
             }
           >
@@ -2376,19 +2533,18 @@ export function DesignNodeInspector({
                   }}
                   disabled={isForbiddenField("background")}
                   onChange={(c) => updateStyle({ background: c })}
+                  onHexChange={(hex) => setPaintHex("background", hex, "fill")}
+                  onHexRevert={() => revertPaintHex("background")}
                   onOpacityChange={(a) => setPaintOpacity("background", a, "fill")}
-                  onCommit={() => history.flush()}
-                  visibility={
-                    fillGradient
-                      ? null
-                      : { hidden: paintHidden("background"), onToggle: () => togglePaintHidden("background", "fill") }
-                  }
-                  onRemove={() => applyImmediate({ background: undefined, gradient: undefined }, "Removed fill")}
+                  onCommit={commitPaint}
+                  onRemove={() => clearSlot(FILL_CLEARS, "Removed fill")}
+                  removeDisabledReason={fillRemoveBlocked}
                   kindMenu={{
                     value: fillGradient ? "gradient" : "solid",
                     options: FILL_KINDS,
                     onChange: setFillKind,
                     ariaLabel: "Fill type",
+                    disabledReason: solidBlocked,
                   }}
                   gradient={
                     fillGradient
@@ -2515,7 +2671,12 @@ export function DesignNodeInspector({
                           <div className="min-w-0 flex-1">
                             <InspectorLayerRow
                               label="Scrim"
-                              color={formatPaint(parsePaint(effectiveStyle.scrimColor ?? "#000000")?.hex ?? "000000", (effectiveStyle.scrimOpacity ?? 40) / 100)}
+                              color={(() => {
+                                const raw = effectiveStyle.scrimColor ?? "#000000";
+                                const parsed = parsePaint(raw);
+                                // A CSS name ("black") shows as written; its opacity stays scrimOpacity.
+                                return parsed ? formatPaint(parsed.hex, (effectiveStyle.scrimOpacity ?? 40) / 100) : raw;
+                              })()}
                               documentColors={documentColors}
                               disabled={isForbiddenField("scrimColor")}
                               onChange={(c) => {
@@ -2564,13 +2725,16 @@ export function DesignNodeInspector({
             empty={!hasBorder}
             actions={
               !hasBorder ? (
-                <InspectorIconButton
-                  label="Add border"
-                  disabled={isForbiddenField("borderColor")}
-                  onClick={() => applyImmediate({ borderColor: DEFAULT_BORDER, borderWidth: 1 }, "Added border")}
-                >
-                  <IconPlus />
-                </InspectorIconButton>
+                <>
+                  {slotOverrideDot("Border", ["borderColor", "borderWidth"])}
+                  <InspectorIconButton
+                    label="Add border"
+                    disabled={isForbiddenField("borderColor")}
+                    onClick={() => applyImmediate({ borderColor: DEFAULT_BORDER, borderWidth: 1 }, "Added border")}
+                  >
+                    <IconPlus />
+                  </InspectorIconButton>
+                </>
               ) : null
             }
           >
@@ -2584,14 +2748,16 @@ export function DesignNodeInspector({
                 onResetOverride={() => resetOverride("borderColor")}
                 disabled={isForbiddenField("borderColor")}
                 onChange={(c) => updateStyle({ borderColor: c })}
+                onHexChange={(hex) => setPaintHex("borderColor", hex, "border")}
+                onHexRevert={() => revertPaintHex("borderColor")}
                 onOpacityChange={(a) => setPaintOpacity("borderColor", a, "border")}
-                onCommit={() => history.flush()}
-                visibility={{ hidden: paintHidden("borderColor"), onToggle: () => togglePaintHidden("borderColor", "border") }}
-                onRemove={() => applyImmediate({ borderColor: undefined, borderWidth: undefined }, "Removed border")}
+                onCommit={commitPaint}
+                onRemove={() => clearSlot(BORDER_CLEARS, "Removed border")}
                 extra={
                   <InspectorIconButton
-                    label={borderExtrasOpen ? "Hide border width" : "Border width"}
-                    pressed={borderExtrasOpen}
+                    label="Border width"
+                    expanded={borderExtrasOpen}
+                    controls={borderExtrasId}
                     onClick={() => setBorderExtras({ key: selectionKey, open: !borderExtrasOpen })}
                   >
                     <IconChevronDown className={cn("transition-transform", !borderExtrasOpen && "-rotate-90")} />
@@ -2599,7 +2765,7 @@ export function DesignNodeInspector({
                 }
               />
               {borderExtrasOpen && (
-                <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_24px] gap-1.5" data-border-extras>
+                <div id={borderExtrasId} className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_24px] gap-1.5" data-border-extras>
                   <InspectorGlyphNumberField
                     leading={<IconDividerLine />}
                     label="Border width"
@@ -2616,7 +2782,10 @@ export function DesignNodeInspector({
                     hasOverride={hasOverride("borderWidth")}
                     onResetOverride={() => resetOverride("borderWidth")}
                     disabled={isForbiddenField("borderWidth")}
-                    onChange={(e) => updateStyle({ borderWidth: Number(e.target.value) || undefined })}
+                    onChange={(e) => {
+                      const n = e.target.value.trim() === "" ? NaN : Number(e.target.value);
+                      updateStyle({ borderWidth: Number.isFinite(n) ? n : undefined });
+                    }}
                     onBlur={() => history.flush()}
                   />
                   {/* The model stores no border style; the renderer always draws solid. */}

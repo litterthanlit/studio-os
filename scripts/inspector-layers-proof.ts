@@ -44,6 +44,12 @@
  *   (l) hex input: live at six digits, three expand on commit, Escape reverts inside the burst;
  *       border width 0 writes 0; the width disclosure uses aria-expanded/controls; a CSS-named
  *       scrim colour shows as written;
+ *   (m) one undo step each for a mobile + Border → Remove, a type → Escape (also across an
+ *       expired burst), and the mobile and instance-child header dots; a no-op instance reset
+ *       pushes nothing; per-corner radius mode follows undo and external writes;
+ *   (n) on mobile, font Default, opacity 100%, radius 0, empty border width and empty font size
+ *       survive a JSON save (stored "", 1, 0, 0, or the key dropped); no override holds undefined;
+ *   (o) after a mobile Remove, the canvas, the HTML export and the TSX export agree;
  *   (i) reachability: every field the old Styles, Effects and Layer blocks had is still reachable
  *       (listed in REACHABLE below).
  *
@@ -71,6 +77,8 @@ async function main() {
   const { resolveInstance } = await import("../lib/canvas/component-resolver");
   const { resolveBreakpointTree } = await import("../lib/canvas/responsive-tree");
   const { designStyleToCSS } = await import("../lib/canvas/design-style-to-css");
+  const { designNodeToHTML } = await import("../lib/canvas/design-node-to-html");
+  const { designNodeToTSX } = await import("../lib/canvas/design-node-to-tsx");
   const { DesignNodeInspector } = await import("../app/canvas-v1/components/inspector/DesignNodeInspector");
   type CanvasAction = import("../lib/canvas/canvas-reducer").CanvasAction;
   type CanvasReducerState = import("../lib/canvas/canvas-reducer").CanvasReducerState;
@@ -154,6 +162,8 @@ async function main() {
           style: { background: "rgba(17, 34, 51, 0.5)", effects: [{ id: "fx", type: "dropShadow", x: 0, y: 2, blur: 4, spread: 0, color: "#000000" }] },
           children: [],
         },
+        { id: "rad", type: "frame", name: "Radius", style: { borderRadius: 4 }, children: [] },
+        { id: "rad2", type: "frame", name: "Radius 2", style: { borderRadius: 4 }, children: [] },
         { id: "mB", type: "frame", name: "Multi B", style: { background: "#445566" }, children: [] },
         { id: "scrimNamed", type: "frame", name: "Scrim named", style: { coverImage: "https://example.com/s.png", scrimEnabled: true, scrimColor: "black" }, children: [] },
         // Plain frames for the reachability setups that add things.
@@ -186,6 +196,17 @@ async function main() {
           style: { gradient: { type: "linear", angle: 90, stops: [{ color: "#000000", position: 0 }, { color: "#FFFFFF", position: 100 }] } },
           children: [],
         },
+        { id: "m-undo", type: "frame", name: "Mobile undo", style: {}, children: [] },
+        { id: "m-esc", type: "frame", name: "Mobile escape", style: { background: "#FAFAF8" }, children: [] },
+        { id: "m-ink", type: "text", name: "Mobile ink", content: { text: "Ink" }, style: { foreground: "#AA0000" } },
+        {
+          id: "m-misc",
+          type: "text",
+          name: "Mobile misc",
+          content: { text: "Misc" },
+          style: { fontFamily: "Inter", opacity: 0.5, borderRadius: 8, borderWidth: 2, borderColor: "#000000", fontSize: 24 },
+          responsiveOverrides: { mobile: { fontFamily: "Georgia", opacity: 0.7, borderRadius: 4, borderWidth: 3, fontSize: 18 } },
+        },
         {
           id: "m-text",
           type: "text",
@@ -211,6 +232,7 @@ async function main() {
   type Target = { itemId: string; nodeIds: string[]; resolve?: (state: CanvasReducerState) => DesignNode; mount: number };
   let target: Target = { itemId: "desk", nodeIds: ["box"], mount: 0 };
   let rerender: () => void = () => {};
+  let dispatchRef: (action: CanvasAction) => void = () => {};
 
   /**
    * History pushes seen so far. The reducer keeps at most 50 entries, so the length stops growing;
@@ -233,6 +255,7 @@ async function main() {
       ? [target.resolve(state)]
       : target.nodeIds.map((id) => findDesignNodeById(item.pageTree as DesignNode, id)!);
     assert.ok(nodes.every(Boolean), `nodes ${target.nodeIds.join(", ")} exist`);
+    dispatchRef = dispatch;
     const value = { state, dispatch, canUndo: false, canRedo: false, agentPresence: null };
     return React.createElement(
       CanvasContext.Provider,
@@ -664,6 +687,133 @@ async function main() {
   await show("desk", "scrimNamed");
   assert.equal(reactProps(need("Scrim colour", "INPUT")).value, "black", "a CSS-named scrim colour shows as written");
   results.push("(l) hex writes at six digits, three expand on commit, Escape reverts without an undo step (desktop and mobile); border width 0 writes 0; the disclosure uses aria-expanded/controls; a named scrim colour shows as written");
+
+  // ── (m) one Remove, one Escape, one dot: one undo step each ───────────────
+  const undo = async () => act(async () => dispatchRef({ type: "UNDO" } as CanvasAction));
+  // + Border then Remove on a mobile node whose base has no border.
+  await show("mob", "m-undo");
+  await click("Add border");
+  assert.deepEqual(mobileOverride("m-undo"), { borderColor: "#E5E5E0", borderWidth: 1 }, "mobile + Border writes the override");
+  let p0 = historyLength();
+  await click("Remove Border");
+  assert.equal(historyLength(), p0 + 1, "mobile Remove Border (empty base): exactly one history push");
+  assert.ok(!("borderColor" in mobileOverride("m-undo")) && !("borderWidth" in mobileOverride("m-undo")), "the remove dropped both keys");
+  await undo();
+  assert.deepEqual(mobileOverride("m-undo"), { borderColor: "#E5E5E0", borderWidth: 1 }, "one undo returns to the bordered state");
+  // Escape on a mobile node with a base fill and no override, then undo.
+  await show("mob", "m-esc");
+  const escHex = () => need("Fill colour", "INPUT");
+  p0 = historyLength();
+  await fire(escHex(), "onFocus");
+  await fire(escHex(), "onChange", "112233");
+  assert.equal(mobileOverride("m-esc").background, "#112233", "typing writes the override");
+  await fire(escHex(), "onKeyDown", "", { key: "Escape" });
+  await fire(escHex(), "onBlur", "112233");
+  assert.ok(!("background" in mobileOverride("m-esc")), "Escape drops the override again");
+  assert.equal(historyLength(), p0 + 1, "type + Escape: one history push (the burst's)");
+  await undo();
+  assert.ok(!("background" in mobileOverride("m-esc")), "undo after Escape does not restore the typed hex");
+  // Escape after the burst delay expired between two typings: still one push, nothing to restore.
+  p0 = historyLength();
+  await fire(escHex(), "onFocus");
+  await fire(escHex(), "onChange", "112233");
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 600)));
+  await fire(escHex(), "onChange", "445566");
+  await fire(escHex(), "onKeyDown", "", { key: "Escape" });
+  await fire(escHex(), "onBlur", "445566");
+  assert.equal(historyLength(), p0 + 1, "two typings 600ms apart then Escape: one history push");
+  await undo();
+  assert.ok(!("background" in mobileOverride("m-esc")), "and undo restores neither typed hex");
+  // The header dot on mobile: one push, one undo.
+  await click("Remove Fill");
+  assert.equal(mobileOverride("m-esc").background, "", "mobile Remove over the base fill stores \"\"");
+  p0 = historyLength();
+  await click("Reset Fill override");
+  assert.equal(historyLength(), p0 + 1, "the mobile header dot: one history push");
+  assert.ok(!("background" in mobileOverride("m-esc")), "the dot drops the override");
+  await undo();
+  assert.equal(mobileOverride("m-esc").background, "", "one undo puts the removal back");
+  // The header dot on an instance child, and a reset with nothing to reset.
+  await show("desk", "inst2::master-child", instanceChild);
+  await click("Remove Fill");
+  const childStyle = () => (nodeOf("desk", "inst2").componentRef!.overrides["master-child"]?.style ?? {}) as Partial<DesignNodeStyle>;
+  assert.equal(childStyle().background, "", "instance child remove stores \"\"");
+  p0 = historyLength();
+  await click("Reset Fill override");
+  assert.equal(historyLength(), p0 + 1, "the instance child header dot: one history push");
+  assert.ok(!("background" in childStyle()), "the dot drops the instance override");
+  await undo();
+  assert.equal(childStyle().background, "", "one undo puts the instance removal back");
+  await click("Reset Fill override");
+  // An override entry that exists but lacks the field: resetting it changes nothing.
+  await click("Add border");
+  assert.ok(childStyle().borderColor, "the instance child has an override entry");
+  p0 = historyLength();
+  await act(async () =>
+    dispatchRef({ type: "RESET_INSTANCE_OVERRIDE_FIELD", itemId: "desk", instanceId: "inst2", masterNodeId: "master-child", category: "style", field: "letterSpacing" } as CanvasAction),
+  );
+  assert.equal(historyLength(), p0, "RESET_INSTANCE_OVERRIDE_FIELD with nothing to reset pushes nothing");
+  await click("Remove Border");
+  // Per-corner radius mode follows the value (undo, external writes), not only the selection.
+  await show("desk", "rad");
+  const radiusDisabled = () => reactProps(fieldInput("Corner radius")).disabled === true;
+  assert.ok(!radiusDisabled(), "radius 4: one radius field");
+  await click("Radius per corner");
+  assert.equal(styleOf("desk", "rad").borderRadius, "4 4 4 4", "per corner writes four corners");
+  assert.ok(radiusDisabled(), "per-corner mode is on");
+  await undo();
+  assert.equal(styleOf("desk", "rad").borderRadius, 4, "undo restores one radius");
+  assert.ok(!radiusDisabled(), "after undo, per-corner mode is off again");
+  await show("desk", "rad2");
+  assert.ok(!radiusDisabled(), "radius 4 on another node: one radius field");
+  await act(async () => dispatchRef({ type: "UPDATE_NODE_STYLE", itemId: "desk", nodeId: "rad2", style: { borderRadius: "1 2 3 4" } } as CanvasAction));
+  assert.ok(radiusDisabled(), "an external write of unequal corners turns per-corner mode on");
+  results.push("(m) one undo step each: mobile + Border → Remove (undo restores the border), type → Escape (undo restores nothing, also across an expired burst), the mobile and instance header dots; a no-op instance reset pushes nothing");
+
+  // ── (n) other override fields never store undefined ───────────────────────
+  const renderedMobileStyle = (nodeId: string) => {
+    const item = saved().find((i) => i.id === "mob")!;
+    return findDesignNodeById(resolveBreakpointTree(item.pageTree as DesignNode, "mobile"), nodeId)!.style;
+  };
+  const noUndefined = (nodeId: string) => Object.entries(mobileOverride(nodeId)).filter(([, v]) => v === undefined).map(([k]) => k);
+  await show("mob", "m-misc");
+  await pick("Font", "");
+  assert.equal(mobileOverride("m-misc").fontFamily, "", "mobile font Default stores \"\" over the desktop Inter");
+  assert.equal(renderedMobileStyle("m-misc").fontFamily, "", "after a save and load, mobile still inherits the font");
+  await typeInto("Opacity", "100");
+  assert.equal(renderedMobileStyle("m-misc").opacity, 1, "mobile opacity 100% saves as 1 over the desktop 0.5");
+  await typeInto("Corner radius", "0");
+  assert.equal(renderedMobileStyle("m-misc").borderRadius, 0, "mobile corner radius 0 saves as 0 over the desktop 8");
+  await typeInto("Border width", "");
+  assert.equal(renderedMobileStyle("m-misc").borderWidth, 0, "an empty mobile border width saves as 0 over the desktop 2");
+  await typeInto("Font size", "");
+  assert.ok(!("fontSize" in mobileOverride("m-misc")), "an empty mobile font size drops the override");
+  assert.equal(renderedMobileStyle("m-misc").fontSize, 24, "and the saved render uses the desktop size");
+  assert.deepEqual(noUndefined("m-misc"), [], "no override key holds undefined");
+  // Base without a value: opacity 100% on mobile drops the override.
+  await show("mob", "m-bare");
+  await typeInto("Opacity", "50");
+  assert.equal(mobileOverride("m-bare").opacity, 0.5, "mobile opacity 50 writes the override");
+  await typeInto("Opacity", "100");
+  assert.ok(!("opacity" in mobileOverride("m-bare")), "opacity 100% over an unset base drops the override");
+  results.push("(n) mobile writes survive a JSON save: font Default stores \"\", opacity 100% stores 1, radius 0 and empty border width store 0, empty font size and opacity over an unset base drop the key; no override holds undefined");
+
+  // ── (o) canvas, HTML and TSX agree after a mobile Remove ──────────────────
+  // m-esc keeps the mobile Remove from (m) (undo put it back).
+  assert.equal(mobileOverride("m-esc").background, "", "m-esc is removed on mobile");
+  await show("mob", "m-ink");
+  await click("Remove Text fill");
+  const mobTree = saved().find((i) => i.id === "mob")!.pageTree as DesignNode;
+  const resolvedMob = resolveBreakpointTree(mobTree, "mobile");
+  assert.equal(designStyleToCSS(findDesignNodeById(resolvedMob, "m-esc")!.style).backgroundColor, undefined, "canvas: no mobile background");
+  assert.equal(designStyleToCSS(findDesignNodeById(resolvedMob, "m-ink")!.style).color, undefined, "canvas: no mobile text colour (inherits)");
+  const html = designNodeToHTML(mobTree);
+  assert.match(html, /@media \(max-width: 375px\)[\s\S]*background-color: revert !important/, "HTML: the mobile rule reverts the background");
+  assert.match(html, /@media \(max-width: 375px\)[\s\S]*color: revert !important/, "HTML: the mobile rule reverts the text colour");
+  const tsx = designNodeToTSX(mobTree);
+  assert.match(tsx, /bg-\[#FAFAF8\][^"]*max-\[375px\]:bg-transparent/, "TSX: the mobile class clears the background");
+  assert.match(tsx, /text-\[#AA0000\][^"]*max-\[375px\]:text-inherit/, "TSX: the mobile class clears the text colour");
+  results.push("(o) after a mobile Remove, the canvas render, the HTML export (revert) and the TSX export (max-[375px]:bg-transparent / text-inherit) agree");
 
   // ── (i) every field that existed before is reachable ──────────────────────
   type Reach = { field: string; nodeId: string; setup?: () => Promise<void>; find: () => FakeElement | null };

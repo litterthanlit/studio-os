@@ -73,6 +73,7 @@ export function InspectorLayerRow({
   documentColors,
   onChange,
   onHexChange,
+  onHexStart,
   onHexRevert,
   onOpacityChange,
   onCommit,
@@ -96,7 +97,8 @@ export function InspectorLayerRow({
   /** A typed six-digit hex ("AABBCC"); the caller keeps each node's own alpha. */
   onHexChange?: (hex: string) => void;
   /** Escape in the hex: put back what the slot held before focus. */
-  onHexRevert?: () => void;
+  onHexRevert: () => void;
+  onHexStart: () => void;
   /** Opacity edits (0–1); defaults to writing the current hex at the new alpha through onChange. */
   onOpacityChange?: (alpha: number) => void;
   /** End of an edit burst (blur, Enter, picker closed). */
@@ -120,12 +122,15 @@ export function InspectorLayerRow({
 
   const [draft, setDraft] = React.useState<string | null>(null);
   /** The value from before focus, and whether this focus wrote anything. */
-  const focusRef = React.useRef<{ color: string; wrote: boolean; reverted: boolean } | null>(null);
+  const focusRef = React.useRef<{ wrote: boolean; reverted: boolean } | null>(null);
   const [open, setOpen] = React.useState(false);
   const [swatchEl, setSwatchEl] = React.useState<HTMLButtonElement | null>(null);
 
   const writeHex = (hex: string) => {
-    if (focusRef.current) focusRef.current.wrote = true;
+    if (focusRef.current && !focusRef.current.wrote) {
+      onHexStart();
+      focusRef.current.wrote = true;
+    }
     if (onHexChange) onHexChange(hex);
     else onChange(formatPaint(hex, parsed?.alpha ?? 1));
   };
@@ -211,7 +216,7 @@ export function InspectorLayerRow({
             disabled={disabled}
             spellCheck={false}
             onFocus={() => {
-              focusRef.current = { color, wrote: false, reverted: false };
+              focusRef.current = { wrote: false, reverted: false };
               setDraft(shownHex);
             }}
             onChange={(e) => {
@@ -241,7 +246,7 @@ export function InspectorLayerRow({
                 const focus = focusRef.current;
                 if (focus) {
                   focus.reverted = true;
-                  if (focus.wrote) onHexRevert?.();
+                  if (focus.wrote) onHexRevert();
                 }
                 setDraft(null);
                 e.currentTarget.blur();

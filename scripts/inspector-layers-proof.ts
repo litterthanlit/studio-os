@@ -862,6 +862,12 @@ async function main() {
   assert.match(html, /@media \(max-width: 375px\)[\s\S]*background-color: revert !important/, "HTML: the mobile rule reverts the background");
   assert.match(html, /@media \(max-width: 375px\)[\s\S]*color: revert !important/, "HTML: the mobile rule reverts the text colour");
   const tsx = designNodeToTSX(mobTree);
+  const fontReset = "[@media(max-width:375px)]:[font-family:inherit]!";
+  assert.ok(tsx.includes(fontReset), "TSX exports the mobile family reset");
+  const { compile } = await import("tailwindcss");
+  const css = (await compile("@tailwind utilities;")).build([fontReset]);
+  assert.match(css, /@media\s*\(max-width:\s*375px\)/, "font reset includes the mobile breakpoint itself");
+  assert.match(css, /font-family:\s*inherit\s*!important/, "mobile font reset overrides the desktop inline family");
   assert.match(tsx, /bg-\[#FAFAF8\][^"]*max-\[375px\]:bg-transparent/, "TSX: the mobile class clears the background");
   assert.match(tsx, /text-\[#AA0000\][^"]*max-\[375px\]:text-inherit/, "TSX: the mobile class clears the text colour");
   results.push("(o) after a mobile Remove, the canvas render, the HTML export (revert) and the TSX export (max-[375px]:bg-transparent / text-inherit) agree");
@@ -1019,6 +1025,38 @@ async function main() {
   assert.equal(nodeOf("desk", "box").style.clipPath?.type, "polygon", "the clip mask setups wrote clipPath");
   assert.equal(nodeOf("desk", "box").style.clipPath?.polygon?.length, 4, "the diamond preset wrote four points");
   results.push(`(i) reachable: ${REACHABLE.map((r) => r.field).join("; ")}`);
+
+  for (const order of [["named", "grad"], ["grad", "named"]]) {
+    await show("desk", "grad");
+    await pick("Fill type", "gradient");
+    const original = styleOf("desk", "grad").gradient;
+    await show("desk", order);
+    assert.equal(reactProps(need("Fill type", "SELECT")).value, "mixed");
+    await pick("Fill type", "gradient");
+    assert.deepEqual(styleOf("desk", "grad").gradient, original);
+    assert.equal(styleOf("desk", "named").gradient?.stops[0].color, styleOf("desk", "named").background);
+    await show("desk", "named");
+    await pick("Fill type", "solid");
+    await show("desk", order);
+    await pick("Fill type", "solid");
+    for (const id of order) assert.equal(styleOf("desk", id).gradient, undefined);
+  }
+  results.push("Mixed fill conversion works in either selection order and preserves existing gradients");
+
+  await show("desk", "box");
+  await click("Add shadow");
+  for (const [id, label] of [["box", "drop shadow colour"], ["scrimNamed", "Scrim colour"], ["rule", "Line colour"]]) {
+    await show("desk", id);
+    const input = () => need(label, "INPUT");
+    const before = JSON.stringify(styleOf("desk", id));
+    await fire(input(), "onFocus");
+    await fire(input(), "onChange", "891234");
+    assert.notEqual(JSON.stringify(styleOf("desk", id)), before, label + " writes live");
+    await fire(input(), "onKeyDown", "", { key: "Escape" });
+    await fire(input(), "onBlur", "891234");
+    assert.deepEqual(JSON.parse(JSON.stringify(styleOf("desk", id))), JSON.parse(before), label + " restores stored values");
+  }
+  results.push("Escape restores shadow, scrim and divider edits");
 
   await act(async () => root.unmount());
   for (const line of results) console.log(line);

@@ -70,12 +70,28 @@ const DENSITY_PADDING: Record<string, number> = {
 
 // ─── Corner radius → px mapping ─────────────────────────────────────────────
 
-const CORNER_RADIUS_MAP: Record<string, string> = {
+/** The corner radius the generator is told for each `imageTreatment.cornerRadius` (px, or a "min-max" range). */
+export const CORNER_RADIUS_MAP: Record<string, string> = {
   none: "0",
   subtle: "4-8",
   rounded: "12-20",
   pill: "999",
 };
+
+/** "min-max" or a single number from CORNER_RADIUS_MAP as a px range; null for an unknown value. */
+export function cornerRadiusRange(cornerRadius: string | undefined): { min: number; max: number } | null {
+  const label = cornerRadius ? CORNER_RADIUS_MAP[cornerRadius] : undefined;
+  if (!label) return null;
+  const [min, max] = label.split("-").map(Number);
+  return { min: min!, max: max ?? min! };
+}
+
+/** The px base of a spacing system ("8px base" → 8), or null when the system names no base. */
+export function spacingBaseFromSystem(spacingSystem: string | undefined): number | null {
+  const match = spacingSystem?.match(/(\d+)px/);
+  const base = match ? Number(match[1]) : null;
+  return base && base > 0 ? base : null;
+}
 
 // ─── Compiler ───────────────────────────────────────────────────────────────
 
@@ -254,8 +270,7 @@ function compileTasteDirectivesForPage(
   }
 
   if (taste.spacingSystem) {
-    const baseMatch = taste.spacingSystem.match(/(\d+)px/);
-    const base = baseMatch ? Number(baseMatch[1]) : null;
+    const base = spacingBaseFromSystem(taste.spacingSystem);
     result.hard.push({
       dimension: "spacingSystem",
       rule: base

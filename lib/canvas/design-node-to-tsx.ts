@@ -333,11 +333,34 @@ function mobileResponsivePrefix(): string {
   return `max-[${MOBILE_MAX}px]:`;
 }
 
+/**
+ * A mobile override of "" over a desktop value removes it on mobile (the inspector's Remove on a
+ * breakpoint). designStyleToCSS writes nothing for "", so the desktop class would still apply;
+ * these classes take it back, as the HTML export's `revert` does.
+ */
+const MOBILE_CLEARED_CLASSES: Array<[keyof DesignNodeStyle, string]> = [
+  ["background", "bg-transparent"],
+  ["foreground", "text-inherit"],
+  ["borderColor", "border-transparent"],
+  ["fontFamily", "font-[inherit]"],
+];
+
+function isClearedValue(value: unknown): boolean {
+  return typeof value === "string" && (value.trim() === "" || value.trim().toLowerCase() === "transparent" || value.trim().toLowerCase() === "none");
+}
+
 function responsiveClassesForNode(node: DesignNode): string[] {
   const mobile = node.responsiveOverrides?.mobile;
   if (!mobile || Object.keys(mobile).length === 0) return [];
   const css = designStyleToCSS(mobile as DesignNodeStyle);
-  return cssToTailwindAndInline(css, mobileResponsivePrefix()).classes;
+  const classes = cssToTailwindAndInline(css, mobileResponsivePrefix()).classes;
+  for (const [key, cls] of MOBILE_CLEARED_CLASSES) {
+    const base = node.style[key];
+    if (key in mobile && isClearedValue(mobile[key]) && typeof base === "string" && !isClearedValue(base)) {
+      classes.push(`${mobileResponsivePrefix()}${cls}`);
+    }
+  }
+  return classes;
 }
 
 function renderNode(

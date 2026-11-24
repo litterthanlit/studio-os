@@ -1,35 +1,40 @@
 /**
  * Proof: the inspector's taste layer (inspector rebuild, step 4) shows only what the taste
- * profile supports, never invents a source, and never blocks an edit.
+ * profile supports, hints only where the generator's taste gate would, never invents a source, and
+ * never blocks an edit or shifts the panel.
  *
  * Part 1 runs the pure module lib/taste/inspector-taste.ts. Part 2 mounts the real
  * DesignNodeInspector with react-dom/client on the in-memory DOM from
  * scripts/lib/fake-inspector-dom.ts, under a CanvasContext whose state comes from the real
  * canvasReducer, and calls the handlers React stores on each DOM node. Checks:
  *
- *   (a) measured profile: palette tokens by role, the "Display" type-scale token, marks on a radius
- *       inside the profile's corner range and on padding/gap multiples of the spacing base, the
- *       scale picks; hints for a radius outside the range (fix to the nearest bound) and for a
- *       section's vertical padding off the base (nearest multiple, other sides kept); a non-section
- *       gets no padding hint;
- *   (b) palette rule: a colour outside an explicit palette (userOverrides.palette) gets a hint with
- *       the nearest palette colour, keeping its alpha; white is exempt; without an explicit palette
- *       an unknown colour gets nothing;
- *   (c) fallback, legacy and unsupported values show nothing: a "fallback" or absent typeScaleSource
- *       gives no type token, a spacing system with no px base no scale, an unknown corner style
- *       no radius rule; no profile → nothing at all;
- *   (d) no fabricated provenance: no output names a reference (the profile records none), and
- *       "measured" appears only for a measured type scale;
- *   (e) mounted with a profile: the tip, the Background token and the Display token (each input's
- *       aria-describedby points at visually hidden text naming the source), dots on gap and padding,
- *       the radius and padding hints with their accessible fix names, and the scale as a labelled
- *       group of buttons with aria-pressed;
- *   (f) "Use 8" writes borderRadius through the real reducer as one undo step (history pushed
- *       first, UNDO restores 12); the padding fix and a scale pick are one step each and keep the
- *       left/right sides; typing an off-taste value still writes it;
- *   (g) on a mobile artboard the fix writes only responsiveOverrides.mobile; on an instance child
- *       it lands in the instance's override map;
- *   (h) without a profile, and for a multi-selection, no taste element renders.
+ *   (a) measured profile: palette tokens by role, the "Display" token, dots on padding/gap
+ *       multiples of the spacing base, the scale; a section's vertical padding off the base gets
+ *       the nearest multiples (other sides kept); a nested frame gets no section hint;
+ *   (a2) radius uses the gate's range (tasteTargets → deriveDesignKnobs → targetRadiusForKnob):
+ *       sharp → 0–8 (sharp buttons at 0/2px: no hint; 12 → "Use 8"); a learned knobs radius 0
+ *       correction turns a pill range into 0–8 (0 is on taste); `imageTreatment.cornerRadius` pill
+ *       does not drive it (a 16px card under a 6–24 gate range: no hint); 999 is never offered;
+ *       only elements the gate measures (fill, border or image; not a section; ≥ 24px; < 90% of
+ *       the page);
+ *   (b) palette: a non-empty userOverrides.palette is the whole palette (a suggested colour gets a
+ *       hint and no token); hints only for plain hex (the gate reads only hex) outside the gate's
+ *       exceptions (light neutrals on minor roles, white/black text); without an explicit palette
+ *       nothing is flagged;
+ *   (c) fallback, legacy and unsupported values show nothing; no profile → nothing;
+ *   (d) no fabricated provenance;
+ *   (e) mounted: the tip, tokens and dots (aria-describedby → visually hidden source text), the
+ *       hints (role="status", named fixes) and the scale as a labelled group of buttons;
+ *   (f) fixes and picks write through the real reducer as one undo step; typing an off-taste value
+ *       still writes it;
+ *   (g) on mobile the fix writes only responsiveOverrides.mobile; on an instance child only its
+ *       override map;
+ *   (h) no profile and a multi-selection render nothing; a fallback profile shows no type token;
+ *   (i) no layout jumps: the tip stays mounted across a padding nudge that removes the last mark;
+ *       the font size field keeps one grid template and its token slot (px or the token) while
+ *       the size moves on and off a scale step;
+ *   (j) scale picks: top and bottom on a section with split padding (labelled), all four sides on
+ *       any other node; a child of a canvas-level frame is never a section.
  *
  * Run: npm run proof:inspector-taste
  */
@@ -54,6 +59,8 @@ async function main() {
   const { findDesignNodeById } = await import("../lib/canvas/design-node");
   const { resolveInstance } = await import("../lib/canvas/component-resolver");
   const { inspectorTaste, NO_TASTE } = await import("../lib/taste/inspector-taste");
+  const { tasteTargets } = await import("../lib/taste-check/targets");
+  const { canvasItemToDesignNode } = await import("../lib/canvas/canvas-item-conversion");
   const { DesignNodeInspector } = await import("../app/canvas-v1/components/inspector/DesignNodeInspector");
   type CanvasAction = import("../lib/canvas/canvas-reducer").CanvasAction;
   type CanvasReducerState = import("../lib/canvas/canvas-reducer").CanvasReducerState;
@@ -61,6 +68,7 @@ async function main() {
   type DesignNode = import("../lib/canvas/design-node").DesignNode;
   type ComponentMaster = import("../lib/canvas/design-node").ComponentMaster;
   type TasteProfile = import("../types/taste-profile").TasteProfile;
+  type DesignNodeStyleT = import("../lib/canvas/design-node").DesignNodeStyle;
 
   const results: string[] = [];
   const REFERENCE_NAME = "Premium SaaS Landing";
@@ -99,33 +107,36 @@ async function main() {
   };
   const strict: TasteProfile = { ...measured, userOverrides: { palette: ["#111111", "#eeeeee"] } };
 
+  // A profile whose gate range is wider (a learned knobs correction to 0.5 → 6–24px).
+  const withKnobs = (base: TasteProfile, radius: number): TasteProfile => ({
+    ...base,
+    userOverrides: { ...base.userOverrides, knobs: { components: { radius } } },
+  });
+  const ctaShape = (shape: TasteProfile["ctaTone"]["shape"]): TasteProfile => ({ ...measured, ctaTone: { ...measured.ctaTone, shape } });
+  const card = (borderRadius: DesignNodeStyleT["borderRadius"], extra: Partial<DesignNodeStyleT> = {}): DesignNodeStyleT => ({
+    background: "#FFFFFF",
+    borderRadius,
+    ...extra,
+  });
+
   // ── (a) measured profile ──────────────────────────────────────────────────
   {
     const t = inspectorTaste(
-      { background: "#fafaf8", borderColor: "rgba(229, 229, 224, 0.5)", borderRadius: 6, padding: { top: 32, right: 24, bottom: 32, left: 20 }, gap: "16 12" },
+      { background: "#fafaf8", borderColor: "rgba(229, 229, 224, 0.5)", padding: { top: 32, right: 24, bottom: 32, left: 20 }, gap: "16 12" },
       "frame",
       measured,
       { isSection: true },
     );
     assert.deepEqual(t.tokens.map((k) => [k.field, k.name]), [["background", "Background"], ["borderColor", "Secondary"]], "palette tokens by role (alpha ignored)");
-    assert.deepEqual(t.marks.map((m) => m.field).sort(), ["borderRadius", "gapRow", "paddingBottom", "paddingRight", "paddingTop"].sort(), "marks: radius in 4–8, padding/gap multiples of 8 only");
+    assert.deepEqual(t.marks.map((m) => m.field).sort(), ["gapRow", "paddingBottom", "paddingRight", "paddingTop"].sort(), "dots on padding/gap multiples of 8 only");
+    assert.equal(t.marks.find((m) => m.field === "paddingTop")!.source, "on your 8px spacing scale", "spacing dot says the scale, not a provenance");
     assert.equal(t.hints.length, 0, "no hints when every value is on taste");
     assert.deepEqual(t.spacingScale, { base: 8, steps: [8, 16, 24, 32, 48, 64], label: "multiples of 8px" }, "scale from the 8px base");
-    assert.match(t.marks.find((m) => m.field === "borderRadius")!.source, /subtle corners \(4–8px\)/, "radius source names the corner range");
 
     const text = inspectorTaste({ fontSize: 56, foreground: "#1A1A1A" }, "text", measured);
     assert.deepEqual(text.tokens.map((k) => [k.field, k.name]), [["foreground", "Text"], ["fontSize", "Display"]], "Text and Display tokens");
+    assert.equal(text.typeScale, true, "a measured type scale keeps the token slot");
     assert.equal(inspectorTaste({ fontSize: 55 }, "text", measured).tokens.length, 0, "a size off the scale has no token");
-
-    const high = inspectorTaste({ borderRadius: 12 }, "frame", measured);
-    assert.equal(high.hints.length, 1, "radius 12 drifts from subtle");
-    assert.deepEqual(high.hints[0]!.patch, { borderRadius: 8 }, "fix to the upper bound");
-    assert.equal(high.hints[0]!.fixLabel, "Use 8");
-    assert.equal(high.hints[0]!.fixAccessibleLabel, "Use 8px, from your taste profile");
-    assert.deepEqual(inspectorTaste({ borderRadius: "2 2 2 2" }, "button", measured).hints[0]!.patch, { borderRadius: 4 }, "four equal corners read as one radius; fix to the lower bound");
-    assert.equal(inspectorTaste({ borderRadius: "2 2 9 9" }, "frame", measured).hints.length, 0, "per-corner radii get no rule");
-    assert.equal(inspectorTaste({ borderRadius: 20 }, "text", measured).hints.length, 0, "no radius rule on text");
-    assert.equal(inspectorTaste({}, "frame", measured).hints.length, 0, "an unset radius has not drifted");
 
     const pad = inspectorTaste({ padding: { top: 30, right: 20, bottom: 52, left: 20 } }, "frame", measured, { isSection: true });
     assert.equal(pad.hints.length, 1, "section padding off the base");
@@ -137,23 +148,73 @@ async function main() {
       "a nested frame's padding gets no section hint",
     );
   }
-  results.push("(a) measured profile: palette and Display tokens, radius/padding/gap marks, the 8px scale, radius and section padding hints with the nearest on-taste fix");
+  results.push("(a) measured profile: palette and Display tokens, spacing dots, the 8px scale, section padding hints with the nearest multiples");
 
-  // ── (b) palette rule only for an explicit palette ─────────────────────────
+  // ── (a2) radius from the gate's range ─────────────────────────────────────
   {
-    const off = inspectorTaste({ background: "rgba(18, 52, 86, 0.5)", foreground: "#FFFFFF", borderColor: "#EEEEEE" }, "frame", strict);
-    assert.deepEqual(off.hints.map((h) => h.field), ["background"], "only the off-palette colour drifts (white exempt)");
-    assert.deepEqual(off.hints[0]!.patch, { background: "rgba(17, 17, 17, 0.5)" }, "nearest palette colour, alpha kept");
+    const gate = (p: TasteProfile) => tasteTargets(p).targets.radius;
+    assert.deepEqual(gate(measured), { min: 0, max: 8 }, "sharp CTA → the gate's 0–8px");
+    const high = inspectorTaste(card(12), "frame", measured);
+    assert.equal(high.hints.length, 1, "a 12px card drifts from 0–8px");
+    assert.deepEqual(high.hints[0]!.patch, { borderRadius: 8 }, "fix to the gate's upper bound");
+    assert.equal(high.hints[0]!.fixLabel, "Use 8");
+    assert.equal(high.hints[0]!.fixAccessibleLabel, "Use 8px, from your taste profile");
+    assert.equal(high.hints[0]!.message, "Profile corners are 0–8px.", "the hint states the gate's range");
+    assert.match(inspectorTaste(card(6), "frame", measured).marks.find((m) => m.field === "borderRadius")!.source, /within your taste profile's range \(0–8px\)/, "in range: a dot");
+
+    for (const r of [0, 2, "2 2 2 2"] as const) {
+      assert.equal(inspectorTaste(card(r), "button", measured).hints.length, 0, `sharp buttons at ${r}: no hint`);
+    }
+
+    const pill = ctaShape("pill");
+    assert.deepEqual(gate(pill), { min: 18, max: 999 }, "pill CTA → 18px or more");
+    assert.deepEqual(inspectorTaste(card(0), "frame", pill).hints[0]?.patch, { borderRadius: 18 }, "without a correction, 0 under a pill range → Use 18");
+    const corrected = withKnobs(pill, 0);
+    assert.deepEqual(gate(corrected), { min: 0, max: 8 }, "a learned knobs radius 0 correction → 0–8px");
+    assert.equal(inspectorTaste(card(0), "frame", corrected).hints.length, 0, "the learned correction suppresses the hint at 0");
+    assert.equal(inspectorTaste(card(1200), "frame", pill).hints.length, 0, "999 is never offered as a fix");
+
+    const pillImages: TasteProfile = withKnobs({ ...measured, imageTreatment: { ...measured.imageTreatment, cornerRadius: "pill" } }, 0.5);
+    assert.deepEqual(gate(pillImages), { min: 6, max: 24 }, "this profile's gate range is 6–24px");
+    assert.equal(inspectorTaste(card(16), "frame", pillImages).hints.length, 0, "a pill image treatment does not hint a 16px card (the gate reads ctaTone and knobs)");
+    assert.equal(inspectorTaste(card(16), "image", pillImages).hints.length, 0, "nor a 16px image");
+
+    // Only the elements the gate measures.
+    assert.equal(inspectorTaste({ borderRadius: 12 }, "frame", measured).hints.length, 0, "no fill, border or image: not measured");
+    assert.equal(inspectorTaste({ borderRadius: 12 }, "image", measured).hints.length, 1, "an image is measured");
+    assert.equal(inspectorTaste({ borderRadius: 12, borderColor: "#E5E5E0", borderWidth: 1 }, "frame", measured).hints.length, 1, "a bordered frame is measured");
+    assert.equal(inspectorTaste({ borderRadius: 12, borderColor: "#E5E5E0", borderWidth: 0 }, "frame", measured).hints.length, 0, "a zero-width border is no border");
+    assert.equal(inspectorTaste(card(12), "frame", measured, { isSection: true }).hints.length, 0, "sections are not measured");
+    assert.equal(inspectorTaste(card(12, { width: 20 }), "frame", measured).hints.length, 0, "under 24px: not measured");
+    assert.equal(inspectorTaste(card(12, { width: 1400 }), "frame", measured, { pageWidth: 1440 }).hints.length, 0, "90% of the page or wider: not measured");
+    assert.equal(inspectorTaste(card("2 2 9 9"), "frame", measured).hints.length, 0, "per-corner radii get no rule");
+    assert.equal(inspectorTaste(card(undefined), "frame", measured).hints.length, 0, "an unset radius has not drifted");
+  }
+  results.push("(a2) radius: the gate's range (sharp 0–8, pill 18+, a learned 0 correction), sharp buttons at 0/2px and pill image treatment unhinted, no 999 fix, only gate-measured elements");
+
+  // ── (b) palette ───────────────────────────────────────────────────────────
+  {
+    const off = inspectorTaste({ background: "#FAFAF8", foreground: "#FFFFFF", borderColor: "#EEEEEE" }, "frame", strict);
+    assert.deepEqual(off.hints.map((h) => h.field), ["background"], "a suggested colour under a strict palette drifts");
+    assert.equal(off.tokens.find((k) => k.field === "background"), undefined, "and gets no token");
+    assert.deepEqual(off.hints[0]!.patch, { background: "#EEEEEE" }, "nearest colour of the explicit palette");
     assert.equal(off.tokens.find((k) => k.field === "borderColor")?.name, "Palette", "an explicit palette colour is a Palette token");
+    assert.ok(!off.tokens.some((k) => k.name !== "Palette"), "no role tokens under a strict palette");
+    assert.deepEqual(inspectorTaste({ background: "#123456" }, "frame", strict).hints[0]!.patch, { background: "#111111" }, "nearest palette colour");
+    assert.equal(inspectorTaste({ background: "rgba(18, 52, 86, 0.5)" }, "frame", strict).hints.length, 0, "the gate reads only hex: no hint on rgba");
+    assert.equal(inspectorTaste({ foreground: "#F5F5F5", borderColor: "#E5E5E5" }, "frame", strict).hints.length, 0, "light neutrals on minor roles are gate exceptions");
+    assert.equal(inspectorTaste({ background: "#F5F5F5" }, "frame", strict).hints.length, 1, "on a frame's fill (a major role) they are not");
+    assert.equal(inspectorTaste({ foreground: "#000000" }, "text", strict).hints.length, 0, "black text is a gate exception");
     assert.equal(inspectorTaste({ background: "#123456" }, "frame", measured).hints.length, 0, "no explicit palette: no colour hint");
   }
-  results.push("(b) palette: a hint only against an explicit palette, nearest colour with its alpha; white exempt; suggested colours alone never flag");
+  results.push("(b) palette: an explicit palette is the whole palette (a suggested colour gets a hint, no token); hex only; the gate's exceptions; nothing without an explicit palette");
 
   // ── (c) fallback, legacy and no profile ───────────────────────────────────
   {
-    const fb = inspectorTaste({ fontSize: 56, borderRadius: 30, padding: { top: 30, right: 30, bottom: 30, left: 30 }, gap: 16 }, "frame", fallback, { isSection: true });
+    const fb = inspectorTaste({ fontSize: 56, padding: { top: 30, right: 30, bottom: 30, left: 30 }, gap: 16 }, "frame", fallback, { isSection: true });
     assert.equal(fb.tokens.length, 0, "fallback type scale: no token");
-    assert.equal(fb.hints.length, 0, "no spacing base, unknown corners: no hints");
+    assert.equal(fb.typeScale, false, "no token slot");
+    assert.equal(fb.hints.length, 0, "no spacing base: no hints");
     assert.equal(fb.marks.length, 0, "no marks");
     assert.equal(fb.spacingScale, null, "no scale");
     const legacy = { ...measured, typeScaleSource: undefined };
@@ -161,12 +222,12 @@ async function main() {
     assert.equal(inspectorTaste({ fontSize: 56, borderRadius: 30, background: "#FAFAF8" }, "frame", null), NO_TASTE, "no profile: nothing");
     assert.equal(inspectorTaste({ fontSize: 56 }, "frame", undefined), NO_TASTE, "undefined profile: nothing");
   }
-  results.push("(c) fallback or legacy type scale, a base-less spacing system and unknown corners show nothing; no profile shows nothing");
+  results.push("(c) fallback or legacy type scale and a base-less spacing system show nothing; no profile shows nothing");
 
   // ── (d) provenance ────────────────────────────────────────────────────────
   {
     const outputs = [
-      inspectorTaste({ background: "#FAFAF8", borderRadius: 30, fontSize: 56, padding: { top: 30, right: 8, bottom: 30, left: 8 }, gap: 8 }, "frame", measured, { isSection: true }),
+      inspectorTaste({ background: "#FAFAF8", borderRadius: 6, fontSize: 56, padding: { top: 30, right: 8, bottom: 30, left: 8 }, gap: 8 }, "frame", measured, { isSection: false }),
       inspectorTaste({ background: "#123456", fontSize: 56 }, "text", strict),
       inspectorTaste({ background: "#FAFAF8", fontSize: 56 }, "text", fallback),
     ];
@@ -174,14 +235,14 @@ async function main() {
       const text = JSON.stringify(out);
       assert.ok(!text.includes(REFERENCE_NAME), "no output names a reference");
       for (const entry of [...out.marks, ...out.tokens]) {
-        assert.match(entry.source, /your taste profile|measured from your references/, `"${entry.source}" names a real source`);
+        assert.match(entry.source, /your taste profile|measured from your references|^on your \d+px spacing scale$/, `"${entry.source}" names a real source`);
       }
     }
     const measuredSources = [...outputs[0]!.marks, ...outputs[0]!.tokens].filter((e) => /measured/.test(e.source)).map((e) => e.field);
     assert.deepEqual(measuredSources, ["fontSize"], "only the measured type scale says measured");
     assert.ok(!JSON.stringify(outputs[2]).includes("measured"), "a fallback profile never says measured");
   }
-  results.push("(d) provenance: no reference names, every source is the profile or the measured references, measured only for a measured type scale");
+  results.push("(d) provenance: no reference names, every source is the profile, the measured references or the spacing scale; measured only for a measured type scale");
 
   // ── Mounted inspector ─────────────────────────────────────────────────────
   const artboard = (id: string, breakpoint: "desktop" | "mobile", children: DesignNode[]): ArtboardItem => ({
@@ -202,8 +263,12 @@ async function main() {
     id,
     type: "frame",
     name: "Section",
-    style: { background: "#FAFAF8", borderRadius: 12, padding: { top: 30, right: 24, bottom: 30, left: 24 }, gap: 16 },
-    children: [{ id: `${id}-hero`, type: "text", name: "Hero", content: { text: "Hello" }, style: { fontSize: 56, foreground: "#1A1A1A" } }],
+    style: { background: "#FAFAF8", padding: { top: 30, right: 24, bottom: 30, left: 24 }, gap: 16 },
+    children: [
+      { id: `${id}-hero`, type: "text", name: "Hero", content: { text: "Hello" }, style: { fontSize: 56, foreground: "#1A1A1A" } },
+      { id: `${id}-card`, type: "frame", name: "Card", style: { background: "#FFFFFF", borderRadius: 12, padding: { top: 8, right: 16, bottom: 8, left: 16 } }, children: [] },
+      { id: `${id}-nudge`, type: "frame", name: "Nudge", style: { padding: { top: 8, right: 8, bottom: 8, left: 8 } }, children: [] },
+    ],
   });
   const master: ComponentMaster = {
     id: "master-1",
@@ -215,7 +280,7 @@ async function main() {
       type: "frame",
       name: "Card",
       style: {},
-      children: [{ id: "master-child", type: "frame", name: "Inner", style: { borderRadius: 12 }, children: [] }],
+      children: [{ id: "master-child", type: "frame", name: "Inner", style: { background: "#FFFFFF", borderRadius: 12 }, children: [] }],
     },
     version: 1,
     createdAt: "2026-11-24T00:00:00.000Z",
@@ -231,6 +296,19 @@ async function main() {
         { id: "inst", type: "frame", name: "Card instance", style: {}, componentRef: { masterId: "master-1", masterVersion: 1, overrides: {} } },
       ]),
       artboard("mob", "mobile", [section("m-sec")]),
+      {
+        id: "cf",
+        kind: "frame",
+        name: "Canvas frame",
+        x: 4000,
+        y: 0,
+        width: 320,
+        height: 200,
+        zIndex: 5,
+        locked: false,
+        style: { background: "#FAFAF8" },
+        children: [{ id: "cf-child", type: "frame", name: "Child", style: { padding: { top: 30, right: 20, bottom: 30, left: 20 } }, children: [] }],
+      },
     ],
   };
 
@@ -254,7 +332,12 @@ async function main() {
     const [, force] = React.useState(0);
     rerender = () => force((n) => n + 1);
     dispatchRef = dispatch;
-    const item = state.items.find((i) => i.id === target.itemId) as ArtboardItem;
+    const found = state.items.find((i) => i.id === target.itemId)!;
+    // Canvas-level frame items: a synthetic artboard around the item's node, as InspectorPanelV3 builds.
+    const item: ArtboardItem =
+      found.kind === "frame" || found.kind === "text"
+        ? ({ ...found, kind: "artboard", siteId: found.id, breakpoint: "desktop", pageTree: canvasItemToDesignNode(found as never) } as unknown as ArtboardItem)
+        : (found as ArtboardItem);
     const nodes = target.resolve
       ? [target.resolve(state)]
       : target.nodeIds.map((id) => findDesignNodeById(item.pageTree as DesignNode, id)!);
@@ -325,14 +408,13 @@ async function main() {
   assert.ok(first(container, byAttr("data-taste-tip")), "the tip line renders");
   assert.ok(first(container, byAttr("data-taste-token", "Background")), "Background token beside the fill hex");
   assert.equal(description("Fill colour"), "Background: background colour from your taste profile", "fill hex is described by its token's source");
-  assert.equal(description("Column gap"), "From taste: spacing scale, multiples of 8px from your taste profile", "gap dot described");
+  assert.equal(description("Column gap"), "On your 8px spacing scale", "gap dot described");
   assert.ok(description("Right padding"), "Right padding 24 carries a dot");
   assert.equal(description("Top padding"), null, "Top padding 30 carries none");
-  assert.equal(description("Corner radius"), null, "an off-taste radius carries no dot");
-  const radiusFix = need("Use 8px, from your taste profile", "BUTTON");
-  assert.equal(radiusFix.textContent, "Use 8", "radius fix shows Use 8");
-  assert.ok(first(container, byAttr("data-taste-hint", "borderRadius"))?.textContent.includes("Profile corners are subtle (4–8px)."), "radius hint says what the profile says");
+  const padHint = first(container, byAttr("data-taste-hint", "paddingTop"));
+  assert.equal(reactProps(padHint!).role, "status", "the hint is a status line");
   assert.equal(need("Use 32px section padding, from your taste profile", "BUTTON").textContent, "Use 32", "padding fix");
+  assert.ok(find("Use 8px, from your taste profile", "BUTTON") === null, "a section's radius is not the gate's business");
   const scale = first(container, byAttr("data-taste-scale"));
   assert.ok(scale, "scale picks render");
   assert.equal(reactProps(scale).role, "group", "scale is a group");
@@ -340,50 +422,52 @@ async function main() {
   const steps = all(scale, (el) => el.tagName === "BUTTON");
   assert.deepEqual(steps.map((b) => reactProps(b)["aria-label"]), [8, 16, 24, 32, 48, 64].map((v) => `Padding ${v}px, top and bottom`), "each pick is a named button");
   assert.ok(steps.every((b) => reactProps(b)["aria-pressed"] === false), "30 matches no pick");
+
+  await show("desk", ["sec-card"]);
+  assert.equal(description("Corner radius"), null, "an off-taste radius carries no dot");
+  const radiusFix = need("Use 8px, from your taste profile", "BUTTON");
+  assert.equal(radiusFix.textContent, "Use 8", "radius fix shows Use 8");
+  assert.ok(first(container, byAttr("data-taste-hint", "borderRadius"))?.textContent.includes("Profile corners are 0–8px."), "radius hint states the gate's range");
+
   await show("desk", ["sec-hero"]);
   assert.ok(first(container, byAttr("data-taste-token", "Display")), "Display token beside font size");
   assert.equal(description("Font size"), "Display: type scale display (56px), measured from your references", "font size described");
   assert.ok(first(container, byAttr("data-taste-token", "Text")), "Text token beside the text fill");
-  results.push("(e) mounted: tip, Background/Text/Display tokens and dots with aria-describedby to hidden source text, named hint fixes, a labelled group of scale buttons");
+  results.push("(e) mounted: tip, tokens and dots with aria-describedby to hidden source text, status hints with named fixes, a labelled group of scale buttons");
 
   // ── (f) fixes go through the real reducer, one undo step each; edits never blocked ──
-  await show("desk", ["sec"]);
+  await show("desk", ["sec-card"]);
   let before = pushes;
   await click("Use 8px, from your taste profile");
-  assert.equal(nodeOf("desk", "sec").style.borderRadius, 8, "Use 8 writes borderRadius 8");
+  assert.equal(nodeOf("desk", "sec-card").style.borderRadius, 8, "Use 8 writes borderRadius 8");
   assert.equal(pushes, before + 1, "one history entry");
   assert.ok(!find("Use 8px, from your taste profile", "BUTTON"), "the hint is gone once on taste");
-  assert.ok(description("Corner radius")?.includes("subtle corners"), "the radius now carries a dot");
+  assert.ok(description("Corner radius")?.includes("within your taste profile's range"), "the radius now carries a dot");
   await undo();
-  assert.equal(nodeOf("desk", "sec").style.borderRadius, 12, "one UNDO restores 12");
+  assert.equal(nodeOf("desk", "sec-card").style.borderRadius, 12, "one UNDO restores 12");
+  await typeInto("Corner radius", "20");
+  assert.equal(nodeOf("desk", "sec-card").style.borderRadius, 20, "typing an off-taste radius still writes it");
+  assert.ok(find("Use 8px, from your taste profile", "BUTTON"), "and the hint only informs");
 
+  await show("desk", ["sec"]);
   before = pushes;
   await click("Use 32px section padding, from your taste profile");
   assert.deepEqual(nodeOf("desk", "sec").style.padding, { top: 32, right: 24, bottom: 32, left: 24 }, "padding fix keeps left/right");
   assert.equal(pushes, before + 1, "padding fix: one history entry");
   await undo();
   assert.deepEqual(nodeOf("desk", "sec").style.padding, { top: 30, right: 24, bottom: 30, left: 24 }, "one UNDO restores the padding");
-
-  before = pushes;
-  await click("Padding 48px, top and bottom");
-  assert.deepEqual(nodeOf("desk", "sec").style.padding, { top: 48, right: 24, bottom: 48, left: 24 }, "scale pick writes top and bottom");
-  assert.equal(pushes, before + 1, "scale pick: one history entry");
-  assert.equal(reactProps(need("Padding 48px, top and bottom", "BUTTON"))["aria-pressed"], true, "the pick shows pressed");
-
-  await typeInto("Corner radius", "20");
-  assert.equal(nodeOf("desk", "sec").style.borderRadius, 20, "typing an off-taste radius still writes it");
-  assert.ok(find("Use 8px, from your taste profile", "BUTTON"), "and the hint only informs");
   await typeInto("Top padding", "13");
   assert.equal(nodeOf("desk", "sec").style.padding?.top, 13, "typing any padding still writes it");
-  results.push("(f) Use 8, the padding fix and a scale pick each write through the reducer as one undo step (UNDO restores); off-taste typing is never blocked");
+  results.push("(f) Use 8 and the padding fix write through the reducer as one undo step (UNDO restores); off-taste typing is never blocked");
 
   // ── (g) mobile override and instance child ────────────────────────────────
-  await show("mob", ["m-sec"]);
+  await show("mob", ["m-sec-card"]);
   before = pushes;
   await click("Use 8px, from your taste profile");
-  assert.equal(nodeOf("mob", "m-sec").responsiveOverrides?.mobile?.borderRadius, 8, "mobile fix writes the override");
-  assert.equal(nodeOf("mob", "m-sec").style.borderRadius, 12, "mobile fix leaves the base");
+  assert.equal(nodeOf("mob", "m-sec-card").responsiveOverrides?.mobile?.borderRadius, 8, "mobile fix writes the override");
+  assert.equal(nodeOf("mob", "m-sec-card").style.borderRadius, 12, "mobile fix leaves the base");
   assert.equal(pushes, before + 1, "mobile fix: one history entry");
+  await show("mob", ["m-sec"]);
   await click("Use 32px section padding, from your taste profile");
   assert.deepEqual(nodeOf("mob", "m-sec").responsiveOverrides?.mobile?.padding, { top: 32, right: 24, bottom: 32, left: 24 }, "mobile padding fix in the override");
   assert.deepEqual(nodeOf("mob", "m-sec").style.padding, { top: 30, right: 24, bottom: 30, left: 24 }, "base padding untouched");
@@ -402,6 +486,59 @@ async function main() {
   assert.equal(pushes, before + 1, "instance fix: one history entry");
   results.push("(g) on mobile the fix writes only responsiveOverrides.mobile; on an instance child only its override map; one step each");
 
+  // ── (i) no layout jumps ───────────────────────────────────────────────────
+  await show("desk", ["sec-nudge"]);
+  const tip = first(container, byAttr("data-taste-tip"));
+  assert.ok(tip, "the tip renders on a node with dots");
+  assert.ok(description("Padding, all sides"), "padding 8 carries a dot");
+  await typeInto("Padding, all sides", "9");
+  assert.equal(nodeOf("desk", "sec-nudge").style.padding?.top, 9, "the nudge wrote 9");
+  assert.equal(all(container, (el) => el.hasAttribute("data-taste-mark") || el.hasAttribute("data-taste-token")).length, 0, "no dot or token is left");
+  assert.ok(first(container, byAttr("data-taste-tip")) === tip, "the tip stays mounted (same element)");
+  await typeInto("Padding, all sides", "8");
+  assert.ok(first(container, byAttr("data-taste-tip")) === tip, "and stays when the value comes back on the scale");
+
+  await show("desk", ["sec-hero"]);
+  const sizeField = () => first(container, byAttr("data-inspector-field", "Font size"))!;
+  const sizeRow = () => sizeField().parentNode as FakeElement;
+  const shape = () => ({
+    row: sizeRow().getAttribute("class"),
+    slot: first(sizeField(), byAttr("data-token-slot"))?.getAttribute("class") ?? null,
+    input: need("Font size", "INPUT").getAttribute("class"),
+  });
+  const onStep = shape();
+  assert.ok(onStep.slot, "the size field has a token slot");
+  assert.ok(first(sizeField(), byAttr("data-token-slot"))!.textContent.includes("Display"), "the slot holds the token on a step");
+  await typeInto("Font size", "57");
+  assert.deepEqual(shape(), onStep, "off the step: same row template, slot and input classes");
+  assert.equal(first(sizeField(), byAttr("data-token-slot"))!.textContent, "px", "the slot holds the unit off the step");
+  await typeInto("Font size", "56");
+  assert.deepEqual(shape(), onStep, "back on the step: unchanged");
+  results.push("(i) no layout jumps: the tip stays mounted across a nudge that removes the last dot; the font size row keeps one template and its token slot (px or the token)");
+
+  // ── (j) scale picks: sections split top & bottom, everything else all sides ──
+  await show("desk", ["sec"]);
+  assert.ok(first(container, (el) => el.textContent === "Padding · taste scale · top & bottom"), "a split section's picks say top & bottom");
+  before = pushes;
+  await click("Padding 48px, top and bottom");
+  assert.deepEqual(nodeOf("desk", "sec").style.padding, { top: 48, right: 24, bottom: 48, left: 24 }, "section pick writes top and bottom");
+  assert.equal(pushes, before + 1, "section pick: one history entry");
+  assert.equal(reactProps(need("Padding 48px, top and bottom", "BUTTON"))["aria-pressed"], true, "the pick shows pressed");
+
+  await show("desk", ["sec-card"]);
+  assert.ok(first(container, (el) => el.textContent === "Padding · taste scale"), "a non-section's picks carry no top & bottom");
+  assert.ok(find("Padding 24px, all sides", "BUTTON"), "non-section picks name all sides, even with split padding");
+  before = pushes;
+  await click("Padding 24px, all sides");
+  assert.deepEqual(nodeOf("desk", "sec-card").style.padding, { top: 24, right: 24, bottom: 24, left: 24 }, "non-section pick writes all four sides");
+  assert.equal(pushes, before + 1, "non-section pick: one history entry");
+
+  await show("cf", ["cf-child"]);
+  assert.ok(first(container, byAttr("data-taste-scale")), "the canvas frame child gets the scale");
+  assert.ok(find("Use 32px section padding, from your taste profile", "BUTTON") === null, "a child of a canvas frame is not a section: no section padding hint");
+  assert.ok(find("Padding 8px, all sides", "BUTTON"), "and its picks write all sides");
+  results.push("(j) scale picks: top and bottom on a split section (labelled), all four sides elsewhere; a canvas frame's child is never a section");
+
   // ── (h) nothing without a profile, nothing for a multi-selection ──────────
   profile = null;
   await show("desk", ["sec"]);
@@ -413,7 +550,8 @@ async function main() {
   profile = fallback;
   await show("desk", ["sec-hero"]);
   assert.ok(!first(container, byAttr("data-taste-token", "Display")), "fallback profile: no Display token");
-  results.push("(h) no profile and multi-select render no taste element; a fallback profile shows no type token");
+  assert.ok(first(first(container, byAttr("data-inspector-field", "Font size"))!, byAttr("data-token-slot")) === null, "fallback profile: no token slot");
+  results.push("(h) no profile and multi-select render no taste element; a fallback profile shows no type token or slot");
 
   await act(async () => root.unmount());
   for (const line of results) console.log(`  ok ${line}`);

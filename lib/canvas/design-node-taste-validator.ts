@@ -41,9 +41,9 @@ export type DesignNodeTasteMetrics = {
   layoutModes: { flex: number; grid: number; absolute: number };
 };
 
-type ColorRole = "background" | "surface" | "text" | "accent" | "border";
+export type ColorRole = "background" | "surface" | "text" | "accent" | "border";
 
-type ColorObservation = {
+export type ColorObservation = {
   color: string;
   role: ColorRole;
   major: boolean;
@@ -134,7 +134,7 @@ export function computeDesignNodeTasteMetrics(tree: DesignNode, palette: string[
   });
 
   const colorPaletteUsed = Array.from(colors);
-  const normalizedPalette = palette.map(normalizeColor).filter(Boolean);
+  const normalizedPalette = palette.map(expandHex).filter(Boolean);
   const offPaletteObservations = normalizedPalette.length > 0
     ? colorObservations.filter((entry) => !isAllowedPaletteException(entry) && !normalizedPalette.includes(normalizeColor(entry.color)))
     : [];
@@ -175,7 +175,8 @@ export function computeDesignNodeTasteMetrics(tree: DesignNode, palette: string[
   };
 }
 
-function extractHexList(value: unknown): string[] {
+/** Hex colours in a palette value (an array, or a string listing them), deduplicated. */
+export function extractHexList(value: unknown): string[] {
   const raw = Array.isArray(value)
     ? value.map((v) => String(v))
     : typeof value === "string"
@@ -418,15 +419,30 @@ function nodeSearchText(node: DesignNode): string {
   return parts.join(" ");
 }
 
+export type StyleColorKey = "background" | "foreground" | "borderColor" | "accent" | "muted";
+
+/** The role and weight the palette check gives a colour slot on a node type. */
+export function styleColorRole(nodeType: DesignNode["type"], key: StyleColorKey): { role: ColorRole; major: boolean } {
+  switch (key) {
+    case "background":
+      return { role: nodeType === "button" ? "accent" : "background", major: nodeType === "frame" || nodeType === "button" };
+    case "foreground":
+      return { role: "text", major: nodeType === "text" || nodeType === "button" };
+    case "borderColor":
+      return { role: "border", major: false };
+    case "accent":
+      return { role: "accent", major: true };
+    case "muted":
+      return { role: "surface", major: false };
+  }
+}
+
 function collectStyleColors(node: DesignNode, colors: Set<string>, observations: ColorObservation[]): void {
   const style = node.style;
-  const entries: Array<{ value: string | undefined; role: ColorRole; major: boolean }> = [
-    { value: style.background, role: node.type === "button" ? "accent" : "background", major: node.type === "frame" || node.type === "button" },
-    { value: style.foreground, role: "text", major: node.type === "text" || node.type === "button" },
-    { value: style.borderColor, role: "border", major: false },
-    { value: style.accent, role: "accent", major: true },
-    { value: style.muted, role: "surface", major: false },
-  ];
+  const entries = (["background", "foreground", "borderColor", "accent", "muted"] as const).map((key) => ({
+    value: style[key],
+    ...styleColorRole(node.type, key),
+  }));
   for (const entry of entries) {
     if (typeof entry.value === "string" && /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(entry.value)) {
       const color = expandHex(entry.value).toLowerCase();
@@ -522,7 +538,8 @@ export function targetRadiusForKnob(radius: number): { min: number; max: number 
   return { min: 18, max: 999 };
 }
 
-function isAllowedPaletteException(entry: ColorObservation): boolean {
+/** Colours the palette check lets through (white/black text, light neutrals on minor roles). */
+export function isAllowedPaletteException(entry: ColorObservation): boolean {
   const color = normalizeColor(expandHex(entry.color));
   if (entry.role === "text" && (color === "#ffffff" || color === "#000000")) return true;
   if (entry.major) return false;

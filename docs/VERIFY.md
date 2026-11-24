@@ -103,13 +103,17 @@ Live check:
 
 ## Clearing a style on a breakpoint
 
-On a breakpoint other than desktop, an override never stores `undefined`: saves are JSON and drop it, so a cleared value would come back from desktop after a reload. One rule, `overridePatch` in `lib/canvas/breakpoint-override.ts`, decides what a cleared key becomes. When the base style has a value and the key has an entry in `OVERRIDE_CLEARED_VALUE` (`coverImage: ""`, `background: ""`, `opacity: 1`, `borderRadius: 0`, ...), the override stores that value. Otherwise the key is deleted and the desktop value shows. `applyNodeStylePatch` in `lib/canvas/canvas-reducer.ts` applies it to every `UPDATE_NODE_STYLE` and `UPDATE_NODE_STYLE_BATCH`. A cleared padding side is left out of the override's padding, and an emptied override is dropped. The inspector sends its patches straight to the reducer, and uses the same function for instance children. The canvas treats `coverImage: ""` as no cover. The HTML and TSX exports decide the cover from the desktop node, so they still emit it on mobile; the proof does not check them.
+On a mobile breakpoint, `UPDATE_NODE_STYLE` and `UPDATE_NODE_STYLE_BATCH` use `overridePatch` to normalize clears before saving, because JSON drops `undefined`. When desktop sets a value and the key has a neutral value such as `coverImage: ""`, `background: ""`, `opacity: 1`, or `borderRadius: 0`, the override stores that value. Other cleared keys inherit desktop. The reducer applies the same rule to existing clears on the edited node so an unrelated edit preserves supported clears. A cleared padding side is omitted, and an empty override is removed. The inspector uses the shared rule for instance children.
+
+The canvas and both HTML and TSX exports honor a mobile `coverImage: ""`. See [Mobile cover export](#mobile-cover-export) for export verification.
 
 ```bash
 npm run proof:mobile-cover-removal
 ```
 
-Live check: the inspector's Remove on mobile already stored `coverImage: ""` before this rule moved into the reducer, so it is a regression check for the inspector. The proof covers the reducer contract for any caller that dispatches a raw `undefined`; today that is only `InspectorSkeleton` (legacy PageNode trees).
+The proof covers single and batch style writes, reset cleanup, and an existing clear created by `UPDATE_TEXT_STYLE_SITE` and normalized by a later style write.
+
+Live check:
 
 1. On a mobile artboard, select a frame whose desktop style has a cover image. In Fill, remove the image. Expected: the cover disappears on mobile and stays on the desktop artboard, and one Undo brings it back.
 2. Reload the editor. Expected: still no cover on mobile, cover still on desktop.

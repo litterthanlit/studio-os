@@ -1,14 +1,11 @@
 /**
  * Proof gate: clearing a style key on a breakpoint survives a save and reload.
  *
- * Saves are JSON (encodeStoredCanvasState), which drops `undefined`, so an override must never
- * hold `undefined`. applyNodeStylePatch follows overridePatch (lib/canvas/breakpoint-override.ts):
- * a key cleared over a base value stores its OVERRIDE_CLEARED_VALUE (`coverImage: ""`,
- * `opacity: 1`, `background: ""`, ...), any other cleared key is deleted so desktop shows again.
- * The inspector's writes go through the same reducer path, so the two always agree. Each check
- * drives the real reducer and, where it matters, round-trips the state through the codec before
- * resolving the mobile tree. This covers callers that dispatch UPDATE_NODE_STYLE with a raw
- * `undefined` (InspectorSkeleton, paste style, agents, lib/verify/fix-actions).
+ * The JSON codec drops `undefined`. UPDATE_NODE_STYLE and UPDATE_NODE_STYLE_BATCH therefore
+ * use overridePatch to normalize cleared keys, including existing clears left by other writers.
+ * A supported key over a set desktop value stores an explicit neutral value (`coverImage: ""`,
+ * `opacity: 1`, `background: ""`). Other cleared keys are deleted so they inherit desktop.
+ * The checks drive the real reducer and use the storage codec to test save and reload.
  *
  * 1. Removing a desktop cover on a mobile artboard, with the inspector's Remove patch, stores
  *    `coverImage: ""` and no undefined values; after the round trip the resolved mobile frame
@@ -20,13 +17,13 @@
  * 4. Removing a cover on desktop clears it from the base style as before.
  * 5. UPDATE_NODE_STYLE_BATCH on a node with a base cover and one without stores "" on the first
  *    and nothing on the second.
- * 6. An existing override key holding `undefined` is stripped by the next write.
+ * 6. An unrelated update preserves supported clears left by UPDATE_TEXT_STYLE_SITE through
+ *    a save and reload and drops stale keys without a neutral or a desktop value.
  * 7. Clearing `background` on mobile stores what overridePatch (the inspector's rule) gives.
  * 8. RESET_NODE_STYLE_OVERRIDE still deletes the key and drops an emptied override.
  * 9. A padding side cleared on mobile leaves no undefined in the override.
  *
- * Not covered: the HTML and TSX exports. They decide whether to emit the cover from the desktop
- * node only, so a mobile `coverImage: ""` still exports the image on mobile.
+ * The HTML and TSX exports are verified separately by `proof:mobile-cover-export`.
  *
  * Run: npm run proof:mobile-cover-removal
  */
@@ -57,6 +54,7 @@ const page = (heroStyle: DesignNode["style"]): DesignNode => ({
     { id: "hero", type: "frame", name: "Hero", style: heroStyle, children: [] },
     { id: "plain", type: "frame", name: "Plain", style: { background: "#FFFFFF", opacity: 0.5 }, children: [] },
     { id: "title", type: "text", name: "Title", style: { fontSize: 48 }, content: { text: "Hello" } },
+    { id: "button", type: "button", name: "Button", style: { opacity: 0.5, fontSize: 32 }, content: { label: "Continue" } },
   ],
 });
 
@@ -195,19 +193,28 @@ function testBatchMixedBases() {
   console.log("[proof] 5. the batch action applies the same rule per node");
 }
 
-function testLegacyUndefinedStripped() {
-  let state = makeState();
-  const legacy = (node: DesignNode): DesignNode => ({
-    ...node,
-    children: node.children?.map((child) =>
-      child.id === "plain" ? { ...child, responsiveOverrides: { mobile: { opacity: undefined, foreground: "#111111" } } } : child),
+function testLegacyClearsSurviveAnUnrelatedWrite() {
+  let state = canvasReducer(makeState(), { type: "SET_ACTIVE_BREAKPOINT", breakpoint: "mobile" });
+  state = canvasReducer(state, {
+    type: "UPDATE_TEXT_STYLE_SITE",
+    itemId: "ab-mobile",
+    nodeId: "button",
+    style: { opacity: undefined, fontSize: undefined, coverImage: undefined, foreground: "#111111" },
   });
-  state = { ...state, items: state.items.map((item) => item.id === "ab-mobile" ? { ...item, pageTree: legacy((item as { pageTree: DesignNode }).pageTree) } : item) as State["items"] };
-  state = style(state, "ab-mobile", "plain", { gap: 8 });
-  const override = childOf(treeOf(state.items, "ab-mobile"), "plain").responsiveOverrides?.mobile;
-  assert.deepEqual(override, { foreground: "#111111", gap: 8 }, "an existing undefined key is stripped");
-  assert.ok(!("opacity" in override!), "no opacity key remains");
-  console.log("[proof] 6. an existing override key holding undefined is stripped by the next write");
+  const resolvedButton = (items: UnifiedCanvasState["items"]) =>
+    childOf(resolveBreakpointTree(treeOf(items, "ab-mobile"), "mobile"), "button");
+  assert.equal(resolvedButton(state.items).style.opacity ?? 1, 1, "the legacy clear renders at full opacity");
+
+  state = style(state, "ab-mobile", "button", { background: "#FFFFFF" });
+  assert.equal(resolvedButton(state.items).style.opacity, 1, "changing the background preserves full opacity");
+  const override = childOf(treeOf(state.items, "ab-mobile"), "button").responsiveOverrides?.mobile;
+  assert.deepEqual(override, { opacity: 1, foreground: "#111111", background: "#FFFFFF" }, "unsupported and no-base clears are dropped");
+
+  const items = roundTrip(state);
+  assert.equal(resolvedButton(items).style.opacity, 1, "the clear survives reload");
+  assert.equal(resolvedButton(items).style.fontSize, 32, "the unsupported clear inherits desktop");
+  assert.equal(childOf(treeOf(items, "ab-mobile"), "button").style.opacity, 0.5, "desktop opacity is unchanged");
+  console.log("[proof] 6. an unrelated update preserves a legacy opacity clear through save and reload");
 }
 
 function testBackgroundAgreesWithInspectorRule() {
@@ -250,7 +257,7 @@ function main() {
   testNoBaseCoverLeavesNoKey();
   testDesktopRemovalUnchanged();
   testBatchMixedBases();
-  testLegacyUndefinedStripped();
+  testLegacyClearsSurviveAnUnrelatedWrite();
   testBackgroundAgreesWithInspectorRule();
   testResetStillCleansUp();
   testPaddingSideClearedLeavesNoUndefined();

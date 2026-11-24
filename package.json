@@ -102,6 +102,7 @@
     "proof:canvas-interaction-fixes": "npx tsx scripts/canvas-interaction-fixes-proof.ts",
     "proof:editor-polish": "npx tsx scripts/editor-polish-proof.ts",
     "proof:padding-merge": "npx tsx scripts/padding-merge-proof.ts",
+    "proof:mobile-cover-removal": "npx tsx scripts/mobile-cover-removal-proof.ts",
     "proof:inspector-rows": "npx tsx scripts/inspector-rows-proof.ts",
     "proof:canvas-keyboard-scope": "npx tsx scripts/canvas-keyboard-scope-proof.ts",
     "proof:alignment-grid": "npx tsx scripts/alignment-grid-proof.ts",

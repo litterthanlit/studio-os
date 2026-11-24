@@ -101,6 +101,20 @@ Live check:
 1. Select two frames with different top and bottom padding. Change horizontal padding in the Layout section. Expected: both frames get the new left and right; each keeps its own top and bottom.
 2. On a mobile artboard, change one padding side of a frame that already has mobile padding. Expected: only that side changes on mobile, and the desktop artboard is unchanged.
 
+## Clearing a style on a breakpoint
+
+On a breakpoint other than desktop, an override never stores `undefined`: saves are JSON and drop it, so a cleared value would come back from desktop after a reload. One rule, `overridePatch` in `lib/canvas/breakpoint-override.ts`, decides what a cleared key becomes. When the base style has a value and the key has an entry in `OVERRIDE_CLEARED_VALUE` (`coverImage: ""`, `background: ""`, `opacity: 1`, `borderRadius: 0`, ...), the override stores that value. Otherwise the key is deleted and the desktop value shows. `applyNodeStylePatch` in `lib/canvas/canvas-reducer.ts` applies it to every `UPDATE_NODE_STYLE` and `UPDATE_NODE_STYLE_BATCH`. A cleared padding side is left out of the override's padding, and an emptied override is dropped. The inspector sends its patches straight to the reducer, and uses the same function for instance children. The canvas treats `coverImage: ""` as no cover. The HTML and TSX exports decide the cover from the desktop node, so they still emit it on mobile; the proof does not check them.
+
+```bash
+npm run proof:mobile-cover-removal
+```
+
+Live check: the inspector's Remove on mobile already stored `coverImage: ""` before this rule moved into the reducer, so it is a regression check for the inspector. The proof covers the reducer contract for any caller that dispatches a raw `undefined`; today that is only `InspectorSkeleton` (legacy PageNode trees).
+
+1. On a mobile artboard, select a frame whose desktop style has a cover image. In Fill, remove the image. Expected: the cover disappears on mobile and stays on the desktop artboard, and one Undo brings it back.
+2. Reload the editor. Expected: still no cover on mobile, cover still on desktop.
+3. On the mobile artboard, set the frame's opacity to 50%, then clear the field. Expected: 100% on mobile after a reload, whatever desktop has.
+
 ## Inspector rows
 
 The Position, Size, Appearance and Typography rows use the glyph field (`app/canvas-v1/components/inspector/InspectorGlyphField.tsx`): a 26px box with a leading glyph or mono letter, the value, and an optional unit or unit menu. W and H carry Fixed/Hug/Fill in their unit menu and write `width`/`height` as a measured number, `"hug"` or `"fill"`. The proof mounts the real `DesignNodeInspector` on the real reducer and checks:

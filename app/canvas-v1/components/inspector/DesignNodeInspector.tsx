@@ -11,6 +11,7 @@
 
 import { artboardBreakpoint } from "@/lib/canvas/responsive-tree";
 import { buildPaddingStylePatch } from "@/lib/canvas/canvas-reducer";
+import { isUnsetStyleValue, overridePatch } from "@/lib/canvas/breakpoint-override";
 import * as React from "react";
 import { cn } from "@/lib/utils";
 import { useCanvas } from "@/lib/canvas/canvas-context";
@@ -341,67 +342,6 @@ const SHADOW_FIELDS = [
   { key: "blur", leading: "B", label: "blur" },
   { key: "spread", leading: "S", label: "spread" },
 ] as const;
-
-/**
- * What "no value" is stored as in an override (a breakpoint or an instance child) when the base
- * has a value. JSON saves drop `undefined`, so writing it would bring the base back after a reload.
- * Keys listed here have an explicit neutral value; string colour and font keys store "" (renders
- * nothing / inherits); any other key drops the override, so the base value shows.
- */
-const OVERRIDE_NEUTRAL: Partial<Record<keyof DesignNodeStyle, unknown>> = {
-  opacity: 1,
-  borderRadius: 0,
-  borderWidth: 0,
-  letterSpacing: 0,
-  blur: 0,
-  effects: [],
-  shadow: "",
-  blendMode: "normal",
-  transform: {},
-  transformOrigin: { x: 50, y: 50 },
-  minWidth: 0,
-  minHeight: 0,
-  maxWidth: "none",
-  aspectRatio: "auto",
-  // The model's zIndex is a number: 0 is the closest to "auto" (same paint order in flow).
-  zIndex: 0,
-};
-const OVERRIDE_EMPTY_STRING = new Set<keyof DesignNodeStyle>([
-  "background",
-  "foreground",
-  "borderColor",
-  "fontFamily",
-  "coverImage",
-  "coverPosition",
-  "scrimColor",
-  "gridTemplate",
-  "gridTemplateRows",
-]);
-
-function isUnsetValue(value: unknown): boolean {
-  return value === undefined || value === null || (typeof value === "string" && isEmptyPaint(value));
-}
-
-/** Splits a patch for an override: values to set, and keys to drop (the base shows again). */
-function overridePatch(
-  patch: Partial<DesignNodeStyle>,
-  base: DesignNodeStyle | null | undefined
-): { set: Partial<DesignNodeStyle>; drop: Array<keyof DesignNodeStyle> } {
-  const set: Record<string, unknown> = {};
-  const drop: Array<keyof DesignNodeStyle> = [];
-  for (const [rawKey, value] of Object.entries(patch)) {
-    const key = rawKey as keyof DesignNodeStyle;
-    if (value !== undefined) set[key] = value;
-    else if (isUnsetValue(base?.[key])) drop.push(key);
-    // A non-empty effects list replaces the legacy shadow/blur, so they can simply go
-    // (a neutral blur 0 would still write `filter: blur(0px)`).
-    else if ((key === "blur" || key === "shadow") && Array.isArray(patch.effects) && patch.effects.length > 0) drop.push(key);
-    else if (key in OVERRIDE_NEUTRAL) set[key] = OVERRIDE_NEUTRAL[key];
-    else if (OVERRIDE_EMPTY_STRING.has(key)) set[key] = "";
-    else drop.push(key);
-  }
-  return { set: set as Partial<DesignNodeStyle>, drop };
-}
 
 /**
  * The keys a Remove clears. How each is stored in an override comes from overridePatch; a
@@ -889,7 +829,8 @@ export function DesignNodeInspector({
   /**
    * Writes a style patch without touching history. On desktop it goes to the node(s) as is. In an
    * override (a breakpoint, or an instance child) an `undefined` never reaches the override, since
-   * a save would drop it: see overridePatch.
+   * a save would drop it: the reducer and the instance path both follow overridePatch
+   * (lib/canvas/breakpoint-override.ts).
    */
   function writeStyle(patch: Partial<DesignNodeStyle>) {
     if (isInstanceChild) {
@@ -905,29 +846,12 @@ export function DesignNodeInspector({
       });
       return;
     }
-    if (!isNonDesktop || !Object.values(patch).some((v) => v === undefined)) {
-      batchUpdate.updateStyle(patch);
-      return;
-    }
-    for (const node of nodes) writeNodeStyle(node, patch);
+    batchUpdate.updateStyle(patch);
   }
 
   /** One node's write at this breakpoint (multi-select layout writes differ per node). */
   function writeNodeStyle(node: DesignNode, patch: Partial<DesignNodeStyle>) {
-    if (!isNonDesktop) {
-      dispatch({ type: "UPDATE_NODE_STYLE", itemId: artboard.id, nodeId: node.id, style: patch });
-      return;
-    }
-    const { set, drop } = overridePatch(patch, node.style);
-    if (Object.keys(set).length > 0) {
-      dispatch({ type: "UPDATE_NODE_STYLE", itemId: artboard.id, nodeId: node.id, style: set });
-    }
-    const override = node.responsiveOverrides?.[breakpoint];
-    for (const key of drop) {
-      if (override && key in override) {
-        dispatch({ type: "RESET_NODE_STYLE_OVERRIDE", itemId: artboard.id, nodeId: node.id, breakpoint, property: key, skipHistory: true });
-      }
-    }
+    dispatch({ type: "UPDATE_NODE_STYLE", itemId: artboard.id, nodeId: node.id, style: patch });
   }
 
   /**
@@ -1125,8 +1049,8 @@ export function DesignNodeInspector({
     for (const { key, blockable } of clears) {
       if (!blockable) continue;
       if (isInstanceChild) {
-        if (!isUnsetValue(instanceMasterStyle?.[key])) return "Set by the master component; remove it in the master";
-      } else if (isNonDesktop && nodes.some((n) => !isUnsetValue(n.style[key]))) {
+        if (!isUnsetStyleValue(instanceMasterStyle?.[key])) return "Set by the master component; remove it in the master";
+      } else if (isNonDesktop && nodes.some((n) => !isUnsetStyleValue(n.style[key]))) {
         return "Set on desktop; remove it on the desktop artboard";
       }
     }

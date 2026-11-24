@@ -101,6 +101,24 @@ Live check:
 1. Select two frames with different top and bottom padding. Change horizontal padding in the Layout section. Expected: both frames get the new left and right; each keeps its own top and bottom.
 2. On a mobile artboard, change one padding side of a frame that already has mobile padding. Expected: only that side changes on mobile, and the desktop artboard is unchanged.
 
+## Clearing a style on a breakpoint
+
+On a mobile breakpoint, `UPDATE_NODE_STYLE` and `UPDATE_NODE_STYLE_BATCH` use `overridePatch` to normalize clears before saving, because JSON drops `undefined`. When desktop sets a value and the key has a neutral value such as `coverImage: ""`, `background: ""`, `opacity: 1`, or `borderRadius: 0`, the override stores that value. Other cleared keys inherit desktop. The reducer applies the same rule to existing clears on the edited node so an unrelated edit preserves supported clears. A cleared padding side is omitted, and an empty override is removed. The inspector uses the shared rule for instance children.
+
+The canvas and both HTML and TSX exports honor a mobile `coverImage: ""`. See [Mobile cover export](#mobile-cover-export) for export verification.
+
+```bash
+npm run proof:mobile-cover-removal
+```
+
+The proof covers single and batch style writes, reset cleanup, and an existing clear created by `UPDATE_TEXT_STYLE_SITE` and normalized by a later style write.
+
+Live check:
+
+1. On a mobile artboard, select a frame whose desktop style has a cover image. In Fill, remove the image. Expected: the cover disappears on mobile and stays on the desktop artboard, and one Undo brings it back.
+2. Reload the editor. Expected: still no cover on mobile, cover still on desktop.
+3. On the mobile artboard, set the frame's opacity to 50%, then clear the field. Expected: 100% on mobile after a reload, whatever desktop has.
+
 ## Inspector rows
 
 The Position, Size, Appearance and Typography rows use the glyph field (`app/canvas-v1/components/inspector/InspectorGlyphField.tsx`): a 26px box with a leading glyph or mono letter, the value, and an optional unit or unit menu. W and H carry Fixed/Hug/Fill in their unit menu and write `width`/`height` as a measured number, `"hug"` or `"fill"`. The proof mounts the real `DesignNodeInspector` on the real reducer and checks:

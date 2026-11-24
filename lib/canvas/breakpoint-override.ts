@@ -1,0 +1,74 @@
+import type { DesignNodeStyle } from "./design-node";
+
+/**
+ * How a style override (a breakpoint's `responsiveOverrides[bp]`, or an instance child's style
+ * override) stores "no value". Saves are JSON, which drops `undefined`, so an override that held
+ * `undefined` would show the base value again after a reload. One rule for the reducer
+ * (applyNodeStylePatch) and the inspector (instance children, no-op detection).
+ */
+
+/**
+ * The value an override stores when a patch clears a key the base style sets. Numeric and
+ * structural keys get a neutral value; colour, font, cover and grid strings get "" (renders
+ * nothing or inherits). A cleared key not listed here is dropped from the override, so the base
+ * value shows.
+ */
+export const OVERRIDE_CLEARED_VALUE: { [K in keyof DesignNodeStyle]?: DesignNodeStyle[K] } = {
+  opacity: 1,
+  borderRadius: 0,
+  borderWidth: 0,
+  letterSpacing: 0,
+  blur: 0,
+  effects: [],
+  shadow: "",
+  blendMode: "normal",
+  transform: {},
+  transformOrigin: { x: 50, y: 50 },
+  minWidth: 0,
+  minHeight: 0,
+  maxWidth: "none",
+  aspectRatio: "auto",
+  // The model's zIndex is a number: 0 is the closest to "auto" (same paint order in flow).
+  zIndex: 0,
+  background: "",
+  foreground: "",
+  borderColor: "",
+  fontFamily: "",
+  coverImage: "",
+  coverPosition: "",
+  scrimColor: "",
+  gridTemplate: "",
+  gridTemplateRows: "",
+};
+
+/** No value: undefined, null, or an empty paint string ("", "transparent", "none"). */
+export function isUnsetStyleValue(value: unknown): boolean {
+  if (value === undefined || value === null) return true;
+  if (typeof value !== "string") return false;
+  const v = value.trim().toLowerCase();
+  return v === "" || v === "transparent" || v === "none";
+}
+
+/**
+ * Splits a patch for an override: values to set, and keys to drop (the base shows again).
+ * A key patched to `undefined` is dropped when the base has no value for it; otherwise it stores
+ * its OVERRIDE_CLEARED_VALUE, or is dropped when it has none.
+ */
+export function overridePatch(
+  patch: Partial<DesignNodeStyle>,
+  base: Partial<DesignNodeStyle> | null | undefined
+): { set: Partial<DesignNodeStyle>; drop: Array<keyof DesignNodeStyle> } {
+  const set: Record<string, unknown> = {};
+  const drop: Array<keyof DesignNodeStyle> = [];
+  for (const [rawKey, value] of Object.entries(patch)) {
+    const key = rawKey as keyof DesignNodeStyle;
+    if (value !== undefined) set[key] = value;
+    else if (isUnsetStyleValue(base?.[key])) drop.push(key);
+    // A non-empty effects list replaces the legacy shadow/blur, so they can simply go
+    // (a neutral blur 0 would still write `filter: blur(0px)`).
+    else if ((key === "blur" || key === "shadow") && Array.isArray(patch.effects) && patch.effects.length > 0) drop.push(key);
+    else if (key in OVERRIDE_CLEARED_VALUE) set[key] = OVERRIDE_CLEARED_VALUE[key];
+    else drop.push(key);
+  }
+  return { set: set as Partial<DesignNodeStyle>, drop };
+}

@@ -185,7 +185,7 @@ function mobileDeclarations(desktop: CSSProperties, mobile: CSSProperties): stri
   return [...resets, ...keys.map((key) => `${ruleDeclaration(key, mobileEntries[key])} !important`)];
 }
 
-// ── Light color detection (matches renderer logic) ─────────────────────────
+// ── Light color detection (same test as the canvas, with a 160/255 threshold where it uses 0.6) ──
 
 function isLightColor(hex?: string): boolean {
   if (!hex || !hex.startsWith("#")) return false;
@@ -209,9 +209,10 @@ function linkReset(node: DesignNode): CSSProperties {
 }
 
 /**
- * A frame's cover image and scrim as one breakpoint draws them (the canvas logic in
- * ComposeDocumentViewV6). `node` is the frame resolved for that breakpoint, so a mobile override
- * of "" (or undefined) removes the cover there.
+ * A frame's cover image and scrim at one breakpoint. `node` is the frame resolved for that
+ * breakpoint, so a mobile override of "" (or undefined) removes the cover there, as on the canvas
+ * (ComposeDocumentViewV6). The automatic scrim uses this file's isLightColor (brightness > 160/255),
+ * which differs slightly from the canvas's threshold (> 0.6).
  */
 function coverState(node: DesignNode): { src: string; scrim: boolean } {
   const src = safeImageSrc(node.style.coverImage);

@@ -7,6 +7,7 @@
  * Run: npm run proof:mobile-cover-export
  */
 import assert from "node:assert/strict";
+import ts from "typescript";
 import type { DesignNode, DesignNodeStyle } from "../lib/canvas/design-node";
 import { designNodeToHTML } from "../lib/canvas/design-node-to-html";
 import { designNodeToTSX } from "../lib/canvas/design-node-to-tsx";
@@ -43,6 +44,19 @@ function heroFrame(style: Partial<DesignNodeStyle>, mobile?: Partial<DesignNodeS
       },
     ],
   };
+}
+
+/** The TSX export writes cover URLs as JS string expressions, so any character survives. */
+const tsxAttr = (name: string, value: string) => `${name}={${JSON.stringify(value)}}`;
+
+/** Syntax errors in an exported component (no type check: the TSX parses as written). */
+function tsxDiagnostics(code: string): string[] {
+  const result = ts.transpileModule(code, {
+    fileName: "Export.tsx",
+    reportDiagnostics: true,
+    compilerOptions: { jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2020 },
+  });
+  return (result.diagnostics ?? []).map((d) => ts.flattenDiagnosticMessageText(d.messageText, "\n"));
 }
 
 const html = (tree: DesignNode) => designNodeToHTML(tree, { outputMode: "fragment" });
@@ -109,7 +123,7 @@ for (const [label, override] of [
   assert.ok(!out.includes("<picture"), `${label}: nothing to swap, so no <picture>`);
 
   const code = tsx(tree);
-  const tsxImg = tagWith(code, `src="${DESKTOP_SRC}"`);
+  const tsxImg = tagWith(code, tsxAttr("src", DESKTOP_SRC));
   assert.ok(classOf(tsxImg).split(" ").includes("max-[375px]:hidden"), `${label}: TSX cover img hides at mobile\n${code}`);
   const tsxScrim = tagWith(code, SCRIM_MARK);
   assert.ok(classOf(tsxScrim).split(" ").includes("max-[375px]:hidden"), `${label}: TSX scrim hides at mobile\n${code}`);
@@ -132,14 +146,17 @@ for (const [label, override] of [
   assert.ok(/<picture style="display: contents;?">/.test(out), `${label}: <picture> leaves the <img> positioned against the frame`);
   assert.ok(out.indexOf("<picture") < out.indexOf("<source") && out.indexOf("<source") < out.indexOf(`<img src="${DESKTOP_SRC}"`), `${label}: <source> precedes the <img>`);
   assert.equal(out.match(/<img /g)?.length, 1, `${label}: one <img>, so one image downloads`);
+  const scrim = tagWith(out, SCRIM_MARK);
+  assert.ok(!hiddenOnMobile(out, scrim) && !/display: none/.test(scrim), `${label}: HTML scrim shows at both breakpoints\n${out}`);
 
   const code = tsx(tree);
   assert.ok(
-    code.includes(`<source media="${MEDIA}" srcSet="${MOBILE_SRC}"`),
+    code.includes(`<source media="${MEDIA}" ${tsxAttr("srcSet", MOBILE_SRC)}`),
     `${label}: TSX mobile src sits in a <source>\n${code}`,
   );
-  assert.ok(code.includes(`<img src="${DESKTOP_SRC}"`), `${label}: TSX desktop src stays on the <img>`);
-  assert.ok(!classOf(tagWith(code, `<img src="${DESKTOP_SRC}"`)).includes("hidden"), `${label}: TSX img is not hidden`);
+  assert.ok(code.includes(`<img ${tsxAttr("src", DESKTOP_SRC)}`), `${label}: TSX desktop src stays on the <img>`);
+  assert.ok(!classOf(tagWith(code, `<img ${tsxAttr("src", DESKTOP_SRC)}`)).includes("hidden"), `${label}: TSX img is not hidden`);
+  assert.ok(!classOf(tagWith(code, SCRIM_MARK)).includes("hidden"), `${label}: TSX scrim shows at both breakpoints\n${code}`);
 }
 
 // ── Added on mobile only ─────────────────────────────────────────────────────────────────────────
@@ -153,10 +170,98 @@ for (const [label, override] of [
   const img = tagWith(out, `src="${MOBILE_SRC}"`);
   assert.ok(/display: none/.test(img), `${label}: HTML cover is hidden inline on desktop\n${out}`);
   assert.ok(new RegExp(`\\.${classOf(img)} \\{[^}]*display: revert !important`).test(mobileBlock(out)), `${label}: HTML cover shows at mobile\n${out}`);
+  const scrim = tagWith(out, SCRIM_MARK);
+  assert.ok(/display: none/.test(scrim), `${label}: HTML scrim is hidden inline on desktop\n${out}`);
+  assert.ok(new RegExp(`\\.${classOf(scrim)} \\{[^}]*display: revert !important`).test(mobileBlock(out)), `${label}: HTML scrim shows at mobile\n${out}`);
 
   const code = tsx(tree);
-  const tsxImg = classOf(tagWith(code, `src="${MOBILE_SRC}"`)).split(" ");
+  const tsxImg = classOf(tagWith(code, tsxAttr("src", MOBILE_SRC))).split(" ");
   assert.ok(tsxImg.includes("hidden") && tsxImg.includes("max-[375px]:block"), `${label}: TSX cover is hidden on desktop and shown at mobile\n${code}`);
+  const tsxScrim = classOf(tagWith(code, SCRIM_MARK)).split(" ");
+  assert.ok(tsxScrim.includes("hidden") && tsxScrim.includes("max-[375px]:block"), `${label}: TSX scrim is hidden on desktop and shown at mobile\n${code}`);
+  // No wrapper for a mobile-only cover: it would break the frame's desktop flex gap. The
+  // children are positioned and come after the cover, so they still paint above it.
+  assert.ok(!code.includes("relative z-[1]"), `${label}: TSX has no cover wrapper\n${code}`);
+  const lines = code.split("\n");
+  const frameIndent = lines.find((line) => line.includes("<section"))!.search(/\S/);
+  const childLine = lines.find((line) => line.includes("Built for the long run"))!;
+  const childTag = lines[lines.indexOf(childLine) - 1]!;
+  assert.ok(childTag.trimStart().startsWith("<p") && childTag.search(/\S/) === frameIndent + 2, `${label}: TSX child is a direct child of the frame\n${code}`);
+}
+
+
+// ── Scrim only: the mobile foreground or scrimEnabled turns the scrim off ─────────────────────────
+
+for (const [label, override] of [
+  ["scrim off (dark mobile foreground)", { foreground: "#111111" }],
+  ["scrim off (mobile scrimEnabled: false)", { scrimEnabled: false }],
+] as const) {
+  const tree = heroFrame({ coverImage: DESKTOP_SRC }, override);
+  checkCanvasTruth(tree, DESKTOP_SRC, label);
+
+  const out = html(tree);
+  assert.ok(!hiddenOnMobile(out, tagWith(out, `src="${DESKTOP_SRC}"`)), `${label}: HTML cover still shows at mobile`);
+  assert.ok(hiddenOnMobile(out, tagWith(out, SCRIM_MARK)), `${label}: HTML scrim hides at mobile\n${out}`);
+
+  const code = tsx(tree);
+  assert.ok(!classOf(tagWith(code, tsxAttr("src", DESKTOP_SRC))).includes("hidden"), `${label}: TSX cover still shows at mobile`);
+  assert.ok(classOf(tagWith(code, SCRIM_MARK)).split(" ").includes("max-[375px]:hidden"), `${label}: TSX scrim hides at mobile\n${code}`);
+}
+
+// ── Mobile cover size and position ──────────────────────────────────────────────────────────────
+
+{
+  const label = "mobile fit and position";
+  const tree = heroFrame(
+    { coverImage: DESKTOP_SRC, coverSize: "cover", coverPosition: "top" },
+    { coverSize: "contain", coverPosition: "bottom" },
+  );
+  const out = html(tree);
+  const imgClass = classOf(tagWith(out, `src="${DESKTOP_SRC}"`));
+  assert.ok(
+    new RegExp(`\\.${imgClass} \\{[^}]*object-fit: contain !important[^}]*object-position: bottom !important`).test(mobileBlock(out)),
+    `${label}: HTML cover takes the mobile fit and position\n${out}`,
+  );
+
+  const code = tsx(tree);
+  const img = tagWith(code, tsxAttr("src", DESKTOP_SRC));
+  const classes = classOf(img).split(" ");
+  for (const name of ["object-cover", "max-[375px]:object-contain", "object-[top]", "max-[375px]:object-[bottom]"]) {
+    assert.ok(classes.includes(name), `${label}: TSX cover has ${name}\n${code}`);
+  }
+  // Inline style beats a class, so the overridden values must not stay inline.
+  assert.ok(!/objectFit|objectPosition/.test(img), `${label}: TSX fit and position are not inline\n${img}`);
+}
+
+// ── Escaping: a quote and a space in the cover URLs ─────────────────────────────────────────────
+
+{
+  const label = "escaping";
+  const desktopSrc = 'https://images.example.com/a"b.jpg';
+  const mobileSrc = 'https://images.example.com/hero "m".jpg';
+  const tree = heroFrame({ coverImage: desktopSrc }, { coverImage: mobileSrc });
+
+  const out = html(tree);
+  assert.ok(out.includes('<img src="https://images.example.com/a&quot;b.jpg"'), `${label}: HTML img src is escaped\n${out}`);
+  assert.ok(
+    out.includes('srcset="https://images.example.com/hero%20&quot;m&quot;.jpg"'),
+    `${label}: HTML srcset is escaped, and its space encoded\n${out}`,
+  );
+
+  const code = tsx(tree);
+  assert.deepEqual(tsxDiagnostics(code), [], `${label}: TSX parses\n${code}`);
+  assert.ok(code.includes(tsxAttr("src", desktopSrc)), `${label}: TSX img src carries the quote\n${code}`);
+  assert.ok(code.includes(tsxAttr("srcSet", "https://images.example.com/hero%20\"m\".jpg")), `${label}: TSX srcSet carries the quote\n${code}`);
+}
+
+// ── Unsafe or blank cover URLs are no cover in TSX, as in HTML ──────────────────────────────────
+
+for (const coverImage of ["javascript:alert(1)", "   "]) {
+  const label = `unsafe cover ${JSON.stringify(coverImage)}`;
+  const tree = heroFrame({ coverImage });
+  for (const output of [html(tree), tsx(tree)]) {
+    assert.ok(!output.includes("<img") && !output.includes(SCRIM_MARK), `${label}: no cover and no scrim\n${output}`);
+  }
 }
 
 // ── No cover override: output does not change ────────────────────────────────────────────────────
@@ -178,4 +283,4 @@ for (const [label, override] of [
   assert.equal(mobileBlock(html(plain)), "", `${label}: no mobile rules`);
 }
 
-console.log("mobile-cover-export proof: removed, replaced, mobile-only and unchanged covers export as the canvas draws them");
+console.log("mobile-cover-export proof: removed, replaced, mobile-only, scrim-only, fit/position, escaped, unsafe and unchanged covers export as the canvas draws them");

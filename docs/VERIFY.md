@@ -338,6 +338,16 @@ npm run proof:claude-plugin
 
 Live check, in a throwaway home folder: `HOME=$(mktemp -d) claude plugin validate ./extensions/claude`, then `claude plugin marketplace add "$(pwd)"` and `claude plugin install studio-os@studio-os`.
 
+## Mobile cover export
+
+A frame's cover image (`style.coverImage`) is an absolutely positioned `<img>`, not CSS, so a mobile override that removes or swaps it (`responsiveOverrides.mobile.coverImage`) has to reach the exports through markup. HTML (`lib/canvas/design-node-to-html.ts`): a removed cover and its scrim get a `display: none !important` rule in the mobile media block; a swapped cover sits in `<picture style="display: contents">` with a `<source media="(max-width: 375px)">`, so only one image downloads; a mobile-only cover is hidden inline and shown by the mobile rule. TSX (`lib/canvas/design-node-to-tsx.ts`): the same with `[@media(max-width:375px)]:hidden`, `<picture className="contents">` and `hidden [@media(max-width:375px)]:block`; the children's `relative z-[1]` wrapper is written only for a desktop cover (for a mobile-only cover it would break the desktop flex gap, and the positioned children already paint above the cover). The scrim follows each breakpoint's own cover, `scrimEnabled` and foreground. A mobile `coverSize` or `coverPosition` becomes a mobile rule (HTML) or responsive utilities with the `[@media(max-width:375px)]:` prefix (TSX). Differing object positions are stored in CSS custom properties so expressions such as `calc()` survive export. TSX writes cover URLs as `{"…"}` expressions so quotes survive, and drops unsafe ones (`safeImageSrc`) as HTML does. Frames with no mobile override of `coverImage`, `coverSize`, `coverPosition`, `foreground` or `scrimEnabled` export as before, apart from the TSX cover `src` now being written as an expression. The proof also checks the canvas side (`resolveBreakpointTree`), that `designStyleToCSS` never writes the cover, that the scrim hides at mobile for a dark mobile foreground or `scrimEnabled: false`, and that the TSX parses (TypeScript `transpileModule`) with a quote and a space in the cover URLs.
+
+```bash
+npm run proof:mobile-cover-export
+```
+
+Live check: on a desktop artboard with a cover-image hero, switch to mobile, remove the cover (or pick another image), export HTML and open it at 375px and at 1440px.
+
 ## CI
 
 `.github/workflows/ci.yml` runs on every pull request and on pushes to `main`:

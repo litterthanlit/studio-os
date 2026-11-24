@@ -7,6 +7,7 @@ import { designStyleToCSS } from "./design-style-to-css";
 import { BREAKPOINT_WIDTHS } from "./compose";
 import { resolveIcon } from "./icon-registry";
 import { resolveBreakpointTree } from "./responsive-tree";
+import { safeImageSrc } from "../security/safe-url";
 import {
   iconSizeOf,
   iconStrokeWidthOf,
@@ -23,6 +24,8 @@ import {
 } from "./safe-svg";
 
 const MOBILE_MAX = BREAKPOINT_WIDTHS.mobile;
+
+const COVER_MOBILE_PREFIX = `[@media(max-width:${MOBILE_MAX}px)]:`;
 
 const SPACING_SCALE: Record<number, string> = {
   0: "0",
@@ -272,11 +275,11 @@ function styleFromNode(style: DesignNodeStyle, responsivePrefix = ""): {
   return { className, styleAttr };
 }
 
-function serializeJsxStyle(css: CSSProperties): string {
+function serializeJsxStyle(css: CSSProperties, variables?: Record<string, string>): string {
   const entries = Object.entries(css).filter(
     ([, value]) => value !== undefined && value !== null && value !== "",
   );
-  if (entries.length === 0) return "";
+  if (entries.length === 0 && !variables) return "";
 
   const parts = entries.map(([key, value]) => {
     if (typeof value === "number") {
@@ -313,6 +316,8 @@ function serializeJsxStyle(css: CSSProperties): string {
     return `${key}: ${JSON.stringify(String(value))}`;
   });
 
+  // A spread keeps custom CSS properties valid in a typed React style literal.
+  if (variables) parts.push(`...${JSON.stringify(variables)}`);
   return ` style={{ ${parts.join(", ")} }}`;
 }
 
@@ -366,6 +371,66 @@ function responsiveClassesForNode(node: DesignNode): string[] {
   return classes;
 }
 
+/**
+ * A frame's cover image and scrim for one breakpoint's style. Same rule as the canvas
+ * (ComposeDocumentViewV6) and the HTML export: a mobile override of "" (or undefined) removes the
+ * cover there, and an unsafe src (safeImageSrc) counts as no cover, as in HTML. The automatic scrim
+ * uses this file's isLightColor (brightness > 160/255), which differs slightly from the canvas's
+ * threshold (> 0.6).
+ */
+function coverState(style: DesignNodeStyle): { src: string; scrim: boolean } {
+  const src = safeImageSrc(style.coverImage);
+  const scrim =
+    Boolean(src) && (style.scrimEnabled !== undefined ? style.scrimEnabled : isLightColor(style.foreground));
+  return { src, scrim };
+}
+
+/** Classes that show an element at only one breakpoint ("" when it shows at both). */
+function breakpointVisibility(desktop: boolean, mobile: boolean): string {
+  if (desktop === mobile) return "";
+  return desktop ? `${COVER_MOBILE_PREFIX}hidden` : `hidden ${COVER_MOBILE_PREFIX}block`;
+}
+
+/** A URL for a srcset list, where whitespace would end the URL. */
+function srcsetUrl(src: string): string {
+  return src.replace(/\s/g, (ch) => encodeURIComponent(ch));
+}
+
+/**
+ * A JSX attribute value as an expression. JSX string attributes have no escapes, so a quote in a
+ * URL would end the attribute; a JS string literal inside braces carries any text.
+ */
+function jsxExpressionAttr(value: string): string {
+  return `{${JSON.stringify(value)}}`;
+}
+
+const COVER_FITS = new Set(["cover", "contain"]);
+/** Keep user-entered CSS positions in React style values, outside Tailwind's class syntax. */
+function coverFitAndPosition(desktop: DesignNodeStyle, mobile: DesignNodeStyle): {
+  classes: string[];
+  inline: CSSProperties;
+  variables?: Record<string, string>;
+} {
+  const mp = COVER_MOBILE_PREFIX;
+  const classes: string[] = [];
+  const inline: CSSProperties = {};
+  const fit = desktop.coverSize || "cover";
+  const mobileFit = mobile.coverSize || "cover";
+  if (fit !== mobileFit && COVER_FITS.has(fit) && COVER_FITS.has(mobileFit)) {
+    classes.push(`object-${fit}`, `${mp}object-${mobileFit}`);
+  } else {
+    inline.objectFit = fit;
+  }
+  const position = desktop.coverPosition || "center";
+  const mobilePosition = mobile.coverPosition || "center";
+  if (position !== mobilePosition) {
+    classes.push("[object-position:var(--cover-desktop-position)]", `${mp}[object-position:var(--cover-mobile-position)]`);
+    return { classes, inline, variables: { "--cover-desktop-position": position, "--cover-mobile-position": mobilePosition } };
+  }
+  inline.objectPosition = position;
+  return { classes, inline };
+}
+
 function renderNode(
   node: DesignNode,
   depth: number,
@@ -381,17 +446,21 @@ function renderNode(
   switch (node.type) {
     case "frame": {
       const tag = isExportRoot ? "section" : "div";
-      const hasCover = Boolean(node.style.coverImage);
-      const needsScrim =
-        hasCover &&
-        (node.style.scrimEnabled !== undefined
-          ? node.style.scrimEnabled
-          : isLightColor(node.style.foreground));
+      const mobileStyle: DesignNodeStyle = { ...node.style, ...node.responsiveOverrides?.mobile };
+      const desktopCover = coverState(node.style);
+      const mobileCover = coverState(mobileStyle);
+      // Only a desktop cover wraps the children: wrapping them for a mobile-only cover would break
+      // the frame's desktop flex gap, and the children (positioned, after the cover) already paint
+      // above it.
+      const hasCover = Boolean(desktopCover.src);
 
       const lines: string[] = [];
       lines.push(`${pad}<${tag}${idAttr}${attrs(mergedClass, styleAttr)}>`);
 
-      if (hasCover) {
+      // A cover that only one breakpoint has is hidden at the other; one swapped on mobile goes in
+      // a <picture>, so the browser downloads only the image it shows.
+      if (desktopCover.src || mobileCover.src) {
+        const fitAndPosition = coverFitAndPosition(node.style, mobileStyle);
         const coverStyle = serializeJsxStyle({
           position: "absolute",
           top: 0,
@@ -400,17 +469,24 @@ function renderNode(
           bottom: 0,
           width: "100%",
           height: "100%",
-          objectFit: node.style.coverSize || "cover",
-          objectPosition: node.style.coverPosition || "center",
+          ...fitAndPosition.inline,
           zIndex: 0,
           pointerEvents: "none",
-        });
-        lines.push(
-          `${indent(depth + 1)}<img src=${escapeJsxString(node.style.coverImage!)} alt=""${coverStyle} />`,
-        );
+        }, fitAndPosition.variables);
+        const coverClasses = [breakpointVisibility(Boolean(desktopCover.src), Boolean(mobileCover.src)), ...fitAndPosition.classes];
+        const coverClass = attrs(coverClasses.filter(Boolean).join(" "), "");
+        const img = `<img src=${jsxExpressionAttr(desktopCover.src || mobileCover.src)} alt=""${coverClass}${coverStyle} />`;
+        if (desktopCover.src && mobileCover.src && mobileCover.src !== desktopCover.src) {
+          // `contents` keeps the <picture> out of the frame's layout: the <img> is still placed
+          // against the frame, and no flex or grid item is added.
+          const source = `<source media="(max-width: ${MOBILE_MAX}px)" srcSet=${jsxExpressionAttr(srcsetUrl(mobileCover.src))} />`;
+          lines.push(`${indent(depth + 1)}<picture className="contents">${source}${img}</picture>`);
+        } else {
+          lines.push(`${indent(depth + 1)}${img}`);
+        }
       }
 
-      if (needsScrim) {
+      if (desktopCover.scrim || mobileCover.scrim) {
         const scrimStyle = serializeJsxStyle({
           position: "absolute",
           top: 0,
@@ -421,7 +497,8 @@ function renderNode(
           zIndex: 0,
           pointerEvents: "none",
         });
-        lines.push(`${indent(depth + 1)}<div${scrimStyle} />`);
+        const scrimClass = attrs(breakpointVisibility(desktopCover.scrim, mobileCover.scrim), "");
+        lines.push(`${indent(depth + 1)}<div${scrimClass}${scrimStyle} />`);
       }
 
       if (hasCover && node.children?.length) {

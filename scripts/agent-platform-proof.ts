@@ -10,10 +10,15 @@ import {
   getCanvasNode,
 } from "../lib/agent/canvas-agent-ops";
 import {
+  ANTIGRAVITY_CONFIG_PATH,
+  ANTIGRAVITY_PLUGIN_INSTALL,
+  ANTIGRAVITY_PLUGIN_SOURCE_PATH,
   CURSOR_CONNECT_TOKEN_NAME,
   CURSOR_PLUGIN_LOCAL_PATH,
   CURSOR_PLUGIN_SOURCE_PATH,
   STUDIO_OS_API_TOKEN_ENV,
+  buildAntigravityOAuthAddCommand,
+  buildAntigravityOAuthMcpConfig,
   buildClaudeCodeAddCommand,
   buildClaudeCodeOAuthAddCommand,
   CLAUDE_CODE_PLUGIN_INSTALL,
@@ -30,7 +35,10 @@ import { agentConvexAuthFromResult } from "../lib/agent/agent-api-auth";
 import { validateAndNormalizeDesignTree } from "../lib/canvas/design-tree-validator";
 import { createEmptyCanvas } from "../lib/canvas/unified-canvas-state";
 import type { DesignNode } from "../lib/canvas/design-node";
-import { readFileSync } from "node:fs";
+import { execSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { resolveAgentDesignState } from "../lib/agent/agent-design-state";
 import { defaultAgentGenerationDeps, executeAgentGenerateScreen } from "../lib/agent/agent-generation";
 import { setRouterForTesting } from "../lib/ai/model-router";
@@ -201,6 +209,31 @@ function testMcpSnippets() {
     CLAUDE_CODE_PLUGIN_INSTALL,
     "claude plugin marketplace add litterthanlit/studio-os && claude plugin install studio-os@studio-os",
   );
+  assert.equal(ANTIGRAVITY_CONFIG_PATH, "~/.gemini/config/mcp_config.json");
+  assert.equal(ANTIGRAVITY_PLUGIN_SOURCE_PATH, "extensions/antigravity");
+  assert.equal(ANTIGRAVITY_PLUGIN_INSTALL, 'agy plugin install "$(pwd)/extensions/antigravity"');
+  const agOAuth = buildAntigravityOAuthMcpConfig(url);
+  assert.deepEqual(agOAuth, { mcpServers: { "studio-os": { serverUrl: url } } });
+  const agOAuthCmd = buildAntigravityOAuthAddCommand(url);
+  assert.ok(!agOAuthCmd.includes("Bearer") && !agOAuthCmd.includes("sos_live_"), "Antigravity OAuth command holds no token");
+  const tempHome = mkdtempSync(path.join(os.tmpdir(), "studio-os-ag-cmd-"));
+  try {
+    const configDir = path.join(tempHome, ".gemini", "config");
+    mkdirSync(configDir, { recursive: true });
+    const configFile = path.join(configDir, "mcp_config.json");
+    writeFileSync(
+      configFile,
+      JSON.stringify({ mcpServers: { existing: { serverUrl: "https://existing.example/mcp" } } }, null, 2),
+    );
+    execSync(agOAuthCmd, { env: { ...process.env, HOME: tempHome }, stdio: "pipe" });
+    const merged = JSON.parse(readFileSync(configFile, "utf8")) as {
+      mcpServers: Record<string, Record<string, unknown>>;
+    };
+    assert.deepEqual(merged.mcpServers.existing, { serverUrl: "https://existing.example/mcp" });
+    assert.deepEqual(merged.mcpServers["studio-os"], { serverUrl: url });
+  } finally {
+    rmSync(tempHome, { recursive: true, force: true });
+  }
   const codex = buildCodexMcpConfig(url);
   assert.ok(codex.includes(`bearer_token_env_var = "${STUDIO_OS_API_TOKEN_ENV}"`));
   assert.ok(codex.includes(url));

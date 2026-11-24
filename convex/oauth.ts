@@ -4,6 +4,7 @@ import type { MutationCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { now, requireUser, writeAuditLog } from "./authHelpers";
 import { isValidS256Challenge, verifyPkceS256 } from "../lib/oauth/pkce";
+import { getKnownOAuthClient } from "../lib/oauth/known-clients";
 import { MAX_REDIRECT_URIS, isAllowedRedirectUri, matchesRegisteredRedirectUri } from "../lib/oauth/redirect-uri";
 import {
   OAUTH_ACCESS_TTL_MS,
@@ -30,12 +31,32 @@ function assertServiceSecret(value: string) {
   if (!expected || value !== expected) throw new Error("FORBIDDEN");
 }
 
+type ResolvedOAuthClient = {
+  clientId: string;
+  clientName: string;
+  redirectUris: string[];
+  dbId?: Id<"oauthClients">;
+};
+
 async function findClient(ctx: MutationCtx, clientId: string): Promise<Doc<"oauthClients"> | null> {
   if (!clientId) return null;
   return await ctx.db
     .query("oauthClients")
     .withIndex("by_client_id", (q) => q.eq("clientId", clientId))
     .unique();
+}
+
+async function resolveClient(ctx: MutationCtx, clientId: string): Promise<ResolvedOAuthClient | null> {
+  const known = getKnownOAuthClient(clientId);
+  if (known) return known;
+  const dbClient = await findClient(ctx, clientId);
+  if (!dbClient) return null;
+  return {
+    clientId: dbClient.clientId,
+    clientName: dbClient.clientName,
+    redirectUris: dbClient.redirectUris,
+    dbId: dbClient._id,
+  };
 }
 
 async function isActiveUser(ctx: MutationCtx, userId: Id<"users">): Promise<boolean> {
@@ -98,6 +119,8 @@ export const getClient = query({
   args: { clientId: v.string() },
   returns: v.union(v.null(), v.object({ clientName: v.string(), redirectUris: v.array(v.string()) })),
   handler: async (ctx, args) => {
+    const known = getKnownOAuthClient(args.clientId);
+    if (known) return { clientName: known.clientName, redirectUris: known.redirectUris };
     const client = await ctx.db
       .query("oauthClients")
       .withIndex("by_client_id", (q) => q.eq("clientId", args.clientId))
@@ -118,7 +141,7 @@ export const approve = mutation({
   returns: v.object({ code: v.string() }),
   handler: async (ctx, args) => {
     const user = await requireUser(ctx);
-    const client = await findClient(ctx, args.clientId);
+    const client = await resolveClient(ctx, args.clientId);
     if (!client) throw new Error("INVALID_CLIENT");
     if (!matchesRegisteredRedirectUri(client.redirectUris, args.redirectUri)) {
       throw new Error("INVALID_REDIRECT_URI");
@@ -146,7 +169,7 @@ export const approve = mutation({
       actorId: user._id,
       action: "oauth.approve",
       targetTable: "oauthClients",
-      targetId: client._id,
+      targetId: client.dbId ?? client.clientId,
       metadata: { clientId: client.clientId, projectId: args.projectId ?? null },
     });
     return { code };
@@ -201,7 +224,7 @@ export const exchangeCode = mutation({
     if (row.resource != null && row.resource !== args.expectedResource) return null;
     if (args.resource != null && args.resource !== args.expectedResource) return null;
 
-    const client = await findClient(ctx, row.clientId);
+    const client = await resolveClient(ctx, row.clientId);
     if (!client || !(await isActiveUser(ctx, row.userId))) return null;
 
     const issued = await issueTokens(time);
@@ -218,7 +241,9 @@ export const exchangeCode = mutation({
       refreshExpiresAt: issued.refreshExpiresAt,
       createdAt: time,
     });
-    await ctx.db.patch(client._id, { lastUsedAt: time });
+    if (client.dbId) {
+      await ctx.db.patch(client.dbId, { lastUsedAt: time });
+    }
     return {
       accessToken: issued.accessToken,
       refreshToken: issued.refreshToken,

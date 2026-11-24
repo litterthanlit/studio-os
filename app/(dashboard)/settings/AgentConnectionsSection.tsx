@@ -5,6 +5,9 @@ import { useMutation, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import {
+  ANTIGRAVITY_CONFIG_PATH,
+  ANTIGRAVITY_OAUTH_HINT,
+  ANTIGRAVITY_PLUGIN_INSTALL,
   CURSOR_CONNECT_TOKEN_NAME,
   CURSOR_PLUGIN_LOCAL_PATH,
   CURSOR_PLUGIN_RESTART_HINT,
@@ -12,6 +15,8 @@ import {
   GEMINI_EXTENSION_SOURCE_PATH,
   STUDIO_OS_API_TOKEN_ENV,
   buildAntigravityMcpConfig,
+  buildAntigravityOAuthAddCommand,
+  buildAntigravityOAuthMcpConfig,
   buildClaudeCodeMcpConfig,
   buildCodexMcpConfig,
   buildConnectCliCommand,
@@ -110,6 +115,8 @@ export function AgentConnectionsSection() {
   const connectCliCommand = snippetToken ? buildConnectCliCommand(snippetToken, siteOrigin) : "";
   const geminiExtensionLink = buildGeminiExtensionLinkCommand();
   const geminiSnippet = snippetToken ? formatJsonSnippet(buildGeminiCliMcpConfig(mcpUrl, snippetToken)) : "";
+  const antigravityOAuthCommand = buildAntigravityOAuthAddCommand(mcpUrl);
+  const antigravityOAuthSnippet = formatJsonSnippet(buildAntigravityOAuthMcpConfig(mcpUrl));
   const antigravitySnippet = snippetToken
     ? formatJsonSnippet(buildAntigravityMcpConfig(mcpUrl, snippetToken))
     : "";
@@ -173,7 +180,7 @@ export function AgentConnectionsSection() {
     <div className="space-y-5">
       <div>
         <p className="text-[13px] text-text-secondary">
-          Cursor installs from `{CURSOR_PLUGIN_SOURCE_PATH}` with `{STUDIO_OS_API_TOKEN_ENV}`. Prefer Connect Cursor on the canvas for a project-bound token. Claude Code connects from Connect Agent on the canvas by signing in through the browser, with no token. Codex still uses the snippet below.
+          Claude Code and Antigravity connect from Connect Agent on the canvas by signing in through the browser, with no token. Cursor installs from `{CURSOR_PLUGIN_SOURCE_PATH}` with `{STUDIO_OS_API_TOKEN_ENV}` (prefer Connect Cursor on the canvas for a project-bound token). Codex still uses the snippet below.
         </p>
         <FieldHint>
           Tokens are shown once. Bound tokens skip projectId on every tool call. Revoke unused tokens here.
@@ -375,11 +382,26 @@ export function AgentConnectionsSection() {
 
       <div className="space-y-4 border-t border-border pt-5">
         <div>
-          <FieldLabel>Gemini CLI & Antigravity</FieldLabel>
+          <FieldLabel>Antigravity & Gemini CLI</FieldLabel>
           <FieldHint>
-            Link the native Gemini CLI extension from `{GEMINI_EXTENSION_SOURCE_PATH}` and export `{STUDIO_OS_API_TOKEN_ENV}`, or paste the MCP config into `~/.gemini/settings.json` / `~/.gemini/antigravity/mcp_config.json`.
+            Antigravity connects via browser sign-in (no token needed) using `{ANTIGRAVITY_CONFIG_PATH}` or the native plugin. Gemini CLI links `{GEMINI_EXTENSION_SOURCE_PATH}` with `{STUDIO_OS_API_TOKEN_ENV}`.
           </FieldHint>
         </div>
+        <CopyBlock
+          label="Antigravity — one-command setup (no token)"
+          hint={`Adds studio-os to ${ANTIGRAVITY_CONFIG_PATH} without overwriting existing servers. ${ANTIGRAVITY_OAUTH_HINT}`}
+          value={antigravityOAuthCommand}
+        />
+        <CopyBlock
+          label={`Antigravity — ${ANTIGRAVITY_CONFIG_PATH} (no token)`}
+          hint="Paste via Manage MCP Servers → View raw config, then click Authenticate in Customizations → Installed."
+          value={antigravityOAuthSnippet}
+        />
+        <CopyBlock
+          label="Antigravity plugin (adds canvas skills)"
+          hint="Run from a studio-os checkout. Bundles MCP + /studio-canvas, /pull-canvas-changes, and /check-taste."
+          value={ANTIGRAVITY_PLUGIN_INSTALL}
+        />
         <CopyBlock
           label="Link Gemini CLI extension"
           hint={`Run from the studio-os repo root. Links ${GEMINI_EXTENSION_SOURCE_PATH} with GEMINI.md context and remote MCP.`}
@@ -398,14 +420,14 @@ export function AgentConnectionsSection() {
               value={geminiSnippet}
             />
             <CopyBlock
-              label="Antigravity"
-              hint="~/.gemini/antigravity/mcp_config.json — uses serverUrl for remote MCP."
+              label="Antigravity (token fallback)"
+              hint={`${ANTIGRAVITY_CONFIG_PATH} — for headless or CLI-only environments without browser sign-in.`}
               value={antigravitySnippet}
             />
           </>
         ) : (
           <p className="text-[12px] text-text-muted">
-            Generate a token to copy Gemini CLI, Antigravity, and one-command CLI snippets.
+            Generate a token to copy Gemini CLI, headless Antigravity, and one-command CLI snippets.
           </p>
         )}
       </div>

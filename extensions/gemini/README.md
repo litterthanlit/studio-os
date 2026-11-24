@@ -36,26 +36,26 @@ Restart Gemini CLI so it loads `gemini-extension.json` and `GEMINI.md`.
 
 ## Install for Antigravity
 
-Add `studio-os` to `~/.gemini/antigravity/mcp_config.json`:
+Use the native Antigravity plugin in [`extensions/antigravity`](../antigravity/README.md) (browser sign-in, no token to copy), or add `studio-os` to `~/.gemini/config/mcp_config.json`:
 
 ```json
 {
   "mcpServers": {
     "studio-os": {
-      "serverUrl": "https://studio-os.io/api/mcp",
-      "headers": {
-        "Authorization": "Bearer <your sos_live_ token>"
-      }
+      "serverUrl": "https://studio-os.io/api/mcp"
     }
   }
 }
 ```
+
+Then open **Customizations → Installed** in Antigravity App (or `/mcp` in CLI) and click **Authenticate**.
 
 ## Universal one-command installer
 
 You can also configure Gemini CLI, Antigravity, Cursor, Claude Code, and Codex in one step using the repo CLI:
 
 ```bash
+npx tsx packages/connect/src/cli.ts connect --client antigravity --oauth
 npx tsx packages/connect/src/cli.ts connect --token '<your sos_live_ token>' --client gemini,antigravity
 npx tsx packages/connect/src/cli.ts doctor
 ```

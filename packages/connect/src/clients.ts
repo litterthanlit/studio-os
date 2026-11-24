@@ -13,12 +13,14 @@ export const CODEX_TABLE_PATTERN = /^\s*\[\s*mcp_servers\s*\.\s*"?studio-os"?\s*
 
 export type JsonClientId = Exclude<ClientId, "codex">;
 
-export type TokenSource = { mode: "file"; token: string } | { mode: "env" };
+export type TokenSource = { mode: "file"; token: string } | { mode: "env" } | { mode: "oauth" };
+
+export const OAUTH_CAPABLE_CLIENTS: ReadonlySet<ClientId> = new Set(["antigravity", "claude"]);
 
 export function clientPaths(env: ConnectEnv): Record<ClientId, string> {
   return {
     gemini: path.join(env.home, ".gemini", "settings.json"),
-    antigravity: path.join(env.home, ".gemini", "antigravity", "mcp_config.json"),
+    antigravity: path.join(env.home, ".gemini", "config", "mcp_config.json"),
     cursor: path.join(env.home, ".cursor", "mcp.json"),
     claude: path.join(env.home, ".claude.json"),
     codex: path.join(env.home, ".codex", "config.toml"),
@@ -30,7 +32,10 @@ export async function detectClients(env: ConnectEnv): Promise<ClientId[]> {
   if (await pathExists(path.join(env.home, ".gemini"))) {
     found.push("gemini");
   }
-  if (await pathExists(path.join(env.home, ".gemini", "antigravity"))) {
+  if (
+    (await pathExists(path.join(env.home, ".gemini", "config"))) ||
+    (await pathExists(path.join(env.home, ".gemini", "antigravity")))
+  ) {
     found.push("antigravity");
   }
   if (await pathExists(path.join(env.home, ".cursor"))) {
@@ -52,25 +57,27 @@ export async function clientVersion(
   env: ConnectEnv,
   id: ClientId,
 ): Promise<string | null> {
-  const commandByClient: Record<ClientId, string> = {
-    gemini: "gemini",
-    antigravity: "antigravity",
-    cursor: "cursor",
-    claude: "claude",
-    codex: "codex",
+  const candidatesByClient: Record<ClientId, string[]> = {
+    gemini: ["gemini"],
+    antigravity: ["agy", "antigravity"],
+    cursor: ["cursor"],
+    claude: ["claude"],
+    codex: ["codex"],
   };
-  try {
-    const result = await env.run(commandByClient[id], ["--version"]);
-    if (result.code !== 0) return null;
-    const firstLine = result.stdout
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .find((line) => line.length > 0);
-    if (!firstLine) return null;
-    return firstLine.slice(0, 60);
-  } catch {
-    return null;
+  for (const command of candidatesByClient[id]) {
+    try {
+      const result = await env.run(command, ["--version"]);
+      if (result.code !== 0) continue;
+      const firstLine = result.stdout
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .find((line) => line.length > 0);
+      if (firstLine) return firstLine.slice(0, 60);
+    } catch {
+      continue;
+    }
   }
+  return null;
 }
 
 export function urlFieldForJsonClient(
@@ -100,6 +107,11 @@ export function jsonServerEntry(
   }
 
   if (id === "antigravity") {
+    if (source.mode === "oauth") {
+      return {
+        serverUrl: mcpUrl,
+      };
+    }
     const auth =
       source.mode === "file"
         ? `Bearer ${source.token}`
@@ -126,6 +138,12 @@ export function jsonServerEntry(
   }
 
   // claude
+  if (source.mode === "oauth") {
+    return {
+      type: "http",
+      url: mcpUrl,
+    };
+  }
   const auth =
     source.mode === "file"
       ? `Bearer ${source.token}`

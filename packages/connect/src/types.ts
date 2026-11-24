@@ -19,8 +19,9 @@ export const CLIENT_LABELS: Record<ClientId, string> = {
 /**
  * "file": the token is written into the tool's configuration.
  * "env": the configuration refers to the STUDIO_OS_API_TOKEN environment variable.
+ * "oauth": token-free config; the client signs in via browser OAuth (CIMD/DCR).
  */
-export type TokenMode = "file" | "env";
+export type TokenMode = "file" | "env" | "oauth";
 
 export type WriteOutcome = "created" | "updated" | "unchanged";
 

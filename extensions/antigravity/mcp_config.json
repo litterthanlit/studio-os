@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "studio-os": {
+      "serverUrl": "https://studio-os.io/api/mcp",
+      "tools": {
+        "get_selection": { "eager": true },
+        "get_canvas": { "eager": true },
+        "get_design_brief": { "eager": true },
+        "patch_node": { "eager": true }
+      }
+    }
+  }
+}

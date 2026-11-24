@@ -155,6 +155,11 @@ function testPluginIsNotArchitectureSource() {
     claudeReadme.includes("Do not start here") && claudeReadme.includes("SESSION.md"),
     "Claude plugin README must say not to start here and point to SESSION.md"
   );
+  const antigravityReadme = readRepoFile("extensions/antigravity/README.md");
+  assert.ok(
+    antigravityReadme.includes("Do not start here") && antigravityReadme.includes("SESSION.md"),
+    "Antigravity plugin README must say not to start here and point to SESSION.md"
+  );
 
   const skill = readRepoFile("extensions/cursor/skills/studio-canvas/SKILL.md");
   assert.ok(

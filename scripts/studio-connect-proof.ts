@@ -55,6 +55,37 @@ async function startMockServer(): Promise<MockServerControl> {
       control.receivedAuthHeaders.push(auth);
       const token = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
 
+      if (req.method === "GET" && req.url === "/.well-known/oauth-protected-resource") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            resource: `${control.apiUrl}/api/mcp`,
+            authorization_servers: [control.apiUrl],
+            scopes_supported: ["studio-os"],
+          }),
+        );
+        return;
+      }
+
+      if (req.method === "GET" && req.url === "/.well-known/oauth-authorization-server") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            issuer: control.apiUrl,
+            authorization_endpoint: `${control.apiUrl}/oauth/authorize`,
+            token_endpoint: `${control.apiUrl}/api/oauth/token`,
+            registration_endpoint: `${control.apiUrl}/api/oauth/register`,
+            revocation_endpoint: `${control.apiUrl}/api/oauth/revoke`,
+            response_types_supported: ["code"],
+            grant_types_supported: ["authorization_code", "refresh_token"],
+            code_challenge_methods_supported: ["S256"],
+            token_endpoint_auth_methods_supported: ["none"],
+            client_id_metadata_document_supported: true,
+          }),
+        );
+        return;
+      }
+
       if (req.method === "POST" && req.url === "/api/agent/projects") {
         if (token === TOKEN_A || token === TOKEN_B) {
           res.writeHead(200, { "Content-Type": "application/json" });
@@ -201,7 +232,7 @@ function makeSandbox(): {
 }
 
 function seedAllClientDirs(home: string) {
-  fs.mkdirSync(path.join(home, ".gemini", "antigravity"), { recursive: true });
+  fs.mkdirSync(path.join(home, ".gemini", "config"), { recursive: true });
   fs.mkdirSync(path.join(home, ".cursor"), { recursive: true });
   fs.mkdirSync(path.join(home, ".claude"), { recursive: true });
   fs.mkdirSync(path.join(home, ".codex"), { recursive: true });
@@ -232,7 +263,7 @@ async function runTests(mock: MockServerControl) {
       `${JSON.stringify({ theme: "dark", mcpServers: { docs: { httpUrl: "https://docs.example/mcp" } } }, null, 2)}\n`,
     );
     fs.writeFileSync(
-      path.join(home, ".gemini", "antigravity", "mcp_config.json"),
+      path.join(home, ".gemini", "config", "mcp_config.json"),
       `${JSON.stringify({ mcpServers: { github: { serverUrl: "https://gh.example/mcp" } } }, null, 2)}\n`,
     );
     fs.writeFileSync(
@@ -276,7 +307,7 @@ async function runTests(mock: MockServerControl) {
 
     // Verify Antigravity schema + preservation
     const agJson = JSON.parse(
-      fs.readFileSync(path.join(home, ".gemini", "antigravity", "mcp_config.json"), "utf8"),
+      fs.readFileSync(path.join(home, ".gemini", "config", "mcp_config.json"), "utf8"),
     );
     assert.equal(agJson.mcpServers.github.serverUrl, "https://gh.example/mcp");
     assert.equal(agJson.mcpServers["studio-os"].serverUrl, expectedMcpUrl);
@@ -395,7 +426,7 @@ async function runTests(mock: MockServerControl) {
     assert.equal(fs.existsSync(stateFile), false);
 
     const agAfter = JSON.parse(
-      fs.readFileSync(path.join(home, ".gemini", "antigravity", "mcp_config.json"), "utf8"),
+      fs.readFileSync(path.join(home, ".gemini", "config", "mcp_config.json"), "utf8"),
     );
     assert.equal(agAfter.mcpServers["studio-os"], undefined);
     assert.equal(agAfter.mcpServers.github.serverUrl, "https://gh.example/mcp");
@@ -661,9 +692,11 @@ async function runTests(mock: MockServerControl) {
         repo: false,
         homeDir: "/tmp/h",
         tokenInEnv: false,
+        oauth: false,
         skipVerify: true,
       },
     );
+    assert.equal(parseArgs(["connect", "--client", "antigravity", "--oauth"]).oauth, true);
 
     assert.throws(
       () => parseArgs(["connect", TOKEN_A]),
@@ -700,13 +733,56 @@ async function runTests(mock: MockServerControl) {
       assert.equal(line.includes(TOKEN_UNKNOWN), false);
     }
   }
+
+  // 11. Browser OAuth mode (--oauth) for Antigravity + Claude: no token, preserves servers, passes doctor, works inside git repo
+  {
+    const { home, env } = makeSandbox();
+    fs.mkdirSync(path.join(home, ".git"), { recursive: true });
+    fs.mkdirSync(path.join(home, ".gemini", "antigravity"), { recursive: true }); // legacy folder still triggers detection
+    fs.mkdirSync(path.join(home, ".claude"), { recursive: true });
+
+    const oauthRes = await connect(env, {
+      apiUrl: mock.apiUrl,
+      oauth: true,
+    });
+    assert.equal(oauthRes.ok, true, `oauth connect failed: ${JSON.stringify(oauthRes)}`);
+    assert.deepEqual(
+      oauthRes.written.map((c) => c.id),
+      ["antigravity", "claude"],
+    );
+
+    const agConfigPath = path.join(home, ".gemini", "config", "mcp_config.json");
+    const agJson = JSON.parse(fs.readFileSync(agConfigPath, "utf8"));
+    assert.deepEqual(agJson.mcpServers["studio-os"], {
+      serverUrl: `${mock.apiUrl}/api/mcp`,
+    });
+    assert.equal("headers" in agJson.mcpServers["studio-os"], false);
+
+    const claudeJson = JSON.parse(fs.readFileSync(path.join(home, ".claude.json"), "utf8"));
+    assert.deepEqual(claudeJson.mcpServers["studio-os"], {
+      type: "http",
+      url: `${mock.apiUrl}/api/mcp`,
+    });
+    assert.equal("headers" in claudeJson.mcpServers["studio-os"], false);
+
+    const docOAuth = await doctor(env);
+    assert.equal(docOAuth.ok, true, `oauth doctor failed: ${JSON.stringify(docOAuth)}`);
+    assert.equal(
+      docOAuth.checks.find((c) => c.name === "OAuth discovery")?.detail,
+      "OAuth + Antigravity CIMD ready",
+    );
+
+    const removed = await uninstall(env);
+    assert.equal(removed.ok, true);
+    assert.equal(removed.removed.length, 2);
+  }
 }
 
 async function main() {
   const mock = await startMockServer();
   try {
     await runTests(mock);
-    console.log("[proof:studio-connect] ok (10/10 groups passed)");
+    console.log("[proof:studio-connect] ok (11/11 groups passed)");
   } finally {
     await mock.close();
     for (const dir of tempRoots) {

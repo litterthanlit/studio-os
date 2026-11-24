@@ -11,6 +11,7 @@ export type ParsedArgs = {
   repo: boolean;
   homeDir?: string;
   tokenInEnv: boolean;
+  oauth: boolean;
   skipVerify: boolean;
 };
 
@@ -34,6 +35,7 @@ const VALUE_FLAGS = new Set<string>([
 const BOOLEAN_FLAGS = new Set<string>([
   "--repo",
   "--token-in-env",
+  "--oauth",
   "--skip-verify",
   "--help",
   "-h",
@@ -52,6 +54,7 @@ export function parseArgs(argv: string[]): ParsedArgs {
   let repo = false;
   let homeDir: string | undefined;
   let tokenInEnv = false;
+  let oauth = false;
   let skipVerify = false;
   let helpRequested = false;
 
@@ -69,6 +72,7 @@ export function parseArgs(argv: string[]): ParsedArgs {
         if (arg === "--help" || arg === "-h") helpRequested = true;
         else if (arg === "--repo") repo = true;
         else if (arg === "--token-in-env") tokenInEnv = true;
+        else if (arg === "--oauth") oauth = true;
         else if (arg === "--skip-verify") skipVerify = true;
         continue;
       }
@@ -118,6 +122,7 @@ export function parseArgs(argv: string[]): ParsedArgs {
       repo,
       homeDir,
       tokenInEnv,
+      oauth,
       skipVerify,
     };
   }
@@ -131,6 +136,7 @@ export function parseArgs(argv: string[]): ParsedArgs {
     repo,
     homeDir,
     tokenInEnv,
+    oauth,
     skipVerify,
   };
 }

@@ -220,3 +220,48 @@ export async function verifyServer(
   }
   return { ok: true, projects: tokenCheck.projects, tools };
 }
+
+export type OAuthDiscoveryResult =
+  | { ok: true; cimdSupported: boolean }
+  | { ok: false; detail: string };
+
+export async function checkOAuthDiscovery(
+  env: ConnectEnv,
+  apiUrl: string,
+): Promise<OAuthDiscoveryResult> {
+  try {
+    const resourceRes = await env.fetch(`${apiUrl}/.well-known/oauth-protected-resource`, {
+      method: "GET",
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+    if (!resourceRes.ok) {
+      return { ok: false, detail: `OAuth protected resource metadata returned HTTP ${resourceRes.status}` };
+    }
+    const resourceData = (await resourceRes.json().catch(() => null)) as { resource?: unknown } | null;
+    if (resourceData?.resource !== mcpUrlFor(apiUrl)) {
+      return { ok: false, detail: "OAuth protected resource metadata does not match /api/mcp" };
+    }
+
+    const authRes = await env.fetch(`${apiUrl}/.well-known/oauth-authorization-server`, {
+      method: "GET",
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+    if (!authRes.ok) {
+      return { ok: false, detail: `OAuth authorization server metadata returned HTTP ${authRes.status}` };
+    }
+    const authData = (await authRes.json().catch(() => null)) as {
+      authorization_endpoint?: unknown;
+      token_endpoint?: unknown;
+      client_id_metadata_document_supported?: unknown;
+    } | null;
+    if (typeof authData?.authorization_endpoint !== "string" || typeof authData?.token_endpoint !== "string") {
+      return { ok: false, detail: "OAuth authorization server metadata is incomplete" };
+    }
+    return { ok: true, cimdSupported: authData.client_id_metadata_document_supported === true };
+  } catch (err) {
+    return {
+      ok: false,
+      detail: err instanceof Error ? err.message : "Could not reach OAuth discovery endpoints",
+    };
+  }
+}

@@ -34,7 +34,7 @@ async function authorizeProject(
   args: { serviceSecret?: string; actingUserId?: Id<"users"> },
 ): Promise<Doc<"projects">> {
   if (args.serviceSecret) {
-    assertServiceSecret(args.serviceSecret);
+    assertServiceSecret(args.serviceSecret, { userlessAgent: !args.actingUserId });
     const project = await ctx.db.get(projectId);
     if (!project || project.status === "deleted") throw new Error("PROJECT_NOT_FOUND");
     if (args.actingUserId && project.ownerId !== args.actingUserId) throw new Error("PROJECT_FORBIDDEN");

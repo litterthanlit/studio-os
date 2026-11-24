@@ -219,6 +219,10 @@ const snapshot = queryTrio({}, async (ctx, access) => {
       .withIndex("by_project_status", (q: any) => q.eq("projectId", projectId).eq("status", "accepted"))
       .collect(),
   ]);
+  const visibleAccepted =
+    access.callerIsProjectOwner !== true
+      ? accepted.filter((row: any) => row.scope?.level !== "user")
+      : accepted;
   return {
     projectId,
     tasteLayers: tasteLayers.map((row: any) => ({
@@ -238,7 +242,7 @@ const snapshot = queryTrio({}, async (ctx, access) => {
       updatedAt: row.updatedAt,
     })),
     brief: publicBrief(brief),
-    preferences: accepted.map(publicPreference),
+    preferences: visibleAccepted.map(publicPreference),
   };
 });
 export const getSnapshot = snapshot.owner;

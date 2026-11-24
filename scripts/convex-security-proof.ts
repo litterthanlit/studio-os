@@ -62,6 +62,7 @@ async function proof1ServiceSecretAndAgentGate() {
   const dm = await import("../convex/designMemory");
   const ds = await import("../convex/designState");
   const cp = await import("../convex/canvasPresence");
+  const gr = await import("../convex/generationRuns");
   const waitlist = await import("../convex/waitlist");
 
   // constantTimeEqual edge cases
@@ -93,6 +94,13 @@ async function proof1ServiceSecretAndAgentGate() {
   assert.ok(await db.run(dm.getSnapshotForAgent, { projectId: alice.projectId, serviceSecret: SECRET }));
   await db.run(ds.getForAgent, { projectId: alice.projectId, serviceSecret: SECRET });
   assert.ok(await db.run(cp.getForAgent, { projectId: alice.projectId, serviceSecret: SECRET }));
+  const seededRunId = await db.run(gr.create, {
+    projectId: alice.projectId,
+    kind: "screen",
+    input: { prompt: "Seed run" },
+    stepKeys: ["generate"],
+    serviceSecret: SECRET,
+  });
 
   process.env.ALLOW_SERVICE_AGENT_ACCESS = "false";
   try {
@@ -133,7 +141,30 @@ async function proof1ServiceSecretAndAgentGate() {
       /FORBIDDEN/,
     );
 
-    // User-scoped *ForUserAgent and non-agent service routes remain allowed
+    // generationRuns.{create, get, update, claimContinuation} reject userless serviceSecret under ALLOW_SERVICE_AGENT_ACCESS="false"
+    assert.match(
+      await db.fails(gr.create, {
+        projectId: alice.projectId,
+        kind: "screen",
+        input: { prompt: "Blocked userless" },
+        serviceSecret: SECRET,
+      }),
+      /FORBIDDEN/,
+    );
+    assert.match(
+      await db.fails(gr.get, { runId: seededRunId, serviceSecret: SECRET }),
+      /FORBIDDEN/,
+    );
+    assert.match(
+      await db.fails(gr.update, { runId: seededRunId, status: "running", serviceSecret: SECRET }),
+      /FORBIDDEN/,
+    );
+    assert.match(
+      await db.fails(gr.claimContinuation, { runId: seededRunId, token: "tok-1", serviceSecret: SECRET }),
+      /FORBIDDEN/,
+    );
+
+    // User-scoped *ForUserAgent, generationRuns with actingUserId, and non-agent service routes remain allowed
     assert.ok(
       await db.run(projects.loadCanvasForUserAgent, {
         projectId: alice.projectId,
@@ -160,6 +191,37 @@ async function proof1ServiceSecretAndAgentGate() {
         serviceSecret: SECRET,
       }),
     );
+    const actingRunId = await db.run(gr.create, {
+      projectId: alice.projectId,
+      kind: "screen",
+      input: { prompt: "Allowed actingUserId" },
+      stepKeys: ["generate"],
+      serviceSecret: SECRET,
+      actingUserId: alice.userId,
+    });
+    await db.run(gr.update, {
+      runId: actingRunId,
+      status: "running",
+      stepKey: "generate",
+      stepStatus: "running",
+      checkpoint: { token: "cont-tok-1" },
+      serviceSecret: SECRET,
+      actingUserId: alice.userId,
+    });
+    const actingRun = await db.run(gr.get, {
+      runId: actingRunId,
+      serviceSecret: SECRET,
+      actingUserId: alice.userId,
+    });
+    assert.equal(actingRun?.runId, actingRunId);
+    const claimed = await db.run(gr.claimContinuation, {
+      runId: actingRunId,
+      token: "cont-tok-1",
+      serviceSecret: SECRET,
+      actingUserId: alice.userId,
+    });
+    assert.equal(claimed, true);
+
     const wl = await db.run(waitlist.add, {
       serviceSecret: SECRET,
       email: "user@example.com",
@@ -418,13 +480,17 @@ async function proof3DesignMemoryIsolation() {
     status: "accepted",
   });
 
-  // Owner Alice sees all 4 preferences with includeOwnerEvidence: true and can read privHash analysis
+  // Owner Alice sees all 4 preferences with includeOwnerEvidence: true, sees both shared-project
+  // accepted preferences in getSnapshot (including user-scoped), and can read privHash analysis
   const alicePrefs = await db.run(dm.listPreferences, {
     projectId: aliceSharedProj,
     includeUserScope: true,
     includeOwnerEvidence: true,
   });
   assert.equal(alicePrefs.length, 4);
+  const aliceSnap = await db.run(dm.getSnapshot, { projectId: aliceSharedProj });
+  assert.equal(aliceSnap.preferences.length, 2, "owner getSnapshot includes both project- and user-scoped preferences");
+  assert.ok(aliceSnap.preferences.some((p: any) => p.scope?.level === "user"));
   const alicePrivAnalysis = await db.run(dm.getReferenceAnalysis, {
     projectId: aliceSharedProj,
     assetHash: privHash,
@@ -446,6 +512,49 @@ async function proof3DesignMemoryIsolation() {
     assert.equal(bobPrefs[0].dimension, "radius");
     assert.ok(!bobPrefs.some((p: any) => p.scope?.level === "user"), "never leak user-scoped preferences");
     assert.ok(!bobPrefs.some((p: any) => p.projectId !== aliceSharedProj), "never leak cross-project preferences");
+
+    const bobSnap = await db.run(dm.getSnapshot, { projectId: aliceSharedProj });
+    assert.equal(bobSnap.preferences.length, 1, `non-owner getSnapshot on ${visibility} project must exclude user-scoped preferences`);
+    assert.equal(bobSnap.preferences[0].dimension, "radius");
+    assert.ok(!bobSnap.preferences.some((p: any) => p.scope?.level === "user"), "getSnapshot never leaks user-scoped preferences");
+
+    // Non-owner write mutations fail with PROJECT_FORBIDDEN even when project is shared/published
+    assert.match(
+      await db.fails(dm.saveBrief, { projectId: aliceSharedProj, brief: { summary: "Bob tamper" } }),
+      /PROJECT_FORBIDDEN/,
+    );
+    assert.match(
+      await db.fails(dm.proposePreference, {
+        projectId: aliceSharedProj,
+        dimension: "gap",
+        rule: "Bob tamper",
+        value: 8,
+        scope: { level: "project" },
+        eventIds: ["tamper"],
+        confidence: 0.9,
+        origin: "human-edit",
+      }),
+      /PROJECT_FORBIDDEN/,
+    );
+    assert.match(
+      await db.fails(dm.setPreferenceStatus, {
+        projectId: aliceSharedProj,
+        preferenceId: sharedProjPref.preferenceId,
+        status: "rejected",
+      }),
+      /PROJECT_FORBIDDEN/,
+    );
+    assert.match(
+      await db.fails(dm.saveReferenceAnalysis, {
+        projectId: aliceSharedProj,
+        assetHash: sharedHash,
+        analyzerVersion: "v1",
+        measured: {},
+        perceived: { mood: "tampered" },
+        confidence: 0.5,
+      }),
+      /PROJECT_FORBIDDEN/,
+    );
 
     const leakedAnalysis = await db.run(dm.getReferenceAnalysis, {
       projectId: aliceSharedProj,
@@ -600,7 +709,58 @@ async function proof5AsyncSnapshotPruning() {
     false,
   );
 
-  // Legacy document fallback (snapshotRevisions omitted, 27 snapshots -> bounded 5-row delete per tick)
+  // Untracked snapshot inserted via ensureCanvasSnapshotForAgent below the keep watermark IS swept
+  // once newer snapshots advance maxEvicted past its revision.
+  {
+    const dbWatermark = new FakeConvex();
+    const carol = seedOwner(dbWatermark, "carol");
+    dbWatermark.as(carol.userId);
+    for (let rev = 1; rev <= 5; rev++) {
+      await dbWatermark.run(projects.saveCanvas, {
+        projectId: carol.projectId,
+        ...wireState(`u-${rev}`),
+        expectedRevision: rev === 1 ? undefined : rev - 1,
+      });
+    }
+    const ensured = await dbWatermark.run(projects.ensureCanvasSnapshotForAgent, {
+      projectId: carol.projectId,
+      revision: 5,
+      serviceSecret: SECRET,
+    });
+    assert.deepEqual(ensured, { revision: 5, created: true });
+    assert.deepEqual(
+      dbWatermark.rows("canvasSnapshots").map((s) => s.revision).sort((a, b) => a - b),
+      [1, 5],
+      "rev 5 is an untracked snapshot alongside tracked rev 1",
+    );
+
+    // Advance 21 agent snapshots (revisions 6..26): rev 25 evicts 1, rev 26 evicts 6 (maxEvicted = 6 >= 5).
+    for (let rev = 6; rev <= 26; rev++) {
+      await dbWatermark.run(projects.saveCanvasForAgent, {
+        projectId: carol.projectId,
+        ...wireState(`a-${rev}`),
+        expectedRevision: rev - 1,
+        serviceSecret: SECRET,
+      });
+    }
+    const remainingRevs = dbWatermark
+      .rows("canvasSnapshots")
+      .map((s) => s.revision)
+      .sort((a, b) => a - b);
+    assert.equal(
+      remainingRevs.includes(5),
+      false,
+      "untracked snapshot at rev 5 below keep watermark is swept once maxEvicted reaches 6",
+    );
+    assert.deepEqual(
+      remainingRevs,
+      Array.from({ length: 20 }, (_, i) => i + 7),
+      "exact 20 newest snapshots (7..26) remain",
+    );
+  }
+
+  // Legacy / full-scan fallback (snapshotRevisions omitted, 27 snapshots):
+  // Every single pruneCanvasSnapshots tick reads <= 8 (and <= 10) canvasSnapshots rows!
   const dbLegacy = new FakeConvex();
   dbLegacy.autoFlushScheduled = false;
   const bob = seedOwner(dbLegacy, "bob");
@@ -627,17 +787,71 @@ async function proof5AsyncSnapshotPruning() {
       createdAt: dbLegacy.now(),
     });
   }
+
+  const snapshotReadsPerTick: number[] = [];
+  const origLegacyCtx = dbLegacy.ctx.bind(dbLegacy);
+  dbLegacy.ctx = () => {
+    const tickIdx = snapshotReadsPerTick.length;
+    snapshotReadsPerTick.push(0);
+    const c = origLegacyCtx();
+    const origQuery = c.db.query;
+    c.db.query = (table: string) => {
+      const qb = origQuery(table);
+      if (table !== "canvasSnapshots") return qb;
+      const wrapBuilder = (b: any): any => ({
+        ...b,
+        withIndex: (...args: any[]) => wrapBuilder(b.withIndex(...args)),
+        filter: (...args: any[]) => wrapBuilder(b.filter(...args)),
+        order: (...args: any[]) => wrapBuilder(b.order(...args)),
+        take: async (n: number) => {
+          const rows = await b.take(n);
+          snapshotReadsPerTick[tickIdx]! += rows.length;
+          return rows;
+        },
+        collect: async () => {
+          const rows = await b.collect();
+          snapshotReadsPerTick[tickIdx]! += rows.length;
+          return rows;
+        },
+        first: async () => {
+          const row = await b.first();
+          if (row) snapshotReadsPerTick[tickIdx]! += 1;
+          return row;
+        },
+        unique: async () => {
+          const row = await b.unique();
+          if (row) snapshotReadsPerTick[tickIdx]! += 1;
+          return row;
+        },
+      });
+      return wrapBuilder(qb);
+    };
+    return c;
+  };
+
   await dbLegacy.run(projects.pruneCanvasSnapshots, { canvasDocumentId: legacyDocId });
-  assert.equal(dbLegacy.rows("canvasSnapshots").length, 22, "first legacy batch deletes bounded 5 oldest rows");
-  assert.equal(dbLegacy.scheduled.length, 1, "schedules continuation batch when >= 5 deleted");
+  assert.equal(dbLegacy.scheduled.length, 1, "first scan batch schedules continuation");
+  assert.ok(
+    snapshotReadsPerTick[0]! <= 8,
+    `first tick must read <= 8 snapshots, read ${snapshotReadsPerTick[0]}`,
+  );
 
   await dbLegacy.flushScheduled(0);
-  assert.equal(dbLegacy.rows("canvasSnapshots").length, 20, "continuation finishes pruning to 20 newest");
+  assert.ok(snapshotReadsPerTick.length >= 4, "walks across scheduled scan + delete continuations");
+  for (const [idx, count] of snapshotReadsPerTick.entries()) {
+    assert.ok(count <= 10, `pruneCanvasSnapshots tick ${idx + 1} read ${count} snapshots (cap is 10)`);
+  }
+  assert.equal(dbLegacy.rows("canvasSnapshots").length, 20, "continuations finish pruning to 20 newest");
   assert.deepEqual(
     dbLegacy.rows("canvasSnapshots").map((s) => s.revision).sort((a, b) => a - b),
     Array.from({ length: 20 }, (_, i) => i + 8),
   );
-  console.log("[proof:convex-security] 5. O(1)-read snapshotRevisions + async pruneCanvasSnapshots + legacy fallback verified");
+  assert.deepEqual(
+    dbLegacy.rows("canvasDocuments")[0]!.snapshotRevisions,
+    Array.from({ length: 20 }, (_, i) => i + 8),
+    "legacy document backfills snapshotRevisions once scan reaches 20",
+  );
+  console.log("[proof:convex-security] 5. O(1)-read snapshotRevisions, <=10-read scan ticks, and untracked watermark sweep verified");
 }
 
 async function proof6MaintenanceCronsAndBoundedQueries() {
@@ -772,10 +986,95 @@ async function proof6MaintenanceCronsAndBoundedQueries() {
   }
   const bulkRes = await db.run(maintenance.purgeExpiredOAuthAndPresence, {});
   assert.equal(bulkRes.deletedCodes, 200);
+  // Drain remaining 30 codes
+  await db.run(maintenance.purgeExpiredOAuthAndPresence, {});
 
-  // Rate limit bucket purge across active namespaces ("api", "mcp", "oauth", "agent", "publish", "waitlist")
-  const coreNamespaces = ["api", "mcp", "oauth", "agent", "publish", "waitlist"];
-  for (const ns of coreNamespaces) {
+  // Shared 200-delete budget across expiredGrants + oauthSpentRefreshTokens:
+  // 5 expired grants * 60 spent refresh tokens (2 days old, so step 3 orphan sweep does not touch them) = 305 rows.
+  const heavyGrantIds: string[] = [];
+  for (let g = 0; g < 5; g++) {
+    const gId = db.insertRaw("oauthGrants", {
+      userId: alice.userId,
+      clientId: "c1",
+      clientName: "Heavy",
+      accessTokenHash: `heavy-ah-${g}`,
+      accessExpiresAt: time - 2 * DAY,
+      refreshTokenHash: `heavy-rh-${g}`,
+      refreshExpiresAt: time - DAY - 5_000,
+      createdAt: time - 5 * DAY,
+    });
+    heavyGrantIds.push(gId);
+    for (let s = 0; s < 60; s++) {
+      db.insertRaw("oauthSpentRefreshTokens", {
+        tokenHash: `heavy-spent-${g}-${s}`,
+        grantId: gId,
+        spentAt: time - 2 * DAY,
+      });
+    }
+  }
+  const budgetTick1 = await db.run(maintenance.purgeExpiredOAuthAndPresence, {});
+  assert.equal(
+    budgetTick1.deletedGrants + budgetTick1.deletedSpentTokens,
+    200,
+    "shared delete budget caps expiredGrants + spentRefreshTokens at 200 per tick",
+  );
+  // Every deleted grant must have 0 remaining spent tokens (never delete a partially cleaned grant).
+  for (const gId of heavyGrantIds) {
+    if (!db.table("oauthGrants").has(gId)) {
+      const leftover = db.rows("oauthSpentRefreshTokens").filter((r) => r.grantId === gId);
+      assert.equal(leftover.length, 0, "deleted grant must have all spent refresh tokens deleted first");
+    }
+  }
+  const budgetTick2 = await db.run(maintenance.purgeExpiredOAuthAndPresence, {});
+  assert.equal(budgetTick1.deletedGrants + budgetTick2.deletedGrants, 5, "second tick finishes cleaning remaining heavy grants");
+
+  // Starvation-free oauthClients cleanup via by_last_used_created_at:
+  // 205 active old clients (lastUsedAt set) + 5 unused old clients (lastUsedAt undefined).
+  const activeOldClientIds: string[] = [];
+  for (let i = 0; i < 205; i++) {
+    activeOldClientIds.push(
+      db.insertRaw("oauthClients", {
+        clientId: `active-old-${i}`,
+        clientName: "Active Old",
+        redirectUris: ["http://localhost/cb"],
+        createdAt: time - 90 * DAY,
+        lastUsedAt: time - 2 * DAY,
+      }),
+    );
+  }
+  const targetUnusedClientIds: string[] = [];
+  for (let i = 0; i < 5; i++) {
+    targetUnusedClientIds.push(
+      db.insertRaw("oauthClients", {
+        clientId: `unused-starve-test-${i}`,
+        clientName: "Unused Old",
+        redirectUris: ["http://localhost/cb"],
+        createdAt: time - 45 * DAY,
+      }),
+    );
+  }
+  const clientPurgeRes = await db.run(maintenance.purgeExpiredOAuthAndPresence, {});
+  assert.equal(clientPurgeRes.deletedClients, 5, "all 5 unused old clients are purged despite 205 older active clients");
+  for (const id of targetUnusedClientIds) {
+    assert.equal(db.table("oauthClients").has(id), false);
+  }
+  for (const id of activeOldClientIds) {
+    assert.equal(db.table("oauthClients").has(id), true);
+  }
+
+  // Rate limit bucket purge via by_window_end across ALL namespaces (including admin/ad-hoc namespaces)
+  const allNamespaces = [
+    "api",
+    "mcp",
+    "oauth",
+    "agent",
+    "publish",
+    "waitlist",
+    "admin-pinterest-import",
+    "engine-runs-post",
+    "render-probe",
+  ];
+  for (const ns of allNamespaces) {
     db.insertRaw("rateLimitBuckets", {
       bucketKey: `${ns}:old`,
       namespace: ns,
@@ -796,8 +1095,8 @@ async function proof6MaintenanceCronsAndBoundedQueries() {
     });
   }
   const bucketRes = await db.run(maintenance.purgeExpiredRateLimitBuckets, {});
-  assert.equal(bucketRes.deletedBuckets, coreNamespaces.length);
-  assert.equal(db.rows("rateLimitBuckets").length, coreNamespaces.length);
+  assert.equal(bucketRes.deletedBuckets, allNamespaces.length);
+  assert.equal(db.rows("rateLimitBuckets").length, allNamespaces.length);
   assert.ok(db.rows("rateLimitBuckets").every((b) => b.bucketKey.endsWith(":fresh")));
 
   // Waitlist count works & static query bounds check
@@ -807,13 +1106,15 @@ async function proof6MaintenanceCronsAndBoundedQueries() {
   const cronsSrc = readSource("convex/crons.ts");
   assert.match(cronsSrc, /hours:\s*1[\s\S]*purgeExpiredOAuthAndPresence/);
   assert.match(cronsSrc, /hours:\s*6[\s\S]*purgeExpiredRateLimitBuckets/);
+  assert.match(readSource("convex/maintenance.ts"), /withIndex\("by_last_used_created_at"/);
+  assert.match(readSource("convex/maintenance.ts"), /withIndex\("by_window_end"/);
   assert.match(readSource("convex/waitlist.ts"), /\.take\(10_000\)/);
   assert.doesNotMatch(readSource("convex/waitlist.ts"), /\.collect\(\)/);
   assert.match(readSource("convex/oauth.ts"), /\.take\(500\)/);
   assert.match(readSource("convex/oauth.ts"), /\.take\(200\)/);
   assert.doesNotMatch(readSource("convex/oauth.ts"), /\.collect\(\)/);
   assert.doesNotMatch(readSource("convex/agentTokens.ts"), /\.collect\(\)/);
-  console.log("[proof:convex-security] 6. maintenance crons & bounded queries verified");
+  console.log("[proof:convex-security] 6. maintenance crons, shared grant delete budget, & starvation-free indexes verified");
 }
 
 async function main() {

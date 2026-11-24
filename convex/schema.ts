@@ -511,7 +511,8 @@ export default defineSchema({
   })
     .index("by_bucket_key", ["bucketKey"])
     .index("by_namespace_subject", ["namespace", "subjectKey"])
-    .index("by_namespace_window", ["namespace", "windowEnd"]),
+    .index("by_namespace_window", ["namespace", "windowEnd"])
+    .index("by_window_end", ["windowEnd"]),
 
   auditLogs: defineTable({
     actorId: v.optional(v.id("users")),
@@ -565,7 +566,8 @@ export default defineSchema({
     lastUsedAt: v.optional(timestamp),
   })
     .index("by_client_id", ["clientId"])
-    .index("by_created_at", ["createdAt"]),
+    .index("by_created_at", ["createdAt"])
+    .index("by_last_used_created_at", ["lastUsedAt", "createdAt"]),
 
   oauthCodes: defineTable({
     codeHash: v.string(),

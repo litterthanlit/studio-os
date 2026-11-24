@@ -3,54 +3,6 @@ import { now } from "./authHelpers";
 
 export const PURGE_BATCH_LIMIT = 200;
 
-export const ACTIVE_RATE_LIMIT_NAMESPACES = [
-  "api",
-  "mcp",
-  "oauth",
-  "agent",
-  "publish",
-  "waitlist",
-  "agent-canvas",
-  "agent-check-taste",
-  "agent-critique-day",
-  "agent-critique-day-global",
-  "agent-critique-design",
-  "agent-design-brief",
-  "agent-design-contract",
-  "agent-generate-screen",
-  "agent-generate-screen-set",
-  "agent-generation-day",
-  "agent-generation-day-global",
-  "agent-import-html",
-  "agent-presence",
-  "agent-projects",
-  "agent-references",
-  "agent-render",
-  "agent-request-design",
-  "agent-review-implementation",
-  "agent-runs",
-  "agent-screen-design",
-  "agent-submit-design",
-  "agent-visual-review",
-  "ai-embed",
-  "ai-tag",
-  "arena",
-  "arena-channel",
-  "benchmark-judge",
-  "benchmark-raw",
-  "benchmark-score",
-  "canvas-analyze",
-  "canvas-compose",
-  "canvas-generate",
-  "canvas-generate-system",
-  "engine-runs",
-  "lummi",
-  "render-probe-judge",
-  "search",
-  "taste-composition",
-  "taste-extract",
-] as const;
-
 export const purgeExpiredOAuthAndPresence = internalMutation({
   args: {},
   handler: async (ctx) => {
@@ -65,25 +17,31 @@ export const purgeExpiredOAuthAndPresence = internalMutation({
       await ctx.db.delete(row._id);
     }
 
-    // 2. Expired oauthGrants (refreshExpiresAt < now - 24h) + their spent refresh tokens
+    // 2. Expired oauthGrants (refreshExpiresAt < now - 24h) + their spent refresh tokens.
+    // Shared delete/read budget prevents nested loops from exceeding PURGE_BATCH_LIMIT deletes per tick.
     const expiredGrants = await ctx.db
       .query("oauthGrants")
       .withIndex("by_refresh_expires_at", (q) => q.lt("refreshExpiresAt", time - 86_400_000))
       .take(PURGE_BATCH_LIMIT);
+    let remaining = PURGE_BATCH_LIMIT;
     let deletedGrants = 0;
     let deletedGrantSpentTokens = 0;
     for (const grant of expiredGrants) {
+      if (remaining <= 0) break;
+      const takeLimit = remaining;
       const spentRows = await ctx.db
         .query("oauthSpentRefreshTokens")
         .withIndex("by_grant", (q) => q.eq("grantId", grant._id))
-        .take(PURGE_BATCH_LIMIT);
+        .take(takeLimit);
       for (const spent of spentRows) {
         await ctx.db.delete(spent._id);
         deletedGrantSpentTokens++;
+        remaining--;
       }
-      if (spentRows.length < PURGE_BATCH_LIMIT) {
+      if (spentRows.length < takeLimit && remaining > 0) {
         await ctx.db.delete(grant._id);
         deletedGrants++;
+        remaining--;
       }
     }
 
@@ -96,17 +54,15 @@ export const purgeExpiredOAuthAndPresence = internalMutation({
       await ctx.db.delete(row._id);
     }
 
-    // 4. Unused oauthClients (lastUsedAt == null && createdAt < now - 30d)
-    const oldClients = await ctx.db
+    // 4. Unused oauthClients (lastUsedAt === undefined && createdAt < now - 30d)
+    const unusedClients = await ctx.db
       .query("oauthClients")
-      .withIndex("by_created_at", (q) => q.lt("createdAt", time - 30 * 86_400_000))
+      .withIndex("by_last_used_created_at", (q) =>
+        q.eq("lastUsedAt", undefined).lt("createdAt", time - 30 * 86_400_000),
+      )
       .take(PURGE_BATCH_LIMIT);
-    let deletedClients = 0;
-    for (const client of oldClients) {
-      if (client.lastUsedAt == null) {
-        await ctx.db.delete(client._id);
-        deletedClients++;
-      }
+    for (const client of unusedClients) {
+      await ctx.db.delete(client._id);
     }
 
     // 5. Expired canvasPresence (expiresAt < now - 10m)
@@ -122,7 +78,7 @@ export const purgeExpiredOAuthAndPresence = internalMutation({
       deletedCodes: expiredCodes.length,
       deletedGrants,
       deletedSpentTokens: deletedGrantSpentTokens + orphanSpent.length,
-      deletedClients,
+      deletedClients: unusedClients.length,
       deletedPresence: expiredPresence.length,
     };
   },
@@ -132,24 +88,14 @@ export const purgeExpiredRateLimitBuckets = internalMutation({
   args: {},
   handler: async (ctx) => {
     const time = now();
-    const cutoff = time - 86_400_000;
-    let deletedBuckets = 0;
-
-    for (const namespace of ACTIVE_RATE_LIMIT_NAMESPACES) {
-      const remaining = PURGE_BATCH_LIMIT - deletedBuckets;
-      if (remaining <= 0) break;
-      const expired = await ctx.db
-        .query("rateLimitBuckets")
-        .withIndex("by_namespace_window", (q) =>
-          q.eq("namespace", namespace).lt("windowEnd", cutoff),
-        )
-        .take(remaining);
-      for (const bucket of expired) {
-        await ctx.db.delete(bucket._id);
-        deletedBuckets++;
-      }
+    const expired = await ctx.db
+      .query("rateLimitBuckets")
+      .withIndex("by_window_end", (q) => q.lt("windowEnd", time - 86_400_000))
+      .take(PURGE_BATCH_LIMIT);
+    for (const bucket of expired) {
+      await ctx.db.delete(bucket._id);
     }
 
-    return { deletedBuckets };
+    return { deletedBuckets: expired.length };
   },
 });

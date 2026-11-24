@@ -406,79 +406,112 @@ async function ensureCanvasSnapshotForProject(
   return { revision: doc.revision, created: true };
 }
 
+const SNAPSHOT_SCAN_BATCH = 8;
+
 export const pruneCanvasSnapshots = internalMutation({
   args: {
     canvasDocumentId: v.id("canvasDocuments"),
     evictedRevisions: v.optional(v.array(v.number())),
+    beforeRevision: v.optional(v.number()),
+    seenCount: v.optional(v.number()),
+    minKeepRevision: v.optional(v.number()),
+    collectedRevisions: v.optional(v.array(v.number())),
   },
   returns: v.null(),
   handler: async (ctx, args) => {
     if (args.evictedRevisions && args.evictedRevisions.length > 0) {
-      for (const rev of args.evictedRevisions.slice(0, CANVAS_SNAPSHOT_KEEP_PER_DOCUMENT)) {
-        const matches = await ctx.db
-          .query("canvasSnapshots")
-          .withIndex("by_document_revision", (q: any) =>
-            q.eq("canvasDocumentId", args.canvasDocumentId).eq("revision", rev),
-          )
-          .take(LEGACY_PRUNE_BATCH);
-        for (const snap of matches) {
-          await ctx.db.delete(snap._id);
-        }
+      const maxEvicted = Math.max(...args.evictedRevisions);
+      const matches = await ctx.db
+        .query("canvasSnapshots")
+        .withIndex("by_document_revision", (q: any) =>
+          q.eq("canvasDocumentId", args.canvasDocumentId).lte("revision", maxEvicted),
+        )
+        .order("asc")
+        .take(LEGACY_PRUNE_BATCH);
+      for (const snap of matches) {
+        await ctx.db.delete(snap._id);
+      }
+      if (matches.length >= LEGACY_PRUNE_BATCH) {
+        await ctx.scheduler.runAfter(0, internal.projects.pruneCanvasSnapshots, {
+          canvasDocumentId: args.canvasDocumentId,
+          evictedRevisions: [maxEvicted],
+        });
       }
       return null;
     }
 
-    const doc = await ctx.db.get(args.canvasDocumentId);
-    let minKeepRev: number | null = null;
-
-    if (doc && Array.isArray(doc.snapshotRevisions) && doc.snapshotRevisions.length > 0) {
-      const sortedTracked = [...doc.snapshotRevisions].sort((a, b) => a - b);
-      const maxTracked = sortedTracked[sortedTracked.length - 1]!;
-      const untrackedNewer = await ctx.db
+    if (args.minKeepRevision !== undefined) {
+      const oldest = await ctx.db
         .query("canvasSnapshots")
         .withIndex("by_document_revision", (q: any) =>
-          q.eq("canvasDocumentId", args.canvasDocumentId).gt("revision", maxTracked),
+          q.eq("canvasDocumentId", args.canvasDocumentId).lt("revision", args.minKeepRevision!),
         )
         .order("asc")
-        .take(CANVAS_SNAPSHOT_KEEP_PER_DOCUMENT + LEGACY_PRUNE_BATCH);
-      const combined = [...sortedTracked, ...untrackedNewer.map((s) => s.revision)];
-      if (combined.length < CANVAS_SNAPSHOT_KEEP_PER_DOCUMENT) {
-        return null;
+        .take(LEGACY_PRUNE_BATCH);
+      for (const snap of oldest) {
+        await ctx.db.delete(snap._id);
       }
-      minKeepRev = combined[combined.length - CANVAS_SNAPSHOT_KEEP_PER_DOCUMENT]!;
-    } else {
-      const newest = await ctx.db
-        .query("canvasSnapshots")
-        .withIndex("by_document_revision", (q) =>
-          q.eq("canvasDocumentId", args.canvasDocumentId),
-        )
-        .order("desc")
-        .take(CANVAS_SNAPSHOT_KEEP_PER_DOCUMENT);
-      const keptRevisions = newest.map((s) => s.revision).sort((a, b) => a - b);
-      if (doc && doc.snapshotRevisions === undefined) {
-        await ctx.db.patch(doc._id, { snapshotRevisions: keptRevisions });
+      if (oldest.length >= LEGACY_PRUNE_BATCH) {
+        await ctx.scheduler.runAfter(0, internal.projects.pruneCanvasSnapshots, {
+          canvasDocumentId: args.canvasDocumentId,
+          minKeepRevision: args.minKeepRevision,
+        });
       }
-      if (keptRevisions.length < CANVAS_SNAPSHOT_KEEP_PER_DOCUMENT) {
-        return null;
-      }
-      minKeepRev = keptRevisions[0]!;
+      return null;
     }
 
-    const oldest = await ctx.db
+    const seenSoFar = Math.max(0, args.seenCount ?? 0);
+    const needed = Math.max(1, CANVAS_SNAPSHOT_KEEP_PER_DOCUMENT - seenSoFar);
+    const takeLimit = Math.min(SNAPSHOT_SCAN_BATCH, needed);
+    const batch = await ctx.db
       .query("canvasSnapshots")
       .withIndex("by_document_revision", (q: any) =>
-        q.eq("canvasDocumentId", args.canvasDocumentId).lt("revision", minKeepRev!),
+        args.beforeRevision !== undefined
+          ? q.eq("canvasDocumentId", args.canvasDocumentId).lt("revision", args.beforeRevision)
+          : q.eq("canvasDocumentId", args.canvasDocumentId),
       )
-      .order("asc")
-      .take(LEGACY_PRUNE_BATCH);
-    for (const snap of oldest) {
-      await ctx.db.delete(snap._id);
+      .order("desc")
+      .take(takeLimit);
+
+    const collected = [
+      ...(args.collectedRevisions ?? []),
+      ...batch.map((snap) => snap.revision),
+    ];
+    const totalSeen = seenSoFar + batch.length;
+
+    if (batch.length === 0 || (totalSeen < CANVAS_SNAPSHOT_KEEP_PER_DOCUMENT && batch.length < takeLimit)) {
+      const doc = await ctx.db.get(args.canvasDocumentId);
+      if (doc && doc.snapshotRevisions === undefined && collected.length > 0) {
+        const sorted = [...new Set(collected)].sort((a, b) => a - b);
+        await ctx.db.patch(doc._id, { snapshotRevisions: sorted });
+      }
+      return null;
     }
-    if (oldest.length >= LEGACY_PRUNE_BATCH) {
+
+    if (totalSeen < CANVAS_SNAPSHOT_KEEP_PER_DOCUMENT) {
+      const oldestInBatch = batch[batch.length - 1]!.revision;
       await ctx.scheduler.runAfter(0, internal.projects.pruneCanvasSnapshots, {
         canvasDocumentId: args.canvasDocumentId,
+        beforeRevision: oldestInBatch,
+        seenCount: totalSeen,
+        collectedRevisions: collected,
       });
+      return null;
     }
+
+    const keptRevisions = [...new Set(collected)]
+      .sort((a, b) => b - a)
+      .slice(0, CANVAS_SNAPSHOT_KEEP_PER_DOCUMENT)
+      .sort((a, b) => a - b);
+    const minKeepRevision = keptRevisions[0]!;
+    const doc = await ctx.db.get(args.canvasDocumentId);
+    if (doc && doc.snapshotRevisions === undefined) {
+      await ctx.db.patch(doc._id, { snapshotRevisions: keptRevisions });
+    }
+    await ctx.scheduler.runAfter(0, internal.projects.pruneCanvasSnapshots, {
+      canvasDocumentId: args.canvasDocumentId,
+      minKeepRevision,
+    });
     return null;
   },
 });

@@ -1,7 +1,7 @@
 /**
  * Proof: the inspector's taste layer (inspector rebuild, step 4) shows only what the taste
- * profile supports, hints only where the generator's taste gate would, never invents a source, and
- * never blocks an edit or shifts the panel.
+ * profile supports, hints palette and radius only where the generator's taste gate would flag the
+ * element too, never invents a source, and never blocks an edit or shifts the panel.
  *
  * Part 1 runs the pure module lib/taste/inspector-taste.ts. Part 2 mounts the real
  * DesignNodeInspector with react-dom/client on the in-memory DOM from
@@ -15,12 +15,16 @@
  *       sharp → 0–8 (sharp buttons at 0/2px: no hint; 12 → "Use 8"); a learned knobs radius 0
  *       correction turns a pill range into 0–8 (0 is on taste); `imageTreatment.cornerRadius` pill
  *       does not drive it (a 16px card under a 6–24 gate range: no hint); 999 is never offered;
- *       only elements the gate measures (fill, border or image; not a section; ≥ 24px; < 90% of
- *       the page);
+ *       only elements the gate measures (an opaque background colour without a gradient, a border
+ *       with a width above 0, or an image; not a section; not fill width; ≥ 24px; < 90% of the
+ *       page); a radius of half the shorter side or more reads as 999, as the gate reads it;
  *   (b) palette: a non-empty userOverrides.palette is the whole palette (a suggested colour gets a
  *       hint and no token); hints only for plain hex (the gate reads only hex) outside the gate's
- *       exceptions (light neutrals on minor roles, white/black text); without an explicit palette
- *       nothing is flagged;
+ *       exceptions (light neutrals on minor roles, white/black text), outside status UI; the
+ *       explicit palette is parsed with the gate's extractHexList; translucent colours get no
+ *       token; without an explicit palette nothing is flagged; differential: every colour the
+ *       inspector hints is in computeDesignNodeTasteMetrics(..., resolveEffectivePalette(...))
+ *       .offPaletteColors for that node;
  *   (c) fallback, legacy and unsupported values show nothing; no profile → nothing;
  *   (d) no fabricated provenance;
  *   (e) mounted: the tip, tokens and dots (aria-describedby → visually hidden source text), the
@@ -34,7 +38,13 @@
  *       the font size field keeps one grid template and its token slot (px or the token) while
  *       the size moves on and off a scale step;
  *   (j) scale picks: top and bottom on a section with split padding (labelled), all four sides on
- *       any other node; a child of a canvas-level frame is never a section.
+ *       any other node; a child of a canvas-level frame is never a section;
+ *   (k) mounted under a strict palette: a "Status: error" node and its descendant get no colour
+ *       hint; the same colour outside status UI does;
+ *   (l) radius differential (Chromium; skipped with STUDIO_OS_DISABLE_SCREENSHOT=true, like
+ *       proof:taste-check Part B): for cards across sharp, pill and 6–24 profiles, the inspector
+ *       hints a radius exactly when checkTaste on the rendered artboard reports a radius issue for
+ *       that node.
  *
  * Run: npm run proof:inspector-taste
  */
@@ -60,6 +70,8 @@ async function main() {
   const { resolveInstance } = await import("../lib/canvas/component-resolver");
   const { inspectorTaste, NO_TASTE } = await import("../lib/taste/inspector-taste");
   const { tasteTargets } = await import("../lib/taste-check/targets");
+  const { checkTaste } = await import("../lib/taste-check/check-taste");
+  const { collectStatusNodeIds, computeDesignNodeTasteMetrics, resolveEffectivePalette } = await import("../lib/canvas/design-node-taste-validator");
   const { canvasItemToDesignNode } = await import("../lib/canvas/canvas-item-conversion");
   const { DesignNodeInspector } = await import("../app/canvas-v1/components/inspector/DesignNodeInspector");
   type CanvasAction = import("../lib/canvas/canvas-reducer").CanvasAction;
@@ -127,7 +139,8 @@ async function main() {
       measured,
       { isSection: true },
     );
-    assert.deepEqual(t.tokens.map((k) => [k.field, k.name]), [["background", "Background"], ["borderColor", "Secondary"]], "palette tokens by role (alpha ignored)");
+    assert.deepEqual(t.tokens.map((k) => [k.field, k.name]), [["background", "Background"]], "palette tokens by role; a translucent border gets none");
+    assert.equal(inspectorTaste({ borderColor: "#E5E5E0" }, "frame", measured).tokens[0]?.name, "Secondary", "the same colour opaque is named");
     assert.deepEqual(t.marks.map((m) => m.field).sort(), ["gapRow", "paddingBottom", "paddingRight", "paddingTop"].sort(), "dots on padding/gap multiples of 8 only");
     assert.equal(t.marks.find((m) => m.field === "paddingTop")!.source, "on your 8px spacing scale", "spacing dot says the scale, not a provenance");
     assert.equal(t.hints.length, 0, "no hints when every value is on taste");
@@ -184,13 +197,23 @@ async function main() {
     assert.equal(inspectorTaste({ borderRadius: 12 }, "image", measured).hints.length, 1, "an image is measured");
     assert.equal(inspectorTaste({ borderRadius: 12, borderColor: "#E5E5E0", borderWidth: 1 }, "frame", measured).hints.length, 1, "a bordered frame is measured");
     assert.equal(inspectorTaste({ borderRadius: 12, borderColor: "#E5E5E0", borderWidth: 0 }, "frame", measured).hints.length, 0, "a zero-width border is no border");
+    assert.equal(inspectorTaste({ borderRadius: 12, borderColor: "#E5E5E0" }, "frame", measured).hints.length, 0, "a border colour with no width draws no border");
+    const gradient = { type: "linear" as const, angle: 90, stops: [{ color: "#000000", position: 0 }, { color: "#FFFFFF", position: 100 }] };
+    assert.equal(inspectorTaste({ borderRadius: 12, background: "#FFFFFF", gradient }, "frame", measured).hints.length, 0, "a gradient clears the background colour: not measured");
+    assert.equal(inspectorTaste({ borderRadius: 12, coverImage: "https://example.com/a.png" }, "frame", measured).hints.length, 0, "a cover image is a child <img>, not a fill");
+    assert.equal(inspectorTaste(card(12, { width: "fill" }), "frame", measured).hints.length, 0, "a fill-width card (page-wide in a section) is not measured");
+    assert.equal(inspectorTaste(card(12, { width: "hug" }), "frame", measured).hints.length, 1, "hug passes through");
+    assert.equal(inspectorTaste(card(14, { width: 120, height: 28 }), "button", pill).hints.length, 0, "pill: a 28px-tall button at 14 reads as 999, on taste");
+    const wide = inspectorTaste(card(20, { width: 120, height: 32 }), "button", pillImages);
+    assert.deepEqual(wide.hints[0]?.patch, { borderRadius: 24 }, "6–24: a 32px-tall button at 20 reads as 999 and drifts");
+    assert.equal(wide.marks.some((m) => m.field === "borderRadius"), false, "and carries no dot");
     assert.equal(inspectorTaste(card(12), "frame", measured, { isSection: true }).hints.length, 0, "sections are not measured");
     assert.equal(inspectorTaste(card(12, { width: 20 }), "frame", measured).hints.length, 0, "under 24px: not measured");
     assert.equal(inspectorTaste(card(12, { width: 1400 }), "frame", measured, { pageWidth: 1440 }).hints.length, 0, "90% of the page or wider: not measured");
     assert.equal(inspectorTaste(card("2 2 9 9"), "frame", measured).hints.length, 0, "per-corner radii get no rule");
     assert.equal(inspectorTaste(card(undefined), "frame", measured).hints.length, 0, "an unset radius has not drifted");
   }
-  results.push("(a2) radius: the gate's range (sharp 0–8, pill 18+, a learned 0 correction), sharp buttons at 0/2px and pill image treatment unhinted, no 999 fix, only gate-measured elements");
+  results.push("(a2) radius: the gate's range (sharp 0–8, pill 18+, a learned 0 correction), sharp buttons at 0/2px and pill image treatment unhinted, no 999 fix, only gate-measured elements (no width-less border, gradient, cover image or fill width), half the shorter side reads as 999");
 
   // ── (b) palette ───────────────────────────────────────────────────────────
   {
@@ -206,8 +229,41 @@ async function main() {
     assert.equal(inspectorTaste({ background: "#F5F5F5" }, "frame", strict).hints.length, 1, "on a frame's fill (a major role) they are not");
     assert.equal(inspectorTaste({ foreground: "#000000" }, "text", strict).hints.length, 0, "black text is a gate exception");
     assert.equal(inspectorTaste({ background: "#123456" }, "frame", measured).hints.length, 0, "no explicit palette: no colour hint");
+    assert.equal(inspectorTaste({ background: "#DC2626" }, "frame", strict, { isStatus: true }).hints.length, 0, "status UI keeps its colours");
+    assert.equal(inspectorTaste({ background: "#123456" }, "frame", strict).hints.length, 1, "outside status UI the same rule applies");
+    const notHex: TasteProfile = { ...measured, userOverrides: { palette: ["ink", "paper"] } };
+    assert.equal(inspectorTaste({ background: "#123456" }, "frame", notHex).hints.length, 0, "a palette with no hex is not strict (the gate's extractHexList)");
+    assert.equal(inspectorTaste({ background: "#FAFAF8" }, "frame", notHex).tokens[0]?.name, "Background", "and the roles still name colours");
+    const rgbPalette: TasteProfile = { ...measured, userOverrides: { palette: ["rgb(17, 17, 17)"] } };
+    assert.equal(inspectorTaste({ background: "#123456" }, "frame", rgbPalette).hints.length, 0, "an rgb() entry is not in the gate's hex list: not strict");
+    assert.equal(inspectorTaste({ background: "#123456 " }, "frame", strict).hints.length, 0, "the gate does not trim: a padded hex is not read");
+
+    // Differential: every colour the inspector hints, the gate counts as off-palette on that node.
+    const { directives, knobs } = tasteTargets(strict);
+    const gatePalette = resolveEffectivePalette(directives, knobs, strict);
+    const styles: Array<[DesignNode["type"], DesignNodeStyleT, string]> = [
+      ["frame", { background: "#123456", foreground: "#FFFFFF", borderColor: "#E5E5E5", borderWidth: 1 }, "Card"],
+      ["frame", { background: "#F5F5F5", foreground: "#F5F5F5" }, "Panel"],
+      ["button", { background: "#3355FF", foreground: "#000000" }, "CTA"],
+      ["text", { foreground: "#444444", background: "#EEEEEE" }, "Body"],
+      ["frame", { background: "#DC2626", borderColor: "#AA0000", borderWidth: 1 }, "Status: error"],
+      ["frame", { background: "rgba(18, 52, 86, 0.5)", borderColor: "#FAFAF8", borderWidth: 2 }, "Glass"],
+    ];
+    let hinted = 0;
+    for (const [type, style, name] of styles) {
+      const node = { id: "n", type, name, style, ...(type === "text" ? { content: { text: "x" } } : { children: [] }) } as DesignNode;
+      const tree: DesignNode = { id: "root", type: "frame", name: "Page", style: {}, children: [node] };
+      const off = new Set(computeDesignNodeTasteMetrics(tree, gatePalette).offPaletteColors.map((c) => c.toLowerCase()));
+      const isStatus = collectStatusNodeIds(tree).has("n");
+      for (const hint of inspectorTaste(style, type, strict, { isStatus }).hints) {
+        hinted += 1;
+        const color = String(style[hint.field as "background"]).toLowerCase();
+        assert.ok(off.has(color), `${name}: the inspector hints ${color} (${hint.field}); the gate's offPaletteColors has it too`);
+      }
+    }
+    assert.ok(hinted >= 4, `the differential exercised real hints (${hinted})`);
   }
-  results.push("(b) palette: an explicit palette is the whole palette (a suggested colour gets a hint, no token); hex only; the gate's exceptions; nothing without an explicit palette");
+  results.push("(b) palette: an explicit palette (the gate's extractHexList) is the whole palette; raw hex only; the gate's exceptions; status UI exempt; every hinted colour is in the gate's offPaletteColors");
 
   // ── (c) fallback, legacy and no profile ───────────────────────────────────
   {
@@ -294,6 +350,14 @@ async function main() {
       artboard("desk", "desktop", [
         section("sec"),
         { id: "inst", type: "frame", name: "Card instance", style: {}, componentRef: { masterId: "master-1", masterVersion: 1, overrides: {} } },
+        {
+          id: "status",
+          type: "frame",
+          name: "Status: error",
+          style: { background: "#DC2626" },
+          children: [{ id: "status-msg", type: "text", name: "Message", content: { text: "Failed" }, style: { foreground: "#DC2626" } }],
+        },
+        { id: "plain-red", type: "frame", name: "Red", style: { background: "#DC2626" }, children: [] },
       ]),
       artboard("mob", "mobile", [section("m-sec")]),
       {
@@ -539,6 +603,17 @@ async function main() {
   assert.ok(find("Padding 8px, all sides", "BUTTON"), "and its picks write all sides");
   results.push("(j) scale picks: top and bottom on a split section (labelled), all four sides elsewhere; a canvas frame's child is never a section");
 
+  // ── (k) status UI keeps its colours under a strict palette ────────────────
+  profile = strict;
+  await show("desk", ["status"]);
+  assert.ok(!first(container, byAttr("data-taste-hint")), "Status: error with #DC2626: no hint");
+  await show("desk", ["status-msg"]);
+  assert.ok(!first(container, byAttr("data-taste-hint")), "its descendant's #DC2626 text: no hint");
+  await show("desk", ["plain-red"]);
+  assert.ok(first(container, byAttr("data-taste-hint", "background")), "the same red outside status UI: a hint");
+  profile = measured;
+  results.push("(k) mounted under a strict palette: a status node and its descendants get no colour hint; the same colour elsewhere does");
+
   // ── (h) nothing without a profile, nothing for a multi-selection ──────────
   profile = null;
   await show("desk", ["sec"]);
@@ -554,6 +629,81 @@ async function main() {
   results.push("(h) no profile and multi-select render no taste element; a fallback profile shows no type token or slot");
 
   await act(async () => root.unmount());
+
+  // ── (l) radius differential against the rendering gate (Chromium) ─────────
+  if (process.env.STUDIO_OS_DISABLE_SCREENSHOT === "true") {
+    console.log("  SKIP (l) radius differential against checkTaste (needs Chromium; STUDIO_OS_DISABLE_SCREENSHOT=true)");
+  } else {
+    type Case = { id: string; type: DesignNode["type"]; style: DesignNodeStyleT };
+    const cards = (profileName: string, cases: Case[]) => ({
+      profileName,
+      cases,
+      tree: {
+        id: "rd-root",
+        type: "frame",
+        name: "Page",
+        style: { width: 1440, display: "flex", flexDirection: "column", background: "#FAFAF8" },
+        children: [
+          {
+            id: "rd-sec",
+            type: "frame",
+            name: "Section",
+            style: { width: "fill", display: "flex", flexDirection: "column", gap: 24, padding: { top: 48, right: 48, bottom: 48, left: 48 }, background: "#FAFAF8" },
+            children: [
+              { id: "rd-h", type: "text", name: "Headline", style: { fontSize: 32, foreground: "#1A1A1A" }, content: { text: "Corners" } },
+              ...cases.map((c) => ({
+                id: c.id,
+                type: c.type,
+                name: c.id,
+                style: c.style,
+                ...(c.type === "button" ? { content: { label: "Go" } } : c.type === "image" ? { content: { src: "data:image/gif;base64,R0lGODlhAQABAAAAACw=" } } : { children: [] }),
+              })),
+            ],
+          },
+        ],
+      } as DesignNode,
+    });
+    const sized = { width: 200, height: 80 };
+    const runs = [
+      {
+        profile: measured,
+        ...cards("sharp (0–8)", [
+          { id: "rd-fill-12", type: "frame", style: { ...sized, background: "#FFFFFF", borderRadius: 12 } },
+          { id: "rd-fill-6", type: "frame", style: { ...sized, background: "#FFFFFF", borderRadius: 6 } },
+          { id: "rd-border-nowidth", type: "frame", style: { ...sized, borderColor: "#E5E5E0", borderRadius: 12 } },
+          { id: "rd-border", type: "frame", style: { ...sized, borderColor: "#E5E5E0", borderWidth: 1, borderRadius: 12 } },
+          { id: "rd-gradient", type: "frame", style: { ...sized, gradient: { type: "linear", angle: 90, stops: [{ color: "#000000", position: 0 }, { color: "#FFFFFF", position: 100 }] }, borderRadius: 12 } },
+          { id: "rd-fillwidth", type: "frame", style: { width: "fill", height: 80, background: "#FFFFFF", borderRadius: 12 } },
+          { id: "rd-bare", type: "frame", style: { ...sized, borderRadius: 12 } },
+        ]),
+      },
+      {
+        profile: ctaShape("pill"),
+        ...cards("pill (18+)", [
+          { id: "rd-pill-btn", type: "button", style: { width: 120, height: 28, background: "#4B57DB", foreground: "#FFFFFF", borderRadius: 14 } },
+          { id: "rd-pill-card", type: "frame", style: { ...sized, background: "#FFFFFF", borderRadius: 10 } },
+        ]),
+      },
+      {
+        profile: withKnobs(measured, 0.5),
+        ...cards("6–24", [
+          { id: "rd-wide-btn", type: "button", style: { width: 120, height: 32, background: "#4B57DB", foreground: "#FFFFFF", borderRadius: 20 } },
+          { id: "rd-mid", type: "frame", style: { ...sized, background: "#FFFFFF", borderRadius: 16 } },
+        ]),
+      },
+    ];
+    let agreed = 0;
+    for (const run of runs) {
+      const result = await checkTaste({ taste: run.profile, source: { kind: "artboard", tree: run.tree, width: 1440 } });
+      const flagged = new Set(result.issues.filter((i) => i.id.startsWith("radius:")).flatMap((i) => i.elements.map((e) => e.nodeId)));
+      for (const c of run.cases) {
+        const hint = inspectorTaste(c.style, c.type, run.profile, { pageWidth: 1440 }).hints.some((h) => h.field === "borderRadius");
+        assert.equal(hint, flagged.has(c.id), `${run.profileName} ${c.id}: inspector hint ${hint}, gate flags ${flagged.has(c.id)}`);
+        agreed += 1;
+      }
+    }
+    results.push(`(l) radius differential: the inspector's hint matches the rendering gate's radius issues on ${agreed} elements across sharp, pill and 6–24 profiles`);
+  }
   for (const line of results) console.log(`  ok ${line}`);
   console.log(`\ninspector-taste proof: ${results.length}/${results.length} passed`);
 }

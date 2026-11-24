@@ -157,22 +157,26 @@ Live check: select a stack section, click cells in both directions, toggle Space
 
 ## Inspector layers
 
-Fill, Text fill and Border are layer rows (`app/canvas-v1/components/inspector/InspectorLayerRow.tsx`): a swatch that opens the colour picker, the hex, the opacity, an eye and a minus. The DesignNode style holds one colour string per slot (`background`, `foreground`, `borderColor`) and no visibility flag, so (`layer-paint.ts`):
+Fill, Text fill and Border are layer rows (`app/canvas-v1/components/inspector/InspectorLayerRow.tsx`): a swatch that opens the colour picker, the Solid/Gradient menu right after it (fill only), the hex, the opacity and a minus. The DesignNode style holds one colour string per slot (`background`, `foreground`, `borderColor`) and no per-slot visibility flag, so (`layer-paint.ts`):
 
-- opacity is the colour's alpha: `#RRGGBB` at 100%, `rgba(r, g, b, a)` below;
-- the section header `+` adds the slot's one value (fill `#FFFFFF`, border `#E5E5E0` at 1px, text fill the nearest ancestor's colour or `#1A1A1A`) and is gone while a value exists; an empty section is a single header row;
-- the eye writes the same colour at alpha 0, and Show puts back the alpha it had (remembered for the selection; 100% after a reload). A gradient fill has no eye; a colour that is not hex or rgb (a CSS name) has a disabled one;
-- the fill row's chevron switches Solid and Gradient; the gradient editor and the frame image fill (URL, size, position, scrim) sit under the row; border width sits behind the border row's disclosure (the model has no border style; borders render solid).
+- opacity is the colour's alpha: `#RRGGBB` at 100%, `rgba(r, g, b, a)` below; a typed hex keeps each selected node's own alpha, and opacity applies per node;
+- the hex writes live only at six digits; three digits expand on commit; Escape puts back the value from before focus inside the same edit burst (no extra undo step);
+- the section header `+` adds the slot's one value (fill `#FFFFFF`, border `#E5E5E0` at 1px, text fill the nearest ancestor's colour or `#1A1A1A`) and is gone while a value exists; an empty section is a single header row; `"transparent"`, `"none"` and `""` read as empty;
+- the rows have no eye (no visibility flag in the model); remove and opacity cover it. Shadow and Effects keep their eye, which writes the effect's own `enabled`;
+- remove on desktop deletes the keys. On a breakpoint or an instance child an override of `undefined` is dropped by every JSON save, so remove stores `""` (border: `""` and width `0`) over a base value, and drops the override key when the base has none. A gradient has no storable "none": where it comes from desktop (or the master), Remove and Solid are disabled and say why. The empty header shows the override dot, which brings the base value back;
+- the gradient editor and the frame image fill (URL, size, position, scrim) sit under the fill row; border width sits behind the border row's disclosure (`aria-expanded`), and 0 is a width (the model has no border style; borders render solid).
 
-Shadow and Effects are one header row with a `+` until used, then list their entries (type, eye on the effect's own `enabled`, reorder within the section, remove; X, Y, blur, spread and colour, or the blur radius). Text nodes lead with Typography and show padding in a Padding section instead of Layout. Overflow and the clip mask sit under Appearance; Selection colours is last. Overflow, object fit and the scrim, which an instance may not override, are disabled inside one. The rows read the style as it renders at the active breakpoint and write the breakpoint override there.
+Shadow and Effects are one header row with a `+` until used, then list their entries (type, eye, reorder within the section, remove; X, Y, blur, spread and colour, or the blur radius). Text nodes lead with Typography and show padding in a Padding section instead of Layout. Overflow and the clip mask sit under Appearance; Selection colours is last. Overflow, object fit and the scrim, which an instance may not override, are disabled inside one. On a breakpoint, Layout, Appearance, Typography, the rows and the effects read the style as it renders there and write the override (Position and Size still read the base). Multi-select style writes push one history entry (the batch action no longer pushes a second).
 
 The proof mounts the real `DesignNodeInspector` on the real reducer and checks:
 
 - hex and opacity on each row write the colour string, with history pushed before the change;
-- remove clears the slot (fill also clears the gradient, border also its width) and the section collapses to its `+`;
-- `+` writes the default and disappears;
-- the eye writes alpha 0 and back, restores the remembered alpha (or 100% after a remount), is absent on a gradient and disabled on a named colour;
-- on a mobile artboard hex, opacity, eye, remove and `+` write `responsiveOverrides.mobile` only, the row shows the override and its dot resets it;
+- remove clears the slot (fill also clears the gradient, border also its width) and the section collapses to its `+`; `+` writes the default and disappears;
+- no eye on the rows, and the Solid/Gradient menu sits right after the swatch;
+- on a mobile artboard hex, opacity, `+` and remove write `responsiveOverrides.mobile` only; after a JSON save and load the resolved mobile render, the resolved instance child and the desktop node still have no fill or border where it was removed; an empty base drops the key; a desktop gradient cannot be removed on mobile; the empty header's dot resets;
+- on mobile, opacity, corner radius, blend, font size, line height, letter spacing and text align show the breakpoint's values;
+- multi-select: Mixed placeholder, per-node alpha, per-node opacity, one history entry per edit, the mixed-effects note once;
+- hex typing at six digits, three on commit, Escape revert; border width 0; the disclosure's ARIA; a CSS-named scrim colour shows as written;
 - instance-forbidden fields (overflow, object fit, scrim) are disabled with the master title, the rows stay enabled, and an instance child's edit lands in its override map;
 - a text node shows Typography first, no Layout, a Padding section; a frame shows Position, Size, Layout, Appearance, Fill, Border; Selection colours is last;
 - Shadow and Effects add, edit, switch type (all four effect types), hide, reorder and collapse again;
@@ -182,7 +186,7 @@ The proof mounts the real `DesignNodeInspector` on the real reducer and checks:
 npm run proof:inspector-layers
 ```
 
-Live check: select a section, then a text node, in light and dark. Add a fill, hide it (the canvas loses it, the hex stays), show it, remove it; add a border and open its width; add a shadow and a blur. On a mobile artboard, an edited fill shows the accent dot, which resets it.
+Live check: select a section, then a text node, in light and dark. Add a fill, change its opacity, remove it; add a border and open its width; add a shadow and a blur. On a mobile artboard, remove a fill, reload: it stays removed, and the Fill header's accent dot brings the desktop fill back. A text node on mobile shows its mobile font size and alignment.
 
 ## Canvas interaction fixes
 

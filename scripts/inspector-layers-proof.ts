@@ -7,9 +7,9 @@
  * functions a browser event would reach.
  *
  * Model facts the rows follow: the style holds ONE colour string per slot (`background`,
- * `foreground`, `borderColor`), opacity is that string's alpha, and there is no visibility flag.
- * So the `+` adds the slot's single value and disappears once it exists, and the eye writes the
- * same colour at alpha 0 (and back to the alpha it had). Checks:
+ * `foreground`, `borderColor`), opacity is that string's alpha, and there is no per-slot
+ * visibility flag. So the `+` adds the slot's single value and disappears once it exists, and the
+ * rows have no eye. Checks:
  *
  *   (a) hex and opacity: typing a hex into Fill, Text fill and Border writes "#RRGGBB" (keeping
  *       the alpha the row had), opacity writes rgba(r, g, b, a) and 100% writes the hex back; one
@@ -17,14 +17,16 @@
  *   (b) remove: Fill clears background and gradient, Border clears colour and width, Text fill
  *       clears foreground; each section collapses to its header with a `+`; history first;
  *   (c) add: `+` writes the default (fill #FFFFFF, also over "transparent", which reads as empty;
- *       border #E5E5E0 at 1px, text fill the nearest
- *       ancestor's colour, else #1A1A1A), and the `+` is gone while a value exists;
- *   (d) eye: hiding writes the same colour at alpha 0 (hex unchanged, row says Show); showing
- *       restores the alpha it had (50% here); after a remount it restores 100%; a gradient fill
- *       has no eye; a colour that is not hex/rgb has a disabled eye;
- *   (e) mobile: hex, opacity, eye, remove and add on a mobile artboard write
- *       responsiveOverrides.mobile only (base untouched); the row shows the override and its dot
- *       resets it;
+ *       border #E5E5E0 at 1px, text fill the nearest ancestor's colour, else #1A1A1A), and the
+ *       `+` is gone while a value exists;
+ *   (d) no eye on the Fill, Border and Text fill rows; Solid/Gradient sits right after the swatch;
+ *   (e) mobile: hex, opacity, `+` and remove write responsiveOverrides.mobile only; remove over a
+ *       base value stores "" (border: "" and 0) and, after a JSON save and load, the resolved
+ *       mobile render has no fill or border; over an empty base it drops the override key; the
+ *       empty header's dot resets; a desktop gradient cannot be removed on mobile and says why;
+ *   (e2) desktop remove leaves no background after a save; an instance child's remove stores ""
+ *       over the master's fill and still renders none after a save; over an empty master it drops
+ *       the keys;
  *   (f) instance: overflow, object fit and scrim (fields an instance may not override) are
  *       disabled with the master title; the fill, text fill and border rows, the shadow + and the
  *       clip mask stay enabled; an instance child's fill edit lands in its override map;
@@ -35,6 +37,13 @@
  *       blur with history first; the entries expose X, Y, blur, spread and colour, or the radius;
  *       inner shadow and background blur are reachable from the type menu; the eye writes the
  *       effect's enabled flag; remove collapses the section again;
+ *   (j) on mobile, opacity, corner radius, blend, font size, line height, letter spacing and text
+ *       align show the breakpoint's values;
+ *   (k) multi-select: Mixed placeholder, a typed hex keeps each node's alpha, opacity applies per
+ *       node, one history entry per edit; the mixed-effects note shows once;
+ *   (l) hex input: live at six digits, three expand on commit, Escape reverts inside the burst;
+ *       border width 0 writes 0; the width disclosure uses aria-expanded/controls; a CSS-named
+ *       scrim colour shows as written;
  *   (i) reachability: every field the old Styles, Effects and Layer blocks had is still reachable
  *       (listed in REACHABLE below).
  *
@@ -60,6 +69,8 @@ async function main() {
   const { CanvasContext } = await import("../lib/canvas/canvas-context");
   const { findDesignNodeById } = await import("../lib/canvas/design-node");
   const { resolveInstance } = await import("../lib/canvas/component-resolver");
+  const { resolveBreakpointTree } = await import("../lib/canvas/responsive-tree");
+  const { designStyleToCSS } = await import("../lib/canvas/design-style-to-css");
   const { DesignNodeInspector } = await import("../app/canvas-v1/components/inspector/DesignNodeInspector");
   type CanvasAction = import("../lib/canvas/canvas-reducer").CanvasAction;
   type CanvasReducerState = import("../lib/canvas/canvas-reducer").CanvasReducerState;
@@ -135,6 +146,16 @@ async function main() {
           style: { gradient: { type: "linear", angle: 90, stops: [{ color: "#000000", position: 0 }, { color: "#FFFFFF", position: 100 }] } },
           children: [],
         },
+        // A mixed multi-selection (different fills, alphas and effects).
+        {
+          id: "mA",
+          type: "frame",
+          name: "Multi A",
+          style: { background: "rgba(17, 34, 51, 0.5)", effects: [{ id: "fx", type: "dropShadow", x: 0, y: 2, blur: 4, spread: 0, color: "#000000" }] },
+          children: [],
+        },
+        { id: "mB", type: "frame", name: "Multi B", style: { background: "#445566" }, children: [] },
+        { id: "scrimNamed", type: "frame", name: "Scrim named", style: { coverImage: "https://example.com/s.png", scrimEnabled: true, scrimColor: "black" }, children: [] },
         // Plain frames for the reachability setups that add things.
         { id: "scrimHost", type: "frame", name: "Scrim host", style: {}, children: [] },
         { id: "fresh", type: "frame", name: "Fresh", style: {}, children: [] },
@@ -158,6 +179,23 @@ async function main() {
       artboard("mob", "mobile", [
         { id: "m-box", type: "frame", name: "Mobile box", style: { background: "#FAFAF8", borderColor: "#E5E5E0", borderWidth: 1 }, children: [] },
         { id: "m-bare", type: "frame", name: "Mobile bare", style: {}, children: [] },
+        {
+          id: "m-grad",
+          type: "frame",
+          name: "Mobile gradient",
+          style: { gradient: { type: "linear", angle: 90, stops: [{ color: "#000000", position: 0 }, { color: "#FFFFFF", position: 100 }] } },
+          children: [],
+        },
+        {
+          id: "m-text",
+          type: "text",
+          name: "Mobile text",
+          content: { text: "Hi" },
+          style: { fontSize: 32, lineHeight: 1.1, letterSpacing: 0, textAlign: "left", opacity: 1, borderRadius: 2 },
+          responsiveOverrides: {
+            mobile: { fontSize: 20, lineHeight: 1.3, letterSpacing: 0.5, textAlign: "center", opacity: 0.4, borderRadius: 9, blendMode: "multiply" },
+          },
+        },
       ]),
     ],
   };
@@ -174,11 +212,19 @@ async function main() {
   let target: Target = { itemId: "desk", nodeIds: ["box"], mount: 0 };
   let rerender: () => void = () => {};
 
+  /**
+   * History pushes seen so far. The reducer keeps at most 50 entries, so the length stops growing;
+   * a push is a new last entry.
+   */
+  let pushes = 0;
+  const countingReducer = (state: CanvasReducerState, action: CanvasAction): CanvasReducerState => {
+    const next = canvasReducer(state, action) as CanvasReducerState;
+    if (next.history.entries.at(-1) !== state.history.entries.at(-1) && next.history.entries.length > 0) pushes += 1;
+    return next;
+  };
+
   function Harness() {
-    const [state, dispatch] = React.useReducer(
-      canvasReducer as (state: CanvasReducerState, action: CanvasAction) => CanvasReducerState,
-      current,
-    );
+    const [state, dispatch] = React.useReducer(countingReducer, current);
     current = state;
     const [, force] = React.useState(0);
     rerender = () => force((n) => n + 1);
@@ -205,13 +251,8 @@ async function main() {
   const root = createRoot(container as unknown as globalThis.HTMLElement);
   await act(async () => root.render(React.createElement(Harness)));
 
-  const show = async (itemId: string, nodeId: string, resolve?: Target["resolve"]) => {
-    target = { itemId, nodeIds: [nodeId], resolve, mount: target.mount };
-    await act(async () => rerender());
-  };
-  /** Same selection, fresh component: what a reload or reselect does to UI-only memory. */
-  const remount = async () => {
-    target = { ...target, mount: target.mount + 1 };
+  const show = async (itemId: string, nodeId: string | string[], resolve?: Target["resolve"]) => {
+    target = { itemId, nodeIds: Array.isArray(nodeId) ? nodeId : [nodeId], resolve, mount: target.mount };
     await act(async () => rerender());
   };
   const nodeOf = (itemId: string, nodeId: string) => {
@@ -238,18 +279,24 @@ async function main() {
   const isEmptySection = (title: string) => section(title)?.getAttribute("data-section-empty") === "true";
   const sectionOrder = () => all(container, byAttr("data-inspector-section")).map((el) => el.getAttribute("data-inspector-section")!);
 
-  const fire = async (el: FakeElement, handler: "onChange" | "onClick" | "onBlur", value = "") => {
-    const t = { value, checked: false };
+  const fire = async (
+    el: FakeElement,
+    handler: "onChange" | "onClick" | "onBlur" | "onFocus" | "onKeyDown",
+    value = "",
+    extra: Record<string, unknown> = {},
+  ) => {
+    const t = { value, checked: false, blur() {} };
     await act(async () => {
-      (reactProps(el)[handler] as (e: unknown) => void)({ ...noopEvent, target: t, currentTarget: t, nativeEvent: {} });
+      (reactProps(el)[handler] as (e: unknown) => void)({ ...noopEvent, target: t, currentTarget: t, nativeEvent: {}, ...extra });
     });
   };
   const click = (label: string) => fire(need(label, "BUTTON"), "onClick");
   /** Types into an input and blurs it, as a designer does: one edit burst. */
   const typeInto = async (label: string, value: string) => {
     const input = need(label, "INPUT");
-    await fire(input, "onChange", value);
-    await fire(need(label, "INPUT"), "onBlur");
+    if (typeof reactProps(input).onFocus === "function") await fire(input, "onFocus", value);
+    await fire(need(label, "INPUT"), "onChange", value);
+    await fire(need(label, "INPUT"), "onBlur", value);
   };
   /** Chooses an option the select really offers (a handler would accept any value). */
   const pick = async (label: string, value: string) => {
@@ -258,7 +305,7 @@ async function main() {
     await fire(select, "onChange", value);
   };
   const isDisabledButton = (label: string) => reactProps(need(label, "BUTTON")).disabled === true;
-  const historyLength = () => current.history.entries.length;
+  const historyLength = () => pushes;
 
   const results: string[] = [];
 
@@ -336,44 +383,37 @@ async function main() {
   assert.equal(styleOf("desk", "bare").foreground, "#1A1A1A", "+ Text fill without an ancestor colour writes #1A1A1A");
   results.push("(c) add: + writes #FFFFFF, #E5E5E0 at 1px, the parent's text colour or #1A1A1A, with history first, and is gone while a value exists");
 
-  // ── (d) eye: alpha 0 and back ─────────────────────────────────────────────
-  await show("desk", "box");
-  await typeInto("Fill opacity", "50");
-  assert.equal(styleOf("desk", "box").background, "rgba(255, 255, 255, 0.5)", "fill at 50%");
-  before = historyLength();
-  await click("Hide Fill");
-  assert.equal(styleOf("desk", "box").background, "rgba(255, 255, 255, 0)", "Hide writes the same colour at alpha 0");
-  assert.equal(historyLength(), before + 1, "Hide: one history entry");
-  assert.equal(historyBefore("desk", "box").style.background, "rgba(255, 255, 255, 0.5)", "Hide: history holds the visible colour");
-  assert.ok(find("Show Fill", "BUTTON") !== null && find("Hide Fill", "BUTTON") === null, "the eye now offers Show");
-  assert.equal(reactProps(need("Fill colour", "INPUT")).value, "FFFFFF", "the hex stays while hidden");
-  await click("Show Fill");
-  assert.equal(styleOf("desk", "box").background, "rgba(255, 255, 255, 0.5)", "Show restores the 50% it had");
-  await click("Hide Fill");
-  await remount();
-  assert.ok(find("Show Fill", "BUTTON") !== null, "after a remount the row still reads hidden (alpha 0 is in the model)");
-  await click("Show Fill");
-  assert.equal(styleOf("desk", "box").background, "#FFFFFF", "after a remount Show restores 100%");
-  await click("Hide Border");
-  assert.equal(styleOf("desk", "box").borderColor, "rgba(229, 229, 224, 0)", "Hide Border writes alpha 0");
-  assert.equal(styleOf("desk", "box").borderWidth, 1, "Hide Border keeps the width");
-  await click("Show Border");
-  await show("desk", "label");
-  await click("Add text fill");
-  await click("Hide Text fill");
-  assert.equal(styleOf("desk", "label").foreground, "rgba(26, 26, 26, 0)", "Hide Text fill writes alpha 0");
-  await click("Show Text fill");
-  assert.equal(styleOf("desk", "label").foreground, "#1A1A1A", "Show Text fill restores it");
+  // ── (d) no eye on the paint rows ──────────────────────────────────────────
+  // The model has no per-slot visibility flag; remove and opacity cover the need. Shadow and
+  // Effects keep their eye (the effect's own `enabled`, checked in (h)).
+  const eyeButtons = () =>
+    all(container, (el) => el.tagName === "BUTTON" && /^(Hide|Show) /.test(String(reactProps(el)["aria-label"] ?? "")));
+  for (const nodeId of ["box", "label", "named"]) {
+    await show("desk", nodeId);
+    if (find("Add border", "BUTTON")) await click("Add border");
+    if (find("Add fill", "BUTTON")) await click("Add fill");
+    if (find("Add text fill", "BUTTON")) await click("Add text fill");
+    for (const label of ["Fill", "Border", "Text fill"]) assert.ok(first(container, byAttr("data-layer-row", label)), `${nodeId}: ${label} row renders`);
+    assert.deepEqual(eyeButtons().map((b) => reactProps(b)["aria-label"]), [], `${nodeId}: no eye on the Fill, Border or Text fill rows`);
+  }
   await show("desk", "grad");
   await click("Add fill");
   await pick("Fill type", "gradient");
   assert.ok(styleOf("desk", "grad").gradient, "the kind menu switches the fill to a gradient");
-  assert.ok(find("Hide Fill", "BUTTON") === null && find("Show Fill", "BUTTON") === null, "a gradient fill has no eye");
-  await show("desk", "named");
-  assert.equal(isDisabledButton("Hide Fill"), true, "a named colour (white) has a disabled eye");
-  results.push("(d) eye: hide writes alpha 0 (hex kept, history first), show restores the alpha it had or 100% after a remount; no eye on a gradient; disabled on a named colour");
+  const fillField = first(container, byAttr("data-inspector-field", "Fill"))!;
+  const fieldKids = fillField.childNodes.filter((n) => (n as FakeElement).tagName) as FakeElement[];
+  const menuAt = fieldKids.findIndex((el) => first(el, byAttr("data-unit-menu")) !== null || el.hasAttribute("data-unit-menu"));
+  const swatchAt = fieldKids.findIndex((el) => el.hasAttribute("data-field-leading"));
+  assert.equal(menuAt, swatchAt + 1, "the Solid/Gradient menu sits right after the swatch");
+  results.push("(d) no eye on Fill, Border or Text fill (frame, text, named colour); the Solid/Gradient menu sits right after the swatch");
 
-  // ── (e) mobile overrides ──────────────────────────────────────────────────
+  // ── (e) mobile overrides, and removes that survive a save ─────────────────
+  /** The items after a JSON save and load (undefined keys are dropped, as Convex and localStorage do). */
+  const saved = () => JSON.parse(JSON.stringify(current.items)) as ArtboardItem[];
+  const renderedMobile = (nodeId: string) => {
+    const item = saved().find((i) => i.id === "mob")!;
+    return findDesignNodeById(resolveBreakpointTree(item.pageTree as DesignNode, "mobile"), nodeId)!.style;
+  };
   await show("mob", "m-box");
   await typeInto("Fill colour", "102030");
   assert.equal(mobileOverride("m-box").background, "#102030", "mobile hex writes the mobile override");
@@ -382,20 +422,78 @@ async function main() {
   await typeInto("Border opacity", "40");
   assert.equal(mobileOverride("m-box").borderColor, "rgba(229, 229, 224, 0.4)", "mobile opacity writes the override");
   assert.equal(styleOf("mob", "m-box").borderColor, "#E5E5E0", "mobile opacity leaves the base border");
-  await click("Hide Fill");
-  assert.equal(mobileOverride("m-box").background, "rgba(16, 32, 48, 0)", "mobile eye writes the override");
-  assert.equal(styleOf("mob", "m-box").background, "#FAFAF8", "mobile eye leaves the base fill");
   await click("Reset Fill override");
   assert.ok(!("background" in mobileOverride("m-box")), "the override dot resets the mobile fill");
   assert.equal(reactProps(need("Fill colour", "INPUT")).value, "FAFAF8", "after reset the row shows the base fill");
+  // Remove over a base value stores "" (and width 0), which survives the save.
+  before = historyLength();
+  await click("Remove Fill");
+  assert.equal(historyLength(), before + 1, "mobile remove: one history entry");
+  assert.equal(mobileOverride("m-box").background, "", "mobile Remove Fill stores \"\" in the override");
+  assert.equal(styleOf("mob", "m-box").background, "#FAFAF8", "mobile remove leaves the base fill");
+  assert.equal(renderedMobile("m-box").background, "", "after a save and load, mobile still renders no fill");
+  assert.equal(designStyleToCSS(renderedMobile("m-box")).backgroundColor, undefined, "the saved mobile render has no background colour");
+  assert.ok(isEmptySection("Fill") === false && find("Add fill", "BUTTON"), "Fill shows its + after the mobile remove");
+  assert.ok(find("Reset Fill override", "BUTTON"), "the collapsed Fill header shows the override dot");
   await click("Remove Border");
-  assert.ok("borderColor" in mobileOverride("m-box") && mobileOverride("m-box").borderColor === undefined, "mobile remove writes the override key");
-  assert.equal(styleOf("mob", "m-box").borderColor, "#E5E5E0", "mobile remove leaves the base border");
+  assert.deepEqual([mobileOverride("m-box").borderColor, mobileOverride("m-box").borderWidth], ["", 0], "mobile Remove Border stores \"\" and 0");
+  assert.deepEqual([renderedMobile("m-box").borderColor, renderedMobile("m-box").borderWidth], ["", 0], "after a save and load, mobile still renders no border");
+  assert.ok(isEmptySection("Border") && find("Reset Border override", "BUTTON"), "the empty Border header shows the override dot");
+  await click("Reset Border override");
+  assert.ok(!("borderColor" in mobileOverride("m-box")) && !("borderWidth" in mobileOverride("m-box")), "the header dot resets both border keys");
+  await click("Reset Fill override");
+  assert.equal(reactProps(need("Fill colour", "INPUT")).value, "FAFAF8", "the header dot brings the base fill back");
+  // Base without a value: remove drops the override instead of storing "".
   await show("mob", "m-bare");
   await click("Add fill");
   assert.equal(mobileOverride("m-bare").background, "#FFFFFF", "mobile + writes the override");
   assert.equal(styleOf("mob", "m-bare").background, undefined, "mobile + leaves the base empty");
-  results.push("(e) mobile: hex, opacity, eye, remove and + write responsiveOverrides.mobile only; the row shows the override; its dot resets it");
+  await click("Remove Fill");
+  assert.ok(!("background" in mobileOverride("m-bare")), "mobile remove with an empty base drops the override key");
+  assert.equal(renderedMobile("m-bare").background, undefined, "and the saved render has no fill");
+  // A gradient from desktop has no storable "none" on mobile: Remove and Solid say why.
+  await show("mob", "m-grad");
+  const removeGrad = need("Remove Fill", "BUTTON");
+  assert.equal(reactProps(removeGrad).disabled, true, "mobile: Remove is disabled on a desktop gradient");
+  assert.match(removeGrad.getAttribute("title") ?? "", /desktop/, "mobile: Remove says the gradient is set on desktop");
+  const kind = need("Fill type", "SELECT");
+  assert.equal(reactProps(kind).disabled, true, "mobile: Solid/Gradient is disabled on a desktop gradient");
+  assert.match((kind.parentNode as FakeElement).getAttribute("title") ?? "", /desktop/, "mobile: the menu says why");
+  // A mobile-only gradient switches back to solid by dropping its override.
+  await show("mob", "m-bare");
+  await click("Add fill");
+  await pick("Fill type", "gradient");
+  assert.ok(mobileOverride("m-bare").gradient, "mobile gradient lands in the override");
+  await pick("Fill type", "solid");
+  assert.ok(!("gradient" in mobileOverride("m-bare")), "mobile Solid drops a mobile-only gradient");
+  results.push("(e) mobile: hex, opacity, + and remove write responsiveOverrides.mobile only; remove over a base value stores \"\" / 0 and still renders empty after a JSON save; an empty base drops the key; the empty header's dot resets; a desktop gradient cannot be removed on mobile and says why");
+
+  // ── (e2) remove survives a save on desktop and on an instance child ───────
+  await show("desk", "box");
+  await click("Remove Fill");
+  const savedBox = findDesignNodeById(saved().find((i) => i.id === "desk")!.pageTree as DesignNode, "box")!;
+  assert.ok(!("background" in savedBox.style), "desktop Remove Fill: the saved node has no background");
+  assert.equal(designStyleToCSS(savedBox.style).backgroundColor, undefined, "desktop: the saved render has no background colour");
+  await click("Add fill");
+  await show("desk", "inst2::master-child", instanceChild);
+  const childOv = () => (nodeOf("desk", "inst2").componentRef!.overrides["master-child"]?.style ?? {}) as Partial<DesignNodeStyle>;
+  before = historyLength();
+  await click("Remove Fill");
+  assert.equal(historyLength(), before + 1, "instance child remove: one history entry");
+  assert.equal(childOv().background, "", "instance child Remove Fill stores \"\" over the master's #FFFFFF");
+  const savedInst = findDesignNodeById(saved().find((i) => i.id === "desk")!.pageTree as DesignNode, "inst2")!;
+  const renderedChild = findDesignNodeById(resolveInstance(savedInst, current.components[0]), "inst2::master-child")!.style;
+  assert.equal(renderedChild.background, "", "after a save and load, the instance child still renders no fill");
+  assert.equal(designStyleToCSS(renderedChild).backgroundColor, undefined, "the saved instance child render has no background colour");
+  assert.equal(current.components[0].tree.children![0].style.background, "#FFFFFF", "the master keeps its fill");
+  assert.ok(find("Reset Fill override", "BUTTON"), "instance child: the empty Fill header shows the override dot");
+  await click("Add border");
+  assert.equal(childOv().borderColor, "#E5E5E0", "instance child + Border writes the override");
+  await click("Remove Border");
+  assert.ok(!("borderColor" in childOv()) && !("borderWidth" in childOv()), "instance child: remove over an empty master drops the override keys");
+  await click("Reset Fill override");
+  assert.ok(!("background" in childOv()), "instance child: the header dot drops the \"\" override");
+  results.push("(e2) remove after a JSON save: desktop has no background; an instance child stores \"\" over the master's fill and renders none; over an empty master it drops the keys");
 
   // ── (f) instance-forbidden fields ─────────────────────────────────────────
   const fieldDisabled = (label: string) => {
@@ -485,6 +583,88 @@ async function main() {
   assert.ok(isEmptySection("Effects"), "removing the last effect collapses the section");
   results.push("(h) Shadow and Effects: a + row until used; + adds a drop shadow / layer blur (history first); X/Y/blur/spread/colour and radius write; inner shadow and background blur via the type menu; eye writes enabled; reorder; remove collapses");
 
+  // ── (j) Appearance and Typography read the breakpoint's values ────────────
+  const fieldInput = (label: string) => {
+    const shell = first(container, byAttr("data-inspector-field", label));
+    assert.ok(shell, `field "${label}" renders`);
+    const control = first(shell, (el) => el.tagName === "INPUT" || el.tagName === "SELECT");
+    assert.ok(control, `field "${label}" has a control`);
+    return control;
+  };
+  const shown = (label: string) => String(reactProps(fieldInput(label)).value);
+  await show("mob", "m-text");
+  assert.equal(shown("Opacity"), "40", "mobile: Opacity shows the override (40%), not the base 100%");
+  assert.equal(shown("Corner radius"), "9", "mobile: Corner radius shows the override (9), not 2");
+  assert.equal(shown("Blend mode"), "multiply", "mobile: Blend mode shows the override (multiply)");
+  assert.equal(shown("Font size"), "20", "mobile: Font size shows the override (20), not 32");
+  assert.equal(shown("Line height"), "1.3", "mobile: Line height shows the override (1.3), not 1.1");
+  assert.equal(shown("Letter spacing"), "0.5", "mobile: Letter spacing shows the override (0.5), not 0");
+  const alignGroup = first(container, byAttr("data-inspector-segmented", "Text align"))!;
+  const pressedAlign = all(alignGroup, (el) => el.tagName === "BUTTON" && el.getAttribute("aria-pressed") === "true").map((b) => b.getAttribute("aria-label"));
+  assert.deepEqual(pressedAlign, ["Align centre"], "mobile: Text align shows the override (centre), not left");
+  results.push("(j) mobile: opacity, corner radius, blend, font size, line height, letter spacing and text align show the breakpoint's values");
+
+  // ── (k) multi-select: per-node alpha, Mixed, one history entry ────────────
+  const multiHistory = async (what: string, act_: () => Promise<void>) => {
+    const h = historyLength();
+    await act_();
+    assert.equal(historyLength(), h + 1, `${what}: one history entry`);
+  };
+  await show("desk", ["mA", "mB"]);
+  assert.equal(reactProps(need("Fill colour", "INPUT")).value, "", "mixed fill: the hex is empty");
+  assert.equal(reactProps(need("Fill colour", "INPUT")).placeholder, "Mixed", "mixed fill: the hex says Mixed");
+  assert.notEqual(reactProps(need("Fill opacity", "INPUT")).disabled, true, "mixed fill: opacity stays enabled");
+  await multiHistory("mixed hex", () => typeInto("Fill colour", "AABBCC"));
+  assert.equal(styleOf("desk", "mA").background, "rgba(170, 187, 204, 0.5)", "mixed hex keeps mA's 50% alpha");
+  assert.equal(styleOf("desk", "mB").background, "#AABBCC", "mixed hex keeps mB's 100%");
+  await multiHistory("opacity across the selection", () => typeInto("Fill opacity", "30"));
+  assert.deepEqual(
+    [styleOf("desk", "mA").background, styleOf("desk", "mB").background],
+    ["rgba(170, 187, 204, 0.3)", "rgba(170, 187, 204, 0.3)"],
+    "opacity applies to each node",
+  );
+  const mixedNotes = all(container, (el) => el.childNodes.length === 1 && el.textContent === "Mixed effects across selection.");
+  assert.equal(mixedNotes.length, 1, "the mixed-effects note shows once");
+  await multiHistory("multi-select remove", () => click("Remove Fill"));
+  assert.deepEqual([styleOf("desk", "mA").background, styleOf("desk", "mB").background], [undefined, undefined], "multi remove clears both");
+  results.push("(k) multi-select: Mixed placeholder, hex keeps each node's alpha, opacity per node, one history entry per edit (no second push from the batch), the mixed-effects note once");
+
+  // ── (l) hex input, border width, disclosure, named scrim ──────────────────
+  await show("desk", "box");
+  const hexInput = () => need("Fill colour", "INPUT");
+  const startFill = styleOf("desk", "box").background;
+  const h = historyLength();
+  await fire(hexInput(), "onFocus");
+  await fire(hexInput(), "onChange", "abc");
+  assert.equal(styleOf("desk", "box").background, startFill, "three digits write nothing while typing");
+  await fire(hexInput(), "onChange", "112233");
+  assert.equal(styleOf("desk", "box").background, "#112233", "six digits write live");
+  await fire(hexInput(), "onKeyDown", "", { key: "Escape" });
+  await fire(hexInput(), "onBlur", "112233");
+  assert.equal(styleOf("desk", "box").background, startFill, "Escape restores the value from before focus");
+  assert.equal(historyLength(), h + 1, "the edit and its revert are one burst: the revert adds no undo step");
+  await show("mob", "m-bare");
+  await fire(hexInput(), "onFocus");
+  await fire(hexInput(), "onChange", "445566");
+  assert.equal(mobileOverride("m-bare").background, "#445566", "mobile: six digits write the override");
+  await fire(hexInput(), "onKeyDown", "", { key: "Escape" });
+  await fire(hexInput(), "onBlur", "445566");
+  assert.equal(mobileOverride("m-bare").background, "#FFFFFF", "mobile: Escape restores the override from before focus");
+  await show("desk", "box");
+  const disclosure = () => need("Border width", "BUTTON");
+  assert.equal(reactProps(disclosure())["aria-pressed"], undefined, "the border width disclosure has no aria-pressed");
+  const wasOpen = reactProps(disclosure())["aria-expanded"];
+  await fire(disclosure(), "onClick");
+  assert.equal(reactProps(disclosure())["aria-expanded"], !wasOpen, "the disclosure toggles aria-expanded");
+  if (!reactProps(disclosure())["aria-expanded"]) await fire(disclosure(), "onClick");
+  const extras = first(container, byAttr("data-border-extras"))!;
+  assert.equal(reactProps(disclosure())["aria-controls"], extras.getAttribute("id"), "aria-controls names the width row");
+  await typeInto("Border width", "0");
+  assert.equal(styleOf("desk", "box").borderWidth, 0, "border width 0 writes 0");
+  await show("desk", "scrimNamed");
+  assert.equal(reactProps(need("Scrim colour", "INPUT")).value, "black", "a CSS-named scrim colour shows as written");
+  results.push("(l) hex writes at six digits, three expand on commit, Escape reverts without an undo step (desktop and mobile); border width 0 writes 0; the disclosure uses aria-expanded/controls; a named scrim colour shows as written");
+
   // ── (i) every field that existed before is reachable ──────────────────────
   type Reach = { field: string; nodeId: string; setup?: () => Promise<void>; find: () => FakeElement | null };
   const REACHABLE: Reach[] = [
@@ -532,7 +712,7 @@ async function main() {
 
   await act(async () => root.unmount());
   for (const line of results) console.log(line);
-  console.log("inspector-layers proof: 9/9 checks passed");
+  console.log(`inspector-layers proof: ${results.length}/${results.length} checks passed`);
 }
 
 main().then(

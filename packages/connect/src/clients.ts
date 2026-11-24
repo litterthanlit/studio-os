@@ -157,7 +157,16 @@ export function jsonServerEntry(
   };
 }
 
-export function repoEntry(mcpUrl: string): Record<string, unknown> {
+export function repoEntry(
+  mcpUrl: string,
+  mode: "env" | "oauth" = "env",
+): Record<string, unknown> {
+  if (mode === "oauth") {
+    return {
+      type: "http",
+      url: mcpUrl,
+    };
+  }
   return {
     type: "http",
     url: mcpUrl,

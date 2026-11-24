@@ -10,7 +10,7 @@ export const CURSOR_PLUGIN_RESTART_HINT =
   "Restart Cursor (Developer: Reload Window), then enable Studio OS under Customize → Plugins. If the env var is unset, paste the token in Plugins → Configure.";
 
 export const ANTIGRAVITY_OAUTH_HINT =
-  "Then open Customizations → Installed in Antigravity App (or /mcp in CLI), click Authenticate next to studio-os, and choose Allow in your browser.";
+  "Then open Customizations → Installed in Antigravity App (or /mcp in CLI), click Authenticate next to studio-os, choose Allow in your browser, and paste the authorization code back into Antigravity.";
 
 export const ANTIGRAVITY_PLUGIN_INSTALL =
   `agy plugin install "$(pwd)/${ANTIGRAVITY_PLUGIN_SOURCE_PATH}"`;
@@ -82,7 +82,8 @@ export function buildAntigravityOAuthMcpConfig(mcpUrl: string) {
 
 /**
  * One terminal command that safely merges the token-free Studio OS server into
- * ~/.gemini/config/mcp_config.json without clobbering existing MCP servers.
+ * ~/.gemini/config/mcp_config.json without clobbering existing MCP servers or
+ * existing per-server settings such as disabledTools / timeoutSeconds.
  */
 export function buildAntigravityOAuthAddCommand(mcpUrl: string): string {
   const script =
@@ -90,7 +91,9 @@ export function buildAntigravityOAuthAddCommand(mcpUrl: string): string {
     `const p=path.join(os.homedir(),".gemini","config","mcp_config.json");` +
     `fs.mkdirSync(path.dirname(p),{recursive:true});` +
     `const c=fs.existsSync(p)?JSON.parse(fs.readFileSync(p,"utf8")):{};` +
-    `c.mcpServers={...(c.mcpServers||{}),"studio-os":{serverUrl:${JSON.stringify(mcpUrl)}}};` +
+    `const prev=(c.mcpServers&&typeof c.mcpServers["studio-os"]==="object"&&!Array.isArray(c.mcpServers["studio-os"])&&c.mcpServers["studio-os"])||{};` +
+    `const {headers:_h,url:_u,httpUrl:_hu,authProviderType:_a,oauth:_o,...rest}=prev;` +
+    `c.mcpServers={...(c.mcpServers||{}),"studio-os":{...rest,serverUrl:${JSON.stringify(mcpUrl)}}};` +
     `fs.writeFileSync(p,JSON.stringify(c,null,2)+"\\n");` +
     `console.log("Added studio-os to "+p);`;
   return `node -e ${shellSingleQuote(script)}`;

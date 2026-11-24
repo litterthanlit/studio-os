@@ -734,9 +734,9 @@ async function runTests(mock: MockServerControl) {
     }
   }
 
-  // 11. Browser OAuth mode (--oauth) for Antigravity + Claude: no token, preserves servers, passes doctor, works inside git repo
+  // 11. Browser OAuth mode (--oauth + --project) for Antigravity + Claude: no token anywhere, passes doctor, works inside git repo
   {
-    const { home, env } = makeSandbox();
+    const { home, work, env } = makeSandbox();
     fs.mkdirSync(path.join(home, ".git"), { recursive: true });
     fs.mkdirSync(path.join(home, ".gemini", "antigravity"), { recursive: true }); // legacy folder still triggers detection
     fs.mkdirSync(path.join(home, ".claude"), { recursive: true });
@@ -744,6 +744,7 @@ async function runTests(mock: MockServerControl) {
     const oauthRes = await connect(env, {
       apiUrl: mock.apiUrl,
       oauth: true,
+      projectDir: work,
     });
     assert.equal(oauthRes.ok, true, `oauth connect failed: ${JSON.stringify(oauthRes)}`);
     assert.deepEqual(
@@ -765,16 +766,101 @@ async function runTests(mock: MockServerControl) {
     });
     assert.equal("headers" in claudeJson.mcpServers["studio-os"], false);
 
+    const projectMcp = JSON.parse(fs.readFileSync(path.join(work, ".mcp.json"), "utf8"));
+    assert.deepEqual(projectMcp.mcpServers["studio-os"], {
+      type: "http",
+      url: `${mock.apiUrl}/api/mcp`,
+    });
+    assert.equal("headers" in projectMcp.mcpServers["studio-os"], false);
+
     const docOAuth = await doctor(env);
     assert.equal(docOAuth.ok, true, `oauth doctor failed: ${JSON.stringify(docOAuth)}`);
     assert.equal(
       docOAuth.checks.find((c) => c.name === "OAuth discovery")?.detail,
       "OAuth + Antigravity CIMD ready",
     );
+    assert.equal(
+      docOAuth.checks.some((c) => c.name === "Environment variable"),
+      false,
+    );
 
     const removed = await uninstall(env);
     assert.equal(removed.ok, true);
-    assert.equal(removed.removed.length, 2);
+    assert.equal(removed.removed.length, 3); // antigravity, claude, work/.mcp.json
+  }
+
+  // 12. Reconnecting from legacy ~/.gemini/antigravity/mcp_config.json migrates and removes the old plaintext token entry
+  {
+    const { home, env } = makeSandbox();
+    const legacyPath = path.join(home, ".gemini", "antigravity", "mcp_config.json");
+    fs.mkdirSync(path.dirname(legacyPath), { recursive: true });
+    fs.writeFileSync(
+      legacyPath,
+      `${JSON.stringify(
+        {
+          mcpServers: {
+            github: { serverUrl: "https://gh.example/mcp" },
+            "studio-os": {
+              serverUrl: `${mock.apiUrl}/api/mcp`,
+              headers: { Authorization: `Bearer ${TOKEN_A}` },
+            },
+          },
+        },
+        null,
+        2,
+      )}\n`,
+    );
+    const stateFile = statePath(env);
+    fs.mkdirSync(path.dirname(stateFile), { recursive: true });
+    fs.writeFileSync(
+      stateFile,
+      `${JSON.stringify(
+        {
+          version: 1,
+          apiUrl: mock.apiUrl,
+          mcpUrl: `${mock.apiUrl}/api/mcp`,
+          tokenPrefix: TOKEN_A.slice(0, 16),
+          clients: [
+            {
+              id: "antigravity",
+              path: legacyPath,
+              mcpUrl: `${mock.apiUrl}/api/mcp`,
+              tokenMode: "file",
+              outcome: "created",
+              replacedExisting: false,
+              clientVersion: null,
+              connectedAt: 1,
+            },
+          ],
+          repoFiles: [],
+        },
+        null,
+        2,
+      )}\n`,
+    );
+
+    const migrated = await connect(env, {
+      apiUrl: mock.apiUrl,
+      clients: ["antigravity"],
+      oauth: true,
+    });
+    assert.equal(migrated.ok, true, `migration connect failed: ${JSON.stringify(migrated)}`);
+
+    const legacyAfterRaw = fs.readFileSync(legacyPath, "utf8");
+    assert.equal(legacyAfterRaw.includes(TOKEN_A), false, "legacy plaintext token removed on reconnect");
+    const legacyAfter = JSON.parse(legacyAfterRaw);
+    assert.equal(legacyAfter.mcpServers["studio-os"], undefined);
+    assert.equal(legacyAfter.mcpServers.github.serverUrl, "https://gh.example/mcp");
+
+    const newPath = path.join(home, ".gemini", "config", "mcp_config.json");
+    const newJson = JSON.parse(fs.readFileSync(newPath, "utf8"));
+    assert.deepEqual(newJson.mcpServers["studio-os"], { serverUrl: `${mock.apiUrl}/api/mcp` });
+
+    const cleaned = await uninstall(env);
+    assert.equal(cleaned.ok, true);
+    assert.deepEqual(cleaned.removed, [newPath]);
+    const newAfter = JSON.parse(fs.readFileSync(newPath, "utf8"));
+    assert.equal(newAfter.mcpServers["studio-os"], undefined);
   }
 }
 
@@ -782,7 +868,7 @@ async function main() {
   const mock = await startMockServer();
   try {
     await runTests(mock);
-    console.log("[proof:studio-connect] ok (11/11 groups passed)");
+    console.log("[proof:studio-connect] ok (12/12 groups passed)");
   } finally {
     await mock.close();
     for (const dir of tempRoots) {

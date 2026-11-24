@@ -48,7 +48,7 @@ Use the native Antigravity plugin in [`extensions/antigravity`](../antigravity/R
 }
 ```
 
-Then open **Customizations → Installed** in Antigravity App (or `/mcp` in CLI) and click **Authenticate**.
+Then open **Customizations → Installed** in Antigravity App (or `/mcp` in CLI), click **Authenticate**, choose **Allow** in your browser, and paste the authorization code back into Antigravity (**Submit**).
 
 ## Universal one-command installer
 

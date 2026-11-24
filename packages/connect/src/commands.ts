@@ -302,7 +302,7 @@ export async function connect(
       const repoResult = await mergeJsonServer(
         repoFile,
         SERVER_NAME,
-        repoEntry(mcpUrl),
+        repoEntry(mcpUrl, useOAuth ? "oauth" : "env"),
         { privateIfNew: false, allowBackup: false },
       );
       if (repoResult === "invalid-json") {
@@ -321,8 +321,31 @@ export async function connect(
     }
   }
 
+  const migratedLegacyFiles: string[] = [];
   if (written.length > 0 || repoFilesWritten.length > 0) {
     const previous = await readState(env);
+    if (previous) {
+      for (const nextClient of written) {
+        if (nextClient.id === "codex") continue;
+        const prevClient = previous.clients.find((entry) => entry.id === nextClient.id);
+        if (!prevClient || prevClient.path === nextClient.path) continue;
+        const jsonClientId = nextClient.id as JsonClientId;
+        const outcome = await removeJsonServer(
+          prevClient.path,
+          SERVER_NAME,
+          (entry) => extractJsonServerUrl(jsonClientId, entry) === prevClient.mcpUrl,
+        );
+        if (outcome === "removed") {
+          migratedLegacyFiles.push(prevClient.path);
+        } else if (outcome === "invalid-json") {
+          failed.push({
+            id: nextClient.id,
+            reason: `Could not clean up legacy config at ${prevClient.path}: file is not valid JSON.`,
+          });
+        }
+      }
+    }
+
     const nextState: ConnectState = {
       version: 1,
       apiUrl,
@@ -336,6 +359,9 @@ export async function connect(
 
   for (const client of written) {
     env.log(`${CLIENT_LABELS[client.id]}: ${client.outcome} ${client.path}`);
+  }
+  for (const legacyFile of migratedLegacyFiles) {
+    env.log(`Removed legacy studio-os entry from ${legacyFile}.`);
   }
   for (const repoFile of repoFilesWritten) {
     env.log(`Project config: wrote ${repoFile}`);
@@ -356,7 +382,7 @@ export async function connect(
   if (source.mode === "oauth") {
     if (written.some((client) => client.id === "antigravity")) {
       env.log(
-        "In Antigravity App, open Customizations -> Installed (or /mcp in CLI), click Authenticate next to studio-os, and choose Allow.",
+        "In Antigravity App, open Customizations -> Installed (or /mcp in CLI), click Authenticate next to studio-os, choose Allow in your browser, then paste the authorization code back into Antigravity and click Submit.",
       );
     }
     if (written.some((client) => client.id === "claude")) {
@@ -472,11 +498,39 @@ export async function doctor(
     }
   }
 
-  const hasOAuthClients = state.clients.some((client) => client.tokenMode === "oauth");
+  let repoNeedsEnvVar = false;
+  let hasOAuthRepoFile = false;
+  for (const repoFile of state.repoFiles) {
+    const repoConfig = await readJsonServerConfig(repoFile, "claude");
+    if (!repoConfig) {
+      checks.push({
+        name: "Project config",
+        ok: false,
+        detail: `Missing from ${repoFile}.`,
+      });
+      continue;
+    }
+    if (repoConfig.url !== targetMcpUrl) {
+      checks.push({
+        name: "Project config",
+        ok: false,
+        detail: `${repoFile} points at a different address.`,
+      });
+      continue;
+    }
+    if (repoConfig.token === `\${${TOKEN_ENV}}`) {
+      repoNeedsEnvVar = true;
+    } else if (!repoConfig.token) {
+      hasOAuthRepoFile = true;
+    }
+  }
+
+  const hasOAuthClients =
+    state.clients.some((client) => client.tokenMode === "oauth") || hasOAuthRepoFile;
   const allOAuthClients =
-    state.clients.length > 0 &&
+    hasOAuthClients &&
     state.clients.every((client) => client.tokenMode === "oauth") &&
-    state.repoFiles.length === 0;
+    !repoNeedsEnvVar;
 
   if (hasOAuthClients) {
     const oauthCheck = await checkOAuthDiscovery(env, targetApiUrl);
@@ -561,7 +615,7 @@ export async function doctor(
 
   const needsEnvVar =
     state.clients.some((client) => client.tokenMode === "env") ||
-    state.repoFiles.length > 0;
+    repoNeedsEnvVar;
   if (needsEnvVar) {
     const envVal = env.getEnv(TOKEN_ENV);
     const hasEnv = Boolean(envVal && envVal.trim().length > 0);

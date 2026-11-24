@@ -12,14 +12,15 @@ Connect **Google Antigravity** (App, IDE, and CLI `agy`) to your live [Studio OS
 1. After installing, open **Customizations → Installed** in Antigravity App (or run `/mcp` in Antigravity CLI).
 2. Click **Authenticate** next to **Studio OS** (`studio-os_canvas`).
 3. Your browser opens Studio OS — choose a single project (or **All my projects**) and click **Allow**.
+4. Copy the authorization code shown in your browser, paste it into the **Enter authorization code** field in Antigravity, and click **Submit**.
 
 Revoke access at any time in Studio OS → **Settings → Agent connections**.
 
 ## Included MCP tools (`studio-os_canvas`)
 
-- **Context & discovery:** `list_projects`, `get_design_brief`, `get_canvas`, `get_selection`, `get_node`
+- **Context & discovery:** `list_projects`, `get_design_brief`, `get_references`, `get_canvas`, `get_selection`, `get_node`
 - **Authoring & editing:** `submit_design`, `patch_node`, `write_canvas`, `select_on_canvas`, `generate_screen`, `generate_screen_set`, `get_run`
-- **Verification & code sync:** `get_render`, `check_taste`, `get_canvas_changes`, `get_screen_design`, `import_html`
+- **Verification & code sync:** `critique_design`, `get_render`, `check_taste`, `get_canvas_changes`, `get_screen_design`, `import_html`
 
 ## Included skills
 

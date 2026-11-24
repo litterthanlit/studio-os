@@ -11,6 +11,7 @@ import {
 } from "../lib/agent/canvas-agent-ops";
 import {
   ANTIGRAVITY_CONFIG_PATH,
+  ANTIGRAVITY_OAUTH_HINT,
   ANTIGRAVITY_PLUGIN_INSTALL,
   ANTIGRAVITY_PLUGIN_SOURCE_PATH,
   CURSOR_CONNECT_TOKEN_NAME,
@@ -212,6 +213,7 @@ function testMcpSnippets() {
   assert.equal(ANTIGRAVITY_CONFIG_PATH, "~/.gemini/config/mcp_config.json");
   assert.equal(ANTIGRAVITY_PLUGIN_SOURCE_PATH, "extensions/antigravity");
   assert.equal(ANTIGRAVITY_PLUGIN_INSTALL, 'agy plugin install "$(pwd)/extensions/antigravity"');
+  assert.match(ANTIGRAVITY_OAUTH_HINT, /authorization code/i, "Antigravity hint documents submitting the authorization code");
   const agOAuth = buildAntigravityOAuthMcpConfig(url);
   assert.deepEqual(agOAuth, { mcpServers: { "studio-os": { serverUrl: url } } });
   const agOAuthCmd = buildAntigravityOAuthAddCommand(url);
@@ -223,14 +225,35 @@ function testMcpSnippets() {
     const configFile = path.join(configDir, "mcp_config.json");
     writeFileSync(
       configFile,
-      JSON.stringify({ mcpServers: { existing: { serverUrl: "https://existing.example/mcp" } } }, null, 2),
+      JSON.stringify(
+        {
+          mcpServers: {
+            existing: { serverUrl: "https://existing.example/mcp" },
+            "studio-os": {
+              serverUrl: "https://old.studio-os.io/api/mcp",
+              headers: { Authorization: "Bearer old_token" },
+              disabledTools: ["delete_item"],
+              timeoutSeconds: 600,
+              tools: { get_selection: { eager: true } },
+            },
+          },
+        },
+        null,
+        2,
+      ),
     );
     execSync(agOAuthCmd, { env: { ...process.env, HOME: tempHome }, stdio: "pipe" });
     const merged = JSON.parse(readFileSync(configFile, "utf8")) as {
       mcpServers: Record<string, Record<string, unknown>>;
     };
     assert.deepEqual(merged.mcpServers.existing, { serverUrl: "https://existing.example/mcp" });
-    assert.deepEqual(merged.mcpServers["studio-os"], { serverUrl: url });
+    assert.deepEqual(merged.mcpServers["studio-os"], {
+      serverUrl: url,
+      disabledTools: ["delete_item"],
+      timeoutSeconds: 600,
+      tools: { get_selection: { eager: true } },
+    });
+    assert.equal("headers" in merged.mcpServers["studio-os"], false);
   } finally {
     rmSync(tempHome, { recursive: true, force: true });
   }

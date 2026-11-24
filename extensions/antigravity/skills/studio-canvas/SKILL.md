@@ -14,7 +14,7 @@ Coding the Studio OS repository itself? Read `SESSION.md` at the repo root first
 
 ## Not connected?
 
-Open **Customizations → Installed** in the Antigravity App (or run `/mcp` in Antigravity CLI), click **Authenticate** next to Studio OS (`studio-os_canvas` or `studio-os`), and choose **Allow** in your browser. Do not ask the user to paste a token.
+Open **Customizations → Installed** in the Antigravity App (or run `/mcp` in Antigravity CLI), click **Authenticate** next to Studio OS (`studio-os_canvas` or `studio-os`), choose **Allow** in your browser, and paste the authorization code back into Antigravity (**Submit**). Do not ask the user to paste an API token.
 
 ## Data shape
 
@@ -32,7 +32,7 @@ Organize every call around returned records. Treat extra fields as opaque; do no
 
 1. **Resolve the project.** If the connection is bound to a project, omit `projectId` on every tool call. Otherwise call `list_projects` and pass `Project.id`.
 2. **Read context before editing.**
-   - Call `get_design_brief` to read taste rules and design tokens.
+   - Call `get_design_brief` to read taste rules and design tokens, and call `get_references` when the project has references so you see the actual reference images, roles, and annotations.
    - Call `get_canvas` for a compact summary and keep `revision` for later writes or change checks.
    - When the user says "this" or "the selected one", call `get_selection` first.
 3. **Author or patch on the canvas.**
@@ -41,6 +41,7 @@ Organize every call around returned records. Treat extra fields as opaque; do no
    - For batched canvas mutations (`move_item`, `set_selection`, `delete_item`, `patch_node`), use `write_canvas`.
    - For server-side generation (`generate_screen`, `generate_screen_set`), poll `get_run` with the returned `runId` until `status` is `complete`, `partial`, or `failed`. Never re-issue a running job.
 4. **Verify visually and against taste.**
+   - Call `critique_design` for deterministic layout, accessibility, and taste checks. Pass the design author's actual model or provider in `authorModel` (for example, `"google"` for a Gemini-authored design) to request visual critique from a different model family.
    - Call `get_render` after writes to inspect the rendered artboard.
    - Call `check_taste` (use `targetsOnly: true` before designing if helpful, then check the artboard and re-check with `previousIssueIds` until `verdict` is `on-taste`; stop after two rounds and report what is left).
 5. **Pull designer edits into code.**

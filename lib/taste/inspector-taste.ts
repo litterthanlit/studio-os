@@ -5,27 +5,32 @@
  * Pure: `(style, nodeType, profile, context) → { marks, tokens, hints, spacingScale }`. The React
  * side only draws what this returns.
  *
- * What the stored TasteProfile can say, and so what this module claims:
- * - Palette: `colorBehavior.suggestedColors` by role (background, surface, text, accent, secondary)
- *   and the designer's `userOverrides.palette`. The profile does not record which reference a
- *   colour came from, so sources are generic ("from your taste profile"), never a reference name.
- * - Type scale: `typeScale` with `typeScaleSource`. Only "measured" (fitted from reference pixels)
- *   is used; "fallback" (estimated from a qualitative ratio) and absent (legacy, unknown) show
- *   nothing.
- * - Corner radius: `imageTreatment.cornerRadius`, mapped to px by CORNER_RADIUS_MAP, the same
- *   range the generator is told (lib/canvas/directive-compiler.ts).
- * - Spacing: `spacingSystem` ("8px base"), whose base the generator must use for section padding
- *   and vertical rhythm (spacingBaseFromSystem). No base, no scale.
+ * Every rule reuses a definition the generator or its taste gate already applies, so the
+ * inspector never hints where the gate would not:
+ * - Palette: with a non-empty `userOverrides.palette` that palette is the whole palette (strict),
+ *   as in resolveEffectivePalette and the compiler's explicit palette directive; otherwise
+ *   `colorBehavior.suggestedColors` by role. An off-palette hint needs a strict palette, a plain
+ *   hex (the gate reads only hex) and no gate exception (isAllowedPaletteException with the gate's
+ *   role for that slot, styleColorRole).
+ * - Corner radius: the gate's range, tasteTargets(profile).targets.radius (deriveDesignKnobs →
+ *   targetRadiusForKnob: `ctaTone.shape` plus any learned `userOverrides.knobs` correction). The
+ *   gate applies it to shaped elements (a fill, a border or an image) that are not sections, are at
+ *   least SHAPE_MIN_SIDE_PX on each side and narrower than 90% of the page; the inspector matches
+ *   that where the stored size says so. `imageTreatment.cornerRadius` is not used.
+ * - Type scale: `typeScale` with `typeScaleSource: "measured"`; fallback and legacy show nothing.
+ * - Spacing: `spacingSystem` ("8px base") through spacingBaseFromSystem: the generator must use
+ *   multiples of the base for section padding. No base, no scale.
  * - Fonts: only the designer's own `userOverrides.headingFont` / `bodyFont`.
  *
- * Marks and tokens appear only where the node's value equals a taste value. Hints appear only
- * where the profile states a definite rule: radius outside the corner range; a colour outside an
- * explicit palette (`userOverrides.palette`, the effective palette everywhere else, see
- * resolveEffectivePalette); a section's vertical padding off the spacing base. Hints inform and
- * never block: they only offer a patch.
+ * The profile records no reference per value, so sources are generic ("from your taste profile")
+ * and never name a reference. Hints inform and never block: they only offer a patch.
  */
+import { parseGap } from "@/lib/canvas/alignment-grid";
 import type { DesignNode, DesignNodeStyle } from "@/lib/canvas/design-node";
-import { cornerRadiusRange, spacingBaseFromSystem } from "@/lib/canvas/directive-compiler";
+import { spacingBaseFromSystem } from "@/lib/canvas/directive-compiler";
+import { isAllowedPaletteException, styleColorRole } from "@/lib/canvas/design-node-taste-validator";
+import { SHAPE_MIN_SIDE_PX } from "@/lib/taste-check/rules";
+import { tasteTargets } from "@/lib/taste-check/targets";
 import { colorDistance, parseColor, toHex, type RGBA } from "@/lib/verify/color";
 import type { TasteProfile } from "@/types/taste-profile";
 
@@ -43,7 +48,7 @@ export type TasteField =
   | "gapColumn"
   | "gapRow";
 
-/** A value that equals a taste value: an accent dot whose description names the source. */
+/** A value that equals a taste value: an accent dot whose description names what it matches. */
 export type TasteMark = { field: TasteField; source: string };
 
 /** A palette or type-scale name for a value that equals it ("Background", "Display"); shown instead of a dot. */
@@ -68,14 +73,24 @@ export type InspectorTaste = {
   tokens: TasteToken[];
   hints: TasteHint[];
   spacingScale: SpacingScale | null;
+  /** The profile has a measured type scale, so the font size field keeps a token slot. */
+  typeScale: boolean;
 };
 
 export type InspectorTasteContext = {
-  /** A top-level section of an artboard page (a direct child of its root). */
+  /** A top-level section of a real artboard page (a direct child of its root). */
   isSection?: boolean;
+  /** The page width, for the gate's "narrower than 90% of the page" radius scope. */
+  pageWidth?: number;
 };
 
-export const NO_TASTE: InspectorTaste = Object.freeze({ marks: [], tokens: [], hints: [], spacingScale: null }) as InspectorTaste;
+export const NO_TASTE: InspectorTaste = Object.freeze({
+  marks: [],
+  tokens: [],
+  hints: [],
+  spacingScale: null,
+  typeScale: false,
+}) as InspectorTaste;
 
 const PALETTE_ROLES = [
   ["background", "Background"],
@@ -92,11 +107,12 @@ const TYPE_STEPS = [
 ] as const;
 
 const PAINT_FIELDS = ["background", "foreground", "borderColor"] as const;
-const RADIUS_NODES = new Set<DesignNode["type"]>(["frame", "image", "button"]);
 /** Quick picks: the base times these factors (8 → 8, 16, 24, 32, 48, 64). */
 const SCALE_FACTORS = [1, 2, 3, 4, 6, 8];
-/** Pure white and black sit outside any palette without drifting from it (as the taste validator allows). */
-const PALETTE_EXEMPT = new Set(["#FFFFFF", "#000000"]);
+/** What the gate reads as a colour in the palette check (collectStyleColors). */
+const GATE_HEX = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i;
+/** The gate measures elements narrower than this share of the page. */
+const GATE_MAX_WIDTH_SHARE = 0.9;
 
 type PaletteEntry = { hex: string; name: string; source: string };
 
@@ -112,16 +128,18 @@ function formatColor(hex: string, alpha: number): string {
   return `rgba(${r}, ${g}, ${b}, ${Math.round(alpha * 100) / 100})`;
 }
 
+/** A non-empty explicit palette is the whole palette (strict); else the suggested colours by role. */
 function paletteOf(profile: TasteProfile): { entries: PaletteEntry[]; strict: boolean } {
-  const entries: PaletteEntry[] = [];
   const seen = new Set<string>();
-  const explicit = profile.userOverrides?.palette ?? [];
-  for (const raw of explicit) {
+  const explicit: PaletteEntry[] = [];
+  for (const raw of profile.userOverrides?.palette ?? []) {
     const parsed = hexOf(raw);
     if (!parsed || seen.has(parsed.hex)) continue;
     seen.add(parsed.hex);
-    entries.push({ hex: parsed.hex, name: "Palette", source: "palette you confirmed in your taste profile" });
+    explicit.push({ hex: parsed.hex, name: "Palette", source: "palette you confirmed in your taste profile" });
   }
+  if (explicit.length > 0) return { entries: explicit, strict: true };
+  const entries: PaletteEntry[] = [];
   const suggested = profile.colorBehavior?.suggestedColors;
   for (const [role, name] of PALETTE_ROLES) {
     const parsed = hexOf(suggested?.[role]);
@@ -129,7 +147,18 @@ function paletteOf(profile: TasteProfile): { entries: PaletteEntry[]; strict: bo
     seen.add(parsed.hex);
     entries.push({ hex: parsed.hex, name, source: `${role} colour from your taste profile` });
   }
-  return { entries, strict: entries.some((e) => e.name === "Palette") };
+  return { entries, strict: false };
+}
+
+/** The gate's radius range for a profile (cached: it derives the knob vector). */
+const radiusRanges = new WeakMap<TasteProfile, { min: number; max: number }>();
+function gateRadiusRange(profile: TasteProfile): { min: number; max: number } {
+  let range = radiusRanges.get(profile);
+  if (!range) {
+    range = tasteTargets(profile).targets.radius;
+    radiusRanges.set(profile, range);
+  }
+  return range;
 }
 
 /** A single radius in px: a number, or four equal corners. */
@@ -141,12 +170,20 @@ function uniformRadius(value: DesignNodeStyle["borderRadius"]): number | null {
   return parts.every((p) => p === parts[0]) ? parts[0]! : null;
 }
 
-function gapPair(gap: DesignNodeStyle["gap"]): { row: number; column: number } | null {
-  if (gap == null) return null;
-  if (typeof gap === "number") return { row: gap, column: gap };
-  const parts = gap.trim().split(/\s+/).map((p) => parseFloat(p));
-  if (!Number.isFinite(parts[0])) return null;
-  return { row: parts[0]!, column: Number.isFinite(parts[1]) ? parts[1]! : parts[0]! };
+/**
+ * Whether the gate would measure this node's corners: a shaped element (a fill, a border or an
+ * image), not a section, at least SHAPE_MIN_SIDE_PX on each side and narrower than 90% of the
+ * page. Hug and fill sizes are unknown here and are let through.
+ */
+function gateMeasuresRadius(style: DesignNodeStyle, nodeType: DesignNode["type"], context: InspectorTasteContext): boolean {
+  if (context.isSection || nodeType === "divider") return false;
+  const hasFill = Boolean(hexOf(style.background) || style.gradient || style.coverImage);
+  const hasBorder = Boolean(hexOf(style.borderColor)) && (style.borderWidth ?? 1) > 0;
+  if (!(nodeType === "image" || hasFill || hasBorder)) return false;
+  if (typeof style.width === "number" && style.width < SHAPE_MIN_SIDE_PX) return false;
+  if (typeof style.height === "number" && style.height < SHAPE_MIN_SIDE_PX) return false;
+  if (typeof style.width === "number" && context.pageWidth && style.width >= context.pageWidth * GATE_MAX_WIDTH_SHARE) return false;
+  return true;
 }
 
 function nearestMultiple(value: number, base: number): number {
@@ -164,19 +201,20 @@ export function inspectorTaste(
   const tokens: TasteToken[] = [];
   const hints: TasteHint[] = [];
 
-  // ── Colours: tokens on palette matches; a hint only against an explicit palette ──
+  // ── Colours: tokens on palette matches; a hint only where the gate flags the colour ──
   const palette = paletteOf(profile);
   for (const field of PAINT_FIELDS) {
-    const paint = hexOf(style[field]);
+    const raw = style[field];
+    const paint = hexOf(raw);
     if (!paint) continue;
     const match = palette.entries.find((e) => e.hex === paint.hex);
     if (match) {
       tokens.push({ field, name: match.name, source: match.source });
       continue;
     }
-    if (!palette.strict || PALETTE_EXEMPT.has(paint.hex)) continue;
-    const explicit = palette.entries.filter((e) => e.name === "Palette");
-    const nearest = explicit
+    if (!palette.strict || typeof raw !== "string" || !GATE_HEX.test(raw.trim())) continue;
+    if (isAllowedPaletteException({ color: paint.hex.toLowerCase(), ...styleColorRole(nodeType, field) })) continue;
+    const nearest = palette.entries
       .map((e) => ({ e, d: colorDistance(paint.rgba, parseColor(e.hex)!) }))
       .sort((a, b) => a.d - b.d)[0]!.e;
     hints.push({
@@ -189,9 +227,10 @@ export function inspectorTaste(
   }
 
   // ── Type scale: measured only ──
-  if (profile.typeScaleSource === "measured" && profile.typeScale && typeof style.fontSize === "number") {
+  const typeScale = profile.typeScaleSource === "measured" && Boolean(profile.typeScale);
+  if (typeScale && typeof style.fontSize === "number") {
     for (const [step, name] of TYPE_STEPS) {
-      if (profile.typeScale[step] === style.fontSize) {
+      if (profile.typeScale![step] === style.fontSize) {
         tokens.push({
           field: "fontSize",
           name,
@@ -212,23 +251,25 @@ export function inspectorTaste(
     }
   }
 
-  // ── Corner radius vs the profile's corners ──
-  const corners = profile.imageTreatment?.cornerRadius;
-  const range = cornerRadiusRange(corners);
+  // ── Corner radius vs the gate's range, on the elements the gate measures ──
   const radius = uniformRadius(style.borderRadius);
-  if (range && radius !== null && RADIUS_NODES.has(nodeType)) {
-    const rangeText = range.min === range.max ? `${range.min}px` : `${range.min}–${range.max}px`;
+  if (radius !== null && gateMeasuresRadius(style, nodeType, context)) {
+    const range = gateRadiusRange(profile);
+    const rangeText = range.max >= 999 ? `${range.min}px or more` : range.min === range.max ? `${range.min}px` : `${range.min}–${range.max}px`;
     if (radius >= range.min && radius <= range.max) {
-      marks.push({ field: "borderRadius", source: `corner radius, your profile's ${corners} corners (${rangeText})` });
+      marks.push({ field: "borderRadius", source: `corner radius within your taste profile's range (${rangeText})` });
     } else {
       const fix = radius < range.min ? range.min : range.max;
-      hints.push({
-        field: "borderRadius",
-        message: `Profile corners are ${corners} (${rangeText}).`,
-        fixLabel: `Use ${fix}`,
-        fixAccessibleLabel: `Use ${fix}px, from your taste profile`,
-        patch: { borderRadius: fix },
-      });
+      // A pill bound (999) is never offered as a fix.
+      if (fix < 999) {
+        hints.push({
+          field: "borderRadius",
+          message: `Profile corners are ${rangeText}.`,
+          fixLabel: `Use ${fix}`,
+          fixAccessibleLabel: `Use ${fix}px, from your taste profile`,
+          patch: { borderRadius: fix },
+        });
+      }
     }
   }
 
@@ -238,7 +279,7 @@ export function inspectorTaste(
   if (base) {
     spacingScale = { base, steps: SCALE_FACTORS.map((f) => f * base), label: `multiples of ${base}px` };
     const onScale = (v: number | undefined) => typeof v === "number" && v > 0 && v % base === 0;
-    const scaleSource = `spacing scale, multiples of ${base}px from your taste profile`;
+    const scaleSource = `on your ${base}px spacing scale`;
     const pad = style.padding;
     const sides = [
       ["top", "paddingTop"],
@@ -249,16 +290,17 @@ export function inspectorTaste(
     for (const [side, field] of sides) {
       if (onScale(pad?.[side])) marks.push({ field, source: scaleSource });
     }
-    const gap = gapPair(style.gap);
-    if (gap && onScale(gap.column)) marks.push({ field: "gapColumn", source: scaleSource });
-    if (gap && onScale(gap.row)) marks.push({ field: "gapRow", source: scaleSource });
+    if (style.gap != null) {
+      const gap = parseGap(style.gap);
+      if (onScale(gap.column)) marks.push({ field: "gapColumn", source: scaleSource });
+      if (onScale(gap.row)) marks.push({ field: "gapRow", source: scaleSource });
+    }
 
     if (context.isSection && pad) {
       const off = (["top", "bottom"] as const).filter((s) => typeof pad[s] === "number" && pad[s]! > 0 && pad[s]! % base !== 0);
       if (off.length > 0) {
         const fixed = Object.fromEntries(off.map((s) => [s, nearestMultiple(pad[s]!, base)]));
-        const values = [...new Set(Object.values(fixed))];
-        const shown = values.join(" / ");
+        const shown = [...new Set(Object.values(fixed))].join(" / ");
         hints.push({
           field: off[0] === "top" ? "paddingTop" : "paddingBottom",
           message: `Section padding is off your ${base}px spacing scale.`,
@@ -270,10 +312,10 @@ export function inspectorTaste(
     }
   }
 
-  return { marks, tokens, hints, spacingScale };
+  return { marks, tokens, hints, spacingScale, typeScale };
 }
 
-/** What a field shows: its token, else its mark (source text for the dot or token). */
+/** What a field shows: its token, else its mark (the text for the dot or token). */
 export type FieldTaste = { source: string; token?: string };
 
 export function fieldTaste(taste: InspectorTaste, field: TasteField): FieldTaste | undefined {

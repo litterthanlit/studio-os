@@ -363,6 +363,8 @@ const OVERRIDE_NEUTRAL: Partial<Record<keyof DesignNodeStyle, unknown>> = {
   minHeight: 0,
   maxWidth: "none",
   aspectRatio: "auto",
+  // The model's zIndex is a number: 0 is the closest to "auto" (same paint order in flow).
+  zIndex: 0,
 };
 const OVERRIDE_EMPTY_STRING = new Set<keyof DesignNodeStyle>([
   "background",
@@ -372,6 +374,8 @@ const OVERRIDE_EMPTY_STRING = new Set<keyof DesignNodeStyle>([
   "coverImage",
   "coverPosition",
   "scrimColor",
+  "gridTemplate",
+  "gridTemplateRows",
 ]);
 
 function isUnsetValue(value: unknown): boolean {
@@ -389,6 +393,9 @@ function overridePatch(
     const key = rawKey as keyof DesignNodeStyle;
     if (value !== undefined) set[key] = value;
     else if (isUnsetValue(base?.[key])) drop.push(key);
+    // A non-empty effects list replaces the legacy shadow/blur, so they can simply go
+    // (a neutral blur 0 would still write `filter: blur(0px)`).
+    else if ((key === "blur" || key === "shadow") && Array.isArray(patch.effects) && patch.effects.length > 0) drop.push(key);
     else if (key in OVERRIDE_NEUTRAL) set[key] = OVERRIDE_NEUTRAL[key];
     else if (OVERRIDE_EMPTY_STRING.has(key)) set[key] = "";
     else drop.push(key);
@@ -397,21 +404,16 @@ function overridePatch(
 }
 
 /**
- * How "none" is stored for each key of a slot on a breakpoint or an instance child, where an
- * override of `undefined` does not survive a JSON save: "" and 0 do and render nothing. A gradient
- * has no such value (null).
+ * The keys a Remove clears. How each is stored in an override comes from overridePatch; a
+ * `blockable` key (a gradient, a clip mask) has no storable "none", so where it comes from the
+ * base it cannot be cleared in an override.
  */
-type SlotClear = { key: keyof DesignNodeStyle; empty: "" | 0 | null };
-const FILL_CLEARS: SlotClear[] = [
-  { key: "background", empty: "" },
-  { key: "gradient", empty: null },
-];
-const GRADIENT_CLEARS: SlotClear[] = [{ key: "gradient", empty: null }];
-const BORDER_CLEARS: SlotClear[] = [
-  { key: "borderColor", empty: "" },
-  { key: "borderWidth", empty: 0 },
-];
-const TEXT_FILL_CLEARS: SlotClear[] = [{ key: "foreground", empty: "" }];
+type SlotClear = { key: keyof DesignNodeStyle; blockable?: true };
+const FILL_CLEARS: SlotClear[] = [{ key: "background" }, { key: "gradient", blockable: true }];
+const GRADIENT_CLEARS: SlotClear[] = [{ key: "gradient", blockable: true }];
+const BORDER_CLEARS: SlotClear[] = [{ key: "borderColor" }, { key: "borderWidth" }];
+const TEXT_FILL_CLEARS: SlotClear[] = [{ key: "foreground" }];
+const CLIP_CLEARS: SlotClear[] = [{ key: "clipPath", blockable: true }];
 
 function isShadowEffect(effect: EffectEntry): effect is ShadowEffect {
   return effect.type === "dropShadow" || effect.type === "innerShadow";
@@ -928,6 +930,25 @@ export function DesignNodeInspector({
     }
   }
 
+  /**
+   * Whether a write would change anything. Only an override can turn a patch into nothing (an
+   * undefined over an unset base whose key is not overridden); then no history is pushed.
+   */
+  function writeChanges(patch: Partial<DesignNodeStyle>, node: DesignNode | null = null): boolean {
+    if (Object.keys(patch).length === 0) return false;
+    if (isInstanceChild) {
+      const { set, drop } = overridePatch(patch, instanceMasterStyle);
+      const ov = (instanceContext?.overrides?.style ?? {}) as Record<string, unknown>;
+      return Object.keys(set).length > 0 || drop.some((key) => key in ov);
+    }
+    if (!isNonDesktop) return true;
+    return (node ? [node] : nodes).some((n) => {
+      const { set, drop } = overridePatch(patch, n.style);
+      const ov = n.responsiveOverrides?.[breakpoint];
+      return Object.keys(set).length > 0 || drop.some((key) => ov !== undefined && key in ov);
+    });
+  }
+
   /** Keeps only the keys an instance child may override (warns about the rest, as before). */
   function allowedPatch(patch: Partial<DesignNodeStyle>): Partial<DesignNodeStyle> | null {
     if (!isInstanceChild) return patch;
@@ -937,7 +958,7 @@ export function DesignNodeInspector({
 
   function updateStyle(patch: Partial<DesignNodeStyle>) {
     const allowed = allowedPatch(patch);
-    if (!allowed) return;
+    if (!allowed || !writeChanges(allowed)) return;
     const description = isInstanceChild
       ? "Styled instance override"
       : isMultiSelect
@@ -949,7 +970,7 @@ export function DesignNodeInspector({
 
   function applyImmediate(patch: Partial<DesignNodeStyle>, description: string) {
     const allowed = allowedPatch(patch);
-    if (!allowed) return;
+    if (!allowed || !writeChanges(allowed)) return;
     history.flush();
     dispatch({ type: "PUSH_HISTORY", description });
     writeStyle(allowed);
@@ -974,7 +995,7 @@ export function DesignNodeInspector({
         const own = isNonDesktop ? { ...node.style, ...node.responsiveOverrides?.[breakpoint] } : node.style;
         return { node, patch: changedOnly(make(own), own) };
       })
-      .filter((w) => Object.keys(w.patch).length > 0);
+      .filter((w) => writeChanges(w.patch, w.node));
     if (writes.length === 0) return;
     if (burst) history.begin(description);
     else {
@@ -1080,12 +1101,13 @@ export function DesignNodeInspector({
         itemId: artboard.id,
         instanceId: instanceContext!.instanceId,
         masterNodeId: instanceContext!.masterNodeId,
-        ...(entry.had ? { set: { [key]: entry.value } } : { remove: [key] }),
+        // A legacy override can hold the key with no value: remove it rather than set undefined.
+        ...(entry.had && entry.value !== undefined ? { set: { [key]: entry.value } } : { remove: [key] }),
         skipHistory: true,
       });
     } else {
       for (const entry of snapshot.entries) {
-        if (entry.had) {
+        if (entry.had && (entry.value !== undefined || !isNonDesktop)) {
           dispatch({ type: "UPDATE_NODE_STYLE", itemId: artboard.id, nodeId: entry.node.id, style: { [key]: entry.value } });
         } else {
           dispatch({ type: "RESET_NODE_STYLE_OVERRIDE", itemId: artboard.id, nodeId: entry.node.id, breakpoint, property: key, skipHistory: true });
@@ -1093,7 +1115,17 @@ export function DesignNodeInspector({
       }
     }
     hexSnapshotRef.current = null;
+    // The burst's entry now records no change: drop it, so Escape leaves no empty undo step.
+    history.flush();
+    dispatch({ type: "DROP_NOOP_HISTORY" });
   }
+
+  // A new selection ends the hex burst: a focused field must not revert onto another node.
+  const flushHistory = history.flush;
+  React.useEffect(() => {
+    hexSnapshotRef.current = null;
+    flushHistory();
+  }, [selectionKey, flushHistory]);
 
   function commitPaint() {
     hexSnapshotRef.current = null;
@@ -1102,8 +1134,8 @@ export function DesignNodeInspector({
 
   /** A gradient has no storable "none": where it comes from the base, it cannot be removed here. */
   function clearBlockedReason(clears: SlotClear[]): string | undefined {
-    for (const { key, empty } of clears) {
-      if (empty !== null) continue;
+    for (const { key, blockable } of clears) {
+      if (!blockable) continue;
       if (isInstanceChild) {
         if (!isUnsetValue(instanceMasterStyle?.[key])) return "Set by the master component; remove it in the master";
       } else if (isNonDesktop && nodes.some((n) => !isUnsetValue(n.style[key]))) {
@@ -1555,6 +1587,7 @@ export function DesignNodeInspector({
       >
         <div className={SECTION_BODY}>
           <InspectorLayerRow
+            key={selectionKey}
             label="Text fill"
             color={textPaint.value}
             mixed={textPaint.mixed}
@@ -1709,9 +1742,12 @@ export function DesignNodeInspector({
   // ── Clip mask (under Appearance) ──
   const clip = effectiveStyle.clipPath;
   const clipForbidden = isForbiddenField("clipPath");
+  // The model has no "no clip" shape, so a mask from the base cannot be removed in an override.
+  const clipNoneBlocked = clip ? clearBlockedReason(CLIP_CLEARS) : undefined;
   function setClipType(type: string) {
     if (type === "none") {
-      applyImmediate({ clipPath: undefined }, "Removed clip mask");
+      // clearSlot refuses when the mask comes from the base (clipNoneBlocked).
+      clearSlot(CLIP_CLEARS, "Removed clip mask");
       return;
     }
     // Keep every shape's values, so switching back restores them.
@@ -2551,8 +2587,11 @@ export function DesignNodeInspector({
                 disabled={clipForbidden}
                 onChange={(e) => setClipType(e.target.value)}
                 className="col-span-2"
+                title={clipNoneBlocked}
               >
-                <option value="none">No clip mask</option>
+                <option value="none" disabled={Boolean(clipNoneBlocked)}>
+                  {clipNoneBlocked ? `No clip mask (set ${isInstanceChild ? "by the master" : "on desktop"})` : "No clip mask"}
+                </option>
                 <option value="circle">Circle</option>
                 <option value="ellipse">Ellipse</option>
                 <option value="inset">Inset</option>
@@ -2590,6 +2629,7 @@ export function DesignNodeInspector({
             <div className={SECTION_BODY}>
               {hasFill && (
                 <InspectorLayerRow
+                  key={selectionKey}
                   label="Fill"
                   color={fillPaint.value}
                   mixed={fillPaint.mixed}
@@ -2808,6 +2848,7 @@ export function DesignNodeInspector({
           >
             <div className={SECTION_BODY}>
               <InspectorLayerRow
+                key={selectionKey}
                 label="Border"
                 color={borderPaint.value}
                 mixed={borderPaint.mixed}

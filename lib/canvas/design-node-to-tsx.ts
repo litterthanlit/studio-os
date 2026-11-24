@@ -342,7 +342,8 @@ const MOBILE_CLEARED_CLASSES: Array<[keyof DesignNodeStyle, string]> = [
   ["background", "bg-transparent"],
   ["foreground", "text-inherit"],
   ["borderColor", "border-transparent"],
-  ["fontFamily", "font-[inherit]"],
+  // The desktop family is an inline style, so its responsive reset must win the cascade.
+  ["fontFamily", "[font-family:inherit]!"],
 ];
 
 function isClearedValue(value: unknown): boolean {

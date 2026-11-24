@@ -31,6 +31,7 @@ export type InspectorUnitOption<T extends string = string> = {
   label: string;
   /** Text shown in the field when selected; defaults to `label`, "" shows only the chevron. */
   display?: string;
+  disabled?: boolean;
 };
 
 export type InspectorUnitMenu<T extends string = string> = {
@@ -135,7 +136,7 @@ export function UnitMenu({ menu, disabled }: { menu: InspectorUnitMenu; disabled
         className="absolute inset-0 h-full w-full cursor-pointer appearance-none opacity-0 disabled:cursor-not-allowed"
       >
         {menu.options.map((o) => (
-          <option key={o.value} value={o.value}>
+          <option key={o.value} value={o.value} disabled={o.disabled}>
             {o.label}
           </option>
         ))}

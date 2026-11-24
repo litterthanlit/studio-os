@@ -1046,53 +1046,38 @@ export function DesignNodeInspector({
    * node stored and holds the edit burst open until the hex field commits, so Escape can put the
    * snapshot back inside that one undo step, however long the pauses between keystrokes.
    */
-  type HexSnapshot = { key: PaintKey; entries: Array<{ node: DesignNode; had: boolean; value: string | undefined }> };
-  const hexSnapshotRef = React.useRef<HexSnapshot | null>(null);
+  type StyleKey = keyof DesignNodeStyle;
+  type HexEntry = { nodeId: string; set: Partial<DesignNodeStyle>; remove: StyleKey[] };
+  const hexSnapshotRef = React.useRef<HexEntry[] | null>(null);
 
-  function storedEntry(node: DesignNode, key: PaintKey) {
-    if (isInstanceChild) {
-      const ov = instanceContext?.overrides?.style as Partial<DesignNodeStyle> | undefined;
-      return { node, had: ov !== undefined && key in ov, value: ov?.[key] };
-    }
-    if (isNonDesktop) {
-      const ov = node.responsiveOverrides?.[breakpoint];
-      return { node, had: ov !== undefined && key in ov, value: ov?.[key] };
-    }
-    return { node, had: true, value: node.style[key] };
+  function beginHexEdit(keys: StyleKey[]) {
+    hexSnapshotRef.current = nodes.map((node) => {
+      const stored = isInstanceChild ? instanceContext?.overrides?.style as Partial<DesignNodeStyle> | undefined
+        : isNonDesktop ? node.responsiveOverrides?.[breakpoint] : node.style;
+      const remove = keys.filter((key) => !stored || !(key in stored));
+      const set = Object.fromEntries(keys.filter((key) => stored && key in stored).map((key) => [key, stored?.[key]]));
+      return { nodeId: node.id, set, remove };
+    });
+    history.hold();
   }
 
   function setPaintHex(key: PaintKey, hex: string, noun: string) {
-    if (hexSnapshotRef.current?.key !== key) {
-      hexSnapshotRef.current = { key, entries: nodes.map((n) => storedEntry(n, key)) };
-    }
-    history.hold();
     applyDerived((own) => ({ [key]: formatPaint(hex, parsePaint(own[key])?.alpha ?? 1) }), `Changed ${noun}`, true);
   }
 
-  /** Puts the snapshot back with no history of its own (the burst already holds the undo step). */
-  function revertPaintHex(key: PaintKey) {
-    const snapshot = hexSnapshotRef.current;
-    if (!snapshot || snapshot.key !== key) return;
-    if (isInstanceChild) {
-      const entry = snapshot.entries[0];
-      dispatch({
-        type: "SET_INSTANCE_OVERRIDE_KEYS",
-        itemId: artboard.id,
-        instanceId: instanceContext!.instanceId,
-        masterNodeId: instanceContext!.masterNodeId,
-        ...(entry.had ? { set: { [key]: entry.value } } : { remove: [key] }),
-        skipHistory: true,
-      });
-    } else {
-      for (const entry of snapshot.entries) {
-        if (entry.had) {
-          dispatch({ type: "UPDATE_NODE_STYLE", itemId: artboard.id, nodeId: entry.node.id, style: { [key]: entry.value } });
-        } else {
-          dispatch({ type: "RESET_NODE_STYLE_OVERRIDE", itemId: artboard.id, nodeId: entry.node.id, breakpoint, property: key, skipHistory: true });
+  function revertPaintHex() {
+    for (const { nodeId, set, remove } of hexSnapshotRef.current ?? []) {
+      if (isInstanceChild) {
+        dispatch({ type: "SET_INSTANCE_OVERRIDE_KEYS", itemId: artboard.id, instanceId: instanceContext!.instanceId,
+          masterNodeId: instanceContext!.masterNodeId, set, remove, skipHistory: true });
+      } else {
+        const patch = isNonDesktop ? set : { ...Object.fromEntries(remove.map((key) => [key, undefined])), ...set };
+        if (Object.keys(patch).length) dispatch({ type: "UPDATE_NODE_STYLE", itemId: artboard.id, nodeId, style: patch });
+        if (isNonDesktop) for (const property of remove) {
+          dispatch({ type: "RESET_NODE_STYLE_OVERRIDE", itemId: artboard.id, nodeId, breakpoint, property, skipHistory: true });
         }
       }
     }
-    hexSnapshotRef.current = null;
   }
 
   function commitPaint() {
@@ -1160,11 +1145,13 @@ export function DesignNodeInspector({
   const fillPaint = paintOf("background");
   const textPaint = paintOf("foreground");
   const borderPaint = paintOf("borderColor");
-  const fillGradient = effectiveStyle.gradient;
-  const hasFill = fillPaint.present || Boolean(fillGradient);
+  const anyGradient = nodes.some((node) => ownStyle(node).gradient != null);
+  const mixedFillKind = anyGradient && nodes.some((node) => !ownStyle(node).gradient);
+  const fillGradient = mixedFillKind ? undefined : effectiveStyle.gradient;
+  const hasFill = fillPaint.present || anyGradient;
   const hasBorder = borderPaint.present;
   const fillRemoveBlocked = clearBlockedReason(FILL_CLEARS);
-  const solidBlocked = fillGradient ? clearBlockedReason(GRADIENT_CLEARS) : undefined;
+  const solidBlocked = anyGradient ? clearBlockedReason(GRADIENT_CLEARS) : undefined;
 
   // Border width lives behind a disclosure on the border row; open while it differs from 1px.
   const [borderExtras, setBorderExtras] = React.useState<{ key: string; open: boolean } | null>(null);
@@ -1175,21 +1162,20 @@ export function DesignNodeInspector({
 
   function setFillKind(kind: string) {
     if (kind === "solid") {
-      if (fillGradient) clearSlot(GRADIENT_CLEARS, "Switched to solid fill");
+      if (!solidBlocked) applyDerived((own) => own.gradient ? { gradient: undefined } : {}, "Switched to solid fill");
       return;
     }
-    if (fillGradient) return;
-    applyImmediate(
-      {
+    applyDerived(
+      (own) => own.gradient ? {} : ({
         gradient: {
           type: "linear" as const,
           angle: 180,
           stops: [
-            { color: effectiveStyle.background || "#000000", position: 0 },
+            { color: own.background || "#000000", position: 0 },
             { color: "#ffffff", position: 100 },
           ],
         },
-      },
+      }),
       "Switched to gradient fill"
     );
   }
@@ -1564,7 +1550,8 @@ export function DesignNodeInspector({
             disabled={isForbiddenField("foreground")}
             onChange={(c) => updateStyle({ foreground: c })}
             onHexChange={(hex) => setPaintHex("foreground", hex, "text fill")}
-            onHexRevert={() => revertPaintHex("foreground")}
+            onHexStart={() => beginHexEdit(["foreground"])}
+            onHexRevert={revertPaintHex}
             onOpacityChange={(a) => setPaintOpacity("foreground", a, "text fill")}
             onCommit={commitPaint}
             onRemove={() => clearSlot(TEXT_FILL_CLEARS, "Removed text fill")}
@@ -1679,7 +1666,9 @@ export function DesignNodeInspector({
                         documentColors={documentColors}
                         disabled={forbidden}
                         onChange={(c) => updateEffect(effect.id, { color: c } as Partial<EffectEntry>)}
-                        onCommit={() => history.flush()}
+                        onHexStart={() => beginHexEdit(["effects", "shadow", "blur"])}
+                        onHexRevert={revertPaintHex}
+                        onCommit={commitPaint}
                       />
                     </>
                   ) : (
@@ -2602,17 +2591,21 @@ export function DesignNodeInspector({
                   disabled={isForbiddenField("background")}
                   onChange={(c) => updateStyle({ background: c })}
                   onHexChange={(hex) => setPaintHex("background", hex, "fill")}
-                  onHexRevert={() => revertPaintHex("background")}
+                  onHexStart={() => beginHexEdit(["background"])}
+                  onHexRevert={revertPaintHex}
                   onOpacityChange={(a) => setPaintOpacity("background", a, "fill")}
                   onCommit={commitPaint}
                   onRemove={() => clearSlot(FILL_CLEARS, "Removed fill")}
                   removeDisabledReason={fillRemoveBlocked}
                   kindMenu={{
-                    value: fillGradient ? "gradient" : "solid",
-                    options: FILL_KINDS,
+                    value: mixedFillKind ? "mixed" : fillGradient ? "gradient" : "solid",
+                    options: mixedFillKind ? [
+                      { value: "mixed", label: "Mixed", disabled: true },
+                      ...FILL_KINDS.map((option) => ({ ...option, disabled: option.value === "solid" && Boolean(solidBlocked) })),
+                    ] : FILL_KINDS,
                     onChange: setFillKind,
                     ariaLabel: "Fill type",
-                    disabledReason: solidBlocked,
+                    disabledReason: mixedFillKind ? undefined : solidBlocked,
                   }}
                   gradient={
                     fillGradient
@@ -2752,7 +2745,9 @@ export function DesignNodeInspector({
                                 if (!parsed) return;
                                 updateStyle({ scrimColor: `#${parsed.hex}`, scrimOpacity: Math.round(parsed.alpha * 100) });
                               }}
-                              onCommit={() => history.flush()}
+                              onHexStart={() => beginHexEdit(["scrimColor", "scrimOpacity"])}
+                              onHexRevert={revertPaintHex}
+                              onCommit={commitPaint}
                             />
                           </div>
                         )}
@@ -2781,7 +2776,9 @@ export function DesignNodeInspector({
                 onOpacityChange={(a) =>
                   updateStyle({ borderColor: withAlpha(borderPaint.value || DEFAULT_DIVIDER_LINE, a) ?? undefined })
                 }
-                onCommit={() => history.flush()}
+                onHexStart={() => beginHexEdit(["borderColor"])}
+                onHexRevert={revertPaintHex}
+                onCommit={commitPaint}
               />
             </div>
           </InspectorDrawerSection>
@@ -2817,7 +2814,8 @@ export function DesignNodeInspector({
                 disabled={isForbiddenField("borderColor")}
                 onChange={(c) => updateStyle({ borderColor: c })}
                 onHexChange={(hex) => setPaintHex("borderColor", hex, "border")}
-                onHexRevert={() => revertPaintHex("borderColor")}
+                onHexStart={() => beginHexEdit(["borderColor"])}
+                onHexRevert={revertPaintHex}
                 onOpacityChange={(a) => setPaintOpacity("borderColor", a, "border")}
                 onCommit={commitPaint}
                 onRemove={() => clearSlot(BORDER_CLEARS, "Removed border")}

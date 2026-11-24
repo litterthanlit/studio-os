@@ -17,6 +17,7 @@ const HELP_TEXT = [
   "",
   "Options:",
   "  --token <token>      Studio OS personal access token (or set STUDIO_OS_API_TOKEN)",
+  "  --oauth              Write token-free OAuth config for Antigravity / Claude Code (no token needed)",
   "  --url <address>      Studio OS base URL (default: https://studio-os.io)",
   "  --client <list>      gemini, antigravity, cursor, claude, codex, or all (comma-separated)",
   "  --project <dir>      Also write <dir>/.mcp.json using ${STUDIO_OS_API_TOKEN}",
@@ -116,11 +117,11 @@ async function main(): Promise<void> {
   const env = createCliEnv(parsed.homeDir);
 
   if (parsed.command === "connect") {
-    let token = parsed.token ?? env.getEnv(TOKEN_ENV);
-    if (!token) {
+    let token = parsed.oauth ? undefined : (parsed.token ?? env.getEnv(TOKEN_ENV));
+    if (!parsed.oauth && !token) {
       if (!process.stdin.isTTY) {
         console.error(
-          `No token given. Pass --token or set ${TOKEN_ENV}.`,
+          `No token given. Pass --oauth (for Antigravity/Claude Code), --token, or set ${TOKEN_ENV}.`,
         );
         process.exit(2);
         return;
@@ -142,6 +143,7 @@ async function main(): Promise<void> {
       projectDir: parsed.projectDir,
       repo: parsed.repo,
       tokenInEnv: parsed.tokenInEnv,
+      oauth: parsed.oauth,
       skipVerify: parsed.skipVerify,
     });
     if (result.error) {

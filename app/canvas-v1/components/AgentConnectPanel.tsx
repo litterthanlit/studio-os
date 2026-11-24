@@ -6,6 +6,10 @@ import { api } from "@/convex/_generated/api";
 import { useConvexProjectId } from "@/lib/canvas/use-convex-project-id";
 import { isConvexCanvasSyncConfigured } from "@/lib/canvas/canvas-convex-sync";
 import {
+  ANTIGRAVITY_CONFIG_PATH,
+  ANTIGRAVITY_OAUTH_HINT,
+  ANTIGRAVITY_PLUGIN_HINT,
+  ANTIGRAVITY_PLUGIN_INSTALL,
   CURSOR_CONNECT_TOKEN_NAME,
   CURSOR_PLUGIN_LOCAL_PATH,
   CURSOR_PLUGIN_RESTART_HINT,
@@ -13,6 +17,8 @@ import {
   GEMINI_EXTENSION_SOURCE_PATH,
   STUDIO_OS_API_TOKEN_ENV,
   buildAntigravityMcpConfig,
+  buildAntigravityOAuthAddCommand,
+  buildAntigravityOAuthMcpConfig,
   CLAUDE_CODE_OAUTH_HINT,
   CLAUDE_CODE_PLUGIN_HINT,
   CLAUDE_CODE_PLUGIN_INSTALL,
@@ -75,7 +81,7 @@ const AGENT_CLIENTS: ClientMeta[] = [
     tokenName: "Antigravity",
     connectLabel: "Connect Antigravity",
     signInLabel: "Sign in to connect Antigravity",
-    configPath: "~/.gemini/antigravity/mcp_config.json",
+    configPath: ANTIGRAVITY_CONFIG_PATH,
   },
   {
     id: "cursor",
@@ -151,6 +157,7 @@ export function AgentConnectPanel({ projectId }: AgentConnectPanelProps) {
   const [plaintext, setPlaintext] = React.useState<string | null>(null);
   const [copiedKey, setCopiedKey] = React.useState<string | null>(null);
   const [claudeWithToken, setClaudeWithToken] = React.useState(false);
+  const [antigravityWithToken, setAntigravityWithToken] = React.useState(false);
   const siteOrigin = React.useSyncExternalStore(
     () => () => undefined,
     () => window.location.origin,
@@ -171,6 +178,9 @@ export function AgentConnectPanel({ projectId }: AgentConnectPanelProps) {
   const geminiMcpSnippet = plaintext
     ? formatJsonSnippet(buildGeminiCliMcpConfig(mcpUrl, plaintext))
     : "";
+  const antigravityOAuthCommand = buildAntigravityOAuthAddCommand(mcpUrl);
+  const antigravityOAuthSnippet = formatJsonSnippet(buildAntigravityOAuthMcpConfig(mcpUrl));
+  const antigravitySignIn = activeClient.id === "antigravity" && !antigravityWithToken;
   const antigravityMcpSnippet = plaintext
     ? formatJsonSnippet(buildAntigravityMcpConfig(mcpUrl, plaintext))
     : "";
@@ -209,6 +219,8 @@ export function AgentConnectPanel({ projectId }: AgentConnectPanelProps) {
       if (activeClient.id === "claude") {
         // Claude Code connects with one pasted command; put it on the clipboard now.
         await copyValue("claude-add", buildClaudeCodeAddCommand(mcpUrl, result.token));
+      } else if (activeClient.id === "antigravity") {
+        await copyValue("antigravity-json", formatJsonSnippet(buildAntigravityMcpConfig(mcpUrl, result.token)));
       }
     } catch (err) {
       const message = err instanceof Error ? err.message : "Could not create token";
@@ -296,6 +308,44 @@ export function AgentConnectPanel({ projectId }: AgentConnectPanelProps) {
           <button
             type="button"
             onClick={() => setClaudeWithToken(true)}
+            className="mt-2 block cursor-pointer text-[10.5px] text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)]"
+          >
+            Use a token instead
+          </button>
+        </>
+      ) : antigravitySignIn ? (
+        <>
+          <p className="text-[11px] leading-[1.45] text-[var(--text-secondary)]">
+            Add Studio OS to Antigravity in one step. There is no token to copy.
+          </p>
+          <CopyRow
+            label="Paste in your terminal"
+            value={antigravityOAuthCommand}
+            copied={copiedKey === "antigravity-oauth-cmd"}
+            onCopy={() => void copyValue("antigravity-oauth-cmd", antigravityOAuthCommand)}
+            accent
+          />
+          <p className="mt-1.5 text-[11px] leading-relaxed text-[var(--text-secondary)]">
+            {ANTIGRAVITY_OAUTH_HINT}
+          </p>
+          <CopyRow
+            label={`Or ${ANTIGRAVITY_CONFIG_PATH}`}
+            value={antigravityOAuthSnippet}
+            copied={copiedKey === "antigravity-oauth-json"}
+            onCopy={() => void copyValue("antigravity-oauth-json", antigravityOAuthSnippet)}
+          />
+          <CopyRow
+            label="Or install the plugin (adds canvas skills)"
+            value={ANTIGRAVITY_PLUGIN_INSTALL}
+            copied={copiedKey === "antigravity-plugin"}
+            onCopy={() => void copyValue("antigravity-plugin", ANTIGRAVITY_PLUGIN_INSTALL)}
+          />
+          <p className="mt-1.5 text-[11px] leading-relaxed text-[var(--text-secondary)]">
+            {ANTIGRAVITY_PLUGIN_HINT}
+          </p>
+          <button
+            type="button"
+            onClick={() => setAntigravityWithToken(true)}
             className="mt-2 block cursor-pointer text-[10.5px] text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)]"
           >
             Use a token instead
@@ -414,7 +464,7 @@ export function AgentConnectPanel({ projectId }: AgentConnectPanelProps) {
 
               {activeClient.id === "antigravity" && (
                 <CopyRow
-                  label="~/.gemini/antigravity/mcp_config.json"
+                  label={ANTIGRAVITY_CONFIG_PATH}
                   value={antigravityMcpSnippet}
                   copied={copiedKey === "antigravity-json"}
                   onCopy={() => void copyValue("antigravity-json", antigravityMcpSnippet)}
@@ -481,10 +531,13 @@ export function AgentConnectPanel({ projectId }: AgentConnectPanelProps) {
             </div>
           )}
 
-          {activeClient.id === "claude" && (
+          {(activeClient.id === "claude" || activeClient.id === "antigravity") && (
             <button
               type="button"
-              onClick={() => setClaudeWithToken(false)}
+              onClick={() => {
+                if (activeClient.id === "claude") setClaudeWithToken(false);
+                else setAntigravityWithToken(false);
+              }}
               className="mt-2 block cursor-pointer text-[10.5px] text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)]"
             >
               Sign in through the browser instead

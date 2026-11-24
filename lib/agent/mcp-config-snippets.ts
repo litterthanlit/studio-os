@@ -1,11 +1,22 @@
 export const CURSOR_PLUGIN_SOURCE_PATH = "extensions/cursor";
 export const CURSOR_PLUGIN_LOCAL_PATH = "~/.cursor/plugins/local/studio-os";
 export const GEMINI_EXTENSION_SOURCE_PATH = "extensions/gemini";
+export const ANTIGRAVITY_PLUGIN_SOURCE_PATH = "extensions/antigravity";
+export const ANTIGRAVITY_CONFIG_PATH = "~/.gemini/config/mcp_config.json";
 export const STUDIO_OS_API_TOKEN_ENV = "STUDIO_OS_API_TOKEN";
 export const CURSOR_CONNECT_TOKEN_NAME = "Cursor";
 
 export const CURSOR_PLUGIN_RESTART_HINT =
   "Restart Cursor (Developer: Reload Window), then enable Studio OS under Customize → Plugins. If the env var is unset, paste the token in Plugins → Configure.";
+
+export const ANTIGRAVITY_OAUTH_HINT =
+  "Then open Customizations → Installed in Antigravity App (or /mcp in CLI), click Authenticate next to studio-os, choose Allow in your browser, and paste the authorization code back into Antigravity.";
+
+export const ANTIGRAVITY_PLUGIN_INSTALL =
+  `agy plugin install "$(pwd)/${ANTIGRAVITY_PLUGIN_SOURCE_PATH}"`;
+
+export const ANTIGRAVITY_PLUGIN_HINT =
+  "Run from a studio-os checkout. Installs the MCP server plus /studio-canvas, /pull-canvas-changes, and /check-taste.";
 
 function shellSingleQuote(value: string): string {
   return `'${value.replace(/'/g, `'\\''`)}'`;
@@ -56,6 +67,36 @@ export function buildGeminiCliMcpConfig(mcpUrl: string, token: string) {
       },
     },
   };
+}
+
+/** Zero-token Antigravity config: Antigravity signs in through the browser via OAuth (CIMD/DCR). */
+export function buildAntigravityOAuthMcpConfig(mcpUrl: string) {
+  return {
+    mcpServers: {
+      "studio-os": {
+        serverUrl: mcpUrl,
+      },
+    },
+  };
+}
+
+/**
+ * One terminal command that safely merges the token-free Studio OS server into
+ * ~/.gemini/config/mcp_config.json without clobbering existing MCP servers or
+ * existing per-server settings such as disabledTools / timeoutSeconds.
+ */
+export function buildAntigravityOAuthAddCommand(mcpUrl: string): string {
+  const script =
+    `const fs=require("fs"),os=require("os"),path=require("path");` +
+    `const p=path.join(os.homedir(),".gemini","config","mcp_config.json");` +
+    `fs.mkdirSync(path.dirname(p),{recursive:true});` +
+    `const c=fs.existsSync(p)?JSON.parse(fs.readFileSync(p,"utf8")):{};` +
+    `const prev=(c.mcpServers&&typeof c.mcpServers["studio-os"]==="object"&&!Array.isArray(c.mcpServers["studio-os"])&&c.mcpServers["studio-os"])||{};` +
+    `const {headers:_h,url:_u,httpUrl:_hu,authProviderType:_a,oauth:_o,...rest}=prev;` +
+    `c.mcpServers={...(c.mcpServers||{}),"studio-os":{...rest,serverUrl:${JSON.stringify(mcpUrl)}}};` +
+    `fs.writeFileSync(p,JSON.stringify(c,null,2)+"\\n");` +
+    `console.log("Added studio-os to "+p);`;
+  return `node -e ${shellSingleQuote(script)}`;
 }
 
 export function buildAntigravityMcpConfig(mcpUrl: string, token: string) {

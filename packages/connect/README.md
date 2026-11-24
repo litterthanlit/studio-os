@@ -5,13 +5,16 @@ One command connects **Gemini CLI**, **Antigravity**, **Cursor**, **Claude Code*
 ## Commands
 
 ```bash
-# Connect detected tools (or pass --client gemini,antigravity,cursor,claude,codex,all)
+# Connect Antigravity / Claude Code with browser OAuth (no token required)
+npx tsx packages/connect/src/cli.ts connect --client antigravity --oauth
+
+# Connect detected tools with a personal access token (or pass --client gemini,antigravity,cursor,claude,codex,all)
 npx tsx packages/connect/src/cli.ts connect --token "$STUDIO_OS_API_TOKEN"
 
 # Also write a project-scoped .mcp.json (never writes a plaintext token)
 npx tsx packages/connect/src/cli.ts connect --token "$STUDIO_OS_API_TOKEN" --project .
 
-# Check configured tools, token validity, and live MCP tool discovery
+# Check configured tools, OAuth/token validity, and live MCP tool discovery
 npx tsx packages/connect/src/cli.ts doctor
 
 # Remove only Studio OS entries added by connect
@@ -23,7 +26,7 @@ npx tsx packages/connect/src/cli.ts uninstall
 | Client | File |
 | --- | --- |
 | Gemini CLI (`gemini`) | `~/.gemini/settings.json` (`mcpServers["studio-os"].httpUrl`) |
-| Antigravity (`antigravity`) | `~/.gemini/antigravity/mcp_config.json` (`mcpServers["studio-os"].serverUrl`) |
+| Antigravity (`antigravity`) | `~/.gemini/config/mcp_config.json` (`mcpServers["studio-os"].serverUrl`) |
 | Cursor (`cursor`) | `~/.cursor/mcp.json` (`mcpServers["studio-os"].url`) |
 | Claude Code (`claude`) | `~/.claude.json` (and `<project>/.mcp.json` with `--project`) |
 | OpenAI Codex (`codex`) | `~/.codex/config.toml` (managed `[mcp_servers.studio-os]` block) |
@@ -32,6 +35,7 @@ State (never the plaintext token) is tracked in `~/.studio-os/connect-state.json
 
 ## Token modes and git safety
 
+- **Browser OAuth (`--oauth`):** writes token-free server entries for Antigravity and Claude Code so the client signs in through the browser (CIMD/DCR) with auto-refreshing tokens.
 - **Default (`file` mode):** writes the token into each tool's config file (`0600` if newly created) so tools work immediately after restart.
 - **`--token-in-env` (`env` mode):** writes an environment variable reference (`${STUDIO_OS_API_TOKEN}`, `${env:STUDIO_OS_API_TOKEN}`, or `bearer_token_env_var = "STUDIO_OS_API_TOKEN"`). Use this when your dotfiles live in a git repository.
 - **Git guard:** in `file` mode, `connect` refuses to write a token into any file located inside a directory tree containing `.git`. A home folder tracked by an external bare repository is not detected; pass `--token-in-env` in that setup.

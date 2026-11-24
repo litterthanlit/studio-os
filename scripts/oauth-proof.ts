@@ -9,6 +9,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import assert from "node:assert/strict";
 import { isValidCodeVerifier, s256Challenge, verifyPkceS256 } from "../lib/oauth/pkce";
+import { ANTIGRAVITY_CIMD_CLIENT_ID, ANTIGRAVITY_OAUTH_REDIRECT_URI } from "../lib/oauth/known-clients";
 import { isAllowedRedirectUri, matchesRegisteredRedirectUri } from "../lib/oauth/redirect-uri";
 import { buildAuthorizationServerMetadata, buildProtectedResourceMetadata } from "../lib/oauth/metadata";
 import { OAuthMetadataSchema, OAuthProtectedResourceMetadataSchema } from "@modelcontextprotocol/sdk/shared/auth.js";
@@ -116,6 +117,7 @@ async function metadataCases() {
   assert.equal(server.issuer, ORIGIN);
   assert.deepEqual(server.code_challenge_methods_supported, ["S256"]);
   assert.deepEqual(server.token_endpoint_auth_methods_supported, ["none"]);
+  assert.equal(server.client_id_metadata_document_supported, true);
   assert.deepEqual(buildProtectedResourceMetadata(ORIGIN).authorization_servers, [server.issuer]);
 
   const endpoints = [
@@ -754,6 +756,121 @@ async function endToEndCases(db: FakeConvex, oauth: any) {
   );
 }
 
+async function antigravityCimdCases(db: FakeConvex, oauth: any) {
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = routerFetch as typeof fetch;
+  try {
+    const token = (await import("../app/api/oauth/token/route")).POST;
+    const eve = seedOwner(db, "eve");
+    const RESOURCE = `${ORIGIN}/api/mcp`;
+    const verifier = "antigravity-cimd-verifier-0123456789-abcdefghijklmnopqrstuvwxyz";
+    const challenge = await s256Challenge(verifier);
+
+    // Pre-allowlisted CIMD client resolves without calling /api/oauth/register.
+    const client = await db.run<{ clientName: string; redirectUris: string[] } | null>(oauth.getClient, {
+      clientId: ANTIGRAVITY_CIMD_CLIENT_ID,
+    });
+    assert.deepEqual(client, {
+      clientName: "Google Antigravity",
+      redirectUris: [ANTIGRAVITY_OAUTH_REDIRECT_URI],
+    });
+
+    // Unregistered redirect URI is refused for CIMD clients just like DCR clients.
+    const badParams = new URLSearchParams({
+      response_type: "code",
+      client_id: ANTIGRAVITY_CIMD_CLIENT_ID,
+      redirect_uri: "https://evil.example/oauth-callback",
+      code_challenge: challenge,
+      code_challenge_method: "S256",
+      resource: RESOURCE,
+    });
+    assert.equal(checkAuthorizeRequest(badParams, client, ORIGIN).kind, "show-error");
+
+    const authUrl = new URL(`${ORIGIN}/oauth/authorize`);
+    authUrl.searchParams.set("response_type", "code");
+    authUrl.searchParams.set("client_id", ANTIGRAVITY_CIMD_CLIENT_ID);
+    authUrl.searchParams.set("redirect_uri", ANTIGRAVITY_OAUTH_REDIRECT_URI);
+    authUrl.searchParams.set("code_challenge", challenge);
+    authUrl.searchParams.set("code_challenge_method", "S256");
+    authUrl.searchParams.set("resource", RESOURCE);
+    authUrl.searchParams.set("state", "ag-state-1");
+
+    const callback = await approveLikeConsentPage(db, oauth, eve.userId, authUrl, eve.projectId);
+    assert.equal(callback.origin + callback.pathname, ANTIGRAVITY_OAUTH_REDIRECT_URI);
+    assert.equal(callback.searchParams.get("state"), "ag-state-1");
+    assert.equal(callback.searchParams.get("iss"), ORIGIN);
+    const code = callback.searchParams.get("code")!;
+    assert.ok(code);
+
+    const exchangeRes = await token(
+      formRequest("/api/oauth/token", {
+        grant_type: "authorization_code",
+        code,
+        client_id: ANTIGRAVITY_CIMD_CLIENT_ID,
+        redirect_uri: ANTIGRAVITY_OAUTH_REDIRECT_URI,
+        code_verifier: verifier,
+        resource: RESOURCE,
+      }),
+    );
+    assert.equal(exchangeRes.status, 200);
+    const tokens = await exchangeRes.json();
+    assert.match(tokens.access_token, /^sos_oat_/);
+    assert.match(tokens.refresh_token, /^sos_ort_/);
+
+    // Works against /api/mcp directly.
+    const mcpRes = await routerFetch(`${ORIGIN}/api/mcp`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${tokens.access_token}`,
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+    });
+    assert.equal(mcpRes.status, 200);
+    assert.match(await mcpRes.text(), /list_projects/);
+
+    // Grant appears in Settings under "Google Antigravity" and rotates cleanly.
+    db.as(eve.userId);
+    const grants = await db.run<Array<{ _id: string; clientName: string; projectId?: string }>>(oauth.listMyGrants, {});
+    db.as(null);
+    assert.equal(grants.length, 1);
+    assert.equal(grants[0].clientName, "Google Antigravity");
+    assert.equal(grants[0].projectId, eve.projectId);
+
+    const refreshRes = await token(
+      formRequest("/api/oauth/token", {
+        grant_type: "refresh_token",
+        refresh_token: tokens.refresh_token,
+        client_id: ANTIGRAVITY_CIMD_CLIENT_ID,
+        resource: RESOURCE,
+      }),
+    );
+    assert.equal(refreshRes.status, 200);
+    const rotated = await refreshRes.json();
+    assert.notEqual(rotated.access_token, tokens.access_token);
+    assert.match(rotated.access_token, /^sos_oat_/);
+
+    // Revoking the grant ends access immediately.
+    db.as(eve.userId);
+    await db.run(oauth.revokeGrant, { grantId: grants[0]._id });
+    db.as(null);
+    const afterRevoke = await routerFetch(`${ORIGIN}/api/mcp`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${rotated.access_token}`,
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" }),
+    });
+    assert.equal(afterRevoke.status, 401);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+  console.log("[proof:oauth] antigravity CIMD: resolves without DCR, authorizes, exchanges, lists tools, rotates, revokes");
+}
+
 async function main() {
   await pkceCases();
   redirectUriCases();
@@ -769,6 +886,7 @@ async function main() {
   bridgeConvexHttpClient(db, modules);
   await endpointCases(db, modules.oauth);
   await endToEndCases(db, modules.oauth);
+  await antigravityCimdCases(db, modules.oauth);
   console.log("[proof:oauth] ok");
 }
 

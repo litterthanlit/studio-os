@@ -1,6 +1,7 @@
 import path from "node:path";
 import {
   CODEX_BLOCK_START,
+  OAUTH_CAPABLE_CLIENTS,
   SERVER_NAME,
   TOKEN_ENV,
   clientPaths,
@@ -38,6 +39,7 @@ import {
   type ConnectEnv,
 } from "./types";
 import {
+  checkOAuthDiscovery,
   checkToken,
   listTools,
   looksLikeToken,
@@ -47,11 +49,12 @@ import {
 
 export type ConnectOptions = {
   apiUrl?: string;
-  token: string;
+  token?: string;
   clients?: ClientId[];
   projectDir?: string;
   repo?: boolean;
   tokenInEnv?: boolean;
+  oauth?: boolean;
   skipVerify?: boolean;
 };
 
@@ -129,7 +132,10 @@ export async function connect(
     };
   }
 
-  if (!looksLikeToken(options.token)) {
+  const useOAuth = Boolean(options.oauth);
+  const token = options.token ?? "";
+
+  if (!useOAuth && !looksLikeToken(token)) {
     return {
       ok: false,
       error: "That does not look like a Studio OS token. It starts with sos_live_.",
@@ -145,43 +151,61 @@ export async function connect(
   let toolsCount = 0;
 
   if (!options.skipVerify) {
-    const tokenCheck = await checkToken(env, apiUrl, options.token);
-    if (!tokenCheck.ok) {
-      return {
-        ok: false,
-        error: tokenFailureMessage(tokenCheck.reason, apiUrl),
-        written: [],
-        failed: [],
-        projects: 0,
-        tools: 0,
-      };
-    }
-    projectsCount = tokenCheck.projects;
+    if (useOAuth) {
+      const oauthCheck = await checkOAuthDiscovery(env, apiUrl);
+      if (!oauthCheck.ok) {
+        return {
+          ok: false,
+          error: oauthCheck.detail,
+          written: [],
+          failed: [],
+          projects: 0,
+          tools: 0,
+        };
+      }
+    } else {
+      const tokenCheck = await checkToken(env, apiUrl, token);
+      if (!tokenCheck.ok) {
+        return {
+          ok: false,
+          error: tokenFailureMessage(tokenCheck.reason, apiUrl),
+          written: [],
+          failed: [],
+          projects: 0,
+          tools: 0,
+        };
+      }
+      projectsCount = tokenCheck.projects;
 
-    const tools = await listTools(env, mcpUrl, options.token);
-    if (!tools || tools.length === 0) {
-      return {
-        ok: false,
-        error: `Could not verify Studio OS MCP tools at ${mcpUrl}.`,
-        written: [],
-        failed: [],
-        projects: projectsCount,
-        tools: 0,
-      };
+      const tools = await listTools(env, mcpUrl, token);
+      if (!tools || tools.length === 0) {
+        return {
+          ok: false,
+          error: `Could not verify Studio OS MCP tools at ${mcpUrl}.`,
+          written: [],
+          failed: [],
+          projects: projectsCount,
+          tools: 0,
+        };
+      }
+      toolsCount = tools.length;
     }
-    toolsCount = tools.length;
   }
 
-  const requestedClients = options.clients
+  const detectedOrRequested = options.clients
     ? CLIENT_IDS.filter((id) => options.clients?.includes(id))
     : await detectClients(env);
+  const requestedClients = useOAuth
+    ? detectedOrRequested.filter((id) => OAUTH_CAPABLE_CLIENTS.has(id))
+    : detectedOrRequested;
 
   const shouldWriteProjectFile = Boolean(options.projectDir || options.repo);
   if (requestedClients.length === 0 && !shouldWriteProjectFile) {
     return {
       ok: false,
-      error:
-        "No supported agent tool was found. Looked for Gemini CLI, Antigravity, Cursor, Claude Code and Codex.",
+      error: useOAuth
+        ? "No OAuth-capable agent tool selected or found. Use --client antigravity or --client claude with --oauth."
+        : "No supported agent tool was found. Looked for Gemini CLI, Antigravity, Cursor, Claude Code and Codex.",
       written: [],
       failed: [],
       projects: projectsCount,
@@ -189,9 +213,11 @@ export async function connect(
     };
   }
 
-  const source: TokenSource = options.tokenInEnv
-    ? { mode: "env" }
-    : { mode: "file", token: options.token };
+  const source: TokenSource = useOAuth
+    ? { mode: "oauth" }
+    : options.tokenInEnv
+      ? { mode: "env" }
+      : { mode: "file", token };
   const paths = clientPaths(env);
 
   const written: ConnectedClient[] = [];
@@ -276,7 +302,7 @@ export async function connect(
       const repoResult = await mergeJsonServer(
         repoFile,
         SERVER_NAME,
-        repoEntry(mcpUrl),
+        repoEntry(mcpUrl, useOAuth ? "oauth" : "env"),
         { privateIfNew: false, allowBackup: false },
       );
       if (repoResult === "invalid-json") {
@@ -295,13 +321,36 @@ export async function connect(
     }
   }
 
+  const migratedLegacyFiles: string[] = [];
   if (written.length > 0 || repoFilesWritten.length > 0) {
     const previous = await readState(env);
+    if (previous) {
+      for (const nextClient of written) {
+        if (nextClient.id === "codex") continue;
+        const prevClient = previous.clients.find((entry) => entry.id === nextClient.id);
+        if (!prevClient || prevClient.path === nextClient.path) continue;
+        const jsonClientId = nextClient.id as JsonClientId;
+        const outcome = await removeJsonServer(
+          prevClient.path,
+          SERVER_NAME,
+          (entry) => extractJsonServerUrl(jsonClientId, entry) === prevClient.mcpUrl,
+        );
+        if (outcome === "removed") {
+          migratedLegacyFiles.push(prevClient.path);
+        } else if (outcome === "invalid-json") {
+          failed.push({
+            id: nextClient.id,
+            reason: `Could not clean up legacy config at ${prevClient.path}: file is not valid JSON.`,
+          });
+        }
+      }
+    }
+
     const nextState: ConnectState = {
       version: 1,
       apiUrl,
       mcpUrl,
-      tokenPrefix: source.mode === "file" ? options.token.slice(0, 16) : null,
+      tokenPrefix: source.mode === "file" ? token.slice(0, 16) : null,
       clients: written,
       repoFiles: repoFilesWritten,
     };
@@ -310,6 +359,9 @@ export async function connect(
 
   for (const client of written) {
     env.log(`${CLIENT_LABELS[client.id]}: ${client.outcome} ${client.path}`);
+  }
+  for (const legacyFile of migratedLegacyFiles) {
+    env.log(`Removed legacy studio-os entry from ${legacyFile}.`);
   }
   for (const repoFile of repoFilesWritten) {
     env.log(`Project config: wrote ${repoFile}`);
@@ -327,7 +379,18 @@ export async function connect(
       "Claude Code rewrites ~/.claude.json while it runs. If it is open, restart it, then run studio-os doctor.",
     );
   }
-  if (source.mode === "env" || repoFilesWritten.length > 0) {
+  if (source.mode === "oauth") {
+    if (written.some((client) => client.id === "antigravity")) {
+      env.log(
+        "In Antigravity App, open Customizations -> Installed (or /mcp in CLI), click Authenticate next to studio-os, choose Allow in your browser, then paste the authorization code back into Antigravity and click Submit.",
+      );
+    }
+    if (written.some((client) => client.id === "claude")) {
+      env.log(
+        "In Claude Code, run /mcp, choose studio-os, and click Authenticate.",
+      );
+    }
+  } else if (source.mode === "env" || repoFilesWritten.length > 0) {
     env.log(
       `Set the environment variable ${TOKEN_ENV} to your token in the shell you start your tools from.`,
     );
@@ -435,8 +498,55 @@ export async function doctor(
     }
   }
 
+  let repoNeedsEnvVar = false;
+  let hasOAuthRepoFile = false;
+  for (const repoFile of state.repoFiles) {
+    const repoConfig = await readJsonServerConfig(repoFile, "claude");
+    if (!repoConfig) {
+      checks.push({
+        name: "Project config",
+        ok: false,
+        detail: `Missing from ${repoFile}.`,
+      });
+      continue;
+    }
+    if (repoConfig.url !== targetMcpUrl) {
+      checks.push({
+        name: "Project config",
+        ok: false,
+        detail: `${repoFile} points at a different address.`,
+      });
+      continue;
+    }
+    if (repoConfig.token === `\${${TOKEN_ENV}}`) {
+      repoNeedsEnvVar = true;
+    } else if (!repoConfig.token) {
+      hasOAuthRepoFile = true;
+    }
+  }
+
+  const hasOAuthClients =
+    state.clients.some((client) => client.tokenMode === "oauth") || hasOAuthRepoFile;
+  const allOAuthClients =
+    hasOAuthClients &&
+    state.clients.every((client) => client.tokenMode === "oauth") &&
+    !repoNeedsEnvVar;
+
+  if (hasOAuthClients) {
+    const oauthCheck = await checkOAuthDiscovery(env, targetApiUrl);
+    checks.push({
+      name: "OAuth discovery",
+      ok: oauthCheck.ok,
+      detail: oauthCheck.ok
+        ? oauthCheck.cimdSupported
+          ? "OAuth + Antigravity CIMD ready"
+          : "OAuth metadata ready"
+        : oauthCheck.detail,
+    });
+  }
+
   let envTokenGroup: string | null = null;
-  if (tokenGroups.size === 0) {
+  if (tokenGroups.size === 0 && !allOAuthClients) {
     const envToken = env.getEnv(TOKEN_ENV);
     if (envToken && looksLikeToken(envToken)) {
       envTokenGroup = envToken;
@@ -445,41 +555,43 @@ export async function doctor(
 
   let firstPassingToken: string | null = null;
 
-  if (tokenGroups.size === 0 && !envTokenGroup) {
-    checks.push({
-      name: "Token",
-      ok: false,
-      detail: "No token available to test.",
-    });
-  } else {
-    const entries: Array<{ token: string; label: string }> = [];
-    for (const [token, clientIds] of tokenGroups.entries()) {
-      const ordered = CLIENT_IDS.filter((id) => clientIds.includes(id));
-      const names = ordered.map((id) => CLIENT_LABELS[id]).join(", ");
-      entries.push({ token, label: `Token (${names})` });
-    }
-    if (envTokenGroup) {
-      entries.push({
-        token: envTokenGroup,
-        label: "Token (environment variable)",
+  if (!allOAuthClients) {
+    if (tokenGroups.size === 0 && !envTokenGroup) {
+      checks.push({
+        name: "Token",
+        ok: false,
+        detail: "No token available to test.",
       });
-    }
+    } else {
+      const entries: Array<{ token: string; label: string }> = [];
+      for (const [tokenValue, clientIds] of tokenGroups.entries()) {
+        const ordered = CLIENT_IDS.filter((id) => clientIds.includes(id));
+        const names = ordered.map((id) => CLIENT_LABELS[id]).join(", ");
+        entries.push({ token: tokenValue, label: `Token (${names})` });
+      }
+      if (envTokenGroup) {
+        entries.push({
+          token: envTokenGroup,
+          label: "Token (environment variable)",
+        });
+      }
 
-    for (const entry of entries) {
-      const res = await checkToken(env, targetApiUrl, entry.token);
-      if (res.ok) {
-        if (!firstPassingToken) firstPassingToken = entry.token;
-        checks.push({
-          name: entry.label,
-          ok: true,
-          detail: `${res.projects} project(s) reachable`,
-        });
-      } else {
-        checks.push({
-          name: entry.label,
-          ok: false,
-          detail: tokenFailureMessage(res.reason, targetApiUrl),
-        });
+      for (const entry of entries) {
+        const res = await checkToken(env, targetApiUrl, entry.token);
+        if (res.ok) {
+          if (!firstPassingToken) firstPassingToken = entry.token;
+          checks.push({
+            name: entry.label,
+            ok: true,
+            detail: `${res.projects} project(s) reachable`,
+          });
+        } else {
+          checks.push({
+            name: entry.label,
+            ok: false,
+            detail: tokenFailureMessage(res.reason, targetApiUrl),
+          });
+        }
       }
     }
   }
@@ -503,7 +615,7 @@ export async function doctor(
 
   const needsEnvVar =
     state.clients.some((client) => client.tokenMode === "env") ||
-    state.repoFiles.length > 0;
+    repoNeedsEnvVar;
   if (needsEnvVar) {
     const envVal = env.getEnv(TOKEN_ENV);
     const hasEnv = Boolean(envVal && envVal.trim().length > 0);

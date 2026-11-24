@@ -998,7 +998,7 @@ export function DesignNodeInspector({
   const isSection = Boolean(
     pageTree && pageTree.id !== primaryNode.id && findDesignNodeParent(pageTree, primaryNode.id)?.id === pageTree.id
   );
-  const pageWidth = realArtboard ? artboard.width : undefined;
+  const pageWidth = realArtboard ? BREAKPOINT_WIDTHS[breakpoint] : undefined;
   // Status UI keeps its status colours: the gate leaves it out of the palette check.
   const statusTree = isDesignNodeTree(artboard.pageTree) ? (artboard.pageTree as DesignNode) : null;
   const statusIds = React.useMemo(() => (statusTree ? collectStatusNodeIds(statusTree) : null), [statusTree]);

@@ -191,6 +191,14 @@ async function main() {
     assert.deepEqual(gate(pillImages), { min: 6, max: 24 }, "this profile's gate range is 6–24px");
     assert.equal(inspectorTaste(card(16), "frame", pillImages).hints.length, 0, "a pill image treatment does not hint a 16px card (the gate reads ctaTone and knobs)");
     assert.equal(inspectorTaste(card(16), "image", pillImages).hints.length, 0, "nor a 16px image");
+    const shortCard = { width: 160, height: 40 };
+    for (const r of ["12%", "12% 12% 12% 12%"] as const) {
+      assert.ok(inspectorTaste(card(r, shortCard), "frame", measured).marks.some((m) => m.field === "borderRadius"), `${r} reads as 4.8px, which is within 0–8px`);
+    }
+    assert.equal(inspectorTaste(card("49.98%", shortCard), "frame", pillImages).hints.length, 1, "a percentage radius within the gate's pill tolerance reads as a pill");
+    assert.equal(inspectorTaste(card("49.9%", shortCard), "frame", pillImages).hints.length, 0, "a percentage outside the pill tolerance remains in the numeric range");
+    assert.equal(inspectorTaste(card("75%", { width: "hug", height: 40 }), "frame", measured).hints.length, 0, "percentage without both dimensions is unknown");
+    assert.equal(inspectorTaste(card("12% 12 12 12", shortCard), "frame", measured).hints.length, 0, "equal numbers with mixed units are not uniform corners");
 
     // Only the elements the gate measures.
     assert.equal(inspectorTaste({ borderRadius: 12 }, "frame", measured).hints.length, 0, "no fill, border or image: not measured");
@@ -204,9 +212,9 @@ async function main() {
     assert.equal(inspectorTaste(card(12, { width: "fill" }), "frame", measured).hints.length, 0, "a fill-width card (page-wide in a section) is not measured");
     assert.equal(inspectorTaste(card(12, { width: "hug" }), "frame", measured).hints.length, 1, "hug passes through");
     assert.equal(inspectorTaste(card(14, { width: 120, height: 28 }), "button", pill).hints.length, 0, "pill: a 28px-tall button at 14 reads as 999, on taste");
-    const wide = inspectorTaste(card(20, { width: 120, height: 32 }), "button", pillImages);
-    assert.deepEqual(wide.hints[0]?.patch, { borderRadius: 24 }, "6–24: a 32px-tall button at 20 reads as 999 and drifts");
-    assert.equal(wide.marks.some((m) => m.field === "borderRadius"), false, "and carries no dot");
+    const wide = inspectorTaste(card(24, shortCard), "button", pillImages);
+    assert.deepEqual(wide.hints[0]?.patch, { borderRadius: 19 }, "6–24: the fix stays below the pill threshold on a 40px-tall button");
+    assert.ok(inspectorTaste({ ...card(24, shortCard), ...wide.hints[0]?.patch }, "button", pillImages).marks.some((m) => m.field === "borderRadius"), "the fix reads within the range");
     assert.equal(inspectorTaste(card(12), "frame", measured, { isSection: true }).hints.length, 0, "sections are not measured");
     assert.equal(inspectorTaste(card(12, { width: 20 }), "frame", measured).hints.length, 0, "under 24px: not measured");
     assert.equal(inspectorTaste(card(12, { width: 1400 }), "frame", measured, { pageWidth: 1440 }).hints.length, 0, "90% of the page or wider: not measured");
@@ -236,6 +244,20 @@ async function main() {
     assert.equal(inspectorTaste({ background: "#FAFAF8" }, "frame", notHex).tokens[0]?.name, "Background", "and the roles still name colours");
     const rgbPalette: TasteProfile = { ...measured, userOverrides: { palette: ["rgb(17, 17, 17)"] } };
     assert.equal(inspectorTaste({ background: "#123456" }, "frame", rgbPalette).hints.length, 0, "an rgb() entry is not in the gate's hex list: not strict");
+    const shortAlphaOnly = { ...measured, userOverrides: { palette: ["#abcd"] } };
+    const noCandidates = inspectorTaste({ background: "#FAFAF8" }, "frame", shortAlphaOnly);
+    assert.equal(noCandidates.hints.length, 0, "a stored four-digit hex leaves no fix candidate and never throws");
+    assert.equal(noCandidates.tokens.length, 0, "an explicit palette with no opaque entries does not fall back to suggested roles");
+    const alphaOnly = { ...strict, userOverrides: { palette: ["#abcd", "#11223344"] } };
+    assert.equal(inspectorTaste({ background: "#123456" }, "frame", alphaOnly).hints.length, 0, "an alpha-only palette neither throws nor offers an opaque replacement");
+    assert.equal(inspectorTaste({ background: "#112233" }, "frame", alphaOnly).tokens.length, 0, "an alpha-bearing entry does not name the opaque colour");
+    const shortHex = { ...strict, userOverrides: { palette: ["#abcd", "#11223344", "#abc"] } };
+    const replacement = inspectorTaste({ background: "#112233" }, "frame", shortHex).hints[0]?.patch;
+    assert.deepEqual(replacement, { background: "#AABBCC" }, "fix uses the supported shorthand palette entry");
+    const fixed: DesignNode = { id: "fixed", type: "frame", name: "Fixed", style: { ...replacement } };
+    const shortTargets = tasteTargets(shortHex);
+    const shortPalette = resolveEffectivePalette(shortTargets.directives, shortTargets.knobs, shortHex);
+    assert.deepEqual(computeDesignNodeTasteMetrics(fixed, shortPalette).offPaletteColors, [], "the gate accepts the expanded shorthand fix");
     assert.equal(inspectorTaste({ background: "#123456 " }, "frame", strict).hints.length, 0, "the gate does not trim: a padded hex is not read");
 
     // Differential: every colour the inspector hints, the gate counts as off-palette on that node.
@@ -324,6 +346,7 @@ async function main() {
       { id: `${id}-hero`, type: "text", name: "Hero", content: { text: "Hello" }, style: { fontSize: 56, foreground: "#1A1A1A" } },
       { id: `${id}-card`, type: "frame", name: "Card", style: { background: "#FFFFFF", borderRadius: 12, padding: { top: 8, right: 16, bottom: 8, left: 16 } }, children: [] },
       { id: `${id}-nudge`, type: "frame", name: "Nudge", style: { padding: { top: 8, right: 8, bottom: 8, left: 8 } }, children: [] },
+      { id: `${id}-wide`, type: "frame", name: "Wide card", style: { width: 350, height: 80, background: "#FFFFFF", borderRadius: 12 }, children: [] },
     ],
   });
   const master: ComponentMaster = {
@@ -536,6 +559,13 @@ async function main() {
   assert.deepEqual(nodeOf("mob", "m-sec").responsiveOverrides?.mobile?.padding, { top: 32, right: 24, bottom: 32, left: 24 }, "mobile padding fix in the override");
   assert.deepEqual(nodeOf("mob", "m-sec").style.padding, { top: 30, right: 24, bottom: 30, left: 24 }, "base padding untouched");
 
+  await show("desk", ["sec-wide"]);
+  assert.ok(find("Use 8px, from your taste profile", "BUTTON"), "a 350px card is in radius scope at the desktop breakpoint");
+  await act(async () => dispatchRef({ type: "SET_ACTIVE_BREAKPOINT", breakpoint: "mobile" }));
+  assert.ok(!find("Use 8px, from your taste profile", "BUTTON"), "the same artboard in mobile mode excludes the card as page-wide");
+  await act(async () => dispatchRef({ type: "SET_ACTIVE_BREAKPOINT", breakpoint: "desktop" }));
+  assert.ok(find("Use 8px, from your taste profile", "BUTTON"), "returning to desktop restores the radius hint");
+
   const instanceChild = (state: CanvasReducerState): DesignNode => {
     const item = state.items.find((i) => i.id === "desk") as ArtboardItem;
     const inst = findDesignNodeById(item.pageTree as DesignNode, "inst")!;
@@ -548,7 +578,7 @@ async function main() {
   assert.equal(overrides?.borderRadius, 8, "instance child fix lands in the override map");
   assert.equal(current.components[0]!.tree.children![0]!.style.borderRadius, 12, "the master keeps 12");
   assert.equal(pushes, before + 1, "instance fix: one history entry");
-  results.push("(g) on mobile the fix writes only responsiveOverrides.mobile; on an instance child only its override map; one step each");
+  results.push("(g) mobile and instance fixes write their overrides in one step; the active viewport sets radius scope");
 
   // ── (i) no layout jumps ───────────────────────────────────────────────────
   await show("desk", ["sec-nudge"]);
@@ -588,6 +618,8 @@ async function main() {
   assert.deepEqual(nodeOf("desk", "sec").style.padding, { top: 48, right: 24, bottom: 48, left: 24 }, "section pick writes top and bottom");
   assert.equal(pushes, before + 1, "section pick: one history entry");
   assert.equal(reactProps(need("Padding 48px, top and bottom", "BUTTON"))["aria-pressed"], true, "the pick shows pressed");
+  await click("Padding 48px, top and bottom");
+  assert.equal(pushes, before + 1, "repeating the split pick adds no history entry");
 
   await show("desk", ["sec-card"]);
   assert.ok(first(container, (el) => el.textContent === "Padding · taste scale"), "a non-section's picks carry no top & bottom");
@@ -596,12 +628,20 @@ async function main() {
   await click("Padding 24px, all sides");
   assert.deepEqual(nodeOf("desk", "sec-card").style.padding, { top: 24, right: 24, bottom: 24, left: 24 }, "non-section pick writes all four sides");
   assert.equal(pushes, before + 1, "non-section pick: one history entry");
+  await click("Padding 24px, all sides");
+  assert.equal(pushes, before + 1, "repeating the all-side pick adds no history entry");
+
+  await show("mob", ["m-sec-nudge"]);
+  before = pushes;
+  await click("Padding 8px, all sides");
+  assert.equal(pushes, before, "picking the inherited value adds no history entry");
+  assert.equal(nodeOf("mob", "m-sec-nudge").responsiveOverrides?.mobile, undefined, "picking the inherited value creates no override");
 
   await show("cf", ["cf-child"]);
   assert.ok(first(container, byAttr("data-taste-scale")), "the canvas frame child gets the scale");
   assert.ok(find("Use 32px section padding, from your taste profile", "BUTTON") === null, "a child of a canvas frame is not a section: no section padding hint");
   assert.ok(find("Padding 8px, all sides", "BUTTON"), "and its picks write all sides");
-  results.push("(j) scale picks: top and bottom on a split section (labelled), all four sides elsewhere; a canvas frame's child is never a section");
+  results.push("(j) scale picks: top and bottom on a split section, all four sides elsewhere; repeat or inherited picks make no edit");
 
   // ── (k) status UI keeps its colours under a strict palette ────────────────
   profile = strict;
@@ -670,6 +710,8 @@ async function main() {
         ...cards("sharp (0–8)", [
           { id: "rd-fill-12", type: "frame", style: { ...sized, background: "#FFFFFF", borderRadius: 12 } },
           { id: "rd-fill-6", type: "frame", style: { ...sized, background: "#FFFFFF", borderRadius: 6 } },
+          { id: "rd-percent-12", type: "frame", style: { width: 160, height: 40, background: "#FFFFFF", borderRadius: "12%" } },
+          { id: "rd-percent-30", type: "frame", style: { width: 160, height: 40, background: "#FFFFFF", borderRadius: "30% 30% 30% 30%" } },
           { id: "rd-border-nowidth", type: "frame", style: { ...sized, borderColor: "#E5E5E0", borderRadius: 12 } },
           { id: "rd-border", type: "frame", style: { ...sized, borderColor: "#E5E5E0", borderWidth: 1, borderRadius: 12 } },
           { id: "rd-gradient", type: "frame", style: { ...sized, gradient: { type: "linear", angle: 90, stops: [{ color: "#000000", position: 0 }, { color: "#FFFFFF", position: 100 }] }, borderRadius: 12 } },
@@ -687,7 +729,7 @@ async function main() {
       {
         profile: withKnobs(measured, 0.5),
         ...cards("6–24", [
-          { id: "rd-wide-btn", type: "button", style: { width: 120, height: 32, background: "#4B57DB", foreground: "#FFFFFF", borderRadius: 20 } },
+          { id: "rd-wide-btn", type: "button", style: { width: 160, height: 40, background: "#4B57DB", foreground: "#FFFFFF", borderRadius: 24 } },
           { id: "rd-mid", type: "frame", style: { ...sized, background: "#FFFFFF", borderRadius: 16 } },
         ]),
       },
@@ -702,6 +744,13 @@ async function main() {
         agreed += 1;
       }
     }
+    const pillRun = runs[2]!;
+    const pillCase = pillRun.cases[0]!;
+    const patch = inspectorTaste(pillCase.style, pillCase.type, pillRun.profile).hints.find((h) => h.field === "borderRadius")?.patch;
+    assert.ok(patch, "the pill on a short button has a valid one-click fix");
+    const fixed = cards(pillRun.profileName, [{ ...pillCase, style: { ...pillCase.style, ...patch } }]);
+    const checkedFix = await checkTaste({ taste: pillRun.profile, source: { kind: "artboard", tree: fixed.tree, width: 1440 } });
+    assert.ok(!checkedFix.issues.some((i) => i.id.startsWith("radius:") && i.elements.some((e) => e.nodeId === pillCase.id)), "the rendered gate accepts the pill fix");
     results.push(`(l) radius differential: the inspector's hint matches the rendering gate's radius issues on ${agreed} elements across sharp, pill and 6–24 profiles`);
   }
   for (const line of results) console.log(`  ok ${line}`);

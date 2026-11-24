@@ -134,7 +134,7 @@ export function computeDesignNodeTasteMetrics(tree: DesignNode, palette: string[
   });
 
   const colorPaletteUsed = Array.from(colors);
-  const normalizedPalette = palette.map(normalizeColor).filter(Boolean);
+  const normalizedPalette = palette.map(expandHex).filter(Boolean);
   const offPaletteObservations = normalizedPalette.length > 0
     ? colorObservations.filter((entry) => !isAllowedPaletteException(entry) && !normalizedPalette.includes(normalizeColor(entry.color)))
     : [];

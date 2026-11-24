@@ -12,8 +12,8 @@
  * - Palette: with a non-empty `userOverrides.palette` (parsed with the gate's extractHexList) that
  *   palette is the whole palette (strict), as in resolveEffectivePalette and the compiler's
  *   explicit palette directive; otherwise `colorBehavior.suggestedColors` by role. Tokens name
- *   opaque colours only. An off-palette hint needs a strict palette, a plain hex (the gate reads
- *   only hex), no gate exception (isAllowedPaletteException with the slot's gate role from
+ *   opaque colours only. An off-palette hint needs a supported opaque palette entry, a plain hex
+ *   paint, no gate exception (isAllowedPaletteException with the slot's gate role from
  *   styleColorRole) and a node outside status UI (collectStatusNodeIds). The gate fails a page
  *   only above its off-palette threshold; the inspector hints each off-palette colour on the
  *   element itself, even a single minor one.
@@ -21,8 +21,8 @@
  *   targetRadiusForKnob: `ctaTone.shape` plus any learned `userOverrides.knobs` correction). The
  *   gate applies it to shaped elements (an opaque background colour, a drawn border or an image)
  *   that are not sections, are at least SHAPE_MIN_SIDE_PX on each side and narrower than 90% of
- *   the page, and reads a radius of half the shorter side or more as 999 (a pill). The inspector
- *   matches that from the stored style: a fill counts only without a gradient (which clears the
+ *   the page, and measures percentages and pills against the shorter side. The inspector
+ *   estimates that from the stored style: a fill counts only without a gradient (which clears the
  *   background colour), a border only with a numeric width above 0, `width: "fill"` is treated as
  *   page-wide, and hug sizes pass. `imageTreatment.cornerRadius` is not used.
  * - Type scale: `typeScale` with `typeScaleSource: "measured"`; fallback and legacy show nothing.
@@ -132,18 +132,13 @@ function hexOf(value: string | undefined): { hex: string; rgba: RGBA } | null {
   return { hex: toHex(rgba), rgba };
 }
 
-function formatColor(hex: string, alpha: number): string {
-  if (alpha >= 1) return hex;
-  const { r, g, b } = parseColor(hex)!;
-  return `rgba(${r}, ${g}, ${b}, ${Math.round(alpha * 100) / 100})`;
-}
-
 /** A non-empty explicit palette is the whole palette (strict); else the suggested colours by role. */
 function paletteOf(profile: TasteProfile): { entries: PaletteEntry[]; strict: boolean } {
   const seen = new Set<string>();
   const explicit: PaletteEntry[] = [];
   const explicitHexes = extractHexList(profile.userOverrides?.palette);
   for (const raw of explicitHexes) {
+    if (!GATE_HEX.test(raw)) continue;
     const parsed = parseColor(raw);
     const hex = parsed ? toHex(parsed) : null;
     if (!hex || seen.has(hex)) continue;
@@ -174,13 +169,28 @@ function gateRadiusRange(profile: TasteProfile): { min: number; max: number } {
   return range;
 }
 
-/** A single radius in px: a number, or four equal corners. */
-function uniformRadius(value: DesignNodeStyle["borderRadius"]): number | null {
-  if (typeof value === "number") return Number.isFinite(value) ? value : null;
+/** A single radius in px, including equal percentage corners when the shorter side is known. */
+function uniformRadius(value: DesignNodeStyle["borderRadius"], shorter: number | null): number | null {
+  if (typeof value === "number") return Number.isFinite(value) && value >= 0 ? value : null;
   if (typeof value !== "string") return null;
-  const parts = value.trim().split(/\s+/).map((p) => parseFloat(p));
-  if (parts.length === 0 || parts.some((p) => !Number.isFinite(p))) return null;
-  return parts.every((p) => p === parts[0]) ? parts[0]! : null;
+  const parts = value.trim().split(/\s+/);
+  if (parts.length !== 1 && parts.length !== 4) return null;
+  const parseCorner = (part: string) => part.match(/^(\d+(?:\.\d+)?)(px|%)?$/i);
+  const first = parseCorner(parts[0]!);
+  if (!first) return null;
+  const amount = Number(first[1]);
+  const unit = first[2]?.toLowerCase() ?? "px";
+  if (!Number.isFinite(amount) || !parts.every((part) => {
+    const corner = parseCorner(part);
+    return corner && Number(corner[1]) === amount && (corner[2]?.toLowerCase() ?? "px") === unit;
+  })) return null;
+  if (unit === "%") return shorter === null ? null : amount / 100 * shorter;
+  return amount;
+}
+
+/** Match the rendered taste gate's pill tolerance and rounding. */
+function measuredRadius(px: number, pillThreshold: number): number {
+  return px >= pillThreshold ? 999 : Math.round(px * 100) / 100;
 }
 
 /**
@@ -234,13 +244,14 @@ export function inspectorTaste(
     if (isAllowedPaletteException({ color: paint.hex.toLowerCase(), ...styleColorRole(nodeType, field) })) continue;
     const nearest = palette.entries
       .map((e) => ({ e, d: colorDistance(paint.rgba, parseColor(e.hex)!) }))
-      .sort((a, b) => a.d - b.d)[0]!.e;
+      .sort((a, b) => a.d - b.d)[0]?.e;
+    if (!nearest) continue;
     hints.push({
       field,
       message: `${paint.hex} is not in your palette.`,
       fixLabel: `Use ${nearest.hex}`,
       fixAccessibleLabel: `Use ${nearest.hex}, the nearest colour in your taste profile's palette`,
-      patch: { [field]: formatColor(nearest.hex, paint.rgba.a) },
+      patch: { [field]: nearest.hex },
     });
   }
 
@@ -270,19 +281,21 @@ export function inspectorTaste(
   }
 
   // ── Corner radius vs the gate's range, on the elements the gate measures ──
-  const stored = uniformRadius(style.borderRadius);
-  // The gate reads half the shorter side or more as a pill (999).
-  const shorter = typeof style.width === "number" && typeof style.height === "number" ? Math.min(style.width, style.height) : null;
-  const radius = stored !== null && shorter !== null && shorter > 0 && stored >= shorter / 2 - 0.01 ? 999 : stored;
-  if (radius !== null && gateMeasuresRadius(style, nodeType, context)) {
+  const shorterSide = typeof style.width === "number" && typeof style.height === "number" ? Math.min(style.width, style.height) : 0;
+  const shorter = Number.isFinite(shorterSide) && shorterSide > 0 ? shorterSide : null;
+  const pillThreshold = shorter === null ? Infinity : shorter / 2 - 0.01;
+  const stored = uniformRadius(style.borderRadius, shorter);
+  if (stored !== null && gateMeasuresRadius(style, nodeType, context)) {
+    const radius = measuredRadius(stored, pillThreshold);
     const range = gateRadiusRange(profile);
     const rangeText = range.max >= 999 ? `${range.min}px or more` : range.min === range.max ? `${range.min}px` : `${range.min}–${range.max}px`;
     if (radius >= range.min && radius <= range.max) {
       marks.push({ field: "borderRadius", source: `corner radius within your taste profile's range (${rangeText})` });
     } else {
-      const fix = radius < range.min ? range.min : range.max;
-      // A pill bound (999) is never offered as a fix.
-      if (fix < 999) {
+      const bound = radius < range.min ? range.min : range.max;
+      const fix = range.max < 999 ? Math.min(bound, Math.ceil(pillThreshold) - 1) : bound;
+      const fixedRadius = measuredRadius(fix, pillThreshold);
+      if (fix >= 0 && fix < 999 && fixedRadius >= range.min && fixedRadius <= range.max) {
         hints.push({
           field: "borderRadius",
           message: `Profile corners are ${rangeText}.`,

@@ -435,6 +435,8 @@ export function LayoutSection({
   const linked = link.key === selectionKey ? link.linked : sidesEqual(padding);
   /** Scale picks write top and bottom only on a section with split padding. */
   const verticalPicks = Boolean(taste?.isSection) && !linked;
+  const matchingPadding = verticalPicks ? padding?.top === padding?.bottom : sidesEqual(padding);
+  const currentPick = matchingPadding ? padding?.top ?? null : null;
 
   const modeForbidden = isForbiddenField("display") || isForbiddenField("flexDirection");
   const alignForbidden = isForbiddenField("alignItems") || (!isGrid && isForbiddenField("justifyContent"));
@@ -663,19 +665,16 @@ export function LayoutSection({
             {taste?.spacingScale && (
               <TasteScalePicks
                 scale={taste.spacingScale}
-                current={
-                  verticalPicks
-                    ? padding?.top === padding?.bottom ? padding?.top ?? null : null
-                    : sidesEqual(padding) ? padding?.top ?? null : null
-                }
+                current={currentPick}
                 target={verticalPicks ? "top and bottom" : "all sides"}
                 disabled={isForbiddenField("padding")}
-                onPick={(v) =>
+                onPick={(v) => {
+                  if (v === currentPick) return;
                   applyImmediate(
                     { padding: verticalPicks ? { ...padding, top: v, bottom: v } : { top: v, right: v, bottom: v, left: v } },
                     "Padding from taste scale"
-                  )
-                }
+                  );
+                }}
               />
             )}
             {linked ? (

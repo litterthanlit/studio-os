@@ -6,6 +6,9 @@
  * Header row: a disclosure button (12px medium title + chevron, aria-expanded) and, beside it,
  * optional action buttons. The actions are siblings of the disclosure button, not nested in it,
  * so each is its own tab stop with its own accessible name.
+ *
+ * An `empty` section is a single row: the title and its actions (usually a `+`), with no
+ * disclosure and no body. Shadow, Effects and the fill sections use it until they hold a value.
  */
 
 import * as React from "react";
@@ -15,19 +18,37 @@ import { IconChevronDown } from "../EditorIcons";
 export function InspectorDrawerSection({
   title,
   defaultOpen = true,
+  empty = false,
   actions,
   children,
   className,
 }: {
   title: string;
   defaultOpen?: boolean;
+  /** Collapsed to its header row: nothing to disclose yet. */
+  empty?: boolean;
   /** Header buttons (e.g. a `+` that reveals more fields). */
   actions?: React.ReactNode;
-  children: React.ReactNode;
+  children?: React.ReactNode;
   className?: string;
 }) {
   const [open, setOpen] = React.useState(defaultOpen);
   const bodyId = React.useId();
+
+  if (empty) {
+    return (
+      <div
+        data-inspector-section={title}
+        data-section-empty="true"
+        className={cn("border-b border-[var(--inspector-border)] bg-[var(--inspector-bg)]", className)}
+      >
+        <div className="flex min-h-9 items-center gap-0.5 pl-4 pr-3">
+          <h3 className="min-w-0 flex-1 text-[12px] font-medium tracking-normal text-[var(--text-secondary)]">{title}</h3>
+          {actions != null && <div className="flex items-center gap-0.5">{actions}</div>}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div

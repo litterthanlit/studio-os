@@ -99,7 +99,15 @@ export type CanvasAction =
       siteContentPatch?: Partial<DesignNodeContent>;
     }
   | { type: "UPDATE_NODE_STYLE"; itemId: string; nodeId: string; style: Partial<DesignNodeStyle>; source?: "user" | "generated" }
-  | { type: "UPDATE_NODE_STYLE_BATCH"; itemId: string; nodeIds: string[]; style: Partial<DesignNodeStyle>; source?: "user" | "generated" }
+  | {
+      type: "UPDATE_NODE_STYLE_BATCH";
+      itemId: string;
+      nodeIds: string[];
+      style: Partial<DesignNodeStyle>;
+      source?: "user" | "generated";
+      /** The caller already pushed history before this write (the inspector does, once per edit burst). */
+      historyPushed?: boolean;
+    }
   | { type: "UPDATE_TEXT_CONTENT_SITE"; itemId: string; nodeId: string; text: string }
   | { type: "UPDATE_TEXT_STYLE_SITE"; itemId: string; nodeId: string; style: Partial<DesignNodeStyle> }
   | { type: "REORDER_NODE"; itemId: string; nodeId: string; newIndex: number; parentNodeId?: string; skipHistory?: boolean }
@@ -124,7 +132,15 @@ export type CanvasAction =
   | { type: "DUPLICATE_SECTION"; itemId: string; nodeId: string }
   | { type: "DELETE_SECTION"; itemId: string; nodeId: string }
   | { type: "REPLACE_SECTION"; itemId: string; nodeId: string; replacement: DesignNode }
-  | { type: "RESET_NODE_STYLE_OVERRIDE"; itemId: string; nodeId: string; property: keyof DesignNodeStyle; breakpoint: Breakpoint }
+  | {
+      type: "RESET_NODE_STYLE_OVERRIDE";
+      itemId: string;
+      nodeId: string;
+      property: keyof DesignNodeStyle;
+      breakpoint: Breakpoint;
+      /** The caller already pushed history (one undo step for several resets or writes). */
+      skipHistory?: boolean;
+    }
   | { type: "TOGGLE_NODE_HIDDEN"; itemId: string; nodeId: string; breakpoint: Breakpoint }
 
   // Selection
@@ -149,6 +165,12 @@ export type CanvasAction =
   | { type: "UNDO" }
   | { type: "REDO" }
   | { type: "PUSH_HISTORY"; description: string }
+  /**
+   * Drops the newest history entry when it records no change: the items and components it holds
+   * equal the current ones (an edit reverted inside its own burst, e.g. Escape in a hex field).
+   * Anything else leaves history alone.
+   */
+  | { type: "DROP_NOOP_HISTORY" }
 
   // Prompt
   | { type: "SET_PROMPT"; value: string }
@@ -175,6 +197,21 @@ export type CanvasAction =
   | { type: "UPDATE_INSTANCE_OVERRIDE"; itemId: string; instanceId: string; masterNodeId: string; override: NodeOverride }
   | { type: "UPDATE_INSTANCE_OVERRIDE_BATCH"; itemId: string; instanceIds: string[]; masterNodeIds: string[]; override: NodeOverride }
   | { type: "RESET_INSTANCE_OVERRIDE_FIELD"; itemId: string; instanceId: string; masterNodeId: string; category: "style" | "content" | "hidden" | "all"; field: string }
+  /**
+   * Sets and removes style keys on one instance child's override entry, read from the current
+   * state and filtered by filterAllowedOverrides. A removed key shows the master value again.
+   * Pushes history unless `skipHistory`; a write that changes nothing pushes nothing.
+   */
+  | {
+      type: "SET_INSTANCE_OVERRIDE_KEYS";
+      itemId: string;
+      instanceId: string;
+      masterNodeId: string;
+      set?: Partial<DesignNodeStyle>;
+      remove?: Array<keyof DesignNodeStyle>;
+      skipHistory?: boolean;
+      description?: string;
+    }
   | { type: "RESET_ALL_OVERRIDES"; itemId: string; nodeId: string }
   | { type: "DELETE_MASTER"; masterId: string }
   | { type: "RENAME_MASTER"; masterId: string; name: string }
@@ -1383,7 +1420,7 @@ export function canvasReducer(
         return result;
       };
 
-      const historyAfterBatch = pushHistory(
+      const historyAfterBatch = action.historyPushed ? state.history : pushHistory(
         state.history,
         `Styled ${nodeIds.length} element${nodeIds.length === 1 ? "" : "s"}`,
         state.items,
@@ -1997,38 +2034,53 @@ export function canvasReducer(
     case "RESET_NODE_STYLE_OVERRIDE": {
       const { nodeId, property, breakpoint: bp } = action;
 
-      const nextItems = state.items.map((item) => {
-        if (item.id !== action.itemId || item.kind !== "artboard") return item;
-        const nextPageTree = updateNodeInTree(item.pageTree, nodeId, (node) => {
-          const overridesForBp = node.responsiveOverrides?.[bp];
-          if (!overridesForBp) return node;
+      const dropOverride = <T extends TreeNode>(node: T): T => {
+        const current = node as unknown as StylableNode;
+        const overridesForBp = current.responsiveOverrides?.[bp];
+        if (!overridesForBp || !(property in overridesForBp)) return node;
 
-          const updated = { ...overridesForBp };
-          delete updated[property];
+        const updated = { ...overridesForBp };
+        delete updated[property];
 
-          const hasRemaining = Object.keys(updated).length > 0;
-          const nextOverrides: Partial<Record<Breakpoint, Partial<DesignNodeStyle>>> = {
-            ...node.responsiveOverrides,
-          };
-          if (hasRemaining) {
-            nextOverrides[bp] = updated;
-          } else {
-            delete nextOverrides[bp];
-          }
+        const nextOverrides: Partial<Record<Breakpoint, Partial<DesignNodeStyle>>> = {
+          ...current.responsiveOverrides,
+        };
+        if (Object.keys(updated).length > 0) {
+          nextOverrides[bp] = updated;
+        } else {
+          delete nextOverrides[bp];
+        }
 
-          return {
-            ...node,
-            responsiveOverrides: Object.keys(nextOverrides).length > 0 ? nextOverrides : undefined,
-          };
+        return {
+          ...node,
+          responsiveOverrides: Object.keys(nextOverrides).length > 0 ? nextOverrides : undefined,
+        } as T;
+      };
+
+      // Artboards update their page tree; canvas-level frame and text items (whose node fields
+      // are inlined) go through updateItemTree, as UPDATE_NODE_STYLE does.
+      const targetItem = state.items.find((i) => i.id === action.itemId);
+      let nextItems: CanvasItem[];
+      if (targetItem?.kind === "artboard") {
+        nextItems = state.items.map((item) => {
+          if (item.id !== action.itemId || item.kind !== "artboard") return item;
+          const nextPageTree = updateNodeInTree(item.pageTree, nodeId, dropOverride);
+          if (nextPageTree === item.pageTree) return item;
+          return { ...item, pageTree: nextPageTree };
         });
-        if (nextPageTree === item.pageTree) return item;
-        return { ...item, pageTree: nextPageTree };
-      });
+      } else if (targetItem?.kind === "frame" || targetItem?.kind === "text") {
+        nextItems = updateItemTree(state, action.itemId, (tree) => {
+          const next = updateNodeInTree(tree, nodeId, dropOverride);
+          return next === tree ? null : next;
+        }).items;
+      } else {
+        return state;
+      }
 
       const changed = nextItems.some((item, i) => item !== state.items[i]);
       if (!changed) return state;
 
-      const historyAfterReset = pushHistory(
+      const historyAfterReset = action.skipHistory ? state.history : pushHistory(
         state.history,
         "Reset responsive override",
         state.items,
@@ -2552,6 +2604,20 @@ export function canvasReducer(
 
     // ── History ───────────────────────────────────────────────────────────
 
+    case "DROP_NOOP_HISTORY": {
+      const { entries, cursor } = state.history;
+      if (cursor < 0 || cursor !== entries.length - 1) return state;
+      const entry = entries[cursor];
+      const same =
+        stableSerialize(entry.stateBefore) === stableSerialize(state.items) &&
+        stableSerialize(entry.componentsBefore ?? []) === stableSerialize(state.components ?? []);
+      if (!same) return state;
+      return {
+        ...state,
+        history: { ...state.history, entries: entries.slice(0, cursor), cursor: cursor - 1 },
+      };
+    }
+
     case "PUSH_HISTORY": {
       return {
         ...state,
@@ -3064,16 +3130,15 @@ export function canvasReducer(
 
     case "RESET_INSTANCE_OVERRIDE_FIELD": {
       const { itemId, instanceId, masterNodeId, category, field } = action;
-      const stateH = pushHistoryHelper(state, "Reset override");
-
-      const artboard = stateH.items.find(
+      // Nothing to reset leaves state (and history) untouched.
+      const artboard = state.items.find(
         (item): item is ArtboardItem =>
           item.kind === "artboard" && item.id === itemId
       );
-      if (!artboard) return stateH;
+      if (!artboard) return state;
       const tree = artboard.pageTree as DesignNode;
       const instanceNode = findDesignNodeById(tree, instanceId);
-      if (!instanceNode?.componentRef) return stateH;
+      if (!instanceNode?.componentRef) return state;
 
       const newOverrides = { ...instanceNode.componentRef.overrides };
 
@@ -3081,7 +3146,7 @@ export function canvasReducer(
         delete newOverrides[masterNodeId];
       } else {
         const entry = newOverrides[masterNodeId];
-        if (!entry) return stateH;
+        if (!entry) return state;
         const newEntry = { ...entry };
 
         if (category === "style" && newEntry.style) {
@@ -3105,6 +3170,9 @@ export function canvasReducer(
         }
       }
 
+      if (JSON.stringify(newOverrides) === JSON.stringify(instanceNode.componentRef.overrides)) return state;
+      const stateH = pushHistoryHelper(state, "Reset override");
+
       const newTree = updateNodeInTree(tree, instanceId, (n) => ({
         ...n,
         componentRef: { ...n.componentRef!, overrides: newOverrides },
@@ -3118,6 +3186,41 @@ export function canvasReducer(
       return {
         ...stateH,
         items: nextItems,
+        updatedAt: now(),
+      };
+    }
+
+    case "SET_INSTANCE_OVERRIDE_KEYS": {
+      const { itemId, instanceId, masterNodeId } = action;
+      const artboard = state.items.find(
+        (item): item is ArtboardItem => item.kind === "artboard" && item.id === itemId
+      );
+      if (!artboard) return state;
+      const tree = artboard.pageTree as DesignNode;
+      const instanceNode = findDesignNodeById(tree, instanceId);
+      if (!instanceNode?.componentRef) return state;
+
+      const filteredSet = action.set ? filterAllowedOverrides({ style: action.set } as NodeOverride).style ?? {} : {};
+      const existing = instanceNode.componentRef.overrides[masterNodeId] ?? {};
+      const nextStyle: Record<string, unknown> = { ...(existing.style ?? {}), ...filteredSet };
+      for (const key of action.remove ?? []) delete nextStyle[key];
+      const nextEntry: NodeOverride = { ...existing };
+      if (Object.keys(nextStyle).length > 0) nextEntry.style = nextStyle as NodeOverride["style"];
+      else delete nextEntry.style;
+
+      const newOverrides = { ...instanceNode.componentRef.overrides };
+      if (!nextEntry.style && !nextEntry.content && !nextEntry.hidden) delete newOverrides[masterNodeId];
+      else newOverrides[masterNodeId] = nextEntry;
+      if (JSON.stringify(newOverrides) === JSON.stringify(instanceNode.componentRef.overrides)) return state;
+
+      const base = action.skipHistory ? state : pushHistoryHelper(state, action.description ?? "Styled instance override");
+      const newTree = updateNodeInTree(tree, instanceId, (n) => ({
+        ...n,
+        componentRef: { ...n.componentRef!, overrides: newOverrides },
+      }));
+      return {
+        ...base,
+        items: base.items.map((item) => (item.id === itemId ? { ...item, pageTree: newTree } : item)),
         updatedAt: now(),
       };
     }

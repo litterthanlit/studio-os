@@ -121,15 +121,6 @@ function numberOrUndefined(raw: string): number | undefined {
 
 // ── Alignment grid ──────────────────────────────────────────────────────────
 
-/**
- * Keys the canvas keyboard handler on window acts on even while focus sits on an inspector button:
- * Tab walks the canvas selection, Escape deselects, Backspace/Delete delete the node, Enter/Space
- * enter it. The section root stops their propagation (never their default), so Tab still moves
- * focus, Enter/Space still click and text inputs behave as before. Arrow keys are handled by the
- * alignment grid itself.
- */
-const CANVAS_KEYS = new Set(["Tab", "Escape", "Backspace", "Delete", "Enter", " "]);
-
 const BOTH_FILL_HINT = "Turn off Stretch or Space between to place items";
 const STRETCH_HINT = "Stretch fills the cross axis";
 
@@ -447,15 +438,12 @@ export function LayoutSection({
     </InspectorIconButton>
   ) : null;
 
+  // Canvas keys (Tab, Escape, Delete, Enter, Space) pressed on a control here never reach the
+  // canvas: the canvas handler ignores every key from inside the inspector root except undo/redo
+  // (app/canvas-v1/hooks/canvas-keyboard-scope.ts).
   return (
-    // Stops the canvas keys (see CANVAS_KEYS) for every control in the section, header included.
-    <div
-      data-layout-section
-      onKeyDown={(e) => {
-        if (CANVAS_KEYS.has(e.key)) e.stopPropagation();
-      }}
-    >
-    <InspectorDrawerSection title="Layout" actions={linkButton}>
+    <div data-layout-section>
+    <InspectorDrawerSection title={showLayout ? "Layout" : "Padding"} actions={linkButton}>
       <div className={SECTION_BODY}>
         {showLayout && (
           <>
@@ -644,7 +632,7 @@ export function LayoutSection({
 
         {showPadding && (
           <div className="flex flex-col gap-1.5" role="group" aria-label="Padding" data-layout-padding={linked ? "linked" : "sides"}>
-            <span className="-mb-0.5 block text-[11px] text-[var(--text-muted)]">Padding</span>
+            {showLayout && <span className="-mb-0.5 block text-[11px] text-[var(--text-muted)]">Padding</span>}
             {linked ? (
               <InspectorGlyphNumberField
                 leading={<IconPaddingSides />}

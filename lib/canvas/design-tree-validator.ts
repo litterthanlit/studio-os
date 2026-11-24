@@ -119,8 +119,9 @@ function normalizeStyle(
 ): Record<string, unknown> {
   const style = { ...rawStyle };
 
-  // Validate and normalize grid template
-  if (typeof style.gridTemplate === "string") {
+  // Validate and normalize grid template. "" is an explicit clear (a breakpoint override that
+  // removes the desktop template), not an invalid template.
+  if (typeof style.gridTemplate === "string" && style.gridTemplate !== "") {
     const normalized = normalizeGrid(style.gridTemplate as string);
     if (isValidGrid(normalized)) {
       style.gridTemplate = normalized;

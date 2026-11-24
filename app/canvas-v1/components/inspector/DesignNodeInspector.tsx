@@ -12,23 +12,16 @@
 import { artboardBreakpoint } from "@/lib/canvas/responsive-tree";
 import { buildPaddingStylePatch } from "@/lib/canvas/canvas-reducer";
 import * as React from "react";
-import {
-  Plus,
-  Minus,
-  Maximize2,
-  Link2,
-  Unlink2,
-  X,
-} from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useCanvas } from "@/lib/canvas/canvas-context";
 import {
   InspectorFieldRow,
   InspectorNumberInput,
   InspectorSelect,
-  InspectorColorField,
   InspectorTextInput,
 } from "./InspectorField";
+import { InspectorLayerRow, OverrideResetDot } from "./InspectorLayerRow";
+import { formatPaint, isEmptyPaint, parsePaint, withAlpha } from "./layer-paint";
 import { LayoutSection } from "./LayoutSection";
 import { changedOnly } from "@/lib/canvas/alignment-grid";
 import {
@@ -43,7 +36,14 @@ import {
 } from "./InspectorGlyphField";
 import {
   IconBlend,
+  IconChevronDown,
+  IconClip,
+  IconDividerLine,
+  IconEye,
+  IconEyeOff,
+  IconImageHorizon,
   IconLetterSpacing,
+  IconMinus,
   IconLineHeight,
   IconOpacity,
   IconPlus,
@@ -60,11 +60,11 @@ import {
 import { InspectorSectionCluster } from "./InspectorSectionCluster";
 import { InspectorDrawerSection } from "./InspectorDrawerSection";
 import { GradientEditor } from "./GradientEditor";
-import { InspectorSegmented, InspectorSegmentedSmall } from "./InspectorSegmented";
+import { InspectorSegmented } from "./InspectorSegmented";
 import { BreakpointBadge } from "./BreakpointBadge";
 import { getFontsByCategory } from "@/lib/canvas/font-library";
 import type { ArtboardItem } from "@/lib/canvas/unified-canvas-state";
-import type { BlurEffect, DesignNode, DesignNodeStyle, Breakpoint, EffectEntry, EffectType, ShadowEffect, GradientValue, TransformValue, ClipPathValue } from "@/lib/canvas/design-node";
+import type { DesignNode, DesignNodeStyle, Breakpoint, EffectEntry, EffectType, ShadowEffect, GradientValue, TransformValue, ClipPathValue } from "@/lib/canvas/design-node";
 import { findDesignNodeParent, findDesignNodeById, ALLOWED_STYLE_FIELDS } from "@/lib/canvas/design-node";
 import type { NodeOverride } from "@/lib/canvas/design-node";
 import { findMaster, getInstanceBaseTree, splitCompositeId, filterAllowedOverrides } from "@/lib/canvas/component-resolver";
@@ -122,6 +122,7 @@ function useDebouncedHistoryBurst(
 ) {
   const timerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const burstActiveRef = React.useRef(false);
+  const holdRef = React.useRef(false);
   const callbackRef = React.useRef(pushHistory);
 
   React.useEffect(() => {
@@ -136,8 +137,9 @@ function useDebouncedHistoryBurst(
       }
       if (timerRef.current) clearTimeout(timerRef.current);
       timerRef.current = setTimeout(() => {
-        burstActiveRef.current = false;
         timerRef.current = null;
+        if (holdRef.current) return;
+        burstActiveRef.current = false;
       }, delay);
     },
     [delay]
@@ -147,6 +149,12 @@ function useDebouncedHistoryBurst(
     if (timerRef.current) clearTimeout(timerRef.current);
     timerRef.current = null;
     burstActiveRef.current = false;
+    holdRef.current = false;
+  }, []);
+
+  /** Keeps the current burst open past the delay until flush (an edit whose Escape must revert it). */
+  const hold = React.useCallback(() => {
+    holdRef.current = true;
   }, []);
 
   React.useEffect(() => {
@@ -157,7 +165,7 @@ function useDebouncedHistoryBurst(
     };
   }, []);
 
-  return { begin, flush };
+  return { begin, flush, hold };
 }
 
 /**
@@ -303,6 +311,118 @@ function getSizingMode(value: number | "hug" | "fill" | undefined): SizingMode {
 
 const SECTION_BODY = "flex flex-col gap-2 px-4 pb-3";
 const BREAKOUT_ONLY_TITLE = "X and Y apply in Breakout";
+
+// ── Paint layers and effects ────────────────────────────────────────────────
+
+/** The style slots shown as fill rows; each holds one CSS colour string. */
+type PaintKey = "background" | "foreground" | "borderColor";
+const DEFAULT_FILL = "#FFFFFF";
+const DEFAULT_TEXT_FILL = "#1A1A1A";
+const DEFAULT_BORDER = "#E5E5E0";
+/** What the renderer draws for a divider without a borderColor. */
+const DEFAULT_DIVIDER_LINE = "rgba(0,0,0,0.1)";
+
+const FILL_KINDS: Array<InspectorUnitOption<"solid" | "gradient">> = [
+  { value: "solid", label: "Solid colour", display: "" },
+  { value: "gradient", label: "Gradient", display: "" },
+];
+
+const SHADOW_TYPES = ["dropShadow", "innerShadow"] as const;
+const BLUR_TYPES = ["layerBlur", "backgroundBlur"] as const;
+const EFFECT_NAMES: Record<EffectType, string> = {
+  dropShadow: "drop shadow",
+  innerShadow: "inner shadow",
+  layerBlur: "layer blur",
+  backgroundBlur: "background blur",
+};
+const SHADOW_FIELDS = [
+  { key: "x", leading: "X", label: "X" },
+  { key: "y", leading: "Y", label: "Y" },
+  { key: "blur", leading: "B", label: "blur" },
+  { key: "spread", leading: "S", label: "spread" },
+] as const;
+
+/**
+ * What "no value" is stored as in an override (a breakpoint or an instance child) when the base
+ * has a value. JSON saves drop `undefined`, so writing it would bring the base back after a reload.
+ * Keys listed here have an explicit neutral value; string colour and font keys store "" (renders
+ * nothing / inherits); any other key drops the override, so the base value shows.
+ */
+const OVERRIDE_NEUTRAL: Partial<Record<keyof DesignNodeStyle, unknown>> = {
+  opacity: 1,
+  borderRadius: 0,
+  borderWidth: 0,
+  letterSpacing: 0,
+  blur: 0,
+  effects: [],
+  shadow: "",
+  blendMode: "normal",
+  transform: {},
+  transformOrigin: { x: 50, y: 50 },
+  minWidth: 0,
+  minHeight: 0,
+  maxWidth: "none",
+  aspectRatio: "auto",
+  // The model's zIndex is a number: 0 is the closest to "auto" (same paint order in flow).
+  zIndex: 0,
+};
+const OVERRIDE_EMPTY_STRING = new Set<keyof DesignNodeStyle>([
+  "background",
+  "foreground",
+  "borderColor",
+  "fontFamily",
+  "coverImage",
+  "coverPosition",
+  "scrimColor",
+  "gridTemplate",
+  "gridTemplateRows",
+]);
+
+function isUnsetValue(value: unknown): boolean {
+  return value === undefined || value === null || (typeof value === "string" && isEmptyPaint(value));
+}
+
+/** Splits a patch for an override: values to set, and keys to drop (the base shows again). */
+function overridePatch(
+  patch: Partial<DesignNodeStyle>,
+  base: DesignNodeStyle | null | undefined
+): { set: Partial<DesignNodeStyle>; drop: Array<keyof DesignNodeStyle> } {
+  const set: Record<string, unknown> = {};
+  const drop: Array<keyof DesignNodeStyle> = [];
+  for (const [rawKey, value] of Object.entries(patch)) {
+    const key = rawKey as keyof DesignNodeStyle;
+    if (value !== undefined) set[key] = value;
+    else if (isUnsetValue(base?.[key])) drop.push(key);
+    // A non-empty effects list replaces the legacy shadow/blur, so they can simply go
+    // (a neutral blur 0 would still write `filter: blur(0px)`).
+    else if ((key === "blur" || key === "shadow") && Array.isArray(patch.effects) && patch.effects.length > 0) drop.push(key);
+    else if (key in OVERRIDE_NEUTRAL) set[key] = OVERRIDE_NEUTRAL[key];
+    else if (OVERRIDE_EMPTY_STRING.has(key)) set[key] = "";
+    else drop.push(key);
+  }
+  return { set: set as Partial<DesignNodeStyle>, drop };
+}
+
+/**
+ * The keys a Remove clears. How each is stored in an override comes from overridePatch; a
+ * `blockable` key (a gradient, a clip mask) has no storable "none", so where it comes from the
+ * base it cannot be cleared in an override.
+ */
+type SlotClear = { key: keyof DesignNodeStyle; blockable?: true };
+const FILL_CLEARS: SlotClear[] = [{ key: "background" }, { key: "gradient", blockable: true }];
+const GRADIENT_CLEARS: SlotClear[] = [{ key: "gradient", blockable: true }];
+const BORDER_CLEARS: SlotClear[] = [{ key: "borderColor" }, { key: "borderWidth" }];
+const TEXT_FILL_CLEARS: SlotClear[] = [{ key: "foreground" }];
+const CLIP_CLEARS: SlotClear[] = [{ key: "clipPath", blockable: true }];
+
+function isShadowEffect(effect: EffectEntry): effect is ShadowEffect {
+  return effect.type === "dropShadow" || effect.type === "innerShadow";
+}
+
+function gradientPreviewCss(g: GradientValue): string {
+  const stops = g.stops.map((stop) => `${stop.color} ${stop.position}%`).join(", ");
+  return g.type === "radial" ? `radial-gradient(circle, ${stops})` : `linear-gradient(${g.angle ?? 180}deg, ${stops})`;
+}
 
 const SIZING_OPTIONS: Array<InspectorUnitOption<SizingMode>> = [
   { value: "fixed", label: "Fixed", display: "" },
@@ -552,6 +672,22 @@ export function DesignNodeInspector({
   // For single-select, use the node's style directly; for multi-select, use primary node style
   const style = primaryNode.style;
 
+  // ── Breakpoint override helpers ──
+  const breakpoint: Breakpoint = artboardBreakpoint(artboard, canvasState.activeBreakpoint);
+  const isNonDesktop = breakpoint !== "desktop";
+  const overrides = primaryNode.responsiveOverrides?.[breakpoint];
+
+  /** What renders at this breakpoint: the override merges over the base shallowly. */
+  const layoutStyle = React.useMemo<DesignNodeStyle>(
+    () => (isNonDesktop && overrides ? { ...style, ...overrides } : style),
+    [isNonDesktop, overrides, style]
+  );
+  /**
+   * The style every value field reads (Layout, Appearance, Typography, the fill rows, effects), so
+   * a breakpoint shows its own values; Position and Size still read the base.
+   */
+  const effectiveStyle = layoutStyle;
+
   // ── Radius: uniform vs individual — individual only when 4 numeric tokens are not all equal ──
   function borderRadiusLooksIndividual(br: unknown): boolean {
     if (br == null) return false;
@@ -560,17 +696,20 @@ export function DesignNodeInspector({
     const nums = parts.map((p) => parseFloat(p) || 0);
     return !nums.every((n) => n === nums[0]);
   }
-  const [radiusIndividualMode, setRadiusIndividualMode] = React.useState(() =>
-    borderRadiusLooksIndividual(primaryNode.style.borderRadius)
-  );
-  React.useEffect(() => {
-    setRadiusIndividualMode(borderRadiusLooksIndividual(primaryNode.style.borderRadius));
-  }, [nodeIds.join(","), primaryNode.id]);
+  /**
+   * Per-corner mode follows the value, so undo and reset re-derive it: unequal corners always show
+   * per corner; four equal corners ("6 6 6 6", written by the per-corner toggle) show per corner
+   * while the toggle chose it for this selection and breakpoint.
+   */
+  const radiusModeKey = `${artboard.id}/${nodeIds.join(",")}/${breakpoint}`;
+  const [radiusCornersChosen, setRadiusCornersChosen] = React.useState<string | null>(null);
+  const isFourPartRadius = (br: unknown) =>
+    typeof br === "string" && br.trim().split(/\s+/).filter(Boolean).length === 4;
+  const radiusIndividualMode =
+    borderRadiusLooksIndividual(effectiveStyle.borderRadius) ||
+    (radiusCornersChosen === radiusModeKey && isFourPartRadius(effectiveStyle.borderRadius));
+  const setRadiusIndividualMode = (on: boolean) => setRadiusCornersChosen(on ? radiusModeKey : null);
   const sections = isMultiSelect ? classifyMultiSelect(nodes) : classifyDesignNode(primaryNode);
-  const activeEffects = React.useMemo(
-    () => normalizeLegacyEffects(style) ?? [],
-    [style]
-  );
   const selectionColorsList = React.useMemo(() => collectSelectionColors(nodes), [nodes]);
 
   /** Text (glyph) color vs layer fill — both editable like Framer; hide Text on image/divider-only. */
@@ -578,15 +717,6 @@ export function DesignNodeInspector({
     const list = isMultiSelect ? nodes : [primaryNode];
     return list.some((n) => n.type !== "image" && n.type !== "divider");
   }, [isMultiSelect, nodes, primaryNode]);
-
-  /** Label for background: Framer uses "Fill" on frames/images, "Frame" for text-box fill behind glyphs. */
-  const layerFillLabel = React.useMemo(() => {
-    if (isMultiSelect) {
-      const onlyContainerLike = nodes.every((n) => n.type === "frame" || n.type === "image");
-      return onlyContainerLike ? "Fill" : "Frame";
-    }
-    return primaryNode.type === "frame" || primaryNode.type === "image" ? "Fill" : "Frame";
-  }, [isMultiSelect, nodes, primaryNode.type]);
 
   // ── Property comparisons for multi-select ──
   const comparisons = React.useMemo(() => {
@@ -696,15 +826,16 @@ export function DesignNodeInspector({
   const isForbiddenField = (field: string) =>
     isInsideInstance && !ALLOWED_STYLE_FIELDS.has(field);
 
-  // ── Breakpoint override helpers ──
-  const breakpoint: Breakpoint = artboardBreakpoint(artboard, canvasState.activeBreakpoint);
-  const isNonDesktop = breakpoint !== "desktop";
-  const overrides = primaryNode.responsiveOverrides?.[breakpoint];
+  // The master node an instance child's override sits on.
+  const instanceMasterStyle = React.useMemo<DesignNodeStyle | null>(() => {
+    if (!isInstanceChild || !instanceContext?.master) return null;
+    const baseTree = getInstanceBaseTree(instanceContext.master, instanceContext.instanceNode.componentRef?.presetId);
+    return findDesignNodeById(baseTree, instanceContext.masterNodeId)?.style ?? null;
+  }, [isInstanceChild, instanceContext]);
 
-  /** Layout shows what renders at this breakpoint: the override merges over the base shallowly. */
-  const layoutStyle = React.useMemo<DesignNodeStyle>(
-    () => (isNonDesktop && overrides ? { ...style, ...overrides } : style),
-    [isNonDesktop, overrides, style]
+  const activeEffects = React.useMemo(
+    () => normalizeLegacyEffects(effectiveStyle) ?? [],
+    [effectiveStyle]
   );
 
   function hasOverride(property: keyof DesignNodeStyle): boolean {
@@ -755,44 +886,94 @@ export function DesignNodeInspector({
     400
   );
 
-  function updateStyle(patch: Partial<DesignNodeStyle>) {
+  /**
+   * Writes a style patch without touching history. On desktop it goes to the node(s) as is. In an
+   * override (a breakpoint, or an instance child) an `undefined` never reaches the override, since
+   * a save would drop it: see overridePatch.
+   */
+  function writeStyle(patch: Partial<DesignNodeStyle>) {
     if (isInstanceChild) {
-      const filtered = filterAllowedOverrides({ style: patch } as NodeOverride);
-      if (filtered.style && Object.keys(filtered.style).length > 0) {
-        history.begin(`Styled instance override`);
-        batchUpdate.updateInstanceOverride(
-          instanceContext!.instanceId,
-          instanceContext!.masterNodeId,
-          filtered
-        );
-      }
+      const { set, drop } = overridePatch(patch, instanceMasterStyle);
+      dispatch({
+        type: "SET_INSTANCE_OVERRIDE_KEYS",
+        itemId: artboard.id,
+        instanceId: instanceContext!.instanceId,
+        masterNodeId: instanceContext!.masterNodeId,
+        set,
+        remove: drop,
+        skipHistory: true,
+      });
       return;
     }
-    // Use batch update for unified single/multi-select handling
-    const description = isMultiSelect 
-      ? `Styled ${nodes.length} nodes` 
-      : `Styled ${primaryNode.type}`;
+    if (!isNonDesktop || !Object.values(patch).some((v) => v === undefined)) {
+      batchUpdate.updateStyle(patch);
+      return;
+    }
+    for (const node of nodes) writeNodeStyle(node, patch);
+  }
+
+  /** One node's write at this breakpoint (multi-select layout writes differ per node). */
+  function writeNodeStyle(node: DesignNode, patch: Partial<DesignNodeStyle>) {
+    if (!isNonDesktop) {
+      dispatch({ type: "UPDATE_NODE_STYLE", itemId: artboard.id, nodeId: node.id, style: patch });
+      return;
+    }
+    const { set, drop } = overridePatch(patch, node.style);
+    if (Object.keys(set).length > 0) {
+      dispatch({ type: "UPDATE_NODE_STYLE", itemId: artboard.id, nodeId: node.id, style: set });
+    }
+    const override = node.responsiveOverrides?.[breakpoint];
+    for (const key of drop) {
+      if (override && key in override) {
+        dispatch({ type: "RESET_NODE_STYLE_OVERRIDE", itemId: artboard.id, nodeId: node.id, breakpoint, property: key, skipHistory: true });
+      }
+    }
+  }
+
+  /**
+   * Whether a write would change anything. Only an override can turn a patch into nothing (an
+   * undefined over an unset base whose key is not overridden); then no history is pushed.
+   */
+  function writeChanges(patch: Partial<DesignNodeStyle>, node: DesignNode | null = null): boolean {
+    if (Object.keys(patch).length === 0) return false;
+    if (isInstanceChild) {
+      const { set, drop } = overridePatch(patch, instanceMasterStyle);
+      const ov = (instanceContext?.overrides?.style ?? {}) as Record<string, unknown>;
+      return Object.keys(set).length > 0 || drop.some((key) => key in ov);
+    }
+    if (!isNonDesktop) return true;
+    return (node ? [node] : nodes).some((n) => {
+      const { set, drop } = overridePatch(patch, n.style);
+      const ov = n.responsiveOverrides?.[breakpoint];
+      return Object.keys(set).length > 0 || drop.some((key) => ov !== undefined && key in ov);
+    });
+  }
+
+  /** Keeps only the keys an instance child may override (warns about the rest, as before). */
+  function allowedPatch(patch: Partial<DesignNodeStyle>): Partial<DesignNodeStyle> | null {
+    if (!isInstanceChild) return patch;
+    const filtered = filterAllowedOverrides({ style: patch } as NodeOverride).style;
+    return filtered && Object.keys(filtered).length > 0 ? (filtered as Partial<DesignNodeStyle>) : null;
+  }
+
+  function updateStyle(patch: Partial<DesignNodeStyle>) {
+    const allowed = allowedPatch(patch);
+    if (!allowed || !writeChanges(allowed)) return;
+    const description = isInstanceChild
+      ? "Styled instance override"
+      : isMultiSelect
+        ? `Styled ${nodes.length} nodes`
+        : `Styled ${primaryNode.type}`;
     history.begin(description);
-    batchUpdate.updateStyle(patch);
+    writeStyle(allowed);
   }
 
   function applyImmediate(patch: Partial<DesignNodeStyle>, description: string) {
-    if (isInstanceChild) {
-      const filtered = filterAllowedOverrides({ style: patch } as NodeOverride);
-      if (filtered.style && Object.keys(filtered.style).length > 0) {
-        history.flush();
-        dispatch({ type: "PUSH_HISTORY", description });
-        batchUpdate.updateInstanceOverride(
-          instanceContext!.instanceId,
-          instanceContext!.masterNodeId,
-          filtered
-        );
-      }
-      return;
-    }
+    const allowed = allowedPatch(patch);
+    if (!allowed || !writeChanges(allowed)) return;
     history.flush();
     dispatch({ type: "PUSH_HISTORY", description });
-    batchUpdate.updateStyle(patch);
+    writeStyle(allowed);
   }
 
   /**
@@ -812,18 +993,16 @@ export function DesignNodeInspector({
     const writes = nodes
       .map((node) => {
         const own = isNonDesktop ? { ...node.style, ...node.responsiveOverrides?.[breakpoint] } : node.style;
-        return { nodeId: node.id, patch: changedOnly(make(own), own) };
+        return { node, patch: changedOnly(make(own), own) };
       })
-      .filter((w) => Object.keys(w.patch).length > 0);
+      .filter((w) => writeChanges(w.patch, w.node));
     if (writes.length === 0) return;
     if (burst) history.begin(description);
     else {
       history.flush();
       dispatch({ type: "PUSH_HISTORY", description });
     }
-    for (const { nodeId, patch } of writes) {
-      dispatch({ type: "UPDATE_NODE_STYLE", itemId: artboard.id, nodeId, style: patch });
-    }
+    for (const { node, patch } of writes) writeNodeStyle(node, patch);
   }
 
   /**
@@ -859,16 +1038,184 @@ export function DesignNodeInspector({
     batchUpdate.updateStyle(buildPaddingStylePatch(patch));
   }
 
-  // ── Border addable state ──
-  const hasBorder = Boolean(style.borderColor);
+  // ── Paint layers: fill, text fill, border (one colour string each; see layer-paint.ts) ──
+  const selectionKey = `${artboard.id}/${nodeIds.join(",")}`;
+  /** A node's style as it renders at this breakpoint (the override merges over the base). */
+  const ownStyle = (node: DesignNode): DesignNodeStyle =>
+    isNonDesktop ? { ...node.style, ...node.responsiveOverrides?.[breakpoint] } : node.style;
 
-  function addBorder() {
-    applyImmediate({ borderColor: "#E5E5E0", borderWidth: 1 }, "Added border");
-  }
-  function removeBorder() {
-    applyImmediate({ borderColor: undefined, borderWidth: undefined }, "Removed border");
+  /** The slot across the selection: shared value ("" when mixed), mixed, any node has one. */
+  function paintOf(key: PaintKey) {
+    const values = nodes.map((n) => {
+      const value = ownStyle(n)[key];
+      return isEmptyPaint(value) ? "" : value!;
+    });
+    const mixed = values.some((v) => v !== values[0]);
+    return { value: mixed ? "" : values[0], mixed, present: values.some(Boolean) };
   }
 
+  /** Opacity per node: each node keeps its own hex. */
+  function setPaintOpacity(key: PaintKey, alpha: number, noun: string) {
+    applyDerived((own) => {
+      const parsed = parsePaint(own[key]);
+      return parsed ? { [key]: formatPaint(parsed.hex, alpha) } : {};
+    }, `Changed ${noun} opacity`, true);
+  }
+
+  /**
+   * Hex typing writes per node, keeping each node's alpha. The first write snapshots what each
+   * node stored and holds the edit burst open until the hex field commits, so Escape can put the
+   * snapshot back inside that one undo step, however long the pauses between keystrokes.
+   */
+  type StyleKey = keyof DesignNodeStyle;
+  type HexEntry = { nodeId: string; set: Partial<DesignNodeStyle>; remove: StyleKey[] };
+  const hexSnapshotRef = React.useRef<HexEntry[] | null>(null);
+
+  function beginHexEdit(keys: StyleKey[]) {
+    hexSnapshotRef.current = nodes.map((node) => {
+      const stored = isInstanceChild ? instanceContext?.overrides?.style as Partial<DesignNodeStyle> | undefined
+        : isNonDesktop ? node.responsiveOverrides?.[breakpoint] : node.style;
+      // A legacy override can hold a key with no value: treat it as absent, so the revert removes it.
+      const has = (key: StyleKey) => stored !== undefined && key in stored && stored[key] !== undefined;
+      const remove = keys.filter((key) => !has(key));
+      const set = Object.fromEntries(keys.filter(has).map((key) => [key, stored?.[key]]));
+      return { nodeId: node.id, set, remove };
+    });
+    history.hold();
+  }
+
+  function setPaintHex(key: PaintKey, hex: string, noun: string) {
+    applyDerived((own) => ({ [key]: formatPaint(hex, parsePaint(own[key])?.alpha ?? 1) }), `Changed ${noun}`, true);
+  }
+
+  /** Puts the snapshot back with no history of its own (the burst already holds the undo step). */
+  function revertPaintHex() {
+    for (const { nodeId, set, remove } of hexSnapshotRef.current ?? []) {
+      if (isInstanceChild) {
+        dispatch({ type: "SET_INSTANCE_OVERRIDE_KEYS", itemId: artboard.id, instanceId: instanceContext!.instanceId,
+          masterNodeId: instanceContext!.masterNodeId, set, remove, skipHistory: true });
+      } else {
+        const patch = isNonDesktop ? set : { ...Object.fromEntries(remove.map((key) => [key, undefined])), ...set };
+        if (Object.keys(patch).length) dispatch({ type: "UPDATE_NODE_STYLE", itemId: artboard.id, nodeId, style: patch });
+        if (isNonDesktop) for (const property of remove) {
+          dispatch({ type: "RESET_NODE_STYLE_OVERRIDE", itemId: artboard.id, nodeId, breakpoint, property, skipHistory: true });
+        }
+      }
+    }
+    hexSnapshotRef.current = null;
+    // The burst's entry now records no change: drop it, so Escape leaves no empty undo step.
+    history.flush();
+    dispatch({ type: "DROP_NOOP_HISTORY" });
+  }
+
+  // A new selection ends the hex burst: a focused field must not revert onto another node.
+  const flushHistory = history.flush;
+  React.useEffect(() => {
+    hexSnapshotRef.current = null;
+    flushHistory();
+  }, [selectionKey, flushHistory]);
+
+  function commitPaint() {
+    hexSnapshotRef.current = null;
+    history.flush();
+  }
+
+  /** A gradient has no storable "none": where it comes from the base, it cannot be removed here. */
+  function clearBlockedReason(clears: SlotClear[]): string | undefined {
+    for (const { key, blockable } of clears) {
+      if (!blockable) continue;
+      if (isInstanceChild) {
+        if (!isUnsetValue(instanceMasterStyle?.[key])) return "Set by the master component; remove it in the master";
+      } else if (isNonDesktop && nodes.some((n) => !isUnsetValue(n.style[key]))) {
+        return "Set on desktop; remove it on the desktop artboard";
+      }
+    }
+    return undefined;
+  }
+
+  /**
+   * Remove: one undo step. On desktop the keys are deleted; in an override writeStyle stores ""
+   * or 0 over a base value and drops the key where the base has none (see overridePatch).
+   */
+  function clearSlot(clears: SlotClear[], description: string) {
+    if (clearBlockedReason(clears)) return;
+    applyImmediate(
+      Object.fromEntries(clears.map(({ key }) => [key, undefined])) as Partial<DesignNodeStyle>,
+      description
+    );
+  }
+
+  /** The header dot: drops every overridden key of a slot in one undo step. */
+  function resetSlot(keys: Array<keyof DesignNodeStyle>, label: string) {
+    history.flush();
+    if (isInstanceChild) {
+      dispatch({
+        type: "SET_INSTANCE_OVERRIDE_KEYS",
+        itemId: artboard.id,
+        instanceId: instanceContext!.instanceId,
+        masterNodeId: instanceContext!.masterNodeId,
+        remove: keys,
+        description: `Reset ${label} override`,
+      });
+      return;
+    }
+    dispatch({ type: "PUSH_HISTORY", description: `Reset ${label} override` });
+    for (const key of keys) {
+      dispatch({ type: "RESET_NODE_STYLE_OVERRIDE", itemId: artboard.id, nodeId: primaryNode.id, breakpoint, property: key, skipHistory: true });
+    }
+  }
+
+  /** Text colour a text node shows without its own: the nearest ancestor's, else the ink default. */
+  function inheritedForeground(): string {
+    if (!tree || isMultiSelect) return DEFAULT_TEXT_FILL;
+    let parent = findDesignNodeParent(tree, primaryNode.id);
+    while (parent) {
+      const value = parent.responsiveOverrides?.[breakpoint]?.foreground ?? parent.style.foreground;
+      if (value && !isEmptyPaint(value)) return value;
+      parent = findDesignNodeParent(tree, parent.id);
+    }
+    return DEFAULT_TEXT_FILL;
+  }
+
+  const fillPaint = paintOf("background");
+  const textPaint = paintOf("foreground");
+  const borderPaint = paintOf("borderColor");
+  const anyGradient = nodes.some((node) => ownStyle(node).gradient != null);
+  const mixedFillKind = anyGradient && nodes.some((node) => !ownStyle(node).gradient);
+  const fillGradient = mixedFillKind ? undefined : effectiveStyle.gradient;
+  const hasFill = fillPaint.present || anyGradient;
+  const hasBorder = borderPaint.present;
+  const fillRemoveBlocked = clearBlockedReason(FILL_CLEARS);
+  const solidBlocked = anyGradient ? clearBlockedReason(GRADIENT_CLEARS) : undefined;
+
+  // Border width lives behind a disclosure on the border row; open while it differs from 1px.
+  const [borderExtras, setBorderExtras] = React.useState<{ key: string; open: boolean } | null>(null);
+  const borderWidthSet =
+    (effectiveStyle.borderWidth != null && effectiveStyle.borderWidth !== 1) || hasOverride("borderWidth");
+  const borderExtrasOpen = borderExtras?.key === selectionKey ? borderExtras.open : borderWidthSet;
+  const borderExtrasId = React.useId();
+
+  function setFillKind(kind: string) {
+    if (kind === "solid") {
+      if (!solidBlocked) applyDerived((own) => own.gradient ? { gradient: undefined } : {}, "Switched to solid fill");
+      return;
+    }
+    applyDerived(
+      (own) => own.gradient ? {} : ({
+        gradient: {
+          type: "linear" as const,
+          angle: 180,
+          stops: [
+            { color: own.background || "#000000", position: 0 },
+            { color: "#ffffff", position: 100 },
+          ],
+        },
+      }),
+      "Switched to gradient fill"
+    );
+  }
+
+  // ── Shadow and Effects: one `effects` list, shown as two sections ──
   function setEffects(nextEffects: EffectEntry[], description: string) {
     applyImmediate(
       { effects: nextEffects, shadow: undefined, blur: undefined },
@@ -891,14 +1238,20 @@ export function DesignNodeInspector({
     setEffects(activeEffects.filter((effect) => effect.id !== effectId), "Removed effect");
   }
 
+  /** Swaps an effect with its neighbour in the same section (shadows with shadows, blurs with blurs). */
   function moveEffect(effectId: string, direction: "up" | "down") {
     const index = activeEffects.findIndex((effect) => effect.id === effectId);
     if (index === -1) return;
-    const target = direction === "up" ? index - 1 : index + 1;
-    if (target < 0 || target >= activeEffects.length) return;
+    const shadow = isShadowEffect(activeEffects[index]);
+    const group = activeEffects
+      .map((effect, i) => ({ effect, i }))
+      .filter(({ effect }) => isShadowEffect(effect) === shadow)
+      .map(({ i }) => i);
+    const at = group.indexOf(index);
+    const target = group[direction === "up" ? at - 1 : at + 1];
+    if (target === undefined) return;
     const next = [...activeEffects];
-    const [moved] = next.splice(index, 1);
-    next.splice(target, 0, moved);
+    [next[index], next[target]] = [next[target], next[index]];
     setEffects(next, "Reordered effects");
   }
 
@@ -1151,14 +1504,14 @@ export function DesignNodeInspector({
 
   // ── Radius: one value, or four corners ──
   const radiusCorners = React.useMemo(() => {
-    const br = style.borderRadius;
+    const br = effectiveStyle.borderRadius;
     const parts = typeof br === "string" ? br.trim().split(/\s+/).filter(Boolean) : null;
     const isFour = parts?.length === 4;
     const values = isFour
       ? parts!.map((v) => parseFloat(v) || 0)
       : [Number(br) || 0, Number(br) || 0, Number(br) || 0, Number(br) || 0];
     return { isFour, parts, values };
-  }, [style.borderRadius]);
+  }, [effectiveStyle.borderRadius]);
 
   function handleCornerChange(i: number, raw: string) {
     const next = [...radiusCorners.values];
@@ -1172,7 +1525,7 @@ export function DesignNodeInspector({
   }
 
   function handleRadiusModeChange(mode: "uniform" | "individual") {
-    const brValue = style.borderRadius;
+    const brValue = effectiveStyle.borderRadius;
     if (mode === "individual") {
       const base =
         typeof brValue === "number"
@@ -1187,6 +1540,527 @@ export function DesignNodeInspector({
     applyImmediate({ borderRadius: radiusCorners.values[0] }, "Uniform border radius");
     setRadiusIndividualMode(false);
   }
+
+  // ── Section order follows the selection: text leads with Typography and its text fill ──
+  const textFirst = nodes.every((n) => n.type === "text");
+
+  /**
+   * The override dot for a collapsed slot: a breakpoint or instance child that removed the base
+   * value shows an empty header, and the dot brings the base value back.
+   */
+  function slotOverrideDot(label: string, keys: Array<keyof DesignNodeStyle>) {
+    const overridden = keys.filter((key) => hasOverride(key));
+    if (overridden.length === 0) return null;
+    return <OverrideResetDot label={label} onReset={() => resetSlot(overridden, label)} />;
+  }
+
+  const textFillSection = showStylesTextColorRow ? (
+    <InspectorSectionCluster ariaLabel="Text fill">
+      <InspectorDrawerSection
+        title="Text fill"
+        empty={!textPaint.present}
+        actions={
+          !textPaint.present ? (
+            <>
+              {slotOverrideDot("Text fill", ["foreground"])}
+              <InspectorIconButton
+                label="Add text fill"
+                disabled={isForbiddenField("foreground")}
+                onClick={() => applyImmediate({ foreground: inheritedForeground() }, "Added text fill")}
+              >
+                <IconPlus />
+              </InspectorIconButton>
+            </>
+          ) : null
+        }
+      >
+        <div className={SECTION_BODY}>
+          <InspectorLayerRow
+            key={selectionKey}
+            label="Text fill"
+            color={textPaint.value}
+            mixed={textPaint.mixed}
+            documentColors={documentColors}
+            hasOverride={hasOverride("foreground")}
+            onResetOverride={() => resetOverride("foreground")}
+            disabled={isForbiddenField("foreground")}
+            onChange={(c) => updateStyle({ foreground: c })}
+            onHexChange={(hex) => setPaintHex("foreground", hex, "text fill")}
+            onHexStart={() => beginHexEdit(["foreground"])}
+            onHexRevert={revertPaintHex}
+            onOpacityChange={(a) => setPaintOpacity("foreground", a, "text fill")}
+            onCommit={commitPaint}
+            onRemove={() => clearSlot(TEXT_FILL_CLEARS, "Removed text fill")}
+          />
+        </div>
+      </InspectorDrawerSection>
+    </InspectorSectionCluster>
+  ) : null;
+
+  function renderEffectsSection(title: "Shadow" | "Effects") {
+    const shadow = title === "Shadow";
+    const list = activeEffects.filter((effect) => isShadowEffect(effect) === shadow);
+    const forbidden = isForbiddenField("effects");
+    // Shadow and Effects share one `effects` list: the mixed note shows once, under Shadow.
+    const mixedNote = shadow && isMultiSelect && comparisons?.effects?.status === "mixed";
+    return (
+      <InspectorSectionCluster ariaLabel={title}>
+        <InspectorDrawerSection
+          title={title}
+          empty={list.length === 0 && !mixedNote}
+          actions={
+            <InspectorIconButton
+              label={shadow ? "Add shadow" : "Add effect"}
+              disabled={forbidden}
+              onClick={() => addEffect(shadow ? "dropShadow" : "layerBlur")}
+            >
+              <IconPlus />
+            </InspectorIconButton>
+          }
+        >
+          <div className={SECTION_BODY}>
+            {mixedNote && (
+              <div className="text-[11px] text-[var(--text-muted)]">Mixed effects across selection.</div>
+            )}
+            {list.map((effect, i) => {
+              const name = EFFECT_NAMES[effect.type];
+              const enabled = effect.enabled !== false;
+              return (
+                <div key={effect.id} data-effect={effect.type} className="flex flex-col gap-1.5">
+                  <div className="grid grid-cols-[minmax(0,1fr)_24px_24px_24px_24px] items-center gap-[2px]">
+                    <InspectorGlyphSelect
+                      label={`${title} type`}
+                      value={effect.type}
+                      disabled={forbidden}
+                      onChange={(e) => {
+                        const next = createDefaultEffect(e.target.value as EffectType);
+                        setEffects(
+                          activeEffects.map((item) => (item.id === effect.id ? { ...next, id: effect.id } : item)),
+                          "Changed effect type"
+                        );
+                      }}
+                    >
+                      {(shadow ? SHADOW_TYPES : BLUR_TYPES).map((type) => (
+                        <option key={type} value={type}>
+                          {EFFECT_NAMES[type][0].toUpperCase() + EFFECT_NAMES[type].slice(1)}
+                        </option>
+                      ))}
+                    </InspectorGlyphSelect>
+                    <InspectorIconButton
+                      label={enabled ? `Hide ${name}` : `Show ${name}`}
+                      disabled={forbidden}
+                      onClick={() =>
+                        setEffects(
+                          activeEffects.map((item) => (item.id === effect.id ? { ...item, enabled: !enabled } : item)),
+                          enabled ? `Hid ${name}` : `Showed ${name}`
+                        )
+                      }
+                    >
+                      {enabled ? <IconEye /> : <IconEyeOff />}
+                    </InspectorIconButton>
+                    <InspectorIconButton
+                      label={`Move ${name} up`}
+                      disabled={forbidden || i === 0}
+                      disabledReason={forbidden ? undefined : "Already first"}
+                      onClick={() => moveEffect(effect.id, "up")}
+                    >
+                      <IconChevronDown className="rotate-180" />
+                    </InspectorIconButton>
+                    <InspectorIconButton
+                      label={`Move ${name} down`}
+                      disabled={forbidden || i === list.length - 1}
+                      disabledReason={forbidden ? undefined : "Already last"}
+                      onClick={() => moveEffect(effect.id, "down")}
+                    >
+                      <IconChevronDown />
+                    </InspectorIconButton>
+                    <InspectorIconButton label={`Remove ${name}`} disabled={forbidden} onClick={() => removeEffect(effect.id)}>
+                      <IconMinus />
+                    </InspectorIconButton>
+                  </div>
+
+                  {isShadowEffect(effect) ? (
+                    <>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        {SHADOW_FIELDS.map(({ key, leading, label }) => (
+                          <InspectorGlyphNumberField
+                            key={key}
+                            leading={leading}
+                            label={`${name} ${label}`}
+                            unit="px"
+                            value={effect[key]}
+                            min={key === "blur" ? 0 : undefined}
+                            disabled={forbidden}
+                            onChange={(e) => updateEffect(effect.id, { [key]: Number(e.target.value) || 0 } as Partial<EffectEntry>)}
+                            onBlur={() => history.flush()}
+                          />
+                        ))}
+                      </div>
+                      <InspectorLayerRow
+                        label={name}
+                        color={effect.color}
+                        documentColors={documentColors}
+                        disabled={forbidden}
+                        onChange={(c) => updateEffect(effect.id, { color: c } as Partial<EffectEntry>)}
+                        onHexStart={() => beginHexEdit(["effects", "shadow", "blur"])}
+                        onHexRevert={revertPaintHex}
+                        onCommit={commitPaint}
+                      />
+                    </>
+                  ) : (
+                    <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_24px] gap-1.5">
+                      <InspectorGlyphNumberField
+                        leading="B"
+                        label={`${name} radius`}
+                        unit="px"
+                        value={effect.radius}
+                        placeholder="8"
+                        min={0}
+                        disabled={forbidden}
+                        onChange={(e) => updateEffect(effect.id, { radius: Number(e.target.value) || 0 } as Partial<EffectEntry>)}
+                        onBlur={() => history.flush()}
+                      />
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </InspectorDrawerSection>
+      </InspectorSectionCluster>
+    );
+  }
+
+  // ── Clip mask (under Appearance) ──
+  const clip = effectiveStyle.clipPath;
+  const clipForbidden = isForbiddenField("clipPath");
+  // The model has no "no clip" shape, so a mask from the base cannot be removed in an override.
+  const clipNoneBlocked = clip ? clearBlockedReason(CLIP_CLEARS) : undefined;
+  function setClipType(type: string) {
+    if (type === "none") {
+      // clearSlot refuses when the mask comes from the base (clipNoneBlocked).
+      clearSlot(CLIP_CLEARS, "Removed clip mask");
+      return;
+    }
+    // Keep every shape's values, so switching back restores them.
+    applyImmediate(
+      {
+        clipPath: {
+          type: type as ClipPathValue["type"],
+          circle: clip?.circle ?? { radius: 50, cx: 50, cy: 50 },
+          ellipse: clip?.ellipse ?? { rx: 50, ry: 50, cx: 50, cy: 50 },
+          inset: clip?.inset ?? { top: 0, right: 0, bottom: 0, left: 0, borderRadius: 0 },
+          polygon: clip?.polygon ?? POLYGON_PRESETS.triangle,
+        },
+      },
+      `Clip mask ${type}`
+    );
+  }
+  function clipField(leading: React.ReactNode, label: string, value: number, onValue: (n: number) => void, unit = "%") {
+    return (
+      <InspectorGlyphNumberField
+        key={label}
+        leading={leading}
+        label={label}
+        unit={unit}
+        value={value}
+        min={0}
+        max={unit === "%" ? 100 : undefined}
+        disabled={clipForbidden}
+        onChange={(e) => onValue(Number(e.target.value) || 0)}
+        onBlur={() => history.flush()}
+      />
+    );
+  }
+  function renderClipControls() {
+    if (!clip) return null;
+    if (clip.type === "circle") {
+      const c = clip.circle ?? { radius: 50, cx: 50, cy: 50 };
+      const set = (patch: Partial<typeof c>) => updateStyle({ clipPath: { ...clip, circle: { ...c, ...patch } } });
+      return (
+        <div className="grid grid-cols-3 gap-1.5" data-clip-controls="circle">
+          {clipField("R", "Clip radius", c.radius, (radius) => set({ radius }))}
+          {clipField("X", "Clip centre X", c.cx, (cx) => set({ cx }))}
+          {clipField("Y", "Clip centre Y", c.cy, (cy) => set({ cy }))}
+        </div>
+      );
+    }
+    if (clip.type === "ellipse") {
+      const el = clip.ellipse ?? { rx: 50, ry: 50, cx: 50, cy: 50 };
+      const set = (patch: Partial<typeof el>) => updateStyle({ clipPath: { ...clip, ellipse: { ...el, ...patch } } });
+      return (
+        <div className="grid grid-cols-2 gap-1.5" data-clip-controls="ellipse">
+          {clipField("Rx", "Clip radius X", el.rx, (rx) => set({ rx }))}
+          {clipField("Ry", "Clip radius Y", el.ry, (ry) => set({ ry }))}
+          {clipField("X", "Clip centre X", el.cx, (cx) => set({ cx }))}
+          {clipField("Y", "Clip centre Y", el.cy, (cy) => set({ cy }))}
+        </div>
+      );
+    }
+    if (clip.type === "inset") {
+      const ins = clip.inset ?? { top: 0, right: 0, bottom: 0, left: 0, borderRadius: 0 };
+      const setSide = (side: "top" | "right" | "bottom" | "left", v: number) =>
+        updateStyle({
+          clipPath: {
+            ...clip,
+            inset: insetLinked ? { ...ins, top: v, right: v, bottom: v, left: v } : { ...ins, [side]: v },
+          },
+        });
+      return (
+        <div className="flex flex-col gap-1.5" data-clip-controls="inset">
+          <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_24px] items-center gap-1.5">
+            {clipField("T", "Clip inset top", ins.top, (v) => setSide("top", v))}
+            {clipField("R", "Clip inset right", ins.right, (v) => setSide("right", v))}
+            <InspectorIconButton
+              label={insetLinked ? "Edit each inset side" : "Same inset on all sides"}
+              pressed={insetLinked}
+              disabled={clipForbidden}
+              onClick={() => setInsetLinked(!insetLinked)}
+            >
+              {insetLinked ? <IconRatioLock /> : <IconRatioUnlink />}
+            </InspectorIconButton>
+            {clipField("B", "Clip inset bottom", ins.bottom, (v) => setSide("bottom", v))}
+            {clipField("L", "Clip inset left", ins.left, (v) => setSide("left", v))}
+          </div>
+          <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_24px] gap-1.5">
+            {clipField(<IconRadius />, "Clip inset radius", ins.borderRadius ?? 0, (borderRadius) =>
+              updateStyle({ clipPath: { ...clip, inset: { ...ins, borderRadius } } }), "px")}
+          </div>
+        </div>
+      );
+    }
+    const points = clip.polygon ?? POLYGON_PRESETS.triangle;
+    const setPoints = (next: Array<{ x: number; y: number }>) => updateStyle({ clipPath: { ...clip, polygon: next } });
+    return (
+      <div className="flex flex-col gap-1.5" data-clip-controls="polygon">
+        <InspectorGlyphSelect
+          leading="Pr"
+          label="Polygon preset"
+          value=""
+          disabled={clipForbidden}
+          onChange={(e) => {
+            const preset = POLYGON_PRESETS[e.target.value];
+            if (preset) applyImmediate({ clipPath: { ...clip, polygon: preset.map((p) => ({ ...p })) } }, "Clip polygon preset");
+          }}
+        >
+          <option value="" disabled>Choose preset…</option>
+          {Object.keys(POLYGON_PRESETS).map((name) => (
+            <option key={name} value={name}>{name[0].toUpperCase() + name.slice(1)}</option>
+          ))}
+        </InspectorGlyphSelect>
+        {points.map((pt, idx) => (
+          <div key={idx} className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_24px] items-center gap-1.5">
+            {clipField("X", `Point ${idx + 1} X`, pt.x, (x) => setPoints(points.map((p, i) => (i === idx ? { ...p, x } : p))))}
+            {clipField("Y", `Point ${idx + 1} Y`, pt.y, (y) => setPoints(points.map((p, i) => (i === idx ? { ...p, y } : p))))}
+            {points.length > 3 ? (
+              <InspectorIconButton
+                label={`Remove point ${idx + 1}`}
+                disabled={clipForbidden}
+                onClick={() => applyImmediate({ clipPath: { ...clip, polygon: points.filter((_, i) => i !== idx) } }, "Removed clip point")}
+              >
+                <IconMinus />
+              </InspectorIconButton>
+            ) : (
+              <span aria-hidden />
+            )}
+          </div>
+        ))}
+        <button
+          type="button"
+          disabled={clipForbidden}
+          onClick={() => applyImmediate({ clipPath: { ...clip, polygon: [...points, { x: 50, y: 50 }] } }, "Added clip point")}
+          className="flex h-6 w-fit cursor-pointer items-center gap-1 rounded-[4px] px-1 text-[11px] text-[var(--text-secondary)] transition-colors hover:text-[var(--accent-text)] disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          <IconPlus size={12} />
+          Add point
+        </button>
+      </div>
+    );
+  }
+
+  const typographySection = sections.showTypography ? (
+    <InspectorSectionCluster isFirst={textFirst} ariaLabel="Typography">
+    <InspectorDrawerSection title="Typography">
+      <div className={SECTION_BODY}>
+        <InspectorGlyphSelect
+          leading="Ff"
+          label="Font"
+          hasOverride={hasOverride("fontFamily")}
+          onResetOverride={() => resetOverride("fontFamily")}
+          value={isMultiSelect
+            ? (comparisons?.fontFamily?.sharedValue as string | "") ?? ""
+            : effectiveStyle.fontFamily || resolved?.fontFamily || ""
+          }
+          onChange={(e) => {
+            updateStyle({ fontFamily: e.target.value || undefined });
+          }}
+        >
+          {!effectiveStyle.fontFamily && resolved?.fontFamily ? (
+            <option value={resolved.fontFamily}>{resolved.fontFamily} (inherited)</option>
+          ) : (
+            <option value="">Default</option>
+          )}
+          {getFontsByCategory().map(({ category, label, fonts }) => (
+            <optgroup key={category} label={label}>
+              {fonts.map((f) => (
+                <option key={f.value} value={f.value}>
+                  {f.family}
+                </option>
+              ))}
+            </optgroup>
+          ))}
+        </InspectorGlyphSelect>
+
+        <div className="grid grid-cols-2 gap-1.5">
+          {(() => {
+            const weightMixed = isMultiSelect && comparisons?.fontWeight?.status === "mixed";
+            const explicitWeight = isMultiSelect
+              ? (comparisons?.fontWeight?.sharedValue as number | undefined)
+              : effectiveStyle.fontWeight;
+            const inheritedWeight = isMultiSelect ? undefined : resolved?.fontWeight;
+            const options = explicitWeight != null && !FONT_WEIGHTS.some((w) => w.value === explicitWeight)
+              ? [...FONT_WEIGHTS, { value: explicitWeight, label: String(explicitWeight) }].sort((a, b) => a.value - b.value)
+              : FONT_WEIGHTS;
+            const weightInheritsByReset = isInstanceChild || isNonDesktop;
+            const inheritedLabel = inheritedWeight != null
+              ? FONT_WEIGHTS.find((w) => w.value === inheritedWeight)?.label ?? String(inheritedWeight)
+              : null;
+            return (
+              <InspectorGlyphSelect
+                leading="Wt"
+                label="Font weight"
+                hasOverride={hasOverride("fontWeight")}
+                onResetOverride={() => resetOverride("fontWeight")}
+                value={weightMixed ? WEIGHT_MIXED : explicitWeight != null ? String(explicitWeight) : ""}
+                selectClassName={cn(!weightMixed && explicitWeight == null && "text-[var(--text-muted)]")}
+                onChange={(e) => {
+                  const raw = e.target.value;
+                  if (raw === WEIGHT_MIXED) return;
+                  if (raw === "") {
+                    // On a breakpoint or an instance child, "inherit" means dropping the
+                    // override; writing undefined there would store a hidden override.
+                    if (weightInheritsByReset) {
+                      if (hasOverride("fontWeight")) resetOverride("fontWeight");
+                      return;
+                    }
+                    applyImmediate({ fontWeight: undefined }, "Inherit font weight");
+                    return;
+                  }
+                  const next = Number(raw);
+                  if (next) applyImmediate({ fontWeight: next }, "Changed font weight");
+                }}
+              >
+                {weightMixed && (
+                  <option value={WEIGHT_MIXED} disabled>
+                    Mixed
+                  </option>
+                )}
+                <option value="" disabled={weightInheritsByReset && !hasOverride("fontWeight")}>
+                  {inheritedLabel ? `Inherit (${inheritedLabel})` : "Inherit"}
+                </option>
+                {options.map((w) => (
+                  <option key={w.value} value={String(w.value)}>
+                    {w.label}
+                  </option>
+                ))}
+              </InspectorGlyphSelect>
+            );
+          })()}
+          <InspectorGlyphNumberField
+            leading="Aa"
+            label="Font size"
+            unit="px"
+            value={isMultiSelect
+              ? (comparisons?.fontSize?.sharedValue as number | "") ?? ""
+              : effectiveStyle.fontSize ?? resolved?.fontSize ?? ""
+            }
+            mixed={isMultiSelect && comparisons?.fontSize?.status === "mixed"}
+            placeholder="16"
+            min={1}
+            inputClassName={cn(!isMultiSelect && resolved?.isInherited.fontSize && effectiveStyle.fontSize == null && "text-[var(--text-muted)]")}
+            hasOverride={hasOverride("fontSize")}
+            onResetOverride={() => resetOverride("fontSize")}
+            onChange={(e) => updateStyle({ fontSize: Number(e.target.value) || undefined })}
+            onBlur={() => history.flush()}
+          />
+        </div>
+
+        <div className="grid grid-cols-2 gap-1.5">
+          <InspectorGlyphNumberField
+            leading={<IconLineHeight />}
+            label="Line height"
+            value={isMultiSelect
+              ? (comparisons?.lineHeight?.sharedValue as number | "") ?? ""
+              : effectiveStyle.lineHeight ?? ""
+            }
+            mixed={isMultiSelect && comparisons?.lineHeight?.status === "mixed"}
+            placeholder="Auto"
+            step={0.1}
+            hasOverride={hasOverride("lineHeight")}
+            onResetOverride={() => resetOverride("lineHeight")}
+            onChange={(e) => updateStyle({ lineHeight: Number(e.target.value) || undefined })}
+            onBlur={() => history.flush()}
+          />
+          <InspectorGlyphNumberField
+            leading={<IconLetterSpacing />}
+            label="Letter spacing"
+            unit="px"
+            value={isMultiSelect
+              ? (comparisons?.letterSpacing?.sharedValue as number | "") ?? ""
+              : effectiveStyle.letterSpacing ?? ""
+            }
+            mixed={isMultiSelect && comparisons?.letterSpacing?.status === "mixed"}
+            placeholder="0"
+            step={0.1}
+            hasOverride={hasOverride("letterSpacing")}
+            onResetOverride={() => resetOverride("letterSpacing")}
+            onChange={(e) => updateStyle({ letterSpacing: Number(e.target.value) || undefined })}
+            onBlur={() => history.flush()}
+          />
+        </div>
+
+        <InspectorIconSegmented
+          ariaLabel="Text align"
+          value={effectiveStyle.textAlign}
+          hasOverride={hasOverride("textAlign")}
+          onResetOverride={() => resetOverride("textAlign")}
+          options={[
+            { value: "left", icon: <IconTextAlignLeft />, label: "Align left" },
+            { value: "center", icon: <IconTextAlignCenter />, label: "Align centre" },
+            { value: "right", icon: <IconTextAlignRight />, label: "Align right" },
+            { value: "justify", icon: <IconTextAlignJustify />, label: "Justify" },
+          ]}
+          onChange={(v) => applyImmediate({ textAlign: v }, "Changed text align")}
+        />
+
+        <div className="grid grid-cols-2 gap-1.5">
+          <InspectorIconSegmented
+            ariaLabel="Font style"
+            value={effectiveStyle.fontStyle || "normal"}
+            hasOverride={hasOverride("fontStyle")}
+            onResetOverride={() => resetOverride("fontStyle")}
+            options={[
+              { value: "normal", icon: <span className="text-[11px]">Normal</span>, label: "Normal" },
+              { value: "italic", icon: <span className="text-[11px] italic">Italic</span>, label: "Italic" },
+            ]}
+            onChange={(v) => applyImmediate({ fontStyle: v }, "Changed font style")}
+          />
+          <InspectorIconSegmented
+            ariaLabel="Text decoration"
+            value={effectiveStyle.textDecoration || "none"}
+            hasOverride={hasOverride("textDecoration")}
+            onResetOverride={() => resetOverride("textDecoration")}
+            options={[
+              { value: "none", icon: <span className="text-[11px]">None</span>, label: "No decoration" },
+              { value: "underline", icon: <span className="text-[11px] underline">Under</span>, label: "Underline" },
+            ]}
+            onChange={(v) => applyImmediate({ textDecoration: v }, "Changed decoration")}
+          />
+        </div>
+      </div>
+    </InspectorDrawerSection>
+    </InspectorSectionCluster>
+  ) : null;
 
   return (
     <div data-inspector-first-section className="space-y-0 py-0">
@@ -1268,7 +2142,8 @@ export function DesignNodeInspector({
       )}
 
       <div className="space-y-0">
-        <InspectorSectionCluster isFirst ariaLabel="Frame">
+        {textFirst && typographySection}
+        <InspectorSectionCluster isFirst={!textFirst} ariaLabel="Frame">
       {/* ── POSITION ─────────────────────────────────────────────────── */}
       <InspectorDrawerSection title="Position">
         <div className={SECTION_BODY}>
@@ -1529,192 +2404,10 @@ export function DesignNodeInspector({
         </InspectorSectionCluster>
       )}
 
-      {/* ── TYPOGRAPHY (text + button) ───────────────────────────────── */}
-      {sections.showTypography && (
-        <InspectorSectionCluster ariaLabel="Typography">
-        <InspectorDrawerSection title="Typography">
-          <div className={SECTION_BODY}>
-            <InspectorGlyphSelect
-              leading="Ff"
-              label="Font"
-              hasOverride={hasOverride("fontFamily")}
-              onResetOverride={() => resetOverride("fontFamily")}
-              value={isMultiSelect
-                ? (comparisons?.fontFamily?.sharedValue as string | "") ?? ""
-                : style.fontFamily || resolved?.fontFamily || ""
-              }
-              onChange={(e) => {
-                updateStyle({ fontFamily: e.target.value || undefined });
-              }}
-            >
-              {!style.fontFamily && resolved?.fontFamily ? (
-                <option value={resolved.fontFamily}>{resolved.fontFamily} (inherited)</option>
-              ) : (
-                <option value="">Default</option>
-              )}
-              {getFontsByCategory().map(({ category, label, fonts }) => (
-                <optgroup key={category} label={label}>
-                  {fonts.map((f) => (
-                    <option key={f.value} value={f.value}>
-                      {f.family}
-                    </option>
-                  ))}
-                </optgroup>
-              ))}
-            </InspectorGlyphSelect>
+      {/* ── TYPOGRAPHY (text + button): first for text, after Layout otherwise ── */}
+      {!textFirst && typographySection}
 
-            <div className="grid grid-cols-2 gap-1.5">
-              {(() => {
-                const weightMixed = isMultiSelect && comparisons?.fontWeight?.status === "mixed";
-                const explicitWeight = isMultiSelect
-                  ? (comparisons?.fontWeight?.sharedValue as number | undefined)
-                  : style.fontWeight;
-                const inheritedWeight = isMultiSelect ? undefined : resolved?.fontWeight;
-                const options = explicitWeight != null && !FONT_WEIGHTS.some((w) => w.value === explicitWeight)
-                  ? [...FONT_WEIGHTS, { value: explicitWeight, label: String(explicitWeight) }].sort((a, b) => a.value - b.value)
-                  : FONT_WEIGHTS;
-                const weightInheritsByReset = isInstanceChild || isNonDesktop;
-                const inheritedLabel = inheritedWeight != null
-                  ? FONT_WEIGHTS.find((w) => w.value === inheritedWeight)?.label ?? String(inheritedWeight)
-                  : null;
-                return (
-                  <InspectorGlyphSelect
-                    leading="Wt"
-                    label="Font weight"
-                    hasOverride={hasOverride("fontWeight")}
-                    onResetOverride={() => resetOverride("fontWeight")}
-                    value={weightMixed ? WEIGHT_MIXED : explicitWeight != null ? String(explicitWeight) : ""}
-                    selectClassName={cn(!weightMixed && explicitWeight == null && "text-[var(--text-muted)]")}
-                    onChange={(e) => {
-                      const raw = e.target.value;
-                      if (raw === WEIGHT_MIXED) return;
-                      if (raw === "") {
-                        // On a breakpoint or an instance child, "inherit" means dropping the
-                        // override; writing undefined there would store a hidden override.
-                        if (weightInheritsByReset) {
-                          if (hasOverride("fontWeight")) resetOverride("fontWeight");
-                          return;
-                        }
-                        applyImmediate({ fontWeight: undefined }, "Inherit font weight");
-                        return;
-                      }
-                      const next = Number(raw);
-                      if (next) applyImmediate({ fontWeight: next }, "Changed font weight");
-                    }}
-                  >
-                    {weightMixed && (
-                      <option value={WEIGHT_MIXED} disabled>
-                        Mixed
-                      </option>
-                    )}
-                    <option value="" disabled={weightInheritsByReset && !hasOverride("fontWeight")}>
-                      {inheritedLabel ? `Inherit (${inheritedLabel})` : "Inherit"}
-                    </option>
-                    {options.map((w) => (
-                      <option key={w.value} value={String(w.value)}>
-                        {w.label}
-                      </option>
-                    ))}
-                  </InspectorGlyphSelect>
-                );
-              })()}
-              <InspectorGlyphNumberField
-                leading="Aa"
-                label="Font size"
-                unit="px"
-                value={isMultiSelect
-                  ? (comparisons?.fontSize?.sharedValue as number | "") ?? ""
-                  : style.fontSize ?? resolved?.fontSize ?? ""
-                }
-                mixed={isMultiSelect && comparisons?.fontSize?.status === "mixed"}
-                placeholder="16"
-                min={1}
-                inputClassName={cn(!isMultiSelect && resolved?.isInherited.fontSize && style.fontSize == null && "text-[var(--text-muted)]")}
-                hasOverride={hasOverride("fontSize")}
-                onResetOverride={() => resetOverride("fontSize")}
-                onChange={(e) => updateStyle({ fontSize: Number(e.target.value) || undefined })}
-                onBlur={() => history.flush()}
-              />
-            </div>
-
-            <div className="grid grid-cols-2 gap-1.5">
-              <InspectorGlyphNumberField
-                leading={<IconLineHeight />}
-                label="Line height"
-                value={isMultiSelect
-                  ? (comparisons?.lineHeight?.sharedValue as number | "") ?? ""
-                  : style.lineHeight ?? ""
-                }
-                mixed={isMultiSelect && comparisons?.lineHeight?.status === "mixed"}
-                placeholder="Auto"
-                step={0.1}
-                hasOverride={hasOverride("lineHeight")}
-                onResetOverride={() => resetOverride("lineHeight")}
-                onChange={(e) => updateStyle({ lineHeight: Number(e.target.value) || undefined })}
-                onBlur={() => history.flush()}
-              />
-              <InspectorGlyphNumberField
-                leading={<IconLetterSpacing />}
-                label="Letter spacing"
-                unit="px"
-                value={isMultiSelect
-                  ? (comparisons?.letterSpacing?.sharedValue as number | "") ?? ""
-                  : style.letterSpacing ?? ""
-                }
-                mixed={isMultiSelect && comparisons?.letterSpacing?.status === "mixed"}
-                placeholder="0"
-                step={0.1}
-                hasOverride={hasOverride("letterSpacing")}
-                onResetOverride={() => resetOverride("letterSpacing")}
-                onChange={(e) => updateStyle({ letterSpacing: Number(e.target.value) || undefined })}
-                onBlur={() => history.flush()}
-              />
-            </div>
-
-            <InspectorIconSegmented
-              ariaLabel="Text align"
-              value={style.textAlign}
-              hasOverride={hasOverride("textAlign")}
-              onResetOverride={() => resetOverride("textAlign")}
-              options={[
-                { value: "left", icon: <IconTextAlignLeft />, label: "Align left" },
-                { value: "center", icon: <IconTextAlignCenter />, label: "Align centre" },
-                { value: "right", icon: <IconTextAlignRight />, label: "Align right" },
-                { value: "justify", icon: <IconTextAlignJustify />, label: "Justify" },
-              ]}
-              onChange={(v) => applyImmediate({ textAlign: v }, "Changed text align")}
-            />
-
-            <div className="grid grid-cols-2 gap-1.5">
-              <InspectorIconSegmented
-                ariaLabel="Font style"
-                value={style.fontStyle || "normal"}
-                hasOverride={hasOverride("fontStyle")}
-                onResetOverride={() => resetOverride("fontStyle")}
-                options={[
-                  { value: "normal", icon: <span className="text-[11px]">Normal</span>, label: "Normal" },
-                  { value: "italic", icon: <span className="text-[11px] italic">Italic</span>, label: "Italic" },
-                ]}
-                onChange={(v) => applyImmediate({ fontStyle: v }, "Changed font style")}
-              />
-              <InspectorIconSegmented
-                ariaLabel="Text decoration"
-                value={style.textDecoration || "none"}
-                hasOverride={hasOverride("textDecoration")}
-                onResetOverride={() => resetOverride("textDecoration")}
-                options={[
-                  { value: "none", icon: <span className="text-[11px]">None</span>, label: "No decoration" },
-                  { value: "underline", icon: <span className="text-[11px] underline">Under</span>, label: "Underline" },
-                ]}
-                onChange={(v) => applyImmediate({ textDecoration: v }, "Changed decoration")}
-              />
-            </div>
-          </div>
-        </InspectorDrawerSection>
-        </InspectorSectionCluster>
-      )}
-
-      {/* ── APPEARANCE (opacity, radius, blend) ──────────────────────── */}
+      {/* ── APPEARANCE (opacity, radius, blend, overflow, clip mask) ──────────────────────── */}
       {sections.showAppearance && (
         <InspectorSectionCluster ariaLabel="Appearance">
         <InspectorDrawerSection title="Appearance">
@@ -1728,7 +2421,7 @@ export function DesignNodeInspector({
                   ? comparisons?.opacity?.sharedValue != null
                     ? Math.round((comparisons.opacity.sharedValue as number) * 100)
                     : 100
-                  : style.opacity != null ? Math.round((style.opacity ?? 1) * 100) : 100
+                  : effectiveStyle.opacity != null ? Math.round((effectiveStyle.opacity ?? 1) * 100) : 100
                 }
                 mixed={isMultiSelect && comparisons?.opacity?.status === "mixed"}
                 placeholder="100"
@@ -1759,7 +2452,7 @@ export function DesignNodeInspector({
                           ? (comparisons?.borderRadius?.sharedValue as number | "") ?? ""
                           : radiusCorners.isFour
                             ? radiusCorners.values[0] || ""
-                            : style.borderRadius ?? ""
+                            : effectiveStyle.borderRadius ?? ""
                     }
                     mixed={isMultiSelect && comparisons?.borderRadius?.status === "mixed"}
                     placeholder={radiusIndividualMode ? "Mixed" : "0"}
@@ -1803,773 +2496,426 @@ export function DesignNodeInspector({
               </div>
             )}
 
-            <InspectorGlyphSelect
-              leading={<IconBlend />}
-              label="Blend mode"
-              value={primaryNode.style.blendMode ?? "normal"}
-              onChange={(e) => {
-                const val = e.target.value;
-                updateStyle({ blendMode: val === "normal" ? undefined : (val as DesignNodeStyle["blendMode"]) });
-                history.flush();
-              }}
-            >
-              <optgroup label="Common">
-                <option value="normal">Normal</option>
-                <option value="multiply">Multiply</option>
-                <option value="screen">Screen</option>
-                <option value="overlay">Overlay</option>
-                <option value="darken">Darken</option>
-                <option value="lighten">Lighten</option>
-                <option value="soft-light">Soft Light</option>
-              </optgroup>
-              <optgroup label="More">
-                <option value="color-dodge">Color Dodge</option>
-                <option value="color-burn">Color Burn</option>
-                <option value="hard-light">Hard Light</option>
-                <option value="difference">Difference</option>
-                <option value="exclusion">Exclusion</option>
-                <option value="hue">Hue</option>
-                <option value="saturation">Saturation</option>
-                <option value="color">Color</option>
-                <option value="luminosity">Luminosity</option>
-              </optgroup>
-            </InspectorGlyphSelect>
-          </div>
-        </InspectorDrawerSection>
-        </InspectorSectionCluster>
-      )}
-
-      {/* ── STYLES (Framer-like: fill, effects, layer) ─────────────────── */}
-      {(sections.showFill || sections.showAppearance) && (
-        <InspectorSectionCluster ariaLabel="Styles">
-        <InspectorDrawerSection title="Styles">
-          <div className="px-4 space-y-1.5 pb-3">
-            <InspectorFieldRow label="Fill">
-              <InspectorSegmented
-                value={primaryNode.style.gradient ? "gradient" : "solid"}
-                options={[
-                  { value: "solid", label: "Solid" },
-                  { value: "gradient", label: "Gradient" },
-                ]}
-                onChange={(mode) => {
-                  if (mode === "solid") {
-                    applyImmediate({ gradient: undefined }, "Switched to solid fill");
-                    return;
-                  }
-                  if (!primaryNode.style.gradient) {
-                    applyImmediate({
-                      gradient: {
-                        type: "linear" as const,
-                        angle: 180,
-                        stops: [
-                          { color: primaryNode.style.background || "#000000", position: 0 },
-                          { color: "#ffffff", position: 100 },
-                        ],
-                      },
-                    }, "Switched to gradient fill");
-                  }
+            <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_24px] items-center gap-1.5">
+              <InspectorGlyphSelect
+                leading={<IconBlend />}
+                label="Blend mode"
+                value={effectiveStyle.blendMode ?? "normal"}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  updateStyle({ blendMode: val === "normal" ? undefined : (val as DesignNodeStyle["blendMode"]) });
+                  history.flush();
                 }}
-              />
-            </InspectorFieldRow>
-
-            {/* Text = glyph / inherited color; Frame or Fill = layer background (Framer-style). */}
-            {showStylesTextColorRow && (
-              <InspectorFieldRow
-                label="Text"
-                hasOverride={hasOverride("foreground")}
-                onResetOverride={() => resetOverride("foreground")}
               >
-                <InspectorColorField
-                  color={isMultiSelect
-                    ? (comparisons?.foreground?.sharedValue as string | "") ?? ""
-                    : style.foreground || ""
-                  }
-                  mixed={isMultiSelect && comparisons?.foreground?.status === "mixed"}
-                  documentColors={documentColors}
-                  onCommit={() => history.flush()}
-                  onChange={(c) => updateStyle({ foreground: c })}
-                />
-              </InspectorFieldRow>
-            )}
-
-            {primaryNode.style.gradient ? (
-              <GradientEditor
-                value={primaryNode.style.gradient}
-                onChange={(gradient) => updateStyle({ gradient })}
-              />
-            ) : (
-              <InspectorFieldRow
-                label={layerFillLabel}
-                hasOverride={hasOverride("background")}
-                onResetOverride={() => resetOverride("background")}
+                <optgroup label="Common">
+                  <option value="normal">Normal</option>
+                  <option value="multiply">Multiply</option>
+                  <option value="screen">Screen</option>
+                  <option value="overlay">Overlay</option>
+                  <option value="darken">Darken</option>
+                  <option value="lighten">Lighten</option>
+                  <option value="soft-light">Soft Light</option>
+                </optgroup>
+                <optgroup label="More">
+                  <option value="color-dodge">Color Dodge</option>
+                  <option value="color-burn">Color Burn</option>
+                  <option value="hard-light">Hard Light</option>
+                  <option value="difference">Difference</option>
+                  <option value="exclusion">Exclusion</option>
+                  <option value="hue">Hue</option>
+                  <option value="saturation">Saturation</option>
+                  <option value="color">Color</option>
+                  <option value="luminosity">Luminosity</option>
+                </optgroup>
+              </InspectorGlyphSelect>
+              <InspectorGlyphSelect
+                leading={<IconClip />}
+                label="Overflow"
+                value={effectiveStyle.overflow ?? "visible"}
+                hasOverride={hasOverride("overflow")}
+                onResetOverride={() => resetOverride("overflow")}
+                disabled={isForbiddenField("overflow")}
+                onChange={(e) => {
+                  const v = e.target.value as "visible" | "hidden";
+                  applyImmediate({ overflow: v }, v === "hidden" ? "Clip content" : "Overflow visible");
+                }}
               >
-                <InspectorColorField
-                  color={isMultiSelect
-                    ? (comparisons?.background?.sharedValue as string | "") ?? ""
-                    : style.background || ""
-                  }
-                  mixed={isMultiSelect && comparisons?.background?.status === "mixed"}
-                  documentColors={documentColors}
-                  onCommit={() => history.flush()}
-                  onChange={(c) => updateStyle({ background: c })}
-                />
-              </InspectorFieldRow>
-            )}
+                <option value="visible">Visible</option>
+                <option value="hidden">Clip</option>
+              </InspectorGlyphSelect>
+            </div>
 
-            {/* Object Fit (image nodes only) */}
+            {/* Object fit (image nodes only) */}
             {primaryNode.type === "image" && (
-              <InspectorFieldRow
-                label="Fit"
-                hasOverride={hasOverride("objectFit")}
-                onResetOverride={() => resetOverride("objectFit")}
+              <div
+                className={cn("flex flex-col gap-1", isForbiddenField("objectFit") && "cursor-not-allowed opacity-50")}
+                title={isForbiddenField("objectFit") ? FORBIDDEN_FIELD_TITLE : undefined}
+                data-inspector-segmented="Image fit"
+                data-disabled={isForbiddenField("objectFit") ? "true" : undefined}
               >
+                <InspectorSubLabel>Image fit</InspectorSubLabel>
                 <InspectorSegmented
-                  value={style.objectFit ?? "cover"}
+                  value={effectiveStyle.objectFit ?? "cover"}
                   options={[
                     { value: "cover", label: "Cover" },
                     { value: "contain", label: "Contain" },
                     { value: "fill", label: "Fill" },
                     { value: "none", label: "None" },
                   ]}
+                  disabled={isForbiddenField("objectFit")}
                   onChange={(v) => applyImmediate({ objectFit: v as "cover" | "contain" | "fill" }, `Set object fit ${v}`)}
                 />
-              </InspectorFieldRow>
+              </div>
             )}
 
-            {/* Cover Image (frame only) */}
-            {primaryNode.type === "frame" && (
-              <div className="pt-2">
-                {!style.coverImage ? (
-                  <div className="flex items-center justify-between h-[26px]">
-                    <span className="text-[11px] text-[var(--text-muted)]">Image</span>
-                    <button
-                      type="button"
+            {/* Clip mask: a shape the layer is cut to */}
+            <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_24px] items-center gap-1.5">
+              <InspectorGlyphSelect
+                leading="Mk"
+                label="Clip mask"
+                value={clip?.type ?? "none"}
+                hasOverride={hasOverride("clipPath")}
+                onResetOverride={() => resetOverride("clipPath")}
+                disabled={clipForbidden}
+                onChange={(e) => setClipType(e.target.value)}
+                className="col-span-2"
+                title={clipNoneBlocked}
+              >
+                <option value="none" disabled={Boolean(clipNoneBlocked)}>
+                  {clipNoneBlocked ? `No clip mask (set ${isInstanceChild ? "by the master" : "on desktop"})` : "No clip mask"}
+                </option>
+                <option value="circle">Circle</option>
+                <option value="ellipse">Ellipse</option>
+                <option value="inset">Inset</option>
+                <option value="polygon">Polygon</option>
+              </InspectorGlyphSelect>
+            </div>
+            {renderClipControls()}
+          </div>
+        </InspectorDrawerSection>
+        </InspectorSectionCluster>
+      )}
+
+      {/* ── FILL ROWS (fill, text fill, border) — one colour slot each ──── */}
+      {textFirst && textFillSection}
+      {sections.showFill && (
+        <InspectorSectionCluster ariaLabel="Fill">
+          <InspectorDrawerSection
+            title="Fill"
+            empty={!hasFill && primaryNode.type !== "frame"}
+            actions={
+              !hasFill ? (
+                <>
+                  {slotOverrideDot("Fill", ["background", "gradient"])}
+                  <InspectorIconButton
+                    label="Add fill"
+                    disabled={isForbiddenField("background")}
+                    onClick={() => applyImmediate({ background: DEFAULT_FILL }, "Added fill")}
+                  >
+                    <IconPlus />
+                  </InspectorIconButton>
+                </>
+              ) : null
+            }
+          >
+            <div className={SECTION_BODY}>
+              {hasFill && (
+                <InspectorLayerRow
+                  key={selectionKey}
+                  label="Fill"
+                  color={fillPaint.value}
+                  mixed={fillPaint.mixed}
+                  documentColors={documentColors}
+                  hasOverride={hasOverride("background") || hasOverride("gradient")}
+                  onResetOverride={() => {
+                    if (hasOverride("background")) resetOverride("background");
+                    if (hasOverride("gradient")) resetOverride("gradient");
+                  }}
+                  disabled={isForbiddenField("background")}
+                  onChange={(c) => updateStyle({ background: c })}
+                  onHexChange={(hex) => setPaintHex("background", hex, "fill")}
+                  onHexStart={() => beginHexEdit(["background"])}
+                  onHexRevert={revertPaintHex}
+                  onOpacityChange={(a) => setPaintOpacity("background", a, "fill")}
+                  onCommit={commitPaint}
+                  onRemove={() => clearSlot(FILL_CLEARS, "Removed fill")}
+                  removeDisabledReason={fillRemoveBlocked}
+                  kindMenu={{
+                    value: mixedFillKind ? "mixed" : fillGradient ? "gradient" : "solid",
+                    options: mixedFillKind ? [
+                      { value: "mixed", label: "Mixed", disabled: true },
+                      ...FILL_KINDS.map((option) => ({ ...option, disabled: option.value === "solid" && Boolean(solidBlocked) })),
+                    ] : FILL_KINDS,
+                    onChange: setFillKind,
+                    ariaLabel: "Fill type",
+                    disabledReason: mixedFillKind ? undefined : solidBlocked,
+                  }}
+                  gradient={
+                    fillGradient
+                      ? {
+                          css: gradientPreviewCss(fillGradient),
+                          text: fillGradient.type === "radial" ? "Radial gradient" : `Linear ${fillGradient.angle ?? 180}°`,
+                        }
+                      : undefined
+                  }
+                />
+              )}
+              {fillGradient && (
+                <GradientEditor value={fillGradient} onChange={(gradient) => updateStyle({ gradient })} />
+              )}
+
+              {/* Image fill (frame only): coverImage keeps its editor, reached from the Fill section */}
+              {primaryNode.type === "frame" && (
+                !effectiveStyle.coverImage ? (
+                  <div className="flex h-6 items-center justify-between">
+                    <InspectorSubLabel>Image</InspectorSubLabel>
+                    <InspectorIconButton
+                      label="Add image fill"
+                      disabled={isForbiddenField("coverImage")}
                       onClick={() => applyImmediate({ coverImage: "https://", coverSize: "cover" }, "Added cover image")}
-                      className="h-[26px] w-[26px] flex items-center justify-center rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] text-[var(--text-secondary)] hover:bg-[var(--inspector-surface-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
                     >
-                      <Plus size={12} />
-                    </button>
+                      <IconPlus />
+                    </InspectorIconButton>
                   </div>
                 ) : (
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between">
-                      <span className="text-[11px] text-[var(--text-muted)]">Image</span>
-                      <button
-                        type="button"
-                        onClick={() => applyImmediate({ coverImage: undefined, coverSize: undefined, coverPosition: undefined, scrimEnabled: undefined }, "Removed cover image")}
-                        className="h-[26px] w-[26px] flex items-center justify-center rounded-[4px] text-[var(--text-muted)] hover:bg-[var(--inspector-surface-hover)] hover:text-[var(--destructive)] transition-colors cursor-pointer"
+                  <div className="flex flex-col gap-1.5" data-image-fill>
+                    <div className="grid grid-cols-[minmax(0,1fr)_24px] items-center gap-[2px]">
+                      <InspectorGlyphTextField
+                        leading={<IconImageHorizon />}
+                        label="Image URL"
+                        value={effectiveStyle.coverImage || ""}
+                        placeholder="https://..."
+                        hasOverride={hasOverride("coverImage")}
+                        onResetOverride={() => resetOverride("coverImage")}
+                        disabled={isForbiddenField("coverImage")}
+                        onChange={(e) => updateStyle({ coverImage: e.target.value || undefined })}
+                        onBlur={() => history.flush()}
+                      />
+                      <InspectorIconButton
+                        label="Remove image fill"
+                        disabled={isForbiddenField("coverImage")}
+                        onClick={() =>
+                          applyImmediate(
+                            { coverImage: undefined, coverSize: undefined, coverPosition: undefined, scrimEnabled: undefined },
+                            "Removed cover image"
+                          )
+                        }
                       >
-                        <Minus size={12} />
-                      </button>
+                        <IconMinus />
+                      </InspectorIconButton>
                     </div>
-                    
-                    <InspectorTextInput
-                      value={style.coverImage || ""}
-                      placeholder="https://..."
-                      onChange={(e) => updateStyle({ coverImage: (e.target as HTMLInputElement).value || undefined })}
-                      onBlur={() => history.flush()}
-                    />
 
-                    {style.coverImage && style.coverImage !== "https://" && (
-                      <div className="w-full h-[60px] rounded-[4px] border border-[var(--inspector-control-border)] overflow-hidden bg-[var(--inspector-control-bg)]">
+                    {effectiveStyle.coverImage !== "https://" && (
+                      <div className="h-[60px] w-full overflow-hidden rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)]">
                         {/* eslint-disable-next-line @next/next/no-img-element */}
                         <img
-                          src={style.coverImage}
+                          src={effectiveStyle.coverImage}
                           alt=""
-                          className="w-full h-full object-cover"
+                          className="h-full w-full object-cover"
                           onError={(e) => { (e.target as HTMLImageElement).style.display = "none"; }}
                         />
                       </div>
                     )}
 
-                    <div className="grid grid-cols-2 gap-2">
-                      <InspectorFieldRow label="Size">
-                        <InspectorSegmentedSmall
-                          value={style.coverSize || "cover"}
-                          options={[
-                            { value: "cover", label: "Cover" },
-                            { value: "contain", label: "Contain" },
-                          ]}
-                          onChange={(v) => applyImmediate({ coverSize: v as "cover" | "contain" }, "Changed cover size")}
-                        />
-                      </InspectorFieldRow>
-                      <InspectorFieldRow label="Position">
-                        <InspectorTextInput
-                          value={style.coverPosition || ""}
-                          placeholder="center"
-                          onChange={(e) => updateStyle({ coverPosition: (e.target as HTMLInputElement).value || undefined })}
-                          onBlur={() => history.flush()}
-                        />
-                      </InspectorFieldRow>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <InspectorGlyphSelect
+                        leading="Sz"
+                        label="Image size"
+                        value={effectiveStyle.coverSize || "cover"}
+                        hasOverride={hasOverride("coverSize")}
+                        onResetOverride={() => resetOverride("coverSize")}
+                        disabled={isForbiddenField("coverSize")}
+                        onChange={(e) => applyImmediate({ coverSize: e.target.value as "cover" | "contain" }, "Changed cover size")}
+                      >
+                        <option value="cover">Cover</option>
+                        <option value="contain">Contain</option>
+                      </InspectorGlyphSelect>
+                      <InspectorGlyphTextField
+                        leading="Ps"
+                        label="Image position"
+                        value={effectiveStyle.coverPosition || ""}
+                        placeholder="center"
+                        hasOverride={hasOverride("coverPosition")}
+                        onResetOverride={() => resetOverride("coverPosition")}
+                        disabled={isForbiddenField("coverPosition")}
+                        onChange={(e) => updateStyle({ coverPosition: e.target.value || undefined })}
+                        onBlur={() => history.flush()}
+                      />
                     </div>
 
-                    {/* Scrim controls */}
-                    {style.coverImage && style.coverImage !== "https://" && (
-                      <InspectorFieldRow label="Scrim">
-                        <div className="flex items-center gap-2">
+                    {/* Scrim over the image */}
+                    {effectiveStyle.coverImage !== "https://" && (
+                      <div
+                        className={cn("flex items-center gap-1.5", isForbiddenField("scrimEnabled") && "cursor-not-allowed opacity-50")}
+                        title={isForbiddenField("scrimEnabled") ? FORBIDDEN_FIELD_TITLE : undefined}
+                        data-inspector-field="Scrim toggle"
+                        data-disabled={isForbiddenField("scrimEnabled") ? "true" : undefined}
+                      >
+                        <label className="flex h-6 shrink-0 cursor-pointer items-center gap-1.5 text-[11px] text-[var(--text-secondary)]">
                           <input
                             type="checkbox"
-                            checked={!!style.scrimEnabled}
+                            aria-label="Scrim"
+                            checked={!!effectiveStyle.scrimEnabled}
+                            disabled={isForbiddenField("scrimEnabled")}
                             onChange={(e) => {
                               if (e.target.checked) {
                                 applyImmediate(
-                                  { scrimEnabled: true, scrimColor: style.scrimColor ?? "#000000", scrimOpacity: style.scrimOpacity ?? 40 },
+                                  { scrimEnabled: true, scrimColor: effectiveStyle.scrimColor ?? "#000000", scrimOpacity: effectiveStyle.scrimOpacity ?? 40 },
                                   "Enable scrim"
                                 );
                               } else {
                                 applyImmediate({ scrimEnabled: false }, "Disable scrim");
                               }
                             }}
-                            className="accent-[var(--accent)] w-3.5 h-3.5 cursor-pointer"
+                            className="h-3.5 w-3.5 cursor-pointer accent-[var(--accent)] disabled:cursor-not-allowed"
                           />
-                          {style.scrimEnabled && (
-                            <>
-                              <InspectorColorField
-                                color={style.scrimColor ?? "#000000"}
-                                documentColors={documentColors}
-                                onChange={(c) => updateStyle({ scrimColor: c })}
-                                onCommit={() => history.flush()}
-                              />
-                              <InspectorNumberInput
-                                value={style.scrimOpacity ?? 40}
-                                onChange={(e) => updateStyle({ scrimOpacity: Number((e.target as HTMLInputElement).value) || 0 })}
-                                onBlur={() => history.flush()}
-                                min={0}
-                                max={100}
-                                unit="%"
-                                className="w-14"
-                              />
-                            </>
-                          )}
-                        </div>
-                      </InspectorFieldRow>
-                    )}
-                  </div>
-                )}
-              </div>
-            )}
-
-            <div className="pt-3 mt-1 border-t border-[var(--inspector-border)]">
-              <span className="text-[11px] font-medium tracking-normal text-[var(--text-muted)]">
-                Effects
-              </span>
-            </div>
-            <div className="grid grid-cols-2 gap-1.5">
-              <button type="button" onClick={() => addEffect("dropShadow")} className="h-[26px] rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] text-[11px] text-[var(--text-secondary)] hover:bg-[var(--inspector-surface-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer">+ Drop Shadow</button>
-              <button type="button" onClick={() => addEffect("innerShadow")} className="h-[26px] rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] text-[11px] text-[var(--text-secondary)] hover:bg-[var(--inspector-surface-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer">+ Inner Shadow</button>
-              <button type="button" onClick={() => addEffect("layerBlur")} className="h-[26px] rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] text-[11px] text-[var(--text-secondary)] hover:bg-[var(--inspector-surface-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer">+ Layer Blur</button>
-              <button type="button" onClick={() => addEffect("backgroundBlur")} className="h-[26px] rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] text-[11px] text-[var(--text-secondary)] hover:bg-[var(--inspector-surface-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer">+ Background Blur</button>
-            </div>
-
-            {isMultiSelect && comparisons?.effects?.status === "mixed" && (
-              <div className="text-[11px] text-[var(--text-muted)]">Mixed effects across selection.</div>
-            )}
-
-            {activeEffects.map((effect, index) => (
-              <div key={effect.id} className="rounded-[4px] border border-[var(--inspector-border)] bg-[var(--inspector-surface)] p-2 space-y-2">
-                <div className="flex items-center gap-2">
-                  <input
-                    type="checkbox"
-                    checked={effect.enabled !== false}
-                    onChange={(e) => updateEffect(effect.id, { enabled: e.target.checked })}
-                    className="accent-[var(--accent)] w-3.5 h-3.5 cursor-pointer"
-                  />
-                  <InspectorSelect
-                    value={effect.type}
-                    onChange={(e) => {
-                      const nextType = e.target.value as EffectType;
-                      const next = createDefaultEffect(nextType);
-                      setEffects(activeEffects.map((item) => item.id === effect.id ? { ...next, id: effect.id } : item), "Changed effect type");
-                    }}
-                  >
-                    <option value="dropShadow">Drop Shadow</option>
-                    <option value="innerShadow">Inner Shadow</option>
-                    <option value="layerBlur">Layer Blur</option>
-                    <option value="backgroundBlur">Background Blur</option>
-                  </InspectorSelect>
-                  <button type="button" onClick={() => moveEffect(effect.id, "up")} disabled={index === 0} className="text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-40 cursor-pointer">Up</button>
-                  <button type="button" onClick={() => moveEffect(effect.id, "down")} disabled={index === activeEffects.length - 1} className="text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-40 cursor-pointer">Down</button>
-                  <button type="button" onClick={() => removeEffect(effect.id)} className="text-[11px] text-[var(--destructive)] hover:underline cursor-pointer">Remove</button>
-                </div>
-
-                {(effect.type === "dropShadow" || effect.type === "innerShadow") ? (
-                  <div className="grid grid-cols-5 gap-2">
-                    <InspectorNumberInput value={(effect as ShadowEffect).x} placeholder="X" onChange={(e) => updateEffect(effect.id, { x: Number(e.target.value) || 0 } as Partial<EffectEntry>)} onBlur={() => history.flush()} />
-                    <InspectorNumberInput value={(effect as ShadowEffect).y} placeholder="Y" onChange={(e) => updateEffect(effect.id, { y: Number(e.target.value) || 0 } as Partial<EffectEntry>)} onBlur={() => history.flush()} />
-                    <InspectorNumberInput value={(effect as ShadowEffect).blur} placeholder="Blur" onChange={(e) => updateEffect(effect.id, { blur: Number(e.target.value) || 0 } as Partial<EffectEntry>)} onBlur={() => history.flush()} />
-                    <InspectorNumberInput value={(effect as ShadowEffect).spread} placeholder="Spread" onChange={(e) => updateEffect(effect.id, { spread: Number(e.target.value) || 0 } as Partial<EffectEntry>)} onBlur={() => history.flush()} />
-                    <InspectorColorField color={(effect as ShadowEffect).color} documentColors={documentColors} onChange={(c) => updateEffect(effect.id, { color: c } as Partial<EffectEntry>)} onCommit={() => history.flush()} />
-                  </div>
-                ) : (
-                  <InspectorFieldRow label="Radius">
-                    <InspectorNumberInput value={(effect as BlurEffect).radius} placeholder="8" min={0} onChange={(e) => updateEffect(effect.id, { radius: Number(e.target.value) || 0 } as Partial<EffectEntry>)} onBlur={() => history.flush()} />
-                  </InspectorFieldRow>
-                )}
-              </div>
-            ))}
-
-            <div className="pt-3 mt-1 border-t border-[var(--inspector-border)]">
-              <span className="text-[11px] font-medium tracking-normal text-[var(--text-muted)]">
-                Layer
-              </span>
-            </div>
-            {/* Border */}
-            {primaryNode.type === "divider" ? (
-              <InspectorFieldRow label="Color">
-                <InspectorColorField
-                  color={style.borderColor || "rgba(0,0,0,0.1)"}
-                  documentColors={documentColors}
-                  onCommit={() => history.flush()}
-                  onChange={(c) => updateStyle({ borderColor: c })}
-                />
-              </InspectorFieldRow>
-            ) : (
-              <>
-                {!hasBorder ? (
-                  <div className="flex items-center justify-between h-[26px]">
-                    <span className="text-[11px] text-[var(--text-muted)]">Border</span>
-                    <button
-                      type="button"
-                      onClick={addBorder}
-                      className="h-[26px] w-[26px] flex items-center justify-center rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] text-[var(--text-secondary)] hover:bg-[var(--inspector-surface-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
-                    >
-                      <Plus size={12} />
-                    </button>
-                  </div>
-                ) : (
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between">
-                      <span className="text-[11px] text-[var(--text-muted)]">Border</span>
-                      <button
-                        type="button"
-                        onClick={removeBorder}
-                        className="h-[26px] w-[26px] flex items-center justify-center rounded-[4px] text-[var(--text-muted)] hover:bg-[var(--inspector-surface-hover)] hover:text-[var(--destructive)] transition-colors cursor-pointer"
-                      >
-                        <Minus size={12} />
-                      </button>
-                    </div>
-                    <InspectorColorField
-                      color={style.borderColor || "#E5E5E0"}
-                      documentColors={documentColors}
-                      onCommit={() => history.flush()}
-                      onChange={(c) => updateStyle({ borderColor: c })}
-                    />
-                    <InspectorFieldRow
-                      label="Width"
-                      hasOverride={hasOverride("borderWidth")}
-                      onResetOverride={() => resetOverride("borderWidth")}
-                    >
-                      <InspectorNumberInput
-                        value={isMultiSelect
-                          ? (comparisons?.borderWidth?.sharedValue as number | "") ?? ""
-                          : style.borderWidth ?? 1
-                        }
-                        mixed={isMultiSelect && comparisons?.borderWidth?.status === "mixed"}
-                        placeholder="1"
-                        min={0}
-                        max={20}
-                        onChange={(e) => updateStyle({ borderWidth: Number(e.target.value) || undefined })}
-                        onBlur={() => history.flush()}
-                      />
-                    </InspectorFieldRow>
-                  </div>
-                )}
-              </>
-            )}
-
-            <InspectorFieldRow
-              label="Overflow"
-              hasOverride={hasOverride("overflow")}
-              onResetOverride={() => resetOverride("overflow")}
-            >
-              <InspectorSelect
-                value={style.overflow ?? "visible"}
-                onChange={(e) => {
-                  const v = (e.target as HTMLSelectElement).value as "visible" | "hidden";
-                  applyImmediate({ overflow: v }, v === "hidden" ? "Clip content" : "Overflow visible");
-                }}
-              >
-                <option value="visible">Visible</option>
-                <option value="hidden">Clip</option>
-              </InspectorSelect>
-            </InspectorFieldRow>
-
-            {/* ── Clip mask (sub-block inside Styles) ───────────────── */}
-            <div className="pt-3 mt-1 border-t border-[var(--inspector-border)]">
-              <span className="text-[11px] font-medium tracking-normal text-[var(--text-muted)]">
-                Clip mask
-              </span>
-            </div>
-
-            {/* Type picker */}
-            <InspectorSegmentedSmall
-              value={primaryNode.style.clipPath?.type ?? "none"}
-              options={[
-                { value: "none", label: "None" },
-                { value: "circle", label: "Circle" },
-                { value: "ellipse", label: "Ellipse" },
-                { value: "inset", label: "Inset" },
-                { value: "polygon", label: "Poly" },
-              ]}
-              onChange={(val) => {
-                if (val === "none") {
-                  updateStyle({ clipPath: undefined });
-                } else {
-                  const existing = primaryNode.style.clipPath;
-                  const base: ClipPathValue = {
-                    type: val as ClipPathValue["type"],
-                    // Preserve all sub-objects so switching back restores data
-                    circle: existing?.circle ?? { radius: 50, cx: 50, cy: 50 },
-                    ellipse: existing?.ellipse ?? { rx: 50, ry: 50, cx: 50, cy: 50 },
-                    inset: existing?.inset ?? { top: 0, right: 0, bottom: 0, left: 0, borderRadius: 0 },
-                    polygon: existing?.polygon ?? POLYGON_PRESETS.triangle,
-                  };
-                  updateStyle({ clipPath: base });
-                }
-                history.flush();
-              }}
-            />
-
-            {/* Circle controls */}
-            {primaryNode.style.clipPath?.type === "circle" && (() => {
-              const c = primaryNode.style.clipPath.circle ?? { radius: 50, cx: 50, cy: 50 };
-              const updateClipCircle = (patch: Partial<typeof c>) => {
-                const existing = primaryNode.style.clipPath!;
-                updateStyle({ clipPath: { ...existing, circle: { ...c, ...patch } } });
-              };
-              return (
-                <div className="space-y-1.5 mt-1">
-                  <InspectorFieldRow label="Radius">
-                    <div className="relative">
-                      <input
-                        type="number" min={0} max={100} step={1}
-                        value={c.radius}
-                        onChange={(e) => updateClipCircle({ radius: Number(e.target.value) || 0 })}
-                        onBlur={() => history.flush()}
-                        className="h-[26px] w-full border border-[var(--inspector-control-border)] rounded-[4px] bg-[var(--inspector-control-bg)] px-[7px] py-0 pr-6 font-mono tabular-nums text-[11px] text-[var(--inspector-control-text)] outline-none transition-colors focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]/20 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
-                      />
-                      <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-mono tabular-nums text-[var(--text-muted)]">%</span>
-                    </div>
-                  </InspectorFieldRow>
-                  <div className="flex gap-2">
-                    <InspectorFieldRow label="CX" className="flex-1">
-                      <div className="relative">
-                        <input
-                          type="number" min={0} max={100} step={1}
-                          value={c.cx}
-                          onChange={(e) => updateClipCircle({ cx: Number(e.target.value) || 0 })}
-                          onBlur={() => history.flush()}
-                          className="h-[26px] w-full border border-[var(--inspector-control-border)] rounded-[4px] bg-[var(--inspector-control-bg)] px-[7px] py-0 pr-6 font-mono tabular-nums text-[11px] text-[var(--inspector-control-text)] outline-none transition-colors focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]/20 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
-                        />
-                        <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-mono tabular-nums text-[var(--text-muted)]">%</span>
-                      </div>
-                    </InspectorFieldRow>
-                    <InspectorFieldRow label="CY" className="flex-1">
-                      <div className="relative">
-                        <input
-                          type="number" min={0} max={100} step={1}
-                          value={c.cy}
-                          onChange={(e) => updateClipCircle({ cy: Number(e.target.value) || 0 })}
-                          onBlur={() => history.flush()}
-                          className="h-[26px] w-full border border-[var(--inspector-control-border)] rounded-[4px] bg-[var(--inspector-control-bg)] px-[7px] py-0 pr-6 font-mono tabular-nums text-[11px] text-[var(--inspector-control-text)] outline-none transition-colors focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]/20 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
-                        />
-                        <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-mono tabular-nums text-[var(--text-muted)]">%</span>
-                      </div>
-                    </InspectorFieldRow>
-                  </div>
-                </div>
-              );
-            })()}
-
-            {/* Ellipse controls */}
-            {primaryNode.style.clipPath?.type === "ellipse" && (() => {
-              const el = primaryNode.style.clipPath.ellipse ?? { rx: 50, ry: 50, cx: 50, cy: 50 };
-              const updateClipEllipse = (patch: Partial<typeof el>) => {
-                const existing = primaryNode.style.clipPath!;
-                updateStyle({ clipPath: { ...existing, ellipse: { ...el, ...patch } } });
-              };
-              return (
-                <div className="space-y-1.5 mt-1">
-                  <div className="flex gap-2">
-                    <InspectorFieldRow label="RX" className="flex-1">
-                      <div className="relative">
-                        <input
-                          type="number" min={0} max={100} step={1}
-                          value={el.rx}
-                          onChange={(e) => updateClipEllipse({ rx: Number(e.target.value) || 0 })}
-                          onBlur={() => history.flush()}
-                          className="h-[26px] w-full border border-[var(--inspector-control-border)] rounded-[4px] bg-[var(--inspector-control-bg)] px-[7px] py-0 pr-6 font-mono tabular-nums text-[11px] text-[var(--inspector-control-text)] outline-none transition-colors focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]/20 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
-                        />
-                        <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-mono tabular-nums text-[var(--text-muted)]">%</span>
-                      </div>
-                    </InspectorFieldRow>
-                    <InspectorFieldRow label="RY" className="flex-1">
-                      <div className="relative">
-                        <input
-                          type="number" min={0} max={100} step={1}
-                          value={el.ry}
-                          onChange={(e) => updateClipEllipse({ ry: Number(e.target.value) || 0 })}
-                          onBlur={() => history.flush()}
-                          className="h-[26px] w-full border border-[var(--inspector-control-border)] rounded-[4px] bg-[var(--inspector-control-bg)] px-[7px] py-0 pr-6 font-mono tabular-nums text-[11px] text-[var(--inspector-control-text)] outline-none transition-colors focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]/20 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
-                        />
-                        <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-mono tabular-nums text-[var(--text-muted)]">%</span>
-                      </div>
-                    </InspectorFieldRow>
-                  </div>
-                  <div className="flex gap-2">
-                    <InspectorFieldRow label="CX" className="flex-1">
-                      <div className="relative">
-                        <input
-                          type="number" min={0} max={100} step={1}
-                          value={el.cx}
-                          onChange={(e) => updateClipEllipse({ cx: Number(e.target.value) || 0 })}
-                          onBlur={() => history.flush()}
-                          className="h-[26px] w-full border border-[var(--inspector-control-border)] rounded-[4px] bg-[var(--inspector-control-bg)] px-[7px] py-0 pr-6 font-mono tabular-nums text-[11px] text-[var(--inspector-control-text)] outline-none transition-colors focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]/20 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
-                        />
-                        <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-mono tabular-nums text-[var(--text-muted)]">%</span>
-                      </div>
-                    </InspectorFieldRow>
-                    <InspectorFieldRow label="CY" className="flex-1">
-                      <div className="relative">
-                        <input
-                          type="number" min={0} max={100} step={1}
-                          value={el.cy}
-                          onChange={(e) => updateClipEllipse({ cy: Number(e.target.value) || 0 })}
-                          onBlur={() => history.flush()}
-                          className="h-[26px] w-full border border-[var(--inspector-control-border)] rounded-[4px] bg-[var(--inspector-control-bg)] px-[7px] py-0 pr-6 font-mono tabular-nums text-[11px] text-[var(--inspector-control-text)] outline-none transition-colors focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]/20 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
-                        />
-                        <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-mono tabular-nums text-[var(--text-muted)]">%</span>
-                      </div>
-                    </InspectorFieldRow>
-                  </div>
-                </div>
-              );
-            })()}
-
-            {/* Inset controls */}
-            {primaryNode.style.clipPath?.type === "inset" && (() => {
-              const ins = primaryNode.style.clipPath.inset ?? { top: 0, right: 0, bottom: 0, left: 0, borderRadius: 0 };
-              const updateClipInset = (patch: Partial<typeof ins>) => {
-                const existing = primaryNode.style.clipPath!;
-                if (insetLinked && ("top" in patch || "right" in patch || "bottom" in patch || "left" in patch)) {
-                  const uniformVal = patch.top ?? patch.right ?? patch.bottom ?? patch.left ?? 0;
-                  updateStyle({ clipPath: { ...existing, inset: { ...ins, top: uniformVal, right: uniformVal, bottom: uniformVal, left: uniformVal, borderRadius: ins.borderRadius } } });
-                } else {
-                  updateStyle({ clipPath: { ...existing, inset: { ...ins, ...patch } } });
-                }
-              };
-              return (
-                <div className="space-y-1.5 mt-1">
-                  <div className="flex items-center gap-1">
-                    <div className="flex gap-2 flex-1">
-                      <InspectorFieldRow label="T" className="flex-1">
-                        <div className="relative">
-                          <input
-                            type="number" min={0} max={100} step={1}
-                            value={ins.top}
-                            onChange={(e) => updateClipInset({ top: Number(e.target.value) || 0 })}
-                            onBlur={() => history.flush()}
-                            className="h-[26px] w-full border border-[var(--inspector-control-border)] rounded-[4px] bg-[var(--inspector-control-bg)] px-[7px] py-0 pr-6 font-mono tabular-nums text-[11px] text-[var(--inspector-control-text)] outline-none transition-colors focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]/20 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
-                          />
-                          <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-mono tabular-nums text-[var(--text-muted)]">%</span>
-                        </div>
-                      </InspectorFieldRow>
-                      <InspectorFieldRow label="R" className="flex-1">
-                        <div className="relative">
-                          <input
-                            type="number" min={0} max={100} step={1}
-                            value={ins.right}
-                            onChange={(e) => updateClipInset({ right: Number(e.target.value) || 0 })}
-                            onBlur={() => history.flush()}
-                            className="h-[26px] w-full border border-[var(--inspector-control-border)] rounded-[4px] bg-[var(--inspector-control-bg)] px-[7px] py-0 pr-6 font-mono tabular-nums text-[11px] text-[var(--inspector-control-text)] outline-none transition-colors focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]/20 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
-                          />
-                          <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-mono tabular-nums text-[var(--text-muted)]">%</span>
-                        </div>
-                      </InspectorFieldRow>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setInsetLinked(!insetLinked)}
-                      className={cn(
-                        "h-[26px] w-[26px] shrink-0 flex items-center justify-center rounded-[4px] border transition-colors cursor-pointer",
-                        insetLinked
-                          ? "border-[var(--accent)] bg-[var(--accent-subtle)] text-[var(--accent-text)]"
-                          : "border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                      )}
-                      title={insetLinked ? "Unlock sides" : "Lock sides"}
-                    >
-                      {insetLinked ? <Link2 size={13} strokeWidth={1.5} /> : <Unlink2 size={13} strokeWidth={1.5} />}
-                    </button>
-                  </div>
-                  <div className="flex gap-2">
-                    <InspectorFieldRow label="B" className="flex-1">
-                      <div className="relative">
-                        <input
-                          type="number" min={0} max={100} step={1}
-                          value={ins.bottom}
-                          onChange={(e) => updateClipInset({ bottom: Number(e.target.value) || 0 })}
-                          onBlur={() => history.flush()}
-                          className="h-[26px] w-full border border-[var(--inspector-control-border)] rounded-[4px] bg-[var(--inspector-control-bg)] px-[7px] py-0 pr-6 font-mono tabular-nums text-[11px] text-[var(--inspector-control-text)] outline-none transition-colors focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]/20 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
-                        />
-                        <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-mono tabular-nums text-[var(--text-muted)]">%</span>
-                      </div>
-                    </InspectorFieldRow>
-                    <InspectorFieldRow label="L" className="flex-1">
-                      <div className="relative">
-                        <input
-                          type="number" min={0} max={100} step={1}
-                          value={ins.left}
-                          onChange={(e) => updateClipInset({ left: Number(e.target.value) || 0 })}
-                          onBlur={() => history.flush()}
-                          className="h-[26px] w-full border border-[var(--inspector-control-border)] rounded-[4px] bg-[var(--inspector-control-bg)] px-[7px] py-0 pr-6 font-mono tabular-nums text-[11px] text-[var(--inspector-control-text)] outline-none transition-colors focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]/20 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
-                        />
-                        <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-mono tabular-nums text-[var(--text-muted)]">%</span>
-                      </div>
-                    </InspectorFieldRow>
-                  </div>
-                  <InspectorFieldRow label="Radius">
-                    <div className="relative">
-                      <input
-                        type="number" min={0} step={1}
-                        value={ins.borderRadius ?? 0}
-                        onChange={(e) => updateClipInset({ borderRadius: Number(e.target.value) || 0 })}
-                        onBlur={() => history.flush()}
-                        className="h-[26px] w-full border border-[var(--inspector-control-border)] rounded-[4px] bg-[var(--inspector-control-bg)] px-[7px] py-0 pr-7 font-mono tabular-nums text-[11px] text-[var(--inspector-control-text)] outline-none transition-colors focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]/20 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
-                      />
-                      <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-mono tabular-nums text-[var(--text-muted)]">px</span>
-                    </div>
-                  </InspectorFieldRow>
-                </div>
-              );
-            })()}
-
-            {/* Polygon controls */}
-            {primaryNode.style.clipPath?.type === "polygon" && (() => {
-              const points = primaryNode.style.clipPath.polygon ?? POLYGON_PRESETS.triangle;
-              const updateClipPolygon = (nextPoints: Array<{ x: number; y: number }>) => {
-                const existing = primaryNode.style.clipPath!;
-                updateStyle({ clipPath: { ...existing, polygon: nextPoints } });
-              };
-              return (
-                <div className="space-y-1.5 mt-1">
-                  {/* Presets dropdown */}
-                  <div className="flex items-center gap-2">
-                    <span className="text-[11px] text-[var(--text-muted)] w-14">Preset</span>
-                    <div className="flex-1 min-w-0">
-                      <InspectorSelect
-                        value=""
-                        onChange={(e) => {
-                          const preset = POLYGON_PRESETS[e.target.value];
-                          if (preset) {
-                            updateClipPolygon([...preset.map((p) => ({ ...p }))]);
-                            history.flush();
-                          }
-                        }}
-                      >
-                        <option value="" disabled>Choose preset...</option>
-                        <option value="triangle">Triangle</option>
-                        <option value="diamond">Diamond</option>
-                        <option value="pentagon">Pentagon</option>
-                        <option value="hexagon">Hexagon</option>
-                        <option value="star">Star</option>
-                        <option value="arrow">Arrow</option>
-                        <option value="chevron">Chevron</option>
-                      </InspectorSelect>
-                    </div>
-                  </div>
-
-                  {/* Point list */}
-                  <div className="space-y-1">
-                    {points.map((pt, idx) => (
-                      <div key={idx} className="flex items-center gap-1">
-                        <span className="text-[10px] font-mono tabular-nums text-[var(--text-muted)] w-4 text-right">{idx + 1}</span>
-                        <div className="flex gap-1 flex-1">
-                          <div className="relative flex-1">
-                            <input
-                              type="number" min={0} max={100} step={1}
-                              value={pt.x}
-                              onChange={(e) => {
-                                const next = points.map((p, i) => i === idx ? { ...p, x: Number(e.target.value) || 0 } : p);
-                                updateClipPolygon(next);
+                          Scrim
+                        </label>
+                        {effectiveStyle.scrimEnabled && (
+                          <div className="min-w-0 flex-1">
+                            <InspectorLayerRow
+                              label="Scrim"
+                              color={(() => {
+                                const raw = effectiveStyle.scrimColor ?? "#000000";
+                                const parsed = parsePaint(raw);
+                                // A CSS name ("black") shows as written; its opacity stays scrimOpacity.
+                                return parsed ? formatPaint(parsed.hex, (effectiveStyle.scrimOpacity ?? 40) / 100) : raw;
+                              })()}
+                              documentColors={documentColors}
+                              disabled={isForbiddenField("scrimColor")}
+                              onChange={(c) => {
+                                const parsed = parsePaint(c);
+                                if (!parsed) return;
+                                updateStyle({ scrimColor: `#${parsed.hex}`, scrimOpacity: Math.round(parsed.alpha * 100) });
                               }}
-                              onBlur={() => history.flush()}
-                              className="h-[26px] w-full border border-[var(--inspector-control-border)] rounded-[4px] bg-[var(--inspector-control-bg)] px-[7px] py-0 pr-6 font-mono tabular-nums text-[11px] text-[var(--inspector-control-text)] outline-none transition-colors focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]/20 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
+                              onHexStart={() => beginHexEdit(["scrimColor", "scrimOpacity"])}
+                              onHexRevert={revertPaintHex}
+                              onCommit={commitPaint}
                             />
-                            <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-mono text-[var(--text-muted)]">X</span>
                           </div>
-                          <div className="relative flex-1">
-                            <input
-                              type="number" min={0} max={100} step={1}
-                              value={pt.y}
-                              onChange={(e) => {
-                                const next = points.map((p, i) => i === idx ? { ...p, y: Number(e.target.value) || 0 } : p);
-                                updateClipPolygon(next);
-                              }}
-                              onBlur={() => history.flush()}
-                              className="h-[26px] w-full border border-[var(--inspector-control-border)] rounded-[4px] bg-[var(--inspector-control-bg)] px-[7px] py-0 pr-6 font-mono tabular-nums text-[11px] text-[var(--inspector-control-text)] outline-none transition-colors focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]/20 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
-                            />
-                            <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-mono text-[var(--text-muted)]">Y</span>
-                          </div>
-                        </div>
-                        {points.length > 3 && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              updateClipPolygon(points.filter((_, i) => i !== idx));
-                              history.flush();
-                            }}
-                            className="p-0.5 text-[var(--text-muted)] hover:text-[var(--destructive)] transition-colors cursor-pointer"
-                            title="Remove point"
-                          >
-                            <X size={12} strokeWidth={1.5} />
-                          </button>
                         )}
                       </div>
-                    ))}
+                    )}
                   </div>
-
-                  {/* Add point button */}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      updateClipPolygon([...points, { x: 50, y: 50 }]);
-                      history.flush();
-                    }}
-                    className="flex items-center gap-1 text-[11px] text-[var(--text-secondary)] hover:text-[var(--accent-text)] transition-colors cursor-pointer"
-                  >
-                    <Plus size={12} strokeWidth={1.5} />
-                    <span>Add point</span>
-                  </button>
-                </div>
-              );
-            })()}
-
-            <div className="pt-3 mt-1 border-t border-[var(--inspector-border)]">
-              <span className="text-[11px] font-medium tracking-normal text-[var(--text-muted)]">
-                Selection colors
-              </span>
-            </div>
-            <div className="flex flex-col gap-1.5 pb-1">
-              {selectionColorsList.map(({ hex, key }) => (
-                <div key={`${key}-${hex}`} className="flex items-center gap-2 min-h-[26px]">
-                  <span
-                    className="h-5 w-5 shrink-0 rounded-[2px] border border-[var(--inspector-control-border)]"
-                    style={{ backgroundColor: hex }}
-                  />
-                  <span className="font-mono tabular-nums text-[11px] text-[var(--text-primary)] flex-1 truncate uppercase">
-                    {hex}
-                  </span>
-                  <span className="font-mono tabular-nums text-[11px] text-[var(--text-muted)]">100%</span>
-                </div>
-              ))}
-              {selectionColorsList.length === 0 && (
-                <span className="text-[11px] text-[var(--text-muted)]">No solid colors in selection</span>
+                )
               )}
             </div>
-          </div>
-        </InspectorDrawerSection>
+          </InspectorDrawerSection>
         </InspectorSectionCluster>
       )}
+
+      {primaryNode.type === "divider" && !isMultiSelect ? (
+        <InspectorSectionCluster ariaLabel="Line">
+          <InspectorDrawerSection title="Line">
+            <div className={SECTION_BODY}>
+              <InspectorLayerRow
+                label="Line"
+                color={borderPaint.value || DEFAULT_DIVIDER_LINE}
+                documentColors={documentColors}
+                hasOverride={hasOverride("borderColor")}
+                onResetOverride={() => resetOverride("borderColor")}
+                disabled={isForbiddenField("borderColor")}
+                onChange={(c) => updateStyle({ borderColor: c })}
+                onOpacityChange={(a) =>
+                  updateStyle({ borderColor: withAlpha(borderPaint.value || DEFAULT_DIVIDER_LINE, a) ?? undefined })
+                }
+                onHexStart={() => beginHexEdit(["borderColor"])}
+                onHexRevert={revertPaintHex}
+                onCommit={commitPaint}
+              />
+            </div>
+          </InspectorDrawerSection>
+        </InspectorSectionCluster>
+      ) : (
+        <InspectorSectionCluster ariaLabel="Border">
+          <InspectorDrawerSection
+            title="Border"
+            empty={!hasBorder}
+            actions={
+              !hasBorder ? (
+                <>
+                  {slotOverrideDot("Border", ["borderColor", "borderWidth"])}
+                  <InspectorIconButton
+                    label="Add border"
+                    disabled={isForbiddenField("borderColor")}
+                    onClick={() => applyImmediate({ borderColor: DEFAULT_BORDER, borderWidth: 1 }, "Added border")}
+                  >
+                    <IconPlus />
+                  </InspectorIconButton>
+                </>
+              ) : null
+            }
+          >
+            <div className={SECTION_BODY}>
+              <InspectorLayerRow
+                key={selectionKey}
+                label="Border"
+                color={borderPaint.value}
+                mixed={borderPaint.mixed}
+                documentColors={documentColors}
+                hasOverride={hasOverride("borderColor")}
+                onResetOverride={() => resetOverride("borderColor")}
+                disabled={isForbiddenField("borderColor")}
+                onChange={(c) => updateStyle({ borderColor: c })}
+                onHexChange={(hex) => setPaintHex("borderColor", hex, "border")}
+                onHexStart={() => beginHexEdit(["borderColor"])}
+                onHexRevert={revertPaintHex}
+                onOpacityChange={(a) => setPaintOpacity("borderColor", a, "border")}
+                onCommit={commitPaint}
+                onRemove={() => clearSlot(BORDER_CLEARS, "Removed border")}
+                extra={
+                  <InspectorIconButton
+                    label="Border width"
+                    expanded={borderExtrasOpen}
+                    controls={borderExtrasId}
+                    onClick={() => setBorderExtras({ key: selectionKey, open: !borderExtrasOpen })}
+                  >
+                    <IconChevronDown className={cn("transition-transform", !borderExtrasOpen && "-rotate-90")} />
+                  </InspectorIconButton>
+                }
+              />
+              {borderExtrasOpen && (
+                <div id={borderExtrasId} className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_24px] gap-1.5" data-border-extras>
+                  <InspectorGlyphNumberField
+                    leading={<IconDividerLine />}
+                    label="Border width"
+                    unit="px"
+                    value={
+                      isMultiSelect
+                        ? (comparisons?.borderWidth?.sharedValue as number | "") ?? ""
+                        : effectiveStyle.borderWidth ?? 1
+                    }
+                    mixed={isMultiSelect && comparisons?.borderWidth?.status === "mixed"}
+                    placeholder="1"
+                    min={0}
+                    max={20}
+                    hasOverride={hasOverride("borderWidth")}
+                    onResetOverride={() => resetOverride("borderWidth")}
+                    disabled={isForbiddenField("borderWidth")}
+                    onChange={(e) => {
+                      const n = e.target.value.trim() === "" ? NaN : Number(e.target.value);
+                      updateStyle({ borderWidth: Number.isFinite(n) ? n : undefined });
+                    }}
+                    onBlur={() => history.flush()}
+                  />
+                  {/* The model stores no border style; the renderer always draws solid. */}
+                  <span
+                    className="flex h-[26px] items-center px-1.5 text-[11px] text-[var(--text-muted)]"
+                    title="Borders render solid; the design model has no border style"
+                  >
+                    Solid
+                  </span>
+                </div>
+              )}
+            </div>
+          </InspectorDrawerSection>
+        </InspectorSectionCluster>
+      )}
+      {!textFirst && textFillSection}
+
+      {/* ── SHADOW and EFFECTS: one row with a + until used ──────────────── */}
+      {renderEffectsSection("Shadow")}
+      {renderEffectsSection("Effects")}
 
       {/* ── IR v7 PRIMITIVES: ICON / INPUT / SVG ─────────────────────────── */}
       {!isMultiSelect && primaryNode.type === "icon" && (
@@ -2743,7 +3089,7 @@ export function DesignNodeInspector({
                     )}
                     title={scaleLocked ? "Unlock scale" : "Lock scale"}
                   >
-                    {scaleLocked ? <Link2 size={13} strokeWidth={1.5} /> : <Unlink2 size={13} strokeWidth={1.5} />}
+                    {scaleLocked ? <IconRatioLock /> : <IconRatioUnlink />}
                   </button>
                   <div className="flex items-center gap-1">
                     <span className="text-[11px] font-mono text-[var(--text-muted)]">Y</span>
@@ -2797,6 +3143,29 @@ export function DesignNodeInspector({
           </InspectorDrawerSection>
         </InspectorSectionCluster>
       )}
+
+      {/* ── SELECTION COLOURS (last) ─────────────────────────────────────── */}
+      <InspectorSectionCluster ariaLabel="Selection colours">
+        <InspectorDrawerSection title="Selection colours">
+          <div className="flex flex-col gap-1.5 px-4 pb-3">
+            {selectionColorsList.map(({ hex, key }) => (
+              <div key={`${key}-${hex}`} className="flex min-h-[26px] items-center gap-2">
+                <span
+                  className="h-[14px] w-[14px] shrink-0 rounded-[2px] border border-[var(--inspector-control-border)]"
+                  style={{ backgroundColor: hex }}
+                />
+                <span className="flex-1 truncate font-mono text-[11px] uppercase tabular-nums text-[var(--text-primary)]">
+                  {hex.slice(1)}
+                </span>
+                <span className="font-mono text-[11px] tabular-nums text-[var(--text-muted)]">100%</span>
+              </div>
+            ))}
+            {selectionColorsList.length === 0 && (
+              <span className="text-[11px] text-[var(--text-muted)]">No solid colours in selection</span>
+            )}
+          </div>
+        </InspectorDrawerSection>
+      </InspectorSectionCluster>
       </div>
     </div>
   );

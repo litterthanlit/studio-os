@@ -31,6 +31,7 @@ export type InspectorUnitOption<T extends string = string> = {
   label: string;
   /** Text shown in the field when selected; defaults to `label`, "" shows only the chevron. */
   display?: string;
+  disabled?: boolean;
 };
 
 export type InspectorUnitMenu<T extends string = string> = {
@@ -38,6 +39,8 @@ export type InspectorUnitMenu<T extends string = string> = {
   options: ReadonlyArray<InspectorUnitOption<T>>;
   onChange: (value: T) => void;
   ariaLabel: string;
+  /** Disables the menu and says why (tooltip). */
+  disabledReason?: string;
 };
 
 type ShellProps = {
@@ -109,23 +112,31 @@ function Leading({
   );
 }
 
-function UnitMenu({ menu, disabled }: { menu: InspectorUnitMenu; disabled?: boolean }) {
+/** A unit or kind menu at the end of a field: the shown text, a chevron and a hidden native select. */
+export function UnitMenu({ menu, disabled }: { menu: InspectorUnitMenu; disabled?: boolean }) {
   const current = menu.options.find((o) => o.value === menu.value);
   const shown = current ? current.display ?? current.label : menu.value;
+  const off = disabled || Boolean(menu.disabledReason);
   return (
-    <span className="relative -ml-1 flex h-full shrink-0 items-center gap-px text-[11px] text-[var(--text-muted)] hover:text-[var(--text-primary)]">
+    <span
+      title={menu.disabledReason}
+      className={cn(
+        "relative -ml-1 flex h-full shrink-0 items-center gap-px text-[11px] text-[var(--text-muted)] hover:text-[var(--text-primary)]",
+        menu.disabledReason && "opacity-50"
+      )}
+    >
       {shown && <span aria-hidden>{shown}</span>}
       <IconChevronDown size={11} className="-mr-0.5" />
       <select
         data-unit-menu
         aria-label={menu.ariaLabel}
         value={menu.value}
-        disabled={disabled}
+        disabled={off}
         onChange={(e) => menu.onChange(e.target.value)}
         className="absolute inset-0 h-full w-full cursor-pointer appearance-none opacity-0 disabled:cursor-not-allowed"
       >
         {menu.options.map((o) => (
-          <option key={o.value} value={o.value}>
+          <option key={o.value} value={o.value} disabled={o.disabled}>
             {o.label}
           </option>
         ))}
@@ -409,6 +420,8 @@ export function InspectorIconSegmented<T extends string = string>({
 export function InspectorIconButton({
   label,
   pressed,
+  expanded,
+  controls,
   onClick,
   disabled,
   disabledReason,
@@ -417,6 +430,9 @@ export function InspectorIconButton({
 }: {
   label: string;
   pressed?: boolean;
+  /** A disclosure: aria-expanded (and aria-controls) instead of aria-pressed. */
+  expanded?: boolean;
+  controls?: string;
   onClick: () => void;
   disabled?: boolean;
   /** Tooltip while disabled; defaults to "Controlled by master component". */
@@ -429,7 +445,9 @@ export function InspectorIconButton({
       type="button"
       aria-label={label}
       title={disabled ? disabledReason ?? FORBIDDEN_FIELD_TITLE : label}
-      aria-pressed={pressed}
+      aria-pressed={expanded === undefined ? pressed : undefined}
+      aria-expanded={expanded}
+      aria-controls={controls}
       disabled={disabled}
       onClick={(e) => {
         e.preventDefault();

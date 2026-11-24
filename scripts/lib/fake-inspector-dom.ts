@@ -4,7 +4,8 @@
  * props a browser event would reach. Importing this module installs `window`, `document`,
  * `HTMLElement` and `ResizeObserver` on globalThis, so import it before React.
  *
- * Used by scripts/inspector-rows-proof.ts and scripts/inspector-layout-proof.ts.
+ * Used by scripts/inspector-rows-proof.ts, scripts/inspector-layout-proof.ts and
+ * scripts/inspector-layers-proof.ts.
  */
 import assert from "node:assert/strict";
 
@@ -162,10 +163,36 @@ class FakeElement extends FakeNode {
   blur() {
     if (this.ownerDocument.activeElement === this) this.ownerDocument.activeElement = null;
   }
-  /** Popovers look for the editor shell to portal into; none here, so they fall back to body. */
-  closest() {
+  /** The fake DOM has no contenteditable; the keyboard scope reads this before its selector. */
+  isContentEditable = false;
+  /** Selector lists of tags, `[attr]`, `[attr="value"]` and `.class` parts, as the canvas keyboard scope uses. */
+  matches(selector: string): boolean {
+    return selector.split(",").some((part) => matchesCompound(this, part.trim()));
+  }
+  /** Popovers look for `.editor-shell` (none here, so they portal to body); the keyboard scope for the inspector root. */
+  closest(selector: string): FakeElement | null {
+    if (this.matches(selector)) return this;
+    for (let n = this.parentNode; n; n = n.parentNode) {
+      if (n instanceof FakeElement && n.matches(selector)) return n;
+    }
     return null;
   }
+}
+
+const COMPOUND = /^([a-z][a-z0-9]*)?((?:\[[^\]]+\]|\.[\w-]+)*)$/i;
+const PART = /\[([\w-]+)(?:="([^"]*)")?\]|\.([\w-]+)/g;
+function matchesCompound(el: FakeElement, compound: string): boolean {
+  const m = COMPOUND.exec(compound);
+  if (!m) throw new Error(`fake DOM: unsupported selector "${compound}"`);
+  if (m[1] && el.tagName !== m[1].toUpperCase()) return false;
+  for (const [, attr, value, cls] of m[2].matchAll(PART)) {
+    if (cls !== undefined) {
+      if (!el.className.split(/\s+/).includes(cls)) return false;
+    } else if (value === undefined ? !el.hasAttribute(attr) : el.getAttribute(attr) !== value) {
+      return false;
+    }
+  }
+  return true;
 }
 
 /**

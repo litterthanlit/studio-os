@@ -145,7 +145,7 @@ The Layout section (`app/canvas-v1/components/inspector/LayoutSection.tsx`) has 
 - stretch (and an unset `alignItems`, which renders as stretch) lights the whole cross-axis line, and a cell then sets only `justifyContent`; only the Stretch toggle replaces it; baseline lights no cell and is named under the grid; values outside the model's list (an AI's `space-around`) light nothing on that axis, are named, and are never rewritten by reading them;
 - grid containers: the model has no `justifyItems`, and `justifyContent` moves tracks rather than items, so a cell sets only `alignItems` from its row and the whole row lights; a `justifyContent` left on a grid is named under the grid with a clear button;
 - writes drop keys whose value would not change (so a breakpoint gains no overrides for untouched fields), and a multi-selection maps the clicked cell per node (clearing track alignment touches only its grid nodes);
-- the section root stops Tab, Escape, Backspace, Delete, Enter and Space from reaching the canvas keyboard handler, without preventing their default;
+- Tab, Escape, Backspace, Delete, Enter and Space on its controls never reach the canvas: the section stops nothing itself (only the grid's arrows and the templates popover's Escape); the global canvas keyboard scope turns them away because focus is inside the inspector root, and their default is kept;
 - `gap` is a number or `"row column"`; equal values write one number, and 0 stays 0.
 
 ```bash
@@ -154,6 +154,47 @@ npm run proof:inspector-layout  # the real inspector on the real reducer: mode r
 ```
 
 Live check: select a stack section, click cells in both directions, toggle Space between, Stretch and Wrap, and link padding; select a grid section and open Templates (Escape closes it and returns focus). On a mobile artboard, a cell click shows the accent reset dot on the grid. Check light and dark.
+
+## Inspector layers
+
+Fill, Text fill and Border are layer rows (`app/canvas-v1/components/inspector/InspectorLayerRow.tsx`): a swatch that opens the colour picker, the Solid/Gradient menu right after it (fill only), the hex, the opacity and a minus. The DesignNode style holds one colour string per slot (`background`, `foreground`, `borderColor`) and no per-slot visibility flag, so (`layer-paint.ts`):
+
+- opacity is the colour's alpha: `#RRGGBB` at 100%, `rgba(r, g, b, a)` below; a typed hex keeps each selected node's own alpha, and opacity applies per node;
+- the hex writes live only at six digits; three digits expand on commit; Escape puts back the value from before focus inside the same edit burst, and the burst's entry, now a no-op, is dropped (`DROP_NOOP_HISTORY`), so Escape leaves no undo step;
+- the section header `+` adds the slot's one value (fill `#FFFFFF`, border `#E5E5E0` at 1px, text fill the nearest ancestor's colour or `#1A1A1A`) and is gone while a value exists; an empty section is a single header row; `"transparent"`, `"none"` and `""` read as empty;
+- the rows have no eye (no visibility flag in the model); remove and opacity cover it. Shadow and Effects keep their eye, which writes the effect's own `enabled`;
+- remove on desktop deletes the keys. On a breakpoint or an instance child an override of `undefined` is dropped by every JSON save, so no inspector write stores one: over a base value it stores an explicit neutral (`""` for colours and the font, `0` for border width and radius, `1` for opacity, see `OVERRIDE_NEUTRAL`), and where the base has none it drops the override key; any other field drops the key so the base shows. Every Remove, Escape revert and header-dot reset is one undo step (`RESET_NODE_STYLE_OVERRIDE` takes `skipHistory`; instance children go through `SET_INSTANCE_OVERRIDE_KEYS`). Clearing grid columns or rows stores `""`. A gradient or clip mask from the base has no storable "none": in an override, Remove/Solid and "No clip mask" are disabled and say why. A write that changes nothing (an empty value over an unset base) pushes no undo step. Canvas-level frame and text items on mobile take the same path (`RESET_NODE_STYLE_OVERRIDE` handles them through `updateItemTree`). The TSX export clears a removed colour on mobile with `max-[375px]:bg-transparent`, `text-inherit` or `border-transparent`, as the HTML export does with `revert`. A font cleared on mobile (`fontFamily: ""` over a desktop font) emits `[@media(max-width:375px)]:[font-family:inherit]!`: the media query includes the 375px boundary like the HTML export's, and `!important` beats the desktop font, which TSX writes as an inline style. A gradient has no storable "none": where it comes from desktop (or the master), Remove and Solid are disabled and say why. The empty header shows the override dot, which brings the base value back;
+- the gradient editor and the frame image fill (URL, size, position, scrim) sit under the fill row; border width sits behind the border row's disclosure (`aria-expanded`), and 0 is a width (the model has no border style; borders render solid).
+
+Shadow and Effects are one header row with a `+` until used, then list their entries (type, eye, reorder within the section, remove; X, Y, blur, spread and colour, or the blur radius). Text nodes lead with Typography and show padding in a Padding section instead of Layout. Overflow and the clip mask sit under Appearance; Selection colours is last. Overflow, object fit and the scrim, which an instance may not override, are disabled inside one. On a breakpoint, Layout, Appearance, Typography, the rows and the effects read the style as it renders there and write the override (Position and Size still read the base). Multi-select style writes push one history entry (the batch action no longer pushes a second).
+
+The proof mounts the real `DesignNodeInspector` on the real reducer and checks:
+
+- hex and opacity on each row write the colour string, with history pushed before the change;
+- remove clears the slot (fill also clears the gradient, border also its width) and the section collapses to its `+`; `+` writes the default and disappears;
+- no eye on the rows, and the Solid/Gradient menu sits right after the swatch;
+- on a mobile artboard hex, opacity, `+` and remove write `responsiveOverrides.mobile` only; after a JSON save and load the resolved mobile render, the resolved instance child and the desktop node still have no fill or border where it was removed; an empty base drops the key; a desktop gradient cannot be removed on mobile; the empty header's dot resets;
+- on mobile, opacity, corner radius, blend, font size, line height, letter spacing and text align show the breakpoint's values;
+- multi-select: Mixed placeholder, per-node alpha, per-node opacity, one history entry per edit, the mixed-effects note once;
+- hex typing at six digits, three on commit, Escape revert; border width 0; the disclosure's ARIA; a CSS-named scrim colour shows as written;
+- one undo step each for a mobile + Border → Remove, a type → Escape (also across an expired burst) and the mobile and instance-child header dots; a reset with nothing to reset pushes nothing; per-corner radius mode follows undo and external writes;
+- on mobile, font Default, opacity 100%, radius 0, an empty border width and an empty font size survive a JSON save, and no override holds `undefined`;
+- after a mobile Remove, the canvas render, the HTML export and the TSX export agree, including the TSX mobile font reset;
+- a mixed fill selection (gradient and solid) shows "Mixed" and converts in either order, keeping existing gradients; Escape restores shadow, scrim and divider colour edits;
+- on mobile, clearing grid columns stores `""` (kept by the tree validator), "No clip mask" over a desktop mask is disabled, and writes that change nothing push nothing; a non-empty effects list drops legacy blur/shadow;
+- a canvas-level frame item on mobile: opacity 50 → 100 and + Border → Remove render right after a save, one undo step each;
+- mobile `transform {}`, `effects []` and blend `"normal"` render neutral after a save; an instance child's opacity 100% over the master's stores 1;
+- desktop parity: opacity, Remove Fill, layout mode, font size and a multi-select edit dispatch `PUSH_HISTORY` then the same style action as before;
+- instance-forbidden fields (overflow, object fit, scrim) are disabled with the master title, the rows stay enabled, and an instance child's edit lands in its override map;
+- a text node shows Typography first, no Layout, a Padding section; a frame shows Position, Size, Layout, Appearance, Fill, Border; Selection colours is last;
+- Shadow and Effects add, edit, switch type (all four effect types), hide, reorder and collapse again;
+- every field the old Styles, Effects and Layer blocks had is reachable (the proof lists them; selects must offer the option it picks).
+
+```bash
+npm run proof:inspector-layers
+```
+
+Live check: select a section, then a text node, in light and dark. Add a fill, change its opacity, remove it; add a border and open its width; add a shadow and a blur. On a mobile artboard, remove a fill, reload: it stays removed, and the Fill header's accent dot brings the desktop fill back. A text node on mobile shows its mobile font size and alignment.
 
 ## Canvas interaction fixes
 

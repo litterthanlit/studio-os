@@ -1,12 +1,13 @@
 /**
  * Proof gate: a frame's cover image removed or replaced on mobile (`responsiveOverrides.mobile.coverImage`)
  * exports as the canvas draws it. The cover is an <img>, not CSS, so the exports carry the mobile
- * cover through markup: a mobile `display: none` rule (HTML) or `max-[375px]:hidden` (TSX) when it
+ * cover through markup: a mobile `display: none` rule (HTML) or `[@media(max-width:375px)]:hidden` (TSX) when it
  * is removed, and a `<picture>` with a mobile `<source>` when it is replaced.
  *
  * Run: npm run proof:mobile-cover-export
  */
 import assert from "node:assert/strict";
+import { compile } from "tailwindcss";
 import ts from "typescript";
 import type { DesignNode, DesignNodeStyle } from "../lib/canvas/design-node";
 import { designNodeToHTML } from "../lib/canvas/design-node-to-html";
@@ -124,9 +125,9 @@ for (const [label, override] of [
 
   const code = tsx(tree);
   const tsxImg = tagWith(code, tsxAttr("src", DESKTOP_SRC));
-  assert.ok(classOf(tsxImg).split(" ").includes("max-[375px]:hidden"), `${label}: TSX cover img hides at mobile\n${code}`);
+  assert.ok(classOf(tsxImg).split(" ").includes("[@media(max-width:375px)]:hidden"), `${label}: TSX cover img hides at mobile\n${code}`);
   const tsxScrim = tagWith(code, SCRIM_MARK);
-  assert.ok(classOf(tsxScrim).split(" ").includes("max-[375px]:hidden"), `${label}: TSX scrim hides at mobile\n${code}`);
+  assert.ok(classOf(tsxScrim).split(" ").includes("[@media(max-width:375px)]:hidden"), `${label}: TSX scrim hides at mobile\n${code}`);
 }
 
 // ── Replaced on mobile ───────────────────────────────────────────────────────────────────────────
@@ -176,9 +177,9 @@ for (const [label, override] of [
 
   const code = tsx(tree);
   const tsxImg = classOf(tagWith(code, tsxAttr("src", MOBILE_SRC))).split(" ");
-  assert.ok(tsxImg.includes("hidden") && tsxImg.includes("max-[375px]:block"), `${label}: TSX cover is hidden on desktop and shown at mobile\n${code}`);
+  assert.ok(tsxImg.includes("hidden") && tsxImg.includes("[@media(max-width:375px)]:block"), `${label}: TSX cover is hidden on desktop and shown at mobile\n${code}`);
   const tsxScrim = classOf(tagWith(code, SCRIM_MARK)).split(" ");
-  assert.ok(tsxScrim.includes("hidden") && tsxScrim.includes("max-[375px]:block"), `${label}: TSX scrim is hidden on desktop and shown at mobile\n${code}`);
+  assert.ok(tsxScrim.includes("hidden") && tsxScrim.includes("[@media(max-width:375px)]:block"), `${label}: TSX scrim is hidden on desktop and shown at mobile\n${code}`);
   // No wrapper for a mobile-only cover: it would break the frame's desktop flex gap. The
   // children are positioned and come after the cover, so they still paint above it.
   assert.ok(!code.includes("relative z-[1]"), `${label}: TSX has no cover wrapper\n${code}`);
@@ -205,7 +206,7 @@ for (const [label, override] of [
 
   const code = tsx(tree);
   assert.ok(!classOf(tagWith(code, tsxAttr("src", DESKTOP_SRC))).includes("hidden"), `${label}: TSX cover still shows at mobile`);
-  assert.ok(classOf(tagWith(code, SCRIM_MARK)).split(" ").includes("max-[375px]:hidden"), `${label}: TSX scrim hides at mobile\n${code}`);
+  assert.ok(classOf(tagWith(code, SCRIM_MARK)).split(" ").includes("[@media(max-width:375px)]:hidden"), `${label}: TSX scrim hides at mobile\n${code}`);
 }
 
 // ── Mobile cover size and position ──────────────────────────────────────────────────────────────
@@ -214,21 +215,23 @@ for (const [label, override] of [
   const label = "mobile fit and position";
   const tree = heroFrame(
     { coverImage: DESKTOP_SRC, coverSize: "cover", coverPosition: "top" },
-    { coverSize: "contain", coverPosition: "bottom" },
+    { coverSize: "contain", coverPosition: "calc(50% + 12px) center" },
   );
   const out = html(tree);
   const imgClass = classOf(tagWith(out, `src="${DESKTOP_SRC}"`));
   assert.ok(
-    new RegExp(`\\.${imgClass} \\{[^}]*object-fit: contain !important[^}]*object-position: bottom !important`).test(mobileBlock(out)),
+    new RegExp(`\\.${imgClass} \\{[^}]*object-fit: contain !important[^}]*object-position: calc\\(50% \\+ 12px\\) center !important`).test(mobileBlock(out)),
     `${label}: HTML cover takes the mobile fit and position\n${out}`,
   );
 
   const code = tsx(tree);
   const img = tagWith(code, tsxAttr("src", DESKTOP_SRC));
   const classes = classOf(img).split(" ");
-  for (const name of ["object-cover", "max-[375px]:object-contain", "object-[top]", "max-[375px]:object-[bottom]"]) {
+  for (const name of ["object-cover", "[@media(max-width:375px)]:object-contain", "[object-position:var(--cover-desktop-position)]", "[@media(max-width:375px)]:[object-position:var(--cover-mobile-position)]"]) {
     assert.ok(classes.includes(name), `${label}: TSX cover has ${name}\n${code}`);
   }
+  assert.ok(img.includes('"--cover-desktop-position":"top"') && img.includes('"--cover-mobile-position":"calc(50% + 12px) center"'));
+  assert.deepEqual(tsxDiagnostics(code), []);
   // Inline style beats a class, so the overridden values must not stay inline.
   assert.ok(!/objectFit|objectPosition/.test(img), `${label}: TSX fit and position are not inline\n${img}`);
 }
@@ -283,4 +286,18 @@ for (const coverImage of ["javascript:alert(1)", "   "]) {
   assert.equal(mobileBlock(html(plain)), "", `${label}: no mobile rules`);
 }
 
-console.log("mobile-cover-export proof: removed, replaced, mobile-only, scrim-only, fit/position, escaped, unsafe and unchanged covers export as the canvas draws them");
+async function checkCoverMedia() {
+  const compiler = await compile("@tailwind utilities;");
+  const code = tsx(heroFrame({}, { coverImage: MOBILE_SRC, coverPosition: "calc(50% + 12px) center" }));
+  const classes = classOf(tagWith(code, tsxAttr("src", MOBILE_SRC))).split(" ");
+  const css = compiler.build(classes);
+  assert.match(css, /@media \(max-width:\s*375px\)\s*\{\s*display: block/);
+  assert.match(css, /@media \(max-width:\s*375px\)\s*\{\s*object-position: var\(--cover-mobile-position\)/);
+}
+
+checkCoverMedia().then(() => {
+  console.log("mobile-cover-export proof passed");
+}).catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});

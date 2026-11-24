@@ -25,6 +25,8 @@ import {
 
 const MOBILE_MAX = BREAKPOINT_WIDTHS.mobile;
 
+const COVER_MOBILE_PREFIX = `[@media(max-width:${MOBILE_MAX}px)]:`;
+
 const SPACING_SCALE: Record<number, string> = {
   0: "0",
   1: "px",
@@ -273,11 +275,11 @@ function styleFromNode(style: DesignNodeStyle, responsivePrefix = ""): {
   return { className, styleAttr };
 }
 
-function serializeJsxStyle(css: CSSProperties): string {
+function serializeJsxStyle(css: CSSProperties, variables?: Record<string, string>): string {
   const entries = Object.entries(css).filter(
     ([, value]) => value !== undefined && value !== null && value !== "",
   );
-  if (entries.length === 0) return "";
+  if (entries.length === 0 && !variables) return "";
 
   const parts = entries.map(([key, value]) => {
     if (typeof value === "number") {
@@ -314,6 +316,8 @@ function serializeJsxStyle(css: CSSProperties): string {
     return `${key}: ${JSON.stringify(String(value))}`;
   });
 
+  // A spread keeps custom CSS properties valid in a typed React style literal.
+  if (variables) parts.push(`...${JSON.stringify(variables)}`);
   return ` style={{ ${parts.join(", ")} }}`;
 }
 
@@ -358,7 +362,7 @@ function coverState(style: DesignNodeStyle): { src: string; scrim: boolean } {
 /** Classes that show an element at only one breakpoint ("" when it shows at both). */
 function breakpointVisibility(desktop: boolean, mobile: boolean): string {
   if (desktop === mobile) return "";
-  return desktop ? `${mobileResponsivePrefix()}hidden` : `hidden ${mobileResponsivePrefix()}block`;
+  return desktop ? `${COVER_MOBILE_PREFIX}hidden` : `hidden ${COVER_MOBILE_PREFIX}block`;
 }
 
 /** A URL for a srcset list, where whitespace would end the URL. */
@@ -375,16 +379,13 @@ function jsxExpressionAttr(value: string): string {
 }
 
 const COVER_FITS = new Set(["cover", "contain"]);
-/** Object positions written as an arbitrary Tailwind value: keywords, lengths and percentages only. */
-const COVER_POSITION = /^[A-Za-z0-9%.\s-]+$/;
-
-/**
- * The cover <img>'s object-fit and object-position as inline style, or, for a value the mobile
- * override changes, as a desktop class plus a `max-[375px]:` class (inline style would beat the
- * class). Values that cannot be written as a class stay inline at their desktop value.
- */
-function coverFitAndPosition(desktop: DesignNodeStyle, mobile: DesignNodeStyle): { classes: string[]; inline: CSSProperties } {
-  const mp = mobileResponsivePrefix();
+/** Keep user-entered CSS positions in React style values, outside Tailwind's class syntax. */
+function coverFitAndPosition(desktop: DesignNodeStyle, mobile: DesignNodeStyle): {
+  classes: string[];
+  inline: CSSProperties;
+  variables?: Record<string, string>;
+} {
+  const mp = COVER_MOBILE_PREFIX;
   const classes: string[] = [];
   const inline: CSSProperties = {};
   const fit = desktop.coverSize || "cover";
@@ -396,11 +397,11 @@ function coverFitAndPosition(desktop: DesignNodeStyle, mobile: DesignNodeStyle):
   }
   const position = desktop.coverPosition || "center";
   const mobilePosition = mobile.coverPosition || "center";
-  if (position !== mobilePosition && COVER_POSITION.test(position) && COVER_POSITION.test(mobilePosition)) {
-    classes.push(`object-[${sanitizeArbitrary(position.trim())}]`, `${mp}object-[${sanitizeArbitrary(mobilePosition.trim())}]`);
-  } else {
-    inline.objectPosition = position;
+  if (position !== mobilePosition) {
+    classes.push("[object-position:var(--cover-desktop-position)]", `${mp}[object-position:var(--cover-mobile-position)]`);
+    return { classes, inline, variables: { "--cover-desktop-position": position, "--cover-mobile-position": mobilePosition } };
   }
+  inline.objectPosition = position;
   return { classes, inline };
 }
 
@@ -445,7 +446,7 @@ function renderNode(
           ...fitAndPosition.inline,
           zIndex: 0,
           pointerEvents: "none",
-        });
+        }, fitAndPosition.variables);
         const coverClasses = [breakpointVisibility(Boolean(desktopCover.src), Boolean(mobileCover.src)), ...fitAndPosition.classes];
         const coverClass = attrs(coverClasses.filter(Boolean).join(" "), "");
         const img = `<img src=${jsxExpressionAttr(desktopCover.src || mobileCover.src)} alt=""${coverClass}${coverStyle} />`;

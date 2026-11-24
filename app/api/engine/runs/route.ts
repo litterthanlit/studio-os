@@ -1,4 +1,5 @@
 import { after, NextRequest, NextResponse } from "next/server";
+import { consumeAgentDailyCaps } from "@/lib/agent/agent-rate-limit";
 import { createEngineDeps } from "@/lib/engine/deps";
 import { continuationFor } from "@/lib/engine/continuation";
 import { startPipelineRun } from "@/lib/engine/pipeline";
@@ -23,6 +24,21 @@ export async function POST(req: NextRequest) {
 
   const parsed = parseEngineInput(guarded.body);
   if (!parsed.ok) return NextResponse.json({ error: parsed.error }, { status: 400 });
+
+  if (guarded.userId) {
+    const daily = await consumeAgentDailyCaps(`user:${guarded.userId}`);
+    if (!daily.allowed) {
+      return NextResponse.json(
+        {
+          error:
+            daily.scope === "user"
+              ? "Daily generation limit reached for this account"
+              : "Studio OS is at its daily generation capacity",
+        },
+        { status: 429, headers: { "Retry-After": String(daily.retryAfterSeconds) } },
+      );
+    }
+  }
 
   const auth = engineAuthFor(guarded.userId, parsed.input.projectId);
   try {

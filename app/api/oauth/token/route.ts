@@ -1,7 +1,7 @@
 import { NextRequest } from "next/server";
 import { api } from "@/convex/_generated/api";
 import { getConvexClient } from "@/lib/convex/server";
-import { originFromRequest } from "@/lib/agent/mcp-tool-registry";
+import { canonicalOriginFromRequest } from "@/lib/security/origin";
 import { clientIp, oauthError, oauthJson, oauthOptions, oauthRateLimit, readFormBody } from "@/lib/oauth/http";
 import { mcpResourceUrl } from "@/lib/oauth/paths";
 import { OAUTH_SCOPE } from "@/lib/oauth/tokens";
@@ -21,6 +21,14 @@ export async function POST(req: NextRequest) {
     return oauthError(400, "unsupported_grant_type");
   }
 
+  const rawScope = form.get("scope");
+  if (rawScope !== null && rawScope.trim() !== "") {
+    const scopes = rawScope.trim().split(/\s+/);
+    if (scopes.some((s) => s !== OAUTH_SCOPE)) {
+      return oauthError(400, "invalid_scope", `Supported scope: ${OAUTH_SCOPE}`);
+    }
+  }
+
   // client_id is public, so the per-client budget is also keyed by IP: a stranger cannot spend a real client's refreshes.
   const ip = clientIp(req);
   const limited =
@@ -28,7 +36,7 @@ export async function POST(req: NextRequest) {
     (await oauthRateLimit("oauth-token", `ip:${ip}|client:${clientId}`, 120));
   if (limited) return limited;
 
-  const expectedResource = mcpResourceUrl(originFromRequest(req));
+  const expectedResource = mcpResourceUrl(canonicalOriginFromRequest(req));
   const resource = form.get("resource") ?? undefined;
   if (resource !== undefined && resource !== expectedResource) {
     return oauthError(400, "invalid_target", `resource must be ${expectedResource}`);

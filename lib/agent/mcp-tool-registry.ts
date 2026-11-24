@@ -2,6 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { AuthInfo } from "@modelcontextprotocol/sdk/server/auth/types.js";
 import { z } from "zod";
 import { authoringSubsetText } from "@/lib/import/authoring-subset";
+import { canonicalOriginFromRequest } from "@/lib/security/origin";
 
 export type McpToolExtra = {
   authInfo?: AuthInfo;
@@ -11,6 +12,10 @@ export type StudioOsMcpContext = {
   apiBase: string;
   headers: Record<string, string>;
   defaultProjectId?: string;
+  dispatch?: (
+    path: string,
+    init: { method: string; headers: Record<string, string>; body?: string },
+  ) => Promise<Response>;
 };
 
 export const STUDIO_OS_MCP_INSTRUCTIONS = [
@@ -43,14 +48,17 @@ async function callStudioApi<T>(
   path: string,
   body: unknown,
 ): Promise<T> {
-  const response = await fetch(`${context.apiBase}${path}`, {
+  const init = {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
       ...context.headers,
     },
     body: JSON.stringify(body),
-  });
+  };
+  const response = context.dispatch
+    ? await context.dispatch(path, init)
+    : await fetch(`${context.apiBase}${path}`, init);
   const data = (await response.json()) as T & { error?: string };
   if (!response.ok) {
     const message = typeof data?.error === "string" ? data.error : `HTTP ${response.status}`;
@@ -906,13 +914,14 @@ export function studioOsMcpContextFromEnv(): StudioOsMcpContext {
 }
 
 export function originFromRequest(req: Request): string {
-  const url = new URL(req.url);
-  const proto = req.headers.get("x-forwarded-proto") ?? url.protocol.replace(":", "");
-  const host = req.headers.get("x-forwarded-host") ?? req.headers.get("host") ?? url.host;
-  return `${proto}://${host}`;
+  return canonicalOriginFromRequest(req);
 }
 
-export function studioOsMcpContextFromAuth(extra: McpToolExtra, fallbackOrigin: string): StudioOsMcpContext {
+export function studioOsMcpContextFromAuth(
+  extra: McpToolExtra,
+  fallbackOrigin: string,
+  dispatch?: StudioOsMcpContext["dispatch"],
+): StudioOsMcpContext {
   const auth = extra.authInfo;
   const extraData = (auth?.extra ?? {}) as {
     apiBase?: string;
@@ -925,5 +934,6 @@ export function studioOsMcpContextFromAuth(extra: McpToolExtra, fallbackOrigin: 
     apiBase: extraData.apiBase || fallbackOrigin,
     headers,
     defaultProjectId: extraData.boundProjectId,
+    ...(dispatch ? { dispatch } : {}),
   };
 }

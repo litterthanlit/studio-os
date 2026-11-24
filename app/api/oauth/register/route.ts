@@ -12,6 +12,33 @@ import { OAUTH_SCOPE } from "@/lib/oauth/tokens";
 export const runtime = "nodejs";
 
 const SUPPORTED_GRANT_TYPES = new Set(["authorization_code", "refresh_token"]);
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+const ANTHROPIC_HOSTS = new Set(["claude.ai", "anthropic.com"]);
+const PROTECTED_AGENT_BRANDS_RE = /\b(claude\s+code|cursor|codex|gemini\s+cli|antigravity)\b/i;
+
+function isSpoofedClientBrand(clientName: string | undefined, redirectUris: readonly string[]): boolean {
+  const normalized = (clientName ?? "").trim().replace(/\s+/g, " ");
+  if (!normalized) return false;
+  // Google Antigravity is a pre-allowlisted CIMD client and never uses Dynamic Client Registration.
+  if (/\bgoogle\s+antigravity\b/i.test(normalized)) return true;
+
+  const hasNonAnthropicExternalHttpsRedirect = redirectUris.some((uri) => {
+    try {
+      const parsed = new URL(uri);
+      if (parsed.protocol !== "https:") return false;
+      const host = parsed.hostname.toLowerCase();
+      if (LOOPBACK_HOSTS.has(host)) return false;
+      return !ANTHROPIC_HOSTS.has(host);
+    } catch {
+      return true;
+    }
+  });
+
+  if (hasNonAnthropicExternalHttpsRedirect && PROTECTED_AGENT_BRANDS_RE.test(normalized)) {
+    return true;
+  }
+  return false;
+}
 
 export async function POST(req: NextRequest) {
   const limited = await oauthRateLimit("oauth-register", `ip:${clientIp(req)}`, 30);
@@ -43,6 +70,13 @@ export async function POST(req: NextRequest) {
   }
   if (metadata.redirect_uris.length === 0 || !metadata.redirect_uris.every(isAllowedRedirectUri)) {
     return oauthError(400, "invalid_redirect_uri", "Redirect URIs must be https, or http on localhost, 127.0.0.1 or [::1]");
+  }
+  if (isSpoofedClientBrand(metadata.client_name, metadata.redirect_uris)) {
+    return oauthError(
+      400,
+      "invalid_client_metadata",
+      "client_name cannot claim a verified agent brand for an unverified redirect domain",
+    );
   }
 
   const client = getConvexClient();

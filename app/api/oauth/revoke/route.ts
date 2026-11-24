@@ -15,6 +15,13 @@ export async function POST(req: NextRequest) {
   if (limited) return limited;
   const form = await readFormBody(req);
   if (!form) return oauthError(400, "invalid_request", "Body must be application/x-www-form-urlencoded, at most 16 KB");
+  const rawClientId = form.get("client_id");
+  if (rawClientId !== null) {
+    const clientId = rawClientId.trim();
+    if (!clientId || clientId.length > 512 || /[\u0000-\u001F\u007F\s]/.test(clientId)) {
+      return oauthError(400, "invalid_request", "client_id must be a valid non-empty string");
+    }
+  }
   const token = form.get("token")?.trim();
   if (!token) return oauthError(400, "invalid_request", "token is required");
   const client = getConvexClient();

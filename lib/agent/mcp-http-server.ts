@@ -7,6 +7,7 @@ import {
   STUDIO_OS_MCP_INSTRUCTIONS,
   studioOsMcpContextFromAuth,
 } from "@/lib/agent/mcp-tool-registry";
+import { createInProcessMcpDispatch } from "@/lib/agent/mcp-inprocess-dispatch";
 
 /**
  * Hosted Streamable HTTP for Cursor / Claude Code / Codex / Gemini CLI / Antigravity.
@@ -39,8 +40,9 @@ export function createStudioOsMcpServer(req: Request): McpServer {
     },
   );
   const fallbackOrigin = originFromRequest(req);
+  const dispatch = createInProcessMcpDispatch(fallbackOrigin, req);
   registerStudioOsMcpTools(server, (extra) =>
-    studioOsMcpContextFromAuth(extra, fallbackOrigin),
+    studioOsMcpContextFromAuth(extra, fallbackOrigin, dispatch),
   );
   return server;
 }

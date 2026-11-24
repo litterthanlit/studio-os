@@ -30,6 +30,12 @@ import { compileLayeredTaste, type LayeredTaste, type LearnedRule } from "@/lib/
 export const runtime = "nodejs";
 export const maxDuration = 120;
 
+/**
+ * At most one critique render in flight per caller on this server instance.
+ * Callers without a rate-limit subject share the "anonymous" slot.
+ */
+const inFlight = new Map<string, boolean>();
+
 class DailyCritiqueLimitError extends Error {
   constructor(scope: "user" | "global", readonly retryAfterSeconds: number) {
     super(scope === "user"
@@ -198,6 +204,14 @@ export async function POST(req: NextRequest) {
   }
 
   const dailySubject = agentRateLimitSubject(preAuth);
+  const slot = dailySubject ?? "anonymous";
+  if (inFlight.get(slot)) {
+    return NextResponse.json(
+      { error: "A design critique is already running for this caller; wait for it to finish" },
+      { status: 429 },
+    );
+  }
+  inFlight.set(slot, true);
 
   const requestedItemId =
     (typeof artboardId === "string" && artboardId.trim()) ||
@@ -333,5 +347,7 @@ export async function POST(req: NextRequest) {
     }
     const message = error instanceof Error ? error.message : "Critique failed";
     return NextResponse.json({ error: message }, { status: 502 });
+  } finally {
+    inFlight.delete(slot);
   }
 }

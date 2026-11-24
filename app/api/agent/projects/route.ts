@@ -47,8 +47,14 @@ export async function POST(req: NextRequest) {
 
   try {
     const projects = await agentListProjects(agentConvexAuthFromResult(auth));
+    const visibleProjects = auth.boundProjectId
+      ? projects.filter(
+          (project: AgentProject) =>
+            String(project._id ?? (project as { id?: string }).id) === auth.boundProjectId,
+        )
+      : projects;
     return NextResponse.json({
-      projects: projects.map((project: AgentProject) => ({
+      projects: visibleProjects.map((project: AgentProject) => ({
         id: project._id,
         name: project.name,
         slug: project.slug,

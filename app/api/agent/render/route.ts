@@ -29,6 +29,12 @@ const MIN_MAX_OUTPUT_HEIGHT = 200;
 const MAX_SOURCE_HEIGHT = 6000;
 const NODE_CONTEXT_PAD = 16;
 
+/**
+ * At most one render in flight per caller on this server instance.
+ * Callers without a rate-limit subject share the "anonymous" slot.
+ */
+const inFlight = new Map<string, boolean>();
+
 function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
 }
@@ -225,6 +231,15 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  const slot = agentRateLimitSubject(preAuth) ?? "anonymous";
+  if (inFlight.get(slot)) {
+    return NextResponse.json(
+      { error: "A render is already running for this caller; wait for it to finish" },
+      { status: 429 },
+    );
+  }
+  inFlight.set(slot, true);
+
   const requestedItemId =
     (typeof artboardId === "string" && artboardId.trim()) ||
     (typeof itemId === "string" && itemId.trim()) ||
@@ -316,5 +331,7 @@ export async function POST(req: NextRequest) {
       );
     }
     return NextResponse.json({ error: "Render failed" }, { status: 502 });
+  } finally {
+    inFlight.delete(slot);
   }
 }

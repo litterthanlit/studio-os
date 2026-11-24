@@ -6,8 +6,9 @@ export type ConsentProject = { _id: string; name: string };
 
 export const ALL_PROJECTS = "";
 
-/** Allow is the focused default button, so a keypress already in flight must not approve. */
+/** Guard Allow against accidental keypresses right after mount or tab focus. */
 const ALLOW_ARMING_MS = 500;
+const LOOPBACK_HOST_RE = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i;
 
 export function ConsentShell({ children }: { children: React.ReactNode }) {
   return (
@@ -17,7 +18,7 @@ export function ConsentShell({ children }: { children: React.ReactNode }) {
   );
 }
 
-export function ConsentMessage({ title, body }: { title: string; body: string }) {
+export function ConsentMessage({ title, body }: { children?: never; title: string; body: string }) {
   return (
     <ConsentShell>
       <p className="mono-kicker">Connect an agent</p>
@@ -30,6 +31,7 @@ export function ConsentMessage({ title, body }: { title: string; body: string })
 export function ConsentCard({
   clientName,
   redirectHost,
+  verified,
   accountLabel,
   projects,
   projectId,
@@ -41,6 +43,7 @@ export function ConsentCard({
 }: {
   clientName: string;
   redirectHost: string;
+  verified?: boolean;
   accountLabel?: string;
   projects: ConsentProject[];
   projectId: string;
@@ -69,6 +72,7 @@ export function ConsentCard({
   }, [busy, onDeny]);
 
   const selected = projects.find((project) => project._id === projectId);
+  const showUnverifiedWarning = !verified && Boolean(redirectHost) && !LOOPBACK_HOST_RE.test(redirectHost);
 
   return (
     <ConsentShell>
@@ -85,6 +89,11 @@ export function ConsentCard({
         <p className="mt-1.5 break-all text-[12px] text-text-secondary">
           Returns to <span className="font-mono">{redirectHost}</span>
         </p>
+        {showUnverifiedWarning && (
+          <p className="mt-2 rounded-[4px] border border-border bg-bg-primary px-2.5 py-2 text-[12px] leading-relaxed text-text-primary">
+            Unverified external app — double-check the return domain before allowing
+          </p>
+        )}
 
         <label htmlFor="oauth-project" className="mt-5 block text-[12px] font-medium text-text-secondary">
           Project
@@ -123,7 +132,6 @@ export function ConsentCard({
           </button>
           <button
             type="submit"
-            autoFocus
             disabled={busy}
             className="h-9 flex-1 cursor-pointer rounded-[4px] bg-button-primary-bg text-[13px] font-medium text-button-primary-text transition-colors hover:bg-accent-hover disabled:opacity-50"
           >

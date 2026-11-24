@@ -58,12 +58,19 @@ export async function readCappedBody(req: Request): Promise<string | null> {
 }
 
 export async function readFormBody(req: Request): Promise<URLSearchParams | null> {
+  const contentType = req.headers.get("content-type")?.toLowerCase() ?? "";
+  if (!contentType.startsWith("application/x-www-form-urlencoded")) return null;
   const raw = await readCappedBody(req);
   return raw === null ? null : new URLSearchParams(raw);
 }
 
 export function clientIp(req: NextRequest | Request): string {
-  return req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || req.headers.get("x-real-ip") || "local";
+  return (
+    req.headers.get("x-vercel-forwarded-for")?.split(",")[0]?.trim() ||
+    req.headers.get("x-real-ip")?.trim() ||
+    req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
+    "local"
+  );
 }
 
 export async function oauthRateLimit(route: string, subjectKey: string, limit: number): Promise<Response | null> {

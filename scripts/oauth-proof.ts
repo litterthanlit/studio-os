@@ -117,7 +117,7 @@ async function metadataCases() {
   assert.equal(server.issuer, ORIGIN);
   assert.deepEqual(server.code_challenge_methods_supported, ["S256"]);
   assert.deepEqual(server.token_endpoint_auth_methods_supported, ["none"]);
-  assert.equal(server.client_id_metadata_document_supported, true);
+  assert.equal(server.client_id_metadata_document_supported, false);
   assert.deepEqual(buildProtectedResourceMetadata(ORIGIN).authorization_servers, [server.issuer]);
 
   const endpoints = [

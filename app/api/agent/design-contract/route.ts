@@ -48,16 +48,26 @@ export async function POST(req: NextRequest) {
     format = "both",
   } = guarded.body;
 
-  if (!projectId || !projectName || !canvasState) {
+  const design = await resolveDesignStateForOptionalProject(
+    req,
+    projectId,
+    { tasteProfile, designTokens },
+    auth,
+  );
+  if (!design.ok) {
+    return NextResponse.json({ error: design.error }, { status: design.status });
+  }
+  const resolvedProjectId = design.projectId ?? "";
+
+  if (!resolvedProjectId || !projectName || !canvasState) {
     return NextResponse.json(
       { error: "projectId, projectName, and canvasState are required" },
       { status: 400 },
     );
   }
 
-  const design = await resolveDesignStateForOptionalProject(req, projectId, { tasteProfile, designTokens });
   const contract = buildDesignContract({
-    projectId,
+    projectId: resolvedProjectId,
     projectName,
     state: canvasState,
     tasteProfile: design.tasteProfile,

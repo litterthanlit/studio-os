@@ -216,7 +216,12 @@ export async function prepareAgentReferences(args: {
     try {
       const fetched = await fetchImage(ref.imageUrl);
       // Normalize EXIF orientation before resizing or cropping normalized region boxes.
-      const oriented = await sharp(fetched.body).rotate().toBuffer({ resolveWithObject: true });
+      const oriented = await sharp(fetched.body, {
+        limitInputPixels: 36_000_000,
+        sequentialRead: true,
+      })
+        .rotate()
+        .toBuffer({ resolveWithObject: true });
       const baseWidth = oriented.info.width ?? 0;
       const baseHeight = oriented.info.height ?? 0;
       if (baseWidth < 1 || baseHeight < 1) {

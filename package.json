@@ -81,6 +81,7 @@
     "proof:canvas-memo": "npx tsx scripts/canvas-memo-proof.ts",
     "proof:editor-icons": "npx tsx scripts/editor-icons-proof.ts",
     "proof:responsive-export": "npx tsx scripts/responsive-export-proof.ts",
+    "proof:mobile-cover-export": "npx tsx scripts/mobile-cover-export-proof.ts",
     "proof:flex-grow": "npx tsx scripts/flex-grow-proof.ts",
     "proof:verify-checks": "npx tsx scripts/verify-checks-proof.ts",
     "proof:judge-contract": "npx tsx scripts/judge-contract-proof.ts",

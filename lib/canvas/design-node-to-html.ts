@@ -208,6 +208,22 @@ function linkReset(node: DesignNode): CSSProperties {
   };
 }
 
+/**
+ * A frame's cover image and scrim as one breakpoint draws them (the canvas logic in
+ * ComposeDocumentViewV6). `node` is the frame resolved for that breakpoint, so a mobile override
+ * of "" (or undefined) removes the cover there.
+ */
+function coverState(node: DesignNode): { src: string; scrim: boolean } {
+  const src = safeImageSrc(node.style.coverImage);
+  const scrim = Boolean(src) && (node.style.scrimEnabled !== undefined ? node.style.scrimEnabled : isLightColor(node.style.foreground));
+  return { src, scrim };
+}
+
+/** A URL for a srcset list, where whitespace would end the URL. */
+function srcsetUrl(src: string): string {
+  return src.replace(/\s/g, (ch) => encodeURIComponent(ch));
+}
+
 // ── Tree-to-HTML walk ──────────────────────────────────────────────────────
 
 type RenderContext = {
@@ -275,20 +291,17 @@ function renderNode(
   switch (node.type) {
     case "frame": {
       const tag = isExportRoot ? "section" : "div";
-      const coverSrc = safeImageSrc(node.style.coverImage);
-      const hasCover = Boolean(coverSrc);
-      const needsScrim = hasCover && (
-        node.style.scrimEnabled !== undefined
-          ? node.style.scrimEnabled
-          : isLightColor(node.style.foreground)
-      );
+      const desktopCover = coverState(node);
+      const mobileCover = coverState(mobile);
 
       const lines: string[] = [];
       lines.push(`${pad}<${tag}${own(css, mobileCss)}>`);
 
-      // Cover image — uses explicit top/left/right/bottom (no inset shorthand)
-      if (hasCover) {
-        const coverStyle = (source: DesignNode): CSSProperties => ({
+      // Cover image — uses explicit top/left/right/bottom (no inset shorthand). A cover that only one
+      // breakpoint has is hidden at the other; one swapped on mobile goes in a <picture>, so the
+      // browser downloads only the image it shows.
+      if (desktopCover.src || mobileCover.src) {
+        const coverStyle = (source: DesignNode, shown: boolean): CSSProperties => ({
           position: "absolute",
           top: 0,
           left: 0,
@@ -300,13 +313,23 @@ function renderNode(
           objectPosition: source.style.coverPosition || "center",
           zIndex: 0,
           pointerEvents: "none",
+          ...(shown ? {} : { display: "none" }),
         });
-        lines.push(`${indent(depth + 1)}<img src="${escapeHtml(coverSrc)}" alt=""${plain(coverStyle(node), coverStyle(mobile))} />`);
+        const imgAttrs = plain(coverStyle(node, Boolean(desktopCover.src)), coverStyle(mobile, Boolean(mobileCover.src)));
+        const img = `<img src="${escapeHtml(desktopCover.src || mobileCover.src)}" alt=""${imgAttrs} />`;
+        if (desktopCover.src && mobileCover.src && mobileCover.src !== desktopCover.src) {
+          // display: contents keeps the <picture> out of the frame's layout: the <img> is still
+          // placed against the frame, and no flex or grid item is added.
+          const source = `<source media="(max-width: ${BREAKPOINT_WIDTHS.mobile}px)" srcset="${escapeHtml(srcsetUrl(mobileCover.src))}" />`;
+          lines.push(`${indent(depth + 1)}<picture style="display: contents">${source}${img}</picture>`);
+        } else {
+          lines.push(`${indent(depth + 1)}${img}`);
+        }
       }
 
       // Scrim
-      if (needsScrim) {
-        const scrimStyle = serializeInlineStyle({
+      if (desktopCover.scrim || mobileCover.scrim) {
+        const scrimStyle = (shown: boolean): CSSProperties => ({
           position: "absolute",
           top: 0,
           left: 0,
@@ -315,8 +338,9 @@ function renderNode(
           background: "linear-gradient(to bottom, rgba(0,0,0,0.1) 0%, rgba(0,0,0,0.45) 100%)",
           zIndex: 0,
           pointerEvents: "none",
+          ...(shown ? {} : { display: "none" }),
         });
-        lines.push(`${indent(depth + 1)}<div style="${escapeHtml(scrimStyle)}"></div>`);
+        lines.push(`${indent(depth + 1)}<div${plain(scrimStyle(desktopCover.scrim), scrimStyle(mobileCover.scrim))}></div>`);
       }
 
       // Every child sits in its own block wrapper, as on the canvas (ComposeDocumentViewV6):
@@ -327,8 +351,8 @@ function renderNode(
       for (let i = 0; i < children.length; i++) {
         const child = children[i]!;
         const mobileChild = mobile.children?.[i] ?? child;
-        const desktopWrapper = childWrapperStyle(node, child, hasCover);
-        const mobileWrapper = childWrapperStyle(mobile, mobileChild, hasCover);
+        const desktopWrapper = childWrapperStyle(node, child, Boolean(desktopCover.src));
+        const mobileWrapper = childWrapperStyle(mobile, mobileChild, Boolean(mobileCover.src));
         lines.push(`${indent(depth + 1)}<div${plain(desktopWrapper, mobileWrapper)}>`);
         lines.push(renderNode(child, mobileChild, depth + 2, false, ctx));
         lines.push(`${indent(depth + 1)}</div>`);

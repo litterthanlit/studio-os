@@ -340,6 +340,28 @@ function responsiveClassesForNode(node: DesignNode): string[] {
   return cssToTailwindAndInline(css, mobileResponsivePrefix()).classes;
 }
 
+/**
+ * A frame's cover image and scrim for one breakpoint's style (the canvas logic in
+ * ComposeDocumentViewV6). A mobile override of "" (or undefined) removes the cover there.
+ */
+function coverState(style: DesignNodeStyle): { src: string; scrim: boolean } {
+  const src = style.coverImage || "";
+  const scrim =
+    Boolean(src) && (style.scrimEnabled !== undefined ? style.scrimEnabled : isLightColor(style.foreground));
+  return { src, scrim };
+}
+
+/** Classes that show an element at only one breakpoint ("" when it shows at both). */
+function breakpointVisibility(desktop: boolean, mobile: boolean): string {
+  if (desktop === mobile) return "";
+  return desktop ? `${mobileResponsivePrefix()}hidden` : `hidden ${mobileResponsivePrefix()}block`;
+}
+
+/** A URL for a srcset list, where whitespace would end the URL. */
+function srcsetUrl(src: string): string {
+  return src.replace(/\s/g, (ch) => encodeURIComponent(ch));
+}
+
 function renderNode(
   node: DesignNode,
   depth: number,
@@ -355,17 +377,16 @@ function renderNode(
   switch (node.type) {
     case "frame": {
       const tag = isExportRoot ? "section" : "div";
-      const hasCover = Boolean(node.style.coverImage);
-      const needsScrim =
-        hasCover &&
-        (node.style.scrimEnabled !== undefined
-          ? node.style.scrimEnabled
-          : isLightColor(node.style.foreground));
+      const desktopCover = coverState(node.style);
+      const mobileCover = coverState({ ...node.style, ...node.responsiveOverrides?.mobile });
+      const hasCover = Boolean(desktopCover.src);
 
       const lines: string[] = [];
       lines.push(`${pad}<${tag}${idAttr}${attrs(mergedClass, styleAttr)}>`);
 
-      if (hasCover) {
+      // A cover that only one breakpoint has is hidden at the other; one swapped on mobile goes in
+      // a <picture>, so the browser downloads only the image it shows.
+      if (desktopCover.src || mobileCover.src) {
         const coverStyle = serializeJsxStyle({
           position: "absolute",
           top: 0,
@@ -379,12 +400,19 @@ function renderNode(
           zIndex: 0,
           pointerEvents: "none",
         });
-        lines.push(
-          `${indent(depth + 1)}<img src=${escapeJsxString(node.style.coverImage!)} alt=""${coverStyle} />`,
-        );
+        const coverClass = attrs(breakpointVisibility(Boolean(desktopCover.src), Boolean(mobileCover.src)), "");
+        const img = `<img src=${escapeJsxString(desktopCover.src || mobileCover.src)} alt=""${coverClass}${coverStyle} />`;
+        if (desktopCover.src && mobileCover.src && mobileCover.src !== desktopCover.src) {
+          // `contents` keeps the <picture> out of the frame's layout: the <img> is still placed
+          // against the frame, and no flex or grid item is added.
+          const source = `<source media="(max-width: ${MOBILE_MAX}px)" srcSet=${escapeJsxString(srcsetUrl(mobileCover.src))} />`;
+          lines.push(`${indent(depth + 1)}<picture className="contents">${source}${img}</picture>`);
+        } else {
+          lines.push(`${indent(depth + 1)}${img}`);
+        }
       }
 
-      if (needsScrim) {
+      if (desktopCover.scrim || mobileCover.scrim) {
         const scrimStyle = serializeJsxStyle({
           position: "absolute",
           top: 0,
@@ -395,7 +423,8 @@ function renderNode(
           zIndex: 0,
           pointerEvents: "none",
         });
-        lines.push(`${indent(depth + 1)}<div${scrimStyle} />`);
+        const scrimClass = attrs(breakpointVisibility(desktopCover.scrim, mobileCover.scrim), "");
+        lines.push(`${indent(depth + 1)}<div${scrimClass}${scrimStyle} />`);
       }
 
       if (hasCover && node.children?.length) {

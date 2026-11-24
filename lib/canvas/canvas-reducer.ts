@@ -165,6 +165,12 @@ export type CanvasAction =
   | { type: "UNDO" }
   | { type: "REDO" }
   | { type: "PUSH_HISTORY"; description: string }
+  /**
+   * Drops the newest history entry when it records no change: the items and components it holds
+   * equal the current ones (an edit reverted inside its own burst, e.g. Escape in a hex field).
+   * Anything else leaves history alone.
+   */
+  | { type: "DROP_NOOP_HISTORY" }
 
   // Prompt
   | { type: "SET_PROMPT"; value: string }
@@ -2028,33 +2034,48 @@ export function canvasReducer(
     case "RESET_NODE_STYLE_OVERRIDE": {
       const { nodeId, property, breakpoint: bp } = action;
 
-      const nextItems = state.items.map((item) => {
-        if (item.id !== action.itemId || item.kind !== "artboard") return item;
-        const nextPageTree = updateNodeInTree(item.pageTree, nodeId, (node) => {
-          const overridesForBp = node.responsiveOverrides?.[bp];
-          if (!overridesForBp) return node;
+      const dropOverride = <T extends TreeNode>(node: T): T => {
+        const current = node as unknown as StylableNode;
+        const overridesForBp = current.responsiveOverrides?.[bp];
+        if (!overridesForBp || !(property in overridesForBp)) return node;
 
-          const updated = { ...overridesForBp };
-          delete updated[property];
+        const updated = { ...overridesForBp };
+        delete updated[property];
 
-          const hasRemaining = Object.keys(updated).length > 0;
-          const nextOverrides: Partial<Record<Breakpoint, Partial<DesignNodeStyle>>> = {
-            ...node.responsiveOverrides,
-          };
-          if (hasRemaining) {
-            nextOverrides[bp] = updated;
-          } else {
-            delete nextOverrides[bp];
-          }
+        const nextOverrides: Partial<Record<Breakpoint, Partial<DesignNodeStyle>>> = {
+          ...current.responsiveOverrides,
+        };
+        if (Object.keys(updated).length > 0) {
+          nextOverrides[bp] = updated;
+        } else {
+          delete nextOverrides[bp];
+        }
 
-          return {
-            ...node,
-            responsiveOverrides: Object.keys(nextOverrides).length > 0 ? nextOverrides : undefined,
-          };
+        return {
+          ...node,
+          responsiveOverrides: Object.keys(nextOverrides).length > 0 ? nextOverrides : undefined,
+        } as T;
+      };
+
+      // Artboards update their page tree; canvas-level frame and text items (whose node fields
+      // are inlined) go through updateItemTree, as UPDATE_NODE_STYLE does.
+      const targetItem = state.items.find((i) => i.id === action.itemId);
+      let nextItems: CanvasItem[];
+      if (targetItem?.kind === "artboard") {
+        nextItems = state.items.map((item) => {
+          if (item.id !== action.itemId || item.kind !== "artboard") return item;
+          const nextPageTree = updateNodeInTree(item.pageTree, nodeId, dropOverride);
+          if (nextPageTree === item.pageTree) return item;
+          return { ...item, pageTree: nextPageTree };
         });
-        if (nextPageTree === item.pageTree) return item;
-        return { ...item, pageTree: nextPageTree };
-      });
+      } else if (targetItem?.kind === "frame" || targetItem?.kind === "text") {
+        nextItems = updateItemTree(state, action.itemId, (tree) => {
+          const next = updateNodeInTree(tree, nodeId, dropOverride);
+          return next === tree ? null : next;
+        }).items;
+      } else {
+        return state;
+      }
 
       const changed = nextItems.some((item, i) => item !== state.items[i]);
       if (!changed) return state;
@@ -2582,6 +2603,20 @@ export function canvasReducer(
     }
 
     // ── History ───────────────────────────────────────────────────────────
+
+    case "DROP_NOOP_HISTORY": {
+      const { entries, cursor } = state.history;
+      if (cursor < 0 || cursor !== entries.length - 1) return state;
+      const entry = entries[cursor];
+      const same =
+        stableSerialize(entry.stateBefore) === stableSerialize(state.items) &&
+        stableSerialize(entry.componentsBefore ?? []) === stableSerialize(state.components ?? []);
+      if (!same) return state;
+      return {
+        ...state,
+        history: { ...state.history, entries: entries.slice(0, cursor), cursor: cursor - 1 },
+      };
+    }
 
     case "PUSH_HISTORY": {
       return {

@@ -101,6 +101,24 @@ Live check:
 1. Select two frames with different top and bottom padding. Change horizontal padding in the Layout section. Expected: both frames get the new left and right; each keeps its own top and bottom.
 2. On a mobile artboard, change one padding side of a frame that already has mobile padding. Expected: only that side changes on mobile, and the desktop artboard is unchanged.
 
+## Clearing a style on a breakpoint
+
+On a mobile breakpoint, `UPDATE_NODE_STYLE` and `UPDATE_NODE_STYLE_BATCH` use `overridePatch` to normalize clears before saving, because JSON drops `undefined`. When desktop sets a value and the key has a neutral value such as `coverImage: ""`, `background: ""`, `opacity: 1`, or `borderRadius: 0`, the override stores that value. Other cleared keys inherit desktop. The reducer applies the same rule to existing clears on the edited node so an unrelated edit preserves supported clears. A cleared padding side is omitted, and an empty override is removed. The inspector uses the shared rule for instance children.
+
+The canvas and both HTML and TSX exports honor a mobile `coverImage: ""`. See [Mobile cover export](#mobile-cover-export) for export verification.
+
+```bash
+npm run proof:mobile-cover-removal
+```
+
+The proof covers single and batch style writes, reset cleanup, and an existing clear created by `UPDATE_TEXT_STYLE_SITE` and normalized by a later style write.
+
+Live check:
+
+1. On a mobile artboard, select a frame whose desktop style has a cover image. In Fill, remove the image. Expected: the cover disappears on mobile and stays on the desktop artboard, and one Undo brings it back.
+2. Reload the editor. Expected: still no cover on mobile, cover still on desktop.
+3. On the mobile artboard, set the frame's opacity to 50%, then clear the field. Expected: 100% on mobile after a reload, whatever desktop has.
+
 ## Inspector rows
 
 The Position, Size, Appearance and Typography rows use the glyph field (`app/canvas-v1/components/inspector/InspectorGlyphField.tsx`): a 26px box with a leading glyph or mono letter, the value, and an optional unit or unit menu. W and H carry Fixed/Hug/Fill in their unit menu and write `width`/`height` as a measured number, `"hug"` or `"fill"`. The proof mounts the real `DesignNodeInspector` on the real reducer and checks:
@@ -195,6 +213,26 @@ npm run proof:inspector-layers
 ```
 
 Live check: select a section, then a text node, in light and dark. Add a fill, change its opacity, remove it; add a border and open its width; add a shadow and a blur. On a mobile artboard, remove a fill, reload: it stays removed, and the Fill header's accent dot brings the desktop fill back. A text node on mobile shows its mobile font size and alignment.
+
+## Inspector taste layer
+
+The inspector shows where a value meets the project's taste profile (`lib/taste/inspector-taste.ts`, drawn by `app/canvas-v1/components/inspector/InspectorTaste.tsx` through an optional `taste` prop on the glyph field, the layer row and the Layout section). Hints use the definitions the generator and its taste gate already apply: palette and radius hints appear only where the taste gate would flag the element too, and section padding follows the generator's spacing directive (no gate checks it). Radius and palette hints also appear on canvas-level frame and text items, which the artboard gate does not check. The stored profile records no reference per value, so every source is generic ("from your taste profile"), "measured from your references" for a measured type scale, or "on your 8px spacing scale"; no reference is ever named. Rules:
+
+- palette: a `userOverrides.palette` with any hex in it (the gate's `extractHexList`) is the whole palette (strict), as in `resolveEffectivePalette`; otherwise the `colorBehavior.suggestedColors` roles (Background, Surface, Text, Accent, Secondary). A matching opaque fill, text fill or border colour shows the name as a token. Under a strict palette, a plain hex outside it gets a hint with the nearest palette colour, unless the gate excepts it (`isAllowedPaletteException` with the slot's gate role from `styleColorRole`: white/black text, light neutrals on minor roles) or the node is status UI (`collectStatusNodeIds`); the gate reads only hex, untrimmed, so rgba values get no hint. The gate fails a page only above its off-palette threshold; the inspector hints each off-palette colour on its element, even a single minor one;
+- corner radius: the gate's range, `tasteTargets(profile).targets.radius` (`deriveDesignKnobs` → `targetRadiusForKnob`: `ctaTone.shape` plus any learned `userOverrides.knobs` correction; `imageTreatment.cornerRadius` plays no part). Only on elements the gate measures: an opaque background colour without a gradient, a border with a numeric width above 0, or an image; not a section; not `width: "fill"` (page-wide in the gate's eyes); at least 24px on each stored side; narrower than 90% of the page (hug passes). A radius of half the shorter side or more reads as 999, as the gate reads it. In range: a dot; outside: "Use" the nearest bound, never 999;
+- type scale: a font size equal to a `typeScale` step shows Display, Heading or Body, only when `typeScaleSource` is `"measured"`; then the size field keeps a fixed token slot (the token or `px`) and one row template, so it never changes size;
+- spacing: with a px base in `spacingSystem`, padding sides and gaps that are multiples of it carry a dot, a top-level section of a real artboard (not a canvas frame's child) whose top or bottom padding is off the base gets a hint with the nearest multiples, and quick picks (base × 1, 2, 3, 4, 6, 8) sit above the padding fields: top and bottom on a section with split padding (labelled "top & bottom"), all four sides everywhere else;
+- the tip line is mounted for any single selection with a profile, so values moving on and off taste never shift the panel; no profile and a multi-selection show nothing.
+
+A dot's or token's source is visually hidden text that its input names in `aria-describedby`; a hint is a `role="status"` line whose fix button says where the value comes from ("Use 8px, from your taste profile"); the picks are a labelled group of buttons with `aria-pressed`. Every fix and pick goes through `applyImmediate`: one undo step, the breakpoint override on mobile, the override map on an instance child. `InspectorPanelV3` re-reads the profile on `project-state-updated` and updates only when the profile or tokens changed.
+
+The proof checks the pure module (tokens, dots, hints and scale for a measured, a strict, a fallback and no profile; the gate's radius range for sharp, pill and a learned correction; the gate's palette exceptions and status UI; no reference name), checks every hinted colour against the gate's `offPaletteColors`, and, with Chromium, checks the radius hint against `checkTaste` on a rendered artboard element by element (skipped with `STUDIO_OS_DISABLE_SCREENSHOT=true`). It then mounts the real `DesignNodeInspector` on the real reducer: descriptions and accessible names; fixes and picks as one undo step each on desktop, mobile and an instance child; typed off-taste values still write; the tip stays mounted across a nudge that removes the last dot; the font size field keeps its template and slot; section and non-section picks; a canvas frame's child is not a section; no profile and a multi-selection render nothing.
+
+```bash
+npm run proof:inspector-taste
+```
+
+Live check: with a profile that has `spacingSystem: "8px base"` and a measured `typeScale`, select a filled card whose radius is outside the gate's range: the tip, the palette token, padding dots, the radius hint and the scale picks show; "Use 8" fixes it and Cmd+Z brings it back. Nudge padding off and on the scale: the tip stays put. Type a font size through a scale step: the field keeps its width. Check light and dark.
 
 ## Canvas interaction fixes
 

@@ -28,7 +28,7 @@ import type { TasteProfile } from "@/types/taste-profile";
 import { findDesignNodeById } from "@/lib/canvas/design-node";
 import type { DesignNode } from "@/lib/canvas/design-node";
 import { DesignNodeInspector } from "./inspector/DesignNodeInspector";
-import { getProjectState, getProjectById } from "@/lib/project-store";
+import { getProjectState, getProjectById, PROJECT_STATE_UPDATED_EVENT } from "@/lib/project-store";
 import {
   InspectorSection,
   InspectorLabel,
@@ -636,9 +636,28 @@ export function InspectorPanelV3({
       setProjectTasteProfile(null);
       return;
     }
-    const projectState = getProjectState(projectId);
-    setProjectTokens(projectState.canvas?.designTokens ?? null);
-    setProjectTasteProfile(projectState.canvas?.tasteProfile ?? null);
+    // Project state is rewritten on every save: only a changed profile or token set re-renders.
+    let tokensJson: string | null = null;
+    let profileJson: string | null = null;
+    const sync = () => {
+      const projectState = getProjectState(projectId);
+      const tokens = projectState.canvas?.designTokens ?? null;
+      const profile = projectState.canvas?.tasteProfile ?? null;
+      const nextTokens = JSON.stringify(tokens);
+      const nextProfile = JSON.stringify(profile);
+      if (nextTokens !== tokensJson) {
+        tokensJson = nextTokens;
+        setProjectTokens(tokens);
+      }
+      if (nextProfile !== profileJson) {
+        profileJson = nextProfile;
+        setProjectTasteProfile(profile);
+      }
+    };
+    sync();
+    // A taste refresh or a confirmed taste edit rewrites project state; the taste layer follows it.
+    window.addEventListener(PROJECT_STATE_UPDATED_EVENT, sync);
+    return () => window.removeEventListener(PROJECT_STATE_UPDATED_EVENT, sync);
   }, [projectId]);
 
   const containerRef = React.useRef<HTMLDivElement>(null);
@@ -825,6 +844,7 @@ export function InspectorPanelV3({
           artboard={activeArtboard}
           nodes={selectedDesignNodes}
           documentColors={documentColors}
+          tasteProfile={projectTasteProfile}
         />
       </>
     );

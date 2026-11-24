@@ -6,6 +6,7 @@
  */
 
 import { artboardBreakpoint } from "./responsive-tree";
+import { overridePatch } from "./breakpoint-override";
 import type { PageNode, Breakpoint } from "./compose";
 import type { DesignNode, DesignNodeContent, DesignNodeStyle } from "./design-node";
 import {
@@ -334,6 +335,26 @@ type StylableNode = {
 };
 
 /**
+ * The node with `responsiveOverrides[breakpoint]` replaced by `override`. An empty override drops
+ * the breakpoint entry, and no entries left drops `responsiveOverrides`.
+ */
+function withBreakpointOverride<T extends TreeNode>(node: T, breakpoint: Breakpoint, override: Partial<DesignNodeStyle>): T {
+  const current = node as unknown as StylableNode;
+  const nextOverrides: Partial<Record<Breakpoint, Partial<DesignNodeStyle>>> = { ...current.responsiveOverrides };
+  if (Object.keys(override).length > 0) nextOverrides[breakpoint] = override;
+  else delete nextOverrides[breakpoint];
+  if (Object.keys(nextOverrides).length > 0) return { ...node, responsiveOverrides: nextOverrides } as T;
+  const { responsiveOverrides: _dropped, ...rest } = node as T & StylableNode;
+  void _dropped;
+  return rest as unknown as T;
+}
+
+/** Copies an object without its `undefined` values. */
+function withoutUndefined<V extends object>(value: V): V {
+  return Object.fromEntries(Object.entries(value).filter(([, v]) => v !== undefined)) as V;
+}
+
+/**
  * Applies a style patch to one node at a breakpoint (UPDATE_NODE_STYLE and its batch form).
  * Desktop edits write `style`; other breakpoints write `responsiveOverrides[breakpoint]`.
  * Every key replaces, except `padding`, which merges per side with that node's own padding, so
@@ -341,6 +362,11 @@ type StylableNode = {
  * `undefined` in the patch is cleared. The renderer merges an override over style shallowly
  * (resolveBreakpointTree), so an override `padding` replaces the base padding whole: the first
  * padding override on a node starts from its base padding so untouched sides keep rendering.
+ *
+ * Because JSON drops `undefined`, both incoming and existing clears follow overridePatch.
+ * When the base style has a value and the key has an OVERRIDE_CLEARED_VALUE (0, 1, "", ...),
+ * the override stores that value to preserve the clear. Other cleared keys inherit desktop.
+ * A cleared padding side is omitted, and an empty override is removed.
  */
 export function applyNodeStylePatch<T extends TreeNode>(node: T, patch: Partial<DesignNodeStyle>, breakpoint: Breakpoint): T {
   const current = node as unknown as StylableNode;
@@ -351,12 +377,12 @@ export function applyNodeStylePatch<T extends TreeNode>(node: T, patch: Partial<
     return { ...node, style } as T;
   }
   const existing = current.responsiveOverrides?.[breakpoint];
-  const override: Partial<DesignNodeStyle> = { ...existing, ...patch };
-  if (paddingPatch) override.padding = { ...(existing?.padding ?? current.style?.padding), ...paddingPatch };
-  return {
-    ...node,
-    responsiveOverrides: { ...current.responsiveOverrides, [breakpoint]: override },
-  } as T;
+  const existingClears = Object.fromEntries(Object.entries(existing ?? {}).filter(([, value]) => value === undefined));
+  const { set, drop } = overridePatch({ ...existingClears, ...patch }, current.style);
+  const override = { ...existing, ...set };
+  for (const key of drop) delete override[key];
+  if (paddingPatch) override.padding = withoutUndefined({ ...(existing?.padding ?? current.style?.padding), ...paddingPatch });
+  return withBreakpointOverride(node, breakpoint, override);
 }
 
 function reorderTopLevelSections(
@@ -2041,20 +2067,7 @@ export function canvasReducer(
 
         const updated = { ...overridesForBp };
         delete updated[property];
-
-        const nextOverrides: Partial<Record<Breakpoint, Partial<DesignNodeStyle>>> = {
-          ...current.responsiveOverrides,
-        };
-        if (Object.keys(updated).length > 0) {
-          nextOverrides[bp] = updated;
-        } else {
-          delete nextOverrides[bp];
-        }
-
-        return {
-          ...node,
-          responsiveOverrides: Object.keys(nextOverrides).length > 0 ? nextOverrides : undefined,
-        } as T;
+        return withBreakpointOverride(node, bp, updated);
       };
 
       // Artboards update their page tree; canvas-level frame and text items (whose node fields

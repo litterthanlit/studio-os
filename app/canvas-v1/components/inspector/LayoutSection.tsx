@@ -65,6 +65,21 @@ import {
   InspectorIconSegmented,
 } from "./InspectorGlyphField";
 import { GridTemplatePicker } from "./GridTemplatePicker";
+import { TasteScalePicks, type FieldTaste } from "./InspectorTaste";
+import type { SpacingScale, TasteField } from "@/lib/taste/inspector-taste";
+
+/** The taste layer for this section (single selection with a taste profile only). */
+export type LayoutTaste = {
+  field: (field: TasteField) => FieldTaste | undefined;
+  spacingScale: SpacingScale | null;
+  /**
+   * A top-level section: with split padding a pick writes top and bottom only (the profile's
+   * section rhythm is vertical). Elsewhere a pick writes all four sides.
+   */
+  isSection: boolean;
+  /** The off-taste line for section padding, drawn under the padding fields. */
+  paddingHint?: React.ReactNode;
+};
 
 type Padding = NonNullable<DesignNodeStyle["padding"]>;
 type Side = keyof Padding;
@@ -91,6 +106,7 @@ export type LayoutSectionProps = {
   hasOverride: (property: keyof DesignNodeStyle) => boolean;
   resetOverride: (property: keyof DesignNodeStyle) => void;
   isForbiddenField: (field: string) => boolean;
+  taste?: LayoutTaste;
 };
 
 const SECTION_BODY = "flex flex-col gap-2 px-4 pb-3";
@@ -101,11 +117,11 @@ const MODE_OPTIONS: Array<{ value: LayoutMode; icon: React.ReactNode; label: str
   { value: "grid", icon: <IconFlowGrid />, label: "Grid" },
 ];
 
-const SIDES: Array<{ side: Side; label: string; icon: React.ReactNode }> = [
-  { side: "top", label: "Top padding", icon: <IconPadTop /> },
-  { side: "right", label: "Right padding", icon: <IconPadRight /> },
-  { side: "bottom", label: "Bottom padding", icon: <IconPadBottom /> },
-  { side: "left", label: "Left padding", icon: <IconPadLeft /> },
+const SIDES: Array<{ side: Side; label: string; icon: React.ReactNode; field: TasteField }> = [
+  { side: "top", label: "Top padding", icon: <IconPadTop />, field: "paddingTop" },
+  { side: "right", label: "Right padding", icon: <IconPadRight />, field: "paddingRight" },
+  { side: "bottom", label: "Bottom padding", icon: <IconPadBottom />, field: "paddingBottom" },
+  { side: "left", label: "Left padding", icon: <IconPadLeft />, field: "paddingLeft" },
 ];
 
 function sidesEqual(p: Padding | undefined): boolean {
@@ -406,6 +422,7 @@ export function LayoutSection({
   hasOverride,
   resetOverride,
   isForbiddenField,
+  taste,
 }: LayoutSectionProps) {
   const mode = layoutModeOf(style);
   const isGrid = mode === "grid";
@@ -416,6 +433,10 @@ export function LayoutSection({
   // The link is UI state for one selection: a new selection starts from whether its sides match.
   const [link, setLink] = React.useState(() => ({ key: selectionKey, linked: sidesEqual(padding) }));
   const linked = link.key === selectionKey ? link.linked : sidesEqual(padding);
+  /** Scale picks write top and bottom only on a section with split padding. */
+  const verticalPicks = Boolean(taste?.isSection) && !linked;
+  const matchingPadding = verticalPicks ? padding?.top === padding?.bottom : sidesEqual(padding);
+  const currentPick = matchingPadding ? padding?.top ?? null : null;
 
   const modeForbidden = isForbiddenField("display") || isForbiddenField("flexDirection");
   const alignForbidden = isForbiddenField("alignItems") || (!isGrid && isForbiddenField("justifyContent"));
@@ -542,6 +563,7 @@ export function LayoutSection({
                   disabled={isForbiddenField("gap")}
                   hasOverride={hasOverride("gap")}
                   onResetOverride={() => resetOverride("gap")}
+                  taste={taste?.field("gapColumn")}
                   onChange={(e) => writeGap({ column: numberOrUndefined(e.target.value) ?? 0 })}
                   onBlur={historyFlush}
                 />
@@ -554,6 +576,7 @@ export function LayoutSection({
                   disabled={isForbiddenField("gap")}
                   hasOverride={hasOverride("gap")}
                   onResetOverride={() => resetOverride("gap")}
+                  taste={taste?.field("gapRow")}
                   onChange={(e) => writeGap({ row: numberOrUndefined(e.target.value) ?? 0 })}
                   onBlur={historyFlush}
                 />
@@ -632,7 +655,28 @@ export function LayoutSection({
 
         {showPadding && (
           <div className="flex flex-col gap-1.5" role="group" aria-label="Padding" data-layout-padding={linked ? "linked" : "sides"}>
-            {showLayout && <span className="-mb-0.5 block text-[11px] text-[var(--text-muted)]">Padding</span>}
+            {(showLayout || taste?.spacingScale) && (
+              <span className="-mb-0.5 block text-[11px] text-[var(--text-muted)]">
+                {taste?.spacingScale
+                  ? `${showLayout ? "Padding · taste scale" : "Taste scale"}${verticalPicks ? " · top & bottom" : ""}`
+                  : "Padding"}
+              </span>
+            )}
+            {taste?.spacingScale && (
+              <TasteScalePicks
+                scale={taste.spacingScale}
+                current={currentPick}
+                target={verticalPicks ? "top and bottom" : "all sides"}
+                disabled={isForbiddenField("padding")}
+                onPick={(v) => {
+                  if (v === currentPick) return;
+                  applyImmediate(
+                    { padding: verticalPicks ? { ...padding, top: v, bottom: v } : { top: v, right: v, bottom: v, left: v } },
+                    "Padding from taste scale"
+                  );
+                }}
+              />
+            )}
             {linked ? (
               <InspectorGlyphNumberField
                 leading={<IconPaddingSides />}
@@ -643,6 +687,7 @@ export function LayoutSection({
                 disabled={isForbiddenField("padding")}
                 hasOverride={hasOverride("padding")}
                 onResetOverride={() => resetOverride("padding")}
+                taste={sidesEqual(padding) ? taste?.field("paddingTop") : undefined}
                 onChange={(e) => {
                   const v = numberOrUndefined(e.target.value);
                   updatePaddingPatch({ top: v, right: v, bottom: v, left: v });
@@ -651,7 +696,7 @@ export function LayoutSection({
               />
             ) : (
               <div className="grid grid-cols-2 gap-1.5">
-                {SIDES.map(({ side, label, icon }) => (
+                {SIDES.map(({ side, label, icon, field }) => (
                   <InspectorGlyphNumberField
                     key={side}
                     leading={icon}
@@ -662,12 +707,14 @@ export function LayoutSection({
                     disabled={isForbiddenField("padding")}
                     hasOverride={hasOverride("padding")}
                     onResetOverride={() => resetOverride("padding")}
+                    taste={taste?.field(field)}
                     onChange={(e) => updatePaddingPatch({ [side]: numberOrUndefined(e.target.value) })}
                     onBlur={historyFlush}
                   />
                 ))}
               </div>
             )}
+            {taste?.paddingHint}
           </div>
         )}
       </div>

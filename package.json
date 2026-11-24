@@ -103,11 +103,13 @@
     "proof:canvas-interaction-fixes": "npx tsx scripts/canvas-interaction-fixes-proof.ts",
     "proof:editor-polish": "npx tsx scripts/editor-polish-proof.ts",
     "proof:padding-merge": "npx tsx scripts/padding-merge-proof.ts",
+    "proof:mobile-cover-removal": "npx tsx scripts/mobile-cover-removal-proof.ts",
     "proof:inspector-rows": "npx tsx scripts/inspector-rows-proof.ts",
     "proof:canvas-keyboard-scope": "npx tsx scripts/canvas-keyboard-scope-proof.ts",
     "proof:alignment-grid": "npx tsx scripts/alignment-grid-proof.ts",
     "proof:inspector-layout": "npx tsx scripts/inspector-layout-proof.ts",
     "proof:inspector-layers": "npx tsx scripts/inspector-layers-proof.ts",
+    "proof:inspector-taste": "npx tsx scripts/inspector-taste-proof.ts",
     "proof:agent-references": "npx tsx scripts/agent-references-proof.ts",
     "proof:agent-critique": "npx tsx scripts/agent-critique-proof.ts"
   },

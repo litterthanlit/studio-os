@@ -1,0 +1,329 @@
+/**
+ * Proof gate — MCP visual reference inspection (`get_references` + `POST /api/agent/references`).
+ *
+ * Covers:
+ *  1. `selectReferencesForAgent`: primary-first ordering, muted & ignore-role exclusion, cap at 4, explicit ids
+ *  2. `prepareAgentReferences`: real `sharp` resize to JPEG, X-ray region cropping (capped at 4), fail-open on bad image
+ *  3. SSRF safety via real `fetchPublicImage` (refuses loopback URLs while decoding valid data URLs)
+ *  4. `buildCanvasSummary` + `buildAgentDesignBrief` include `annotation`, `roles`, `regionCount`
+ *  5. MCP `get_references` tool returns interleaved text labels + native MCP `image/jpeg` blocks
+ *  6. Security/rate-limit wiring check on `app/api/agent/references/route.ts`
+ *
+ * Run: npm run proof:agent-references
+ */
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import sharp from "sharp";
+import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { buildAgentDesignBrief } from "../lib/agent/agent-design-brief";
+import {
+  formatReferenceLabel,
+  judgeReferencesFromPrepared,
+  prepareAgentReferences,
+  selectReferencesForAgent,
+} from "../lib/agent/agent-references";
+import { buildCanvasSummary } from "../lib/agent/canvas-agent-ops";
+import { defaultDesignTokens } from "../lib/agent/default-design-tokens";
+import { registerStudioOsMcpTools } from "../lib/agent/mcp-tool-registry";
+import { createEmptyCanvas, type ReferenceItem } from "../lib/canvas/unified-canvas-state";
+
+const JPEG_MAGIC = Buffer.from([0xff, 0xd8, 0xff]);
+const ROOT = process.cwd();
+
+async function makePngDataUrl(width: number, height: number, color: { r: number; g: number; b: number }): Promise<string> {
+  const buf = await sharp({
+    create: { width, height, channels: 3, background: color },
+  })
+    .png()
+    .toBuffer();
+  return `data:image/png;base64,${buf.toString("base64")}`;
+}
+
+function makeRef(id: string, overrides: Partial<ReferenceItem> = {}): ReferenceItem {
+  return {
+    id,
+    kind: "reference",
+    x: 0,
+    y: 0,
+    width: 300,
+    height: 200,
+    zIndex: 0,
+    locked: false,
+    imageUrl: "data:image/png;base64,placeholder",
+    title: `Ref ${id}`,
+    weight: "default",
+    ...overrides,
+  };
+}
+
+function testSelectionOrdering() {
+  const refs: ReferenceItem[] = [
+    makeRef("r-def-1", { weight: "default" }),
+    makeRef("r-muted", { weight: "muted" }),
+    makeRef("r-ignore", { weight: "default", roles: ["ignore"] }),
+    makeRef("r-pri-1", { weight: "primary" }),
+    makeRef("r-def-2", { weight: "default" }),
+    makeRef("r-pri-2", { weight: "primary" }),
+    makeRef("r-def-3", { weight: "default" }),
+    makeRef("r-def-4", { weight: "default" }),
+  ];
+
+  // Default selection: excludes muted and ignore-role, primaries first, capped at 4
+  const def = selectReferencesForAgent(refs);
+  assert.equal(def.totalReferences, 8);
+  assert.deepEqual(
+    def.selected.map((r) => r.id),
+    ["r-pri-1", "r-pri-2", "r-def-1", "r-def-2"],
+  );
+  assert.deepEqual(def.missingIds, []);
+
+  // Explicit referenceIds preserve order, allow requesting muted ref, and report missing ids
+  const explicit = selectReferencesForAgent(refs, {
+    referenceIds: ["r-def-3", "r-muted", "does-not-exist", "r-def-3"],
+  });
+  assert.deepEqual(
+    explicit.selected.map((r) => r.id),
+    ["r-def-3", "r-muted"],
+  );
+  assert.deepEqual(explicit.missingIds, ["does-not-exist"]);
+
+  // includeMuted includes muted/ignore references when under cap
+  const withMuted = selectReferencesForAgent([refs[1]!, refs[2]!, refs[3]!], { includeMuted: true });
+  assert.deepEqual(
+    withMuted.selected.map((r) => r.id),
+    ["r-pri-1", "r-ignore", "r-muted"],
+  );
+
+  // Label formatting includes weight, title, active roles, and annotation
+  const label = formatReferenceLabel(
+    1,
+    makeRef("r-pri-1", {
+      title: "Linear Hero",
+      roles: ["layout", "typography"],
+      annotation: "Tight editorial header",
+    }),
+    "primary",
+  );
+  assert.ok(label.includes("Reference 1 · r-pri-1 · primary"));
+  assert.ok(label.includes("Linear Hero"));
+  assert.ok(label.includes("roles: layout, typography"));
+  assert.ok(label.includes('note: "Tight editorial header"'));
+
+  console.log("  ✓ selectReferencesForAgent ordering, ignore/muted filtering, cap, and labels");
+}
+
+async function testPrepareAndRegionsAndSsrf() {
+  const wideImg = await makePngDataUrl(1800, 900, { r: 22, g: 24, b: 36 });
+  const tallImg = await makePngDataUrl(600, 800, { r: 240, g: 238, b: 232 });
+
+  const items: ReferenceItem[] = [
+    makeRef("ref-primary", {
+      weight: "primary",
+      title: "Dark Editorial",
+      imageUrl: wideImg,
+      roles: ["layout", "typography"],
+      annotation: "Copy the dense 3-col grid",
+      regions: [
+        { bbox: [0.1, 0.1, 0.5, 0.4], role: "typography" },
+        { bbox: [0.5, 0.5, 0.4, 0.4], role: "components" },
+        { bbox: [0.0, 0.0, 0.2, 0.2], role: "ignore" },
+      ],
+    }),
+    makeRef("ref-ssrf", {
+      weight: "default",
+      imageUrl: "http://127.0.0.1:9999/secret.png",
+    }),
+    makeRef("ref-secondary", {
+      weight: "default",
+      title: "Warm Surface",
+      imageUrl: tallImg,
+      regions: [
+        { bbox: [0.0, 0.0, 0.5, 0.5], role: "color" },
+        { bbox: [0.2, 0.2, 0.5, 0.5], role: "mood" },
+        { bbox: [0.3, 0.3, 0.5, 0.5], role: "imagery" },
+      ],
+    }),
+  ];
+
+  // Uses real fetchPublicImage: data URLs succeed, 127.0.0.1 is refused and recorded in skipped
+  const prepared = await prepareAgentReferences({
+    items,
+    maxWidth: 800,
+    includeRegions: true,
+  });
+
+  assert.equal(prepared.totalReferences, 3);
+  assert.equal(prepared.returnedCount, 2);
+  assert.equal(prepared.skipped.length, 1);
+  assert.equal(prepared.skipped[0]!.id, "ref-ssrf");
+
+  const first = prepared.references[0]!;
+  assert.equal(first.id, "ref-primary");
+  assert.equal(first.width, 800);
+  assert.equal(first.height, 400);
+  assert.equal(first.mimeType, "image/jpeg");
+  const firstBytes = Buffer.from(first.imageBase64, "base64");
+  assert.equal(firstBytes.subarray(0, 3).equals(JPEG_MAGIC), true, "resized reference is valid JPEG");
+
+  // Ignore-role region is skipped; total region crops across all refs capped at 4 (2 + 2)
+  assert.equal(first.regionCrops.length, 2);
+  assert.equal(first.regionCrops[0]!.role, "typography");
+  const cropBytes = Buffer.from(first.regionCrops[0]!.imageBase64, "base64");
+  assert.equal(cropBytes.subarray(0, 3).equals(JPEG_MAGIC), true, "region crop is valid JPEG");
+  assert.equal(prepared.references[1]!.regionCrops.length, 2, "global region crop budget caps at 4");
+
+  // judgeReferencesFromPrepared produces clean data URLs
+  const judgeRefs = judgeReferencesFromPrepared(prepared);
+  assert.equal(judgeRefs.length, 2);
+  assert.ok(judgeRefs[0]!.url.startsWith("data:image/jpeg;base64,"));
+  assert.ok(judgeRefs[0]!.label.includes("ref-primary"));
+
+  console.log("  ✓ prepareAgentReferences resize, region crop budget, fail-open, and SSRF refusal");
+}
+
+function testBriefAndSummaryMetadata() {
+  const canvas = createEmptyCanvas();
+  canvas.items.push(
+    makeRef("r-meta", {
+      weight: "primary",
+      title: "Swiss Grid",
+      annotation: "Strict 12-col rhythm",
+      roles: ["layout", "color"],
+      regions: [{ bbox: [0.1, 0.1, 0.3, 0.3], role: "layout" }],
+    }),
+  );
+
+  const summary = buildCanvasSummary(canvas);
+  assert.equal(summary.references.length, 1);
+  assert.equal(summary.references[0]!.annotation, "Strict 12-col rhythm");
+  assert.deepEqual(summary.references[0]!.roles, ["layout", "color"]);
+  assert.equal(summary.references[0]!.regionCount, 1);
+
+  const brief = buildAgentDesignBrief({
+    designTokens: defaultDesignTokens(),
+    references: summary.references,
+  });
+  assert.equal(brief.references[0]!.annotation, "Strict 12-col rhythm");
+  assert.deepEqual(brief.references[0]!.roles, ["layout", "color"]);
+  assert.equal(brief.references[0]!.regionCount, 1);
+
+  console.log("  ✓ buildCanvasSummary & buildAgentDesignBrief expose annotation, roles, and regionCount");
+}
+
+async function testGetReferencesMcpToolShape() {
+  type ToolHandler = (
+    args: Record<string, unknown>,
+    extra: Record<string, unknown>,
+  ) => Promise<{ content: Array<Record<string, unknown>>; isError?: boolean }>;
+
+  const handlers = new Map<string, ToolHandler>();
+  const fakeServer = {
+    registerTool(name: string, _config: unknown, handler: ToolHandler) {
+      handlers.set(name, handler);
+    },
+  } as unknown as McpServer;
+
+  registerStudioOsMcpTools(fakeServer, () => ({
+    apiBase: "https://studio-os.test",
+    headers: { Authorization: "Bearer test-token" },
+    defaultProjectId: "proj-1",
+  }));
+
+  const handler = handlers.get("get_references");
+  assert.ok(handler, "get_references MCP tool registered");
+
+  const originalFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = (async () =>
+      new Response(
+        JSON.stringify({
+          projectId: "proj-1",
+          revision: 7,
+          totalReferences: 1,
+          returnedCount: 1,
+          skipped: [],
+          canvasUrl: "https://studio-os.test/canvas?project=proj-1",
+          references: [
+            {
+              index: 1,
+              id: "ref-1",
+              title: "Hero Ref",
+              weight: "primary",
+              roles: ["layout"],
+              annotation: "Tight nav",
+              width: 800,
+              height: 500,
+              mimeType: "image/jpeg",
+              imageBase64: "AAAA",
+              label: 'Reference 1 · ref-1 · primary · Hero Ref · roles: layout · note: "Tight nav"',
+              regionCount: 1,
+              regionCrops: [
+                {
+                  regionIndex: 1,
+                  role: "layout",
+                  bbox: [0, 0, 0.5, 0.5],
+                  width: 400,
+                  height: 250,
+                  mimeType: "image/jpeg",
+                  imageBase64: "BBBB",
+                  label: "Reference 1 · region 1 · role: layout",
+                },
+              ],
+            },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      )) as typeof fetch;
+
+    const result = await handler({ includeRegions: true }, {});
+    assert.equal(result.isError, undefined);
+    // Block 0: JSON metadata; Block 1+2: ref label + image; Block 3+4: region label + image
+    assert.equal(result.content.length, 5);
+    assert.equal(result.content[0]!.type, "text");
+    const parsedMeta = JSON.parse(String(result.content[0]!.text));
+    assert.equal(parsedMeta.references[0].imageBase64, undefined, "metadata text strips raw base64");
+    assert.equal(parsedMeta.references[0].regions[0].imageBase64, undefined, "region metadata strips raw base64");
+
+    assert.equal(result.content[1]!.type, "text");
+    assert.ok(String(result.content[1]!.text).includes("Reference 1 · ref-1"));
+    assert.equal(result.content[2]!.type, "image");
+    assert.equal(result.content[2]!.mimeType, "image/jpeg");
+    assert.equal(result.content[2]!.data, "AAAA");
+
+    assert.equal(result.content[3]!.type, "text");
+    assert.ok(String(result.content[3]!.text).includes("region 1"));
+    assert.equal(result.content[4]!.type, "image");
+    assert.equal(result.content[4]!.data, "BBBB");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  console.log("  ✓ get_references MCP tool returns interleaved labels and native image blocks");
+}
+
+function testRouteSecurityWiring() {
+  const src = readFileSync(path.join(ROOT, "app/api/agent/references/route.ts"), "utf8");
+  const authAt = src.search(/authorizeAgentRequest\(req\)/);
+  const guardAt = src.search(/readGuardedJson[<(]/);
+  assert.ok(authAt >= 0 && guardAt > authAt, "authenticates before rate-limit guard");
+  assert.match(src, /subjectKey:\s*agentRateLimitSubject\(/, "rate-limits by user subject");
+  assert.match(src, /authorizeAgentProjectAccess\(/, "enforces project access");
+  assert.match(src, /prepareAgentReferences\(/, "uses shared prepareAgentReferences helper");
+  console.log("  ✓ /api/agent/references security & rate-limit wiring verified");
+}
+
+async function main() {
+  console.log("Running agent-references proof...");
+  testSelectionOrdering();
+  await testPrepareAndRegionsAndSsrf();
+  testBriefAndSummaryMetadata();
+  await testGetReferencesMcpToolShape();
+  testRouteSecurityWiring();
+  console.log("agent-references proof passed");
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});

@@ -3,7 +3,7 @@ import { v } from "convex/values";
 import { mutation, query } from "./_generated/server";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
-import { canReadProject, canWriteProject, now } from "./authHelpers";
+import { assertServiceSecret, canReadProject, canWriteProject, now } from "./authHelpers";
 import {
   deleteTasteLayer,
   listTasteLayers,
@@ -43,11 +43,6 @@ const designStateResult = v.union(
 
 /** `undefined` leaves a field unchanged; `null` clears it. */
 const optionalValue = v.optional(v.union(v.null(), v.any()));
-
-function assertServiceSecret(value: string) {
-  const expected = process.env.CONVEX_INTERNAL_API_SECRET;
-  if (!expected || value !== expected) throw new Error("FORBIDDEN");
-}
 
 function assertSize(value: unknown, field: string) {
   if (value === undefined || value === null) return;
@@ -160,7 +155,7 @@ export const getForAgent = query({
   },
   returns: designStateResult,
   handler: async (ctx, args) => {
-    assertServiceSecret(args.serviceSecret);
+    assertServiceSecret(args.serviceSecret, { userlessAgent: true });
     const project = await ctx.db.get(args.projectId);
     if (!project || project.status === "deleted") throw new Error("PROJECT_NOT_FOUND");
     return await readDesignState(ctx, args.projectId);

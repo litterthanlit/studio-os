@@ -2,7 +2,6 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { nanoid } from "nanoid";
 import { useMutation } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import { InspectorSegmentedControl } from "./InspectorField";
@@ -52,11 +51,14 @@ export function ExportTab({
   const [clipboardError, setClipboardError] = React.useState<string | null>(null);
   const [zipLoading, setZipLoading] = React.useState(false);
   const [publishLoading, setPublishLoading] = React.useState(false);
+  const [unpublishLoading, setUnpublishLoading] = React.useState(false);
   const [publishError, setPublishError] = React.useState<string | null>(null);
   const [publishNeedsSignIn, setPublishNeedsSignIn] = React.useState(false);
   const [publishUrl, setPublishUrl] = React.useState<string | null>(null);
+  const [publishedPublicId, setPublishedPublicId] = React.useState<string | null>(null);
   const [linkCopied, setLinkCopied] = React.useState(false);
   const publishExport = useMutation(api.publicContent.publishExport);
+  const unpublishExport = useMutation(api.publicContent.unpublishExport);
 
   const desktopArtboard = React.useMemo(
     () => artboards.find((a) => a.breakpoint === "desktop") ?? null,
@@ -195,15 +197,17 @@ export function ExportTab({
     setPublishError(null);
     setPublishNeedsSignIn(false);
     try {
-      const publicId = nanoid(12);
-      await publishExport({
-        publicId,
-        html: publishHtml,
-      });
-      setPublishUrl(`${window.location.origin}/published/${publicId}`);
+      const res = await publishExport({ html: publishHtml });
+      setPublishedPublicId(res.publicId);
+      setPublishUrl(`${window.location.origin}/published/${res.publicId}`);
     } catch (error) {
-      if (String(error).includes("UNAUTHENTICATED")) {
+      const msg = String(error);
+      if (msg.includes("UNAUTHENTICATED")) {
         setPublishNeedsSignIn(true);
+      } else if (msg.includes("HTML_TOO_LARGE")) {
+        setPublishError("Export exceeds 768 KB publish limit — Download ZIP instead.");
+      } else if (msg.includes("RATE_LIMITED")) {
+        setPublishError("Publish rate limit reached (20 per hour).");
       } else {
         setPublishError("Publish failed.");
       }
@@ -211,6 +215,22 @@ export function ExportTab({
       setPublishLoading(false);
     }
   }, [exportRoot, publishExport]);
+
+  const handleUnpublish = React.useCallback(async () => {
+    if (!publishedPublicId) return;
+    setUnpublishLoading(true);
+    setPublishError(null);
+    try {
+      await unpublishExport({ publicId: publishedPublicId });
+      setPublishUrl(null);
+      setPublishedPublicId(null);
+      setLinkCopied(false);
+    } catch {
+      setPublishError("Could not unpublish link.");
+    } finally {
+      setUnpublishLoading(false);
+    }
+  }, [publishedPublicId, unpublishExport]);
 
   const handleCopyPublishUrl = React.useCallback(async () => {
     if (!publishUrl) return;
@@ -423,14 +443,18 @@ export function ExportTab({
               type="button"
               className="flex h-7 w-full cursor-pointer items-center justify-center rounded-[4px] border border-[var(--inspector-control-border)] bg-transparent px-2.5 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--inspector-control-bg)] hover:text-[var(--text-primary)] disabled:pointer-events-none disabled:opacity-50"
               onClick={handlePublish}
-              disabled={publishLoading || zipLoading || !preflight.ready}
+              disabled={publishLoading || unpublishLoading || zipLoading || !preflight.ready}
             >
               {publishLoading ? "Publishing…" : "Publish link"}
             </button>
             {publishNeedsSignIn && (
               <p className="text-[11px] text-[var(--text-muted)]">
                 <Link
-                  href="/auth/login"
+                  href={
+                    typeof window !== "undefined"
+                      ? `/auth/login?next=${encodeURIComponent(window.location.pathname + window.location.search)}`
+                      : "/auth/login"
+                  }
                   className="text-[var(--accent-text,var(--accent))] underline underline-offset-2"
                 >
                   Sign in
@@ -448,17 +472,25 @@ export function ExportTab({
                 <p className="break-all rounded-[4px] border border-[var(--inspector-border)] bg-[var(--inspector-control-bg)] px-2 py-1.5 font-mono text-[10px] text-[var(--text-secondary)]">
                   {publishUrl}
                 </p>
-                <div className="grid grid-cols-2 gap-1.5">
+                <div className="grid grid-cols-3 gap-1.5">
                   <button
                     type="button"
-                    className="flex h-7 cursor-pointer items-center justify-center rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] px-2 text-[11px] font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--inspector-surface-hover)]"
+                    className="flex h-7 cursor-pointer items-center justify-center rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] px-1.5 text-[11px] font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--inspector-surface-hover)]"
                     onClick={handleCopyPublishUrl}
                   >
-                    {linkCopied ? "Copied!" : "Copy link"}
+                    {linkCopied ? "Copied!" : "Copy"}
                   </button>
                   <button
                     type="button"
-                    className="flex h-7 cursor-pointer items-center justify-center rounded-[4px] border border-[var(--inspector-control-border)] bg-transparent px-2 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--inspector-control-bg)] hover:text-[var(--text-primary)]"
+                    className="flex h-7 cursor-pointer items-center justify-center rounded-[4px] border border-[var(--inspector-control-border)] bg-transparent px-1.5 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--inspector-control-bg)] hover:text-[var(--destructive)] disabled:pointer-events-none disabled:opacity-50"
+                    onClick={handleUnpublish}
+                    disabled={unpublishLoading || publishLoading}
+                  >
+                    {unpublishLoading ? "…" : "Unpublish"}
+                  </button>
+                  <button
+                    type="button"
+                    className="flex h-7 cursor-pointer items-center justify-center rounded-[4px] border border-[var(--inspector-control-border)] bg-transparent px-1.5 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--inspector-control-bg)] hover:text-[var(--text-primary)]"
                     onClick={() =>
                       window.open(publishUrl, "_blank", "noopener,noreferrer")
                     }

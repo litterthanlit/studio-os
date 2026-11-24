@@ -12,6 +12,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-this-alias */
 import Module from "node:module";
 import { join } from "node:path";
+import { getFunctionName } from "convex/server";
 
 let stubInstalled = false;
 
@@ -71,12 +72,22 @@ function resolve(doc: Doc, operand: any) {
   return operand && typeof operand === "object" && "__field" in operand ? doc[operand.__field] : operand;
 }
 
+export type ScheduledJob = {
+  id: string;
+  delayMs: number;
+  name: string;
+  args: Record<string, unknown>;
+};
+
 export class FakeConvex {
   private tables = new Map<string, Map<string, Doc>>();
   private counter = 0;
   private clock = 1_700_000_000_000;
+  private scheduledHandlers = new Map<string, (ctx: any, args: any) => Promise<any>>();
   identity: { subject: string; tokenIdentifier: string; email?: string } | null = null;
   storage = new Map<string, { contentType: string; size: number; url: string }>();
+  scheduled: ScheduledJob[] = [];
+  autoFlushScheduled = true;
 
   now() {
     return ++this.clock;
@@ -107,6 +118,52 @@ export class FakeConvex {
   as(userId: string | null) {
     this.identity = userId ? { subject: `${userId}|session`, tokenIdentifier: `test|${userId}` } : null;
     return this;
+  }
+
+  registerScheduledHandler(name: string, fn: unknown) {
+    const handler =
+      typeof fn === "function"
+        ? (fn as (ctx: any, args: any) => Promise<any>)
+        : (fn as { _handler?: (ctx: any, args: any) => Promise<any> })._handler;
+    if (!handler) throw new Error(`registerScheduledHandler: ${name} has no handler`);
+    this.scheduledHandlers.set(name, handler);
+  }
+
+  private async resolveScheduledHandler(name: string): Promise<(ctx: any, args: any) => Promise<any>> {
+    const cached = this.scheduledHandlers.get(name);
+    if (cached) return cached;
+    const colonAt = name.indexOf(":");
+    if (colonAt <= 0) throw new Error(`Invalid scheduled function name: ${name}`);
+    const modulePath = name.slice(0, colonAt);
+    const exportName = name.slice(colonAt + 1);
+    const mod = await import(join(__dirname, "../../convex", `${modulePath}.ts`));
+    const fn = mod[exportName];
+    const handler = fn?._handler;
+    if (typeof handler !== "function") {
+      throw new Error(`Scheduled function ${name} has no _handler`);
+    }
+    this.scheduledHandlers.set(name, handler);
+    return handler;
+  }
+
+  async flushScheduled(maxDelayMs = 0): Promise<number> {
+    const savedIdentity = this.identity;
+    this.identity = null;
+    let executed = 0;
+    try {
+      while (executed < 100) {
+        const idx = this.scheduled.findIndex((job) => job.delayMs <= maxDelayMs);
+        if (idx === -1) break;
+        const [job] = this.scheduled.splice(idx, 1);
+        if (!job) break;
+        const handler = await this.resolveScheduledHandler(job.name);
+        await handler(this.ctx(), job.args);
+        executed++;
+      }
+    } finally {
+      this.identity = savedIdentity;
+    }
+    return executed;
   }
 
   ctx(): any {
@@ -148,6 +205,14 @@ export class FakeConvex {
         generateUploadUrl: async () => "https://fake.convex/upload",
         getUrl: async (id: string) => self.storage.get(id)?.url ?? null,
         delete: async (id: string) => void self.storage.delete(id),
+      },
+      scheduler: {
+        runAfter: async (delayMs: number, fnRef: unknown, args: Record<string, unknown> = {}) => {
+          const id = `_scheduled_functions:${(++self.counter).toString(36)}`;
+          const name = typeof fnRef === "string" ? fnRef : getFunctionName(fnRef as any);
+          self.scheduled.push({ id, delayMs, name, args });
+          return id;
+        },
       },
     };
   }
@@ -192,7 +257,11 @@ export class FakeConvex {
   async run<T = any>(fn: unknown, args: Record<string, unknown>): Promise<T> {
     const handler = (fn as { _handler?: (ctx: unknown, args: unknown) => Promise<T> })._handler;
     if (!handler) throw new Error("not a registered Convex function");
-    return handler(this.ctx(), args);
+    const result = await handler(this.ctx(), args);
+    if (this.autoFlushScheduled) {
+      await this.flushScheduled(0);
+    }
+    return result;
   }
 
   /** Expect a handler to throw; returns the error message. */

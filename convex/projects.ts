@@ -4,11 +4,18 @@ import { internalMutation, mutation, query } from "./_generated/server";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internal } from "./_generated/api";
-import { canReadProject, canWriteProject, getCurrentUser, now, requireUser, writeAuditLog } from "./authHelpers";
+import {
+  assertServiceSecret,
+  canReadProject,
+  canWriteProject,
+  getCurrentUser,
+  now,
+  requireUser,
+  writeAuditLog,
+} from "./authHelpers";
 import { hashStoredCanvasState } from "../lib/canvas/canvas-content-hash";
 import {
   CANVAS_SNAPSHOT_KEEP_PER_DOCUMENT,
-  CANVAS_SNAPSHOT_PRUNE_BATCH,
   shouldWriteCanvasSnapshot,
   type CanvasPersistWriter,
 } from "../lib/canvas/canvas-save-policy";
@@ -174,9 +181,23 @@ function normalizeSlug(value: string) {
   return slug.slice(0, 80);
 }
 
-function assertServiceSecret(value: string) {
-  const expected = process.env.CONVEX_INTERNAL_API_SECRET;
-  if (!expected || value !== expected) throw new Error("FORBIDDEN");
+const LEGACY_PRUNE_BATCH = 5;
+
+function computeNextSnapshotRevisions(
+  current: number[] | undefined,
+  nextRevision: number,
+): { keptRevisions: number[]; evictedRevisions: number[] } {
+  const deduped = [...(current ?? []).filter((rev) => rev !== nextRevision), nextRevision].sort(
+    (a, b) => a - b,
+  );
+  if (deduped.length <= CANVAS_SNAPSHOT_KEEP_PER_DOCUMENT) {
+    return { keptRevisions: deduped, evictedRevisions: [] };
+  }
+  const cutoff = deduped.length - CANVAS_SNAPSHOT_KEEP_PER_DOCUMENT;
+  return {
+    keptRevisions: deduped.slice(cutoff),
+    evictedRevisions: deduped.slice(0, cutoff),
+  };
 }
 
 /**
@@ -191,7 +212,7 @@ function assertServiceSecret(value: string) {
  * - Skip the write entirely when the persist fingerprint matches `contentHash`.
  * - Insert a snapshot on agent writes, every 20th user revision, or 10 minutes
  *   since the last snapshot — never on every user save.
- * - Keep the newest 20 snapshots per document and prune older rows.
+ * - Keep the newest 20 snapshots per document and prune older rows asynchronously.
  *
  * `writer` also stamps `lastWriter` / `lastAgentAt` / `lastAgentRevision`.
  * Content-hash no-ops do not bump revision or rewrite authorship.
@@ -239,6 +260,11 @@ async function persistCanvasState(
       nextRevision,
       time,
     });
+    const hasTrackedRevisions = Array.isArray(existing.snapshotRevisions);
+    const revisionUpdate =
+      writeSnapshot && hasTrackedRevisions
+        ? computeNextSnapshotRevisions(existing.snapshotRevisions, nextRevision)
+        : null;
 
     await ctx.db.patch(existing._id, {
       state: args.state,
@@ -254,7 +280,11 @@ async function persistCanvasState(
         ? { lastAgentRevision: authorship.lastAgentRevision }
         : {}),
       ...(writeSnapshot
-        ? { lastSnapshotAt: time, lastSnapshotRevision: nextRevision }
+        ? {
+            lastSnapshotAt: time,
+            lastSnapshotRevision: nextRevision,
+            ...(revisionUpdate ? { snapshotRevisions: revisionUpdate.keptRevisions } : {}),
+          }
         : {}),
     });
 
@@ -267,10 +297,14 @@ async function persistCanvasState(
         state: args.state,
         createdAt: time,
       });
-      const needsMorePrune = await pruneCanvasSnapshotsForDocument(ctx, existing._id);
-      if (needsMorePrune) {
+      if (!hasTrackedRevisions) {
         await ctx.scheduler.runAfter(0, internal.projects.pruneCanvasSnapshots, {
           canvasDocumentId: existing._id,
+        });
+      } else if (revisionUpdate && revisionUpdate.evictedRevisions.length > 0) {
+        await ctx.scheduler.runAfter(0, internal.projects.pruneCanvasSnapshots, {
+          canvasDocumentId: existing._id,
+          evictedRevisions: revisionUpdate.evictedRevisions,
         });
       }
     }
@@ -297,6 +331,7 @@ async function persistCanvasState(
     contentHash,
     lastSnapshotAt: time,
     lastSnapshotRevision: 1,
+    snapshotRevisions: [1],
     lastWriter: authorship.lastWriter,
     ...(authorship.lastAgentAt != null ? { lastAgentAt: authorship.lastAgentAt } : {}),
     ...(authorship.lastAgentRevision != null
@@ -312,24 +347,6 @@ async function persistCanvasState(
     createdAt: time,
   });
   return { id: canvasDocumentId, revision: 1, unchanged: false };
-}
-
-async function pruneCanvasSnapshotsForDocument(
-  ctx: MutationCtx,
-  canvasDocumentId: Id<"canvasDocuments">,
-): Promise<boolean> {
-  const keep = CANVAS_SNAPSHOT_KEEP_PER_DOCUMENT;
-  const batch = CANVAS_SNAPSHOT_PRUNE_BATCH;
-  const page = await ctx.db
-    .query("canvasSnapshots")
-    .withIndex("by_document_revision", (q) => q.eq("canvasDocumentId", canvasDocumentId))
-    .order("desc")
-    .take(keep + batch);
-  const extra = page.slice(keep);
-  for (const snapshot of extra) {
-    await ctx.db.delete(snapshot._id);
-  }
-  return extra.length >= batch;
 }
 
 async function ensureCanvasSnapshotForProject(
@@ -360,11 +377,31 @@ async function ensureCanvasSnapshotForProject(
     state: doc.state,
     createdAt: now(),
   });
-  const needsMorePrune = await pruneCanvasSnapshotsForDocument(ctx, doc._id);
-  if (needsMorePrune) {
+
+  // Never patch `canvasDocuments` here (open editors subscribe to it).
+  // Schedule async pruning only when total snapshots could exceed the keep cap.
+  if (!Array.isArray(doc.snapshotRevisions)) {
     await ctx.scheduler.runAfter(0, internal.projects.pruneCanvasSnapshots, {
       canvasDocumentId: doc._id,
     });
+  } else {
+    const gapSinceLastTracked = Math.max(1, revision - (doc.lastSnapshotRevision ?? revision));
+    if (doc.snapshotRevisions.length + gapSinceLastTracked > CANVAS_SNAPSHOT_KEEP_PER_DOCUMENT) {
+      if (
+        gapSinceLastTracked === 1 &&
+        doc.snapshotRevisions.length >= CANVAS_SNAPSHOT_KEEP_PER_DOCUMENT
+      ) {
+        const { evictedRevisions } = computeNextSnapshotRevisions(doc.snapshotRevisions, revision);
+        await ctx.scheduler.runAfter(0, internal.projects.pruneCanvasSnapshots, {
+          canvasDocumentId: doc._id,
+          evictedRevisions,
+        });
+      } else {
+        await ctx.scheduler.runAfter(0, internal.projects.pruneCanvasSnapshots, {
+          canvasDocumentId: doc._id,
+        });
+      }
+    }
   }
   return { revision: doc.revision, created: true };
 }
@@ -372,11 +409,72 @@ async function ensureCanvasSnapshotForProject(
 export const pruneCanvasSnapshots = internalMutation({
   args: {
     canvasDocumentId: v.id("canvasDocuments"),
+    evictedRevisions: v.optional(v.array(v.number())),
   },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const needsMore = await pruneCanvasSnapshotsForDocument(ctx, args.canvasDocumentId);
-    if (needsMore) {
+    if (args.evictedRevisions && args.evictedRevisions.length > 0) {
+      for (const rev of args.evictedRevisions.slice(0, CANVAS_SNAPSHOT_KEEP_PER_DOCUMENT)) {
+        const matches = await ctx.db
+          .query("canvasSnapshots")
+          .withIndex("by_document_revision", (q: any) =>
+            q.eq("canvasDocumentId", args.canvasDocumentId).eq("revision", rev),
+          )
+          .take(LEGACY_PRUNE_BATCH);
+        for (const snap of matches) {
+          await ctx.db.delete(snap._id);
+        }
+      }
+      return null;
+    }
+
+    const doc = await ctx.db.get(args.canvasDocumentId);
+    let minKeepRev: number | null = null;
+
+    if (doc && Array.isArray(doc.snapshotRevisions) && doc.snapshotRevisions.length > 0) {
+      const sortedTracked = [...doc.snapshotRevisions].sort((a, b) => a - b);
+      const maxTracked = sortedTracked[sortedTracked.length - 1]!;
+      const untrackedNewer = await ctx.db
+        .query("canvasSnapshots")
+        .withIndex("by_document_revision", (q: any) =>
+          q.eq("canvasDocumentId", args.canvasDocumentId).gt("revision", maxTracked),
+        )
+        .order("asc")
+        .take(CANVAS_SNAPSHOT_KEEP_PER_DOCUMENT + LEGACY_PRUNE_BATCH);
+      const combined = [...sortedTracked, ...untrackedNewer.map((s) => s.revision)];
+      if (combined.length < CANVAS_SNAPSHOT_KEEP_PER_DOCUMENT) {
+        return null;
+      }
+      minKeepRev = combined[combined.length - CANVAS_SNAPSHOT_KEEP_PER_DOCUMENT]!;
+    } else {
+      const newest = await ctx.db
+        .query("canvasSnapshots")
+        .withIndex("by_document_revision", (q) =>
+          q.eq("canvasDocumentId", args.canvasDocumentId),
+        )
+        .order("desc")
+        .take(CANVAS_SNAPSHOT_KEEP_PER_DOCUMENT);
+      const keptRevisions = newest.map((s) => s.revision).sort((a, b) => a - b);
+      if (doc && doc.snapshotRevisions === undefined) {
+        await ctx.db.patch(doc._id, { snapshotRevisions: keptRevisions });
+      }
+      if (keptRevisions.length < CANVAS_SNAPSHOT_KEEP_PER_DOCUMENT) {
+        return null;
+      }
+      minKeepRev = keptRevisions[0]!;
+    }
+
+    const oldest = await ctx.db
+      .query("canvasSnapshots")
+      .withIndex("by_document_revision", (q: any) =>
+        q.eq("canvasDocumentId", args.canvasDocumentId).lt("revision", minKeepRev!),
+      )
+      .order("asc")
+      .take(LEGACY_PRUNE_BATCH);
+    for (const snap of oldest) {
+      await ctx.db.delete(snap._id);
+    }
+    if (oldest.length >= LEGACY_PRUNE_BATCH) {
       await ctx.scheduler.runAfter(0, internal.projects.pruneCanvasSnapshots, {
         canvasDocumentId: args.canvasDocumentId,
       });
@@ -402,7 +500,7 @@ export const assertProjectAccessForAgent = query({
     serviceSecret: v.string(),
   },
   handler: async (ctx, args) => {
-    assertServiceSecret(args.serviceSecret);
+    assertServiceSecret(args.serviceSecret, { userlessAgent: true });
     const project = await ctx.db.get(args.projectId);
     if (!project || project.status === "deleted") throw new Error("PROJECT_NOT_FOUND");
     return { ok: true as const };
@@ -415,7 +513,7 @@ export const loadCanvasForAgent = query({
     serviceSecret: v.string(),
   },
   handler: async (ctx, args) => {
-    assertServiceSecret(args.serviceSecret);
+    assertServiceSecret(args.serviceSecret, { userlessAgent: true });
     const project = await ctx.db.get(args.projectId);
     if (!project || project.status === "deleted") throw new Error("PROJECT_NOT_FOUND");
     return await ctx.db
@@ -432,7 +530,7 @@ export const loadCanvasSnapshotForAgent = query({
     serviceSecret: v.string(),
   },
   handler: async (ctx, args) => {
-    assertServiceSecret(args.serviceSecret);
+    assertServiceSecret(args.serviceSecret, { userlessAgent: true });
     const project = await ctx.db.get(args.projectId);
     if (!project || project.status === "deleted") throw new Error("PROJECT_NOT_FOUND");
     return await snapshotAtOrBefore(ctx, args.projectId, args.revision);
@@ -449,7 +547,7 @@ export const saveCanvasForAgent = mutation({
   },
   returns: canvasSaveResult,
   handler: async (ctx, args) => {
-    assertServiceSecret(args.serviceSecret);
+    assertServiceSecret(args.serviceSecret, { userlessAgent: true });
     const project = await ctx.db.get(args.projectId);
     if (!project || project.status === "deleted") throw new Error("PROJECT_NOT_FOUND");
     return await persistCanvasState(ctx, project, args, "agent");
@@ -464,7 +562,7 @@ export const ensureCanvasSnapshotForAgent = mutation({
   },
   returns: ensureCanvasSnapshotResult,
   handler: async (ctx, args) => {
-    assertServiceSecret(args.serviceSecret);
+    assertServiceSecret(args.serviceSecret, { userlessAgent: true });
     const project = await ctx.db.get(args.projectId);
     if (!project || project.status === "deleted") throw new Error("PROJECT_NOT_FOUND");
     return await ensureCanvasSnapshotForProject(ctx, project, args.revision);

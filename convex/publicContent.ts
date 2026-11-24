@@ -1,6 +1,29 @@
 import { v } from "convex/values";
 import { mutation, query } from "./_generated/server";
-import { now, requireUser, writeAuditLog } from "./auth";
+import { isAdminUser, now, requireUser, writeAuditLog } from "./authHelpers";
+
+const MAX_PUBLISHED_HTML_BYTES = 768 * 1024;
+const PUBLISH_RATE_LIMIT_PER_HOUR = 20;
+const PUBLISH_RATE_WINDOW_MS = 3_600_000;
+const PUBLIC_ID_ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+const PUBLIC_ID_LENGTH = 16;
+
+function generatePublicId(): string {
+  const alphabetLen = PUBLIC_ID_ALPHABET.length;
+  const maxUnbiased = 256 - (256 % alphabetLen);
+  let out = "";
+  const buf = new Uint8Array(32);
+  while (out.length < PUBLIC_ID_LENGTH) {
+    crypto.getRandomValues(buf);
+    for (let i = 0; i < buf.length && out.length < PUBLIC_ID_LENGTH; i++) {
+      const byte = buf[i]!;
+      if (byte < maxUnbiased) {
+        out += PUBLIC_ID_ALPHABET[byte % alphabetLen]!;
+      }
+    }
+  }
+  return out;
+}
 
 const shareSnapshot = v.array(
   v.object({
@@ -21,27 +44,45 @@ const shareSnapshot = v.array(
 
 export const publishExport = mutation({
   args: {
-    publicId: v.string(),
+    publicId: v.optional(v.string()),
     html: v.string(),
   },
   handler: async (ctx, args) => {
     const user = await requireUser(ctx);
-    if (!/^[a-zA-Z0-9_-]{8,32}$/.test(args.publicId)) throw new Error("INVALID_PUBLIC_ID");
     if (!args.html.trim()) throw new Error("HTML_REQUIRED");
-    if (new TextEncoder().encode(args.html).length > 2 * 1024 * 1024) {
+    if (new TextEncoder().encode(args.html).length > MAX_PUBLISHED_HTML_BYTES) {
       throw new Error("HTML_TOO_LARGE");
     }
 
     const time = now();
-    const existing = await ctx.db
+    const recentPublishes = await ctx.db
       .query("publishedExports")
-      .withIndex("by_public_id", (q) => q.eq("publicId", args.publicId))
-      .unique();
-    if (existing) throw new Error("PUBLIC_ID_CONFLICT");
+      .withIndex("by_owner", (q) =>
+        q.eq("ownerId", user._id).gte("createdAt", time - PUBLISH_RATE_WINDOW_MS)
+      )
+      .take(PUBLISH_RATE_LIMIT_PER_HOUR);
+    if (recentPublishes.length >= PUBLISH_RATE_LIMIT_PER_HOUR) {
+      throw new Error("RATE_LIMITED");
+    }
+
+    // Ignore any caller-supplied publicId; always generate a fresh 16-char CSPRNG ID.
+    let publicId = "";
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const candidate = generatePublicId();
+      const conflict = await ctx.db
+        .query("publishedExports")
+        .withIndex("by_public_id", (q) => q.eq("publicId", candidate))
+        .unique();
+      if (!conflict) {
+        publicId = candidate;
+        break;
+      }
+    }
+    if (!publicId) throw new Error("PUBLIC_ID_CONFLICT");
 
     const id = await ctx.db.insert("publishedExports", {
       ownerId: user._id,
-      publicId: args.publicId,
+      publicId,
       html: args.html,
       isActive: true,
       createdAt: time,
@@ -52,9 +93,36 @@ export const publishExport = mutation({
       action: "publishedExports.create",
       targetTable: "publishedExports",
       targetId: id,
+      metadata: { publicId },
+    });
+    return { id, publicId };
+  },
+});
+
+export const unpublishExport = mutation({
+  args: { publicId: v.string() },
+  handler: async (ctx, args) => {
+    const user = await requireUser(ctx);
+    if (!/^[a-zA-Z0-9_-]{8,32}$/.test(args.publicId)) {
+      throw new Error("EXPORT_NOT_FOUND");
+    }
+    const row = await ctx.db
+      .query("publishedExports")
+      .withIndex("by_public_id", (q) => q.eq("publicId", args.publicId))
+      .unique();
+    if (!row) throw new Error("EXPORT_NOT_FOUND");
+    const allowed = row.ownerId === user._id || (await isAdminUser(ctx, user));
+    if (!allowed) throw new Error("FORBIDDEN");
+
+    await ctx.db.patch(row._id, { isActive: false, updatedAt: now() });
+    await writeAuditLog(ctx, {
+      actorId: user._id,
+      action: "publishedExports.unpublish",
+      targetTable: "publishedExports",
+      targetId: row._id,
       metadata: { publicId: args.publicId },
     });
-    return { id, publicId: args.publicId };
+    return { ok: true as const };
   },
 });
 

@@ -3,7 +3,7 @@ import { v } from "convex/values";
 import { mutation, query } from "./_generated/server";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
-import { canWriteProject, now } from "./authHelpers";
+import { assertServiceSecret, canWriteProject, now } from "./authHelpers";
 import { stepsWithTokenClaimed } from "../lib/engine/continuation-token";
 
 /**
@@ -27,11 +27,6 @@ const access = {
   serviceSecret: v.optional(v.string()),
   actingUserId: v.optional(v.id("users")),
 };
-
-function assertServiceSecret(value: string) {
-  const expected = process.env.CONVEX_INTERNAL_API_SECRET;
-  if (!expected || value !== expected) throw new Error("FORBIDDEN");
-}
 
 async function authorizeProject(
   ctx: QueryCtx | MutationCtx,

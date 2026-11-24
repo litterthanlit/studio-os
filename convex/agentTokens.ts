@@ -1,9 +1,10 @@
 import { v } from "convex/values";
 import { mutation, query } from "./_generated/server";
 import type { Id } from "./_generated/dataModel";
-import { now, requireUser, writeAuditLog } from "./authHelpers";
+import { assertServiceSecret, now, requireUser, writeAuditLog } from "./authHelpers";
 
 const MAX_TOKENS_PER_USER = 20;
+const MAX_TOKEN_QUERY_LIMIT = 200;
 const MAX_NAME_LENGTH = 60;
 const AGENT_PAT_PREFIX = "sos_live_";
 const DEFAULT_TOKEN_DAYS = 90;
@@ -19,11 +20,6 @@ const tokenListItem = v.object({
   lastUsedAt: v.optional(v.number()),
   expiresAt: v.optional(v.number()),
 });
-
-function assertServiceSecret(value: string) {
-  const expected = process.env.CONVEX_INTERNAL_API_SECRET;
-  if (!expected || value !== expected) throw new Error("FORBIDDEN");
-}
 
 async function sha256Hex(value: string): Promise<string> {
   const bytes = new TextEncoder().encode(value);
@@ -46,7 +42,8 @@ export const listMine = query({
     const rows = await ctx.db
       .query("agentTokens")
       .withIndex("by_user", (q) => q.eq("userId", user._id))
-      .collect();
+      .order("desc")
+      .take(MAX_TOKEN_QUERY_LIMIT);
     return rows
       .filter((row) => row.revokedAt == null)
       .sort((a, b) => b.createdAt - a.createdAt)
@@ -89,7 +86,8 @@ export const create = mutation({
     const existing = await ctx.db
       .query("agentTokens")
       .withIndex("by_user", (q) => q.eq("userId", user._id))
-      .collect();
+      .order("desc")
+      .take(MAX_TOKEN_QUERY_LIMIT);
     const time = now();
     const activeCount = existing.filter(
       (row) => row.revokedAt == null && (row.expiresAt == null || row.expiresAt > time),

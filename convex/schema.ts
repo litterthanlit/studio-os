@@ -102,6 +102,7 @@ export default defineSchema({
     contentHash: v.optional(v.string()),
     lastSnapshotAt: v.optional(timestamp),
     lastSnapshotRevision: v.optional(v.number()),
+    snapshotRevisions: v.optional(v.array(v.number())),
     lastWriter: v.optional(v.union(v.literal("user"), v.literal("agent"))),
     lastAgentAt: v.optional(timestamp),
     lastAgentRevision: v.optional(v.number()),
@@ -208,7 +209,8 @@ export default defineSchema({
     .index("by_hash", ["hash"])
     .index("by_project", ["projectId"])
     .index("by_project_hash", ["projectId", "hash"])
-    .index("by_owner", ["ownerId"]),
+    .index("by_owner", ["ownerId"])
+    .index("by_storage_id", ["storageId"]),
 
   // ── Design Memory (master plan 1.1) ─────────────────────────────────────
   // Measured + perceived reference analysis, cached per content hash + analyzer version.
@@ -446,7 +448,7 @@ export default defineSchema({
     updatedAt: timestamp,
   })
     .index("by_public_id", ["publicId"])
-    .index("by_owner", ["ownerId"])
+    .index("by_owner", ["ownerId", "createdAt"])
     .index("by_active", ["isActive"]),
 
   shareLinks: defineTable({
@@ -561,7 +563,9 @@ export default defineSchema({
     redirectUris: v.array(v.string()),
     createdAt: timestamp,
     lastUsedAt: v.optional(timestamp),
-  }).index("by_client_id", ["clientId"]),
+  })
+    .index("by_client_id", ["clientId"])
+    .index("by_created_at", ["createdAt"]),
 
   oauthCodes: defineTable({
     codeHash: v.string(),
@@ -573,7 +577,9 @@ export default defineSchema({
     resource: v.optional(v.string()),
     expiresAt: timestamp,
     usedAt: v.optional(timestamp),
-  }).index("by_hash", ["codeHash"]),
+  })
+    .index("by_hash", ["codeHash"])
+    .index("by_expires_at", ["expiresAt"]),
 
   oauthGrants: defineTable({
     userId: v.id("users"),
@@ -594,7 +600,8 @@ export default defineSchema({
     .index("by_access_hash", ["accessTokenHash"])
     .index("by_refresh_hash", ["refreshTokenHash"])
     .index("by_code", ["codeId"])
-    .index("by_user", ["userId"]),
+    .index("by_user", ["userId"])
+    .index("by_refresh_expires_at", ["refreshExpiresAt"]),
 
   // Every refresh token a grant has rotated away. Presenting one revokes the grant (OAuth 2.1 §4.3.1).
   // Rows are deleted when the grant is revoked; rows of grants that simply expire wait for the cleanup cron
@@ -605,7 +612,8 @@ export default defineSchema({
     spentAt: timestamp,
   })
     .index("by_hash", ["tokenHash"])
-    .index("by_grant", ["grantId"]),
+    .index("by_grant", ["grantId"])
+    .index("by_spent_at", ["spentAt"]),
 
   // Two-way live presence & selection channel beside canvasDocuments (Plan 017).
   // Selection writes here NEVER touch canvasDocuments or bump revision.
@@ -621,5 +629,6 @@ export default defineSchema({
     expiresAt: timestamp,
   })
     .index("by_project", ["projectId"])
-    .index("by_project_actor", ["projectId", "actor"]),
+    .index("by_project_actor", ["projectId", "actor"])
+    .index("by_expires_at", ["expiresAt"]),
 });

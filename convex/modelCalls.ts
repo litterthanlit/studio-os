@@ -1,5 +1,6 @@
 import { v } from "convex/values";
 import { mutation } from "./_generated/server";
+import { assertServiceSecret } from "./authHelpers";
 
 /** Batched model-call telemetry from the Next server (service secret only). */
 
@@ -18,11 +19,6 @@ const record = v.object({
   projectId: v.optional(v.string()),
   at: v.number(),
 });
-
-function assertServiceSecret(value: string) {
-  const expected = process.env.CONVEX_INTERNAL_API_SECRET;
-  if (!expected || value !== expected) throw new Error("FORBIDDEN");
-}
 
 export const recordBatch = mutation({
   args: { records: v.array(record), serviceSecret: v.string() },

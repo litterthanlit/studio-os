@@ -39,7 +39,7 @@
 
 - Taste marks: a small accent dot on fields whose value came from the taste profile or a measured reference, with the source on hover. Uses the profile `InspectorPanelV3` already reads.
 - Taste tokens: palette names beside fill and text colours; type-scale names beside font size.
-- Off-taste hints: when a value drifts from the profile (using `lib/canvas/taste-edit-tracker.ts`), one quiet line with the profile value as a one-click fix.
+- Off-taste hints: when a value drifts from the profile, one quiet line with the profile value as a one-click fix. "Drift" uses the same definitions the generator's taste gate and directive compiler use (effective palette, radius knob, spacing base), so the inspector never disagrees with the gate. `lib/canvas/taste-edit-tracker.ts` measures drift from what was generated, not from the profile, so it is not the source here.
 - Spacing scale quick picks above padding.
 - Gate: verify, proof:all, a proof that marks, tokens and hints appear only when the profile supports them and never block an edit, and a live check.
 

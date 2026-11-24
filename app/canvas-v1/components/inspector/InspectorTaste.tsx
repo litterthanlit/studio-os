@@ -24,7 +24,7 @@ export type { FieldTaste };
 export function TasteBadge({ taste, id }: { taste: FieldTaste; id: string }) {
   const description = taste.token
     ? `${taste.token}: ${taste.source}`
-    : `From your taste profile: ${taste.source}`;
+    : `From taste: ${taste.source}`;
   return (
     <>
       {taste.token ? (

@@ -196,6 +196,26 @@ npm run proof:inspector-layers
 
 Live check: select a section, then a text node, in light and dark. Add a fill, change its opacity, remove it; add a border and open its width; add a shadow and a blur. On a mobile artboard, remove a fill, reload: it stays removed, and the Fill header's accent dot brings the desktop fill back. A text node on mobile shows its mobile font size and alignment.
 
+## Inspector taste layer
+
+The inspector shows where a value meets the project's taste profile (`lib/taste/inspector-taste.ts`, drawn by `app/canvas-v1/components/inspector/InspectorTaste.tsx` through an optional `taste` prop on the glyph field, the layer row and the Layout section). The stored profile records no reference per value, so every source is generic ("from your taste profile"), or "measured from your references" for a measured type scale; no reference is ever named. Rules:
+
+- tokens: a fill, text fill or border hex equal to a `colorBehavior.suggestedColors` role (Background, Surface, Text, Accent, Secondary) or to `userOverrides.palette` (Palette); a font size equal to a `typeScale` step (Display, Heading, Body) only when `typeScaleSource` is `"measured"`;
+- dots: a radius inside the profile's corner range (`CORNER_RADIUS_MAP`, the range the generator is told), padding sides and gaps that are multiples of the `spacingSystem` px base, a font the designer set in `userOverrides`;
+- hints (one quiet line with the profile value as a fix): a frame, image or button radius outside the corner range (fix to the nearest bound); a colour outside an explicit `userOverrides.palette` (nearest palette colour, alpha kept; white and black exempt); a top-level section's top or bottom padding off the spacing base (nearest multiple, other sides kept). A fix goes through the inspector's `applyImmediate`: one undo step, the breakpoint override on mobile, the override map on an instance child;
+- spacing scale picks above the padding fields when the profile has a px base (base × 1, 2, 3, 4, 6, 8): all sides when padding is linked, top and bottom when split. Any typed number still works;
+- a fallback or legacy type scale, a spacing system with no px base, an unknown corner style, no profile and a multi-selection show nothing.
+
+A dot or token's source is visually hidden text that its input names in `aria-describedby`; the fix button's name says where the value comes from ("Use 8px, from your taste profile"); the picks are a labelled group of buttons with `aria-pressed`. `InspectorPanelV3` passes the project profile and re-reads it on `project-state-updated`.
+
+The proof checks the pure module with a measured, a fallback and no profile (tokens, marks, hints, scale; no reference name and no "measured" outside a measured type scale), then mounts the real `DesignNodeInspector` on the real reducer: the tip, tokens and dots with their descriptions, the hints and the scale group with their names; "Use 8", the padding fix and a scale pick are one undo step each and UNDO restores; typed off-taste values still write; on mobile the fix writes only `responsiveOverrides.mobile`, on an instance child only its override map; no profile and a multi-selection render nothing.
+
+```bash
+npm run proof:inspector-taste
+```
+
+Live check: with a profile that has `spacingSystem: "8px base"` and a measured `typeScale`, select a section whose radius is outside the corner range: the tip, the Background token, padding dots, the radius hint and the scale picks show; "Use 8" fixes it and Cmd+Z brings it back. Check light and dark.
+
 ## Canvas interaction fixes
 
 Structural edits (paste, insert, duplicate, delete, group, reorder, reparent, align, distribute, instances) sync only to an artboard's responsive counterparts (`responsiveSyncArtboardIds` in `lib/canvas/canvas-reducer.ts`). A site group with a repeated breakpoint or any `screenRole`/`screenPurpose` is an app screen set, and edits stay on the screen they were made on. A counterpart is skipped when the paste anchor is missing there, or when a grouped selection is not valid there (not absolute, not direct children of one parent, no measurable bounds). Multi-select Cmd+[ / Cmd+] plans its moves with `planMultiSelectReorder` and pushes no history when nothing would move, including on canvas frame items. The proof also covers the persist hash (U-01), empty-canvas persistence (B-08), single undo for batched reorder and duplicate (U-06), IME-safe text editing (U-08) and Restyle (B-18).

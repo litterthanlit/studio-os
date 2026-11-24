@@ -1,26 +1,50 @@
-# Studio OS plugin for Google Antigravity
+# Studio OS
 
-Connects **Antigravity App**, **Antigravity IDE**, and **Antigravity CLI (`agy`)** to your live Studio OS canvas with zero tokens to copy. Includes the remote MCP server plus `/studio-canvas`, `/pull-canvas-changes`, and `/check-taste` skills.
+Connect **Google Antigravity** (App, IDE, and CLI `agy`) to your live [Studio OS](https://studio-os.io) design canvas with zero tokens to copy.
 
-**Coding this repository?** Do not start here. Read [`SESSION.md`](../../SESSION.md) at the repo root.
+## Prerequisites
 
-## Install
+- A [Studio OS](https://studio-os.io) account with at least one synced project.
+- No API keys or manual OAuth credentials are required. Studio OS supports Antigravity's OAuth Client ID Metadata Document (CIMD) and Dynamic Client Registration (DCR), so access tokens refresh automatically.
+
+## Sign in
+
+1. After installing, open **Customizations → Installed** in Antigravity App (or run `/mcp` in Antigravity CLI).
+2. Click **Authenticate** next to **Studio OS** (`studio-os_canvas`).
+3. Your browser opens Studio OS — choose a single project (or **All my projects**) and click **Allow**.
+
+Revoke access at any time in Studio OS → **Settings → Agent connections**.
+
+## Included MCP tools (`studio-os_canvas`)
+
+- **Context & discovery:** `list_projects`, `get_design_brief`, `get_canvas`, `get_selection`, `get_node`
+- **Authoring & editing:** `submit_design`, `patch_node`, `write_canvas`, `select_on_canvas`, `generate_screen`, `generate_screen_set`, `get_run`
+- **Verification & code sync:** `get_render`, `check_taste`, `get_canvas_changes`, `get_screen_design`, `import_html`
+
+## Included skills
+
+- `/studio-canvas` — full canvas co-design loop (brief, selection, authoring, visual checks, code handoff).
+- `/pull-canvas-changes` — apply the designer's latest Studio OS canvas edits to matching components in your codebase.
+- `/check-taste` — audit a page, component, or artboard against your project's taste profile and fix drift.
+
+## Local install & validation
 
 From a local checkout of `studio-os`:
 
 ```bash
+agy plugin validate --strict ./extensions/antigravity
 agy plugin install "$(pwd)/extensions/antigravity"
 ```
 
-Or validate first:
+Uninstall:
 
 ```bash
-agy plugin validate --strict ./extensions/antigravity
+agy plugin uninstall studio-os
 ```
 
 ### Without the plugin (MCP server only)
 
-Add `studio-os` to `~/.gemini/config/mcp_config.json` (no token required):
+Add `studio-os` to `~/.gemini/config/mcp_config.json`:
 
 ```json
 {
@@ -32,22 +56,6 @@ Add `studio-os` to `~/.gemini/config/mcp_config.json` (no token required):
 }
 ```
 
-## Sign in
+---
 
-1. Open **Customizations → Installed** in Antigravity App (or run `/mcp` in Antigravity CLI).
-2. Click **Authenticate** next to `studio-os`.
-3. Your browser opens Studio OS — pick a project (or **All my projects**) and click **Allow**.
-
-Studio OS supports Antigravity's OAuth Client ID Metadata Document (CIMD) and Dynamic Client Registration (DCR), so tokens refresh automatically without copying a key. Revoke access anytime in Studio OS → **Settings → Agent connections**.
-
-## Included skills
-
-- `/studio-canvas` — full canvas co-design workflow (brief, selection, authoring, visual checks, code handoff).
-- `/pull-canvas-changes` — apply the designer's latest canvas edits to your repo code.
-- `/check-taste` — audit a page, component, or artboard against your project's taste profile.
-
-## Uninstall
-
-```bash
-agy plugin uninstall studio-os
-```
+*Contributing to the Studio OS repository itself? Do not start here — read `SESSION.md` at the repository root.*

@@ -1,6 +1,6 @@
 {
   "mcpServers": {
-    "studio-os": {
+    "canvas": {
       "serverUrl": "https://studio-os.io/api/mcp",
       "tools": {
         "get_selection": { "eager": true },

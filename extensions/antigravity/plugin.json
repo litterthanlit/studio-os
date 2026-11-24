@@ -3,7 +3,7 @@
   "name": "studio-os",
   "displayName": "Studio OS",
   "version": "0.1.0",
-  "description": "Co-design on a live Studio OS canvas with taste briefs, visual checks, and React + Tailwind code sync.",
+  "description": "Co-design on a live Studio OS canvas: read taste briefs and selections, author or patch screens, run visual checks, and sync React + Tailwind code.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
     "Read my current Studio OS selection and explain its layout and taste rules",

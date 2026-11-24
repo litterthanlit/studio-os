@@ -8,13 +8,13 @@ description: >-
 
 # Studio canvas
 
-Use the Studio OS MCP server (`studio-os`). Do not invent projects, canvas trees, or node ids. Do not reimplement the server.
+Use the Studio OS MCP server (`studio-os_canvas` when installed via plugin, or `studio-os` when added directly in `mcp_config.json`). Do not invent projects, canvas trees, or node ids. Do not reimplement the server.
 
 Coding the Studio OS repository itself? Read `SESSION.md` at the repo root first. This skill is for live canvas work only.
 
 ## Not connected?
 
-Open **Customizations → Installed** in the Antigravity App (or run `/mcp` in Antigravity CLI), click **Authenticate** next to `studio-os`, and choose **Allow** in your browser. Do not ask the user to paste a token.
+Open **Customizations → Installed** in the Antigravity App (or run `/mcp` in Antigravity CLI), click **Authenticate** next to Studio OS (`studio-os_canvas` or `studio-os`), and choose **Allow** in your browser. Do not ask the user to paste a token.
 
 ## Data shape
 

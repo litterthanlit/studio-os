@@ -50,15 +50,34 @@ function testManifest() {
     assert.ok(ALLOWED_MANIFEST_KEYS.has(key), `unexpected plugin.json key: ${key}`);
   }
   assert.equal(manifest.$schema, "https://antigravity.google/schemas/v1/plugin.json");
-  assert.match(String(manifest.name), /^[a-z0-9]+(-[a-z0-9]+)*$/, "name must be lowercase kebab-case");
-  assert.equal(manifest.displayName, "Studio OS");
+  const name = String(manifest.name ?? "");
+  assert.match(name, /^[a-z0-9]+(-[a-z0-9]+)*$/, "name must be lowercase kebab-case");
+  assert.doesNotMatch(name, /^(antigravity|gemini|claude|cursor)(-|$)/i, "name must not lead with platform branding");
+  const displayName = String(manifest.displayName ?? "");
+  assert.equal(displayName, "Studio OS");
+  assert.doesNotMatch(displayName, /^(antigravity|gemini|claude|cursor)\b/i, "displayName must not lead with platform branding");
+  assert.doesNotMatch(displayName, /\b(plugin|mcp)$/i, "displayName must omit Plugin/MCP suffix");
   assert.match(String(manifest.version), /^\d+\.\d+\.\d+/, "version must be semver");
-  assert.ok(typeof manifest.description === "string" && manifest.description.length >= 20, "description present");
+  const description = String(manifest.description ?? "");
+  assert.ok(
+    description.length >= 120 && description.length <= 160,
+    `description should be 120-160 chars for Marketplace cards (got ${description.length})`,
+  );
   assert.ok(
     Array.isArray(manifest.suggestedPrompts) &&
       manifest.suggestedPrompts.length >= 1 &&
       manifest.suggestedPrompts.length <= 3,
     "suggestedPrompts has 1-3 items",
+  );
+  const author = manifest.author as { name?: string; url?: string } | undefined;
+  assert.ok(author && typeof author.name === "string" && author.name.length > 0, "author.name present");
+  assert.match(String(author?.url ?? ""), /^https:\/\//, "author.url uses https://");
+  assert.match(String(manifest.homepage ?? ""), /^https:\/\//, "homepage uses https://");
+  assert.match(String(manifest.repository ?? ""), /^https:\/\//, "repository uses https://");
+  const keywords = manifest.keywords as unknown[];
+  assert.ok(
+    Array.isArray(keywords) && keywords.every((k) => typeof k === "string" && k === k.toLowerCase()),
+    "keywords are lowercase strings",
   );
   const logoRel = String(manifest.logo ?? "");
   assert.ok(logoRel.length > 0 && !path.isAbsolute(logoRel), "logo is a relative path");
@@ -66,7 +85,7 @@ function testManifest() {
   assert.ok(existsSync(logoPath), `logo exists: ${logoRel}`);
   const svg = readFileSync(logoPath, "utf8");
   assert.match(svg, /width="160"\s+height="160"/, "logo is 1:1 square >= 128px");
-  console.log("[proof] manifest: plugin.json matches Antigravity schema and logo is 1:1 square");
+  console.log("[proof] manifest: plugin.json matches Antigravity Marketplace schema, branding, and logo rules");
 }
 
 function testMcpConfig() {
@@ -76,7 +95,7 @@ function testMcpConfig() {
   const servers = Object.entries(config.mcpServers ?? {});
   assert.equal(servers.length, 1, "exactly one MCP server");
   const [name, server] = servers[0];
-  assert.equal(name, "studio-os");
+  assert.equal(name, "canvas", "server key avoids redundant studio-os_studio-os namespace (becomes studio-os_canvas)");
   assert.match(String(server.serverUrl), /^https:\/\/.+\/api\/mcp$/, "serverUrl uses https and ends in /api/mcp");
   assert.ok(!("headers" in server), "no headers key (browser OAuth sign-in)");
   assert.ok(!("variables" in server), "no variables key (installs enabled immediately)");
@@ -94,7 +113,7 @@ function testMcpConfig() {
   for (const toolName of eagerTools) {
     assert.ok(registeredTools.has(toolName), `eager tool "${toolName}" is not registered in mcp-tool-registry.ts`);
   }
-  console.log(`[proof] mcp: serverUrl /api/mcp with no credentials, ${eagerTools.length} valid eager tools`);
+  console.log(`[proof] mcp: studio-os_${name} at /api/mcp with no credentials, ${eagerTools.length} valid eager tools`);
 }
 
 function testNoSecrets() {
@@ -135,7 +154,8 @@ function testSkillsAndReadme() {
   const readme = readFileSync(path.join(PLUGIN_DIR, "README.md"), "utf8");
   assert.ok(readme.includes("Do not start here") && readme.includes("SESSION.md"), "README points to SESSION.md");
   assert.ok(readme.includes("~/.gemini/config/mcp_config.json"), "README uses Antigravity 2.0 config path");
-  console.log(`[proof] skills: ${skillFolders.length} valid skills + README verified`);
+  assert.ok(!readme.includes("](../../"), "README must not contain broken relative links outside the plugin bundle");
+  console.log(`[proof] skills: ${skillFolders.length} valid skills + Marketplace README verified`);
 }
 
 testManifest();

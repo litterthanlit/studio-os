@@ -59,6 +59,7 @@ import {
 } from "../EditorIcons";
 import { InspectorSectionCluster } from "./InspectorSectionCluster";
 import { getNodeTree } from "@/lib/canvas/canvas-item-conversion";
+import { collectStatusNodeIds, isStatusNode } from "@/lib/canvas/design-node-taste-validator";
 import { TasteHintLine, TasteTip } from "./InspectorTaste";
 import {
   fieldTaste,
@@ -998,13 +999,19 @@ export function DesignNodeInspector({
     pageTree && pageTree.id !== primaryNode.id && findDesignNodeParent(pageTree, primaryNode.id)?.id === pageTree.id
   );
   const pageWidth = realArtboard ? artboard.width : undefined;
+  // Status UI keeps its status colours: the gate leaves it out of the palette check.
+  const statusTree = isDesignNodeTree(artboard.pageTree) ? (artboard.pageTree as DesignNode) : null;
+  const statusIds = React.useMemo(() => (statusTree ? collectStatusNodeIds(statusTree) : null), [statusTree]);
+  const isStatus = isStatusNode(primaryNode) || Boolean(statusIds?.has(primaryNode.id))
+    // An instance child is not in the page tree: its instance's place there stands in for it.
+    || (primaryNode.id.includes("::") && Boolean(statusIds?.has(splitCompositeId(primaryNode.id)[0])));
   const showTaste = !isMultiSelect && Boolean(tasteProfile);
   const taste = React.useMemo(
     () =>
       !showTaste || !tasteProfile
         ? NO_TASTE
-        : inspectorTaste(effectiveStyle, primaryNode.type, tasteProfile, { isSection, pageWidth }),
-    [showTaste, tasteProfile, effectiveStyle, primaryNode.type, isSection, pageWidth]
+        : inspectorTaste(effectiveStyle, primaryNode.type, tasteProfile, { isSection, pageWidth, isStatus }),
+    [showTaste, tasteProfile, effectiveStyle, primaryNode.type, isSection, pageWidth, isStatus]
   );
   const tasteOf = (field: TasteField) => fieldTaste(taste, field);
 

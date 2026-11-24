@@ -175,7 +175,8 @@ export function computeDesignNodeTasteMetrics(tree: DesignNode, palette: string[
   };
 }
 
-function extractHexList(value: unknown): string[] {
+/** Hex colours in a palette value (an array, or a string listing them), deduplicated. */
+export function extractHexList(value: unknown): string[] {
   const raw = Array.isArray(value)
     ? value.map((v) => String(v))
     : typeof value === "string"

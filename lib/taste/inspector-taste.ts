@@ -5,18 +5,26 @@
  * Pure: `(style, nodeType, profile, context) → { marks, tokens, hints, spacingScale }`. The React
  * side only draws what this returns.
  *
- * Every rule reuses a definition the generator or its taste gate already applies, so the
- * inspector never hints where the gate would not:
- * - Palette: with a non-empty `userOverrides.palette` that palette is the whole palette (strict),
- *   as in resolveEffectivePalette and the compiler's explicit palette directive; otherwise
- *   `colorBehavior.suggestedColors` by role. An off-palette hint needs a strict palette, a plain
- *   hex (the gate reads only hex) and no gate exception (isAllowedPaletteException with the gate's
- *   role for that slot, styleColorRole).
+ * Every rule reuses a definition the generator or its taste gate already applies. Palette and
+ * radius hints appear only where the taste gate would flag the element too (the proof checks
+ * both against the gate); section padding follows the generator's spacing directive, which no
+ * gate checks.
+ * - Palette: with a non-empty `userOverrides.palette` (parsed with the gate's extractHexList) that
+ *   palette is the whole palette (strict), as in resolveEffectivePalette and the compiler's
+ *   explicit palette directive; otherwise `colorBehavior.suggestedColors` by role. Tokens name
+ *   opaque colours only. An off-palette hint needs a strict palette, a plain hex (the gate reads
+ *   only hex), no gate exception (isAllowedPaletteException with the slot's gate role from
+ *   styleColorRole) and a node outside status UI (collectStatusNodeIds). The gate fails a page
+ *   only above its off-palette threshold; the inspector hints each off-palette colour on the
+ *   element itself, even a single minor one.
  * - Corner radius: the gate's range, tasteTargets(profile).targets.radius (deriveDesignKnobs →
  *   targetRadiusForKnob: `ctaTone.shape` plus any learned `userOverrides.knobs` correction). The
- *   gate applies it to shaped elements (a fill, a border or an image) that are not sections, are at
- *   least SHAPE_MIN_SIDE_PX on each side and narrower than 90% of the page; the inspector matches
- *   that where the stored size says so. `imageTreatment.cornerRadius` is not used.
+ *   gate applies it to shaped elements (an opaque background colour, a drawn border or an image)
+ *   that are not sections, are at least SHAPE_MIN_SIDE_PX on each side and narrower than 90% of
+ *   the page, and reads a radius of half the shorter side or more as 999 (a pill). The inspector
+ *   matches that from the stored style: a fill counts only without a gradient (which clears the
+ *   background colour), a border only with a numeric width above 0, `width: "fill"` is treated as
+ *   page-wide, and hug sizes pass. `imageTreatment.cornerRadius` is not used.
  * - Type scale: `typeScale` with `typeScaleSource: "measured"`; fallback and legacy show nothing.
  * - Spacing: `spacingSystem` ("8px base") through spacingBaseFromSystem: the generator must use
  *   multiples of the base for section padding. No base, no scale.
@@ -28,7 +36,7 @@
 import { parseGap } from "@/lib/canvas/alignment-grid";
 import type { DesignNode, DesignNodeStyle } from "@/lib/canvas/design-node";
 import { spacingBaseFromSystem } from "@/lib/canvas/directive-compiler";
-import { isAllowedPaletteException, styleColorRole } from "@/lib/canvas/design-node-taste-validator";
+import { extractHexList, isAllowedPaletteException, styleColorRole } from "@/lib/canvas/design-node-taste-validator";
 import { SHAPE_MIN_SIDE_PX } from "@/lib/taste-check/rules";
 import { tasteTargets } from "@/lib/taste-check/targets";
 import { colorDistance, parseColor, toHex, type RGBA } from "@/lib/verify/color";
@@ -82,6 +90,8 @@ export type InspectorTasteContext = {
   isSection?: boolean;
   /** The page width, for the gate's "narrower than 90% of the page" radius scope. */
   pageWidth?: number;
+  /** Inside status UI ("Status: error" and its descendants): the gate skips its colours. */
+  isStatus?: boolean;
 };
 
 export const NO_TASTE: InspectorTaste = Object.freeze({
@@ -132,13 +142,16 @@ function formatColor(hex: string, alpha: number): string {
 function paletteOf(profile: TasteProfile): { entries: PaletteEntry[]; strict: boolean } {
   const seen = new Set<string>();
   const explicit: PaletteEntry[] = [];
-  for (const raw of profile.userOverrides?.palette ?? []) {
-    const parsed = hexOf(raw);
-    if (!parsed || seen.has(parsed.hex)) continue;
-    seen.add(parsed.hex);
-    explicit.push({ hex: parsed.hex, name: "Palette", source: "palette you confirmed in your taste profile" });
+  const explicitHexes = extractHexList(profile.userOverrides?.palette);
+  for (const raw of explicitHexes) {
+    const parsed = parseColor(raw);
+    const hex = parsed ? toHex(parsed) : null;
+    if (!hex || seen.has(hex)) continue;
+    seen.add(hex);
+    explicit.push({ hex, name: "Palette", source: "palette you confirmed in your taste profile" });
   }
-  if (explicit.length > 0) return { entries: explicit, strict: true };
+  // Strict exactly when the gate's resolveEffectivePalette takes the explicit palette.
+  if (explicitHexes.length > 0) return { entries: explicit, strict: true };
   const entries: PaletteEntry[] = [];
   const suggested = profile.colorBehavior?.suggestedColors;
   for (const [role, name] of PALETTE_ROLES) {
@@ -177,9 +190,13 @@ function uniformRadius(value: DesignNodeStyle["borderRadius"]): number | null {
  */
 function gateMeasuresRadius(style: DesignNodeStyle, nodeType: DesignNode["type"], context: InspectorTasteContext): boolean {
   if (context.isSection || nodeType === "divider") return false;
-  const hasFill = Boolean(hexOf(style.background) || style.gradient || style.coverImage);
-  const hasBorder = Boolean(hexOf(style.borderColor)) && (style.borderWidth ?? 1) > 0;
+  // A gradient clears the background colour; a cover image is a child <img>, not this element's fill.
+  const hasFill = !style.gradient && Boolean(hexOf(style.background));
+  // design-style-to-css draws a border only with a width.
+  const hasBorder = Boolean(hexOf(style.borderColor)) && typeof style.borderWidth === "number" && style.borderWidth > 0;
   if (!(nodeType === "image" || hasFill || hasBorder)) return false;
+  // A fill-width element spans its parent: the gate's page-wide (≥ 90%) exclusion.
+  if (style.width === "fill") return false;
   if (typeof style.width === "number" && style.width < SHAPE_MIN_SIDE_PX) return false;
   if (typeof style.height === "number" && style.height < SHAPE_MIN_SIDE_PX) return false;
   if (typeof style.width === "number" && context.pageWidth && style.width >= context.pageWidth * GATE_MAX_WIDTH_SHARE) return false;
@@ -209,10 +226,11 @@ export function inspectorTaste(
     if (!paint) continue;
     const match = palette.entries.find((e) => e.hex === paint.hex);
     if (match) {
-      tokens.push({ field, name: match.name, source: match.source });
+      // A token names the colour itself: a translucent paint is not that colour.
+      if (paint.rgba.a >= 1) tokens.push({ field, name: match.name, source: match.source });
       continue;
     }
-    if (!palette.strict || typeof raw !== "string" || !GATE_HEX.test(raw.trim())) continue;
+    if (context.isStatus || !palette.strict || typeof raw !== "string" || !GATE_HEX.test(raw)) continue;
     if (isAllowedPaletteException({ color: paint.hex.toLowerCase(), ...styleColorRole(nodeType, field) })) continue;
     const nearest = palette.entries
       .map((e) => ({ e, d: colorDistance(paint.rgba, parseColor(e.hex)!) }))
@@ -252,7 +270,10 @@ export function inspectorTaste(
   }
 
   // ── Corner radius vs the gate's range, on the elements the gate measures ──
-  const radius = uniformRadius(style.borderRadius);
+  const stored = uniformRadius(style.borderRadius);
+  // The gate reads half the shorter side or more as a pill (999).
+  const shorter = typeof style.width === "number" && typeof style.height === "number" ? Math.min(style.width, style.height) : null;
+  const radius = stored !== null && shorter !== null && shorter > 0 && stored >= shorter / 2 - 0.01 ? 999 : stored;
   if (radius !== null && gateMeasuresRadius(style, nodeType, context)) {
     const range = gateRadiusRange(profile);
     const rangeText = range.max >= 999 ? `${range.min}px or more` : range.min === range.max ? `${range.min}px` : `${range.min}–${range.max}px`;

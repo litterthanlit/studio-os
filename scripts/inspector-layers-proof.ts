@@ -50,6 +50,13 @@
  *   (n) on mobile, font Default, opacity 100%, radius 0, empty border width and empty font size
  *       survive a JSON save (stored "", 1, 0, 0, or the key dropped); no override holds undefined;
  *   (o) after a mobile Remove, the canvas, the HTML export and the TSX export agree;
+ *   (p) on mobile, clearing grid columns stores ""; No clip mask over a desktop mask is disabled
+ *       with a reason; a write that changes nothing pushes no undo step;
+ *   (q) a canvas-level frame item on mobile: opacity 50 → 100 and + Border → Remove render
+ *       right after a save, one undo step each;
+ *   (r) mobile transform {}, effects [] and blend "normal" render neutral after a save; an
+ *       instance child's opacity 100% over the master's 0.5 stores 1;
+ *   (s) desktop parity: representative edits dispatch the same actions as before;
  *   (i) reachability: every field the old Styles, Effects and Layer blocks had is still reachable
  *       (listed in REACHABLE below).
  *
@@ -76,6 +83,8 @@ async function main() {
   const { findDesignNodeById } = await import("../lib/canvas/design-node");
   const { resolveInstance } = await import("../lib/canvas/component-resolver");
   const { resolveBreakpointTree } = await import("../lib/canvas/responsive-tree");
+  const { canvasItemToDesignNode } = await import("../lib/canvas/canvas-item-conversion");
+  const { validateAndNormalizeDesignTree } = await import("../lib/canvas/design-tree-validator");
   const { designStyleToCSS } = await import("../lib/canvas/design-style-to-css");
   const { designNodeToHTML } = await import("../lib/canvas/design-node-to-html");
   const { designNodeToTSX } = await import("../lib/canvas/design-node-to-tsx");
@@ -113,7 +122,7 @@ async function main() {
       name: "Card",
       style: { background: "#F5F5F0" },
       children: [
-        { id: "master-child", type: "frame", name: "Inner", style: { background: "#FFFFFF" }, children: [] },
+        { id: "master-child", type: "frame", name: "Inner", style: { background: "#FFFFFF", opacity: 0.5 }, children: [] },
         { id: "master-pic", type: "image", name: "Picture", content: { src: "https://example.com/m.png" }, style: {} },
       ],
     },
@@ -186,6 +195,19 @@ async function main() {
           componentRef: { masterId: "master-1", masterVersion: 1, overrides: {} },
         },
       ]),
+      {
+        id: "cf",
+        kind: "frame",
+        name: "Canvas frame",
+        x: 4000,
+        y: 0,
+        width: 320,
+        height: 200,
+        zIndex: 5,
+        locked: false,
+        style: { background: "#FAFAF8" },
+        children: [],
+      } as unknown as ArtboardItem,
       artboard("mob", "mobile", [
         { id: "m-box", type: "frame", name: "Mobile box", style: { background: "#FAFAF8", borderColor: "#E5E5E0", borderWidth: 1 }, children: [] },
         { id: "m-bare", type: "frame", name: "Mobile bare", style: {}, children: [] },
@@ -197,6 +219,20 @@ async function main() {
           children: [],
         },
         { id: "m-undo", type: "frame", name: "Mobile undo", style: {}, children: [] },
+        { id: "m-legacy", type: "frame", name: "Mobile legacy blur", style: { blur: 4 }, children: [] },
+        { id: "m-grid", type: "frame", name: "Mobile grid", style: { display: "grid", gridTemplate: "repeat(3, 1fr)" }, children: [] },
+        { id: "m-clip", type: "frame", name: "Mobile clip", style: { clipPath: { type: "circle", circle: { radius: 40, cx: 50, cy: 50 } } }, children: [] },
+        {
+          id: "m-neutral",
+          type: "frame",
+          name: "Mobile neutral",
+          style: {
+            transform: { rotate: 10 },
+            effects: [{ id: "fx-n", type: "dropShadow", x: 0, y: 4, blur: 8, spread: 0, color: "#000000" }],
+            blendMode: "multiply",
+          },
+          children: [],
+        },
         { id: "m-esc", type: "frame", name: "Mobile escape", style: { background: "#FAFAF8" }, children: [] },
         { id: "m-ink", type: "text", name: "Mobile ink", content: { text: "Ink" }, style: { foreground: "#AA0000" } },
         {
@@ -239,9 +275,16 @@ async function main() {
    * a push is a new last entry.
    */
   let pushes = 0;
+  /** History entries dropped as no-ops (an edit reverted inside its burst). */
+  let drops = 0;
+  /** Every action the inspector dispatched, for the desktop parity check. */
+  const actionLog: CanvasAction[] = [];
   const countingReducer = (state: CanvasReducerState, action: CanvasAction): CanvasReducerState => {
     const next = canvasReducer(state, action) as CanvasReducerState;
-    if (next.history.entries.at(-1) !== state.history.entries.at(-1) && next.history.entries.length > 0) pushes += 1;
+    const moves = action.type === "UNDO" || action.type === "REDO" || action.type === "DROP_NOOP_HISTORY";
+    if (!moves && next.history.entries.at(-1) !== state.history.entries.at(-1) && next.history.entries.length > 0) pushes += 1;
+    if (action.type === "DROP_NOOP_HISTORY" && next.history !== state.history) drops += 1;
+    actionLog.push(action);
     return next;
   };
 
@@ -250,7 +293,12 @@ async function main() {
     current = state;
     const [, force] = React.useState(0);
     rerender = () => force((n) => n + 1);
-    const item = state.items.find((i) => i.id === target.itemId) as ArtboardItem;
+    const found = state.items.find((i) => i.id === target.itemId)!;
+    // Canvas-level frame/text items: a minimal artboard around the item's node, as InspectorPanelV3 builds.
+    const item: ArtboardItem =
+      found.kind === "frame" || found.kind === "text"
+        ? ({ ...found, kind: "artboard", siteId: found.id, breakpoint: "desktop", pageTree: canvasItemToDesignNode(found as never) } as unknown as ArtboardItem)
+        : (found as ArtboardItem);
     const nodes = target.resolve
       ? [target.resolve(state)]
       : target.nodeIds.map((id) => findDesignNodeById(item.pageTree as DesignNode, id)!);
@@ -703,6 +751,8 @@ async function main() {
   // Escape on a mobile node with a base fill and no override, then undo.
   await show("mob", "m-esc");
   const escHex = () => need("Fill colour", "INPUT");
+  // The entry at the cursor (an undone entry after it is truncated by the next push).
+  const lastBeforeEsc = current.history.entries[current.history.cursor]?.description;
   p0 = historyLength();
   await fire(escHex(), "onFocus");
   await fire(escHex(), "onChange", "112233");
@@ -711,6 +761,7 @@ async function main() {
   await fire(escHex(), "onBlur", "112233");
   assert.ok(!("background" in mobileOverride("m-esc")), "Escape drops the override again");
   assert.equal(historyLength(), p0 + 1, "type + Escape: one history push (the burst's)");
+  assert.equal(current.history.entries.at(-1)?.description, lastBeforeEsc, "Escape drops the burst's no-op entry: the newest entry is the one from before typing");
   await undo();
   assert.ok(!("background" in mobileOverride("m-esc")), "undo after Escape does not restore the typed hex");
   // Escape after the burst delay expired between two typings: still one push, nothing to restore.
@@ -814,6 +865,115 @@ async function main() {
   assert.match(tsx, /bg-\[#FAFAF8\][^"]*max-\[375px\]:bg-transparent/, "TSX: the mobile class clears the background");
   assert.match(tsx, /text-\[#AA0000\][^"]*max-\[375px\]:text-inherit/, "TSX: the mobile class clears the text colour");
   results.push("(o) after a mobile Remove, the canvas render, the HTML export (revert) and the TSX export (max-[375px]:bg-transparent / text-inherit) agree");
+
+  // ── (p) grid clear and clip mask in an override; no empty undo steps ──────
+  await show("mob", "m-grid");
+  let q0 = historyLength();
+  await typeInto("Grid columns", "");
+  assert.equal(historyLength(), q0 + 1, "mobile grid columns cleared: one history push");
+  assert.equal(mobileOverride("m-grid").gridTemplate, "", "clearing grid columns over the desktop template stores \"\"");
+  assert.equal(designStyleToCSS(renderedMobileStyle("m-grid")).gridTemplateColumns, undefined, "after a save and load mobile has no column template");
+  const validated = validateAndNormalizeDesignTree(saved().find((i) => i.id === "mob")!.pageTree);
+  assert.ok(validated.ok, "the mobile tree validates");
+  const validatedGrid = findDesignNodeById(validated.tree, "m-grid")!;
+  assert.equal(validatedGrid.responsiveOverrides?.mobile?.gridTemplate, "", "the tree validator keeps the \"\" grid override");
+  await show("mob", "m-clip");
+  const clipSelect = need("Clip mask", "SELECT");
+  const noneOption = clipSelect.options.find((o) => o.value === "none")!;
+  assert.equal(reactProps(noneOption).disabled, true, "mobile: No clip mask is disabled over a desktop mask");
+  assert.match(first(container, byAttr("data-inspector-field", "Clip mask"))!.getAttribute("title") ?? "", /desktop/, "mobile: the clip field says why");
+  q0 = historyLength();
+  await fire(clipSelect, "onChange", "none");
+  assert.equal(historyLength(), q0, "a blocked No clip mask pushes nothing");
+  assert.ok(!("clipPath" in mobileOverride("m-clip")), "and writes nothing");
+  await show("mob", "m-bare");
+  q0 = historyLength();
+  await typeInto("Opacity", "100");
+  assert.equal(historyLength(), q0, "opacity 100% over an unset base with no override: no write, no empty undo step");
+  q0 = historyLength();
+  await pick("Clip mask", "none");
+  assert.equal(historyLength(), q0, "No clip mask with no mask anywhere: no empty undo step (applyImmediate)");
+  // Legacy blur on desktop: adding a shadow on mobile drops blur/shadow instead of storing blur 0.
+  await show("mob", "m-legacy");
+  await click("Add shadow");
+  assert.ok(Array.isArray(mobileOverride("m-legacy").effects) && mobileOverride("m-legacy").effects!.length === 2, "the mobile effects list holds the converted blur and the new shadow");
+  assert.ok(!("blur" in mobileOverride("m-legacy")) && !("shadow" in mobileOverride("m-legacy")), "no legacy blur/shadow is stored next to a non-empty effects list");
+  results.push("(p) mobile: clearing grid columns stores \"\" (one push, saved render has no template); No clip mask over a desktop mask is disabled and says why; a write that changes nothing pushes no undo step");
+
+  // ── (q) canvas-level frame item on mobile ─────────────────────────────────
+  await act(async () => dispatchRef({ type: "SET_ACTIVE_BREAKPOINT", breakpoint: "mobile" } as CanvasAction));
+  await show("cf", "cf");
+  const cfItem = () => current.items.find((i) => i.id === "cf") as unknown as { style: DesignNodeStyle; responsiveOverrides?: { mobile?: Partial<DesignNodeStyle> } };
+  const cfRendered = () => {
+    const saved_ = saved().find((i) => i.id === "cf") as unknown as { style: DesignNodeStyle; responsiveOverrides?: { mobile?: Partial<DesignNodeStyle> } };
+    return designStyleToCSS({ ...saved_.style, ...saved_.responsiveOverrides?.mobile });
+  };
+  q0 = historyLength();
+  await typeInto("Opacity", "50");
+  assert.equal(historyLength(), q0 + 1, "canvas frame, mobile opacity 50: one push");
+  assert.equal(cfItem().responsiveOverrides?.mobile?.opacity, 0.5, "canvas frame: mobile opacity lands in its override");
+  assert.equal(cfItem().style.opacity, undefined, "canvas frame: the base opacity is untouched");
+  q0 = historyLength();
+  await typeInto("Opacity", "100");
+  assert.equal(historyLength(), q0 + 1, "canvas frame, mobile opacity 100: one push");
+  assert.ok(!("opacity" in (cfItem().responsiveOverrides?.mobile ?? {})), "canvas frame: 100% over an unset base drops the override");
+  assert.equal(cfRendered().opacity, undefined, "canvas frame: the saved mobile render is fully opaque");
+  q0 = historyLength();
+  await click("Add border");
+  assert.equal(historyLength(), q0 + 1, "canvas frame + Border: one push");
+  q0 = historyLength();
+  await click("Remove Border");
+  assert.equal(historyLength(), q0 + 1, "canvas frame Remove Border: one push");
+  assert.ok(!("borderColor" in (cfItem().responsiveOverrides?.mobile ?? {})), "canvas frame: Remove drops the mobile border override");
+  assert.equal(cfRendered().borderWidth, undefined, "canvas frame: the saved mobile render has no border");
+  await undo();
+  assert.equal(cfItem().responsiveOverrides?.mobile?.borderColor, "#E5E5E0", "canvas frame: one undo brings the border back");
+  await act(async () => dispatchRef({ type: "SET_ACTIVE_BREAKPOINT", breakpoint: "desktop" } as CanvasAction));
+  results.push("(q) canvas-level frame on mobile: opacity 50 → 100 renders opaque, + Border → Remove renders no border, one undo step each");
+
+  // ── (r) mobile neutrals and an instance child over a master value ─────────
+  await show("mob", "m-neutral");
+  await typeInto("Rotation", "0");
+  await click("Remove drop shadow");
+  await pick("Blend mode", "normal");
+  assert.deepEqual(mobileOverride("m-neutral").transform, {}, "mobile rotation 0 over a desktop rotate stores transform {}");
+  assert.deepEqual(mobileOverride("m-neutral").effects, [], "removing the last effect stores effects []");
+  assert.equal(mobileOverride("m-neutral").blendMode, "normal", "blend Normal stores \"normal\"");
+  const neutralCss = designStyleToCSS(renderedMobileStyle("m-neutral"));
+  assert.deepEqual(
+    [neutralCss.transform, neutralCss.boxShadow, neutralCss.filter, neutralCss.mixBlendMode],
+    [undefined, undefined, undefined, undefined],
+    "after a save and load the mobile render has no transform, shadow, filter or blend",
+  );
+  await show("desk", "inst2::master-child", instanceChild);
+  await typeInto("Opacity", "100");
+  assert.equal(childStyle().opacity, 1, "instance child opacity 100% over the master's 0.5 stores 1");
+  const savedInst2 = findDesignNodeById(saved().find((i) => i.id === "desk")!.pageTree as DesignNode, "inst2")!;
+  assert.equal(findDesignNodeById(resolveInstance(savedInst2, current.components[0]), "inst2::master-child")!.style.opacity, 1, "after a save the instance child renders opaque");
+  results.push("(r) mobile transform {}, effects [] and blend \"normal\" render neutral after a save; an instance child's 100% over the master's 0.5 stores 1");
+
+  // ── (s) desktop writes dispatch what they did before ──────────────────────
+  const capture = async (what: () => Promise<void>) => {
+    actionLog.length = 0;
+    await what();
+    return actionLog.map((a) => ({ ...a }));
+  };
+  await show("desk", "box");
+  let log = await capture(() => typeInto("Opacity", "40"));
+  assert.deepEqual(log, [{ type: "PUSH_HISTORY", description: "Styled frame" }, { type: "UPDATE_NODE_STYLE", itemId: "desk", nodeId: "box", style: { opacity: 0.4 } }], "desktop opacity: PUSH_HISTORY then UPDATE_NODE_STYLE");
+  if (find("Add fill", "BUTTON")) await click("Add fill");
+  log = await capture(() => click("Remove Fill"));
+  assert.deepEqual(log, [{ type: "PUSH_HISTORY", description: "Removed fill" }, { type: "UPDATE_NODE_STYLE", itemId: "desk", nodeId: "box", style: { background: undefined, gradient: undefined } }], "desktop Remove Fill: PUSH_HISTORY then UPDATE_NODE_STYLE with undefined");
+  await click("Add fill");
+  log = await capture(() => click("Horizontal stack"));
+  assert.deepEqual(log.map((a) => a.type), ["PUSH_HISTORY", "UPDATE_NODE_STYLE"], "desktop layout mode: PUSH_HISTORY then UPDATE_NODE_STYLE");
+  await show("desk", "label");
+  log = await capture(() => typeInto("Font size", "20"));
+  assert.deepEqual(log, [{ type: "PUSH_HISTORY", description: "Styled text" }, { type: "UPDATE_NODE_STYLE", itemId: "desk", nodeId: "label", style: { fontSize: 20 } }], "desktop font size: PUSH_HISTORY then UPDATE_NODE_STYLE");
+  await show("desk", ["mA", "mB"]);
+  log = await capture(() => typeInto("Opacity", "70"));
+  assert.deepEqual(log, [{ type: "PUSH_HISTORY", description: "Styled 2 nodes" }, { type: "UPDATE_NODE_STYLE_BATCH", itemId: "desk", nodeIds: ["mA", "mB"], style: { opacity: 0.7 }, historyPushed: true }], "desktop multi-select opacity: PUSH_HISTORY then one batch");
+  results.push("(s) desktop parity: opacity, Remove Fill, layout mode, font size and a multi-select edit dispatch PUSH_HISTORY then the same style action as before");
 
   // ── (i) every field that existed before is reachable ──────────────────────
   type Reach = { field: string; nodeId: string; setup?: () => Promise<void>; find: () => FakeElement | null };

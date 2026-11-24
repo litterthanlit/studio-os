@@ -99,7 +99,15 @@ export type CanvasAction =
       siteContentPatch?: Partial<DesignNodeContent>;
     }
   | { type: "UPDATE_NODE_STYLE"; itemId: string; nodeId: string; style: Partial<DesignNodeStyle>; source?: "user" | "generated" }
-  | { type: "UPDATE_NODE_STYLE_BATCH"; itemId: string; nodeIds: string[]; style: Partial<DesignNodeStyle>; source?: "user" | "generated" }
+  | {
+      type: "UPDATE_NODE_STYLE_BATCH";
+      itemId: string;
+      nodeIds: string[];
+      style: Partial<DesignNodeStyle>;
+      source?: "user" | "generated";
+      /** The caller already pushed history before this write (the inspector does, once per edit burst). */
+      historyPushed?: boolean;
+    }
   | { type: "UPDATE_TEXT_CONTENT_SITE"; itemId: string; nodeId: string; text: string }
   | { type: "UPDATE_TEXT_STYLE_SITE"; itemId: string; nodeId: string; style: Partial<DesignNodeStyle> }
   | { type: "REORDER_NODE"; itemId: string; nodeId: string; newIndex: number; parentNodeId?: string; skipHistory?: boolean }
@@ -1383,7 +1391,7 @@ export function canvasReducer(
         return result;
       };
 
-      const historyAfterBatch = pushHistory(
+      const historyAfterBatch = action.historyPushed ? state.history : pushHistory(
         state.history,
         `Styled ${nodeIds.length} element${nodeIds.length === 1 ? "" : "s"}`,
         state.items,

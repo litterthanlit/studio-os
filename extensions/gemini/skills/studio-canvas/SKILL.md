@@ -34,7 +34,7 @@ Organize every call around returned records. Treat extra fields as opaque; do no
 1. **Ensure the token is configured.** Mint a **project-bound** `sos_live_…` token from canvas **Agent → Connect Agent** (or **Settings → Agent connections**). Export `STUDIO_OS_API_TOKEN` or run `npx tsx packages/connect/src/cli.ts connect --token <token> --client gemini` (or `--client antigravity`). Never invent or commit a token.
 2. **Resolve the project.** If the token is bound, omit `projectId` on every tool call. If unbound, call `list_projects` and pass `Project.id`.
 3. **Read context before editing.**
-   - Call `get_design_brief` (when available) to read taste rules and design tokens.
+   - Call `get_design_brief` (when available) to read taste rules and design tokens, and call `get_references` when the project has references so you see the actual reference images, roles, and annotations.
    - Call `get_canvas` for a compact summary and keep `revision` for later writes or change checks.
    - When the user says "this" or "the selected one", call `get_selection` first.
 4. **Author or patch on the canvas.**
@@ -43,6 +43,7 @@ Organize every call around returned records. Treat extra fields as opaque; do no
    - For batched canvas mutations (`move_item`, `set_selection`, `delete_item`, `patch_node`), use `write_canvas`.
    - For server-side generation (`generate_screen`, `generate_screen_set`), poll `get_run` with the returned `runId` until `status` is `complete`, `partial`, or `failed`. Never re-issue a running job.
 5. **Verify visually and against taste.**
+   - Call `critique_design` for deterministic layout, accessibility, and taste checks. Pass the design author's actual model or provider in `authorModel` (for example, `"google"` for a Gemini-authored design) to request visual critique from a different model family.
    - Call `get_render` after writes to inspect the rendered artboard.
    - Call `check_taste` (use `targetsOnly: true` before designing if helpful, then check the artboard and re-check with `previousIssueIds` until `verdict` is `on-taste`).
 6. **Pull designer edits into code.**

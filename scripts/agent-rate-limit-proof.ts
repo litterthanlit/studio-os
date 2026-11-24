@@ -160,6 +160,8 @@ async function main() {
     "visual-review",
     "screen-design",
     "runs/[id]",
+    "references",
+    "critique-design",
   ];
   for (const route of routes) {
     const src = readFileSync(`app/api/agent/${route}/route.ts`, "utf8");

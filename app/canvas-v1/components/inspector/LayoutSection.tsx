@@ -648,7 +648,7 @@ export function LayoutSection({
           <div className="flex flex-col gap-1.5" role="group" aria-label="Padding" data-layout-padding={linked ? "linked" : "sides"}>
             {(showLayout || taste?.spacingScale) && (
               <span className="-mb-0.5 block text-[11px] text-[var(--text-muted)]">
-                {taste?.spacingScale ? "Padding · taste scale" : "Padding"}
+                {taste?.spacingScale ? (showLayout ? "Padding · taste scale" : "Taste scale") : "Padding"}
               </span>
             )}
             {taste?.spacingScale && (

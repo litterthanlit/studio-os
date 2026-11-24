@@ -32,7 +32,7 @@ export function TasteBadge({ taste, id }: { taste: FieldTaste; id: string }) {
           data-taste-token={taste.token}
           title={description}
           aria-hidden
-          className="shrink-0 whitespace-nowrap rounded-[2px] bg-[var(--accent-subtle)] px-[5px] py-px font-mono text-[10.5px] leading-[14px] text-[var(--accent-text)]"
+          className="min-w-0 shrink truncate whitespace-nowrap rounded-[2px] bg-[var(--accent-subtle)] px-[5px] py-px font-mono text-[10.5px] leading-[14px] text-[var(--accent-text)]"
         >
           {taste.token}
         </span>

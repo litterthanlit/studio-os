@@ -259,7 +259,7 @@ export function InspectorLayerRow({
                 e.currentTarget.blur();
               }
             }}
-            className="h-full min-w-0 flex-1 border-0 bg-transparent p-0 font-mono text-[11px] uppercase tabular-nums text-[var(--inspector-control-text)] placeholder:normal-case placeholder:text-[var(--text-placeholder)] outline-none"
+            className="h-full min-w-[46px] flex-1 border-0 bg-transparent p-0 font-mono text-[11px] uppercase tabular-nums text-[var(--inspector-control-text)] placeholder:normal-case placeholder:text-[var(--text-placeholder)] outline-none"
           />
           {taste && tasteId && <TasteBadge taste={taste} id={tasteId} />}
           <span className="flex w-[38px] shrink-0 items-center justify-end gap-px">

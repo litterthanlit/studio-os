@@ -1954,7 +1954,13 @@ export function DesignNodeInspector({
           ))}
         </InspectorGlyphSelect>
 
-        <div className="grid grid-cols-2 gap-1.5">
+        <div
+          className={cn(
+            "grid gap-1.5",
+            // A type-scale token needs room beside the size.
+            tasteOf("fontSize")?.token ? "grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)]" : "grid-cols-2"
+          )}
+        >
           {(() => {
             const weightMixed = isMultiSelect && comparisons?.fontWeight?.status === "mixed";
             const explicitWeight = isMultiSelect

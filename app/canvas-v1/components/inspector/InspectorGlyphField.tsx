@@ -239,7 +239,8 @@ export function InspectorGlyphNumberField({
       onResetOverride={onResetOverride}
       disabled={disabled}
       disabledReason={disabledReason}
-      unit={unit}
+      // A token names the value (as in the prototype), so it takes the unit's place.
+      unit={taste?.token ? undefined : unit}
       unitMenu={unitMenu}
       className={className}
       title={title}
@@ -250,7 +251,7 @@ export function InspectorGlyphNumberField({
         disabled={disabled}
         aria-label={label}
         aria-describedby={tasteId}
-        className={inputClassName}
+        className={cn(taste?.token && "w-[28px] min-w-[28px] flex-none", inputClassName)}
       />
     </InspectorGlyphField>
   );

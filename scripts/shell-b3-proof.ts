@@ -577,10 +577,17 @@ async function proof2LocalProjectStoreAndSessionClear() {
     storage.setItem("studio-os:canvas-conflict-backup:p1", '{"conflicts":[]}');
     storage.setItem("studio-os:references:p1", "[]");
     storage.setItem("studio-os:project-state:p1", '{"notes":"hi"}');
+    // Keys stored under convexProjectId as well (e.g. second-device / agent link)
+    storage.setItem("studio-os:canvas-v3:projects:c1", '{"items":[1]}');
+    storage.setItem("studio-os:canvas-v3-sync:projects:c1", '{"revision":3}');
+    storage.setItem("studio-os:canvas-conflict-backup:projects:c1", '{"conflicts":[]}');
+    storage.setItem("studio-os:references:projects:c1", "[]");
+    storage.setItem("studio-os:project-state:projects:c1", '{"notes":"remote"}');
     storage.setItem("studio-os:canvas-v3:p2", '{"items":[2]}');
     storage.setItem("studio-os:profile", '{"name":"Ada"}');
     storage.setItem("studio-os-tasks", JSON.stringify([
       { id: "t1", text: "Task 1", projectId: "p1", createdAt: "", completed: false },
+      { id: "t1c", text: "Task 1 convex", projectId: "projects:c1", createdAt: "", completed: false },
       { id: "t2", text: "Task 2", projectId: "p2", createdAt: "", completed: false },
     ]));
     storage.setItem("studio-os:editor-theme-preference", "dark");
@@ -593,6 +600,11 @@ async function proof2LocalProjectStoreAndSessionClear() {
     assert.equal(storage.getItem("studio-os:canvas-conflict-backup:p1"), null);
     assert.equal(storage.getItem("studio-os:references:p1"), null);
     assert.equal(storage.getItem("studio-os:project-state:p1"), null);
+    assert.equal(storage.getItem("studio-os:canvas-v3:projects:c1"), null);
+    assert.equal(storage.getItem("studio-os:canvas-v3-sync:projects:c1"), null);
+    assert.equal(storage.getItem("studio-os:canvas-conflict-backup:projects:c1"), null);
+    assert.equal(storage.getItem("studio-os:references:projects:c1"), null);
+    assert.equal(storage.getItem("studio-os:project-state:projects:c1"), null);
     assert.equal(storage.getItem("studio-os:canvas-v3:p2"), '{"items":[2]}');
     assert.deepEqual(
       store.getProjects().map((p) => p.id),
@@ -602,6 +614,22 @@ async function proof2LocalProjectStoreAndSessionClear() {
       store.getAllTasks().map((t) => t.id),
       ["t2"],
     );
+
+    // Deleting by convexProjectId also cleans both convexProjectId and local slug keys
+    store.saveProject({
+      id: "p3",
+      name: "Project Three",
+      brief: "",
+      color: "#2563EB",
+      createdAt: "2026-11-25T00:00:00.000Z",
+      convexProjectId: "projects:c3",
+    });
+    storage.setItem("studio-os:canvas-v3:p3", '{"items":[3]}');
+    storage.setItem("studio-os:canvas-v3:projects:c3", '{"items":[3]}');
+    store.deleteProject("projects:c3");
+    assert.equal(storage.getItem("studio-os:canvas-v3:p3"), null);
+    assert.equal(storage.getItem("studio-os:canvas-v3:projects:c3"), null);
+    assert.deepEqual(store.getProjects().map((p) => p.id), ["p2"]);
 
     dispatchedEvents.length = 0;
     store.clearUserSessionStorage();
@@ -790,6 +818,40 @@ function proof5SourceRouteAndDeadCodeHygiene() {
   const adminPage = readSource("app/(dashboard)/admin/inspiration/page.tsx");
   assert.match(adminPage, /api\.inspirationAdmin\.viewerAccess/);
   assert.match(adminPage, /Admin access required/);
+  assert.doesNotMatch(adminPage, /\brounded-lg\b/);
+  assert.doesNotMatch(adminPage, /\brounded-xl\b/);
+
+  const dialogSrc = readSource("components/ui/dialog.tsx");
+  assert.match(dialogSrc, /event\.key\s*===\s*["']Escape["']/);
+  assert.match(dialogSrc, /rounded-\[6px\]/);
+  assert.match(dialogSrc, /border-border/);
+  assert.match(dialogSrc, /bg-card-bg/);
+  assert.match(dialogSrc, /text-text-primary/);
+  assert.match(dialogSrc, /text-text-secondary/);
+  assert.doesNotMatch(dialogSrc, /\brounded-md\b/);
+  assert.doesNotMatch(dialogSrc, /\btext-gray-400\b/);
+
+  const studioProjectsHookSrc = readSource("hooks/use-studio-projects.ts");
+  assert.match(
+    studioProjectsHookSrc,
+    /currentUser\s*===\s*undefined\s*\|\|\s*\(Boolean\(currentUser\)\s*&&\s*remote\s*===\s*undefined\)/,
+    "useStudioProjects must keep loading === true while signed in and remote listMine is still undefined",
+  );
+
+  const projectsClientSrc = readSource("app/(dashboard)/projects/projects-client.tsx");
+  assert.match(
+    projectsClientSrc,
+    /const\s*\{\s*projects:\s*studioProjects,\s*signedIn,\s*loading\s*\}\s*=\s*useStudioProjects\(\)/,
+  );
+  assert.match(
+    projectsClientSrc,
+    /if\s*\(\s*projectPendingDelete\.convexProjectId\s*&&\s*convexReady\s*&&\s*signedIn\s*\)/,
+    "projects-client.tsx must gate remote deleteProjectMutation on signedIn",
+  );
+  assert.match(
+    projectsClientSrc,
+    /loading\s*&&\s*studioProjects\.length\s*===\s*0\s*&&\s*!showDemo/,
+  );
 
   const sharePage = readSource("app/share/[id]/page.tsx");
   assert.doesNotMatch(sharePage, /studioos\.app/);
@@ -846,12 +908,390 @@ function proof5SourceRouteAndDeadCodeHygiene() {
   }
 }
 
+async function proof6CascadeBoundsAndSignedOutResilience() {
+  const projects = await import("../convex/projects");
+
+  const HEAVY_TABLES = new Set([
+    "canvasDocuments",
+    "canvasSnapshots",
+    "generationRuns",
+    "projectDesignState",
+    "designBriefs",
+    "tasteLayers",
+    "tokenSets",
+    "shareLinks",
+  ]);
+
+  function makeHeavyReadCounterCtx(db: FakeConvex) {
+    let heavyDocsRead = 0;
+    const base = db.ctx();
+    const origQuery = base.db.query.bind(base.db);
+    base.db.query = (table: string) => {
+      const qb = origQuery(table);
+      if (!HEAVY_TABLES.has(table)) return qb;
+      const wrapBuilder = (b: any): any => ({
+        withIndex: (...args: any[]) => wrapBuilder(b.withIndex(...args)),
+        filter: (...args: any[]) => wrapBuilder(b.filter(...args)),
+        order: (...args: any[]) => wrapBuilder(b.order(...args)),
+        take: async (n: number) => {
+          const rows = await b.take(n);
+          heavyDocsRead += rows.length;
+          return rows;
+        },
+        first: async () => {
+          const row = await b.first();
+          if (row) heavyDocsRead += 1;
+          return row;
+        },
+        collect: async () => {
+          const rows = await b.collect();
+          heavyDocsRead += rows.length;
+          return rows;
+        },
+        unique: async () => {
+          const row = await b.unique();
+          if (row) heavyDocsRead += 1;
+          return row;
+        },
+      });
+      return wrapBuilder(qb);
+    };
+    return {
+      ctx: base,
+      getHeavyDocsRead: () => heavyDocsRead,
+    };
+  }
+
+  // 6a. Heavy-row byte-read cap: 1 canvasDocuments + 20 canvasSnapshots + 10 generationRuns
+  {
+    const db = new FakeConvex();
+    db.autoFlushScheduled = false;
+    const alice = seedOwner(db, "heavy-owner");
+    db.as(alice.userId);
+
+    const docId = db.insertRaw("canvasDocuments", {
+      ownerId: alice.userId,
+      projectId: alice.projectId,
+      schemaVersion: 4,
+      documentVersion: 1,
+      revision: 20,
+      state: "x".repeat(1024),
+      status: "active",
+      lastSavedAt: db.now(),
+      createdAt: db.now(),
+      updatedAt: db.now(),
+    });
+    for (let rev = 1; rev <= 20; rev += 1) {
+      db.insertRaw("canvasSnapshots", {
+        ownerId: alice.userId,
+        projectId: alice.projectId,
+        canvasDocumentId: docId,
+        revision: rev,
+        state: "x".repeat(1024),
+        createdAt: db.now(),
+      });
+    }
+    for (let i = 0; i < 10; i += 1) {
+      db.insertRaw("generationRuns", {
+        ownerId: alice.userId,
+        projectId: alice.projectId,
+        kind: "screen",
+        inputHash: `h-${i}`,
+        status: "complete",
+        input: {},
+        steps: [],
+        progress: [],
+        outputs: [],
+        createdAt: db.now(),
+        updatedAt: db.now(),
+      });
+    }
+    for (let i = 0; i < 5; i += 1) {
+      db.insertRaw("references", {
+        ownerId: alice.userId,
+        projectId: alice.projectId,
+        imageUrl: `https://example.com/r-${i}.png`,
+        source: "upload",
+        tags: [],
+        colors: [],
+        createdAt: db.now(),
+        updatedAt: db.now(),
+      });
+    }
+
+    const tick1 = makeHeavyReadCounterCtx(db);
+    const delRes = await (projects.deleteProject as any)._handler(tick1.ctx, {
+      projectId: alice.projectId,
+    });
+    assert.deepEqual(delRes, { deleted: true });
+    assert.ok(
+      tick1.getHeavyDocsRead() <= 6,
+      `Tick 1 must read <= 6 heavy rows, got ${tick1.getHeavyDocsRead()}`,
+    );
+    assert.equal(db.table("projects").get(alice.projectId)?.status, "deleted");
+    assert.equal(
+      db.scheduled.some((j) => j.name.endsWith("purgeDeletedProjectBatch")),
+      true,
+      "purgeDeletedProjectBatch must be scheduled when heavy budget caps Tick 1",
+    );
+    // Light rows still drained cleanly in Tick 1
+    assert.equal(db.rows("references").length, 0);
+
+    // Drain all scheduled purge ticks, verifying EVERY tick reads <= 6 heavy rows
+    db.as(null);
+    let ticks = 0;
+    while (db.scheduled.length > 0 && ticks < 50) {
+      const job = db.scheduled.shift()!;
+      const tickCounter = makeHeavyReadCounterCtx(db);
+      await (projects.purgeDeletedProjectBatch as any)._handler(tickCounter.ctx, job.args);
+      assert.ok(
+        tickCounter.getHeavyDocsRead() <= 6,
+        `Scheduled tick ${ticks + 2} must read <= 6 heavy rows, got ${tickCounter.getHeavyDocsRead()}`,
+      );
+      ticks += 1;
+    }
+
+    assert.equal(db.table("projects").get(alice.projectId), undefined);
+    assert.equal(db.rows("canvasDocuments").length, 0);
+    assert.equal(db.rows("canvasSnapshots").length, 0);
+    assert.equal(db.rows("generationRuns").length, 0);
+  }
+
+  // 6a-boundary. Exact 6-heavy-read boundary before a later heavy table (1 doc + 4 snapshots + 1 run + 1 designState)
+  {
+    const db = new FakeConvex();
+    db.autoFlushScheduled = false;
+    const alice = seedOwner(db, "boundary-owner");
+    db.as(alice.userId);
+
+    const docId = db.insertRaw("canvasDocuments", {
+      ownerId: alice.userId,
+      projectId: alice.projectId,
+      schemaVersion: 4,
+      documentVersion: 1,
+      revision: 4,
+      state: "{}",
+      status: "active",
+      lastSavedAt: db.now(),
+      createdAt: db.now(),
+      updatedAt: db.now(),
+    });
+    for (let rev = 1; rev <= 4; rev += 1) {
+      db.insertRaw("canvasSnapshots", {
+        ownerId: alice.userId,
+        projectId: alice.projectId,
+        canvasDocumentId: docId,
+        revision: rev,
+        state: "{}",
+        createdAt: db.now(),
+      });
+    }
+    db.insertRaw("generationRuns", {
+      ownerId: alice.userId,
+      projectId: alice.projectId,
+      kind: "screen",
+      inputHash: "h-1",
+      status: "complete",
+      input: {},
+      steps: [],
+      progress: [],
+      outputs: [],
+      createdAt: db.now(),
+      updatedAt: db.now(),
+    });
+    db.insertRaw("projectDesignState", {
+      ownerId: alice.userId,
+      projectId: alice.projectId,
+      tasteProfile: { summary: "editorial" },
+      createdAt: db.now(),
+      updatedAt: db.now(),
+    });
+
+    const tick1 = makeHeavyReadCounterCtx(db);
+    await (projects.deleteProject as any)._handler(tick1.ctx, {
+      projectId: alice.projectId,
+    });
+    assert.ok(tick1.getHeavyDocsRead() <= 6);
+    assert.equal(db.scheduled.length, 1);
+
+    await db.flushScheduled(0);
+    assert.equal(db.table("projects").get(alice.projectId), undefined);
+    assert.equal(db.rows("projectDesignState").length, 0);
+  }
+
+  // 6b. Shared spentDeleteBudget <= 200 across multiple oauthGrants while revoking every matching grant
+  {
+    const db = new FakeConvex();
+    const alice = seedOwner(db, "grant-owner");
+    db.as(alice.userId);
+
+    const grantIds: string[] = [];
+    for (let g = 0; g < 4; g += 1) {
+      const grantId = db.insertRaw("oauthGrants", {
+        userId: alice.userId,
+        clientId: `client-${g}`,
+        clientName: "Antigravity",
+        projectId: alice.projectId,
+        accessTokenHash: `ath-${g}`,
+        accessExpiresAt: db.now() + 3600_000,
+        refreshTokenHash: `rth-${g}`,
+        refreshExpiresAt: db.now() + 86400_000,
+        createdAt: db.now(),
+      });
+      grantIds.push(grantId);
+      for (let s = 0; s < 90; s += 1) {
+        db.insertRaw("oauthSpentRefreshTokens", {
+          tokenHash: `spent-${g}-${s}`,
+          grantId,
+          spentAt: db.now(),
+        });
+      }
+    }
+    assert.equal(db.rows("oauthSpentRefreshTokens").length, 360);
+
+    await db.run(projects.deleteProject, { projectId: alice.projectId });
+
+    for (const grantId of grantIds) {
+      assert.equal(
+        typeof db.table("oauthGrants").get(grantId)?.revokedAt,
+        "number",
+        `expected grant ${grantId} to be revoked even after spentDeleteBudget exhausted`,
+      );
+    }
+    const deletedSpent = 360 - db.rows("oauthSpentRefreshTokens").length;
+    assert.equal(deletedSpent, 200, `expected spent-token deletes to be capped at 200, got ${deletedSpent}`);
+  }
+
+  // 6c. Missing _storage blob (both system.get -> null AND storage.delete throwing "Storage id not found") does NOT abort deleteProject
+  {
+    const db = new FakeConvex();
+    const alice = seedOwner(db, "blob-owner");
+    db.as(alice.userId);
+
+    const missingInSystemId = "_storage:missing-in-system";
+    const throwsOnDeleteId = "_storage:throws-on-delete";
+    db.storage.set(throwsOnDeleteId, {
+      contentType: "image/png",
+      size: 512,
+      url: "https://fake.convex/storage/throws-on-delete",
+    });
+
+    db.insertRaw("assets", {
+      ownerId: alice.userId,
+      projectId: alice.projectId,
+      storageId: missingInSystemId,
+      url: "https://fake.convex/storage/missing-in-system",
+      hash: "h-miss-1",
+      mime: "image/png",
+      byteSize: 512,
+      source: "upload",
+      createdAt: db.now(),
+    });
+    db.insertRaw("assets", {
+      ownerId: alice.userId,
+      projectId: alice.projectId,
+      storageId: throwsOnDeleteId,
+      url: "https://fake.convex/storage/throws-on-delete",
+      hash: "h-miss-2",
+      mime: "image/png",
+      byteSize: 512,
+      source: "upload",
+      createdAt: db.now(),
+    });
+
+    let storageDeleteThrew = false;
+    const customCtx = db.ctx();
+    customCtx.storage.delete = async (id: string) => {
+      if (id === throwsOnDeleteId) {
+        storageDeleteThrew = true;
+        throw new Error(`Storage id ${id} not found`);
+      }
+      db.storage.delete(id);
+    };
+
+    const res = await (projects.deleteProject as any)._handler(customCtx, {
+      projectId: alice.projectId,
+    });
+    assert.deepEqual(res, { deleted: true });
+    assert.equal(storageDeleteThrew, true, "expected storage.delete to throw and be caught safely");
+    assert.equal(db.table("projects").get(alice.projectId), undefined);
+    assert.equal(db.rows("assets").length, 0);
+  }
+
+  // 6d. All 3 preferences statuses (proposed, accepted, rejected) deleted via by_project_status prefix scan
+  {
+    const db = new FakeConvex();
+    const alice = seedOwner(db, "prefs-owner");
+    db.as(alice.userId);
+    const siblingProjectId = await db.run<string>(projects.upsertBySlug, {
+      slug: "prefs-sibling",
+      name: "Prefs Sibling",
+    });
+
+    for (const status of ["proposed", "accepted", "rejected"] as const) {
+      db.insertRaw("preferences", {
+        ownerId: alice.userId,
+        projectId: alice.projectId,
+        dimension: `dim-${status}`,
+        rule: `rule-${status}`,
+        value: 0.5,
+        scope: { level: "project", targetId: alice.projectId },
+        evidence: { eventIds: ["e1"], count: 1 },
+        confidence: 0.8,
+        status,
+        origin: "human-edit",
+        createdAt: db.now(),
+        updatedAt: db.now(),
+      });
+    }
+    db.insertRaw("preferences", {
+      ownerId: alice.userId,
+      projectId: siblingProjectId,
+      dimension: "dim-sibling",
+      rule: "rule-sibling",
+      value: 0.5,
+      scope: { level: "project", targetId: siblingProjectId },
+      evidence: { eventIds: ["e2"], count: 1 },
+      confidence: 0.8,
+      status: "proposed",
+      origin: "human-edit",
+      createdAt: db.now(),
+      updatedAt: db.now(),
+    });
+
+    await db.run(projects.deleteProject, { projectId: alice.projectId });
+    assert.equal(
+      db.rows("preferences").filter((r) => r.projectId === alice.projectId).length,
+      0,
+      "expected proposed, accepted, and rejected preferences for deleted project to be purged",
+    );
+    assert.equal(
+      db.rows("preferences").filter((r) => r.projectId === siblingProjectId).length,
+      1,
+    );
+  }
+
+  // 6e. Waterfall loading state evaluation across all (configured, currentUser, remote) states
+  const computeLoading = (configured: boolean, currentUser: unknown, remote: unknown) =>
+    Boolean(configured && (currentUser === undefined || (Boolean(currentUser) && remote === undefined)));
+
+  assert.equal(computeLoading(false, undefined, undefined), false);
+  assert.equal(computeLoading(true, undefined, undefined), true);
+  assert.equal(computeLoading(true, null, undefined), false, "signed-out user resolves loading immediately");
+  assert.equal(
+    computeLoading(true, { _id: "users:1" }, undefined),
+    true,
+    "signed-in user with remote listMine still in flight stays loading === true",
+  );
+  assert.equal(computeLoading(true, { _id: "users:1" }, []), false);
+}
+
 async function main() {
   await proof1ConvexCascadeDeleteAndViewerAccess();
   console.log("  ok 1. Convex deleteProject + purgeDeletedProjectBatch cascade, shared _storage preservation, >120-row multi-tick + same-slug recreation, & viewerAccess");
 
   await proof2LocalProjectStoreAndSessionClear();
-  console.log("  ok 2. project-store deleteProject (canvas-v3 keys) & clearUserSessionStorage (preserving editor-theme-preference)");
+  console.log("  ok 2. project-store deleteProject (dual slug + convexProjectId canvas-v3 keys) & clearUserSessionStorage (preserving editor-theme-preference)");
 
   await proof3MergeProjectsAndProfileFallbacks();
   console.log("  ok 3. mergeStudioProjects deleted-project reconciliation, second-device titles, & resolveDisplayProfile fallbacks");
@@ -860,9 +1300,12 @@ async function main() {
   console.log("  ok 4. isPermanentCanvasSaveError permanent vs transient classification");
 
   proof5SourceRouteAndDeadCodeHygiene();
-  console.log("  ok 5. Source, route, dead-code (12 prototype routes + X-21), & unused dependency hygiene");
+  console.log("  ok 5. Source, route, dialog Escape/dark-mode, admin radii, dead-code (12 prototype routes + X-21), & unused dependency hygiene");
 
-  console.log("\nproof:shell-b3 passed (5/5)");
+  await proof6CascadeBoundsAndSignedOutResilience();
+  console.log("  ok 6. Heavy <=6 byte-read cap, <=200 spent-token cap across grants, missing _storage tolerance, 3-status preferences purge, & waterfall/signed-out guards");
+
+  console.log("\nproof:shell-b3 passed (6/6)");
 }
 
 main().catch((err) => {

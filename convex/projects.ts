@@ -40,21 +40,25 @@ export const listMine = query({
 });
 
 const PROJECT_PURGE_BATCH_LIMIT = 120;
+const PROJECT_PURGE_HEAVY_READ_LIMIT = 6;
+const OAUTH_SPENT_TOKEN_DELETE_BUDGET = 200;
 
 const PROJECT_CHILD_TABLES = [
-  { table: "canvasDocuments", index: "by_project" },
-  { table: "canvasSnapshots", index: "by_project" },
-  { table: "projectDesignState", index: "by_project" },
-  { table: "generationRuns", index: "by_project" },
-  { table: "designBriefs", index: "by_project_version" },
-  { table: "tasteLayers", index: "by_project_kind" },
-  { table: "preferences", index: "by_project_status" },
-  { table: "tokenSets", index: "by_project" },
-  { table: "boards", index: "by_project" },
-  { table: "references", index: "by_project" },
-  { table: "shareLinks", index: "by_project" },
-  { table: "canvasPresence", index: "by_project" },
-  { table: "assets", index: "by_project" },
+  // Heavy tables first (up to ~512 KiB – 1 MiB JSON/state per row)
+  { table: "canvasDocuments", index: "by_project", heavy: true, maxBatch: 1 },
+  { table: "canvasSnapshots", index: "by_project", heavy: true, maxBatch: 4 },
+  { table: "generationRuns", index: "by_project", heavy: true, maxBatch: 4 },
+  { table: "projectDesignState", index: "by_project", heavy: true, maxBatch: 4 },
+  { table: "designBriefs", index: "by_project_version", heavy: true, maxBatch: 8 },
+  { table: "tasteLayers", index: "by_project_kind", heavy: true, maxBatch: 8 },
+  { table: "tokenSets", index: "by_project", heavy: true, maxBatch: 8 },
+  { table: "shareLinks", index: "by_project", heavy: true, maxBatch: 8 },
+  // Light tables
+  { table: "preferences", index: "by_project_status", heavy: false, maxBatch: 60 },
+  { table: "boards", index: "by_project", heavy: false, maxBatch: 60 },
+  { table: "references", index: "by_project", heavy: false, maxBatch: 60 },
+  { table: "canvasPresence", index: "by_project", heavy: false, maxBatch: 60 },
+  { table: "assets", index: "by_project", heavy: false, maxBatch: 60 },
 ] as const;
 
 async function purgeProjectChildrenBatch(
@@ -63,15 +67,26 @@ async function purgeProjectChildrenBatch(
   batchLimit = PROJECT_PURGE_BATCH_LIMIT,
 ): Promise<{ deletedCount: number; hasMore: boolean }> {
   let remaining = Math.max(1, batchLimit);
+  let heavyReadRemaining = PROJECT_PURGE_HEAVY_READ_LIMIT;
   let deletedCount = 0;
   let hasMore = false;
 
-  for (const { table, index } of PROJECT_CHILD_TABLES) {
+  for (const { table, index, heavy, maxBatch } of PROJECT_CHILD_TABLES) {
     if (remaining <= 0) {
+      if (hasMore) {
+        break;
+      }
+      if (heavy && heavyReadRemaining <= 0) {
+        hasMore = true;
+        break;
+      }
       const probe = await (ctx.db as any)
         .query(table)
         .withIndex(index, (q: any) => q.eq("projectId", projectId))
         .first();
+      if (heavy && probe) {
+        heavyReadRemaining -= 1;
+      }
       if (probe) {
         hasMore = true;
         break;
@@ -79,13 +94,31 @@ async function purgeProjectChildrenBatch(
       continue;
     }
 
+    if (heavy && heavyReadRemaining <= 0) {
+      if (!hasMore) {
+        hasMore = true;
+      }
+      continue;
+    }
+
+    const deleteLimit = heavy
+      ? Math.min(remaining, maxBatch, heavyReadRemaining)
+      : Math.min(remaining, maxBatch);
+    const takeLimit = heavy
+      ? Math.min(deleteLimit + 1, heavyReadRemaining)
+      : deleteLimit + 1;
+
     const rows = await (ctx.db as any)
       .query(table)
       .withIndex(index, (q: any) => q.eq("projectId", projectId))
-      .take(remaining + 1);
+      .take(takeLimit);
 
-    const toDelete = rows.length > remaining ? rows.slice(0, remaining) : rows;
-    if (rows.length > remaining) {
+    if (heavy) {
+      heavyReadRemaining -= rows.length;
+    }
+
+    const toDelete = rows.length > deleteLimit ? rows.slice(0, deleteLimit) : rows;
+    if (rows.length === takeLimit) {
       hasMore = true;
     }
 
@@ -97,7 +130,15 @@ async function purgeProjectChildrenBatch(
           .withIndex("by_storage_id", (q) => q.eq("storageId", row.storageId))
           .first();
         if (!stillReferenced) {
-          await ctx.storage.delete(row.storageId);
+          const systemDb = (ctx.db as { system?: { get?: (id: Id<"_storage">) => Promise<unknown> } }).system;
+          const blobDoc = systemDb?.get ? await systemDb.get(row.storageId) : true;
+          if (blobDoc) {
+            try {
+              await ctx.storage.delete(row.storageId);
+            } catch {
+              // Blob already absent from storage; do not abort cascade purge.
+            }
+          }
         }
       }
       deletedCount += 1;
@@ -216,15 +257,19 @@ export const deleteProject = mutation({
       .withIndex("by_user", (q) => q.eq("userId", user._id))
       .order("desc")
       .take(200);
+    let spentDeleteBudget = OAUTH_SPENT_TOKEN_DELETE_BUDGET;
     for (const grant of userGrants) {
       if (grant.projectId === project._id && !grant.revokedAt) {
         await ctx.db.patch(grant._id, { revokedAt: time });
-        const spent = await ctx.db
-          .query("oauthSpentRefreshTokens")
-          .withIndex("by_grant", (q) => q.eq("grantId", grant._id))
-          .take(200);
-        for (const row of spent) {
-          await ctx.db.delete(row._id);
+        if (spentDeleteBudget > 0) {
+          const spent = await ctx.db
+            .query("oauthSpentRefreshTokens")
+            .withIndex("by_grant", (q) => q.eq("grantId", grant._id))
+            .take(spentDeleteBudget);
+          for (const row of spent) {
+            await ctx.db.delete(row._id);
+          }
+          spentDeleteBudget -= spent.length;
         }
       }
     }

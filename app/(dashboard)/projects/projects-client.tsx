@@ -254,7 +254,7 @@ function ProjectRow({
 
 export function ProjectsPage() {
   const { openModal } = useNewProjectModal();
-  const { projects: studioProjects, loading } = useStudioProjects();
+  const { projects: studioProjects, signedIn, loading } = useStudioProjects();
   const convexReady = isConvexConfigured();
   const deleteProjectMutation = useMutation(api.projects.deleteProject);
 
@@ -301,7 +301,7 @@ export function ProjectsPage() {
     setDeleting(true);
     setDeleteError(null);
     try {
-      if (projectPendingDelete.convexProjectId && convexReady) {
+      if (projectPendingDelete.convexProjectId && convexReady && signedIn) {
         try {
           await deleteProjectMutation({
             projectId: projectPendingDelete.convexProjectId as Id<"projects">,
@@ -356,7 +356,8 @@ export function ProjectsPage() {
     ).length,
   };
 
-  const isEmpty = !loading && allProjects.length === 0 && !showDemo;
+  const isLoadingEmpty = loading && studioProjects.length === 0 && !showDemo;
+  const isEmpty = !loading && studioProjects.length === 0 && !showDemo;
 
   return (
     <>
@@ -384,7 +385,7 @@ export function ProjectsPage() {
         </div>
 
         {/* ── Filter Bar ── */}
-        {!isEmpty ? (
+        {!isEmpty && !isLoadingEmpty ? (
           <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             {/* Status pills */}
             <div className="flex items-center gap-1.5">
@@ -419,6 +420,13 @@ export function ProjectsPage() {
           </div>
         ) : null}
 
+        {/* ── Loading State ── */}
+        {isLoadingEmpty ? (
+          <div className="flex items-center justify-center py-24">
+            <p className="text-[13px] text-text-muted">Loading projects…</p>
+          </div>
+        ) : null}
+
         {/* ── Empty State ── */}
         {isEmpty ? (
           <div className="flex flex-col items-center justify-center py-24">
@@ -441,9 +449,9 @@ export function ProjectsPage() {
         ) : null}
 
         {/* ── Project List ── */}
-        {!isEmpty ? (
+        {!isEmpty && !isLoadingEmpty ? (
           <div className="flex flex-col gap-0.5">
-            {loading && allProjects.length === 0 ? (
+            {loading && studioProjects.length === 0 ? (
               <p className="px-3 py-4 text-[13px] text-text-muted">Loading projects…</p>
             ) : null}
 
@@ -574,6 +582,7 @@ export function ProjectsPage() {
               type="button"
               variant="secondary"
               disabled={deleting}
+              className="rounded-[4px] border border-border bg-transparent text-text-secondary hover:border-border-hover hover:text-text-primary"
               onClick={() => {
                 setDeleteError(null);
                 setProjectPendingDelete(null);

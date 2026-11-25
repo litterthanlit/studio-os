@@ -189,22 +189,34 @@ export function deleteProject(projectId: string) {
   const storage = getStorage();
   if (!storage) return;
 
-  const nextProjects = getProjects().filter(
+  const existingProjects = getProjects();
+  const matchedProjects = existingProjects.filter(
+    (project) => project.id === projectId || project.convexProjectId === projectId
+  );
+  const nextProjects = existingProjects.filter(
     (project) => project.id !== projectId && project.convexProjectId !== projectId
   );
   storage.setItem(PROJECTS_KEY, JSON.stringify(nextProjects));
 
-  storage.removeItem(referencesKey(projectId));
-  storage.removeItem(projectStateKey(projectId));
-  storage.removeItem(legacyCoverKey(projectId));
-  storage.removeItem(`${LEGACY_CANVAS_SYSTEM_PREFIX}${projectId}`);
-  storage.removeItem(`${COMPOSE_WORKSPACE_PREFIX}${projectId}`);
-  storage.removeItem(`${CANVAS_SESSION_PREFIX}${projectId}`);
-  storage.removeItem(`${CANVAS_V3_PREFIX}${projectId}`);
-  storage.removeItem(`${CANVAS_V3_SYNC_PREFIX}${projectId}`);
-  storage.removeItem(`${CANVAS_CONFLICT_BACKUP_PREFIX}${projectId}`);
+  const targetIds = new Set<string>([projectId]);
+  for (const matched of matchedProjects) {
+    if (matched.id) targetIds.add(matched.id);
+    if (matched.convexProjectId) targetIds.add(matched.convexProjectId);
+  }
 
-  const otherTasks = getAllTasks().filter((task) => task.projectId !== projectId);
+  for (const id of targetIds) {
+    storage.removeItem(referencesKey(id));
+    storage.removeItem(projectStateKey(id));
+    storage.removeItem(legacyCoverKey(id));
+    storage.removeItem(`${LEGACY_CANVAS_SYSTEM_PREFIX}${id}`);
+    storage.removeItem(`${COMPOSE_WORKSPACE_PREFIX}${id}`);
+    storage.removeItem(`${CANVAS_SESSION_PREFIX}${id}`);
+    storage.removeItem(`${CANVAS_V3_PREFIX}${id}`);
+    storage.removeItem(`${CANVAS_V3_SYNC_PREFIX}${id}`);
+    storage.removeItem(`${CANVAS_CONFLICT_BACKUP_PREFIX}${id}`);
+  }
+
+  const otherTasks = getAllTasks().filter((task) => !targetIds.has(task.projectId));
   storage.setItem(TASKS_KEY, JSON.stringify(otherTasks));
 
   emit(PROJECTS_UPDATED_EVENT);

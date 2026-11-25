@@ -1,20 +1,31 @@
 export const MAX_TREE_DEPTH = 64;
 
+type FrameMode = "node" | "childrenArray" | "inner";
+
 type StackFrame =
   | {
       kind: "enter";
       current: object;
+      mode: FrameMode;
       treeDepth: number;
       innerDepth: number;
+      rawDepth: number;
     }
   | {
       kind: "exit";
       current: object;
     };
 
-type VisitedDepth = {
+type ModeVisitedDepth = {
   treeDepth: number;
   innerDepth: number;
+  rawDepth: number;
+};
+
+type VisitedRecord = {
+  node?: ModeVisitedDepth;
+  childrenArray?: ModeVisitedDepth;
+  inner?: ModeVisitedDepth;
 };
 
 /**
@@ -24,15 +35,21 @@ type VisitedDepth = {
  * overflowing the V8 call stack or throwing a circular-reference TypeError.
  *
  * Counts `children` node chains up to `maxDepth` (default 64 levels, root = 1)
- * while independently bounding nested non-`children` objects/arrays at `maxDepth`.
+ * only at `DesignNode` boundaries (`innerDepth === 0`), bounds nested non-`children`
+ * objects/arrays at `maxDepth`, and enforces a hard cumulative JS nesting cap of
+ * `maxDepth * 2 + 16` (`144` hops at default `maxDepth = 64`).
  */
 export function exceedsMaxTreeDepth(node: unknown, maxDepth = MAX_TREE_DEPTH): boolean {
   if (!node || typeof node !== "object") return false;
   if (maxDepth < 1) return true;
 
+  const maxRawDepth = maxDepth * 2 + 16;
   const active = new Set<object>();
-  const maxVisited = new Map<object, VisitedDepth>();
-  const stack: StackFrame[] = [{ kind: "enter", current: node, treeDepth: 1, innerDepth: 0 }];
+  const maxVisited = new Map<object, VisitedRecord>();
+  const rootMode: FrameMode = Array.isArray(node) ? "inner" : "node";
+  const stack: StackFrame[] = [
+    { kind: "enter", current: node, mode: rootMode, treeDepth: 1, innerDepth: 0, rawDepth: 0 },
+  ];
 
   while (stack.length > 0) {
     const frame = stack.pop()!;
@@ -41,31 +58,86 @@ export function exceedsMaxTreeDepth(node: unknown, maxDepth = MAX_TREE_DEPTH): b
       continue;
     }
 
-    const { current, treeDepth, innerDepth } = frame;
+    const { current, mode, treeDepth, innerDepth, rawDepth } = frame;
     if (active.has(current)) {
       return true;
     }
-    if (treeDepth > maxDepth || innerDepth > maxDepth) {
+    if (treeDepth > maxDepth || innerDepth > maxDepth || rawDepth > maxRawDepth) {
       return true;
     }
 
-    const prev = maxVisited.get(current);
-    if (prev !== undefined && prev.treeDepth >= treeDepth && prev.innerDepth >= innerDepth) {
+    let visited = maxVisited.get(current);
+    const prev = visited?.[mode];
+    if (
+      prev !== undefined &&
+      prev.treeDepth >= treeDepth &&
+      prev.innerDepth >= innerDepth &&
+      prev.rawDepth >= rawDepth
+    ) {
       continue;
     }
-    maxVisited.set(current, {
+    if (!visited) {
+      visited = {};
+      maxVisited.set(current, visited);
+    }
+    visited[mode] = {
       treeDepth: prev ? Math.max(prev.treeDepth, treeDepth) : treeDepth,
       innerDepth: prev ? Math.max(prev.innerDepth, innerDepth) : innerDepth,
-    });
+      rawDepth: prev ? Math.max(prev.rawDepth, rawDepth) : rawDepth,
+    };
 
     active.add(current);
     stack.push({ kind: "exit", current });
 
     if (Array.isArray(current)) {
-      for (let i = 0; i < current.length; i++) {
-        const item = current[i];
-        if (item && typeof item === "object") {
-          stack.push({ kind: "enter", current: item, treeDepth, innerDepth: innerDepth + 1 });
+      const arrRecord = current as unknown as Record<string, unknown>;
+      for (const key of Object.keys(current)) {
+        const item = arrRecord[key];
+        if (!item || typeof item !== "object") continue;
+
+        if (mode === "childrenArray") {
+          const idx = Number(key);
+          const isArrayIndex =
+            Number.isInteger(idx) && idx >= 0 && idx < current.length && String(idx) === key;
+          if (isArrayIndex) {
+            if (Array.isArray(item)) {
+              stack.push({
+                kind: "enter",
+                current: item,
+                mode: "inner",
+                treeDepth: treeDepth + 1,
+                innerDepth: 1,
+                rawDepth: rawDepth + 1,
+              });
+            } else {
+              stack.push({
+                kind: "enter",
+                current: item,
+                mode: "node",
+                treeDepth: treeDepth + 1,
+                innerDepth: 0,
+                rawDepth: rawDepth + 1,
+              });
+            }
+          } else {
+            stack.push({
+              kind: "enter",
+              current: item,
+              mode: "inner",
+              treeDepth,
+              innerDepth: innerDepth + 1,
+              rawDepth: rawDepth + 1,
+            });
+          }
+        } else {
+          stack.push({
+            kind: "enter",
+            current: item,
+            mode: "inner",
+            treeDepth,
+            innerDepth: innerDepth + 1,
+            rawDepth: rawDepth + 1,
+          });
         }
       }
       continue;
@@ -76,18 +148,24 @@ export function exceedsMaxTreeDepth(node: unknown, maxDepth = MAX_TREE_DEPTH): b
       const value = record[key];
       if (!value || typeof value !== "object") continue;
 
-      if (key === "children" && Array.isArray(value)) {
-        for (let i = 0; i < value.length; i++) {
-          const child = value[i];
-          if (!child || typeof child !== "object") continue;
-          if (Array.isArray(child)) {
-            stack.push({ kind: "enter", current: child, treeDepth: treeDepth + 1, innerDepth: 1 });
-          } else {
-            stack.push({ kind: "enter", current: child, treeDepth: treeDepth + 1, innerDepth: 0 });
-          }
-        }
+      if (mode === "node" && innerDepth === 0 && key === "children" && Array.isArray(value)) {
+        stack.push({
+          kind: "enter",
+          current: value,
+          mode: "childrenArray",
+          treeDepth,
+          innerDepth: 0,
+          rawDepth: rawDepth + 1,
+        });
       } else {
-        stack.push({ kind: "enter", current: value, treeDepth, innerDepth: innerDepth + 1 });
+        stack.push({
+          kind: "enter",
+          current: value,
+          mode: "inner",
+          treeDepth,
+          innerDepth: innerDepth + 1,
+          rawDepth: rawDepth + 1,
+        });
       }
     }
   }

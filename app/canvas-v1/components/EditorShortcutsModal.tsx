@@ -17,7 +17,7 @@ const ROWS: { keys: string; action: string }[] = [
   { keys: "⌘C / ⌘V / ⌘D", action: "Copy / paste / duplicate V6 layers (any depth); syncs across artboards" },
   { keys: "⌘ + Click", action: "Cycle nested selection depth" },
   { keys: "⌘ ⇧ + Click", action: "Cycle siblings at depth" },
-  { keys: "⌘ [ / ]", action: "Send backward / bring forward (⌥ for back / front)" },
+  { keys: "⌘ [ / ]", action: "Send backward / bring forward (⇧ for back / front)" },
   { keys: "⌘ ← / →", action: "Previous / next sibling" },
   { keys: "⌘ ↑ / ↓", action: "Parent / child in hierarchy" },
   { keys: "⇧ Esc", action: "Jump to root selection" },

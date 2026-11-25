@@ -355,6 +355,82 @@ function rawArmCases() {
   assert.equal(exceedsMaxTreeDepth(sharedDag109), true, "109-level shared DAG rejected by exceedsMaxTreeDepth");
   rejected({ pairing: "raw-designnode", rawTree: sharedDag109 }, /exceeds maximum nesting depth/, "109-level shared DAG rejected");
 
+  // 63×63 alternating `{ wrap: ... }` + `children: [...]` payload (~4,160 nested objects — deep enough that
+  // V8's own `JSON.stringify` throws `RangeError: Maximum call stack size exceeded`!) rejected cleanly by
+  // `exceedsMaxTreeDepth` / `parseJudgeInput` BEFORE `JSON.stringify` or `structuredClone` runs.
+  const buildAltWrapChildren = (outerLevels: number, innerLevels: number) => {
+    let cur: Record<string, unknown> = {
+      id: "alt-leaf",
+      type: "text",
+      name: "Leaf",
+      content: { text: "deep" },
+    };
+    for (let outer = outerLevels; outer >= 1; outer--) {
+      let wrapped: Record<string, unknown> = { children: [cur] };
+      for (let inner = innerLevels - 1; inner >= 1; inner--) {
+        wrapped = { wrap: wrapped };
+      }
+      cur = {
+        id: `alt-${outer}`,
+        type: "frame",
+        name: `Alt ${outer}`,
+        wrap: wrapped,
+      };
+    }
+    return cur;
+  };
+  const altPayload63x63 = buildAltWrapChildren(63, 63);
+  assert.equal(
+    exceedsMaxTreeDepth(altPayload63x63),
+    true,
+    "63x63 alternating { wrap } + children payload rejected by exceedsMaxTreeDepth",
+  );
+  rejected(
+    { pairing: "raw-designnode", rawTree: altPayload63x63 },
+    /exceeds maximum nesting depth/,
+    "63x63 alternating { wrap } + children payload rejected before JSON.stringify RangeError",
+  );
+  // Also verify a JSON-roundtripped alternating payload (e.g. 10x20 = 210 hops > 144 rawDepth cap) is rejected.
+  const altJsonPayload = JSON.parse(JSON.stringify(buildAltWrapChildren(10, 20))) as Record<string, unknown>;
+  assert.equal(exceedsMaxTreeDepth(altJsonPayload), true, "10x20 alternating JSON payload (> 144 raw hops) rejected by exceedsMaxTreeDepth");
+  rejected(
+    { pairing: "raw-designnode", rawTree: altJsonPayload },
+    /exceeds maximum nesting depth/,
+    "10x20 alternating JSON payload rejected",
+  );
+
+  // Self-referential array expandos (`a.self = a`) on both non-children arrays and `children` arrays rejected without RangeError.
+  const expandoMetaArr: unknown[] & { self?: unknown } = [];
+  expandoMetaArr.self = expandoMetaArr;
+  const withMetaExpando: Record<string, unknown> = {
+    id: "frame-expando-meta",
+    type: "frame",
+    name: "ExpandoMeta",
+    children: [section(0)],
+    meta: expandoMetaArr,
+  };
+  assert.equal(exceedsMaxTreeDepth(withMetaExpando), true, "array expando cycle on non-children key rejected by exceedsMaxTreeDepth");
+  rejected(
+    { pairing: "raw-designnode", rawTree: withMetaExpando },
+    /exceeds maximum nesting depth/,
+    "array expando cycle on non-children key rejected without RangeError",
+  );
+
+  const expandoChildrenArr: unknown[] & { self?: unknown } = [section(0)];
+  expandoChildrenArr.self = expandoChildrenArr;
+  const withChildrenExpando: Record<string, unknown> = {
+    id: "frame-expando-children",
+    type: "frame",
+    name: "ExpandoChildren",
+    children: expandoChildrenArr,
+  };
+  assert.equal(exceedsMaxTreeDepth(withChildrenExpando), true, "array expando cycle on children array rejected by exceedsMaxTreeDepth");
+  rejected(
+    { pairing: "raw-designnode", rawTree: withChildrenExpando },
+    /exceeds maximum nesting depth/,
+    "array expando cycle on children array rejected without RangeError",
+  );
+
   // The pairing is visible in the pair id; the two pairings of one case never share an id.
   const nonce = pairNonce();
   const htmlId = pairIdForPairing(benchmarkPairId("benchmark-v2", "ED-1", "run1", nonce), "raw-html");

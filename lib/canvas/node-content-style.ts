@@ -22,9 +22,9 @@ function parseScrimRgb(color: string | undefined): [number, number, number] | nu
   if (lower in NAMED_SCRIM_RGB) return NAMED_SCRIM_RGB[lower]!;
   if (trimmed.startsWith("#")) {
     let hex = trimmed.slice(1);
-    if (hex.length === 3 || hex.length === 4) {
+    if ((hex.length === 3 || hex.length === 4) && /^[0-9a-fA-F]+$/.test(hex)) {
       hex = hex[0]! + hex[0]! + hex[1]! + hex[1]! + hex[2]! + hex[2]!;
-    } else if (hex.length === 8) {
+    } else if (hex.length === 8 && /^[0-9a-fA-F]{8}$/.test(hex)) {
       hex = hex.slice(0, 6);
     }
     if (/^[0-9a-fA-F]{6}$/.test(hex)) {
@@ -35,12 +35,18 @@ function parseScrimRgb(color: string | undefined): [number, number, number] | nu
       ];
     }
   }
-  const rgbMatch = /^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})/i.exec(trimmed);
+  const rgbMatch =
+    /^rgba?\(\s*(\d{1,3})\s*(?:,\s*(\d{1,3})\s*,\s*(\d{1,3})(?:\s*,\s*(?:\d+(?:\.\d+)?|\.\d+)%?)?|\s+(\d{1,3})\s+(\d{1,3})(?:\s*\/\s*(?:\d+(?:\.\d+)?|\.\d+)%?)?)\s*\)$/i.exec(
+      trimmed,
+    );
   if (rgbMatch) {
+    const r = rgbMatch[1]!;
+    const g = rgbMatch[2] ?? rgbMatch[4]!;
+    const b = rgbMatch[3] ?? rgbMatch[5]!;
     return [
-      Math.min(255, Number(rgbMatch[1])),
-      Math.min(255, Number(rgbMatch[2])),
-      Math.min(255, Number(rgbMatch[3])),
+      Math.min(255, Number(r)),
+      Math.min(255, Number(g)),
+      Math.min(255, Number(b)),
     ];
   }
   return null;
@@ -49,7 +55,8 @@ function parseScrimRgb(color: string | undefined): [number, number, number] | nu
 /**
  * Resolve cover scrim CSS background from `scrimColor` (default `#000000`) and
  * `scrimOpacity` (`0-100`, default `40`). When neither is configured, returns
- * the canonical editorial top-to-bottom gradient.
+ * the canonical editorial top-to-bottom gradient. Invalid `scrimColor` strings
+ * fall back safely to `[0, 0, 0]` so unvalidated CSS is never emitted.
  */
 export function resolveCoverScrimBackground(
   style: Pick<DesignNodeStyle, "scrimColor" | "scrimOpacity"> | undefined,
@@ -63,12 +70,8 @@ export function resolveCoverScrimBackground(
       : 40;
   const bottomAlpha = Number((opacityPct / 100).toFixed(3));
   const topAlpha = Number(((opacityPct / 100) * 0.25).toFixed(3));
-  const rgb = parseScrimRgb(style.scrimColor);
-  if (rgb) {
-    const [r, g, b] = rgb;
-    return `linear-gradient(to bottom, rgba(${r},${g},${b},${topAlpha}) 0%, rgba(${r},${g},${b},${bottomAlpha}) 100%)`;
-  }
-  return style.scrimColor!.trim();
+  const [r, g, b] = parseScrimRgb(style.scrimColor) ?? [0, 0, 0];
+  return `linear-gradient(to bottom, rgba(${r},${g},${b},${topAlpha}) 0%, rgba(${r},${g},${b},${bottomAlpha}) 100%)`;
 }
 
 /** The text block of a text node: at least one line tall, wraps like the canvas editor. */

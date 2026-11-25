@@ -22,6 +22,10 @@ import {
   resolveTree as resolveComponentTree,
   makeCompositeId,
 } from "./component-resolver";
+import {
+  getInstanceRootSourceId,
+  isResolvedInstanceSubtreeRoot,
+} from "./component-override-utils";
 import { cloneDesignNodeWithIdMap } from "./design-node";
 import { buildGenerationBaseline } from "./taste-edit-tracker";
 import { screenIdForArtboard, type DesignSignal } from "@/lib/taste/preferences";
@@ -982,10 +986,18 @@ export function canvasReducer(
   if (STRUCTURAL_ACTIONS.has(action.type)) {
     const nodeId = (action as { nodeId?: string }).nodeId;
     if (nodeId && isInstanceChild(nodeId)) {
-      // CEO flag: Delete key on instance children must be a no-op.
-      // The keyboard handler dispatches DELETE_SECTION with selectedNodeId.
-      // If selectedNodeId is a composite ID (contains "::"), reject here.
-      return state;
+      const itemId = (action as { itemId?: string }).itemId;
+      const sourceItem = itemId ? state.items.find((i) => i.id === itemId) : undefined;
+      const sourceTree = sourceItem ? getNodeTree(sourceItem) : null;
+      const isAllowedInstanceRootDup =
+        action.type === "DUPLICATE_SECTION" &&
+        Boolean(sourceTree && isResolvedInstanceSubtreeRoot(nodeId, sourceTree, state.components));
+      if (!isAllowedInstanceRootDup) {
+        // CEO flag: Delete key on instance children must be a no-op.
+        // The keyboard handler dispatches DELETE_SECTION with selectedNodeId.
+        // If selectedNodeId is a composite ID (contains "::"), reject here.
+        return state;
+      }
     }
   }
 
@@ -1861,10 +1873,22 @@ export function canvasReducer(
       const dupSourceTree = getNodeTree(dupSourceItem);
       if (!dupSourceTree) return state;
 
-      // When multi-select is active, duplicate all normalized selected nodes
-      const idsToDuplicate = state.selection.selectedNodeIds.length > 1
-        ? normalizeSelection(state.selection.selectedNodeIds, dupSourceTree)
-        : [action.nodeId];
+      const toDupSourceId = (id: string): string =>
+        isResolvedInstanceSubtreeRoot(id, dupSourceTree as DesignNode, state.components)
+          ? getInstanceRootSourceId(id)
+          : id;
+
+      const targetSourceId = toDupSourceId(action.nodeId);
+      const mappedSelectedIds = state.selection.selectedNodeIds.map(toDupSourceId);
+      const useMultiSelect =
+        state.selection.selectedNodeIds.length > 1 &&
+        (state.selection.selectedNodeIds.includes(action.nodeId) ||
+          (!isInstanceChild(targetSourceId) && mappedSelectedIds.includes(targetSourceId)));
+
+      // When multi-select is active and includes action.nodeId, duplicate all normalized selected nodes
+      const idsToDuplicate = useMultiSelect
+        ? normalizeSelection(Array.from(new Set(mappedSelectedIds)), dupSourceTree as DesignNode)
+        : [targetSourceId];
 
       const cloneBySourceId = new Map<
         string,
@@ -1952,7 +1976,14 @@ export function canvasReducer(
         state.components
       );
 
-      const cloneIds = Array.from(cloneBySourceId.values()).map((c) => c.clone.id);
+      const cloneIds = Array.from(cloneBySourceId.values()).map((c) => {
+        const cloneDesign = c.clone as DesignNode;
+        if (cloneDesign.componentRef) {
+          const master = findMaster(state.components, cloneDesign.componentRef.masterId);
+          if (master) return makeCompositeId(cloneDesign.id, master.tree.id);
+        }
+        return c.clone.id;
+      });
 
       // Frame / text items: single-item duplicate
       if (dupSourceItem.kind !== "artboard") {

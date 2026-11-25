@@ -276,10 +276,9 @@ for (const coverImage of ["javascript:alert(1)", "   "]) {
   const sameCover = heroFrame({ coverImage: DESKTOP_SRC }, { coverImage: DESKTOP_SRC });
   checkCanvasTruth(sameCover, DESKTOP_SRC, label);
   assert.equal(html(sameCover), html(plain), `${label}: HTML is the same as without overrides`);
-  // Any mobile override puts `max-[767px]:relative` on the frame's own tag (a TSX export quirk
-  // unrelated to the cover), so the TSX comparison skips that one line.
-  const withoutRootTag = (code: string) => code.split("\n").filter((line) => !line.includes("<section")).join("\n");
-  assert.equal(withoutRootTag(tsx(sameCover)), withoutRootTag(tsx(plain)), `${label}: TSX cover markup is the same as without overrides`);
+  // Diffing desktopCss vs mergedMobileCss emits no redundant [@media(max-width:767px)]:relative
+  // when mobile repeats the same coverImage, so the full TSX output matches plain.
+  assert.equal(tsx(sameCover), tsx(plain), `${label}: TSX cover markup is the same as without overrides`);
   assert.ok(html(plain).includes("overflow: hidden"), `${label}: HTML cover frame clips overflow`);
   assert.ok(tsx(plain).includes("overflow-hidden"), `${label}: TSX cover frame clips overflow`);
   for (const output of [html(plain), tsx(plain)]) {

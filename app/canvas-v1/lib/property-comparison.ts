@@ -3,16 +3,9 @@
 // Compares property values across multiple DesignNodes to determine shared/mixed/incompatible states
 
 import type { Breakpoint, DesignNode, DesignNodeStyle, DesignNodeContent } from "@/lib/canvas/design-node";
+import { resolveEffectiveStyle } from "@/lib/canvas/breakpoint-override";
 
-export function resolveEffectiveStyle(
-  node: DesignNode,
-  breakpoint: Breakpoint = "desktop"
-): DesignNodeStyle {
-  if (breakpoint !== "desktop" && node.responsiveOverrides?.[breakpoint]) {
-    return { ...node.style, ...node.responsiveOverrides[breakpoint] };
-  }
-  return node.style;
-}
+export { resolveEffectiveStyle };
 
 export interface PropertyComparison<T> {
   status: "shared" | "mixed" | "incompatible";

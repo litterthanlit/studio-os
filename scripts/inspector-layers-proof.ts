@@ -868,9 +868,9 @@ async function main() {
   const css = (await compile("@tailwind utilities;")).build([fontReset]);
   assert.match(css, /@media\s*\(max-width:\s*767px\)/, "font reset includes the mobile breakpoint itself");
   assert.match(css, /font-family:\s*inherit\s*!important/, "mobile font reset overrides the desktop inline family");
-  assert.match(tsx, /bg-\[#FAFAF8\][^"]*max-\[767px\]:bg-transparent/, "TSX: the mobile class clears the background");
-  assert.match(tsx, /text-\[#AA0000\][^"]*max-\[767px\]:text-inherit/, "TSX: the mobile class clears the text colour");
-  results.push("(o) after a mobile Remove, the canvas render, the HTML export (revert) and the TSX export (max-[767px]:bg-transparent / text-inherit) agree");
+  assert.match(tsx, /bg-\[#FAFAF8\][^"]*\[@media\(max-width:767px\)\]:bg-transparent/, "TSX: the mobile class clears the background");
+  assert.match(tsx, /text-\[#AA0000\][^"]*\[@media\(max-width:767px\)\]:text-inherit/, "TSX: the mobile class clears the text colour");
+  results.push("(o) after a mobile Remove, the canvas render, the HTML export (revert) and the TSX export ([@media(max-width:767px)]:bg-transparent / text-inherit) agree");
 
   // ── (p) grid clear and clip mask in an override; no empty undo steps ──────
   await show("mob", "m-grid");

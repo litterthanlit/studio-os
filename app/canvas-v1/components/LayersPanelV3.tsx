@@ -30,6 +30,7 @@ import {
 import { cn } from "@/lib/utils";
 import { useCanvas } from "@/lib/canvas/canvas-context";
 import { BREAKPOINT_WIDTHS, isDesignNodeTree } from "@/lib/canvas/compose";
+import { artboardBreakpoint as resolveArtboardBreakpoint } from "@/lib/canvas/responsive-tree";
 import type { PageNode } from "@/lib/canvas/compose";
 import type { DesignNode } from "@/lib/canvas/design-node";
 import { findDesignNodeParent, findDesignNodeById } from "@/lib/canvas/design-node";
@@ -1619,7 +1620,9 @@ export function LayersPanelV3({
         const parent = findDesignNodeParent(tree, dnContextMenu.node.id);
         const siblings = parent?.children ?? tree.children ?? [];
         const idx = siblings.findIndex((c) => c.id === dnContextMenu.node.id);
-        const bp = artboard?.breakpoint ?? "desktop";
+        const bp = artboard
+          ? resolveArtboardBreakpoint(artboard, state.activeBreakpoint)
+          : (state.activeBreakpoint ?? "desktop");
         const isNonRootFrame = dnContextMenu.node.type === "frame" && dnContextMenu.node.id !== tree.id;
 
         return (

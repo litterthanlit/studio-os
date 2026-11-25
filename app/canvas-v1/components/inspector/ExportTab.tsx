@@ -101,7 +101,8 @@ export function ExportTab({
 
   // A mobile artboard is always drawn with its mobile overrides applied. Export it the same way,
   // at any page width. A desktop artboard keeps them as rules for narrow screens.
-  // Breakpoint first, then component instances: the same order as the canvas.
+  // Component instances first, then breakpoint overrides: expanded component children get their
+  // mobile overrides and hidden state resolved before mobile stripOverrides runs.
   const sourceIsMobile = sourceArtboard?.breakpoint === "mobile";
   const resolvedTree = React.useMemo(() => {
     if (!rawTree) return null;
@@ -113,7 +114,10 @@ export function ExportTab({
         ...(n.children ? { children: n.children.map(stripOverrides) } : {}),
       };
     };
-    const tree = resolveTree(resolveBreakpointTree(rawTree, sourceIsMobile ? "mobile" : "desktop"), components);
+    const tree = resolveBreakpointTree(
+      resolveTree(rawTree, components),
+      sourceIsMobile ? "mobile" : "desktop"
+    );
     return sourceIsMobile ? stripOverrides(tree) : tree;
   }, [rawTree, components, sourceIsMobile]);
 

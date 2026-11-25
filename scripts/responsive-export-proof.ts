@@ -465,9 +465,13 @@ function runPartA(design: DesignNode) {
   const hMobileArtboard = html(resolveBreakpointTree(design, "mobile"));
   assert.equal(hMobileArtboard.includes("<style>"), false, "case 11: resolved mobile tree emits no <style>");
 
-  // 12. ExportTab resolves breakpoint before components
+  // 12. ExportTab resolves component instances before breakpoint overrides
   const exportTab = readFileSync("app/canvas-v1/components/inspector/ExportTab.tsx", "utf8");
-  assert.match(exportTab, /resolveTree\(resolveBreakpointTree\(rawTree/, "case 12: ExportTab resolves breakpoint tree before resolveTree");
+  assert.match(
+    exportTab,
+    /resolveBreakpointTree\(\s*resolveTree\(rawTree,\s*components\)/,
+    "case 12: ExportTab resolves component instances before resolveBreakpointTree",
+  );
 
   // 12a. Two exports with different roots use disjoint class names, so both fragments can sit in one page.
   // The same tree always exports the same class names.

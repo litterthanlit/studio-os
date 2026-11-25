@@ -12,6 +12,7 @@ import {
   IconButtonCapsule,
   IconCursorArrow,
   IconDividerLine,
+  IconFrameBox,
   IconGrid4,
   IconImageHorizon,
   IconInputField,
@@ -24,6 +25,7 @@ import {
 import { useCanvas } from "@/lib/canvas/canvas-context";
 import { findNodeById, BREAKPOINT_WIDTHS, isDesignNodeTree } from "@/lib/canvas/compose";
 import { resolveTree } from "@/lib/canvas/component-resolver";
+import { resolveEffectiveStyle } from "@/lib/canvas/breakpoint-override";
 import { artboardBreakpoint as resolveArtboardBreakpoint } from "@/lib/canvas/responsive-tree";
 import { useProjectDesignState } from "@/lib/canvas/use-project-design-state";
 import type { TasteProfile } from "@/types/taste-profile";
@@ -78,8 +80,10 @@ function getSelectionSummaryIcon(
   switch (kind) {
     case "frame":
       if (style?.display === "grid") return IconGrid4;
-      if (style?.flexDirection === "row") return IconStackH;
-      return IconStackV;
+      if (style?.display === "flex" || Boolean(style?.flexDirection)) {
+        return style?.flexDirection === "row" ? IconStackH : IconStackV;
+      }
+      return IconFrameBox;
     case "text":
       return IconTextSerif;
     case "image":
@@ -773,27 +777,34 @@ export function InspectorPanelV3({
 
   const selectionSummary = React.useMemo(() => {
     if (selectedDesignNodes.length > 1) {
+      const firstNode = selectedDesignNodes[0];
+      const firstEffectiveStyle = firstNode
+        ? resolveEffectiveStyle(firstNode, artboardBreakpoint)
+        : undefined;
       return {
         title: `${selectedDesignNodes.length} layers`,
         meta: activeArtboard ? `MULTI · ${artboardBreakpoint.toUpperCase()}` : "MULTI-EDIT",
-        icon: getSelectionSummaryIcon(selectedDesignNodes[0]?.type, selectedDesignNodes[0]?.style),
+        icon: getSelectionSummaryIcon(firstNode?.type, firstEffectiveStyle),
         canRefine: true,
       };
     }
 
     if (selectedDesignNodes.length === 1) {
       const node = selectedDesignNodes[0];
+      const effectiveNodeStyle = resolveEffectiveStyle(node, artboardBreakpoint);
       const nodeTitle = node.name || formatNodeType(node.type);
       const kindMeta =
         node.type === "frame"
-          ? node.style.display === "grid"
+          ? effectiveNodeStyle.display === "grid"
             ? "GRID"
-            : "STACK"
+            : effectiveNodeStyle.display === "flex" || Boolean(effectiveNodeStyle.flexDirection)
+              ? "STACK"
+              : "FRAME"
           : formatNodeType(node.type).toUpperCase();
       return {
         title: nodeTitle,
         meta: `${kindMeta} · ${artboardBreakpoint.toUpperCase()}`,
-        icon: getSelectionSummaryIcon(node.type, node.style),
+        icon: getSelectionSummaryIcon(node.type, effectiveNodeStyle),
         canRefine: true,
       };
     }

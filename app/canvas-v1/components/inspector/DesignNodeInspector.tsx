@@ -1032,6 +1032,16 @@ export function DesignNodeInspector({
       });
       return;
     }
+    if (isInstanceRoot && instanceRootContext?.master) {
+      dispatch({
+        type: "UPDATE_INSTANCE_OVERRIDE",
+        itemId: artboard.id,
+        instanceId: instanceRootContext.instanceNode.id,
+        masterNodeId: instanceRootContext.master.tree.id,
+        override: { content: patch },
+      });
+      return;
+    }
     dispatch({
       type: "UPDATE_NODE",
       itemId: artboard.id,
@@ -1372,7 +1382,14 @@ export function DesignNodeInspector({
         continue;
       }
       const entry = { ...cleanedOverrides[masterNodeId] };
-      if (entry.content && masterNode.type !== "text" && masterNode.type !== "button") {
+      const supportsContentOverride =
+        masterNode.type === "text" ||
+        masterNode.type === "button" ||
+        masterNode.type === "image" ||
+        masterNode.type === "icon" ||
+        masterNode.type === "input" ||
+        masterNode.type === "svg";
+      if (entry.content && !supportsContentOverride) {
         delete entry.content;
         if (!entry.style && !entry.hidden) {
           delete cleanedOverrides[masterNodeId];
@@ -2804,7 +2821,14 @@ export function DesignNodeInspector({
                         disabled={isForbiddenField("coverImage")}
                         onClick={() =>
                           applyImmediate(
-                            { coverImage: undefined, coverSize: undefined, coverPosition: undefined, scrimEnabled: undefined },
+                            {
+                              coverImage: undefined,
+                              coverSize: undefined,
+                              coverPosition: undefined,
+                              scrimEnabled: undefined,
+                              scrimColor: undefined,
+                              scrimOpacity: undefined,
+                            },
                             "Removed cover image"
                           )
                         }

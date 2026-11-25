@@ -122,6 +122,7 @@ async function main() {
   } = await import("../app/canvas-v1/components/inspector/DesignNodeInspector");
   const { ExportTab } = await import("../app/canvas-v1/components/inspector/ExportTab");
   const { InspectorPanelV3 } = await import("../app/canvas-v1/components/InspectorPanelV3");
+  const { LayersPanelV3 } = await import("../app/canvas-v1/components/LayersPanelV3");
   const { ComposeDocumentViewV6 } = await import("../app/canvas-v1/components/ComposeDocumentViewV6");
   const { useCanvasKeyboard } = await import("../app/canvas-v1/hooks/useCanvasKeyboard");
 
@@ -941,8 +942,8 @@ async function main() {
 
     const visTsx = designNodeToTSX(visibilityTree);
     assert.ok(!visTsx.includes("Secret"), "both-hidden node omitted from TSX export");
-    assert.match(visTsx, /max-\[767px\]:hidden[\s\S]*Desktop banner/, "mobile-hidden node gets max-[767px]:hidden in TSX");
-    assert.match(visTsx, /hidden[\s\S]*max-\[767px\]:flex[\s\S]*Mobile drawer/, "desktop-hidden flex frame gets hidden max-[767px]:flex in TSX");
+    assert.match(visTsx, /\[@media\(max-width:767px\)\]:hidden[\s\S]*Desktop banner/, "mobile-hidden node gets [@media(max-width:767px)]:hidden in TSX");
+    assert.match(visTsx, /hidden[\s\S]*\[@media\(max-width:767px\)\]:flex[\s\S]*Mobile drawer/, "desktop-hidden flex frame gets hidden [@media(max-width:767px)]:flex in TSX");
 
     // Resolved mobile artboard flattens hidden cleanly (no responsive rules needed)
     const resolvedMobVis = resolveBreakpointTree(visibilityTree, "mobile");
@@ -1082,7 +1083,7 @@ async function main() {
     assert.ok(previewDesktop.includes("@media (max-width: 767px)"), "ExportTab desktop artboard includes 767px mobile media query");
     assert.ok(!previewDesktop.includes("Monthly active revenue"), "ExportTab does not export Screen 1 when Screen 2 is selected");
 
-    // Switch to Screen 2 Mobile artboard -> breakpointSource switches to "active" (flattened mobile export, no @media / max-[767px]: rules)
+    // Switch to Screen 2 Mobile artboard -> breakpointSource switches to "active" (flattened mobile export, no @media / [@media(max-width:767px)]: rules)
     await act(async () =>
       expRoot.render(
         React.createElement(
@@ -1110,7 +1111,11 @@ async function main() {
       tsxFormatBtn.click();
     });
     const previewMobileTsx = expHost.querySelector("pre")?.textContent ?? "";
-    assert.ok(!previewMobileTsx.includes("max-[767px]:") && previewMobileTsx.includes("Workspace billing settings"), "ExportTab mobile TSX strips leftover max-[767px]: overrides");
+    assert.ok(
+      !previewMobileTsx.includes("[@media(max-width:767px)]:") &&
+        previewMobileTsx.includes("Workspace billing settings"),
+      "ExportTab mobile TSX strips leftover [@media(max-width:767px)]: overrides",
+    );
     await act(async () => expRoot.unmount());
     expHost.remove();
     checks.push("4a. 390px/767px breakpoints and multi-screen ExportTab screen selection + mobile active default verified");
@@ -1238,9 +1243,10 @@ async function main() {
     const allClassTokens = [...outTsx.matchAll(/className="([^"]+)"/g)]
       .flatMap((m) => m[1]!.split(/\s+/))
       .filter(Boolean);
-    const twCompiler = await compile("@tailwind utilities;");
+    const twCompiler = await compile("@theme { --spacing: 0.25rem; }\n@tailwind utilities;");
     const twCss = twCompiler.build(allClassTokens);
-    assert.match(twCss, /@media \((?:max-width:\s*767px|width\s*<\s*767px)\)/, "Tailwind v4 builds 767px mobile media rules");
+    assert.match(twCss, /@media\s*\(max-width:\s*767px\)/, "Tailwind v4 builds inclusive max-width: 767px mobile media rules");
+    assert.doesNotMatch(twCss, /width\s*<\s*767px/, "Tailwind v4 emits zero exclusive width < 767px media queries");
     assert.match(twCss, /grid-template-columns:/, "Tailwind v4 builds mobile grid-template-columns rule");
     assert.match(twCss, /box-shadow:/, "Tailwind v4 builds mobile box-shadow rule");
     assert.match(twCss, /transform:/, "Tailwind v4 builds mobile transform rule");
@@ -1275,6 +1281,632 @@ async function main() {
     assert.ok(!v6Src.includes("selectionColorStyles"), "per-node inline <style> selection injection removed from ComposeDocumentViewV6");
     assert.ok(!v6Src.includes("#FF69B4") && !v6Src.includes("255, 105, 180"), "hot-pink distance guides replaced with #4B57DB accent");
     checks.push("4c. Starter Canvas v9 (unclipped 03 / Type System, 22px swatches, 390px Mobile Proof, viewport framing) and globals.css verified");
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // 5. B1-Fixup: TSX Breakout/Specificity/Divider Parity (Real Tailwind v4),
+  //    Component Instance Root Overrides / AcceptUpdate / Cmd+D / ExportTab,
+  //    Layers Context-Menu Breakpoint, Summary Meta, Shortcuts, & Safe Scrim
+  // ═══════════════════════════════════════════════════════════════════════════
+  {
+    // 5a. TSX mobile breakout x/y, un-breakout [left:auto]! / [top:auto]!, inline-style !important specificity, & divider <hr> parity
+    const specificityTree: DesignNode = {
+      id: "spec-root",
+      type: "frame",
+      name: "Page",
+      style: { display: "flex", flexDirection: "column", width: 1440, position: "relative" },
+      children: [
+        {
+          id: "breakout-keep",
+          type: "frame",
+          name: "Floating Badge",
+          style: { position: "absolute", x: 120, y: 80, width: "50%" as unknown as number, height: "40vh" as unknown as number, zIndex: 100 },
+          responsiveOverrides: {
+            mobile: { x: 16, y: 0, width: "fill", height: 240, zIndex: 10 },
+          },
+          children: [],
+        },
+        {
+          id: "breakout-to-flow",
+          type: "text",
+          name: "Unbroken Callout",
+          style: { position: "absolute", x: 200, y: 140, fontSize: 18 },
+          responsiveOverrides: {
+            mobile: { position: "relative", fontSize: 15 },
+          },
+          content: { text: "Moves into flow on mobile" },
+        },
+        {
+          id: "shorthand-card",
+          type: "frame",
+          name: "Gradient Card",
+          style: {
+            display: "flex",
+            flexDirection: "column",
+            borderRadius: "12 12 0 0",
+            maxWidth: "80ch",
+            gradient: {
+              type: "linear",
+              angle: 135,
+              stops: [
+                { color: "#4B57DB", position: 0 },
+                { color: "#1E293B", position: 100 },
+              ],
+            },
+          },
+          responsiveOverrides: {
+            mobile: {
+              borderRadius: 6,
+              maxWidth: 340,
+              background: "#111827",
+              gradient: { type: "linear", stops: [] },
+            },
+          },
+          children: [],
+        },
+        {
+          id: "mob-divider",
+          type: "divider",
+          name: "Section Rule",
+          style: { borderWidth: 1, borderColor: "#CCCCCC" },
+          responsiveOverrides: {
+            mobile: { borderWidth: 3, borderColor: "#4B57DB" },
+          },
+        },
+      ],
+    };
+
+    const specTsx = designNodeToTSX(specificityTree, { nodeIdAttributes: true });
+    assert.doesNotMatch(specTsx, /max-\[767px\]:/, "zero exclusive max-[767px]: classes emitted in TSX");
+
+    const tagForId = (id: string) => {
+      const m = new RegExp(`<[^>]*data-node-id="${id}"[^>]*>`).exec(specTsx);
+      assert.ok(m, `expected tag for data-node-id="${id}"`);
+      return m[0]!;
+    };
+
+    const breakoutKeepTag = tagForId("breakout-keep");
+    assert.ok(breakoutKeepTag.includes("absolute"), "breakout node keeps desktop absolute class");
+    assert.ok(!breakoutKeepTag.includes("[@media(max-width:767px)]:relative"), "breakout node with mobile x/y does NOT reset position to relative");
+    assert.ok(breakoutKeepTag.includes("[@media(max-width:767px)]:[left:16px]!"), "mobile x=16 emits [left:16px]! over inline left: 120px");
+    assert.ok(breakoutKeepTag.includes("[@media(max-width:767px)]:top-0!"), "mobile y=0 emits top-0! over inline top: 80px");
+    assert.ok(breakoutKeepTag.includes("[@media(max-width:767px)]:w-full!"), "mobile width=fill emits w-full! over inline width: 50%");
+    assert.ok(breakoutKeepTag.includes("[@media(max-width:767px)]:h-[240px]!"), "mobile height=240 emits h-[240px]! over inline height: 40vh");
+    assert.ok(breakoutKeepTag.includes("[@media(max-width:767px)]:z-10!"), "mobile zIndex=10 emits z-10! over inline zIndex: 100");
+
+    const breakoutToFlowTag = tagForId("breakout-to-flow");
+    assert.ok(breakoutToFlowTag.includes("[@media(max-width:767px)]:relative"), "mobile position=relative emits [@media(max-width:767px)]:relative");
+    assert.ok(breakoutToFlowTag.includes("[@media(max-width:767px)]:[left:auto]!"), "mobile position=relative resets desktop left with [left:auto]!");
+    assert.ok(breakoutToFlowTag.includes("[@media(max-width:767px)]:[top:auto]!"), "mobile position=relative resets desktop top with [top:auto]!");
+
+    const shorthandCardTag = tagForId("shorthand-card");
+    assert.ok(shorthandCardTag.includes("[@media(max-width:767px)]:bg-[#111827]!"), "mobile background over desktop inline gradient gets !important");
+    assert.ok(shorthandCardTag.includes("[@media(max-width:767px)]:[background-image:none]!"), "cleared mobile gradient emits [background-image:none]!");
+    assert.ok(shorthandCardTag.includes("[@media(max-width:767px)]:rounded-[6px]!"), "mobile borderRadius over desktop per-corner inline radius gets !important");
+    assert.ok(shorthandCardTag.includes("[@media(max-width:767px)]:max-w-[340px]!"), "mobile maxWidth over desktop string inline maxWidth gets !important");
+
+    const dividerTag = tagForId("mob-divider");
+    assert.ok(dividerTag.startsWith("<hr"), "divider renders <hr>");
+    assert.ok(!/\bborder-\[#CCCCCC\]/.test(dividerTag), "divider <hr> omits 4-sided box border class");
+    assert.ok(dividerTag.includes("[@media(max-width:767px)]:[border-top:3px_solid_#4B57DB]!"), "divider <hr> emits mobile border-top override with !important");
+
+    const specTranspile = ts.transpileModule(specTsx, {
+      fileName: "SpecificityPage.tsx",
+      reportDiagnostics: true,
+      compilerOptions: { jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2020 },
+    });
+    assert.deepEqual(specTranspile.diagnostics ?? [], [], "specificity TSX compiles cleanly in TypeScript");
+
+    const specTokens = [...specTsx.matchAll(/className="([^"]+)"/g)]
+      .flatMap((m) => m[1]!.split(/\s+/))
+      .filter(Boolean);
+    const twSpecCompiler = await compile("@theme { --spacing: 0.25rem; }\n@tailwind utilities;");
+    const specCss = twSpecCompiler.build(specTokens);
+    assert.doesNotMatch(specCss, /width\s*<\s*767px/, "real Tailwind v4 compiler emits zero exclusive width < 767px rules");
+    for (const expectedCss of [
+      /@media\s*\(max-width:\s*767px\)/,
+      /left:\s*16px\s*!important/,
+      /top:\s*calc\(var\(--spacing\)\s*\*\s*0\)\s*!important/,
+      /left:\s*auto\s*!important/,
+      /top:\s*auto\s*!important/,
+      /width:\s*100%\s*!important/,
+      /height:\s*240px\s*!important/,
+      /z-index:\s*10\s*!important/,
+      /background-color:\s*#111827\s*!important/,
+      /background-image:\s*none\s*!important/,
+      /border-radius:\s*6px\s*!important/,
+      /max-width:\s*340px\s*!important/,
+      /border-top:\s*3px solid #4B57DB\s*!important/i,
+    ]) {
+      assert.match(specCss, expectedCss, `Tailwind v4 compiled CSS matches ${expectedCss}`);
+    }
+    checks.push("5a. TSX mobile inclusive 767px media rule, breakout x/y + [left:auto]! / [top:auto]!, inline-style !important specificity, and divider <hr> verified with real Tailwind v4 compiler");
+
+    // 5b. Component instance root content edits, handleAcceptUpdate across all content types, Cmd+D on instance root + unselected nodeId guard, & ExportTab resolution order
+    const btnMaster: ComponentMaster = {
+      id: "m-btn",
+      name: "Primary Button",
+      category: "Buttons",
+      source: "user",
+      version: 1,
+      createdAt: "2026-11-24T00:00:00Z",
+      updatedAt: "2026-11-24T00:00:00Z",
+      tree: {
+        id: "m-btn-root",
+        type: "button",
+        name: "Action Button",
+        style: { background: "#4B57DB", foreground: "#FFFFFF", padding: { top: 10, right: 18, bottom: 10, left: 18 } },
+        content: { label: "Default CTA", text: "Default CTA", href: "/start" },
+      },
+    };
+
+    const richCardMasterV2: ComponentMaster = {
+      id: "m-rich",
+      name: "Rich Card",
+      category: "Cards",
+      source: "user",
+      version: 2,
+      createdAt: "2026-11-24T00:00:00Z",
+      updatedAt: "2026-11-24T00:00:00Z",
+      tree: {
+        id: "mr-root",
+        type: "frame",
+        name: "Rich Card Root",
+        style: { display: "flex", flexDirection: "column", gap: 12, padding: { top: 24, right: 24, bottom: 24, left: 24 } },
+        responsiveOverrides: { mobile: { padding: { top: 10, right: 10, bottom: 10, left: 10 } } },
+        children: [
+          { id: "mr-txt", type: "text", name: "Title", style: { fontSize: 22 }, responsiveOverrides: { mobile: { fontSize: 15 } }, content: { text: "Master title" } },
+          { id: "mr-btn", type: "button", name: "CTA", style: {}, content: { label: "Master button" } },
+          { id: "mr-img", type: "image", name: "Thumb", style: { width: 120, height: 80 }, content: { src: "https://images.example.com/master.jpg", alt: "Master" } },
+          { id: "mr-ico", type: "icon", name: "Glyph", style: { width: 18, height: 18 }, content: { iconName: "Sparkles" } },
+          { id: "mr-inp", type: "input", name: "Email", style: {}, content: { inputType: "email", placeholder: "you@domain.com" } },
+          { id: "mr-svg", type: "svg", name: "Mark", style: { width: 24, height: 24 }, content: { svgViewBox: "0 0 24 24", svgMarkup: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" stroke="currentColor" /></svg>' } },
+          { id: "mr-desk-only", type: "text", name: "Desktop Badge", hidden: { mobile: true }, style: { fontSize: 12 }, content: { text: "Desktop-only badge inside component" } },
+          { id: "mr-frame", type: "frame", name: "Inner Frame", style: { display: "flex" }, children: [] },
+        ],
+      },
+    };
+
+    const makeCompTree = (rootId: string): DesignNode => ({
+      id: rootId,
+      type: "frame",
+      name: "Page",
+      style: { display: "flex", flexDirection: "column", width: "fill" },
+      children: [
+        {
+          id: "btn-inst",
+          type: "button",
+          name: "Primary Button Instance",
+          style: {},
+          componentRef: { masterId: "m-btn", masterVersion: 1, overrides: {} },
+        },
+        {
+          id: "rich-inst",
+          type: "frame",
+          name: "Rich Card Instance",
+          style: {},
+          componentRef: {
+            masterId: "m-rich",
+            masterVersion: 1, // stale relative to version 2!
+            overrides: {
+              "mr-txt": { content: { text: "Custom title" } },
+              "mr-btn": { content: { label: "Custom CTA" } },
+              "mr-img": { content: { src: "https://images.example.com/custom.jpg", alt: "Custom alt" } },
+              "mr-ico": { content: { iconName: "Check" } },
+              "mr-inp": { content: { placeholder: "team@studio.io", value: "nick@studio.io" } },
+              "mr-svg": { content: { svgViewBox: "0 0 16 16" } },
+              "mr-frame": { content: { text: "Invalid frame content" } },
+              "mr-orphan": { content: { text: "Removed from master" } },
+            },
+          },
+        },
+        { id: "plain-a", type: "frame", name: "Plain A", style: { display: "flex" }, children: [] },
+        { id: "plain-b", type: "frame", name: "Plain B", style: { display: "flex" }, children: [] },
+        { id: "plain-c", type: "frame", name: "Plain C", style: { display: "flex" }, children: [] },
+      ],
+    });
+
+    const compDesk: ArtboardItem = {
+      id: "comp-desk",
+      kind: "artboard",
+      siteId: "comp-site",
+      name: "Components Desktop",
+      breakpoint: "desktop",
+      x: 0,
+      y: 0,
+      width: 1440,
+      height: 900,
+      zIndex: 1,
+      locked: false,
+      pageTree: makeCompTree("comp-desk-root"),
+    };
+    const compMob: ArtboardItem = {
+      id: "comp-mob",
+      kind: "artboard",
+      siteId: "comp-site",
+      name: "Components Mobile",
+      breakpoint: "mobile",
+      x: 1600,
+      y: 0,
+      width: 390,
+      height: 900,
+      zIndex: 2,
+      locked: false,
+      pageTree: makeCompTree("comp-mob-root"),
+    };
+
+    let compState = createInitialReducerState({
+      ...createEmptyCanvas(),
+      items: [compDesk, compMob],
+      components: [btnMaster, richCardMasterV2],
+      selection: {
+        selectedItemIds: ["comp-desk"],
+        activeItemId: "comp-desk",
+        selectedNodeId: "btn-inst::m-btn-root",
+        selectedNodeIds: ["btn-inst::m-btn-root"],
+      },
+    });
+
+    const { resolveTree } = await import("../lib/canvas/component-resolver");
+    let compInspectedId = "btn-inst::m-btn-root";
+    let bumpComp = () => {};
+    function CompInspectorHarness() {
+      const [state, dispatch] = React.useReducer(canvasReducer, compState);
+      compState = state;
+      const [, setTick] = React.useState(0);
+      bumpComp = () => setTick((t) => t + 1);
+      const ab = state.items.find((i): i is ArtboardItem => i.id === "comp-desk" && i.kind === "artboard")!;
+      const resolved = resolveTree(ab.pageTree as DesignNode, state.components);
+      const node = findDesignNodeById(resolved, compInspectedId) ?? findDesignNodeById(ab.pageTree as DesignNode, compInspectedId)!;
+      return React.createElement(
+        CanvasContext.Provider,
+        { value: { state, dispatch, canUndo: false, canRedo: false, agentPresence: null } },
+        React.createElement(DesignNodeInspector, {
+          key: compInspectedId,
+          artboard: ab,
+          nodes: [node],
+          documentColors: [],
+          tasteProfile: null,
+        }),
+      );
+    }
+
+    const compHost = document.createElement("div");
+    document.body.appendChild(compHost);
+    const compRoot = createRoot(compHost);
+    await act(async () => compRoot.render(React.createElement(CompInspectorHarness)));
+
+    // Edit Label on button instance root ("btn-inst::m-btn-root") -> routes through UPDATE_INSTANCE_OVERRIDE
+    const btnRootLabelInput = compHost.querySelector('input[aria-label="Button label"]') as HTMLInputElement | null;
+    assert.ok(btnRootLabelInput, "Button label input rendered for button instance root");
+    const btnInputProps = reactPropsOf(btnRootLabelInput);
+    const fakeBtnTarget = { value: "Overridden Root CTA", blur() {} };
+    await act(async () => {
+      (btnInputProps.onFocus as ((e: unknown) => void) | undefined)?.({ target: fakeBtnTarget, currentTarget: fakeBtnTarget });
+      (btnInputProps.onChange as ((e: unknown) => void) | undefined)?.({ target: fakeBtnTarget, currentTarget: fakeBtnTarget });
+      (btnInputProps.onBlur as ((e: unknown) => void) | undefined)?.({ target: fakeBtnTarget, currentTarget: fakeBtnTarget });
+    });
+    const updatedBtnInst = findDesignNodeById((compState.items[0] as ArtboardItem).pageTree as DesignNode, "btn-inst")!;
+    assert.equal(
+      updatedBtnInst.componentRef?.overrides["m-btn-root"]?.content?.label,
+      "Overridden Root CTA",
+      "editing content on instance root writes UPDATE_INSTANCE_OVERRIDE on master.tree.id",
+    );
+
+    // Select stale rich-inst::mr-root and click "Accept Update" -> preserves image, icon, input, svg, text, button content overrides!
+    compInspectedId = "rich-inst::mr-root";
+    await act(async () => bumpComp());
+    const acceptBtn = Array.from(compHost.querySelectorAll("button")).find((b) => b.textContent?.trim() === "Accept Update");
+    assert.ok(acceptBtn, "Accept Update button rendered on stale instance root");
+    await act(async () => {
+      acceptBtn.click();
+    });
+    const acceptedRich = findDesignNodeById((compState.items[0] as ArtboardItem).pageTree as DesignNode, "rich-inst")!;
+    assert.equal(acceptedRich.componentRef?.masterVersion, 2, "handleAcceptUpdate bumps masterVersion to 2");
+    const keptOverrides = acceptedRich.componentRef?.overrides ?? {};
+    assert.equal(keptOverrides["mr-txt"]?.content?.text, "Custom title", "handleAcceptUpdate preserves text content override");
+    assert.equal(keptOverrides["mr-btn"]?.content?.label, "Custom CTA", "handleAcceptUpdate preserves button content override");
+    assert.equal(keptOverrides["mr-img"]?.content?.src, "https://images.example.com/custom.jpg", "handleAcceptUpdate preserves image content override");
+    assert.equal(keptOverrides["mr-ico"]?.content?.iconName, "Check", "handleAcceptUpdate preserves icon content override");
+    assert.equal(keptOverrides["mr-inp"]?.content?.value, "nick@studio.io", "handleAcceptUpdate preserves input content override");
+    assert.equal(keptOverrides["mr-svg"]?.content?.svgViewBox, "0 0 16 16", "handleAcceptUpdate preserves svg content override");
+    assert.equal(keptOverrides["mr-frame"], undefined, "handleAcceptUpdate drops unsupported content override on frame");
+    assert.equal(keptOverrides["mr-orphan"], undefined, "handleAcceptUpdate drops orphaned masterNodeId override");
+
+    await act(async () => compRoot.unmount());
+    compHost.remove();
+
+    // Cmd+D (DUPLICATE_SECTION) on composite instance root "rich-inst::mr-root" duplicates the instance!
+    const beforeCount = ((compState.items[0] as ArtboardItem).pageTree as DesignNode).children!.length;
+    compState = canvasReducer(
+      {
+        ...compState,
+        selection: {
+          selectedItemIds: ["comp-desk"],
+          activeItemId: "comp-desk",
+          selectedNodeId: "rich-inst::mr-root",
+          selectedNodeIds: ["rich-inst::mr-root"],
+        },
+      },
+      { type: "DUPLICATE_SECTION", itemId: "comp-desk", nodeId: "rich-inst::mr-root" },
+    );
+    const deskKidsAfterInstDup = ((compState.items[0] as ArtboardItem).pageTree as DesignNode).children!;
+    const mobKidsAfterInstDup = ((compState.items[1] as ArtboardItem).pageTree as DesignNode).children!;
+    assert.equal(deskKidsAfterInstDup.length, beforeCount + 1, "Cmd+D on composite instance root duplicates the instance on desktop");
+    assert.equal(mobKidsAfterInstDup.length, beforeCount + 1, "Cmd+D on composite instance root syncs duplicate to mobile");
+    assert.ok(compState.selection.selectedNodeId?.endsWith("::mr-root"), "duplicated instance selects composite root id for canvas/inspector parity");
+
+    // Interior child ("rich-inst::mr-txt") is still safely skipped by DUPLICATE_SECTION
+    const stateBeforeInterior = compState;
+    const stateAfterInterior = canvasReducer(compState, {
+      type: "DUPLICATE_SECTION",
+      itemId: "comp-desk",
+      nodeId: "rich-inst::mr-txt",
+    });
+    assert.equal(stateAfterInterior, stateBeforeInterior, "DUPLICATE_SECTION on interior instance child remains a safe no-op");
+
+    // Multi-select guard: when ["plain-a", "plain-b"] are selected, dispatching DUPLICATE_SECTION for unselected "plain-c" duplicates ONLY "plain-c"
+    const beforeUnselectedDup = ((compState.items[0] as ArtboardItem).pageTree as DesignNode).children!.length;
+    compState = canvasReducer(
+      {
+        ...compState,
+        selection: {
+          selectedItemIds: ["comp-desk"],
+          activeItemId: "comp-desk",
+          selectedNodeId: "plain-a",
+          selectedNodeIds: ["plain-a", "plain-b"],
+        },
+      },
+      { type: "DUPLICATE_SECTION", itemId: "comp-desk", nodeId: "plain-c" },
+    );
+    const afterUnselectedKids = ((compState.items[0] as ArtboardItem).pageTree as DesignNode).children!;
+    assert.equal(afterUnselectedKids.length, beforeUnselectedDup + 1, "DUPLICATE_SECTION on unselected nodeId duplicates only that single node, not unrelated multi-selection");
+
+    // ExportTab on mobile artboard resolves component instances BEFORE resolveBreakpointTree
+    const compExpHost = document.createElement("div");
+    document.body.appendChild(compExpHost);
+    const compExpRoot = createRoot(compExpHost);
+    const latestMobArtboard = compState.items.find((i): i is ArtboardItem => i.id === "comp-mob" && i.kind === "artboard")!;
+    await act(async () =>
+      compExpRoot.render(
+        React.createElement(
+          ConvexProvider,
+          { client: convexClient },
+          React.createElement(ExportTab, {
+            artboard: latestMobArtboard,
+            artboards: [compState.items[0] as ArtboardItem, latestMobArtboard],
+            components: compState.components,
+            selectedNodeId: null,
+          }),
+        ),
+      ),
+    );
+    const mobCompHtml = compExpHost.querySelector("pre")?.textContent ?? "";
+    assert.ok(!mobCompHtml.includes("Desktop-only badge inside component"), "ExportTab mobile HTML omits hidden.mobile child inside expanded component");
+    assert.ok(mobCompHtml.includes("font-size: 15px"), "ExportTab mobile HTML resolves responsiveOverrides.mobile on expanded component child");
+    const mobCompTsxBtn = Array.from(compExpHost.querySelectorAll("button")).find((b) => b.textContent?.trim() === "React + Tailwind")!;
+    await act(async () => {
+      mobCompTsxBtn.click();
+    });
+    const mobCompTsx = compExpHost.querySelector("pre")?.textContent ?? "";
+    assert.ok(!mobCompTsx.includes("Desktop-only badge inside component"), "ExportTab mobile TSX omits hidden.mobile child inside expanded component");
+    assert.ok(mobCompTsx.includes("text-[15px]"), "ExportTab mobile TSX resolves responsiveOverrides.mobile on expanded component child");
+    await act(async () => compExpRoot.unmount());
+    compExpHost.remove();
+    checks.push("5b. Component instance root content overrides, handleAcceptUpdate (image/icon/input/svg), Cmd+D on instance roots + unselected guard, and ExportTab mobile component resolution verified");
+
+    // 5c. LayersPanelV3 context-menu visibility breakpoint, InspectorPanelV3 selection summary FRAME / STACK / GRID effective style, & EditorShortcutsModal
+    const summaryDeskArtboard: ArtboardItem = {
+      id: "sum-desk",
+      kind: "artboard",
+      siteId: "sum-site",
+      name: "Summary Desktop",
+      breakpoint: "desktop",
+      x: 0,
+      y: 0,
+      width: 1440,
+      height: 900,
+      zIndex: 1,
+      locked: false,
+      pageTree: {
+        id: "sum-root",
+        type: "frame",
+        name: "Page",
+        style: { display: "flex", flexDirection: "column", width: 1440 },
+        children: [
+          {
+            id: "adaptive-sec",
+            type: "frame",
+            name: "Adaptive Layout",
+            style: { display: "flex", flexDirection: "row" },
+            responsiveOverrides: { mobile: { display: "grid", gridTemplate: "1fr 1fr" } },
+            children: [],
+          },
+          {
+            id: "plain-box",
+            type: "frame",
+            name: "Plain Box",
+            style: { position: "absolute", x: 10, y: 10, width: 100, height: 100 },
+            children: [],
+          },
+        ],
+      },
+    };
+
+    let uiState = createInitialReducerState({
+      ...createEmptyCanvas(),
+      items: [summaryDeskArtboard],
+      activeBreakpoint: "desktop",
+      selection: {
+        selectedItemIds: ["sum-desk"],
+        activeItemId: "sum-desk",
+        selectedNodeId: "adaptive-sec",
+        selectedNodeIds: ["adaptive-sec"],
+      },
+    });
+    let dispatchUi: (a: CanvasAction) => void = () => {};
+
+    function UiPanelsHarness() {
+      const [state, dispatch] = React.useReducer(canvasReducer, uiState);
+      uiState = state;
+      dispatchUi = dispatch;
+      return React.createElement(
+        ConvexProvider,
+        { client: convexClient },
+        React.createElement(
+          CanvasContext.Provider,
+          { value: { state, dispatch, canUndo: false, canRedo: false, agentPresence: null } },
+          React.createElement(
+            "div",
+            { className: "editor-shell" },
+            React.createElement(LayersPanelV3, { embedded: true }),
+            React.createElement(InspectorPanelV3, { projectId: undefined }),
+          ),
+        ),
+      );
+    }
+
+    const uiHost = document.createElement("div");
+    document.body.appendChild(uiHost);
+    const uiRoot = createRoot(uiHost);
+    await act(async () => uiRoot.render(React.createElement(UiPanelsHarness)));
+
+    assert.ok(uiHost.textContent?.includes("STACK · DESKTOP"), "InspectorPanelV3 summary shows STACK · DESKTOP for flex frame on desktop");
+
+    // Select plain positioning frame -> FRAME · DESKTOP
+    await act(async () => {
+      dispatchUi({ type: "SELECT_NODE", itemId: "sum-desk", nodeId: "plain-box" });
+    });
+    assert.ok(uiHost.textContent?.includes("FRAME · DESKTOP"), "InspectorPanelV3 summary shows FRAME · DESKTOP for non-flex/non-grid frame");
+
+    // Switch activeBreakpoint to "mobile" on desktop artboard & select adaptive-sec -> GRID · MOBILE!
+    await act(async () => {
+      dispatchUi({ type: "SET_ACTIVE_BREAKPOINT", breakpoint: "mobile" });
+      dispatchUi({ type: "SELECT_NODE", itemId: "sum-desk", nodeId: "adaptive-sec" });
+    });
+    assert.ok(
+      uiHost.textContent?.includes("GRID · MOBILE"),
+      "InspectorPanelV3 summary reads resolveEffectiveStyle(node, artboardBreakpoint) -> GRID · MOBILE",
+    );
+
+    // Right-click "adaptive-sec" row in LayersPanelV3 while activeBreakpoint === "mobile" -> context menu hides on mobile (not desktop!)
+    const adaptiveLayerRow = Array.from(uiHost.querySelectorAll("*")).find(
+      (el) => el.textContent?.trim() === "Adaptive Layout" && el.closest("[role='treeitem'], [data-layer-id], div"),
+    );
+    assert.ok(adaptiveLayerRow, "found Adaptive Layout row in LayersPanelV3");
+    let ctxTarget: Element | null = adaptiveLayerRow;
+    while (ctxTarget && !Object.keys(ctxTarget).some((k) => k.startsWith("__reactProps$") && typeof (ctxTarget as unknown as Record<string, Record<string, unknown>>)[k]?.onContextMenu === "function")) {
+      ctxTarget = ctxTarget.parentElement;
+    }
+    assert.ok(ctxTarget, "found layer row element with onContextMenu handler");
+    const rowProps = reactPropsOf(ctxTarget);
+    await act(async () => {
+      (rowProps.onContextMenu as (e: unknown) => void)({
+        preventDefault() {},
+        stopPropagation() {},
+        clientX: 100,
+        clientY: 120,
+      });
+    });
+    const hideOnMobileBtn = Array.from(document.body.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Hide on mobile"),
+    );
+    assert.ok(hideOnMobileBtn, "LayersPanelV3 context menu targets mobile breakpoint when desktop artboard is viewed at activeBreakpoint=mobile");
+    await act(async () => {
+      hideOnMobileBtn.click();
+    });
+    const toggledAdaptive = findDesignNodeById((uiState.items[0] as ArtboardItem).pageTree as DesignNode, "adaptive-sec")!;
+    assert.deepEqual(toggledAdaptive.hidden, { mobile: true }, "LayersPanelV3 context menu toggles hidden.mobile");
+
+    await act(async () => uiRoot.unmount());
+    uiHost.remove();
+
+    const shortcutsSrc = readFileSync(join(repoRoot, "app/canvas-v1/components/EditorShortcutsModal.tsx"), "utf8");
+    assert.ok(
+      shortcutsSrc.includes("Send backward / bring forward (⇧ for back / front)") &&
+        !shortcutsSrc.includes("(⌥ for back / front)"),
+      "EditorShortcutsModal documents ⇧ for send-to-back / bring-to-front",
+    );
+    checks.push("5c. LayersPanelV3 context-menu breakpoint, InspectorPanelV3 FRAME / STACK / GRID effective summary meta, and EditorShortcutsModal label verified");
+
+    // 5d. Safe scrim parsing (never emits raw unvalidated CSS) + Remove image fill clears scrimColor & scrimOpacity
+    const hostileScrim = resolveCoverScrimBackground({
+      scrimColor: "url(http://127.0.0.1/leak); } </style><script>alert(1)</script>",
+      scrimOpacity: 50,
+    });
+    assert.equal(
+      hostileScrim,
+      "linear-gradient(to bottom, rgba(0,0,0,0.125) 0%, rgba(0,0,0,0.5) 100%)",
+      "unrecognized/hostile scrimColor falls back safely to [0, 0, 0] rgba gradient",
+    );
+    assert.match(resolveCoverScrimBackground({ scrimColor: "#f0a", scrimOpacity: 40 }), /rgba\(255,0,170,/, "3-digit hex supported");
+    assert.match(resolveCoverScrimBackground({ scrimColor: "#1E293B80", scrimOpacity: 40 }), /rgba\(30,41,59,/, "8-digit hex supported");
+    assert.match(resolveCoverScrimBackground({ scrimColor: "rgba(12, 34, 56, 0.8)", scrimOpacity: 40 }), /rgba\(12,34,56,/, "rgba() supported");
+
+    // Mount DesignNodeInspector on a frame with coverImage + scrimColor + scrimOpacity and click "Remove image fill"
+    const coverArtboard: ArtboardItem = {
+      id: "cov-ab",
+      kind: "artboard",
+      siteId: "cov-site",
+      name: "Cover Test",
+      breakpoint: "desktop",
+      x: 0,
+      y: 0,
+      width: 1440,
+      height: 900,
+      zIndex: 1,
+      locked: false,
+      pageTree: {
+        id: "cov-root",
+        type: "frame",
+        name: "Page",
+        style: {
+          display: "flex",
+          flexDirection: "column",
+          width: 1440,
+          coverImage: "https://images.example.com/hero.jpg",
+          coverSize: "contain",
+          coverPosition: "top",
+          scrimEnabled: true,
+          scrimColor: "#1E293B",
+          scrimOpacity: 70,
+        },
+        children: [],
+      },
+    };
+    let covState = createInitialReducerState({ ...createEmptyCanvas(), items: [coverArtboard] });
+    function CoverInspectorHarness() {
+      const [state, dispatch] = React.useReducer(canvasReducer, covState);
+      covState = state;
+      const ab = state.items[0] as ArtboardItem;
+      return React.createElement(
+        CanvasContext.Provider,
+        { value: { state, dispatch, canUndo: false, canRedo: false, agentPresence: null } },
+        React.createElement(DesignNodeInspector, {
+          artboard: ab,
+          nodes: [ab.pageTree as DesignNode],
+          documentColors: [],
+          tasteProfile: null,
+        }),
+      );
+    }
+    const covHost = document.createElement("div");
+    document.body.appendChild(covHost);
+    const covRoot = createRoot(covHost);
+    await act(async () => covRoot.render(React.createElement(CoverInspectorHarness)));
+    const removeCoverBtn = covHost.querySelector('button[aria-label="Remove image fill"]') as HTMLButtonElement | null;
+    assert.ok(removeCoverBtn, "Remove image fill button rendered");
+    await act(async () => {
+      removeCoverBtn.click();
+    });
+    const clearedStyle = ((covState.items[0] as ArtboardItem).pageTree as DesignNode).style;
+    assert.equal(clearedStyle.coverImage, undefined, "Remove image fill clears coverImage");
+    assert.equal(clearedStyle.scrimEnabled, undefined, "Remove image fill clears scrimEnabled");
+    assert.equal(clearedStyle.scrimColor, undefined, "Remove image fill clears scrimColor");
+    assert.equal(clearedStyle.scrimOpacity, undefined, "Remove image fill clears scrimOpacity");
+    await act(async () => covRoot.unmount());
+    covHost.remove();
+    checks.push("5d. Safe scrim RGB fallback (zero raw CSS passthrough) and Remove image fill clearing scrimColor/scrimOpacity verified");
   }
 
   await convexClient.close();

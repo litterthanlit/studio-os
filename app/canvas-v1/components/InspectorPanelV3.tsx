@@ -43,7 +43,7 @@ import { AIPreviewBar } from "./AIPreviewBar";
 import { InspectorTabs, type InspectorTabId } from "./inspector/InspectorTabs";
 import { BreakpointBadge } from "./inspector/BreakpointBadge";
 import { ExportTab } from "./inspector/ExportTab";
-import { AgentDesignHarnessPanel } from "./AgentDesignHarnessPanel";
+import { AgentConnectPanel } from "./AgentConnectPanel";
 import { InspectorSkeleton } from "./inspector/InspectorSkeleton";
 import { MultiSelectActionBar } from "./MultiSelectActionBar";
 import { CodeItemInspector } from "./inspector/CodeItemInspector";
@@ -990,7 +990,7 @@ export function InspectorPanelV3({
             tasteProfile={projectTasteProfile}
           />
         ) : (
-          <AgentDesignHarnessPanel projectId={projectId} />
+          <AgentConnectPanel projectId={projectId} />
         )}
       </div>
     </aside>

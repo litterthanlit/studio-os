@@ -202,11 +202,21 @@ function testEntryDocsMatchCode() {
   assert.ok(!nextConfig.includes("ignoreBuildErrors"), "next.config.ts ignores build errors; update CLAUDE.md's caveat if that is intended");
 
   const registry = readRepoFile("lib/agent/mcp-tool-registry.ts");
-  const skill = readRepoFile("extensions/cursor/skills/studio-canvas/SKILL.md");
   const tools = [...registry.matchAll(/server\.registerTool\(\s*"([a-z_]+)"/g)].map((match) => match[1]!);
-  assert.ok(tools.length >= 19, `expected at least 19 registered MCP tools, found ${tools.length}`);
-  for (const tool of tools) {
-    assert.ok(skill.includes(`\`${tool}\``), `plugin skill does not list the registered tool ${tool}`);
+  assert.ok(tools.length >= 31, `expected at least 31 registered MCP tools, found ${tools.length}`);
+
+  const toolDocFiles = [
+    "extensions/cursor/skills/studio-canvas/SKILL.md",
+    "extensions/claude/skills/studio-canvas/SKILL.md",
+    "extensions/antigravity/skills/studio-canvas/SKILL.md",
+    "extensions/gemini/skills/studio-canvas/SKILL.md",
+    "extensions/gemini/GEMINI.md",
+  ] as const;
+  for (const docPath of toolDocFiles) {
+    const docText = readRepoFile(docPath);
+    for (const tool of tools) {
+      assert.ok(docText.includes(`\`${tool}\``), `${docPath} does not list the registered tool ${tool}`);
+    }
   }
 }
 

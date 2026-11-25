@@ -7,7 +7,7 @@ import {
 } from "@/lib/agent/agent-api-auth";
 import { agentRateLimitSubject } from "@/lib/agent/agent-rate-limit";
 import { buildCanvasUrl, resolveProjectSlug } from "@/lib/agent/canvas-url";
-import { agentLoadCanvas } from "@/lib/agent/convex-agent-client";
+import { agentLoadCanvas, rememberRevision } from "@/lib/agent/convex-agent-client";
 import { originFromRequest } from "@/lib/agent/mcp-tool-registry";
 import { normalizeRemoteCanvasState } from "@/lib/canvas/canvas-convex-sync";
 import { getNodeTree } from "@/lib/canvas/canvas-item-conversion";
@@ -323,6 +323,8 @@ export async function POST(req: NextRequest) {
       itemId: target.item.id,
       nodeId: resolvedNodeId,
     });
+
+    await rememberRevision(convexAuth, auth.projectId!, doc?.revision).catch(() => undefined);
 
     return NextResponse.json({
       projectId,

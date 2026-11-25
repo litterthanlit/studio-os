@@ -12,7 +12,7 @@ import {
   prepareAgentReferences,
 } from "@/lib/agent/agent-references";
 import { buildCanvasUrl, resolveProjectSlug } from "@/lib/agent/canvas-url";
-import { agentLoadCanvas } from "@/lib/agent/convex-agent-client";
+import { agentLoadCanvas, rememberRevision } from "@/lib/agent/convex-agent-client";
 import { originFromRequest } from "@/lib/agent/mcp-tool-registry";
 import { normalizeRemoteCanvasState } from "@/lib/canvas/canvas-convex-sync";
 import { API_LIMITS, readGuardedJson } from "@/lib/security/api-guard";
@@ -121,6 +121,8 @@ export async function POST(req: NextRequest) {
     const canvasUrl = buildCanvasUrl(originFromRequest(req), {
       projectId: projectSlug ?? projectId,
     });
+
+    await rememberRevision(convexAuth, auth.projectId!, doc?.revision).catch(() => undefined);
 
     return NextResponse.json({
       projectId,

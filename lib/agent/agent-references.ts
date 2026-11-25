@@ -316,9 +316,22 @@ export async function prepareAgentReferences(args: {
  */
 export function judgeReferencesFromPrepared(
   prepared: Pick<AgentReferencesResult, "references">,
+  options?: { includeRegions?: boolean },
 ): Array<{ url: string; label: string }> {
-  return prepared.references.map((ref) => ({
-    url: `data:${ref.mimeType};base64,${ref.imageBase64}`,
-    label: ref.label.replace(/^Reference \d+\s*·\s*/, ""),
-  }));
+  const out: Array<{ url: string; label: string }> = [];
+  for (const ref of prepared.references) {
+    out.push({
+      url: `data:${ref.mimeType};base64,${ref.imageBase64}`,
+      label: ref.label.replace(/^Reference \d+\s*·\s*/, ""),
+    });
+    if (options?.includeRegions) {
+      for (const crop of ref.regionCrops) {
+        out.push({
+          url: `data:${crop.mimeType};base64,${crop.imageBase64}`,
+          label: `${ref.id} · region ${crop.regionIndex} · role: ${crop.role}`,
+        });
+      }
+    }
+  }
+  return out;
 }

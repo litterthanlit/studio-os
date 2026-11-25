@@ -23,7 +23,7 @@ export const STUDIO_OS_MCP_INSTRUCTIONS = [
   "Follow this workflow:",
   "1. Project discovery: omit projectId when your token is already bound to a project; otherwise call list_projects first.",
   "2. Read taste, constraints, and visual references first: call get_design_brief (or check_taste with targetsOnly: true) and, when the project has references, call get_references so you see the actual reference pixels, weights, roles, and designer annotations before designing.",
-  "3. Author or update designs: submit complete IR v7 DesignNode screens with submit_design, or make targeted edits with patch_node / write_canvas.",
+  "3. Author or update designs: submit complete IR v7 DesignNode screens with submit_design, or make surgical co-edits with patch_node (supports breakpoint: \"mobile\", null style clears, and hidden), insert_node, delete_node, move_node, or write_canvas.",
   "4. Run critique_design for deterministic checks. Pass the design author's actual model or provider in authorModel to request a visual critique from a different model family. Inspect visually with get_render and verify taste rules with check_taste (re-checking with previousIssueIds until clean).",
   "5. Code handoff and co-editing: export React + Tailwind TSX via get_screen_design(format: \"tsx\", nodeIds: true), and pull designer canvas edits back into code with get_selection and get_canvas_changes.",
 ].join("\n");
@@ -319,11 +319,12 @@ export function registerStudioOsMcpTools(
     "write_canvas",
     {
       description:
-        "Apply validated canvas operations (patch_node, patch_code, add_code_item, move_item, set_selection, delete_item, rename_item, add_artboard, replace_artboard_tree, add_reference).",
+        "Apply validated canvas operations (patch_node, insert_node, delete_node, move_node, patch_code, add_code_item, move_item, set_selection, delete_item, rename_item, add_artboard, replace_artboard_tree, add_reference). Surgical-only writes omit the full canvas summary unless includeSummary is true.",
       inputSchema: {
         projectId: z.string().optional(),
         operations: z.array(z.record(z.string(), z.unknown())),
         expectedRevision: z.number().optional(),
+        includeSummary: z.boolean().optional(),
       },
     },
     async (args, extra) =>
@@ -333,6 +334,7 @@ export function registerStudioOsMcpTools(
           projectId: resolveProjectId(context, args.projectId),
           operations: args.operations,
           expectedRevision: args.expectedRevision,
+          includeSummary: args.includeSummary,
         }),
       ),
   );
@@ -340,14 +342,24 @@ export function registerStudioOsMcpTools(
   server.registerTool(
     "patch_node",
     {
-      description: "Merge style, text content, and/or name on one node inside an artboard, frame, or text item.",
+      description:
+        "Surgically update style, text/primitive content, visibility (hidden), and/or name on one DesignNode inside an artboard, frame, or text item. Set breakpoint to \"mobile\" to write node.responsiveOverrides.mobile without mutating desktop style (default \"desktop\"). Pass null for any style key (e.g. { maxWidth: null, gradient: null } or { padding: { top: null } }) to clear it: on \"desktop\", null deletes the key from node.style; on \"mobile\", null clears an inherited desktop property using Studio OS's breakpoint clear sentinel (or drops a mobile-only key). Pass unsetStyleKeys (e.g. [\"background\"]) to delete keys directly (on \"mobile\", reverting them to desktop). Pass hidden ({ desktop?: boolean, mobile?: boolean } or null) to toggle per-breakpoint visibility.",
       inputSchema: {
         projectId: z.string().optional(),
         itemId: z.string(),
         nodeId: z.string(),
+        breakpoint: z.enum(["desktop", "mobile"]).optional(),
         style: z.record(z.string(), z.unknown()).optional(),
+        unsetStyleKeys: z.array(z.string()).optional(),
         content: z.record(z.string(), z.unknown()).optional(),
         name: z.string().optional(),
+        hidden: z
+          .object({
+            desktop: z.boolean().optional(),
+            mobile: z.boolean().optional(),
+          })
+          .nullable()
+          .optional(),
       },
     },
     async (args, extra) =>
@@ -360,9 +372,101 @@ export function registerStudioOsMcpTools(
               type: "patch_node",
               itemId: args.itemId,
               nodeId: args.nodeId,
+              breakpoint: args.breakpoint,
               style: args.style,
+              unsetStyleKeys: args.unsetStyleKeys,
               content: args.content,
               name: args.name,
+              hidden: args.hidden,
+            },
+          ],
+        }),
+      ),
+  );
+
+  server.registerTool(
+    "insert_node",
+    {
+      description:
+        "Insert a validated IR v7 DesignNode (or subtree) into parentId.children inside an artboard or frame at index (appends when index is omitted). Sanitizes styles, enforces tree depth limits, deduplicates colliding node ids against the existing tree, and returns { insertedNodeId, warnings, revision, canvasUrl }.",
+      inputSchema: {
+        projectId: z.string().optional(),
+        itemId: z.string(),
+        parentId: z.string(),
+        index: z.number().int().nonnegative().optional(),
+        node: z.record(z.string(), z.unknown()),
+      },
+    },
+    async (args, extra) =>
+      withContext(extra, (context) =>
+        callStudioApi(context, "/api/agent/canvas", {
+          action: "write",
+          projectId: resolveProjectId(context, args.projectId),
+          operations: [
+            {
+              type: "insert_node",
+              itemId: args.itemId,
+              parentId: args.parentId,
+              index: args.index,
+              node: args.node,
+            },
+          ],
+        }),
+      ),
+  );
+
+  server.registerTool(
+    "delete_node",
+    {
+      description:
+        "Delete one non-root DesignNode (and its descendants) from an artboard or frame without resending the whole tree. Refuses to delete the root frame itself (use delete_item to remove an entire artboard or item).",
+      inputSchema: {
+        projectId: z.string().optional(),
+        itemId: z.string(),
+        nodeId: z.string(),
+      },
+    },
+    async (args, extra) =>
+      withContext(extra, (context) =>
+        callStudioApi(context, "/api/agent/canvas", {
+          action: "write",
+          projectId: resolveProjectId(context, args.projectId),
+          operations: [
+            {
+              type: "delete_node",
+              itemId: args.itemId,
+              nodeId: args.nodeId,
+            },
+          ],
+        }),
+      ),
+  );
+
+  server.registerTool(
+    "move_node",
+    {
+      description:
+        "Move or reorder an existing non-root DesignNode to newParentId at index (appends when index is omitted). Refuses moving the root frame or moving a node into itself or its own descendant.",
+      inputSchema: {
+        projectId: z.string().optional(),
+        itemId: z.string(),
+        nodeId: z.string(),
+        newParentId: z.string(),
+        index: z.number().int().nonnegative().optional(),
+      },
+    },
+    async (args, extra) =>
+      withContext(extra, (context) =>
+        callStudioApi(context, "/api/agent/canvas", {
+          action: "write",
+          projectId: resolveProjectId(context, args.projectId),
+          operations: [
+            {
+              type: "move_node",
+              itemId: args.itemId,
+              nodeId: args.nodeId,
+              newParentId: args.newParentId,
+              index: args.index,
             },
           ],
         }),

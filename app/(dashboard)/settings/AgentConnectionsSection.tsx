@@ -7,26 +7,30 @@ import type { Id } from "@/convex/_generated/dataModel";
 import {
   ANTIGRAVITY_CONFIG_PATH,
   ANTIGRAVITY_OAUTH_HINT,
-  ANTIGRAVITY_PLUGIN_INSTALL,
+  CLAUDE_CODE_OAUTH_HINT,
+  CODEX_CONFIG_PATH,
   CURSOR_CONNECT_TOKEN_NAME,
+  CURSOR_MCP_CONFIG_PATH,
+  CURSOR_OAUTH_HINT,
   CURSOR_PLUGIN_LOCAL_PATH,
-  CURSOR_PLUGIN_RESTART_HINT,
   CURSOR_PLUGIN_SOURCE_PATH,
-  GEMINI_EXTENSION_SOURCE_PATH,
+  GEMINI_CLI_CONFIG_PATH,
   STUDIO_OS_API_TOKEN_ENV,
   buildAntigravityMcpConfig,
   buildAntigravityOAuthAddCommand,
   buildAntigravityOAuthMcpConfig,
+  buildAntigravityTokenAddCommand,
+  buildClaudeCodeAddCommand,
   buildClaudeCodeMcpConfig,
+  buildClaudeCodeOAuthAddCommand,
+  buildCodexAddCommand,
   buildCodexMcpConfig,
-  buildConnectCliCommand,
+  buildCursorMcpAddCommand,
   buildCursorMcpConfig,
-  buildCursorPluginCopyCommand,
-  buildCursorPluginEnvCommand,
-  buildCursorPluginInstallScript,
-  buildCursorPluginSymlinkCommand,
+  buildCursorOAuthAddCommand,
+  buildCursorOAuthMcpConfig,
+  buildGeminiCliAddCommand,
   buildGeminiCliMcpConfig,
-  buildGeminiExtensionLinkCommand,
   formatJsonSnippet,
 } from "@/lib/agent/mcp-config-snippets";
 import { isConvexCanvasSyncConfigured } from "@/lib/canvas/canvas-convex-sync";
@@ -79,7 +83,7 @@ function CopyBlock({
         </button>
       </div>
       <FieldHint>{hint}</FieldHint>
-      <pre className="mt-2 max-h-48 overflow-auto rounded-[4px] border border-border bg-bg-input p-3 text-[11px] leading-relaxed text-text-primary font-mono whitespace-pre-wrap">
+      <pre className="mt-2 max-h-48 overflow-x-auto overflow-y-auto rounded-[4px] border border-border bg-bg-input p-3 font-mono text-[11px] leading-relaxed text-text-primary whitespace-pre">
         {value}
       </pre>
     </div>
@@ -112,21 +116,25 @@ export function AgentConnectionsSection() {
   const siteOrigin = origin || "https://studio-os.io";
   const mcpUrl = `${siteOrigin}/api/mcp`;
   const snippetToken = plaintext;
-  const connectCliCommand = snippetToken ? buildConnectCliCommand(snippetToken, siteOrigin) : "";
-  const geminiExtensionLink = buildGeminiExtensionLinkCommand();
-  const geminiSnippet = snippetToken ? formatJsonSnippet(buildGeminiCliMcpConfig(mcpUrl, snippetToken)) : "";
+
+  const claudeOAuthCommand = buildClaudeCodeOAuthAddCommand(mcpUrl);
   const antigravityOAuthCommand = buildAntigravityOAuthAddCommand(mcpUrl);
   const antigravityOAuthSnippet = formatJsonSnippet(buildAntigravityOAuthMcpConfig(mcpUrl));
+  const cursorOAuthCommand = buildCursorOAuthAddCommand(mcpUrl);
+  const cursorOAuthSnippet = formatJsonSnippet(buildCursorOAuthMcpConfig(mcpUrl));
+
+  const geminiAddCommand = snippetToken ? buildGeminiCliAddCommand(mcpUrl, snippetToken) : "";
+  const geminiSnippet = snippetToken ? formatJsonSnippet(buildGeminiCliMcpConfig(mcpUrl, snippetToken)) : "";
+  const antigravityTokenCommand = snippetToken ? buildAntigravityTokenAddCommand(mcpUrl, snippetToken) : "";
   const antigravitySnippet = snippetToken
     ? formatJsonSnippet(buildAntigravityMcpConfig(mcpUrl, snippetToken))
     : "";
+  const cursorAddCommand = snippetToken ? buildCursorMcpAddCommand(mcpUrl, snippetToken) : "";
   const cursorSnippet = snippetToken ? formatJsonSnippet(buildCursorMcpConfig(mcpUrl, snippetToken)) : "";
+  const claudeAddCommand = snippetToken ? buildClaudeCodeAddCommand(mcpUrl, snippetToken) : "";
   const claudeSnippet = snippetToken ? formatJsonSnippet(buildClaudeCodeMcpConfig(mcpUrl, snippetToken)) : "";
-  const codexSnippet = buildCodexMcpConfig(mcpUrl);
-  const cursorSymlink = buildCursorPluginSymlinkCommand();
-  const cursorCopy = buildCursorPluginCopyCommand();
-  const cursorEnv = buildCursorPluginEnvCommand(snippetToken);
-  const cursorInstall = buildCursorPluginInstallScript(snippetToken);
+  const codexAddCommand = snippetToken ? buildCodexAddCommand(mcpUrl, snippetToken) : "";
+  const codexSnippet = snippetToken ? buildCodexMcpConfig(mcpUrl, snippetToken) : "";
 
   async function handleCreate() {
     if (!currentUser || busy) return;
@@ -180,7 +188,7 @@ export function AgentConnectionsSection() {
     <div className="space-y-5">
       <div>
         <p className="text-[13px] text-text-secondary">
-          Claude Code and Antigravity connect from Connect Agent on the canvas by signing in through the browser, with no token. Cursor installs from `{CURSOR_PLUGIN_SOURCE_PATH}` with `{STUDIO_OS_API_TOKEN_ENV}` (prefer Connect Cursor on the canvas for a project-bound token). Codex still uses the snippet below.
+          Claude Code, Antigravity, and Cursor connect with one terminal command from any folder and sign in through your browser (no token needed). Gemini CLI and Codex use a project-bound token below.
         </p>
         <FieldHint>
           Tokens are shown once. Bound tokens skip projectId on every tool call. Revoke unused tokens here.
@@ -210,12 +218,12 @@ export function AgentConnectionsSection() {
                 type="text"
                 value={name}
                 onChange={(event) => setName(event.target.value)}
-                className="w-40 border border-border rounded-[2px] bg-bg-input px-3 py-2 text-[13px] text-text-primary outline-none transition-colors focus:border-[#D1E4FC] focus:ring-2 focus:ring-[#D1E4FC]/40"
+                className="w-40 rounded-[2px] border border-border bg-bg-input px-3 py-2 text-[13px] text-text-primary outline-none transition-colors focus:border-[#D1E4FC] focus:ring-2 focus:ring-[#D1E4FC]/40"
               />
               <select
                 value={projectId}
                 onChange={(event) => setProjectId(event.target.value)}
-                className="min-w-[180px] border border-border rounded-[2px] bg-bg-input px-3 py-2 text-[13px] text-text-primary outline-none transition-colors focus:border-[#D1E4FC] focus:ring-2 focus:ring-[#D1E4FC]/40"
+                className="min-w-[180px] rounded-[2px] border border-border bg-bg-input px-3 py-2 text-[13px] text-text-primary outline-none transition-colors focus:border-[#D1E4FC] focus:ring-2 focus:ring-[#D1E4FC]/40"
               >
                 <option value="">All projects</option>
                 {(projects ?? []).map((project: { _id: string; name: string; slug: string }) => (
@@ -233,7 +241,7 @@ export function AgentConnectionsSection() {
                 {busy ? "Generating…" : "Generate token"}
               </button>
             </div>
-            <FieldHint>Bind to a project when possible. Canvas Connect Cursor always binds to the open project.</FieldHint>
+            <FieldHint>Bind to a project when possible. Connect Agent on the canvas always binds to the open project.</FieldHint>
           </div>
 
           {error && <p className="text-[12px] text-red-600">{error}</p>}
@@ -241,7 +249,7 @@ export function AgentConnectionsSection() {
           {(projects ?? []).length > 0 ? (
             <div>
               <FieldLabel>Convex project ids</FieldLabel>
-              <FieldHint>Bound tokens skip this id. Unbound Claude/Codex calls still need it.</FieldHint>
+              <FieldHint>Bound tokens skip this id. Unbound calls pass it explicitly.</FieldHint>
               <ul className="mt-2 divide-y divide-border rounded-[4px] border border-border">
                 {(projects ?? []).map((project: { _id: string; name: string; slug: string }) => (
                   <li key={project._id} className="flex items-center justify-between gap-3 px-3 py-2">
@@ -286,8 +294,10 @@ export function AgentConnectionsSection() {
                   {tokenCopied ? "Copied" : "Copy"}
                 </button>
               </div>
-              <FieldHint>Copy this now. It cannot be shown again. It expires in 90 days. Set it as `{STUDIO_OS_API_TOKEN_ENV}`.</FieldHint>
-              <pre className="mt-2 overflow-auto rounded-[4px] border border-[#4B57DB] bg-white p-3 text-[11px] font-mono text-text-primary">
+              <FieldHint>
+                Copy this now. It cannot be shown again. It expires in 90 days. Optional env var: `{STUDIO_OS_API_TOKEN_ENV}`.
+              </FieldHint>
+              <pre className="mt-2 overflow-x-auto rounded-[4px] border border-[#4B57DB] bg-white p-3 font-mono text-[11px] text-text-primary whitespace-pre">
                 {plaintext}
               </pre>
             </div>
@@ -382,116 +392,104 @@ export function AgentConnectionsSection() {
 
       <div className="space-y-4 border-t border-border pt-5">
         <div>
-          <FieldLabel>Antigravity & Gemini CLI</FieldLabel>
+          <FieldLabel>Browser sign-in (no token)</FieldLabel>
           <FieldHint>
-            Antigravity connects via browser sign-in (no token needed) using `{ANTIGRAVITY_CONFIG_PATH}` or the native plugin. Gemini CLI links `{GEMINI_EXTENSION_SOURCE_PATH}` with `{STUDIO_OS_API_TOKEN_ENV}`.
+            Run from any folder — no Studio OS checkout required. Preserves your existing MCP servers.
           </FieldHint>
         </div>
         <CopyBlock
-          label="Antigravity — one-command setup (no token)"
-          hint={`Adds studio-os to ${ANTIGRAVITY_CONFIG_PATH} without overwriting existing servers. ${ANTIGRAVITY_OAUTH_HINT}`}
+          label="Claude Code — one-command setup"
+          hint={CLAUDE_CODE_OAUTH_HINT}
+          value={claudeOAuthCommand}
+        />
+        <CopyBlock
+          label="Antigravity — one-command setup"
+          hint={`Merges studio-os into ${ANTIGRAVITY_CONFIG_PATH}. ${ANTIGRAVITY_OAUTH_HINT}`}
           value={antigravityOAuthCommand}
         />
         <CopyBlock
-          label={`Antigravity — ${ANTIGRAVITY_CONFIG_PATH} (no token)`}
-          hint="Paste via Manage MCP Servers → View raw config, then click Authenticate in Customizations → Installed."
+          label={`Antigravity — ${ANTIGRAVITY_CONFIG_PATH}`}
+          hint="Or merge into Manage MCP Servers → View raw config."
           value={antigravityOAuthSnippet}
         />
         <CopyBlock
-          label="Antigravity plugin (adds canvas skills)"
-          hint="Run from a studio-os checkout. Bundles MCP + /studio-canvas, /pull-canvas-changes, and /check-taste."
-          value={ANTIGRAVITY_PLUGIN_INSTALL}
+          label="Cursor — one-command setup"
+          hint={`Merges studio-os into ${CURSOR_MCP_CONFIG_PATH}. ${CURSOR_OAUTH_HINT}`}
+          value={cursorOAuthCommand}
         />
         <CopyBlock
-          label="Link Gemini CLI extension"
-          hint={`Run from the studio-os repo root. Links ${GEMINI_EXTENSION_SOURCE_PATH} with GEMINI.md context and remote MCP.`}
-          value={geminiExtensionLink}
+          label={`Cursor — ${CURSOR_MCP_CONFIG_PATH}`}
+          hint={`Zero-token OAuth entry for ${CURSOR_MCP_CONFIG_PATH}. Studio OS contributors can also link ${CURSOR_PLUGIN_SOURCE_PATH} to ${CURSOR_PLUGIN_LOCAL_PATH} with ${STUDIO_OS_API_TOKEN_ENV}.`}
+          value={cursorOAuthSnippet}
         />
+      </div>
+
+      <div className="space-y-4 border-t border-border pt-5">
+        <div>
+          <FieldLabel>Token-based setup (Gemini CLI, Codex, and headless environments)</FieldLabel>
+          <FieldHint>
+            Safe one-line mergers update your client config without clobbering existing settings or servers.
+          </FieldHint>
+        </div>
         {snippetToken ? (
           <>
             <CopyBlock
-              label="Universal connect CLI"
-              hint="Configures all detected agent tools (Gemini CLI, Antigravity, Cursor, Claude Code, Codex) in one step."
-              value={connectCliCommand}
+              label="Gemini CLI — one-command setup"
+              hint={`Merges studio-os into ${GEMINI_CLI_CONFIG_PATH} without overwriting theme or other mcpServers.`}
+              value={geminiAddCommand}
             />
             <CopyBlock
-              label="Gemini CLI"
-              hint="~/.gemini/settings.json — uses httpUrl for remote streamable HTTP MCP."
+              label={`Gemini CLI — ${GEMINI_CLI_CONFIG_PATH}`}
+              hint="Merge mcpServers.studio-os into your existing ~/.gemini/settings.json."
               value={geminiSnippet}
             />
             <CopyBlock
+              label="Codex — one-command setup"
+              hint={`Updates [mcp_servers.studio-os] in ${CODEX_CONFIG_PATH} without overwriting existing TOML tables.`}
+              value={codexAddCommand}
+            />
+            <CopyBlock
+              label={`Codex — ${CODEX_CONFIG_PATH}`}
+              hint="Append or update [mcp_servers.studio-os] in ~/.codex/config.toml."
+              value={codexSnippet}
+            />
+            <CopyBlock
+              label="Cursor (token fallback) — one-command setup"
+              hint={`Merges token header into ${CURSOR_MCP_CONFIG_PATH}.`}
+              value={cursorAddCommand}
+            />
+            <CopyBlock
+              label={`Cursor (token fallback) — ${CURSOR_MCP_CONFIG_PATH}`}
+              hint="Merge mcpServers.studio-os into ~/.cursor/mcp.json."
+              value={cursorSnippet}
+            />
+            <CopyBlock
+              label="Claude Code (token fallback)"
+              hint='Registers studio-os at user scope with Authorization header (or merge into .mcp.json below).'
+              value={claudeAddCommand}
+            />
+            <CopyBlock
+              label="Claude Code — .mcp.json"
+              hint='Must include "type": "http" or Claude treats it as stdio.'
+              value={claudeSnippet}
+            />
+            <CopyBlock
               label="Antigravity (token fallback)"
-              hint={`${ANTIGRAVITY_CONFIG_PATH} — for headless or CLI-only environments without browser sign-in.`}
+              hint={`Merges token header into ${ANTIGRAVITY_CONFIG_PATH} for headless environments.`}
+              value={antigravityTokenCommand}
+            />
+            <CopyBlock
+              label={`Antigravity (token fallback) — ${ANTIGRAVITY_CONFIG_PATH}`}
+              hint="Raw config fallback for CLI-only environments without browser sign-in."
               value={antigravitySnippet}
             />
           </>
         ) : (
           <p className="text-[12px] text-text-muted">
-            Generate a token to copy Gemini CLI, headless Antigravity, and one-command CLI snippets.
+            Generate a token to copy Claude and Codex snippets, Gemini CLI setup, and headless token fallbacks. Placeholder tokens are not shown.
           </p>
         )}
       </div>
-
-      <div className="space-y-4 border-t border-border pt-5">
-        <div>
-          <FieldLabel>Cursor</FieldLabel>
-          <FieldHint>
-            Local plugin only — not Marketplace. From a studio-os checkout, symlink or copy `{CURSOR_PLUGIN_SOURCE_PATH}` to `{CURSOR_PLUGIN_LOCAL_PATH}`, then set `{STUDIO_OS_API_TOKEN_ENV}`. {CURSOR_PLUGIN_RESTART_HINT}
-          </FieldHint>
-        </div>
-        <CopyBlock
-          label="Symlink plugin"
-          hint={`Run from the studio-os repo root. Links ${CURSOR_PLUGIN_SOURCE_PATH} → ${CURSOR_PLUGIN_LOCAL_PATH}.`}
-          value={cursorSymlink}
-        />
-        <CopyBlock
-          label="Copy plugin"
-          hint="Use this if you cannot symlink. Run from the studio-os repo root."
-          value={cursorCopy}
-        />
-        {snippetToken ? (
-          <>
-            <CopyBlock
-              label={`Set ${STUDIO_OS_API_TOKEN_ENV}`}
-              hint="Export in your environment, or paste the token in Cursor Plugins → Configure. Never commit this value."
-              value={cursorEnv}
-            />
-            <CopyBlock
-              label="Install commands"
-              hint="Symlink plus env export. Restart Cursor after running."
-              value={cursorInstall}
-            />
-            <CopyBlock
-              label="Advanced: mcp.json"
-              hint="Only if you already manage ~/.cursor/mcp.json yourself. The plugin path above is the happy path."
-              value={cursorSnippet}
-            />
-          </>
-        ) : (
-          <p className="text-[12px] text-text-muted">
-            Generate a token (prefer project-bound) to copy the `{STUDIO_OS_API_TOKEN_ENV}` export. Or use Connect Cursor on the canvas.
-          </p>
-        )}
-      </div>
-
-      {snippetToken ? (
-        <>
-          <CopyBlock
-            label="Claude Code"
-            hint='Must include "type": "http" or Claude treats it as stdio.'
-            value={claudeSnippet}
-          />
-          <CopyBlock
-            label="Codex"
-            hint={`~/.codex/config.toml — then export ${STUDIO_OS_API_TOKEN_ENV} with the token value.`}
-            value={codexSnippet}
-          />
-        </>
-      ) : (
-        <p className="text-[12px] text-text-muted">
-          Generate a token to copy Claude and Codex snippets. Placeholder tokens are not shown.
-        </p>
-      )}
     </div>
   );
 }

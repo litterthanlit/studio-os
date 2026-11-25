@@ -16,7 +16,7 @@ import {
   consumeAgentDailyCritiqueCaps,
 } from "@/lib/agent/agent-rate-limit";
 import { buildCanvasUrl, resolveProjectSlug } from "@/lib/agent/canvas-url";
-import { agentLoadCanvas } from "@/lib/agent/convex-agent-client";
+import { agentLoadCanvas, rememberRevision } from "@/lib/agent/convex-agent-client";
 import { loadEffectiveAgentDesignState } from "@/lib/agent/effective-design-state";
 import { originFromRequest } from "@/lib/agent/mcp-tool-registry";
 import { normalizeRemoteCanvasState } from "@/lib/canvas/canvas-convex-sync";
@@ -310,6 +310,8 @@ export async function POST(req: NextRequest) {
     });
 
     const { renderedPngDataUrl, ...rest } = critiqueResult;
+
+    await rememberRevision(convexAuth, auth.projectId!, doc?.revision).catch(() => undefined);
 
     return NextResponse.json({
       projectId,

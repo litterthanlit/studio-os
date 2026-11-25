@@ -19,8 +19,8 @@ Revoke access at any time in Studio OS → **Settings → Agent connections**.
 ## Included MCP tools (`studio-os_canvas`)
 
 - **Context & discovery:** `list_projects`, `get_design_brief`, `get_references`, `get_canvas`, `get_selection`, `get_node`
-- **Authoring & editing:** `submit_design`, `patch_node`, `write_canvas`, `select_on_canvas`, `generate_screen`, `generate_screen_set`, `get_run`
-- **Verification & code sync:** `critique_design`, `get_render`, `check_taste`, `get_canvas_changes`, `get_screen_design`, `import_html`
+- **Authoring & surgical editing:** `submit_design`, `patch_node` (desktop & mobile overrides, `null` style clears, `hidden`), `insert_node`, `delete_node`, `move_node`, `write_canvas`, `move_item`, `delete_item`, `select_on_canvas`, `add_code_item`, `patch_code`, `get_code`, `generate_screen`, `generate_screen_set`, `get_run`
+- **Verification & code sync:** `critique_design`, `get_render`, `check_taste`, `review_implementation`, `get_canvas_changes`, `get_screen_design`, `get_design_contract`, `import_html`
 
 ## Included skills
 

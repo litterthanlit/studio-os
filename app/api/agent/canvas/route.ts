@@ -28,14 +28,26 @@ import { buildCanvasUrl, resolveProjectSlug } from "@/lib/agent/canvas-url";
 import { originFromRequest } from "@/lib/agent/mcp-tool-registry";
 import { API_LIMITS, readGuardedJson } from "@/lib/security/api-guard";
 
+const SURGICAL_WRITE_OPS = new Set([
+  "patch_node",
+  "insert_node",
+  "delete_node",
+  "move_node",
+  "patch_code",
+  "move_item",
+]);
+
 function extractWriteFocusTarget(
   operations: CanvasAgentOperation[],
   applied: string[],
 ): { itemId?: string | null; nodeId?: string | null } {
   if (operations.length !== 1 || applied.length !== 1) return {};
   const op = operations[0];
-  if (op.type === "patch_node") {
+  if (op.type === "patch_node" || op.type === "move_node") {
     return { itemId: op.itemId, nodeId: op.nodeId };
+  }
+  if (op.type === "delete_node") {
+    return { itemId: op.itemId };
   }
   if (op.type === "set_selection") {
     return { itemId: op.activeItemId ?? null, nodeId: op.selectedNodeId ?? null };
@@ -47,6 +59,10 @@ function extractWriteFocusTarget(
     return { itemId: op.itemId };
   }
   const appliedEntry = applied[0] ?? "";
+  if (op.type === "insert_node" && appliedEntry.startsWith("insert_node:")) {
+    const insertedNodeId = appliedEntry.split(":")[2];
+    return { itemId: op.itemId, ...(insertedNodeId ? { nodeId: insertedNodeId } : {}) };
+  }
   if (op.type === "add_artboard" && appliedEntry.startsWith("add_artboard:")) {
     return { itemId: appliedEntry.slice("add_artboard:".length) };
   }
@@ -62,7 +78,7 @@ function extractWriteFocusTarget(
  * Read: { action: "get", projectId }
  * Node: { action: "get_node", projectId, itemId, nodeId }
  * Code: { action: "get_code", projectId, itemId }
- * Write: { action: "write", projectId, operations, expectedRevision? }
+ * Write: { action: "write", projectId, operations, expectedRevision?, includeSummary? }
  * Changes: { action: "changes", projectId, sinceRevision }
  *
  * Writes apply via `applyCanvasDocumentWrite` then `agentSaveCanvas`, which
@@ -81,6 +97,7 @@ export async function POST(req: NextRequest) {
     nodeId?: string;
     operations?: CanvasAgentOperation[];
     expectedRevision?: number;
+    includeSummary?: boolean;
     sinceRevision?: number;
     tasteProfile?: TasteProfile | null;
     designTokens?: DesignSystemTokens | null;
@@ -103,6 +120,7 @@ export async function POST(req: NextRequest) {
     nodeId,
     operations,
     expectedRevision,
+    includeSummary,
     sinceRevision,
     tasteProfile,
     designTokens,
@@ -136,7 +154,7 @@ export async function POST(req: NextRequest) {
         ? normalizeRemoteCanvasState(doc.state)
         : normalizeRemoteCanvasState(null);
 
-      await rememberRevision(convexAuth, auth.projectId!, doc?.revision);
+      await rememberRevision(convexAuth, auth.projectId!, doc?.revision).catch(() => undefined);
 
       // Taste + tokens: request body, else the project's stored design state, else defaults.
       return NextResponse.json({
@@ -171,6 +189,7 @@ export async function POST(req: NextRequest) {
       if (!result) {
         return NextResponse.json({ error: "Node not found" }, { status: 404 });
       }
+      await rememberRevision(convexAuth, auth.projectId!, doc?.revision).catch(() => undefined);
       return NextResponse.json({
         projectId,
         revision: doc?.revision ?? null,
@@ -200,6 +219,7 @@ export async function POST(req: NextRequest) {
       if (!item) {
         return NextResponse.json({ error: "Code item not found" }, { status: 404 });
       }
+      await rememberRevision(convexAuth, auth.projectId!, doc?.revision).catch(() => undefined);
       return NextResponse.json({
         projectId,
         revision: doc?.revision ?? null,
@@ -245,6 +265,10 @@ export async function POST(req: NextRequest) {
         );
       }
 
+      if (write.save.unchanged) {
+        await rememberRevision(convexAuth, auth.projectId!, write.save.revision).catch(() => undefined);
+      }
+
       const focus = extractWriteFocusTarget(operations, write.applied);
       const hasSelectionOp = operations.some((op) => op.type === "set_selection");
       let presenceSelection: Record<string, unknown> | undefined;
@@ -270,15 +294,28 @@ export async function POST(req: NextRequest) {
         }
       }
 
+      const isSurgicalOnly =
+        includeSummary !== true &&
+        operations.every((op) => SURGICAL_WRITE_OPS.has(op.type));
+      const insertedNodeIds = write.applied
+        .filter((entry) => entry.startsWith("insert_node:"))
+        .map((entry) => entry.split(":")[2] ?? "")
+        .filter(Boolean);
+
       return NextResponse.json({
+        ok: true,
         projectId,
         revision: write.save.revision,
+        unchanged: write.save.unchanged,
+        appliedCount: write.applied.length,
         applied: write.applied,
-        errors: write.errors,
+        ...(write.errors.length > 0 || !isSurgicalOnly ? { errors: write.errors } : {}),
         warnings: write.warnings,
         rebased: write.rebased,
         // false when nothing in the saved canvas changed (e.g. a selection-only write).
         persisted: !write.save.unchanged,
+        ...(insertedNodeIds.length === 1 ? { insertedNodeId: insertedNodeIds[0] } : {}),
+        ...(insertedNodeIds.length > 1 ? { insertedNodeIds } : {}),
         ...(presenceSelection
           ? { selection: presenceSelection }
           : write.selection
@@ -289,7 +326,7 @@ export async function POST(req: NextRequest) {
           itemId: focus.itemId,
           nodeId: focus.nodeId,
         }),
-        summary: buildCanvasSummary(write.state),
+        ...(isSurgicalOnly ? {} : { summary: buildCanvasSummary(write.state) }),
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : "Failed to write canvas";

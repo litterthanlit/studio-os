@@ -3,7 +3,7 @@
 // Structural validation, ID deduplication, grid constraint enforcement.
 
 import type { DesignInputState, DesignInputType, DesignNode, DesignNodeStyle, EffectEntry } from "./design-node";
-import { normalizeIconName } from "./icon-registry";
+import { normalizeIconName, resolveIconName } from "./icon-registry";
 import { parseSafeSvgMarkup, sanitizeSvgElements, sanitizeSvgViewBox } from "./safe-svg";
 
 const VALID_TYPES: Set<string> = new Set([
@@ -670,7 +670,15 @@ export function validateAndNormalizeDesignTree(
     if (n.type === "icon") {
       const rawContent = n.content && typeof n.content === "object" ? { ...(n.content as Record<string, unknown>) } : {};
       const rawName = typeof rawContent.iconName === "string" ? rawContent.iconName : typeof rawContent.icon === "string" ? rawContent.icon : undefined;
-      rawContent.iconName = normalizeIconName(rawName);
+      const trimmedName = rawName?.trim();
+      const resolvedIcon = resolveIconName(rawName);
+      if (trimmedName && resolvedIcon === null) {
+        warnings.push(
+          `Icon "${trimmedName}" at ${path} is not in Studio OS's curated Lucide set; normalized to "circle"`
+        );
+      }
+      delete rawContent.icon;
+      rawContent.iconName = resolvedIcon ?? normalizeIconName(rawName);
       if (typeof rawContent.strokeWidth === "number" && Number.isFinite(rawContent.strokeWidth)) {
         rawContent.strokeWidth = Math.min(4, Math.max(0.75, rawContent.strokeWidth));
       } else {

@@ -17,10 +17,18 @@ import type { DesignSystemTokens } from "@/lib/canvas/generate-system";
 import { sanitizeTreeStyles } from "@/lib/canvas/design-tree-validator";
 import { artboardBreakpoint, resolveBreakpointTree } from "@/lib/canvas/responsive-tree";
 import type { CanvasItem } from "@/lib/canvas/unified-canvas-state";
-import { renderDesignTree } from "@/lib/render/render";
-import type { RenderResult } from "@/lib/render/types";
+import {
+  collectDesignFontFamilies,
+  SYMBOL_FALLBACK_FAMILIES,
+  treeUsesUnicodeSymbols,
+} from "@/lib/canvas/font-links";
+import { launchRenderBrowser, lockDownPage } from "@/lib/render/browser";
+import { measureRenderedNodes } from "@/lib/render/measure";
+import { buildRenderDocument, designTreeHash, renderDesignTree, withRenderCsp } from "@/lib/render/render";
+import type { FontCheck, RenderedNode, RenderResult, RenderViewport } from "@/lib/render/types";
 import { checkTaste } from "@/lib/taste-check/check-taste";
-import type { TasteCheckResult } from "@/lib/taste-check/types";
+import { collectPageFacts, MAX_ELEMENTS } from "@/lib/taste-check/collect-in-page";
+import type { PageFacts, TasteCheckResult } from "@/lib/taste-check/types";
 import {
   assertIndependentJudge,
   critique as runJudgeCritique,
@@ -50,6 +58,7 @@ export type AgentCheckIssue = {
   patchNode?: {
     itemId: string;
     nodeId: string;
+    breakpoint?: "desktop" | "mobile";
     style?: Record<string, unknown>;
     content?: Record<string, unknown>;
   };
@@ -317,15 +326,12 @@ function formatCheckIssueForAgent(
         hasContent = true;
       }
     }
-    const overrides = sourceNode?.responsiveOverrides?.mobile;
-    const styleWritable = hasStyle && (
-      breakpoint !== "mobile" || !overrides || !Object.keys(mergedStyle).some((key) => Object.hasOwn(overrides, key))
-    );
-    if (styleWritable || hasContent) {
+    if (hasStyle || hasContent) {
       patchNode = {
         itemId,
         nodeId: issue.nodeId,
-        ...(styleWritable ? { style: mergedStyle } : {}),
+        ...(breakpoint === "mobile" ? { breakpoint: "mobile" } : {}),
+        ...(hasStyle ? { style: mergedStyle } : {}),
         ...(hasContent ? { content: mergedContent } : {}),
       };
     }
@@ -394,6 +400,108 @@ async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: str
   }
 }
 
+const CRITIQUE_VIEWPORT_HEIGHT = 720;
+const CRITIQUE_SCREENSHOT_TIMEOUT_MS = 12_000;
+const MEASURE_NODES_SCRIPT = `(() => {
+  globalThis.__name = globalThis.__name || ((fn) => fn);
+  const measured = (${measureRenderedNodes.toString()})(document.body, 1);
+  const scroller = document.scrollingElement || document.documentElement;
+  return { ...measured, document: { width: scroller.scrollWidth, height: scroller.scrollHeight } };
+})()`;
+
+/**
+ * Single locked-down Chromium render pass that captures both `RenderResult` (for `runChecks` and
+ * the visual judge) and `PageFacts` (for `checkTaste`) so `critique_design` never launches
+ * headless Chromium twice on the same tree.
+ */
+async function renderCritiqueTreeSinglePass(
+  tree: DesignNode,
+  width: number,
+): Promise<{ rendered: RenderResult; pageFacts?: PageFacts }> {
+  const vp: RenderViewport = { width, height: CRITIQUE_VIEWPORT_HEIGHT, deviceScaleFactor: 1 };
+  const treeHash = designTreeHash(tree);
+  const cacheKey = `${treeHash}:${vp.width}x${vp.height}@${vp.deviceScaleFactor}`;
+  const fontFamilies = [
+    ...collectDesignFontFamilies(tree),
+    ...(treeUsesUnicodeSymbols(tree) ? SYMBOL_FALLBACK_FAMILIES : []),
+  ];
+  const html = buildRenderDocument(tree);
+  const started = Date.now();
+  const browser = await launchRenderBrowser();
+  try {
+    const page = await browser.newPage();
+    await lockDownPage(page, "design");
+    await page.emulateTimezone("UTC");
+    await page.emulateMediaFeatures([{ name: "prefers-reduced-motion", value: "reduce" }]);
+    await page.setExtraHTTPHeaders({ "Accept-Language": "en-US" });
+    await page.setViewport(vp);
+    await page.setContent(withRenderCsp(html, "design"), { waitUntil: "networkidle0", timeout: 20_000 });
+
+    const fonts: FontCheck[] = await page.evaluate(async (families: string[]) => {
+      await Promise.all(families.map((family) => document.fonts.load(`16px "${family}"`).catch(() => [])));
+      await document.fonts.ready;
+      return families.map((family) => ({
+        family,
+        loaded:
+          document.fonts.check(`16px "${family}"`) &&
+          [...document.fonts].some((face) => face.family.replace(/["']/g, "") === family && face.status === "loaded"),
+      }));
+    }, fontFamilies);
+    await page.evaluate(() =>
+      Promise.all([...document.images].map((img) => (img.complete ? null : img.decode().catch(() => null)))),
+    );
+
+    const measured = (await page.evaluate(MEASURE_NODES_SCRIPT)) as {
+      nodes: Record<string, RenderedNode>;
+      document: { width: number; height: number };
+    };
+
+    let pageFacts: PageFacts | undefined;
+    try {
+      const rawFacts = await page.evaluate(
+        collectPageFacts,
+        "body > [data-node-id]",
+        MAX_ELEMENTS,
+        "artboard" as const,
+      );
+      if (rawFacts && typeof rawFacts === "object" && !("error" in rawFacts)) {
+        pageFacts = rawFacts;
+      }
+    } catch {
+      // Fall back to checkTaste's own measure path if in-page fact collection failed.
+    }
+
+    let buffer: Uint8Array;
+    try {
+      buffer = await withTimeout(
+        page.screenshot({ type: "png", fullPage: true, captureBeyondViewport: true }),
+        CRITIQUE_SCREENSHOT_TIMEOUT_MS,
+        "Critique screenshot",
+      );
+    } catch {
+      await page.close().catch(() => undefined);
+      const fallback = await renderDesignTree(tree, { width });
+      return { rendered: fallback, pageFacts };
+    }
+
+    return {
+      rendered: {
+        cacheKey,
+        treeHash,
+        viewport: vp,
+        png: `data:image/png;base64,${Buffer.from(buffer).toString("base64")}`,
+        document: measured.document,
+        nodes: measured.nodes,
+        fonts,
+        ms: Date.now() - started,
+      },
+      pageFacts,
+    };
+  } finally {
+    await browser.close().catch(() => undefined);
+  }
+}
+
 export type ExecuteAgentCritiqueDeps = {
   render?: (tree: DesignNode, viewport: { width: number }) => Promise<RenderResult>;
   runTasteCheck?: typeof checkTaste;
@@ -427,9 +535,18 @@ export async function executeAgentCritiqueDesign(
   const critiqueTree = materializeCritiqueTree(args.tree, args.components ?? [], args.breakpoint);
   const artboardHash = computeArtboardCritiqueHash(critiqueTree, args.width);
   const warnings: string[] = [];
+  const effectiveTaste = args.layeredTaste?.tasteProfile ?? args.tasteProfile;
 
-  const renderFn = deps.render ?? ((tree, vp) => renderDesignTree(tree, { width: vp.width }));
-  const rendered = await renderFn(critiqueTree, { width: args.width });
+  let rendered: RenderResult;
+  let sharedPageFacts: PageFacts | undefined;
+  if (!deps.render && !deps.runTasteCheck && effectiveTaste) {
+    const singlePass = await renderCritiqueTreeSinglePass(critiqueTree, args.width);
+    rendered = singlePass.rendered;
+    sharedPageFacts = singlePass.pageFacts;
+  } else {
+    const renderFn = deps.render ?? ((tree, vp) => renderDesignTree(tree, { width: vp.width }));
+    rendered = await renderFn(critiqueTree, { width: args.width });
+  }
 
   // 1. Deterministic structural/layout/a11y checks
   const scan = runChecks({
@@ -445,14 +562,18 @@ export async function executeAgentCritiqueDesign(
 
   // 2. Deterministic taste check (if project has a taste profile)
   let tasteResult: TasteCheckResult | null = null;
-  const effectiveTaste = args.layeredTaste?.tasteProfile ?? args.tasteProfile;
   if (effectiveTaste) {
     try {
       const tasteFn = deps.runTasteCheck ?? checkTaste;
       tasteResult = await tasteFn({
         taste: effectiveTaste,
         layered: args.layeredTaste,
-        source: { kind: "artboard", tree: critiqueTree, width: args.width },
+        source: {
+          kind: "artboard",
+          tree: critiqueTree,
+          width: args.width,
+          ...(sharedPageFacts ? { facts: sharedPageFacts } : {}),
+        },
       });
     } catch (error) {
       const msg = error instanceof Error ? error.message : "unknown error";
@@ -469,15 +590,17 @@ export async function executeAgentCritiqueDesign(
   });
 
   let judgeReferences: Array<{ url: string; label: string }> = [];
+  let referenceCountUsed = 0;
   if (resolved.available) {
     try {
       const preparedRefs = await prepareAgentReferences({
         items: args.canvasItems,
         maxWidth: 768,
-        includeRegions: false,
+        includeRegions: true,
         fetchImage: deps.fetchImage,
       });
-      judgeReferences = judgeReferencesFromPrepared(preparedRefs);
+      referenceCountUsed = preparedRefs.returnedCount;
+      judgeReferences = judgeReferencesFromPrepared(preparedRefs, { includeRegions: true });
       for (const skipped of preparedRefs.skipped) {
         warnings.push(`Reference ${skipped.id} skipped for visual critique: ${skipped.reason}`);
       }
@@ -575,7 +698,7 @@ export async function executeAgentCritiqueDesign(
     verdict,
     width: args.width,
     breakpoint: args.breakpoint,
-    referenceCountUsed: judgeReferences.length,
+    referenceCountUsed,
     checks: {
       ran: scan.ran,
       counts: scan.counts,

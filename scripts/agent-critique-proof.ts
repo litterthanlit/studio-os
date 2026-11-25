@@ -536,7 +536,7 @@ async function testCritiqueTreeAndViewport() {
 
   const mobileSpacing = result.checks.issues.find((issue) => issue.id === "spacing:sec-hero");
   assert.match(mobileSpacing?.message ?? "", /13px/, "spacing scan inspects mobile padding");
-  assert.equal(mobileSpacing?.patchNode, undefined, "patch_node cannot update the active mobile override");
+  assert.equal(mobileSpacing?.patchNode?.breakpoint, "mobile", "mobile critique patchNode targets breakpoint: mobile");
   const componentSpacing = result.checks.issues.find((issue) => issue.id === `spacing:${componentLabel}`);
   assert.ok(componentSpacing, "deterministic scan includes component descendants");
   assert.equal(componentSpacing.patchNode, undefined, "patch_node cannot update a materialized component child");

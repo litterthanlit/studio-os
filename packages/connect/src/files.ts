@@ -158,10 +158,29 @@ export async function mergeJsonServer(
 
   const hadEntry = Object.prototype.hasOwnProperty.call(servers, serverName);
   const previousEntry = hadEntry ? servers[serverName] : undefined;
+  let mergedServer = server;
+  if (isPlainObject(previousEntry)) {
+    const replacedKeys = new Set([
+      "headers",
+      "url",
+      "httpUrl",
+      "serverUrl",
+      "type",
+      "authProviderType",
+      "oauth",
+    ]);
+    const preservedSettings = Object.fromEntries(
+      Object.entries(previousEntry).filter(([key]) => !replacedKeys.has(key)),
+    );
+    mergedServer = {
+      ...preservedSettings,
+      ...server,
+    };
+  }
   const replacedExisting =
-    hadEntry && JSON.stringify(previousEntry) !== JSON.stringify(server);
+    hadEntry && JSON.stringify(previousEntry) !== JSON.stringify(mergedServer);
 
-  servers[serverName] = server;
+  servers[serverName] = mergedServer;
   const nextRoot: Record<string, unknown> = {
     ...root,
     mcpServers: servers,

@@ -80,22 +80,76 @@ export function buildAntigravityOAuthMcpConfig(mcpUrl: string) {
   };
 }
 
+export const CURSOR_MCP_CONFIG_PATH = "~/.cursor/mcp.json";
+export const GEMINI_CLI_CONFIG_PATH = "~/.gemini/settings.json";
+export const CODEX_CONFIG_PATH = "~/.codex/config.toml";
+
+export const CURSOR_OAUTH_HINT =
+  "Reload Cursor, open Cursor Settings → Tools & MCP, and click Connect next to studio-os to approve in your browser.";
+
+export const CURSOR_VERIFY_HINT =
+  "Reload Cursor, then open Cursor Settings → Tools & MCP to confirm studio-os is enabled.";
+
+export const GEMINI_CLI_VERIFY_HINT =
+  "Restart Gemini CLI and run /mcp — studio-os should list its tools.";
+
+export const CODEX_VERIFY_HINT =
+  "Restart Codex and run codex mcp list — studio-os should appear enabled.";
+
+function buildSafeJsonServerMergeScript(args: {
+  relPathSegments: string[];
+  serverPatchExpr: string;
+  cleanupLegacyAntigravity?: boolean;
+}): string {
+  const pathExpr = `path.join(os.homedir(),${args.relPathSegments.map((s) => JSON.stringify(s)).join(",")})`;
+  const legacyCleanup = args.cleanupLegacyAntigravity
+    ? `const lp=path.join(os.homedir(),".gemini","antigravity","mcp_config.json");` +
+      `if(fs.existsSync(lp)){try{const lc=JSON.parse(fs.readFileSync(lp,"utf8"));if(lc&&lc.mcpServers&&typeof lc.mcpServers==="object"&&!Array.isArray(lc.mcpServers)&&"studio-os" in lc.mcpServers){delete lc.mcpServers["studio-os"];fs.writeFileSync(lp,JSON.stringify(lc,null,2)+"\\n");}}catch{}}`
+    : "";
+  return (
+    `const fs=require("fs"),os=require("os"),path=require("path");` +
+    `const p=${pathExpr};` +
+    `const existed=fs.existsSync(p);` +
+    `fs.mkdirSync(path.dirname(p),{recursive:true});` +
+    `const c=existed?JSON.parse(fs.readFileSync(p,"utf8")):{};` +
+    `if(!c||typeof c!=="object"||Array.isArray(c))throw new Error(p+" is not a JSON object");` +
+    `const servers=c.mcpServers===undefined?{}:(c.mcpServers&&typeof c.mcpServers==="object"&&!Array.isArray(c.mcpServers)?c.mcpServers:null);` +
+    `if(!servers)throw new Error(p+" mcpServers is not an object");` +
+    `const prev=(servers["studio-os"]&&typeof servers["studio-os"]==="object"&&!Array.isArray(servers["studio-os"])&&servers["studio-os"])||{};` +
+    `const {headers:_h,url:_u,httpUrl:_hu,serverUrl:_su,type:_t,authProviderType:_a,oauth:_o,...rest}=prev;` +
+    `c.mcpServers={...servers,"studio-os":{...rest,${args.serverPatchExpr}}};` +
+    `fs.writeFileSync(p,JSON.stringify(c,null,2)+"\\n",existed?undefined:{mode:0o600});` +
+    legacyCleanup +
+    `console.log("Added studio-os to "+p);`
+  );
+}
+
 /**
  * One terminal command that safely merges the token-free Studio OS server into
  * ~/.gemini/config/mcp_config.json without clobbering existing MCP servers or
- * existing per-server settings such as disabledTools / timeoutSeconds.
+ * per-server settings (tools, disabledTools, timeoutSeconds), and removes any
+ * stale studio-os entry from legacy ~/.gemini/antigravity/mcp_config.json.
  */
 export function buildAntigravityOAuthAddCommand(mcpUrl: string): string {
-  const script =
-    `const fs=require("fs"),os=require("os"),path=require("path");` +
-    `const p=path.join(os.homedir(),".gemini","config","mcp_config.json");` +
-    `fs.mkdirSync(path.dirname(p),{recursive:true});` +
-    `const c=fs.existsSync(p)?JSON.parse(fs.readFileSync(p,"utf8")):{};` +
-    `const prev=(c.mcpServers&&typeof c.mcpServers["studio-os"]==="object"&&!Array.isArray(c.mcpServers["studio-os"])&&c.mcpServers["studio-os"])||{};` +
-    `const {headers:_h,url:_u,httpUrl:_hu,authProviderType:_a,oauth:_o,...rest}=prev;` +
-    `c.mcpServers={...(c.mcpServers||{}),"studio-os":{...rest,serverUrl:${JSON.stringify(mcpUrl)}}};` +
-    `fs.writeFileSync(p,JSON.stringify(c,null,2)+"\\n");` +
-    `console.log("Added studio-os to "+p);`;
+  const script = buildSafeJsonServerMergeScript({
+    relPathSegments: [".gemini", "config", "mcp_config.json"],
+    serverPatchExpr: `serverUrl:${JSON.stringify(mcpUrl)}`,
+    cleanupLegacyAntigravity: true,
+  });
+  return `node -e ${shellSingleQuote(script)}`;
+}
+
+/**
+ * Safe one-line token merger for Antigravity (~/.gemini/config/mcp_config.json)
+ * for headless/CLI environments where browser OAuth is unavailable.
+ */
+export function buildAntigravityTokenAddCommand(mcpUrl: string, token?: string | null): string {
+  const authValue = token ? `Bearer ${token}` : `Bearer \${${STUDIO_OS_API_TOKEN_ENV}}`;
+  const script = buildSafeJsonServerMergeScript({
+    relPathSegments: [".gemini", "config", "mcp_config.json"],
+    serverPatchExpr: `serverUrl:${JSON.stringify(mcpUrl)},headers:{Authorization:${JSON.stringify(authValue)}}`,
+    cleanupLegacyAntigravity: true,
+  });
   return `node -e ${shellSingleQuote(script)}`;
 }
 
@@ -112,6 +166,29 @@ export function buildAntigravityMcpConfig(mcpUrl: string, token: string) {
   };
 }
 
+/** Zero-token Cursor config: Cursor signs in through the browser via Streamable HTTP OAuth (DCR). */
+export function buildCursorOAuthMcpConfig(mcpUrl: string) {
+  return {
+    mcpServers: {
+      "studio-os": {
+        url: mcpUrl,
+      },
+    },
+  };
+}
+
+/**
+ * One terminal command that safely merges token-free Studio OS into ~/.cursor/mcp.json
+ * while preserving all other MCP servers and per-server keys.
+ */
+export function buildCursorOAuthAddCommand(mcpUrl: string): string {
+  const script = buildSafeJsonServerMergeScript({
+    relPathSegments: [".cursor", "mcp.json"],
+    serverPatchExpr: `url:${JSON.stringify(mcpUrl)}`,
+  });
+  return `node -e ${shellSingleQuote(script)}`;
+}
+
 export function buildCursorMcpConfig(mcpUrl: string, token: string) {
   return {
     mcpServers: {
@@ -123,6 +200,32 @@ export function buildCursorMcpConfig(mcpUrl: string, token: string) {
       },
     },
   };
+}
+
+/**
+ * One terminal command that safely merges token-authenticated Studio OS into ~/.cursor/mcp.json
+ * while preserving all other MCP servers and per-server keys.
+ */
+export function buildCursorMcpAddCommand(mcpUrl: string, token?: string | null): string {
+  const authValue = token ? `Bearer ${token}` : `Bearer \${env:${STUDIO_OS_API_TOKEN_ENV}}`;
+  const script = buildSafeJsonServerMergeScript({
+    relPathSegments: [".cursor", "mcp.json"],
+    serverPatchExpr: `url:${JSON.stringify(mcpUrl)},headers:{Authorization:${JSON.stringify(authValue)}}`,
+  });
+  return `node -e ${shellSingleQuote(script)}`;
+}
+
+/**
+ * One terminal command that safely merges Studio OS into ~/.gemini/settings.json
+ * without clobbering theme, selectedAuthType, or other mcpServers.
+ */
+export function buildGeminiCliAddCommand(mcpUrl: string, token?: string | null): string {
+  const authValue = token ? `Bearer ${token}` : `Bearer \${${STUDIO_OS_API_TOKEN_ENV}}`;
+  const script = buildSafeJsonServerMergeScript({
+    relPathSegments: [".gemini", "settings.json"],
+    serverPatchExpr: `httpUrl:${JSON.stringify(mcpUrl)},headers:{Authorization:${JSON.stringify(authValue)}}`,
+  });
+  return `node -e ${shellSingleQuote(script)}`;
 }
 
 export function buildClaudeCodeMcpConfig(mcpUrl: string, token: string) {
@@ -170,11 +273,49 @@ export const CLAUDE_CONNECTOR_HINT =
 export const CLAUDE_CODE_VERIFY_HINT =
   "Paste it in any terminal, then start claude and run /mcp: studio-os should show connected. Ask Claude to “read my Studio OS selection” to try it.";
 
-export function buildCodexMcpConfig(mcpUrl: string) {
+export function buildCodexMcpConfig(mcpUrl: string, token?: string | null) {
+  if (token) {
+    return `[mcp_servers.studio-os]
+url = ${JSON.stringify(mcpUrl)}
+http_headers = { "Authorization" = ${JSON.stringify(`Bearer ${token}`)} }
+`;
+  }
   return `[mcp_servers.studio-os]
 url = "${mcpUrl}"
 bearer_token_env_var = "${STUDIO_OS_API_TOKEN_ENV}"
 `;
+}
+
+/**
+ * One terminal command that safely updates or appends [mcp_servers.studio-os] in
+ * ~/.codex/config.toml without clobbering existing top-level keys or other TOML tables.
+ */
+export function buildCodexAddCommand(mcpUrl: string, token?: string | null): string {
+  const authLine = token
+    ? `http_headers = { "Authorization" = ${JSON.stringify(`Bearer ${token}`)} }`
+    : `bearer_token_env_var = "${STUDIO_OS_API_TOKEN_ENV}"`;
+  const blockLines = [`[mcp_servers.studio-os]`, `url = ${JSON.stringify(mcpUrl)}`, authLine];
+  const script =
+    `const fs=require("fs"),os=require("os"),path=require("path");` +
+    `const p=path.join(os.homedir(),".codex","config.toml");` +
+    `const existed=fs.existsSync(p);` +
+    `fs.mkdirSync(path.dirname(p),{recursive:true});` +
+    `const raw=existed?fs.readFileSync(p,"utf8").replace(/\\r\\n/g,"\\n"):"";` +
+    `const lines=raw===""?[]:raw.split("\\n");` +
+    `const kept=[];let inManaged=false,inTable=false;` +
+    `for(const line of lines){` +
+    `if(line.trimEnd().startsWith("# >>> studio-os connect")){inManaged=true;continue;}` +
+    `if(inManaged){if(line.trimEnd()==="# <<< studio-os connect")inManaged=false;continue;}` +
+    `const hdr=/^\\s*\\[([^\\]]+)\\]\\s*(?:#.*)?$/.exec(line);` +
+    `if(hdr){inTable=/^\\s*mcp_servers\\s*\\.\\s*(?:"studio-os"|'studio-os'|studio-os)(?:\\s*\\..*|\\s*)$/.test(hdr[1]);}` +
+    `if(!inTable)kept.push(line);` +
+    `}` +
+    `while(kept.length>0&&kept[kept.length-1].trim()==="")kept.pop();` +
+    `const block=${JSON.stringify(blockLines)};` +
+    `const next=kept.length===0?block:[...kept,"",...block];` +
+    `fs.writeFileSync(p,next.join("\\n")+"\\n",existed?undefined:{mode:0o600});` +
+    `console.log("Added studio-os to "+p);`;
+  return `node -e ${shellSingleQuote(script)}`;
 }
 
 export function buildConnectCliCommand(

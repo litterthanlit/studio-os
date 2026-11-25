@@ -15,7 +15,6 @@ import {
   IconPanelLeft,
   IconPanelRight,
   IconPlus,
-  IconShare,
   IconSunMinimal,
 } from "./EditorIcons";
 
@@ -74,7 +73,7 @@ type MiniRailProps = {
   onZoomToSelection?: () => void;
   agentPresence?: AgentPresenceSelection | null;
   onOpenAgentTab: () => void;
-  onOpenShare: () => void;
+  onOpenShare?: () => void;
   onOpenExport: () => void;
   editorThemePreference?: EditorThemePreference;
   onCycleEditorTheme?: () => void;
@@ -169,7 +168,6 @@ export function MiniRail({
   onZoomToSelection,
   agentPresence = null,
   onOpenAgentTab,
-  onOpenShare,
   onOpenExport,
   editorThemePreference = "system",
   onCycleEditorTheme,
@@ -283,49 +281,51 @@ export function MiniRail({
         </div>
       </div>
 
-      {/* Center Floating Pill: Live MCP Agent Presence */}
-      <div className="pointer-events-none flex shrink-0 items-center justify-center">
-        {agentPresence ? (
-          <button
-            type="button"
-            onClick={onOpenAgentTab}
-            title="Open Agent inspector"
-            className="pointer-events-auto flex h-9 max-w-[280px] cursor-pointer items-center gap-2 rounded-[6px] border bg-[var(--topbar-bg)] px-3 transition-colors hover:bg-[var(--inspector-surface)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50"
-            style={{
-              boxShadow: "var(--pill-shadow)",
-              borderColor: "rgba(var(--accent-rgb), 0.32)",
-            }}
-          >
-            <span
-              className="size-2 shrink-0 rounded-full bg-[var(--accent)]"
-              style={{ animation: "studio-breathe 2.4s ease-in-out infinite" }}
-              aria-hidden="true"
-            />
-            <span className="truncate text-[11.5px] font-medium text-[var(--text-primary)]">
-              {agentLabel}
-            </span>
-            <span className="max-w-[110px] shrink-0 truncate font-mono text-[10px] text-[var(--text-muted)]">
-              {agentSubLabel}
-            </span>
-          </button>
-        ) : (
-          <button
-            type="button"
-            onClick={onOpenAgentTab}
-            title="Connect a coding agent via MCP"
-            className="pointer-events-auto flex h-9 cursor-pointer items-center gap-2 rounded-[6px] border border-[var(--border-subtle)] bg-[var(--topbar-bg)] px-3 text-[11.5px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-control)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50"
-            style={{ boxShadow: "var(--pill-shadow)" }}
-          >
-            <span
-              className="size-1.5 shrink-0 rounded-full bg-[var(--text-muted)] opacity-70"
-              aria-hidden="true"
-            />
-            <span>Connect agent</span>
-          </button>
-        )}
-      </div>
+      {/* Center Floating Pill: Live MCP Agent Presence (or Connect trigger when Inspector is hidden) */}
+      {(agentPresence || !inspectorVisible) && (
+        <div className="pointer-events-none flex shrink-0 items-center justify-center">
+          {agentPresence ? (
+            <button
+              type="button"
+              onClick={onOpenAgentTab}
+              title="Open Agent inspector"
+              className="pointer-events-auto flex h-9 max-w-[280px] cursor-pointer items-center gap-2 rounded-[6px] border bg-[var(--topbar-bg)] px-3 transition-colors hover:bg-[var(--inspector-surface)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50"
+              style={{
+                boxShadow: "var(--pill-shadow)",
+                borderColor: "rgba(var(--accent-rgb), 0.32)",
+              }}
+            >
+              <span
+                className="size-2 shrink-0 rounded-full bg-[var(--accent)]"
+                style={{ animation: "studio-breathe 2.4s ease-in-out infinite" }}
+                aria-hidden="true"
+              />
+              <span className="truncate text-[11.5px] font-medium text-[var(--text-primary)]">
+                {agentLabel}
+              </span>
+              <span className="max-w-[110px] shrink-0 truncate font-mono text-[10px] text-[var(--text-muted)]">
+                {agentSubLabel}
+              </span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={onOpenAgentTab}
+              title="Connect a coding agent via MCP"
+              className="pointer-events-auto flex h-9 cursor-pointer items-center gap-2 rounded-[6px] border border-[var(--border-subtle)] bg-[var(--topbar-bg)] px-3 text-[11.5px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-control)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50"
+              style={{ boxShadow: "var(--pill-shadow)" }}
+            >
+              <span
+                className="size-1.5 shrink-0 rounded-full bg-[var(--text-muted)] opacity-70"
+                aria-hidden="true"
+              />
+              <span>Connect agent</span>
+            </button>
+          )}
+        </div>
+      )}
 
-      {/* Right Floating Pill: Zoom + Share + Export + Theme + Shortcuts */}
+      {/* Right Floating Pill: Zoom + Export + Theme + Shortcuts */}
       <div className="pointer-events-none flex flex-1 shrink-0 items-center justify-end">
         <div
           className="pointer-events-auto flex h-9 items-center gap-1 rounded-[6px] border border-[var(--border-subtle)] bg-[var(--topbar-bg)] px-1.5"
@@ -435,20 +435,15 @@ export function MiniRail({
 
           <button
             type="button"
-            onClick={onOpenShare}
-            title="Share & publish"
-            className="hidden h-[26px] cursor-pointer items-center gap-1.5 rounded-[4px] px-2 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50 sm:flex"
-          >
-            <IconShare size={13.5} strokeWidth={1.1} />
-            <span>Share</span>
-          </button>
-
-          <button
-            type="button"
             onClick={onOpenExport}
-            title="Export code & tokens"
+            title="Export & share"
             aria-label="Export"
-            className="flex h-[26px] cursor-pointer items-center gap-1.5 rounded-[4px] bg-[var(--accent)] px-2.5 text-[11px] font-medium text-white transition-colors hover:bg-[var(--accent-hover)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50"
+            className={cn(
+              "flex h-[26px] cursor-pointer items-center gap-1.5 rounded-[4px] px-2 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50",
+              inspectorVisible
+                ? "bg-transparent text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+                : "bg-[var(--accent)] px-2.5 text-white hover:bg-[var(--accent-hover)]"
+            )}
           >
             <IconExport size={13.5} strokeWidth={1.1} />
             <span className="hidden md:inline">Export</span>

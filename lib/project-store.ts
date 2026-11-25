@@ -94,12 +94,17 @@ export const PROJECT_TASKS_UPDATED_EVENT = "project-tasks-updated";
 
 const PROJECTS_KEY = "studio-os:projects";
 const TASKS_KEY = "studio-os-tasks";
+const EDITOR_THEME_PREFERENCE_KEY = "studio-os:editor-theme-preference";
+const PROFILE_UPDATED_EVENT_NAME = "studio-os:profile-updated";
 const REFERENCES_PREFIX = "studio-os:references:";
 const PROJECT_STATE_PREFIX = "studio-os:project-state:";
 const LEGACY_COVER_PREFIX = "studio-os:cover:";
 const LEGACY_CANVAS_SYSTEM_PREFIX = "studio-os:canvas-system:";
 const COMPOSE_WORKSPACE_PREFIX = "studio-os:compose-workspace:";
 const CANVAS_SESSION_PREFIX = "studio-os:canvas-session:";
+const CANVAS_V3_PREFIX = "studio-os:canvas-v3:";
+const CANVAS_V3_SYNC_PREFIX = "studio-os:canvas-v3-sync:";
+const CANVAS_CONFLICT_BACKUP_PREFIX = "studio-os:canvas-conflict-backup:";
 
 function getStorage(): Storage | null {
   if (typeof window === "undefined") return null;
@@ -184,7 +189,9 @@ export function deleteProject(projectId: string) {
   const storage = getStorage();
   if (!storage) return;
 
-  const nextProjects = getProjects().filter((project) => project.id !== projectId);
+  const nextProjects = getProjects().filter(
+    (project) => project.id !== projectId && project.convexProjectId !== projectId
+  );
   storage.setItem(PROJECTS_KEY, JSON.stringify(nextProjects));
 
   storage.removeItem(referencesKey(projectId));
@@ -193,6 +200,9 @@ export function deleteProject(projectId: string) {
   storage.removeItem(`${LEGACY_CANVAS_SYSTEM_PREFIX}${projectId}`);
   storage.removeItem(`${COMPOSE_WORKSPACE_PREFIX}${projectId}`);
   storage.removeItem(`${CANVAS_SESSION_PREFIX}${projectId}`);
+  storage.removeItem(`${CANVAS_V3_PREFIX}${projectId}`);
+  storage.removeItem(`${CANVAS_V3_SYNC_PREFIX}${projectId}`);
+  storage.removeItem(`${CANVAS_CONFLICT_BACKUP_PREFIX}${projectId}`);
 
   const otherTasks = getAllTasks().filter((task) => task.projectId !== projectId);
   storage.setItem(TASKS_KEY, JSON.stringify(otherTasks));
@@ -201,6 +211,39 @@ export function deleteProject(projectId: string) {
   emit(PROJECT_REFERENCES_UPDATED_EVENT);
   emit(PROJECT_STATE_UPDATED_EVENT);
   emit(PROJECT_TASKS_UPDATED_EVENT);
+}
+
+export function clearUserSessionStorage() {
+  const storage = getStorage();
+  if (!storage) return;
+
+  const keysToRemove = new Set<string>();
+  for (let i = 0; i < storage.length; i += 1) {
+    const key = storage.key(i);
+    if (key && key.startsWith("studio-os") && key !== EDITOR_THEME_PREFERENCE_KEY) {
+      keysToRemove.add(key);
+    }
+  }
+  for (const key of Object.keys(storage)) {
+    if (key.startsWith("studio-os") && key !== EDITOR_THEME_PREFERENCE_KEY) {
+      keysToRemove.add(key);
+    }
+  }
+  for (const key of keysToRemove) {
+    storage.removeItem(key);
+  }
+
+  emit(PROJECTS_UPDATED_EVENT);
+  emit(PROJECT_REFERENCES_UPDATED_EVENT);
+  emit(PROJECT_STATE_UPDATED_EVENT);
+  emit(PROJECT_TASKS_UPDATED_EVENT);
+  if (typeof window !== "undefined") {
+    if (typeof CustomEvent === "function") {
+      window.dispatchEvent(new CustomEvent(PROFILE_UPDATED_EVENT_NAME, { detail: { name: "" } }));
+    } else {
+      window.dispatchEvent(new Event(PROFILE_UPDATED_EVENT_NAME));
+    }
+  }
 }
 
 function normalizeReference(

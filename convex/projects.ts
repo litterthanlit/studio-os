@@ -39,6 +39,79 @@ export const listMine = query({
   },
 });
 
+const PROJECT_PURGE_BATCH_LIMIT = 120;
+
+const PROJECT_CHILD_TABLES = [
+  { table: "canvasDocuments", index: "by_project" },
+  { table: "canvasSnapshots", index: "by_project" },
+  { table: "projectDesignState", index: "by_project" },
+  { table: "generationRuns", index: "by_project" },
+  { table: "designBriefs", index: "by_project_version" },
+  { table: "tasteLayers", index: "by_project_kind" },
+  { table: "preferences", index: "by_project_status" },
+  { table: "tokenSets", index: "by_project" },
+  { table: "boards", index: "by_project" },
+  { table: "references", index: "by_project" },
+  { table: "shareLinks", index: "by_project" },
+  { table: "canvasPresence", index: "by_project" },
+  { table: "assets", index: "by_project" },
+] as const;
+
+async function purgeProjectChildrenBatch(
+  ctx: MutationCtx,
+  projectId: Id<"projects">,
+  batchLimit = PROJECT_PURGE_BATCH_LIMIT,
+): Promise<{ deletedCount: number; hasMore: boolean }> {
+  let remaining = Math.max(1, batchLimit);
+  let deletedCount = 0;
+  let hasMore = false;
+
+  for (const { table, index } of PROJECT_CHILD_TABLES) {
+    if (remaining <= 0) {
+      const probe = await (ctx.db as any)
+        .query(table)
+        .withIndex(index, (q: any) => q.eq("projectId", projectId))
+        .first();
+      if (probe) {
+        hasMore = true;
+        break;
+      }
+      continue;
+    }
+
+    const rows = await (ctx.db as any)
+      .query(table)
+      .withIndex(index, (q: any) => q.eq("projectId", projectId))
+      .take(remaining + 1);
+
+    const toDelete = rows.length > remaining ? rows.slice(0, remaining) : rows;
+    if (rows.length > remaining) {
+      hasMore = true;
+    }
+
+    for (const row of toDelete) {
+      await ctx.db.delete(row._id);
+      if (table === "assets" && row.storageId) {
+        const stillReferenced = await ctx.db
+          .query("assets")
+          .withIndex("by_storage_id", (q) => q.eq("storageId", row.storageId))
+          .first();
+        if (!stillReferenced) {
+          await ctx.storage.delete(row.storageId);
+        }
+      }
+      deletedCount += 1;
+      remaining -= 1;
+    }
+
+    if (hasMore && remaining <= 0) {
+      break;
+    }
+  }
+
+  return { deletedCount, hasMore };
+}
+
 export const getBySlug = query({
   args: { slug: v.string() },
   handler: async (ctx, args) => {
@@ -46,7 +119,8 @@ export const getBySlug = query({
     return await ctx.db
       .query("projects")
       .withIndex("by_owner_slug", (q: any) => q.eq("ownerId", user._id).eq("slug", args.slug))
-      .unique();
+      .filter((q) => q.neq(q.field("status"), "deleted"))
+      .first();
   },
 });
 
@@ -64,13 +138,15 @@ export const upsertBySlug = mutation({
     const existing = await ctx.db
       .query("projects")
       .withIndex("by_owner_slug", (q: any) => q.eq("ownerId", user._id).eq("slug", slug))
-      .unique();
+      .filter((q) => q.neq(q.field("status"), "deleted"))
+      .first();
 
     if (existing) {
       await ctx.db.patch(existing._id, {
         name: args.name.trim(),
         brief: args.brief?.trim() || undefined,
         color: args.color || existing.color,
+        status: "active",
         updatedAt: time,
       });
       return existing._id;
@@ -95,6 +171,102 @@ export const upsertBySlug = mutation({
       metadata: { slug },
     });
     return projectId;
+  },
+});
+
+export const deleteProject = mutation({
+  args: { projectId: v.id("projects") },
+  returns: v.object({ deleted: v.boolean() }),
+  handler: async (ctx, args) => {
+    const user = await requireUser(ctx);
+    const project = await ctx.db.get(args.projectId);
+    if (!project || project.status === "deleted") {
+      return { deleted: false };
+    }
+    if (project.ownerId !== user._id) {
+      throw new Error("PROJECT_FORBIDDEN");
+    }
+
+    const time = now();
+    await ctx.db.patch(project._id, {
+      status: "deleted",
+      updatedAt: time,
+    });
+    await writeAuditLog(ctx, {
+      actorId: user._id,
+      action: "projects.delete",
+      targetTable: "projects",
+      targetId: project._id,
+      metadata: { slug: project.slug },
+    });
+
+    const userTokens = await ctx.db
+      .query("agentTokens")
+      .withIndex("by_user", (q) => q.eq("userId", user._id))
+      .order("desc")
+      .take(200);
+    for (const token of userTokens) {
+      if (token.projectId === project._id && !token.revokedAt) {
+        await ctx.db.patch(token._id, { revokedAt: time });
+      }
+    }
+
+    const userGrants = await ctx.db
+      .query("oauthGrants")
+      .withIndex("by_user", (q) => q.eq("userId", user._id))
+      .order("desc")
+      .take(200);
+    for (const grant of userGrants) {
+      if (grant.projectId === project._id && !grant.revokedAt) {
+        await ctx.db.patch(grant._id, { revokedAt: time });
+        const spent = await ctx.db
+          .query("oauthSpentRefreshTokens")
+          .withIndex("by_grant", (q) => q.eq("grantId", grant._id))
+          .take(200);
+        for (const row of spent) {
+          await ctx.db.delete(row._id);
+        }
+      }
+    }
+
+    const { hasMore } = await purgeProjectChildrenBatch(
+      ctx,
+      project._id,
+      PROJECT_PURGE_BATCH_LIMIT,
+    );
+    if (hasMore) {
+      await ctx.scheduler.runAfter(0, internal.projects.purgeDeletedProjectBatch, {
+        projectId: project._id,
+      });
+    } else {
+      await ctx.db.delete(project._id);
+    }
+
+    return { deleted: true };
+  },
+});
+
+export const purgeDeletedProjectBatch = internalMutation({
+  args: { projectId: v.id("projects") },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const current = await ctx.db.get(args.projectId);
+    if (!current || current.status !== "deleted") {
+      return null;
+    }
+    const { hasMore } = await purgeProjectChildrenBatch(
+      ctx,
+      args.projectId,
+      PROJECT_PURGE_BATCH_LIMIT,
+    );
+    if (hasMore) {
+      await ctx.scheduler.runAfter(0, internal.projects.purgeDeletedProjectBatch, {
+        projectId: args.projectId,
+      });
+    } else {
+      await ctx.db.delete(args.projectId);
+    }
+    return null;
   },
 });
 

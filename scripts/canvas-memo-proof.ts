@@ -23,7 +23,7 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -515,7 +515,12 @@ async function main() {
   const trackedSources = execFileSync("git", ["ls-files", "app", "lib", "components"], { cwd: root, encoding: "utf8" })
     .split("\n")
     // canvas-store.tsx states the rule in its comments.
-    .filter((file) => /\.(ts|tsx)$/.test(file) && file !== "lib/canvas/canvas-store.tsx");
+    .filter(
+      (file) =>
+        /\.(ts|tsx)$/.test(file) &&
+        file !== "lib/canvas/canvas-store.tsx" &&
+        existsSync(join(root, file)),
+    );
   const inEditorDirs = (file: string) => file.startsWith("app/canvas-v1/") || file.startsWith("lib/canvas/");
   const touchesCanvasState =
     /lib\/canvas\/canvas-(context|store)["']|\b(useCanvas|useCanvasDispatch|useOptionalCanvasDispatch)\b/;

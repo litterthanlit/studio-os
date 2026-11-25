@@ -5,7 +5,9 @@ import Link from "next/link";
 import { Check, ChevronDown } from "lucide-react";
 import type { EditorThemePreference } from "@/lib/editor-theme-preference";
 import type { AgentPresenceSelection } from "@/lib/canvas/canvas-context";
-import { getProjectById } from "@/lib/project-store";
+import { STARTER_CANVAS_PROJECT_ID } from "@/lib/canvas/starter-canvas";
+import { useStudioProjects } from "@/hooks/use-studio-projects";
+import { getProjectById, PROJECTS_UPDATED_EVENT } from "@/lib/project-store";
 import { cn } from "@/lib/utils";
 import {
   IconExport,
@@ -180,14 +182,34 @@ export function MiniRail({
         ? IconMoonMinimal
         : IconMonitorMinimal;
 
-  const [projectName, setProjectName] = React.useState("Untitled");
+  const { projects } = useStudioProjects();
+  const [localProjectName, setLocalProjectName] = React.useState<string | null>(null);
   const [zoomMenuOpen, setZoomMenuOpen] = React.useState(false);
   const zoomMenuRef = React.useRef<HTMLDivElement>(null);
   const zoomButtonRef = React.useRef<HTMLButtonElement>(null);
 
   React.useEffect(() => {
-    setProjectName(projectId ? getProjectById(projectId)?.name ?? "Untitled" : "Untitled");
+    const syncLocalName = () => {
+      setLocalProjectName(projectId ? getProjectById(projectId)?.name ?? null : null);
+    };
+    syncLocalName();
+    window.addEventListener(PROJECTS_UPDATED_EVENT, syncLocalName);
+    window.addEventListener("storage", syncLocalName);
+    return () => {
+      window.removeEventListener(PROJECTS_UPDATED_EVENT, syncLocalName);
+      window.removeEventListener("storage", syncLocalName);
+    };
   }, [projectId]);
+
+  const projectName = React.useMemo(() => {
+    if (!projectId) return "Untitled";
+    if (localProjectName?.trim()) return localProjectName.trim();
+    if (projectId === STARTER_CANVAS_PROJECT_ID) return "Studio OS Demo";
+    const remoteMatch = projects.find(
+      (p) => p.id === projectId || p.convexProjectId === projectId,
+    );
+    return remoteMatch?.name?.trim() || "Untitled";
+  }, [localProjectName, projectId, projects]);
 
   React.useEffect(() => {
     if (!zoomMenuOpen) return;

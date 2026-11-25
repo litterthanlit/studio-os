@@ -34,6 +34,13 @@ const SOURCE_COLORS: Record<string, string> = {
 };
 
 export default function AdminInspirationPage() {
+  const convexReady = isConvexConfigured();
+  const access = useQuery(
+    api.inspirationAdmin.viewerAccess,
+    convexReady ? {} : "skip",
+  );
+  const canQueryAdmin = Boolean(convexReady && access?.isAdmin);
+
   const [images, setImages] = useState<ScoredImage[]>([]);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState<"all" | "pending" | "approved" | "rejected" | "featured">("all");
@@ -54,7 +61,7 @@ export default function AdminInspirationPage() {
   const [pinterestResult, setPinterestResult] = useState<string | null>(null);
   const queriedImages = useQuery(
     api.inspirationAdmin.list,
-    isConvexConfigured() ? { filter, minScore, limit: 100 } : "skip",
+    canQueryAdmin ? { filter, minScore, limit: 100 } : "skip",
   );
   const updateStatusMutation = useMutation(api.inspirationAdmin.updateStatus);
   const batchScoreLummi = useAction(api.inspirationAdminActions.batchScoreLummi);
@@ -157,6 +164,59 @@ export default function AdminInspirationPage() {
     approved: images.filter((i) => i.curationStatus === "approved").length,
     pending: images.filter((i) => i.curationStatus === "pending").length,
   };
+
+  if (!convexReady) {
+    return (
+      <div className="mx-auto max-w-[520px] px-6 py-24">
+        <div className="rounded-[6px] border border-border bg-card-bg p-6">
+          <h1 className="text-[16px] font-medium text-text-primary">Admin access required</h1>
+          <p className="mt-1.5 text-[13px] text-text-secondary">
+            Convex is not configured for this environment.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  if (access === undefined) {
+    return (
+      <div className="mx-auto max-w-[520px] px-6 py-24">
+        <p className="text-[13px] text-text-muted">Checking admin access…</p>
+      </div>
+    );
+  }
+
+  if (!access.isAdmin) {
+    return (
+      <div className="mx-auto max-w-[520px] px-6 py-24">
+        <div className="rounded-[6px] border border-border bg-card-bg p-6">
+          <span className="mono-kicker mb-2 block">Restricted</span>
+          <h1 className="text-[18px] font-medium text-text-primary">Admin access required</h1>
+          <p className="mt-2 text-[13px] leading-relaxed text-text-secondary">
+            {access.signedIn
+              ? "Your account does not have administrator permissions to curate Daily Inspiration."
+              : "Sign in with an administrator account to curate Daily Inspiration."}
+          </p>
+          <div className="mt-4 flex items-center gap-3">
+            {!access.signedIn ? (
+              <a
+                href="/auth/login?next=%2Fadmin%2Finspiration"
+                className="rounded-[4px] bg-[#4B57DB] px-3.5 py-2 text-[12px] font-medium text-white hover:bg-[#3D49C7]"
+              >
+                Sign in
+              </a>
+            ) : null}
+            <a
+              href="/home"
+              className="rounded-[4px] border border-border px-3.5 py-2 text-[12px] text-text-secondary hover:border-border-hover hover:text-text-primary"
+            >
+              Back to Home
+            </a>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen px-8 py-8">

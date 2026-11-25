@@ -1345,6 +1345,28 @@ async function main() {
           children: [],
         },
         {
+          id: "same-solid-bg-clear-grad",
+          type: "frame",
+          name: "Same Solid BG Clear Gradient",
+          style: {
+            background: "#0F172A",
+            gradient: {
+              type: "linear",
+              angle: 90,
+              stops: [
+                { color: "#4B57DB", position: 0 },
+                { color: "#0F172A", position: 100 },
+              ],
+            },
+          },
+          responsiveOverrides: {
+            mobile: {
+              gradient: { type: "linear", stops: [] },
+            },
+          },
+          children: [],
+        },
+        {
           id: "mob-divider",
           type: "divider",
           name: "Section Rule",
@@ -1385,6 +1407,16 @@ async function main() {
     assert.ok(shorthandCardTag.includes("[@media(max-width:767px)]:rounded-[6px]!"), "mobile borderRadius over desktop per-corner inline radius gets !important");
     assert.ok(shorthandCardTag.includes("[@media(max-width:767px)]:max-w-[340px]!"), "mobile maxWidth over desktop string inline maxWidth gets !important");
 
+    const sameSolidBgClearGradTag = tagForId("same-solid-bg-clear-grad");
+    assert.ok(
+      sameSolidBgClearGradTag.includes("[@media(max-width:767px)]:bg-[#0F172A]!"),
+      "clearing desktop gradient while keeping identical solid background emits [@media(max-width:767px)]:bg-[#0F172A]!",
+    );
+    assert.ok(
+      sameSolidBgClearGradTag.includes("[@media(max-width:767px)]:[background-image:none]!"),
+      "clearing desktop gradient while keeping identical solid background emits [@media(max-width:767px)]:[background-image:none]!",
+    );
+
     const dividerTag = tagForId("mob-divider");
     assert.ok(dividerTag.startsWith("<hr"), "divider renders <hr>");
     assert.ok(!/\bborder-\[#CCCCCC\]/.test(dividerTag), "divider <hr> omits 4-sided box border class");
@@ -1413,6 +1445,7 @@ async function main() {
       /height:\s*240px\s*!important/,
       /z-index:\s*10\s*!important/,
       /background-color:\s*#111827\s*!important/,
+      /background-color:\s*#0f172a\s*!important/i,
       /background-image:\s*none\s*!important/,
       /border-radius:\s*6px\s*!important/,
       /max-width:\s*340px\s*!important/,
@@ -1838,6 +1871,16 @@ async function main() {
       hostileScrim,
       "linear-gradient(to bottom, rgba(0,0,0,0.125) 0%, rgba(0,0,0,0.5) 100%)",
       "unrecognized/hostile scrimColor falls back safely to [0, 0, 0] rgba gradient",
+    );
+    assert.equal(
+      resolveCoverScrimBackground({ scrimColor: "constructor", scrimOpacity: 50 }),
+      "linear-gradient(to bottom, rgba(0,0,0,0.125) 0%, rgba(0,0,0,0.5) 100%)",
+      "Object.prototype key 'constructor' falls back safely to [0, 0, 0]",
+    );
+    assert.equal(
+      resolveCoverScrimBackground({ scrimColor: "__proto__", scrimOpacity: 50 }),
+      "linear-gradient(to bottom, rgba(0,0,0,0.125) 0%, rgba(0,0,0,0.5) 100%)",
+      "Object.prototype key '__proto__' falls back safely to [0, 0, 0]",
     );
     assert.match(resolveCoverScrimBackground({ scrimColor: "#f0a", scrimOpacity: 40 }), /rgba\(255,0,170,/, "3-digit hex supported");
     assert.match(resolveCoverScrimBackground({ scrimColor: "#1E293B80", scrimOpacity: 40 }), /rgba\(30,41,59,/, "8-digit hex supported");

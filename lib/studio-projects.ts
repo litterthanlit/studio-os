@@ -67,6 +67,7 @@ export function mergeStudioProjects(
       });
       continue;
     }
+    if (remote !== undefined) continue;
     byKey.set(project.convexProjectId, {
       id: project.id,
       name: project.name,
@@ -80,6 +81,22 @@ export function mergeStudioProjects(
   return Array.from(byKey.values()).sort((a, b) =>
     b.createdAt.localeCompare(a.createdAt),
   );
+}
+
+export function resolveStudioProjectTitle(
+  projectId: string | undefined,
+  localProject: { name?: string | null } | null | undefined,
+  projects: StudioProjectListItem[],
+): string {
+  if (!projectId) return "Untitled";
+  const localName = localProject?.name?.trim();
+  if (localName) return localName;
+  if (projectId === "starter-canvas") return "Studio OS Demo";
+  const matched = projects.find(
+    (p) => p.id === projectId || p.convexProjectId === projectId,
+  );
+  if (matched?.name?.trim()) return matched.name.trim();
+  return "Untitled";
 }
 
 export function relativeProjectTime(iso: string): string {

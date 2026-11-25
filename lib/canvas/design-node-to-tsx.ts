@@ -510,6 +510,13 @@ function responsiveClassesForNode(node: DesignNode, extraDesktopInline?: CSSProp
   if (diffCss.borderWidth !== undefined && mergedMobileCss.borderStyle !== undefined) {
     diffCss.borderStyle = mergedMobileCss.borderStyle;
   }
+  if (
+    desktopCss.background !== undefined &&
+    mergedMobileCss.background === undefined &&
+    mergedMobileCss.backgroundColor !== undefined
+  ) {
+    diffCss.backgroundColor = mergedMobileCss.backgroundColor;
+  }
   for (const side of ["paddingTop", "paddingRight", "paddingBottom", "paddingLeft"] as const) {
     if (desktopCss[side] !== undefined && mergedMobileCss[side] === undefined) {
       diffCss[side] = 0;

@@ -32,6 +32,8 @@ import type { TasteProfile } from "@/types/taste-profile";
 import { findDesignNodeById } from "@/lib/canvas/design-node";
 import type { DesignNode } from "@/lib/canvas/design-node";
 import { DesignNodeInspector } from "./inspector/DesignNodeInspector";
+import { STARTER_CANVAS_PROJECT_ID } from "@/lib/canvas/starter-canvas";
+import { useStudioProjects } from "@/hooks/use-studio-projects";
 import { getProjectById, PROJECTS_UPDATED_EVENT } from "@/lib/project-store";
 import {
   InspectorSection,
@@ -250,18 +252,33 @@ function EmptySelection({
   documentColors: string[];
 }) {
   const { state, dispatch } = useCanvas();
-  const [projectName, setProjectName] = React.useState("Untitled");
+  const { projects } = useStudioProjects();
+  const [localProjectName, setLocalProjectName] = React.useState<string | null>(null);
   const refCount = state.items.filter((i) => i.kind === "reference").length;
   const artboardCount = state.items.filter((i) => i.kind === "artboard").length;
 
   React.useEffect(() => {
     const syncName = () => {
-      setProjectName(projectId ? (getProjectById(projectId)?.name ?? "Untitled") : "Untitled");
+      setLocalProjectName(projectId ? (getProjectById(projectId)?.name ?? null) : null);
     };
     syncName();
     window.addEventListener(PROJECTS_UPDATED_EVENT, syncName);
-    return () => window.removeEventListener(PROJECTS_UPDATED_EVENT, syncName);
+    window.addEventListener("storage", syncName);
+    return () => {
+      window.removeEventListener(PROJECTS_UPDATED_EVENT, syncName);
+      window.removeEventListener("storage", syncName);
+    };
   }, [projectId]);
+
+  const projectName = React.useMemo(() => {
+    if (!projectId) return "Untitled";
+    if (localProjectName?.trim()) return localProjectName.trim();
+    if (projectId === STARTER_CANVAS_PROJECT_ID) return "Studio OS Demo";
+    const remoteMatch = projects.find(
+      (p) => p.id === projectId || p.convexProjectId === projectId,
+    );
+    return remoteMatch?.name?.trim() || "Untitled";
+  }, [localProjectName, projectId, projects]);
 
   const paletteSwatches = React.useMemo(
     () => deriveOverviewSwatches(tasteProfile, documentColors),

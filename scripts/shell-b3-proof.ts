@@ -1,0 +1,871 @@
+/**
+ * Proof gate — Sprint B, Task B3: Product Shell, Convex `/projects` Sync,
+ * Cascade Delete, Profile/Session Hygiene & Route Cleanup.
+ *
+ * Covers:
+ *  1. Convex `projects.deleteProject` + `purgeDeletedProjectBatch` + `inspirationAdmin.viewerAccess`
+ *     (owner check, 13-table cascade, project-scoped token/grant revocation, shared `_storage`
+ *     blob preservation, multi-tick >120-row purge + same-slug recreation isolation)
+ *  2. `deleteProject` (`canvas-v3` keys) & `clearUserSessionStorage` (preserves `editor-theme-preference`)
+ *  3. `mergeStudioProjects` deleted-project reconciliation, `resolveStudioProjectTitle`, &
+ *     `resolveDisplayProfile` / `readStoredProfile` fallback order (zero "Nick"/"NG")
+ *  4. `isPermanentCanvasSaveError` classification (permanent auth/forbidden vs transient)
+ *  5. Source, route, dependency & dead-code assertions across `/projects`, `/home`, `/settings`,
+ *     `/onboarding`, `/admin/inspiration`, `/share/[id]`, `/privacy`, marketing nav, and X-21
+ *
+ * Run: npm run proof:shell-b3
+ */
+/* eslint-disable @typescript-eslint/no-explicit-any */
+import assert from "node:assert/strict";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { FakeConvex, installConvexAuthStub, seedOwner } from "./lib/fake-convex";
+
+installConvexAuthStub();
+process.env.CONVEX_INTERNAL_API_SECRET = "proof-shell-b3-secret";
+
+const SECRET = "proof-shell-b3-secret";
+const root = process.cwd();
+
+function readSource(relPath: string): string {
+  return readFileSync(join(root, relPath), "utf8");
+}
+
+function collectFilesRecursive(dir: string): string[] {
+  const results: string[] = [];
+  for (const entry of readdirSync(dir)) {
+    const full = join(dir, entry);
+    const st = statSync(full);
+    if (st.isDirectory()) {
+      results.push(...collectFilesRecursive(full));
+    } else {
+      results.push(full);
+    }
+  }
+  return results;
+}
+
+class MemoryStorage implements Storage {
+  private map = new Map<string, string>();
+
+  get length(): number {
+    return this.map.size;
+  }
+
+  clear(): void {
+    this.map.clear();
+  }
+
+  getItem(key: string): string | null {
+    return this.map.has(key) ? this.map.get(key)! : null;
+  }
+
+  key(index: number): string | null {
+    return Array.from(this.map.keys())[index] ?? null;
+  }
+
+  removeItem(key: string): void {
+    this.map.delete(key);
+  }
+
+  setItem(key: string, value: string): void {
+    this.map.set(key, String(value));
+  }
+
+  keys(): string[] {
+    return Array.from(this.map.keys());
+  }
+}
+
+async function proof1ConvexCascadeDeleteAndViewerAccess() {
+  const projects = await import("../convex/projects");
+  const inspirationAdmin = await import("../convex/inspirationAdmin");
+
+  const db = new FakeConvex();
+  const alice = seedOwner(db, "alice");
+  const bob = seedOwner(db, "bob");
+
+  // Give Alice a second project to prove sibling isolation + shared storage blob preservation
+  db.as(alice.userId);
+  const aliceProject2Id = await db.run<string>(projects.upsertBySlug, {
+    slug: "alice-second",
+    name: "Alice Second",
+    color: "#0D9488",
+  });
+
+  // Seed _storage blobs: one exclusive to Project 1, one shared between Project 1 and Project 2
+  const exclusiveStorageId = "_storage:exclusive-blob-1";
+  const sharedStorageId = "_storage:shared-blob-1";
+  db.storage.set(exclusiveStorageId, {
+    contentType: "image/png",
+    size: 1024,
+    url: "https://fake.convex/storage/exclusive-1",
+  });
+  db.storage.set(sharedStorageId, {
+    contentType: "image/png",
+    size: 2048,
+    url: "https://fake.convex/storage/shared-1",
+  });
+
+  // Seed rows across all 13 project-indexed tables for alice.projectId AND aliceProject2Id
+  const seedAllProjectChildren = (ownerId: string, projectId: string, tag: string) => {
+    const docId = db.insertRaw("canvasDocuments", {
+      ownerId,
+      projectId,
+      schemaVersion: 4,
+      documentVersion: 1,
+      revision: 1,
+      state: "{}",
+      status: "active",
+      lastSavedAt: db.now(),
+      createdAt: db.now(),
+      updatedAt: db.now(),
+    });
+    db.insertRaw("canvasSnapshots", {
+      ownerId,
+      projectId,
+      canvasDocumentId: docId,
+      revision: 1,
+      state: "{}",
+      createdAt: db.now(),
+    });
+    db.insertRaw("projectDesignState", {
+      ownerId,
+      projectId,
+      tasteProfile: { summary: tag },
+      createdAt: db.now(),
+      updatedAt: db.now(),
+    });
+    db.insertRaw("generationRuns", {
+      ownerId,
+      projectId,
+      kind: "screen",
+      inputHash: `hash-${tag}`,
+      status: "complete",
+      input: {},
+      steps: [],
+      progress: [],
+      outputs: [],
+      createdAt: db.now(),
+      updatedAt: db.now(),
+    });
+    db.insertRaw("designBriefs", {
+      ownerId,
+      projectId,
+      version: 1,
+      brief: { goal: tag },
+      createdAt: db.now(),
+    });
+    db.insertRaw("tasteLayers", {
+      ownerId,
+      projectId,
+      kind: "derived",
+      data: {},
+      provenance: [],
+      updatedAt: db.now(),
+    });
+    db.insertRaw("preferences", {
+      ownerId,
+      projectId,
+      dimension: "density",
+      rule: "compact",
+      value: 0.3,
+      scope: { level: "project", targetId: projectId },
+      evidence: { eventIds: ["e1"], count: 1 },
+      confidence: 0.9,
+      status: "accepted",
+      origin: "human-edit",
+      createdAt: db.now(),
+      updatedAt: db.now(),
+    });
+    db.insertRaw("tokenSets", {
+      ownerId,
+      projectId,
+      name: "default",
+      tokens: {},
+      updatedAt: db.now(),
+    });
+    db.insertRaw("boards", {
+      ownerId,
+      projectId,
+      name: "Main",
+      type: "all",
+      createdAt: db.now(),
+      updatedAt: db.now(),
+    });
+    db.insertRaw("references", {
+      ownerId,
+      projectId,
+      imageUrl: "https://example.com/ref.jpg",
+      source: "upload",
+      tags: [],
+      colors: [],
+      createdAt: db.now(),
+      updatedAt: db.now(),
+    });
+    db.insertRaw("shareLinks", {
+      ownerId,
+      projectId,
+      shareId: `share-${tag}`,
+      projectName: tag,
+      snapshot: [],
+      isActive: true,
+      createdAt: db.now(),
+      updatedAt: db.now(),
+    });
+    db.insertRaw("canvasPresence", {
+      projectId,
+      actor: "designer",
+      updatedAt: db.now(),
+      expiresAt: db.now() + 60_000,
+    });
+  };
+
+  seedAllProjectChildren(alice.userId, alice.projectId, "p1");
+  seedAllProjectChildren(alice.userId, aliceProject2Id, "p2");
+
+  // Assets: Project 1 has exclusive + shared; Project 2 has shared
+  db.insertRaw("assets", {
+    ownerId: alice.userId,
+    projectId: alice.projectId,
+    storageId: exclusiveStorageId,
+    url: "https://fake.convex/storage/exclusive-1",
+    hash: "h-excl",
+    mime: "image/png",
+    byteSize: 1024,
+    source: "upload",
+    createdAt: db.now(),
+  });
+  db.insertRaw("assets", {
+    ownerId: alice.userId,
+    projectId: alice.projectId,
+    storageId: sharedStorageId,
+    url: "https://fake.convex/storage/shared-1",
+    hash: "h-shared",
+    mime: "image/png",
+    byteSize: 2048,
+    source: "upload",
+    createdAt: db.now(),
+  });
+  db.insertRaw("assets", {
+    ownerId: alice.userId,
+    projectId: aliceProject2Id,
+    storageId: sharedStorageId,
+    url: "https://fake.convex/storage/shared-1",
+    hash: "h-shared",
+    mime: "image/png",
+    byteSize: 2048,
+    source: "upload",
+    createdAt: db.now(),
+  });
+
+  // Agent tokens & OAuth grants: one bound to Project 1, one bound to Project 2, one unscoped
+  const tokP1 = db.insertRaw("agentTokens", {
+    userId: alice.userId,
+    name: "P1 Token",
+    tokenHash: "th-p1",
+    prefix: "sos_live_p1",
+    projectId: alice.projectId,
+    createdAt: db.now(),
+  });
+  const tokP2 = db.insertRaw("agentTokens", {
+    userId: alice.userId,
+    name: "P2 Token",
+    tokenHash: "th-p2",
+    prefix: "sos_live_p2",
+    projectId: aliceProject2Id,
+    createdAt: db.now(),
+  });
+  const tokGlobal = db.insertRaw("agentTokens", {
+    userId: alice.userId,
+    name: "Global Token",
+    tokenHash: "th-global",
+    prefix: "sos_live_gl",
+    createdAt: db.now(),
+  });
+
+  const grantP1 = db.insertRaw("oauthGrants", {
+    userId: alice.userId,
+    clientId: "client-1",
+    clientName: "Cursor",
+    projectId: alice.projectId,
+    accessTokenHash: "ath-p1",
+    accessExpiresAt: db.now() + 3600_000,
+    refreshTokenHash: "rth-p1",
+    refreshExpiresAt: db.now() + 86400_000,
+    createdAt: db.now(),
+  });
+  const spentP1 = db.insertRaw("oauthSpentRefreshTokens", {
+    tokenHash: "spent-p1",
+    grantId: grantP1,
+    spentAt: db.now(),
+  });
+  const grantP2 = db.insertRaw("oauthGrants", {
+    userId: alice.userId,
+    clientId: "client-1",
+    clientName: "Cursor",
+    projectId: aliceProject2Id,
+    accessTokenHash: "ath-p2",
+    accessExpiresAt: db.now() + 3600_000,
+    refreshTokenHash: "rth-p2",
+    refreshExpiresAt: db.now() + 86400_000,
+    createdAt: db.now(),
+  });
+
+  // 1a. Unauthenticated and non-owner rejected
+  db.as(null);
+  assert.match(
+    await db.fails(projects.deleteProject, { projectId: alice.projectId }),
+    /UNAUTHENTICATED/,
+  );
+  db.as(bob.userId);
+  assert.match(
+    await db.fails(projects.deleteProject, { projectId: alice.projectId }),
+    /PROJECT_FORBIDDEN/,
+  );
+
+  // 1b. Owner deletes Project 1 -> cascades all 13 child tables, revokes P1 tokens/grants, preserves shared blob & P2
+  db.as(alice.userId);
+  const delRes = await db.run<{ deleted: boolean }>(projects.deleteProject, {
+    projectId: alice.projectId,
+  });
+  assert.deepEqual(delRes, { deleted: true });
+
+  // Deleting again is an idempotent no-op
+  const delAgain = await db.run<{ deleted: boolean }>(projects.deleteProject, {
+    projectId: alice.projectId,
+  });
+  assert.deepEqual(delAgain, { deleted: false });
+
+  // Project 1 row is completely removed (<= 120 child rows drained in-transaction)
+  assert.equal(db.table("projects").get(alice.projectId), undefined);
+
+  const childTables = [
+    "canvasDocuments",
+    "canvasSnapshots",
+    "projectDesignState",
+    "generationRuns",
+    "designBriefs",
+    "tasteLayers",
+    "preferences",
+    "tokenSets",
+    "boards",
+    "references",
+    "shareLinks",
+    "canvasPresence",
+    "assets",
+  ] as const;
+
+  for (const table of childTables) {
+    assert.equal(
+      db.rows(table).filter((r) => r.projectId === alice.projectId).length,
+      0,
+      `expected 0 rows for deleted project in ${table}`,
+    );
+    assert.equal(
+      db.rows(table).filter((r) => r.projectId === aliceProject2Id).length,
+      1,
+      `expected sibling project rows in ${table} to remain untouched`,
+    );
+  }
+
+  // Exclusive storage blob deleted; shared storage blob preserved because Project 2 still references it!
+  assert.equal(db.storage.has(exclusiveStorageId), false, "exclusive blob must be deleted");
+  assert.equal(db.storage.has(sharedStorageId), true, "shared blob must be preserved while Project 2 references it");
+
+  // Token & OAuth grant revocation scoped strictly to Project 1
+  assert.equal(typeof db.table("agentTokens").get(tokP1)?.revokedAt, "number");
+  assert.equal(db.table("agentTokens").get(tokP2)?.revokedAt, undefined);
+  assert.equal(db.table("agentTokens").get(tokGlobal)?.revokedAt, undefined);
+
+  assert.equal(typeof db.table("oauthGrants").get(grantP1)?.revokedAt, "number");
+  assert.equal(db.table("oauthSpentRefreshTokens").get(spentP1), undefined);
+  assert.equal(db.table("oauthGrants").get(grantP2)?.revokedAt, undefined);
+
+  // Audit log written
+  assert.ok(
+    db.rows("auditLogs").some(
+      (log) =>
+        log.actorId === alice.userId &&
+        log.action === "projects.delete" &&
+        log.targetId === alice.projectId,
+    ),
+    "expected projects.delete audit log entry",
+  );
+
+  // listMine & agent queries immediately reject/omit deleted project
+  const mineAfterP1 = await db.run<any[]>(projects.listMine, {});
+  assert.deepEqual(
+    mineAfterP1.map((p) => p._id),
+    [aliceProject2Id],
+  );
+  assert.match(
+    await db.fails(projects.loadCanvas, { projectId: alice.projectId }),
+    /PROJECT_NOT_FOUND/,
+  );
+  assert.match(
+    await db.fails(projects.loadCanvasForUserAgent, {
+      projectId: alice.projectId,
+      actingUserId: alice.userId,
+      serviceSecret: SECRET,
+    }),
+    /PROJECT_NOT_FOUND/,
+  );
+
+  // Deleting Project 2 afterward now deletes the shared storage blob!
+  await db.run(projects.deleteProject, { projectId: aliceProject2Id });
+  assert.equal(
+    db.storage.has(sharedStorageId),
+    false,
+    "shared blob must be deleted once last referencing asset row is removed",
+  );
+
+  // 1c. Multi-tick large-project (> 120 child rows) + same-slug recreation while async purge is pending
+  db.autoFlushScheduled = false;
+  const bigProjectId = await db.run<string>(projects.upsertBySlug, {
+    slug: "big-brand-system",
+    name: "Big Brand System",
+    color: "#4B57DB",
+  });
+  const bigDocId = db.insertRaw("canvasDocuments", {
+    ownerId: alice.userId,
+    projectId: bigProjectId,
+    schemaVersion: 4,
+    documentVersion: 1,
+    revision: 1,
+    state: "{}",
+    status: "active",
+    lastSavedAt: db.now(),
+    createdAt: db.now(),
+    updatedAt: db.now(),
+  });
+  for (let rev = 1; rev <= 150; rev += 1) {
+    db.insertRaw("canvasSnapshots", {
+      ownerId: alice.userId,
+      projectId: bigProjectId,
+      canvasDocumentId: bigDocId,
+      revision: rev,
+      state: "{}",
+      createdAt: db.now(),
+    });
+  }
+  for (let i = 0; i < 20; i += 1) {
+    db.insertRaw("references", {
+      ownerId: alice.userId,
+      projectId: bigProjectId,
+      imageUrl: `https://example.com/ref-${i}.jpg`,
+      source: "upload",
+      tags: [],
+      colors: [],
+      createdAt: db.now(),
+      updatedAt: db.now(),
+    });
+  }
+
+  // Trigger deleteProject without auto-flushing scheduled ticks
+  await db.run(projects.deleteProject, { projectId: bigProjectId });
+  assert.equal(
+    db.table("projects").get(bigProjectId)?.status,
+    "deleted",
+    "huge project is soft-deleted immediately in first transaction",
+  );
+  assert.equal(
+    db.scheduled.some((j) => j.name.endsWith("purgeDeletedProjectBatch")),
+    true,
+    "purgeDeletedProjectBatch scheduled for remaining >120 child rows",
+  );
+  assert.equal((await db.run<any[]>(projects.listMine, {})).length, 0);
+  assert.equal(await db.run(projects.getBySlug, { slug: "big-brand-system" }), null);
+
+  // Recreate a project with the EXACT same slug BEFORE async purge runs!
+  const recreatedProjectId = await db.run<string>(projects.upsertBySlug, {
+    slug: "big-brand-system",
+    name: "Big Brand System Reborn",
+    color: "#2563EB",
+  });
+  assert.notEqual(
+    recreatedProjectId,
+    bigProjectId,
+    "upsertBySlug creates a fresh project _id instead of colliding with soft-deleted row",
+  );
+  seedAllProjectChildren(alice.userId, recreatedProjectId, "reborn");
+
+  // Flush scheduled purge ticks and verify old project + all 171 children are purged while reborn is untouched!
+  await db.flushScheduled(0);
+  assert.equal(db.table("projects").get(bigProjectId), undefined, "old soft-deleted project row deleted after async purge");
+  assert.equal(
+    db.rows("canvasSnapshots").filter((r) => r.projectId === bigProjectId).length,
+    0,
+  );
+  assert.equal(
+    db.rows("references").filter((r) => r.projectId === bigProjectId).length,
+    0,
+  );
+  assert.equal(db.table("projects").get(recreatedProjectId)?.status, "active");
+  assert.equal(
+    db.rows("canvasDocuments").filter((r) => r.projectId === recreatedProjectId).length,
+    1,
+    "recreated project children untouched by old project's async purge",
+  );
+  assert.equal(
+    db.rows("references").filter((r) => r.projectId === recreatedProjectId).length,
+    1,
+  );
+  db.autoFlushScheduled = true;
+
+  // 1d. inspirationAdmin.viewerAccess non-throwing access check
+  db.as(null);
+  assert.deepEqual(await db.run(inspirationAdmin.viewerAccess, {}), {
+    signedIn: false,
+    isAdmin: false,
+  });
+  db.as(alice.userId);
+  assert.deepEqual(await db.run(inspirationAdmin.viewerAccess, {}), {
+    signedIn: true,
+    isAdmin: false,
+  });
+  db.insertRaw("roles", {
+    userId: alice.userId,
+    role: "admin",
+    source: "manual",
+    createdAt: db.now(),
+    updatedAt: db.now(),
+  });
+  assert.deepEqual(await db.run(inspirationAdmin.viewerAccess, {}), {
+    signedIn: true,
+    isAdmin: true,
+  });
+}
+
+async function proof2LocalProjectStoreAndSessionClear() {
+  const prevWindow = (globalThis as any).window;
+  const prevLocalStorage = (globalThis as any).localStorage;
+  const storage = new MemoryStorage();
+  const dispatchedEvents: string[] = [];
+
+  (globalThis as any).localStorage = storage;
+  (globalThis as any).window = {
+    localStorage: storage,
+    dispatchEvent: (ev: Event) => {
+      dispatchedEvents.push(ev.type);
+      return true;
+    },
+  };
+
+  try {
+    const store = await import("../lib/project-store");
+
+    store.saveProject({
+      id: "p1",
+      name: "Project One",
+      brief: "",
+      color: "#4B57DB",
+      createdAt: "2026-11-25T00:00:00.000Z",
+      convexProjectId: "projects:c1",
+    });
+    store.saveProject({
+      id: "p2",
+      name: "Project Two",
+      brief: "",
+      color: "#0D9488",
+      createdAt: "2026-11-25T00:00:00.000Z",
+      convexProjectId: "projects:c2",
+    });
+
+    storage.setItem("studio-os:canvas-v3:p1", '{"items":[1]}');
+    storage.setItem("studio-os:canvas-v3-sync:p1", '{"revision":3}');
+    storage.setItem("studio-os:canvas-conflict-backup:p1", '{"conflicts":[]}');
+    storage.setItem("studio-os:references:p1", "[]");
+    storage.setItem("studio-os:project-state:p1", '{"notes":"hi"}');
+    storage.setItem("studio-os:canvas-v3:p2", '{"items":[2]}');
+    storage.setItem("studio-os:profile", '{"name":"Ada"}');
+    storage.setItem("studio-os-tasks", JSON.stringify([
+      { id: "t1", text: "Task 1", projectId: "p1", createdAt: "", completed: false },
+      { id: "t2", text: "Task 2", projectId: "p2", createdAt: "", completed: false },
+    ]));
+    storage.setItem("studio-os:editor-theme-preference", "dark");
+    storage.setItem("unrelated-key", "keep-me");
+
+    store.deleteProject("p1");
+
+    assert.equal(storage.getItem("studio-os:canvas-v3:p1"), null);
+    assert.equal(storage.getItem("studio-os:canvas-v3-sync:p1"), null);
+    assert.equal(storage.getItem("studio-os:canvas-conflict-backup:p1"), null);
+    assert.equal(storage.getItem("studio-os:references:p1"), null);
+    assert.equal(storage.getItem("studio-os:project-state:p1"), null);
+    assert.equal(storage.getItem("studio-os:canvas-v3:p2"), '{"items":[2]}');
+    assert.deepEqual(
+      store.getProjects().map((p) => p.id),
+      ["p2"],
+    );
+    assert.deepEqual(
+      store.getAllTasks().map((t) => t.id),
+      ["t2"],
+    );
+
+    dispatchedEvents.length = 0;
+    store.clearUserSessionStorage();
+
+    assert.equal(storage.getItem("studio-os:projects"), null);
+    assert.equal(storage.getItem("studio-os:profile"), null);
+    assert.equal(storage.getItem("studio-os:canvas-v3:p2"), null);
+    assert.equal(storage.getItem("studio-os-tasks"), null);
+    assert.equal(
+      storage.getItem("studio-os:editor-theme-preference"),
+      "dark",
+      "clearUserSessionStorage must preserve studio-os:editor-theme-preference",
+    );
+    assert.equal(storage.getItem("unrelated-key"), "keep-me");
+    assert.ok(dispatchedEvents.includes(store.PROJECTS_UPDATED_EVENT));
+    assert.ok(dispatchedEvents.includes("studio-os:profile-updated"));
+  } finally {
+    if (prevWindow === undefined) delete (globalThis as any).window;
+    else (globalThis as any).window = prevWindow;
+    if (prevLocalStorage === undefined) delete (globalThis as any).localStorage;
+    else (globalThis as any).localStorage = prevLocalStorage;
+  }
+}
+
+async function proof3MergeProjectsAndProfileFallbacks() {
+  const { mergeStudioProjects, resolveStudioProjectTitle } = await import("../lib/studio-projects");
+  const { readStoredProfile, resolveDisplayProfile } = await import("../lib/profile-store");
+
+  const local = [
+    {
+      id: "stale-deleted",
+      name: "Deleted Remotely",
+      brief: "",
+      color: "#DC2626",
+      createdAt: "2026-03-01T00:00:00.000Z",
+      convexProjectId: "projects:deleted123",
+    },
+    {
+      id: "kept-project",
+      name: "Kept Local",
+      brief: "",
+      color: "#4B57DB",
+      createdAt: "2026-02-01T00:00:00.000Z",
+      convexProjectId: "projects:kept456",
+    },
+  ];
+  const remote = [
+    {
+      _id: "projects:kept456",
+      name: "Kept Remote",
+      slug: "kept-project",
+      color: "#4B57DB",
+      createdAt: Date.parse("2026-02-01T00:00:00.000Z"),
+    },
+  ];
+
+  // While remote is undefined (initial Convex query in flight), optimistic local convexProjectId items are preserved
+  const optimistic = mergeStudioProjects(local, undefined, true);
+  assert.equal(optimistic.length, 2);
+
+  // Once remote resolves, local convexProjectId items absent from remote are dropped (not resurrected!)
+  const reconciled = mergeStudioProjects(local, remote, true);
+  assert.equal(reconciled.length, 1);
+  assert.equal(reconciled[0]?.convexProjectId, "projects:kept456");
+  assert.equal(reconciled[0]?.name, "Kept Remote");
+
+  // Second-device & agent-link title fallback
+  assert.equal(resolveStudioProjectTitle("starter-canvas", null, reconciled), "Studio OS Demo");
+  assert.equal(resolveStudioProjectTitle("projects:kept456", null, reconciled), "Kept Remote");
+  assert.equal(resolveStudioProjectTitle("kept-project", null, reconciled), "Kept Remote");
+  assert.equal(resolveStudioProjectTitle("unknown-id", null, reconciled), "Untitled");
+
+  // Profile resolution order: stored -> user.name -> email prefix -> "Designer" ("D")
+  assert.deepEqual(readStoredProfile(), { name: "" });
+  assert.deepEqual(
+    resolveDisplayProfile("  Maya Lin  ", { name: "Other Name", email: "other@studio.co" }),
+    { name: "Maya Lin", initials: "ML" },
+  );
+  assert.deepEqual(
+    resolveDisplayProfile("", { name: "Dieter Rams", email: "dieter@braun.de" }),
+    { name: "Dieter Rams", initials: "DR" },
+  );
+  assert.deepEqual(
+    resolveDisplayProfile("   ", { name: "  ", email: "charles.eames@office.com" }),
+    { name: "charles.eames", initials: "CE" },
+  );
+  assert.deepEqual(resolveDisplayProfile("", { name: null, email: null }), {
+    name: "Designer",
+    initials: "D",
+  });
+  assert.deepEqual(resolveDisplayProfile("", undefined), {
+    name: "Designer",
+    initials: "D",
+  });
+}
+
+async function proof4PermanentSaveErrorGuard() {
+  const { isPermanentCanvasSaveError } = await import("../lib/canvas/canvas-context");
+
+  for (const permanentMsg of [
+    "PROJECT_FORBIDDEN",
+    "[CONVEX M(projects:saveCanvas)] Uncaught Error: PROJECT_FORBIDDEN at handler",
+    "Uncaught Error: FORBIDDEN",
+    "Uncaught Error: PROJECT_NOT_FOUND",
+    "Uncaught Error: UNAUTHENTICATED",
+    "UNAUTHORIZED",
+  ]) {
+    assert.equal(
+      isPermanentCanvasSaveError(permanentMsg),
+      true,
+      `expected permanent save error for: ${permanentMsg}`,
+    );
+  }
+
+  for (const transientMsg of [
+    "Failed to fetch",
+    "NetworkError when attempting to fetch resource.",
+    "CANVAS_REVISION_CONFLICT",
+    "ETIMEDOUT",
+    "Server Error: 503 Service Unavailable",
+  ]) {
+    assert.equal(
+      isPermanentCanvasSaveError(transientMsg),
+      false,
+      `expected transient save error for: ${transientMsg}`,
+    );
+  }
+}
+
+function proof5SourceRouteAndDeadCodeHygiene() {
+  // 5a. Zero Acme Rebrand / picsum.photos anywhere in app/(dashboard)/projects/
+  const projectFiles = collectFilesRecursive(join(root, "app/(dashboard)/projects"));
+  for (const file of projectFiles) {
+    const content = readFileSync(file, "utf8");
+    assert.doesNotMatch(content, /Acme Rebrand/, `unexpected Acme Rebrand in ${file}`);
+    assert.doesNotMatch(content, /picsum\.photos/, `unexpected picsum.photos in ${file}`);
+  }
+  const projectsClient = readSource("app/(dashboard)/projects/projects-client.tsx");
+  assert.match(projectsClient, /useStudioProjects/);
+  assert.match(projectsClient, /api\.projects\.deleteProject/);
+
+  // 5b. Zero "Nick" / "NG" defaults across profile-store, home-client, sidebar, settings
+  for (const rel of [
+    "lib/profile-store.ts",
+    "app/(dashboard)/home/home-client.tsx",
+    "components/navigation/sidebar.tsx",
+    "app/(dashboard)/settings/page.tsx",
+  ]) {
+    const src = readSource(rel);
+    assert.doesNotMatch(src, /["']Nick["']/, `unexpected hardcoded "Nick" in ${rel}`);
+    assert.doesNotMatch(src, /["']NG["']/, `unexpected hardcoded "NG" in ${rel}`);
+  }
+
+  // 5c. CanvasProvider remount key={projectId}, /onboarding redirect, Settings Lummi removal, Sign-out clear
+  const canvasClient = readSource("app/canvas-v1/canvas-client.tsx");
+  assert.match(canvasClient, /<CanvasProvider\s+key=\{projectId\}\s+projectId=\{projectId\}>/);
+
+  const onboardingPage = readSource("app/onboarding/page.tsx");
+  assert.match(
+    onboardingPage,
+    /redirect\(["']\/auth\/login\?next=%2Fcanvas%3Fproject%3Dstarter-canvas["']\)/,
+  );
+  assert.equal(existsSync(join(root, "app/onboarding/onboarding-client.tsx")), false);
+
+  const settingsPage = readSource("app/(dashboard)/settings/page.tsx");
+  assert.doesNotMatch(settingsPage, /lummi-key/i);
+  assert.doesNotMatch(settingsPage, /Lummi API/);
+  assert.doesNotMatch(settingsPage, /#E5E5E0/);
+
+  const accountAuth = readSource("app/(dashboard)/settings/SettingsAccountAuth.tsx");
+  assert.match(accountAuth, /clearUserSessionStorage\(\)/);
+
+  // 5d. Home search & real quick actions, Modal palette & radii, Admin viewerAccess, Share/Privacy/Marketing nav
+  const homeClient = readSource("app/(dashboard)/home/home-client.tsx");
+  assert.doesNotMatch(homeClient, /Generate Brief/);
+  assert.doesNotMatch(homeClient, /Type Explorer/);
+  assert.match(homeClient, /\/canvas\?project=/);
+  assert.match(homeClient, /\/component-gallery/);
+
+  const modalSrc = readSource("components/new-project-modal.tsx");
+  assert.match(modalSrc, /ACCENT_COLORS\s*=\s*\[\s*["']#4B57DB["']/);
+  assert.doesNotMatch(modalSrc, /#FF0080/i);
+  assert.doesNotMatch(modalSrc, /\brounded-lg\b/);
+  assert.match(modalSrc, /\/canvas\?project=/);
+
+  const adminPage = readSource("app/(dashboard)/admin/inspiration/page.tsx");
+  assert.match(adminPage, /api\.inspirationAdmin\.viewerAccess/);
+  assert.match(adminPage, /Admin access required/);
+
+  const sharePage = readSource("app/share/[id]/page.tsx");
+  assert.doesNotMatch(sharePage, /studioos\.app/);
+  assert.match(sharePage, /https:\/\/studio-os\.io/);
+  assert.doesNotMatch(sharePage, /\brounded-lg\b/);
+
+  const privacyPage = readSource("app/(marketing)/privacy/page.tsx");
+  assert.doesNotMatch(privacyPage, /studio-os\.app/);
+  assert.match(privacyPage, /privacy@studio-os\.io/);
+  assert.match(privacyPage, /AI inference via Anthropic, Google, and OpenAI/);
+  assert.doesNotMatch(privacyPage, /\brounded-lg\b/);
+
+  const cursorSite = readSource("components/marketing-cursor/cursor-site.tsx");
+  assert.match(cursorSite, /href="\/auth\/login"/);
+  assert.match(cursorSite, /Sign in/);
+
+  // 5e. 12 prototype/test route dirs + marketing-gemini-v3 + 4 X-21 files absent & unused deps uninstalled
+  const deletedPaths = [
+    "app/gemini-main",
+    "app/gemini-v2",
+    "app/gemini-v3",
+    "app/gemini-v4",
+    "app/test-cards",
+    "app/test-forms",
+    "app/test-interactions",
+    "app/test-loading",
+    "app/test-mockup",
+    "app/test-typography",
+    "app/v5",
+    "app/(dashboard)/canvas-home",
+    "components/marketing-gemini-v3",
+    "app/canvas-v1/components/PromptPanel.tsx",
+    "app/canvas-v1/components/FloatingPromptPanel.tsx",
+    "app/canvas-v1/components/NodeFormatToolbar.tsx",
+    "app/(dashboard)/projects/project-room.tsx",
+  ];
+  for (const rel of deletedPaths) {
+    assert.equal(existsSync(join(root, rel)), false, `expected deleted path to be absent: ${rel}`);
+  }
+
+  const pkg = JSON.parse(readSource("package.json")) as {
+    dependencies?: Record<string, string>;
+    devDependencies?: Record<string, string>;
+  };
+  for (const removedDep of [
+    "@google/genai",
+    "react-dropzone",
+    "react-syntax-highlighter",
+    "@types/react-syntax-highlighter",
+    "agentation",
+  ]) {
+    assert.equal(pkg.dependencies?.[removedDep], undefined, `${removedDep} must not be in dependencies`);
+    assert.equal(pkg.devDependencies?.[removedDep], undefined, `${removedDep} must not be in devDependencies`);
+  }
+}
+
+async function main() {
+  await proof1ConvexCascadeDeleteAndViewerAccess();
+  console.log("  ok 1. Convex deleteProject + purgeDeletedProjectBatch cascade, shared _storage preservation, >120-row multi-tick + same-slug recreation, & viewerAccess");
+
+  await proof2LocalProjectStoreAndSessionClear();
+  console.log("  ok 2. project-store deleteProject (canvas-v3 keys) & clearUserSessionStorage (preserving editor-theme-preference)");
+
+  await proof3MergeProjectsAndProfileFallbacks();
+  console.log("  ok 3. mergeStudioProjects deleted-project reconciliation, second-device titles, & resolveDisplayProfile fallbacks");
+
+  await proof4PermanentSaveErrorGuard();
+  console.log("  ok 4. isPermanentCanvasSaveError permanent vs transient classification");
+
+  proof5SourceRouteAndDeadCodeHygiene();
+  console.log("  ok 5. Source, route, dead-code (12 prototype routes + X-21), & unused dependency hygiene");
+
+  console.log("\nproof:shell-b3 passed (5/5)");
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

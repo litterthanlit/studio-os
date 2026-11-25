@@ -21,7 +21,7 @@ import {
 import type { SiteType } from "./templates";
 
 export const STARTER_CANVAS_PROJECT_ID = "starter-canvas";
-export const STARTER_CANVAS_LAYOUT_VERSION = 8;
+export const STARTER_CANVAS_LAYOUT_VERSION = 9;
 
 const STARTER_LAYOUT_LS_KEY = "studio-os:starter-canvas-layout-version";
 
@@ -541,9 +541,9 @@ function createTasteSignalsFrame(): FrameItem {
   };
 }
 
-function swatchCard(id: string, color: string): DesignNode {
+function swatchCard(id: string, color: string, height = 70): DesignNode {
   return frameNode(id, "Signal", {
-    height: 70,
+    height,
     background: color,
     borderColor: C.border,
     borderWidth: 1,
@@ -559,12 +559,12 @@ function createTypeSystemFrame(): FrameItem {
     x: 820,
     y: 400,
     width: 280,
-    height: 190,
+    height: 212,
     zIndex: 14,
     locked: false,
     style: {
       width: 280,
-      height: 190,
+      height: 212,
       display: "flex",
       flexDirection: "column",
       gap: 16,
@@ -595,8 +595,8 @@ function createTypeSystemFrame(): FrameItem {
         }),
         textNode("starter-type-sans", "Aa\nNeutral Sans", {
           fontFamily: FONT.sans,
-          fontSize: 28,
-          lineHeight: 1.25,
+          fontSize: 18,
+          lineHeight: 1.2,
           foreground: C.primary,
         }),
       ]),
@@ -605,12 +605,14 @@ function createTypeSystemFrame(): FrameItem {
         gridTemplate: "1fr 1fr 1fr 1fr 1fr",
         gap: 0,
         height: 22,
+        overflow: "hidden",
+        borderRadius: 2,
       }, [
-        swatchCard("starter-type-swatch-1", "#111111"),
-        swatchCard("starter-type-swatch-2", "#2A2A2A"),
-        swatchCard("starter-type-swatch-3", "#E7E3DD"),
-        swatchCard("starter-type-swatch-4", C.accent),
-        swatchCard("starter-type-swatch-5", "#FF7043"),
+        swatchCard("starter-type-swatch-1", "#111111", 22),
+        swatchCard("starter-type-swatch-2", "#2A2A2A", 22),
+        swatchCard("starter-type-swatch-3", "#E7E3DD", 22),
+        swatchCard("starter-type-swatch-4", C.accent, 22),
+        swatchCard("starter-type-swatch-5", "#FF7043", 22),
       ]),
     ],
   };
@@ -624,12 +626,12 @@ function createLayoutTokensFrame(): FrameItem {
     x: 1150,
     y: 400,
     width: 300,
-    height: 190,
+    height: 212,
     zIndex: 15,
     locked: false,
     style: {
       width: 300,
-      height: 190,
+      height: 212,
       display: "grid",
       gridTemplate: "0.7fr 1.3fr",
       gap: 18,
@@ -1354,21 +1356,21 @@ function createMobileProofFrame(): FrameItem {
   return {
     id: "starter-frame-mobile-proof",
     kind: "frame",
-    name: "Mobile Proof - 375px",
+    name: "Mobile Proof - 390px",
     x: 2920,
     y: 660,
-    width: 375,
+    width: 390,
     height: 1040,
     zIndex: 21,
     locked: false,
     style: {
       ...mobileTree.style,
-      width: 375,
+      width: 390,
       height: 1040,
       overflow: "hidden",
       borderColor: C.border,
       borderWidth: 1,
-      borderRadius: 8,
+      borderRadius: 6,
       background: C.surface,
     },
     children: mobileTree.children ?? [],
@@ -1650,7 +1652,7 @@ export function createStarterCanvasProject(): {
     ...createNotes(),
     ...createArrows(),
   ];
-  canvasState.viewport = { pan: { x: 148, y: 76 }, zoom: 0.48 };
+  canvasState.viewport = { pan: { x: 256, y: 72 }, zoom: 0.44 };
   canvasState.activeBreakpoint = "desktop";
   canvasState.selection = {
     selectedItemIds: [DESKTOP_ARTBOARD_ID],

@@ -1,6 +1,6 @@
 import type { DesignNode, DesignNodeContent, DesignNodeStyle } from "@/lib/canvas/design-node";
 import { findDesignNodeById } from "@/lib/canvas/design-node";
-import { isDesignNodeTree } from "@/lib/canvas/compose";
+import { BREAKPOINT_WIDTHS, isDesignNodeTree } from "@/lib/canvas/compose";
 import {
   sanitizeTreeStyles,
   sanitizeUserStyle,
@@ -105,11 +105,6 @@ export type CanvasAgentOperation =
 function uid(prefix: string): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
-
-const BREAKPOINT_WIDTHS: Record<Breakpoint, number> = {
-  desktop: 1440,
-  mobile: 375,
-};
 
 function itemName(item: CanvasItem): string | null {
   if (item.kind === "artboard" || item.kind === "frame" || item.kind === "text" || item.kind === "code") {

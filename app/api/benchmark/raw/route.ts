@@ -3,6 +3,7 @@ import { cacheablePromptParts, callModel, imageUrlBlock, modelFor, tracedComplet
 import { extractHtmlDocument } from "@/lib/benchmark/raw-html";
 import { parseRawDesignNodeAnswer, parseRawMode, rawDesignNodePrompt } from "@/lib/benchmark/raw-designnode";
 import { guardBenchmarkRoute } from "@/lib/benchmark/route-gate";
+import { BREAKPOINT_WIDTHS } from "@/lib/canvas/compose";
 import { resolveDesignMediaUrls } from "@/lib/canvas/design-media-resolver";
 import { validateAndNormalizeDesignTree } from "@/lib/canvas/design-tree-validator";
 import { keepAliveJson } from "@/lib/http/keep-alive-json";
@@ -34,7 +35,7 @@ export async function POST(req: NextRequest) {
   const prompt = String(guarded.body.prompt ?? "").trim().slice(0, 2000);
   if (!prompt) return NextResponse.json({ error: "prompt is required" }, { status: 400 });
   const references = (guarded.body.references ?? []).filter((url) => typeof url === "string").slice(0, 6);
-  const width = guarded.body.breakpoint === "mobile" ? 375 : 1440;
+  const width = guarded.body.breakpoint === "mobile" ? BREAKPOINT_WIDTHS.mobile : BREAKPOINT_WIDTHS.desktop;
   const mode = parseRawMode(guarded.body.mode);
   if (!mode) return NextResponse.json({ error: 'mode must be "html" or "designnode"' }, { status: 400 });
 

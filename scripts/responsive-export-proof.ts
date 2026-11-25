@@ -455,10 +455,10 @@ function runPartA(design: DesignNode) {
   assert.equal(h9.match(/<\/style>/g)?.length ?? 0, 1, "case 9: exactly one </style>");
   assert.equal(h9.includes("<script>"), false, "case 9: no <script>");
 
-  // 10. One block starting with @media (max-width: 375px) { before first element
+  // 10. One block starting with @media (max-width: 767px) { before first element
   const hDesign = html(design);
   assert.equal(hDesign.match(/<style>/g)?.length ?? 0, 1, "case 10: single <style> block");
-  assert.ok(hDesign.startsWith("<style>\n  @media (max-width: 375px) {"), "case 10: starts with @media (max-width: 375px) {");
+  assert.ok(hDesign.startsWith("<style>\n  @media (max-width: 767px) {"), "case 10: starts with @media (max-width: 767px) {");
   assert.ok(hDesign.indexOf("</style>") < hDesign.indexOf("<section"), "case 10: style block precedes first element");
 
   // 11. Mobile artboard resolved tree writes no rules
@@ -550,27 +550,29 @@ async function runPartB(design: DesignNode): Promise<boolean> {
 
   const fontFamilies = ["Inter", "Geist"];
 
-  // 13. At 375 px the export is the mobile design
-  const mobileExported = await renderDocument({
-    html: buildRenderDocument(design),
-    fontFamilies,
-    viewport: { width: 375, height: 800 },
-  });
-  const mobileCanvas = await renderDocument({
-    html: buildRenderDocument(strip(resolveBreakpointTree(design, "mobile"))),
-    fontFamilies,
-    viewport: { width: 375, height: 800 },
-  });
-  assert.deepEqual(
-    Object.keys(mobileExported.nodes).sort(),
-    Object.keys(mobileCanvas.nodes).sort(),
-    "case 13: same node ids at 375px",
-  );
-  for (const id of Object.keys(mobileCanvas.nodes)) {
-    assert.deepEqual(mobileExported.nodes[id], mobileCanvas.nodes[id], `case 13 (375px): node ${id} matches mobile design`);
+  // 13. At 375 px, 390 px, and 430 px the export is the mobile design
+  for (const mobileWidth of [375, 390, 430]) {
+    const mobileExported = await renderDocument({
+      html: buildRenderDocument(design),
+      fontFamilies,
+      viewport: { width: mobileWidth, height: 800 },
+    });
+    const mobileCanvas = await renderDocument({
+      html: buildRenderDocument(strip(resolveBreakpointTree(design, "mobile"))),
+      fontFamilies,
+      viewport: { width: mobileWidth, height: 800 },
+    });
+    assert.deepEqual(
+      Object.keys(mobileExported.nodes).sort(),
+      Object.keys(mobileCanvas.nodes).sort(),
+      `case 13: same node ids at ${mobileWidth}px`,
+    );
+    for (const id of Object.keys(mobileCanvas.nodes)) {
+      assert.deepEqual(mobileExported.nodes[id], mobileCanvas.nodes[id], `case 13 (${mobileWidth}px): node ${id} matches mobile design`);
+    }
+    const mobileDiff = await diffShare(mobileExported.png, mobileCanvas.png);
+    assert.equal(mobileDiff.share, 0, `case 13 (${mobileWidth}px): expected 0 differing pixels, got ${mobileDiff.share} (${mobileDiff.sizeA} vs ${mobileDiff.sizeB})`);
   }
-  const mobileDiff = await diffShare(mobileExported.png, mobileCanvas.png);
-  assert.equal(mobileDiff.share, 0, `case 13 (375px): expected 0 differing pixels, got ${mobileDiff.share} (${mobileDiff.sizeA} vs ${mobileDiff.sizeB})`);
 
   // 14. At 1440 px it is the desktop design
   const desktopExported = await renderDocument({
@@ -594,7 +596,7 @@ async function runPartB(design: DesignNode): Promise<boolean> {
   const desktopDiff = await diffShare(desktopExported.png, desktopCanvas.png);
   assert.equal(desktopDiff.share, 0, `case 14 (1440px): expected 0 differing pixels, got ${desktopDiff.share} (${desktopDiff.sizeA} vs ${desktopDiff.sizeB})`);
 
-  console.log("[proof:responsive-export] Part B (375px mobile & 1440px desktop pixel-identical in Chromium) OK");
+  console.log("[proof:responsive-export] Part B (375px/390px/430px mobile & 1440px desktop pixel-identical in Chromium) OK");
   return true;
 }
 

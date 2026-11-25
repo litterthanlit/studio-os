@@ -6,6 +6,7 @@
 
 import { createHash } from "node:crypto";
 import type { Id } from "@/convex/_generated/dataModel";
+import { BREAKPOINT_WIDTHS } from "@/lib/canvas/compose";
 import type { FidelityMode } from "@/lib/canvas/directive-compiler";
 import type { DesignSystemTokens } from "@/lib/canvas/generate-system";
 import { createDesignMemoryClient } from "@/lib/design-memory/client";
@@ -172,7 +173,10 @@ async function extractBriefDirectives(
   }
 
   try {
-    const targetWidth = snapshot.brief.outputType === "mobile-app-ui" ? 375 : 1440;
+    const targetWidth =
+      snapshot.brief.outputType === "mobile-app-ui"
+        ? BREAKPOINT_WIDTHS.mobile
+        : BREAKPOINT_WIDTHS.desktop;
     return briefToDirectives(snapshot.brief, perceptions, { targetWidth });
   } catch {
     return [];

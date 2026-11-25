@@ -15,6 +15,22 @@ export const runtime = "nodejs";
 const SUPPORTED_GRANT_TYPES = new Set(["authorization_code", "refresh_token"]);
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 const ANTHROPIC_HOSTS = new Set(["claude.ai", "anthropic.com"]);
+const MAX_CLIENT_NAME_LENGTH = 80;
+
+function normalizeClientName(raw: string | undefined): {
+  preSlice: string;
+  sanitized: string | undefined;
+} {
+  const preSlice = (raw ?? "")
+    .replace(/[\p{Cf}\u00AD]+/gu, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  const sliced = preSlice.slice(0, MAX_CLIENT_NAME_LENGTH).trim();
+  return {
+    preSlice,
+    sanitized: sliced || undefined,
+  };
+}
 
 function isLoopbackUri(uri: string): boolean {
   try {
@@ -38,7 +54,10 @@ function isAnthropicHttpsUri(uri: string): boolean {
 }
 
 function isSpoofedClientBrand(clientName: string | undefined, redirectUris: readonly string[]): boolean {
-  const normalized = (clientName ?? "").trim().replace(/\s+/g, " ");
+  const normalized = (clientName ?? "")
+    .replace(/[\p{Cf}\u00AD]+/gu, "")
+    .trim()
+    .replace(/\s+/g, " ");
   if (!normalized) return false;
 
   if (/\bantigravity\b/i.test(normalized)) {
@@ -92,7 +111,13 @@ export async function POST(req: NextRequest) {
   if (metadata.redirect_uris.length === 0 || !metadata.redirect_uris.every(isAllowedRedirectUri)) {
     return oauthError(400, "invalid_redirect_uri", "Redirect URIs must be https, or http on localhost, 127.0.0.1 or [::1]");
   }
-  if (isSpoofedClientBrand(metadata.client_name, metadata.redirect_uris)) {
+  const { preSlice: preSliceClientName, sanitized: sanitizedClientName } = normalizeClientName(
+    metadata.client_name,
+  );
+  if (
+    isSpoofedClientBrand(preSliceClientName, metadata.redirect_uris) ||
+    isSpoofedClientBrand(sanitizedClientName, metadata.redirect_uris)
+  ) {
     return oauthError(
       400,
       "invalid_client_metadata",
@@ -107,7 +132,7 @@ export async function POST(req: NextRequest) {
   let registered: { clientId: string; clientName: string; redirectUris: string[]; createdAt: number };
   try {
     registered = await client.mutation(api.oauth.registerClient, {
-      clientName: metadata.client_name,
+      clientName: sanitizedClientName,
       redirectUris: metadata.redirect_uris,
       serviceSecret,
     });

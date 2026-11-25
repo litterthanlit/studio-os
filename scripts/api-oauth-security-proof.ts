@@ -645,12 +645,15 @@ async function proof5OAuthScopeContentTypeAndDcrBrandSpoofing() {
   assert.equal(badTokenScope.status, 400);
   assert.equal((await badTokenScope.json()).error, "invalid_scope");
 
-  // DCR brand-spoofing rejection (exact per-brand non-loopback targets).
+  // DCR brand-spoofing rejection (exact per-brand non-loopback targets, invisible format chars, and 80-char truncation).
   for (const spoofed of [
     { client_name: "Google Antigravity", redirect_uris: ["https://evil.example/cb"] },
     { client_name: "Google Antigravity", redirect_uris: ["https://claude.ai/cb"] },
     { client_name: "Antigravity", redirect_uris: ["https://antigravity.google/other-path"] },
     { client_name: "Claude Code", redirect_uris: ["https://evil.example/cb"] },
+    { client_name: "Cla\u200Bude Code", redirect_uris: ["https://evil.example/cb"] },
+    { client_name: "Cur\u00ADsor", redirect_uris: ["https://evil.example/cb"] },
+    { client_name: `${"A".repeat(73)} ClaudeX`, redirect_uris: ["https://evil.example/cb"] },
     { client_name: "Claude", redirect_uris: [ANTIGRAVITY_OAUTH_REDIRECT_URI] },
     { client_name: "Cursor", redirect_uris: ["https://evil.example/cb"] },
     { client_name: "Cursor", redirect_uris: ["https://claude.ai/cb"] },

@@ -2,9 +2,74 @@
 // HTML export / server renderer (design-node-to-html), so what the designer sees is what the
 // checks, the judge and the published page see.
 import type { CSSProperties } from "react";
-import type { DesignNode } from "./design-node";
+import type { DesignNode, DesignNodeStyle } from "./design-node";
 
 const DEFAULT_TEXT_LINE_HEIGHT = 1.4;
+
+export const DEFAULT_COVER_SCRIM_BACKGROUND =
+  "linear-gradient(to bottom, rgba(0,0,0,0.1) 0%, rgba(0,0,0,0.45) 100%)";
+
+const NAMED_SCRIM_RGB: Record<string, [number, number, number]> = {
+  black: [0, 0, 0],
+  white: [255, 255, 255],
+};
+
+function parseScrimRgb(color: string | undefined): [number, number, number] | null {
+  if (!color) return [0, 0, 0];
+  const trimmed = color.trim();
+  if (!trimmed) return [0, 0, 0];
+  const lower = trimmed.toLowerCase();
+  if (lower in NAMED_SCRIM_RGB) return NAMED_SCRIM_RGB[lower]!;
+  if (trimmed.startsWith("#")) {
+    let hex = trimmed.slice(1);
+    if (hex.length === 3 || hex.length === 4) {
+      hex = hex[0]! + hex[0]! + hex[1]! + hex[1]! + hex[2]! + hex[2]!;
+    } else if (hex.length === 8) {
+      hex = hex.slice(0, 6);
+    }
+    if (/^[0-9a-fA-F]{6}$/.test(hex)) {
+      return [
+        parseInt(hex.slice(0, 2), 16),
+        parseInt(hex.slice(2, 4), 16),
+        parseInt(hex.slice(4, 6), 16),
+      ];
+    }
+  }
+  const rgbMatch = /^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})/i.exec(trimmed);
+  if (rgbMatch) {
+    return [
+      Math.min(255, Number(rgbMatch[1])),
+      Math.min(255, Number(rgbMatch[2])),
+      Math.min(255, Number(rgbMatch[3])),
+    ];
+  }
+  return null;
+}
+
+/**
+ * Resolve cover scrim CSS background from `scrimColor` (default `#000000`) and
+ * `scrimOpacity` (`0-100`, default `40`). When neither is configured, returns
+ * the canonical editorial top-to-bottom gradient.
+ */
+export function resolveCoverScrimBackground(
+  style: Pick<DesignNodeStyle, "scrimColor" | "scrimOpacity"> | undefined,
+): string {
+  if (!style || (style.scrimColor === undefined && style.scrimOpacity === undefined)) {
+    return DEFAULT_COVER_SCRIM_BACKGROUND;
+  }
+  const opacityPct =
+    typeof style.scrimOpacity === "number" && Number.isFinite(style.scrimOpacity)
+      ? Math.min(100, Math.max(0, style.scrimOpacity))
+      : 40;
+  const bottomAlpha = Number((opacityPct / 100).toFixed(3));
+  const topAlpha = Number(((opacityPct / 100) * 0.25).toFixed(3));
+  const rgb = parseScrimRgb(style.scrimColor);
+  if (rgb) {
+    const [r, g, b] = rgb;
+    return `linear-gradient(to bottom, rgba(${r},${g},${b},${topAlpha}) 0%, rgba(${r},${g},${b},${bottomAlpha}) 100%)`;
+  }
+  return style.scrimColor!.trim();
+}
 
 /** The text block of a text node: at least one line tall, wraps like the canvas editor. */
 export function textBlockStyle(node: DesignNode): CSSProperties {

@@ -10,7 +10,7 @@ import {
   modelFor,
   type ModelRoute,
 } from "@/lib/ai/model-router";
-import { BREAKPOINT_WIDTHS, type Breakpoint } from "@/lib/canvas/compose";
+import { BREAKPOINT_WIDTHS, MOBILE_MEDIA_MAX_WIDTH, type Breakpoint } from "@/lib/canvas/compose";
 import { resolveTree as resolveComponentTree } from "@/lib/canvas/component-resolver";
 import type { ComponentMaster, DesignNode } from "@/lib/canvas/design-node";
 import type { DesignSystemTokens } from "@/lib/canvas/generate-system";
@@ -101,7 +101,7 @@ const FALLBACK_GOOGLE_JUDGE = "google/gemini-2.5-pro";
 const DEFAULT_JUDGE_TIMEOUT_MS = 45_000;
 export const MIN_CRITIQUE_WIDTH = 320;
 export const MAX_CRITIQUE_WIDTH = 2560;
-const MOBILE_VIEWPORT_MAX = 480;
+export const MOBILE_VIEWPORT_MAX = MOBILE_MEDIA_MAX_WIDTH;
 const KNOWN_MODEL_FAMILIES = new Set([
   "anthropic", "openai", "google", "deepseek", "meta-llama", "mistralai", "qwen", "x-ai",
 ]);
@@ -180,7 +180,11 @@ export function resolveCritiqueViewport(
   const artboard = item.kind === "artboard" ? item : null;
   const breakpoint = artboardBreakpoint(artboard, requestedBreakpoint);
   const fallbackWidth = artboard
-    ? BREAKPOINT_WIDTHS[breakpoint]
+    ? artboard.breakpoint === breakpoint &&
+      artboard.width > 0 &&
+      (breakpoint === "desktop" || artboard.width !== BREAKPOINT_WIDTHS.desktop)
+      ? Math.round(artboard.width)
+      : BREAKPOINT_WIDTHS[breakpoint]
     : Math.max(MIN_CRITIQUE_WIDTH, Math.min(MAX_CRITIQUE_WIDTH, Math.round(item.width || BREAKPOINT_WIDTHS.desktop)));
   return { width: width ?? fallbackWidth, breakpoint };
 }
@@ -189,9 +193,16 @@ export function resolveCritiqueViewport(
 function materializeCritiqueTree(tree: DesignNode, components: ComponentMaster[], breakpoint: Breakpoint): DesignNode {
   const resolved = resolveBreakpointTree(resolveComponentTree(tree, components), breakpoint);
   function stripOverrides(node: DesignNode): DesignNode {
-    const { responsiveOverrides: _overrides, ...rest } = node;
+    const { responsiveOverrides: _overrides, hidden, ...rest } = node;
     void _overrides;
-    return node.children ? { ...rest, children: node.children.map(stripOverrides) } : rest;
+    const frozenHidden = hidden
+      ? { desktop: Boolean(hidden[breakpoint]), mobile: Boolean(hidden[breakpoint]) }
+      : undefined;
+    return {
+      ...rest,
+      ...(frozenHidden ? { hidden: frozenHidden } : {}),
+      ...(node.children ? { children: node.children.map(stripOverrides) } : {}),
+    };
   }
   return sanitizeTreeStyles(stripOverrides(resolved));
 }

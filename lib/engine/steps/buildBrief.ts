@@ -1,3 +1,4 @@
+import { BREAKPOINT_WIDTHS } from "@/lib/canvas/compose";
 import { briefCacheKey, briefToDirectives, buildDesignBrief } from "@/lib/intent/brief";
 import type { ReferencePerception } from "@/lib/intent/perceive";
 import { intentReferencesFor, type BriefCheckpoint, type EngineStep } from "../types";
@@ -43,7 +44,7 @@ export const buildBrief: EngineStep<"buildBrief"> = {
       await progress("brief-questions", `${brief.questions.filter((q) => !q.answer).length}`);
     }
     const directives = briefToDirectives(brief, perceptions, {
-      targetWidth: breakpoint === "mobile" ? 375 : 1440,
+      targetWidth: BREAKPOINT_WIDTHS[breakpoint],
     });
     const briefWithDirectives = { ...brief, directives };
     const saved = await deps.saveBrief?.(briefWithDirectives).catch(() => null);

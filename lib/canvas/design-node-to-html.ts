@@ -3,7 +3,7 @@
 
 import type { DesignNode } from "./design-node";
 import { designStyleToCSS } from "./design-style-to-css";
-import { BREAKPOINT_WIDTHS } from "./compose";
+import { MOBILE_MEDIA_MAX_WIDTH } from "./compose";
 import { resolveBreakpointTree } from "./responsive-tree";
 import {
   SYMBOL_FALLBACK_FAMILIES,
@@ -25,6 +25,7 @@ import {
   inputShellStyle,
   inputTextSpanStyle,
   inputTypeOf,
+  resolveCoverScrimBackground,
   svgWrapperStyle,
   textBlockStyle,
   toggleThumbStyle,
@@ -279,8 +280,12 @@ function renderNode(
     ? ` data-node-id="${escapeHtml(node.id)}" data-node-type="${escapeHtml(node.type)}"`
     : "";
   /** Attributes of the node's own element: class (if any), node id, style. */
+  const applyRootHidden = (s: CSSProperties, hidden: boolean): CSSProperties =>
+    hidden ? { ...s, display: "none" } : s;
   const own = (desktop: CSSProperties, mobileStyle: CSSProperties) => {
-    const { classAttr, styleAttr } = attrs(desktop, mobileStyle);
+    const d = isExportRoot ? applyRootHidden(desktop, Boolean(node.hidden?.desktop)) : desktop;
+    const m = isExportRoot ? applyRootHidden(mobileStyle, Boolean(mobile.hidden?.mobile)) : mobileStyle;
+    const { classAttr, styleAttr } = attrs(d, m);
     return `${classAttr}${idAttrs}${styleAttr}`;
   };
   /** Attributes of an inner element: class (if any) and style. */
@@ -294,9 +299,16 @@ function renderNode(
       const tag = isExportRoot ? "section" : "div";
       const desktopCover = coverState(node);
       const mobileCover = coverState(mobile);
+      const hasAnyCover = Boolean(desktopCover.src || mobileCover.src);
+      const frameCss: CSSProperties = hasAnyCover
+        ? { ...css, position: css.position ?? "relative", overflow: css.overflow ?? "hidden" }
+        : css;
+      const mobileFrameCss: CSSProperties = hasAnyCover
+        ? { ...mobileCss, position: mobileCss.position ?? "relative", overflow: mobileCss.overflow ?? "hidden" }
+        : mobileCss;
 
       const lines: string[] = [];
-      lines.push(`${pad}<${tag}${own(css, mobileCss)}>`);
+      lines.push(`${pad}<${tag}${own(frameCss, mobileFrameCss)}>`);
 
       // Cover image — uses explicit top/left/right/bottom (no inset shorthand). A cover that only one
       // breakpoint has is hidden at the other; one swapped on mobile goes in a <picture>, so the
@@ -321,7 +333,7 @@ function renderNode(
         if (desktopCover.src && mobileCover.src && mobileCover.src !== desktopCover.src) {
           // display: contents keeps the <picture> out of the frame's layout: the <img> is still
           // placed against the frame, and no flex or grid item is added.
-          const source = `<source media="(max-width: ${BREAKPOINT_WIDTHS.mobile}px)" srcset="${escapeHtml(srcsetUrl(mobileCover.src))}" />`;
+          const source = `<source media="(max-width: ${MOBILE_MEDIA_MAX_WIDTH}px)" srcset="${escapeHtml(srcsetUrl(mobileCover.src))}" />`;
           lines.push(`${indent(depth + 1)}<picture style="display: contents">${source}${img}</picture>`);
         } else {
           lines.push(`${indent(depth + 1)}${img}`);
@@ -330,18 +342,18 @@ function renderNode(
 
       // Scrim
       if (desktopCover.scrim || mobileCover.scrim) {
-        const scrimStyle = (shown: boolean): CSSProperties => ({
+        const scrimStyle = (source: DesignNode, shown: boolean): CSSProperties => ({
           position: "absolute",
           top: 0,
           left: 0,
           right: 0,
           bottom: 0,
-          background: "linear-gradient(to bottom, rgba(0,0,0,0.1) 0%, rgba(0,0,0,0.45) 100%)",
+          background: resolveCoverScrimBackground(source.style),
           zIndex: 0,
           pointerEvents: "none",
           ...(shown ? {} : { display: "none" }),
         });
-        lines.push(`${indent(depth + 1)}<div${plain(scrimStyle(desktopCover.scrim), scrimStyle(mobileCover.scrim))}></div>`);
+        lines.push(`${indent(depth + 1)}<div${plain(scrimStyle(node, desktopCover.scrim), scrimStyle(mobile, mobileCover.scrim))}></div>`);
       }
 
       // Every child sits in its own block wrapper, as on the canvas (ComposeDocumentViewV6):
@@ -351,9 +363,17 @@ function renderNode(
       const children = node.children ?? [];
       for (let i = 0; i < children.length; i++) {
         const child = children[i]!;
+        if (child.type === "image" && !safeImageSrc(child.content?.src)) continue;
         const mobileChild = mobile.children?.[i] ?? child;
-        const desktopWrapper = childWrapperStyle(node, child, Boolean(desktopCover.src));
-        const mobileWrapper = childWrapperStyle(mobile, mobileChild, Boolean(mobileCover.src));
+        const childHideDesktop = Boolean(child.hidden?.desktop);
+        const childHideMobile = Boolean(mobileChild.hidden?.mobile);
+        if (childHideDesktop && childHideMobile) continue;
+        const desktopWrapper: CSSProperties = childHideDesktop
+          ? { display: "none" }
+          : childWrapperStyle(node, child, Boolean(desktopCover.src));
+        const mobileWrapper: CSSProperties = childHideMobile
+          ? { display: "none" }
+          : childWrapperStyle(mobile, mobileChild, Boolean(mobileCover.src));
         lines.push(`${indent(depth + 1)}<div${plain(desktopWrapper, mobileWrapper)}>`);
         lines.push(renderNode(child, mobileChild, depth + 2, false, ctx));
         lines.push(`${indent(depth + 1)}</div>`);
@@ -395,6 +415,7 @@ function renderNode(
 
     case "image": {
       const src = safeImageSrc(node.content?.src);
+      if (!src) return "";
       const alt = node.content?.alt || "";
       const href = safeLinkHref(node.content?.href);
 
@@ -618,7 +639,7 @@ export function designNodeToHTML(
   if (responsive.rules.length > 0) {
     const styleLines = [
       "<style>",
-      `  @media (max-width: ${BREAKPOINT_WIDTHS.mobile}px) {`,
+      `  @media (max-width: ${MOBILE_MEDIA_MAX_WIDTH}px) {`,
       ...responsive.rules.map((rule) => `    ${rule}`),
       "  }",
       "</style>",

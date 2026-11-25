@@ -25,6 +25,7 @@ import { buildRenderDocument } from "../lib/render/render";
 import { parseDesignNodeResponse, tryRecoverTruncatedJSON } from "../lib/canvas/generate-design-core";
 import { createSectionStreamParser } from "../lib/engine/stream-parse";
 import { buildDesignTreePromptParts } from "../lib/canvas/design-tree-prompt";
+import { exceedsMaxTreeDepth } from "../lib/canvas/tree-depth";
 import { defaultDesignTokens } from "../lib/agent/default-design-tokens";
 
 const result = (category: string, outcome: V2CaseResult["outcome"], swapConsistent = true): V2CaseResult => ({ caseId: `${category}-${Math.random()}`, category, outcome, confidence: 0.8, swapConsistent });
@@ -169,7 +170,7 @@ for (const breakpoint of ["desktop", "mobile"] as const) {
   const harness = buildDesignTreePromptParts(defaultDesignTokens(), prompt, "Site", { breakpoint });
   assert.equal(raw.prefix, harness.prefix, `${breakpoint}: the same schema prefix as the harness`);
   for (const section of HARNESS_ONLY_SECTIONS) assert.ok(!raw.suffix.includes(section) && !raw.prefix.includes(section), `${breakpoint}: no "${section}"`);
-  assert.ok(raw.suffix.includes(prompt) && raw.suffix.includes(breakpoint === "mobile" ? "375px" : "1440px"), `${breakpoint}: brief and viewport only`);
+  assert.ok(raw.suffix.includes(prompt) && raw.suffix.includes(breakpoint === "mobile" ? "390px" : "1440px"), `${breakpoint}: brief and viewport only`);
 }
 const routeSource = readFileSync("app/api/benchmark/raw/route.ts", "utf8");
 assert.ok(!/compileTaste|buildDesignBrief|executePipeline|runChecks/.test(routeSource), "the raw route runs no brief, taste or verify step");
@@ -296,6 +297,63 @@ function rawArmCases() {
   rejected({ pairing: "raw-designnode", rawTree: tree15000 }, /exceeds maximum nesting depth/, "15,000-level rawTree rejected before JSON.stringify/structuredClone");
   rejected({ ...htmlArm, harnessedTree: tree1500 }, /harnessedTree exceeds maximum nesting depth/, "1,500-level harnessedTree rejected");
   rejected({ ...htmlArm, harnessedTree: tree15000 }, /harnessedTree exceeds maximum nesting depth/, "15,000-level harnessedTree rejected before JSON.stringify/structuredClone");
+
+  // Wide shallow tree (500 siblings) passes cleanly.
+  const wide500 = {
+    id: "frame-wide",
+    type: "frame",
+    name: "Wide",
+    children: [
+      {
+        id: "frame-wide-sec",
+        type: "frame",
+        name: "Section",
+        children: Array.from({ length: 500 }, (_, i) => ({
+          id: `item-${i}`,
+          type: "text",
+          name: `Item ${i}`,
+          content: { text: `Row ${i}` },
+        })),
+      },
+    ],
+  };
+  assert.equal(exceedsMaxTreeDepth(wide500), false, "wide shallow tree (500 siblings) passes exceedsMaxTreeDepth");
+  assert.ok(parseJudgeInput({ ...scalars, pairing: "raw-designnode", rawTree: wide500 }).ok, "wide shallow tree (500 siblings) passes parseJudgeInput");
+
+  // Cyclic object (cyc.self = cyc) rejected cleanly without TypeError from JSON.stringify.
+  const cyc: Record<string, unknown> = { id: "frame-cyc", type: "frame", name: "Cyclic", children: [section(0)] };
+  cyc.self = cyc;
+  assert.equal(exceedsMaxTreeDepth(cyc), true, "cyc.self = cyc rejected by exceedsMaxTreeDepth");
+  rejected({ pairing: "raw-designnode", rawTree: cyc }, /exceeds maximum nesting depth/, "cyc.self = cyc rejected without TypeError");
+
+  // zMeta-masked cyclic children rejected cleanly without RangeError.
+  const zMasked: Record<string, unknown> = { id: "frame-zmask", type: "frame", name: "ZMask" };
+  zMasked.children = [zMasked];
+  zMasked.zMeta = { a: { b: { c: { ref: zMasked } } } };
+  assert.equal(exceedsMaxTreeDepth(zMasked), true, "zMeta-masked cyclic children rejected by exceedsMaxTreeDepth");
+  rejected({ pairing: "raw-designnode", rawTree: zMasked }, /exceeds maximum nesting depth/, "zMeta-masked cyclic children rejected without RangeError");
+
+  // 109-level shared DAG (where a 55-level subgraph is visited both shallowly via zMeta/first child and deeply at level 55) rejected cleanly.
+  const sharedTail = buildIterativeTree(55);
+  const deepPrefixLeaf: Record<string, unknown> = {
+    id: "frame-bridge",
+    type: "frame",
+    name: "Bridge",
+    children: [sharedTail],
+  };
+  let deepPrefix: Record<string, unknown> = deepPrefixLeaf;
+  for (let d = 53; d >= 1; d--) {
+    deepPrefix = { id: `prefix-${d}`, type: "frame", name: `Prefix ${d}`, children: [deepPrefix] };
+  }
+  const sharedDag109: Record<string, unknown> = {
+    id: "frame-dag-root",
+    type: "frame",
+    name: "Shared DAG 109",
+    children: [deepPrefix, sharedTail],
+    zMeta: { nested: { nested2: { preview: sharedTail } } },
+  };
+  assert.equal(exceedsMaxTreeDepth(sharedDag109), true, "109-level shared DAG rejected by exceedsMaxTreeDepth");
+  rejected({ pairing: "raw-designnode", rawTree: sharedDag109 }, /exceeds maximum nesting depth/, "109-level shared DAG rejected");
 
   // The pairing is visible in the pair id; the two pairings of one case never share an id.
   const nonce = pairNonce();

@@ -2602,3 +2602,11 @@ body::after {
 .mkt-footer-link:hover {
   color: #1A1A1A;
 }
+
+/* ═══ CANVAS INLINE TEXT EDIT SELECTION ═══ */
+[data-text-edit-target="true"]::selection {
+  background: #D1E4FC;
+}
+[data-text-edit-target="true"]::-moz-selection {
+  background: #D1E4FC;
+}

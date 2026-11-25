@@ -12,8 +12,9 @@ import { originFromRequest } from "@/lib/agent/mcp-tool-registry";
 import { normalizeRemoteCanvasState } from "@/lib/canvas/canvas-convex-sync";
 import { getNodeTree } from "@/lib/canvas/canvas-item-conversion";
 import { resolveTree } from "@/lib/canvas/component-resolver";
-import { BREAKPOINT_WIDTHS } from "@/lib/canvas/compose";
+import { BREAKPOINT_WIDTHS, MOBILE_MEDIA_MAX_WIDTH } from "@/lib/canvas/compose";
 import { sanitizeTreeStyles } from "@/lib/canvas/design-tree-validator";
+import { resolveBreakpointTree } from "@/lib/canvas/responsive-tree";
 import type { CanvasItem } from "@/lib/canvas/unified-canvas-state";
 import { renderDesignTree } from "@/lib/render/render";
 import type { NodeBox } from "@/lib/render/types";
@@ -24,6 +25,7 @@ export const maxDuration = 60;
 
 const MIN_VIEWPORT_WIDTH = 320;
 const MAX_VIEWPORT_WIDTH = 2560;
+const MOBILE_VIEWPORT_MAX = MOBILE_MEDIA_MAX_WIDTH;
 const DEFAULT_MAX_OUTPUT_WIDTH = 1280;
 const DEFAULT_MAX_OUTPUT_HEIGHT = 2400;
 const MIN_MAX_OUTPUT_HEIGHT = 200;
@@ -276,12 +278,23 @@ export async function POST(req: NextRequest) {
       typeof width === "number"
         ? Math.round(width)
         : target.item.kind === "artboard"
-          ? target.item.breakpoint === "mobile"
-            ? BREAKPOINT_WIDTHS.mobile
-            : BREAKPOINT_WIDTHS.desktop
+          ? target.item.width > 0 &&
+            (target.item.breakpoint === "desktop" || target.item.width !== BREAKPOINT_WIDTHS.desktop)
+            ? Math.round(target.item.width)
+            : target.item.breakpoint === "mobile"
+              ? BREAKPOINT_WIDTHS.mobile
+              : BREAKPOINT_WIDTHS.desktop
           : clamp(Math.round(target.item.width || BREAKPOINT_WIDTHS.desktop), MIN_VIEWPORT_WIDTH, MAX_VIEWPORT_WIDTH);
 
-    const resolvedTree = resolveTree(target.tree, canvasState.components ?? []);
+    const effectiveBreakpoint =
+      (target.item.kind === "artboard" && target.item.breakpoint === "mobile") ||
+      renderWidth <= MOBILE_VIEWPORT_MAX
+        ? "mobile"
+        : "desktop";
+    const resolvedTree = resolveBreakpointTree(
+      resolveTree(target.tree, canvasState.components ?? []),
+      effectiveBreakpoint,
+    );
     const sanitizedTree = sanitizeTreeStyles(resolvedTree);
     const rendered = await renderDesignTree(sanitizedTree, { width: renderWidth });
 

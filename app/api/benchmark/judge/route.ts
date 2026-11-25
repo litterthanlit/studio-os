@@ -5,6 +5,7 @@ import { modelFor } from "@/lib/ai/model-router";
 import { stripScripts } from "@/lib/benchmark/raw-html";
 import { pairIdForPairing, parseJudgeInput } from "@/lib/benchmark/judge-input";
 import { benchmarkPairId, guardBenchmarkRoute, pairNonce } from "@/lib/benchmark/route-gate";
+import { BREAKPOINT_WIDTHS } from "@/lib/canvas/compose";
 import { getConvexClient } from "@/lib/convex/server";
 import { keepAliveJson } from "@/lib/http/keep-alive-json";
 import { renderDesignTree, renderDocument } from "@/lib/render/render";
@@ -67,7 +68,7 @@ export async function POST(req: NextRequest) {
   // trees themselves are never rendered or stored.
   const rawArm = input.raw;
   const harnessedTree = input.harnessedTree;
-  const width = body.breakpoint === "mobile" ? 375 : 1440;
+  const width = body.breakpoint === "mobile" ? BREAKPOINT_WIDTHS.mobile : BREAKPOINT_WIDTHS.desktop;
   const references = input.references.map((url, index) => ({ url, label: `Reference ${index + 1}` }));
 
   return keepAliveJson(async () => {

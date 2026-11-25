@@ -2,7 +2,17 @@
 // Property Comparison Engine for Advanced Multi-Edit / Shared Properties
 // Compares property values across multiple DesignNodes to determine shared/mixed/incompatible states
 
-import type { DesignNode, DesignNodeStyle, DesignNodeContent } from "@/lib/canvas/design-node";
+import type { Breakpoint, DesignNode, DesignNodeStyle, DesignNodeContent } from "@/lib/canvas/design-node";
+
+export function resolveEffectiveStyle(
+  node: DesignNode,
+  breakpoint: Breakpoint = "desktop"
+): DesignNodeStyle {
+  if (breakpoint !== "desktop" && node.responsiveOverrides?.[breakpoint]) {
+    return { ...node.style, ...node.responsiveOverrides[breakpoint] };
+  }
+  return node.style;
+}
 
 export interface PropertyComparison<T> {
   status: "shared" | "mixed" | "incompatible";
@@ -212,13 +222,16 @@ const COMMON_CONTENT_PROPERTIES: ContentPropertyKey[] = [
  * Performance: O(p * n) where p = properties count, n = nodes count
  * Early exit optimization: stops comparing a property on first difference
  */
-export function compareNodes(nodes: DesignNode[]): NodeComparisonResult {
+export function compareNodes(
+  nodes: DesignNode[],
+  breakpoint: Breakpoint = "desktop"
+): NodeComparisonResult {
   const style: Partial<Record<StylePropertyKey, PropertyComparison<unknown>>> = {};
   const content: Partial<Record<ContentPropertyKey, PropertyComparison<unknown>>> = {};
 
   // Compare style properties
   for (const prop of COMMON_STYLE_PROPERTIES) {
-    style[prop] = compareProperty(nodes, (n) => n.style[prop]);
+    style[prop] = compareProperty(nodes, (n) => resolveEffectiveStyle(n, breakpoint)[prop]);
   }
 
   // Compare content properties
@@ -243,12 +256,13 @@ export function compareNodes(nodes: DesignNode[]): NodeComparisonResult {
  */
 export function compareStyleProperties(
   nodes: DesignNode[],
-  properties: StylePropertyKey[]
+  properties: StylePropertyKey[],
+  breakpoint: Breakpoint = "desktop"
 ): Partial<Record<StylePropertyKey, PropertyComparison<unknown>>> {
   const result: Partial<Record<StylePropertyKey, PropertyComparison<unknown>>> = {};
 
   for (const prop of properties) {
-    result[prop] = compareProperty(nodes, (n) => n.style[prop]);
+    result[prop] = compareProperty(nodes, (n) => resolveEffectiveStyle(n, breakpoint)[prop]);
   }
 
   return result;
@@ -260,11 +274,12 @@ export function compareStyleProperties(
  * @returns Comparisons for padding and gap
  */
 export function compareSpacingProperties(
-  nodes: DesignNode[]
+  nodes: DesignNode[],
+  breakpoint: Breakpoint = "desktop"
 ): Pick<NodeComparisonResult["style"], "padding" | "gap"> {
   return {
-    padding: compareProperty(nodes, (n) => n.style.padding),
-    gap: compareProperty(nodes, (n) => n.style.gap),
+    padding: compareProperty(nodes, (n) => resolveEffectiveStyle(n, breakpoint).padding),
+    gap: compareProperty(nodes, (n) => resolveEffectiveStyle(n, breakpoint).gap),
   };
 }
 
@@ -274,11 +289,12 @@ export function compareSpacingProperties(
  * @returns Comparisons for width and height
  */
 export function compareSizeProperties(
-  nodes: DesignNode[]
+  nodes: DesignNode[],
+  breakpoint: Breakpoint = "desktop"
 ): Pick<NodeComparisonResult["style"], "width" | "height"> {
   return {
-    width: compareProperty(nodes, (n) => n.style.width),
-    height: compareProperty(nodes, (n) => n.style.height),
+    width: compareProperty(nodes, (n) => resolveEffectiveStyle(n, breakpoint).width),
+    height: compareProperty(nodes, (n) => resolveEffectiveStyle(n, breakpoint).height),
   };
 }
 
@@ -288,7 +304,8 @@ export function compareSizeProperties(
  * @returns Comparisons for typography properties
  */
 export function compareTypographyProperties(
-  nodes: DesignNode[]
+  nodes: DesignNode[],
+  breakpoint: Breakpoint = "desktop"
 ): Pick<
   NodeComparisonResult["style"],
   | "fontFamily"
@@ -301,14 +318,14 @@ export function compareTypographyProperties(
   | "textAlign"
 > {
   return {
-    fontFamily: compareProperty(nodes, (n) => n.style.fontFamily),
-    fontSize: compareProperty(nodes, (n) => n.style.fontSize),
-    fontWeight: compareProperty(nodes, (n) => n.style.fontWeight),
-    lineHeight: compareProperty(nodes, (n) => n.style.lineHeight),
-    letterSpacing: compareProperty(nodes, (n) => n.style.letterSpacing),
-    fontStyle: compareProperty(nodes, (n) => n.style.fontStyle),
-    textDecoration: compareProperty(nodes, (n) => n.style.textDecoration),
-    textAlign: compareProperty(nodes, (n) => n.style.textAlign),
+    fontFamily: compareProperty(nodes, (n) => resolveEffectiveStyle(n, breakpoint).fontFamily),
+    fontSize: compareProperty(nodes, (n) => resolveEffectiveStyle(n, breakpoint).fontSize),
+    fontWeight: compareProperty(nodes, (n) => resolveEffectiveStyle(n, breakpoint).fontWeight),
+    lineHeight: compareProperty(nodes, (n) => resolveEffectiveStyle(n, breakpoint).lineHeight),
+    letterSpacing: compareProperty(nodes, (n) => resolveEffectiveStyle(n, breakpoint).letterSpacing),
+    fontStyle: compareProperty(nodes, (n) => resolveEffectiveStyle(n, breakpoint).fontStyle),
+    textDecoration: compareProperty(nodes, (n) => resolveEffectiveStyle(n, breakpoint).textDecoration),
+    textAlign: compareProperty(nodes, (n) => resolveEffectiveStyle(n, breakpoint).textAlign),
   };
 }
 
@@ -318,7 +335,8 @@ export function compareTypographyProperties(
  * @returns Comparisons for visual properties
  */
 export function compareVisualProperties(
-  nodes: DesignNode[]
+  nodes: DesignNode[],
+  breakpoint: Breakpoint = "desktop"
 ): Pick<
   NodeComparisonResult["style"],
   | "background"
@@ -331,14 +349,14 @@ export function compareVisualProperties(
   | "effects"
 > {
   return {
-    background: compareProperty(nodes, (n) => n.style.background),
-    foreground: compareProperty(nodes, (n) => n.style.foreground),
-    borderColor: compareProperty(nodes, (n) => n.style.borderColor),
-    borderWidth: compareProperty(nodes, (n) => n.style.borderWidth),
-    borderRadius: compareProperty(nodes, (n) => n.style.borderRadius),
-    opacity: compareProperty(nodes, (n) => n.style.opacity),
-    shadow: compareProperty(nodes, (n) => n.style.shadow),
-    effects: compareProperty(nodes, (n) => n.style.effects),
+    background: compareProperty(nodes, (n) => resolveEffectiveStyle(n, breakpoint).background),
+    foreground: compareProperty(nodes, (n) => resolveEffectiveStyle(n, breakpoint).foreground),
+    borderColor: compareProperty(nodes, (n) => resolveEffectiveStyle(n, breakpoint).borderColor),
+    borderWidth: compareProperty(nodes, (n) => resolveEffectiveStyle(n, breakpoint).borderWidth),
+    borderRadius: compareProperty(nodes, (n) => resolveEffectiveStyle(n, breakpoint).borderRadius),
+    opacity: compareProperty(nodes, (n) => resolveEffectiveStyle(n, breakpoint).opacity),
+    shadow: compareProperty(nodes, (n) => resolveEffectiveStyle(n, breakpoint).shadow),
+    effects: compareProperty(nodes, (n) => resolveEffectiveStyle(n, breakpoint).effects),
   };
 }
 

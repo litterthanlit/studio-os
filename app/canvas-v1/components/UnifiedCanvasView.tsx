@@ -42,7 +42,7 @@ import { PromptComposerV2 } from "./PromptComposerV2";
 import { useEditorTheme } from "../hooks/useEditorTheme";
 import { EditorShortcutsModal } from "./EditorShortcutsModal";
 import { IconPrompt } from "./EditorIcons";
-import { findNodeById, isDesignNodeTree, type PageNode } from "@/lib/canvas/compose";
+import { BREAKPOINT_WIDTHS, findNodeById, isDesignNodeTree, type PageNode } from "@/lib/canvas/compose";
 import { exitAnyActiveTextEditing } from "./ComposeDocumentView";
 import { useReferenceExtractor } from "../hooks/useReferenceExtractor";
 import { isModalDialogOpen, useCanvasKeyboard, type ClipboardEntry } from "../hooks/useCanvasKeyboard";
@@ -63,6 +63,7 @@ import {
 } from "@/lib/canvas/design-clipboard";
 import { computeDesignPasteTarget } from "@/lib/canvas/design-paste-target";
 import { findDesignNodeById, type DesignNode } from "@/lib/canvas/design-node";
+import { resolveTree } from "@/lib/canvas/component-resolver";
 import { canvasItemToDesignNode, getNodeTree } from "@/lib/canvas/canvas-item-conversion";
 import { MasterEditOverlay } from "./MasterEditOverlay";
 import { AgentSelectionOverlay } from "./AgentSelectionOverlay";
@@ -103,8 +104,8 @@ function createLoadingArtboards(currentItems: CanvasItem[]) {
   };
 
   return [
-    { id: "loading-desktop", breakpoint: "desktop" as const, width: 1440, x: startX, name: "Desktop 1440" },
-    { id: "loading-mobile", breakpoint: "mobile" as const, width: 390, x: startX + 1440 + gap, name: "Mobile 390" },
+    { id: "loading-desktop", breakpoint: "desktop" as const, width: BREAKPOINT_WIDTHS.desktop, x: startX, name: `Desktop ${BREAKPOINT_WIDTHS.desktop}` },
+    { id: "loading-mobile", breakpoint: "mobile" as const, width: BREAKPOINT_WIDTHS.mobile, x: startX + BREAKPOINT_WIDTHS.desktop + gap, name: `Mobile ${BREAKPOINT_WIDTHS.mobile}` },
   ].map((artboard, index) => ({
     ...artboard,
     kind: "artboard" as const,
@@ -408,14 +409,27 @@ export function UnifiedCanvasView({
 
     if (!artboard || !state.selection.selectedNodeId) return null;
     if (isDesignNodeTree(artboard.pageTree)) {
-      return findDesignNodeById(artboard.pageTree as unknown as DesignNode, state.selection.selectedNodeId);
+      const rawTree = artboard.pageTree as unknown as DesignNode;
+      const direct = findDesignNodeById(rawTree, state.selection.selectedNodeId);
+      if (direct) return direct;
+      if (state.selection.selectedNodeId.includes("::") || (state.components?.length ?? 0) > 0) {
+        const resolved = resolveTree(rawTree, state.components ?? []);
+        return findDesignNodeById(resolved, state.selection.selectedNodeId);
+      }
+      return null;
     }
     return findNodeById(artboard.pageTree as PageNode, state.selection.selectedNodeId);
-  }, [items, state.selection.selectedItemIds, state.selection.selectedNodeId]);
+  }, [items, state.components, state.selection.selectedItemIds, state.selection.selectedNodeId]);
 
   // Stable refs so zoom keyboard shortcuts can call implementations defined after containerRef
+  const zoomInRef = React.useRef<(() => void) | null>(null);
+  const zoomOutRef = React.useRef<(() => void) | null>(null);
+  const zoomTo100Ref = React.useRef<(() => void) | null>(null);
   const zoomToFitRef = React.useRef<(() => void) | null>(null);
   const zoomToSelectionRef = React.useRef<(() => void) | null>(null);
+  const zoomInStable = React.useCallback(() => zoomInRef.current?.(), []);
+  const zoomOutStable = React.useCallback(() => zoomOutRef.current?.(), []);
+  const zoomTo100Stable = React.useCallback(() => zoomTo100Ref.current?.(), []);
   const zoomToFitStable = React.useCallback(() => zoomToFitRef.current?.(), []);
   const zoomToSelectionStable = React.useCallback(() => zoomToSelectionRef.current?.(), []);
 
@@ -430,6 +444,9 @@ export function UnifiedCanvasView({
     onToggleInspector: () => setShowInspector((v) => !v),
     onFocusPrompt: openPromptDrawer,
     onSetActiveTool: handleToolChange,
+    zoomIn: zoomInStable,
+    zoomOut: zoomOutStable,
+    zoomTo100: zoomTo100Stable,
     zoomToFit: zoomToFitStable,
     zoomToSelection: zoomToSelectionStable,
     clipboard,
@@ -878,6 +895,16 @@ export function UnifiedCanvasView({
   const handleZoomOut = React.useCallback(() => {
     handleSetZoom(viewport.zoom / 1.25);
   }, [handleSetZoom, viewport.zoom]);
+
+  const handleZoomTo100 = React.useCallback(() => {
+    handleSetZoom(1);
+  }, [handleSetZoom]);
+
+  React.useEffect(() => {
+    zoomInRef.current = handleZoomIn;
+    zoomOutRef.current = handleZoomOut;
+    zoomTo100Ref.current = handleZoomTo100;
+  }, [handleZoomIn, handleZoomOut, handleZoomTo100]);
 
   // Deep-link focus (?item=&node=): once items load and contain initialFocusItemId,
   // select that item (and node if present in its tree) once per mount, then smoothly fit it in view.
@@ -1483,6 +1510,7 @@ export function UnifiedCanvasView({
         onZoomOut={handleZoomOut}
         onSetZoom={handleSetZoom}
         onFitToView={zoomToFit}
+        onZoomToSelection={zoomToSelection}
         agentPresence={agentPresence}
         onOpenAgentTab={handleOpenAgentTab}
         onOpenShare={handleOpenShare}

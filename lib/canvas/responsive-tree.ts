@@ -19,12 +19,24 @@ export function resolveBreakpointTree(tree: DesignNode, breakpoint: Breakpoint):
   if (breakpoint === "desktop") return tree;
   const resolve = (node: DesignNode): DesignNode => {
     const overrides = node.responsiveOverrides?.[breakpoint];
+    const hasHidden = node.hidden !== undefined;
+    const resolvedHidden = hasHidden
+      ? {
+          desktop: Boolean(node.hidden?.[breakpoint]),
+          mobile: Boolean(node.hidden?.[breakpoint]),
+        }
+      : undefined;
+    const hiddenChanged =
+      hasHidden &&
+      (Boolean(node.hidden?.desktop) !== resolvedHidden!.desktop ||
+        Boolean(node.hidden?.mobile) !== resolvedHidden!.mobile);
     const children = node.children?.map(resolve);
     const childrenChanged = Boolean(children && children.some((child, index) => child !== node.children![index]));
-    if (!overrides && !childrenChanged) return node;
+    if (!overrides && !hiddenChanged && !childrenChanged) return node;
     return {
       ...node,
       ...(overrides ? { style: { ...node.style, ...overrides } } : {}),
+      ...(hiddenChanged ? { hidden: resolvedHidden } : {}),
       ...(childrenChanged ? { children } : {}),
     };
   };

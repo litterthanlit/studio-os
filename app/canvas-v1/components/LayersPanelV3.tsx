@@ -1418,7 +1418,7 @@ export function LayersPanelV3({
                         {artboard.breakpoint.charAt(0).toUpperCase() + artboard.breakpoint.slice(1)}
                       </span>
                       <span className="ml-auto shrink-0 font-mono text-[9.5px] tabular-nums text-[var(--text-muted)]">
-                        {BREAKPOINT_WIDTHS[artboard.breakpoint]}
+                        {artboard.width > 0 ? Math.round(artboard.width) : BREAKPOINT_WIDTHS[artboard.breakpoint]}
                       </span>
                     </button>
                     {/* Page tree — DesignNode or PageNode */}

@@ -6,6 +6,7 @@
 // format; comparing the harness with it prices the harness.
 
 import { defaultDesignTokens } from "@/lib/agent/default-design-tokens";
+import { BREAKPOINT_WIDTHS } from "@/lib/canvas/compose";
 import { buildDesignTreePromptParts } from "@/lib/canvas/design-tree-prompt";
 import { parseDesignNodeResponse } from "@/lib/canvas/generate-design-core";
 import { createSectionStreamParser } from "@/lib/engine/stream-parse";
@@ -20,7 +21,7 @@ export function parseRawMode(value: unknown): RawMode | null {
 
 /** The schema prefix plus a suffix that holds nothing but the brief and the viewport. */
 export function rawDesignNodePrompt(args: { prompt: string; breakpoint: "desktop" | "mobile"; hasReferences: boolean }): { prefix: string; suffix: string } {
-  const width = args.breakpoint === "mobile" ? 375 : 1440;
+  const width = BREAKPOINT_WIDTHS[args.breakpoint];
   const { prefix } = buildDesignTreePromptParts(defaultDesignTokens(), args.prompt, "Site", { breakpoint: args.breakpoint });
   const suffix = `## Creative Brief
 "${args.prompt}"

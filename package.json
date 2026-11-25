@@ -116,7 +116,8 @@
     "proof:agent-critique": "npx tsx scripts/agent-critique-proof.ts",
     "proof:convex-security": "npx tsx scripts/convex-security-proof.ts",
     "proof:api-oauth-security": "npx tsx scripts/api-oauth-security-proof.ts",
-    "proof:culture-event-grammar": "npx tsx scripts/culture-event-grammar-proof.ts"
+    "proof:culture-event-grammar": "npx tsx scripts/culture-event-grammar-proof.ts",
+    "proof:editor-b1": "npx tsx scripts/editor-b1-proof.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.78.0",

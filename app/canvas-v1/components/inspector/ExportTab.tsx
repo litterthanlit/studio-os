@@ -12,6 +12,7 @@ import {
   buildTokensCss,
 } from "@/lib/canvas/design-tokens-export";
 import { isDesignNodeTree } from "@/lib/canvas/compose";
+import { responsiveSyncArtboardIds } from "@/lib/canvas/canvas-reducer";
 import type { ArtboardItem } from "@/lib/canvas/unified-canvas-state";
 import type { ComponentMaster, DesignNode } from "@/lib/canvas/design-node";
 import { findDesignNodeById } from "@/lib/canvas/design-node";
@@ -46,7 +47,22 @@ export function ExportTab({
   designTokens = null,
   tasteProfile = null,
 }: ExportTabProps) {
-  const [opts, setOpts] = React.useState<ExportOptions>(DEFAULT_EXPORT_OPTIONS);
+  const [opts, setOpts] = React.useState<ExportOptions>(() => ({
+    ...DEFAULT_EXPORT_OPTIONS,
+    breakpointSource: artboard?.breakpoint === "mobile" ? "active" : DEFAULT_EXPORT_OPTIONS.breakpointSource,
+  }));
+  const lastArtboardIdRef = React.useRef<string | null>(artboard?.id ?? null);
+  React.useEffect(() => {
+    const currentId = artboard?.id ?? null;
+    if (currentId === lastArtboardIdRef.current) return;
+    lastArtboardIdRef.current = currentId;
+    if (!artboard) return;
+    setOpts((prev) => ({
+      ...prev,
+      breakpointSource: artboard.breakpoint === "mobile" ? "active" : "desktop",
+    }));
+  }, [artboard]);
+
   const [copied, setCopied] = React.useState(false);
   const [clipboardError, setClipboardError] = React.useState<string | null>(null);
   const [zipLoading, setZipLoading] = React.useState(false);
@@ -60,17 +76,23 @@ export function ExportTab({
   const publishExport = useMutation(api.publicContent.publishExport);
   const unpublishExport = useMutation(api.publicContent.unpublishExport);
 
-  const desktopArtboard = React.useMemo(
-    () => artboards.find((a) => a.breakpoint === "desktop") ?? null,
-    [artboards]
-  );
+  const pairedDesktopArtboard = React.useMemo(() => {
+    if (!artboard) {
+      return artboards.find((a) => a.breakpoint === "desktop") ?? artboards[0] ?? null;
+    }
+    if (artboard.breakpoint === "desktop") {
+      return artboard;
+    }
+    const syncIds = responsiveSyncArtboardIds(artboards, artboard);
+    return artboards.find((a) => a.breakpoint === "desktop" && syncIds.has(a.id)) ?? artboard;
+  }, [artboard, artboards]);
 
   const sourceArtboard = React.useMemo(() => {
     if (opts.breakpointSource === "desktop") {
-      return desktopArtboard ?? artboard;
+      return pairedDesktopArtboard ?? artboard;
     }
-    return artboard;
-  }, [opts.breakpointSource, desktopArtboard, artboard]);
+    return artboard ?? pairedDesktopArtboard;
+  }, [opts.breakpointSource, pairedDesktopArtboard, artboard]);
 
   const rawTree =
     sourceArtboard && isDesignNodeTree(sourceArtboard.pageTree)
@@ -81,10 +103,19 @@ export function ExportTab({
   // at any page width. A desktop artboard keeps them as rules for narrow screens.
   // Breakpoint first, then component instances: the same order as the canvas.
   const sourceIsMobile = sourceArtboard?.breakpoint === "mobile";
-  const resolvedTree = React.useMemo(
-    () => (rawTree ? resolveTree(resolveBreakpointTree(rawTree, sourceIsMobile ? "mobile" : "desktop"), components) : null),
-    [rawTree, components, sourceIsMobile]
-  );
+  const resolvedTree = React.useMemo(() => {
+    if (!rawTree) return null;
+    const stripOverrides = (n: DesignNode): DesignNode => {
+      const { responsiveOverrides: _dropped, ...rest } = n;
+      void _dropped;
+      return {
+        ...rest,
+        ...(n.children ? { children: n.children.map(stripOverrides) } : {}),
+      };
+    };
+    const tree = resolveTree(resolveBreakpointTree(rawTree, sourceIsMobile ? "mobile" : "desktop"), components);
+    return sourceIsMobile ? stripOverrides(tree) : tree;
+  }, [rawTree, components, sourceIsMobile]);
 
   const exportRoot = React.useMemo(() => {
     if (!resolvedTree) return null;
@@ -130,11 +161,12 @@ export function ExportTab({
     [exportRoot]
   );
 
-  const v6ArtboardCount = React.useMemo(
-    () => artboards.filter((a) => isDesignNodeTree(a.pageTree)).length,
-    [artboards]
-  );
-  const showBreakpointRow = v6ArtboardCount > 1;
+  const showBreakpointRow = React.useMemo(() => {
+    if (artboard) {
+      return responsiveSyncArtboardIds(artboards, artboard).size > 1;
+    }
+    return artboards.filter((a) => isDesignNodeTree(a.pageTree)).length > 1;
+  }, [artboard, artboards]);
 
   const handleCopy = React.useCallback(async () => {
     if (!exportPreview) return;

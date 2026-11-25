@@ -4,15 +4,16 @@
 import type { CSSProperties } from "react";
 import type { DesignNode, DesignNodeStyle } from "./design-node";
 import { designStyleToCSS } from "./design-style-to-css";
-import { BREAKPOINT_WIDTHS } from "./compose";
+import { MOBILE_MEDIA_MAX_WIDTH } from "./compose";
 import { resolveIcon } from "./icon-registry";
 import { resolveBreakpointTree } from "./responsive-tree";
-import { safeImageSrc } from "../security/safe-url";
+import { safeImageSrc, safeLinkHref } from "../security/safe-url";
 import {
   iconSizeOf,
   iconStrokeWidthOf,
   inputStateOf,
   inputTypeOf,
+  resolveCoverScrimBackground,
   toggleThumbStyle,
   toggleTrackStyle,
 } from "./node-content-style";
@@ -23,7 +24,7 @@ import {
   svgElementsToJsxLines,
 } from "./safe-svg";
 
-const MOBILE_MAX = BREAKPOINT_WIDTHS.mobile;
+const MOBILE_MAX = MOBILE_MEDIA_MAX_WIDTH;
 
 const COVER_MOBILE_PREFIX = `[@media(max-width:${MOBILE_MAX}px)]:`;
 
@@ -103,6 +104,10 @@ function cssToTailwindAndInline(
 
   if (inline.display === "flex") take("display", "flex");
   else if (inline.display === "grid") take("display", "grid");
+  else if (inline.display === "block") take("display", "block");
+  else if (inline.display === "inline-block") take("display", "inline-block");
+  else if (inline.display === "inline-flex") take("display", "inline-flex");
+  else if (inline.display === "none") take("display", "hidden");
 
   if (inline.flexDirection === "column") take("flexDirection", "flex-col");
   else if (inline.flexDirection === "row") take("flexDirection", "flex-row");
@@ -353,22 +358,199 @@ function isClearedValue(value: unknown): boolean {
   return typeof value === "string" && (value.trim() === "" || value.trim().toLowerCase() === "transparent" || value.trim().toLowerCase() === "none");
 }
 
+const INLINE_PX_PROPS = new Set([
+  "width",
+  "height",
+  "top",
+  "left",
+  "right",
+  "bottom",
+  "paddingTop",
+  "paddingRight",
+  "paddingBottom",
+  "paddingLeft",
+  "marginTop",
+  "marginRight",
+  "marginBottom",
+  "marginLeft",
+  "fontSize",
+  "borderWidth",
+  "borderRadius",
+  "gap",
+  "rowGap",
+  "columnGap",
+  "letterSpacing",
+  "minWidth",
+  "minHeight",
+  "maxWidth",
+  "maxHeight",
+]);
+
+function camelToCssProp(key: string): string {
+  return key
+    .replace(/^Webkit/, "-webkit")
+    .replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`);
+}
+
+function inlineValueForArbitraryClass(key: string, value: unknown): string | null {
+  if (value === undefined || value === null || value === "") return null;
+  let raw: string;
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) return null;
+    raw = INLINE_PX_PROPS.has(key) && value !== 0 ? `${value}px` : String(value);
+  } else {
+    raw = String(value).trim();
+  }
+  if (!raw) return null;
+  const cleaned = raw
+    .replace(/"/g, "'")
+    .replace(/[\[\]<>{};\\\n\r]+/g, "")
+    .trim();
+  if (!cleaned) return null;
+  return sanitizeArbitrary(cleaned);
+}
+
 function responsiveClassesForNode(node: DesignNode): string[] {
   const mobile = node.responsiveOverrides?.mobile;
   if (!mobile || Object.keys(mobile).length === 0) return [];
-  const css = designStyleToCSS(mobile as DesignNodeStyle);
-  const classes = cssToTailwindAndInline(css, mobileResponsivePrefix()).classes;
+  const mp = mobileResponsivePrefix();
+  const desktopInline = cssToTailwindAndInline(designStyleToCSS(node.style)).inline;
+  const mobileRecord = mobile as Record<string, unknown>;
+  const inheritGridForTemplate =
+    mobile.display === undefined &&
+    node.style.display === "grid" &&
+    (mobile.gridTemplate !== undefined ||
+      mobile.gridTemplateRows !== undefined ||
+      "gridTemplateColumns" in mobileRecord);
+  const mobileForCss: DesignNodeStyle = inheritGridForTemplate
+    ? { ...(mobile as DesignNodeStyle), display: "grid" }
+    : (mobile as DesignNodeStyle);
+  const converted = cssToTailwindAndInline(designStyleToCSS(mobileForCss), mp);
+  const classes = inheritGridForTemplate
+    ? converted.classes.filter((cls) => cls !== `${mp}grid`)
+    : [...converted.classes];
+
+  // Convert remaining mobile inline properties (gridTemplateColumns/Rows, letterSpacing, fontFamily,
+  // fontStyle, textDecoration, gradient background, boxShadow, filter, backdropFilter, clipPath,
+  // transform, transformOrigin, mixBlendMode, minWidth/minHeight, etc.) into arbitrary Tailwind classes.
+  for (const [key, val] of Object.entries(converted.inline)) {
+    const arb = inlineValueForArbitraryClass(key, val);
+    if (!arb) continue;
+    const bang = desktopInline[key as keyof CSSProperties] !== undefined ? "!" : "";
+    classes.push(`${mp}[${camelToCssProp(key)}:${arb}]${bang}`);
+  }
+
   // Match the HTML export's inclusive breakpoint and override the desktop inline family.
   if (mobile.fontFamily === "" && node.style.fontFamily) {
     classes.push(`[@media(max-width:${MOBILE_MAX}px)]:[font-family:inherit]!`);
   }
+  // Neutral resets for desktop inline properties cleared on mobile.
+  if (desktopInline.gridTemplateColumns !== undefined && isClearedValue(mobile.gridTemplate)) {
+    classes.push(`${mp}[grid-template-columns:none]!`);
+  }
+  if (desktopInline.gridTemplateRows !== undefined && isClearedValue(mobile.gridTemplateRows)) {
+    classes.push(`${mp}[grid-template-rows:none]!`);
+  }
+  if (desktopInline.transform !== undefined && !converted.inline.transform && "transform" in mobile) {
+    classes.push(`${mp}[transform:none]!`);
+  }
+  if (
+    desktopInline.boxShadow !== undefined &&
+    !converted.inline.boxShadow &&
+    ("effects" in mobile || "shadow" in mobile)
+  ) {
+    classes.push(`${mp}[box-shadow:none]!`);
+  }
+  if (
+    desktopInline.filter !== undefined &&
+    !converted.inline.filter &&
+    ("effects" in mobile || "blur" in mobile)
+  ) {
+    classes.push(`${mp}[filter:none]!`);
+  }
+  if (
+    desktopInline.backdropFilter !== undefined &&
+    !converted.inline.backdropFilter &&
+    "effects" in mobile
+  ) {
+    classes.push(`${mp}[backdrop-filter:none]!`, `${mp}[-webkit-backdrop-filter:none]!`);
+  }
+  if (
+    desktopInline.mixBlendMode !== undefined &&
+    !converted.inline.mixBlendMode &&
+    mobile.blendMode === "normal"
+  ) {
+    classes.push(`${mp}[mix-blend-mode:normal]!`);
+  }
+  if (
+    desktopInline.background !== undefined &&
+    !converted.inline.background &&
+    ("gradient" in mobile || "background" in mobile)
+  ) {
+    classes.push(`${mp}[background-image:none]!`);
+  }
+
   for (const [key, cls] of MOBILE_CLEARED_CLASSES) {
     const base = node.style[key];
     if (key in mobile && isClearedValue(mobile[key]) && typeof base === "string" && !isClearedValue(base)) {
-      classes.push(`${mobileResponsivePrefix()}${cls}`);
+      classes.push(`${mp}${cls}`);
     }
   }
   return classes;
+}
+
+const DISPLAY_UTILITY_SET = new Set([
+  "flex",
+  "inline-flex",
+  "grid",
+  "inline-grid",
+  "block",
+  "inline-block",
+  "inline",
+  "contents",
+  "hidden",
+]);
+
+function defaultMobileDisplayForNode(node: DesignNode): string {
+  const mobileStyle: DesignNodeStyle = { ...node.style, ...node.responsiveOverrides?.mobile };
+  if (mobileStyle.display === "grid") return "grid";
+  if (mobileStyle.display === "flex" || Boolean(mobileStyle.flexDirection)) return "flex";
+  if (node.type === "input") {
+    const t = inputTypeOf(node);
+    if (t === "toggle") return "inline-flex";
+    if (t === "search") return "flex";
+    return "inline-block";
+  }
+  if (node.type === "icon") return "inline-flex";
+  if (node.type === "button") return "inline-block";
+  return "block";
+}
+
+function applyNodeHiddenClasses(tokens: string[], node: DesignNode): string[] {
+  const hideDesktop = Boolean(node.hidden?.desktop);
+  const hideMobile = Boolean(node.hidden?.mobile);
+  if (!hideDesktop && !hideMobile) return tokens;
+
+  const mp = mobileResponsivePrefix();
+  const isDesktopDisplay = (t: string) => DISPLAY_UTILITY_SET.has(t);
+  const isMobileDisplay = (t: string) =>
+    t.startsWith(mp) && DISPLAY_UTILITY_SET.has(t.slice(mp.length));
+
+  if (hideDesktop && hideMobile) {
+    const kept = tokens.filter((t) => !isDesktopDisplay(t) && !isMobileDisplay(t));
+    return ["hidden", ...kept];
+  }
+  if (!hideDesktop && hideMobile) {
+    const kept = tokens.filter((t) => !isMobileDisplay(t));
+    return [...kept, `${mp}hidden`];
+  }
+  // hideDesktop && !hideMobile
+  const kept = tokens.filter((t) => !isDesktopDisplay(t));
+  const hasExplicitMobileDisplay = kept.some(isMobileDisplay);
+  if (hasExplicitMobileDisplay) {
+    return ["hidden", ...kept];
+  }
+  return ["hidden", `${mp}${defaultMobileDisplayForNode(node)}`, ...kept];
 }
 
 /**
@@ -431,16 +613,37 @@ function coverFitAndPosition(desktop: DesignNodeStyle, mobile: DesignNodeStyle):
   return { classes, inline };
 }
 
+function withOverCoverTokens(tokens: string[], node: DesignNode, overCover: boolean): string[] {
+  if (!overCover || node.style.position === "absolute") return tokens;
+  const next = [...tokens];
+  if (!next.includes("relative") && !next.includes("sticky") && !next.includes("fixed")) {
+    next.push("relative");
+  }
+  if (node.style.zIndex == null && !next.some((t) => /^z-/.test(t))) {
+    next.push("z-[1]");
+  }
+  return next;
+}
+
 function renderNode(
   node: DesignNode,
   depth: number,
   isExportRoot: boolean,
   usedIcons: Set<string>,
   nodeIdAttributes: boolean,
+  overCover = false,
 ): string {
+  if (!isExportRoot && Boolean(node.hidden?.desktop) && Boolean(node.hidden?.mobile)) {
+    return "";
+  }
   const pad = indent(depth);
   const { className, styleAttr } = styleFromNode(node.style);
-  const mergedClass = [className, ...responsiveClassesForNode(node)].filter(Boolean).join(" ");
+  const rawTokens = [
+    ...(className ? className.split(" ") : []),
+    ...responsiveClassesForNode(node),
+  ].filter(Boolean);
+  const coveredTokens = withOverCoverTokens(rawTokens, node, overCover);
+  const mergedClass = applyNodeHiddenClasses(coveredTokens, node).join(" ");
   const idAttr = nodeIdAttr(node.id, nodeIdAttributes);
 
   switch (node.type) {
@@ -449,17 +652,19 @@ function renderNode(
       const mobileStyle: DesignNodeStyle = { ...node.style, ...node.responsiveOverrides?.mobile };
       const desktopCover = coverState(node.style);
       const mobileCover = coverState(mobileStyle);
-      // Only a desktop cover wraps the children: wrapping them for a mobile-only cover would break
-      // the frame's desktop flex gap, and the children (positioned, after the cover) already paint
-      // above it.
-      const hasCover = Boolean(desktopCover.src);
+      const hasAnyCover = Boolean(desktopCover.src || mobileCover.src);
+      const frameTokens =
+        hasAnyCover && !node.style.overflow && !coveredTokens.some((t) => t.startsWith("overflow-"))
+          ? [...coveredTokens, "overflow-hidden"]
+          : coveredTokens;
+      const frameClass = applyNodeHiddenClasses(frameTokens, node).join(" ");
 
       const lines: string[] = [];
-      lines.push(`${pad}<${tag}${idAttr}${attrs(mergedClass, styleAttr)}>`);
+      lines.push(`${pad}<${tag}${idAttr}${attrs(frameClass, styleAttr)}>`);
 
       // A cover that only one breakpoint has is hidden at the other; one swapped on mobile goes in
       // a <picture>, so the browser downloads only the image it shows.
-      if (desktopCover.src || mobileCover.src) {
+      if (hasAnyCover) {
         const fitAndPosition = coverFitAndPosition(node.style, mobileStyle);
         const coverStyle = serializeJsxStyle({
           position: "absolute",
@@ -487,31 +692,42 @@ function renderNode(
       }
 
       if (desktopCover.scrim || mobileCover.scrim) {
-        const scrimStyle = serializeJsxStyle({
-          position: "absolute",
-          top: 0,
-          left: 0,
-          right: 0,
-          bottom: 0,
-          background: "linear-gradient(to bottom, rgba(0,0,0,0.1) 0%, rgba(0,0,0,0.45) 100%)",
-          zIndex: 0,
-          pointerEvents: "none",
-        });
-        const scrimClass = attrs(breakpointVisibility(desktopCover.scrim, mobileCover.scrim), "");
+        const desktopScrimBg = resolveCoverScrimBackground(node.style);
+        const mobileScrimBg = resolveCoverScrimBackground(mobileStyle);
+        const sameScrimBg = desktopScrimBg === mobileScrimBg;
+        const scrimStyle = serializeJsxStyle(
+          {
+            position: "absolute",
+            top: 0,
+            left: 0,
+            right: 0,
+            bottom: 0,
+            ...(sameScrimBg ? { background: desktopScrimBg } : {}),
+            zIndex: 0,
+            pointerEvents: "none",
+          },
+          sameScrimBg
+            ? undefined
+            : { "--scrim-desktop-bg": desktopScrimBg, "--scrim-mobile-bg": mobileScrimBg },
+        );
+        const scrimClasses = [
+          breakpointVisibility(desktopCover.scrim, mobileCover.scrim),
+          ...(sameScrimBg
+            ? []
+            : [
+                "[background:var(--scrim-desktop-bg)]",
+                `${COVER_MOBILE_PREFIX}[background:var(--scrim-mobile-bg)]`,
+              ]),
+        ]
+          .filter(Boolean)
+          .join(" ");
+        const scrimClass = attrs(scrimClasses, "");
         lines.push(`${indent(depth + 1)}<div${scrimClass}${scrimStyle} />`);
       }
 
-      if (hasCover && node.children?.length) {
-        const wrapStyle = serializeJsxStyle({ position: "relative", zIndex: 1 });
-        lines.push(`${indent(depth + 1)}<div className="relative z-[1]"${wrapStyle}>`);
-        for (const child of node.children) {
-          lines.push(renderNode(child, depth + 2, false, usedIcons, nodeIdAttributes));
-        }
-        lines.push(`${indent(depth + 1)}</div>`);
-      } else {
-        for (const child of node.children ?? []) {
-          lines.push(renderNode(child, depth + 1, false, usedIcons, nodeIdAttributes));
-        }
+      for (const child of node.children ?? []) {
+        const rendered = renderNode(child, depth + 1, false, usedIcons, nodeIdAttributes, hasAnyCover);
+        if (rendered) lines.push(rendered);
       }
 
       lines.push(`${pad}</${tag}>`);
@@ -519,7 +735,7 @@ function renderNode(
     }
 
     case "text": {
-      const href = node.content?.href;
+      const href = safeLinkHref(node.content?.href);
       const tag = href ? "a" : "p";
       const hrefAttr = href ? ` href=${escapeJsxString(href)}` : "";
       const lines: string[] = [];
@@ -548,19 +764,26 @@ function renderNode(
     }
 
     case "image": {
-      const src = node.content?.src || "";
+      const src = safeImageSrc(node.content?.src);
+      if (!src) return "";
       const alt = node.content?.alt || "";
-      const href = node.content?.href;
-      const img = `<img${href ? "" : idAttr} src=${escapeJsxString(src)} alt=${escapeJsxString(alt)}${attrs(mergedClass, styleAttr)} />`;
+      const href = safeLinkHref(node.content?.href);
       if (href) {
-        return `${pad}<a${idAttr} href=${escapeJsxString(href)}>${img}</a>`;
+        const anchorTokens = applyNodeHiddenClasses(
+          withOverCoverTokens(["block"], node, overCover),
+          node,
+        );
+        const imgClass = rawTokens.join(" ");
+        const img = `<img src=${escapeJsxString(src)} alt=${escapeJsxString(alt)}${attrs(imgClass, styleAttr)} />`;
+        return `${pad}<a${idAttr} href=${escapeJsxString(href)}${attrs(anchorTokens.join(" "), "")}>${img}</a>`;
       }
+      const img = `<img${idAttr} src=${escapeJsxString(src)} alt=${escapeJsxString(alt)}${attrs(mergedClass, styleAttr)} />`;
       return `${pad}${img}`;
     }
 
     case "button": {
       const label = node.content?.label || node.content?.text || "";
-      const href = node.content?.href;
+      const href = safeLinkHref(node.content?.href);
       if (href) {
         return `${pad}<a${idAttr} href=${escapeJsxString(href)} role="button"${attrs(mergedClass, styleAttr)}>{${escapeJsxString(label)}}</a>`;
       }
@@ -596,9 +819,15 @@ function renderNode(
         const track = cssToTailwindAndInline(toggleTrackStyle(designStyleToCSS(node.style), node));
         const knob = Number(toggleThumbStyle(node).width);
         const mobileKnob = Number(toggleThumbStyle(resolveBreakpointTree(node, "mobile")).width);
-        const trackClass = ["transition-colors", ...track.classes, ...responsiveClassesForNode(node)]
-          .filter(Boolean)
-          .join(" ");
+        const trackTokens = applyNodeHiddenClasses(
+          withOverCoverTokens(
+            ["transition-colors", ...track.classes, ...responsiveClassesForNode(node)].filter(Boolean),
+            node,
+            overCover,
+          ),
+          node,
+        );
+        const trackClass = trackTokens.join(" ");
         const mp = mobileResponsivePrefix();
         const mobileKnobClass =
           mobileKnob !== knob ? ` ${spacingClass("h", mobileKnob, mp)} ${spacingClass("w", mobileKnob, mp)}` : "";
@@ -612,34 +841,42 @@ function renderNode(
           : state === "focus"
             ? `${colorClass("border", node.style.accent || "#4B57DB")} ring-2 ring-[rgba(75,87,219,0.2)]`
             : "";
-      const shellClass = stateClass
-        ? [
-            styleFromNode({ ...node.style, borderColor: undefined }).className,
-            ...responsiveClassesForNode(
-              node.responsiveOverrides?.mobile
-                ? {
-                    ...node,
-                    responsiveOverrides: {
-                      ...node.responsiveOverrides,
-                      mobile: { ...node.responsiveOverrides.mobile, borderColor: undefined },
-                    },
-                  }
-                : node,
-            ),
-            stateClass,
-          ]
-            .filter(Boolean)
-            .join(" ")
-        : mergedClass;
+      const baseShellTokens = stateClass
+        ? withOverCoverTokens(
+            [
+              ...styleFromNode({ ...node.style, borderColor: undefined }).className.split(" ").filter(Boolean),
+              ...responsiveClassesForNode(
+                node.responsiveOverrides?.mobile
+                  ? {
+                      ...node,
+                      responsiveOverrides: {
+                        ...node.responsiveOverrides,
+                        mobile: { ...node.responsiveOverrides.mobile, borderColor: undefined },
+                      },
+                    }
+                  : node,
+              ),
+              ...stateClass.split(" ").filter(Boolean),
+            ],
+            node,
+            overCover,
+          )
+        : coveredTokens;
       const placeholder = node.content?.placeholder ?? node.content?.text ?? "";
       const value = node.content?.value;
       if (iType === "select") {
-        const selectClass = ["rounded-md border px-3 py-2 text-sm", shellClass].filter(Boolean).join(" ");
+        const selectClass = applyNodeHiddenClasses(
+          ["rounded-md", "border", "px-3", "py-2", "text-sm", ...baseShellTokens],
+          node,
+        ).join(" ");
         return `${pad}<select${idAttr} defaultValue=${escapeJsxString(value ?? "")}${disabledAttr}${attrs(selectClass, styleAttr)}><option value="">{${escapeJsxString(value || placeholder || "Select...")}}</option></select>`;
       }
       if (iType === "search") {
         usedIcons.add("Search");
-        const wrapClass = ["flex items-center gap-2 rounded-md border px-3 py-2 text-sm", shellClass].filter(Boolean).join(" ");
+        const wrapClass = applyNodeHiddenClasses(
+          ["flex", "items-center", "gap-2", "rounded-md", "border", "px-3", "py-2", "text-sm", ...baseShellTokens],
+          node,
+        ).join(" ");
         return [
           `${pad}<div${idAttr}${attrs(wrapClass, styleAttr)}>`,
           `${indent(depth + 1)}<Search size={15} className="shrink-0 opacity-55" aria-hidden="true" />`,
@@ -647,7 +884,10 @@ function renderNode(
           `${pad}</div>`,
         ].join("\n");
       }
-      const inputClass = ["rounded-md border px-3 py-2 text-sm", shellClass].filter(Boolean).join(" ");
+      const inputClass = applyNodeHiddenClasses(
+        ["rounded-md", "border", "px-3", "py-2", "text-sm", ...baseShellTokens],
+        node,
+      ).join(" ");
       return `${pad}<input${idAttr} type=${escapeJsxString(iType)} placeholder=${escapeJsxString(placeholder)}${value ? ` defaultValue=${escapeJsxString(value)}` : ""}${disabledAttr}${attrs(inputClass, styleAttr)} />`;
     }
 

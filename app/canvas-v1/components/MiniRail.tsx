@@ -71,6 +71,7 @@ type MiniRailProps = {
   onZoomOut?: () => void;
   onSetZoom?: (zoom: number) => void;
   onFitToView?: () => void;
+  onZoomToSelection?: () => void;
   agentPresence?: AgentPresenceSelection | null;
   onOpenAgentTab: () => void;
   onOpenShare: () => void;
@@ -165,6 +166,7 @@ export function MiniRail({
   onZoomOut,
   onSetZoom,
   onFitToView,
+  onZoomToSelection,
   agentPresence = null,
   onOpenAgentTab,
   onOpenShare,
@@ -420,6 +422,13 @@ export function MiniRail({
                     })
                   }
                 />
+                {onZoomToSelection && (
+                  <ZoomMenuItem
+                    label="Zoom to selection"
+                    shortcut="⌘1"
+                    onSelect={() => handleSelectZoomAction(() => onZoomToSelection())}
+                  />
+                )}
               </div>
             )}
           </div>

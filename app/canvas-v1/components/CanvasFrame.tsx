@@ -6,7 +6,9 @@ import type { FrameItem } from "@/lib/canvas/unified-canvas-state";
 import { useCanvasDispatch, useCanvasSelector } from "@/lib/canvas/canvas-store";
 import { canvasItemToDesignNode } from "@/lib/canvas/canvas-item-conversion";
 import { ComposeDocumentViewV6 } from "./ComposeDocumentViewV6";
-import type { DesignNode, DesignNodeStyle } from "@/lib/canvas/design-node";
+import { findDesignNodeById, type DesignNode, type DesignNodeStyle } from "@/lib/canvas/design-node";
+import { splitCompositeId } from "@/lib/canvas/component-resolver";
+import { resolveBreakpointTree } from "@/lib/canvas/responsive-tree";
 
 type CanvasFrameProps = {
   item: FrameItem;
@@ -22,6 +24,7 @@ export const CanvasFrame = React.memo(function CanvasFrame({ item, zoom, isDragg
   const dispatch = useCanvasDispatch();
   const isSelected = useCanvasSelector((s) => s.selection.selectedItemIds.includes(item.id));
   const isActive = useCanvasSelector((s) => s.selection.activeItemId === item.id);
+  const activeBreakpoint = useCanvasSelector((s) => s.activeBreakpoint ?? "desktop");
   const components = useCanvasSelector((s) => s.components);
   const masterEditDirty = useCanvasSelector((s) => Boolean(s.masterEditSession?.dirty));
   // Node selection only matters to the active item; other items select constants and skip it.
@@ -30,7 +33,11 @@ export const CanvasFrame = React.memo(function CanvasFrame({ item, zoom, isDragg
     isActive ? s.selection.selectedNodeIds : EMPTY_SELECTED_NODE_IDS
   );
 
-  const tree = React.useMemo(() => canvasItemToDesignNode(item), [item]);
+  const rawTree = React.useMemo(() => canvasItemToDesignNode(item), [item]);
+  const tree = React.useMemo(
+    () => resolveBreakpointTree(rawTree, activeBreakpoint),
+    [rawTree, activeBreakpoint]
+  );
 
   const handleNodeSelect = React.useCallback(
     (nodeId: string | null) => {
@@ -45,18 +52,37 @@ export const CanvasFrame = React.memo(function CanvasFrame({ item, zoom, isDragg
 
   const handleUpdateContent = React.useCallback(
     (nodeId: string, key: string, value: string) => {
+      if (nodeId.includes("::")) {
+        const [instanceId, masterNodeId] = splitCompositeId(nodeId);
+        dispatch({
+          type: "UPDATE_INSTANCE_OVERRIDE",
+          itemId: item.id,
+          instanceId,
+          masterNodeId,
+          override: { content: { [key]: value } },
+        });
+        return;
+      }
       if (key === "text") {
         dispatch({ type: "UPDATE_TEXT_CONTENT_SITE", itemId: item.id, nodeId, text: value });
         return;
       }
+      const existingContent = findDesignNodeById(rawTree, nodeId)?.content ?? {};
+      const patch =
+        key === "label"
+          ? {
+              label: value,
+              ...(existingContent.text !== undefined ? { text: value } : {}),
+            }
+          : { [key]: value };
       dispatch({
         type: "UPDATE_NODE",
         itemId: item.id,
         nodeId,
-        changes: { content: { [key]: value } },
+        changes: { content: { ...existingContent, ...patch } },
       });
     },
-    [dispatch, item.id]
+    [dispatch, item.id, rawTree]
   );
 
   const handleUpdateNodeStyle = React.useCallback(
@@ -178,6 +204,7 @@ export const CanvasFrame = React.memo(function CanvasFrame({ item, zoom, isDragg
       >
         <ComposeDocumentViewV6
           tree={tree}
+          breakpoint={activeBreakpoint}
           components={components}
           masterEditDirty={masterEditDirty}
           selectedNodeId={selectedNodeId}

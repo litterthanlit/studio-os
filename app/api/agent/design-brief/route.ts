@@ -5,15 +5,13 @@ import {
   authorizeAgentRequest,
 } from "@/lib/agent/agent-api-auth";
 import { buildAgentDesignBrief } from "@/lib/agent/agent-design-brief";
-import { resolveAgentDesignState } from "@/lib/agent/agent-design-state";
 import { agentRateLimitSubject } from "@/lib/agent/agent-rate-limit";
 import { buildCanvasSummary } from "@/lib/agent/canvas-agent-ops";
 import { agentLoadCanvas, rememberRevision } from "@/lib/agent/convex-agent-client";
+import { loadEffectiveAgentDesignState } from "@/lib/agent/effective-design-state";
 import { normalizeRemoteCanvasState } from "@/lib/canvas/canvas-convex-sync";
 import type { FidelityMode } from "@/lib/canvas/directive-compiler";
-import { createDesignMemoryClient } from "@/lib/design-memory/client";
 import { API_LIMITS, readGuardedJson } from "@/lib/security/api-guard";
-import { compileLayeredTaste, type LayeredTaste, type LearnedRule } from "@/lib/taste/compile";
 
 /**
  * POST /api/agent/design-brief
@@ -73,25 +71,13 @@ export async function POST(req: NextRequest) {
   const convexAuth = agentConvexAuthFromResult(auth);
 
   try {
-    const [doc, design, learned] = await Promise.all([
+    const [doc, effectiveState] = await Promise.all([
       agentLoadCanvas(convexAuth, auth.projectId!),
-      resolveAgentDesignState({
+      loadEffectiveAgentDesignState({
         auth: convexAuth,
         projectId: auth.projectId!,
+        fidelityMode: resolvedFidelityMode,
       }),
-      createDesignMemoryClient(convexAuth)
-        .listPreferences(projectId, "accepted", { includeUserScope: true })
-        .then((prefs): LearnedRule[] =>
-          prefs.map((p) => ({
-            id: p.id,
-            dimension: p.dimension,
-            rule: p.rule,
-            value: p.value,
-            scope: p.scope,
-            confidence: p.confidence,
-          })),
-        )
-        .catch(() => [] as LearnedRule[]),
     ]);
 
     const canvasState = doc?.state
@@ -101,19 +87,10 @@ export async function POST(req: NextRequest) {
 
     await rememberRevision(convexAuth, auth.projectId!, doc?.revision);
 
-    const layeredTaste: LayeredTaste | null =
-      learned.length > 0
-        ? compileLayeredTaste({
-            derived: design.tasteProfile,
-            learned,
-            scope: { projectId },
-          })
-        : null;
-
     const brief = buildAgentDesignBrief({
-      tasteProfile: design.tasteProfile,
-      designTokens: design.designTokens,
-      layeredTaste,
+      tasteProfile: effectiveState.effectiveTaste,
+      designTokens: effectiveState.effectiveTokens,
+      layeredTaste: effectiveState.layeredTaste,
       references: summary.references,
       existingScreens: summary.artboards,
       fidelityMode: resolvedFidelityMode,

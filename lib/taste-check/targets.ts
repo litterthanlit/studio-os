@@ -1,11 +1,20 @@
 import type { TasteProfile } from "@/types/taste-profile";
 import { deriveDesignKnobs, type DesignKnobVector } from "@/lib/canvas/design-knobs";
-import { compileTasteToDirectives, type CompiledDirectives } from "@/lib/canvas/directive-compiler";
+import {
+  compileTasteToDirectives,
+  type CompiledDirectives,
+  type FidelityMode,
+} from "@/lib/canvas/directive-compiler";
 import {
   resolveEffectivePalette,
   targetPaddingForDensity,
   targetRadiusForKnob,
 } from "@/lib/canvas/design-node-taste-validator";
+import {
+  compileLayeredDirectives,
+  layeredKnobOptions,
+  type LayeredTaste,
+} from "@/lib/taste/compile";
 import { parseColor, toHex } from "@/lib/verify/color";
 import type { TasteTargets } from "./types";
 
@@ -16,18 +25,30 @@ function nonEmptyString(value: unknown): string | null {
 }
 
 /**
- * Derive measurable taste targets from a project's stored TasteProfile using the
- * existing knob, directive, and effective-palette (R-04) pipeline.
+ * Derive measurable taste targets from a project's stored TasteProfile (and optional
+ * LayeredTaste) using the knob, directive, and effective-palette (R-04) pipeline.
  */
-export function tasteTargets(taste: TasteProfile): {
+export function tasteTargets(
+  taste: TasteProfile,
+  options?: { layered?: LayeredTaste | null; fidelityMode?: FidelityMode },
+): {
   targets: TasteTargets;
   knobs: DesignKnobVector;
   directives: CompiledDirectives;
 } {
-  const knobs = deriveDesignKnobs({ tasteProfile: taste, intentProfile: null, fidelityMode: "balanced" });
-  const directives = compileTasteToDirectives(taste, "balanced");
+  const fidelityMode = options?.fidelityMode ?? "balanced";
+  const effectiveTaste = options?.layered?.tasteProfile ?? taste;
+  const knobs = deriveDesignKnobs({
+    tasteProfile: effectiveTaste,
+    intentProfile: null,
+    fidelityMode,
+    ...layeredKnobOptions(options?.layered),
+  });
+  const directives = options?.layered
+    ? compileLayeredDirectives(options.layered, fidelityMode)
+    : compileTasteToDirectives(effectiveTaste, fidelityMode);
 
-  const rawPalette = resolveEffectivePalette(directives, knobs, taste);
+  const rawPalette = resolveEffectivePalette(directives, knobs, effectiveTaste);
   const palette: string[] = [];
   for (const entry of rawPalette) {
     const parsed = parseColor(entry);
@@ -38,19 +59,27 @@ export function tasteTargets(taste: TasteProfile): {
 
   const hardHeadingFont = nonEmptyString(directives.hard.find((d) => d.dimension === "headingFont")?.value);
   const hardBodyFont = nonEmptyString(directives.hard.find((d) => d.dimension === "bodyFont")?.value);
+  const softLearnedHeadingFont = nonEmptyString(
+    directives.soft.find((d) => d.dimension === "headingFont" && d.provenance?.source === "learned")?.value,
+  );
+  const softLearnedBodyFont = nonEmptyString(
+    directives.soft.find((d) => d.dimension === "bodyFont" && d.provenance?.source === "learned")?.value,
+  );
 
   const headingFont =
     hardHeadingFont ??
-    nonEmptyString(taste.userOverrides?.headingFont) ??
-    nonEmptyString(taste.typographyTraits.recommendedPairings[0]);
+    softLearnedHeadingFont ??
+    nonEmptyString(effectiveTaste.userOverrides?.headingFont) ??
+    nonEmptyString(effectiveTaste.typographyTraits.recommendedPairings[0]);
   const bodyFont =
     hardBodyFont ??
-    nonEmptyString(taste.userOverrides?.bodyFont) ??
-    nonEmptyString(taste.typographyTraits.recommendedPairings[1]);
+    softLearnedBodyFont ??
+    nonEmptyString(effectiveTaste.userOverrides?.bodyFont) ??
+    nonEmptyString(effectiveTaste.typographyTraits.recommendedPairings[1]);
 
   const sectionPadding = targetPaddingForDensity(knobs.layout.density);
   const radius = targetRadiusForKnob(knobs.components.radius);
-  const noShadow = taste.imageTreatment.shadow === "none";
+  const noShadow = effectiveTaste.imageTreatment.shadow === "none";
 
   return {
     targets: {

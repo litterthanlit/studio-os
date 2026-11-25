@@ -169,7 +169,7 @@ export function buildAgentDesignBrief(input: BuildAgentDesignBriefInput): AgentD
     : input.designTokens;
 
   const targets = effectiveTaste
-    ? tasteTargets(effectiveTaste).targets
+    ? tasteTargets(effectiveTaste, { layered: input.layeredTaste, fidelityMode }).targets
     : fallbackTargetsFromTokens(resolvedTokens);
 
   const tasteSummary: AgentDesignBrief["tasteSummary"] = effectiveTaste

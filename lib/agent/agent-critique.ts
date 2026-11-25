@@ -404,6 +404,7 @@ export async function executeAgentCritiqueDesign(
     prompt: string;
     briefText?: string;
     tasteProfile?: TasteProfile | null;
+    layeredTaste?: import("@/lib/taste/compile").LayeredTaste | null;
     designTokens?: DesignSystemTokens | null;
     canvasItems: CanvasItem[];
     components?: ComponentMaster[];
@@ -433,11 +434,13 @@ export async function executeAgentCritiqueDesign(
 
   // 2. Deterministic taste check (if project has a taste profile)
   let tasteResult: TasteCheckResult | null = null;
-  if (args.tasteProfile) {
+  const effectiveTaste = args.layeredTaste?.tasteProfile ?? args.tasteProfile;
+  if (effectiveTaste) {
     try {
       const tasteFn = deps.runTasteCheck ?? checkTaste;
       tasteResult = await tasteFn({
-        taste: args.tasteProfile,
+        taste: effectiveTaste,
+        layered: args.layeredTaste,
         source: { kind: "artboard", tree: critiqueTree, width: args.width },
       });
     } catch (error) {

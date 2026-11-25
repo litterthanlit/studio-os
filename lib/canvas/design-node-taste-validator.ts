@@ -339,17 +339,43 @@ export function validateDesignNodeTaste(args: {
 
 export function repairDesignNodeTaste(tree: DesignNode, result: DesignTasteValidationResult, palette: string[]): DesignNode {
   const next = structuredClone(tree);
+  const shouldReplaceColors = result.violations.some((v) => v.repair === "replace-with-nearest-palette");
   const shouldReduceChrome = result.violations.some((v) => v.repair === "reduce-chrome");
   const shouldConvertButtons = result.violations.some((v) => v.repair === "convert-secondary-buttons-to-links");
   const shouldAdjustSpacing = result.violations.some((v) => v.repair === "adjust-spacing");
   const statusNodeIds = collectStatusNodeIds(next);
   walkDesignTree(next, (node) => {
-    if (palette.length > 0 && !statusNodeIds.has(node.id)) {
-      if (node.style.background) node.style.background = nearestPaletteColor(node.style.background, palette, node.type === "button" ? "accent" : "background");
-      if (node.style.foreground) node.style.foreground = nearestPaletteColor(node.style.foreground, palette, "text");
-      if (node.style.borderColor) node.style.borderColor = nearestPaletteColor(node.style.borderColor, palette, "border");
-      if (node.style.accent) node.style.accent = nearestPaletteColor(node.style.accent, palette, "accent");
-      if (node.style.muted) node.style.muted = nearestPaletteColor(node.style.muted, palette, "surface");
+    if (shouldReplaceColors && palette.length > 0 && !statusNodeIds.has(node.id)) {
+      if (
+        node.style.background &&
+        !isAllowedPaletteException({ color: node.style.background, ...styleColorRole(node.type, "background") })
+      ) {
+        node.style.background = nearestPaletteColor(node.style.background, palette, node.type === "button" ? "accent" : "background");
+      }
+      if (
+        node.style.foreground &&
+        !isAllowedPaletteException({ color: node.style.foreground, ...styleColorRole(node.type, "foreground") })
+      ) {
+        node.style.foreground = nearestPaletteColor(node.style.foreground, palette, "text");
+      }
+      if (
+        node.style.borderColor &&
+        !isAllowedPaletteException({ color: node.style.borderColor, ...styleColorRole(node.type, "borderColor") })
+      ) {
+        node.style.borderColor = nearestPaletteColor(node.style.borderColor, palette, "border");
+      }
+      if (
+        node.style.accent &&
+        !isAllowedPaletteException({ color: node.style.accent, ...styleColorRole(node.type, "accent") })
+      ) {
+        node.style.accent = nearestPaletteColor(node.style.accent, palette, "accent");
+      }
+      if (
+        node.style.muted &&
+        !isAllowedPaletteException({ color: node.style.muted, ...styleColorRole(node.type, "muted") })
+      ) {
+        node.style.muted = nearestPaletteColor(node.style.muted, palette, "surface");
+      }
     }
     if (shouldReduceChrome) {
       delete node.style.shadow;

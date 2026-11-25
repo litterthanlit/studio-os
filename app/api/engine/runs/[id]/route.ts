@@ -10,7 +10,34 @@ import { guardRequest, readGuardedJson } from "@/lib/security/api-guard";
 
 const RUN_ID = /^[A-Za-z0-9_-]{6,64}$/;
 const POST_MAX_BYTES = 16 * 1024;
+const RUN_TIMEOUT_MS = 310_000;
+const RUN_TIMEOUT_ERROR = "Run timed out after 300s";
 export const maxDuration = 300;
+
+async function recoverTimedOutRun(
+  store: ReturnType<typeof runStoreFor>,
+  id: string,
+  run: NonNullable<Awaited<ReturnType<ReturnType<typeof runStoreFor>["get"]>>>,
+) {
+  if (run.status !== "running" || Date.now() - run.updatedAt <= RUN_TIMEOUT_MS) {
+    return run;
+  }
+  const runningStep = run.steps?.find((step) => step.status === "running");
+  await store
+    .update(id, {
+      ...(runningStep ? { stepKey: runningStep.key, stepStatus: "failed" } : {}),
+      status: "failed",
+      step: "failed",
+      error: RUN_TIMEOUT_ERROR,
+    })
+    .catch(() => undefined);
+  return (await store.get(id).catch(() => null)) ?? {
+    ...run,
+    status: "failed" as const,
+    step: "failed",
+    error: RUN_TIMEOUT_ERROR,
+  };
+}
 
 async function getContext(req: NextRequest, params: Promise<{ id: string }>) {
   const guarded = await guardRequest(req, {
@@ -40,7 +67,8 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
       await store.update(ctx.id, { stepKey: pending.stepKey, stepStatus: "failed", status: "failed", step: "failed", error }).catch(() => undefined);
       return NextResponse.json((await store.get(ctx.id)) ?? run);
     }
-    return NextResponse.json(run);
+    const recovered = await recoverTimedOutRun(store, ctx.id, run);
+    return NextResponse.json(recovered);
   } catch {
     return NextResponse.json({ error: "Run not found" }, { status: 404 });
   }
@@ -68,15 +96,25 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     token?: string;
   };
   const store = runStoreFor(auth);
-  const run = await store.get(id).catch(() => null);
+  let run = await store.get(id).catch(() => null);
   if (!run || !run.input) return NextResponse.json({ error: "Run not found" }, { status: 404 });
 
   if (body.action === "continue") {
     if (typeof body.token !== "string" || !(await store.claimContinuation(id, body.token))) {
       return NextResponse.json({ error: "No continuation pending for this token" }, { status: 409 });
     }
-  } else if (run.status !== "failed") {
-    return NextResponse.json({ error: `Run is ${run.status}` }, { status: 409 });
+  } else {
+    const pending = pendingContinuation(run);
+    if (pending && Date.now() - run.updatedAt > CONTINUATION_STALE_MS) {
+      const error = "The run stopped between screens and nobody continued it; resume to finish the remaining screens";
+      await store.update(id, { stepKey: pending.stepKey, stepStatus: "failed", status: "failed", step: "failed", error }).catch(() => undefined);
+      run = (await store.get(id).catch(() => null)) ?? { ...run, status: "failed" };
+    } else {
+      run = await recoverTimedOutRun(store, id, run);
+    }
+    if (run.status !== "failed") {
+      return NextResponse.json({ error: `Run is ${run.status}` }, { status: 409 });
+    }
   }
 
   const input = run.input as unknown as EngineInput;

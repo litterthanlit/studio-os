@@ -5,15 +5,18 @@ import {
   authorizeAgentRequest,
 } from "@/lib/agent/agent-api-auth";
 import { agentRateLimitSubject } from "@/lib/agent/agent-rate-limit";
-import { agentLoadCanvas, agentLoadDesignState } from "@/lib/agent/convex-agent-client";
+import { agentLoadCanvas } from "@/lib/agent/convex-agent-client";
+import { loadEffectiveAgentDesignState } from "@/lib/agent/effective-design-state";
 import { normalizeRemoteCanvasState } from "@/lib/canvas/canvas-convex-sync";
 import { getNodeTree } from "@/lib/canvas/canvas-item-conversion";
+import { resolveTree } from "@/lib/canvas/component-resolver";
 import { BREAKPOINT_WIDTHS, isDesignNodeTree } from "@/lib/canvas/compose";
 import type { DesignNode } from "@/lib/canvas/design-node";
 import { readGuardedJson } from "@/lib/security/api-guard";
 import { checkTaste } from "@/lib/taste-check/check-taste";
 import { tasteTargets } from "@/lib/taste-check/targets";
 import { TasteCheckRefusal } from "@/lib/taste-check/types";
+import { screenIdForArtboard } from "@/lib/taste/preferences";
 import type { TasteProfile } from "@/types/taste-profile";
 
 export const maxDuration = 60;
@@ -130,9 +133,64 @@ export async function POST(req: NextRequest) {
 
   try {
     const convexAuth = agentConvexAuthFromResult(auth);
-    const designRow = await agentLoadDesignState(convexAuth, auth.projectId!);
-    const storedTaste = designRow?.tasteProfile;
-    if (!isValidTasteProfile(storedTaste)) {
+    const prevIds = previousIssueIds as string[] | undefined;
+
+    if (hasArtboard) {
+      const doc = await agentLoadCanvas(convexAuth, auth.projectId!);
+      const canvasState = doc?.state
+        ? normalizeRemoteCanvasState(doc.state)
+        : normalizeRemoteCanvasState(null);
+      const targetItem = canvasState.items.find(
+        (item) =>
+          item.id === (artboardId as string) &&
+          (item.kind === "artboard" || item.kind === "frame"),
+      );
+      const rawTree = targetItem ? getNodeTree(targetItem) : null;
+      if (!targetItem || !rawTree || !isDesignNodeTree(rawTree)) {
+        return NextResponse.json(
+          { error: "Artboard not found or not a DesignNode artboard" },
+          { status: 404 },
+        );
+      }
+
+      const screenId =
+        targetItem.kind === "artboard"
+          ? screenIdForArtboard(targetItem, canvasState.items)
+          : undefined;
+      const effectiveState = await loadEffectiveAgentDesignState({
+        auth: convexAuth,
+        projectId: auth.projectId!,
+        screenId,
+      });
+      if (!isValidTasteProfile(effectiveState.effectiveTaste)) {
+        return NextResponse.json(
+          {
+            error:
+              "This project has no taste profile yet. Add references and extract taste in Studio OS, then check again.",
+          },
+          { status: 400 },
+        );
+      }
+
+      const resolvedTree = resolveTree(rawTree as DesignNode, canvasState.components ?? []);
+      const width =
+        targetItem.kind === "artboard"
+          ? BREAKPOINT_WIDTHS[targetItem.breakpoint ?? "desktop"] ?? BREAKPOINT_WIDTHS.desktop
+          : Math.max(320, Math.min(2560, Math.round(targetItem.width || BREAKPOINT_WIDTHS.desktop)));
+      const result = await checkTaste({
+        taste: effectiveState.effectiveTaste,
+        layered: effectiveState.layeredTaste,
+        source: { kind: "artboard", tree: resolvedTree, width },
+        previousIssueIds: prevIds,
+      });
+      return NextResponse.json(result, { status: 200 });
+    }
+
+    const effectiveState = await loadEffectiveAgentDesignState({
+      auth: convexAuth,
+      projectId: auth.projectId!,
+    });
+    if (!isValidTasteProfile(effectiveState.effectiveTaste)) {
       return NextResponse.json(
         {
           error:
@@ -143,38 +201,19 @@ export async function POST(req: NextRequest) {
     }
 
     if (hasTargetsOnly) {
-      return NextResponse.json({ targets: tasteTargets(storedTaste).targets }, { status: 200 });
-    }
-
-    const prevIds = previousIssueIds as string[] | undefined;
-
-    if (hasArtboard) {
-      const doc = await agentLoadCanvas(convexAuth, auth.projectId!);
-      const canvasState = doc?.state
-        ? normalizeRemoteCanvasState(doc.state)
-        : normalizeRemoteCanvasState(null);
-      const artboard = canvasState.items.find(
-        (item) => item.id === (artboardId as string) && item.kind === "artboard",
+      return NextResponse.json(
+        {
+          targets: tasteTargets(effectiveState.effectiveTaste, {
+            layered: effectiveState.layeredTaste,
+          }).targets,
+        },
+        { status: 200 },
       );
-      const tree = artboard ? getNodeTree(artboard) : null;
-      if (!artboard || !tree || !isDesignNodeTree(tree)) {
-        return NextResponse.json(
-          { error: "Artboard not found or not a DesignNode artboard" },
-          { status: 404 },
-        );
-      }
-      const breakpoint = (artboard as { breakpoint?: "desktop" | "mobile" }).breakpoint ?? "desktop";
-      const width = BREAKPOINT_WIDTHS[breakpoint] ?? BREAKPOINT_WIDTHS.desktop;
-      const result = await checkTaste({
-        taste: storedTaste,
-        source: { kind: "artboard", tree: tree as DesignNode, width },
-        previousIssueIds: prevIds,
-      });
-      return NextResponse.json(result, { status: 200 });
     }
 
     const result = await checkTaste({
-      taste: storedTaste,
+      taste: effectiveState.effectiveTaste,
+      layered: effectiveState.layeredTaste,
       source: {
         kind: "html",
         html: html as string,

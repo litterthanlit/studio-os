@@ -566,39 +566,43 @@ export async function generateV6DesignVariants(
     } else if (!gate.passed) {
       attempts = 2;
       v6Debug.retryAttempted = true;
-      const retryResponse = await tracedCompletion("design.taste-retry", {
-        model: modelFor("generate"),
-        messages: [{
-          role: "user",
-          content: [
-            ...cacheablePromptParts(designPromptParts.prefix, `${designPromptParts.suffix}\n\n${buildTasteRetryPrompt(gate.validation)}`),
-            ...referenceImageBlocks,
-          ],
-        }],
-        max_tokens: v6Budgets.retryMaxTokens,
-        temperature: 0.45,
-        response_format: { type: "json_object" },
-      });
-      const retryRaw = retryResponse.choices[0]?.message?.content ?? "";
-      v6Debug.retryFinishReason = retryResponse.choices[0]?.finish_reason;
-      const retryParsed = parseDesignNodeResponse(retryRaw, retryResponse.choices[0]?.finish_reason);
-      const retryValidated = validateAndNormalizeDesignTree(retryParsed);
-      if (retryValidated.ok) {
-        const retryTree = await resolveDesignMediaUrls(retryValidated.tree);
-        const retryGate = evaluateV6TasteGate({
-          tree: retryTree,
-          tasteProfile: tasteProfile ?? null,
-          layeredTaste,
-          intentProfile,
-          knobVector,
-          fidelityMode: resolvedFidelityMode,
+      try {
+        const retryResponse = await tracedCompletion("design.taste-retry", {
+          model: modelFor("generate"),
+          messages: [{
+            role: "user",
+            content: [
+              ...cacheablePromptParts(designPromptParts.prefix, `${designPromptParts.suffix}\n\n${buildTasteRetryPrompt(gate.validation)}`),
+              ...referenceImageBlocks,
+            ],
+          }],
+          max_tokens: v6Budgets.retryMaxTokens,
+          temperature: 0.45,
+          response_format: { type: "json_object" },
         });
-        if (retryGate.score.overall >= gate.score.overall) {
-          baseTree = retryTree;
-          gate = retryGate;
-          repaired = false;
-          logSafe(`[V6-GEN] Taste retry selected, score=${gate.score.overall}`);
+        const retryRaw = retryResponse.choices[0]?.message?.content ?? "";
+        v6Debug.retryFinishReason = retryResponse.choices[0]?.finish_reason;
+        const retryParsed = parseDesignNodeResponse(retryRaw, retryResponse.choices[0]?.finish_reason);
+        const retryValidated = validateAndNormalizeDesignTree(retryParsed);
+        if (retryValidated.ok) {
+          const retryTree = await resolveDesignMediaUrls(retryValidated.tree);
+          const retryGate = evaluateV6TasteGate({
+            tree: retryTree,
+            tasteProfile: tasteProfile ?? null,
+            layeredTaste,
+            intentProfile,
+            knobVector,
+            fidelityMode: resolvedFidelityMode,
+          });
+          if (retryGate.score.overall >= gate.score.overall) {
+            baseTree = retryTree;
+            gate = retryGate;
+            repaired = false;
+            logSafe(`[V6-GEN] Taste retry selected, score=${gate.score.overall}`);
+          }
         }
+      } catch (retryErr) {
+        console.warn("[V6-GEN] Taste retry failed; continuing with base tree:", retryErr);
       }
     }
 
@@ -644,6 +648,7 @@ export async function generateV6DesignVariants(
                   intent: "more-like-this",
                   direction: critique,
                   tasteProfile,
+                  layeredTaste,
                   fidelityMode: resolvedFidelityMode,
                 });
                 const promptText = `${sectionPrompt}\n\nCurrent section JSON:\n${JSON.stringify(section)}`;
@@ -903,22 +908,12 @@ export async function generateV6DesignVariants(
     }
   }
 
-  const pushedTasteGate = evaluateV6TasteGate({
-    tree: pushedTree,
-    tasteProfile: tasteProfile ?? null,
-    layeredTaste,
-    intentProfile,
-    knobVector,
-    fidelityMode: resolvedFidelityMode,
-  });
-  const restructuredTasteGate = evaluateV6TasteGate({
-    tree: restructuredTree,
-    tasteProfile: tasteProfile ?? null,
-    layeredTaste,
-    intentProfile,
-    knobVector,
-    fidelityMode: resolvedFidelityMode,
-  });
+  const baseSerialized = JSON.stringify(baseTree);
+  const pushedSerialized = JSON.stringify(pushedTree);
+  const restructuredSerialized = JSON.stringify(restructuredTree);
+  const includePushed = pushedSerialized !== baseSerialized;
+  const includeRestructured =
+    restructuredSerialized !== baseSerialized && restructuredSerialized !== pushedSerialized;
 
   const variants: V6DesignVariant[] = [
     {
@@ -936,7 +931,18 @@ export async function generateV6DesignVariants(
       intentProfile,
       designKnobs: knobVector,
     },
-    {
+  ];
+
+  if (includePushed) {
+    const pushedTasteGate = evaluateV6TasteGate({
+      tree: pushedTree,
+      tasteProfile: tasteProfile ?? null,
+      layeredTaste,
+      intentProfile,
+      knobVector,
+      fidelityMode: resolvedFidelityMode,
+    });
+    variants.push({
       id: `v6-pushed-${Date.now()}`,
       name: "Variant B — Pushed",
       pageTree: pushedTree,
@@ -955,8 +961,19 @@ export async function generateV6DesignVariants(
       },
       intentProfile,
       designKnobs: knobVector,
-    },
-    {
+    });
+  }
+
+  if (includeRestructured) {
+    const restructuredTasteGate = evaluateV6TasteGate({
+      tree: restructuredTree,
+      tasteProfile: tasteProfile ?? null,
+      layeredTaste,
+      intentProfile,
+      knobVector,
+      fidelityMode: resolvedFidelityMode,
+    });
+    variants.push({
       id: `v6-restructured-${Date.now()}`,
       name: "Variant C — Restructured",
       pageTree: restructuredTree,
@@ -975,10 +992,10 @@ export async function generateV6DesignVariants(
       },
       intentProfile,
       designKnobs: knobVector,
-    },
-  ];
+    });
+  }
 
-  logSafe(`[V6-GEN] Complete — returning 3 DesignNode variants`);
+  logSafe(`[V6-GEN] Complete — returning ${variants.length} DesignNode variant(s)`);
   return {
     ok: true,
     siteName: resolvedSiteName,

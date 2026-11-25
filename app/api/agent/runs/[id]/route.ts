@@ -5,6 +5,8 @@ import { agentRunStoreFor } from "@/lib/agent/agent-runs";
 import { guardRequest } from "@/lib/security/api-guard";
 
 const RUN_ID = /^[A-Za-z0-9_-]{6,64}$/;
+const RUN_TIMEOUT_MS = 310_000;
+const RUN_TIMEOUT_ERROR = "Run timed out after 300s";
 
 /**
  * GET|POST /api/agent/runs/:id — poll an async agent run (MCP `get_run`).
@@ -33,10 +35,29 @@ async function handle(req: NextRequest, context: { params: Promise<{ id: string 
   }
 
   try {
-    const run = await agentRunStoreFor(agentConvexAuthFromResult(auth)).get(id);
+    const store = agentRunStoreFor(agentConvexAuthFromResult(auth));
+    const run = await store.get(id);
     if (!run) return NextResponse.json({ error: "Run not found" }, { status: 404 });
     if (auth.boundProjectId && auth.boundProjectId !== run.projectId) {
       return NextResponse.json({ error: "Token is scoped to a different project" }, { status: 403 });
+    }
+    if (run.status === "running" && Date.now() - run.updatedAt > RUN_TIMEOUT_MS) {
+      const runningStep = run.steps?.find((step) => step.status === "running");
+      await store
+        .update(id, {
+          ...(runningStep ? { stepKey: runningStep.key, stepStatus: "failed" } : {}),
+          status: "failed",
+          step: "failed",
+          error: RUN_TIMEOUT_ERROR,
+        })
+        .catch(() => undefined);
+      const updated = (await store.get(id).catch(() => null)) ?? {
+        ...run,
+        status: "failed" as const,
+        step: "failed",
+        error: RUN_TIMEOUT_ERROR,
+      };
+      return NextResponse.json(updated);
     }
     return NextResponse.json(run);
   } catch (error) {

@@ -19,6 +19,8 @@ export type ResolvedAgentDesignState = {
   designTokens: DesignSystemTokens;
   /** Tokens exactly as stored/passed (null when defaults were used). */
   storedDesignTokens: DesignSystemTokens | null;
+  /** Cache key for derived taste in Design Memory (null when explicit or request-supplied). */
+  tasteCacheKey?: string | null;
   source: { tasteProfile: DesignStateSource; designTokens: DesignStateSource };
 };
 
@@ -60,6 +62,7 @@ export async function resolveAgentDesignState(args: {
     tasteProfile,
     designTokens: tokens ?? defaultDesignTokens(),
     storedDesignTokens: tokens,
+    tasteCacheKey: passedTaste ? null : (stored?.tasteCacheKey ?? null),
     source: {
       tasteProfile: passedTaste ? "request" : storedTaste ? "project" : "none",
       designTokens: passedTokens ? "request" : storedTokens ? "project" : "default",

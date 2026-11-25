@@ -4,7 +4,7 @@
 import type { DesignNode } from "./design-node";
 import { tryRenderDesignTree, type RenderResult } from "@/lib/render/render";
 import { applyFixes, runChecks } from "@/lib/verify/scan";
-import { compare, critique as critiqueDesign, type JudgeVerdict } from "@/lib/verify/judge";
+import { compare, critique as critiqueDesign, JudgeOutputError, type JudgeVerdict } from "@/lib/verify/judge";
 import type { ScanIssue } from "@/lib/verify/types";
 
 export type LoopV3Round = {
@@ -189,11 +189,19 @@ export async function runVisualLoopV3(args: LoopV3Args): Promise<LoopV3Result> {
     // 4. Keep the repair only if the independent judge prefers it in both orders.
     const candidateRender = await render(candidate);
     if (!candidateRender) return { tree: current, rounds, stopped: "no-render" };
-    const verdict = await judge(
-      { id: "repaired", image: candidateRender.png },
-      { id: "current", image: currentRender.png },
-      { prompt: args.prompt, references: args.references, generatorModel: args.generatorModel },
-    );
+    let verdict: JudgeVerdict;
+    try {
+      verdict = await judge(
+        { id: "repaired", image: candidateRender.png },
+        { id: "current", image: currentRender.png },
+        { prompt: args.prompt, references: args.references, generatorModel: args.generatorModel },
+      );
+    } catch (error) {
+      if (error instanceof JudgeOutputError) {
+        return { tree: current, rounds, stopped: "regression" };
+      }
+      throw error;
+    }
     roundLog.judge = { winner: verdict.winner, confidence: verdict.confidence, swapConsistent: verdict.swapConsistent };
     if (verdict.winner !== "repaired") return { tree: current, rounds, stopped: "regression" };
 

@@ -11,6 +11,7 @@ import { agentLoadCanvas } from "@/lib/agent/convex-agent-client";
 import { originFromRequest } from "@/lib/agent/mcp-tool-registry";
 import { normalizeRemoteCanvasState } from "@/lib/canvas/canvas-convex-sync";
 import { getNodeTree } from "@/lib/canvas/canvas-item-conversion";
+import { resolveTree } from "@/lib/canvas/component-resolver";
 import { BREAKPOINT_WIDTHS } from "@/lib/canvas/compose";
 import { sanitizeTreeStyles } from "@/lib/canvas/design-tree-validator";
 import type { CanvasItem } from "@/lib/canvas/unified-canvas-state";
@@ -280,12 +281,15 @@ export async function POST(req: NextRequest) {
             : BREAKPOINT_WIDTHS.desktop
           : clamp(Math.round(target.item.width || BREAKPOINT_WIDTHS.desktop), MIN_VIEWPORT_WIDTH, MAX_VIEWPORT_WIDTH);
 
-    const sanitizedTree = sanitizeTreeStyles(target.tree);
+    const resolvedTree = resolveTree(target.tree, canvasState.components ?? []);
+    const sanitizedTree = sanitizeTreeStyles(resolvedTree);
     const rendered = await renderDesignTree(sanitizedTree, { width: renderWidth });
 
     let nodeBox: NodeBox | null = null;
     if (resolvedNodeId) {
-      const renderedNode = rendered.nodes[resolvedNodeId];
+      const renderedNode =
+        rendered.nodes[resolvedNodeId] ??
+        Object.entries(rendered.nodes).find(([id]) => id.startsWith(`${resolvedNodeId}::`))?.[1];
       if (!renderedNode) {
         return NextResponse.json(
           { error: "Node not found in the rendered artboard" },

@@ -47,8 +47,34 @@ export function classifyEdit(edit: Pick<TasteEdit, "dimension">): "taste" | "con
   return CONTENT_DIMENSIONS.has(edit.dimension) ? "content" : "taste";
 }
 
-/** "<siteId>:<name>" — one screen across its breakpoints. */
-export function screenIdForArtboard(artboard: { siteId: string; name: string }): string {
+export type ArtboardScreenRef = {
+  siteId: string;
+  name: string;
+  breakpoint?: string;
+  screenRole?: string;
+};
+
+/**
+ * Canonical screen ID across responsive breakpoints. Non-app-set responsive pairs
+ * sharing a `siteId` resolve to the same canonical key (`<siteId>:<desktopName>`)
+ * so preferences learned on Desktop apply to Mobile and vice versa, while single
+ * artboards and app screen sets keep per-artboard keys.
+ */
+export function screenIdForArtboard(
+  artboard: ArtboardScreenRef,
+  items?: ReadonlyArray<{ kind?: string; siteId?: string; name?: string; breakpoint?: string; screenRole?: string }>,
+): string {
+  if (items && artboard.siteId && !artboard.screenRole) {
+    const siteArtboards = items.filter(
+      (item) => (item.kind === undefined || item.kind === "artboard") && item.siteId === artboard.siteId && item.name,
+    );
+    const isAppSet = siteArtboards.some((item) => Boolean(item.screenRole));
+    const breakpoints = new Set(siteArtboards.map((item) => item.breakpoint).filter(Boolean));
+    if (!isAppSet && siteArtboards.length >= 2 && breakpoints.size >= 2) {
+      const canonical = siteArtboards.find((item) => item.breakpoint === "desktop") ?? siteArtboards[0]!;
+      return `${artboard.siteId}:${canonical.name!}`;
+    }
+  }
   return `${artboard.siteId}:${artboard.name}`;
 }
 
@@ -68,7 +94,14 @@ export function regenerationTarget(
   const isAppSet = siteArtboards.some((item) => Boolean(item.screenRole));
   return {
     siteId: target.siteId!,
-    ...(isAppSet ? {} : { screenId: screenIdForArtboard({ siteId: target.siteId!, name: target.name! }) }),
+    ...(isAppSet
+      ? {}
+      : {
+          screenId: screenIdForArtboard(
+            { siteId: target.siteId!, name: target.name!, breakpoint: target.breakpoint, screenRole: target.screenRole },
+            artboards,
+          ),
+        }),
   };
 }
 
@@ -178,7 +211,7 @@ export function proposalsFromSignal(
       if (signal.rejected.length === 0) return [];
       return [scoped({
         dimension: "variantDirection",
-        rule: `Prefer the "${signal.picked}" direction over ${signal.rejected.map((r) => `"${r}"`).join(", ")}`,
+        rule: variantDirectionRule(signal.picked),
         value: signal.picked.toLowerCase(),
         confidence: 0.5,
         origin: "variant-pick",
@@ -192,6 +225,20 @@ export function proposalsFromSignal(
     case "revert":
       return [];
   }
+}
+
+function variantDirectionRule(picked: string): string {
+  const lower = picked.toLowerCase();
+  if (lower.includes("pushed") || lower.includes("creative")) {
+    return "Prefer bolder typographic hierarchy and asymmetric editorial rhythm over conservative symmetric layouts";
+  }
+  if (lower.includes("restructured") || lower.includes("alternative")) {
+    return "Prefer alternative spatial composition, varied grid proportions, and non-default section ordering over standard layouts";
+  }
+  if (lower.includes("base") || lower.includes("faithful") || lower.includes("safe")) {
+    return "Prefer restrained, faithful composition with balanced hierarchy and calm spacing over experimental layout shifts";
+  }
+  return "Prefer bolder typographic hierarchy and asymmetric editorial rhythm over conservative symmetric layouts";
 }
 
 export type PreferenceRecorderDeps = {
@@ -220,8 +267,10 @@ export function createPreferenceRecorder(deps: PreferenceRecorderDeps) {
   const timers = new Map<string, () => void>();
   const sent = new Map<string, Set<string>>(); // screenId → proposal keys already sent
   const lastDimensions = new Map<string, Set<string>>(); // screenId → taste dimensions in the last edit set
+  const lastEdits = new Map<string, TasteEdit[]>(); // screenId → taste edits in the last edit set
 
   const keyOf = (p: PreferenceProposal) => JSON.stringify([p.dimension, p.scope.level, p.scope.targetId ?? null, p.value]);
+  const draftIdentity = (dimension: string, value: unknown) => JSON.stringify([dimension, value]);
 
   async function send(signal: DesignSignal) {
     const proposals = proposalsFromSignal(signal, { projectId: deps.projectId, known: deps.known() });
@@ -235,16 +284,23 @@ export function createPreferenceRecorder(deps: PreferenceRecorderDeps) {
     }
   }
 
-  async function retract(screenId: string, dimensions: string[]) {
+  async function retract(screenId: string, dimensions: string[], specificIdentities?: ReadonlySet<string>) {
     const dims = new Set(dimensions);
+    const matchesTarget = (dimension: string, value: unknown) =>
+      dims.has(dimension) || Boolean(specificIdentities?.has(draftIdentity(dimension, value)));
     for (const p of deps.known()) {
-      if (p.status !== "proposed" || !dims.has(p.dimension)) continue;
+      if (p.status !== "proposed" || !matchesTarget(p.dimension, p.value)) continue;
       if (p.scope.level === "screen" && p.scope.targetId !== screenId) continue;
       if (p.scope.level === "user" || p.scope.level === "project") continue; // broader evidence stands
       await deps.retract(p.id);
     }
     const seen = sent.get(screenId);
-    if (seen) for (const key of [...seen]) if (dims.has(JSON.parse(key)[0])) seen.delete(key);
+    if (seen) {
+      for (const key of [...seen]) {
+        const parsed = JSON.parse(key) as [string, unknown, unknown, unknown];
+        if (matchesTarget(parsed[0], parsed[3])) seen.delete(key);
+      }
+    }
   }
 
   async function flushScreen(screenId: string) {
@@ -258,7 +314,7 @@ export function createPreferenceRecorder(deps: PreferenceRecorderDeps) {
   async function record(signal: DesignSignal): Promise<void> {
     if (signal.kind === "revert") {
       pending.delete(signal.screenId);
-      await retract(signal.screenId, signal.dimensions);
+      await retract(signal.screenId, signal.dimensions.flatMap(mappedDimensions));
       return;
     }
     if (signal.kind !== "edits") {
@@ -268,22 +324,39 @@ export function createPreferenceRecorder(deps: PreferenceRecorderDeps) {
     const tasteEdits = signal.edits.filter((edit) => classifyEdit(edit) === "taste");
     const dims = new Set(tasteEdits.map((edit) => edit.dimension));
     const previous = lastDimensions.get(signal.screenId);
+    const previousEdits = lastEdits.get(signal.screenId) ?? [];
     lastDimensions.set(signal.screenId, dims);
+    lastEdits.set(signal.screenId, tasteEdits);
     const reverted = previous ? [...previous].filter((d) => !dims.has(d)) : [];
     if (reverted.length > 0) {
       const stillProduced = new Set([...dims].flatMap(mappedDimensions));
-      const retracted = [...new Set(reverted.flatMap(mappedDimensions))].filter((d) => !stillProduced.has(d));
-      if (retracted.length > 0) await retract(signal.screenId, retracted);
+      const retractedDims = [...new Set(reverted.flatMap(mappedDimensions))].filter((d) => !stillProduced.has(d));
+      const stillIdentities = new Set(
+        tasteEdits.flatMap((edit) => draftFromEdit(edit).map((d) => draftIdentity(d.dimension, d.value))),
+      );
+      const revertedIdentities = new Set(
+        previousEdits
+          .filter((edit) => !dims.has(edit.dimension))
+          .flatMap((edit) => draftFromEdit(edit).map((d) => draftIdentity(d.dimension, d.value)))
+          .filter((identity) => !stillIdentities.has(identity)),
+      );
+      if (retractedDims.length > 0 || revertedIdentities.size > 0) {
+        await retract(signal.screenId, retractedDims, revertedIdentities);
+      }
     }
     const cleaned = { ...signal, edits: tasteEdits };
     if (signal.boundary === "idle") {
       pending.set(signal.screenId, cleaned);
-      timers.get(signal.screenId)?.();
+      timers.get(screenIdSafe(signal.screenId))?.();
       timers.set(signal.screenId, schedule(() => void flushScreen(signal.screenId), idleMs));
       return;
     }
     pending.set(signal.screenId, cleaned);
     await flushScreen(signal.screenId);
+  }
+
+  function screenIdSafe(screenId: string): string {
+    return screenId;
   }
 
   async function flush(): Promise<void> {
@@ -294,7 +367,20 @@ export function createPreferenceRecorder(deps: PreferenceRecorderDeps) {
 }
 
 /** Preference dimensions an edit dimension can produce (for retraction). */
-function mappedDimensions(editDimension: string): string[] {
-  if (["headingFont", "bodyFont", "density", "palette"].includes(editDimension)) return [editDimension];
-  return ["knobs", "avoid", "ctaTone"];
+export function mappedDimensions(editDimension: string): string[] {
+  switch (editDimension) {
+    case "headingFont":
+    case "bodyFont":
+    case "density":
+    case "palette":
+      return [editDimension];
+    case "sectionRemoved":
+    case "sectionAdded":
+      return ["avoid"];
+    case "buttonToTextLink":
+    case "ctaHierarchy":
+      return ["ctaTone", "knobs"];
+    default:
+      return ["knobs"];
+  }
 }

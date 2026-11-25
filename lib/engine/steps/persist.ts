@@ -1,7 +1,9 @@
 import { writeCanvasWithRebase } from "@/lib/agent/canvas-write-rebase";
 import { buildCanvasSummary } from "@/lib/agent/canvas-agent-ops";
 import { BREAKPOINT_WIDTHS } from "@/lib/canvas/compose";
+import { validateAndNormalizeDesignTree } from "@/lib/canvas/design-tree-validator";
 import type { UnifiedCanvasState } from "@/lib/canvas/unified-canvas-state";
+import { emptyBodyReason } from "@/lib/verify/empty-body";
 import type { EngineStep } from "../types";
 
 /**
@@ -23,7 +25,13 @@ export const persist: EngineStep<"persist"> = {
     const buildOperations = (latest: UnifiedCanvasState) => {
       if (generated.kind === "screen") {
         const name = input.artboardName ?? generated.result.siteName ?? "Generated Screen";
-        return [{ type: "add_artboard" as const, name, breakpoint, tree: generated.result.variants[0]!.pageTree }];
+        const chosenVariant =
+          generated.result.variants.find(
+            (variant) =>
+              validateAndNormalizeDesignTree(structuredClone(variant.pageTree)).ok &&
+              !emptyBodyReason(variant.pageTree, "page", breakpoint),
+          ) ?? generated.result.variants[0]!;
+        return [{ type: "add_artboard" as const, name, breakpoint, tree: chosenVariant.pageTree }];
       }
       const siteId = `site-${input.projectId.slice(-6)}-${generated.result.plan.map((p) => p.id).join("-").slice(0, 24)}`;
       const artboardWidth = BREAKPOINT_WIDTHS[breakpoint] ?? 1440;

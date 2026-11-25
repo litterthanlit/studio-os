@@ -112,6 +112,7 @@ function buildCompared(
  */
 export async function checkTaste(input: {
   taste: TasteProfile;
+  layered?: import("@/lib/taste/compile").LayeredTaste | null;
   source:
     | { kind: "html"; html: string; rootSelector?: string; widths?: number[] }
     | { kind: "artboard"; tree: DesignNode; width: number };
@@ -120,7 +121,8 @@ export async function checkTaste(input: {
   measure?: typeof measurePage;
 }): Promise<TasteCheckResult> {
   const measure = input.measure ?? measurePage;
-  const { targets, knobs, directives } = tasteTargets(input.taste);
+  const effectiveTaste = input.layered?.tasteProfile ?? input.taste;
+  const { targets, knobs, directives } = tasteTargets(effectiveTaste, { layered: input.layered });
 
   let mode: "html" | "artboard";
   let widths: number[];
@@ -171,7 +173,7 @@ export async function checkTaste(input: {
 
     const validation = validateDesignNodeTaste({
       tree,
-      tasteProfile: input.taste,
+      tasteProfile: effectiveTaste,
       intentProfile: null,
       knobVector: knobs,
       directives,
@@ -194,7 +196,12 @@ export async function checkTaste(input: {
     notChecked = [...ARTBOARD_NOT_CHECKED];
   }
 
-  const judged = judgeTaste(measured.facts, targets, mode);
+  const judged = judgeTaste(
+    measured.facts,
+    targets,
+    mode,
+    input.source.kind === "artboard" ? { tree: input.source.tree } : undefined,
+  );
 
   const activeReadings = judged.readings.filter((r) => r.state !== "skipped");
   const allMatch = activeReadings.every((r) => r.state === "match");

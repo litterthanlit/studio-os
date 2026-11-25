@@ -10,11 +10,12 @@ import { buildCanvasSummary, type CanvasAgentOperation } from "@/lib/agent/canva
 import { writeCanvasWithRebase } from "@/lib/agent/canvas-write-rebase";
 import {
   agentLoadCanvas,
-  agentLoadDesignState,
   agentSaveCanvas,
   rememberRevision,
 } from "@/lib/agent/convex-agent-client";
+import { loadEffectiveAgentDesignState } from "@/lib/agent/effective-design-state";
 import { originFromRequest } from "@/lib/agent/mcp-tool-registry";
+import { resolveTree } from "@/lib/canvas/component-resolver";
 import { BREAKPOINT_WIDTHS } from "@/lib/canvas/compose";
 import { resolveDesignMediaUrls } from "@/lib/canvas/design-media-resolver";
 import { walkDesignTree, type DesignNode } from "@/lib/canvas/design-node";
@@ -26,6 +27,7 @@ import type { ArtboardItem, Breakpoint } from "@/lib/canvas/unified-canvas-state
 import { API_LIMITS, readGuardedJson } from "@/lib/security/api-guard";
 import { checkTaste } from "@/lib/taste-check/check-taste";
 import type { TasteCheckResult } from "@/lib/taste-check/types";
+import { screenIdForArtboard } from "@/lib/taste/preferences";
 import type { TasteProfile } from "@/types/taste-profile";
 
 export const maxDuration = 120;
@@ -252,20 +254,28 @@ export async function POST(req: NextRequest) {
     let tasteCheck: TasteCheckResult | undefined;
     if (runTasteCheck === true) {
       try {
-        const designRow = await agentLoadDesignState(convexAuth, auth.projectId!);
-        const storedTaste = designRow?.tasteProfile;
-        if (!isValidTasteProfile(storedTaste)) {
+        const savedArtboard = written.state.items.find(
+          (item): item is ArtboardItem =>
+            item.kind === "artboard" && item.id === artboardIdResult,
+        );
+        const screenId = savedArtboard
+          ? screenIdForArtboard(savedArtboard, written.state.items)
+          : undefined;
+        const effectiveState = await loadEffectiveAgentDesignState({
+          auth: convexAuth,
+          projectId: auth.projectId!,
+          screenId,
+        });
+        if (!isValidTasteProfile(effectiveState.effectiveTaste)) {
           warnings.push("Taste check skipped: project has no taste profile yet");
         } else {
-          const savedArtboard = written.state.items.find(
-            (item): item is ArtboardItem =>
-              item.kind === "artboard" && item.id === artboardIdResult,
-          );
           const bp = savedArtboard?.breakpoint ?? resolvedBreakpoint;
           const width = BREAKPOINT_WIDTHS[bp] ?? BREAKPOINT_WIDTHS.desktop;
+          const resolvedCheckTree = resolveTree(finalTree, written.state.components ?? []);
           tasteCheck = await checkTaste({
-            taste: storedTaste,
-            source: { kind: "artboard", tree: finalTree, width },
+            taste: effectiveState.effectiveTaste,
+            layered: effectiveState.layeredTaste,
+            source: { kind: "artboard", tree: resolvedCheckTree, width },
           });
         }
       } catch (error) {

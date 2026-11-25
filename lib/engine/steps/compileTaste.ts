@@ -31,6 +31,7 @@ export const compileTaste: EngineStep<"compileTaste"> = {
     const brief = checkpoints.buildBrief;
     const rolesById = new Map((brief?.brief.references ?? []).map((ref) => [ref.assetId, ref.roles]));
     const loaded = await deps.loadProjectState().catch(() => null);
+    const explicitOverrides = input.tasteProfile?.userOverrides ?? loaded?.tasteProfile?.userOverrides;
     // Derived taste extracted under a different brief (roles, weights, regions or
     // answers changed) is stale: re-extract. Taste the designer set has no key.
     const stale = Boolean(brief && loaded?.tasteCacheKey && loaded.tasteCacheKey !== brief.cacheKey);
@@ -65,17 +66,29 @@ export const compileTaste: EngineStep<"compileTaste"> = {
       const extracted = await deps.extractTaste({
         projectId: input.projectId,
         references: assets.slice(0, 6).map((asset) => {
-          const role = TASTE_ROLE[rolesById.get(asset.id)?.[0] ?? ""];
-          return { id: asset.id, url: asset.url, weight: asset.weight, ...(role ? { role } : { annotation: asset.annotation }) };
+          const mappedRoles = (rolesById.get(asset.id) ?? [])
+            .map((r) => TASTE_ROLE[r])
+            .filter((r): r is string => Boolean(r));
+          const role = mappedRoles.length > 0 ? [...new Set(mappedRoles)].join(", ") : undefined;
+          return {
+            id: asset.id,
+            url: asset.url,
+            weight: asset.weight,
+            ...(role ? { role } : {}),
+            ...(asset.annotation !== undefined ? { annotation: asset.annotation } : {}),
+          };
         }),
         prompt: input.prompt,
         existingTokens: designTokens ?? undefined,
         compositionData: compositionData.length > 0 ? compositionData : undefined,
       });
       if (extracted.ok && !extracted.fallback) {
-        tasteProfile = extracted.profile;
-        tasteSource = "extracted";
         if (brief) await deps.saveDerivedTaste?.(extracted.profile, brief.cacheKey).catch(() => undefined);
+        tasteProfile =
+          !extracted.profile.userOverrides && explicitOverrides
+            ? { ...extracted.profile, userOverrides: explicitOverrides }
+            : extracted.profile;
+        tasteSource = "extracted";
       } else {
         degraded.push("taste-extraction-unavailable");
       }

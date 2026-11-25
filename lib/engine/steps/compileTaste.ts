@@ -66,15 +66,19 @@ export const compileTaste: EngineStep<"compileTaste"> = {
       const extracted = await deps.extractTaste({
         projectId: input.projectId,
         references: assets.slice(0, 6).map((asset) => {
-          const mappedRoles = (rolesById.get(asset.id) ?? [])
-            .map((r) => TASTE_ROLE[r])
-            .filter((r): r is string => Boolean(r));
-          const role = mappedRoles.length > 0 ? [...new Set(mappedRoles)].join(", ") : undefined;
+          const mappedRoles = [
+            ...new Set(
+              (rolesById.get(asset.id) ?? [])
+                .map((r) => TASTE_ROLE[r])
+                .filter((r): r is string => Boolean(r)),
+            ),
+          ];
+          const role = mappedRoles.length > 0 ? mappedRoles.join(", ") : undefined;
           return {
             id: asset.id,
             url: asset.url,
             weight: asset.weight,
-            ...(role ? { role } : {}),
+            ...(role ? { role, roles: mappedRoles } : {}),
             ...(asset.annotation !== undefined ? { annotation: asset.annotation } : {}),
           };
         }),

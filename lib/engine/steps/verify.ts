@@ -65,7 +65,7 @@ export const verify: EngineStep<"verify"> = {
       generated.result.variants = validIndices.map((idx) => generated.result.variants[idx]!);
       if (runId && deps.store) {
         await deps.store
-          .update(runId, { stepKey: "generate", stepStatus: "done", checkpoint: generated })
+          .update(runId, { stepKey: "generate", stepStatus: "done", checkpoint: { json: JSON.stringify(generated) } })
           .catch(() => undefined);
       }
     }

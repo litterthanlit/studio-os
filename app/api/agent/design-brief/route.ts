@@ -90,6 +90,7 @@ export async function POST(req: NextRequest) {
     const brief = buildAgentDesignBrief({
       tasteProfile: effectiveState.effectiveTaste,
       designTokens: effectiveState.effectiveTokens,
+      tokensAlreadyLayered: true,
       layeredTaste: effectiveState.layeredTaste,
       references: summary.references,
       existingScreens: summary.artboards,

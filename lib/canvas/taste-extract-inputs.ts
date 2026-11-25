@@ -13,6 +13,8 @@ export type TasteExtractReference = {
   url: string;
   weight: TasteReferenceWeight;
   role?: IntentReferenceRole;
+  roles?: IntentReferenceRole[];
+  annotation?: string;
 };
 
 export type TasteExtractReferenceInput = {
@@ -20,6 +22,7 @@ export type TasteExtractReferenceInput = {
   url?: string;
   weight?: string;
   role?: string;
+  roles?: string[];
   annotation?: string;
 };
 
@@ -29,6 +32,30 @@ const ROLES: readonly IntentReferenceRole[] = [
 
 function toWeight(value: unknown): TasteReferenceWeight {
   return value === "primary" || value === "muted" ? value : "default";
+}
+
+function parseExplicitRoles(rawRoles: unknown, rawRole: unknown): IntentReferenceRole[] {
+  const tokens: string[] = [];
+  if (Array.isArray(rawRoles)) {
+    for (const item of rawRoles) {
+      if (typeof item === "string") tokens.push(...item.split(","));
+    }
+  }
+  if (typeof rawRole === "string") {
+    tokens.push(...rawRole.split(","));
+  }
+  const matched: IntentReferenceRole[] = [];
+  for (const token of tokens) {
+    const cleaned = token.trim().toLowerCase();
+    const valid = ROLES.find((r) => r === cleaned);
+    if (valid && !matched.includes(valid)) matched.push(valid);
+  }
+  return matched;
+}
+
+function effectiveRoles(ref: TasteExtractReference): IntentReferenceRole[] {
+  if (ref.roles && ref.roles.length > 0) return ref.roles;
+  return ref.role ? [ref.role] : [];
 }
 
 /**
@@ -49,14 +76,21 @@ export function normalizeTasteReferences(args: {
       )
       .slice(0, args.limit)
       .map((ref, index) => {
-        const explicitRole = ROLES.find((role) => role === ref.role);
-        const annotation = typeof ref.annotation === "string" ? ref.annotation.trim() : "";
-        const role = explicitRole ?? (annotation ? inferReferenceRole(annotation) : undefined);
+        const explicitRoles = parseExplicitRoles(ref.roles, ref.role);
+        const annotation = typeof ref.annotation === "string" ? ref.annotation.trim().slice(0, 500) : "";
+        const roles: IntentReferenceRole[] =
+          explicitRoles.length > 0
+            ? explicitRoles
+            : annotation
+              ? [inferReferenceRole(annotation)]
+              : [];
+        const role = roles[0];
         return {
           id: typeof ref.id === "string" && ref.id ? ref.id.slice(0, 120) : `reference-${index + 1}`,
           url: ref.url.trim(),
           weight: toWeight(ref.weight),
-          ...(role ? { role } : {}),
+          ...(role ? { role, roles } : {}),
+          ...(annotation ? { annotation } : {}),
         };
       });
   }
@@ -97,7 +131,16 @@ export function buildTasteSignature(args: {
   return stableStringify({
     contextVersion: args.contextVersion,
     prompt: args.prompt?.trim() || null,
-    references: args.references.map((ref) => ({ url: ref.url, weight: ref.weight, role: ref.role ?? null })),
+    references: args.references.map((ref) => {
+      const roles = effectiveRoles(ref);
+      return {
+        url: ref.url,
+        weight: ref.weight,
+        role: ref.role ?? null,
+        roles: roles.length > 0 ? roles : null,
+        annotation: ref.annotation?.trim() || null,
+      };
+    }),
     existingTokens: args.existingTokens ?? null,
     compositionData: args.compositionData?.map((entry) => ({
       referenceIndex: entry.referenceIndex,
@@ -111,7 +154,7 @@ export function buildTasteSignature(args: {
 }
 
 export function tasteImageLabel(ref: TasteExtractReference, index: number): string {
-  return imageLabel({ id: ref.id, weight: ref.weight, roles: ref.role ? [ref.role] : [] }, index);
+  return imageLabel({ id: ref.id, weight: ref.weight, roles: effectiveRoles(ref) }, index);
 }
 
 /**
@@ -120,7 +163,7 @@ export function tasteImageLabel(ref: TasteExtractReference, index: number): stri
  */
 export function buildTasteImageContent(references: TasteExtractReference[]) {
   return labeledImageBlocks(
-    references.map((ref) => ({ id: ref.id, url: ref.url, weight: ref.weight, roles: ref.role ? [ref.role] : [] })),
+    references.map((ref) => ({ id: ref.id, url: ref.url, weight: ref.weight, roles: effectiveRoles(ref) })),
     (ref) => (ref.weight === "primary" || (ref.roles?.length ?? 0) > 0 ? "high" : "low"),
   );
 }

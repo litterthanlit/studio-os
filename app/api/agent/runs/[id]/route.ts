@@ -41,23 +41,33 @@ async function handle(req: NextRequest, context: { params: Promise<{ id: string 
     if (auth.boundProjectId && auth.boundProjectId !== run.projectId) {
       return NextResponse.json({ error: "Token is scoped to a different project" }, { status: 403 });
     }
-    if (run.status === "running" && Date.now() - run.updatedAt > RUN_TIMEOUT_MS) {
+    const staleCutoff = Date.now() - RUN_TIMEOUT_MS;
+    if (run.status === "running" && run.updatedAt < staleCutoff) {
       const runningStep = run.steps?.find((step) => step.status === "running");
+      let updateFailed = false;
       await store
         .update(id, {
           ...(runningStep ? { stepKey: runningStep.key, stepStatus: "failed" } : {}),
           status: "failed",
           step: "failed",
           error: RUN_TIMEOUT_ERROR,
+          ifRunningStaleBefore: staleCutoff,
         })
-        .catch(() => undefined);
-      const updated = (await store.get(id).catch(() => null)) ?? {
-        ...run,
-        status: "failed" as const,
-        step: "failed",
-        error: RUN_TIMEOUT_ERROR,
-      };
-      return NextResponse.json(updated);
+        .catch(() => {
+          updateFailed = true;
+        });
+      const updated = await store.get(id).catch(() => null);
+      if (updated) return NextResponse.json(updated);
+      return NextResponse.json(
+        updateFailed
+          ? run
+          : {
+              ...run,
+              status: "failed" as const,
+              step: "failed",
+              error: RUN_TIMEOUT_ERROR,
+            },
+      );
     }
     return NextResponse.json(run);
   } catch (error) {

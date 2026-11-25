@@ -240,7 +240,8 @@ function sanitizeEffects(rawEffects: unknown): EffectEntry[] | undefined {
  */
 function normalizeStyle(
   rawStyle: Record<string, unknown>,
-  nodeName: string
+  nodeName: string,
+  options?: { isOverride?: boolean }
 ): Record<string, unknown> {
   const style = { ...rawStyle };
 
@@ -380,7 +381,11 @@ function normalizeStyle(
 
   const effects = sanitizeEffects(style.effects);
   if (effects) style.effects = effects;
-  else delete style.effects;
+  else if (options?.isOverride && Array.isArray(rawStyle.effects) && rawStyle.effects.length === 0) {
+    style.effects = [];
+  } else {
+    delete style.effects;
+  }
 
   if (style.gradient) {
     const g = style.gradient as Record<string, unknown>;
@@ -407,27 +412,39 @@ function normalizeStyle(
     }
   }
 
-  if (style.transform) {
-    const t = style.transform as Record<string, unknown>;
+  if (style.transform && typeof style.transform === "object" && !Array.isArray(style.transform)) {
+    const t = { ...(style.transform as Record<string, unknown>) };
     if (t.rotate !== undefined && typeof t.rotate !== "number") {
       delete t.rotate;
     }
     if (typeof t.rotate === "number") {
       t.rotate = ((t.rotate % 360) + 360) % 360;
-      if (t.rotate === 0) delete t.rotate;
+      if (t.rotate === 0 && !options?.isOverride) delete t.rotate;
     }
-    if (t.scale) {
-      const sc = t.scale as Record<string, unknown>;
-      if (typeof sc.x !== "number" || typeof sc.y !== "number") {
+    if (typeof t.scale === "number" && Number.isFinite(t.scale)) {
+      const clamped = Math.max(0.01, Math.min(10, t.scale));
+      t.scale = { x: clamped, y: clamped };
+    } else if (t.scale && typeof t.scale === "object" && !Array.isArray(t.scale)) {
+      const sc = { ...(t.scale as Record<string, unknown>) };
+      if (typeof sc.x !== "number" || typeof sc.y !== "number" || !Number.isFinite(sc.x) || !Number.isFinite(sc.y)) {
         delete t.scale;
       } else {
-        sc.x = Math.max(0.01, Math.min(10, sc.x as number));
-        sc.y = Math.max(0.01, Math.min(10, sc.y as number));
+        sc.x = Math.max(0.01, Math.min(10, sc.x));
+        sc.y = Math.max(0.01, Math.min(10, sc.y));
+        t.scale = sc;
       }
+    } else {
+      delete t.scale;
     }
-    if (!t.rotate && !t.scale) {
+    if (t.rotate !== undefined || t.scale !== undefined) {
+      style.transform = t;
+    } else if (options?.isOverride) {
+      style.transform = {};
+    } else {
       delete style.transform;
     }
+  } else if ("transform" in style) {
+    delete style.transform;
   }
 
   if (style.transformOrigin) {
@@ -602,8 +619,10 @@ export function validateAndNormalizeDesignTree(
             delete overrides[bp];
             continue;
           }
-          // Normalize the override style with the same rules as the base
-          let normalized = normalizeStyle(overrideVal as Record<string, unknown>, n.name as string);
+          // Normalize the override style with the same rules as the base, preserving cleared sentinels
+          let normalized = normalizeStyle(overrideVal as Record<string, unknown>, n.name as string, {
+            isOverride: true,
+          });
           // Remove properties whose value is identical to the base style (keep overrides sparse)
           const baseStyle = n.style as Record<string, unknown>;
           for (const prop of Object.keys(normalized)) {

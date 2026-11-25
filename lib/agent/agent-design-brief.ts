@@ -82,6 +82,8 @@ export type AgentDesignBrief = {
 export type BuildAgentDesignBriefInput = {
   tasteProfile?: TasteProfile | null;
   designTokens: DesignSystemTokens;
+  /** True when `designTokens` already came from `loadEffectiveAgentDesignState` (`effectiveTokens`). */
+  tokensAlreadyLayered?: boolean;
   layeredTaste?: LayeredTaste | null;
   references?: AgentDesignBriefReference[];
   existingScreens?: AgentDesignBriefScreen[];
@@ -164,9 +166,10 @@ export function buildAgentDesignBrief(input: BuildAgentDesignBriefInput): AgentD
     ? compileLayeredDirectives(input.layeredTaste, fidelityMode, { appScreen: input.appScreen })
     : compileTasteToDirectives(effectiveTaste, fidelityMode, { appScreen: input.appScreen });
 
-  const resolvedTokens = input.layeredTaste
-    ? layeredTokens(input.designTokens, input.layeredTaste)
-    : input.designTokens;
+  const resolvedTokens =
+    input.layeredTaste && !input.tokensAlreadyLayered
+      ? layeredTokens(input.designTokens, input.layeredTaste)
+      : input.designTokens;
 
   const targets = effectiveTaste
     ? tasteTargets(effectiveTaste, { layered: input.layeredTaste, fidelityMode }).targets

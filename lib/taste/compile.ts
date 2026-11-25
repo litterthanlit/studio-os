@@ -80,6 +80,15 @@ export function typeScaleFromCssSizes(sorted: number[]): { body: number; heading
   return { body, heading, display };
 }
 
+function toLayoutDensity(value: unknown): TasteProfile["layoutBias"]["density"] | null {
+  if (typeof value !== "string") return null;
+  const normalized = value.trim().toLowerCase();
+  if (normalized === "spacious") return "spacious";
+  if (normalized === "balanced" || normalized === "comfortable") return "balanced";
+  if (normalized === "compact" || normalized === "dense") return "dense";
+  return null;
+}
+
 /** Build the layered input. `explicit` (when given) wins over the derived profile's own overrides. */
 export function compileLayeredTaste(args: {
   derived: TasteProfile | null;
@@ -112,6 +121,26 @@ export function compileLayeredTaste(args: {
       typeScale,
       typeScaleSource: type.provenance.confidence >= HARD_CONFIDENCE ? "measured" : "fallback",
     };
+  }
+  // When an explicit brief resolution or accepted learned preference sets `density`
+  // (and no designer `userOverrides.density` overrides it), reflect it onto `layoutBias.density`
+  // so `deriveDesignKnobs` and `tasteTargets` compute matching `sectionPadding`.
+  if (tasteProfile && !tasteProfile.userOverrides?.density) {
+    const explicitBriefDensity = toLayoutDensity(
+      measured.find((d) => d.dimension === "density" && d.provenance.source === "explicit")?.value,
+    );
+    const learnedDensityRules = learned.filter((rule) => rule.dimension === "density");
+    const learnedDensity =
+      learnedDensityRules.length > 0
+        ? toLayoutDensity(learnedDensityRules[learnedDensityRules.length - 1]!.value)
+        : null;
+    const resolvedDensity = explicitBriefDensity ?? learnedDensity;
+    if (resolvedDensity && tasteProfile.layoutBias?.density !== resolvedDensity) {
+      tasteProfile = {
+        ...tasteProfile,
+        layoutBias: { ...tasteProfile.layoutBias, density: resolvedDensity },
+      };
+    }
   }
   // The brief wins on tone (harness fix 3): references keep form, the prompt sets the mood.
   const tone = measured.find((d) => d.dimension === "tone" && d.provenance.source === "explicit");

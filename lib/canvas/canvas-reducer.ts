@@ -3643,7 +3643,7 @@ export function canvasReducer(
       const designSignals = pickedArtboard && pickedArtboard.kind === "artboard"
         ? queueSignal(state, {
             kind: "variant-pick",
-            screenId: screenIdForArtboard(pickedArtboard),
+            screenId: screenIdForArtboard(pickedArtboard, state.items),
             picked: chosen.label,
             rejected: variants.filter((_, index) => index !== action.variantIndex).map((variant) => variant.label),
           })

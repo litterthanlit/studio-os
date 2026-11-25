@@ -42,12 +42,16 @@ export const buildBrief: EngineStep<"buildBrief"> = {
     if (brief.questions.some((q) => !q.answer)) {
       await progress("brief-questions", `${brief.questions.filter((q) => !q.answer).length}`);
     }
-    const saved = await deps.saveBrief?.(brief).catch(() => null);
+    const directives = briefToDirectives(brief, perceptions, {
+      targetWidth: breakpoint === "mobile" ? 375 : 1440,
+    });
+    const briefWithDirectives = { ...brief, directives };
+    const saved = await deps.saveBrief?.(briefWithDirectives).catch(() => null);
     return {
-      brief,
+      brief: briefWithDirectives,
       ...(saved?.briefId ? { briefId: saved.briefId } : {}),
       cacheKey: briefCacheKey(brief),
-      directives: briefToDirectives(brief, perceptions, { targetWidth: breakpoint === "mobile" ? 375 : 1440 }),
+      directives,
       intentProfile,
       intentClassification: {
         outputType: intentProfile.outputType,

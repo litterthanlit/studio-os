@@ -245,11 +245,15 @@ export async function POST(req: NextRequest) {
       target.item.kind === "artboard"
         ? screenIdForArtboard(target.item, canvasState.items)
         : undefined;
+    const canvasRefs = canvasState.items
+      .filter((entry): entry is Extract<CanvasItem, { kind: "reference" }> => entry.kind === "reference")
+      .map((entry) => ({ id: entry.id, imageUrl: entry.imageUrl, contentHash: entry.contentHash }));
     const effectiveState = await loadEffectiveAgentDesignState({
       auth: convexAuth,
       projectId: auth.projectId!,
       screenId,
       fidelityMode: resolvedFidelityMode,
+      references: canvasRefs,
     });
 
     const viewport = resolveCritiqueViewport(target.item, width, canvasState.activeBreakpoint);
@@ -257,6 +261,7 @@ export async function POST(req: NextRequest) {
     const brief = buildAgentDesignBrief({
       tasteProfile: effectiveState.effectiveTaste,
       designTokens: effectiveState.effectiveTokens,
+      tokensAlreadyLayered: true,
       layeredTaste: effectiveState.layeredTaste,
       fidelityMode: resolvedFidelityMode,
     });

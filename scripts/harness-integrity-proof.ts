@@ -26,19 +26,24 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { NextRequest } from "next/server";
+import { createHash } from "node:crypto";
 import { GET as getAgentRun } from "../app/api/agent/runs/[id]/route";
 import { GET as getEngineRun, POST as postEngineRun } from "../app/api/engine/runs/[id]/route";
 import { buildAgentDesignBrief } from "../lib/agent/agent-design-brief";
 import { executeAgentCritiqueDesign } from "../lib/agent/agent-critique";
 import { resolveAgentDesignState } from "../lib/agent/agent-design-state";
+import { executeAgentGenerateScreenSet } from "../lib/agent/agent-generation";
+import { executeAgentRun, statusForOutcome } from "../lib/agent/agent-runs";
 import { loadEffectiveAgentDesignState } from "../lib/agent/effective-design-state";
 import { estimateModelCostUsd, getModelPrice } from "../lib/ai/model-prices";
 import { setRouterForTesting } from "../lib/ai/model-router";
 import { defaultDesignTokens } from "../lib/agent/default-design-tokens";
+import { canvasReducer, createInitialReducerState } from "../lib/canvas/canvas-reducer";
 import { resolveTree } from "../lib/canvas/component-resolver";
 import type { ComponentMaster, DesignNode } from "../lib/canvas/design-node";
 import { designNodeToHTML } from "../lib/canvas/design-node-to-html";
 import { designNodeToTSX } from "../lib/canvas/design-node-to-tsx";
+import { designStyleToCSS } from "../lib/canvas/design-style-to-css";
 import { deriveDesignKnobs } from "../lib/canvas/design-knobs";
 import { scoreDesignNodeTaste } from "../lib/canvas/design-node-taste-scorer";
 import {
@@ -53,25 +58,38 @@ import {
 } from "../lib/canvas/design-tree-prompt";
 import {
   isValidGrid,
+  sanitizeTreeStyles,
   splitGridTracks,
   validateAndNormalizeDesignTree,
 } from "../lib/canvas/design-tree-validator";
 import { compileTasteToDirectives } from "../lib/canvas/directive-compiler";
 import { generateV6DesignVariants } from "../lib/canvas/generate-design-core";
+import type { ScreenSetProgress } from "../lib/canvas/generate-screen-set-core";
+import { resolveBreakpointTree } from "../lib/canvas/responsive-tree";
+import {
+  buildTasteImageContent,
+  buildTasteSignature,
+  normalizeTasteReferences,
+} from "../lib/canvas/taste-extract-inputs";
 import { createEmptyCanvas, type ArtboardItem } from "../lib/canvas/unified-canvas-state";
 import { runVisualLoopV3 } from "../lib/canvas/visual-loop-v3";
-import { runStoreFor } from "../lib/engine/run-store";
+import { checkpointsFromRun } from "../lib/engine/pipeline";
+import { createMemoryRunStore, runStoreFor } from "../lib/engine/run-store";
 import { analyzeReferences } from "../lib/engine/steps/analyzeReferences";
+import { buildBrief } from "../lib/engine/steps/buildBrief";
 import { compileTaste } from "../lib/engine/steps/compileTaste";
 import { persist } from "../lib/engine/steps/persist";
 import { verify } from "../lib/engine/steps/verify";
+import { ANALYZER_VERSION } from "../lib/engine/types";
 import { buildDesignBrief, briefCacheKey, briefToDirectives } from "../lib/intent/brief";
+import { hexToRgb, rgbToOklab } from "../lib/intent/measure/color";
 import type { ReferencePerception } from "../lib/intent/perceive";
 import { checkTaste } from "../lib/taste-check/check-taste";
 import { judgeTaste } from "../lib/taste-check/rules";
 import { tasteTargets } from "../lib/taste-check/targets";
 import type { PageFacts } from "../lib/taste-check/types";
-import { compileLayeredTaste } from "../lib/taste/compile";
+import { compileLayeredTaste, layeredTokens } from "../lib/taste/compile";
+import { extractTasteProfile } from "../lib/taste/extract-core";
 import {
   createPreferenceRecorder,
   proposalsFromSignal,
@@ -81,6 +99,7 @@ import {
 } from "../lib/taste/preferences";
 import { JudgeOutputError } from "../lib/verify/judge";
 import type { TasteProfile } from "../types/taste-profile";
+import { FakeConvex, installConvexAuthStub, seedOwner } from "./lib/fake-convex";
 
 function makeTasteProfile(overrides: Partial<TasteProfile> = {}): TasteProfile {
   return {
@@ -1458,12 +1477,870 @@ async function testReferencesConflictsPreferencesPipelineAndTimeoutRecovery() {
   console.log("[proof] 5. R-03 type scale, R-08/R-09 conflicts, preferences, variant gate, Loop v3 catch, Haiku price & 300s timeout recovery verified");
 }
 
+async function testA2FixupEndToEndReviewFindings() {
+  // ── 6a. [CRITICAL] End-to-end buildBrief → saveBrief → getSnapshot → loadEffectiveAgentDesignState
+  //        (plus legacy brief reconstruction from referenceAnalyses without `.directives`) ──
+  installConvexAuthStub();
+  const prevInternalSecret = process.env.CONVEX_INTERNAL_API_SECRET;
+  process.env.CONVEX_INTERNAL_API_SECRET = "proof-a2-fixup-secret";
+  try {
+    const dm = await import("../convex/designMemory");
+    const db = new FakeConvex();
+    const owner = seedOwner(db, "a2fixup");
+    db.as(owner.userId);
+
+    const refUrl = "https://images.example.com/measured-ref.png";
+    const refHash = createHash("sha256").update(refUrl).digest("hex");
+    const measuredPerception: ReferencePerception = {
+      assetId: "ref-measured-1",
+      composition: {
+        referenceType: "website",
+        density: "sparse",
+        headingToBodyRatio: "dramatic",
+        spacingSystem: "8px-grid",
+      } as any,
+      qualities: [{ dimension: "layout", label: "asymmetric editorial columns", evidence: [{ bbox: [0, 0, 1, 1] }], confidence: 0.9 }],
+      measured: {
+        palette: {
+          swatches: [
+            { hex: "#F4EFE6", oklab: rgbToOklab(...hexToRgb("#F4EFE6")), role: "background", area: 0.65 },
+            { hex: "#1C1917", oklab: rgbToOklab(...hexToRgb("#1C1917")), role: "text", area: 0.14 },
+            { hex: "#B45309", oklab: rgbToOklab(...hexToRgb("#B45309")), role: "accent", area: 0.12 },
+          ],
+          sampleCount: 4096,
+          confidence: 0.92,
+        },
+        grid: { columns: 12, gutter: 24, marginLeft: 80, width: 1440, confidence: 0.88 } as any,
+        type: {
+          accepted: true,
+          ratio: 1.333,
+          named: "perfect fourth",
+          residual: 0.002,
+          sizes: [12, 16, 24, 42],
+          boxes: [{ text: "Body copy", heightPx: 16, role: "body" }],
+          confidence: 0.88,
+        } as any,
+      },
+      mode: "light",
+      confidence: 0.9,
+    };
+
+    // Save reference analysis in Convex Design Memory (as analyzeReferences does).
+    await db.run(dm.saveReferenceAnalysis, {
+      projectId: owner.projectId,
+      assetHash: refHash,
+      analyzerVersion: ANALYZER_VERSION,
+      measured: measuredPerception.measured,
+      perceived: measuredPerception,
+      confidence: measuredPerception.confidence,
+    });
+
+    // Run real `buildBrief` step writing through `dm.saveBrief`.
+    const briefStepOut = await buildBrief.run({
+      runId: "run_e2e_brief",
+      input: {
+        projectId: owner.projectId,
+        mode: "screen",
+        target: "editor",
+        prompt: "Editorial ceramics showcase",
+        references: [{ id: "ref-measured-1", url: refUrl, weight: "primary", roles: ["color", "typography", "layout"] }],
+      },
+      deps: {
+        classifyIntent: async () => ({
+          outputType: "marketing-site",
+          businessGoal: "brand",
+          confidence: 0.92,
+          mustInclude: [],
+          mustAvoid: [],
+          copyTone: "editorial",
+          alternatives: [],
+        }),
+        saveBrief: async (briefPayload: any) =>
+          db.run(dm.saveBrief, { projectId: owner.projectId, brief: briefPayload }),
+      } as any,
+      checkpoints: {
+        resolveAssets: {
+          assets: [
+            {
+              id: "ref-measured-1",
+              url: refUrl,
+              hash: refHash,
+              weight: "primary",
+              roles: ["color", "typography", "layout"],
+            },
+          ],
+        },
+        analyzeReferences: {
+          analyses: [
+            {
+              referenceId: "ref-measured-1",
+              hash: refHash,
+              referenceIndex: 0,
+              weight: "primary",
+              analysis: measuredPerception.composition,
+              perception: measuredPerception,
+              cached: false,
+            },
+          ],
+        },
+      },
+      progress: async () => undefined,
+      deadlineAtMs: Date.now() + 60_000,
+      saveProgress: async () => undefined,
+      continuable: false,
+    });
+    assert.ok(briefStepOut.briefId, "buildBrief saved brief to Convex");
+
+    const storedSnap = await db.run(dm.getSnapshot, { projectId: owner.projectId });
+    assert.ok(Array.isArray(storedSnap.brief?.directives) && storedSnap.brief.directives.length >= 3, "persisted snapshot.brief carries measured directives");
+
+    const baseTaste = makeTasteProfile();
+    const effectiveFromSavedBrief = await loadEffectiveAgentDesignState({
+      auth: {},
+      projectId: owner.projectId,
+      loadDesignState: async () => ({
+        tasteProfile: baseTaste,
+        designTokens: null,
+        tasteUpdatedAt: 1,
+        tokensUpdatedAt: null,
+        updatedAt: 1,
+        tasteCacheKey: briefStepOut.cacheKey,
+      }),
+      loadPreferences: async () => [],
+      loadSnapshot: (pid) => db.run(dm.getSnapshot, { projectId: pid }),
+    });
+
+    assert.ok(effectiveFromSavedBrief.layeredTaste);
+    const expectedMeasuredPalette = ["#f4efe6", "#1c1917", "#b45309"];
+    assert.equal(effectiveFromSavedBrief.effectiveTaste?.typeScaleSource, "measured", "CSS type scale preserved as measured");
+    assert.deepEqual(
+      effectiveFromSavedBrief.effectiveTaste?.typeScale,
+      { body: 16, heading: 24, display: 42 },
+      "measured CSS type scale preserved through getSnapshot → loadEffectiveAgentDesignState",
+    );
+
+    // Parity across design-brief, check-taste, submit-design, and critique-design!
+    const e2eBrief = buildAgentDesignBrief({
+      tasteProfile: effectiveFromSavedBrief.effectiveTaste,
+      designTokens: effectiveFromSavedBrief.effectiveTokens,
+      tokensAlreadyLayered: true,
+      layeredTaste: effectiveFromSavedBrief.layeredTaste,
+    });
+    assert.deepEqual(e2eBrief.targets.palette, expectedMeasuredPalette, "design-brief preserves measured OKLab palette");
+    assert.ok(
+      e2eBrief.directives.hard.some((d) => d.dimension === "typeScale" && String(d.rule).includes("1.333")),
+      "design-brief preserves HARD measured CSS type-scale directive",
+    );
+
+    const candidateRawTree = makeValidPageTree("E2EMeasured", "#B45309");
+    candidateRawTree.style.background = "#F4EFE6";
+    candidateRawTree.children![0]!.style.background = "#F4EFE6";
+    candidateRawTree.children![0]!.children![0]!.style.foreground = "#1C1917";
+    candidateRawTree.children![0]!.children![1]!.style.foreground = "#1C1917";
+    candidateRawTree.children![1]!.style.background = "#F4EFE6";
+    candidateRawTree.children![1]!.children![0]!.style.foreground = "#1C1917";
+    candidateRawTree.children![1]!.children![1]!.style.foreground = "#1C1917";
+
+    const validatedSubmitted = validateAndNormalizeDesignTree(structuredClone(candidateRawTree));
+    assert.equal(validatedSubmitted.ok, true);
+    const sanitizedSubmitted = sanitizeTreeStyles(validatedSubmitted.tree);
+
+    const e2eMeasure = async () => ({
+      facts: {
+        viewport: { width: 1440 },
+        document: { width: 1440, height: 900 },
+        root: { x: 0, y: 0, width: 1440, height: 900 },
+        backdrop: "rgba(244, 239, 230, 1)",
+        truncated: false,
+        elements: [
+          {
+            key: "body>div>h1",
+            nodeId: sanitizedSubmitted.children![0]!.children![0]!.id,
+            tag: "h1",
+            box: { x: 80, y: 96, width: 600, height: 60 },
+            inHeading: true,
+            fillUndecided: false,
+            color: "rgba(28, 25, 23, 1)",
+            textLength: 22,
+            fontFamily: "Instrument Serif",
+            fontFailed: false,
+            fontSize: 42,
+            radius: 0,
+            hasBorder: false,
+            hasShadow: false,
+            isImage: false,
+          },
+        ],
+        sections: [],
+      } satisfies PageFacts,
+      overflow: [],
+    });
+
+    const e2eCheckTaste = await checkTaste({
+      taste: effectiveFromSavedBrief.effectiveTaste!,
+      layered: effectiveFromSavedBrief.layeredTaste,
+      source: { kind: "artboard", tree: candidateRawTree, width: 1440 },
+      measure: e2eMeasure as any,
+    });
+    assert.deepEqual(e2eCheckTaste.targets.palette, expectedMeasuredPalette, "check-taste uses measured OKLab palette");
+
+    const e2eSubmitCheck = await checkTaste({
+      taste: effectiveFromSavedBrief.effectiveTaste!,
+      layered: effectiveFromSavedBrief.layeredTaste,
+      source: { kind: "artboard", tree: sanitizedSubmitted, width: 1440 },
+      measure: e2eMeasure as any,
+    });
+    assert.deepEqual(e2eSubmitCheck.targets.palette, expectedMeasuredPalette, "submit-design checkTaste uses measured OKLab palette");
+    assert.equal(e2eSubmitCheck.issues.length, 0, "submitted tree matching measured OKLab palette passes cleanly");
+
+    const e2eCritique = await executeAgentCritiqueDesign(
+      {
+        itemId: "art-e2e",
+        tree: sanitizedSubmitted,
+        width: 1440,
+        breakpoint: "desktop",
+        prompt: "Editorial ceramics showcase",
+        tasteProfile: effectiveFromSavedBrief.effectiveTaste,
+        layeredTaste: effectiveFromSavedBrief.layeredTaste,
+        designTokens: e2eBrief.tokens,
+        canvasItems: [],
+        authorModel: null,
+      },
+      {
+        render: async () => ({
+          png: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+          nodes: {},
+          viewport: { width: 1440, height: 900, deviceScaleFactor: 1 },
+          document: { width: 1440, height: 900 },
+          fonts: [],
+          ms: 5,
+          cacheKey: "ck_e2e",
+          treeHash: "th_e2e",
+        }),
+        runTasteCheck: (args) => checkTaste({ ...args, measure: e2eMeasure as any }),
+      },
+    );
+    assert.deepEqual(e2eCritique.tasteCheck?.targets.palette, expectedMeasuredPalette, "critique-design uses measured OKLab palette");
+
+    // Legacy brief WITHOUT `.directives` reconstructs perceptions from snapshot.referenceAnalyses!
+    const { directives: _strippedDirectives, ...legacyBriefWithoutDirectives } = briefStepOut.brief;
+    void _strippedDirectives;
+    await db.run(dm.saveBrief, { projectId: owner.projectId, brief: legacyBriefWithoutDirectives });
+    const legacySnap = await db.run(dm.getSnapshot, { projectId: owner.projectId });
+    assert.equal(legacySnap.brief.directives, undefined, "legacy brief has no persisted .directives");
+    assert.ok((legacySnap.referenceAnalyses?.length ?? 0) > 0, "getSnapshot supplies referenceAnalyses for legacy brief");
+
+    const effectiveFromLegacyBrief = await loadEffectiveAgentDesignState({
+      auth: {},
+      projectId: owner.projectId,
+      references: [{ id: "ref-measured-1", url: refUrl }],
+      loadDesignState: async () => ({
+        tasteProfile: baseTaste,
+        designTokens: null,
+        tasteUpdatedAt: 1,
+        tokensUpdatedAt: null,
+        updatedAt: 1,
+        tasteCacheKey: briefStepOut.cacheKey,
+      }),
+      loadPreferences: async () => [],
+      loadSnapshot: (pid) => db.run(dm.getSnapshot, { projectId: pid }),
+    });
+    assert.deepEqual(
+      tasteTargets(effectiveFromLegacyBrief.effectiveTaste!, { layered: effectiveFromLegacyBrief.layeredTaste }).targets.palette,
+      expectedMeasuredPalette,
+      "legacy brief without .directives reconstructs measured OKLab palette from referenceAnalyses",
+    );
+    assert.deepEqual(
+      effectiveFromLegacyBrief.effectiveTaste?.typeScale,
+      { body: 16, heading: 24, display: 42 },
+      "legacy brief without .directives reconstructs measured CSS type scale from referenceAnalyses",
+    );
+  } finally {
+    if (prevInternalSecret === undefined) delete process.env.CONVEX_INTERNAL_API_SECRET;
+    else process.env.CONVEX_INTERNAL_API_SECRET = prevInternalSecret;
+  }
+
+  // ── 6b. [CRITICAL] verify.ts JSON-encodes reordered generate checkpoint + PromptComposerV2 guard ──
+  const verifyStore = createMemoryRunStore(new Map());
+  const verifyRunId = await verifyStore.create({
+    projectId: "proj_verify_json",
+    kind: "screen",
+    input: { projectId: "proj_verify_json" },
+    stepKeys: ["generate", "verify"],
+  });
+  const emptySafe: DesignNode = {
+    id: "empty-safe",
+    type: "frame",
+    name: "Empty",
+    style: { width: 1440, display: "flex", flexDirection: "column" },
+    children: [{ id: "nav-only", type: "frame", name: "Nav", style: { width: "fill", height: 60 }, children: [] }],
+  };
+  const validCreative = makeValidPageTree("CreativeSurvived");
+  const initialGenCkpt: any = {
+    kind: "screen",
+    result: {
+      ok: true,
+      siteName: "Kiln",
+      generationResult: "v6",
+      variants: [
+        { id: "v-safe", name: "Safe", strategy: "safe", pageTree: emptySafe, tasteGate: { warnings: [] } },
+        { id: "v-creative", name: "Creative", strategy: "creative", pageTree: validCreative, tasteGate: { warnings: [] } },
+      ],
+    },
+  };
+  await verifyStore.update(verifyRunId, {
+    stepKey: "generate",
+    stepStatus: "done",
+    checkpoint: { json: JSON.stringify(initialGenCkpt) },
+  });
+  await verify.run({
+    runId: verifyRunId,
+    input: { projectId: "proj_verify_json", mode: "screen", target: "editor", prompt: "Kiln", references: [] },
+    deps: { store: verifyStore } as any,
+    checkpoints: {
+      buildBrief: { breakpoint: "desktop" } as any,
+      generate: initialGenCkpt,
+    },
+    progress: async () => undefined,
+    deadlineAtMs: Date.now() + 60_000,
+    saveProgress: async () => undefined,
+    continuable: false,
+  });
+  const storedVerifyRun = (await verifyStore.get(verifyRunId))!;
+  const rawStoredGenCkpt = storedVerifyRun.steps.find((s) => s.key === "generate")?.checkpoint as { json?: unknown };
+  assert.equal(typeof rawStoredGenCkpt?.json, "string", "verify.ts writes JSON-encoded { json } checkpoint, never raw nested object");
+  const decodedCheckpoints = checkpointsFromRun(storedVerifyRun);
+  assert.equal(decodedCheckpoints.generate?.kind, "screen");
+  if (decodedCheckpoints.generate?.kind === "screen") {
+    assert.equal(decodedCheckpoints.generate.result.variants.length, 1);
+    assert.equal(decodedCheckpoints.generate.result.variants[0]?.id, "v-creative", "checkpointsFromRun decodes promoted creative variant on resume");
+  }
+  const composerSrc = readFileSync("app/canvas-v1/components/PromptComposerV2.tsx", "utf8");
+  assert.match(composerSrc, /pushedVariant\s*!==\s*chosenVariant/, "PromptComposerV2 guards against duplicate Base/Pushed carousel tab");
+
+  // ── 6c. [CRITICAL] Single invocation deadline across screen-set loop + 202 running in agent-runs.ts ──
+  let simulatedNow = 1_700_000_000_000;
+  const realDateNow = Date.now;
+  Date.now = () => simulatedNow;
+  try {
+    const fixedDeadline = simulatedNow + 270_000;
+    const seenDeadlines: number[] = [];
+    let screenAttempts = 0;
+    const planItems = [
+      { id: "overview", name: "Overview", screenRole: "overview", purpose: "Summary metrics", keyElements: ["kpi"] },
+      { id: "billing", name: "Billing", screenRole: "billing", purpose: "Invoices", keyElements: ["table"] },
+      { id: "settings", name: "Settings", screenRole: "settings", purpose: "Preferences", keyElements: ["form"] },
+    ];
+
+    const screenSetOutcome = await executeAgentGenerateScreenSet(
+      {
+        auth: {},
+        projectId: "proj_deadline" as any,
+        prompt: "SaaS billing & settings app",
+        deadlineAtMs: fixedDeadline,
+      },
+      {
+        loadCanvas: async () => ({ state: createEmptyCanvas(), revision: 1 }),
+        saveCanvas: (async (_auth: any, payload: any) => ({ revision: (payload.expectedRevision ?? 1) + 1, unchanged: false })) as any,
+        loadDesignState: async () => null,
+        generateScreen: (async () => {
+          throw new Error("unexpected screen call");
+        }) as any,
+        generateScreenSet: async (setInput) => {
+          seenDeadlines.push(setInput.deadlineAtMs!);
+          const progress: ScreenSetProgress = setInput.resume
+            ? structuredClone(setInput.resume)
+            : {
+                siteName: "BillingApp",
+                plan: planItems,
+                intentProfile: { outputType: "web-app-ui", businessGoal: "product", confidence: 0.9, mustInclude: [], mustAvoid: [], copyTone: "clear" } as any,
+                designKnobs: deriveDesignKnobs({ tasteProfile: null }),
+                effectiveArchetype: "app-dashboard",
+                screens: [],
+                attempts: {},
+                failures: {},
+              };
+          // If budget left >= 100s, produce 1 screen and consume 185s so <100s remains for Screen 2!
+          if (setInput.deadlineAtMs! - Date.now() >= 100_000) {
+            screenAttempts++;
+            const nextPlan = planItems[progress.screens.length]!;
+            progress.attempts[nextPlan.id] = 1;
+            progress.screens.push({
+              id: nextPlan.id,
+              name: nextPlan.name,
+              screenRole: nextPlan.screenRole,
+              screenPurpose: nextPlan.purpose,
+              pageTree: makeValidPageTree(nextPlan.id, "#2563EB"),
+              tasteGate: null,
+            });
+            simulatedNow += 185_000; // Now 85s (< SCREEN_RESERVE_MS = 100s) remains!
+            await setInput.onCheckpoint?.(progress);
+          }
+          const produced = new Set(progress.screens.map((s) => s.id));
+          const pendingScreenIds = setInput.continuable
+            ? planItems.map((p) => p.id).filter((id) => !produced.has(id))
+            : [];
+          return {
+            ok: true,
+            siteName: progress.siteName,
+            plan: progress.plan,
+            screens: progress.screens,
+            intentProfile: progress.intentProfile,
+            designKnobs: progress.designKnobs,
+            effectiveArchetype: progress.effectiveArchetype,
+            pendingScreenIds,
+            failures: {},
+          };
+        },
+        engine: {
+          classifyIntent: (async () => ({
+            outputType: "web-app-ui",
+            businessGoal: "product",
+            confidence: 0.9,
+            mustInclude: [],
+            mustAvoid: [],
+            copyTone: "clear",
+            alternatives: [],
+          })) as any,
+        },
+      },
+    );
+
+    assert.equal(screenSetOutcome.ok, true);
+    assert.equal(screenAttempts, 1, "stopped cleanly after 1st screen once <100s remained on fixed 270s deadline");
+    assert.equal(seenDeadlines.length, 2, "1st screen pass + 1 clean non-continuable finalize pass (no 14-continuation churn)");
+    assert.ok(seenDeadlines.every((d) => d === fixedDeadline), "every executePipeline iteration shares the single outer deadlineAtMs");
+    assert.equal((screenSetOutcome.body.screens as any[]).length, 1);
+  } finally {
+    Date.now = realDateNow;
+  }
+
+  // statusForOutcome + executeAgentRun keep 202 continuation outcomes as "running" (never "failed")
+  assert.deepEqual(
+    statusForOutcome("screen-set", { ok: true, status: 202, body: { runId: "inner_1", status: "running" } }),
+    { status: "running", missingScreenIds: [] },
+  );
+  const asyncRunStore = createMemoryRunStore(new Map());
+  const outerAgentRunId = await asyncRunStore.create({
+    projectId: "proj_async_202",
+    kind: "screen-set",
+    input: { prompt: "Multi-screen" },
+  });
+  const outerStatus = await executeAgentRun({
+    store: asyncRunStore,
+    runId: outerAgentRunId,
+    projectId: "proj_async_202",
+    kind: "screen-set",
+    execute: async () => ({ ok: true, status: 202, body: { runId: "inner_engine_run", status: "running" } }),
+  });
+  assert.equal(outerStatus, "running", "executeAgentRun returns running on 202 continuation hand-off");
+  const outerRecord = await asyncRunStore.get(outerAgentRunId);
+  assert.equal(outerRecord?.status, "running", "outer agent run stays running instead of failing on empty screens");
+  assert.equal(outerRecord?.completedAt, null);
+  assert.equal(outerRecord?.error, null);
+
+  // ── 6d. [HIGH] Multi-role references & annotations in normalizeTasteReferences + buildTasteSignature + extractTasteProfile ──
+  const normalizedMulti = normalizeTasteReferences({
+    references: [
+      {
+        id: "ref-multi",
+        url: "https://images.example.com/multi.png",
+        weight: "default",
+        role: "layout, palette",
+        annotation: "Use generous 12-col Swiss margins",
+      },
+    ],
+    limit: 6,
+  });
+  assert.equal(normalizedMulti.length, 1);
+  assert.equal(normalizedMulti[0]!.role, "layout");
+  assert.deepEqual(normalizedMulti[0]!.roles, ["layout", "palette"], "comma-separated multi-role string keeps all valid roles");
+  assert.equal(normalizedMulti[0]!.annotation, "Use generous 12-col Swiss margins");
+
+  const multiImageBlocks = buildTasteImageContent(normalizedMulti);
+  assert.equal(
+    (multiImageBlocks[0] as { text: string }).text,
+    "Image 1 · ref-multi · default · role: layout, palette",
+    "image label lists all assigned roles",
+  );
+  assert.equal(
+    (multiImageBlocks[1] as { image_url: { detail: string } }).image_url.detail,
+    "high",
+    "non-primary multi-role reference stays at detail: high",
+  );
+
+  const sigTwoRoles = buildTasteSignature({ contextVersion: 5, prompt: "Editorial", references: normalizedMulti });
+  const sigOneRole = buildTasteSignature({
+    contextVersion: 5,
+    prompt: "Editorial",
+    references: [{ ...normalizedMulti[0]!, roles: ["layout"] }],
+  });
+  const sigEditedNote = buildTasteSignature({
+    contextVersion: 5,
+    prompt: "Editorial",
+    references: [{ ...normalizedMulti[0]!, annotation: "Tight brutalist borders instead" }],
+  });
+  assert.notEqual(sigTwoRoles, sigOneRole, "changing secondary role invalidates taste signature");
+  assert.notEqual(sigTwoRoles, sigEditedNote, "changing designer annotation invalidates taste signature");
+
+  const prevOpenRouterKey = process.env.OPENROUTER_API_KEY;
+  process.env.OPENROUTER_API_KEY = "proof-taste-extract-key";
+  try {
+    let capturedPromptText = "";
+    setRouterForTesting({
+      chat: {
+        completions: {
+          create: async (params: any) => {
+            const content = params.messages?.[1]?.content;
+            if (Array.isArray(content)) {
+              capturedPromptText = content.map((c: any) => c.text ?? "").join("\n");
+            }
+            return {
+              model: params.model,
+              choices: [{ message: { content: JSON.stringify(makeTasteProfile()) }, finish_reason: "stop" }],
+              usage: { prompt_tokens: 50, completion_tokens: 50 },
+            };
+          },
+        },
+      },
+    } as never);
+    const extractedRes = await extractTasteProfile({
+      projectId: "proj_multi_extract",
+      prompt: "Swiss publication",
+      references: [
+        {
+          id: "ref-multi",
+          url: "https://images.example.com/multi.png",
+          weight: "default",
+          role: "layout, palette",
+          annotation: "Use generous 12-col Swiss margins",
+        },
+      ],
+    });
+    assert.equal(extractedRes.ok, true);
+    assert.match(capturedPromptText, /ref-multi → layout, palette/, "extract-core emits all roles for multi-role reference");
+    assert.match(
+      capturedPromptText,
+      /Designer reference notes:.*ref-multi: "Use generous 12-col Swiss margins"/,
+      "extract-core emits designer reference annotation",
+    );
+  } finally {
+    setRouterForTesting(null);
+    if (prevOpenRouterKey === undefined) delete process.env.OPENROUTER_API_KEY;
+    else process.env.OPENROUTER_API_KEY = prevOpenRouterKey;
+  }
+
+  // ── 6e. [HIGH] PR #87 Mobile Cleared Sentinels (`effects: []`, `transform: {}`, `{ rotate: 0 }`, `{ scale: 1 }`) ──
+  const sentinelTreeRaw = {
+    id: "sentinel-root",
+    type: "frame",
+    name: "Page",
+    style: { width: 1440, display: "flex", flexDirection: "column", effects: [], transform: {} },
+    children: [
+      {
+        id: "sentinel-card",
+        type: "frame",
+        name: "Floating Card",
+        style: {
+          width: 400,
+          height: 240,
+          effects: [{ id: "fx-drop", type: "dropShadow", enabled: true, x: 0, y: 12, blur: 32, spread: 0, color: "rgba(0,0,0,0.2)" }],
+          transform: { rotate: 6, scale: { x: 1.05, y: 1.05 } },
+        },
+        responsiveOverrides: {
+          mobile: {
+            effects: [],
+            transform: {},
+          },
+        },
+        children: [
+          {
+            id: "sentinel-badge",
+            type: "text",
+            name: "Tilted Badge",
+            style: { fontSize: 16, transform: { rotate: -8 } },
+            responsiveOverrides: {
+              mobile: {
+                transform: { rotate: 0, scale: 1 },
+              },
+            },
+            content: { text: "New" },
+          },
+        ],
+      },
+    ],
+  };
+  const sentinelValidated = validateAndNormalizeDesignTree(sentinelTreeRaw);
+  assert.equal(sentinelValidated.ok, true);
+  if (sentinelValidated.ok) {
+    assert.equal(sentinelValidated.tree.style.effects, undefined, "base-style empty effects: [] is still stripped");
+    assert.equal(sentinelValidated.tree.style.transform, undefined, "base-style empty transform: {} is still stripped");
+
+    const card = sentinelValidated.tree.children![0]!;
+    assert.deepEqual(card.responsiveOverrides?.mobile?.effects, [], "mobile override effects: [] sentinel preserved");
+    assert.deepEqual(card.responsiveOverrides?.mobile?.transform, {}, "mobile override transform: {} sentinel preserved");
+
+    const badge = card.children![0]!;
+    assert.deepEqual(
+      badge.responsiveOverrides?.mobile?.transform,
+      { rotate: 0, scale: { x: 1, y: 1 } },
+      "mobile override explicit { rotate: 0, scale: 1 } preserved",
+    );
+
+    const desktopCardCss = designStyleToCSS(resolveBreakpointTree(sentinelValidated.tree, "desktop").children![0]!.style);
+    assert.ok(desktopCardCss.boxShadow, "desktop card renders shadow");
+    assert.ok(desktopCardCss.transform, "desktop card renders transform");
+
+    const mobileResolved = resolveBreakpointTree(sentinelValidated.tree, "mobile");
+    const mobileCardCss = designStyleToCSS(mobileResolved.children![0]!.style);
+    const mobileBadgeCss = designStyleToCSS(mobileResolved.children![0]!.children![0]!.style);
+    assert.equal(mobileCardCss.boxShadow, undefined, "mobile cleared effects: [] suppresses desktop shadow");
+    assert.equal(mobileCardCss.transform, undefined, "mobile cleared transform: {} suppresses desktop transform");
+    assert.equal(mobileBadgeCss.transform, undefined, "mobile { rotate: 0, scale: 1 } suppresses desktop rotation");
+  }
+
+  // ── 6f. [HIGH] Atomic `ifRunningStaleBefore` prevents TOCTOU clobbering of newly completed/resumed runs ──
+  const raceMemStore = createMemoryRunStore(new Map());
+  const raceRunId = await raceMemStore.create({
+    projectId: "proj_toctou",
+    kind: "screen",
+    input: { prompt: "Race check" },
+    stepKeys: ["generate"],
+  });
+  await raceMemStore.update(raceRunId, { status: "running", stepKey: "generate", stepStatus: "running" });
+  // Simulate concurrent completion BEFORE a stale timeout update lands:
+  await raceMemStore.update(raceRunId, {
+    status: "complete",
+    stepKey: "generate",
+    stepStatus: "done",
+    result: { ok: true },
+  });
+  await raceMemStore.update(raceRunId, {
+    status: "failed",
+    stepKey: "generate",
+    stepStatus: "failed",
+    error: "Run timed out after 300s",
+    ifRunningStaleBefore: Date.now() + 60_000,
+  });
+  const survivedComplete = await raceMemStore.get(raceRunId);
+  assert.equal(survivedComplete?.status, "complete", "ifRunningStaleBefore never clobbers a completed run");
+  assert.equal(survivedComplete?.error, null);
+
+  // ── 6g. [MEDIUM] Complete `screenIdForArtboard(..., items)` call sites across reducer, hook & LayersPanelV3 ──
+  const desktopAb: ArtboardItem = {
+    id: "ab-d",
+    kind: "artboard",
+    name: "Desktop 1440",
+    siteId: "site-pair",
+    breakpoint: "desktop",
+    x: 0,
+    y: 0,
+    width: 1440,
+    height: 900,
+    zIndex: 0,
+    locked: false,
+    pageTree: makeValidPageTree("D"),
+  } as any;
+  const mobileAb: ArtboardItem = {
+    id: "ab-m",
+    kind: "artboard",
+    name: "Mobile 375",
+    siteId: "site-pair",
+    breakpoint: "mobile",
+    x: 1520,
+    y: 0,
+    width: 375,
+    height: 812,
+    zIndex: 1,
+    locked: false,
+    pageTree: makeValidPageTree("M"),
+  } as any;
+  let reducerState = createInitialReducerState({
+    ...createEmptyCanvas(),
+    items: [mobileAb, desktopAb],
+  });
+  reducerState = canvasReducer(reducerState, {
+    type: "SET_VARIANT_PREVIEW",
+    itemId: "ab-m",
+    variants: [
+      { tree: makeValidPageTree("BaseM"), label: "Base", changesSummary: "Base" },
+      { tree: makeValidPageTree("PushedM"), label: "Pushed", changesSummary: "Pushed" },
+    ],
+  });
+  reducerState = canvasReducer(reducerState, { type: "PICK_VARIANT", variantIndex: 1 });
+  assert.equal(
+    reducerState.designSignals?.[0]?.screenId,
+    screenIdForArtboard(desktopAb, [mobileAb, desktopAb]),
+    "PICK_VARIANT on mobile artboard emits canonical pair screenId",
+  );
+  assert.match(
+    readFileSync("lib/taste/use-preference-learning.tsx", "utf8"),
+    /screenIdForArtboard\(item as ArtboardItem,\s*items\)/,
+    "use-preference-learning passes items to screenIdForArtboard",
+  );
+  assert.match(
+    readFileSync("app/canvas-v1/components/LayersPanelV3.tsx", "utf8"),
+    /screenIdForArtboard\(item,\s*state\.items\)/,
+    "LayersPanelV3 passes state.items to screenIdForArtboard",
+  );
+
+  // ── 6h. [MEDIUM] No double layeredTokens in buildAgentDesignBrief, density sync, & tightened STATUS_NAME_RE ──
+  const colorfulLayered = compileLayeredTaste({
+    derived: makeTasteProfile(),
+    briefDirectives: [
+      {
+        dimension: "tone",
+        rule: "The brief sets the tone: colorful.",
+        value: { saturation: "colorful", words: ["colorful"] },
+        hardness: "hard",
+        provenance: { source: "explicit", confidence: 1 },
+      },
+      {
+        dimension: "color",
+        rule: "Palette measured: accent #E11D48",
+        value: [{ hex: "#E11D48", role: "accent", area: 0.15 }],
+        hardness: "hard",
+        provenance: { source: "measured", refIds: ["r1"], confidence: 0.9 },
+      },
+    ],
+  });
+  const onceLayeredDefaultTokens = layeredTokens(defaultDesignTokens(), colorfulLayered);
+  const briefFromEffectiveDefault = buildAgentDesignBrief({
+    tasteProfile: colorfulLayered.tasteProfile,
+    designTokens: onceLayeredDefaultTokens,
+    tokensAlreadyLayered: true,
+    layeredTaste: colorfulLayered,
+  });
+  assert.deepEqual(
+    briefFromEffectiveDefault.tokens,
+    onceLayeredDefaultTokens,
+    "buildAgentDesignBrief does not re-run layeredTokens when tokensAlreadyLayered is true",
+  );
+
+  const customProjectTokens = {
+    ...defaultDesignTokens(),
+    colors: { ...defaultDesignTokens().colors, accent: "#0D9488", secondary: "#334155" },
+  };
+  const briefWithProjectTokens = buildAgentDesignBrief({
+    tasteProfile: colorfulLayered.tasteProfile,
+    designTokens: customProjectTokens,
+    tokensAlreadyLayered: true,
+    layeredTaste: colorfulLayered,
+  });
+  assert.equal(briefWithProjectTokens.tokens.colors.accent, "#0D9488", "project tokens are not clobbered by measured colors");
+  assert.equal(briefWithProjectTokens.tokens.colors.secondary, "#334155", "project secondary token is not overwritten by vividCompanion");
+
+  // Learned / explicit-brief density syncs onto compiledProfile.layoutBias.density & tasteTargets.sectionPadding!
+  const compactLearned = compileLayeredTaste({
+    derived: makeTasteProfile({ layoutBias: { ...makeTasteProfile().layoutBias, density: "spacious" } }),
+    learned: [
+      {
+        id: "pref-dense",
+        dimension: "density",
+        rule: "Keep sections compact",
+        value: "compact",
+        scope: { level: "project", targetId: "p1" },
+        confidence: 0.9,
+      },
+    ],
+    scope: { projectId: "p1" },
+  });
+  assert.equal(compactLearned.tasteProfile?.layoutBias.density, "dense", "learned compact density maps onto layoutBias.density = dense");
+  assert.deepEqual(
+    tasteTargets(compactLearned.tasteProfile!, { layered: compactLearned }).targets.sectionPadding,
+    { min: 16, max: 72 },
+    "tasteTargets computes dense {16, 72} sectionPadding when learned preference sets compact density",
+  );
+
+  const balancedBriefResolved = compileLayeredTaste({
+    derived: makeTasteProfile({ layoutBias: { ...makeTasteProfile().layoutBias, density: "spacious" } }),
+    briefDirectives: [
+      {
+        dimension: "density",
+        rule: "Layout density: balanced",
+        value: "balanced",
+        hardness: "hard",
+        provenance: { source: "explicit", confidence: 1 },
+      },
+    ],
+  });
+  assert.equal(balancedBriefResolved.tasteProfile?.layoutBias.density, "balanced");
+  assert.deepEqual(
+    tasteTargets(balancedBriefResolved.tasteProfile!, { layered: balancedBriefResolved }).targets.sectionPadding,
+    { min: 32, max: 120 },
+    "explicit brief density resolution updates sectionPadding target to balanced {32, 120}",
+  );
+
+  // Tightened STATUS_NAME_RE: arbitrary body copy starting with "Status: ..." or non-severity node name is NOT exempted!
+  const fakeTargets = tasteTargets(makeTasteProfile()).targets;
+  const nonStatusTree: DesignNode = {
+    id: "root-non-status",
+    type: "frame",
+    name: "Root",
+    style: { width: 1440, height: 900, background: "#FAF7F2" },
+    children: [
+      {
+        id: "fake-status-node",
+        type: "frame",
+        name: "Status: our studio is open",
+        style: { background: "#00FF00" },
+        children: [],
+      },
+    ],
+  };
+  const nonStatusJudged = judgeTaste(
+    {
+      viewport: { width: 1440 },
+      document: { width: 1440, height: 900 },
+      root: { x: 0, y: 0, width: 1440, height: 900 },
+      backdrop: "rgba(250, 247, 242, 1)",
+      truncated: false,
+      elements: [
+        {
+          key: "body>div>div.banner",
+          nodeId: "fake-status-node",
+          tag: "div",
+          box: { x: 0, y: 0, width: 600, height: 80 },
+          inHeading: false,
+          fill: "rgba(0, 255, 0, 1)",
+          fillUndecided: false,
+          color: "rgba(0, 200, 0, 1)",
+          text: "Status: error rates dropped 50% this quarter",
+          textLength: 44,
+          fontFamily: "Inter",
+          fontFailed: false,
+          fontSize: 16,
+          radius: 4,
+          hasBorder: false,
+          hasShadow: false,
+          isImage: false,
+        },
+      ],
+      sections: [],
+    },
+    fakeTargets,
+    "artboard",
+    { tree: nonStatusTree },
+  );
+  assert.ok(
+    nonStatusJudged.issues.some((i) => i.id === "palette-fill:#00ff00"),
+    "tightened STATUS_NAME_RE flags non-severity node names and el.text body copy starting with 'Status:'",
+  );
+  assert.ok(
+    nonStatusJudged.issues.some((i) => i.id === "palette-text:#00c800"),
+    "el.text starting with 'Status: error ...' does not exempt off-palette body copy",
+  );
+
+  console.log("[proof] 6. A2-Fixup: e2e brief directives + legacy perceptions, JSON verify checkpoint, 270s deadline + 202 running, multi-role taste, mobile sentinels, atomic timeouts, screenIds & density/status rules verified");
+}
+
 async function main() {
   await testTokenPoisoningAndCompileTaste();
   testPromptValidatorAndStyleNormalization();
   testTasteRepairAndSaasScoring();
   await testUnifiedEffectiveDesignStateAndComponentResolution();
   await testReferencesConflictsPreferencesPipelineAndTimeoutRecovery();
+  await testA2FixupEndToEndReviewFindings();
   console.log("[proof:harness-integrity] ALL CHECKS PASSED");
 }
 

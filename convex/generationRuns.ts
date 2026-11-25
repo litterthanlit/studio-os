@@ -122,6 +122,7 @@ export const update = mutation({
     result: v.optional(v.any()),
     error: v.optional(v.string()),
     missingScreenIds: v.optional(v.array(v.string())),
+    ifRunningStaleBefore: v.optional(v.number()),
     ...access,
   },
   returns: v.null(),
@@ -129,6 +130,11 @@ export const update = mutation({
     const run = await ctx.db.get(args.runId);
     if (!run) throw new Error("RUN_NOT_FOUND");
     await authorizeProject(ctx, run.projectId, args);
+    if (args.ifRunningStaleBefore !== undefined) {
+      if (run.status !== "running" || run.updatedAt > args.ifRunningStaleBefore) {
+        return null;
+      }
+    }
     if (args.result !== undefined && JSON.stringify(args.result).length > MAX_RESULT_BYTES) {
       throw new Error("RUN_RESULT_TOO_LARGE");
     }

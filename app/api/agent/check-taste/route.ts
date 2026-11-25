@@ -157,10 +157,14 @@ export async function POST(req: NextRequest) {
         targetItem.kind === "artboard"
           ? screenIdForArtboard(targetItem, canvasState.items)
           : undefined;
+      const canvasRefs = canvasState.items
+        .filter((item) => item.kind === "reference")
+        .map((item) => ({ id: item.id, imageUrl: item.imageUrl, contentHash: item.contentHash }));
       const effectiveState = await loadEffectiveAgentDesignState({
         auth: convexAuth,
         projectId: auth.projectId!,
         screenId,
+        references: canvasRefs,
       });
       if (!isValidTasteProfile(effectiveState.effectiveTaste)) {
         return NextResponse.json(

@@ -200,10 +200,12 @@ export async function executePipeline(args: {
    * { action: "continue", token }). Without it, steps finish within this invocation.
    */
   continueRun?: (token: string) => Promise<void>;
+  /** Explicit invocation deadline (epoch ms); defaults to `Date.now() + RUN_STEP_BUDGET_MS`. */
+  deadlineAtMs?: number;
 }): Promise<PipelineOutcome> {
   const { runId, input, deps, continueRun } = args;
   const store: RunStore = deps.store;
-  const deadlineAtMs = Date.now() + RUN_STEP_BUDGET_MS;
+  const deadlineAtMs = args.deadlineAtMs ?? Date.now() + RUN_STEP_BUDGET_MS;
   const executed: EngineStepKey[] = [];
   const progress = async (step: string, detail?: string) => {
     await store.update(runId, { step, ...(detail ? { detail } : {}) }).catch(() => undefined);

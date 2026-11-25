@@ -223,6 +223,41 @@ const snapshot = queryTrio({}, async (ctx, access) => {
     access.callerIsProjectOwner !== true
       ? accepted.filter((row: any) => row.scope?.level !== "user")
       : accepted;
+
+  let referenceAnalyses: Array<{
+    assetHash: string;
+    analyzerVersion: string;
+    measured: unknown;
+    perceived: unknown;
+    confidence: number;
+    createdAt: number;
+  }> | undefined;
+  if (brief && !Array.isArray(brief.brief?.directives)) {
+    const ownerAnalyses = await ctx.db
+      .query("referenceAnalyses")
+      .withIndex("by_owner_asset_version", (q: any) => q.eq("ownerId", access.ownerId))
+      .take(50);
+    let visibleAnalyses = ownerAnalyses;
+    if (access.callerIsProjectOwner !== true) {
+      const projectAssets = await ctx.db
+        .query("assets")
+        .withIndex("by_project", (q: any) => q.eq("projectId", projectId))
+        .take(100);
+      const allowedHashes = new Set(projectAssets.map((a: any) => a.hash));
+      visibleAnalyses = ownerAnalyses.filter((row: any) => allowedHashes.has(row.assetHash));
+    }
+    if (visibleAnalyses.length > 0) {
+      referenceAnalyses = visibleAnalyses.map((row: any) => ({
+        assetHash: row.assetHash,
+        analyzerVersion: row.analyzerVersion,
+        measured: row.measured,
+        perceived: row.perceived,
+        confidence: row.confidence,
+        createdAt: row.createdAt,
+      }));
+    }
+  }
+
   return {
     projectId,
     tasteLayers: tasteLayers.map((row: any) => ({
@@ -243,6 +278,7 @@ const snapshot = queryTrio({}, async (ctx, access) => {
     })),
     brief: publicBrief(brief),
     preferences: visibleAccepted.map(publicPreference),
+    ...(referenceAnalyses ? { referenceAnalyses } : {}),
   };
 });
 export const getSnapshot = snapshot.owner;

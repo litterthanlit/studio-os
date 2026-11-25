@@ -77,7 +77,18 @@ export function tasteTargets(
     nonEmptyString(effectiveTaste.userOverrides?.bodyFont) ??
     nonEmptyString(effectiveTaste.typographyTraits.recommendedPairings[1]);
 
-  const sectionPadding = targetPaddingForDensity(knobs.layout.density);
+  const overrideDensity = effectiveTaste.userOverrides?.knobs?.layout?.density === undefined
+    ? effectiveTaste.userOverrides?.density
+    : undefined;
+  const densityKnob =
+    overrideDensity === "spacious"
+      ? 0.75
+      : overrideDensity === "dense"
+        ? 0.2
+        : overrideDensity === "balanced"
+          ? 0.5
+          : knobs.layout.density;
+  const sectionPadding = targetPaddingForDensity(densityKnob);
   const radius = targetRadiusForKnob(knobs.components.radius);
   const noShadow = effectiveTaste.imageTreatment.shadow === "none";
 

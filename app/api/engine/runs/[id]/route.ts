@@ -19,24 +19,33 @@ async function recoverTimedOutRun(
   id: string,
   run: NonNullable<Awaited<ReturnType<ReturnType<typeof runStoreFor>["get"]>>>,
 ) {
-  if (run.status !== "running" || Date.now() - run.updatedAt <= RUN_TIMEOUT_MS) {
+  const staleCutoff = Date.now() - RUN_TIMEOUT_MS;
+  if (run.status !== "running" || run.updatedAt > staleCutoff) {
     return run;
   }
   const runningStep = run.steps?.find((step) => step.status === "running");
+  let updateFailed = false;
   await store
     .update(id, {
       ...(runningStep ? { stepKey: runningStep.key, stepStatus: "failed" } : {}),
       status: "failed",
       step: "failed",
       error: RUN_TIMEOUT_ERROR,
+      ifRunningStaleBefore: staleCutoff,
     })
-    .catch(() => undefined);
-  return (await store.get(id).catch(() => null)) ?? {
-    ...run,
-    status: "failed" as const,
-    step: "failed",
-    error: RUN_TIMEOUT_ERROR,
-  };
+    .catch(() => {
+      updateFailed = true;
+    });
+  const refreshed = await store.get(id).catch(() => null);
+  if (refreshed) return refreshed;
+  return updateFailed
+    ? run
+    : {
+        ...run,
+        status: "failed" as const,
+        step: "failed",
+        error: RUN_TIMEOUT_ERROR,
+      };
 }
 
 async function getContext(req: NextRequest, params: Promise<{ id: string }>) {
@@ -61,10 +70,20 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     const run = await store.get(ctx.id);
     if (!run) return NextResponse.json({ error: "Run not found" }, { status: 404 });
     const pending = pendingContinuation(run);
-    if (pending && Date.now() - run.updatedAt > CONTINUATION_STALE_MS) {
+    const continuationCutoff = Date.now() - CONTINUATION_STALE_MS;
+    if (pending && run.updatedAt < continuationCutoff) {
       // Nobody continued it: report it as failed so the editor can resume from the saved progress.
       const error = "The run stopped between screens and nobody continued it; resume to finish the remaining screens";
-      await store.update(ctx.id, { stepKey: pending.stepKey, stepStatus: "failed", status: "failed", step: "failed", error }).catch(() => undefined);
+      await store
+        .update(ctx.id, {
+          stepKey: pending.stepKey,
+          stepStatus: "failed",
+          status: "failed",
+          step: "failed",
+          error,
+          ifRunningStaleBefore: continuationCutoff,
+        })
+        .catch(() => undefined);
       return NextResponse.json((await store.get(ctx.id)) ?? run);
     }
     const recovered = await recoverTimedOutRun(store, ctx.id, run);
@@ -105,9 +124,19 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     }
   } else {
     const pending = pendingContinuation(run);
-    if (pending && Date.now() - run.updatedAt > CONTINUATION_STALE_MS) {
+    const continuationCutoff = Date.now() - CONTINUATION_STALE_MS;
+    if (pending && run.updatedAt < continuationCutoff) {
       const error = "The run stopped between screens and nobody continued it; resume to finish the remaining screens";
-      await store.update(id, { stepKey: pending.stepKey, stepStatus: "failed", status: "failed", step: "failed", error }).catch(() => undefined);
+      await store
+        .update(id, {
+          stepKey: pending.stepKey,
+          stepStatus: "failed",
+          status: "failed",
+          step: "failed",
+          error,
+          ifRunningStaleBefore: continuationCutoff,
+        })
+        .catch(() => undefined);
       run = (await store.get(id).catch(() => null)) ?? { ...run, status: "failed" };
     } else {
       run = await recoverTimedOutRun(store, id, run);

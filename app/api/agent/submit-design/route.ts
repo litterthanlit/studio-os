@@ -268,10 +268,14 @@ export async function POST(req: NextRequest) {
         const screenId = savedArtboard
           ? screenIdForArtboard(savedArtboard, written.state.items)
           : undefined;
+        const canvasRefs = written.state.items
+          .filter((item) => item.kind === "reference")
+          .map((item) => ({ id: item.id, imageUrl: item.imageUrl, contentHash: item.contentHash }));
         const effectiveState = await loadEffectiveAgentDesignState({
           auth: convexAuth,
           projectId: auth.projectId!,
           screenId,
+          references: canvasRefs,
         });
         if (!isValidTasteProfile(effectiveState.effectiveTaste)) {
           warnings.push("Taste check skipped: project has no taste profile yet");

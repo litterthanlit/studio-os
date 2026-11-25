@@ -15,6 +15,7 @@ import {
 } from "@/lib/canvas/generate-design-core";
 import {
   generateAppScreenSet,
+  SCREEN_RESERVE_MS,
   type GenerateAppScreenSetInput,
   type GenerateAppScreenSetResult,
 } from "@/lib/canvas/generate-screen-set-core";
@@ -23,7 +24,7 @@ import type { ReferenceItem, UnifiedCanvasState } from "@/lib/canvas/unified-can
 import { getEffectiveReferenceWeight } from "@/lib/canvas/unified-canvas-state";
 import { isConvexConfigured } from "@/lib/convex/is-configured";
 import { createEngineDeps } from "@/lib/engine/deps";
-import { executePipeline, engineInputHash } from "@/lib/engine/pipeline";
+import { executePipeline, engineInputHash, RUN_STEP_BUDGET_MS } from "@/lib/engine/pipeline";
 import { createConvexRunStore, createMemoryRunStore, type RunPatch, type RunStore } from "@/lib/engine/run-store";
 import { ENGINE_STEPS, type EngineDeps, type EngineInput, type EngineReference } from "@/lib/engine/types";
 import { engineReferencesFromItems } from "@/lib/engine/references";
@@ -78,6 +79,8 @@ export type AgentGenerateScreenInput = {
   onProgress?: (step: string, detail?: string) => void | Promise<void>;
   /** Optional cross-invocation continuation hand-off for multi-screen runs. */
   continueRun?: (runId: string) => (token: string) => Promise<void>;
+  /** Explicit invocation deadline (epoch ms); defaults to start + 270s (`RUN_STEP_BUDGET_MS`). */
+  deadlineAtMs?: number;
 };
 
 export type AgentGenerateScreenSetInput = Omit<AgentGenerateScreenInput, "name">;
@@ -137,6 +140,7 @@ async function runAgentPipeline(
   mode: "screen" | "screen-set",
   deps: AgentGenerationDeps,
 ): Promise<AgentGenerationOutcome> {
+  const invocationDeadlineAtMs = input.deadlineAtMs ?? Date.now() + RUN_STEP_BUDGET_MS;
   const doc = await deps.loadCanvas(input.auth, input.projectId);
   const state = normalizeRemoteCanvasState(doc?.state ?? null);
 
@@ -195,19 +199,24 @@ async function runAgentPipeline(
   });
 
   let queuedToken: string | null = null;
-  const continueCallback = input.continueRun
-    ? input.continueRun(runId)
-    : mode === "screen-set"
+  const inProcessContinue =
+    !input.continueRun && mode === "screen-set"
       ? async (token: string) => {
           queuedToken = token;
         }
+      : undefined;
+  const initialContinueCallback = input.continueRun
+    ? input.continueRun(runId)
+    : inProcessContinue && invocationDeadlineAtMs - Date.now() >= SCREEN_RESERVE_MS
+      ? inProcessContinue
       : undefined;
 
   let outcome = await executePipeline({
     runId,
     input: engineInput,
     deps: engineDeps,
-    ...(continueCallback ? { continueRun: continueCallback } : {}),
+    deadlineAtMs: invocationDeadlineAtMs,
+    ...(initialContinueCallback ? { continueRun: initialContinueCallback } : {}),
   });
 
   while (!input.continueRun && queuedToken) {
@@ -215,11 +224,14 @@ async function runAgentPipeline(
     queuedToken = null;
     const claimed = await store.claimContinuation(runId, token);
     if (!claimed) break;
+    const canContinueInProcess =
+      Boolean(inProcessContinue) && invocationDeadlineAtMs - Date.now() >= SCREEN_RESERVE_MS;
     outcome = await executePipeline({
       runId,
       input: engineInput,
       deps: engineDeps,
-      continueRun: continueCallback,
+      deadlineAtMs: invocationDeadlineAtMs,
+      ...(canContinueInProcess ? { continueRun: inProcessContinue } : {}),
     });
   }
 

@@ -203,7 +203,7 @@ Rules:
 /** A screen gets this many tries (validation failures, empty bodies, model errors) before it is reported missing. */
 export const MAX_SCREEN_ATTEMPTS = 2;
 /** A screen call takes about a minute, sometimes two; none starts with less time than this left. */
-const SCREEN_RESERVE_MS = 100_000;
+export const SCREEN_RESERVE_MS = 100_000;
 const DEFAULT_CALL_BUDGET_MS = 270_000;
 
 /**

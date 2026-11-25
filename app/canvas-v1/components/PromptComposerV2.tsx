@@ -830,7 +830,9 @@ export function PromptComposerV2({
 
       if (
         desktopArtboard &&
-        pushedVariant?.pageTree &&
+        pushedVariant &&
+        pushedVariant !== chosenVariant &&
+        pushedVariant.pageTree &&
         chosenVariant.pageTreeSource !== "template"
       ) {
         const isDesignNodeTree = chosenVariant.pageTree?.type === "frame";

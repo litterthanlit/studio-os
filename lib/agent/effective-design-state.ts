@@ -4,12 +4,15 @@
 // accepted user/project/screen preferences and the latest Design Memory brief, and
 // compiles LayeredTaste so every agent tool sees identical palette, font, and knob targets.
 
+import { createHash } from "node:crypto";
 import type { Id } from "@/convex/_generated/dataModel";
 import type { FidelityMode } from "@/lib/canvas/directive-compiler";
 import type { DesignSystemTokens } from "@/lib/canvas/generate-system";
 import { createDesignMemoryClient } from "@/lib/design-memory/client";
-import type { DesignMemorySnapshot, Preference } from "@/lib/design-memory/types";
+import type { DesignMemorySnapshot, Preference, ReferenceAnalysisRecord } from "@/lib/design-memory/types";
+import { ANALYZER_VERSION } from "@/lib/engine/types";
 import { briefToDirectives, type BriefDirective } from "@/lib/intent/brief";
+import type { ReferencePerception } from "@/lib/intent/perceive";
 import {
   compileLayeredTaste,
   layeredTokens,
@@ -27,6 +30,13 @@ export type EffectiveAgentDesignState = {
   effectiveTokens: DesignSystemTokens;
 };
 
+export type EffectiveReferenceHint = {
+  id: string;
+  url?: string;
+  imageUrl?: string;
+  contentHash?: string;
+};
+
 function isBriefDirectiveArray(value: unknown): value is BriefDirective[] {
   return (
     Array.isArray(value) &&
@@ -40,14 +50,130 @@ function isBriefDirectiveArray(value: unknown): value is BriefDirective[] {
   );
 }
 
-function extractBriefDirectives(snapshot: DesignMemorySnapshot | null): BriefDirective[] {
+function hashForReferenceHint(hint: EffectiveReferenceHint): string | null {
+  if (hint.contentHash && /^[a-f0-9]{64}$/.test(hint.contentHash)) {
+    return hint.contentHash;
+  }
+  const url = (hint.url ?? hint.imageUrl ?? "").trim();
+  return url ? createHash("sha256").update(url).digest("hex") : null;
+}
+
+function toReferencePerception(
+  record: Pick<ReferenceAnalysisRecord, "assetHash" | "measured" | "perceived" | "confidence">,
+  fallbackAssetId?: string,
+): ReferencePerception | null {
+  const raw = record.perceived as Partial<ReferencePerception> | null | undefined;
+  const rawMeasured = (raw && typeof raw === "object" ? raw.measured : undefined) ?? (record.measured as ReferencePerception["measured"] | undefined);
+  if ((!raw || typeof raw !== "object") && (!rawMeasured || typeof rawMeasured !== "object")) {
+    return null;
+  }
+  const assetId =
+    (raw && typeof raw.assetId === "string" && raw.assetId) ||
+    fallbackAssetId ||
+    record.assetHash;
+  return {
+    assetId,
+    composition: raw?.composition ?? null,
+    qualities: Array.isArray(raw?.qualities) ? raw!.qualities : [],
+    ...(raw?.appUi ? { appUi: raw.appUi } : {}),
+    measured: rawMeasured && typeof rawMeasured === "object" ? rawMeasured : {},
+    mode: raw?.mode === "light" || raw?.mode === "dark" ? raw.mode : "unknown",
+    confidence: typeof raw?.confidence === "number" ? raw.confidence : record.confidence,
+  };
+}
+
+async function extractBriefDirectives(
+  snapshot: DesignMemorySnapshot | null,
+  options: {
+    references?: EffectiveReferenceHint[];
+    loadReferenceAnalysis?: (key: { assetHash: string; analyzerVersion: string }) => Promise<{
+      measured: unknown;
+      perceived: unknown;
+      confidence: number;
+    } | null>;
+  } = {},
+): Promise<BriefDirective[]> {
   if (!snapshot?.brief) return [];
-  const rawBrief = snapshot.brief as unknown as { directives?: unknown };
+  const rawBrief = snapshot.brief as unknown as {
+    directives?: unknown;
+    perceptions?: Record<string, ReferencePerception | undefined>;
+  };
   if (isBriefDirectiveArray(rawBrief.directives)) {
     return rawBrief.directives;
   }
+
+  const perceptions: Record<string, ReferencePerception | undefined> = {};
+  const snapshotWithPerceptions = snapshot as unknown as {
+    perceptions?: Record<string, ReferencePerception | undefined>;
+  };
+  if (snapshotWithPerceptions.perceptions && typeof snapshotWithPerceptions.perceptions === "object") {
+    Object.assign(perceptions, snapshotWithPerceptions.perceptions);
+  }
+  if (rawBrief.perceptions && typeof rawBrief.perceptions === "object") {
+    Object.assign(perceptions, rawBrief.perceptions);
+  }
+
+  const byHash = new Map<string, ReferenceAnalysisRecord>();
+  for (const analysis of snapshot.referenceAnalyses ?? []) {
+    if (!analysis || typeof analysis !== "object") continue;
+    // Prefer current ANALYZER_VERSION when multiple versions exist for the same hash.
+    const prev = byHash.get(analysis.assetHash);
+    if (!prev || analysis.analyzerVersion === ANALYZER_VERSION) {
+      byHash.set(analysis.assetHash, analysis);
+    }
+    const perception = toReferencePerception(analysis);
+    if (!perception) continue;
+    if (perception.assetId && (!perceptions[perception.assetId] || analysis.analyzerVersion === ANALYZER_VERSION)) {
+      perceptions[perception.assetId] = perception;
+    }
+    if (analysis.assetHash && !perceptions[analysis.assetHash]) {
+      perceptions[analysis.assetHash] = perception;
+    }
+  }
+
+  const hintById = new Map<string, EffectiveReferenceHint>();
+  for (const hint of options.references ?? []) {
+    if (hint?.id) hintById.set(hint.id, hint);
+  }
+
+  for (const ref of snapshot.brief.references ?? []) {
+    if (ref.weight === "muted" || ref.roles?.includes("ignore")) continue;
+    if (perceptions[ref.assetId]) continue;
+
+    const hint = hintById.get(ref.assetId);
+    const candidateHash =
+      (hint ? hashForReferenceHint(hint) : null) ??
+      (/^[a-f0-9]{64}$/.test(ref.assetId) ? ref.assetId : null);
+    if (!candidateHash) continue;
+
+    const fromSnapshot = byHash.get(candidateHash);
+    if (fromSnapshot) {
+      const reconstructed = toReferencePerception(fromSnapshot, ref.assetId);
+      if (reconstructed) {
+        perceptions[ref.assetId] = { ...reconstructed, assetId: ref.assetId };
+        continue;
+      }
+    }
+
+    if (options.loadReferenceAnalysis) {
+      const fetched = await options
+        .loadReferenceAnalysis({ assetHash: candidateHash, analyzerVersion: ANALYZER_VERSION })
+        .catch(() => null);
+      if (fetched) {
+        const reconstructed = toReferencePerception(
+          { assetHash: candidateHash, ...fetched },
+          ref.assetId,
+        );
+        if (reconstructed) {
+          perceptions[ref.assetId] = { ...reconstructed, assetId: ref.assetId };
+        }
+      }
+    }
+  }
+
   try {
-    return briefToDirectives(snapshot.brief, {});
+    const targetWidth = snapshot.brief.outputType === "mobile-app-ui" ? 375 : 1440;
+    return briefToDirectives(snapshot.brief, perceptions, { targetWidth });
   } catch {
     return [];
   }
@@ -60,10 +186,16 @@ export async function loadEffectiveAgentDesignState(args: {
   tasteProfile?: TasteProfile | null;
   designTokens?: DesignSystemTokens | null;
   fidelityMode?: FidelityMode;
+  /** Optional canvas references (id + url/contentHash) to resolve legacy cached referenceAnalyses by hash. */
+  references?: EffectiveReferenceHint[];
   /** Optional seams for unit proofs without a live Convex deployment. */
   loadDesignState?: (auth: AgentConvexAuth, projectId: Id<"projects">) => Promise<AgentDesignStateRow>;
   loadPreferences?: (projectId: string) => Promise<Preference[]>;
   loadSnapshot?: (projectId: string) => Promise<DesignMemorySnapshot | null>;
+  loadReferenceAnalysis?: (
+    projectId: string,
+    key: { assetHash: string; analyzerVersion: string },
+  ) => Promise<{ measured: unknown; perceived: unknown; confidence: number } | null>;
 }): Promise<EffectiveAgentDesignState> {
   const projectIdStr = String(args.projectId);
   const projectId = args.projectId as Id<"projects">;
@@ -81,6 +213,17 @@ export async function loadEffectiveAgentDesignState(args: {
   const defaultLoadSnapshot = async (pid: string): Promise<DesignMemorySnapshot | null> => {
     try {
       return await createDesignMemoryClient(args.auth).getSnapshot(pid);
+    } catch {
+      return null;
+    }
+  };
+
+  const defaultLoadReferenceAnalysis = async (
+    pid: string,
+    key: { assetHash: string; analyzerVersion: string },
+  ) => {
+    try {
+      return await createDesignMemoryClient(args.auth).getReferenceAnalysis(pid, key);
     } catch {
       return null;
     }
@@ -109,7 +252,11 @@ export async function loadEffectiveAgentDesignState(args: {
       confidence: pref.confidence,
     }));
 
-  const briefDirectives = extractBriefDirectives(snapshot);
+  const briefDirectives = await extractBriefDirectives(snapshot, {
+    references: args.references,
+    loadReferenceAnalysis: (key) =>
+      (args.loadReferenceAnalysis ?? defaultLoadReferenceAnalysis)(projectIdStr, key),
+  });
   const hasAnyTasteLayer =
     Boolean(design.tasteProfile) || learned.length > 0 || briefDirectives.length > 0;
 

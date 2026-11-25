@@ -227,6 +227,107 @@ async function proof1ServiceSecretAndAgentGate() {
       email: "user@example.com",
     });
     assert.equal(wl.ok, true);
+
+    // Atomic ifRunningStaleBefore guard on generationRuns.update prevents TOCTOU clobbering
+    const raceRunId = await db.run(gr.create, {
+      projectId: alice.projectId,
+      kind: "screen",
+      input: { prompt: "TOCTOU check" },
+      stepKeys: ["generate"],
+      serviceSecret: SECRET,
+      actingUserId: alice.userId,
+    });
+    await db.run(gr.update, {
+      runId: raceRunId,
+      status: "running",
+      stepKey: "generate",
+      stepStatus: "running",
+      serviceSecret: SECRET,
+      actingUserId: alice.userId,
+    });
+    const freshRunning = await db.run(gr.get, {
+      runId: raceRunId,
+      serviceSecret: SECRET,
+      actingUserId: alice.userId,
+    });
+    await db.run(gr.update, {
+      runId: raceRunId,
+      status: "failed",
+      stepKey: "generate",
+      stepStatus: "failed",
+      error: "Run timed out after 300s",
+      ifRunningStaleBefore: freshRunning.updatedAt - 1,
+      serviceSecret: SECRET,
+      actingUserId: alice.userId,
+    });
+    const afterFreshNoop = await db.run(gr.get, {
+      runId: raceRunId,
+      serviceSecret: SECRET,
+      actingUserId: alice.userId,
+    });
+    assert.equal(afterFreshNoop.status, "running", "fresh running run untouched when updatedAt > ifRunningStaleBefore");
+    assert.equal(afterFreshNoop.error, null);
+
+    await db.run(gr.update, {
+      runId: raceRunId,
+      status: "complete",
+      stepKey: "generate",
+      stepStatus: "done",
+      result: { ok: true },
+      serviceSecret: SECRET,
+      actingUserId: alice.userId,
+    });
+    await db.run(gr.update, {
+      runId: raceRunId,
+      status: "failed",
+      error: "Run timed out after 300s",
+      ifRunningStaleBefore: Date.now() + 60_000,
+      serviceSecret: SECRET,
+      actingUserId: alice.userId,
+    });
+    const afterCompleteNoop = await db.run(gr.get, {
+      runId: raceRunId,
+      serviceSecret: SECRET,
+      actingUserId: alice.userId,
+    });
+    assert.equal(afterCompleteNoop.status, "complete", "completed run untouched even when ifRunningStaleBefore is in the future");
+    assert.equal(afterCompleteNoop.error, null);
+
+    const staleRunId = await db.run(gr.create, {
+      projectId: alice.projectId,
+      kind: "screen",
+      input: { prompt: "Stale running" },
+      stepKeys: ["generate"],
+      serviceSecret: SECRET,
+      actingUserId: alice.userId,
+    });
+    await db.run(gr.update, {
+      runId: staleRunId,
+      status: "running",
+      stepKey: "generate",
+      stepStatus: "running",
+      serviceSecret: SECRET,
+      actingUserId: alice.userId,
+    });
+    const staleCutoff = Date.now() - 310_000;
+    await db.ctx().db.patch(staleRunId, { updatedAt: staleCutoff - 5_000 });
+    await db.run(gr.update, {
+      runId: staleRunId,
+      status: "failed",
+      stepKey: "generate",
+      stepStatus: "failed",
+      error: "Run timed out after 300s",
+      ifRunningStaleBefore: staleCutoff,
+      serviceSecret: SECRET,
+      actingUserId: alice.userId,
+    });
+    const afterStaleTimeout = await db.run(gr.get, {
+      runId: staleRunId,
+      serviceSecret: SECRET,
+      actingUserId: alice.userId,
+    });
+    assert.equal(afterStaleTimeout.status, "failed", "genuinely stale running run transitions to failed");
+    assert.equal(afterStaleTimeout.error, "Run timed out after 300s");
   } finally {
     delete process.env.ALLOW_SERVICE_AGENT_ACCESS;
   }
@@ -480,6 +581,21 @@ async function proof3DesignMemoryIsolation() {
     status: "accepted",
   });
 
+  // Legacy brief (without `.directives`) triggers referenceAnalyses in getSnapshot, which must
+  // still filter out private cross-project analyses for non-owner viewers.
+  await db.run(dm.saveBrief, {
+    projectId: aliceSharedProj,
+    brief: {
+      goal: "Shared legacy brief",
+      outputType: "marketing-site",
+      outputTypeConfidence: 0.9,
+      references: [],
+      constraints: [],
+      conflicts: [],
+      questions: [],
+    },
+  });
+
   // Owner Alice sees all 4 preferences with includeOwnerEvidence: true, sees both shared-project
   // accepted preferences in getSnapshot (including user-scoped), and can read privHash analysis
   const alicePrefs = await db.run(dm.listPreferences, {
@@ -491,6 +607,10 @@ async function proof3DesignMemoryIsolation() {
   const aliceSnap = await db.run(dm.getSnapshot, { projectId: aliceSharedProj });
   assert.equal(aliceSnap.preferences.length, 2, "owner getSnapshot includes both project- and user-scoped preferences");
   assert.ok(aliceSnap.preferences.some((p: any) => p.scope?.level === "user"));
+  assert.ok(
+    aliceSnap.referenceAnalyses?.some((a: any) => a.assetHash === privHash),
+    "owner getSnapshot includes owner's referenceAnalyses for legacy brief reconstruction",
+  );
   const alicePrivAnalysis = await db.run(dm.getReferenceAnalysis, {
     projectId: aliceSharedProj,
     assetHash: privHash,
@@ -517,6 +637,11 @@ async function proof3DesignMemoryIsolation() {
     assert.equal(bobSnap.preferences.length, 1, `non-owner getSnapshot on ${visibility} project must exclude user-scoped preferences`);
     assert.equal(bobSnap.preferences[0].dimension, "radius");
     assert.ok(!bobSnap.preferences.some((p: any) => p.scope?.level === "user"), "getSnapshot never leaks user-scoped preferences");
+    assert.deepEqual(
+      (bobSnap.referenceAnalyses ?? []).map((a: any) => a.assetHash),
+      [sharedHash],
+      `non-owner getSnapshot on ${visibility} project must only expose project-registered referenceAnalyses`,
+    );
 
     // Non-owner write mutations fail with PROJECT_FORBIDDEN even when project is shared/published
     assert.match(

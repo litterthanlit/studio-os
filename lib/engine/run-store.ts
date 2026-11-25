@@ -52,6 +52,8 @@ export type RunPatch = {
   result?: Record<string, unknown>;
   error?: string;
   missingScreenIds?: string[];
+  /** Atomic timeout guard: apply patch only when the stored run is still `running` with `updatedAt <= ifRunningStaleBefore`. */
+  ifRunningStaleBefore?: number;
 };
 
 export interface RunStore {
@@ -178,6 +180,11 @@ export function createMemoryRunStore(runs: Map<string, RunRecord> = memoryRuns):
     async update(runId, patch) {
       const run = runs.get(runId);
       if (!run) throw new Error("RUN_NOT_FOUND");
+      if (patch.ifRunningStaleBefore !== undefined) {
+        if (run.status !== "running" || run.updatedAt > patch.ifRunningStaleBefore) {
+          return;
+        }
+      }
       const time = Date.now();
       runs.set(runId, {
         ...run,

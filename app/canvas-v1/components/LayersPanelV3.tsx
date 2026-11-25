@@ -885,7 +885,7 @@ export function LayersPanelV3({
       if (item.kind === "artboard") {
         dispatch({
           type: "RECORD_DESIGN_SIGNAL",
-          signal: { kind: "section-regenerate", screenId: screenIdForArtboard(item), sectionName: context.targetName, intent: intent === "different-approach" ? "different" : "similar" },
+          signal: { kind: "section-regenerate", screenId: screenIdForArtboard(item, state.items), sectionName: context.targetName, intent: intent === "different-approach" ? "different" : "similar" },
         });
       }
 

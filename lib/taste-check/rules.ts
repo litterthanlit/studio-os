@@ -162,7 +162,7 @@ function judgePalette(
     "#eeeeee",
     "#e5e5e5",
   ]);
-  const STATUS_NAME_RE = /^\s*status\s*:/i;
+  const STATUS_NAME_RE = /^\s*status\s*:\s*(?:success|warning|danger|error|info)\b/i;
   const STATUS_KEY_RE = /(?:^|[\s>#.\[\]"'=_-])status\s*[:_-]\s*(?:success|warning|danger|error|info)\b/i;
 
   const statusNodeIds = new Set<string>();
@@ -185,7 +185,6 @@ function judgePalette(
   for (const el of facts.elements) {
     if (
       (el.nodeId && (statusNodeIds.has(el.nodeId) || STATUS_NAME_RE.test(el.nodeId))) ||
-      STATUS_NAME_RE.test(el.text ?? "") ||
       STATUS_NAME_RE.test(el.key) ||
       STATUS_KEY_RE.test(el.key)
     ) {
@@ -197,7 +196,7 @@ function judgePalette(
     if (el.nodeId && (statusNodeIds.has(el.nodeId) || STATUS_NAME_RE.test(el.nodeId))) {
       return true;
     }
-    if (STATUS_NAME_RE.test(el.text ?? "") || STATUS_NAME_RE.test(el.key) || STATUS_KEY_RE.test(el.key)) {
+    if (STATUS_NAME_RE.test(el.key) || STATUS_KEY_RE.test(el.key)) {
       return true;
     }
     return statusKeyPrefixes.some(

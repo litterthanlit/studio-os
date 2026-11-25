@@ -30,6 +30,15 @@ export type BriefReference = {
 
 export type BriefQuestion = { id: string; prompt: string; options: string[]; answer?: string };
 
+export type StoredBriefDirective = {
+  dimension: "layout" | "typography" | "color" | "mode" | "imagery" | "components" | "mood" | "density" | "tone";
+  rule: string;
+  value: unknown;
+  hardness: "hard" | "soft";
+  ownership?: "fallback";
+  provenance: Provenance;
+};
+
 export type DesignBrief = {
   id: string;
   projectId: string;
@@ -47,6 +56,8 @@ export type DesignBrief = {
   conflicts: Array<{ dimension: string; options: string[]; resolution?: string; source?: "brief" | "references" }>;
   /** At most 3. */
   questions: BriefQuestion[];
+  /** Persisted directives computed from the brief and reference perceptions/measurements. */
+  directives?: StoredBriefDirective[];
 };
 
 export type ProvenanceSource = "measured" | "perceived" | "explicit" | "learned" | "fallback";
@@ -122,6 +133,15 @@ export type TokenSet = {
   updatedAt: number;
 };
 
+export type ReferenceAnalysisRecord = {
+  assetHash: string;
+  analyzerVersion: string;
+  measured: unknown;
+  perceived: unknown;
+  confidence: number;
+  createdAt?: number;
+};
+
 /** Everything the pipeline reads about a project's design memory in one call. */
 export type DesignMemorySnapshot = {
   projectId: string;
@@ -129,6 +149,8 @@ export type DesignMemorySnapshot = {
   tokenSets: TokenSet[];
   brief: DesignBrief | null;
   preferences: Preference[];
+  /** Cached reference analyses for legacy briefs stored before `.directives` existed. */
+  referenceAnalyses?: ReferenceAnalysisRecord[];
 };
 
 export const DEFAULT_TOKEN_SET = "default";

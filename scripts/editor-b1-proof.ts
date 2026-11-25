@@ -307,7 +307,12 @@ async function main() {
       });
     };
 
-    // Button Label + Link editing & responsive sync + PUSH_HISTORY order
+    const inspectorSectionTitles = () =>
+      Array.from(host.querySelectorAll("[data-inspector-section]")).map((el) => el.getAttribute("data-inspector-section")!);
+
+    // Button Label + Link editing & responsive sync + PUSH_HISTORY order + top-of-inspector placement
+    assert.equal(inspectorSectionTitles()[0], "Button", "button node surfaces Button content section first");
+    assert.equal(inspectorSectionTitles().at(-1), "Selection colours", "button node keeps Selection colours last");
     actionLog.length = 0;
     await setInputValue("Button label", "Launch workspace");
     assert.equal(actionLog[0], "PUSH_HISTORY", "button label edit pushes history before mutation");
@@ -328,9 +333,16 @@ async function main() {
     // Subtraction: zero [data-taste-tip] banner inside DesignNodeInspector
     assert.equal(host.querySelector("[data-taste-tip]"), null, "permanent instructional taste banner removed");
 
-    // Image Source, Alt, Link, and File Upload
+    // Image Source, Alt, Fit, Link, and File Upload (surfaced first, Image fit rendered once)
     inspectedNodeId = "hero-img";
     await act(async () => rerenderInspector());
+    assert.equal(inspectorSectionTitles()[0], "Image", "image node surfaces Image content section first");
+    assert.equal(inspectorSectionTitles().at(-1), "Selection colours", "image node keeps Selection colours last");
+    assert.equal(
+      host.querySelectorAll('[data-inspector-segmented="Image fit"]').length,
+      1,
+      "Image fit control rendered once inside Image section",
+    );
     await setInputValue("Image alt text", "Editorial product overview");
     await setInputValue("Image link", "/features");
     const fileInput = host.querySelector('input[aria-label="Upload image file"]') as HTMLInputElement | null;
@@ -352,9 +364,12 @@ async function main() {
     assert.equal(deskImg.content?.alt, "Editorial product overview");
     assert.equal(deskImg.content?.href, "/features");
 
-    // Text Link + `+`-collapsed Kicker & Subtext
+    // Text Link + `+`-collapsed Kicker & Subtext (Typography first, Content second)
     inspectedNodeId = "hero-copy";
     await act(async () => rerenderInspector());
+    assert.equal(inspectorSectionTitles()[0], "Typography", "text node keeps Typography first");
+    assert.equal(inspectorSectionTitles()[1], "Content", "text node surfaces Content right after Typography");
+    assert.equal(inspectorSectionTitles().at(-1), "Selection colours", "text node keeps Selection colours last");
     assert.ok(host.querySelector('input[aria-label="Text link"]'), "text Link field visible by default");
     assert.equal(host.querySelector('input[aria-label="Text kicker"]'), null, "Kicker collapsed behind + on plain text node");
     assert.equal(host.querySelector('input[aria-label="Text subtext"]'), null, "Subtext collapsed behind + on plain text node");
@@ -1253,13 +1268,29 @@ async function main() {
     checks.push("4b. Cover direct-child layout, custom scrim, URL sanitization, empty img omission, and mobile inline TSX overrides verified");
   }
 
-  // ── Starter Canvas v9 & Globals CSS Craft ─────────────────────────────────
+  // ── Starter Canvas v10 & Globals CSS Craft ────────────────────────────────
   {
-    assert.equal(STARTER_CANVAS_LAYOUT_VERSION, 9, "STARTER_CANVAS_LAYOUT_VERSION bumped to 9");
+    assert.equal(STARTER_CANVAS_LAYOUT_VERSION, 10, "STARTER_CANVAS_LAYOUT_VERSION bumped to 10");
     const { canvasState } = createStarterCanvasProject();
     assert.deepEqual(canvasState.viewport, { pan: { x: 256, y: 72 }, zoom: 0.44 }, "starter viewport clears 220px left Layers island");
 
+    const heroFrame = canvasState.items.find((i): i is FrameItem => i.id === "starter-frame-hero")!;
+    assert.equal(heroFrame.style.background, "#FFFFFF", "01 / Cover has crisp solid #FFFFFF paper background for dark-mode legibility");
+    assert.equal(heroFrame.style.borderWidth, 1, "01 / Cover has 1px paper card border");
+    assert.ok(Boolean(heroFrame.style.borderColor), "01 / Cover sets borderColor");
+    assert.ok(Number(heroFrame.style.borderRadius ?? 0) <= 6, "01 / Cover respects 6px radius ceiling");
+    assert.deepEqual(heroFrame.style.padding, { top: 24, right: 24, bottom: 24, left: 24 }, "01 / Cover uses 24px card padding");
+    assert.ok(heroFrame.height >= 316, "01 / Cover height >= 316px so subtitle never overflows");
+
     const typeFrame = canvasState.items.find((i): i is FrameItem => i.id === "starter-frame-type-system")!;
+    const layoutFrame = canvasState.items.find((i): i is FrameItem => i.id === "starter-frame-layout-tokens")!;
+    const synthesisFrame = canvasState.items.find((i): i is FrameItem => i.id === "starter-frame-synthesis")!;
+    const desktopProof = canvasState.items.find((i): i is ArtboardItem => i.id === "starter-desktop-proof")!;
+    assert.ok(typeFrame.y - (heroFrame.y + heroFrame.height) >= 24, "03 / Type System has >= 24px vertical gap below 01 / Cover");
+    assert.ok(layoutFrame.y - (heroFrame.y + heroFrame.height) >= 24, "04 / Layout Tokens has >= 24px vertical gap below 01 / Cover");
+    assert.ok(synthesisFrame.y - (typeFrame.y + typeFrame.height) >= 24, "06 / System Map has >= 24px vertical gap below 03 / Type System");
+    assert.ok(desktopProof.y - (layoutFrame.y + layoutFrame.height) >= 24, "Desktop Proof has >= 24px vertical gap below 04 / Layout Tokens");
+
     assert.equal(typeFrame.height, 212, "03 / Type System frame height is 212px (unclipped)");
     const typeRoot: DesignNode = { id: "tf", type: "frame", name: "TF", style: typeFrame.style, children: typeFrame.children };
     const sansSpecimen = findDesignNodeById(typeRoot, "starter-type-sans")!;
@@ -1280,7 +1311,7 @@ async function main() {
     const v6Src = readFileSync(join(repoRoot, "app/canvas-v1/components/ComposeDocumentViewV6.tsx"), "utf8");
     assert.ok(!v6Src.includes("selectionColorStyles"), "per-node inline <style> selection injection removed from ComposeDocumentViewV6");
     assert.ok(!v6Src.includes("#FF69B4") && !v6Src.includes("255, 105, 180"), "hot-pink distance guides replaced with #4B57DB accent");
-    checks.push("4c. Starter Canvas v9 (unclipped 03 / Type System, 22px swatches, 390px Mobile Proof, viewport framing) and globals.css verified");
+    checks.push("4c. Starter Canvas v10 (01 / Cover #FFFFFF paper card & >= 24px vertical clearances, unclipped 03 / Type System, 390px Mobile Proof, viewport framing) and globals.css verified");
   }
 
   // ═══════════════════════════════════════════════════════════════════════════

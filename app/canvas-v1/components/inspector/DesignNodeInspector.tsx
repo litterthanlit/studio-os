@@ -2161,6 +2161,334 @@ export function DesignNodeInspector({
     </InspectorSectionCluster>
   ) : null;
 
+  const hasLeadingContentSection =
+    !isMultiSelect &&
+    (primaryNode.type === "button" ||
+      primaryNode.type === "image" ||
+      primaryNode.type === "icon" ||
+      primaryNode.type === "input" ||
+      primaryNode.type === "svg");
+
+  const imageFitControl = (
+    <div
+      className={cn("flex flex-col gap-1", isForbiddenField("objectFit") && "cursor-not-allowed opacity-50")}
+      title={isForbiddenField("objectFit") ? FORBIDDEN_FIELD_TITLE : undefined}
+      data-inspector-segmented="Image fit"
+      data-disabled={isForbiddenField("objectFit") ? "true" : undefined}
+    >
+      <InspectorSubLabel>Image fit</InspectorSubLabel>
+      <InspectorSegmented
+        value={effectiveStyle.objectFit ?? "cover"}
+        options={[
+          { value: "cover", label: "Cover" },
+          { value: "contain", label: "Contain" },
+          { value: "fill", label: "Fill" },
+          { value: "none", label: "None" },
+        ]}
+        disabled={isForbiddenField("objectFit")}
+        onChange={(v) => applyImmediate({ objectFit: v as "cover" | "contain" | "fill" }, `Set object fit ${v}`)}
+      />
+    </div>
+  );
+
+  const leadingContentSection = !isMultiSelect ? (
+    primaryNode.type === "button" ? (
+      <InspectorSectionCluster isFirst ariaLabel="Button">
+        <InspectorDrawerSection title="Button">
+          <div className="px-4 space-y-2 pb-3">
+            <InspectorFieldRow label="Label">
+              <InspectorTextInput
+                aria-label="Button label"
+                value={primaryNode.content?.label ?? primaryNode.content?.text ?? ""}
+                placeholder="Button"
+                onChange={(e) => {
+                  const next = e.target.value;
+                  updateContent(
+                    {
+                      label: next,
+                      ...(primaryNode.content?.text !== undefined ? { text: next } : {}),
+                    },
+                    "Edited button label",
+                    true
+                  );
+                }}
+                onBlur={() => history.flush()}
+              />
+            </InspectorFieldRow>
+            <InspectorFieldRow label="Link">
+              <InspectorTextInput
+                aria-label="Button link"
+                value={primaryNode.content?.href ?? ""}
+                placeholder="https://… or /path"
+                onChange={(e) =>
+                  updateContent({ href: e.target.value }, "Edited button link", true)
+                }
+                onBlur={() => history.flush()}
+              />
+            </InspectorFieldRow>
+          </div>
+        </InspectorDrawerSection>
+      </InspectorSectionCluster>
+    ) : primaryNode.type === "image" ? (
+      <InspectorSectionCluster isFirst ariaLabel="Image">
+        <InspectorDrawerSection title="Image">
+          <div className="px-4 space-y-2 pb-3">
+            <InspectorFieldRow label="Source">
+              <div className="flex w-full items-center gap-1">
+                <InspectorTextInput
+                  aria-label="Image source"
+                  className="min-w-0 flex-1"
+                  value={primaryNode.content?.src ?? ""}
+                  placeholder="https://…"
+                  onChange={(e) =>
+                    updateContent({ src: e.target.value }, "Changed image source", true)
+                  }
+                  onBlur={() => history.flush()}
+                />
+                <input
+                  ref={imageFileInputRef}
+                  type="file"
+                  accept="image/*"
+                  aria-label="Upload image file"
+                  className="sr-only"
+                  onChange={handleImageNodeFileUpload}
+                />
+                <button
+                  type="button"
+                  aria-label="Upload image"
+                  onClick={() => imageFileInputRef.current?.click()}
+                  className="h-[26px] shrink-0 rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] px-2 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--inspector-surface-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+                >
+                  Upload
+                </button>
+              </div>
+            </InspectorFieldRow>
+            <InspectorFieldRow label="Alt">
+              <InspectorTextInput
+                aria-label="Image alt text"
+                value={primaryNode.content?.alt ?? ""}
+                placeholder="Describe image"
+                onChange={(e) =>
+                  updateContent({ alt: e.target.value }, "Edited image alt text", true)
+                }
+                onBlur={() => history.flush()}
+              />
+            </InspectorFieldRow>
+            {imageFitControl}
+            <InspectorFieldRow label="Link">
+              <InspectorTextInput
+                aria-label="Image link"
+                value={primaryNode.content?.href ?? ""}
+                placeholder="https://… or /path"
+                onChange={(e) =>
+                  updateContent({ href: e.target.value }, "Edited image link", true)
+                }
+                onBlur={() => history.flush()}
+              />
+            </InspectorFieldRow>
+          </div>
+        </InspectorDrawerSection>
+      </InspectorSectionCluster>
+    ) : primaryNode.type === "icon" ? (
+      <InspectorSectionCluster isFirst ariaLabel="Icon">
+        <InspectorDrawerSection title="Icon">
+          <div className="px-4 space-y-2 pb-3">
+            <InspectorFieldRow label="Name">
+              <DraftCommitTextInput
+                key={primaryNode.id}
+                list="studio-os-lucide-icons"
+                value={primaryNode.content?.iconName ?? primaryNode.content?.icon ?? "circle"}
+                normalize={(raw) =>
+                  resolveIconName(raw) ??
+                  (primaryNode.content?.iconName ?? primaryNode.content?.icon ?? "circle")
+                }
+                commitsImmediately={(raw, inputType) => isDatalistPick(inputType) && ICON_NAME_SET.has(raw)}
+                onCommit={(iconName) => updateContent({ iconName }, "Changed icon")}
+              />
+              <datalist id="studio-os-lucide-icons">
+                {listIconNames().map((name) => (
+                  <option key={name} value={name} />
+                ))}
+              </datalist>
+            </InspectorFieldRow>
+            <InspectorFieldRow label="Stroke">
+              <InspectorNumberInput
+                className="w-16"
+                step={0.25}
+                min={0.75}
+                max={4}
+                value={primaryNode.content?.strokeWidth ?? 1.75}
+                onChange={(e) => {
+                  const sw = Math.min(4, Math.max(0.75, Number(e.target.value) || 1.75));
+                  updateContent({ strokeWidth: sw }, "Changed icon stroke", true);
+                }}
+                onBlur={() => history.flush()}
+              />
+            </InspectorFieldRow>
+          </div>
+        </InspectorDrawerSection>
+      </InspectorSectionCluster>
+    ) : primaryNode.type === "input" ? (
+      <InspectorSectionCluster isFirst ariaLabel="Input">
+        <InspectorDrawerSection title="Input">
+          <div className="px-4 space-y-2 pb-3">
+            <InspectorFieldRow label="Type">
+              <InspectorSelect
+                value={primaryNode.content?.inputType ?? "text"}
+                onChange={(e) =>
+                  updateContent({ inputType: e.target.value as DesignInputType }, "Changed input type")
+                }
+              >
+                <option value="text">Text</option>
+                <option value="search">Search</option>
+                <option value="email">Email</option>
+                <option value="password">Password</option>
+                <option value="select">Select</option>
+                <option value="toggle">Toggle</option>
+              </InspectorSelect>
+            </InspectorFieldRow>
+            <InspectorFieldRow label="State">
+              <InspectorSelect
+                value={primaryNode.content?.inputState ?? "default"}
+                onChange={(e) =>
+                  updateContent({ inputState: e.target.value as DesignInputState }, "Changed input state")
+                }
+              >
+                <option value="default">Default</option>
+                <option value="focus">Focus</option>
+                <option value="error">Error</option>
+                <option value="disabled">Disabled</option>
+              </InspectorSelect>
+            </InspectorFieldRow>
+            {(primaryNode.content?.inputType ?? "text") === "toggle" ? (
+              <InspectorFieldRow label="Checked">
+                <input
+                  type="checkbox"
+                  checked={Boolean(primaryNode.content?.checked)}
+                  onChange={(e) => updateContent({ checked: e.target.checked }, "Toggled input")}
+                  className="accent-[var(--accent)] w-3.5 h-3.5 cursor-pointer"
+                />
+              </InspectorFieldRow>
+            ) : (
+              <>
+                <InspectorFieldRow label="Placeholder">
+                  <InspectorTextInput
+                    value={primaryNode.content?.placeholder ?? ""}
+                    onChange={(e) =>
+                      updateContent({ placeholder: e.target.value }, "Edited input placeholder", true)
+                    }
+                    onBlur={() => history.flush()}
+                  />
+                </InspectorFieldRow>
+                <InspectorFieldRow label="Value">
+                  <InspectorTextInput
+                    value={primaryNode.content?.value ?? ""}
+                    onChange={(e) =>
+                      updateContent({ value: e.target.value }, "Edited input value", true)
+                    }
+                    onBlur={() => history.flush()}
+                  />
+                </InspectorFieldRow>
+              </>
+            )}
+          </div>
+        </InspectorDrawerSection>
+      </InspectorSectionCluster>
+    ) : primaryNode.type === "svg" ? (
+      <InspectorSectionCluster isFirst ariaLabel="Vector">
+        <InspectorDrawerSection title="Vector">
+          <div className="px-4 space-y-2 pb-3">
+            <InspectorFieldRow label="ViewBox">
+              <DraftCommitTextInput
+                key={primaryNode.id}
+                value={primaryNode.content?.svgViewBox ?? "0 0 24 24"}
+                normalize={(raw) => sanitizeSvgViewBox(raw, primaryNode.content?.svgViewBox ?? "0 0 24 24")}
+                onCommit={(svgViewBox) => updateContent({ svgViewBox }, "Changed viewBox")}
+              />
+            </InspectorFieldRow>
+            <InspectorFieldRow label="Shapes">
+              <span className="text-[11px] font-mono tabular-nums text-[var(--text-muted)]">
+                {primaryNode.content?.svgElements?.length ?? 0} primitives
+              </span>
+            </InspectorFieldRow>
+          </div>
+        </InspectorDrawerSection>
+      </InspectorSectionCluster>
+    ) : null
+  ) : null;
+
+  const textContentSection =
+    !isMultiSelect && primaryNode.type === "text"
+      ? (() => {
+          const textExtrasSet = Boolean(primaryNode.content?.kicker || primaryNode.content?.subtext);
+          const showTextExtras = textExtrasOpen || textExtrasSet;
+          return (
+            <InspectorSectionCluster ariaLabel="Content">
+              <InspectorDrawerSection
+                title="Content"
+                actions={
+                  <InspectorIconButton
+                    label={
+                      textExtrasSet
+                        ? "Kicker and subtext stay open while set"
+                        : showTextExtras
+                          ? "Hide kicker and subtext"
+                          : "Kicker and subtext"
+                    }
+                    pressed={showTextExtras}
+                    disabled={textExtrasSet}
+                    disabledReason="Kicker and subtext stay open while set"
+                    onClick={() => setTextExtrasOpen((open) => !open)}
+                  >
+                    <IconPlus />
+                  </InspectorIconButton>
+                }
+              >
+                <div className="px-4 space-y-2 pb-3">
+                  <InspectorFieldRow label="Link">
+                    <InspectorTextInput
+                      aria-label="Text link"
+                      value={primaryNode.content?.href ?? ""}
+                      placeholder="https://… or /path"
+                      onChange={(e) =>
+                        updateContent({ href: e.target.value }, "Edited text link", true)
+                      }
+                      onBlur={() => history.flush()}
+                    />
+                  </InspectorFieldRow>
+                  {showTextExtras && (
+                    <>
+                      <InspectorFieldRow label="Kicker">
+                        <InspectorTextInput
+                          aria-label="Text kicker"
+                          value={primaryNode.content?.kicker ?? ""}
+                          placeholder="Eyebrow label"
+                          onChange={(e) =>
+                            updateContent({ kicker: e.target.value }, "Edited kicker", true)
+                          }
+                          onBlur={() => history.flush()}
+                        />
+                      </InspectorFieldRow>
+                      <InspectorFieldRow label="Subtext">
+                        <InspectorTextInput
+                          aria-label="Text subtext"
+                          value={primaryNode.content?.subtext ?? ""}
+                          placeholder="Supporting caption"
+                          onChange={(e) =>
+                            updateContent({ subtext: e.target.value }, "Edited subtext", true)
+                          }
+                          onBlur={() => history.flush()}
+                        />
+                      </InspectorFieldRow>
+                    </>
+                  )}
+                </div>
+              </InspectorDrawerSection>
+            </InspectorSectionCluster>
+          );
+        })()
+      : null;
+
   return (
     <div data-inspector-first-section className="space-y-0 py-0">
       {/* ── Instance banners ──────────────────────────────────────────── */}
@@ -2235,8 +2563,10 @@ export function DesignNodeInspector({
       )}
 
       <div className="space-y-0">
+        {leadingContentSection}
         {textFirst && typographySection}
-        <InspectorSectionCluster isFirst={!textFirst} ariaLabel="Frame">
+        {textContentSection}
+        <InspectorSectionCluster isFirst={!textFirst && !hasLeadingContentSection} ariaLabel="Frame">
       {/* ── POSITION ─────────────────────────────────────────────────── */}
       <InspectorDrawerSection title="Position">
         <div className={SECTION_BODY}>
@@ -2650,28 +2980,8 @@ export function DesignNodeInspector({
               </InspectorGlyphSelect>
             </div>
 
-            {/* Object fit (image nodes only) */}
-            {primaryNode.type === "image" && (
-              <div
-                className={cn("flex flex-col gap-1", isForbiddenField("objectFit") && "cursor-not-allowed opacity-50")}
-                title={isForbiddenField("objectFit") ? FORBIDDEN_FIELD_TITLE : undefined}
-                data-inspector-segmented="Image fit"
-                data-disabled={isForbiddenField("objectFit") ? "true" : undefined}
-              >
-                <InspectorSubLabel>Image fit</InspectorSubLabel>
-                <InspectorSegmented
-                  value={effectiveStyle.objectFit ?? "cover"}
-                  options={[
-                    { value: "cover", label: "Cover" },
-                    { value: "contain", label: "Contain" },
-                    { value: "fill", label: "Fill" },
-                    { value: "none", label: "None" },
-                  ]}
-                  disabled={isForbiddenField("objectFit")}
-                  onChange={(v) => applyImmediate({ objectFit: v as "cover" | "contain" | "fill" }, `Set object fit ${v}`)}
-                />
-              </div>
-            )}
+            {/* Object fit (multi-select image nodes; single-select renders inside top Image section) */}
+            {isMultiSelect && nodes.every((n) => n.type === "image") && imageFitControl}
 
             {/* Clip mask: a shape the layer is cut to */}
             <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_24px] items-center gap-1.5">
@@ -3050,307 +3360,6 @@ export function DesignNodeInspector({
       {/* ── SHADOW and EFFECTS: one row with a + until used ──────────────── */}
       {renderEffectsSection("Shadow")}
       {renderEffectsSection("Effects")}
-
-      {/* ── V6 & IR v7 CONTENT PRIMITIVES: BUTTON / IMAGE / TEXT / ICON / INPUT / SVG ── */}
-      {!isMultiSelect && primaryNode.type === "button" && (
-        <InspectorSectionCluster ariaLabel="Button">
-          <InspectorDrawerSection title="Button">
-            <div className="px-4 space-y-2 pb-3">
-              <InspectorFieldRow label="Label">
-                <InspectorTextInput
-                  aria-label="Button label"
-                  value={primaryNode.content?.label ?? primaryNode.content?.text ?? ""}
-                  placeholder="Button"
-                  onChange={(e) => {
-                    const next = e.target.value;
-                    updateContent(
-                      {
-                        label: next,
-                        ...(primaryNode.content?.text !== undefined ? { text: next } : {}),
-                      },
-                      "Edited button label",
-                      true
-                    );
-                  }}
-                  onBlur={() => history.flush()}
-                />
-              </InspectorFieldRow>
-              <InspectorFieldRow label="Link">
-                <InspectorTextInput
-                  aria-label="Button link"
-                  value={primaryNode.content?.href ?? ""}
-                  placeholder="https://… or /path"
-                  onChange={(e) =>
-                    updateContent({ href: e.target.value }, "Edited button link", true)
-                  }
-                  onBlur={() => history.flush()}
-                />
-              </InspectorFieldRow>
-            </div>
-          </InspectorDrawerSection>
-        </InspectorSectionCluster>
-      )}
-
-      {!isMultiSelect && primaryNode.type === "image" && (
-        <InspectorSectionCluster ariaLabel="Image">
-          <InspectorDrawerSection title="Image">
-            <div className="px-4 space-y-2 pb-3">
-              <InspectorFieldRow label="Source">
-                <div className="flex w-full items-center gap-1">
-                  <InspectorTextInput
-                    aria-label="Image source"
-                    className="min-w-0 flex-1"
-                    value={primaryNode.content?.src ?? ""}
-                    placeholder="https://…"
-                    onChange={(e) =>
-                      updateContent({ src: e.target.value }, "Changed image source", true)
-                    }
-                    onBlur={() => history.flush()}
-                  />
-                  <input
-                    ref={imageFileInputRef}
-                    type="file"
-                    accept="image/*"
-                    aria-label="Upload image file"
-                    className="sr-only"
-                    onChange={handleImageNodeFileUpload}
-                  />
-                  <button
-                    type="button"
-                    aria-label="Upload image"
-                    onClick={() => imageFileInputRef.current?.click()}
-                    className="h-[26px] shrink-0 rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] px-2 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--inspector-surface-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
-                  >
-                    Upload
-                  </button>
-                </div>
-              </InspectorFieldRow>
-              <InspectorFieldRow label="Alt">
-                <InspectorTextInput
-                  aria-label="Image alt text"
-                  value={primaryNode.content?.alt ?? ""}
-                  placeholder="Describe image"
-                  onChange={(e) =>
-                    updateContent({ alt: e.target.value }, "Edited image alt text", true)
-                  }
-                  onBlur={() => history.flush()}
-                />
-              </InspectorFieldRow>
-              <InspectorFieldRow label="Link">
-                <InspectorTextInput
-                  aria-label="Image link"
-                  value={primaryNode.content?.href ?? ""}
-                  placeholder="https://… or /path"
-                  onChange={(e) =>
-                    updateContent({ href: e.target.value }, "Edited image link", true)
-                  }
-                  onBlur={() => history.flush()}
-                />
-              </InspectorFieldRow>
-            </div>
-          </InspectorDrawerSection>
-        </InspectorSectionCluster>
-      )}
-
-      {!isMultiSelect && primaryNode.type === "text" && (() => {
-        const textExtrasSet = Boolean(primaryNode.content?.kicker || primaryNode.content?.subtext);
-        const showTextExtras = textExtrasOpen || textExtrasSet;
-        return (
-          <InspectorSectionCluster ariaLabel="Content">
-            <InspectorDrawerSection
-              title="Content"
-              actions={
-                <InspectorIconButton
-                  label={
-                    textExtrasSet
-                      ? "Kicker and subtext stay open while set"
-                      : showTextExtras
-                        ? "Hide kicker and subtext"
-                        : "Kicker and subtext"
-                  }
-                  pressed={showTextExtras}
-                  disabled={textExtrasSet}
-                  disabledReason="Kicker and subtext stay open while set"
-                  onClick={() => setTextExtrasOpen((open) => !open)}
-                >
-                  <IconPlus />
-                </InspectorIconButton>
-              }
-            >
-              <div className="px-4 space-y-2 pb-3">
-                <InspectorFieldRow label="Link">
-                  <InspectorTextInput
-                    aria-label="Text link"
-                    value={primaryNode.content?.href ?? ""}
-                    placeholder="https://… or /path"
-                    onChange={(e) =>
-                      updateContent({ href: e.target.value }, "Edited text link", true)
-                    }
-                    onBlur={() => history.flush()}
-                  />
-                </InspectorFieldRow>
-                {showTextExtras && (
-                  <>
-                    <InspectorFieldRow label="Kicker">
-                      <InspectorTextInput
-                        aria-label="Text kicker"
-                        value={primaryNode.content?.kicker ?? ""}
-                        placeholder="Eyebrow label"
-                        onChange={(e) =>
-                          updateContent({ kicker: e.target.value }, "Edited kicker", true)
-                        }
-                        onBlur={() => history.flush()}
-                      />
-                    </InspectorFieldRow>
-                    <InspectorFieldRow label="Subtext">
-                      <InspectorTextInput
-                        aria-label="Text subtext"
-                        value={primaryNode.content?.subtext ?? ""}
-                        placeholder="Supporting caption"
-                        onChange={(e) =>
-                          updateContent({ subtext: e.target.value }, "Edited subtext", true)
-                        }
-                        onBlur={() => history.flush()}
-                      />
-                    </InspectorFieldRow>
-                  </>
-                )}
-              </div>
-            </InspectorDrawerSection>
-          </InspectorSectionCluster>
-        );
-      })()}
-
-      {!isMultiSelect && primaryNode.type === "icon" && (
-        <InspectorSectionCluster ariaLabel="Icon">
-          <InspectorDrawerSection title="Icon">
-            <div className="px-4 space-y-2 pb-3">
-              <InspectorFieldRow label="Name">
-                <DraftCommitTextInput
-                  key={primaryNode.id}
-                  list="studio-os-lucide-icons"
-                  value={primaryNode.content?.iconName ?? primaryNode.content?.icon ?? "circle"}
-                  normalize={(raw) =>
-                    resolveIconName(raw) ??
-                    (primaryNode.content?.iconName ?? primaryNode.content?.icon ?? "circle")
-                  }
-                  commitsImmediately={(raw, inputType) => isDatalistPick(inputType) && ICON_NAME_SET.has(raw)}
-                  onCommit={(iconName) => updateContent({ iconName }, "Changed icon")}
-                />
-                <datalist id="studio-os-lucide-icons">
-                  {listIconNames().map((name) => (
-                    <option key={name} value={name} />
-                  ))}
-                </datalist>
-              </InspectorFieldRow>
-              <InspectorFieldRow label="Stroke">
-                <InspectorNumberInput
-                  className="w-16"
-                  step={0.25}
-                  min={0.75}
-                  max={4}
-                  value={primaryNode.content?.strokeWidth ?? 1.75}
-                  onChange={(e) => {
-                    const sw = Math.min(4, Math.max(0.75, Number(e.target.value) || 1.75));
-                    updateContent({ strokeWidth: sw }, "Changed icon stroke", true);
-                  }}
-                  onBlur={() => history.flush()}
-                />
-              </InspectorFieldRow>
-            </div>
-          </InspectorDrawerSection>
-        </InspectorSectionCluster>
-      )}
-
-      {!isMultiSelect && primaryNode.type === "input" && (
-        <InspectorSectionCluster ariaLabel="Input">
-          <InspectorDrawerSection title="Input">
-            <div className="px-4 space-y-2 pb-3">
-              <InspectorFieldRow label="Type">
-                <InspectorSelect
-                  value={primaryNode.content?.inputType ?? "text"}
-                  onChange={(e) =>
-                    updateContent({ inputType: e.target.value as DesignInputType }, "Changed input type")
-                  }
-                >
-                  <option value="text">Text</option>
-                  <option value="search">Search</option>
-                  <option value="email">Email</option>
-                  <option value="password">Password</option>
-                  <option value="select">Select</option>
-                  <option value="toggle">Toggle</option>
-                </InspectorSelect>
-              </InspectorFieldRow>
-              <InspectorFieldRow label="State">
-                <InspectorSelect
-                  value={primaryNode.content?.inputState ?? "default"}
-                  onChange={(e) =>
-                    updateContent({ inputState: e.target.value as DesignInputState }, "Changed input state")
-                  }
-                >
-                  <option value="default">Default</option>
-                  <option value="focus">Focus</option>
-                  <option value="error">Error</option>
-                  <option value="disabled">Disabled</option>
-                </InspectorSelect>
-              </InspectorFieldRow>
-              {(primaryNode.content?.inputType ?? "text") === "toggle" ? (
-                <InspectorFieldRow label="Checked">
-                  <input
-                    type="checkbox"
-                    checked={Boolean(primaryNode.content?.checked)}
-                    onChange={(e) => updateContent({ checked: e.target.checked }, "Toggled input")}
-                    className="accent-[var(--accent)] w-3.5 h-3.5 cursor-pointer"
-                  />
-                </InspectorFieldRow>
-              ) : (
-                <>
-                  <InspectorFieldRow label="Placeholder">
-                    <InspectorTextInput
-                      value={primaryNode.content?.placeholder ?? ""}
-                      onChange={(e) =>
-                        updateContent({ placeholder: e.target.value }, "Edited input placeholder", true)
-                      }
-                      onBlur={() => history.flush()}
-                    />
-                  </InspectorFieldRow>
-                  <InspectorFieldRow label="Value">
-                    <InspectorTextInput
-                      value={primaryNode.content?.value ?? ""}
-                      onChange={(e) =>
-                        updateContent({ value: e.target.value }, "Edited input value", true)
-                      }
-                      onBlur={() => history.flush()}
-                    />
-                  </InspectorFieldRow>
-                </>
-              )}
-            </div>
-          </InspectorDrawerSection>
-        </InspectorSectionCluster>
-      )}
-
-      {!isMultiSelect && primaryNode.type === "svg" && (
-        <InspectorSectionCluster ariaLabel="Vector">
-          <InspectorDrawerSection title="Vector">
-            <div className="px-4 space-y-2 pb-3">
-              <InspectorFieldRow label="ViewBox">
-                <DraftCommitTextInput
-                  key={primaryNode.id}
-                  value={primaryNode.content?.svgViewBox ?? "0 0 24 24"}
-                  normalize={(raw) => sanitizeSvgViewBox(raw, primaryNode.content?.svgViewBox ?? "0 0 24 24")}
-                  onCommit={(svgViewBox) => updateContent({ svgViewBox }, "Changed viewBox")}
-                />
-              </InspectorFieldRow>
-              <InspectorFieldRow label="Shapes">
-                <span className="text-[11px] font-mono tabular-nums text-[var(--text-muted)]">
-                  {primaryNode.content?.svgElements?.length ?? 0} primitives
-                </span>
-              </InspectorFieldRow>
-            </div>
-          </InspectorDrawerSection>
-        </InspectorSectionCluster>
-      )}
 
       {/* ── TRANSFORM (end of inspector — visual rotate / scale / origin) ─ */}
       {sections.showSize && (

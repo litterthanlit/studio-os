@@ -287,7 +287,7 @@ Calibration loop:
 2. An admin labels pairs at `/admin/evals`: Design 1 / Tie / Design 2, plus a one-line reason. Which side is raw and which is harnessed stays hidden, and the display order is shuffled per pair.
 3. `npm run judge:agreement` (or `-- --set benchmark-v2`) prints agreement, Cohen's kappa and per-category agreement, and writes `docs/proofs/judge-agreement.json`.
 
-**Threshold: pending Nick (CEO).** Proposed: trust the judge for benchmark claims at ≥ 70% agreement and kappa ≥ 0.4 over at least 40 labelled pairs, with no category below 60%. Until Nick sets the threshold, benchmark reports show the agreement next to every judge-based number.
+**Threshold (locked by Nick, CEO, 2026-11-24):** trust the pairwise judge for benchmark claims at **≥ 75% non-tie human–judge agreement** and **Cohen's kappa ≥ 0.55** over at least **30 labelled pairs**, with no category below **60%**. Benchmark reports continue to show the measured agreement alongside every judge-based number.
 
 ```bash
 npm run proof:judge-contract
@@ -312,7 +312,7 @@ npm run benchmark:v2 -- --dry-run                            # report path with 
 npm run benchmark:v2 -- <test-copy-url> [--cases ED-1,DD-1]  # live: ~6 min per case, model spend on the deployment's keys
 ```
 
-Live runs need, on the test copy, `STUDIO_OS_BENCHMARK_ROUTES=true` (both `/api/benchmark/*` routes answer 404 without it; unset it after the run and never leave it on in production) and an admin account (`requireAdmin`: a verified allowlisted email or an `admin` role). The runner signs in with `BENCHMARK_ADMIN_EMAIL` and `BENCHMARK_ADMIN_PASSWORD`; a local (anonymous) user gets 403. In production Convex hides error text, so an expired session shows as 403, not 401. The runner refuses a target that is not `https:` (plain `http:` only for `localhost` or `127.0.0.1`), since it types the admin password into that page. `/api/benchmark/score` (used by `npm run benchmark`) has the same gate; those scripts send `BENCHMARK_ADMIN_TOKEN` (an admin's Convex Auth token) as the Bearer token. Before the first case it posts an empty body to `/api/benchmark/raw` and stops on 404, 401 or 403. Each judged pair is filed as `<set>:<caseId>:<runId>.<nonce>`, so a rerun adds pairs and never replaces a labeled one. The judge route renders model-written HTML in the server's browser; until plan 028 lands (finding S-24), admin-only plus the flag is the only guard against that HTML making the browser fetch other hosts.
+Live runs need, on the test copy, `STUDIO_OS_BENCHMARK_ROUTES=true` (both `/api/benchmark/*` routes answer 404 without it; unset it after the run and never leave it on in production) and an admin account (`requireAdmin`: a verified allowlisted email or an `admin` role). The runner signs in with `BENCHMARK_ADMIN_EMAIL` and `BENCHMARK_ADMIN_PASSWORD`; a local (anonymous) user gets 403. In production Convex hides error text, so an expired session shows as 403, not 401. The runner refuses a target that is not `https:` (plain `http:` only for `localhost` or `127.0.0.1`), since it types the admin password into that page. `/api/benchmark/score` (used by `npm run benchmark`) has the same gate; those scripts send `BENCHMARK_ADMIN_TOKEN` (an admin's Convex Auth token) as the Bearer token. Before the first case it posts an empty body to `/api/benchmark/raw` and stops on 404, 401 or 403. Each judged pair is filed as `<set>:<caseId>:<runId>.<nonce>`, so a rerun adds pairs and never replaces a labeled one. The judge route renders model-written HTML inside the locked-down no-network render browser (plan 028, `lockDownPage` + sink proxy) behind admin-only plus `STUDIO_OS_BENCHMARK_ROUTES=true`.
 
 Raw = the generation model with no harness writing one HTML page; harnessed = the engine pipeline through the editor. The independent judge compares rendered pages in both orders; ties count half. Reports land in `benchmark-results/v2-<date>/` and every pair is filed for labeling at `/admin/evals`.
 
@@ -357,6 +357,9 @@ STUDIO_OS_DISABLE_SCREENSHOT=true npm run proof:taste-check # CI mode: runs all 
 | `npm run proof:agent-selection-presence` | Two-way live presence & selection (`POST /api/agent/presence`, `get_selection`, `select_on_canvas`), `canvasPresence` TTLs, zero revision bump on `canvasDocuments`, and editor presence wiring. |
 | `npm run proof:studio-connect` | Universal Studio OS Connect CLI (`packages/connect`), Gemini CLI extension (`extensions/gemini`), and multi-ecosystem MCP config snippets (isolated temp dirs + ephemeral loopback mock server). |
 | `npm run proof:oauth` | OAuth sign-in for MCP clients (plan 033): PKCE, redirect URI rules, codes, refresh rotation and reuse detection, revocation, discovery documents, and the MCP SDK client end to end against the route handlers with Convex faked. |
+| `npm run proof:mcp-surgical-connect` | Zero-checkout 5-client JSONC/BOM/TOML mergers, surgical `insert_node` / `delete_node` / `move_node` + mobile/clear/hidden `patch_node`, single-pass `critique_design`, and 31-tool extension sync. |
+| `npm run proof:convex-security` & `npm run proof:api-oauth-security` | Constant-time `assertServiceSecret`, `by_storage_id` asset protection, `designMemory` isolation, canonical origin pinning, in-process MCP dispatch, DCR/OAuth guards, and project-bound scopes. |
+| `npm run proof:harness-integrity` & `npm run proof:editor-b1` & `npm run proof:shell-b3` | Token poisoning guard, `explicitOverrides` preservation, unified agent taste, `>310s` run recovery, V6 content controls, `767px`/`390px` mobile parity, TSX `!important` specificity, and Convex `deleteProject` cascade. |
 
 ```bash
 npm run proof:agent-authored-design
@@ -364,6 +367,7 @@ npm run proof:agent-render                                  # skips Chromium che
 npm run proof:agent-selection-presence
 npm run proof:studio-connect
 npm run proof:oauth
+npm run proof:mcp-surgical-connect
 ```
 
 ## Claude Code plugin (plan 034)
@@ -378,19 +382,22 @@ Live check, in a throwaway home folder: `HOME=$(mktemp -d) claude plugin validat
 
 ## Mobile cover export
 
-A frame's cover image (`style.coverImage`) is an absolutely positioned `<img>`, not CSS, so a mobile override that removes or swaps it (`responsiveOverrides.mobile.coverImage`) has to reach the exports through markup. HTML (`lib/canvas/design-node-to-html.ts`): a removed cover and its scrim get a `display: none !important` rule in the mobile media block; a swapped cover sits in `<picture style="display: contents">` with a `<source media="(max-width: 375px)">`, so only one image downloads; a mobile-only cover is hidden inline and shown by the mobile rule. TSX (`lib/canvas/design-node-to-tsx.ts`): the same with `[@media(max-width:375px)]:hidden`, `<picture className="contents">` and `hidden [@media(max-width:375px)]:block`; the children's `relative z-[1]` wrapper is written only for a desktop cover (for a mobile-only cover it would break the desktop flex gap, and the positioned children already paint above the cover). The scrim follows each breakpoint's own cover, `scrimEnabled` and foreground. A mobile `coverSize` or `coverPosition` becomes a mobile rule (HTML) or responsive utilities with the `[@media(max-width:375px)]:` prefix (TSX). Differing object positions are stored in CSS custom properties so expressions such as `calc()` survive export. TSX writes cover URLs as `{"…"}` expressions so quotes survive, and drops unsafe ones (`safeImageSrc`) as HTML does. Frames with no mobile override of `coverImage`, `coverSize`, `coverPosition`, `foreground` or `scrimEnabled` export as before, apart from the TSX cover `src` now being written as an expression. The proof also checks the canvas side (`resolveBreakpointTree`), that `designStyleToCSS` never writes the cover, that the scrim hides at mobile for a dark mobile foreground or `scrimEnabled: false`, and that the TSX parses (TypeScript `transpileModule`) with a quote and a space in the cover URLs.
+A frame's cover image (`style.coverImage`) is an absolutely positioned `<img>`, not CSS, so a mobile override that removes or swaps it (`responsiveOverrides.mobile.coverImage`) has to reach the exports through markup. HTML (`lib/canvas/design-node-to-html.ts`): a removed cover and its scrim get a `display: none !important` rule in the mobile media block (`@media (max-width: 767px)`); a swapped cover sits in `<picture style="display: contents">` with a `<source media="(max-width: 767px)">`, so only one image downloads; a mobile-only cover is hidden inline and shown by the mobile rule. TSX (`lib/canvas/design-node-to-tsx.ts`): the same with `[@media(max-width:767px)]:hidden`, `<picture className="contents">` and `hidden [@media(max-width:767px)]:block`; the children's `relative z-[1]` wrapper is written only for a desktop cover (for a mobile-only cover it would break the desktop flex gap, and the positioned children already paint above the cover). The scrim follows each breakpoint's own cover, `scrimEnabled` and foreground. A mobile `coverSize` or `coverPosition` becomes a mobile rule (HTML) or responsive utilities with the `[@media(max-width:767px)]:` prefix (TSX). Differing object positions are stored in CSS custom properties so expressions such as `calc()` survive export. TSX writes cover URLs as `{"…"}` expressions so quotes survive, and drops unsafe ones (`safeImageSrc`) as HTML does. Frames with no mobile override of `coverImage`, `coverSize`, `coverPosition`, `foreground` or `scrimEnabled` export as before, apart from the TSX cover `src` now being written as an expression. The proof also checks the canvas side (`resolveBreakpointTree`), that `designStyleToCSS` never writes the cover, that the scrim hides at mobile for a dark mobile foreground or `scrimEnabled: false`, and that the TSX parses (TypeScript `transpileModule`) with a quote and a space in the cover URLs.
 
 ```bash
 npm run proof:mobile-cover-export
 ```
 
-Live check: on a desktop artboard with a cover-image hero, switch to mobile, remove the cover (or pick another image), export HTML and open it at 375px and at 1440px.
+Live check: on a desktop artboard with a cover-image hero, switch to mobile, remove the cover (or pick another image), export HTML and open it at 390px (or 375px–430px) and at 1440px.
 
 ## CI
 
 `.github/workflows/ci.yml` runs on every pull request and on pushes to `main`:
-`npm ci`, `npm run lint`, `npm run typecheck`, `npm run proof:all`, `npm run build`.
-It uses no secrets. Proofs that need Chromium skip that part in CI (`STUDIO_OS_DISABLE_SCREENSHOT=true`); run them locally with Chromium before merging render changes. Some proofs also skip live checks that need a dev server on port 3000, Convex or model API keys; the `proof:all` summary names every proof that skipped a check. `npm run proof:all -- --strict` fails when any proof skipped a check, so it only passes in a fully provisioned local run.
+- `verify-and-proofs`: `npm ci`, `npm --prefix packages/connect run build`, `npm run lint`, `npm run typecheck`, `STUDIO_OS_DISABLE_SCREENSHOT=true npm run proof:all`, `npm run build`.
+- `chromium-smoke`: installs Chromium and runs all 11 browser-dependent proofs (`render-fonts`, `flex-grow`, `responsive-export`, `render-lockdown`, `render-parity`, `taste-check`, `verify-checks`, `agent-render`, `html-import`, `impl-review`, `inspector-taste`) without `STUDIO_OS_DISABLE_SCREENSHOT`.
+- `convex-codegen`: runs `CONVEX_AGENT_MODE=anonymous npx convex dev --once` and verifies `git diff --exit-code convex/_generated`.
+- `security-advisories`: fails on critical npm advisories.
+It uses no secrets. `npm run proof:all -- --strict` fails when any proof skipped a live API/Convex check, so it only passes in a fully provisioned local run.
 
 ## Editor icons
 

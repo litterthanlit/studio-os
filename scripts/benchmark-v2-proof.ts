@@ -271,6 +271,32 @@ function rawArmCases() {
   rejected({ pairing: "raw-designnode", rawTree: tree, harnessedTree: [tree] }, /harnessedTree must be a JSON object/, "good rawTree, bad harnessedTree");
   rejected({ pairing: "raw-designnode", rawTree: [tree] }, /rawTree must be a JSON object/, "bad rawTree, good harnessedTree");
 
+  // Depth guard (B-24): iterative <= 64 levels passes; 65 levels and 1,500-level nested trees return 400 without V8 stack overflow.
+  const buildIterativeTree = (levels: number) => {
+    let cur: Record<string, unknown> = {
+      id: `leaf-${levels}`,
+      type: "text",
+      name: "Leaf",
+      style: { padding: { top: 8, right: 8, bottom: 8, left: 8 } },
+      content: { text: "Hello" },
+    };
+    for (let d = levels - 1; d >= 1; d--) {
+      cur = { id: `frame-${d}`, type: "frame", name: `Frame ${d}`, children: [cur] };
+    }
+    return cur;
+  };
+  const tree64 = buildIterativeTree(64);
+  const tree65 = buildIterativeTree(65);
+  const tree1500 = buildIterativeTree(1500);
+  // Also build a 15,000-level in-memory nested tree (exceeds V8 call stack if JSON.stringify or structuredClone ran first!).
+  const tree15000 = buildIterativeTree(15000);
+  assert.ok(parseJudgeInput({ ...scalars, pairing: "raw-designnode", rawTree: tree64 }).ok, "64-level rawTree passes");
+  rejected({ pairing: "raw-designnode", rawTree: tree65 }, /exceeds maximum nesting depth/, "65-level rawTree rejected");
+  rejected({ pairing: "raw-designnode", rawTree: tree1500 }, /exceeds maximum nesting depth/, "1,500-level rawTree rejected");
+  rejected({ pairing: "raw-designnode", rawTree: tree15000 }, /exceeds maximum nesting depth/, "15,000-level rawTree rejected before JSON.stringify/structuredClone");
+  rejected({ ...htmlArm, harnessedTree: tree1500 }, /harnessedTree exceeds maximum nesting depth/, "1,500-level harnessedTree rejected");
+  rejected({ ...htmlArm, harnessedTree: tree15000 }, /harnessedTree exceeds maximum nesting depth/, "15,000-level harnessedTree rejected before JSON.stringify/structuredClone");
+
   // The pairing is visible in the pair id; the two pairings of one case never share an id.
   const nonce = pairNonce();
   const htmlId = pairIdForPairing(benchmarkPairId("benchmark-v2", "ED-1", "run1", nonce), "raw-html");
@@ -278,7 +304,7 @@ function rawArmCases() {
   assert.equal(htmlId, `benchmark-v2:ED-1:run1.${nonce}`, "the html pairing keeps main's id");
   assert.equal(dnId, `benchmark-v2:ED-1:run1.${nonce}:designnode`);
   assert.notEqual(htmlId, dnId, "same nonce, different pairing: different ids");
-  console.log("[proof] 9. raw arm: mode only html/designnode; pairing only raw-html/raw-designnode with exactly its own field; rawTree and harnessedTree each a plain object ≤ 512 KB that validates; pairing in the pair id");
+  console.log("[proof] 9. raw arm: mode only html/designnode; pairing only raw-html/raw-designnode with exactly its own field; rawTree and harnessedTree each a plain object ≤ 64 levels & ≤ 512 KB that validates; pairing in the pair id");
 }
 
 // 10. A hostile caller tree comes out of the judge's preparation step harmless.

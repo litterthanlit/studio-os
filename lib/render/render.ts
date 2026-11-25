@@ -109,6 +109,39 @@ function remember(result: RenderResult): RenderResult {
 /** A rendered document before caching: what `renderDocument` measures for any HTML page. */
 export type DocumentRender = Omit<RenderResult, "cacheKey" | "treeHash">;
 
+const SCREENSHOT_TIMEOUT_MS = 12_000;
+
+class ScreenshotCaptureError extends Error {
+  constructor(readonly causeError: unknown) {
+    super(causeError instanceof Error ? causeError.message : String(causeError));
+  }
+}
+
+async function withScreenshotTimeout<T>(promise: Promise<T>, ms = SCREENSHOT_TIMEOUT_MS): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`Screenshot timed out after ${ms}ms`)), ms);
+  });
+  try {
+    return await Promise.race([promise, timeout]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+    promise.catch(() => undefined);
+  }
+}
+
+async function closeStalledPage(page: { close(): Promise<void> }): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([
+    page.close().catch(() => undefined),
+    new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, 2_000);
+    }),
+  ]).finally(() => {
+    if (timer !== undefined) clearTimeout(timer);
+  });
+}
+
 /**
  * Load an HTML document in headless Chromium and measure every `[data-node-id]` element.
  * Fixed locale (en-US), timezone (UTC), reduced motion. `clipSelector` limits the PNG to
@@ -124,42 +157,77 @@ export async function renderDocument(args: {
   const vp: RenderViewport = { ...DEFAULT_VIEWPORT, ...args.viewport };
   const started = Date.now();
   const browser = await launchRenderBrowser();
-  try {
+  const captureOnFreshPage = async () => {
     const page = await browser.newPage();
-    await lockDownPage(page, args.network ?? "design");
-    await page.emulateTimezone("UTC");
-    await page.emulateMediaFeatures([{ name: "prefers-reduced-motion", value: "reduce" }]);
-    await page.setExtraHTTPHeaders({ "Accept-Language": "en-US" });
-    await page.setViewport({ width: vp.width, height: vp.height, deviceScaleFactor: vp.deviceScaleFactor });
-    await page.setContent(withRenderCsp(args.html, args.network ?? "design"), { waitUntil: "networkidle0", timeout: 20_000 });
+    try {
+      await lockDownPage(page, args.network ?? "design");
+      await page.emulateTimezone("UTC");
+      await page.emulateMediaFeatures([{ name: "prefers-reduced-motion", value: "reduce" }]);
+      await page.setExtraHTTPHeaders({ "Accept-Language": "en-US" });
+      await page.setViewport({ width: vp.width, height: vp.height, deviceScaleFactor: vp.deviceScaleFactor });
+      await page.setContent(withRenderCsp(args.html, args.network ?? "design"), { waitUntil: "networkidle0", timeout: 20_000 });
 
-    // Stylesheets only fetch font files for glyphs in use; force-load every design family, then settle.
-    const fonts: FontCheck[] = await page.evaluate(async (fontFamilies: string[]) => {
-      await Promise.all(fontFamilies.map((family) => document.fonts.load(`16px "${family}"`).catch(() => [])));
-      await document.fonts.ready;
-      return fontFamilies.map((family) => ({
-        family,
-        loaded:
-          document.fonts.check(`16px "${family}"`) &&
-          [...document.fonts].some((face) => face.family.replace(/["']/g, "") === family && face.status === "loaded"),
-      }));
-    }, args.fontFamilies);
-    await page.evaluate(() => Promise.all([...document.images].map((img) => (img.complete ? null : img.decode().catch(() => null)))));
+      // Stylesheets only fetch font files for glyphs in use; force-load every design family, then settle.
+      const fonts: FontCheck[] = await page.evaluate(async (fontFamilies: string[]) => {
+        await Promise.all(fontFamilies.map((family) => document.fonts.load(`16px "${family}"`).catch(() => [])));
+        await document.fonts.ready;
+        return fontFamilies.map((family) => ({
+          family,
+          loaded:
+            document.fonts.check(`16px "${family}"`) &&
+            [...document.fonts].some((face) => face.family.replace(/["']/g, "") === family && face.status === "loaded"),
+        }));
+      }, args.fontFamilies);
+      await page.evaluate(() => Promise.all([...document.images].map((img) => (img.complete ? null : img.decode().catch(() => null)))));
 
-    const measured = (await page.evaluate(MEASURE_IN_PAGE)) as {
-      nodes: Record<string, RenderedNode>;
-      document: { width: number; height: number };
-    };
-    const clip = args.clipSelector ? await page.$(args.clipSelector) : null;
-    const buffer = clip
-      ? await clip.screenshot({ type: "png", captureBeyondViewport: true })
-      : await page.screenshot({ type: "png", fullPage: true, captureBeyondViewport: true });
+      const measured = (await page.evaluate(MEASURE_IN_PAGE)) as {
+        nodes: Record<string, RenderedNode>;
+        document: { width: number; height: number };
+      };
+      const clip = args.clipSelector ? await page.$(args.clipSelector) : null;
+      let buffer: Uint8Array;
+      try {
+        buffer = await withScreenshotTimeout(
+          clip
+            ? clip.screenshot({ type: "png", captureBeyondViewport: true })
+            : page.screenshot({ type: "png", fullPage: true, captureBeyondViewport: true }),
+          SCREENSHOT_TIMEOUT_MS,
+        );
+      } catch (screenshotError) {
+        await closeStalledPage(page);
+        throw new ScreenshotCaptureError(screenshotError);
+      }
+      return { buffer, measured, fonts };
+    } catch (error) {
+      if (!(error instanceof ScreenshotCaptureError)) {
+        await closeStalledPage(page);
+      }
+      throw error;
+    }
+  };
+
+  try {
+    let captured: Awaited<ReturnType<typeof captureOnFreshPage>>;
+    try {
+      captured = await captureOnFreshPage();
+    } catch (firstError) {
+      if (!(firstError instanceof ScreenshotCaptureError)) throw firstError;
+      console.warn(
+        "[render] Screenshot capture stalled; retrying once on a fresh locked-down page:",
+        firstError.causeError instanceof Error ? firstError.causeError.message : String(firstError.causeError),
+      );
+      try {
+        captured = await captureOnFreshPage();
+      } catch (retryError) {
+        throw retryError instanceof ScreenshotCaptureError ? retryError.causeError : retryError;
+      }
+    }
     return {
       viewport: vp,
-      png: `data:image/png;base64,${Buffer.from(buffer).toString("base64")}`,
-      document: measured.document,
-      nodes: measured.nodes as Record<string, RenderedNode>,
-      fonts,
+      png: `data:image/png;base64,${Buffer.from(captured.buffer).toString("base64")}`,
+      document: captured.measured.document,
+      nodes: captured.measured.nodes as Record<string, RenderedNode>,
+      fonts: captured.fonts,
       ms: Date.now() - started,
     };
   } finally {

@@ -14,6 +14,8 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    ".claude/**",
+    "packages/*/dist/**",
   ]),
   // eslint-config-next@16.4.6 upgrades eslint-plugin-react-hooks to 7.1.1, which promotes
   // React Compiler rules to errors across existing code. Keep them visible as warnings

@@ -8,7 +8,7 @@
     "vercel-build": "if [ -n \"$CONVEX_DEPLOY_KEY\" ]; then npx convex deploy --cmd 'npm run build'; else npm run build; fi",
     "start": "next start",
     "lint": "eslint",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc -p packages/connect/tsconfig.json --noEmit",
     "verify": "npm run lint && npm run typecheck && npm run build",
     "security:regression": "npx tsx scripts/security-regression-check.ts",
     "proof:design-node-taste": "npx tsx scripts/design-node-taste-proof.ts",
@@ -115,7 +115,8 @@
     "proof:agent-references": "npx tsx scripts/agent-references-proof.ts",
     "proof:agent-critique": "npx tsx scripts/agent-critique-proof.ts",
     "proof:convex-security": "npx tsx scripts/convex-security-proof.ts",
-    "proof:api-oauth-security": "npx tsx scripts/api-oauth-security-proof.ts"
+    "proof:api-oauth-security": "npx tsx scripts/api-oauth-security-proof.ts",
+    "proof:culture-event-grammar": "npx tsx scripts/culture-event-grammar-proof.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.78.0",

@@ -7,7 +7,7 @@ import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { isConvexConfigured } from "@/lib/convex/is-configured";
 import { authorizePathForSignIn, buildAuthorizeRedirect, checkAuthorizeRequest } from "@/lib/oauth/authorize";
-import { getKnownOAuthClient } from "@/lib/oauth/known-clients";
+import { ANTIGRAVITY_OAUTH_REDIRECT_URI, getKnownOAuthClient } from "@/lib/oauth/known-clients";
 import { redirectUriHost } from "@/lib/oauth/redirect-uri";
 import { ALL_PROJECTS, ConsentCard, ConsentMessage, type ConsentProject } from "./ConsentCard";
 
@@ -126,7 +126,11 @@ function AuthorizeContent() {
     <ConsentCard
       clientName={client?.clientName ?? "An app"}
       redirectHost={redirectUriHost(request.redirectUri)}
-      verified={Boolean(getKnownOAuthClient(request.clientId)) || isLoopbackRedirectUri(request.redirectUri)}
+      verified={
+        Boolean(getKnownOAuthClient(request.clientId)) ||
+        request.redirectUri === ANTIGRAVITY_OAUTH_REDIRECT_URI ||
+        isLoopbackRedirectUri(request.redirectUri)
+      }
       accountLabel={currentUser.email ?? currentUser.name ?? undefined}
       projects={sortedProjects}
       projectId={projectId}

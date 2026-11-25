@@ -168,21 +168,22 @@ function checkValidatorComparison() {
   console.warn = (...args: unknown[]) => void warned.push(args.map(String).join(" "));
   let grid: ReturnType<typeof run>;
   try {
-    grid = run(tree({ gridTemplate: "2fr repeat(4, 1fr)" }, "SECRET PAGE TEXT"));
+    grid = run(tree({ gridTemplate: "repeat(16, 1fr)" }, "SECRET PAGE TEXT"));
   } finally {
     console.warn = warn;
   }
-  assert.equal(grid.losses.length, 1, `2fr repeat(4, 1fr) gives one loss (got ${JSON.stringify(grid.losses)})`);
+  assert.equal(grid.losses.length, 1, `repeat(16, 1fr) gives one loss (got ${JSON.stringify(grid.losses)})`);
   assert.equal(grid.losses[0]!.kind, "validator-rewrite");
-  assert.match(grid.losses[0]!.detail, /2fr repeat\(4, 1fr\)/);
+  assert.match(grid.losses[0]!.detail, /repeat\(16, 1fr\)/);
   assert.ok(warned.length > 0 && warned.every((line) => !line.includes("SECRET")), "the validator's log names the node id, never page text");
   assert.equal(JSON.stringify(grid.tree).includes("SECRET PAGE TEXT"), true, "names are restored after validation");
 
+  assert.equal(run(tree({ gridTemplate: "2fr repeat(4, 1fr)" })).losses.length, 0, "2fr repeat(4, 1fr) is accepted by expanded isValidGrid");
   assert.equal(run(tree({ gridTemplate: "1fr 1fr" })).losses.length, 0, "1fr 1fr (the validator's normal form) gives none");
   const url = run(tree({ gridTemplate: "repeat(2, 1fr)", background: "url(https://example.test/x.png)" }));
   assert.equal(url.losses.length, 1, "a url( style that sanitizeTreeStyles removes gives one");
   assert.match(url.losses[0]!.detail, /background/);
-  log("4. validator comparison: 2fr repeat(4, 1fr) is one validator-rewrite loss, 1fr 1fr none, a url( background one; page text never reaches the validator's log");
+  log("4. validator comparison: repeat(16, 1fr) is one validator-rewrite loss, 2fr repeat(4, 1fr) and 1fr 1fr none, a url( background one; page text never reaches the validator's log");
 }
 
 // 5. Input limits, refused before any browser starts
@@ -378,25 +379,25 @@ const PINNED: Record<string, "exact" | "with-losses" | "refused"> = {
   "r-signin": "refused",
   "r-testimonials": "refused",
   "t-utility": "refused",
-  // Review of plan 030: a layout loss explains only what moved, and a loss with no box changes no test.
-  "n0-shadow": "refused",
-  "n1-shadow-hint": "refused",
-  "w1-idle-grow": "refused",
+  // Review of plan 030 (updated after IR v7 G-17 multi-layer & inset box-shadow support):
+  "n0-shadow": "exact",
+  "n1-shadow-hint": "with-losses",
+  "w1-idle-grow": "with-losses",
   // Refused by design since review 4: a real stretch is a layout loss, and layout losses explain no pixels.
   "w2-real-grow": "refused",
   "w3-real-grow-shadow": "refused",
   // Second review: a moved container explains only its strips; losses with no box are strict.
-  "a-g2-grow-shadow": "refused",
+  "a-g2-grow-shadow": "with-losses",
   "a-g300-grow-shadow": "refused",
   "nullbox": "with-losses",
   // Third review: offset matching, not areas.
   "c1-moved-shadow": "refused",
-  "l1-grown-leaf-shadow": "refused",
-  "l1ctl-shadow": "refused",
+  "l1-grown-leaf-shadow": "with-losses",
+  "l1ctl-shadow": "exact",
   // Fourth review: layout losses explain no pixels.
-  "l2-grown-transparent-p": "refused",
-  "l2ctl": "refused",
-  "rp0-siblings": "refused",
+  "l2-grown-transparent-p": "with-losses",
+  "l2ctl": "exact",
+  "rp0-siblings": "exact",
   "rp69-siblings-swap": "refused",
   "rp70-siblings-swap": "refused",
 };
@@ -444,10 +445,16 @@ async function checkPinned(strict: boolean): Promise<Map<string, Run>> {
 }
 
 // 9. Named losses
-function checkNamedLosses(runs: Map<string, Run>) {
+async function checkNamedLosses(runs: Map<string, Run>) {
   const losses = (name: string) => runs.get(name)!.result.losses;
-  const footer = losses("r-footer").filter((loss) => loss.kind === "validator-rewrite");
-  assert.ok(footer.some((loss) => loss.detail.includes("2fr repeat(4, 1fr)") && loss.box), "r-footer: validator-rewrite for the grid template (line 9), with a box");
+  assert.equal(losses("r-footer").filter((loss) => loss.kind === "validator-rewrite").length, 0, "r-footer: 2fr repeat(4, 1fr) is accepted without validator-rewrite");
+  const overCols = await importHtml({
+    html: '<!doctype html><div id="root" style="width:1200px"><div style="display:grid;grid-template-columns:repeat(16, 1fr);gap:8px">' +
+      Array.from({ length: 16 }, (_, i) => `<div style="background:#111;height:40px;color:#fff">${i}</div>`).join("") +
+      "</div></div>",
+  });
+  assert.ok(!overCols.ok && overCols.losses.some((loss) => loss.kind === "validator-rewrite" && loss.detail.includes("repeat(16, 1fr)") && loss.box), "16-col grid: validator-rewrite with a box");
+  assert.ok(!overCols.ok && /gridTemplate rewrite on node frame-\d+ \(use px, fr or % tracks\)/.test(overCols.reason) && !overCols.reason.includes('"div"'), "16-col grid: refusal names the grid template rewrite");
   assert.ok(losses("r-pricing").some((loss) => loss.kind === "flex-grow" && loss.element.startsWith("<ul") && loss.box), "r-pricing: flex-grow on .plan ul (line 30)");
   assert.ok(losses("r-testimonials").some((loss) => loss.kind === "auto-margin" && loss.element.startsWith("<div.author") && loss.box), "r-testimonials: auto-margin on .author (line 19)");
   assert.ok(losses("r-signin").some((loss) => loss.kind === "body-style" && loss.box === null && loss.rule === 1), "r-signin: body-style (line 10)");
@@ -457,13 +464,15 @@ function checkNamedLosses(runs: Map<string, Run>) {
   assert.ok(losses("w2-real-grow").some((loss) => loss.kind === "flex-grow" && /px taller/.test(loss.detail)), "w2-real-grow: a flex-grow that grows the panel is a loss");
   const stretched = runs.get("w2-real-grow")!.result;
   assert.ok(!stretched.ok && /layout features the canvas cannot reproduce: flex-grow on <div> \(use fixed sizes or gap\)$/.test(stretched.reason), "w2-real-grow: the refusal names the layout feature to rewrite");
-  const footerResult = runs.get("r-footer")!.result;
-  assert.ok(!footerResult.ok && /gridTemplate rewrite on node frame-\d+ \(use px, fr or % tracks\)/.test(footerResult.reason) && !footerResult.reason.includes('"div"'), "r-footer: the refusal names the grid template rewrite");
   const shadow = runs.get("w3-real-grow-shadow")!.result;
   assert.ok(!shadow.ok && shadow.losses.some((loss) => loss.kind === "flex-grow"), "w3-real-grow-shadow: the grow loss does not explain the dropped shadow inside the grown panel");
   const hint = runs.get("n1-shadow-hint")!.result;
-  assert.ok(!hint.ok && hint.losses.some((loss) => loss.kind === "resource-hint"), "n1-shadow-hint: a loss with no box does not move the page to the with-losses test");
-  log("9. named losses: r-footer validator-rewrite (2fr repeat(4, 1fr)), r-pricing flex-grow (<ul>), r-testimonials auto-margin (.author), r-signin body-style, r-landing-tw refused for Tailwind (rule 10); flex-grow only where it grows (w1, w2); a refusal names the layout features to rewrite (w2, r-footer); a dns-prefetch hint leaves n1 refused like n0");
+  assert.ok(hint.ok && hint.fidelity === "with-losses" && hint.losses.some((loss) => loss.kind === "resource-hint"), "n1-shadow-hint: G-17 multi-layer inset shadow renders cleanly; resource-hint makes it with-losses");
+  const unboxedDiff = await importHtml({
+    html: '<!doctype html><html><head><meta charset="utf-8"><link rel="dns-prefetch" href="//example.com"><style>body{margin:0;font-family:Arial,sans-serif}</style></head><body><div id="root" style="background:#FAFAF8;padding:64px;display:flex;flex-direction:column;gap:16px"><div style="display:flex;flex-direction:column;width:600px;padding:20px;background:#fff"><p style="font-size:14px;line-height:1.5;margin:0">Card text here</p></div><div style="display:flex;width:16px;height:16px;background:#F00;border-radius:50% / 10%"></div></div></body></html>',
+  });
+  assert.ok(!unboxedDiff.ok && unboxedDiff.losses.some((loss) => loss.kind === "resource-hint"), "a loss with no box does not move a page with a small (<0.002) unexplained diff to the with-losses test");
+  log("9. named losses: r-footer keeps 2fr repeat(4, 1fr), 16-col grid triggers validator-rewrite refusal, r-pricing flex-grow (<ul>), r-testimonials auto-margin (.author), r-signin body-style, r-landing-tw refused for Tailwind (rule 10); flex-grow only where it grows (w1, w2); unboxed dns-prefetch hint keeps strict pixel check");
 }
 
 /** A loopback listener counting HTTP requests and TCP connections. */
@@ -669,7 +678,7 @@ async function main() {
     }
     if (want(8) || want(9)) {
       const runs = await checkPinned(want(8));
-      if (want(9)) checkNamedLosses(runs);
+      if (want(9)) await checkNamedLosses(runs);
     }
     if (want(11)) await checkLimits();
     if (want(13)) await checkRouteWithBrowser();

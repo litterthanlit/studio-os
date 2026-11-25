@@ -23,6 +23,7 @@ import {
   sanitizeTreeStyles,
   validateAndNormalizeDesignTree,
 } from "@/lib/canvas/design-tree-validator";
+import { exceedsMaxTreeDepth, MAX_TREE_DEPTH } from "@/lib/canvas/tree-depth";
 import type { ArtboardItem, Breakpoint } from "@/lib/canvas/unified-canvas-state";
 import { API_LIMITS, readGuardedJson } from "@/lib/security/api-guard";
 import { checkTaste } from "@/lib/taste-check/check-taste";
@@ -122,6 +123,12 @@ export async function POST(req: NextRequest) {
   }
   if (!isPlainObject(tree)) {
     return NextResponse.json({ error: "tree must be a DesignNode object" }, { status: 400 });
+  }
+  if (exceedsMaxTreeDepth(tree)) {
+    return NextResponse.json(
+      { error: `tree exceeds maximum nesting depth (${MAX_TREE_DEPTH} levels)` },
+      { status: 400 },
+    );
   }
 
   let resolvedBreakpoint: Breakpoint = "desktop";

@@ -25,6 +25,8 @@ jobs:
       - run: npm ci
       - name: Dependency advisories
         run: npm audit --omit=dev --audit-level=critical
+      - name: Build Connect CLI
+        run: npm --prefix packages/connect run build && node packages/connect/dist/cli.js --help > /dev/null
       - run: npm run lint
       - run: npm run typecheck
       - name: Proof scripts
@@ -93,3 +95,10 @@ jobs:
           npm run proof:flex-grow
           npm run proof:responsive-export
           npm run proof:render-lockdown
+          npm run proof:render-parity
+          npm run proof:taste-check
+          npm run proof:verify-checks
+          npm run proof:agent-render
+          npm run proof:html-import
+          npm run proof:impl-review
+          npm run proof:inspector-taste

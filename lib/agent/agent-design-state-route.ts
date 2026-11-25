@@ -47,15 +47,22 @@ export async function resolveDesignStateForOptionalProject(
   }
 
   const effectiveProjectId = trimmedProjectId || auth.boundProjectId || "";
+  let verifiedProjectAuth: Awaited<ReturnType<typeof authorizeAgentProjectAccess>> | null = null;
+  if (auth.boundProjectId) {
+    const projectAuth = await authorizeAgentProjectAccess(req, effectiveProjectId, auth);
+    if (!projectAuth.ok) {
+      return { ok: false, status: projectAuth.status, error: projectAuth.error };
+    }
+    verifiedProjectAuth = projectAuth;
+  }
+
   if ((tasteProfile && designTokens) || !effectiveProjectId) {
     return { ok: true, projectId: effectiveProjectId || null, tasteProfile, designTokens };
   }
 
-  const projectAuth = await authorizeAgentProjectAccess(req, effectiveProjectId, auth);
+  const projectAuth =
+    verifiedProjectAuth ?? (await authorizeAgentProjectAccess(req, effectiveProjectId, auth));
   if (!projectAuth.ok || !projectAuth.projectId) {
-    if (!projectAuth.ok && auth.boundProjectId) {
-      return { ok: false, status: projectAuth.status, error: projectAuth.error };
-    }
     return { ok: true, projectId: effectiveProjectId, tasteProfile, designTokens };
   }
 

@@ -40,6 +40,7 @@ import { checkAuthorizeRequest } from "../lib/oauth/authorize";
 import { s256Challenge } from "../lib/oauth/pkce";
 import { ANTIGRAVITY_CIMD_CLIENT_ID, ANTIGRAVITY_OAUTH_REDIRECT_URI } from "../lib/oauth/known-clients";
 import { prepareAgentReferences } from "../lib/agent/agent-references";
+import { continuationFor } from "../lib/engine/continuation";
 import { resolveDesignMediaUrls } from "../lib/canvas/design-media-resolver";
 import type { DesignNode } from "../lib/canvas/design-node";
 import type { ReferenceItem } from "../lib/canvas/unified-canvas-state";
@@ -206,7 +207,48 @@ async function proof1CanonicalOriginAndWellKnownVary() {
     }
   });
 
-  console.log("[proof:api-oauth-security] 1. canonicalOriginFromRequest & /.well-known Vary block forged host headers");
+  // continuationFor pins canonicalOriginFromRequest so spoofed Host / X-Forwarded-Host never leak
+  // VERCEL_AUTOMATION_BYPASS_SECRET or Authorization headers on continuation callbacks.
+  await withEnv(
+    {
+      SITE_URL: "https://studio-os.io",
+      VERCEL_AUTOMATION_BYPASS_SECRET: "top-secret-bypass-token",
+      NODE_ENV: "production",
+    },
+    async () => {
+      const realFetch = globalThis.fetch;
+      let capturedUrl = "";
+      let capturedHeaders: Record<string, string> = {};
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        capturedUrl = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        capturedHeaders = (init?.headers ?? {}) as Record<string, string>;
+        return new Response("{}", { status: 202 });
+      }) as typeof fetch;
+      try {
+        const spoofedContinuationReq = new NextRequest("https://evil.example/api/engine/runs", {
+          method: "POST",
+          headers: {
+            host: "evil.example",
+            "x-forwarded-host": "evil.example",
+            authorization: "Bearer secret-user-jwt",
+          },
+        });
+        await continuationFor(spoofedContinuationReq, "proj_123")("run_456")("tok_789");
+        assert.equal(
+          capturedUrl,
+          "https://studio-os.io/api/engine/runs/run_456?projectId=proj_123",
+          "continuationFor ignores spoofed Host and posts to canonical SITE_URL",
+        );
+        assert.doesNotMatch(capturedUrl, /evil\.example/);
+        assert.equal(capturedHeaders["x-vercel-protection-bypass"], "top-secret-bypass-token");
+        assert.equal(capturedHeaders["authorization"], "Bearer secret-user-jwt");
+      } finally {
+        globalThis.fetch = realFetch;
+      }
+    },
+  );
+
+  console.log("[proof:api-oauth-security] 1. canonicalOriginFromRequest, continuationFor & /.well-known Vary block forged host headers");
 }
 
 async function proof2InProcessMcpAndProjectFilteredList(db: FakeConvex, modules: Modules) {
@@ -347,11 +389,16 @@ async function proof2InProcessMcpAndProjectFilteredList(db: FakeConvex, modules:
   return { alice, secondProjectId, boundPat: boundPat.token, boundOAuthToken };
 }
 
-async function proof3BoundTokenCrossProject403(ctx: {
-  secondProjectId: string;
-  boundPat: string;
-  boundOAuthToken: string;
-}) {
+async function proof3BoundTokenCrossProject403(
+  db: FakeConvex,
+  modules: Modules,
+  ctx: {
+    alice: { userId: string; projectId: string };
+    secondProjectId: string;
+    boundPat: string;
+    boundOAuthToken: string;
+  },
+) {
   const requestDesignPost = (await import("../app/api/agent/request-design/route")).POST;
   const visualReviewPost = (await import("../app/api/agent/visual-review/route")).POST;
   const designContractPost = (await import("../app/api/agent/design-contract/route")).POST;
@@ -403,7 +450,63 @@ async function proof3BoundTokenCrossProject403(ctx: {
     assert.equal(contractRes.status, 403, "design-contract rejects cross-project call on bound token");
   }
 
-  console.log("[proof:api-oauth-security] 3. project-bound tokens get HTTP 403 on request-design, visual-review, and design-contract for other projects");
+  // Bound token on a deleted project with inline tasteProfile + designTokens must NOT short-circuit
+  // past authorizeAgentProjectAccess (must return 403/404 even when projectId is omitted or matches).
+  const deletedProjectId = db.insertRaw("projects", {
+    ownerId: ctx.alice.userId,
+    name: "Ephemeral Project",
+    slug: "ephemeral-project",
+    visibility: "private",
+    status: "active",
+    createdAt: db.now(),
+    updatedAt: db.now(),
+  });
+  db.as(ctx.alice.userId);
+  const deletedBoundPat = await db.run<{ token: string }>((modules.agentTokens as any).create, {
+    name: "deleted-project-pat",
+    projectId: deletedProjectId,
+  });
+  db.as(null);
+  db.table("projects").delete(deletedProjectId);
+
+  for (const passedProjectId of [deletedProjectId, undefined]) {
+    const deletedContractRes = await designContractPost(
+      new NextRequest(`${LOCAL_ORIGIN}/api/agent/design-contract`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${deletedBoundPat.token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...(passedProjectId ? { projectId: passedProjectId } : {}),
+          projectName: "Deleted",
+          canvasState: { items: [] },
+          tasteProfile: { summary: "Minimal" },
+          designTokens: { colors: { background: "#fff", foreground: "#000" } },
+        }),
+      }),
+    );
+    assert.ok(
+      deletedContractRes.status === 403 || deletedContractRes.status === 404,
+      `design-contract rejects bound token on deleted project with inline taste+tokens (got ${deletedContractRes.status})`,
+    );
+
+    const deletedReqDesignRes = await requestDesignPost(
+      new NextRequest(`${LOCAL_ORIGIN}/api/agent/request-design`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${deletedBoundPat.token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...(passedProjectId ? { projectId: passedProjectId } : {}),
+          prompt: "Landing hero",
+          tasteProfile: { summary: "Minimal" },
+          tokens: { colors: { background: "#fff", foreground: "#000" } },
+        }),
+      }),
+    );
+    assert.ok(
+      deletedReqDesignRes.status === 403 || deletedReqDesignRes.status === 404,
+      `request-design rejects bound token on deleted project with inline taste+tokens (got ${deletedReqDesignRes.status})`,
+    );
+  }
+
+  console.log("[proof:api-oauth-security] 3. project-bound tokens get HTTP 403 on cross-project and deleted-project calls (even with inline tasteProfile+designTokens)");
 }
 
 async function proof4SafeRedirectAndAuthCallback() {
@@ -542,12 +645,17 @@ async function proof5OAuthScopeContentTypeAndDcrBrandSpoofing() {
   assert.equal(badTokenScope.status, 400);
   assert.equal((await badTokenScope.json()).error, "invalid_scope");
 
-  // DCR brand-spoofing rejection.
+  // DCR brand-spoofing rejection (exact per-brand non-loopback targets).
   for (const spoofed of [
     { client_name: "Google Antigravity", redirect_uris: ["https://evil.example/cb"] },
-    { client_name: "Google Antigravity", redirect_uris: ["http://127.0.0.1:33418/cb"] },
+    { client_name: "Google Antigravity", redirect_uris: ["https://claude.ai/cb"] },
+    { client_name: "Antigravity", redirect_uris: ["https://antigravity.google/other-path"] },
     { client_name: "Claude Code", redirect_uris: ["https://evil.example/cb"] },
+    { client_name: "Claude", redirect_uris: [ANTIGRAVITY_OAUTH_REDIRECT_URI] },
     { client_name: "Cursor", redirect_uris: ["https://evil.example/cb"] },
+    { client_name: "Cursor", redirect_uris: ["https://claude.ai/cb"] },
+    { client_name: "Codex", redirect_uris: ["https://anthropic.com/cb"] },
+    { client_name: "Gemini CLI", redirect_uris: [ANTIGRAVITY_OAUTH_REDIRECT_URI] },
   ]) {
     const res = await registerPost(
       new NextRequest(`${LOCAL_ORIGIN}/api/oauth/register`, {
@@ -560,18 +668,27 @@ async function proof5OAuthScopeContentTypeAndDcrBrandSpoofing() {
     assert.equal((await res.json()).error, "invalid_client_metadata");
   }
 
-  // Legitimate loopback agent registration succeeds with 201.
-  const legitRes = await registerPost(
-    new NextRequest(`${LOCAL_ORIGIN}/api/oauth/register`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        client_name: "Claude Code (studio-os)",
-        redirect_uris: ["http://127.0.0.1:33418/cb"],
+  // Legitimate SEP-991 Antigravity DCR fallback, Anthropic Claude web, and loopback agent registrations succeed with 201.
+  for (const legit of [
+    { client_name: "Google Antigravity", redirect_uris: [ANTIGRAVITY_OAUTH_REDIRECT_URI] },
+    { client_name: "Google Antigravity", redirect_uris: ["http://127.0.0.1:33418/cb"] },
+    { client_name: "Claude Code (studio-os)", redirect_uris: ["http://127.0.0.1:33418/cb"] },
+    { client_name: "Claude", redirect_uris: ["https://claude.ai/api/mcp/auth_callback"] },
+    { client_name: "Cursor", redirect_uris: ["http://localhost:54321/cb"] },
+  ]) {
+    const legitRes = await registerPost(
+      new NextRequest(`${LOCAL_ORIGIN}/api/oauth/register`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(legit),
       }),
-    }),
-  );
-  assert.equal(legitRes.status, 201);
+    );
+    assert.equal(legitRes.status, 201, `DCR accepts legitimate brand ${JSON.stringify(legit)}`);
+  }
+
+  // OAuth authorize page marks exact ANTIGRAVITY_OAUTH_REDIRECT_URI as verified alongside known CIMD clients and loopback.
+  const authorizePageSrc = readFileSync("app/oauth/authorize/page.tsx", "utf8");
+  assert.match(authorizePageSrc, /request\.redirectUri === ANTIGRAVITY_OAUTH_REDIRECT_URI/);
 
   console.log("[proof:api-oauth-security] 5. OAuth scope validation, form Content-Type enforcement, and DCR brand-spoofing defense verified");
 }
@@ -733,50 +850,78 @@ async function proof6RouteMediaAndConcurrencyGuards(
   const critiquePost = (await import("../app/api/agent/critique-design/route")).POST;
   const projectsMod = await import("../convex/projects");
   const originalHandler = (projectsMod.loadCanvasForUserAgent as any)._handler;
-  try {
-    for (const [routePath, handler] of [
-      ["/api/agent/render", renderPost],
-      ["/api/agent/critique-design", critiquePost],
-    ] as const) {
-      let releaseCanvasLoad = null as (() => void) | null;
-      let shouldPauseNext = true;
-      (projectsMod.loadCanvasForUserAgent as any)._handler = async (c: any, a: any) => {
-        if (shouldPauseNext) {
-          shouldPauseNext = false;
-          await new Promise<void>((resolve) => {
-            releaseCanvasLoad = resolve;
+  await withEnv({ STUDIO_OS_DISABLE_SCREENSHOT: undefined }, async () => {
+    try {
+      for (const [routePath, handler] of [
+        ["/api/agent/render", renderPost],
+        ["/api/agent/critique-design", critiquePost],
+      ] as const) {
+        let releaseCanvasLoad = null as (() => void) | null;
+        let shouldPauseNext = true;
+        (projectsMod.loadCanvasForUserAgent as any)._handler = async (c: any, a: any) => {
+          if (shouldPauseNext) {
+            shouldPauseNext = false;
+            await new Promise<void>((resolve) => {
+              releaseCanvasLoad = resolve;
+            });
+          }
+          return originalHandler(c, a);
+        };
+
+        const makeReq = () =>
+          new NextRequest(`${LOCAL_ORIGIN}${routePath}`, {
+            method: "POST",
+            headers: { Authorization: `Bearer ${ctx.boundPat}`, "Content-Type": "application/json" },
+            body: JSON.stringify({ projectId: ctx.alice.projectId }),
           });
+
+        const firstPromise = handler(makeReq());
+        for (let i = 0; i < 30 && !releaseCanvasLoad; i++) {
+          await new Promise((r) => setTimeout(r, 5));
         }
-        return originalHandler(c, a);
-      };
+        const secondRes = await handler(makeReq());
+        assert.equal(secondRes.status, 429, `second concurrent ${routePath} for same caller returns 429`);
+        releaseCanvasLoad?.();
+        const firstRes = await firstPromise;
+        assert.equal(firstRes.status, 404, `${routePath} first request completes (empty canvas -> 404)`);
 
-      const makeReq = () =>
-        new NextRequest(`${LOCAL_ORIGIN}${routePath}`, {
-          method: "POST",
-          headers: { Authorization: `Bearer ${ctx.boundPat}`, "Content-Type": "application/json" },
-          body: JSON.stringify({ projectId: ctx.alice.projectId }),
-        });
-
-      const firstPromise = handler(makeReq());
-      for (let i = 0; i < 30 && !releaseCanvasLoad; i++) {
-        await new Promise((r) => setTimeout(r, 5));
+        // Slot is cleaned up in finally: subsequent call proceeds normally.
+        const thirdRes = await handler(makeReq());
+        assert.equal(thirdRes.status, 404, `${routePath} inFlight slot is released in finally`);
       }
-      const secondRes = await handler(makeReq());
-      assert.equal(secondRes.status, 429, `second concurrent ${routePath} for same caller returns 429`);
-      releaseCanvasLoad?.();
-      const firstRes = await firstPromise;
-      assert.equal(firstRes.status, 404, `${routePath} first request completes (empty canvas -> 404)`);
-
-      // Slot is cleaned up in finally: subsequent call proceeds normally.
-      const thirdRes = await handler(makeReq());
-      assert.equal(thirdRes.status, 404, `${routePath} inFlight slot is released in finally`);
+    } finally {
+      (projectsMod.loadCanvasForUserAgent as any)._handler = originalHandler;
     }
-  } finally {
-    (projectsMod.loadCanvasForUserAgent as any)._handler = originalHandler;
+  });
+
+  // 6e. Tree depth guard (B-24): POST /api/agent/submit-design rejects a 1,500-level nested tree with 400 instead of overflowing V8 call stack.
+  const submitDesignPost = (await import("../app/api/agent/submit-design/route")).POST;
+  let deepNode: Record<string, unknown> = {
+    id: "leaf-1500",
+    type: "text",
+    name: "Leaf",
+    content: { text: "Deep" },
+  };
+  for (let level = 1499; level >= 1; level--) {
+    deepNode = {
+      id: `frame-${level}`,
+      type: "frame",
+      name: `Level ${level}`,
+      children: [deepNode],
+    };
   }
+  const deepSubmitRes = await submitDesignPost(
+    new NextRequest(`${LOCAL_ORIGIN}/api/agent/submit-design`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${ctx.boundPat}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ projectId: ctx.alice.projectId, tree: deepNode }),
+    }),
+  );
+  assert.equal(deepSubmitRes.status, 400, "submit-design rejects 1,500-level nested tree with 400");
+  assert.match((await deepSubmitRes.json()).error, /maximum nesting depth/i);
 
   void db;
-  console.log("[proof:api-oauth-security] 6. waitlist 8KB cap + IP header order, sharp 36MP cap, media 24-probe cap + own Convex host, engine/render/critique guards verified");
+  console.log("[proof:api-oauth-security] 6. waitlist 8KB cap + IP header order, sharp 36MP cap, media 24-probe cap + own Convex host, engine/render/critique/depth guards verified");
 }
 
 async function main() {
@@ -793,7 +938,7 @@ async function main() {
   bridgeConvexHttpClient(db, modules);
 
   const ctx = await proof2InProcessMcpAndProjectFilteredList(db, modules);
-  await proof3BoundTokenCrossProject403(ctx);
+  await proof3BoundTokenCrossProject403(db, modules, ctx);
   await proof4SafeRedirectAndAuthCallback();
   await proof5OAuthScopeContentTypeAndDcrBrandSpoofing();
   await proof6RouteMediaAndConcurrencyGuards(db, ctx);

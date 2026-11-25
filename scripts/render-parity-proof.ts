@@ -16,7 +16,9 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import sharp from "sharp";
@@ -367,6 +369,17 @@ async function diffShare(a: string, b: string): Promise<{ share: number; sizeA: 
   return { share: (differing + union - width * height) / union, sizeA: `${pa.width}x${pa.height}`, sizeB: `${pb.width}x${pb.height}` };
 }
 
+function dumpParityFailurePngs(label: string, expectedDataUrl: string, actualDataUrl: string): void {
+  const slug = label.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  const stamp = `${Date.now()}-${process.pid}`;
+  const dir = os.tmpdir();
+  const expectedPath = path.join(dir, `render-parity-${slug}-${stamp}-expected.png`);
+  const actualPath = path.join(dir, `render-parity-${slug}-${stamp}-actual.png`);
+  writeFileSync(expectedPath, Buffer.from(expectedDataUrl.split(",")[1]!, "base64"));
+  writeFileSync(actualPath, Buffer.from(actualDataUrl.split(",")[1]!, "base64"));
+  console.error(`[render-parity] Pixel diff failure (${label}): expected=${expectedPath} actual=${actualPath}`);
+}
+
 function boxMismatches(tree: DesignNode, a: DocumentRender, b: DocumentRender): string[] {
   const rootA = a.nodes[tree.id]!.box;
   const rootB = b.nodes[tree.id]!.box;
@@ -389,9 +402,9 @@ function boxMismatches(tree: DesignNode, a: DocumentRender, b: DocumentRender): 
 function chromiumAvailable(): boolean {
   if (process.env.PUPPETEER_EXECUTABLE_PATH) return true;
   try {
-    const path = execFileSync(process.execPath, ["-p", "require('playwright').chromium.executablePath()"], { encoding: "utf8" }).trim();
-    if (existsSync(path)) {
-      process.env.PUPPETEER_EXECUTABLE_PATH = path;
+    const execPath = execFileSync(process.execPath, ["-p", "require('playwright').chromium.executablePath()"], { encoding: "utf8" }).trim();
+    if (existsSync(execPath)) {
+      process.env.PUPPETEER_EXECUTABLE_PATH = execPath;
       return true;
     }
   } catch {
@@ -446,6 +459,9 @@ async function main() {
     const mismatches = boxMismatches(fixture.tree, rendered, canvas);
     assert.deepEqual(mismatches, [], `${fixture.name}: node boxes within ${BOX_TOLERANCE_PX}px of the canvas`);
     const diff = await diffShare(rendererClip.png, canvas.png);
+    if (diff.share > MAX_DIFF_PIXEL_SHARE) {
+      dumpParityFailurePngs(`${fixture.name}-canvas-parity`, canvas.png, rendererClip.png);
+    }
     assert.ok(
       diff.share <= MAX_DIFF_PIXEL_SHARE,
       `${fixture.name}: ${(diff.share * 100).toFixed(2)}% of pixels differ from the canvas (renderer ${diff.sizeA}, canvas ${diff.sizeB}; max ${MAX_DIFF_PIXEL_SHARE * 100}%)`,
@@ -490,6 +506,9 @@ async function main() {
     });
     const reference = await renderDesignTree(fixture.tree, viewport);
     const diff = await diffShare(exported.png, reference.png);
+    if (diff.share > 0) {
+      dumpParityFailurePngs(`${fixture.name}-export-parity`, reference.png, exported.png);
+    }
     assert.equal(diff.share, 0, `${fixture.name}: exported document matches the renderer (${(diff.share * 100).toFixed(2)}% differ, ${diff.sizeA} vs ${diff.sizeB})`);
   }
   console.log("[proof] exported documents (ZIP/publish) render pixel-identical to the renderer");
@@ -502,7 +521,11 @@ async function main() {
     fontFamilies: collectDesignFontFamilies(appDashboard),
     viewport: { width: 1440, height: 720 },
   });
-  assert.equal((await diffShare(first.png, uncached.png)).share, 0, "two renders of one tree are pixel-identical");
+  const uncachedDiff = await diffShare(first.png, uncached.png);
+  if (uncachedDiff.share > 0) {
+    dumpParityFailurePngs("app-dashboard-determinism", first.png, uncached.png);
+  }
+  assert.equal(uncachedDiff.share, 0, "two renders of one tree are pixel-identical");
   console.log("[proof] cache hit on the same (tree, viewport); two uncached renders are pixel-identical");
 
   console.log("render-parity proof passed");

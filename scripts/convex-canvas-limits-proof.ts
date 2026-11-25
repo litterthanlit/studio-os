@@ -22,7 +22,8 @@
  * Run: npm run proof:convex-canvas-limits
  */
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { isDeepStrictEqual } from "node:util";
 import { ConvexHttpClient } from "convex/browser";
 import type { Id } from "../convex/_generated/dataModel";
 import { anyApi } from "convex/server";
@@ -256,8 +257,28 @@ async function main() {
     },
   };
   mkdirSync("docs/proofs", { recursive: true });
-  writeFileSync(OUTPUT, `${JSON.stringify(report, null, 2)}\n`);
-  console.log(`[proof] wrote ${OUTPUT}`);
+  let existingRaw: string | null = null;
+  if (existsSync(OUTPUT)) {
+    try {
+      existingRaw = readFileSync(OUTPUT, "utf8");
+      const existingParsed = JSON.parse(existingRaw) as Record<string, unknown>;
+      const { generatedAt: existingGeneratedAt, ...existingRest } = existingParsed;
+      const { generatedAt: _nextGeneratedAt, ...nextRest } = report;
+      void _nextGeneratedAt;
+      if (typeof existingGeneratedAt === "string" && isDeepStrictEqual(existingRest, nextRest)) {
+        report.generatedAt = existingGeneratedAt;
+      }
+    } catch {
+      existingRaw = null;
+    }
+  }
+  const serialized = `${JSON.stringify(report, null, 2)}\n`;
+  if (existingRaw === serialized) {
+    console.log(`[proof] ${OUTPUT} unchanged`);
+  } else {
+    writeFileSync(OUTPUT, serialized);
+    console.log(`[proof] wrote ${OUTPUT}`);
+  }
   console.log("convex-canvas-limits proof passed");
 }
 

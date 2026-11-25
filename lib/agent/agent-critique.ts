@@ -396,12 +396,15 @@ async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: str
       }),
     ]);
   } finally {
-    if (timer) clearTimeout(timer);
+    if (timer !== undefined) clearTimeout(timer);
+    promise.catch(() => undefined);
   }
 }
 
 const CRITIQUE_VIEWPORT_HEIGHT = 720;
+const TASTE_CHECK_VIEWPORT_HEIGHT = 900;
 const CRITIQUE_SCREENSHOT_TIMEOUT_MS = 12_000;
+const CRITIQUE_FACTS_TIMEOUT_MS = 5_000;
 const MEASURE_NODES_SCRIPT = `(() => {
   globalThis.__name = globalThis.__name || ((fn) => fn);
   const measured = (${measureRenderedNodes.toString()})(document.body, 1);
@@ -409,12 +412,51 @@ const MEASURE_NODES_SCRIPT = `(() => {
   return { ...measured, document: { width: scroller.scrollWidth, height: scroller.scrollHeight } };
 })()`;
 
+async function closePageBounded(page: { close(): Promise<void> }): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([
+    page.close().catch(() => undefined),
+    new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, 2_000);
+    }),
+  ]).finally(() => {
+    if (timer !== undefined) clearTimeout(timer);
+  });
+}
+
+async function closeBrowserBounded(browser: Awaited<ReturnType<typeof launchRenderBrowser>>): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const closed = await Promise.race([
+    browser
+      .close()
+      .then(() => true)
+      .catch(() => true),
+    new Promise<boolean>((resolve) => {
+      timer = setTimeout(() => resolve(false), 3_000);
+    }),
+  ]).finally(() => {
+    if (timer !== undefined) clearTimeout(timer);
+  });
+  if (!closed) {
+    try {
+      browser.process()?.kill("SIGKILL");
+    } catch {
+      // Ignore kill errors if the Chromium child already exited.
+    }
+    try {
+      browser.disconnect();
+    } catch {
+      // Ignore disconnect errors if the transport already closed.
+    }
+  }
+}
+
 /**
  * Single locked-down Chromium render pass that captures both `RenderResult` (for `runChecks` and
- * the visual judge) and `PageFacts` (for `checkTaste`) so `critique_design` never launches
- * headless Chromium twice on the same tree.
+ * the visual judge at height 720) and `PageFacts` (for `checkTaste` at height 900) so
+ * `critique_design` never launches headless Chromium twice on the same tree.
  */
-async function renderCritiqueTreeSinglePass(
+export async function renderCritiqueTreeSinglePass(
   tree: DesignNode,
   width: number,
 ): Promise<{ rendered: RenderResult; pageFacts?: PageFacts }> {
@@ -428,6 +470,13 @@ async function renderCritiqueTreeSinglePass(
   const html = buildRenderDocument(tree);
   const started = Date.now();
   const browser = await launchRenderBrowser();
+  let browserClosed = false;
+  const ensureBrowserClosed = async () => {
+    if (browserClosed) return;
+    browserClosed = true;
+    await closeBrowserBounded(browser);
+  };
+
   try {
     const page = await browser.newPage();
     await lockDownPage(page, "design");
@@ -456,21 +505,6 @@ async function renderCritiqueTreeSinglePass(
       document: { width: number; height: number };
     };
 
-    let pageFacts: PageFacts | undefined;
-    try {
-      const rawFacts = await page.evaluate(
-        collectPageFacts,
-        "body > [data-node-id]",
-        MAX_ELEMENTS,
-        "artboard" as const,
-      );
-      if (rawFacts && typeof rawFacts === "object" && !("error" in rawFacts)) {
-        pageFacts = rawFacts;
-      }
-    } catch {
-      // Fall back to checkTaste's own measure path if in-page fact collection failed.
-    }
-
     let buffer: Uint8Array;
     try {
       buffer = await withTimeout(
@@ -479,9 +513,32 @@ async function renderCritiqueTreeSinglePass(
         "Critique screenshot",
       );
     } catch {
-      await page.close().catch(() => undefined);
+      await closePageBounded(page);
+      await ensureBrowserClosed();
       const fallback = await renderDesignTree(tree, { width });
-      return { rendered: fallback, pageFacts };
+      return { rendered: fallback };
+    }
+    const renderMs = Date.now() - started;
+
+    let pageFacts: PageFacts | undefined;
+    try {
+      await page.setViewport({ width, height: TASTE_CHECK_VIEWPORT_HEIGHT, deviceScaleFactor: 1 });
+      await page.evaluate("globalThis.__name = globalThis.__name || ((fn) => fn)");
+      const rawFacts = await withTimeout(
+        page.evaluate(
+          collectPageFacts,
+          "body > [data-node-id]",
+          MAX_ELEMENTS,
+          "artboard" as const,
+        ),
+        CRITIQUE_FACTS_TIMEOUT_MS,
+        "Critique page facts",
+      );
+      if (rawFacts && typeof rawFacts === "object" && !("error" in rawFacts)) {
+        pageFacts = rawFacts;
+      }
+    } catch {
+      // Fall back to checkTaste's own measure path if in-page fact collection failed.
     }
 
     return {
@@ -493,12 +550,12 @@ async function renderCritiqueTreeSinglePass(
         document: measured.document,
         nodes: measured.nodes,
         fonts,
-        ms: Date.now() - started,
+        ms: renderMs,
       },
       pageFacts,
     };
   } finally {
-    await browser.close().catch(() => undefined);
+    await ensureBrowserClosed();
   }
 }
 

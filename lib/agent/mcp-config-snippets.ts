@@ -96,6 +96,9 @@ export const GEMINI_CLI_VERIFY_HINT =
 export const CODEX_VERIFY_HINT =
   "Restart Codex and run codex mcp list — studio-os should appear enabled.";
 
+const PARSE_JSONC_JS =
+  String.raw`const parseJsonc=(raw)=>{const clean=raw.replace(/^\uFEFF/,"").replace(/("(?:\\.|[^"\\])*")|\/\/[^\n\r]*|\/\*[\s\S]*?\*\//g,(m,s)=>s||"").replace(/("(?:\\.|[^"\\])*")|,(\s*[}\]])/g,(m,s,t)=>s||t).trim();return clean===""?{}:JSON.parse(clean);};`;
+
 function buildSafeJsonServerMergeScript(args: {
   relPathSegments: string[];
   serverPatchExpr: string;
@@ -104,14 +107,15 @@ function buildSafeJsonServerMergeScript(args: {
   const pathExpr = `path.join(os.homedir(),${args.relPathSegments.map((s) => JSON.stringify(s)).join(",")})`;
   const legacyCleanup = args.cleanupLegacyAntigravity
     ? `const lp=path.join(os.homedir(),".gemini","antigravity","mcp_config.json");` +
-      `if(fs.existsSync(lp)){try{const lc=JSON.parse(fs.readFileSync(lp,"utf8"));if(lc&&lc.mcpServers&&typeof lc.mcpServers==="object"&&!Array.isArray(lc.mcpServers)&&"studio-os" in lc.mcpServers){delete lc.mcpServers["studio-os"];fs.writeFileSync(lp,JSON.stringify(lc,null,2)+"\\n");}}catch{}}`
+      `if(fs.existsSync(lp)){try{const lc=parseJsonc(fs.readFileSync(lp,"utf8"));if(lc&&lc.mcpServers&&typeof lc.mcpServers==="object"&&!Array.isArray(lc.mcpServers)&&"studio-os" in lc.mcpServers){delete lc.mcpServers["studio-os"];fs.writeFileSync(lp,JSON.stringify(lc,null,2)+"\\n");}}catch{}}`
     : "";
   return (
     `const fs=require("fs"),os=require("os"),path=require("path");` +
+    PARSE_JSONC_JS +
     `const p=${pathExpr};` +
     `const existed=fs.existsSync(p);` +
     `fs.mkdirSync(path.dirname(p),{recursive:true});` +
-    `const c=existed?JSON.parse(fs.readFileSync(p,"utf8")):{};` +
+    `const c=existed?parseJsonc(fs.readFileSync(p,"utf8")):{};` +
     `if(!c||typeof c!=="object"||Array.isArray(c))throw new Error(p+" is not a JSON object");` +
     `const servers=c.mcpServers===undefined?{}:(c.mcpServers&&typeof c.mcpServers==="object"&&!Array.isArray(c.mcpServers)?c.mcpServers:null);` +
     `if(!servers)throw new Error(p+" mcpServers is not an object");` +
@@ -281,14 +285,15 @@ http_headers = { "Authorization" = ${JSON.stringify(`Bearer ${token}`)} }
 `;
   }
   return `[mcp_servers.studio-os]
-url = "${mcpUrl}"
+url = ${JSON.stringify(mcpUrl)}
 bearer_token_env_var = "${STUDIO_OS_API_TOKEN_ENV}"
 `;
 }
 
 /**
  * One terminal command that safely updates or appends [mcp_servers.studio-os] in
- * ~/.codex/config.toml without clobbering existing top-level keys or other TOML tables.
+ * ~/.codex/config.toml without clobbering existing top-level keys, other TOML tables,
+ * or [[array_of_tables]] sections, even if an unclosed managed marker exists.
  */
 export function buildCodexAddCommand(mcpUrl: string, token?: string | null): string {
   const authLine = token
@@ -296,25 +301,29 @@ export function buildCodexAddCommand(mcpUrl: string, token?: string | null): str
     : `bearer_token_env_var = "${STUDIO_OS_API_TOKEN_ENV}"`;
   const blockLines = [`[mcp_servers.studio-os]`, `url = ${JSON.stringify(mcpUrl)}`, authLine];
   const script =
-    `const fs=require("fs"),os=require("os"),path=require("path");` +
-    `const p=path.join(os.homedir(),".codex","config.toml");` +
-    `const existed=fs.existsSync(p);` +
-    `fs.mkdirSync(path.dirname(p),{recursive:true});` +
-    `const raw=existed?fs.readFileSync(p,"utf8").replace(/\\r\\n/g,"\\n"):"";` +
-    `const lines=raw===""?[]:raw.split("\\n");` +
-    `const kept=[];let inManaged=false,inTable=false;` +
-    `for(const line of lines){` +
-    `if(line.trimEnd().startsWith("# >>> studio-os connect")){inManaged=true;continue;}` +
-    `if(inManaged){if(line.trimEnd()==="# <<< studio-os connect")inManaged=false;continue;}` +
-    `const hdr=/^\\s*\\[([^\\]]+)\\]\\s*(?:#.*)?$/.exec(line);` +
-    `if(hdr){inTable=/^\\s*mcp_servers\\s*\\.\\s*(?:"studio-os"|'studio-os'|studio-os)(?:\\s*\\..*|\\s*)$/.test(hdr[1]);}` +
-    `if(!inTable)kept.push(line);` +
-    `}` +
-    `while(kept.length>0&&kept[kept.length-1].trim()==="")kept.pop();` +
+    String.raw`const fs=require("fs"),os=require("os"),path=require("path");` +
+    String.raw`const p=path.join(os.homedir(),".codex","config.toml");` +
+    String.raw`const existed=fs.existsSync(p);` +
+    String.raw`fs.mkdirSync(path.dirname(p),{recursive:true});` +
+    String.raw`const raw=existed?fs.readFileSync(p,"utf8").replace(/\r\n/g,"\n"):"";` +
+    String.raw`const lines=raw===""?[]:raw.split("\n");` +
+    String.raw`const hasClose=(idx)=>{for(let j=idx+1;j<lines.length;j++){const t=lines[j].trimEnd();if(t==="# <<< studio-os connect")return true;if(t.startsWith("# >>> studio-os connect"))return false;}return false;};` +
+    String.raw`const isStudio=(name)=>/^\s*mcp_servers\s*\.\s*(?:"studio-os"|'studio-os'|studio-os)(?:\s*\..*|\s*)$/.test(name);` +
+    String.raw`const kept=[];let inManaged=false,inTable=false;` +
+    String.raw`for(let i=0;i<lines.length;i++){const line=lines[i];const trimmed=line.trimEnd();` +
+    String.raw`if(trimmed.startsWith("# >>> studio-os connect")){if(hasClose(i)){inManaged=true;}continue;}` +
+    String.raw`if(inManaged){if(trimmed==="# <<< studio-os connect")inManaged=false;continue;}` +
+    String.raw`if(trimmed==="# <<< studio-os connect")continue;` +
+    String.raw`const aot=/^\s*\[\[([^\]]+)\]\]\s*(?:#.*)?$/.exec(line);` +
+    String.raw`const hdr=!aot&&/^\s*\[([^\[\]]+)\]\s*(?:#.*)?$/.exec(line);` +
+    String.raw`if(aot){inTable=isStudio(aot[1]);}else if(hdr){inTable=isStudio(hdr[1]);}` +
+    String.raw`if(!inTable)kept.push(line);` +
+    String.raw`}` +
+    String.raw`while(kept.length>0&&kept[kept.length-1].trim()==="")kept.pop();` +
     `const block=${JSON.stringify(blockLines)};` +
-    `const next=kept.length===0?block:[...kept,"",...block];` +
-    `fs.writeFileSync(p,next.join("\\n")+"\\n",existed?undefined:{mode:0o600});` +
-    `console.log("Added studio-os to "+p);`;
+    String.raw`const next=kept.length===0?block:[...kept,"",...block];` +
+    String.raw`fs.writeFileSync(p,next.join("\n")+"\n",existed?undefined:{mode:0o600});` +
+    String.raw`console.log("Added studio-os to "+p);`;
   return `node -e ${shellSingleQuote(script)}`;
 }
 

@@ -121,6 +121,26 @@ export async function writeFileAtomic(
   return existing === null ? "created" : "updated";
 }
 
+export function parseJsoncObject(raw: string): Record<string, unknown> | null {
+  const clean = raw
+    .replace(/^\uFEFF/, "")
+    .replace(/("(?:\\.|[^"\\])*")|\/\/[^\n\r]*|\/\*[\s\S]*?\*\//g, (_m, s: string | undefined) => s || "")
+    .replace(
+      /("(?:\\.|[^"\\])*")|,(\s*[}\]])/g,
+      (_m, s: string | undefined, t: string | undefined) => s || t || "",
+    )
+    .trim();
+  if (clean === "") {
+    return {};
+  }
+  try {
+    const parsed: unknown = JSON.parse(clean);
+    return isPlainObject(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function mergeJsonServer(
   file: string,
   serverName: string,
@@ -132,16 +152,11 @@ export async function mergeJsonServer(
   const existed = existingText !== null;
 
   let root: Record<string, unknown>;
-  if (existingText === null || existingText.trim() === "") {
+  if (existingText === null) {
     root = {};
   } else {
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(existingText);
-    } catch {
-      return "invalid-json";
-    }
-    if (!isPlainObject(parsed)) {
+    const parsed = parseJsoncObject(existingText);
+    if (parsed === null) {
       return "invalid-json";
     }
     root = parsed;
@@ -202,17 +217,12 @@ export async function removeJsonServer(
 ): Promise<"removed" | "absent" | "kept" | "invalid-json"> {
   const resolved = await resolveTarget(file);
   const existingText = await readTextIfExists(resolved);
-  if (existingText === null || existingText.trim() === "") {
+  if (existingText === null) {
     return "absent";
   }
 
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(existingText);
-  } catch {
-    return "invalid-json";
-  }
-  if (!isPlainObject(parsed)) {
+  const parsed = parseJsoncObject(existingText);
+  if (parsed === null) {
     return "invalid-json";
   }
   if (parsed.mcpServers === undefined) {

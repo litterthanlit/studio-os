@@ -418,9 +418,105 @@ function validateItemTree(
     if (tree.type !== "text") {
       return { ok: false, reason: "text item must remain type text" };
     }
-    return { ok: true, tree: sanitizeTreeStyles(tree), warnings: [] };
+    const rootWrapId =
+      tree.id === "__text_item_root__" ? "__text_item_root_alt__" : "__text_item_root__";
+    const sectionWrapId =
+      tree.id === "__text_item_section__" ? "__text_item_section_alt__" : "__text_item_section__";
+    const wrapper = {
+      id: rootWrapId,
+      type: "frame",
+      name: "TextItemRoot",
+      style: { display: "flex", flexDirection: "column" },
+      children: [
+        {
+          id: sectionWrapId,
+          type: "frame",
+          name: "TextItemSection",
+          style: { display: "flex", flexDirection: "column" },
+          children: [tree],
+        },
+      ],
+    };
+    const res = validateAndNormalizeDesignTree(wrapper);
+    if (!res.ok) return res;
+    const normalizedText = res.tree.children?.[0]?.children?.[0];
+    if (!normalizedText || normalizedText.type !== "text") {
+      return { ok: false, reason: res.warnings[0] ?? "text item failed validation" };
+    }
+    const prefixPattern = new RegExp(
+      `${rootWrapId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\.children\\[0\\]\\.children\\[0\\]`,
+      "g",
+    );
+    const warnings = res.warnings.map((w) => w.replace(prefixPattern, tree.id));
+    return { ok: true, tree: sanitizeTreeStyles(normalizedText), warnings };
   }
   return { ok: false, reason: `item kind ${item.kind} has no DesignNode tree` };
+}
+
+export function resolveInsertedNodeIds(
+  writeResult: { applied: string[]; insertedNodeIds?: string[] },
+  operations?: CanvasAgentOperation[],
+): string[] {
+  if (Array.isArray(writeResult.insertedNodeIds)) {
+    return writeResult.insertedNodeIds;
+  }
+  const insertOps = (operations ?? []).filter(
+    (op): op is Extract<CanvasAgentOperation, { type: "insert_node" }> => op.type === "insert_node",
+  );
+  let insertOpIdx = 0;
+  return writeResult.applied
+    .filter((entry) => entry.startsWith("insert_node:"))
+    .map((entry) => {
+      const op = insertOps[insertOpIdx++];
+      if (op) {
+        const prefix = `insert_node:${op.itemId}:`;
+        if (entry.startsWith(prefix)) {
+          return entry.slice(prefix.length);
+        }
+      }
+      return entry.split(":").slice(2).join(":");
+    })
+    .filter(Boolean);
+}
+
+export function extractWriteFocusTarget(
+  operations: CanvasAgentOperation[],
+  applied: string[],
+  insertedNodeIds?: string[],
+): { itemId?: string | null; nodeId?: string | null } {
+  if (operations.length !== 1 || applied.length !== 1) return {};
+  const op = operations[0];
+  if (op.type === "patch_node" || op.type === "move_node") {
+    return { itemId: op.itemId, nodeId: op.nodeId };
+  }
+  if (op.type === "delete_node") {
+    return { itemId: op.itemId };
+  }
+  if (op.type === "set_selection") {
+    return { itemId: op.activeItemId ?? null, nodeId: op.selectedNodeId ?? null };
+  }
+  if (op.type === "replace_artboard_tree") {
+    return { itemId: op.artboardId };
+  }
+  if (op.type === "move_item" || op.type === "rename_item" || op.type === "patch_code") {
+    return { itemId: op.itemId };
+  }
+  const appliedEntry = applied[0] ?? "";
+  if (op.type === "insert_node" && appliedEntry.startsWith("insert_node:")) {
+    const prefix = `insert_node:${op.itemId}:`;
+    const fallbackId = appliedEntry.startsWith(prefix)
+      ? appliedEntry.slice(prefix.length)
+      : appliedEntry.split(":").slice(2).join(":");
+    const insertedNodeId = insertedNodeIds?.[0] ?? fallbackId;
+    return { itemId: op.itemId, ...(insertedNodeId ? { nodeId: insertedNodeId } : {}) };
+  }
+  if (op.type === "add_artboard" && appliedEntry.startsWith("add_artboard:")) {
+    return { itemId: appliedEntry.slice("add_artboard:".length) };
+  }
+  if (op.type === "add_code_item" && appliedEntry.startsWith("add_code_item:")) {
+    return { itemId: appliedEntry.slice("add_code_item:".length) };
+  }
+  return {};
 }
 
 export function buildCanvasSummary(state: UnifiedCanvasState) {

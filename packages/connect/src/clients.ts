@@ -1,5 +1,5 @@
 import path from "node:path";
-import { pathExists, readTextIfExists, writeFileAtomic } from "./files";
+import { parseJsoncObject, pathExists, readTextIfExists, writeFileAtomic } from "./files";
 import type { ClientId, ConnectEnv, WriteOutcome } from "./types";
 
 export const SERVER_NAME = "studio-os";
@@ -208,24 +208,18 @@ export async function readJsonServerConfig(
 ): Promise<{ url: string | null; token: string | null } | null> {
   const raw = await readTextIfExists(file);
   if (raw === null) return null;
-  try {
-    const parsed = JSON.parse(raw) as unknown;
-    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-      return null;
-    }
-    const servers = (parsed as Record<string, unknown>).mcpServers;
-    if (typeof servers !== "object" || servers === null || Array.isArray(servers)) {
-      return null;
-    }
-    const entry = (servers as Record<string, unknown>)[SERVER_NAME];
-    if (entry === undefined) return null;
-    return {
-      url: extractJsonServerUrl(id, entry),
-      token: extractJsonServerBearerToken(entry),
-    };
-  } catch {
+  const parsed = parseJsoncObject(raw);
+  if (parsed === null) return null;
+  const servers = parsed.mcpServers;
+  if (typeof servers !== "object" || servers === null || Array.isArray(servers)) {
     return null;
   }
+  const entry = (servers as Record<string, unknown>)[SERVER_NAME];
+  if (entry === undefined) return null;
+  return {
+    url: extractJsonServerUrl(id, entry),
+    token: extractJsonServerBearerToken(entry),
+  };
 }
 
 export function codexBlock(mcpUrl: string, source: TokenSource): string {

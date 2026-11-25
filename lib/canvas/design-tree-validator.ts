@@ -234,6 +234,39 @@ function sanitizeEffects(rawEffects: unknown): EffectEntry[] | undefined {
   return sanitized.length > 0 ? sanitized : undefined;
 }
 
+function normalizePaddingValue(
+  rawPadding: unknown,
+  nodeName?: string,
+): { top?: number; right?: number; bottom?: number; left?: number } | undefined {
+  if (typeof rawPadding === "number" || typeof rawPadding === "string") {
+    const parsed = parsePaddingShorthand(rawPadding);
+    if (parsed) return parsed;
+    if (nodeName) {
+      console.warn(`[VALIDATOR] Stripped padding: "${String(rawPadding)}" from node ${nodeName}`);
+    }
+    return undefined;
+  }
+  if (rawPadding && typeof rawPadding === "object" && !Array.isArray(rawPadding)) {
+    const rawPad = rawPadding as Record<string, unknown>;
+    const cleanPad: { top?: number; right?: number; bottom?: number; left?: number } = {};
+    for (const side of ["top", "right", "bottom", "left"] as const) {
+      const val = rawPad[side];
+      if (typeof val === "number") {
+        if (Number.isFinite(val)) {
+          cleanPad[side] = Math.max(0, val);
+        }
+      } else if (typeof val === "string") {
+        const num = parseNonNegativePx(val);
+        if (num !== null) {
+          cleanPad[side] = num;
+        }
+      }
+    }
+    return Object.keys(cleanPad).length > 0 ? cleanPad : undefined;
+  }
+  return undefined;
+}
+
 /**
  * Validates and normalizes a single style object in-place (mutates the copy).
  * Used for both base styles and responsive override styles.
@@ -253,25 +286,14 @@ function normalizeStyle(
     delete style.gridTemplateColumns;
   }
 
-  // Defensively normalize numeric / CSS string shorthand padding (1-4 values).
-  if (style.padding !== undefined && (typeof style.padding === "number" || typeof style.padding === "string")) {
-    const parsedPadding = parsePaddingShorthand(style.padding);
-    if (parsedPadding) {
-      style.padding = parsedPadding;
+  // Defensively normalize numeric / CSS string shorthand padding (1-4 values) and BoxSpacing objects.
+  if (style.padding !== undefined) {
+    const normalizedPadding = normalizePaddingValue(style.padding, nodeName);
+    if (normalizedPadding) {
+      style.padding = normalizedPadding;
     } else {
-      console.warn(`[VALIDATOR] Stripped padding: "${String(style.padding)}" from node ${nodeName}`);
       delete style.padding;
     }
-  } else if (style.padding && typeof style.padding === "object" && !Array.isArray(style.padding)) {
-    const padObj = { ...(style.padding as Record<string, unknown>) };
-    for (const side of ["top", "right", "bottom", "left"] as const) {
-      if (typeof padObj[side] === "string") {
-        const num = parseNonNegativePx(padObj[side] as string);
-        if (num !== null) padObj[side] = num;
-        else delete padObj[side];
-      }
-    }
-    style.padding = padObj;
   }
 
   // Validate and normalize grid template. "" is an explicit clear (a breakpoint override that
@@ -787,9 +809,18 @@ export function validateAndNormalizeDesignSectionTree(
 export function sanitizeUserStyle(style: Partial<DesignNodeStyle>): Partial<DesignNodeStyle> {
   const sanitized = { ...style };
   for (const [key, value] of Object.entries(sanitized)) {
+    if (key === "padding") continue;
     if (typeof value === "string" && /(?:url\(|expression\(|javascript:)/i.test(value)) {
       console.warn(`[VALIDATOR] Sanitized XSS attempt in ${key}`);
       delete (sanitized as Record<string, unknown>)[key];
+    }
+  }
+  if ("padding" in sanitized && sanitized.padding !== undefined) {
+    const normalizedPadding = normalizePaddingValue(sanitized.padding);
+    if (normalizedPadding) {
+      sanitized.padding = normalizedPadding;
+    } else {
+      delete sanitized.padding;
     }
   }
   return sanitized;

@@ -14,6 +14,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "../packages/connect/src/args";
 import { connect, doctor, uninstall } from "../packages/connect/src/commands";
+import { mergeJsonServer, removeJsonServer } from "../packages/connect/src/files";
 import { statePath } from "../packages/connect/src/state";
 import type { ConnectEnv } from "../packages/connect/src/types";
 import { normalizeApiUrl } from "../packages/connect/src/verify-server";
@@ -862,13 +863,84 @@ async function runTests(mock: MockServerControl) {
     const newAfter = JSON.parse(fs.readFileSync(newPath, "utf8"));
     assert.equal(newAfter.mcpServers["studio-os"], undefined);
   }
+
+  // 13. JSONC comments, UTF-8 BOM, trailing commas, and empty/whitespace files in mergeJsonServer, removeJsonServer, connect, and doctor
+  {
+    const { root, home, env } = makeSandbox();
+    const jsoncFile = path.join(root, "jsonc-config.json");
+    fs.writeFileSync(
+      jsoncFile,
+      `\uFEFF// Leading line comment\n{\n  /* Block comment */\n  "mcpServers": {\n    "existing": {\n      "url": "https://existing.example/mcp", // keep https:// intact!\n      "label": "a // b /* c */ ,}",\n    },\n  },\n}\n`,
+    );
+
+    const merged = await mergeJsonServer(
+      jsoncFile,
+      "studio-os",
+      { url: `${mock.apiUrl}/api/mcp` },
+      { privateIfNew: true, allowBackup: false },
+    );
+    assert.notEqual(merged, "invalid-json");
+    const parsedMerged = JSON.parse(fs.readFileSync(jsoncFile, "utf8"));
+    assert.deepEqual(parsedMerged.mcpServers.existing, {
+      url: "https://existing.example/mcp",
+      label: "a // b /* c */ ,}",
+    });
+    assert.deepEqual(parsedMerged.mcpServers["studio-os"], {
+      url: `${mock.apiUrl}/api/mcp`,
+    });
+
+    // Re-add BOM + comments + trailing comma and verify doctor + removeJsonServer tolerate JSONC too
+    fs.mkdirSync(path.join(home, ".cursor"), { recursive: true });
+    const cursorPath = path.join(home, ".cursor", "mcp.json");
+    fs.writeFileSync(
+      cursorPath,
+      `\uFEFF{\n  // Cursor config with trailing commas\n  "mcpServers": {\n    "existing": { "url": "https://existing.example/mcp", },\n  },\n}\n`,
+    );
+    const connected = await connect(env, {
+      apiUrl: mock.apiUrl,
+      token: TOKEN_A,
+      clients: ["cursor"],
+    });
+    assert.equal(connected.ok, true, `JSONC connect failed: ${JSON.stringify(connected)}`);
+
+    // Add comment back into written cursor config to prove doctor + uninstall (removeJsonServer) read JSONC
+    const writtenCursor = JSON.parse(fs.readFileSync(cursorPath, "utf8"));
+    fs.writeFileSync(
+      cursorPath,
+      `\uFEFF// Edited with comment\n${JSON.stringify(writtenCursor, null, 2).replace(/\n\}$/, ",\n}\n")}`,
+    );
+    const doc = await doctor(env);
+    assert.equal(doc.ok, true, `JSONC doctor failed: ${JSON.stringify(doc)}`);
+
+    const removed = await removeJsonServer(cursorPath, "studio-os", () => true);
+    assert.equal(removed, "removed");
+    const cursorAfterRemove = JSON.parse(fs.readFileSync(cursorPath, "utf8"));
+    assert.equal("studio-os" in cursorAfterRemove.mcpServers, false);
+    assert.deepEqual(cursorAfterRemove.mcpServers.existing, {
+      url: "https://existing.example/mcp",
+    });
+
+    // Empty / whitespace-only file merges cleanly as {}
+    const emptyFile = path.join(root, "empty.json");
+    fs.writeFileSync(emptyFile, "\uFEFF  \n\t\n");
+    const emptyMerged = await mergeJsonServer(
+      emptyFile,
+      "studio-os",
+      { serverUrl: `${mock.apiUrl}/api/mcp` },
+      { privateIfNew: true, allowBackup: false },
+    );
+    assert.notEqual(emptyMerged, "invalid-json");
+    assert.deepEqual(JSON.parse(fs.readFileSync(emptyFile, "utf8")), {
+      mcpServers: { "studio-os": { serverUrl: `${mock.apiUrl}/api/mcp` } },
+    });
+  }
 }
 
 async function main() {
   const mock = await startMockServer();
   try {
     await runTests(mock);
-    console.log("[proof:studio-connect] ok (12/12 groups passed)");
+    console.log("[proof:studio-connect] ok (13/13 groups passed)");
   } finally {
     await mock.close();
     for (const dir of tempRoots) {

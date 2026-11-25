@@ -25,6 +25,7 @@ import {
   buildAntigravityOAuthAddCommand,
   buildAntigravityTokenAddCommand,
   buildCodexAddCommand,
+  buildCodexMcpConfig,
   buildCursorMcpAddCommand,
   buildCursorMcpConfig,
   buildCursorOAuthAddCommand,
@@ -34,16 +35,25 @@ import {
 import { mergeJsonServer } from "../packages/connect/src/files";
 import {
   applyCanvasAgentOperations,
+  extractWriteFocusTarget,
   getArtboardTree,
+  resolveInsertedNodeIds,
 } from "../lib/agent/canvas-agent-ops";
+import { buildCanvasUrl, parseCanvasDeepLink } from "../lib/agent/canvas-url";
+import { applyCanvasDocumentWrite } from "../lib/canvas/canvas-document";
 import { registerStudioOsMcpTools } from "../lib/agent/mcp-tool-registry";
-import { executeAgentCritiqueDesign } from "../lib/agent/agent-critique";
+import { executeAgentCritiqueDesign, renderCritiqueTreeSinglePass } from "../lib/agent/agent-critique";
 import { checkTaste } from "../lib/taste-check/check-taste";
 import type { PageFacts } from "../lib/taste-check/types";
 import { OVERRIDE_CLEARED_VALUE } from "../lib/canvas/breakpoint-override";
 import { findDesignNodeById, type DesignNode } from "../lib/canvas/design-node";
 import { resolveBreakpointTree } from "../lib/canvas/responsive-tree";
-import { createEmptyCanvas, type ArtboardItem, type ReferenceItem } from "../lib/canvas/unified-canvas-state";
+import {
+  createEmptyCanvas,
+  type ArtboardItem,
+  type ReferenceItem,
+  type TextItem,
+} from "../lib/canvas/unified-canvas-state";
 import type { RenderResult } from "../lib/render/types";
 import type { TasteProfile } from "../types/taste-profile";
 
@@ -300,6 +310,103 @@ async function testZeroCheckoutConnectAndChrome() {
       disabledTools: ["delete_item"],
       timeoutSeconds: 60,
     });
+
+    // Empty ("" / "\n"), UTF-8 BOM, // + /* */ JSONC comments, and trailing commas
+    // (preserving "https://existing.example/mcp" inside strings without stripping //)
+    writeFileSync(cursorConfigPath, "");
+    execSync(buildCursorOAuthAddCommand(mcpUrl), {
+      cwd: outsideWorkdir,
+      env: execEnv,
+      stdio: "pipe",
+    });
+    assert.deepEqual(JSON.parse(readFileSync(cursorConfigPath, "utf8")), {
+      mcpServers: { "studio-os": { url: mcpUrl } },
+    });
+
+    writeFileSync(geminiSettingsPath, "\n   \n");
+    execSync(buildGeminiCliAddCommand(mcpUrl, token), {
+      cwd: outsideWorkdir,
+      env: execEnv,
+      stdio: "pipe",
+    });
+    assert.deepEqual(JSON.parse(readFileSync(geminiSettingsPath, "utf8")), {
+      mcpServers: {
+        "studio-os": {
+          httpUrl: mcpUrl,
+          headers: { Authorization: `Bearer ${token}` },
+        },
+      },
+    });
+
+    writeFileSync(
+      agConfigPath,
+      `\uFEFF// Antigravity user config with BOM & comments\n{\n  /* Preserve https:// inside strings! */\n  "mcpServers": {\n    "existing": {\n      "serverUrl": "https://existing.example/mcp", // trailing comment\n      "note": "keep /* not a comment */ and // intact,}",\n    },\n    "studio-os": {\n      "serverUrl": "https://stale.example/api/mcp",\n      "disabledTools": ["delete_item",],\n    },\n  },\n}\n`,
+    );
+    writeFileSync(
+      legacyAgPath,
+      `\uFEFF{\n  // Legacy file with comments + trailing comma\n  "mcpServers": {\n    "studio-os": { "serverUrl": "https://legacy.example/api/mcp", },\n    "keep": { "serverUrl": "https://existing.example/mcp", },\n  },\n}\n`,
+    );
+    execSync(buildAntigravityOAuthAddCommand(mcpUrl), {
+      cwd: outsideWorkdir,
+      env: execEnv,
+      stdio: "pipe",
+    });
+    const agFromJsonc = JSON.parse(readFileSync(agConfigPath, "utf8")) as {
+      mcpServers: Record<string, Record<string, unknown>>;
+    };
+    assert.deepEqual(agFromJsonc.mcpServers.existing, {
+      serverUrl: "https://existing.example/mcp",
+      note: "keep /* not a comment */ and // intact,}",
+    });
+    assert.deepEqual(agFromJsonc.mcpServers["studio-os"], {
+      serverUrl: mcpUrl,
+      disabledTools: ["delete_item"],
+    });
+    const legacyFromJsonc = JSON.parse(readFileSync(legacyAgPath, "utf8")) as {
+      mcpServers: Record<string, Record<string, unknown>>;
+    };
+    assert.equal("studio-os" in legacyFromJsonc.mcpServers, false);
+    assert.deepEqual(legacyFromJsonc.mcpServers.keep, {
+      serverUrl: "https://existing.example/mcp",
+    });
+
+    // Codex: [mcp_servers.studio-os] followed by [[profiles]] AND unclosed # >>> studio-os connect marker
+    assert.match(
+      buildCodexMcpConfig(mcpUrl),
+      new RegExp(`url = ${JSON.stringify(mcpUrl).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`),
+    );
+    writeFileSync(
+      codexConfigPath,
+      [
+        'model = "o3"',
+        "# >>> studio-os connect (unclosed stray marker must NOT swallow config to EOF!)",
+        "[mcp_servers.studio-os]",
+        'url = "https://stale.example.com/api/mcp"',
+        "",
+        "[[profiles]]",
+        'name = "work"',
+        "",
+        "[[projects]]",
+        'path = "/srv/app"',
+        "",
+      ].join("\n"),
+    );
+    execSync(buildCodexAddCommand(mcpUrl, token), {
+      cwd: outsideWorkdir,
+      env: execEnv,
+      stdio: "pipe",
+    });
+    const codexAfterAot = readFileSync(codexConfigPath, "utf8");
+    assert.match(codexAfterAot, /model = "o3"/, "top-level key preserved");
+    assert.match(codexAfterAot, /\[\[profiles\]\]\nname = "work"/, "[[profiles]] array-of-tables preserved");
+    assert.match(codexAfterAot, /\[\[projects\]\]\npath = "\/srv\/app"/, "[[projects]] array-of-tables preserved");
+    assert.ok(!codexAfterAot.includes("# >>> studio-os connect"), "stray unclosed marker removed");
+    assert.ok(!codexAfterAot.includes("stale.example.com"), "stale studio-os table replaced");
+    assert.equal(
+      [...codexAfterAot.matchAll(/\[mcp_servers\.studio-os\]/g)].length,
+      1,
+      "single [mcp_servers.studio-os] section present",
+    );
   } finally {
     rmSync(tmpRoot, { recursive: true, force: true });
   }
@@ -624,7 +731,150 @@ function testSurgicalNodeOperations() {
   );
   assert.equal(deleted.state.selection.selectedNodeId, null, "selection cleared when ancestor node deleted");
 
-  // 6. MCP tool registration + route wiring checks
+  // 6. Colon-containing DesignNode.id ("status:success") through applyCanvasDocumentWrite + route helpers
+  const colonInsertOps = [
+    {
+      type: "insert_node" as const,
+      itemId: desktopArtboard.id,
+      parentId: "hero",
+      node: {
+        id: "status:success",
+        type: "text" as const,
+        name: "Status Pill",
+        content: { text: "Connected" },
+        style: { fontSize: 13, fontWeight: 500, foreground: "#111111" },
+      },
+    },
+  ];
+  const colonWrite = applyCanvasDocumentWrite(deleted.state, colonInsertOps);
+  assert.equal(colonWrite.errors.length, 0, `colon insert errors: ${colonWrite.errors.join("; ")}`);
+  assert.equal(colonWrite.insertedNodeId, "status:success");
+  assert.deepEqual(colonWrite.insertedNodeIds, ["status:success"]);
+  assert.deepEqual(resolveInsertedNodeIds(colonWrite, colonInsertOps), ["status:success"]);
+  // Also verify fallback string slicing when insertedNodeIds is omitted and both itemId & nodeId contain ':'
+  assert.deepEqual(
+    resolveInsertedNodeIds(
+      { applied: ["insert_node:art:main:status:success"] },
+      [{ type: "insert_node", itemId: "art:main", parentId: "hero", node: {} }],
+    ),
+    ["status:success"],
+  );
+  const colonFocus = extractWriteFocusTarget(
+    colonInsertOps,
+    colonWrite.applied,
+    colonWrite.insertedNodeIds,
+  );
+  assert.deepEqual(colonFocus, {
+    itemId: desktopArtboard.id,
+    nodeId: "status:success",
+  });
+  const colonUrl = buildCanvasUrl("https://studio-os.io", {
+    projectId: "demo-proj",
+    itemId: colonFocus.itemId,
+    nodeId: colonFocus.nodeId,
+  });
+  assert.ok(colonUrl.includes("node=status%3Asuccess"), `expected encoded focusNode in ${colonUrl}`);
+  assert.deepEqual(parseCanvasDeepLink(colonUrl), {
+    itemId: desktopArtboard.id,
+    nodeId: "status:success",
+  });
+
+  // 7. Standalone TextItem patch_node padding shorthand normalization & CSS injection rejection
+  const standaloneTextCanvas = createEmptyCanvas();
+  const standaloneTextItem: TextItem = {
+    id: "text-standalone-1",
+    kind: "text",
+    name: "Standalone Note",
+    x: 100,
+    y: 100,
+    width: 320,
+    height: 80,
+    zIndex: 1,
+    locked: false,
+    content: { text: "Standalone canvas copy" },
+    style: { fontSize: 18, foreground: "#111111" },
+  };
+  standaloneTextCanvas.items.push(standaloneTextItem);
+
+  const textPadded = applyCanvasDocumentWrite(standaloneTextCanvas, [
+    {
+      type: "patch_node",
+      itemId: standaloneTextItem.id,
+      nodeId: standaloneTextItem.id,
+      style: { padding: "16px 24px" },
+    },
+    {
+      type: "patch_node",
+      itemId: standaloneTextItem.id,
+      nodeId: standaloneTextItem.id,
+      breakpoint: "mobile",
+      style: { padding: "8px 12px" },
+    },
+  ]);
+  assert.equal(textPadded.errors.length, 0, `standalone text patch errors: ${textPadded.errors.join("; ")}`);
+  const updatedTextItem = textPadded.state.items.find(
+    (it): it is TextItem => it.kind === "text" && it.id === standaloneTextItem.id,
+  )!;
+  assert.deepEqual(updatedTextItem.style.padding, {
+    top: 16,
+    right: 24,
+    bottom: 16,
+    left: 24,
+  });
+  assert.deepEqual(updatedTextItem.responsiveOverrides?.mobile?.padding, {
+    top: 8,
+    right: 12,
+    bottom: 8,
+    left: 12,
+  });
+
+  const textInjectionAttempt = applyCanvasDocumentWrite(standaloneTextCanvas, [
+    {
+      type: "patch_node",
+      itemId: standaloneTextItem.id,
+      nodeId: standaloneTextItem.id,
+      style: {
+        padding: {
+          top: "16px; background: url(https://evil.example)" as unknown as number,
+          bottom: -12,
+          left: "20px" as unknown as number,
+        },
+      },
+    },
+  ]);
+  assert.equal(textInjectionAttempt.errors.length, 0);
+  const sanitizedTextItem = textInjectionAttempt.state.items.find(
+    (it): it is TextItem => it.kind === "text" && it.id === standaloneTextItem.id,
+  )!;
+  assert.deepEqual(
+    sanitizedTextItem.style.padding,
+    { bottom: 0, left: 20 },
+    "CSS injection string in padding.top is dropped and negative side is clamped to 0",
+  );
+  assert.equal(
+    JSON.stringify(sanitizedTextItem).includes("evil.example"),
+    false,
+    "evil CSS payload never persists on standalone TextItem",
+  );
+
+  const textOnlyEvilPadding = applyCanvasDocumentWrite(standaloneTextCanvas, [
+    {
+      type: "patch_node",
+      itemId: standaloneTextItem.id,
+      nodeId: standaloneTextItem.id,
+      style: {
+        padding: {
+          top: "16px; background: url(https://evil.example)" as unknown as number,
+        },
+      },
+    },
+  ]);
+  const cleanEmptyPadItem = textOnlyEvilPadding.state.items.find(
+    (it): it is TextItem => it.kind === "text" && it.id === standaloneTextItem.id,
+  )!;
+  assert.equal(cleanEmptyPadItem.style.padding, undefined, "all-invalid padding object is stripped cleanly");
+
+  // 8. MCP tool registration + Antigravity README 31-tool sync + route wiring checks
   const registered = new Set<string>();
   const fakeServer = {
     registerTool: (name: string) => {
@@ -642,10 +892,22 @@ function testSurgicalNodeOperations() {
   }
   assert.equal(registered.size, 31, "MCP registry registers all 31 tools");
 
+  const antigravityReadme = readRepoFile("extensions/antigravity/README.md");
+  for (const toolName of registered) {
+    assert.ok(
+      antigravityReadme.includes(`\`${toolName}\``),
+      `extensions/antigravity/README.md lists MCP tool ${toolName}`,
+    );
+  }
+
   const canvasRoute = readRepoFile("app/api/agent/canvas/route.ts");
   assert.ok(
     canvasRoute.includes("isSurgicalOnly ? {} : { summary: buildCanvasSummary(write.state) }"),
     "surgical writes omit full canvas summary unless includeSummary is true",
+  );
+  assert.ok(
+    !canvasRoute.includes('.split(":")[2]'),
+    "canvas route never splits insert_node applied strings on ':' at index 2",
   );
   for (const routeFile of [
     "app/api/agent/canvas/route.ts",
@@ -659,7 +921,7 @@ function testSurgicalNodeOperations() {
     );
   }
 
-  console.log("  ✓ surgical patch_node (desktop + mobile + null clear), insert_node, move_node, delete_node, and icon warning verified");
+  console.log("  ✓ surgical patch_node (desktop + mobile + standalone text padding), colon insert_node IDs, move_node, delete_node, and 31-tool sync verified");
 }
 
 async function testMobileCritiqueAndSinglePassFacts() {
@@ -981,7 +1243,32 @@ async function testMobileCritiqueAndSinglePassFacts() {
   assert.equal(measureCalls, 0, "pre-collected PageFacts avoids launching a second Chromium pass");
   assert.deepEqual(tasteRes.widths, [1440]);
 
-  console.log("  ✓ mobile critique patchNode round-trip, X-ray region crops, and single-pass PageFacts verified");
+  if (process.env.STUDIO_OS_DISABLE_SCREENSHOT !== "true") {
+    const singlePass = await renderCritiqueTreeSinglePass(tree, 1440);
+    assert.equal(singlePass.rendered.viewport.height, 720, "RenderResult uses 720px critique viewport");
+    assert.equal(singlePass.rendered.document.height, 720, "short artboard RenderResult document height is 720px");
+    assert.ok(singlePass.pageFacts, "single-pass Chromium run returns PageFacts");
+    assert.equal(
+      singlePass.pageFacts.document.height,
+      900,
+      "PageFacts collected after switching viewport to 900px matches standalone checkTaste",
+    );
+    const tasteFromSinglePass = await checkTaste({
+      taste: fullTaste,
+      source: { kind: "artboard", tree, width: 1440, facts: singlePass.pageFacts },
+    });
+    const tasteFromStandalone = await checkTaste({
+      taste: fullTaste,
+      source: { kind: "artboard", tree, width: 1440 },
+    });
+    assert.deepEqual(
+      tasteFromSinglePass,
+      tasteFromStandalone,
+      "single-pass PageFacts produces identical TasteCheckResult to standalone checkTaste",
+    );
+  }
+
+  console.log("  ✓ mobile critique patchNode round-trip, X-ray region crops, and single-pass 720/900px PageFacts parity verified");
 }
 
 async function main() {

@@ -8,8 +8,10 @@ import {
 } from "@/lib/agent/agent-api-auth";
 import {
   buildCanvasSummary,
+  extractWriteFocusTarget,
   getCanvasCode,
   getCanvasNode,
+  resolveInsertedNodeIds,
   type CanvasAgentOperation,
 } from "@/lib/agent/canvas-agent-ops";
 import {
@@ -36,41 +38,6 @@ const SURGICAL_WRITE_OPS = new Set([
   "patch_code",
   "move_item",
 ]);
-
-function extractWriteFocusTarget(
-  operations: CanvasAgentOperation[],
-  applied: string[],
-): { itemId?: string | null; nodeId?: string | null } {
-  if (operations.length !== 1 || applied.length !== 1) return {};
-  const op = operations[0];
-  if (op.type === "patch_node" || op.type === "move_node") {
-    return { itemId: op.itemId, nodeId: op.nodeId };
-  }
-  if (op.type === "delete_node") {
-    return { itemId: op.itemId };
-  }
-  if (op.type === "set_selection") {
-    return { itemId: op.activeItemId ?? null, nodeId: op.selectedNodeId ?? null };
-  }
-  if (op.type === "replace_artboard_tree") {
-    return { itemId: op.artboardId };
-  }
-  if (op.type === "move_item" || op.type === "rename_item" || op.type === "patch_code") {
-    return { itemId: op.itemId };
-  }
-  const appliedEntry = applied[0] ?? "";
-  if (op.type === "insert_node" && appliedEntry.startsWith("insert_node:")) {
-    const insertedNodeId = appliedEntry.split(":")[2];
-    return { itemId: op.itemId, ...(insertedNodeId ? { nodeId: insertedNodeId } : {}) };
-  }
-  if (op.type === "add_artboard" && appliedEntry.startsWith("add_artboard:")) {
-    return { itemId: appliedEntry.slice("add_artboard:".length) };
-  }
-  if (op.type === "add_code_item" && appliedEntry.startsWith("add_code_item:")) {
-    return { itemId: appliedEntry.slice("add_code_item:".length) };
-  }
-  return {};
-}
 
 /**
  * POST /api/agent/canvas
@@ -269,7 +236,8 @@ export async function POST(req: NextRequest) {
         await rememberRevision(convexAuth, auth.projectId!, write.save.revision).catch(() => undefined);
       }
 
-      const focus = extractWriteFocusTarget(operations, write.applied);
+      const insertedNodeIds = resolveInsertedNodeIds(write, operations);
+      const focus = extractWriteFocusTarget(operations, write.applied, insertedNodeIds);
       const hasSelectionOp = operations.some((op) => op.type === "set_selection");
       let presenceSelection: Record<string, unknown> | undefined;
       if (hasSelectionOp) {
@@ -297,10 +265,6 @@ export async function POST(req: NextRequest) {
       const isSurgicalOnly =
         includeSummary !== true &&
         operations.every((op) => SURGICAL_WRITE_OPS.has(op.type));
-      const insertedNodeIds = write.applied
-        .filter((entry) => entry.startsWith("insert_node:"))
-        .map((entry) => entry.split(":")[2] ?? "")
-        .filter(Boolean);
 
       return NextResponse.json({
         ok: true,
@@ -315,7 +279,7 @@ export async function POST(req: NextRequest) {
         // false when nothing in the saved canvas changed (e.g. a selection-only write).
         persisted: !write.save.unchanged,
         ...(insertedNodeIds.length === 1 ? { insertedNodeId: insertedNodeIds[0] } : {}),
-        ...(insertedNodeIds.length > 1 ? { insertedNodeIds } : {}),
+        ...(insertedNodeIds.length > 0 ? { insertedNodeIds } : {}),
         ...(presenceSelection
           ? { selection: presenceSelection }
           : write.selection

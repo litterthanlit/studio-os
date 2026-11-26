@@ -842,38 +842,130 @@ async function proof4PublishExportHardening() {
   }
 
   db.as(alice.userId);
-  let htmlTableQueries = 0;
+  let htmlRowsRead = 0;
   const origCtxFn = db.ctx.bind(db);
   db.ctx = () => {
     const c = origCtxFn();
     const origQuery = c.db.query.bind(c.db);
     c.db.query = (table: string) => {
-      if (table === "publishedExports") htmlTableQueries += 1;
-      return origQuery(table);
+      const q = origQuery(table);
+      if (table !== "publishedExports") return q;
+      const origTake = q.take.bind(q);
+      const origCollect = q.collect.bind(q);
+      q.take = async (n: number) => {
+        const res = await origTake(n);
+        htmlRowsRead += res.length;
+        return res;
+      };
+      q.collect = async () => {
+        const res = await origCollect();
+        htmlRowsRead += res.length;
+        return res;
+      };
+      return q;
     };
     return c;
   };
   try {
-    const page1 = await db.run<{
+    type ExportPage = {
       items: Array<{ publicId: string; createdAt: number }>;
       hasMore: boolean;
-      nextCursor: number | null;
-    }>(pub.listOwnerExports, { limit: 10 });
-    assert.equal(htmlTableQueries, 0, "listOwnerExports must NEVER query publishedExports HTML bodies");
+      nextCursor: { createdAt: number; publicId: string } | null;
+    };
+
+    const page1 = await db.run<ExportPage>(pub.listOwnerExports, { limit: 10 });
+    assert.equal(htmlRowsRead, 0, "post-migration listOwnerExports reads 0 rows from publishedExports");
     assert.equal(page1.items.length, 10, "page 1 returns requested 10 active items despite 45 newer unpublished rows");
     assert.equal(page1.hasMore, true, "page 1 indicates more active links exist");
-    assert.equal(typeof page1.nextCursor, "number");
+    assert.ok(page1.nextCursor && typeof page1.nextCursor.createdAt === "number" && typeof page1.nextCursor.publicId === "string");
     assert.ok(!page1.items.some((row) => row.publicId === first.publicId), "listOwnerExports omits unpublished export");
 
-    const page2 = await db.run<{
-      items: Array<{ publicId: string; createdAt: number }>;
-      hasMore: boolean;
-      nextCursor: number | null;
-    }>(pub.listOwnerExports, { limit: 20, beforeCreatedAt: page1.nextCursor! });
-    assert.equal(htmlTableQueries, 0, "paginated listOwnerExports still never touches publishedExports");
+    const page2 = await db.run<ExportPage>(pub.listOwnerExports, {
+      limit: 20,
+      beforeCreatedAt: page1.nextCursor.createdAt,
+      beforePublicId: page1.nextCursor.publicId,
+    });
+    assert.equal(htmlRowsRead, 0, "paginated post-migration listOwnerExports reads 0 rows from publishedExports");
     const allActiveIds = new Set([...page1.items, ...page2.items].map((row) => row.publicId));
     assert.ok(allActiveIds.has(exactCap.publicId), "older active export remains reachable via pagination");
     assert.ok(!allActiveIds.has(first.publicId), "unpublished export never appears");
+
+    // Identical createdAt timestamps must NEVER be skipped across pages (composite cursor tie-break).
+    const tieTs = Date.now() + 50_000;
+    const tieIds = [
+      "TieExport0000001",
+      "TieExport0000002",
+      "TieExport0000003",
+      "TieExport0000004",
+      "TieExport0000005",
+    ];
+    for (const pid of tieIds) {
+      db.insertRaw("publishedExportMeta", {
+        ownerId: alice.userId,
+        publicId: pid,
+        isActive: true,
+        createdAt: tieTs,
+        updatedAt: tieTs,
+      });
+    }
+    const collectedTies: string[] = [];
+    let cursor: { createdAt: number; publicId: string } | null = null;
+    for (let guard = 0; guard < 5; guard++) {
+      const p: ExportPage = await db.run<ExportPage>(pub.listOwnerExports, {
+        limit: 2,
+        ...(cursor ? { beforeCreatedAt: cursor.createdAt, beforePublicId: cursor.publicId } : {}),
+      });
+      for (const item of p.items) {
+        if (item.createdAt === tieTs) collectedTies.push(item.publicId);
+      }
+      if (!p.hasMore || !p.nextCursor || p.nextCursor.createdAt < tieTs) break;
+      cursor = p.nextCursor;
+    }
+    assert.deepEqual(
+      collectedTies,
+      [...tieIds].reverse(),
+      "all 5 active exports sharing identical createdAt paginate cleanly in desc publicId order with zero skipped rows",
+    );
+
+    // Pre-existing legacy active exports (no publishedExportMeta row, hasMeta absent) still surface
+    // in listOwnerExports and stay bounded (<= 8 publishedExports reads per page, well under 16 MiB).
+    const legacyBaseTs = Date.now() + 90_000;
+    const legacyIds: string[] = [];
+    for (let i = 0; i < 10; i++) {
+      const pid = `LegacyExp00000${String(i).padStart(2, "0")}`;
+      legacyIds.push(pid);
+      db.insertRaw("publishedExports", {
+        ownerId: alice.userId,
+        publicId: pid,
+        html: `<html>Legacy ${i}</html>`,
+        isActive: true,
+        createdAt: legacyBaseTs + i,
+        updatedAt: legacyBaseTs + i,
+      });
+    }
+    htmlRowsRead = 0;
+    const legPage1 = await db.run<ExportPage>(pub.listOwnerExports, { limit: 20 });
+    assert.ok(htmlRowsRead > 0 && htmlRowsRead <= 8, `legacy page 1 caps publishedExports reads at <=8 (got ${htmlRowsRead})`);
+    assert.equal(legPage1.hasMore, true, "legacy page 1 signals hasMore when >7 legacy rows exist");
+    htmlRowsRead = 0;
+    const legPage2 = await db.run<ExportPage>(pub.listOwnerExports, {
+      limit: 20,
+      beforeCreatedAt: legPage1.nextCursor!.createdAt,
+      beforePublicId: legPage1.nextCursor!.publicId,
+    });
+    assert.ok(htmlRowsRead <= 8, `legacy page 2 caps publishedExports reads at <=8 (got ${htmlRowsRead})`);
+    const seenLegacy = new Set([...legPage1.items, ...legPage2.items].map((row) => row.publicId));
+    for (const pid of legacyIds) {
+      assert.ok(seenLegacy.has(pid), `pre-migration legacy export ${pid} surfaces in listOwnerExports`);
+    }
+    // Unpublishing a legacy export works and removes it from subsequent queries
+    await db.run(pub.unpublishExport, { publicId: legacyIds[9]! });
+    assert.equal(await db.run(pub.getPublishedExport, { publicId: legacyIds[9]! }), null);
+    const afterUnpubLegacy = await db.run<ExportPage>(pub.listOwnerExports, { limit: 20 });
+    assert.ok(
+      !afterUnpubLegacy.items.some((row) => row.publicId === legacyIds[9]),
+      "unpublished legacy export disappears from listOwnerExports",
+    );
   } finally {
     db.ctx = origCtxFn;
   }

@@ -137,12 +137,16 @@ function legacyCoverKey(projectId: string) {
   return `${LEGACY_COVER_PREFIX}${projectId}`;
 }
 
+export const MAX_PROJECT_SLUG_LENGTH = 80;
+
 export function slugify(name: string): string {
   return name
     .toLowerCase()
     .trim()
     .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-|-$/g, "");
+    .replace(/^-|-$/g, "")
+    .slice(0, MAX_PROJECT_SLUG_LENGTH)
+    .replace(/-+$/g, "");
 }
 
 export function getProjects(): StoredProject[] {
@@ -155,12 +159,18 @@ export function getProjectById(projectId: string): StoredProject | null {
 }
 
 export function uniqueProjectSlug(name: string): string {
-  const base = slugify(name);
+  const base = slugify(name) || "project";
   const existing = new Set(getProjects().map((project) => project.id));
   if (!existing.has(base)) return base;
   let suffix = 2;
-  while (existing.has(`${base}-${suffix}`)) suffix += 1;
-  return `${base}-${suffix}`;
+  while (true) {
+    const tail = `-${suffix}`;
+    const trimmedBase =
+      base.slice(0, Math.max(1, MAX_PROJECT_SLUG_LENGTH - tail.length)).replace(/-+$/g, "") || "p";
+    const candidate = `${trimmedBase}${tail}`;
+    if (!existing.has(candidate)) return candidate;
+    suffix += 1;
+  }
 }
 
 export function saveProject(project: StoredProject) {

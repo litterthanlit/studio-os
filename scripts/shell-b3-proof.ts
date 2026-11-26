@@ -1427,6 +1427,63 @@ async function proof6CascadeBoundsAndSignedOutResilience() {
     "signed-in user with remote listMine still in flight stays loading === true",
   );
   assert.equal(computeLoading(true, { _id: "users:1" }, []), false);
+
+  // 6f. Long (>80-char) project slugs resolve via getBySlug and client slugify/uniqueProjectSlug cap at <= 80 chars
+  {
+    const projects = await import("../convex/projects");
+    const { slugify, uniqueProjectSlug, saveProject, MAX_PROJECT_SLUG_LENGTH } = await import("../lib/project-store");
+    const db = new FakeConvex();
+    const alice = seedOwner(db, "alice-longslug");
+    db.as(alice.userId);
+
+    const longSlug89 =
+      "my-extremely-descriptive-editorial-product-launch-campaign-and-design-system-workspace-v2";
+    assert.equal(longSlug89.length, 89);
+    const createdId = await db.run<string>(projects.upsertBySlug, {
+      slug: longSlug89,
+      name: "Long Slug Project",
+    });
+    const lookedUp = await db.run<any>(projects.getBySlug, { slug: longSlug89 });
+    assert.equal(
+      lookedUp?._id,
+      createdId,
+      "getBySlug must resolve an 89-char slug against Convex's 80-char normalized slug",
+    );
+    assert.equal(lookedUp?.slug.length, 80);
+
+    const clientSlug = slugify(longSlug89);
+    assert.ok(clientSlug.length <= MAX_PROJECT_SLUG_LENGTH, `slugify caps at <=80 chars (got ${clientSlug.length})`);
+    const mem = new Map<string, string>();
+    const prevWindow = (globalThis as any).window;
+    (globalThis as any).window = {
+      localStorage: {
+        getItem: (k: string) => mem.get(k) ?? null,
+        setItem: (k: string, v: string) => void mem.set(k, v),
+        removeItem: (k: string) => void mem.delete(k),
+      },
+      dispatchEvent: () => true,
+    };
+    try {
+      const unique1 = uniqueProjectSlug(longSlug89);
+      assert.ok(unique1.length <= MAX_PROJECT_SLUG_LENGTH, `uniqueProjectSlug caps at <=80 chars (got ${unique1.length})`);
+      saveProject({
+        id: unique1,
+        name: "Long Slug 1",
+        brief: "",
+        color: "#4B57DB",
+        createdAt: new Date().toISOString(),
+      });
+      const unique2 = uniqueProjectSlug(longSlug89);
+      assert.notEqual(unique2, unique1);
+      assert.ok(
+        unique2.length <= MAX_PROJECT_SLUG_LENGTH,
+        `suffixed uniqueProjectSlug still stays <=80 chars (got ${unique2.length})`,
+      );
+    } finally {
+      if (prevWindow === undefined) delete (globalThis as any).window;
+      else (globalThis as any).window = prevWindow;
+    }
+  }
 }
 
 async function main() {

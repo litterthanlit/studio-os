@@ -341,6 +341,9 @@ function cssToTailwindAndInline(
 
   if (inline.objectFit === "cover") take("objectFit", "object-cover");
   else if (inline.objectFit === "contain") take("objectFit", "object-contain");
+  else if (inline.objectFit === "fill") take("objectFit", "object-fill");
+  else if (inline.objectFit === "none") take("objectFit", "object-none");
+  else if (inline.objectFit === "scale-down") take("objectFit", "object-scale-down");
 
   if (typeof inline.maxWidth === "number") {
     emit("maxWidth", spacingClass("max-w", inline.maxWidth, responsivePrefix));
@@ -757,6 +760,16 @@ function withOverCoverTokens(tokens: string[], node: DesignNode, overCover: bool
   return next;
 }
 
+function isObjectFitToken(token: string): boolean {
+  const lastColon = token.lastIndexOf(":");
+  const bare = stripImportantModifier(lastColon === -1 ? token : token.slice(lastColon + 1));
+  return (
+    bare.startsWith("object-") ||
+    bare.startsWith("[object-fit:") ||
+    bare.startsWith("[object-position:")
+  );
+}
+
 function renderNode(
   node: DesignNode,
   depth: number,
@@ -769,7 +782,7 @@ function renderNode(
     return "";
   }
   const pad = indent(depth);
-  const { className, styleAttr } = styleFromNode(node.style);
+  const { className, styleAttr, inline: nodeInline } = styleFromNode(node.style);
   const rawTokens = [
     ...(className ? className.split(" ") : []),
     ...responsiveClassesForNode(node),
@@ -902,16 +915,26 @@ function renderNode(
       const alt = node.content?.alt || "";
       const href = safeLinkHref(node.content?.href);
       if (href) {
-        const hasDesktopDisplay = mergedTokens.some((t) =>
+        const imgFitTokens = mergedTokens.filter(isObjectFitToken);
+        const nonFitTokens = mergedTokens.filter((t) => !isObjectFitToken(t));
+        const hasDesktopDisplay = nonFitTokens.some((t) =>
           DISPLAY_UTILITY_SET.has(stripImportantModifier(t)),
         );
-        const anchorTokens = hasDesktopDisplay ? mergedTokens : ["block", ...mergedTokens];
-        const imgFitTokens = rawTokens.filter(
-          (t) => t.startsWith("object-") || t.includes(":object-"),
-        );
+        const anchorTokens = hasDesktopDisplay ? nonFitTokens : ["block", ...nonFitTokens];
+        const {
+          objectFit: inlineObjectFit,
+          objectPosition: inlineObjectPosition,
+          ...anchorInline
+        } = nodeInline;
+        const imgInline: CSSProperties = {
+          ...(inlineObjectFit !== undefined ? { objectFit: inlineObjectFit } : {}),
+          ...(inlineObjectPosition !== undefined ? { objectPosition: inlineObjectPosition } : {}),
+        };
+        const anchorStyleAttr = serializeJsxStyle(anchorInline);
+        const imgStyleAttr = serializeJsxStyle(imgInline);
         const imgClass = ["w-full", "h-full", ...imgFitTokens].join(" ");
-        const img = `<img src=${jsxAttrValue(src)} alt=${jsxAttrValue(alt)}${attrs(imgClass, "")} />`;
-        return `${pad}<a${idAttr} href=${jsxAttrValue(href)}${attrs(anchorTokens.join(" "), styleAttr)}>${img}</a>`;
+        const img = `<img src=${jsxAttrValue(src)} alt=${jsxAttrValue(alt)}${attrs(imgClass, imgStyleAttr)} />`;
+        return `${pad}<a${idAttr} href=${jsxAttrValue(href)}${attrs(anchorTokens.join(" "), anchorStyleAttr)}>${img}</a>`;
       }
       const img = `<img${idAttr} src=${jsxAttrValue(src)} alt=${jsxAttrValue(alt)}${attrs(mergedClass, styleAttr)} />`;
       return `${pad}${img}`;

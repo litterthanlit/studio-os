@@ -91,6 +91,7 @@ export const publishExport = mutation({
       publicId,
       html: args.html,
       isActive: true,
+      hasMeta: true,
       createdAt: time,
       updatedAt: time,
     });
@@ -149,42 +150,174 @@ export const unpublishExport = mutation({
 
 const DEFAULT_EXPORT_LIST_LIMIT = 20;
 const MAX_EXPORT_LIST_LIMIT = 50;
+// Bounded read cap for pre-migration legacy rows in publishedExports (no publishedExportMeta entry).
+// 8 rows * 768 KiB max HTML = 6 MiB worst case, safely under Convex's 16 MiB read limit.
+// Post-migration publishes set hasMeta: true so this index probe reads 0 rows.
+const LEGACY_EXPORT_READ_CAP = 8;
+
+type OwnerExportItem = {
+  publicId: string;
+  createdAt: number;
+  updatedAt: number;
+};
+
+type OwnerExportCursor = {
+  createdAt: number;
+  publicId: string;
+};
+
+function compareExportDesc(a: Pick<OwnerExportItem, "createdAt" | "publicId">, b: Pick<OwnerExportItem, "createdAt" | "publicId">): number {
+  if (a.createdAt !== b.createdAt) return b.createdAt - a.createdAt;
+  if (a.publicId === b.publicId) return 0;
+  return a.publicId < b.publicId ? 1 : -1;
+}
 
 export const listOwnerExports = query({
   args: {
     limit: v.optional(v.number()),
     beforeCreatedAt: v.optional(v.number()),
+    beforePublicId: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
     const user = await getCurrentUser(ctx);
     if (!user) {
-      return { items: [], hasMore: false, nextCursor: null as number | null };
+      return { items: [] as OwnerExportItem[], hasMore: false, nextCursor: null as OwnerExportCursor | null };
     }
     const limit = Math.max(
       1,
       Math.min(MAX_EXPORT_LIST_LIMIT, Math.floor(args.limit ?? DEFAULT_EXPORT_LIST_LIMIT))
     );
-    const rows = await ctx.db
-      .query("publishedExportMeta")
-      .withIndex("by_owner_active_created", (q) => {
-        const active = q.eq("ownerId", user._id).eq("isActive", true);
-        return args.beforeCreatedAt !== undefined
-          ? active.lt("createdAt", args.beforeCreatedAt)
-          : active;
-      })
-      .order("desc")
-      .take(limit + 1);
-    const hasMore = rows.length > limit;
-    const page = hasMore ? rows.slice(0, limit) : rows;
-    const items = page.map((row) => ({
-      publicId: row.publicId,
-      createdAt: row.createdAt,
-      updatedAt: row.updatedAt,
-    }));
+    const metaTake = limit + 1;
+    const legacyPageCap = Math.min(limit, LEGACY_EXPORT_READ_CAP - 1);
+    const legacyTake = legacyPageCap + 1;
+
+    // 1. Primary metadata index (lightweight rows, zero HTML bodies).
+    let metaRows: OwnerExportItem[];
+    if (args.beforeCreatedAt !== undefined && args.beforePublicId !== undefined) {
+      const sameTs = await ctx.db
+        .query("publishedExportMeta")
+        .withIndex("by_owner_active_created_id", (q) =>
+          q
+            .eq("ownerId", user._id)
+            .eq("isActive", true)
+            .eq("createdAt", args.beforeCreatedAt!)
+            .lt("publicId", args.beforePublicId!)
+        )
+        .order("desc")
+        .take(metaTake);
+      const remaining = metaTake - sameTs.length;
+      const older =
+        remaining > 0
+          ? await ctx.db
+              .query("publishedExportMeta")
+              .withIndex("by_owner_active_created_id", (q) =>
+                q
+                  .eq("ownerId", user._id)
+                  .eq("isActive", true)
+                  .lt("createdAt", args.beforeCreatedAt!)
+              )
+              .order("desc")
+              .take(remaining)
+          : [];
+      metaRows = [...sameTs, ...older].map((row) => ({
+        publicId: row.publicId,
+        createdAt: row.createdAt,
+        updatedAt: row.updatedAt,
+      }));
+    } else {
+      const rows = await ctx.db
+        .query("publishedExportMeta")
+        .withIndex("by_owner_active_created_id", (q) => {
+          const active = q.eq("ownerId", user._id).eq("isActive", true);
+          return args.beforeCreatedAt !== undefined
+            ? active.lt("createdAt", args.beforeCreatedAt)
+            : active;
+        })
+        .order("desc")
+        .take(metaTake);
+      metaRows = rows.map((row) => ({
+        publicId: row.publicId,
+        createdAt: row.createdAt,
+        updatedAt: row.updatedAt,
+      }));
+    }
+
+    // 2. Bounded legacy fallback for pre-migration active exports (hasMeta === undefined).
+    let legacyRows: OwnerExportItem[];
+    if (args.beforeCreatedAt !== undefined && args.beforePublicId !== undefined) {
+      const sameTs = await ctx.db
+        .query("publishedExports")
+        .withIndex("by_owner_active_meta_created_id", (q) =>
+          q
+            .eq("ownerId", user._id)
+            .eq("isActive", true)
+            .eq("hasMeta", undefined)
+            .eq("createdAt", args.beforeCreatedAt!)
+            .lt("publicId", args.beforePublicId!)
+        )
+        .order("desc")
+        .take(legacyTake);
+      const remaining = legacyTake - sameTs.length;
+      const older =
+        remaining > 0
+          ? await ctx.db
+              .query("publishedExports")
+              .withIndex("by_owner_active_meta_created_id", (q) =>
+                q
+                  .eq("ownerId", user._id)
+                  .eq("isActive", true)
+                  .eq("hasMeta", undefined)
+                  .lt("createdAt", args.beforeCreatedAt!)
+              )
+              .order("desc")
+              .take(remaining)
+          : [];
+      legacyRows = [...sameTs, ...older].map((row) => ({
+        publicId: row.publicId,
+        createdAt: row.createdAt,
+        updatedAt: row.updatedAt,
+      }));
+    } else {
+      const rows = await ctx.db
+        .query("publishedExports")
+        .withIndex("by_owner_active_meta_created_id", (q) => {
+          const active = q.eq("ownerId", user._id).eq("isActive", true).eq("hasMeta", undefined);
+          return args.beforeCreatedAt !== undefined
+            ? active.lt("createdAt", args.beforeCreatedAt)
+            : active;
+        })
+        .order("desc")
+        .take(legacyTake);
+      legacyRows = rows.map((row) => ({
+        publicId: row.publicId,
+        createdAt: row.createdAt,
+        updatedAt: row.updatedAt,
+      }));
+    }
+
+    legacyRows.sort(compareExportDesc);
+    const legacyHasMore = legacyRows.length > legacyPageCap;
+    const legacyBoundary = legacyHasMore ? legacyRows[legacyPageCap]! : null;
+
+    // Merge and deduplicate by publicId in deterministic (createdAt desc, publicId desc) order.
+    const byPublicId = new Map<string, OwnerExportItem>();
+    for (const row of metaRows) byPublicId.set(row.publicId, row);
+    for (const row of legacyRows) {
+      if (!byPublicId.has(row.publicId)) byPublicId.set(row.publicId, row);
+    }
+    let merged = [...byPublicId.values()].sort(compareExportDesc);
+    if (legacyBoundary) {
+      // Never advance past the unread legacy lookahead boundary so older legacy rows are never skipped.
+      merged = merged.filter((row) => compareExportDesc(row, legacyBoundary) < 0);
+    }
+
+    const hasMore = merged.length > limit || legacyHasMore;
+    const page = merged.length > limit ? merged.slice(0, limit) : merged;
+    const last = page[page.length - 1];
     return {
-      items,
+      items: page,
       hasMore,
-      nextCursor: hasMore && page.length > 0 ? page[page.length - 1]!.createdAt : null,
+      nextCursor: hasMore && last ? { createdAt: last.createdAt, publicId: last.publicId } : null,
     };
   },
 });

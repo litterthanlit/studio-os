@@ -444,11 +444,14 @@ export default defineSchema({
     publicId: v.string(),
     html: v.string(),
     isActive: v.boolean(),
+    /** True on rows created alongside a publishedExportMeta entry; absent on pre-migration rows. */
+    hasMeta: v.optional(v.boolean()),
     createdAt: timestamp,
     updatedAt: timestamp,
   })
     .index("by_public_id", ["publicId"])
     .index("by_owner", ["ownerId", "createdAt"])
+    .index("by_owner_active_meta_created_id", ["ownerId", "isActive", "hasMeta", "createdAt", "publicId"])
     .index("by_active", ["isActive"]),
 
   // Lightweight metadata index for publishedExports so listOwnerExports and hourly
@@ -462,7 +465,7 @@ export default defineSchema({
   })
     .index("by_public_id", ["publicId"])
     .index("by_owner", ["ownerId", "createdAt"])
-    .index("by_owner_active_created", ["ownerId", "isActive", "createdAt"]),
+    .index("by_owner_active_created_id", ["ownerId", "isActive", "createdAt", "publicId"]),
 
   shareLinks: defineTable({
     ownerId: v.id("users"),

@@ -76,7 +76,7 @@ import {
 import { createEmptyCanvas, type ArtboardItem } from "../lib/canvas/unified-canvas-state";
 import { runVisualLoopV3 } from "../lib/canvas/visual-loop-v3";
 import { checkpointsFromRun } from "../lib/engine/pipeline";
-import { createMemoryRunStore, runStoreFor } from "../lib/engine/run-store";
+import { createMemoryRunStore, runStoreFor, type RunRecord } from "../lib/engine/run-store";
 import { analyzeReferences } from "../lib/engine/steps/analyzeReferences";
 import { buildBrief } from "../lib/engine/steps/buildBrief";
 import { compileTaste } from "../lib/engine/steps/compileTaste";
@@ -2432,7 +2432,167 @@ async function testA2FixupEndToEndReviewFindings() {
     `off-palette light text maps to light palette entry, got ${repairedCard.style.foreground}`,
   );
 
-  console.log("[proof] 6. A2-Fixup: e2e brief directives + legacy perceptions, JSON verify checkpoint, 270s deadline + 202 running, multi-role taste, mobile sentinels, atomic timeouts, screenIds, default-token healing, dark-mode repair & density/status rules verified");
+  // ── 6g. [P1] Inline data: references never duplicate across generationRuns.input & resolveAssets checkpoint ──
+  {
+    const inlinePayload = `data:image/png;base64,${"A".repeat(642 * 1024)}`;
+    const canvasWithBigRef = createEmptyCanvas();
+    canvasWithBigRef.items.push({
+      id: "ref-big-inline",
+      kind: "reference",
+      x: 0,
+      y: 0,
+      width: 400,
+      height: 300,
+      zIndex: 1,
+      locked: false,
+      imageUrl: inlinePayload,
+      weight: "primary",
+    } as any);
+
+    const runMap = new Map<string, RunRecord>();
+    const memStore = createMemoryRunStore(runMap);
+    const seenUrlsInGenerate: string[][] = [];
+    const inlineOutcome = await executeAgentGenerateScreenSet(
+      {
+        auth: {},
+        projectId: "proj_inline_ref" as any,
+        prompt: "Minimal billing dashboard",
+      },
+      {
+        runStore: memStore,
+        loadCanvas: async () => ({ state: canvasWithBigRef, revision: 1 }),
+        saveCanvas: (async (_auth: any, payload: any) => ({
+          revision: (payload.expectedRevision ?? 1) + 1,
+          unchanged: false,
+        })) as any,
+        loadDesignState: async () => null,
+        generateScreen: (async () => {
+          throw new Error("unexpected screen call");
+        }) as any,
+        generateScreenSet: async (setInput) => {
+          seenUrlsInGenerate.push(setInput.referenceUrls ?? []);
+          const plan = [
+            { id: "dash", name: "Dashboard", screenRole: "dashboard", purpose: "KPIs", keyElements: ["cards"] },
+          ];
+          return {
+            ok: true,
+            siteName: "InlineRefApp",
+            effectiveArchetype: "app-dashboard",
+            plan,
+            screens: [
+              {
+                id: "dash",
+                name: "Dashboard",
+                screenRole: "dashboard",
+                screenPurpose: "KPIs",
+                pageTree: makeValidPageTree("dash", "#2563EB"),
+                tasteGate: null,
+              },
+            ],
+            pendingScreenIds: [],
+          } as any;
+        },
+        engine: {
+          perceiveReference: async (ref) => ({
+            assetId: ref.id,
+            composition: null,
+            qualities: [],
+            measured: { grid: null, type: null },
+            mode: "light",
+            confidence: 0.7,
+          }),
+          analyzeImages: async () => ({ ok: false, status: 500, error: "skip" }),
+          extractTaste: async () => ({ ok: false, status: 500, error: "skip" }),
+        },
+      },
+    );
+    assert.equal(
+      inlineOutcome.status,
+      200,
+      `screen-set with 642 KB inline reference succeeds: ${JSON.stringify(inlineOutcome.body)}`,
+    );
+    assert.equal(seenUrlsInGenerate[0]?.[0], inlinePayload, "in-memory pipeline passes full inline data: URL to generator");
+    assert.equal(runMap.size, 1);
+    const storedRun = [...runMap.values()][0]!;
+    const serializedBytes = Buffer.byteLength(JSON.stringify(storedRun), "utf8");
+    assert.ok(
+      serializedBytes < 256 * 1024,
+      `in-process agent screen-set run record with 642 KB inline reference must stay tiny (<256 KiB), got ${serializedBytes} bytes`,
+    );
+
+    // Also verify remote-continued run (which stores input once) strips data: URLs from resolveAssets checkpoint
+    // and stays well under Convex's 1 MiB document limit, while checkpointsFromRun re-hydrates the full data: URL.
+    const remoteRuns = new Map<string, RunRecord>();
+    const remoteStore = createMemoryRunStore(remoteRuns);
+    let remoteToken: string | null = null;
+    const remoteOutcome = await executeAgentGenerateScreenSet(
+      {
+        auth: {},
+        projectId: "proj_inline_remote" as any,
+        prompt: "Minimal billing dashboard",
+        continueRun: () => async (tok) => {
+          remoteToken = tok;
+        },
+      },
+      {
+        runStore: remoteStore,
+        loadCanvas: async () => ({ state: canvasWithBigRef, revision: 1 }),
+        saveCanvas: (async (_auth: any, payload: any) => ({
+          revision: (payload.expectedRevision ?? 1) + 1,
+          unchanged: false,
+        })) as any,
+        loadDesignState: async () => null,
+        generateScreen: (async () => {
+          throw new Error("unexpected screen call");
+        }) as any,
+        generateScreenSet: async () => ({
+          ok: true,
+          siteName: "InlineRemoteApp",
+          effectiveArchetype: "app-dashboard",
+          plan: [{ id: "dash", name: "Dashboard", screenRole: "dashboard", purpose: "KPIs", keyElements: ["cards"] }],
+          screens: [
+            {
+              id: "dash",
+              name: "Dashboard",
+              screenRole: "dashboard",
+              screenPurpose: "KPIs",
+              pageTree: makeValidPageTree("dash", "#2563EB"),
+              tasteGate: null,
+            },
+          ],
+          pendingScreenIds: [],
+        }) as any,
+        engine: {
+          perceiveReference: async (ref) => ({
+            assetId: ref.id,
+            composition: null,
+            qualities: [],
+            measured: { grid: null, type: null },
+            mode: "light",
+            confidence: 0.7,
+          }),
+          analyzeImages: async () => ({ ok: false, status: 500, error: "skip" }),
+          extractTaste: async () => ({ ok: false, status: 500, error: "skip" }),
+        },
+      },
+    );
+    void remoteToken;
+    assert.equal(remoteOutcome.status, 200);
+    const remoteStored = [...remoteRuns.values()][0]!;
+    const remoteBytes = Buffer.byteLength(JSON.stringify(remoteStored), "utf8");
+    assert.ok(
+      remoteBytes < 900 * 1024,
+      `remote-continued run with 642 KB inline reference must stay under 1 MiB (stored once, not doubled), got ${remoteBytes} bytes`,
+    );
+    const rehydrated = checkpointsFromRun(remoteStored, remoteStored.input as any);
+    assert.equal(
+      rehydrated.resolveAssets?.assets[0]?.url,
+      inlinePayload,
+      "checkpointsFromRun re-hydrates stripped inline data: URL from run.input.references on resume",
+    );
+  }
+
+  console.log("[proof] 6. A2-Fixup: e2e brief directives + legacy perceptions, JSON verify checkpoint, 270s deadline + 202 running, multi-role taste, mobile sentinels, atomic timeouts, screenIds, default-token healing, dark-mode repair, inline ref size cap & density/status rules verified");
 }
 
 async function main() {

@@ -157,9 +157,22 @@ export const getBySlug = query({
   args: { slug: v.string() },
   handler: async (ctx, args) => {
     const user = await requireUser(ctx);
-    return await ctx.db
+    const exact = await ctx.db
       .query("projects")
       .withIndex("by_owner_slug", (q: any) => q.eq("ownerId", user._id).eq("slug", args.slug))
+      .filter((q) => q.neq(q.field("status"), "deleted"))
+      .first();
+    if (exact) return exact;
+    let normalized: string;
+    try {
+      normalized = normalizeSlug(args.slug);
+    } catch {
+      return null;
+    }
+    if (normalized === args.slug) return null;
+    return await ctx.db
+      .query("projects")
+      .withIndex("by_owner_slug", (q: any) => q.eq("ownerId", user._id).eq("slug", normalized))
       .filter((q) => q.neq(q.field("status"), "deleted"))
       .first();
   },

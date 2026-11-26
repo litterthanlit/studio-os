@@ -2014,6 +2014,50 @@ async function main() {
     checks.push("5d. Safe scrim RGB fallback (zero raw CSS passthrough) and Remove image fill clearing scrimColor/scrimOpacity verified");
   }
 
+  // 5e. Linked image mobile objectFit (desktop contain + mobile fill) applies to <img>, NOT <a>
+  {
+    const linkedImgTree: DesignNode = {
+      id: "linked-img-root",
+      type: "frame",
+      name: "Root",
+      style: { display: "flex", flexDirection: "column", width: 1440 },
+      children: [
+        {
+          id: "linked-hero-img",
+          type: "image",
+          name: "Hero Linked Image",
+          style: { width: 320, height: 240, objectFit: "contain" },
+          responsiveOverrides: {
+            mobile: { objectFit: "fill" },
+          },
+          content: {
+            src: "https://images.example.com/hero.jpg",
+            alt: "Linked hero",
+            href: "https://example.com/story",
+          },
+        },
+      ],
+    };
+    const tsx = designNodeToTSX(linkedImgTree, { componentName: "LinkedImgFit" });
+    const anchorMatch = tsx.match(/<a\b[^>]*>/);
+    const imgMatch = tsx.match(/<img\b[^>]*\/>/);
+    assert.ok(anchorMatch, "linked image exports an <a> wrapper");
+    assert.ok(imgMatch, "linked image exports an <img> child");
+    assert.ok(
+      !anchorMatch[0].includes("object-") && !anchorMatch[0].includes("object-fit"),
+      `<a> must not carry objectFit classes, got: ${anchorMatch[0]}`,
+    );
+    assert.ok(
+      imgMatch[0].includes("object-contain"),
+      `<img> must carry desktop object-contain, got: ${imgMatch[0]}`,
+    );
+    assert.ok(
+      imgMatch[0].includes("[@media(max-width:767px)]:object-fill"),
+      `<img> must carry mobile object-fill rule, got: ${imgMatch[0]}`,
+    );
+    checks.push("5e. Linked image desktop contain + mobile fill applies to <img> (never <a>) in TSX export");
+  }
+
   await convexClient.close();
   for (const c of checks) {
     console.log(`  ok ${c}`);

@@ -569,7 +569,7 @@ export function buildCanvasSummary(state: UnifiedCanvasState) {
     .map((reference) => ({
       id: reference.id,
       title: reference.title ?? null,
-      imageUrl: reference.imageUrl,
+      imageUrl: reference.imageUrl.startsWith("data:") ? "[inline-image]" : reference.imageUrl,
       weight: reference.weight ?? "default",
       ...(reference.annotation?.trim() ? { annotation: reference.annotation.trim() } : {}),
       ...(reference.roles && reference.roles.length > 0 ? { roles: reference.roles } : {}),

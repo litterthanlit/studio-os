@@ -62,7 +62,10 @@ export function ExportTab({
   const [unpublishedIds, setUnpublishedIds] = React.useState<Set<string>>(() => new Set());
   const [copiedPublicId, setCopiedPublicId] = React.useState<string | null>(null);
   const [olderPublishedIds, setOlderPublishedIds] = React.useState<string[]>([]);
-  const [olderCursor, setOlderCursor] = React.useState<number | null>(null);
+  const [olderCursor, setOlderCursor] = React.useState<{
+    createdAt: number;
+    publicId: string;
+  } | null>(null);
   const publishExport = useMutation(api.publicContent.publishExport);
   const unpublishExport = useMutation(api.publicContent.unpublishExport);
   const remoteActiveExports = useQuery(api.publicContent.listOwnerExports, {
@@ -70,7 +73,13 @@ export function ExportTab({
   });
   const olderExportsPage = useQuery(
     api.publicContent.listOwnerExports,
-    olderCursor !== null ? { limit: 50, beforeCreatedAt: olderCursor } : "skip",
+    olderCursor !== null
+      ? {
+          limit: 50,
+          beforeCreatedAt: olderCursor.createdAt,
+          beforePublicId: olderCursor.publicId,
+        }
+      : "skip",
   );
 
   React.useEffect(() => {

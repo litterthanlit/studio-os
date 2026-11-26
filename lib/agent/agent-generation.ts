@@ -193,7 +193,13 @@ async function runAgentPipeline(
   const runId = await store.create({
     projectId: input.projectId,
     kind: mode,
-    input: mode === "screen-set" ? (engineInput as unknown as Record<string, unknown>) : {},
+    // Only persist full EngineInput when a remote continuation handler may resume
+    // this run in a fresh invocation via POST /api/engine/runs/:id. In-process agent
+    // runs pass engineInput directly to executePipeline and never read run.input back.
+    input:
+      mode === "screen-set" && input.continueRun
+        ? (engineInput as unknown as Record<string, unknown>)
+        : {},
     inputHash: engineInputHash(engineInput),
     stepKeys: [...ENGINE_STEPS],
   });

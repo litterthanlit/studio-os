@@ -14,7 +14,7 @@ export function UnifiedCanvasPage({
   initialFocusNodeId?: string | null;
 }) {
   return (
-    <CanvasProvider projectId={projectId}>
+    <CanvasProvider key={projectId} projectId={projectId}>
       <PreferenceLearning projectId={projectId} />
       <div className="relative flex h-full w-full min-w-0 flex-col overflow-hidden">
         <UnifiedCanvasView

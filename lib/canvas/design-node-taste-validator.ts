@@ -339,17 +339,49 @@ export function validateDesignNodeTaste(args: {
 
 export function repairDesignNodeTaste(tree: DesignNode, result: DesignTasteValidationResult, palette: string[]): DesignNode {
   const next = structuredClone(tree);
+  const shouldReplaceColors = result.violations.some((v) => v.repair === "replace-with-nearest-palette");
   const shouldReduceChrome = result.violations.some((v) => v.repair === "reduce-chrome");
   const shouldConvertButtons = result.violations.some((v) => v.repair === "convert-secondary-buttons-to-links");
   const shouldAdjustSpacing = result.violations.some((v) => v.repair === "adjust-spacing");
+  const normalizedPaletteSet = new Set(
+    palette.map((c) => normalizeColor(expandHex(c))).filter(Boolean),
+  );
+  const needsPaletteRepair = (color: string, role: ColorObservation): boolean =>
+    !normalizedPaletteSet.has(normalizeColor(expandHex(color))) &&
+    !isAllowedPaletteException(role);
   const statusNodeIds = collectStatusNodeIds(next);
   walkDesignTree(next, (node) => {
-    if (palette.length > 0 && !statusNodeIds.has(node.id)) {
-      if (node.style.background) node.style.background = nearestPaletteColor(node.style.background, palette, node.type === "button" ? "accent" : "background");
-      if (node.style.foreground) node.style.foreground = nearestPaletteColor(node.style.foreground, palette, "text");
-      if (node.style.borderColor) node.style.borderColor = nearestPaletteColor(node.style.borderColor, palette, "border");
-      if (node.style.accent) node.style.accent = nearestPaletteColor(node.style.accent, palette, "accent");
-      if (node.style.muted) node.style.muted = nearestPaletteColor(node.style.muted, palette, "surface");
+    if (shouldReplaceColors && palette.length > 0 && !statusNodeIds.has(node.id)) {
+      if (
+        node.style.background &&
+        needsPaletteRepair(node.style.background, { color: node.style.background, ...styleColorRole(node.type, "background") })
+      ) {
+        node.style.background = nearestPaletteColor(node.style.background, palette, node.type === "button" ? "accent" : "background");
+      }
+      if (
+        node.style.foreground &&
+        needsPaletteRepair(node.style.foreground, { color: node.style.foreground, ...styleColorRole(node.type, "foreground") })
+      ) {
+        node.style.foreground = nearestPaletteColor(node.style.foreground, palette, "text");
+      }
+      if (
+        node.style.borderColor &&
+        needsPaletteRepair(node.style.borderColor, { color: node.style.borderColor, ...styleColorRole(node.type, "borderColor") })
+      ) {
+        node.style.borderColor = nearestPaletteColor(node.style.borderColor, palette, "border");
+      }
+      if (
+        node.style.accent &&
+        needsPaletteRepair(node.style.accent, { color: node.style.accent, ...styleColorRole(node.type, "accent") })
+      ) {
+        node.style.accent = nearestPaletteColor(node.style.accent, palette, "accent");
+      }
+      if (
+        node.style.muted &&
+        needsPaletteRepair(node.style.muted, { color: node.style.muted, ...styleColorRole(node.type, "muted") })
+      ) {
+        node.style.muted = nearestPaletteColor(node.style.muted, palette, "surface");
+      }
     }
     if (shouldReduceChrome) {
       delete node.style.shadow;
@@ -492,7 +524,21 @@ function nearestPaletteColor(color: string, palette: string[], role: ColorRole =
   if (!/^#/.test(color)) return color;
   const source = parseHexColor(color);
   if (!source) return color;
-  const candidates = paletteCandidatesForRole(palette, role);
+  const expanded = palette.map(expandHex).filter((candidate) => Boolean(parseHexColor(candidate)));
+  const candidates =
+    role === "accent"
+      ? paletteCandidatesForRole(palette, role)
+      : (() => {
+          const sourceLum = relativeLuminance(source);
+          if (sourceLum < 0.25) {
+            const dark = expanded.filter((c) => relativeLuminance(parseHexColor(c)!) < 0.35);
+            if (dark.length > 0) return dark;
+          } else if (sourceLum > 0.65) {
+            const light = expanded.filter((c) => relativeLuminance(parseHexColor(c)!) > 0.5);
+            if (light.length > 0) return light;
+          }
+          return expanded.length > 0 ? expanded : palette;
+        })();
   let best = candidates[0] ?? palette[0] ?? color;
   let bestDistance = Number.POSITIVE_INFINITY;
   for (const candidate of candidates.length > 0 ? candidates : palette) {

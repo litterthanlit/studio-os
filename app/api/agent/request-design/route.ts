@@ -51,14 +51,22 @@ export async function POST(req: NextRequest) {
   if (!guarded.ok) return guarded.response;
 
   const body = guarded.body;
+  const design = await resolveDesignStateForOptionalProject(
+    req,
+    body.projectId,
+    {
+      tasteProfile: body.tasteProfile,
+      designTokens: body.tokens,
+    },
+    auth,
+  );
+  if (!design.ok) {
+    return NextResponse.json({ error: design.error }, { status: design.status });
+  }
+
   if (!body.prompt?.trim()) {
     return NextResponse.json({ error: "prompt is required" }, { status: 400 });
   }
-
-  const design = await resolveDesignStateForOptionalProject(req, body.projectId, {
-    tasteProfile: body.tasteProfile,
-    designTokens: body.tokens,
-  });
   if (!design.designTokens) {
     return NextResponse.json(
       { error: "tokens are required (or pass a projectId with stored design tokens)" },

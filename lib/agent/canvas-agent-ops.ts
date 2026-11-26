@@ -1,6 +1,8 @@
 import type { DesignNode, DesignNodeContent, DesignNodeStyle } from "@/lib/canvas/design-node";
 import { findDesignNodeById } from "@/lib/canvas/design-node";
-import { isDesignNodeTree } from "@/lib/canvas/compose";
+import { overridePatch } from "@/lib/canvas/breakpoint-override";
+import { BREAKPOINT_WIDTHS, isDesignNodeTree } from "@/lib/canvas/compose";
+import { exceedsMaxTreeDepth } from "@/lib/canvas/tree-depth";
 import {
   sanitizeTreeStyles,
   sanitizeUserStyle,
@@ -31,6 +33,23 @@ import { stripCanvasForPersistence } from "@/lib/canvas/canvas-convex-sync";
  * serializer is shared with the editor. Interactive UI edits use the reducer
  * and join the same persist path at `prepareCanvasDocumentSave`.
  */
+
+export type AgentPaddingPatch =
+  | {
+      top?: number | null;
+      right?: number | null;
+      bottom?: number | null;
+      left?: number | null;
+    }
+  | number
+  | string
+  | null;
+
+export type AgentStylePatch = {
+  [K in keyof DesignNodeStyle]?: K extends "padding"
+    ? AgentPaddingPatch
+    : DesignNodeStyle[K] | null;
+} & Record<string, unknown>;
 
 export type CanvasAgentOperation =
   | {
@@ -76,9 +95,31 @@ export type CanvasAgentOperation =
       type: "patch_node";
       itemId: string;
       nodeId: string;
-      style?: Partial<DesignNodeStyle>;
+      breakpoint?: Breakpoint;
+      style?: AgentStylePatch;
+      unsetStyleKeys?: string[];
       content?: Partial<DesignNodeContent>;
       name?: string;
+      hidden?: { desktop?: boolean; mobile?: boolean } | null;
+    }
+  | {
+      type: "insert_node";
+      itemId: string;
+      parentId: string;
+      index?: number;
+      node: unknown;
+    }
+  | {
+      type: "delete_node";
+      itemId: string;
+      nodeId: string;
+    }
+  | {
+      type: "move_node";
+      itemId: string;
+      nodeId: string;
+      newParentId: string;
+      index?: number;
     }
   | {
       type: "move_item";
@@ -106,11 +147,6 @@ function uid(prefix: string): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
-const BREAKPOINT_WIDTHS: Record<Breakpoint, number> = {
-  desktop: 1440,
-  mobile: 375,
-};
-
 function itemName(item: CanvasItem): string | null {
   if (item.kind === "artboard" || item.kind === "frame" || item.kind === "text" || item.kind === "code") {
     return item.name;
@@ -133,23 +169,384 @@ function updateDesignNodeInTree(
   };
 }
 
+function removeDesignNodeFromTree(
+  node: DesignNode,
+  targetId: string,
+): { tree: DesignNode; removed: DesignNode | null } {
+  if (!node.children?.length) return { tree: node, removed: null };
+  const directIdx = node.children.findIndex((child) => child.id === targetId);
+  if (directIdx !== -1) {
+    const removed = node.children[directIdx]!;
+    const nextChildren = [
+      ...node.children.slice(0, directIdx),
+      ...node.children.slice(directIdx + 1),
+    ];
+    return {
+      tree: { ...node, children: nextChildren },
+      removed,
+    };
+  }
+  let removedNode: DesignNode | null = null;
+  const nextChildren = node.children.map((child) => {
+    if (removedNode) return child;
+    const sub = removeDesignNodeFromTree(child, targetId);
+    if (sub.removed) {
+      removedNode = sub.removed;
+      return sub.tree;
+    }
+    return child;
+  });
+  return removedNode
+    ? { tree: { ...node, children: nextChildren }, removed: removedNode }
+    : { tree: node, removed: null };
+}
+
+function collectDesignNodeIds(node: DesignNode, into = new Set<string>()): Set<string> {
+  into.add(node.id);
+  for (const child of node.children ?? []) {
+    collectDesignNodeIds(child, into);
+  }
+  return into;
+}
+
+function deduplicateInsertedIds(
+  node: DesignNode,
+  existingIds: Set<string>,
+  warnings: string[],
+): DesignNode {
+  let id = node.id;
+  if (existingIds.has(id)) {
+    const oldId = id;
+    do {
+      id = uid(node.type);
+    } while (existingIds.has(id));
+    warnings.push(`Renamed colliding node id "${oldId}" to "${id}"`);
+  }
+  existingIds.add(id);
+  const children = node.children?.map((child) =>
+    deduplicateInsertedIds(child, existingIds, warnings),
+  );
+  return {
+    ...node,
+    id,
+    ...(children ? { children } : {}),
+  };
+}
+
+const PADDING_SIDES = ["top", "right", "bottom", "left"] as const;
+
+function applyAgentStylePatchToNode(
+  current: DesignNode,
+  rawStyle: Record<string, unknown> | undefined,
+  unsetStyleKeys: string[] | undefined,
+  breakpoint: Breakpoint,
+): DesignNode {
+  const hasPaddingKey =
+    rawStyle !== undefined && Object.prototype.hasOwnProperty.call(rawStyle, "padding");
+  const rawPadding = hasPaddingKey ? rawStyle.padding : undefined;
+
+  const nonNullEntries: Record<string, unknown> = {};
+  const nullKeys: string[] = [];
+  if (rawStyle) {
+    for (const [key, value] of Object.entries(rawStyle)) {
+      if (key === "padding") continue;
+      if (value === null) {
+        nullKeys.push(key);
+      } else if (value !== undefined) {
+        nonNullEntries[key] = value;
+      }
+    }
+  }
+  const sanitizedNonNull = sanitizeUserStyle(
+    nonNullEntries as Partial<DesignNodeStyle>,
+  ) as Record<string, unknown>;
+
+  if (breakpoint === "desktop") {
+    const nextStyle: Record<string, unknown> = {
+      ...(current.style ?? {}),
+      ...sanitizedNonNull,
+    };
+    for (const key of nullKeys) {
+      delete nextStyle[key];
+    }
+    for (const key of unsetStyleKeys ?? []) {
+      if (typeof key === "string") delete nextStyle[key];
+    }
+    if (hasPaddingKey && !(unsetStyleKeys ?? []).includes("padding")) {
+      if (rawPadding === null) {
+        delete nextStyle.padding;
+      } else if (typeof rawPadding === "number" || typeof rawPadding === "string") {
+        nextStyle.padding = rawPadding;
+      } else if (rawPadding && typeof rawPadding === "object" && !Array.isArray(rawPadding)) {
+        const padRecord = rawPadding as Record<string, unknown>;
+        const existingDesktopPad = current.style?.padding as unknown;
+        const mergedPad: Record<string, unknown> =
+          typeof existingDesktopPad === "number"
+            ? { top: existingDesktopPad, right: existingDesktopPad, bottom: existingDesktopPad, left: existingDesktopPad }
+            : existingDesktopPad && typeof existingDesktopPad === "object" && !Array.isArray(existingDesktopPad)
+              ? { ...(existingDesktopPad as Record<string, unknown>) }
+              : {};
+        for (const side of PADDING_SIDES) {
+          if (Object.prototype.hasOwnProperty.call(padRecord, side)) {
+            if (padRecord[side] === null || padRecord[side] === undefined) {
+              delete mergedPad[side];
+            } else {
+              mergedPad[side] = padRecord[side];
+            }
+          }
+        }
+        if (Object.keys(mergedPad).length > 0) {
+          nextStyle.padding = mergedPad;
+        } else {
+          delete nextStyle.padding;
+        }
+      }
+    }
+    return {
+      ...current,
+      style: nextStyle as DesignNodeStyle,
+    };
+  }
+
+  // Mobile breakpoint: merge into responsiveOverrides.mobile using overridePatch for null clears
+  const existingMobile: Record<string, unknown> = {
+    ...(current.responsiveOverrides?.mobile ?? {}),
+  };
+  const patchForOverride: Record<string, unknown> = { ...sanitizedNonNull };
+  for (const key of nullKeys) {
+    patchForOverride[key] = undefined;
+  }
+  const { set, drop } = overridePatch(
+    patchForOverride as Partial<DesignNodeStyle>,
+    current.style,
+  );
+  Object.assign(existingMobile, set);
+  for (const key of drop) {
+    delete existingMobile[key];
+  }
+
+  // Clear an inherited desktop gradient on mobile using the empty-stops sentinel
+  // supported by designStyleToCSS, HTML export, and TSX export (`background-image: none`).
+  if (nullKeys.includes("gradient")) {
+    const desktopHasGradient =
+      Boolean(current.style?.gradient) &&
+      Array.isArray(current.style?.gradient?.stops) &&
+      current.style.gradient.stops.length >= 2;
+    if (desktopHasGradient) {
+      existingMobile.gradient = { type: "linear", stops: [] };
+    } else {
+      delete existingMobile.gradient;
+    }
+  }
+
+  if (hasPaddingKey) {
+    const toPadObject = (val: unknown): Record<string, unknown> => {
+      if (typeof val === "number" && Number.isFinite(val)) {
+        return { top: val, right: val, bottom: val, left: val };
+      }
+      if (val && typeof val === "object" && !Array.isArray(val)) {
+        return { ...(val as Record<string, unknown>) };
+      }
+      return {};
+    };
+    const desktopPadObj = toPadObject(current.style?.padding);
+    if (rawPadding === null) {
+      if (Object.keys(desktopPadObj).length > 0 || typeof current.style?.padding === "string") {
+        existingMobile.padding = { top: 0, right: 0, bottom: 0, left: 0 };
+      } else {
+        delete existingMobile.padding;
+      }
+    } else if (typeof rawPadding === "number" || typeof rawPadding === "string") {
+      existingMobile.padding = rawPadding;
+    } else if (rawPadding && typeof rawPadding === "object" && !Array.isArray(rawPadding)) {
+      const padRecord = rawPadding as Record<string, unknown>;
+      const mergedPad =
+        existingMobile.padding !== undefined
+          ? toPadObject(existingMobile.padding)
+          : { ...desktopPadObj };
+      for (const side of PADDING_SIDES) {
+        if (Object.prototype.hasOwnProperty.call(padRecord, side)) {
+          if (padRecord[side] === null || padRecord[side] === undefined) {
+            if (desktopPadObj[side] !== undefined) mergedPad[side] = 0;
+            else delete mergedPad[side];
+          } else {
+            mergedPad[side] = padRecord[side];
+          }
+        }
+      }
+      if (Object.keys(mergedPad).length > 0) {
+        existingMobile.padding = mergedPad;
+      } else {
+        delete existingMobile.padding;
+      }
+    }
+  }
+
+  for (const key of unsetStyleKeys ?? []) {
+    if (typeof key === "string") {
+      delete existingMobile[key];
+    }
+  }
+
+  const nextOverrides: Partial<Record<Breakpoint, Partial<DesignNodeStyle>>> = {
+    ...(current.responsiveOverrides ?? {}),
+  };
+  if (Object.keys(existingMobile).length > 0) {
+    nextOverrides.mobile = existingMobile as Partial<DesignNodeStyle>;
+  } else {
+    delete nextOverrides.mobile;
+  }
+
+  if (Object.keys(nextOverrides).length > 0) {
+    return { ...current, responsiveOverrides: nextOverrides };
+  }
+  const { responsiveOverrides: _dropped, ...rest } = current;
+  void _dropped;
+  return rest;
+}
+
+function applyAgentHiddenPatch(
+  current: DesignNode,
+  hiddenPatch: { desktop?: boolean; mobile?: boolean } | null | undefined,
+): DesignNode {
+  if (hiddenPatch === undefined) return current;
+  if (hiddenPatch === null) {
+    const { hidden: _h, ...rest } = current;
+    void _h;
+    return rest;
+  }
+  const nextHidden: { desktop?: boolean; mobile?: boolean } = {
+    ...(current.hidden ?? {}),
+  };
+  for (const bp of ["desktop", "mobile"] as const) {
+    if (typeof hiddenPatch[bp] === "boolean") {
+      if (hiddenPatch[bp]) nextHidden[bp] = true;
+      else delete nextHidden[bp];
+    }
+  }
+  if (Object.keys(nextHidden).length > 0) {
+    return { ...current, hidden: nextHidden };
+  }
+  const { hidden: _h, ...rest } = current;
+  void _h;
+  return rest;
+}
+
 function validateItemTree(
   item: CanvasItem,
   tree: DesignNode,
 ): { ok: true; tree: DesignNode; warnings: string[] } | { ok: false; reason: string } {
   if (item.kind === "artboard") {
-    return validateAndNormalizeDesignTree(tree);
+    const res = validateAndNormalizeDesignTree(tree);
+    return res.ok ? { ok: true, tree: sanitizeTreeStyles(res.tree), warnings: res.warnings } : res;
   }
   if (item.kind === "frame") {
-    return validateAndNormalizeDesignSectionTree(tree, { unwrapSingleChild: false });
+    const res = validateAndNormalizeDesignSectionTree(tree, { unwrapSingleChild: false });
+    return res.ok ? { ok: true, tree: sanitizeTreeStyles(res.tree), warnings: res.warnings } : res;
   }
   if (item.kind === "text") {
     if (tree.type !== "text") {
       return { ok: false, reason: "text item must remain type text" };
     }
-    return { ok: true, tree, warnings: [] };
+    const rootWrapId =
+      tree.id === "__text_item_root__" ? "__text_item_root_alt__" : "__text_item_root__";
+    const sectionWrapId =
+      tree.id === "__text_item_section__" ? "__text_item_section_alt__" : "__text_item_section__";
+    const wrapper = {
+      id: rootWrapId,
+      type: "frame",
+      name: "TextItemRoot",
+      style: { display: "flex", flexDirection: "column" },
+      children: [
+        {
+          id: sectionWrapId,
+          type: "frame",
+          name: "TextItemSection",
+          style: { display: "flex", flexDirection: "column" },
+          children: [tree],
+        },
+      ],
+    };
+    const res = validateAndNormalizeDesignTree(wrapper);
+    if (!res.ok) return res;
+    const normalizedText = res.tree.children?.[0]?.children?.[0];
+    if (!normalizedText || normalizedText.type !== "text") {
+      return { ok: false, reason: res.warnings[0] ?? "text item failed validation" };
+    }
+    const prefixPattern = new RegExp(
+      `${rootWrapId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\.children\\[0\\]\\.children\\[0\\]`,
+      "g",
+    );
+    const warnings = res.warnings.map((w) => w.replace(prefixPattern, tree.id));
+    return { ok: true, tree: sanitizeTreeStyles(normalizedText), warnings };
   }
   return { ok: false, reason: `item kind ${item.kind} has no DesignNode tree` };
+}
+
+export function resolveInsertedNodeIds(
+  writeResult: { applied: string[]; insertedNodeIds?: string[] },
+  operations?: CanvasAgentOperation[],
+): string[] {
+  if (Array.isArray(writeResult.insertedNodeIds)) {
+    return writeResult.insertedNodeIds;
+  }
+  const insertOps = (operations ?? []).filter(
+    (op): op is Extract<CanvasAgentOperation, { type: "insert_node" }> => op.type === "insert_node",
+  );
+  let insertOpIdx = 0;
+  return writeResult.applied
+    .filter((entry) => entry.startsWith("insert_node:"))
+    .map((entry) => {
+      const op = insertOps[insertOpIdx++];
+      if (op) {
+        const prefix = `insert_node:${op.itemId}:`;
+        if (entry.startsWith(prefix)) {
+          return entry.slice(prefix.length);
+        }
+      }
+      return entry.split(":").slice(2).join(":");
+    })
+    .filter(Boolean);
+}
+
+export function extractWriteFocusTarget(
+  operations: CanvasAgentOperation[],
+  applied: string[],
+  insertedNodeIds?: string[],
+): { itemId?: string | null; nodeId?: string | null } {
+  if (operations.length !== 1 || applied.length !== 1) return {};
+  const op = operations[0];
+  if (op.type === "patch_node" || op.type === "move_node") {
+    return { itemId: op.itemId, nodeId: op.nodeId };
+  }
+  if (op.type === "delete_node") {
+    return { itemId: op.itemId };
+  }
+  if (op.type === "set_selection") {
+    return { itemId: op.activeItemId ?? null, nodeId: op.selectedNodeId ?? null };
+  }
+  if (op.type === "replace_artboard_tree") {
+    return { itemId: op.artboardId };
+  }
+  if (op.type === "move_item" || op.type === "rename_item" || op.type === "patch_code") {
+    return { itemId: op.itemId };
+  }
+  const appliedEntry = applied[0] ?? "";
+  if (op.type === "insert_node" && appliedEntry.startsWith("insert_node:")) {
+    const prefix = `insert_node:${op.itemId}:`;
+    const fallbackId = appliedEntry.startsWith(prefix)
+      ? appliedEntry.slice(prefix.length)
+      : appliedEntry.split(":").slice(2).join(":");
+    const insertedNodeId = insertedNodeIds?.[0] ?? fallbackId;
+    return { itemId: op.itemId, ...(insertedNodeId ? { nodeId: insertedNodeId } : {}) };
+  }
+  if (op.type === "add_artboard" && appliedEntry.startsWith("add_artboard:")) {
+    return { itemId: appliedEntry.slice("add_artboard:".length) };
+  }
+  if (op.type === "add_code_item" && appliedEntry.startsWith("add_code_item:")) {
+    return { itemId: appliedEntry.slice("add_code_item:".length) };
+  }
+  return {};
 }
 
 export function buildCanvasSummary(state: UnifiedCanvasState) {
@@ -172,7 +569,7 @@ export function buildCanvasSummary(state: UnifiedCanvasState) {
     .map((reference) => ({
       id: reference.id,
       title: reference.title ?? null,
-      imageUrl: reference.imageUrl,
+      imageUrl: reference.imageUrl.startsWith("data:") ? "[inline-image]" : reference.imageUrl,
       weight: reference.weight ?? "default",
       ...(reference.annotation?.trim() ? { annotation: reference.annotation.trim() } : {}),
       ...(reference.roles && reference.roles.length > 0 ? { roles: reference.roles } : {}),
@@ -243,11 +640,19 @@ export function getCanvasNode(
 export function applyCanvasAgentOperations(
   inputState: UnifiedCanvasState | null,
   operations: CanvasAgentOperation[],
-): { state: UnifiedCanvasState; applied: string[]; errors: string[]; warnings: string[] } {
+): {
+  state: UnifiedCanvasState;
+  applied: string[];
+  errors: string[];
+  warnings: string[];
+  insertedNodeId?: string;
+  insertedNodeIds: string[];
+} {
   const state = inputState ? structuredClone(inputState) : createEmptyCanvas();
   const applied: string[] = [];
   const errors: string[] = [];
   const warnings: string[] = [];
+  const insertedNodeIds: string[] = [];
 
   for (const operation of operations) {
     if (operation.type === "add_artboard") {
@@ -388,6 +793,16 @@ export function applyCanvasAgentOperations(
     }
 
     if (operation.type === "patch_node") {
+      if (
+        operation.breakpoint !== undefined &&
+        operation.breakpoint !== "desktop" &&
+        operation.breakpoint !== "mobile"
+      ) {
+        errors.push('patch_node: breakpoint must be "desktop" or "mobile"');
+        continue;
+      }
+      const breakpoint: Breakpoint = operation.breakpoint === "mobile" ? "mobile" : "desktop";
+
       const itemIndex = state.items.findIndex((item) => item.id === operation.itemId);
       if (itemIndex < 0) {
         errors.push(`patch_node: item ${operation.itemId} not found`);
@@ -404,24 +819,56 @@ export function applyCanvasAgentOperations(
         errors.push(`patch_node: node ${operation.nodeId} not found`);
         continue;
       }
-      const hasStyle = operation.style && Object.keys(operation.style).length > 0;
-      const hasContent = operation.content && Object.keys(operation.content).length > 0;
+      const hasStyle = Boolean(
+        operation.style &&
+          typeof operation.style === "object" &&
+          !Array.isArray(operation.style) &&
+          Object.keys(operation.style).length > 0,
+      );
+      const hasUnsetKeys = Boolean(
+        Array.isArray(operation.unsetStyleKeys) && operation.unsetStyleKeys.length > 0,
+      );
+      const hasContent = Boolean(
+        operation.content &&
+          typeof operation.content === "object" &&
+          !Array.isArray(operation.content) &&
+          Object.keys(operation.content).length > 0,
+      );
+      const hasHidden =
+        operation.hidden === null ||
+        Boolean(
+          operation.hidden &&
+            typeof operation.hidden === "object" &&
+            !Array.isArray(operation.hidden) &&
+            ("desktop" in operation.hidden || "mobile" in operation.hidden),
+        );
       const name = typeof operation.name === "string" ? operation.name.trim() : undefined;
-      if (!hasStyle && !hasContent && !name) {
-        errors.push("patch_node: style, content, or name is required");
+      if (!hasStyle && !hasUnsetKeys && !hasContent && !hasHidden && !name) {
+        errors.push("patch_node: style, unsetStyleKeys, content, hidden, or name is required");
         continue;
       }
 
-      const nextTree = updateDesignNodeInTree(tree, target.id, (current) => ({
-        ...current,
-        ...(name ? { name } : {}),
-        style: hasStyle
-          ? { ...current.style, ...sanitizeUserStyle(operation.style!) }
-          : current.style,
-        content: hasContent
-          ? { ...current.content, ...operation.content }
-          : current.content,
-      }));
+      const nextTree = updateDesignNodeInTree(tree, target.id, (current) => {
+        let updated: DesignNode = {
+          ...current,
+          ...(name ? { name } : {}),
+          ...(hasContent
+            ? { content: { ...current.content, ...operation.content } }
+            : {}),
+        };
+        if (hasStyle || hasUnsetKeys) {
+          updated = applyAgentStylePatchToNode(
+            updated,
+            hasStyle ? (operation.style as Record<string, unknown>) : undefined,
+            hasUnsetKeys ? operation.unsetStyleKeys : undefined,
+            breakpoint,
+          );
+        }
+        if (hasHidden) {
+          updated = applyAgentHiddenPatch(updated, operation.hidden);
+        }
+        return updated;
+      });
 
       const validated = validateItemTree(item, nextTree);
       if (!validated.ok) {
@@ -434,6 +881,273 @@ export function applyCanvasAgentOperations(
 
       state.items[itemIndex] = withUpdatedTree(item, validated.tree);
       applied.push(`patch_node:${operation.itemId}:${operation.nodeId}`);
+      continue;
+    }
+
+    if (operation.type === "insert_node") {
+      if (!operation.node || typeof operation.node !== "object" || Array.isArray(operation.node)) {
+        errors.push("insert_node: node must be a DesignNode object");
+        continue;
+      }
+      if (exceedsMaxTreeDepth(operation.node)) {
+        errors.push("insert_node: node exceeds maximum nesting depth");
+        continue;
+      }
+      if (
+        operation.index !== undefined &&
+        (!Number.isInteger(operation.index) || operation.index < 0)
+      ) {
+        errors.push("insert_node: index must be a non-negative integer");
+        continue;
+      }
+
+      const itemIndex = state.items.findIndex((entry) => entry.id === operation.itemId);
+      if (itemIndex < 0) {
+        errors.push(`insert_node: item ${operation.itemId} not found`);
+        continue;
+      }
+      const item = state.items[itemIndex]!;
+      const tree = getNodeTree(item);
+      if (!tree) {
+        errors.push(`insert_node: item ${operation.itemId} has no DesignNode tree`);
+        continue;
+      }
+      if (item.kind === "text") {
+        errors.push(`insert_node: text item ${operation.itemId} cannot contain child nodes`);
+        continue;
+      }
+
+      const parent = operation.parentId === item.id ? tree : findDesignNodeById(tree, operation.parentId);
+      if (!parent) {
+        errors.push(`insert_node: parent ${operation.parentId} not found`);
+        continue;
+      }
+      if (parent.type !== "frame") {
+        errors.push(
+          `insert_node: parent ${operation.parentId} is type ${parent.type}; only frame nodes can have children`,
+        );
+        continue;
+      }
+      if (parent.componentRef) {
+        errors.push(
+          `insert_node: cannot insert children into component instance ${operation.parentId}`,
+        );
+        continue;
+      }
+
+      const insertIndex = Math.min(
+        operation.index ?? (parent.children?.length ?? 0),
+        parent.children?.length ?? 0,
+      );
+      const wrapper = {
+        id: "__insert_root__",
+        type: "frame",
+        name: "InsertRoot",
+        style: { display: "flex", flexDirection: "column" },
+        children: [
+          {
+            id: "__insert_container__",
+            type: "frame",
+            name: "InsertContainer",
+            style: { display: "flex", flexDirection: "column" },
+            children: [structuredClone(operation.node)],
+          },
+        ],
+      };
+      const wrapperValidated = validateAndNormalizeDesignTree(wrapper);
+      if (!wrapperValidated.ok) {
+        errors.push(`insert_node: ${wrapperValidated.reason}`);
+        continue;
+      }
+      const normalizedChild = wrapperValidated.tree.children?.[0]?.children?.[0];
+      if (!normalizedChild) {
+        const dropDetail = wrapperValidated.warnings[0] ?? "node failed validation";
+        errors.push(`insert_node: ${dropDetail}`);
+        continue;
+      }
+
+      const opWarnings = wrapperValidated.warnings.map((w) =>
+        w.replace(
+          /__insert_root__\.children\[0\]\.children\[0\]/g,
+          `${parent.id}.children[${insertIndex}]`,
+        ),
+      );
+
+      const existingIds = collectDesignNodeIds(tree);
+      existingIds.add(item.id);
+      const dedupedSubtree = sanitizeTreeStyles(
+        deduplicateInsertedIds(normalizedChild, existingIds, opWarnings),
+      );
+
+      const nextTree = updateDesignNodeInTree(tree, parent.id, (current) => {
+        const children = [...(current.children ?? [])];
+        children.splice(insertIndex, 0, dedupedSubtree);
+        return { ...current, children };
+      });
+
+      if (exceedsMaxTreeDepth(nextTree)) {
+        errors.push("insert_node: resulting tree exceeds maximum nesting depth");
+        continue;
+      }
+
+      const validated = validateItemTree(item, nextTree);
+      if (!validated.ok) {
+        errors.push(`insert_node: ${validated.reason}`);
+        continue;
+      }
+
+      for (const w of [...opWarnings, ...validated.warnings]) {
+        if (!warnings.includes(w)) warnings.push(w);
+      }
+
+      state.items[itemIndex] = withUpdatedTree(item, validated.tree);
+      insertedNodeIds.push(dedupedSubtree.id);
+      applied.push(`insert_node:${operation.itemId}:${dedupedSubtree.id}`);
+      continue;
+    }
+
+    if (operation.type === "delete_node") {
+      const itemIndex = state.items.findIndex((entry) => entry.id === operation.itemId);
+      if (itemIndex < 0) {
+        errors.push(`delete_node: item ${operation.itemId} not found`);
+        continue;
+      }
+      const item = state.items[itemIndex]!;
+      const tree = getNodeTree(item);
+      if (!tree) {
+        errors.push(`delete_node: item ${operation.itemId} has no DesignNode tree`);
+        continue;
+      }
+      if (operation.nodeId === tree.id || operation.nodeId === item.id) {
+        errors.push(
+          `delete_node: cannot delete root node ${operation.nodeId} (use delete_item to remove the entire item)`,
+        );
+        continue;
+      }
+
+      const removal = removeDesignNodeFromTree(tree, operation.nodeId);
+      if (!removal.removed) {
+        errors.push(`delete_node: node ${operation.nodeId} not found`);
+        continue;
+      }
+
+      const validated = validateItemTree(item, removal.tree);
+      if (!validated.ok) {
+        errors.push(`delete_node: ${validated.reason}`);
+        continue;
+      }
+      if (validated.warnings.length > 0) {
+        warnings.push(...validated.warnings);
+      }
+
+      const deletedIds = collectDesignNodeIds(removal.removed);
+      if (state.selection.activeItemId === operation.itemId) {
+        const nextSelectedIds = (state.selection.selectedNodeIds ?? []).filter(
+          (id) => !deletedIds.has(id),
+        );
+        const nextSelectedId =
+          state.selection.selectedNodeId && deletedIds.has(state.selection.selectedNodeId)
+            ? (nextSelectedIds[0] ?? null)
+            : state.selection.selectedNodeId;
+        state.selection = {
+          ...state.selection,
+          selectedNodeId: nextSelectedId,
+          selectedNodeIds: nextSelectedIds,
+        };
+      }
+
+      state.items[itemIndex] = withUpdatedTree(item, validated.tree);
+      applied.push(`delete_node:${operation.itemId}:${operation.nodeId}`);
+      continue;
+    }
+
+    if (operation.type === "move_node") {
+      if (
+        operation.index !== undefined &&
+        (!Number.isInteger(operation.index) || operation.index < 0)
+      ) {
+        errors.push("move_node: index must be a non-negative integer");
+        continue;
+      }
+      const itemIndex = state.items.findIndex((entry) => entry.id === operation.itemId);
+      if (itemIndex < 0) {
+        errors.push(`move_node: item ${operation.itemId} not found`);
+        continue;
+      }
+      const item = state.items[itemIndex]!;
+      const tree = getNodeTree(item);
+      if (!tree) {
+        errors.push(`move_node: item ${operation.itemId} has no DesignNode tree`);
+        continue;
+      }
+      if (operation.nodeId === tree.id || operation.nodeId === item.id) {
+        errors.push(`move_node: cannot move root node ${operation.nodeId}`);
+        continue;
+      }
+
+      const nodeToMove = findDesignNodeById(tree, operation.nodeId);
+      if (!nodeToMove) {
+        errors.push(`move_node: node ${operation.nodeId} not found`);
+        continue;
+      }
+
+      const targetParent =
+        operation.newParentId === item.id ? tree : findDesignNodeById(tree, operation.newParentId);
+      if (!targetParent) {
+        errors.push(`move_node: target parent ${operation.newParentId} not found`);
+        continue;
+      }
+      if (targetParent.type !== "frame") {
+        errors.push(
+          `move_node: target parent ${operation.newParentId} is type ${targetParent.type}; only frame nodes can have children`,
+        );
+        continue;
+      }
+      if (targetParent.componentRef) {
+        errors.push(
+          `move_node: cannot move nodes into component instance ${operation.newParentId}`,
+        );
+        continue;
+      }
+      if (
+        targetParent.id === nodeToMove.id ||
+        findDesignNodeById(nodeToMove, targetParent.id) !== null
+      ) {
+        errors.push(
+          `move_node: cannot move node ${operation.nodeId} into itself or its own descendant ${operation.newParentId}`,
+        );
+        continue;
+      }
+
+      const removal = removeDesignNodeFromTree(tree, nodeToMove.id);
+      if (!removal.removed) {
+        errors.push(`move_node: node ${operation.nodeId} not found`);
+        continue;
+      }
+
+      const nextTree = updateDesignNodeInTree(removal.tree, targetParent.id, (current) => {
+        const children = [...(current.children ?? [])];
+        const insertIndex = Math.min(operation.index ?? children.length, children.length);
+        children.splice(insertIndex, 0, removal.removed!);
+        return { ...current, children };
+      });
+
+      if (exceedsMaxTreeDepth(nextTree)) {
+        errors.push("move_node: resulting tree exceeds maximum nesting depth");
+        continue;
+      }
+
+      const validated = validateItemTree(item, nextTree);
+      if (!validated.ok) {
+        errors.push(`move_node: ${validated.reason}`);
+        continue;
+      }
+      if (validated.warnings.length > 0) {
+        warnings.push(...validated.warnings);
+      }
+
+      state.items[itemIndex] = withUpdatedTree(item, validated.tree);
+      applied.push(`move_node:${operation.itemId}:${operation.nodeId}`);
       continue;
     }
 
@@ -560,6 +1274,8 @@ export function applyCanvasAgentOperations(
     applied,
     errors,
     warnings,
+    ...(insertedNodeIds.length === 1 ? { insertedNodeId: insertedNodeIds[0] } : {}),
+    insertedNodeIds,
   };
 }
 

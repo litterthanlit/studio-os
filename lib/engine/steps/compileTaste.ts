@@ -1,5 +1,5 @@
 import { analysisToTokens } from "@/lib/canvas/generate-system";
-import { defaultDesignTokens } from "@/lib/agent/default-design-tokens";
+import { defaultDesignTokens, isDefaultDesignTokens } from "@/lib/agent/default-design-tokens";
 import { compileLayeredTaste, layeredTokens } from "@/lib/taste/compile";
 import type { EngineStep, TasteCheckpoint } from "../types";
 
@@ -31,6 +31,7 @@ export const compileTaste: EngineStep<"compileTaste"> = {
     const brief = checkpoints.buildBrief;
     const rolesById = new Map((brief?.brief.references ?? []).map((ref) => [ref.assetId, ref.roles]));
     const loaded = await deps.loadProjectState().catch(() => null);
+    const explicitOverrides = input.tasteProfile?.userOverrides ?? loaded?.tasteProfile?.userOverrides;
     // Derived taste extracted under a different brief (roles, weights, regions or
     // answers changed) is stale: re-extract. Taste the designer set has no key.
     const stale = Boolean(brief && loaded?.tasteCacheKey && loaded.tasteCacheKey !== brief.cacheKey);
@@ -39,10 +40,14 @@ export const compileTaste: EngineStep<"compileTaste"> = {
 
     const degraded: NonNullable<TasteCheckpoint["degraded"]> = [];
 
-    let designTokens = input.designTokens ?? project?.designTokens ?? null;
+    const storedProjectTokens =
+      project?.designTokens && !isDefaultDesignTokens(project.designTokens)
+        ? project.designTokens
+        : null;
+    let designTokens = input.designTokens ?? storedProjectTokens ?? null;
     let tokensSource: TasteCheckpoint["sources"]["designTokens"] = input.designTokens
       ? "request"
-      : project?.designTokens
+      : storedProjectTokens
         ? "project"
         : "default";
     if (!designTokens && assets.length > 0) {
@@ -65,28 +70,53 @@ export const compileTaste: EngineStep<"compileTaste"> = {
       const extracted = await deps.extractTaste({
         projectId: input.projectId,
         references: assets.slice(0, 6).map((asset) => {
-          const role = TASTE_ROLE[rolesById.get(asset.id)?.[0] ?? ""];
-          return { id: asset.id, url: asset.url, weight: asset.weight, ...(role ? { role } : { annotation: asset.annotation }) };
+          const mappedRoles = [
+            ...new Set(
+              (rolesById.get(asset.id) ?? [])
+                .map((r) => TASTE_ROLE[r])
+                .filter((r): r is string => Boolean(r)),
+            ),
+          ];
+          const role = mappedRoles.length > 0 ? mappedRoles.join(", ") : undefined;
+          return {
+            id: asset.id,
+            url: asset.url,
+            weight: asset.weight,
+            ...(role ? { role, roles: mappedRoles } : {}),
+            ...(asset.annotation !== undefined ? { annotation: asset.annotation } : {}),
+          };
         }),
         prompt: input.prompt,
         existingTokens: designTokens ?? undefined,
         compositionData: compositionData.length > 0 ? compositionData : undefined,
       });
       if (extracted.ok && !extracted.fallback) {
-        tasteProfile = extracted.profile;
-        tasteSource = "extracted";
         if (brief) await deps.saveDerivedTaste?.(extracted.profile, brief.cacheKey).catch(() => undefined);
+        tasteProfile =
+          !extracted.profile.userOverrides && explicitOverrides
+            ? { ...extracted.profile, userOverrides: explicitOverrides }
+            : extracted.profile;
+        tasteSource = "extracted";
       } else {
         degraded.push("taste-extraction-unavailable");
       }
     }
 
-    // Layered compile: derived ← explicit (already on the profile) ← learned in
-    // scope, plus the brief's measured directives. Measured colors refine derived
-    // or default tokens, never tokens the designer or the request set.
+    // If re-extraction failed or all references were muted while the designer had explicit
+    // overrides locked in, keep the previous profile carrying those explicit overrides rather
+    // than silently dropping them.
+    if (!tasteProfile && explicitOverrides && loaded?.tasteProfile) {
+      tasteProfile = { ...loaded.tasteProfile, userOverrides: explicitOverrides };
+      tasteSource = "project";
+    }
+
+    // Layered compile: derived ← explicit ← learned in scope, plus the brief's measured
+    // directives. Measured colors refine derived or default tokens, never tokens the designer
+    // or the request set.
     const learned = (await deps.loadLearned?.().catch(() => [])) ?? [];
     const layered = compileLayeredTaste({
       derived: tasteProfile,
+      explicit: explicitOverrides,
       learned,
       briefDirectives: brief?.directives ?? [],
       scope: { projectId: input.projectId, ...(input.screenId ? { screenId: input.screenId } : {}) },

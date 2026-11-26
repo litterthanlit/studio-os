@@ -224,10 +224,10 @@ function log(msg: string) {
     responsiveOverrides: { mobile: { borderColor: "#222222", fontSize: 13 } },
     content: { inputType: "email", inputState: "error" },
   });
-  assert.ok(!/max-\[375px\]:border-\[#/.test(errMobileTsx), "error state drops the mobile border-color class");
-  assert.ok(errMobileTsx.includes("max-[375px]:text-[13px]"), "other mobile overrides survive");
+  assert.ok(!/\[@media\(max-width:767px\)\]:border-\[#/.test(errMobileTsx), "error state drops the mobile border-color class");
+  assert.ok(errMobileTsx.includes("[@media(max-width:767px)]:text-[13px]"), "other mobile overrides survive");
   const mobileToggle = toggleTsx({ checked: true }, { height: 22 });
-  assert.ok(!mobileToggle.includes("max-[375px]:h-"), "no mobile knob class without a mobile height");
+  assert.ok(!mobileToggle.includes("[@media(max-width:767px)]:h-"), "no mobile knob class without a mobile height");
   const mobileKnobTsx = designNodeToTSX({
     id: "tm",
     type: "input",
@@ -237,8 +237,8 @@ function log(msg: string) {
     content: { inputType: "toggle", checked: true },
   });
   assert.ok(
-    /<span className="[^"]*h-\[18px\] w-\[18px\] max-\[375px\]:h-\[26px\] max-\[375px\]:w-\[26px\]/.test(mobileKnobTsx),
-    "mobile height override resizes the knob below 375px",
+    /<span className="[^"]*h-\[18px\] w-\[18px\] \[@media\(max-width:767px\)\]:h-\[26px\] \[@media\(max-width:767px\)\]:w-\[26px\]/.test(mobileKnobTsx),
+    "mobile height override resizes the knob at or below 767px",
   );
   log("3b. unlabeled icons are aria-hidden; input borders keep user longhands and state colors; TSX toggles and input states match canvas");
 }

@@ -513,6 +513,7 @@ function case15ComponentInstances() {
 
 async function cases16To21Snapshots() {
   const projects = await import("../convex/projects");
+  process.env.ALLOW_SERVICE_AGENT_ACCESS = "true";
 
   // Case 16: loadCanvasSnapshot* exact, fallback to nearest below, never above, auth checks
   {

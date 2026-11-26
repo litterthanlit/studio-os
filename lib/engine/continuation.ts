@@ -4,6 +4,7 @@
 // caller's own credentials, so the next invocation acts as the same user.
 
 import type { NextRequest } from "next/server";
+import { canonicalOriginFromRequest } from "@/lib/security/origin";
 
 /** Headers the next invocation needs to pass auth and Vercel deployment protection. */
 function forwardedHeaders(req: NextRequest): Record<string, string> {
@@ -19,10 +20,10 @@ function forwardedHeaders(req: NextRequest): Record<string, string> {
 
 /**
  * Hand-off for `executePipeline`: POST /api/engine/runs/:id { action: "continue", token } on the
- * origin the caller used. Resolves once the next invocation has accepted the run (202).
+ * canonical origin. Resolves once the next invocation has accepted the run (202).
  */
 export function continuationFor(req: NextRequest, projectId: string) {
-  const origin = req.nextUrl.origin;
+  const origin = canonicalOriginFromRequest(req);
   const headers = forwardedHeaders(req);
   return (runId: string) => async (token: string) => {
     const url = `${origin}/api/engine/runs/${encodeURIComponent(runId)}?projectId=${encodeURIComponent(projectId)}`;

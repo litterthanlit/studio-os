@@ -168,12 +168,14 @@ async function testRealMutation() {
   assert.equal(change.revision, 2);
 
   // Agent save that differs only in selection: no-op.
+  process.env.ALLOW_SERVICE_AGENT_ACCESS = "true";
   const agent = await db.run(projects.saveCanvasForAgent, {
     projectId: ana.projectId,
     ...wire({ ...moved, selection: { ...moved.selection, activeItemId: "ab-1", selectedItemIds: ["ab-1"] } }),
     expectedRevision: 2,
     serviceSecret: "proof-secret",
   });
+  delete process.env.ALLOW_SERVICE_AGENT_ACCESS;
   assert.equal(agent.unchanged, true, "agent selection-only write must be unchanged");
   assert.equal(agent.revision, 2);
 

@@ -135,6 +135,13 @@ export function computeMemoizedPersistInputs(
   };
 }
 
+const PERMANENT_CANVAS_SAVE_ERROR_RE =
+  /\b(PROJECT_FORBIDDEN|FORBIDDEN|PROJECT_NOT_FOUND|UNAUTHENTICATED|UNAUTHORIZED)\b/;
+
+export function isPermanentCanvasSaveError(message: string): boolean {
+  return PERMANENT_CANVAS_SAVE_ERROR_RE.test(message);
+}
+
 // ─── Provider ────────────────────────────────────────────────────────────────
 
 export function CanvasProvider({
@@ -201,6 +208,10 @@ export function CanvasProvider({
     convexSyncEnabled && convexProjectId ? { projectId: convexProjectId } : "skip"
   );
   const upsertDesignerSelectionMutation = useMutation(api.canvasPresence.upsertDesignerSelection);
+
+  useEffect(() => {
+    convexWriteBlockedRef.current = false;
+  }, [convexProjectId, convexSyncEnabled]);
 
   useEffect(() => {
     remoteRevisionRef.current = remoteDoc?.revision ?? null;
@@ -347,6 +358,14 @@ export function CanvasProvider({
             convexWriteBlockedRef.current = true;
             setExternalUpdateVisible(true);
           }
+        }
+      } else if (isPermanentCanvasSaveError(message)) {
+        console.warn("[canvas] Convex save permanently blocked", { projectId, message });
+        convexWriteBlockedRef.current = true;
+        convexRetryPendingRef.current = false;
+        if (convexSaveTimerRef.current) {
+          clearTimeout(convexSaveTimerRef.current);
+          convexSaveTimerRef.current = null;
         }
       } else {
         console.warn("[canvas] Convex save failed", { projectId, message });

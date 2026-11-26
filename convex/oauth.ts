@@ -2,7 +2,7 @@ import { v } from "convex/values";
 import { mutation, query } from "./_generated/server";
 import type { MutationCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
-import { now, requireUser, writeAuditLog } from "./authHelpers";
+import { assertServiceSecret, now, requireUser, writeAuditLog } from "./authHelpers";
 import { isValidS256Challenge, verifyPkceS256 } from "../lib/oauth/pkce";
 import { getKnownOAuthClient } from "../lib/oauth/known-clients";
 import { MAX_REDIRECT_URIS, isAllowedRedirectUri, matchesRegisteredRedirectUri } from "../lib/oauth/redirect-uri";
@@ -25,11 +25,6 @@ const issuedTokens = v.object({
   refreshToken: v.string(),
   expiresIn: v.number(),
 });
-
-function assertServiceSecret(value: string) {
-  const expected = process.env.CONVEX_INTERNAL_API_SECRET;
-  if (!expected || value !== expected) throw new Error("FORBIDDEN");
-}
 
 type ResolvedOAuthClient = {
   clientId: string;
@@ -70,7 +65,7 @@ async function revokeGrantRow(ctx: MutationCtx, grantId: Id<"oauthGrants">, time
   const spent = await ctx.db
     .query("oauthSpentRefreshTokens")
     .withIndex("by_grant", (q) => q.eq("grantId", grantId))
-    .collect();
+    .take(500);
   for (const row of spent) await ctx.db.delete(row._id);
 }
 
@@ -393,7 +388,8 @@ export const listMyGrants = query({
     const rows = await ctx.db
       .query("oauthGrants")
       .withIndex("by_user", (q) => q.eq("userId", user._id))
-      .collect();
+      .order("desc")
+      .take(200);
     return rows
       .filter((row) => row.revokedAt == null && row.refreshExpiresAt > time)
       .sort((a, b) => (b.lastUsedAt ?? b.createdAt) - (a.lastUsedAt ?? a.createdAt))

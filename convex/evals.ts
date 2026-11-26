@@ -3,14 +3,9 @@
 // secret; admins label them A / B / tie with a reason; the agreement script reads both.
 import { v } from "convex/values";
 import { mutation, query } from "./_generated/server";
-import { requireAdmin } from "./authHelpers";
+import { assertServiceSecret, requireAdmin } from "./authHelpers";
 
 const choice = v.union(v.literal("a"), v.literal("b"), v.literal("tie"));
-
-function assertServiceSecret(value: string) {
-  const expected = process.env.CONVEX_INTERNAL_API_SECRET;
-  if (!expected || value !== expected) throw new Error("FORBIDDEN");
-}
 
 /** Benchmarks: insert or replace pairs (idempotent on pairId). */
 export const importPairs = mutation({

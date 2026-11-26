@@ -96,9 +96,9 @@ Project data is migrating to **Convex**. `localStorage` under `studio-os:*` rema
 
 **State engine:** `useReducer` with 50+ action types. Snapshot-based undo/redo (max 50 entries, in-memory). Canvas provider in `lib/canvas/canvas-context.tsx`.
 
-### V6 DesignNode Model
+### V6 / IR v7 DesignNode Model
 
-5 universal node types: `frame | text | image | button | divider`. Expanded CSS style model (positioning, CSS Grid, coverImage backgrounds, gradients, transforms, blend modes, clip paths, effects). Hybrid layout: auto-layout by default, absolute positioning for breakout.
+8 universal node types: `frame | text | image | button | divider | icon | input | svg`. Expanded CSS style model (positioning, CSS Grid, `flexGrow`, coverImage backgrounds, gradients, transforms, blend modes, clip paths, multi-layer effects, `responsiveOverrides.mobile`, per-breakpoint `hidden`). Hybrid layout: auto-layout by default, absolute positioning for breakout.
 
 Width/height type: `number | "hug" | "fill"`.
 

@@ -44,7 +44,7 @@ export async function GET(req: NextRequest) {
   const judge = req.nextUrl.searchParams.get("judge") === "1";
   const guarded = await guardRequest(req, {
     requireAuth: true,
-    ...(judge ? { rateLimit: { namespace: "render-probe-judge", limit: 10, windowMs: 60 * 60 * 1000 } } : {}),
+    ...(judge ? { rateLimit: { namespace: "render-probe-judge", limit: 10, windowMs: 60 * 60 * 1000 } } : { rateLimit: { namespace: "render-probe", limit: 30, windowMs: 60 * 60 * 1000 } }),
   });
   if (!guarded.ok) return guarded.response;
 
@@ -56,7 +56,10 @@ export async function GET(req: NextRequest) {
     screenshotsDisabled: process.env.STUDIO_OS_DISABLE_SCREENSHOT === "true",
   };
   // Parallel renders in one invocation, as generation does for variants on a cold instance.
-  const concurrency = Math.min(4, Math.max(1, Number(req.nextUrl.searchParams.get("concurrency")) || 1));
+  const rawConcurrency = Number(req.nextUrl.searchParams.get("concurrency"));
+  const concurrency = Number.isFinite(rawConcurrency)
+    ? Math.min(4, Math.max(1, Math.floor(rawConcurrency)))
+    : 1;
   try {
     const settled = await Promise.allSettled(
       Array.from({ length: concurrency }, (_, index) => renderDesignTree({ ...PROBE_TREE, id: `probe-root-${index}` }, { width: 1440, height: 400 })),

@@ -11,24 +11,29 @@ import {
   resolveCritiqueViewport,
 } from "@/lib/agent/agent-critique";
 import { buildAgentDesignBrief } from "@/lib/agent/agent-design-brief";
-import { resolveAgentDesignState } from "@/lib/agent/agent-design-state";
 import {
   agentRateLimitSubject,
   consumeAgentDailyCritiqueCaps,
 } from "@/lib/agent/agent-rate-limit";
 import { buildCanvasUrl, resolveProjectSlug } from "@/lib/agent/canvas-url";
-import { agentLoadCanvas } from "@/lib/agent/convex-agent-client";
+import { agentLoadCanvas, rememberRevision } from "@/lib/agent/convex-agent-client";
+import { loadEffectiveAgentDesignState } from "@/lib/agent/effective-design-state";
 import { originFromRequest } from "@/lib/agent/mcp-tool-registry";
 import { normalizeRemoteCanvasState } from "@/lib/canvas/canvas-convex-sync";
 import { getNodeTree } from "@/lib/canvas/canvas-item-conversion";
 import type { FidelityMode } from "@/lib/canvas/directive-compiler";
 import type { CanvasItem } from "@/lib/canvas/unified-canvas-state";
-import { createDesignMemoryClient } from "@/lib/design-memory/client";
 import { API_LIMITS, readGuardedJson } from "@/lib/security/api-guard";
-import { compileLayeredTaste, type LayeredTaste, type LearnedRule } from "@/lib/taste/compile";
+import { screenIdForArtboard } from "@/lib/taste/preferences";
 
 export const runtime = "nodejs";
 export const maxDuration = 120;
+
+/**
+ * At most one critique render in flight per caller on this server instance.
+ * Callers without a rate-limit subject share the "anonymous" slot.
+ */
+const inFlight = new Map<string, boolean>();
 
 class DailyCritiqueLimitError extends Error {
   constructor(scope: "user" | "global", readonly retryAfterSeconds: number) {
@@ -198,6 +203,14 @@ export async function POST(req: NextRequest) {
   }
 
   const dailySubject = agentRateLimitSubject(preAuth);
+  const slot = dailySubject ?? "anonymous";
+  if (inFlight.get(slot)) {
+    return NextResponse.json(
+      { error: "A design critique is already running for this caller; wait for it to finish" },
+      { status: 429 },
+    );
+  }
+  inFlight.set(slot, true);
 
   const requestedItemId =
     (typeof artboardId === "string" && artboardId.trim()) ||
@@ -207,25 +220,8 @@ export async function POST(req: NextRequest) {
   const convexAuth = agentConvexAuthFromResult(auth);
 
   try {
-    const [doc, design, learned, projectSlug] = await Promise.all([
+    const [doc, projectSlug] = await Promise.all([
       agentLoadCanvas(convexAuth, auth.projectId!),
-      resolveAgentDesignState({
-        auth: convexAuth,
-        projectId: auth.projectId!,
-      }),
-      createDesignMemoryClient(convexAuth)
-        .listPreferences(projectId, "accepted", { includeUserScope: true })
-        .then((prefs): LearnedRule[] =>
-          prefs.map((p) => ({
-            id: p.id,
-            dimension: p.dimension,
-            rule: p.rule,
-            value: p.value,
-            scope: p.scope,
-            confidence: p.confidence,
-          })),
-        )
-        .catch(() => [] as LearnedRule[]),
       resolveProjectSlug(convexAuth, auth.projectId!),
     ]);
 
@@ -245,21 +241,28 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const screenId =
+      target.item.kind === "artboard"
+        ? screenIdForArtboard(target.item, canvasState.items)
+        : undefined;
+    const canvasRefs = canvasState.items
+      .filter((entry): entry is Extract<CanvasItem, { kind: "reference" }> => entry.kind === "reference")
+      .map((entry) => ({ id: entry.id, imageUrl: entry.imageUrl, contentHash: entry.contentHash }));
+    const effectiveState = await loadEffectiveAgentDesignState({
+      auth: convexAuth,
+      projectId: auth.projectId!,
+      screenId,
+      fidelityMode: resolvedFidelityMode,
+      references: canvasRefs,
+    });
+
     const viewport = resolveCritiqueViewport(target.item, width, canvasState.activeBreakpoint);
 
-    const layeredTaste: LayeredTaste | null =
-      learned.length > 0
-        ? compileLayeredTaste({
-            derived: design.tasteProfile,
-            learned,
-            scope: { projectId },
-          })
-        : null;
-
     const brief = buildAgentDesignBrief({
-      tasteProfile: design.tasteProfile,
-      designTokens: design.designTokens,
-      layeredTaste,
+      tasteProfile: effectiveState.effectiveTaste,
+      designTokens: effectiveState.effectiveTokens,
+      tokensAlreadyLayered: true,
+      layeredTaste: effectiveState.layeredTaste,
       fidelityMode: resolvedFidelityMode,
     });
 
@@ -282,7 +285,8 @@ export async function POST(req: NextRequest) {
         ...viewport,
         prompt: resolvedPrompt,
         briefText: formatDirectivesText(brief),
-        tasteProfile: layeredTaste?.tasteProfile ?? design.tasteProfile,
+        tasteProfile: effectiveState.effectiveTaste,
+        layeredTaste: effectiveState.layeredTaste,
         designTokens: brief.tokens,
         canvasItems: canvasState.items,
         components: canvasState.components,
@@ -306,6 +310,8 @@ export async function POST(req: NextRequest) {
     });
 
     const { renderedPngDataUrl, ...rest } = critiqueResult;
+
+    await rememberRevision(convexAuth, auth.projectId!, doc?.revision).catch(() => undefined);
 
     return NextResponse.json({
       projectId,
@@ -333,5 +339,7 @@ export async function POST(req: NextRequest) {
     }
     const message = error instanceof Error ? error.message : "Critique failed";
     return NextResponse.json({ error: message }, { status: 502 });
+  } finally {
+    inFlight.delete(slot);
   }
 }

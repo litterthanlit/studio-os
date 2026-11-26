@@ -34,6 +34,13 @@ const SOURCE_COLORS: Record<string, string> = {
 };
 
 export default function AdminInspirationPage() {
+  const convexReady = isConvexConfigured();
+  const access = useQuery(
+    api.inspirationAdmin.viewerAccess,
+    convexReady ? {} : "skip",
+  );
+  const canQueryAdmin = Boolean(convexReady && access?.isAdmin);
+
   const [images, setImages] = useState<ScoredImage[]>([]);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState<"all" | "pending" | "approved" | "rejected" | "featured">("all");
@@ -54,7 +61,7 @@ export default function AdminInspirationPage() {
   const [pinterestResult, setPinterestResult] = useState<string | null>(null);
   const queriedImages = useQuery(
     api.inspirationAdmin.list,
-    isConvexConfigured() ? { filter, minScore, limit: 100 } : "skip",
+    canQueryAdmin ? { filter, minScore, limit: 100 } : "skip",
   );
   const updateStatusMutation = useMutation(api.inspirationAdmin.updateStatus);
   const batchScoreLummi = useAction(api.inspirationAdminActions.batchScoreLummi);
@@ -158,6 +165,59 @@ export default function AdminInspirationPage() {
     pending: images.filter((i) => i.curationStatus === "pending").length,
   };
 
+  if (!convexReady) {
+    return (
+      <div className="mx-auto max-w-[520px] px-6 py-24">
+        <div className="rounded-[6px] border border-border bg-card-bg p-6">
+          <h1 className="text-[16px] font-medium text-text-primary">Admin access required</h1>
+          <p className="mt-1.5 text-[13px] text-text-secondary">
+            Convex is not configured for this environment.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  if (access === undefined) {
+    return (
+      <div className="mx-auto max-w-[520px] px-6 py-24">
+        <p className="text-[13px] text-text-muted">Checking admin access…</p>
+      </div>
+    );
+  }
+
+  if (!access.isAdmin) {
+    return (
+      <div className="mx-auto max-w-[520px] px-6 py-24">
+        <div className="rounded-[6px] border border-border bg-card-bg p-6">
+          <span className="mono-kicker mb-2 block">Restricted</span>
+          <h1 className="text-[18px] font-medium text-text-primary">Admin access required</h1>
+          <p className="mt-2 text-[13px] leading-relaxed text-text-secondary">
+            {access.signedIn
+              ? "Your account does not have administrator permissions to curate Daily Inspiration."
+              : "Sign in with an administrator account to curate Daily Inspiration."}
+          </p>
+          <div className="mt-4 flex items-center gap-3">
+            {!access.signedIn ? (
+              <a
+                href="/auth/login?next=%2Fadmin%2Finspiration"
+                className="rounded-[4px] bg-[#4B57DB] px-3.5 py-2 text-[12px] font-medium text-white hover:bg-[#3D49C7]"
+              >
+                Sign in
+              </a>
+            ) : null}
+            <a
+              href="/home"
+              className="rounded-[4px] border border-border px-3.5 py-2 text-[12px] text-text-secondary hover:border-border-hover hover:text-text-primary"
+            >
+              Back to Home
+            </a>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen px-8 py-8">
       <div className="max-w-7xl mx-auto">
@@ -173,14 +233,14 @@ export default function AdminInspirationPage() {
           <button
             onClick={runBatchScore}
             disabled={batchScoring}
-            className="px-4 py-2 bg-bg-secondary border border-border-primary text-text-secondary rounded-lg text-sm hover:bg-bg-tertiary disabled:opacity-40 transition-colors"
+            className="px-4 py-2 bg-bg-secondary border border-border-primary text-text-secondary rounded-[4px] text-sm hover:bg-bg-tertiary disabled:opacity-40 transition-colors"
           >
             {batchScoring ? "Scoring Lummi..." : "Batch Score Lummi"}
           </button>
         </div>
 
         {/* ── Pinterest Board Import ── */}
-        <div className="mb-8 rounded-xl border border-border-primary bg-bg-secondary p-5">
+        <div className="mb-8 rounded-[6px] border border-border-primary bg-bg-secondary p-5">
           <div className="flex items-center gap-2 mb-3">
             <svg viewBox="0 0 24 24" className="h-4 w-4 text-rose-500" fill="currentColor">
               <path d="M12 0C5.373 0 0 5.373 0 12c0 5.084 3.163 9.426 7.627 11.174-.105-.949-.2-2.405.042-3.441.218-.937 1.407-5.965 1.407-5.965s-.359-.719-.359-1.782c0-1.668.967-2.914 2.171-2.914 1.023 0 1.518.769 1.518 1.69 0 1.029-.655 2.568-.994 3.995-.283 1.194.599 2.169 1.777 2.169 2.133 0 3.772-2.249 3.772-5.495 0-2.873-2.064-4.882-5.012-4.882-3.414 0-5.418 2.561-5.418 5.207 0 1.031.397 2.138.893 2.738a.36.36 0 0 1 .083.345l-.333 1.36c-.053.22-.174.267-.402.161-1.499-.698-2.436-2.889-2.436-4.649 0-3.785 2.75-7.262 7.929-7.262 4.163 0 7.398 2.967 7.398 6.931 0 4.136-2.607 7.464-6.227 7.464-1.216 0-2.359-.632-2.75-1.378l-.748 2.853c-.271 1.043-1.002 2.35-1.492 3.146C9.57 23.812 10.763 24 12 24c6.627 0 12-5.373 12-12S18.627 0 12 0z" />
@@ -193,7 +253,7 @@ export default function AdminInspirationPage() {
               <button
                 onClick={loadBoards}
                 disabled={boardsLoading}
-                className="px-4 py-2.5 bg-bg-primary border border-border-primary text-text-secondary rounded-lg text-sm hover:bg-bg-tertiary disabled:opacity-40 transition-colors flex items-center gap-2"
+                className="px-4 py-2.5 bg-bg-primary border border-border-primary text-text-secondary rounded-[4px] text-sm hover:bg-bg-tertiary disabled:opacity-40 transition-colors flex items-center gap-2"
               >
                 {boardsLoading ? (
                   <>
@@ -213,7 +273,7 @@ export default function AdminInspirationPage() {
                   value={selectedBoardId}
                   onChange={(e) => setSelectedBoardId(e.target.value)}
                   disabled={boardImporting}
-                  className="flex-1 px-4 py-2.5 bg-bg-primary border border-border-primary rounded-lg text-sm text-text-primary outline-none focus:border-accent transition-colors disabled:opacity-50"
+                  className="flex-1 px-4 py-2.5 bg-bg-primary border border-border-primary rounded-[4px] text-sm text-text-primary outline-none focus:border-accent transition-colors disabled:opacity-50"
                 >
                   {boards.map((b) => (
                     <option key={b.id} value={b.id}>
@@ -224,7 +284,7 @@ export default function AdminInspirationPage() {
                 <button
                   onClick={importBoard}
                   disabled={boardImporting || !selectedBoardId}
-                  className="px-5 py-2.5 bg-rose-500 text-white rounded-lg text-sm font-medium hover:bg-rose-600 disabled:opacity-40 transition-colors flex items-center gap-2 shrink-0"
+                  className="px-5 py-2.5 bg-rose-500 text-white rounded-[4px] text-sm font-medium hover:bg-rose-600 disabled:opacity-40 transition-colors flex items-center gap-2 shrink-0"
                 >
                   {boardImporting ? (
                     <>
@@ -241,7 +301,7 @@ export default function AdminInspirationPage() {
                 <button
                   onClick={loadBoards}
                   disabled={boardsLoading || boardImporting}
-                  className="px-3 py-2.5 bg-bg-primary border border-border-primary text-text-secondary rounded-lg text-sm hover:bg-bg-tertiary disabled:opacity-40 transition-colors"
+                  className="px-3 py-2.5 bg-bg-primary border border-border-primary text-text-secondary rounded-[4px] text-sm hover:bg-bg-tertiary disabled:opacity-40 transition-colors"
                   title="Refresh boards"
                 >
                   ↺
@@ -276,7 +336,7 @@ export default function AdminInspirationPage() {
             { label: "Approved", value: stats.approved, color: "text-blue-500" },
             { label: "Pending", value: stats.pending, color: "text-amber-500" },
           ].map((s) => (
-            <div key={s.label} className="bg-bg-secondary p-4 rounded-lg border border-border-primary">
+            <div key={s.label} className="bg-bg-secondary p-4 rounded-[6px] border border-border-primary">
               <div className={`text-3xl font-medium ${s.color}`}>{s.value}</div>
               <div className="text-sm text-text-tertiary mt-0.5">{s.label}</div>
             </div>
@@ -288,7 +348,7 @@ export default function AdminInspirationPage() {
           <select
             value={filter}
             onChange={(e) => setFilter(e.target.value as typeof filter)}
-            className="px-3 py-2 bg-bg-secondary border border-border-primary rounded-lg text-sm text-text-primary"
+            className="px-3 py-2 bg-bg-secondary border border-border-primary rounded-[4px] text-sm text-text-primary"
           >
             <option value="all">All Status</option>
             <option value="pending">Pending</option>
@@ -299,7 +359,7 @@ export default function AdminInspirationPage() {
           <select
             value={minScore}
             onChange={(e) => setMinScore(Number(e.target.value))}
-            className="px-3 py-2 bg-bg-secondary border border-border-primary rounded-lg text-sm text-text-primary"
+            className="px-3 py-2 bg-bg-secondary border border-border-primary rounded-[4px] text-sm text-text-primary"
           >
             <option value={0}>All Scores</option>
             <option value={75}>75+ only</option>
@@ -320,7 +380,7 @@ export default function AdminInspirationPage() {
               <motion.div
                 key={image.id}
                 layout
-                className="group relative aspect-[3/4] bg-bg-tertiary rounded-lg overflow-hidden"
+                className="group relative aspect-[3/4] bg-bg-tertiary rounded-[4px] overflow-hidden"
               >
                 <img
                   src={image.thumbnailUrl || image.imageUrl}

@@ -426,7 +426,7 @@ export function PromptComposerV2({
         const tree = getNodeTree(item);
         const approved = tree ? detectTasteEditsFromBaseline(tree, item.generationBaseline) : [];
         if (approved.length > 0) {
-          dispatch({ type: "RECORD_DESIGN_SIGNAL", signal: { kind: "edits", boundary: "approve", screenId: screenIdForArtboard(item), edits: approved } });
+          dispatch({ type: "RECORD_DESIGN_SIGNAL", signal: { kind: "edits", boundary: "approve", screenId: screenIdForArtboard(item, items), edits: approved } });
         }
       }
 
@@ -532,7 +532,7 @@ export function PromptComposerV2({
         const edits = detectTasteEditsFromBaseline(currentTree, item.generationBaseline);
         allEdits.push(...edits);
         // Regenerate boundary: the edits made since this screen was generated.
-        dispatch({ type: "RECORD_DESIGN_SIGNAL", signal: { kind: "edits", boundary: "regenerate", screenId: screenIdForArtboard(item), edits } });
+        dispatch({ type: "RECORD_DESIGN_SIGNAL", signal: { kind: "edits", boundary: "regenerate", screenId: screenIdForArtboard(item, items), edits } });
       }
 
       if (allEdits.length > 0) {
@@ -568,7 +568,7 @@ export function PromptComposerV2({
         if (item.kind === "artboard") {
           dispatch({
             type: "RECORD_DESIGN_SIGNAL",
-            signal: { kind: "section-regenerate", screenId: screenIdForArtboard(item), sectionName: context.targetName, intent: intent === "different-approach" ? "different" : "similar" },
+            signal: { kind: "section-regenerate", screenId: screenIdForArtboard(item, items), sectionName: context.targetName, intent: intent === "different-approach" ? "different" : "similar" },
           });
         }
 
@@ -705,7 +705,7 @@ export function PromptComposerV2({
         // A server-backed run already saved it as the derived layer (with its brief cache key).
         persistDesignState({ tasteProfile: payload.tasteProfile }, { localOnly: started.serverBacked });
       }
-      if (payload.sources.designTokens === "derived" || !projectTokens) {
+      if (payload.sources.designTokens === "derived") {
         persistDesignState({ designTokens: payload.designTokens });
       }
 
@@ -830,7 +830,9 @@ export function PromptComposerV2({
 
       if (
         desktopArtboard &&
-        pushedVariant?.pageTree &&
+        pushedVariant &&
+        pushedVariant !== chosenVariant &&
+        pushedVariant.pageTree &&
         chosenVariant.pageTreeSource !== "template"
       ) {
         const isDesignNodeTree = chosenVariant.pageTree?.type === "frame";

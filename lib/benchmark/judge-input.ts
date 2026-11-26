@@ -1,6 +1,7 @@
 import { isBenchmarkSlug } from "@/lib/benchmark/route-gate";
 import type { DesignNode } from "@/lib/canvas/design-node";
 import { sanitizeTreeStyles, validateAndNormalizeDesignTree } from "@/lib/canvas/design-tree-validator";
+import { exceedsMaxTreeDepth, MAX_TREE_DEPTH } from "@/lib/canvas/tree-depth";
 
 /** The two raw arms the harnessed tree is judged against (harness fix 5 adds "raw-designnode"). */
 export type JudgePairing = "raw-html" | "raw-designnode";
@@ -33,8 +34,8 @@ export const CALLER_TREE_MAX_BYTES = 512 * 1024;
  *
  * The raw arm: `pairing` is "raw-html" (the default) or "raw-designnode". "raw-html" needs a
  * non-empty `rawHtml` and no `rawTree`; "raw-designnode" needs a `rawTree` and no `rawHtml`. The
- * tree must be a plain object of at most CALLER_TREE_MAX_BYTES and pass `prepareCallerTree`.
- * `harnessedTree` takes the same three checks; the route renders and stores only the prepared trees.
+ * tree must be a plain object of at most MAX_TREE_DEPTH levels and CALLER_TREE_MAX_BYTES and pass `prepareCallerTree`.
+ * `harnessedTree` takes the same checks; the route renders and stores only the prepared trees.
  */
 export function parseJudgeInput(body: unknown): { ok: true; input: JudgeInput } | { ok: false; error: string } {
   const record = (body && typeof body === "object" ? body : {}) as Record<string, unknown>;
@@ -77,9 +78,12 @@ function parseRawArm(record: Record<string, unknown>): { ok: true; arm: JudgeRaw
   return { ok: true, arm: { pairing, tree: prepared.tree } };
 }
 
-/** A caller tree field: a plain object, at most CALLER_TREE_MAX_BYTES, through prepareCallerTree. */
+/** A caller tree field: a plain object, at most MAX_TREE_DEPTH levels and CALLER_TREE_MAX_BYTES, through prepareCallerTree. */
 function parseCallerTree(value: unknown, field: "rawTree" | "harnessedTree"): { ok: true; tree: DesignNode } | { ok: false; error: string } {
   if (!isPlainObject(value)) return { ok: false, error: `${field} must be a JSON object` };
+  if (exceedsMaxTreeDepth(value)) {
+    return { ok: false, error: `${field} exceeds maximum nesting depth (${MAX_TREE_DEPTH} levels)` };
+  }
   if (new TextEncoder().encode(JSON.stringify(value)).length > CALLER_TREE_MAX_BYTES) {
     return { ok: false, error: `${field} is larger than ${CALLER_TREE_MAX_BYTES / 1024} KB` };
   }
@@ -95,6 +99,9 @@ function parseCallerTree(value: unknown, field: "rawTree" | "harnessedTree"): { 
  * style). Link hrefs are filtered again at render time by `safeLinkHref`.
  */
 export function prepareCallerTree(raw: unknown): { ok: true; tree: DesignNode } | { ok: false; reason: string } {
+  if (exceedsMaxTreeDepth(raw)) {
+    return { ok: false, reason: `exceeds maximum nesting depth (${MAX_TREE_DEPTH} levels)` };
+  }
   const validated = validateAndNormalizeDesignTree(structuredClone(raw));
   if (!validated.ok) return validated;
   return { ok: true, tree: sanitizeTreeStyles(validated.tree) };

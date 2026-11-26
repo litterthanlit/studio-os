@@ -170,6 +170,12 @@ function stableStringify(value: unknown): string {
     .join(",")}}`;
 }
 
+function asResolvedConflict(
+  conflict: BriefDraft["conflicts"][number],
+): import("./conflicts").ResolvedBriefConflict {
+  return conflict as import("./conflicts").ResolvedBriefConflict;
+}
+
 /**
  * Cache key for taste derived from this brief: everything that changes which
  * references say what. A role, weight, region or answer edit changes the key.
@@ -180,7 +186,12 @@ export function briefCacheKey(brief: Pick<BriefDraft, "outputType" | "references
       stableStringify({
         outputType: brief.outputType,
         references: brief.references.map((ref) => ({ id: ref.assetId, weight: ref.weight, roles: ref.roles, regions: ref.regions ?? null })),
-        resolutions: brief.conflicts.map((c) => [c.dimension, c.resolution ?? null]),
+        resolutions: brief.conflicts.map((c) => {
+          const rc = asResolvedConflict(c);
+          return rc.explicitResolution !== undefined
+            ? [c.dimension, c.resolution ?? null, rc.explicitResolution]
+            : [c.dimension, c.resolution ?? null];
+        }),
       }),
     )
     .digest("hex")
@@ -364,19 +375,76 @@ export function briefToDirectives(
     }
   }
 
-  const modeConflict = brief.conflicts.find((c) => c.dimension === "mode") ?? brief.conflicts.find((c) => c.dimension === "tone-mode");
+  const findConflict = (dimension: string) => {
+    const found = brief.conflicts.find((c) => c.dimension === dimension);
+    return found ? asResolvedConflict(found) : undefined;
+  };
+
+  const densityConflict = findConflict("density");
+  if (densityConflict?.resolution) {
+    const isExplicit = densityConflict.explicitResolution !== false;
+    directives.push({
+      dimension: "density",
+      rule: `Layout density: ${densityConflict.resolution}`,
+      value: densityConflict.resolution,
+      hardness: isExplicit ? "hard" : "soft",
+      provenance: isExplicit
+        ? { source: "explicit", confidence: 1 }
+        : { source: "perceived", ...(layoutRef ? { refIds: [layoutRef.assetId] } : {}), confidence: 0.75 },
+    });
+  }
+
+  const typeScaleConflict = findConflict("typeScale");
+  if (typeScaleConflict?.resolution && typeScaleConflict.explicitResolution === true) {
+    const scaleRatio =
+      typeScaleConflict.resolution === "dramatic"
+        ? 1.5
+        : typeScaleConflict.resolution === "moderate"
+          ? 1.25
+          : 1.15;
+    directives.push({
+      dimension: "typography",
+      rule: `Type scale direction: ${typeScaleConflict.resolution} (step ratio ~×${scaleRatio})`,
+      value: { ratio: scaleRatio, scale: typeScaleConflict.resolution },
+      hardness: "hard",
+      provenance: { source: "explicit", confidence: 1 },
+    });
+  }
+
+  const gridConflict = findConflict("grid");
+  if (gridConflict?.resolution && gridConflict.explicitResolution === true) {
+    const columns = gridConflict.resolution === "dense grid" ? 12 : 4;
+    directives.push({
+      dimension: "layout",
+      rule: `Grid layout: ${gridConflict.resolution} (${columns}-column structure)`,
+      value: { columns, gridStyle: gridConflict.resolution },
+      hardness: "hard",
+      provenance: { source: "explicit", confidence: 1 },
+    });
+  }
+
+  const modeConflict = findConflict("mode") ?? findConflict("tone-mode");
   const modeSource = colorRef ?? ownerFor(brief, "mood") ?? brief.references.find((r) => r.weight === "primary");
-  const statedMode = modeConflict?.resolution ?? toneAxis("mode")?.brief;
+  const toneMode = toneAxis("mode")?.brief;
+  const statedMode = modeConflict?.resolution ?? toneMode;
   const mode = statedMode ?? (modeSource ? perceptions[modeSource.assetId]?.mode : undefined);
   if (mode && mode !== "unknown") {
+    const inferredOwnerMode =
+      Boolean(modeConflict?.resolution) &&
+      modeConflict?.source !== "brief" &&
+      modeConflict?.explicitResolution === false &&
+      !toneMode;
+    const explicitMode = Boolean(statedMode) && !inferredOwnerMode;
     directives.push({
       dimension: "mode",
       rule: `Color mode: ${mode}`,
       value: mode,
-      hardness: statedMode ? "hard" : "soft",
-      provenance: statedMode
+      hardness: explicitMode ? "hard" : "soft",
+      provenance: explicitMode
         ? { source: "explicit", confidence: 1 }
-        : { source: "measured", refIds: modeSource ? [modeSource.assetId] : [], confidence: 0.8 },
+        : inferredOwnerMode
+          ? { source: "perceived", ...(modeSource ? { refIds: [modeSource.assetId] } : {}), confidence: 0.75 }
+          : { source: "measured", refIds: modeSource ? [modeSource.assetId] : [], confidence: 0.8 },
     });
   }
 

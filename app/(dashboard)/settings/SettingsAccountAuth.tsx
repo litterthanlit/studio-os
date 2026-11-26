@@ -4,6 +4,7 @@ import { useAuthActions } from "@convex-dev/auth/react";
 import { useConvexAuth, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import { isConvexConfigured } from "@/lib/convex/is-configured";
+import { clearUserSessionStorage } from "@/lib/project-store";
 
 export function SettingsAccountAuth() {
   if (!isConvexConfigured()) {
@@ -20,6 +21,15 @@ function SettingsAccountAuthInner() {
   const { signOut } = useAuthActions();
   const { isAuthenticated, isLoading } = useConvexAuth();
   const currentUser = useQuery(api.users.current, {});
+
+  async function handleSignOut() {
+    clearUserSessionStorage();
+    try {
+      await signOut();
+    } finally {
+      clearUserSessionStorage();
+    }
+  }
 
   if (isLoading || (isAuthenticated && currentUser === undefined)) {
     return <p className="text-[13px] text-text-muted">Checking sign-in…</p>;
@@ -54,7 +64,7 @@ function SettingsAccountAuthInner() {
       </div>
       <button
         type="button"
-        onClick={() => void signOut()}
+        onClick={() => void handleSignOut()}
         className="shrink-0 rounded-[4px] border border-border px-3 py-2 text-[12px] text-text-secondary hover:border-border-hover hover:text-accent"
       >
         Sign out

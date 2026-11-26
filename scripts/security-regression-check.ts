@@ -163,6 +163,8 @@ const checks: Array<[string, () => void]> = [
         "submit-design",
         "render",
         "presence",
+        "references",
+        "critique-design",
       ];
       for (const route of routes) {
         assert.match(source(`app/api/agent/${route}/route.ts`), /subjectKey:\s*agentRateLimitSubject\(/, route);
@@ -184,6 +186,8 @@ const checks: Array<[string, () => void]> = [
         "submit-design",
         "render",
         "presence",
+        "references",
+        "critique-design",
       ]) {
         assert.match(
           source(`app/api/agent/${route}/route.ts`),
@@ -232,11 +236,16 @@ const checks: Array<[string, () => void]> = [
     },
   ],
   [
-    "agent generation routes consume the daily caps",
+    "agent generation and critique routes consume the daily caps",
     () => {
       for (const route of ["generate-screen", "generate-screen-set", "request-design"]) {
         assert.match(source(`app/api/agent/${route}/route.ts`), /await consumeAgentDailyCaps\(/, route);
       }
+      assert.match(
+        source("app/api/agent/critique-design/route.ts"),
+        /await consumeAgentDailyCritiqueCaps\(/,
+        "critique-design",
+      );
     },
   ],
   [
@@ -281,23 +290,50 @@ const checks: Array<[string, () => void]> = [
     },
   ],
   [
-    "benchmark judge pair ids are unique per call, never only set and caseId",
+    "benchmark judge pair ids are server-controlled and unique per call, never caller-supplied or only set and caseId",
     () => {
       const src = source("app/api/benchmark/judge/route.ts");
       assert.doesNotMatch(src, /pairId:\s*`\$\{body\.set\}:\$\{body\.caseId\}`/);
-      assert.match(src, /benchmarkPairId\(input\.set, input\.caseId, input\.runId, pairNonce\(\)\)/);
+      assert.doesNotMatch(src, /\b(body|guarded\.body)\s*\??\.\s*pairId\b/);
+      assert.match(
+        src,
+        /const pairId = pairIdForPairing\(benchmarkPairId\(input\.set, input\.caseId, input\.runId, pairNonce\(\)\), rawArm\.pairing\);/,
+      );
       assert.match(src, /const parsed = parseJudgeInput\(body\);\s*if \(!parsed\.ok\) return NextResponse\.json\(\{ error: parsed\.error \}, \{ status: 400 \}\);/);
       const input = source("lib/benchmark/judge-input.ts");
+      assert.doesNotMatch(input, /\brecord\.pairId\b/);
       assert.match(input, /!isBenchmarkSlug\(set\) \|\| !isBenchmarkSlug\(caseId\)/);
     },
   ],
   [
-    "benchmark raw route accepts only mode html or designnode",
+    "benchmark raw route enforces 2,000-char prompt cap, <= 6 reference cap on both html and designnode branches, and accepts only mode html or designnode",
     () => {
       const src = source("app/api/benchmark/raw/route.ts");
       const gateAt = src.indexOf("await guardBenchmarkRoute(req)");
       const modeAt = src.indexOf("const mode = parseRawMode(guarded.body.mode);");
       assert.ok(modeAt > gateAt && gateAt > 0, "mode is parsed after the gate");
+      assert.match(
+        src,
+        /const prompt = String\(guarded\.body\.prompt \?\? ""\)\.trim\(\)\.slice\(0, 2000\);/,
+        "2,000-char prompt cap on /api/benchmark/raw",
+      );
+      assert.equal(
+        (src.match(/guarded\.body\.prompt\b/g) ?? []).length,
+        1,
+        "guarded.body.prompt is only read through the 2,000-char cap",
+      );
+      assert.match(
+        src,
+        /const references = \(guarded\.body\.references \?\? \[\]\)\.filter\(\(url\) => typeof url === "string"\)\.slice\(0, 6\);/,
+        "reference count cap (<= 6) on /api/benchmark/raw",
+      );
+      assert.equal(
+        (src.match(/guarded\.body\.references\b/g) ?? []).length,
+        1,
+        "guarded.body.references is only read through the <= 6 cap",
+      );
+      const imageBlockMaps = src.match(/references\.map\(\(url\) => imageUrlBlock\(url, "low"\)\)/g) ?? [];
+      assert.equal(imageBlockMaps.length, 2, "both designnode and html branches use the capped references array");
       assert.match(src, /const mode = parseRawMode\(guarded\.body\.mode\);\s*if \(!mode\) return NextResponse\.json\([^;]*\{ status: 400 \}\);/);
       // Branches read the parsed mode, never the body's.
       assert.doesNotMatch(src, /body\.mode\s*[!=]==/);
@@ -322,12 +358,12 @@ const checks: Array<[string, () => void]> = [
       const input = source("lib/benchmark/judge-input.ts");
       assert.match(
         input,
-        /export function prepareCallerTree\(raw: unknown\)[^\n]*\{\n\s*const validated = validateAndNormalizeDesignTree\(structuredClone\(raw\)\);\s*if \(!validated\.ok\) return validated;\s*return \{ ok: true, tree: sanitizeTreeStyles\(validated\.tree\) \};\s*\}/,
+        /export function prepareCallerTree\(raw: unknown\)[^\n]*\{\n\s*if \(exceedsMaxTreeDepth\(raw\)\) \{[\s\S]*?\}\s*const validated = validateAndNormalizeDesignTree\(structuredClone\(raw\)\);\s*if \(!validated\.ok\) return validated;\s*return \{ ok: true, tree: sanitizeTreeStyles\(validated\.tree\) \};\s*\}/,
       );
-      // parseCallerTree: shape, size, then prepareCallerTree, and it returns only the prepared tree.
+      // parseCallerTree: shape, iterative depth guard, size, then prepareCallerTree, and it returns only the prepared tree.
       assert.match(
         input,
-        /function parseCallerTree\(value: unknown, field: "rawTree" \| "harnessedTree"\)[^\n]*\{\n\s*if \(!isPlainObject\(value\)\) return[^\n]*\n\s*if \(new TextEncoder\(\)\.encode\(JSON\.stringify\(value\)\)\.length > CALLER_TREE_MAX_BYTES\) \{[\s\S]*?const prepared = prepareCallerTree\(value\);\s*if \(!prepared\.ok\) return[^\n]*\n\s*return prepared;\s*\}/,
+        /function parseCallerTree\(value: unknown, field: "rawTree" \| "harnessedTree"\)[^\n]*\{\n\s*if \(!isPlainObject\(value\)\) return[^\n]*\n\s*if \(exceedsMaxTreeDepth\(value\)\) \{[\s\S]*?\}\s*if \(new TextEncoder\(\)\.encode\(JSON\.stringify\(value\)\)\.length > CALLER_TREE_MAX_BYTES\) \{[\s\S]*?const prepared = prepareCallerTree\(value\);\s*if \(!prepared\.ok\) return[^\n]*\n\s*return prepared;\s*\}/,
       );
       assert.match(input, /const prepared = parseCallerTree\(record\.rawTree, "rawTree"\);\s*if \(!prepared\.ok\) return prepared;\s*return \{ ok: true, arm: \{ pairing, tree: prepared\.tree \} \};/);
       assert.match(input, /const harnessed = parseCallerTree\(record\.harnessedTree, "harnessedTree"\);\s*if \(!harnessed\.ok\) return harnessed;/);
@@ -340,6 +376,7 @@ const checks: Array<[string, () => void]> = [
         "record.rawTree / record.harnessedTree: presence and parseCallerTree only",
       );
       assert.match(input, /CALLER_TREE_MAX_BYTES = 512 \* 1024;/);
+      assert.match(source("app/api/agent/submit-design/route.ts"), /exceedsMaxTreeDepth\(tree\)/);
     },
   ],
   [
@@ -387,13 +424,16 @@ const checks: Array<[string, () => void]> = [
     },
   ],
   [
-    "server image tagger and intent measure decode use SSRF-safe fetchPublicImage",
+    "server image tagger, intent measure decode, and agent references use SSRF-safe fetchPublicImage",
     () => {
       for (const file of ["lib/ai/tagger.ts", "lib/intent/measure/image.ts"]) {
         const src = source(file);
         assert.match(src, /fetchPublicImage\(/, `${file} must use fetchPublicImage`);
         assert.doesNotMatch(src, /\bawait fetch\(/, `${file} must not call raw fetch()`);
       }
+      const agentRefs = source("lib/agent/agent-references.ts");
+      assert.match(agentRefs, /\bfetchPublicImage\b/, "lib/agent/agent-references.ts must default to fetchPublicImage");
+      assert.doesNotMatch(agentRefs, /\bawait fetch\(/, "lib/agent/agent-references.ts must not call raw fetch()");
     },
   ],
   [

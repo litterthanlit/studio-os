@@ -3,7 +3,7 @@ import { v, type PropertyValidators } from "convex/values";
 import { mutation, query } from "./_generated/server";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
-import { canReadProject, canWriteProject, now } from "./authHelpers";
+import { assertServiceSecret, canReadProject, canWriteProject, now } from "./authHelpers";
 import {
   DEFAULT_TOKEN_SET,
   migrateLegacyDesignState,
@@ -20,15 +20,10 @@ import {
  */
 
 type AnyCtx = QueryCtx | MutationCtx;
-type Access = { project: Doc<"projects">; ownerId: Id<"users"> };
+type Access = { project: Doc<"projects">; ownerId: Id<"users">; callerIsProjectOwner?: boolean };
 type Handler<Ctx, Args> = (ctx: Ctx, access: Access, args: Args) => Promise<any>;
 
 const MAX_PAYLOAD_BYTES = 256 * 1024;
-
-function assertServiceSecret(value: string) {
-  const expected = process.env.CONVEX_INTERNAL_API_SECRET;
-  if (!expected || value !== expected) throw new Error("FORBIDDEN");
-}
 
 function assertSize(value: unknown, field: string) {
   if (value !== undefined && JSON.stringify(value).length > MAX_PAYLOAD_BYTES) {
@@ -52,16 +47,16 @@ function trioDefinitions<Args extends Record<string, any>>(
     owner: {
       args: { projectId: v.id("projects"), ...args },
       handler: async (ctx: any, a: any) => {
-        const { project } = kind === "query" ? await canReadProject(ctx, a.projectId) : await canWriteProject(ctx, a.projectId);
-        return handler(ctx, { project, ownerId: project.ownerId }, a);
+        const { user, project } = kind === "query" ? await canReadProject(ctx, a.projectId) : await canWriteProject(ctx, a.projectId);
+        return handler(ctx, { project, ownerId: project.ownerId, callerIsProjectOwner: user._id === project.ownerId }, a);
       },
     },
     forAgent: {
       args: { projectId: v.id("projects"), serviceSecret: v.string(), ...args },
       handler: async (ctx: any, a: any) => {
-        assertServiceSecret(a.serviceSecret);
+        assertServiceSecret(a.serviceSecret, { userlessAgent: true });
         const project = await projectForAgent(ctx, a.projectId);
-        return handler(ctx, { project, ownerId: project.ownerId }, a);
+        return handler(ctx, { project, ownerId: project.ownerId, callerIsProjectOwner: true }, a);
       },
     },
     forUserAgent: {
@@ -69,7 +64,7 @@ function trioDefinitions<Args extends Record<string, any>>(
       handler: async (ctx: any, a: any) => {
         assertServiceSecret(a.serviceSecret);
         const project = await projectForAgent(ctx, a.projectId, a.actingUserId);
-        return handler(ctx, { project, ownerId: project.ownerId }, a);
+        return handler(ctx, { project, ownerId: project.ownerId, callerIsProjectOwner: a.actingUserId === project.ownerId }, a);
       },
     },
   };
@@ -224,6 +219,45 @@ const snapshot = queryTrio({}, async (ctx, access) => {
       .withIndex("by_project_status", (q: any) => q.eq("projectId", projectId).eq("status", "accepted"))
       .collect(),
   ]);
+  const visibleAccepted =
+    access.callerIsProjectOwner !== true
+      ? accepted.filter((row: any) => row.scope?.level !== "user")
+      : accepted;
+
+  let referenceAnalyses: Array<{
+    assetHash: string;
+    analyzerVersion: string;
+    measured: unknown;
+    perceived: unknown;
+    confidence: number;
+    createdAt: number;
+  }> | undefined;
+  if (brief && !Array.isArray(brief.brief?.directives)) {
+    const ownerAnalyses = await ctx.db
+      .query("referenceAnalyses")
+      .withIndex("by_owner_asset_version", (q: any) => q.eq("ownerId", access.ownerId))
+      .take(50);
+    let visibleAnalyses = ownerAnalyses;
+    if (access.callerIsProjectOwner !== true) {
+      const projectAssets = await ctx.db
+        .query("assets")
+        .withIndex("by_project", (q: any) => q.eq("projectId", projectId))
+        .take(100);
+      const allowedHashes = new Set(projectAssets.map((a: any) => a.hash));
+      visibleAnalyses = ownerAnalyses.filter((row: any) => allowedHashes.has(row.assetHash));
+    }
+    if (visibleAnalyses.length > 0) {
+      referenceAnalyses = visibleAnalyses.map((row: any) => ({
+        assetHash: row.assetHash,
+        analyzerVersion: row.analyzerVersion,
+        measured: row.measured,
+        perceived: row.perceived,
+        confidence: row.confidence,
+        createdAt: row.createdAt,
+      }));
+    }
+  }
+
   return {
     projectId,
     tasteLayers: tasteLayers.map((row: any) => ({
@@ -243,7 +277,8 @@ const snapshot = queryTrio({}, async (ctx, access) => {
       updatedAt: row.updatedAt,
     })),
     brief: publicBrief(brief),
-    preferences: accepted.map(publicPreference),
+    preferences: visibleAccepted.map(publicPreference),
+    ...(referenceAnalyses ? { referenceAnalyses } : {}),
   };
 });
 export const getSnapshot = snapshot.owner;
@@ -312,6 +347,16 @@ export const saveTokenSetForUserAgent = saveTokenSetTrio.forUserAgent;
 const getAnalysisTrio = queryTrio(
   { assetHash: v.string(), analyzerVersion: v.string() },
   async (ctx, access, args: any) => {
+    const callerIsProjectOwner = access.callerIsProjectOwner === true;
+    if (!callerIsProjectOwner) {
+      const projectAsset = await ctx.db
+        .query("assets")
+        .withIndex("by_project_hash", (q: any) =>
+          q.eq("projectId", access.project._id).eq("hash", args.assetHash),
+        )
+        .first();
+      if (!projectAsset) return null;
+    }
     const row = await ctx.db
       .query("referenceAnalyses")
       .withIndex("by_owner_asset_version", (q: any) =>
@@ -378,6 +423,7 @@ const listPreferencesTrio = queryTrio(
     includeOwnerEvidence: v.optional(v.boolean()),
   },
   async (ctx, access, args: any) => {
+    const callerIsProjectOwner = access.callerIsProjectOwner === true;
     const statuses = args.status ? [args.status] : ["proposed", "accepted", "rejected"];
     const rows = [];
     for (const status of statuses) {
@@ -388,7 +434,7 @@ const listPreferencesTrio = queryTrio(
           .collect()),
       );
     }
-    if (args.includeUserScope || args.includeOwnerEvidence) {
+    if (callerIsProjectOwner && (args.includeUserScope || args.includeOwnerEvidence)) {
       const levels = args.includeOwnerEvidence ? ["user", "project"] : ["user"];
       const owned = await ctx.db.query("preferences").withIndex("by_owner", (q: any) => q.eq("ownerId", access.ownerId)).collect();
       rows.push(
@@ -397,7 +443,10 @@ const listPreferencesTrio = queryTrio(
         ),
       );
     }
-    return rows.map(publicPreference);
+    const visible = callerIsProjectOwner
+      ? rows
+      : rows.filter((row: any) => row.scope?.level !== "user");
+    return visible.map(publicPreference);
   },
 );
 export const listPreferences = listPreferencesTrio.owner;

@@ -644,7 +644,7 @@ export function extractDesignTree(rootSelector: string): ExtractResult {
       const rowGap = num(s.rowGap);
       const columnGap = num(s.columnGap);
       style.gap = rowGap === columnGap ? rowGap : `${rowGap} ${columnGap}`;
-      const align = ({ center: "center", "flex-end": "flex-end", end: "flex-end", start: "flex-start", "flex-start": "flex-start", baseline: "baseline" } as Record<string, string>)[s.alignItems];
+      const align = ({ center: "center", "flex-end": "flex-end", end: "flex-end", "flow-end": "flex-end", "self-end": "flex-end", start: "flex-start", "flex-start": "flex-start", "flow-start": "flex-start", "self-start": "flex-start", baseline: "baseline" } as Record<string, string>)[s.alignItems];
       if (align) style.alignItems = align;
       if (!["normal", "stretch"].includes(s.justifyItems) && !/legacy|normal/.test(s.justifyItems)) drop("grid-placement", `justify-items ${s.justifyItems} on ${describe(el)}`, el, null);
       for (const kid of kids) {
@@ -660,11 +660,11 @@ export function extractDesignTree(rootSelector: string): ExtractResult {
       const wraps = s.flexWrap === "wrap" || (inlineRow && kids.length > 1 && kids.some((k) => k.box.y >= kids[0].box.b - 1));
       if (wraps) style.flexWrap = "wrap";
       let justify = isFlex
-        ? ({ center: "center", "flex-end": "flex-end", end: "flex-end", "flex-start": undefined, start: undefined, "space-between": "space-between", "space-around": "space-around", "space-evenly": "space-evenly" } as Record<string, string | undefined>)[s.justifyContent]
+        ? ({ center: "center", "flex-end": "flex-end", end: "flex-end", "flow-end": "flex-end", "flex-start": undefined, start: undefined, "flow-start": undefined, "space-between": "space-between", "space-around": "space-around", "space-evenly": "space-evenly" } as Record<string, string | undefined>)[s.justifyContent]
         : ({ center: "center", right: "flex-end", end: rtl ? "flex-start" : "flex-end", "-webkit-center": "center" } as Record<string, string | undefined>)[s.textAlign];
       if (flipped && isFlex) justify = ({ "flex-end": undefined, center: "center", "space-between": "space-between", "space-around": "space-around", "space-evenly": "space-evenly", undefined: "flex-end" } as Record<string, string | undefined>)[String(justify)];
       if (justify) style.justifyContent = justify;
-      const align = inlineRow ? "baseline" : ({ center: "center", "flex-end": "flex-end", end: "flex-end", "flex-start": "flex-start", start: "flex-start", baseline: "baseline", stretch: "stretch", normal: "stretch" } as Record<string, string>)[s.alignItems];
+      const align = inlineRow ? "baseline" : ({ center: "center", "flex-end": "flex-end", end: "flex-end", "flow-end": "flex-end", "self-end": "flex-end", "flex-start": "flex-start", start: "flex-start", "flow-start": "flex-start", "self-start": "flex-start", baseline: "baseline", stretch: "stretch", normal: "stretch" } as Record<string, string>)[s.alignItems];
       if (align) style.alignItems = align;
       const gaps: number[] = kids.slice(1).map((kid, index) => kid.box.x - kids[index].box.r);
       const computedGap = num(s.columnGap);
@@ -712,7 +712,7 @@ export function extractDesignTree(rootSelector: string): ExtractResult {
       // Block flow and flex columns both become a flex column. Margins become gap, padding or wrappers.
       style.display = "flex";
       style.flexDirection = "column";
-      const justify = isColumnFlex ? ({ center: "center", "flex-end": "flex-end", end: "flex-end", "space-between": "space-between", "space-around": "space-around", "space-evenly": "space-evenly" } as Record<string, string>)[s.justifyContent] : undefined;
+      const justify = isColumnFlex ? ({ center: "center", "flex-end": "flex-end", end: "flex-end", "flow-end": "flex-end", "space-between": "space-between", "space-around": "space-around", "space-evenly": "space-evenly" } as Record<string, string>)[s.justifyContent] : undefined;
       if (justify) style.justifyContent = justify;
       const gaps: number[] = kids.slice(1).map((kid, index) => kid.box.y - kids[index].box.b);
       const computedGap = num(s.rowGap);
@@ -742,7 +742,7 @@ export function extractDesignTree(rootSelector: string): ExtractResult {
         return "other";
       };
       const placed = kids.map((kid) => ({ kid, at: where(kid) }));
-      let align = isColumnFlex ? ({ center: "center", "flex-end": "flex-end", end: "flex-end", "flex-start": "flex-start", start: "flex-start", stretch: "stretch", normal: "stretch", baseline: "flex-start" } as Record<string, string>)[s.alignItems] || "stretch" : "stretch";
+      let align = isColumnFlex ? ({ center: "center", "flex-end": "flex-end", end: "flex-end", "flow-end": "flex-end", "self-end": "flex-end", "flex-start": "flex-start", start: "flex-start", "flow-start": "flex-start", "self-start": "flex-start", stretch: "stretch", normal: "stretch", baseline: "flex-start" } as Record<string, string>)[s.alignItems] || "stretch" : "stretch";
       if (!isColumnFlex && placed.length && placed.every((p) => p.at === "center")) align = "center";
       if (align !== "stretch") style.alignItems = align;
       const fits = (at: string) => at === "full" || at === (align === "center" ? "center" : align === "flex-end" ? "end" : align === "flex-start" ? "start" : "start");

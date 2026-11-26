@@ -4,11 +4,18 @@ import { internalMutation, mutation, query } from "./_generated/server";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internal } from "./_generated/api";
-import { canReadProject, canWriteProject, getCurrentUser, now, requireUser, writeAuditLog } from "./authHelpers";
+import {
+  assertServiceSecret,
+  canReadProject,
+  canWriteProject,
+  getCurrentUser,
+  now,
+  requireUser,
+  writeAuditLog,
+} from "./authHelpers";
 import { hashStoredCanvasState } from "../lib/canvas/canvas-content-hash";
 import {
   CANVAS_SNAPSHOT_KEEP_PER_DOCUMENT,
-  CANVAS_SNAPSHOT_PRUNE_BATCH,
   shouldWriteCanvasSnapshot,
   type CanvasPersistWriter,
 } from "../lib/canvas/canvas-save-policy";
@@ -32,14 +39,142 @@ export const listMine = query({
   },
 });
 
+const PROJECT_PURGE_BATCH_LIMIT = 120;
+const PROJECT_PURGE_HEAVY_READ_LIMIT = 6;
+const OAUTH_SPENT_TOKEN_DELETE_BUDGET = 200;
+
+const PROJECT_CHILD_TABLES = [
+  // Heavy tables first (up to ~512 KiB – 1 MiB JSON/state per row)
+  { table: "canvasDocuments", index: "by_project", heavy: true, maxBatch: 1 },
+  { table: "canvasSnapshots", index: "by_project", heavy: true, maxBatch: 4 },
+  { table: "generationRuns", index: "by_project", heavy: true, maxBatch: 4 },
+  { table: "projectDesignState", index: "by_project", heavy: true, maxBatch: 4 },
+  { table: "designBriefs", index: "by_project_version", heavy: true, maxBatch: 8 },
+  { table: "tasteLayers", index: "by_project_kind", heavy: true, maxBatch: 8 },
+  { table: "tokenSets", index: "by_project", heavy: true, maxBatch: 8 },
+  { table: "shareLinks", index: "by_project", heavy: true, maxBatch: 8 },
+  // Light tables
+  { table: "preferences", index: "by_project_status", heavy: false, maxBatch: 60 },
+  { table: "boards", index: "by_project", heavy: false, maxBatch: 60 },
+  { table: "references", index: "by_project", heavy: false, maxBatch: 60 },
+  { table: "canvasPresence", index: "by_project", heavy: false, maxBatch: 60 },
+  { table: "assets", index: "by_project", heavy: false, maxBatch: 60 },
+] as const;
+
+async function purgeProjectChildrenBatch(
+  ctx: MutationCtx,
+  projectId: Id<"projects">,
+  batchLimit = PROJECT_PURGE_BATCH_LIMIT,
+): Promise<{ deletedCount: number; hasMore: boolean }> {
+  let remaining = Math.max(1, batchLimit);
+  let heavyReadRemaining = PROJECT_PURGE_HEAVY_READ_LIMIT;
+  let deletedCount = 0;
+  let hasMore = false;
+
+  for (const { table, index, heavy, maxBatch } of PROJECT_CHILD_TABLES) {
+    if (remaining <= 0) {
+      if (hasMore) {
+        break;
+      }
+      if (heavy && heavyReadRemaining <= 0) {
+        hasMore = true;
+        break;
+      }
+      const probe = await (ctx.db as any)
+        .query(table)
+        .withIndex(index, (q: any) => q.eq("projectId", projectId))
+        .first();
+      if (heavy && probe) {
+        heavyReadRemaining -= 1;
+      }
+      if (probe) {
+        hasMore = true;
+        break;
+      }
+      continue;
+    }
+
+    if (heavy && heavyReadRemaining <= 0) {
+      if (!hasMore) {
+        hasMore = true;
+      }
+      continue;
+    }
+
+    const deleteLimit = heavy
+      ? Math.min(remaining, maxBatch, heavyReadRemaining)
+      : Math.min(remaining, maxBatch);
+    const takeLimit = heavy
+      ? Math.min(deleteLimit + 1, heavyReadRemaining)
+      : deleteLimit + 1;
+
+    const rows = await (ctx.db as any)
+      .query(table)
+      .withIndex(index, (q: any) => q.eq("projectId", projectId))
+      .take(takeLimit);
+
+    if (heavy) {
+      heavyReadRemaining -= rows.length;
+    }
+
+    const toDelete = rows.length > deleteLimit ? rows.slice(0, deleteLimit) : rows;
+    if (rows.length === takeLimit) {
+      hasMore = true;
+    }
+
+    for (const row of toDelete) {
+      await ctx.db.delete(row._id);
+      if (table === "assets" && row.storageId) {
+        const stillReferenced = await ctx.db
+          .query("assets")
+          .withIndex("by_storage_id", (q) => q.eq("storageId", row.storageId))
+          .first();
+        if (!stillReferenced) {
+          const systemDb = (ctx.db as { system?: { get?: (id: Id<"_storage">) => Promise<unknown> } }).system;
+          const blobDoc = systemDb?.get ? await systemDb.get(row.storageId) : true;
+          if (blobDoc) {
+            try {
+              await ctx.storage.delete(row.storageId);
+            } catch {
+              // Blob already absent from storage; do not abort cascade purge.
+            }
+          }
+        }
+      }
+      deletedCount += 1;
+      remaining -= 1;
+    }
+
+    if (hasMore && remaining <= 0) {
+      break;
+    }
+  }
+
+  return { deletedCount, hasMore };
+}
+
 export const getBySlug = query({
   args: { slug: v.string() },
   handler: async (ctx, args) => {
     const user = await requireUser(ctx);
-    return await ctx.db
+    const exact = await ctx.db
       .query("projects")
       .withIndex("by_owner_slug", (q: any) => q.eq("ownerId", user._id).eq("slug", args.slug))
-      .unique();
+      .filter((q) => q.neq(q.field("status"), "deleted"))
+      .first();
+    if (exact) return exact;
+    let normalized: string;
+    try {
+      normalized = normalizeSlug(args.slug);
+    } catch {
+      return null;
+    }
+    if (normalized === args.slug) return null;
+    return await ctx.db
+      .query("projects")
+      .withIndex("by_owner_slug", (q: any) => q.eq("ownerId", user._id).eq("slug", normalized))
+      .filter((q) => q.neq(q.field("status"), "deleted"))
+      .first();
   },
 });
 
@@ -57,13 +192,15 @@ export const upsertBySlug = mutation({
     const existing = await ctx.db
       .query("projects")
       .withIndex("by_owner_slug", (q: any) => q.eq("ownerId", user._id).eq("slug", slug))
-      .unique();
+      .filter((q) => q.neq(q.field("status"), "deleted"))
+      .first();
 
     if (existing) {
       await ctx.db.patch(existing._id, {
         name: args.name.trim(),
         brief: args.brief?.trim() || undefined,
         color: args.color || existing.color,
+        status: "active",
         updatedAt: time,
       });
       return existing._id;
@@ -88,6 +225,123 @@ export const upsertBySlug = mutation({
       metadata: { slug },
     });
     return projectId;
+  },
+});
+
+const PROJECT_CREDENTIAL_REVOKE_BATCH = 100;
+
+async function revokeProjectCredentialsBatch(
+  ctx: MutationCtx,
+  projectId: Id<"projects">,
+  time: number,
+): Promise<{ revokedCount: number; hasMore: boolean }> {
+  let revokedCount = 0;
+  let hasMore = false;
+
+  const activeTokens = await ctx.db
+    .query("agentTokens")
+    .withIndex("by_project_revoked", (q) => q.eq("projectId", projectId).eq("revokedAt", undefined))
+    .take(PROJECT_CREDENTIAL_REVOKE_BATCH + 1);
+  if (activeTokens.length > PROJECT_CREDENTIAL_REVOKE_BATCH) {
+    hasMore = true;
+  }
+  for (const token of activeTokens.slice(0, PROJECT_CREDENTIAL_REVOKE_BATCH)) {
+    await ctx.db.patch(token._id, { revokedAt: time });
+    revokedCount += 1;
+  }
+
+  const activeGrants = await ctx.db
+    .query("oauthGrants")
+    .withIndex("by_project_revoked", (q) => q.eq("projectId", projectId).eq("revokedAt", undefined))
+    .take(PROJECT_CREDENTIAL_REVOKE_BATCH + 1);
+  if (activeGrants.length > PROJECT_CREDENTIAL_REVOKE_BATCH) {
+    hasMore = true;
+  }
+  let spentDeleteBudget = OAUTH_SPENT_TOKEN_DELETE_BUDGET;
+  for (const grant of activeGrants.slice(0, PROJECT_CREDENTIAL_REVOKE_BATCH)) {
+    await ctx.db.patch(grant._id, { revokedAt: time });
+    revokedCount += 1;
+    if (spentDeleteBudget > 0) {
+      const spent = await ctx.db
+        .query("oauthSpentRefreshTokens")
+        .withIndex("by_grant", (q) => q.eq("grantId", grant._id))
+        .take(spentDeleteBudget);
+      for (const row of spent) {
+        await ctx.db.delete(row._id);
+      }
+      spentDeleteBudget -= spent.length;
+    }
+  }
+
+  return { revokedCount, hasMore };
+}
+
+export const deleteProject = mutation({
+  args: { projectId: v.id("projects") },
+  returns: v.object({ deleted: v.boolean() }),
+  handler: async (ctx, args) => {
+    const user = await requireUser(ctx);
+    const project = await ctx.db.get(args.projectId);
+    if (!project || project.status === "deleted") {
+      return { deleted: false };
+    }
+    if (project.ownerId !== user._id) {
+      throw new Error("PROJECT_FORBIDDEN");
+    }
+
+    const time = now();
+    await ctx.db.patch(project._id, {
+      status: "deleted",
+      updatedAt: time,
+    });
+    await writeAuditLog(ctx, {
+      actorId: user._id,
+      action: "projects.delete",
+      targetTable: "projects",
+      targetId: project._id,
+      metadata: { slug: project.slug },
+    });
+
+    const creds = await revokeProjectCredentialsBatch(ctx, project._id, time);
+    const children = await purgeProjectChildrenBatch(
+      ctx,
+      project._id,
+      PROJECT_PURGE_BATCH_LIMIT,
+    );
+    if (creds.hasMore || children.hasMore) {
+      await ctx.scheduler.runAfter(0, internal.projects.purgeDeletedProjectBatch, {
+        projectId: project._id,
+      });
+    } else {
+      await ctx.db.delete(project._id);
+    }
+
+    return { deleted: true };
+  },
+});
+
+export const purgeDeletedProjectBatch = internalMutation({
+  args: { projectId: v.id("projects") },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const current = await ctx.db.get(args.projectId);
+    if (!current || current.status !== "deleted") {
+      return null;
+    }
+    const creds = await revokeProjectCredentialsBatch(ctx, args.projectId, now());
+    const children = await purgeProjectChildrenBatch(
+      ctx,
+      args.projectId,
+      PROJECT_PURGE_BATCH_LIMIT,
+    );
+    if (creds.hasMore || children.hasMore) {
+      await ctx.scheduler.runAfter(0, internal.projects.purgeDeletedProjectBatch, {
+        projectId: args.projectId,
+      });
+    } else {
+      await ctx.db.delete(args.projectId);
+    }
+    return null;
   },
 });
 
@@ -174,9 +428,23 @@ function normalizeSlug(value: string) {
   return slug.slice(0, 80);
 }
 
-function assertServiceSecret(value: string) {
-  const expected = process.env.CONVEX_INTERNAL_API_SECRET;
-  if (!expected || value !== expected) throw new Error("FORBIDDEN");
+const LEGACY_PRUNE_BATCH = 5;
+
+function computeNextSnapshotRevisions(
+  current: number[] | undefined,
+  nextRevision: number,
+): { keptRevisions: number[]; evictedRevisions: number[] } {
+  const deduped = [...(current ?? []).filter((rev) => rev !== nextRevision), nextRevision].sort(
+    (a, b) => a - b,
+  );
+  if (deduped.length <= CANVAS_SNAPSHOT_KEEP_PER_DOCUMENT) {
+    return { keptRevisions: deduped, evictedRevisions: [] };
+  }
+  const cutoff = deduped.length - CANVAS_SNAPSHOT_KEEP_PER_DOCUMENT;
+  return {
+    keptRevisions: deduped.slice(cutoff),
+    evictedRevisions: deduped.slice(0, cutoff),
+  };
 }
 
 /**
@@ -191,7 +459,7 @@ function assertServiceSecret(value: string) {
  * - Skip the write entirely when the persist fingerprint matches `contentHash`.
  * - Insert a snapshot on agent writes, every 20th user revision, or 10 minutes
  *   since the last snapshot — never on every user save.
- * - Keep the newest 20 snapshots per document and prune older rows.
+ * - Keep the newest 20 snapshots per document and prune older rows asynchronously.
  *
  * `writer` also stamps `lastWriter` / `lastAgentAt` / `lastAgentRevision`.
  * Content-hash no-ops do not bump revision or rewrite authorship.
@@ -239,6 +507,11 @@ async function persistCanvasState(
       nextRevision,
       time,
     });
+    const hasTrackedRevisions = Array.isArray(existing.snapshotRevisions);
+    const revisionUpdate =
+      writeSnapshot && hasTrackedRevisions
+        ? computeNextSnapshotRevisions(existing.snapshotRevisions, nextRevision)
+        : null;
 
     await ctx.db.patch(existing._id, {
       state: args.state,
@@ -254,7 +527,11 @@ async function persistCanvasState(
         ? { lastAgentRevision: authorship.lastAgentRevision }
         : {}),
       ...(writeSnapshot
-        ? { lastSnapshotAt: time, lastSnapshotRevision: nextRevision }
+        ? {
+            lastSnapshotAt: time,
+            lastSnapshotRevision: nextRevision,
+            ...(revisionUpdate ? { snapshotRevisions: revisionUpdate.keptRevisions } : {}),
+          }
         : {}),
     });
 
@@ -267,10 +544,14 @@ async function persistCanvasState(
         state: args.state,
         createdAt: time,
       });
-      const needsMorePrune = await pruneCanvasSnapshotsForDocument(ctx, existing._id);
-      if (needsMorePrune) {
+      if (!hasTrackedRevisions) {
         await ctx.scheduler.runAfter(0, internal.projects.pruneCanvasSnapshots, {
           canvasDocumentId: existing._id,
+        });
+      } else if (revisionUpdate && revisionUpdate.evictedRevisions.length > 0) {
+        await ctx.scheduler.runAfter(0, internal.projects.pruneCanvasSnapshots, {
+          canvasDocumentId: existing._id,
+          evictedRevisions: revisionUpdate.evictedRevisions,
         });
       }
     }
@@ -297,6 +578,7 @@ async function persistCanvasState(
     contentHash,
     lastSnapshotAt: time,
     lastSnapshotRevision: 1,
+    snapshotRevisions: [1],
     lastWriter: authorship.lastWriter,
     ...(authorship.lastAgentAt != null ? { lastAgentAt: authorship.lastAgentAt } : {}),
     ...(authorship.lastAgentRevision != null
@@ -312,24 +594,6 @@ async function persistCanvasState(
     createdAt: time,
   });
   return { id: canvasDocumentId, revision: 1, unchanged: false };
-}
-
-async function pruneCanvasSnapshotsForDocument(
-  ctx: MutationCtx,
-  canvasDocumentId: Id<"canvasDocuments">,
-): Promise<boolean> {
-  const keep = CANVAS_SNAPSHOT_KEEP_PER_DOCUMENT;
-  const batch = CANVAS_SNAPSHOT_PRUNE_BATCH;
-  const page = await ctx.db
-    .query("canvasSnapshots")
-    .withIndex("by_document_revision", (q) => q.eq("canvasDocumentId", canvasDocumentId))
-    .order("desc")
-    .take(keep + batch);
-  const extra = page.slice(keep);
-  for (const snapshot of extra) {
-    await ctx.db.delete(snapshot._id);
-  }
-  return extra.length >= batch;
 }
 
 async function ensureCanvasSnapshotForProject(
@@ -360,27 +624,141 @@ async function ensureCanvasSnapshotForProject(
     state: doc.state,
     createdAt: now(),
   });
-  const needsMorePrune = await pruneCanvasSnapshotsForDocument(ctx, doc._id);
-  if (needsMorePrune) {
+
+  // Never patch `canvasDocuments` here (open editors subscribe to it).
+  // Schedule async pruning only when total snapshots could exceed the keep cap.
+  if (!Array.isArray(doc.snapshotRevisions)) {
     await ctx.scheduler.runAfter(0, internal.projects.pruneCanvasSnapshots, {
       canvasDocumentId: doc._id,
     });
+  } else {
+    const gapSinceLastTracked = Math.max(1, revision - (doc.lastSnapshotRevision ?? revision));
+    if (doc.snapshotRevisions.length + gapSinceLastTracked > CANVAS_SNAPSHOT_KEEP_PER_DOCUMENT) {
+      if (
+        gapSinceLastTracked === 1 &&
+        doc.snapshotRevisions.length >= CANVAS_SNAPSHOT_KEEP_PER_DOCUMENT
+      ) {
+        const { evictedRevisions } = computeNextSnapshotRevisions(doc.snapshotRevisions, revision);
+        await ctx.scheduler.runAfter(0, internal.projects.pruneCanvasSnapshots, {
+          canvasDocumentId: doc._id,
+          evictedRevisions,
+        });
+      } else {
+        await ctx.scheduler.runAfter(0, internal.projects.pruneCanvasSnapshots, {
+          canvasDocumentId: doc._id,
+        });
+      }
+    }
   }
   return { revision: doc.revision, created: true };
 }
 
+const SNAPSHOT_SCAN_BATCH = 8;
+
 export const pruneCanvasSnapshots = internalMutation({
   args: {
     canvasDocumentId: v.id("canvasDocuments"),
+    evictedRevisions: v.optional(v.array(v.number())),
+    beforeRevision: v.optional(v.number()),
+    seenCount: v.optional(v.number()),
+    minKeepRevision: v.optional(v.number()),
+    collectedRevisions: v.optional(v.array(v.number())),
   },
   returns: v.null(),
   handler: async (ctx, args) => {
-    const needsMore = await pruneCanvasSnapshotsForDocument(ctx, args.canvasDocumentId);
-    if (needsMore) {
+    if (args.evictedRevisions && args.evictedRevisions.length > 0) {
+      const maxEvicted = Math.max(...args.evictedRevisions);
+      const matches = await ctx.db
+        .query("canvasSnapshots")
+        .withIndex("by_document_revision", (q: any) =>
+          q.eq("canvasDocumentId", args.canvasDocumentId).lte("revision", maxEvicted),
+        )
+        .order("asc")
+        .take(LEGACY_PRUNE_BATCH);
+      for (const snap of matches) {
+        await ctx.db.delete(snap._id);
+      }
+      if (matches.length >= LEGACY_PRUNE_BATCH) {
+        await ctx.scheduler.runAfter(0, internal.projects.pruneCanvasSnapshots, {
+          canvasDocumentId: args.canvasDocumentId,
+          evictedRevisions: [maxEvicted],
+        });
+      }
+      return null;
+    }
+
+    if (args.minKeepRevision !== undefined) {
+      const oldest = await ctx.db
+        .query("canvasSnapshots")
+        .withIndex("by_document_revision", (q: any) =>
+          q.eq("canvasDocumentId", args.canvasDocumentId).lt("revision", args.minKeepRevision!),
+        )
+        .order("asc")
+        .take(LEGACY_PRUNE_BATCH);
+      for (const snap of oldest) {
+        await ctx.db.delete(snap._id);
+      }
+      if (oldest.length >= LEGACY_PRUNE_BATCH) {
+        await ctx.scheduler.runAfter(0, internal.projects.pruneCanvasSnapshots, {
+          canvasDocumentId: args.canvasDocumentId,
+          minKeepRevision: args.minKeepRevision,
+        });
+      }
+      return null;
+    }
+
+    const seenSoFar = Math.max(0, args.seenCount ?? 0);
+    const needed = Math.max(1, CANVAS_SNAPSHOT_KEEP_PER_DOCUMENT - seenSoFar);
+    const takeLimit = Math.min(SNAPSHOT_SCAN_BATCH, needed);
+    const batch = await ctx.db
+      .query("canvasSnapshots")
+      .withIndex("by_document_revision", (q: any) =>
+        args.beforeRevision !== undefined
+          ? q.eq("canvasDocumentId", args.canvasDocumentId).lt("revision", args.beforeRevision)
+          : q.eq("canvasDocumentId", args.canvasDocumentId),
+      )
+      .order("desc")
+      .take(takeLimit);
+
+    const collected = [
+      ...(args.collectedRevisions ?? []),
+      ...batch.map((snap) => snap.revision),
+    ];
+    const totalSeen = seenSoFar + batch.length;
+
+    if (batch.length === 0 || (totalSeen < CANVAS_SNAPSHOT_KEEP_PER_DOCUMENT && batch.length < takeLimit)) {
+      const doc = await ctx.db.get(args.canvasDocumentId);
+      if (doc && doc.snapshotRevisions === undefined && collected.length > 0) {
+        const sorted = [...new Set(collected)].sort((a, b) => a - b);
+        await ctx.db.patch(doc._id, { snapshotRevisions: sorted });
+      }
+      return null;
+    }
+
+    if (totalSeen < CANVAS_SNAPSHOT_KEEP_PER_DOCUMENT) {
+      const oldestInBatch = batch[batch.length - 1]!.revision;
       await ctx.scheduler.runAfter(0, internal.projects.pruneCanvasSnapshots, {
         canvasDocumentId: args.canvasDocumentId,
+        beforeRevision: oldestInBatch,
+        seenCount: totalSeen,
+        collectedRevisions: collected,
       });
+      return null;
     }
+
+    const keptRevisions = [...new Set(collected)]
+      .sort((a, b) => b - a)
+      .slice(0, CANVAS_SNAPSHOT_KEEP_PER_DOCUMENT)
+      .sort((a, b) => a - b);
+    const minKeepRevision = keptRevisions[0]!;
+    const doc = await ctx.db.get(args.canvasDocumentId);
+    if (doc && doc.snapshotRevisions === undefined) {
+      await ctx.db.patch(doc._id, { snapshotRevisions: keptRevisions });
+    }
+    await ctx.scheduler.runAfter(0, internal.projects.pruneCanvasSnapshots, {
+      canvasDocumentId: args.canvasDocumentId,
+      minKeepRevision,
+    });
     return null;
   },
 });
@@ -402,7 +780,7 @@ export const assertProjectAccessForAgent = query({
     serviceSecret: v.string(),
   },
   handler: async (ctx, args) => {
-    assertServiceSecret(args.serviceSecret);
+    assertServiceSecret(args.serviceSecret, { userlessAgent: true });
     const project = await ctx.db.get(args.projectId);
     if (!project || project.status === "deleted") throw new Error("PROJECT_NOT_FOUND");
     return { ok: true as const };
@@ -415,7 +793,7 @@ export const loadCanvasForAgent = query({
     serviceSecret: v.string(),
   },
   handler: async (ctx, args) => {
-    assertServiceSecret(args.serviceSecret);
+    assertServiceSecret(args.serviceSecret, { userlessAgent: true });
     const project = await ctx.db.get(args.projectId);
     if (!project || project.status === "deleted") throw new Error("PROJECT_NOT_FOUND");
     return await ctx.db
@@ -432,7 +810,7 @@ export const loadCanvasSnapshotForAgent = query({
     serviceSecret: v.string(),
   },
   handler: async (ctx, args) => {
-    assertServiceSecret(args.serviceSecret);
+    assertServiceSecret(args.serviceSecret, { userlessAgent: true });
     const project = await ctx.db.get(args.projectId);
     if (!project || project.status === "deleted") throw new Error("PROJECT_NOT_FOUND");
     return await snapshotAtOrBefore(ctx, args.projectId, args.revision);
@@ -449,7 +827,7 @@ export const saveCanvasForAgent = mutation({
   },
   returns: canvasSaveResult,
   handler: async (ctx, args) => {
-    assertServiceSecret(args.serviceSecret);
+    assertServiceSecret(args.serviceSecret, { userlessAgent: true });
     const project = await ctx.db.get(args.projectId);
     if (!project || project.status === "deleted") throw new Error("PROJECT_NOT_FOUND");
     return await persistCanvasState(ctx, project, args, "agent");
@@ -464,7 +842,7 @@ export const ensureCanvasSnapshotForAgent = mutation({
   },
   returns: ensureCanvasSnapshotResult,
   handler: async (ctx, args) => {
-    assertServiceSecret(args.serviceSecret);
+    assertServiceSecret(args.serviceSecret, { userlessAgent: true });
     const project = await ctx.db.get(args.projectId);
     if (!project || project.status === "deleted") throw new Error("PROJECT_NOT_FOUND");
     return await ensureCanvasSnapshotForProject(ctx, project, args.revision);

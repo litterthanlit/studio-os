@@ -8,33 +8,36 @@ import { isConvexCanvasSyncConfigured } from "@/lib/canvas/canvas-convex-sync";
 import {
   ANTIGRAVITY_CONFIG_PATH,
   ANTIGRAVITY_OAUTH_HINT,
-  ANTIGRAVITY_PLUGIN_HINT,
-  ANTIGRAVITY_PLUGIN_INSTALL,
-  CURSOR_CONNECT_TOKEN_NAME,
-  CURSOR_PLUGIN_LOCAL_PATH,
-  CURSOR_PLUGIN_RESTART_HINT,
-  CURSOR_PLUGIN_SOURCE_PATH,
-  GEMINI_EXTENSION_SOURCE_PATH,
-  STUDIO_OS_API_TOKEN_ENV,
-  buildAntigravityMcpConfig,
-  buildAntigravityOAuthAddCommand,
-  buildAntigravityOAuthMcpConfig,
   CLAUDE_CODE_OAUTH_HINT,
   CLAUDE_CODE_PLUGIN_HINT,
   CLAUDE_CODE_PLUGIN_INSTALL,
   CLAUDE_CODE_VERIFY_HINT,
   CLAUDE_CONNECTOR_HINT,
+  CODEX_CONFIG_PATH,
+  CODEX_VERIFY_HINT,
+  CURSOR_CONNECT_TOKEN_NAME,
+  CURSOR_MCP_CONFIG_PATH,
+  CURSOR_OAUTH_HINT,
+  CURSOR_PLUGIN_SOURCE_PATH,
+  CURSOR_VERIFY_HINT,
+  GEMINI_CLI_CONFIG_PATH,
+  GEMINI_CLI_VERIFY_HINT,
+  STUDIO_OS_API_TOKEN_ENV,
+  buildAntigravityMcpConfig,
+  buildAntigravityOAuthAddCommand,
+  buildAntigravityOAuthMcpConfig,
+  buildAntigravityTokenAddCommand,
   buildClaudeCodeAddCommand,
-  buildClaudeCodeOAuthAddCommand,
   buildClaudeCodeMcpConfig,
+  buildClaudeCodeOAuthAddCommand,
+  buildCodexAddCommand,
   buildCodexMcpConfig,
-  buildConnectCliCommand,
-  buildCursorPluginCopyCommand,
-  buildCursorPluginEnvCommand,
-  buildCursorPluginInstallScript,
-  buildCursorPluginSymlinkCommand,
+  buildCursorMcpAddCommand,
+  buildCursorMcpConfig,
+  buildCursorOAuthAddCommand,
+  buildCursorOAuthMcpConfig,
+  buildGeminiCliAddCommand,
   buildGeminiCliMcpConfig,
-  buildGeminiExtensionLinkCommand,
   formatJsonSnippet,
 } from "@/lib/agent/mcp-config-snippets";
 import { InspectorSection } from "./inspector/InspectorField";
@@ -72,11 +75,11 @@ const AGENT_CLIENTS: ClientMeta[] = [
     tokenName: "Gemini CLI",
     connectLabel: "Connect Gemini CLI",
     signInLabel: "Sign in to connect Gemini CLI",
-    configPath: "~/.gemini/settings.json",
+    configPath: GEMINI_CLI_CONFIG_PATH,
   },
   {
     id: "antigravity",
-    tabLabel: "AG",
+    tabLabel: "Antigravity",
     tabTitle: "Antigravity",
     tokenName: "Antigravity",
     connectLabel: "Connect Antigravity",
@@ -90,7 +93,7 @@ const AGENT_CLIENTS: ClientMeta[] = [
     tokenName: CURSOR_CONNECT_TOKEN_NAME,
     connectLabel: "Connect Cursor",
     signInLabel: "Sign in to connect Cursor",
-    configPath: "~/.cursor/mcp.json",
+    configPath: CURSOR_MCP_CONFIG_PATH,
   },
   {
     id: "codex",
@@ -99,7 +102,7 @@ const AGENT_CLIENTS: ClientMeta[] = [
     tokenName: "Codex",
     connectLabel: "Connect Codex",
     signInLabel: "Sign in to connect Codex",
-    configPath: "~/.codex/config.toml",
+    configPath: CODEX_CONFIG_PATH,
   },
 ];
 
@@ -124,7 +127,7 @@ function CopyRow({
         </div>
         <button
           type="button"
-          className="h-5 shrink-0 cursor-pointer rounded-[3px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] px-1.5 text-[10px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--inspector-surface-hover)] hover:text-[var(--text-primary)] disabled:pointer-events-none disabled:opacity-40"
+          className="h-5 shrink-0 cursor-pointer rounded-[2px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] px-1.5 text-[10px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--inspector-surface-hover)] hover:text-[var(--text-primary)] disabled:pointer-events-none disabled:opacity-40"
           onClick={onCopy}
           disabled={!value}
         >
@@ -134,8 +137,8 @@ function CopyRow({
       <pre
         className={
           accent
-            ? "max-h-24 overflow-auto rounded-[4px] border border-[#4B57DB]/60 bg-[var(--inspector-control-bg)] p-2 font-mono text-[10px] leading-[1.5] text-[var(--text-primary)] whitespace-pre-wrap break-all"
-            : "max-h-28 overflow-auto rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] p-2 font-mono text-[10px] leading-[1.5] text-[var(--text-secondary)] whitespace-pre-wrap break-all"
+            ? "max-h-24 overflow-x-auto overflow-y-auto rounded-[4px] border border-[#4B57DB]/60 bg-[var(--inspector-control-bg)] p-2 font-mono text-[10px] leading-[1.5] text-[var(--text-primary)] whitespace-pre"
+            : "max-h-28 overflow-x-auto overflow-y-auto rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] p-2 font-mono text-[10px] leading-[1.5] text-[var(--text-secondary)] whitespace-pre"
         }
       >
         {value}
@@ -158,6 +161,7 @@ export function AgentConnectPanel({ projectId }: AgentConnectPanelProps) {
   const [copiedKey, setCopiedKey] = React.useState<string | null>(null);
   const [claudeWithToken, setClaudeWithToken] = React.useState(false);
   const [antigravityWithToken, setAntigravityWithToken] = React.useState(false);
+  const [cursorWithToken, setCursorWithToken] = React.useState(false);
   const siteOrigin = React.useSyncExternalStore(
     () => () => undefined,
     () => window.location.origin,
@@ -172,28 +176,36 @@ export function AgentConnectPanel({ projectId }: AgentConnectPanelProps) {
   const loginHref = `/auth/login?next=${encodeURIComponent(loginNext)}`;
   const mcpUrl = `${siteOrigin}/api/mcp`;
 
-  const connectCliCommand = buildConnectCliCommand(plaintext, siteOrigin, activeClient.id);
-  const envCommand = buildCursorPluginEnvCommand(plaintext);
-  const geminiExtensionLink = buildGeminiExtensionLinkCommand();
-  const geminiMcpSnippet = plaintext
-    ? formatJsonSnippet(buildGeminiCliMcpConfig(mcpUrl, plaintext))
-    : "";
-  const antigravityOAuthCommand = buildAntigravityOAuthAddCommand(mcpUrl);
-  const antigravityOAuthSnippet = formatJsonSnippet(buildAntigravityOAuthMcpConfig(mcpUrl));
-  const antigravitySignIn = activeClient.id === "antigravity" && !antigravityWithToken;
-  const antigravityMcpSnippet = plaintext
-    ? formatJsonSnippet(buildAntigravityMcpConfig(mcpUrl, plaintext))
-    : "";
-  const cursorSymlink = buildCursorPluginSymlinkCommand();
-  const cursorCopy = buildCursorPluginCopyCommand();
-  const cursorInstall = buildCursorPluginInstallScript(plaintext);
-  const claudeAddCommand = plaintext ? buildClaudeCodeAddCommand(mcpUrl, plaintext) : "";
   const claudeOAuthCommand = buildClaudeCodeOAuthAddCommand(mcpUrl);
   const claudeSignIn = activeClient.id === "claude" && !claudeWithToken;
+  const claudeAddCommand = plaintext ? buildClaudeCodeAddCommand(mcpUrl, plaintext) : "";
   const claudeMcpSnippet = plaintext
     ? formatJsonSnippet(buildClaudeCodeMcpConfig(mcpUrl, plaintext))
     : "";
-  const codexMcpSnippet = buildCodexMcpConfig(mcpUrl);
+
+  const antigravityOAuthCommand = buildAntigravityOAuthAddCommand(mcpUrl);
+  const antigravityOAuthSnippet = formatJsonSnippet(buildAntigravityOAuthMcpConfig(mcpUrl));
+  const antigravitySignIn = activeClient.id === "antigravity" && !antigravityWithToken;
+  const antigravityTokenCommand = plaintext ? buildAntigravityTokenAddCommand(mcpUrl, plaintext) : "";
+  const antigravityMcpSnippet = plaintext
+    ? formatJsonSnippet(buildAntigravityMcpConfig(mcpUrl, plaintext))
+    : "";
+
+  const cursorOAuthCommand = buildCursorOAuthAddCommand(mcpUrl);
+  const cursorOAuthSnippet = formatJsonSnippet(buildCursorOAuthMcpConfig(mcpUrl));
+  const cursorSignIn = activeClient.id === "cursor" && !cursorWithToken;
+  const cursorAddCommand = plaintext ? buildCursorMcpAddCommand(mcpUrl, plaintext) : "";
+  const cursorMcpSnippet = plaintext
+    ? formatJsonSnippet(buildCursorMcpConfig(mcpUrl, plaintext))
+    : "";
+
+  const geminiAddCommand = plaintext ? buildGeminiCliAddCommand(mcpUrl, plaintext) : "";
+  const geminiMcpSnippet = plaintext
+    ? formatJsonSnippet(buildGeminiCliMcpConfig(mcpUrl, plaintext))
+    : "";
+
+  const codexAddCommand = plaintext ? buildCodexAddCommand(mcpUrl, plaintext) : "";
+  const codexMcpSnippet = plaintext ? buildCodexMcpConfig(mcpUrl, plaintext) : "";
 
   async function copyValue(key: string, value: string) {
     if (!value) return;
@@ -217,10 +229,15 @@ export function AgentConnectPanel({ projectId }: AgentConnectPanelProps) {
       });
       setPlaintext(result.token);
       if (activeClient.id === "claude") {
-        // Claude Code connects with one pasted command; put it on the clipboard now.
         await copyValue("claude-add", buildClaudeCodeAddCommand(mcpUrl, result.token));
       } else if (activeClient.id === "antigravity") {
-        await copyValue("antigravity-json", formatJsonSnippet(buildAntigravityMcpConfig(mcpUrl, result.token)));
+        await copyValue("antigravity-add", buildAntigravityTokenAddCommand(mcpUrl, result.token));
+      } else if (activeClient.id === "cursor") {
+        await copyValue("cursor-add", buildCursorMcpAddCommand(mcpUrl, result.token));
+      } else if (activeClient.id === "gemini") {
+        await copyValue("gemini-add", buildGeminiCliAddCommand(mcpUrl, result.token));
+      } else if (activeClient.id === "codex") {
+        await copyValue("codex-add", buildCodexAddCommand(mcpUrl, result.token));
       }
     } catch (err) {
       const message = err instanceof Error ? err.message : "Could not create token";
@@ -248,12 +265,17 @@ export function AgentConnectPanel({ projectId }: AgentConnectPanelProps) {
     );
   }
 
+  const supportsBrowserOAuth =
+    activeClient.id === "claude" ||
+    activeClient.id === "antigravity" ||
+    activeClient.id === "cursor";
+
   return (
     <InspectorSection label="Connect Agent">
       <div
         role="tablist"
         aria-label="Agent client"
-        className="mb-2 grid grid-cols-5 gap-[2px] rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] p-[2px]"
+        className="mb-2 flex items-center justify-between gap-[1px] rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] p-[2px]"
       >
         {AGENT_CLIENTS.map((client) => {
           const active = client.id === activeClient.id;
@@ -268,8 +290,8 @@ export function AgentConnectPanel({ projectId }: AgentConnectPanelProps) {
               onClick={() => setSelectedClient(client.id)}
               className={
                 active
-                  ? "flex h-[22px] min-w-0 cursor-pointer items-center justify-center truncate whitespace-nowrap rounded-[3px] bg-[var(--seg-active-bg,var(--inspector-surface-hover))] px-0.5 text-[9.5px] font-medium text-[var(--text-primary)] shadow-[var(--shadow-xs)] transition-colors"
-                  : "flex h-[22px] min-w-0 cursor-pointer items-center justify-center truncate whitespace-nowrap rounded-[3px] px-0.5 text-[9.5px] font-medium text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)]"
+                  ? "flex h-[22px] shrink-0 cursor-pointer items-center justify-center whitespace-nowrap rounded-[2px] bg-[var(--seg-active-bg,var(--inspector-surface-hover))] px-1.5 text-[9.5px] font-medium tracking-[-0.01em] text-[var(--text-primary)] shadow-[var(--shadow-xs)] transition-colors"
+                  : "flex h-[22px] shrink-0 cursor-pointer items-center justify-center whitespace-nowrap rounded-[2px] px-1.5 text-[9.5px] font-medium tracking-[-0.01em] text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)]"
               }
             >
               {client.tabLabel}
@@ -281,30 +303,41 @@ export function AgentConnectPanel({ projectId }: AgentConnectPanelProps) {
       {claudeSignIn ? (
         <>
           <p className="text-[11px] leading-[1.45] text-[var(--text-secondary)]">
-            Add Studio OS to Claude Code with one command. There is no token to copy.
+            Add Studio OS to Claude Code from any folder. No token to copy.
           </p>
           <CopyRow
-            label="Paste in your terminal"
+            label="Paste in terminal"
             value={claudeOAuthCommand}
             copied={copiedKey === "claude-oauth"}
             onCopy={() => void copyValue("claude-oauth", claudeOAuthCommand)}
             accent
           />
-          <p className="mt-1.5 text-[11px] leading-relaxed text-[var(--text-secondary)]">{CLAUDE_CODE_OAUTH_HINT}</p>
+          <p className="mt-1.5 text-[11px] leading-relaxed text-[var(--text-secondary)]">
+            {CLAUDE_CODE_OAUTH_HINT}
+          </p>
           <CopyRow
-            label="Or install the plugin in your terminal (adds the canvas skill)"
-            value={CLAUDE_CODE_PLUGIN_INSTALL}
-            copied={copiedKey === "claude-plugin"}
-            onCopy={() => void copyValue("claude-plugin", CLAUDE_CODE_PLUGIN_INSTALL)}
-          />
-          <p className="mt-1.5 text-[11px] leading-relaxed text-[var(--text-secondary)]">{CLAUDE_CODE_PLUGIN_HINT}</p>
-          <CopyRow
-            label="claude.ai or Claude Desktop"
+            label="claude.ai / Desktop URL"
             value={mcpUrl}
             copied={copiedKey === "claude-connector"}
             onCopy={() => void copyValue("claude-connector", mcpUrl)}
           />
-          <p className="mt-1.5 text-[11px] leading-relaxed text-[var(--text-secondary)]">{CLAUDE_CONNECTOR_HINT}</p>
+          <p className="mt-1.5 text-[11px] leading-relaxed text-[var(--text-secondary)]">
+            {CLAUDE_CONNECTOR_HINT}
+          </p>
+          <details className="mt-2 rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] px-2 py-1.5">
+            <summary className="cursor-pointer font-mono text-[9.5px] uppercase tracking-[0.06em] text-[var(--text-muted)] select-none">
+              Contributor / repo plugin
+            </summary>
+            <CopyRow
+              label="Plugin (optional)"
+              value={CLAUDE_CODE_PLUGIN_INSTALL}
+              copied={copiedKey === "claude-plugin"}
+              onCopy={() => void copyValue("claude-plugin", CLAUDE_CODE_PLUGIN_INSTALL)}
+            />
+            <p className="mt-1 text-[10.5px] leading-relaxed text-[var(--text-muted)]">
+              {CLAUDE_CODE_PLUGIN_HINT}
+            </p>
+          </details>
           <button
             type="button"
             onClick={() => setClaudeWithToken(true)}
@@ -316,10 +349,10 @@ export function AgentConnectPanel({ projectId }: AgentConnectPanelProps) {
       ) : antigravitySignIn ? (
         <>
           <p className="text-[11px] leading-[1.45] text-[var(--text-secondary)]">
-            Add Studio OS to Antigravity in one step. There is no token to copy.
+            Add Studio OS to Antigravity in one step. Preserves your existing MCP servers.
           </p>
           <CopyRow
-            label="Paste in your terminal"
+            label="Paste in terminal"
             value={antigravityOAuthCommand}
             copied={copiedKey === "antigravity-oauth-cmd"}
             onCopy={() => void copyValue("antigravity-oauth-cmd", antigravityOAuthCommand)}
@@ -329,23 +362,51 @@ export function AgentConnectPanel({ projectId }: AgentConnectPanelProps) {
             {ANTIGRAVITY_OAUTH_HINT}
           </p>
           <CopyRow
-            label={`Or ${ANTIGRAVITY_CONFIG_PATH}`}
+            label="mcp_config.json"
             value={antigravityOAuthSnippet}
             copied={copiedKey === "antigravity-oauth-json"}
             onCopy={() => void copyValue("antigravity-oauth-json", antigravityOAuthSnippet)}
           />
-          <CopyRow
-            label="Or install the plugin (adds canvas skills)"
-            value={ANTIGRAVITY_PLUGIN_INSTALL}
-            copied={copiedKey === "antigravity-plugin"}
-            onCopy={() => void copyValue("antigravity-plugin", ANTIGRAVITY_PLUGIN_INSTALL)}
-          />
-          <p className="mt-1.5 text-[11px] leading-relaxed text-[var(--text-secondary)]">
-            {ANTIGRAVITY_PLUGIN_HINT}
-          </p>
           <button
             type="button"
             onClick={() => setAntigravityWithToken(true)}
+            className="mt-2 block cursor-pointer text-[10.5px] text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)]"
+          >
+            Use a token instead
+          </button>
+        </>
+      ) : cursorSignIn ? (
+        <>
+          <p className="text-[11px] leading-[1.45] text-[var(--text-secondary)]">
+            Add Studio OS to Cursor from any project. Preserves your existing MCP servers.
+          </p>
+          <CopyRow
+            label="Paste in terminal"
+            value={cursorOAuthCommand}
+            copied={copiedKey === "cursor-oauth-cmd"}
+            onCopy={() => void copyValue("cursor-oauth-cmd", cursorOAuthCommand)}
+            accent
+          />
+          <p className="mt-1.5 text-[11px] leading-relaxed text-[var(--text-secondary)]">
+            {CURSOR_OAUTH_HINT}
+          </p>
+          <CopyRow
+            label={CURSOR_MCP_CONFIG_PATH}
+            value={cursorOAuthSnippet}
+            copied={copiedKey === "cursor-oauth-json"}
+            onCopy={() => void copyValue("cursor-oauth-json", cursorOAuthSnippet)}
+          />
+          <details className="mt-2 rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] px-2 py-1.5">
+            <summary className="cursor-pointer font-mono text-[9.5px] uppercase tracking-[0.06em] text-[var(--text-muted)] select-none">
+              Contributor / repo plugin
+            </summary>
+            <p className="mt-1 text-[10.5px] leading-relaxed text-[var(--text-muted)]">
+              Studio OS contributors can also link <code className="font-mono">{CURSOR_PLUGIN_SOURCE_PATH}</code> locally with <code className="font-mono">{STUDIO_OS_API_TOKEN_ENV}</code>.
+            </p>
+          </details>
+          <button
+            type="button"
+            onClick={() => setCursorWithToken(true)}
             className="mt-2 block cursor-pointer text-[10.5px] text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)]"
           >
             Use a token instead
@@ -355,7 +416,7 @@ export function AgentConnectPanel({ projectId }: AgentConnectPanelProps) {
         <>
           {!currentUser ? (
             <p className="text-[11px] leading-[1.45] text-[var(--text-secondary)]">
-              Sign in to mint a project-bound token and copy ready-to-paste MCP setup for {activeClient.tokenName}.
+              Sign in to mint a project-bound token and copy one-line MCP setup for {activeClient.tokenName}.
             </p>
           ) : !displayId ? (
             <p className="text-[11px] leading-[1.45] text-[var(--text-secondary)]">
@@ -365,14 +426,8 @@ export function AgentConnectPanel({ projectId }: AgentConnectPanelProps) {
             <p className="text-[11px] leading-[1.45] text-[var(--text-secondary)]">
               One click mints a project-bound token for{" "}
               <span className="font-medium text-[var(--text-primary)]">{activeClient.tokenName}</span>{" "}
-              {activeClient.id === "claude" ? (
-                <>and copies one command that adds Studio OS to Claude Code.</>
-              ) : (
-                <>
-                  and generates config for{" "}
-                  <code className="font-mono text-[10px] text-[var(--text-primary)]">{activeClient.configPath}</code>.
-                </>
-              )}
+              and copies a safe command for{" "}
+              <code className="font-mono text-[10px] text-[var(--text-primary)]">{activeClient.configPath}</code>.
             </p>
           )}
 
@@ -403,14 +458,13 @@ export function AgentConnectPanel({ projectId }: AgentConnectPanelProps) {
           {plaintext && (
             <div className="mt-3">
               <p className="text-[11px] leading-relaxed text-[var(--text-secondary)]">
-                {activeClient.id === "claude"
-                  ? "The command below holds your token and is on your clipboard. The token cannot be shown again and expires in 90 days."
-                  : "Copy this token now. It cannot be shown again. It expires in 90 days."}
+                The command below holds your token and is on your clipboard. The token is shown once and expires in 90 days.
               </p>
+
               {activeClient.id === "claude" && (
                 <>
                   <CopyRow
-                    label="Paste in your terminal"
+                    label="Paste in terminal"
                     value={claudeAddCommand}
                     copied={copiedKey === "claude-add"}
                     onCopy={() => void copyValue("claude-add", claudeAddCommand)}
@@ -419,42 +473,29 @@ export function AgentConnectPanel({ projectId }: AgentConnectPanelProps) {
                   <p className="mt-1.5 text-[11px] leading-relaxed text-[var(--text-secondary)]">
                     {CLAUDE_CODE_VERIFY_HINT}
                   </p>
+                  <CopyRow
+                    label="Project .mcp.json"
+                    value={claudeMcpSnippet}
+                    copied={copiedKey === "claude-json"}
+                    onCopy={() => void copyValue("claude-json", claudeMcpSnippet)}
+                  />
                 </>
-              )}
-
-              <CopyRow
-                label="Token"
-                value={plaintext}
-                copied={copiedKey === "token"}
-                onCopy={() => void copyValue("token", plaintext)}
-                accent={activeClient.id !== "claude"}
-              />
-
-              {activeClient.id !== "claude" && (
-                <CopyRow
-                  label="One-command connect CLI"
-                  value={connectCliCommand}
-                  copied={copiedKey === "cli"}
-                  onCopy={() => void copyValue("cli", connectCliCommand)}
-                />
               )}
 
               {activeClient.id === "gemini" && (
                 <>
                   <CopyRow
-                    label={`1. Link ${GEMINI_EXTENSION_SOURCE_PATH}`}
-                    value={geminiExtensionLink}
-                    copied={copiedKey === "gemini-link"}
-                    onCopy={() => void copyValue("gemini-link", geminiExtensionLink)}
+                    label="Paste in terminal"
+                    value={geminiAddCommand}
+                    copied={copiedKey === "gemini-add"}
+                    onCopy={() => void copyValue("gemini-add", geminiAddCommand)}
+                    accent
                   />
+                  <p className="mt-1.5 text-[11px] leading-relaxed text-[var(--text-secondary)]">
+                    {GEMINI_CLI_VERIFY_HINT}
+                  </p>
                   <CopyRow
-                    label={`2. Set ${STUDIO_OS_API_TOKEN_ENV}`}
-                    value={envCommand}
-                    copied={copiedKey === "gemini-env"}
-                    onCopy={() => void copyValue("gemini-env", envCommand)}
-                  />
-                  <CopyRow
-                    label="Or ~/.gemini/settings.json"
+                    label={GEMINI_CLI_CONFIG_PATH}
                     value={geminiMcpSnippet}
                     copied={copiedKey === "gemini-json"}
                     onCopy={() => void copyValue("gemini-json", geminiMcpSnippet)}
@@ -463,80 +504,81 @@ export function AgentConnectPanel({ projectId }: AgentConnectPanelProps) {
               )}
 
               {activeClient.id === "antigravity" && (
-                <CopyRow
-                  label={ANTIGRAVITY_CONFIG_PATH}
-                  value={antigravityMcpSnippet}
-                  copied={copiedKey === "antigravity-json"}
-                  onCopy={() => void copyValue("antigravity-json", antigravityMcpSnippet)}
-                />
+                <>
+                  <CopyRow
+                    label="Paste in terminal"
+                    value={antigravityTokenCommand}
+                    copied={copiedKey === "antigravity-add"}
+                    onCopy={() => void copyValue("antigravity-add", antigravityTokenCommand)}
+                    accent
+                  />
+                  <CopyRow
+                    label="mcp_config.json"
+                    value={antigravityMcpSnippet}
+                    copied={copiedKey === "antigravity-json"}
+                    onCopy={() => void copyValue("antigravity-json", antigravityMcpSnippet)}
+                  />
+                </>
               )}
 
               {activeClient.id === "cursor" && (
                 <>
                   <CopyRow
-                    label={`1. Symlink ${CURSOR_PLUGIN_SOURCE_PATH} → ${CURSOR_PLUGIN_LOCAL_PATH}`}
-                    value={cursorSymlink}
-                    copied={copiedKey === "cursor-symlink"}
-                    onCopy={() => void copyValue("cursor-symlink", cursorSymlink)}
+                    label="Paste in terminal"
+                    value={cursorAddCommand}
+                    copied={copiedKey === "cursor-add"}
+                    onCopy={() => void copyValue("cursor-add", cursorAddCommand)}
+                    accent
                   />
-                  <CopyRow
-                    label="Or copy instead of symlink"
-                    value={cursorCopy}
-                    copied={copiedKey === "cursor-copy"}
-                    onCopy={() => void copyValue("cursor-copy", cursorCopy)}
-                  />
-                  <CopyRow
-                    label={`2. Set ${STUDIO_OS_API_TOKEN_ENV}`}
-                    value={envCommand}
-                    copied={copiedKey === "cursor-env"}
-                    onCopy={() => void copyValue("cursor-env", envCommand)}
-                  />
-                  <CopyRow
-                    label="Copy install commands"
-                    value={cursorInstall}
-                    copied={copiedKey === "cursor-all"}
-                    onCopy={() => void copyValue("cursor-all", cursorInstall)}
-                  />
-                  <p className="mt-2 text-[11px] leading-relaxed text-[var(--text-secondary)]">
-                    3. {CURSOR_PLUGIN_RESTART_HINT} Run symlink/copy from a studio-os repo checkout.
+                  <p className="mt-1.5 text-[11px] leading-relaxed text-[var(--text-secondary)]">
+                    {CURSOR_VERIFY_HINT}
                   </p>
+                  <CopyRow
+                    label={CURSOR_MCP_CONFIG_PATH}
+                    value={cursorMcpSnippet}
+                    copied={copiedKey === "cursor-json"}
+                    onCopy={() => void copyValue("cursor-json", cursorMcpSnippet)}
+                  />
                 </>
-              )}
-
-              {activeClient.id === "claude" && (
-                <CopyRow
-                  label="Or a project .mcp.json"
-                  value={claudeMcpSnippet}
-                  copied={copiedKey === "claude-json"}
-                  onCopy={() => void copyValue("claude-json", claudeMcpSnippet)}
-                />
               )}
 
               {activeClient.id === "codex" && (
                 <>
                   <CopyRow
-                    label="1. ~/.codex/config.toml"
+                    label="Paste in terminal"
+                    value={codexAddCommand}
+                    copied={copiedKey === "codex-add"}
+                    onCopy={() => void copyValue("codex-add", codexAddCommand)}
+                    accent
+                  />
+                  <p className="mt-1.5 text-[11px] leading-relaxed text-[var(--text-secondary)]">
+                    {CODEX_VERIFY_HINT}
+                  </p>
+                  <CopyRow
+                    label={CODEX_CONFIG_PATH}
                     value={codexMcpSnippet}
                     copied={copiedKey === "codex-toml"}
                     onCopy={() => void copyValue("codex-toml", codexMcpSnippet)}
                   />
-                  <CopyRow
-                    label={`2. Set ${STUDIO_OS_API_TOKEN_ENV}`}
-                    value={envCommand}
-                    copied={copiedKey === "codex-env"}
-                    onCopy={() => void copyValue("codex-env", envCommand)}
-                  />
                 </>
               )}
+
+              <CopyRow
+                label="Token"
+                value={plaintext}
+                copied={copiedKey === "token"}
+                onCopy={() => void copyValue("token", plaintext)}
+              />
             </div>
           )}
 
-          {(activeClient.id === "claude" || activeClient.id === "antigravity") && (
+          {supportsBrowserOAuth && (
             <button
               type="button"
               onClick={() => {
                 if (activeClient.id === "claude") setClaudeWithToken(false);
-                else setAntigravityWithToken(false);
+                else if (activeClient.id === "antigravity") setAntigravityWithToken(false);
+                else if (activeClient.id === "cursor") setCursorWithToken(false);
               }}
               className="mt-2 block cursor-pointer text-[10.5px] text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)]"
             >

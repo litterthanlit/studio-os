@@ -9,7 +9,7 @@ import {
   writeEditorThemePreference,
   type EditorThemePreference,
 } from "@/lib/editor-theme-preference";
-import { readStoredProfile, writeStoredProfile } from "@/lib/profile-store";
+import { useUserDisplayProfile, writeStoredProfile } from "@/lib/profile-store";
 import { AgentConnectionsSection } from "./AgentConnectionsSection";
 import { SettingsAccountAuth } from "./SettingsAccountAuth";
 
@@ -97,61 +97,32 @@ function SegmentedThemeControl({
   );
 }
 
-function IntegrationRow({
-  name,
-  description,
-  connected,
-  onConnect,
-}: {
-  name: string;
-  description: string;
-  connected: boolean;
-  onConnect?: () => void;
-}) {
-  return (
-    <div className="flex items-center justify-between gap-4 py-3 border-b border-[#E5E5E0] last:border-0">
-      <div className="min-w-0">
-        <div className="text-[13px] text-text-primary">{name}</div>
-        <div className="text-[11px] text-text-muted mt-0.5">{description}</div>
-      </div>
-      {connected ? (
-        <span className="flex items-center gap-1.5 text-[11px] font-mono text-emerald-600">
-          <span className="inline-block h-1.5 w-1.5 rounded-full bg-emerald-500" />
-          Connected
-        </span>
-      ) : (
-        <button
-          type="button"
-          onClick={onConnect}
-          className="rounded-[4px] border border-border px-3 py-2 text-[12px] text-text-secondary transition-colors duration-150 hover:border-border-hover hover:text-accent"
-        >
-          Connect
-        </button>
-      )}
-    </div>
-  );
-}
-
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
 export default function SettingsPage() {
   const { resolvedTheme, setTheme } = useTheme();
+  const profile = useUserDisplayProfile();
   const [mounted, setMounted] = React.useState(false);
-  const [name, setName] = React.useState("Nick");
+  const [name, setName] = React.useState("");
   const [nameDirty, setNameDirty] = React.useState(false);
   const [clearConfirm, setClearConfirm] = React.useState(false);
-  const [lummiKey, setLummiKey] = React.useState("");
-  const [showLummiInput, setShowLummiInput] = React.useState(false);
   const [editorChromeTheme, setEditorChromeTheme] = React.useState<EditorThemePreference>("system");
-  const [savedNotice, setSavedNotice] = React.useState<"" | "name" | "lummi">("");
+  const [savedNotice, setSavedNotice] = React.useState<"" | "name">("");
 
   React.useEffect(() => {
-    const profile = readStoredProfile();
-    setName(profile.name);
-    setLummiKey(localStorage.getItem("studio-os:lummi-key") ?? "");
     setEditorChromeTheme(readEditorThemePreference());
     setMounted(true);
   }, []);
+
+  React.useEffect(() => {
+    if (nameDirty) return;
+    const derived =
+      profile.storedName.trim() ||
+      profile.user?.name?.trim() ||
+      profile.user?.email?.split("@")[0]?.trim() ||
+      "";
+    setName(derived);
+  }, [nameDirty, profile.storedName, profile.user]);
 
   React.useEffect(() => {
     const onThemePref = (e: Event) => {
@@ -181,8 +152,9 @@ export default function SettingsPage() {
   }, [savedNotice]);
 
   function saveName() {
-    writeStoredProfile({ name: name.trim() || "Nick" });
-    setName((prev) => prev.trim() || "Nick");
+    const trimmed = name.trim();
+    writeStoredProfile({ name: trimmed });
+    setName(trimmed);
     setNameDirty(false);
     setSavedNotice("name");
   }
@@ -204,17 +176,6 @@ export default function SettingsPage() {
     window.location.reload();
   }
 
-  function saveLummiKey() {
-    if (lummiKey.trim()) {
-      localStorage.setItem("studio-os:lummi-key", lummiKey.trim());
-    } else {
-      localStorage.removeItem("studio-os:lummi-key");
-    }
-    setShowLummiInput(false);
-    setSavedNotice("lummi");
-  }
-
-  const lummiConnected = !!lummiKey.trim();
   const activeTheme = mounted ? (resolvedTheme ?? "system") : null;
   const themeOptions = ["light", "dark", "system"] as const;
 
@@ -238,6 +199,7 @@ export default function SettingsPage() {
               <input
                 type="text"
                 value={name}
+                placeholder="Your name"
                 onChange={(e) => { setName(e.target.value); setNameDirty(true); }}
                 onKeyDown={(e) => { if (e.key === "Enter") saveName(); }}
                 className="w-56 border border-border rounded-[2px] bg-bg-input px-3 py-2 text-[13px] text-text-primary placeholder:text-text-muted outline-none transition-colors focus:border-border-hover focus:ring-2 focus:ring-accent-light/50"
@@ -285,35 +247,7 @@ export default function SettingsPage() {
 
         {/* ── Connections ── */}
         <SectionGroup label="Connections">
-          <IntegrationRow
-            name="Lummi API"
-            description="Powers the daily inspiration grid"
-            connected={lummiConnected}
-            onConnect={() => setShowLummiInput(true)}
-          />
-          {showLummiInput && (
-            <div className="flex items-center gap-2">
-              <input
-                type="text"
-                value={lummiKey}
-                onChange={(e) => setLummiKey(e.target.value)}
-                placeholder="Paste Lummi API key..."
-                autoFocus
-                className="flex-1 border border-border rounded-[2px] bg-bg-input px-3 py-2 text-[13px] text-text-primary font-mono placeholder:text-text-muted outline-none transition-colors focus:border-border-hover focus:ring-2 focus:ring-accent-light/50"
-              />
-              <button
-                type="button"
-                onClick={saveLummiKey}
-                className="rounded-[4px] bg-button-primary-bg px-3 py-2 text-[12px] font-medium text-button-primary-text transition-colors hover:bg-accent-hover"
-              >
-                Save
-              </button>
-              {savedNotice === "lummi" && (
-                <span className="text-[11px] font-mono text-emerald-600">Saved</span>
-              )}
-            </div>
-          )}
-          <div className="border-t border-border pt-5">
+          <div>
             <div className="mb-3 text-[13px] text-text-primary">Agents</div>
             <AgentConnectionsSection />
           </div>

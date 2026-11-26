@@ -59,15 +59,21 @@ export async function POST(req: NextRequest) {
     projectContext,
   } = guarded.body;
 
-  if (!projectId || !projectName || !canvasState || !screenId || !screenshotDataUrl) {
+  // Taste + project scope check: request body, else the project's stored design state.
+  const design = await resolveDesignStateForOptionalProject(req, projectId, { tasteProfile }, auth);
+  if (!design.ok) {
+    return NextResponse.json({ error: design.error }, { status: design.status });
+  }
+  const resolvedProjectId = design.projectId ?? "";
+
+  if (!resolvedProjectId || !projectName || !canvasState || !screenId || !screenshotDataUrl) {
     return NextResponse.json(
       { error: "projectId, projectName, canvasState, screenId, and screenshotDataUrl are required" },
       { status: 400 },
     );
   }
 
-  // Taste: request body, else the project's stored design state.
-  const { tasteProfile: resolvedTaste } = await resolveDesignStateForOptionalProject(req, projectId, { tasteProfile });
+  const resolvedTaste = design.tasteProfile;
   if (!resolvedTaste) {
     return NextResponse.json(
       { error: "No taste profile: pass tasteProfile or extract taste in the project first" },
@@ -76,7 +82,7 @@ export async function POST(req: NextRequest) {
   }
 
   const contract = buildDesignContract({
-    projectId,
+    projectId: resolvedProjectId,
     projectName,
     state: canvasState,
     tasteProfile: resolvedTaste,

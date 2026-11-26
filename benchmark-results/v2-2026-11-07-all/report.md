@@ -34,9 +34,13 @@ Raw frontier model (no harness, one HTML page) vs Studio OS (engine pipeline), j
 
 ## Harness vs raw DesignNode
 
+> **Status: VOID / INCONCLUSIVE** — 10 of 14 raw DesignNode runs failed JSON parsing (`response_format: { type: "json_object" }` was dropped by `lib/ai/anthropic-chat.ts`) and were counted as automatic harness wins. Do **not** cite the 75% headline as visual-quality evidence.
+> - **Raw DesignNode parse success:** `4/14` (`29%`) — `ED-2, MA-1, MA-2, AS-1`
+> - **Pairwise visual preference on mutually rendered pairs (`n = 4`):** `0` harnessed, `3` raw DesignNode, `1` tie (`12.5%` harnessed win rate)
+
 The same model writing DesignNode from the same schema prompt, with no brief, taste compile, knobs, grammar or verify step. This pairing prices the harness; the gap between it and the headline prices the format.
 
-**Harnessed win rate vs raw DesignNode: 75%** (95% CI 50%–93%), n = 14: 10 harnessed, 3 raw DesignNode, 1 ties. Swap-consistent: 93%.
+**Raw combined score (includes 10 parse-failure defaults — void): 75%** (95% CI 50%–93%), n = 14: 10 harnessed (all 10 from raw parse failures), 3 raw DesignNode, 1 tie. Swap-consistent: 93%.
 
 Raw DesignNode produced no valid tree (counted as harness wins): ED-1, SM-1, SM-2, DD-1, DD-2, CF-1, CF-2, CC-1, CC-2, CR-1.
 

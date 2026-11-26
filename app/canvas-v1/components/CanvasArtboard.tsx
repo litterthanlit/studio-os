@@ -11,7 +11,8 @@ import { ComposeDocumentViewV6, exitAnyActiveTextEditingV6 } from "./ComposeDocu
 import { BREAKPOINT_WIDTHS, findNodeById, isDesignNodeTree } from "@/lib/canvas/compose";
 import type { ArtboardItem, GenerationResult } from "@/lib/canvas/unified-canvas-state";
 import { responsiveSyncArtboardIds } from "@/lib/canvas/canvas-reducer";
-import type { DesignNode } from "@/lib/canvas/design-node";
+import { findDesignNodeById, type DesignNode } from "@/lib/canvas/design-node";
+import { splitCompositeId } from "@/lib/canvas/component-resolver";
 import { getGenerationStage } from "@/lib/canvas/unified-canvas-state";
 import type { DesignSystemTokens } from "@/lib/canvas/generate-system";
 import { GenerationAnimation } from "./GenerationAnimation";
@@ -111,7 +112,12 @@ export const CanvasArtboard = React.memo(function CanvasArtboard({
     () => (isDesignNodeTree(displayTree) ? resolveBreakpointTree(displayTree as DesignNode, activeBreakpoint) : displayTree),
     [displayTree, activeBreakpoint],
   );
-  const breakpointWidth = BREAKPOINT_WIDTHS[activeBreakpoint];
+  const breakpointWidth =
+    (item.breakpoint ?? "desktop") === activeBreakpoint &&
+    item.width > 0 &&
+    (activeBreakpoint === "desktop" || item.width !== BREAKPOINT_WIDTHS.desktop)
+      ? Math.round(item.width)
+      : BREAKPOINT_WIDTHS[activeBreakpoint];
   const breakpointHeight = Math.round(
     item.height || (activeBreakpoint === "mobile" ? 812 : 900)
   );
@@ -222,6 +228,18 @@ export const CanvasArtboard = React.memo(function CanvasArtboard({
 
   const handleNodeContentUpdate = React.useCallback(
     (nodeId: string, key: string, value: string) => {
+      if (nodeId.includes("::")) {
+        const [instanceId, masterNodeId] = splitCompositeId(nodeId);
+        dispatch({
+          type: "UPDATE_INSTANCE_OVERRIDE",
+          itemId: item.id,
+          instanceId,
+          masterNodeId,
+          override: { content: { [key]: value } },
+        });
+        return;
+      }
+
       if (key === "text") {
         dispatch({
           type: "UPDATE_TEXT_CONTENT_SITE",
@@ -232,16 +250,29 @@ export const CanvasArtboard = React.memo(function CanvasArtboard({
         return;
       }
 
+      const existingNode = isDesignNodeTree(item.pageTree)
+        ? findDesignNodeById(item.pageTree as DesignNode, nodeId)
+        : findNodeById(item.pageTree, nodeId);
+      const existingContent = existingNode?.content ?? {};
+      const patch =
+        key === "label"
+          ? {
+              label: value,
+              ...(existingContent.text !== undefined ? { text: value } : {}),
+            }
+          : { [key]: value };
+
       dispatch({
         type: "UPDATE_NODE",
         itemId: item.id,
         nodeId,
         changes: {
           content: {
-            ...(findNodeById(item.pageTree, nodeId)?.content ?? {}),
-            [key]: value,
+            ...existingContent,
+            ...patch,
           },
         },
+        siteContentPatch: patch,
       });
     },
     [dispatch, item.id, item.pageTree]
@@ -476,6 +507,7 @@ export const CanvasArtboard = React.memo(function CanvasArtboard({
               {usesV6Renderer ? (
                 <ComposeDocumentViewV6
                   tree={renderTree as DesignNode}
+                  breakpoint={activeBreakpoint}
                   components={components}
                   masterEditDirty={masterEditDirty}
                   selectedNodeId={selectedNodeId}

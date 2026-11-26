@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { v } from "convex/values";
 import { internalMutation, mutation } from "./_generated/server";
-import { now } from "./auth";
+import { assertServiceSecret, now } from "./authHelpers";
 
 const providerValidator = v.union(
   v.literal("openrouter"),
@@ -151,9 +151,4 @@ async function recordUsage(
     createdAt: args.time,
     updatedAt: args.time,
   });
-}
-
-function assertServiceSecret(value: string) {
-  const expected = process.env.CONVEX_INTERNAL_API_SECRET;
-  if (!expected || value !== expected) throw new Error("FORBIDDEN");
 }

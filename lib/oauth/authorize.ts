@@ -1,6 +1,7 @@
 import { isValidS256Challenge } from "./pkce";
 import { matchesRegisteredRedirectUri } from "./redirect-uri";
 import { OAUTH_AUTHORIZE_PATH, mcpResourceUrl } from "./paths";
+import { OAUTH_SCOPE } from "./tokens";
 
 export type AuthorizeRequest = {
   clientId: string;
@@ -45,6 +46,13 @@ export function checkAuthorizeRequest(
   const codeChallenge = params.get("code_challenge") ?? "";
   if (params.get("code_challenge_method") !== "S256" || !isValidS256Challenge(codeChallenge)) {
     return fail("invalid_request", "PKCE with code_challenge_method S256 is required");
+  }
+  const rawScope = params.get("scope");
+  if (rawScope !== null && rawScope.trim() !== "") {
+    const tokens = rawScope.trim().split(/\s+/);
+    if (tokens.some((token) => token !== OAUTH_SCOPE)) {
+      return fail("invalid_scope", `Supported scope: ${OAUTH_SCOPE}`);
+    }
   }
   const resource = params.get("resource") ?? undefined;
   if (resource !== undefined && resource !== mcpResourceUrl(origin)) {

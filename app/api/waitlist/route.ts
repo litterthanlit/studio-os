@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { Resend } from "resend";
 import { api } from "@/convex/_generated/api";
 import { consumeServerRouteLimit, getConvexClient } from "@/lib/convex/server";
+import { getClientIp, readGuardedJson } from "@/lib/security/api-guard";
 
 // ─── Resend ──────────────────────────────────────────────────────────────────
 function getResend() {
@@ -113,7 +114,12 @@ async function sendConfirmationEmail(email: string) {
 // ─── POST /api/waitlist ──────────────────────────────────────────────────────
 export async function POST(req: NextRequest) {
   try {
-    const { email } = await req.json();
+    const guarded = await readGuardedJson<{ email?: unknown }>(req, {
+      requireAuth: false,
+      maxBytes: 8 * 1024,
+    });
+    if (!guarded.ok) return guarded.response;
+    const { email } = guarded.body ?? {};
 
     if (!email || typeof email !== "string") {
       return NextResponse.json({ error: "Email is required" }, { status: 400 });
@@ -177,9 +183,4 @@ export async function GET() {
   if (!convex) return NextResponse.json({ count: 0 });
   const count = await convex.query(api.waitlist.count, {});
   return NextResponse.json({ count });
-}
-
-function getClientIp(req: NextRequest): string {
-  const forwarded = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
-  return forwarded || req.headers.get("x-real-ip") || "local";
 }

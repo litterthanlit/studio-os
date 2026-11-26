@@ -17,11 +17,7 @@ import {
 import { cn } from "@/lib/utils";
 import { IconSettings } from "@/app/canvas-v1/components/EditorIcons";
 import { useCanvasStage } from "@/lib/canvas-stage-context";
-import {
-  PROFILE_STORAGE_KEY,
-  PROFILE_UPDATED_EVENT,
-  readStoredProfile,
-} from "@/lib/profile-store";
+import { useUserDisplayProfile } from "@/lib/profile-store";
 import { useStudioProjects } from "@/hooks/use-studio-projects";
 import { isConvexConfigured } from "@/lib/convex/is-configured";
 
@@ -72,7 +68,7 @@ function LogoMark({ size = 28 }: { size?: number }) {
 
 // ─── User Avatar ──────────────────────────────────────────────────────────────
 
-function UserAvatar({ size = 24, initials = "NG" }: { size?: number; initials?: string }) {
+function UserAvatar({ size = 24, initials = "D" }: { size?: number; initials?: string }) {
   return (
     <div
       className="flex shrink-0 items-center justify-center rounded-full bg-[#D1E4FC] font-medium text-accent select-none"
@@ -208,7 +204,7 @@ function DashboardSidebarContent({
 }) {
   const pathname = usePathname();
   const railPx = expanded ? "px-3" : "px-1.5";
-  const [profileName, setProfileName] = React.useState("Nick");
+  const profile = useUserDisplayProfile();
   const { projects } = useStudioProjects();
   const sidebarProjects: SidebarProject[] = projects.slice(0, 8).map((project) => ({
     id: project.id,
@@ -216,30 +212,6 @@ function DashboardSidebarContent({
     color: project.color,
   }));
   const convexReady = isConvexConfigured();
-  const profileInitials = React.useMemo(() => {
-    const parts = profileName
-      .split(" ")
-      .map((p) => p.trim())
-      .filter(Boolean);
-    if (parts.length === 0) return "N";
-    return parts.slice(0, 2).map((p) => p[0]?.toUpperCase() ?? "").join("");
-  }, [profileName]);
-
-  React.useEffect(() => {
-    setProfileName(readStoredProfile().name);
-
-    const syncProfile = () => setProfileName(readStoredProfile().name);
-    const onStorage = (e: StorageEvent) => {
-      if (e.key === PROFILE_STORAGE_KEY) syncProfile();
-    };
-
-    window.addEventListener(PROFILE_UPDATED_EVENT, syncProfile);
-    window.addEventListener("storage", onStorage);
-    return () => {
-      window.removeEventListener(PROFILE_UPDATED_EVENT, syncProfile);
-      window.removeEventListener("storage", onStorage);
-    };
-  }, []);
 
   return (
     <div className="flex h-full flex-col overflow-hidden">
@@ -346,9 +318,10 @@ function DashboardSidebarContent({
           ) : null
         ) : (
           sidebarProjects.map((project) => {
-          const href = `/projects/${project.id}`;
+          const href = `/canvas?project=${encodeURIComponent(project.id)}`;
+          const legacyHref = `/projects/${project.id}`;
           const active =
-            pathname === href || pathname.startsWith(`${href}/`);
+            pathname === legacyHref || pathname.startsWith(`${legacyHref}/`);
           return (
             <Link
               key={project.id}
@@ -454,7 +427,7 @@ function DashboardSidebarContent({
             expanded ? "gap-2.5 px-2" : "justify-center px-0"
           )}
         >
-          <UserAvatar size={24} initials={profileInitials} />
+          <UserAvatar size={24} initials={profile.initials} />
           <AnimatePresence initial={false}>
             {expanded ? (
               <motion.div
@@ -466,7 +439,7 @@ function DashboardSidebarContent({
                 className="flex min-w-0 flex-col overflow-hidden"
               >
                 <span className="whitespace-nowrap text-[13px] font-medium leading-tight text-text-primary">
-                  {profileName}
+                  {profile.name}
                 </span>
                 <span className="whitespace-nowrap text-[11px] leading-tight text-text-muted">
                   Studio OS

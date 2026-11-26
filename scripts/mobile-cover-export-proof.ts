@@ -1,7 +1,7 @@
 /**
  * Proof gate: a frame's cover image removed or replaced on mobile (`responsiveOverrides.mobile.coverImage`)
  * exports as the canvas draws it. The cover is an <img>, not CSS, so the exports carry the mobile
- * cover through markup: a mobile `display: none` rule (HTML) or `[@media(max-width:375px)]:hidden` (TSX) when it
+ * cover through markup: a mobile `display: none` rule (HTML) or `[@media(max-width:767px)]:hidden` (TSX) when it
  * is removed, and a `<picture>` with a mobile `<source>` when it is replaced.
  *
  * Run: npm run proof:mobile-cover-export
@@ -17,7 +17,7 @@ import { resolveBreakpointTree } from "../lib/canvas/responsive-tree";
 
 const DESKTOP_SRC = "https://images.example.com/hero-desktop.jpg";
 const MOBILE_SRC = "https://images.example.com/hero-mobile.jpg";
-const MEDIA = "(max-width: 375px)";
+const MEDIA = "(max-width: 767px)";
 
 function heroFrame(style: Partial<DesignNodeStyle>, mobile?: Partial<DesignNodeStyle>): DesignNode {
   return {
@@ -125,9 +125,9 @@ for (const [label, override] of [
 
   const code = tsx(tree);
   const tsxImg = tagWith(code, tsxAttr("src", DESKTOP_SRC));
-  assert.ok(classOf(tsxImg).split(" ").includes("[@media(max-width:375px)]:hidden"), `${label}: TSX cover img hides at mobile\n${code}`);
+  assert.ok(classOf(tsxImg).split(" ").includes("[@media(max-width:767px)]:hidden"), `${label}: TSX cover img hides at mobile\n${code}`);
   const tsxScrim = tagWith(code, SCRIM_MARK);
-  assert.ok(classOf(tsxScrim).split(" ").includes("[@media(max-width:375px)]:hidden"), `${label}: TSX scrim hides at mobile\n${code}`);
+  assert.ok(classOf(tsxScrim).split(" ").includes("[@media(max-width:767px)]:hidden"), `${label}: TSX scrim hides at mobile\n${code}`);
 }
 
 // ── Replaced on mobile ───────────────────────────────────────────────────────────────────────────
@@ -177,17 +177,18 @@ for (const [label, override] of [
 
   const code = tsx(tree);
   const tsxImg = classOf(tagWith(code, tsxAttr("src", MOBILE_SRC))).split(" ");
-  assert.ok(tsxImg.includes("hidden") && tsxImg.includes("[@media(max-width:375px)]:block"), `${label}: TSX cover is hidden on desktop and shown at mobile\n${code}`);
+  assert.ok(tsxImg.includes("hidden") && tsxImg.includes("[@media(max-width:767px)]:block"), `${label}: TSX cover is hidden on desktop and shown at mobile\n${code}`);
   const tsxScrim = classOf(tagWith(code, SCRIM_MARK)).split(" ");
-  assert.ok(tsxScrim.includes("hidden") && tsxScrim.includes("[@media(max-width:375px)]:block"), `${label}: TSX scrim is hidden on desktop and shown at mobile\n${code}`);
-  // No wrapper for a mobile-only cover: it would break the frame's desktop flex gap. The
-  // children are positioned and come after the cover, so they still paint above it.
-  assert.ok(!code.includes("relative z-[1]"), `${label}: TSX has no cover wrapper\n${code}`);
+  assert.ok(tsxScrim.includes("hidden") && tsxScrim.includes("[@media(max-width:767px)]:block"), `${label}: TSX scrim is hidden on desktop and shown at mobile\n${code}`);
+  // Never wrap children in `<div className="relative z-[1]">` (which breaks flex/grid layout);
+  // direct children carry `relative z-[1]` themselves while staying direct children of `<section>`.
+  assert.ok(!code.includes('<div className="relative z-[1]"'), `${label}: TSX has no cover wrapper\n${code}`);
   const lines = code.split("\n");
   const frameIndent = lines.find((line) => line.includes("<section"))!.search(/\S/);
   const childLine = lines.find((line) => line.includes("Built for the long run"))!;
   const childTag = lines[lines.indexOf(childLine) - 1]!;
   assert.ok(childTag.trimStart().startsWith("<p") && childTag.search(/\S/) === frameIndent + 2, `${label}: TSX child is a direct child of the frame\n${code}`);
+  assert.ok(childTag.includes("relative") && childTag.includes("z-[1]"), `${label}: TSX direct child carries relative z-[1]\n${code}`);
 }
 
 
@@ -206,7 +207,7 @@ for (const [label, override] of [
 
   const code = tsx(tree);
   assert.ok(!classOf(tagWith(code, tsxAttr("src", DESKTOP_SRC))).includes("hidden"), `${label}: TSX cover still shows at mobile`);
-  assert.ok(classOf(tagWith(code, SCRIM_MARK)).split(" ").includes("[@media(max-width:375px)]:hidden"), `${label}: TSX scrim hides at mobile\n${code}`);
+  assert.ok(classOf(tagWith(code, SCRIM_MARK)).split(" ").includes("[@media(max-width:767px)]:hidden"), `${label}: TSX scrim hides at mobile\n${code}`);
 }
 
 // ── Mobile cover size and position ──────────────────────────────────────────────────────────────
@@ -227,7 +228,7 @@ for (const [label, override] of [
   const code = tsx(tree);
   const img = tagWith(code, tsxAttr("src", DESKTOP_SRC));
   const classes = classOf(img).split(" ");
-  for (const name of ["object-cover", "[@media(max-width:375px)]:object-contain", "[object-position:var(--cover-desktop-position)]", "[@media(max-width:375px)]:[object-position:var(--cover-mobile-position)]"]) {
+  for (const name of ["object-cover", "[@media(max-width:767px)]:object-contain", "[object-position:var(--cover-desktop-position)]", "[@media(max-width:767px)]:[object-position:var(--cover-mobile-position)]"]) {
     assert.ok(classes.includes(name), `${label}: TSX cover has ${name}\n${code}`);
   }
   assert.ok(img.includes('"--cover-desktop-position":"top"') && img.includes('"--cover-mobile-position":"calc(50% + 12px) center"'));
@@ -275,13 +276,19 @@ for (const coverImage of ["javascript:alert(1)", "   "]) {
   const sameCover = heroFrame({ coverImage: DESKTOP_SRC }, { coverImage: DESKTOP_SRC });
   checkCanvasTruth(sameCover, DESKTOP_SRC, label);
   assert.equal(html(sameCover), html(plain), `${label}: HTML is the same as without overrides`);
-  // Any mobile override puts `max-[375px]:relative` on the frame's own tag (a TSX export quirk
-  // unrelated to the cover), so the TSX comparison skips that one line.
-  const withoutRootTag = (code: string) => code.split("\n").filter((line) => !line.includes("<section")).join("\n");
-  assert.equal(withoutRootTag(tsx(sameCover)), withoutRootTag(tsx(plain)), `${label}: TSX cover markup is the same as without overrides`);
+  // Diffing desktopCss vs mergedMobileCss emits no redundant [@media(max-width:767px)]:relative
+  // when mobile repeats the same coverImage, so the full TSX output matches plain.
+  assert.equal(tsx(sameCover), tsx(plain), `${label}: TSX cover markup is the same as without overrides`);
+  assert.ok(html(plain).includes("overflow: hidden"), `${label}: HTML cover frame clips overflow`);
+  assert.ok(tsx(plain).includes("overflow-hidden"), `${label}: TSX cover frame clips overflow`);
   for (const output of [html(plain), tsx(plain)]) {
     assert.ok(!output.includes("<picture") && !output.includes("<source"), `${label}: no <picture>`);
-    assert.ok(!output.includes("display: none") && !output.includes("hidden"), `${label}: nothing hidden`);
+    const withoutOverflowHidden = output.replace(/overflow:\s*hidden/g, "");
+    assert.ok(
+      !withoutOverflowHidden.includes("display: none") &&
+        !/(?:^|[\s":])hidden(?=[\s"]|$)/.test(withoutOverflowHidden),
+      `${label}: nothing hidden`,
+    );
   }
   assert.equal(mobileBlock(html(plain)), "", `${label}: no mobile rules`);
 }
@@ -291,8 +298,8 @@ async function checkCoverMedia() {
   const code = tsx(heroFrame({}, { coverImage: MOBILE_SRC, coverPosition: "calc(50% + 12px) center" }));
   const classes = classOf(tagWith(code, tsxAttr("src", MOBILE_SRC))).split(" ");
   const css = compiler.build(classes);
-  assert.match(css, /@media \(max-width:\s*375px\)\s*\{\s*display: block/);
-  assert.match(css, /@media \(max-width:\s*375px\)\s*\{\s*object-position: var\(--cover-mobile-position\)/);
+  assert.match(css, /@media \(max-width:\s*767px\)\s*\{\s*display: block/);
+  assert.match(css, /@media \(max-width:\s*767px\)\s*\{\s*object-position: var\(--cover-mobile-position\)/);
 }
 
 checkCoverMedia().then(() => {

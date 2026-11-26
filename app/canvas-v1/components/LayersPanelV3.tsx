@@ -30,6 +30,7 @@ import {
 import { cn } from "@/lib/utils";
 import { useCanvas } from "@/lib/canvas/canvas-context";
 import { BREAKPOINT_WIDTHS, isDesignNodeTree } from "@/lib/canvas/compose";
+import { artboardBreakpoint as resolveArtboardBreakpoint } from "@/lib/canvas/responsive-tree";
 import type { PageNode } from "@/lib/canvas/compose";
 import type { DesignNode } from "@/lib/canvas/design-node";
 import { findDesignNodeParent, findDesignNodeById } from "@/lib/canvas/design-node";
@@ -885,7 +886,7 @@ export function LayersPanelV3({
       if (item.kind === "artboard") {
         dispatch({
           type: "RECORD_DESIGN_SIGNAL",
-          signal: { kind: "section-regenerate", screenId: screenIdForArtboard(item), sectionName: context.targetName, intent: intent === "different-approach" ? "different" : "similar" },
+          signal: { kind: "section-regenerate", screenId: screenIdForArtboard(item, state.items), sectionName: context.targetName, intent: intent === "different-approach" ? "different" : "similar" },
         });
       }
 
@@ -1418,7 +1419,7 @@ export function LayersPanelV3({
                         {artboard.breakpoint.charAt(0).toUpperCase() + artboard.breakpoint.slice(1)}
                       </span>
                       <span className="ml-auto shrink-0 font-mono text-[9.5px] tabular-nums text-[var(--text-muted)]">
-                        {BREAKPOINT_WIDTHS[artboard.breakpoint]}
+                        {artboard.width > 0 ? Math.round(artboard.width) : BREAKPOINT_WIDTHS[artboard.breakpoint]}
                       </span>
                     </button>
                     {/* Page tree — DesignNode or PageNode */}
@@ -1619,7 +1620,9 @@ export function LayersPanelV3({
         const parent = findDesignNodeParent(tree, dnContextMenu.node.id);
         const siblings = parent?.children ?? tree.children ?? [];
         const idx = siblings.findIndex((c) => c.id === dnContextMenu.node.id);
-        const bp = artboard?.breakpoint ?? "desktop";
+        const bp = artboard
+          ? resolveArtboardBreakpoint(artboard, state.activeBreakpoint)
+          : (state.activeBreakpoint ?? "desktop");
         const isNonRootFrame = dnContextMenu.node.type === "frame" && dnContextMenu.node.id !== tree.id;
 
         return (

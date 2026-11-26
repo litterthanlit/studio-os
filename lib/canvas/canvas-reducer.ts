@@ -7,7 +7,7 @@
 
 import { artboardBreakpoint } from "./responsive-tree";
 import { overridePatch } from "./breakpoint-override";
-import type { PageNode, Breakpoint } from "./compose";
+import { BREAKPOINT_WIDTHS, type PageNode, type Breakpoint } from "./compose";
 import type { DesignNode, DesignNodeContent, DesignNodeStyle } from "./design-node";
 import {
   findDesignNodeById,
@@ -22,6 +22,10 @@ import {
   resolveTree as resolveComponentTree,
   makeCompositeId,
 } from "./component-resolver";
+import {
+  getInstanceRootSourceId,
+  isResolvedInstanceSubtreeRoot,
+} from "./component-override-utils";
 import { cloneDesignNodeWithIdMap } from "./design-node";
 import { buildGenerationBaseline } from "./taste-edit-tracker";
 import { screenIdForArtboard, type DesignSignal } from "@/lib/taste/preferences";
@@ -435,13 +439,17 @@ function deepCloneWithIdMap<T extends TreeNode>(
   node: T,
   idMap: Map<string, string>
 ): T {
-  const newId = uid(node.type);
-  idMap.set(node.id, newId);
-  return {
-    ...node,
-    id: newId,
-    children: node.children?.map((child) => deepCloneWithIdMap(child as T, idMap)),
-  } as T;
+  const cloned = JSON.parse(JSON.stringify(node)) as T;
+  const assignNewIds = (target: TreeNode): TreeNode => {
+    const newId = uid(target.type);
+    idMap.set(target.id, newId);
+    return {
+      ...target,
+      id: newId,
+      children: target.children?.map((child) => assignNewIds(child)),
+    };
+  };
+  return assignNewIds(cloned) as T;
 }
 
 function deepCloneApplyingIdMap<T extends TreeNode>(
@@ -978,10 +986,18 @@ export function canvasReducer(
   if (STRUCTURAL_ACTIONS.has(action.type)) {
     const nodeId = (action as { nodeId?: string }).nodeId;
     if (nodeId && isInstanceChild(nodeId)) {
-      // CEO flag: Delete key on instance children must be a no-op.
-      // The keyboard handler dispatches DELETE_SECTION with selectedNodeId.
-      // If selectedNodeId is a composite ID (contains "::"), reject here.
-      return state;
+      const itemId = (action as { itemId?: string }).itemId;
+      const sourceItem = itemId ? state.items.find((i) => i.id === itemId) : undefined;
+      const sourceTree = sourceItem ? getNodeTree(sourceItem) : null;
+      const isAllowedInstanceRootDup =
+        action.type === "DUPLICATE_SECTION" &&
+        Boolean(sourceTree && isResolvedInstanceSubtreeRoot(nodeId, sourceTree, state.components));
+      if (!isAllowedInstanceRootDup) {
+        // CEO flag: Delete key on instance children must be a no-op.
+        // The keyboard handler dispatches DELETE_SECTION with selectedNodeId.
+        // If selectedNodeId is a composite ID (contains "::"), reject here.
+        return state;
+      }
     }
   }
 
@@ -1186,7 +1202,11 @@ export function canvasReducer(
       const { x, y, breakpoint, name, siteId } = action;
       const id = uid("artboard");
       const artboardSiteId = siteId || uid("site");
-      const widths: Record<string, number> = { desktop: 1440, tablet: 768, mobile: 375 };
+      const widths: Record<string, number> = {
+        desktop: BREAKPOINT_WIDTHS.desktop,
+        tablet: 768,
+        mobile: BREAKPOINT_WIDTHS.mobile,
+      };
       const maxZ = state.items.reduce((max, item) => Math.max(max, item.zIndex), 0);
 
       const newArtboard: ArtboardItem = {
@@ -1853,55 +1873,74 @@ export function canvasReducer(
       const dupSourceTree = getNodeTree(dupSourceItem);
       if (!dupSourceTree) return state;
 
-      // When multi-select is active, duplicate all normalized selected nodes
-      const idsToDuplicate = state.selection.selectedNodeIds.length > 1
-        ? normalizeSelection(state.selection.selectedNodeIds, dupSourceTree)
-        : [action.nodeId];
+      const toDupSourceId = (id: string): string =>
+        isResolvedInstanceSubtreeRoot(id, dupSourceTree as DesignNode, state.components)
+          ? getInstanceRootSourceId(id)
+          : id;
 
-      const children = dupSourceTree.children ?? [];
-      const clones: Array<{ sourceId: string; clone: TreeNode; idMap: Map<string, string> }> = [];
+      const targetSourceId = toDupSourceId(action.nodeId);
+      const mappedSelectedIds = state.selection.selectedNodeIds.map(toDupSourceId);
+      const useMultiSelect =
+        state.selection.selectedNodeIds.length > 1 &&
+        (state.selection.selectedNodeIds.includes(action.nodeId) ||
+          (!isInstanceChild(targetSourceId) && mappedSelectedIds.includes(targetSourceId)));
+
+      // When multi-select is active and includes action.nodeId, duplicate all normalized selected nodes
+      const idsToDuplicate = useMultiSelect
+        ? normalizeSelection(Array.from(new Set(mappedSelectedIds)), dupSourceTree as DesignNode)
+        : [targetSourceId];
+
+      const cloneBySourceId = new Map<
+        string,
+        { sourceId: string; clone: TreeNode; idMap: Map<string, string> }
+      >();
 
       for (const id of idsToDuplicate) {
-        const sourceIndex = children.findIndex((c) => c.id === id);
-        if (sourceIndex === -1) continue;
-        const sourceNode = children[sourceIndex] as DesignNode;
+        if (!id || id === dupSourceTree.id || isInstanceChild(id)) continue;
+        const found = findDesignNodeById(dupSourceTree as DesignNode, id);
+        if (!found) continue;
         const idMap = new Map<string, string>();
-        if (sourceNode.componentRef) {
+        if (found.componentRef) {
           // Duplicate an instance root → fresh instance with empty overrides
-          const srcRef = sourceNode.componentRef;
+          const srcRef = found.componentRef;
           const newRef: ComponentInstanceRef = {
             masterId: srcRef.masterId,
             masterVersion: srcRef.masterVersion,
             overrides: {},
           };
           if (srcRef.presetId) newRef.presetId = srcRef.presetId;
-          const newId = uid(sourceNode.type);
-          idMap.set(sourceNode.id, newId);
+          const newId = uid(found.type);
+          idMap.set(found.id, newId);
           const newInstance: TreeNode = {
-            ...sourceNode,
+            ...(JSON.parse(JSON.stringify(found)) as TreeNode),
             id: newId,
             componentRef: newRef,
             children: undefined, // resolved tree will be rebuilt by resolveTree
           };
-          clones.push({ sourceId: id, clone: newInstance, idMap });
+          cloneBySourceId.set(id, { sourceId: id, clone: newInstance, idMap });
         } else {
-          clones.push({
+          cloneBySourceId.set(id, {
             sourceId: id,
-            clone: deepCloneWithIdMap(children[sourceIndex], idMap),
+            clone: deepCloneWithIdMap(found as unknown as TreeNode, idMap),
             idMap,
           });
         }
       }
 
-      if (clones.length === 0) return state;
+      if (cloneBySourceId.size === 0) return state;
 
-      const insertClones = (pageTree: TreeNode, preserveSiblingOverrides = false): TreeNode => {
-        const ch = pageTree.children ?? [];
+      const insertClones = (node: TreeNode, preserveSiblingOverrides = false): TreeNode => {
+        const ch = node.children;
+        if (!ch || ch.length === 0) return node;
+        let mutated = false;
         const next: TreeNode[] = [];
         for (const child of ch) {
-          next.push(child);
-          const cloneEntry = clones.find((c) => c.sourceId === child.id);
+          const updatedChild = insertClones(child, preserveSiblingOverrides);
+          if (updatedChild !== child) mutated = true;
+          next.push(updatedChild);
+          const cloneEntry = cloneBySourceId.get(child.id);
           if (cloneEntry) {
+            mutated = true;
             if (!preserveSiblingOverrides) {
               next.push(cloneEntry.clone);
             } else {
@@ -1915,7 +1954,7 @@ export function canvasReducer(
                 };
                 if (srcRef.presetId) newRef.presetId = srcRef.presetId;
                 next.push({
-                  ...siblingNode,
+                  ...(JSON.parse(JSON.stringify(siblingNode)) as TreeNode),
                   id: cloneEntry.clone.id,
                   componentRef: newRef,
                   children: undefined,
@@ -1926,7 +1965,7 @@ export function canvasReducer(
             }
           }
         }
-        return { ...pageTree, children: next };
+        return mutated ? ({ ...node, children: next } as TreeNode) : node;
       };
 
       const historyAfterDup = pushHistory(
@@ -1937,7 +1976,14 @@ export function canvasReducer(
         state.components
       );
 
-      const cloneIds = clones.map((c) => c.clone.id);
+      const cloneIds = Array.from(cloneBySourceId.values()).map((c) => {
+        const cloneDesign = c.clone as DesignNode;
+        if (cloneDesign.componentRef) {
+          const master = findMaster(state.components, cloneDesign.componentRef.masterId);
+          if (master) return makeCompositeId(cloneDesign.id, master.tree.id);
+        }
+        return c.clone.id;
+      });
 
       // Frame / text items: single-item duplicate
       if (dupSourceItem.kind !== "artboard") {
@@ -2111,19 +2157,41 @@ export function canvasReducer(
 
     case "TOGGLE_NODE_HIDDEN": {
       const { nodeId, breakpoint: bp } = action;
+      const targetItem = state.items.find((i) => i.id === action.itemId);
+      if (!targetItem) return state;
+      const sourceTree = getNodeTree(targetItem);
+      if (!sourceTree) return state;
 
-      const nextItems = state.items.map((item) => {
-        if (item.id !== action.itemId || item.kind !== "artboard") return item;
-        const nextPageTree = updateNodeInTree(item.pageTree, nodeId, (node) => ({
+      let currentHidden: boolean | null = null;
+      const probe = updateNodeInTree(sourceTree, nodeId, (node) => {
+        currentHidden = Boolean(node.hidden?.[bp]);
+        return node;
+      });
+      void probe;
+      if (currentHidden === null) return state;
+      const nextHiddenVal = !currentHidden;
+
+      const applyHidden = (tree: TreeNode): TreeNode | null => {
+        const nextTree = updateNodeInTree(tree, nodeId, (node) => ({
           ...node,
           hidden: {
             ...node.hidden,
-            [bp]: !(node.hidden?.[bp] ?? false),
+            [bp]: nextHiddenVal,
           },
         }));
-        if (nextPageTree === item.pageTree) return item;
-        return { ...item, pageTree: nextPageTree };
-      });
+        return nextTree === tree ? null : nextTree;
+      };
+
+      const nextItems =
+        targetItem.kind === "artboard"
+          ? syncSiteArtboardTrees(state.items, targetItem, (pageTree) => applyHidden(pageTree))
+          : state.items.map((item) => {
+              if (item.id !== action.itemId) return item;
+              const itemTree = getNodeTree(item);
+              if (!itemTree) return item;
+              const updated = applyHidden(itemTree);
+              return updated ? withUpdatedTree(item, updated as DesignNode) : item;
+            });
 
       const changed = nextItems.some((item, i) => item !== state.items[i]);
       if (!changed) return state;
@@ -3643,7 +3711,7 @@ export function canvasReducer(
       const designSignals = pickedArtboard && pickedArtboard.kind === "artboard"
         ? queueSignal(state, {
             kind: "variant-pick",
-            screenId: screenIdForArtboard(pickedArtboard),
+            screenId: screenIdForArtboard(pickedArtboard, state.items),
             picked: chosen.label,
             rejected: variants.filter((_, index) => index !== action.variantIndex).map((variant) => variant.label),
           })

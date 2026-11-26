@@ -1,6 +1,6 @@
 import { v } from "convex/values";
 import { mutation, query } from "./_generated/server";
-import { now } from "./auth";
+import { assertServiceSecret, now } from "./authHelpers";
 
 export const add = mutation({
   args: {
@@ -34,12 +34,10 @@ export const add = mutation({
 export const count = query({
   args: {},
   handler: async (ctx) => {
-    const entries = await ctx.db.query("waitlistEntries").withIndex("by_status", (q) => q.eq("status", "pending")).collect();
+    const entries = await ctx.db
+      .query("waitlistEntries")
+      .withIndex("by_status", (q) => q.eq("status", "pending"))
+      .take(10_000);
     return entries.length;
   },
 });
-
-function assertServiceSecret(value: string) {
-  const expected = process.env.CONVEX_INTERNAL_API_SECRET;
-  if (!expected || value !== expected) throw new Error("FORBIDDEN");
-}

@@ -59,6 +59,9 @@ export function useStudioProjects(): {
   return {
     projects,
     signedIn,
-    loading: Boolean(configured && currentUser === undefined),
+    loading: Boolean(
+      configured &&
+        (currentUser === undefined || (Boolean(currentUser) && remote === undefined)),
+    ),
   };
 }

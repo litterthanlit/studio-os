@@ -43,6 +43,25 @@ function encodeCheckpoint(value: unknown): StoredCheckpoint {
   return { json: JSON.stringify(value) };
 }
 
+function encodeStepCheckpoint(key: EngineStepKey, value: unknown): StoredCheckpoint {
+  if (key === "resolveAssets" && value && typeof value === "object") {
+    const assets = (value as { assets?: Array<{ url?: string; [k: string]: unknown }> }).assets;
+    if (Array.isArray(assets)) {
+      // Strip inline data: URIs from the persisted checkpoint; they are re-hydrated
+      // from input.references on resume so a single run doc never stores base64 payloads twice.
+      return encodeCheckpoint({
+        ...(value as Record<string, unknown>),
+        assets: assets.map((asset) =>
+          typeof asset.url === "string" && asset.url.startsWith("data:")
+            ? { ...asset, url: "" }
+            : asset,
+        ),
+      });
+    }
+  }
+  return encodeCheckpoint(value);
+}
+
 function decodeCheckpoint(value: unknown): unknown {
   if (value && typeof value === "object" && typeof (value as StoredCheckpoint).json === "string") {
     return JSON.parse((value as StoredCheckpoint).json);
@@ -66,13 +85,33 @@ export function engineInputHash(input: EngineInput): string {
 
 export { pendingContinuation } from "./continuation-token";
 
-/** Checkpoints of completed steps, decoded. */
-export function checkpointsFromRun(run: Pick<RunRecord, "steps">): EngineCheckpoints {
+/** Checkpoints of completed steps, decoded (re-hydrating stripped inline reference URLs from input). */
+export function checkpointsFromRun(
+  run: Pick<RunRecord, "steps">,
+  input?: Pick<EngineInput, "references">,
+): EngineCheckpoints {
   const checkpoints: EngineCheckpoints = {};
   for (const step of run.steps ?? []) {
     if (step.status !== "done") continue;
     const decoded = decodeCheckpoint(step.checkpoint);
     if (decoded !== undefined) (checkpoints as Record<string, unknown>)[step.key] = decoded;
+  }
+  if (checkpoints.resolveAssets?.assets && input?.references?.length) {
+    const byId = new Map(input.references.map((ref) => [ref.id, ref.url]));
+    const byHash = new Map<string, string>();
+    for (const ref of input.references) {
+      if (ref.contentHash) byHash.set(ref.contentHash, ref.url);
+      if (typeof ref.url === "string" && ref.url.length > 0) {
+        byHash.set(createHash("sha256").update(ref.url).digest("hex"), ref.url);
+      }
+    }
+    checkpoints.resolveAssets = {
+      assets: checkpoints.resolveAssets.assets.map((asset) =>
+        asset.url
+          ? asset
+          : { ...asset, url: byId.get(asset.id) ?? byHash.get(asset.hash) ?? "" },
+      ),
+    };
   }
   return checkpoints;
 }
@@ -200,17 +239,19 @@ export async function executePipeline(args: {
    * { action: "continue", token }). Without it, steps finish within this invocation.
    */
   continueRun?: (token: string) => Promise<void>;
+  /** Explicit invocation deadline (epoch ms); defaults to `Date.now() + RUN_STEP_BUDGET_MS`. */
+  deadlineAtMs?: number;
 }): Promise<PipelineOutcome> {
   const { runId, input, deps, continueRun } = args;
   const store: RunStore = deps.store;
-  const deadlineAtMs = Date.now() + RUN_STEP_BUDGET_MS;
+  const deadlineAtMs = args.deadlineAtMs ?? Date.now() + RUN_STEP_BUDGET_MS;
   const executed: EngineStepKey[] = [];
   const progress = async (step: string, detail?: string) => {
     await store.update(runId, { step, ...(detail ? { detail } : {}) }).catch(() => undefined);
   };
 
   const existing = await store.get(runId);
-  const checkpoints = existing ? checkpointsFromRun(existing) : {};
+  const checkpoints = existing ? checkpointsFromRun(existing, input) : {};
   const savedProgress = (key: string): StoredCheckpoint | undefined => {
     const step = existing?.steps?.find((entry) => entry.key === key && entry.status !== "done");
     const stored = step?.checkpoint as StoredCheckpoint | undefined;
@@ -248,7 +289,11 @@ export async function executePipeline(args: {
             continuable: Boolean(continueRun) && continuations < MAX_CONTINUATIONS,
           });
           (checkpoints as Record<string, unknown>)[step.key] = output;
-          await store.update(runId, { stepKey: step.key, stepStatus: "done", checkpoint: encodeCheckpoint(output) });
+          await store.update(runId, {
+            stepKey: step.key,
+            stepStatus: "done",
+            checkpoint: encodeStepCheckpoint(step.key, output),
+          });
         } catch (error) {
           if (error instanceof ContinueRunError) throw error;
           const message = error instanceof Error ? error.message : String(error);

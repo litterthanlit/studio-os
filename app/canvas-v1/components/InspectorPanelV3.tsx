@@ -12,6 +12,7 @@ import {
   IconButtonCapsule,
   IconCursorArrow,
   IconDividerLine,
+  IconFrameBox,
   IconGrid4,
   IconImageHorizon,
   IconInputField,
@@ -23,12 +24,17 @@ import {
 } from "./EditorIcons";
 import { useCanvas } from "@/lib/canvas/canvas-context";
 import { findNodeById, BREAKPOINT_WIDTHS, isDesignNodeTree } from "@/lib/canvas/compose";
-import type { DesignSystemTokens } from "@/lib/canvas/generate-system";
+import { resolveTree } from "@/lib/canvas/component-resolver";
+import { resolveEffectiveStyle } from "@/lib/canvas/breakpoint-override";
+import { artboardBreakpoint as resolveArtboardBreakpoint } from "@/lib/canvas/responsive-tree";
+import { useProjectDesignState } from "@/lib/canvas/use-project-design-state";
 import type { TasteProfile } from "@/types/taste-profile";
 import { findDesignNodeById } from "@/lib/canvas/design-node";
 import type { DesignNode } from "@/lib/canvas/design-node";
 import { DesignNodeInspector } from "./inspector/DesignNodeInspector";
-import { getProjectState, getProjectById, PROJECT_STATE_UPDATED_EVENT } from "@/lib/project-store";
+import { STARTER_CANVAS_PROJECT_ID } from "@/lib/canvas/starter-canvas";
+import { useStudioProjects } from "@/hooks/use-studio-projects";
+import { getProjectById, PROJECTS_UPDATED_EVENT } from "@/lib/project-store";
 import {
   InspectorSection,
   InspectorLabel,
@@ -41,7 +47,7 @@ import { AIPreviewBar } from "./AIPreviewBar";
 import { InspectorTabs, type InspectorTabId } from "./inspector/InspectorTabs";
 import { BreakpointBadge } from "./inspector/BreakpointBadge";
 import { ExportTab } from "./inspector/ExportTab";
-import { AgentDesignHarnessPanel } from "./AgentDesignHarnessPanel";
+import { AgentConnectPanel } from "./AgentConnectPanel";
 import { InspectorSkeleton } from "./inspector/InspectorSkeleton";
 import { MultiSelectActionBar } from "./MultiSelectActionBar";
 import { CodeItemInspector } from "./inspector/CodeItemInspector";
@@ -76,8 +82,10 @@ function getSelectionSummaryIcon(
   switch (kind) {
     case "frame":
       if (style?.display === "grid") return IconGrid4;
-      if (style?.flexDirection === "row") return IconStackH;
-      return IconStackV;
+      if (style?.display === "flex" || Boolean(style?.flexDirection)) {
+        return style?.flexDirection === "row" ? IconStackH : IconStackV;
+      }
+      return IconFrameBox;
     case "text":
       return IconTextSerif;
     case "image":
@@ -244,13 +252,33 @@ function EmptySelection({
   documentColors: string[];
 }) {
   const { state, dispatch } = useCanvas();
-  const [projectName, setProjectName] = React.useState("Untitled");
+  const { projects } = useStudioProjects();
+  const [localProjectName, setLocalProjectName] = React.useState<string | null>(null);
   const refCount = state.items.filter((i) => i.kind === "reference").length;
   const artboardCount = state.items.filter((i) => i.kind === "artboard").length;
 
   React.useEffect(() => {
-    setProjectName(projectId ? (getProjectById(projectId)?.name ?? "Untitled") : "Untitled");
+    const syncName = () => {
+      setLocalProjectName(projectId ? (getProjectById(projectId)?.name ?? null) : null);
+    };
+    syncName();
+    window.addEventListener(PROJECTS_UPDATED_EVENT, syncName);
+    window.addEventListener("storage", syncName);
+    return () => {
+      window.removeEventListener(PROJECTS_UPDATED_EVENT, syncName);
+      window.removeEventListener("storage", syncName);
+    };
   }, [projectId]);
+
+  const projectName = React.useMemo(() => {
+    if (!projectId) return "Untitled";
+    if (localProjectName?.trim()) return localProjectName.trim();
+    if (projectId === STARTER_CANVAS_PROJECT_ID) return "Studio OS Demo";
+    const remoteMatch = projects.find(
+      (p) => p.id === projectId || p.convexProjectId === projectId,
+    );
+    return remoteMatch?.name?.trim() || "Untitled";
+  }, [localProjectName, projectId, projects]);
 
   const paletteSwatches = React.useMemo(
     () => deriveOverviewSwatches(tasteProfile, documentColors),
@@ -572,7 +600,11 @@ function ArtboardInspector({
         <InspectorRow>
           <div>
             <InspectorLabel>Width</InspectorLabel>
-            <InspectorNumberInput value={BREAKPOINT_WIDTHS[item.breakpoint]} className="w-full" readOnly />
+            <InspectorNumberInput
+              value={item.width > 0 ? Math.round(item.width) : BREAKPOINT_WIDTHS[item.breakpoint]}
+              className="w-full"
+              readOnly
+            />
           </div>
           <div />
         </InspectorRow>
@@ -627,38 +659,8 @@ export function InspectorPanelV3({
 }: InspectorPanelV3Props) {
   const { state, dispatch } = useCanvas();
   const { selection, items, prompt } = state;
-  const [projectTokens, setProjectTokens] = React.useState<DesignSystemTokens | null>(null);
-  const [projectTasteProfile, setProjectTasteProfile] = React.useState<TasteProfile | null>(null);
-
-  React.useEffect(() => {
-    if (!projectId) {
-      setProjectTokens(null);
-      setProjectTasteProfile(null);
-      return;
-    }
-    // Project state is rewritten on every save: only a changed profile or token set re-renders.
-    let tokensJson: string | null = null;
-    let profileJson: string | null = null;
-    const sync = () => {
-      const projectState = getProjectState(projectId);
-      const tokens = projectState.canvas?.designTokens ?? null;
-      const profile = projectState.canvas?.tasteProfile ?? null;
-      const nextTokens = JSON.stringify(tokens);
-      const nextProfile = JSON.stringify(profile);
-      if (nextTokens !== tokensJson) {
-        tokensJson = nextTokens;
-        setProjectTokens(tokens);
-      }
-      if (nextProfile !== profileJson) {
-        profileJson = nextProfile;
-        setProjectTasteProfile(profile);
-      }
-    };
-    sync();
-    // A taste refresh or a confirmed taste edit rewrites project state; the taste layer follows it.
-    window.addEventListener(PROJECT_STATE_UPDATED_EVENT, sync);
-    return () => window.removeEventListener(PROJECT_STATE_UPDATED_EVENT, sync);
-  }, [projectId]);
+  const { tasteProfile: projectTasteProfile, designTokens: projectTokens } =
+    useProjectDesignState(projectId);
 
   const containerRef = React.useRef<HTMLDivElement>(null);
 
@@ -735,21 +737,39 @@ export function InspectorPanelV3({
       ? findNodeById(activeArtboard.pageTree as PageNode, selection.selectedNodeId)
       : null;
 
-  // Get all selected DesignNodes for multi-select support.
+  // Get all selected DesignNodes for multi-select support (including component instance children).
   // For canvas-level frame/text items with no inner node selected, show the item root.
   const selectedDesignNodes: DesignNode[] = React.useMemo(() => {
     if (!activeArtboard || !isV6Tree) return [];
     const tree = activeArtboard.pageTree as unknown as DesignNode;
+    let resolvedTreeCache: DesignNode | null = null;
+    const getResolvedTree = () => {
+      if (!resolvedTreeCache) {
+        resolvedTreeCache = resolveTree(tree, state.components ?? []);
+      }
+      return resolvedTreeCache;
+    };
+    const lookupNode = (id: string): DesignNode | null => {
+      if (!id.includes("::")) {
+        const direct = findDesignNodeById(tree, id);
+        if (direct) return direct;
+      }
+      if (id.includes("::") || (state.components?.length ?? 0) > 0) {
+        return findDesignNodeById(getResolvedTree(), id);
+      }
+      return null;
+    };
+
     // If an inner node is selected, resolve it; otherwise show the root node itself.
     if (selection.selectedNodeIds.length > 0) {
       const resolved = selection.selectedNodeIds
-        .map((id) => findDesignNodeById(tree, id))
+        .map(lookupNode)
         .filter((n): n is DesignNode => n !== null);
       if (resolved.length > 0) return resolved;
     }
     // Primary id without multi-select ids (or stale ids above) — still resolve single selection.
     if (selection.selectedNodeId) {
-      const one = findDesignNodeById(tree, selection.selectedNodeId);
+      const one = lookupNode(selection.selectedNodeId);
       if (one) return [one];
     }
     // No inner selection — show the item root node (frame/text canvas items)
@@ -759,35 +779,49 @@ export function InspectorPanelV3({
       return [tree];
     }
     return [];
-  }, [activeArtboard, isV6Tree, selection.selectedNodeIds, selection.selectedNodeId, singleSelected]);
+  }, [activeArtboard, isV6Tree, selection.selectedNodeIds, selection.selectedNodeId, singleSelected, state.components]);
 
   // ── Breakpoint badge ───────────────────────────────────────────────
-  const artboardBreakpoint = activeArtboard?.breakpoint ?? "desktop";
+  const artboardBreakpoint = resolveArtboardBreakpoint(activeArtboard, state.activeBreakpoint);
   const showBreakpointBadge = artboardBreakpoint !== "desktop";
+  const breakpointBadgeWidth =
+    activeArtboard &&
+    (activeArtboard.breakpoint ?? "desktop") === artboardBreakpoint &&
+    activeArtboard.width > 0 &&
+    (artboardBreakpoint === "desktop" || activeArtboard.width !== BREAKPOINT_WIDTHS.desktop)
+      ? Math.round(activeArtboard.width)
+      : BREAKPOINT_WIDTHS[artboardBreakpoint];
 
   const selectionSummary = React.useMemo(() => {
     if (selectedDesignNodes.length > 1) {
+      const firstNode = selectedDesignNodes[0];
+      const firstEffectiveStyle = firstNode
+        ? resolveEffectiveStyle(firstNode, artboardBreakpoint)
+        : undefined;
       return {
         title: `${selectedDesignNodes.length} layers`,
         meta: activeArtboard ? `MULTI · ${artboardBreakpoint.toUpperCase()}` : "MULTI-EDIT",
-        icon: getSelectionSummaryIcon(selectedDesignNodes[0]?.type, selectedDesignNodes[0]?.style),
+        icon: getSelectionSummaryIcon(firstNode?.type, firstEffectiveStyle),
         canRefine: true,
       };
     }
 
     if (selectedDesignNodes.length === 1) {
       const node = selectedDesignNodes[0];
+      const effectiveNodeStyle = resolveEffectiveStyle(node, artboardBreakpoint);
       const nodeTitle = node.name || formatNodeType(node.type);
       const kindMeta =
         node.type === "frame"
-          ? node.style.display === "grid"
+          ? effectiveNodeStyle.display === "grid"
             ? "GRID"
-            : "STACK"
+            : effectiveNodeStyle.display === "flex" || Boolean(effectiveNodeStyle.flexDirection)
+              ? "STACK"
+              : "FRAME"
           : formatNodeType(node.type).toUpperCase();
       return {
         title: nodeTitle,
         meta: `${kindMeta} · ${artboardBreakpoint.toUpperCase()}`,
-        icon: getSelectionSummaryIcon(node.type, node.style),
+        icon: getSelectionSummaryIcon(node.type, effectiveNodeStyle),
         canRefine: true,
       };
     }
@@ -823,12 +857,14 @@ export function InspectorPanelV3({
 
   const handleRefineWithTaste = React.useCallback(() => {
     const target = selectionSummary?.title ?? "the current canvas";
-    dispatch({
-      type: "SET_PROMPT",
-      value: `Refine ${target} with the active taste profile. Preserve the intent, tighten hierarchy, improve spacing, and make the result feel more Studio OS: precise, editorial, and production-ready.`,
-    });
+    if (!prompt.value.trim()) {
+      dispatch({
+        type: "SET_PROMPT",
+        value: `Refine ${target} with the active taste profile. Preserve the intent, tighten hierarchy, improve spacing, and make the result feel more Studio OS: precise, editorial, and production-ready.`,
+      });
+    }
     onOpenGenerate?.();
-  }, [dispatch, onOpenGenerate, selectionSummary?.title]);
+  }, [dispatch, onOpenGenerate, prompt.value, selectionSummary?.title]);
 
   const handleOpenExportTab = React.useCallback(() => {
     handleTabChange("export");
@@ -947,7 +983,7 @@ export function InspectorPanelV3({
         <div className="shrink-0">
           <BreakpointBadge
             breakpoint={artboardBreakpoint as "mobile"}
-            width={BREAKPOINT_WIDTHS[artboardBreakpoint]}
+            width={breakpointBadgeWidth}
           />
         </div>
       )}
@@ -982,7 +1018,7 @@ export function InspectorPanelV3({
             tasteProfile={projectTasteProfile}
           />
         ) : (
-          <AgentDesignHarnessPanel projectId={projectId} />
+          <AgentConnectPanel projectId={projectId} />
         )}
       </div>
     </aside>

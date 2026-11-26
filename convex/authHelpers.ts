@@ -104,6 +104,44 @@ export async function canWriteProject(
   return requireProjectOwner(ctx, projectId);
 }
 
+export async function isAdminUser(ctx: AnyCtx, user: Doc<"users"> | null): Promise<boolean> {
+  if (!user || isDisabledUser(user)) return false;
+  if (isVerifiedAllowlistedAdmin(user, adminEmails())) return true;
+  const role = await ctx.db
+    .query("roles")
+    .withIndex("by_user_role", (q: any) => q.eq("userId", user._id).eq("role", "admin"))
+    .unique();
+  return Boolean(role);
+}
+
+const utf8Encoder = new TextEncoder();
+
+export function constantTimeEqual(a: string, b: string): boolean {
+  const aBytes = utf8Encoder.encode(a);
+  const bBytes = utf8Encoder.encode(b);
+  if (aBytes.length === 0 || bBytes.length === 0) {
+    return aBytes.length === bBytes.length;
+  }
+  let diff = aBytes.length ^ bBytes.length;
+  for (let i = 0; i < bBytes.length; i++) {
+    diff |= aBytes[i % aBytes.length]! ^ bBytes[i]!;
+  }
+  return diff === 0;
+}
+
+export function assertServiceSecret(
+  value: string,
+  options?: { userlessAgent?: boolean }
+): void {
+  const expected = process.env.CONVEX_INTERNAL_API_SECRET;
+  if (!expected || typeof value !== "string" || !constantTimeEqual(value, expected)) {
+    throw new Error("FORBIDDEN");
+  }
+  if (options?.userlessAgent === true && process.env.ALLOW_SERVICE_AGENT_ACCESS !== "true") {
+    throw new Error("FORBIDDEN");
+  }
+}
+
 export function adminEmails(): Set<string> {
   return new Set(
     (process.env.CONVEX_ADMIN_EMAILS ?? process.env.ADMIN_EMAILS ?? "")

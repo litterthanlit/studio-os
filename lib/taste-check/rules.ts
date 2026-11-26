@@ -123,6 +123,7 @@ function judgePalette(
   facts: PageFacts,
   targets: TasteTargets,
   mode: "html" | "artboard",
+  tree?: import("@/lib/canvas/design-node").DesignNode,
 ): {
   reading: TasteCheckResult["readings"][number];
   share?: number;
@@ -153,6 +154,69 @@ function judgePalette(
 
   const isOnPalette = (rgba: RGBA): boolean =>
     parsedPalette.some((p) => colorDistance(rgba, p.rgba) <= PALETTE_MATCH_DELTA_E);
+
+  const MINOR_NEUTRAL_GRAYS = new Set([
+    "#f5f5f5",
+    "#fafafa",
+    "#f4f4f5",
+    "#eeeeee",
+    "#e5e5e5",
+  ]);
+  const STATUS_NAME_RE = /^\s*status\s*:\s*(?:success|warning|danger|error|info)\b/i;
+  const STATUS_KEY_RE = /(?:^|[\s>#.\[\]"'=_-])status\s*[:_-]\s*(?:success|warning|danger|error|info)\b/i;
+
+  const statusNodeIds = new Set<string>();
+  const nodeTypes = new Map<string, string>();
+  if (tree) {
+    const visitTree = (
+      node: import("@/lib/canvas/design-node").DesignNode,
+      inStatus: boolean,
+    ) => {
+      nodeTypes.set(node.id, node.type);
+      const isStatus =
+        inStatus || STATUS_NAME_RE.test(node.name ?? "") || STATUS_NAME_RE.test(node.id);
+      if (isStatus) statusNodeIds.add(node.id);
+      node.children?.forEach((child) => visitTree(child, isStatus));
+    };
+    visitTree(tree, false);
+  }
+
+  const statusKeyPrefixes: string[] = [];
+  for (const el of facts.elements) {
+    if (
+      (el.nodeId && (statusNodeIds.has(el.nodeId) || STATUS_NAME_RE.test(el.nodeId))) ||
+      STATUS_NAME_RE.test(el.key) ||
+      STATUS_KEY_RE.test(el.key)
+    ) {
+      statusKeyPrefixes.push(el.key);
+    }
+  }
+
+  const isStatusElement = (el: PageElement): boolean => {
+    if (el.nodeId && (statusNodeIds.has(el.nodeId) || STATUS_NAME_RE.test(el.nodeId))) {
+      return true;
+    }
+    if (STATUS_NAME_RE.test(el.key) || STATUS_KEY_RE.test(el.key)) {
+      return true;
+    }
+    return statusKeyPrefixes.some(
+      (prefix) => el.key === prefix || el.key.startsWith(`${prefix}>`) || el.key.startsWith(`${prefix} `),
+    );
+  };
+
+  const rootArea = Math.max(0, facts.root.width) * Math.max(0, facts.root.height);
+
+  const isMinorNeutralFill = (el: PageElement, hex: string, area: number): boolean => {
+    if (!MINOR_NEUTRAL_GRAYS.has(hex)) return false;
+    const nodeType = el.nodeId ? nodeTypes.get(el.nodeId) : undefined;
+    if (nodeType !== undefined) {
+      if (nodeType !== "frame" && nodeType !== "button") return true;
+      return el.box.width <= 4 || el.box.height <= 4 || (rootArea > 0 && area <= rootArea * 0.01);
+    }
+    const tag = (el as { tag?: string }).tag?.toLowerCase() ?? "";
+    if (tag === "hr" || tag === "input" || tag === "select" || tag === "textarea") return true;
+    return el.box.width <= 4 || el.box.height <= 4 || (rootArea > 0 && area <= rootArea * 0.01);
+  };
 
   let fillWeightAll = 0;
   let fillWeightRight = 0;
@@ -189,7 +253,7 @@ function judgePalette(
   if (facts.backdrop) {
     const rgba = parseColor(facts.backdrop);
     if (rgba && rgba.a >= 1) {
-      const area = Math.max(0, facts.root.width) * Math.max(0, facts.root.height);
+      const area = rootArea;
       if (area > 0) {
         fillWeightAll += area;
         if (isOnPalette(rgba)) {
@@ -202,16 +266,19 @@ function judgePalette(
   }
 
   for (const el of facts.elements) {
+    if (isStatusElement(el)) continue;
+
     if (el.fill && !el.fillUndecided) {
       const rgba = parseColor(el.fill);
       if (rgba && rgba.a >= 1) {
         const area = clippedArea(el.box, facts.root);
         if (area > 0) {
+          const hex = toHex(rgba).toLowerCase();
           fillWeightAll += area;
-          if (isOnPalette(rgba)) {
+          if (isOnPalette(rgba) || isMinorNeutralFill(el, hex, area)) {
             fillWeightRight += area;
           } else {
-            recordOff(fillBuckets, "fill", toHex(rgba).toLowerCase(), rgba, area, toElementRef(el));
+            recordOff(fillBuckets, "fill", hex, rgba, area, toElementRef(el));
           }
         }
       }
@@ -700,11 +767,12 @@ export function judgeTaste(
   facts: PageFacts,
   targets: TasteTargets,
   mode: "html" | "artboard",
+  options?: { tree?: import("@/lib/canvas/design-node").DesignNode },
 ): Pick<TasteCheckResult, "readings" | "issues" | "moreIssues"> & {
   allIssueIds: string[];
   shares: Partial<Record<TasteDimension, number>>;
 } {
-  const paletteRes = judgePalette(facts, targets, mode);
+  const paletteRes = judgePalette(facts, targets, mode, options?.tree);
   const typoRes = judgeTypography(facts, targets, mode);
   const spacingRes = judgeSpacing(facts, targets, mode);
   const shapeRes = judgeShape(facts, targets, mode);

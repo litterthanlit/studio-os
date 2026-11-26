@@ -38,19 +38,20 @@ Organize every call around returned records. Treat extra fields as opaque; do no
 2. **Read context before editing.**
    - Call `get_design_brief` to read taste rules and design tokens, and call `get_references` when the project has references so you see the actual reference images, roles, and annotations.
    - Call `get_canvas` for a compact summary and keep `revision` for later writes or change checks.
-   - When the user says "this" or "the selected one", call `get_selection` first.
-3. **Author or patch on the canvas.**
-   - To create an IR v7 screen directly, use `submit_design`.
-   - For small edits, read the target with `get_node` and update only returned fields with `patch_node`.
-   - For batched canvas mutations (`move_item`, `set_selection`, `delete_item`, `patch_node`), use `write_canvas`.
+   - When the user says "this" or "the selected one", call `get_selection` first; use `select_on_canvas` to highlight a node or artboard live without bumping the canvas revision.
+3. **Author or patch surgically on the canvas.**
+   - To create an IR v7 screen directly, use `submit_design` (or convert clean rule-compliant HTML via `import_html`).
+   - For small edits, read the target with `get_node` and update with `patch_node` (`style` supports `null` to clear keys, `breakpoint: "mobile"` for mobile overrides, `unsetStyleKeys`, and `hidden` per-breakpoint visibility).
+   - For structural subtree edits without re-uploading the whole artboard, use `insert_node`, `delete_node`, and `move_node`.
+   - For batched canvas or code-card mutations (`patch_node`, `insert_node`, `delete_node`, `move_node`, `move_item`, `set_selection`, `delete_item`, `add_code_item`, `patch_code`, `get_code`), use `write_canvas` or the dedicated tools.
    - For server-side generation (`generate_screen`, `generate_screen_set`), poll `get_run` with the returned `runId` until `status` is `complete`, `partial`, or `failed`. Never re-issue a running job.
 4. **Verify visually and against taste.**
-   - Call `critique_design` for deterministic layout, accessibility, and taste checks. Pass the design author's actual model or provider in `authorModel` (for example, `"anthropic"` for a Claude-authored design) to request visual critique from a different model family.
-   - Call `get_render` after writes to inspect the rendered artboard.
+   - Call `critique_design` for deterministic layout, accessibility, and taste checks (pass `width: 390` for mobile). Pass the design author's actual model or provider in `authorModel` (for example, `"anthropic"` for a Claude-authored design) to request visual critique from a different model family.
+   - Call `get_render` after writes to inspect the rendered artboard or single `nodeId`, and `review_implementation` (or legacy `submit_screenshot_for_review` / `request_design`) when verifying rendered app implementations against the canvas.
    - Call `check_taste` (use `targetsOnly: true` before designing if helpful, then check the artboard and re-check with `previousIssueIds` until `verdict` is `on-taste`; stop after two rounds and report what is left).
 5. **Pull designer edits into code.**
    - Before changing code after the designer edited the canvas, call `get_canvas_changes` with your saved `revision`.
-   - Call `get_screen_design` to fetch structured screen specs or React + Tailwind TSX.
+   - Call `get_screen_design` or `get_design_contract` to fetch structured screen specs, tokens, or React + Tailwind TSX.
 
 ## Constraints
 
@@ -58,3 +59,4 @@ Organize every call around returned records. Treat extra fields as opaque; do no
 - Default to compact `get_canvas`; full `canvasState` is opt-in.
 - Always share `canvasUrl` with the designer when returned by a tool.
 - Never treat a queued generation run as finished; always poll `get_run`.
+- Registered MCP tools (do not create local stubs): `list_projects`, `get_canvas`, `get_node`, `get_canvas_changes`, `get_screen_design`, `get_render`, `get_design_brief`, `get_references`, `submit_design`, `critique_design`, `generate_screen`, `generate_screen_set`, `get_run`, `review_implementation`, `write_canvas`, `patch_node`, `insert_node`, `delete_node`, `move_node`, `move_item`, `get_selection`, `select_on_canvas`, `add_code_item`, `patch_code`, `get_code`, `delete_item`, `get_design_contract`, `request_design`, `submit_screenshot_for_review`, `import_html`, `check_taste`.

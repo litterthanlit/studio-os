@@ -1,10 +1,26 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { v } from "convex/values";
 import { internalMutation, mutation, query } from "./_generated/server";
-import { now, requireAdmin, writeAuditLog } from "./auth";
+import { getCurrentUser, isAdminUser, now, requireAdmin, writeAuditLog } from "./authHelpers";
 
 const curationStatus = v.union(v.literal("pending"), v.literal("approved"), v.literal("rejected"), v.literal("featured"));
 const source = v.union(v.literal("lummi"), v.literal("arena"), v.literal("pinterest"), v.literal("upload"), v.literal("sample"));
+
+export const viewerAccess = query({
+  args: {},
+  returns: v.object({
+    signedIn: v.boolean(),
+    isAdmin: v.boolean(),
+  }),
+  handler: async (ctx) => {
+    const user = await getCurrentUser(ctx);
+    if (!user) {
+      return { signedIn: false, isAdmin: false };
+    }
+    const isAdmin = await isAdminUser(ctx, user);
+    return { signedIn: true, isAdmin };
+  },
+});
 
 export const list = query({
   args: {

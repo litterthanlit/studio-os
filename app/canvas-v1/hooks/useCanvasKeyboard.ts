@@ -17,6 +17,7 @@ import {
   type PageNodeStyle,
 } from "@/lib/canvas/compose";
 import { findDesignNodeById, findDesignNodeParent, cloneDesignNode, type DesignNode, type DesignNodeStyle } from "@/lib/canvas/design-node";
+import { resolveTree } from "@/lib/canvas/component-resolver";
 import {
   serializeDesignNodesForClipboard,
   setMemoryDesignClip,
@@ -182,6 +183,9 @@ type KeyboardOptions = {
   onToggleInspector: () => void;
   onFocusPrompt: () => void;
   onSetActiveTool?: (tool: string) => void;
+  zoomIn?: () => void;
+  zoomOut?: () => void;
+  zoomTo100?: () => void;
   zoomToFit?: () => void;
   zoomToSelection?: () => void;
   clipboard?: ClipboardEntry | null;
@@ -195,6 +199,9 @@ export function useCanvasKeyboard({
   onToggleInspector,
   onFocusPrompt,
   onSetActiveTool,
+  zoomIn,
+  zoomOut,
+  zoomTo100,
   zoomToFit,
   zoomToSelection,
   clipboard: clipboardState,
@@ -304,15 +311,40 @@ export function useCanvasKeyboard({
         return;
       }
 
-      // Cmd+0 — Zoom to fit all artboards
-      if (isMeta && e.key === "0") {
+      // Cmd++ / Cmd+= — Zoom in
+      if (isMeta && !e.altKey && (e.key === "+" || e.key === "=")) {
+        e.preventDefault();
+        zoomIn?.();
+        return;
+      }
+
+      // Cmd+- — Zoom out
+      if (isMeta && !e.altKey && (e.key === "-" || e.key === "_")) {
+        e.preventDefault();
+        zoomOut?.();
+        return;
+      }
+
+      // Cmd+0 — Zoom to 100% (falls back to zoomToFit if zoomTo100 not provided)
+      if (isMeta && !e.altKey && e.key === "0") {
+        e.preventDefault();
+        if (zoomTo100) {
+          zoomTo100();
+        } else {
+          zoomToFit?.();
+        }
+        return;
+      }
+
+      // Shift+1 — Fit to view
+      if (!isMeta && !e.altKey && e.shiftKey && (e.key === "1" || e.key === "!" || e.code === "Digit1")) {
         e.preventDefault();
         zoomToFit?.();
         return;
       }
 
       // Cmd+1 — Zoom to selection (falls back to zoom-to-fit if nothing selected)
-      if (isMeta && e.key === "1") {
+      if (isMeta && !e.shiftKey && !e.altKey && e.key === "1") {
         e.preventDefault();
         zoomToSelection?.();
         return;
@@ -732,54 +764,6 @@ export function useCanvasKeyboard({
         return;
       }
 
-      // Cmd+[ - Previous sibling
-      if (isMeta && e.key === "[") {
-        e.preventDefault();
-        const activeItem = getActiveItem();
-        const prevSibTree = activeItem ? getNodeTree(activeItem) : null;
-        if (activeItem && state.selection.selectedNodeId && prevSibTree) {
-          const parent = getParent(
-            { id: state.selection.selectedNodeId } as DesignNode,
-            prevSibTree
-          );
-          if (parent) {
-            const prevSiblingId = cycleSiblingSelection(state.selection.selectedNodeId, parent, "previous");
-            if (prevSiblingId) {
-              dispatch({
-                type: "SELECT_NODE",
-                itemId: activeItem.id,
-                nodeId: prevSiblingId,
-              });
-            }
-          }
-        }
-        return;
-      }
-
-      // Cmd+] - Next sibling
-      if (isMeta && e.key === "]") {
-        e.preventDefault();
-        const activeItem = getActiveItem();
-        const nextSibTree = activeItem ? getNodeTree(activeItem) : null;
-        if (activeItem && state.selection.selectedNodeId && nextSibTree) {
-          const parent = getParent(
-            { id: state.selection.selectedNodeId } as DesignNode,
-            nextSibTree
-          );
-          if (parent) {
-            const nextSiblingId = cycleSiblingSelection(state.selection.selectedNodeId, parent, "next");
-            if (nextSiblingId) {
-              dispatch({
-                type: "SELECT_NODE",
-                itemId: activeItem.id,
-                nodeId: nextSiblingId,
-              });
-            }
-          }
-        }
-        return;
-      }
-
       // Shift+Escape - Jump to root artboard
       if (e.shiftKey && e.key === "Escape") {
         e.preventDefault();
@@ -958,10 +942,14 @@ export function useCanvasKeyboard({
 
           if (state.selection.selectedNodeId) {
             if (enterEditTree) {
-              const selectedNode = findDesignNodeById(
-                enterEditTree,
-                state.selection.selectedNodeId
-              );
+              const selectedNode =
+                findDesignNodeById(enterEditTree, state.selection.selectedNodeId) ??
+                (state.selection.selectedNodeId.includes("::") || (state.components?.length ?? 0) > 0
+                  ? findDesignNodeById(
+                      resolveTree(enterEditTree, state.components ?? []),
+                      state.selection.selectedNodeId
+                    )
+                  : null);
 
               if (
                 selectedNode &&
@@ -1061,5 +1049,5 @@ export function useCanvasKeyboard({
 
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [state, dispatch, onToggleLayers, onToggleInspector, onFocusPrompt, onSetActiveTool, zoomToFit, zoomToSelection, clipboardState, setClipboard]);
+  }, [state, dispatch, onToggleLayers, onToggleInspector, onFocusPrompt, onSetActiveTool, zoomIn, zoomOut, zoomTo100, zoomToFit, zoomToSelection, clipboardState, setClipboard]);
 }

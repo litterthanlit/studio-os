@@ -3,7 +3,7 @@ import { v } from "convex/values";
 import { mutation, query } from "./_generated/server";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
-import { canReadProject, canWriteProject, now } from "./authHelpers";
+import { assertServiceSecret, canReadProject, canWriteProject, now } from "./authHelpers";
 
 /**
  * Two-way live presence & selection channel (Plan 017).
@@ -71,11 +71,6 @@ const projectPresenceValidator = v.object({
 });
 
 const optionalNullableString = v.optional(v.union(v.null(), v.string()));
-
-function assertServiceSecret(value: string) {
-  const expected = process.env.CONVEX_INTERNAL_API_SECRET;
-  if (!expected || value !== expected) throw new Error("FORBIDDEN");
-}
 
 async function requireOwnedProjectForUserAgent(
   ctx: QueryCtx | MutationCtx,
@@ -295,7 +290,7 @@ export const getForAgent = query({
   },
   returns: projectPresenceValidator,
   handler: async (ctx, args) => {
-    assertServiceSecret(args.serviceSecret);
+    assertServiceSecret(args.serviceSecret, { userlessAgent: true });
     await requireActiveProjectForAgent(ctx, args.projectId);
     return await readProjectPresence(ctx, args.projectId);
   },
@@ -400,7 +395,7 @@ export const upsertAgentSelectionForAgent = mutation({
   },
   returns: presenceRowValidator,
   handler: async (ctx, args) => {
-    assertServiceSecret(args.serviceSecret);
+    assertServiceSecret(args.serviceSecret, { userlessAgent: true });
     await requireActiveProjectForAgent(ctx, args.projectId);
     return await upsertPresenceRow(
       ctx,

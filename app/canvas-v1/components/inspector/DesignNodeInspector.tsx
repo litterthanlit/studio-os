@@ -61,7 +61,7 @@ import {
 import { InspectorSectionCluster } from "./InspectorSectionCluster";
 import { getNodeTree } from "@/lib/canvas/canvas-item-conversion";
 import { collectStatusNodeIds, isStatusNode } from "@/lib/canvas/design-node-taste-validator";
-import { TasteHintLine, TasteTip } from "./InspectorTaste";
+import { TasteHintLine } from "./InspectorTaste";
 import {
   fieldTaste,
   inspectorTaste,
@@ -73,7 +73,6 @@ import type { TasteProfile } from "@/types/taste-profile";
 import { InspectorDrawerSection } from "./InspectorDrawerSection";
 import { GradientEditor } from "./GradientEditor";
 import { InspectorSegmented } from "./InspectorSegmented";
-import { BreakpointBadge } from "./BreakpointBadge";
 import { getFontsByCategory } from "@/lib/canvas/font-library";
 import type { ArtboardItem } from "@/lib/canvas/unified-canvas-state";
 import type { DesignNode, DesignNodeStyle, Breakpoint, EffectEntry, EffectType, ShadowEffect, GradientValue, TransformValue, ClipPathValue } from "@/lib/canvas/design-node";
@@ -92,16 +91,22 @@ import { normalizeLegacyEffects } from "@/lib/canvas/design-effects";
 import { listIconNames, resolveIconName } from "@/lib/canvas/icon-registry";
 import { sanitizeSvgViewBox } from "@/lib/canvas/safe-svg";
 import type { DesignInputState, DesignInputType } from "@/lib/canvas/design-node";
+import { useCanvasImageUploader } from "@/lib/canvas/use-canvas-asset-upload";
+import { blobToDataUrl, sha256Hex, uploadCanvasImage } from "@/lib/canvas/reference-upload";
 import {
   compareProperty,
   compareSizeProperties,
   compareSpacingProperties,
   compareTypographyProperties,
   compareVisualProperties,
+  resolveEffectiveStyle,
 } from "@/app/canvas-v1/lib/property-comparison";
 
 /** Unique solid hex colors from selected nodes (Framer-style selection colors). */
-function collectSelectionColors(nodes: DesignNode[]): { hex: string; key: string }[] {
+function collectSelectionColors(
+  nodes: DesignNode[],
+  breakpoint: Breakpoint = "desktop"
+): { hex: string; key: string }[] {
   const seen = new Set<string>();
   const out: { hex: string; key: string }[] = [];
   function pushHex(raw: string | undefined, key: string) {
@@ -118,7 +123,7 @@ function collectSelectionColors(nodes: DesignNode[]): { hex: string; key: string
     out.push({ hex, key });
   }
   for (const n of nodes) {
-    const s = n.style;
+    const s = resolveEffectiveStyle(n, breakpoint);
     if (s.background && !s.gradient) pushHex(s.background, "fill");
     if (s.foreground) pushHex(s.foreground, "text");
     if (s.borderColor) pushHex(s.borderColor, "border");
@@ -245,18 +250,20 @@ type ResolvedTypography = {
   isInherited: { fontFamily: boolean; fontWeight: boolean; fontSize: boolean };
 };
 
-function resolveInheritedTypography(
+export function resolveInheritedTypography(
   node: DesignNode,
-  tree: DesignNode
+  tree: DesignNode,
+  breakpoint: Breakpoint = "desktop"
 ): ResolvedTypography {
+  const own = resolveEffectiveStyle(node, breakpoint);
   const result: ResolvedTypography = {
-    fontFamily: node.style.fontFamily || "",
-    fontWeight: node.style.fontWeight ?? 0,
-    fontSize: node.style.fontSize ?? 0,
+    fontFamily: own.fontFamily || "",
+    fontWeight: own.fontWeight ?? 0,
+    fontSize: own.fontSize ?? 0,
     isInherited: {
-      fontFamily: !node.style.fontFamily,
-      fontWeight: node.style.fontWeight == null,
-      fontSize: !node.style.fontSize,
+      fontFamily: !own.fontFamily,
+      fontWeight: own.fontWeight == null,
+      fontSize: !own.fontSize,
     },
   };
 
@@ -264,15 +271,16 @@ function resolveInheritedTypography(
   while (result.fontFamily === "" || result.fontWeight === 0 || result.fontSize === 0) {
     const parent = findDesignNodeParent(tree, current.id);
     if (!parent) break;
+    const parentStyle = resolveEffectiveStyle(parent, breakpoint);
 
-    if (result.fontFamily === "" && parent.style.fontFamily) {
-      result.fontFamily = parent.style.fontFamily;
+    if (result.fontFamily === "" && parentStyle.fontFamily) {
+      result.fontFamily = parentStyle.fontFamily;
     }
-    if (result.fontWeight === 0 && parent.style.fontWeight != null) {
-      result.fontWeight = parent.style.fontWeight;
+    if (result.fontWeight === 0 && parentStyle.fontWeight != null) {
+      result.fontWeight = parentStyle.fontWeight;
     }
-    if (result.fontSize === 0 && parent.style.fontSize != null) {
-      result.fontSize = parent.style.fontSize;
+    if (result.fontSize === 0 && parentStyle.fontSize != null) {
+      result.fontSize = parentStyle.fontSize;
     }
     current = parent;
   }
@@ -558,7 +566,7 @@ function InstanceChildBanner({
 
 // ── Multi-select section visibility helpers ────────────────────────────────
 
-function classifyMultiSelect(nodes: DesignNode[]) {
+export function classifyMultiSelect(nodes: DesignNode[]) {
   // For single-select, use the existing classification
   if (nodes.length === 1) {
     return classifyDesignNode(nodes[0]);
@@ -567,14 +575,18 @@ function classifyMultiSelect(nodes: DesignNode[]) {
   // For multi-select, compute shared section visibility
   const allTypes = new Set(nodes.map((n) => n.type));
   
-  // Show typography only if ALL nodes support it (text or button)
-  const showTypography = nodes.every((n) => n.type === "text" || n.type === "button");
+  // Show typography only if ALL nodes support it (text, button, or input)
+  const showTypography = nodes.every(
+    (n) => n.type === "text" || n.type === "button" || n.type === "input"
+  );
   
   // Show layout if ANY node is a frame or group
   const showLayout = nodes.some((n) => n.type === "frame" || n.isGroup);
   
-  // Show spacing if ANY node is a frame or text
-  const showSpacing = nodes.some((n) => n.type === "frame" || n.type === "text");
+  // Show spacing if ANY node is a frame, text, or input
+  const showSpacing = nodes.some(
+    (n) => n.type === "frame" || n.type === "text" || n.type === "input"
+  );
   
   // Show size for any multi-select (all nodes have size properties)
   const showSize = true;
@@ -664,7 +676,10 @@ export function DesignNodeInspector({
     (radiusCornersChosen === radiusModeKey && isFourPartRadius(effectiveStyle.borderRadius));
   const setRadiusIndividualMode = (on: boolean) => setRadiusCornersChosen(on ? radiusModeKey : null);
   const sections = isMultiSelect ? classifyMultiSelect(nodes) : classifyDesignNode(primaryNode);
-  const selectionColorsList = React.useMemo(() => collectSelectionColors(nodes), [nodes]);
+  const selectionColorsList = React.useMemo(
+    () => collectSelectionColors(nodes, breakpoint),
+    [nodes, breakpoint]
+  );
 
   /** Text (glyph) color vs layer fill — both editable like Framer; hide Text on image/divider-only. */
   const showStylesTextColorRow = React.useMemo(() => {
@@ -676,10 +691,10 @@ export function DesignNodeInspector({
   const comparisons = React.useMemo(() => {
     if (!isMultiSelect) return null;
 
-    const sizeComparisons = compareSizeProperties(nodes);
-    const spacingComparisons = compareSpacingProperties(nodes);
-    const typographyComparisons = compareTypographyProperties(nodes);
-    const visualComparisons = compareVisualProperties(nodes);
+    const sizeComparisons = compareSizeProperties(nodes, breakpoint);
+    const spacingComparisons = compareSpacingProperties(nodes, breakpoint);
+    const typographyComparisons = compareTypographyProperties(nodes, breakpoint);
+    const visualComparisons = compareVisualProperties(nodes, breakpoint);
 
     return {
       // Size
@@ -707,17 +722,17 @@ export function DesignNodeInspector({
       shadow: visualComparisons.shadow,
       effects: visualComparisons.effects,
       // Layout
-      flexDirection: compareProperty(nodes, (n) => n.style.flexDirection),
-      alignItems: compareProperty(nodes, (n) => n.style.alignItems),
-      justifyContent: compareProperty(nodes, (n) => n.style.justifyContent),
-      display: compareProperty(nodes, (n) => n.style.display),
-      gridTemplate: compareProperty(nodes, (n) => n.style.gridTemplate),
+      flexDirection: compareProperty(nodes, (n) => resolveEffectiveStyle(n, breakpoint).flexDirection),
+      alignItems: compareProperty(nodes, (n) => resolveEffectiveStyle(n, breakpoint).alignItems),
+      justifyContent: compareProperty(nodes, (n) => resolveEffectiveStyle(n, breakpoint).justifyContent),
+      display: compareProperty(nodes, (n) => resolveEffectiveStyle(n, breakpoint).display),
+      gridTemplate: compareProperty(nodes, (n) => resolveEffectiveStyle(n, breakpoint).gridTemplate),
       // Position
-      x: compareProperty(nodes, (n) => n.style.x),
-      y: compareProperty(nodes, (n) => n.style.y),
-      zIndex: compareProperty(nodes, (n) => n.style.zIndex),
+      x: compareProperty(nodes, (n) => resolveEffectiveStyle(n, breakpoint).x),
+      y: compareProperty(nodes, (n) => resolveEffectiveStyle(n, breakpoint).y),
+      zIndex: compareProperty(nodes, (n) => resolveEffectiveStyle(n, breakpoint).zIndex),
     };
-  }, [nodes, isMultiSelect]);
+  }, [nodes, isMultiSelect, breakpoint]);
 
   // ── Instance context ──
   // For multi-select, instance banners are shown only if ALL selected nodes
@@ -830,8 +845,8 @@ export function DesignNodeInspector({
   // Only for single-select; multi-select uses primary node style directly
   const tree = isDesignNodeTree(artboard.pageTree) ? artboard.pageTree : null;
   const resolved = React.useMemo(
-    () => tree && !isMultiSelect ? resolveInheritedTypography(primaryNode, tree) : null,
-    [primaryNode, tree, isMultiSelect]
+    () => (tree && !isMultiSelect ? resolveInheritedTypography(primaryNode, tree, breakpoint) : null),
+    [primaryNode, tree, isMultiSelect, breakpoint]
   );
 
   // Debounced history
@@ -917,12 +932,20 @@ export function DesignNodeInspector({
   // ── Taste layer (single selection with a profile): see lib/taste/inspector-taste.ts ──
   // Sections exist only on real artboards: InspectorPanelV3 wraps canvas frame and text items in a
   // synthetic artboard with the same id, which is not an artboard item in the canvas.
-  const realArtboard = canvasState.items.find((item) => item.id === artboard.id && item.kind === "artboard");
+  const realArtboard = canvasState.items.find(
+    (item): item is typeof artboard => item.id === artboard.id && item.kind === "artboard"
+  );
   const pageTree = realArtboard ? getNodeTree(realArtboard) : null;
   const isSection = Boolean(
     pageTree && pageTree.id !== primaryNode.id && findDesignNodeParent(pageTree, primaryNode.id)?.id === pageTree.id
   );
-  const pageWidth = realArtboard ? BREAKPOINT_WIDTHS[breakpoint] : undefined;
+  const pageWidth = realArtboard
+    ? realArtboard.breakpoint === breakpoint &&
+      realArtboard.width > 0 &&
+      (breakpoint === "desktop" || realArtboard.width !== BREAKPOINT_WIDTHS.desktop)
+      ? Math.round(realArtboard.width)
+      : BREAKPOINT_WIDTHS[breakpoint]
+    : undefined;
   // Status UI keeps its status colours: the gate leaves it out of the palette check.
   const statusTree = isDesignNodeTree(artboard.pageTree) ? (artboard.pageTree as DesignNode) : null;
   const statusIds = React.useMemo(() => (statusTree ? collectStatusNodeIds(statusTree) : null), [statusTree]);
@@ -984,7 +1007,8 @@ export function DesignNodeInspector({
   }
 
   /**
-   * Content edits for icon/input/svg nodes. Only the edited fields mirror to same-site artboards.
+   * Content edits for button/image/text/icon/input/svg nodes (including component instance children).
+   * Only the edited fields mirror to same-site artboards.
    * `burst` groups a typing/stepping run into one undo step (flush on blur).
    */
   function updateContent(
@@ -998,6 +1022,26 @@ export function DesignNodeInspector({
       history.flush();
       dispatch({ type: "PUSH_HISTORY", description });
     }
+    if (isInstanceChild && instanceContext) {
+      dispatch({
+        type: "UPDATE_INSTANCE_OVERRIDE",
+        itemId: artboard.id,
+        instanceId: instanceContext.instanceId,
+        masterNodeId: instanceContext.masterNodeId,
+        override: { content: patch },
+      });
+      return;
+    }
+    if (isInstanceRoot && instanceRootContext?.master) {
+      dispatch({
+        type: "UPDATE_INSTANCE_OVERRIDE",
+        itemId: artboard.id,
+        instanceId: instanceRootContext.instanceNode.id,
+        masterNodeId: instanceRootContext.master.tree.id,
+        override: { content: patch },
+      });
+      return;
+    }
     dispatch({
       type: "UPDATE_NODE",
       itemId: artboard.id,
@@ -1005,6 +1049,90 @@ export function DesignNodeInspector({
       changes: { content: { ...primaryNode.content, ...patch } },
       siteContentPatch: patch,
     });
+  }
+
+  const imageUploader = useCanvasImageUploader();
+  const imageFileInputRef = React.useRef<HTMLInputElement>(null);
+  const coverFileInputRef = React.useRef<HTMLInputElement>(null);
+  const [textExtrasOpen, setTextExtrasOpen] = React.useState(false);
+  const [imageUploadError, setImageUploadError] = React.useState<string | null>(null);
+  const [coverUploadError, setCoverUploadError] = React.useState<string | null>(null);
+
+  React.useEffect(() => {
+    setImageUploadError(null);
+    setCoverUploadError(null);
+  }, [primaryNode.id, artboard.id]);
+
+  const MAX_OFFLINE_DATA_URL_BYTES = 256 * 1024;
+
+  async function resolveUploadedImage(file: File): Promise<{
+    imageUrl: string;
+    storageId?: string;
+    contentHash?: string;
+  }> {
+    if (imageUploader) {
+      const uploaded = await imageUploader.upload(file);
+      return {
+        imageUrl: uploaded.imageUrl,
+        storageId: uploaded.storageId ? String(uploaded.storageId) : undefined,
+        contentHash: uploaded.contentHash,
+      };
+    }
+    try {
+      const uploaded = await uploadCanvasImage(file, null);
+      return {
+        imageUrl: uploaded.imageUrl,
+        storageId: uploaded.storageId ? String(uploaded.storageId) : undefined,
+        contentHash: uploaded.contentHash,
+      };
+    } catch (error) {
+      if (file.size > MAX_OFFLINE_DATA_URL_BYTES) {
+        throw new Error("Image upload failed — sign in or use an image under 256 KB.");
+      }
+      const [imageUrl, contentHash] = await Promise.all([
+        blobToDataUrl(file),
+        sha256Hex(file).catch(() => undefined),
+      ]);
+      if (!imageUrl) {
+        throw error;
+      }
+      return { imageUrl, contentHash };
+    }
+  }
+
+  async function handleImageNodeFileUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setImageUploadError(null);
+    try {
+      const uploaded = await resolveUploadedImage(file);
+      updateContent(
+        {
+          src: uploaded.imageUrl,
+          ...(uploaded.storageId ? { storageId: uploaded.storageId } : {}),
+          ...(uploaded.contentHash ? { contentHash: uploaded.contentHash } : {}),
+        },
+        "Uploaded image"
+      );
+    } catch (error) {
+      const msg = error instanceof Error && error.message ? error.message : "Image upload failed. Please try again.";
+      setImageUploadError(msg);
+    }
+  }
+
+  async function handleCoverImageFileUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setCoverUploadError(null);
+    try {
+      const uploaded = await resolveUploadedImage(file);
+      applyImmediate({ coverImage: uploaded.imageUrl }, "Uploaded cover image");
+    } catch (error) {
+      const msg = error instanceof Error && error.message ? error.message : "Cover upload failed. Please try again.";
+      setCoverUploadError(msg);
+    }
   }
 
   function updatePaddingPatch(patch: Partial<NonNullable<DesignNodeStyle["padding"]>>) {
@@ -1158,9 +1286,12 @@ export function DesignNodeInspector({
   const fillPaint = paintOf("background");
   const textPaint = paintOf("foreground");
   const borderPaint = paintOf("borderColor");
-  const anyGradient = nodes.some((node) => ownStyle(node).gradient != null);
-  const mixedFillKind = anyGradient && nodes.some((node) => !ownStyle(node).gradient);
-  const fillGradient = mixedFillKind ? undefined : effectiveStyle.gradient;
+  const anyGradient = nodes.some((node) => (ownStyle(node).gradient?.stops.length ?? 0) >= 2);
+  const mixedFillKind = anyGradient && nodes.some((node) => (ownStyle(node).gradient?.stops.length ?? 0) < 2);
+  const fillGradient =
+    mixedFillKind || (effectiveStyle.gradient?.stops.length ?? 0) < 2
+      ? undefined
+      : effectiveStyle.gradient;
   const hasFill = fillPaint.present || anyGradient;
   const hasBorder = borderPaint.present;
   const fillRemoveBlocked = clearBlockedReason(FILL_CLEARS);
@@ -1287,7 +1418,14 @@ export function DesignNodeInspector({
         continue;
       }
       const entry = { ...cleanedOverrides[masterNodeId] };
-      if (entry.content && masterNode.type !== "text" && masterNode.type !== "button") {
+      const supportsContentOverride =
+        masterNode.type === "text" ||
+        masterNode.type === "button" ||
+        masterNode.type === "image" ||
+        masterNode.type === "icon" ||
+        masterNode.type === "input" ||
+        masterNode.type === "svg";
+      if (entry.content && !supportsContentOverride) {
         delete entry.content;
         if (!entry.style && !entry.hidden) {
           delete cleanedOverrides[masterNodeId];
@@ -1335,7 +1473,7 @@ export function DesignNodeInspector({
 
   // ── Transform helpers ──
   const updateTransform = (changes: Partial<TransformValue>) => {
-    const existing = primaryNode.style.transform ?? {};
+    const existing = effectiveStyle.transform ?? {};
     const merged = { ...existing, ...changes };
     // If scale is being updated, merge with existing scale
     if (changes.scale) {
@@ -1398,12 +1536,17 @@ export function DesignNodeInspector({
   };
 
   // ── Position mode ──
-  const isBreakout = style.position === "absolute";
+  const isBreakout = effectiveStyle.position === "absolute";
 
   function togglePositionMode(mode: string) {
     if (mode === "absolute") {
       applyImmediate(
-        { position: "absolute", x: style.x, y: style.y, zIndex: style.zIndex ?? 1 },
+        {
+          position: "absolute",
+          x: effectiveStyle.x,
+          y: effectiveStyle.y,
+          zIndex: effectiveStyle.zIndex ?? 1,
+        },
         "Switched to breakout"
       );
     } else {
@@ -1435,8 +1578,8 @@ export function DesignNodeInspector({
   // A ResizeObserver on each selected node's element (border box: layout px, unaffected by the
   // canvas zoom transform) keeps it current through content, font and parent changes. The result
   // is keyed by artboard and selection, so a stale reading never shows for another selection.
-  const widthMode = getSizingMode(style.width);
-  const heightMode = getSizingMode(style.height);
+  const widthMode = getSizingMode(effectiveStyle.width);
+  const heightMode = getSizingMode(effectiveStyle.height);
   const measureKey = [artboard.id, ...nodeIds].join("\n");
   const needsMeasure = widthMode !== "fixed" || heightMode !== "fixed";
   const [measured, setMeasured] = React.useState<{
@@ -1477,7 +1620,10 @@ export function DesignNodeInspector({
 
   const [sizeExtrasOpen, setSizeExtrasOpen] = React.useState(false);
   const sizeExtrasSet =
-    style.minWidth != null || style.minHeight != null || style.maxWidth != null || style.aspectRatio != null;
+    effectiveStyle.minWidth != null ||
+    effectiveStyle.minHeight != null ||
+    effectiveStyle.maxWidth != null ||
+    effectiveStyle.aspectRatio != null;
   const showSizeExtras = sizeExtrasOpen || sizeExtrasSet;
 
   // ── Radius: one value, or four corners ──
@@ -2051,10 +2197,341 @@ export function DesignNodeInspector({
     </InspectorSectionCluster>
   ) : null;
 
+  const hasLeadingContentSection =
+    !isMultiSelect &&
+    (primaryNode.type === "button" ||
+      primaryNode.type === "image" ||
+      primaryNode.type === "icon" ||
+      primaryNode.type === "input" ||
+      primaryNode.type === "svg");
+
+  const imageFitControl = (
+    <div
+      className={cn("flex flex-col gap-1", isForbiddenField("objectFit") && "cursor-not-allowed opacity-50")}
+      title={isForbiddenField("objectFit") ? FORBIDDEN_FIELD_TITLE : undefined}
+      data-inspector-segmented="Image fit"
+      data-disabled={isForbiddenField("objectFit") ? "true" : undefined}
+    >
+      <InspectorSubLabel>Image fit</InspectorSubLabel>
+      <InspectorSegmented
+        value={effectiveStyle.objectFit ?? "cover"}
+        options={[
+          { value: "cover", label: "Cover" },
+          { value: "contain", label: "Contain" },
+          { value: "fill", label: "Fill" },
+          { value: "none", label: "None" },
+        ]}
+        disabled={isForbiddenField("objectFit")}
+        onChange={(v) => applyImmediate({ objectFit: v as "cover" | "contain" | "fill" }, `Set object fit ${v}`)}
+      />
+    </div>
+  );
+
+  const leadingContentSection = !isMultiSelect ? (
+    primaryNode.type === "button" ? (
+      <InspectorSectionCluster isFirst ariaLabel="Button">
+        <InspectorDrawerSection title="Button">
+          <div className="px-4 space-y-2 pb-3">
+            <InspectorFieldRow label="Label">
+              <InspectorTextInput
+                aria-label="Button label"
+                value={primaryNode.content?.label ?? primaryNode.content?.text ?? ""}
+                placeholder="Button"
+                onChange={(e) => {
+                  const next = e.target.value;
+                  updateContent(
+                    {
+                      label: next,
+                      ...(primaryNode.content?.text !== undefined ? { text: next } : {}),
+                    },
+                    "Edited button label",
+                    true
+                  );
+                }}
+                onBlur={() => history.flush()}
+              />
+            </InspectorFieldRow>
+            <InspectorFieldRow label="Link">
+              <InspectorTextInput
+                aria-label="Button link"
+                value={primaryNode.content?.href ?? ""}
+                placeholder="https://… or /path"
+                onChange={(e) =>
+                  updateContent({ href: e.target.value }, "Edited button link", true)
+                }
+                onBlur={() => history.flush()}
+              />
+            </InspectorFieldRow>
+          </div>
+        </InspectorDrawerSection>
+      </InspectorSectionCluster>
+    ) : primaryNode.type === "image" ? (
+      <InspectorSectionCluster isFirst ariaLabel="Image">
+        <InspectorDrawerSection title="Image">
+          <div className="px-4 space-y-2 pb-3">
+            <InspectorFieldRow label="Source">
+              <div className="flex w-full items-center gap-1">
+                <InspectorTextInput
+                  aria-label="Image source"
+                  className="min-w-0 flex-1"
+                  value={primaryNode.content?.src ?? ""}
+                  placeholder="https://…"
+                  onChange={(e) =>
+                    updateContent({ src: e.target.value }, "Changed image source", true)
+                  }
+                  onBlur={() => history.flush()}
+                />
+                <input
+                  ref={imageFileInputRef}
+                  type="file"
+                  accept="image/*"
+                  aria-label="Upload image file"
+                  className="sr-only"
+                  onChange={handleImageNodeFileUpload}
+                />
+                <button
+                  type="button"
+                  aria-label="Upload image"
+                  onClick={() => imageFileInputRef.current?.click()}
+                  className="h-[26px] shrink-0 rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] px-2 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--inspector-surface-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+                >
+                  Upload
+                </button>
+              </div>
+            </InspectorFieldRow>
+            {imageUploadError && (
+              <p role="alert" className="text-[11px] leading-[1.4] text-[var(--destructive)]">
+                {imageUploadError}
+              </p>
+            )}
+            <InspectorFieldRow label="Alt">
+              <InspectorTextInput
+                aria-label="Image alt text"
+                value={primaryNode.content?.alt ?? ""}
+                placeholder="Describe image"
+                onChange={(e) =>
+                  updateContent({ alt: e.target.value }, "Edited image alt text", true)
+                }
+                onBlur={() => history.flush()}
+              />
+            </InspectorFieldRow>
+            {imageFitControl}
+            <InspectorFieldRow label="Link">
+              <InspectorTextInput
+                aria-label="Image link"
+                value={primaryNode.content?.href ?? ""}
+                placeholder="https://… or /path"
+                onChange={(e) =>
+                  updateContent({ href: e.target.value }, "Edited image link", true)
+                }
+                onBlur={() => history.flush()}
+              />
+            </InspectorFieldRow>
+          </div>
+        </InspectorDrawerSection>
+      </InspectorSectionCluster>
+    ) : primaryNode.type === "icon" ? (
+      <InspectorSectionCluster isFirst ariaLabel="Icon">
+        <InspectorDrawerSection title="Icon">
+          <div className="px-4 space-y-2 pb-3">
+            <InspectorFieldRow label="Name">
+              <DraftCommitTextInput
+                key={primaryNode.id}
+                list="studio-os-lucide-icons"
+                value={primaryNode.content?.iconName ?? primaryNode.content?.icon ?? "circle"}
+                normalize={(raw) =>
+                  resolveIconName(raw) ??
+                  (primaryNode.content?.iconName ?? primaryNode.content?.icon ?? "circle")
+                }
+                commitsImmediately={(raw, inputType) => isDatalistPick(inputType) && ICON_NAME_SET.has(raw)}
+                onCommit={(iconName) => updateContent({ iconName }, "Changed icon")}
+              />
+              <datalist id="studio-os-lucide-icons">
+                {listIconNames().map((name) => (
+                  <option key={name} value={name} />
+                ))}
+              </datalist>
+            </InspectorFieldRow>
+            <InspectorFieldRow label="Stroke">
+              <InspectorNumberInput
+                className="w-16"
+                step={0.25}
+                min={0.75}
+                max={4}
+                value={primaryNode.content?.strokeWidth ?? 1.75}
+                onChange={(e) => {
+                  const sw = Math.min(4, Math.max(0.75, Number(e.target.value) || 1.75));
+                  updateContent({ strokeWidth: sw }, "Changed icon stroke", true);
+                }}
+                onBlur={() => history.flush()}
+              />
+            </InspectorFieldRow>
+          </div>
+        </InspectorDrawerSection>
+      </InspectorSectionCluster>
+    ) : primaryNode.type === "input" ? (
+      <InspectorSectionCluster isFirst ariaLabel="Input">
+        <InspectorDrawerSection title="Input">
+          <div className="px-4 space-y-2 pb-3">
+            <InspectorFieldRow label="Type">
+              <InspectorSelect
+                value={primaryNode.content?.inputType ?? "text"}
+                onChange={(e) =>
+                  updateContent({ inputType: e.target.value as DesignInputType }, "Changed input type")
+                }
+              >
+                <option value="text">Text</option>
+                <option value="search">Search</option>
+                <option value="email">Email</option>
+                <option value="password">Password</option>
+                <option value="select">Select</option>
+                <option value="toggle">Toggle</option>
+              </InspectorSelect>
+            </InspectorFieldRow>
+            <InspectorFieldRow label="State">
+              <InspectorSelect
+                value={primaryNode.content?.inputState ?? "default"}
+                onChange={(e) =>
+                  updateContent({ inputState: e.target.value as DesignInputState }, "Changed input state")
+                }
+              >
+                <option value="default">Default</option>
+                <option value="focus">Focus</option>
+                <option value="error">Error</option>
+                <option value="disabled">Disabled</option>
+              </InspectorSelect>
+            </InspectorFieldRow>
+            {(primaryNode.content?.inputType ?? "text") === "toggle" ? (
+              <InspectorFieldRow label="Checked">
+                <input
+                  type="checkbox"
+                  checked={Boolean(primaryNode.content?.checked)}
+                  onChange={(e) => updateContent({ checked: e.target.checked }, "Toggled input")}
+                  className="accent-[var(--accent)] w-3.5 h-3.5 cursor-pointer"
+                />
+              </InspectorFieldRow>
+            ) : (
+              <>
+                <InspectorFieldRow label="Placeholder">
+                  <InspectorTextInput
+                    value={primaryNode.content?.placeholder ?? ""}
+                    onChange={(e) =>
+                      updateContent({ placeholder: e.target.value }, "Edited input placeholder", true)
+                    }
+                    onBlur={() => history.flush()}
+                  />
+                </InspectorFieldRow>
+                <InspectorFieldRow label="Value">
+                  <InspectorTextInput
+                    value={primaryNode.content?.value ?? ""}
+                    onChange={(e) =>
+                      updateContent({ value: e.target.value }, "Edited input value", true)
+                    }
+                    onBlur={() => history.flush()}
+                  />
+                </InspectorFieldRow>
+              </>
+            )}
+          </div>
+        </InspectorDrawerSection>
+      </InspectorSectionCluster>
+    ) : primaryNode.type === "svg" ? (
+      <InspectorSectionCluster isFirst ariaLabel="Vector">
+        <InspectorDrawerSection title="Vector">
+          <div className="px-4 space-y-2 pb-3">
+            <InspectorFieldRow label="ViewBox">
+              <DraftCommitTextInput
+                key={primaryNode.id}
+                value={primaryNode.content?.svgViewBox ?? "0 0 24 24"}
+                normalize={(raw) => sanitizeSvgViewBox(raw, primaryNode.content?.svgViewBox ?? "0 0 24 24")}
+                onCommit={(svgViewBox) => updateContent({ svgViewBox }, "Changed viewBox")}
+              />
+            </InspectorFieldRow>
+            <InspectorFieldRow label="Shapes">
+              <span className="text-[11px] font-mono tabular-nums text-[var(--text-muted)]">
+                {primaryNode.content?.svgElements?.length ?? 0} primitives
+              </span>
+            </InspectorFieldRow>
+          </div>
+        </InspectorDrawerSection>
+      </InspectorSectionCluster>
+    ) : null
+  ) : null;
+
+  const textContentSection =
+    !isMultiSelect && primaryNode.type === "text"
+      ? (() => {
+          const textExtrasSet = Boolean(primaryNode.content?.kicker || primaryNode.content?.subtext);
+          const showTextExtras = textExtrasOpen || textExtrasSet;
+          return (
+            <InspectorSectionCluster ariaLabel="Content">
+              <InspectorDrawerSection
+                title="Content"
+                actions={
+                  <InspectorIconButton
+                    label={
+                      textExtrasSet
+                        ? "Kicker and subtext stay open while set"
+                        : showTextExtras
+                          ? "Hide kicker and subtext"
+                          : "Kicker and subtext"
+                    }
+                    pressed={showTextExtras}
+                    disabled={textExtrasSet}
+                    disabledReason="Kicker and subtext stay open while set"
+                    onClick={() => setTextExtrasOpen((open) => !open)}
+                  >
+                    <IconPlus />
+                  </InspectorIconButton>
+                }
+              >
+                <div className="px-4 space-y-2 pb-3">
+                  <InspectorFieldRow label="Link">
+                    <InspectorTextInput
+                      aria-label="Text link"
+                      value={primaryNode.content?.href ?? ""}
+                      placeholder="https://… or /path"
+                      onChange={(e) =>
+                        updateContent({ href: e.target.value }, "Edited text link", true)
+                      }
+                      onBlur={() => history.flush()}
+                    />
+                  </InspectorFieldRow>
+                  {showTextExtras && (
+                    <>
+                      <InspectorFieldRow label="Kicker">
+                        <InspectorTextInput
+                          aria-label="Text kicker"
+                          value={primaryNode.content?.kicker ?? ""}
+                          placeholder="Eyebrow label"
+                          onChange={(e) =>
+                            updateContent({ kicker: e.target.value }, "Edited kicker", true)
+                          }
+                          onBlur={() => history.flush()}
+                        />
+                      </InspectorFieldRow>
+                      <InspectorFieldRow label="Subtext">
+                        <InspectorTextInput
+                          aria-label="Text subtext"
+                          value={primaryNode.content?.subtext ?? ""}
+                          placeholder="Supporting caption"
+                          onChange={(e) =>
+                            updateContent({ subtext: e.target.value }, "Edited subtext", true)
+                          }
+                          onBlur={() => history.flush()}
+                        />
+                      </InspectorFieldRow>
+                    </>
+                  )}
+                </div>
+              </InspectorDrawerSection>
+            </InspectorSectionCluster>
+          );
+        })()
+      : null;
+
   return (
     <div data-inspector-first-section className="space-y-0 py-0">
-      {/* Mounted for any single selection with a profile, so edits never shift the panel. */}
-      {showTaste && <TasteTip />}
       {/* ── Instance banners ──────────────────────────────────────────── */}
       {isInstanceRoot && instanceRootContext && instanceRootContext.instanceNode.componentRef && (
         <InstanceRootBanner
@@ -2126,15 +2603,11 @@ export function DesignNodeInspector({
         </div>
       )}
 
-      {isNonDesktop && (
-        <div className="px-4">
-          <BreakpointBadge breakpoint={breakpoint} width={BREAKPOINT_WIDTHS[breakpoint]} />
-        </div>
-      )}
-
       <div className="space-y-0">
+        {leadingContentSection}
         {textFirst && typographySection}
-        <InspectorSectionCluster isFirst={!textFirst} ariaLabel="Frame">
+        {textContentSection}
+        <InspectorSectionCluster isFirst={!textFirst && !hasLeadingContentSection} ariaLabel="Frame">
       {/* ── POSITION ─────────────────────────────────────────────────── */}
       <InspectorDrawerSection title="Position">
         <div className={SECTION_BODY}>
@@ -2142,7 +2615,7 @@ export function DesignNodeInspector({
             <InspectorGlyphNumberField
               leading="X"
               label="X"
-              value={isBreakout ? style.x ?? 0 : ""}
+              value={isBreakout ? effectiveStyle.x ?? 0 : ""}
               placeholder={isBreakout ? "0" : "—"}
               hasOverride={hasOverride("x")}
               onResetOverride={() => resetOverride("x")}
@@ -2154,7 +2627,7 @@ export function DesignNodeInspector({
             <InspectorGlyphNumberField
               leading="Y"
               label="Y"
-              value={isBreakout ? style.y ?? 0 : ""}
+              value={isBreakout ? effectiveStyle.y ?? 0 : ""}
               placeholder={isBreakout ? "0" : "—"}
               hasOverride={hasOverride("y")}
               onResetOverride={() => resetOverride("y")}
@@ -2169,7 +2642,7 @@ export function DesignNodeInspector({
                 leading={<IconRotation />}
                 label="Rotation"
                 unit="°"
-                value={style.transform?.rotate ?? 0}
+                value={effectiveStyle.transform?.rotate ?? 0}
                 placeholder="0"
                 hasOverride={hasRotateOverride}
                 onResetOverride={resetRotateOverride}
@@ -2202,7 +2675,7 @@ export function DesignNodeInspector({
               <InspectorGlyphNumberField
                 leading="Z"
                 label="Z-index"
-                value={style.zIndex ?? 1}
+                value={effectiveStyle.zIndex ?? 1}
                 placeholder="1"
                 min={0}
                 hasOverride={hasOverride("zIndex")}
@@ -2242,7 +2715,7 @@ export function DesignNodeInspector({
             {/* W and H: one field each, Fixed/Hug/Fill in the unit menu, ratio lock beside */}
             <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_24px] items-center gap-1.5">
               {(["width", "height"] as const).map((axis) => {
-                const mode = getSizingMode(style[axis]);
+                const mode = getSizingMode(effectiveStyle[axis]);
                 const comparison = comparisons?.[axis];
                 return (
                   <InspectorGlyphNumberField
@@ -2260,7 +2733,7 @@ export function DesignNodeInspector({
                         ? ""
                         : isMultiSelect
                           ? (comparison?.sharedValue as number | "") ?? ""
-                          : (style[axis] as number)
+                          : (effectiveStyle[axis] as number)
                     }
                     mixed={isMultiSelect && comparison?.status === "mixed"}
                     placeholder={mode === "fixed" ? "0" : measuredPlaceholder(axis)}
@@ -2291,8 +2764,8 @@ export function DesignNodeInspector({
                 pressed={whLocked}
                 onClick={() => {
                   if (!whLocked) {
-                    const w = typeof style.width === "number" ? style.width : null;
-                    const h = typeof style.height === "number" ? style.height : null;
+                    const w = typeof effectiveStyle.width === "number" ? effectiveStyle.width : null;
+                    const h = typeof effectiveStyle.height === "number" ? effectiveStyle.height : null;
                     whRatioRef.current = w != null && h != null && w > 0 ? h / w : null;
                   }
                   setWhLocked((v) => !v);
@@ -2311,7 +2784,7 @@ export function DesignNodeInspector({
                       key={prop}
                       leading={prop === "minWidth" ? "W" : "H"}
                       label={prop === "minWidth" ? "Min width" : "Min height"}
-                      value={style[prop] != null ? String(style[prop]) : ""}
+                      value={effectiveStyle[prop] != null ? String(effectiveStyle[prop]) : ""}
                       placeholder="—"
                       hasOverride={hasOverride(prop)}
                       onResetOverride={() => resetOverride(prop)}
@@ -2332,7 +2805,7 @@ export function DesignNodeInspector({
                   <InspectorGlyphTextField
                     leading="W"
                     label="Max width"
-                    value={style.maxWidth != null ? String(style.maxWidth) : ""}
+                    value={effectiveStyle.maxWidth != null ? String(effectiveStyle.maxWidth) : ""}
                     placeholder="none"
                     hasOverride={hasOverride("maxWidth")}
                     onResetOverride={() => resetOverride("maxWidth")}
@@ -2351,7 +2824,7 @@ export function DesignNodeInspector({
                   <InspectorGlyphSelect
                     leading="R"
                     label="Aspect ratio"
-                    value={String(style.aspectRatio ?? "")}
+                    value={String(effectiveStyle.aspectRatio ?? "")}
                     hasOverride={hasOverride("aspectRatio")}
                     onResetOverride={() => resetOverride("aspectRatio")}
                     onChange={(e) => {
@@ -2548,28 +3021,8 @@ export function DesignNodeInspector({
               </InspectorGlyphSelect>
             </div>
 
-            {/* Object fit (image nodes only) */}
-            {primaryNode.type === "image" && (
-              <div
-                className={cn("flex flex-col gap-1", isForbiddenField("objectFit") && "cursor-not-allowed opacity-50")}
-                title={isForbiddenField("objectFit") ? FORBIDDEN_FIELD_TITLE : undefined}
-                data-inspector-segmented="Image fit"
-                data-disabled={isForbiddenField("objectFit") ? "true" : undefined}
-              >
-                <InspectorSubLabel>Image fit</InspectorSubLabel>
-                <InspectorSegmented
-                  value={effectiveStyle.objectFit ?? "cover"}
-                  options={[
-                    { value: "cover", label: "Cover" },
-                    { value: "contain", label: "Contain" },
-                    { value: "fill", label: "Fill" },
-                    { value: "none", label: "None" },
-                  ]}
-                  disabled={isForbiddenField("objectFit")}
-                  onChange={(v) => applyImmediate({ objectFit: v as "cover" | "contain" | "fill" }, `Set object fit ${v}`)}
-                />
-              </div>
-            )}
+            {/* Object fit (multi-select image nodes; single-select renders inside top Image section) */}
+            {isMultiSelect && nodes.every((n) => n.type === "image") && imageFitControl}
 
             {/* Clip mask: a shape the layer is cut to */}
             <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_24px] items-center gap-1.5">
@@ -2684,7 +3137,7 @@ export function DesignNodeInspector({
                   </div>
                 ) : (
                   <div className="flex flex-col gap-1.5" data-image-fill>
-                    <div className="grid grid-cols-[minmax(0,1fr)_24px] items-center gap-[2px]">
+                    <div className="grid grid-cols-[minmax(0,1fr)_auto_24px] items-center gap-1">
                       <InspectorGlyphTextField
                         leading={<IconImageHorizon />}
                         label="Image URL"
@@ -2696,12 +3149,37 @@ export function DesignNodeInspector({
                         onChange={(e) => updateStyle({ coverImage: e.target.value || undefined })}
                         onBlur={() => history.flush()}
                       />
+                      <input
+                        ref={coverFileInputRef}
+                        type="file"
+                        accept="image/*"
+                        aria-label="Upload cover image file"
+                        className="sr-only"
+                        disabled={isForbiddenField("coverImage")}
+                        onChange={handleCoverImageFileUpload}
+                      />
+                      <button
+                        type="button"
+                        aria-label="Upload cover image"
+                        disabled={isForbiddenField("coverImage")}
+                        onClick={() => coverFileInputRef.current?.click()}
+                        className="h-[26px] shrink-0 rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] px-2 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--inspector-surface-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        Upload
+                      </button>
                       <InspectorIconButton
                         label="Remove image fill"
                         disabled={isForbiddenField("coverImage")}
                         onClick={() =>
                           applyImmediate(
-                            { coverImage: undefined, coverSize: undefined, coverPosition: undefined, scrimEnabled: undefined },
+                            {
+                              coverImage: undefined,
+                              coverSize: undefined,
+                              coverPosition: undefined,
+                              scrimEnabled: undefined,
+                              scrimColor: undefined,
+                              scrimOpacity: undefined,
+                            },
                             "Removed cover image"
                           )
                         }
@@ -2709,6 +3187,11 @@ export function DesignNodeInspector({
                         <IconMinus />
                       </InspectorIconButton>
                     </div>
+                    {coverUploadError && (
+                      <p role="alert" className="text-[11px] leading-[1.4] text-[var(--destructive)]">
+                        {coverUploadError}
+                      </p>
+                    )}
 
                     {effectiveStyle.coverImage !== "https://" && (
                       <div className="h-[60px] w-full overflow-hidden rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)]">
@@ -2924,138 +3407,6 @@ export function DesignNodeInspector({
       {renderEffectsSection("Shadow")}
       {renderEffectsSection("Effects")}
 
-      {/* ── IR v7 PRIMITIVES: ICON / INPUT / SVG ─────────────────────────── */}
-      {!isMultiSelect && primaryNode.type === "icon" && (
-        <InspectorSectionCluster ariaLabel="Icon">
-          <InspectorDrawerSection title="Icon">
-            <div className="px-4 space-y-2 pb-3">
-              <InspectorFieldRow label="Name">
-                <DraftCommitTextInput
-                  key={primaryNode.id}
-                  list="studio-os-lucide-icons"
-                  value={primaryNode.content?.iconName ?? primaryNode.content?.icon ?? "circle"}
-                  normalize={(raw) =>
-                    resolveIconName(raw) ??
-                    (primaryNode.content?.iconName ?? primaryNode.content?.icon ?? "circle")
-                  }
-                  commitsImmediately={(raw, inputType) => isDatalistPick(inputType) && ICON_NAME_SET.has(raw)}
-                  onCommit={(iconName) => updateContent({ iconName }, "Changed icon")}
-                />
-                <datalist id="studio-os-lucide-icons">
-                  {listIconNames().map((name) => (
-                    <option key={name} value={name} />
-                  ))}
-                </datalist>
-              </InspectorFieldRow>
-              <InspectorFieldRow label="Stroke">
-                <InspectorNumberInput
-                  className="w-16"
-                  step={0.25}
-                  min={0.75}
-                  max={4}
-                  value={primaryNode.content?.strokeWidth ?? 1.75}
-                  onChange={(e) => {
-                    const sw = Math.min(4, Math.max(0.75, Number(e.target.value) || 1.75));
-                    updateContent({ strokeWidth: sw }, "Changed icon stroke", true);
-                  }}
-                  onBlur={() => history.flush()}
-                />
-              </InspectorFieldRow>
-            </div>
-          </InspectorDrawerSection>
-        </InspectorSectionCluster>
-      )}
-
-      {!isMultiSelect && primaryNode.type === "input" && (
-        <InspectorSectionCluster ariaLabel="Input">
-          <InspectorDrawerSection title="Input">
-            <div className="px-4 space-y-2 pb-3">
-              <InspectorFieldRow label="Type">
-                <InspectorSelect
-                  value={primaryNode.content?.inputType ?? "text"}
-                  onChange={(e) =>
-                    updateContent({ inputType: e.target.value as DesignInputType }, "Changed input type")
-                  }
-                >
-                  <option value="text">Text</option>
-                  <option value="search">Search</option>
-                  <option value="email">Email</option>
-                  <option value="password">Password</option>
-                  <option value="select">Select</option>
-                  <option value="toggle">Toggle</option>
-                </InspectorSelect>
-              </InspectorFieldRow>
-              <InspectorFieldRow label="State">
-                <InspectorSelect
-                  value={primaryNode.content?.inputState ?? "default"}
-                  onChange={(e) =>
-                    updateContent({ inputState: e.target.value as DesignInputState }, "Changed input state")
-                  }
-                >
-                  <option value="default">Default</option>
-                  <option value="focus">Focus</option>
-                  <option value="error">Error</option>
-                  <option value="disabled">Disabled</option>
-                </InspectorSelect>
-              </InspectorFieldRow>
-              {(primaryNode.content?.inputType ?? "text") === "toggle" ? (
-                <InspectorFieldRow label="Checked">
-                  <input
-                    type="checkbox"
-                    checked={Boolean(primaryNode.content?.checked)}
-                    onChange={(e) => updateContent({ checked: e.target.checked }, "Toggled input")}
-                    className="accent-[var(--accent)] w-3.5 h-3.5 cursor-pointer"
-                  />
-                </InspectorFieldRow>
-              ) : (
-                <>
-                  <InspectorFieldRow label="Placeholder">
-                    <InspectorTextInput
-                      value={primaryNode.content?.placeholder ?? ""}
-                      onChange={(e) =>
-                        updateContent({ placeholder: e.target.value }, "Edited input placeholder", true)
-                      }
-                      onBlur={() => history.flush()}
-                    />
-                  </InspectorFieldRow>
-                  <InspectorFieldRow label="Value">
-                    <InspectorTextInput
-                      value={primaryNode.content?.value ?? ""}
-                      onChange={(e) =>
-                        updateContent({ value: e.target.value }, "Edited input value", true)
-                      }
-                      onBlur={() => history.flush()}
-                    />
-                  </InspectorFieldRow>
-                </>
-              )}
-            </div>
-          </InspectorDrawerSection>
-        </InspectorSectionCluster>
-      )}
-
-      {!isMultiSelect && primaryNode.type === "svg" && (
-        <InspectorSectionCluster ariaLabel="Vector">
-          <InspectorDrawerSection title="Vector">
-            <div className="px-4 space-y-2 pb-3">
-              <InspectorFieldRow label="ViewBox">
-                <DraftCommitTextInput
-                  key={primaryNode.id}
-                  value={primaryNode.content?.svgViewBox ?? "0 0 24 24"}
-                  normalize={(raw) => sanitizeSvgViewBox(raw, primaryNode.content?.svgViewBox ?? "0 0 24 24")}
-                  onCommit={(svgViewBox) => updateContent({ svgViewBox }, "Changed viewBox")}
-                />
-              </InspectorFieldRow>
-              <InspectorFieldRow label="Shapes">
-                <span className="text-[11px] font-mono tabular-nums text-[var(--text-muted)]">
-                  {primaryNode.content?.svgElements?.length ?? 0} primitives
-                </span>
-              </InspectorFieldRow>
-            </div>
-          </InspectorDrawerSection>
-        </InspectorSectionCluster>
-      )}
-
       {/* ── TRANSFORM (end of inspector — visual rotate / scale / origin) ─ */}
       {sections.showSize && (
         <InspectorSectionCluster ariaLabel="Transform">
@@ -3071,15 +3422,16 @@ export function DesignNodeInspector({
                   <div className="flex items-center gap-1">
                     <span className="text-[11px] font-mono text-[var(--text-muted)]">X</span>
                     <InspectorNumberInput
+                      aria-label="Scale X"
                       className="w-14"
                       step={0.01}
-                      value={style.transform?.scale?.x ?? 1}
+                      value={effectiveStyle.transform?.scale?.x ?? 1}
                       onChange={(e) => {
                         const val = Number(e.target.value) || 1;
                         if (scaleLocked) {
                           updateTransform({ scale: { x: val, y: val } });
                         } else {
-                          updateTransform({ scale: { x: val, y: style.transform?.scale?.y ?? 1 } });
+                          updateTransform({ scale: { x: val, y: effectiveStyle.transform?.scale?.y ?? 1 } });
                         }
                       }}
                       onBlur={() => history.flush()}
@@ -3101,15 +3453,16 @@ export function DesignNodeInspector({
                   <div className="flex items-center gap-1">
                     <span className="text-[11px] font-mono text-[var(--text-muted)]">Y</span>
                     <InspectorNumberInput
+                      aria-label="Scale Y"
                       className="w-14"
                       step={0.01}
-                      value={style.transform?.scale?.y ?? 1}
+                      value={effectiveStyle.transform?.scale?.y ?? 1}
                       onChange={(e) => {
                         const val = Number(e.target.value) || 1;
                         if (scaleLocked) {
                           updateTransform({ scale: { x: val, y: val } });
                         } else {
-                          updateTransform({ scale: { x: style.transform?.scale?.x ?? 1, y: val } });
+                          updateTransform({ scale: { x: effectiveStyle.transform?.scale?.x ?? 1, y: val } });
                         }
                       }}
                       onBlur={() => history.flush()}
@@ -3126,8 +3479,8 @@ export function DesignNodeInspector({
                     [0, 50], [50, 50], [100, 50],
                     [0, 100], [50, 100], [100, 100],
                   ].map(([ox, oy]) => {
-                    const currentX = style.transformOrigin?.x ?? 50;
-                    const currentY = style.transformOrigin?.y ?? 50;
+                    const currentX = effectiveStyle.transformOrigin?.x ?? 50;
+                    const currentY = effectiveStyle.transformOrigin?.y ?? 50;
                     const isActive = currentX === ox && currentY === oy;
                     return (
                       <button

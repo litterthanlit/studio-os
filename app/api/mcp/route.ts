@@ -9,10 +9,10 @@ import {
   normalizeMcpAcceptHeader,
 } from "@/lib/agent/mcp-http-server";
 import { consumeServerRouteLimit } from "@/lib/convex/server";
-import { originFromRequest } from "@/lib/agent/mcp-tool-registry";
+import { canonicalOriginFromRequest } from "@/lib/security/origin";
 
 export const runtime = "nodejs";
-export const maxDuration = 120;
+export const maxDuration = 300;
 
 type AuthedRequest = Request & { auth?: AuthInfo };
 
@@ -38,7 +38,7 @@ function withCors(response: Response): Response {
 }
 
 async function verifyMcpToken(req: Request, bearerToken?: string): Promise<AuthInfo | undefined> {
-  const apiBase = originFromRequest(req);
+  const apiBase = canonicalOriginFromRequest(req);
 
   if (bearerToken) {
     const auth = await authorizeAgentBearerToken(bearerToken);
@@ -100,8 +100,16 @@ const authedHandler = withMcpAuth(
   { required: true },
 );
 
+function withCanonicalRequestOrigin(req: Request): Request {
+  const canonicalOrigin = canonicalOriginFromRequest(req);
+  const currentUrl = new URL(req.url);
+  if (currentUrl.origin === canonicalOrigin) return req;
+  const normalizedUrl = new URL(`${currentUrl.pathname}${currentUrl.search}`, canonicalOrigin);
+  return new Request(normalizedUrl, req);
+}
+
 async function handle(req: Request): Promise<Response> {
-  return withCors(await authedHandler(req));
+  return withCors(await authedHandler(withCanonicalRequestOrigin(req)));
 }
 
 export async function GET() {

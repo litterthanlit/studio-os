@@ -26,14 +26,14 @@ export type { StoredProject } from "@/lib/project-store";
 // ─── Constants ────────────────────────────────────────────────────────────────
 
 export const ACCENT_COLORS = [
-  "#2430AD",
-  "#7928CA",
-  "#FF0080",
-  "#F5A623",
-  "#50E3C2",
-  "#EE0000",
-  "#79FFE1",
-  "#999999",
+  "#4B57DB",
+  "#0F172A",
+  "#0D9488",
+  "#D97706",
+  "#DC2626",
+  "#7C3AED",
+  "#2563EB",
+  "#64748B",
 ] as const;
 
 export type AccentColor = (typeof ACCENT_COLORS)[number];
@@ -229,7 +229,7 @@ function NewProjectModalInner({
       window.dispatchEvent(new Event("projects-updated"));
       onSyncError("Saved locally — cloud sync isn’t configured for this deployment.");
       onClose();
-      router.push(`/projects/${id}`);
+      router.push(`/canvas?project=${encodeURIComponent(id)}`);
       return;
     }
 
@@ -245,7 +245,7 @@ function NewProjectModalInner({
       saveProject({ ...project, convexProjectId });
       window.dispatchEvent(new Event("projects-updated"));
       onClose();
-      router.push(`/projects/${id}`);
+      router.push(`/canvas?project=${encodeURIComponent(id)}`);
     } catch (error) {
       const message = error instanceof Error ? error.message : "";
       if (message.includes("UNAUTHENTICATED") || message.includes("UNAUTHORIZED")) {
@@ -288,7 +288,7 @@ function NewProjectModalInner({
           animate={{ opacity: 1, y: 0 }}
           exit={{ opacity: 0, y: 16 }}
           transition={{ type: "spring", stiffness: 400, damping: 30, duration: 0.25 }}
-          className="w-full max-w-[480px] border border-card-border bg-card-bg shadow-2xl rounded-lg"
+          className="w-full max-w-[480px] border border-card-border bg-card-bg shadow-2xl rounded-[6px]"
           role="dialog"
           aria-modal="true"
           aria-label="New Project"
@@ -322,7 +322,7 @@ function NewProjectModalInner({
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="Project name"
-                className="w-full border border-border-secondary bg-bg-input px-3 py-2.5 text-sm text-text-primary placeholder:text-text-placeholder outline-none transition-[border-color] duration-150 focus:border-border-hover rounded-lg"
+                className="w-full border border-border-secondary bg-bg-input px-3 py-2.5 text-sm text-text-primary placeholder:text-text-placeholder outline-none transition-[border-color] duration-150 focus:border-border-hover rounded-[4px]"
               />
             </div>
 
@@ -336,7 +336,7 @@ function NewProjectModalInner({
                 onChange={(e) => setBrief(e.target.value)}
                 placeholder="What's this project about? A few words is fine."
                 rows={3}
-                className="w-full resize-none border border-border-secondary bg-bg-input px-3 py-2.5 text-sm leading-relaxed text-text-primary placeholder:text-text-placeholder outline-none transition-[border-color] duration-150 focus:border-border-hover rounded-lg"
+                className="w-full resize-none border border-border-secondary bg-bg-input px-3 py-2.5 text-sm leading-relaxed text-text-primary placeholder:text-text-placeholder outline-none transition-[border-color] duration-150 focus:border-border-hover rounded-[4px]"
               />
             </div>
 

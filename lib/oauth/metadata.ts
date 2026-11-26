@@ -17,6 +17,7 @@ import {
 export const OAUTH_METADATA_HEADERS = {
   "Content-Type": "application/json",
   "Cache-Control": "public, max-age=300",
+  Vary: "Host, X-Forwarded-Host, X-Forwarded-Proto",
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, OPTIONS",
   "Access-Control-Allow-Headers": "*",
@@ -45,6 +46,6 @@ export function buildAuthorizationServerMetadata(origin: string): OAuthMetadata 
     token_endpoint_auth_methods_supported: ["none"],
     revocation_endpoint_auth_methods_supported: ["none"],
     scopes_supported: [OAUTH_SCOPE],
-    client_id_metadata_document_supported: true,
+    client_id_metadata_document_supported: false,
   });
 }

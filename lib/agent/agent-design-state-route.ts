@@ -6,28 +6,76 @@
 import type { NextRequest } from "next/server";
 import type { DesignSystemTokens } from "@/lib/canvas/generate-system";
 import type { TasteProfile } from "@/types/taste-profile";
-import { agentConvexAuthFromResult, authorizeAgentProjectAccess } from "./agent-api-auth";
+import {
+  agentConvexAuthFromResult,
+  authorizeAgentProjectAccess,
+  authorizeAgentRequest,
+  type AgentAuthResult,
+} from "./agent-api-auth";
 import { resolveAgentDesignState } from "./agent-design-state";
+
+export type OptionalProjectDesignStateResult =
+  | {
+      ok: true;
+      projectId: string | null;
+      tasteProfile: TasteProfile | null;
+      designTokens: DesignSystemTokens | null;
+    }
+  | {
+      ok: false;
+      status: number;
+      error: string;
+    };
 
 export async function resolveDesignStateForOptionalProject(
   req: NextRequest | Request,
   projectId: string | null | undefined,
   passed: { tasteProfile?: TasteProfile | null; designTokens?: DesignSystemTokens | null },
-): Promise<{ tasteProfile: TasteProfile | null; designTokens: DesignSystemTokens | null }> {
+  preAuth?: AgentAuthResult,
+): Promise<OptionalProjectDesignStateResult> {
   const tasteProfile = passed.tasteProfile ?? null;
   const designTokens = passed.designTokens ?? null;
-  if ((tasteProfile && designTokens) || !projectId?.trim()) {
-    return { tasteProfile, designTokens };
+
+  const auth = preAuth ?? (await authorizeAgentRequest(req));
+  if (!auth.ok) {
+    return { ok: false, status: auth.status, error: auth.error };
   }
 
-  const auth = await authorizeAgentProjectAccess(req, projectId);
-  if (!auth.ok || !auth.projectId) return { tasteProfile, designTokens };
+  const trimmedProjectId = projectId?.trim() || "";
+  if (auth.boundProjectId && trimmedProjectId && trimmedProjectId !== auth.boundProjectId) {
+    return { ok: false, status: 403, error: "Token is scoped to a different project" };
+  }
+
+  const effectiveProjectId = trimmedProjectId || auth.boundProjectId || "";
+  let verifiedProjectAuth: Awaited<ReturnType<typeof authorizeAgentProjectAccess>> | null = null;
+  if (auth.boundProjectId) {
+    const projectAuth = await authorizeAgentProjectAccess(req, effectiveProjectId, auth);
+    if (!projectAuth.ok) {
+      return { ok: false, status: projectAuth.status, error: projectAuth.error };
+    }
+    verifiedProjectAuth = projectAuth;
+  }
+
+  if ((tasteProfile && designTokens) || !effectiveProjectId) {
+    return { ok: true, projectId: effectiveProjectId || null, tasteProfile, designTokens };
+  }
+
+  const projectAuth =
+    verifiedProjectAuth ?? (await authorizeAgentProjectAccess(req, effectiveProjectId, auth));
+  if (!projectAuth.ok || !projectAuth.projectId) {
+    return { ok: true, projectId: effectiveProjectId, tasteProfile, designTokens };
+  }
 
   const design = await resolveAgentDesignState({
-    auth: agentConvexAuthFromResult(auth),
-    projectId: auth.projectId,
+    auth: agentConvexAuthFromResult(projectAuth),
+    projectId: projectAuth.projectId,
     tasteProfile,
     designTokens,
   });
-  return { tasteProfile: design.tasteProfile, designTokens: design.storedDesignTokens };
+  return {
+    ok: true,
+    projectId: effectiveProjectId,
+    tasteProfile: design.tasteProfile,
+    designTokens: design.storedDesignTokens,
+  };
 }

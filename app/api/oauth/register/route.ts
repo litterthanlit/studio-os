@@ -6,12 +6,79 @@ import {
 import { api } from "@/convex/_generated/api";
 import { getConvexClient } from "@/lib/convex/server";
 import { clientIp, oauthError, oauthJson, oauthOptions, oauthRateLimit, readCappedBody } from "@/lib/oauth/http";
+import { ANTIGRAVITY_OAUTH_REDIRECT_URI } from "@/lib/oauth/known-clients";
 import { MAX_REDIRECT_URIS, isAllowedRedirectUri } from "@/lib/oauth/redirect-uri";
 import { OAUTH_SCOPE } from "@/lib/oauth/tokens";
 
 export const runtime = "nodejs";
 
 const SUPPORTED_GRANT_TYPES = new Set(["authorization_code", "refresh_token"]);
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+const ANTHROPIC_HOSTS = new Set(["claude.ai", "anthropic.com"]);
+const MAX_CLIENT_NAME_LENGTH = 80;
+
+function normalizeClientName(raw: string | undefined): {
+  preSlice: string;
+  sanitized: string | undefined;
+} {
+  const preSlice = (raw ?? "")
+    .replace(/[\p{Cf}\u00AD]+/gu, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  const sliced = preSlice.slice(0, MAX_CLIENT_NAME_LENGTH).trim();
+  return {
+    preSlice,
+    sanitized: sliced || undefined,
+  };
+}
+
+function isLoopbackUri(uri: string): boolean {
+  try {
+    const parsed = new URL(uri);
+    return (
+      (parsed.protocol === "http:" || parsed.protocol === "https:") &&
+      LOOPBACK_HOSTS.has(parsed.hostname.toLowerCase())
+    );
+  } catch {
+    return false;
+  }
+}
+
+function isAnthropicHttpsUri(uri: string): boolean {
+  try {
+    const parsed = new URL(uri);
+    return parsed.protocol === "https:" && ANTHROPIC_HOSTS.has(parsed.hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
+function isSpoofedClientBrand(clientName: string | undefined, redirectUris: readonly string[]): boolean {
+  const normalized = (clientName ?? "")
+    .replace(/[\p{Cf}\u00AD]+/gu, "")
+    .trim()
+    .replace(/\s+/g, " ");
+  if (!normalized) return false;
+
+  if (/\bantigravity\b/i.test(normalized)) {
+    const allowed = redirectUris.every(
+      (uri) => isLoopbackUri(uri) || uri === ANTIGRAVITY_OAUTH_REDIRECT_URI,
+    );
+    if (!allowed) return true;
+  }
+
+  if (/\bclaude(\s+code)?\b/i.test(normalized)) {
+    const allowed = redirectUris.every((uri) => isLoopbackUri(uri) || isAnthropicHttpsUri(uri));
+    if (!allowed) return true;
+  }
+
+  if (/\b(cursor|codex|gemini\s+cli)\b/i.test(normalized)) {
+    const allowed = redirectUris.every(isLoopbackUri);
+    if (!allowed) return true;
+  }
+
+  return false;
+}
 
 export async function POST(req: NextRequest) {
   const limited = await oauthRateLimit("oauth-register", `ip:${clientIp(req)}`, 30);
@@ -44,6 +111,19 @@ export async function POST(req: NextRequest) {
   if (metadata.redirect_uris.length === 0 || !metadata.redirect_uris.every(isAllowedRedirectUri)) {
     return oauthError(400, "invalid_redirect_uri", "Redirect URIs must be https, or http on localhost, 127.0.0.1 or [::1]");
   }
+  const { preSlice: preSliceClientName, sanitized: sanitizedClientName } = normalizeClientName(
+    metadata.client_name,
+  );
+  if (
+    isSpoofedClientBrand(preSliceClientName, metadata.redirect_uris) ||
+    isSpoofedClientBrand(sanitizedClientName, metadata.redirect_uris)
+  ) {
+    return oauthError(
+      400,
+      "invalid_client_metadata",
+      "client_name cannot claim a verified agent brand for an unverified redirect domain",
+    );
+  }
 
   const client = getConvexClient();
   const serviceSecret = process.env.CONVEX_INTERNAL_API_SECRET?.trim();
@@ -52,7 +132,7 @@ export async function POST(req: NextRequest) {
   let registered: { clientId: string; clientName: string; redirectUris: string[]; createdAt: number };
   try {
     registered = await client.mutation(api.oauth.registerClient, {
-      clientName: metadata.client_name,
+      clientName: sanitizedClientName,
       redirectUris: metadata.redirect_uris,
       serviceSecret,
     });

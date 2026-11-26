@@ -346,7 +346,7 @@ async function main() {
       { id: `${id}-hero`, type: "text", name: "Hero", content: { text: "Hello" }, style: { fontSize: 56, foreground: "#1A1A1A" } },
       { id: `${id}-card`, type: "frame", name: "Card", style: { background: "#FFFFFF", borderRadius: 12, padding: { top: 8, right: 16, bottom: 8, left: 16 } }, children: [] },
       { id: `${id}-nudge`, type: "frame", name: "Nudge", style: { padding: { top: 8, right: 8, bottom: 8, left: 8 } }, children: [] },
-      { id: `${id}-wide`, type: "frame", name: "Wide card", style: { width: 350, height: 80, background: "#FFFFFF", borderRadius: 12 }, children: [] },
+      { id: `${id}-wide`, type: "frame", name: "Wide card", style: { width: 360, height: 80, background: "#FFFFFF", borderRadius: 12 }, children: [] },
     ],
   });
   const master: ComponentMaster = {
@@ -492,7 +492,7 @@ async function main() {
 
   // ── (e) what renders, with accessible names ───────────────────────────────
   await show("desk", ["sec"]);
-  assert.ok(first(container, byAttr("data-taste-tip")), "the tip line renders");
+  assert.equal(first(container, byAttr("data-taste-tip")), null, "permanent instructional tip banner is subtracted");
   assert.ok(first(container, byAttr("data-taste-token", "Background")), "Background token beside the fill hex");
   assert.equal(description("Fill colour"), "Background: background colour from your taste profile", "fill hex is described by its token's source");
   assert.equal(description("Column gap"), "On your 8px spacing scale", "gap dot described");
@@ -520,7 +520,7 @@ async function main() {
   assert.ok(first(container, byAttr("data-taste-token", "Display")), "Display token beside font size");
   assert.equal(description("Font size"), "Display: type scale display (56px), measured from your references", "font size described");
   assert.ok(first(container, byAttr("data-taste-token", "Text")), "Text token beside the text fill");
-  results.push("(e) mounted: tip, tokens and dots with aria-describedby to hidden source text, status hints with named fixes, a labelled group of scale buttons");
+  results.push("(e) mounted: no permanent tip banner, tokens and dots with aria-describedby to hidden source text, status hints with named fixes, a labelled group of scale buttons");
 
   // ── (f) fixes go through the real reducer, one undo step each; edits never blocked ──
   await show("desk", ["sec-card"]);
@@ -560,7 +560,7 @@ async function main() {
   assert.deepEqual(nodeOf("mob", "m-sec").style.padding, { top: 30, right: 24, bottom: 30, left: 24 }, "base padding untouched");
 
   await show("desk", ["sec-wide"]);
-  assert.ok(find("Use 8px, from your taste profile", "BUTTON"), "a 350px card is in radius scope at the desktop breakpoint");
+  assert.ok(find("Use 8px, from your taste profile", "BUTTON"), "a 360px card is in radius scope at the desktop breakpoint");
   await act(async () => dispatchRef({ type: "SET_ACTIVE_BREAKPOINT", breakpoint: "mobile" }));
   assert.ok(!find("Use 8px, from your taste profile", "BUTTON"), "the same artboard in mobile mode excludes the card as page-wide");
   await act(async () => dispatchRef({ type: "SET_ACTIVE_BREAKPOINT", breakpoint: "desktop" }));
@@ -582,15 +582,20 @@ async function main() {
 
   // ── (i) no layout jumps ───────────────────────────────────────────────────
   await show("desk", ["sec-nudge"]);
-  const tip = first(container, byAttr("data-taste-tip"));
-  assert.ok(tip, "the tip renders on a node with dots");
+  assert.equal(first(container, byAttr("data-taste-tip")), null, "no tip banner on a node with dots");
+  const padField = () => first(container, byAttr("data-inspector-field", "Padding, all sides"))!;
+  const padShape = () => ({
+    row: (padField().parentNode as FakeElement).getAttribute("class"),
+    input: need("Padding, all sides", "INPUT").getAttribute("class"),
+  });
+  const padOnScale = padShape();
   assert.ok(description("Padding, all sides"), "padding 8 carries a dot");
   await typeInto("Padding, all sides", "9");
   assert.equal(nodeOf("desk", "sec-nudge").style.padding?.top, 9, "the nudge wrote 9");
   assert.equal(all(container, (el) => el.hasAttribute("data-taste-mark") || el.hasAttribute("data-taste-token")).length, 0, "no dot or token is left");
-  assert.ok(first(container, byAttr("data-taste-tip")) === tip, "the tip stays mounted (same element)");
+  assert.deepEqual(padShape(), padOnScale, "removing the last dot leaves row and input classes unchanged");
   await typeInto("Padding, all sides", "8");
-  assert.ok(first(container, byAttr("data-taste-tip")) === tip, "and stays when the value comes back on the scale");
+  assert.deepEqual(padShape(), padOnScale, "restoring the dot leaves row and input classes unchanged");
 
   await show("desk", ["sec-hero"]);
   const sizeField = () => first(container, byAttr("data-inspector-field", "Font size"))!;
@@ -608,7 +613,7 @@ async function main() {
   assert.equal(first(sizeField(), byAttr("data-token-slot"))!.textContent, "px", "the slot holds the unit off the step");
   await typeInto("Font size", "56");
   assert.deepEqual(shape(), onStep, "back on the step: unchanged");
-  results.push("(i) no layout jumps: the tip stays mounted across a nudge that removes the last dot; the font size row keeps one template and its token slot (px or the token)");
+  results.push("(i) no layout jumps: removing or restoring dots keeps row/input classes unchanged; the font size row keeps one template and its token slot (px or the token)");
 
   // ── (j) scale picks: sections split top & bottom, everything else all sides ──
   await show("desk", ["sec"]);

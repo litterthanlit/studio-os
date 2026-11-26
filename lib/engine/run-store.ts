@@ -52,6 +52,8 @@ export type RunPatch = {
   result?: Record<string, unknown>;
   error?: string;
   missingScreenIds?: string[];
+  /** Atomic timeout guard: apply patch only when the stored run is still `running` or `queued` with `updatedAt <= ifRunningStaleBefore`. */
+  ifRunningStaleBefore?: number;
 };
 
 export interface RunStore {
@@ -70,6 +72,11 @@ export interface RunStore {
    * The server's own hand-off and the editor's pickup can present the same token at once.
    */
   claimContinuation(runId: string, token: string): Promise<boolean>;
+  /**
+   * Atomically claim a failed run for resume (failed → running) so concurrent resume requests
+   * cannot launch duplicate pipelines. Optional on custom test stubs.
+   */
+  claimResume?(runId: string): Promise<boolean>;
 }
 
 export type RunProgress = (step: string, detail?: string) => Promise<void>;
@@ -125,6 +132,10 @@ export function createConvexRunStore(auth: AgentConvexAuth): RunStore {
       withClient((client) =>
         client.mutation(api.generationRuns.claimContinuation, { runId: runId as Id<"generationRuns">, token, ...accessArgs(auth) }),
       ),
+    claimResume: (runId) =>
+      withClient((client) =>
+        client.mutation(api.generationRuns.claimResume, { runId: runId as Id<"generationRuns">, ...accessArgs(auth) }),
+      ),
   };
 }
 
@@ -178,6 +189,14 @@ export function createMemoryRunStore(runs: Map<string, RunRecord> = memoryRuns):
     async update(runId, patch) {
       const run = runs.get(runId);
       if (!run) throw new Error("RUN_NOT_FOUND");
+      if (patch.ifRunningStaleBefore !== undefined) {
+        if (
+          (run.status !== "running" && run.status !== "queued") ||
+          run.updatedAt > patch.ifRunningStaleBefore
+        ) {
+          return;
+        }
+      }
       const time = Date.now();
       runs.set(runId, {
         ...run,
@@ -207,6 +226,21 @@ export function createMemoryRunStore(runs: Map<string, RunRecord> = memoryRuns):
       const steps = stepsWithTokenClaimed(run, token, time);
       if (!steps) return false;
       runs.set(runId, { ...run, steps, updatedAt: time });
+      return true;
+    },
+    async claimResume(runId) {
+      const run = runs.get(runId);
+      if (!run) throw new Error("RUN_NOT_FOUND");
+      if (run.status !== "failed") return false;
+      const time = Date.now();
+      runs.set(runId, {
+        ...run,
+        status: "running",
+        error: null,
+        completedAt: null,
+        updatedAt: time,
+        progress: [...run.progress, { step: "resuming", at: time }],
+      });
       return true;
     },
   };

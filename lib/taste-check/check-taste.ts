@@ -112,15 +112,17 @@ function buildCompared(
  */
 export async function checkTaste(input: {
   taste: TasteProfile;
+  layered?: import("@/lib/taste/compile").LayeredTaste | null;
   source:
     | { kind: "html"; html: string; rootSelector?: string; widths?: number[] }
-    | { kind: "artboard"; tree: DesignNode; width: number };
+    | { kind: "artboard"; tree: DesignNode; width: number; facts?: import("./types").PageFacts };
   previousIssueIds?: string[];
   /** Seam for proofs. */
   measure?: typeof measurePage;
 }): Promise<TasteCheckResult> {
   const measure = input.measure ?? measurePage;
-  const { targets, knobs, directives } = tasteTargets(input.taste);
+  const effectiveTaste = input.layered?.tasteProfile ?? input.taste;
+  const { targets, knobs, directives } = tasteTargets(effectiveTaste, { layered: input.layered });
 
   let mode: "html" | "artboard";
   let widths: number[];
@@ -158,20 +160,35 @@ export async function checkTaste(input: {
     notChecked = [...HTML_NOT_CHECKED];
   } else {
     mode = "artboard";
-    const { tree, width } = input.source;
+    const { tree, width, facts: precollectedFacts } = input.source;
     widths = [width];
 
-    measured = await measure({
-      html: buildRenderDocument(tree),
-      rootSelector: "body > [data-node-id]",
-      mode: "artboard",
-      widths,
-    });
+    if (precollectedFacts !== undefined) {
+      if (precollectedFacts.truncated) {
+        throw new TasteCheckRefusal("the page has more than 5,000 visible elements");
+      }
+      if (precollectedFacts.document.height > 20_000) {
+        throw new TasteCheckRefusal("the page is taller than 20,000 px");
+      }
+      if (!precollectedFacts.elements.some((el) => el.textLength > 0 || el.isImage)) {
+        throw new TasteCheckRefusal(
+          "the page rendered empty; scripts do not run here, so send the built HTML with its CSS inline",
+        );
+      }
+      measured = { facts: precollectedFacts, overflow: [] };
+    } else {
+      measured = await measure({
+        html: buildRenderDocument(tree),
+        rootSelector: "body > [data-node-id]",
+        mode: "artboard",
+        widths,
+      });
+    }
     responsive = [];
 
     const validation = validateDesignNodeTaste({
       tree,
-      tasteProfile: input.taste,
+      tasteProfile: effectiveTaste,
       intentProfile: null,
       knobVector: knobs,
       directives,
@@ -194,7 +211,12 @@ export async function checkTaste(input: {
     notChecked = [...ARTBOARD_NOT_CHECKED];
   }
 
-  const judged = judgeTaste(measured.facts, targets, mode);
+  const judged = judgeTaste(
+    measured.facts,
+    targets,
+    mode,
+    input.source.kind === "artboard" ? { tree: input.source.tree } : undefined,
+  );
 
   const activeReadings = judged.readings.filter((r) => r.state !== "skipped");
   const allMatch = activeReadings.every((r) => r.state === "match");

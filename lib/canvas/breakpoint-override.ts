@@ -1,4 +1,18 @@
-import type { DesignNodeStyle } from "./design-node";
+import type { Breakpoint, DesignNode, DesignNodeStyle } from "./design-node";
+
+/**
+ * Resolves a node's effective style at `breakpoint` by merging `responsiveOverrides[breakpoint]`
+ * over desktop `node.style`. Shared by the inspector, selection summary, and TSX export.
+ */
+export function resolveEffectiveStyle(
+  node: DesignNode,
+  breakpoint: Breakpoint = "desktop"
+): DesignNodeStyle {
+  if (breakpoint !== "desktop" && node.responsiveOverrides?.[breakpoint]) {
+    return { ...node.style, ...node.responsiveOverrides[breakpoint] };
+  }
+  return node.style;
+}
 
 /**
  * How a style override (a breakpoint's `responsiveOverrides[bp]`, or an instance child's style

@@ -7,12 +7,14 @@ import {
 } from "@/lib/agent/agent-api-auth";
 import { agentRateLimitSubject } from "@/lib/agent/agent-rate-limit";
 import { buildCanvasUrl, resolveProjectSlug } from "@/lib/agent/canvas-url";
-import { agentLoadCanvas } from "@/lib/agent/convex-agent-client";
+import { agentLoadCanvas, rememberRevision } from "@/lib/agent/convex-agent-client";
 import { originFromRequest } from "@/lib/agent/mcp-tool-registry";
 import { normalizeRemoteCanvasState } from "@/lib/canvas/canvas-convex-sync";
 import { getNodeTree } from "@/lib/canvas/canvas-item-conversion";
-import { BREAKPOINT_WIDTHS } from "@/lib/canvas/compose";
+import { resolveTree } from "@/lib/canvas/component-resolver";
+import { BREAKPOINT_WIDTHS, MOBILE_MEDIA_MAX_WIDTH } from "@/lib/canvas/compose";
 import { sanitizeTreeStyles } from "@/lib/canvas/design-tree-validator";
+import { resolveBreakpointTree } from "@/lib/canvas/responsive-tree";
 import type { CanvasItem } from "@/lib/canvas/unified-canvas-state";
 import { renderDesignTree } from "@/lib/render/render";
 import type { NodeBox } from "@/lib/render/types";
@@ -23,11 +25,18 @@ export const maxDuration = 60;
 
 const MIN_VIEWPORT_WIDTH = 320;
 const MAX_VIEWPORT_WIDTH = 2560;
+const MOBILE_VIEWPORT_MAX = MOBILE_MEDIA_MAX_WIDTH;
 const DEFAULT_MAX_OUTPUT_WIDTH = 1280;
 const DEFAULT_MAX_OUTPUT_HEIGHT = 2400;
 const MIN_MAX_OUTPUT_HEIGHT = 200;
 const MAX_SOURCE_HEIGHT = 6000;
 const NODE_CONTEXT_PAD = 16;
+
+/**
+ * At most one render in flight per caller on this server instance.
+ * Callers without a rate-limit subject share the "anonymous" slot.
+ */
+const inFlight = new Map<string, boolean>();
 
 function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
@@ -225,6 +234,15 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  const slot = agentRateLimitSubject(preAuth) ?? "anonymous";
+  if (inFlight.get(slot)) {
+    return NextResponse.json(
+      { error: "A render is already running for this caller; wait for it to finish" },
+      { status: 429 },
+    );
+  }
+  inFlight.set(slot, true);
+
   const requestedItemId =
     (typeof artboardId === "string" && artboardId.trim()) ||
     (typeof itemId === "string" && itemId.trim()) ||
@@ -260,17 +278,31 @@ export async function POST(req: NextRequest) {
       typeof width === "number"
         ? Math.round(width)
         : target.item.kind === "artboard"
-          ? target.item.breakpoint === "mobile"
-            ? BREAKPOINT_WIDTHS.mobile
-            : BREAKPOINT_WIDTHS.desktop
+          ? target.item.width > 0 &&
+            (target.item.breakpoint === "desktop" || target.item.width !== BREAKPOINT_WIDTHS.desktop)
+            ? Math.round(target.item.width)
+            : target.item.breakpoint === "mobile"
+              ? BREAKPOINT_WIDTHS.mobile
+              : BREAKPOINT_WIDTHS.desktop
           : clamp(Math.round(target.item.width || BREAKPOINT_WIDTHS.desktop), MIN_VIEWPORT_WIDTH, MAX_VIEWPORT_WIDTH);
 
-    const sanitizedTree = sanitizeTreeStyles(target.tree);
+    const effectiveBreakpoint =
+      (target.item.kind === "artboard" && target.item.breakpoint === "mobile") ||
+      renderWidth <= MOBILE_VIEWPORT_MAX
+        ? "mobile"
+        : "desktop";
+    const resolvedTree = resolveBreakpointTree(
+      resolveTree(target.tree, canvasState.components ?? []),
+      effectiveBreakpoint,
+    );
+    const sanitizedTree = sanitizeTreeStyles(resolvedTree);
     const rendered = await renderDesignTree(sanitizedTree, { width: renderWidth });
 
     let nodeBox: NodeBox | null = null;
     if (resolvedNodeId) {
-      const renderedNode = rendered.nodes[resolvedNodeId];
+      const renderedNode =
+        rendered.nodes[resolvedNodeId] ??
+        Object.entries(rendered.nodes).find(([id]) => id.startsWith(`${resolvedNodeId}::`))?.[1];
       if (!renderedNode) {
         return NextResponse.json(
           { error: "Node not found in the rendered artboard" },
@@ -291,6 +323,8 @@ export async function POST(req: NextRequest) {
       itemId: target.item.id,
       nodeId: resolvedNodeId,
     });
+
+    await rememberRevision(convexAuth, auth.projectId!, doc?.revision).catch(() => undefined);
 
     return NextResponse.json({
       projectId,
@@ -316,5 +350,7 @@ export async function POST(req: NextRequest) {
       );
     }
     return NextResponse.json({ error: "Render failed" }, { status: 502 });
+  } finally {
+    inFlight.delete(slot);
   }
 }

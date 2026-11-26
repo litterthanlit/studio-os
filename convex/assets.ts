@@ -42,11 +42,30 @@ export const register = mutation({
     await canWriteProject(ctx, args.projectId);
     if (!/^[a-f0-9]{64}$/.test(args.contentHash)) throw new Error("INVALID_CONTENT_HASH");
 
+    const storageRefs = await ctx.db
+      .query("assets")
+      .withIndex("by_storage_id", (q: any) => q.eq("storageId", args.storageId))
+      .take(200);
+    if (storageRefs.some((row: any) => row.ownerId !== user._id)) {
+      throw new Error("FORBIDDEN");
+    }
+    const sameProjectRow = storageRefs.find((row: any) => row.projectId === args.projectId);
+    if (sameProjectRow) {
+      return {
+        url: sameProjectRow.url,
+        storageId: sameProjectRow.storageId,
+        contentHash: sameProjectRow.hash,
+        deduped: true,
+      };
+    }
+
     const meta = await ctx.db.system.get(args.storageId);
     if (!meta) throw new Error("UPLOAD_NOT_FOUND");
     const contentType = meta.contentType ?? "application/octet-stream";
     if (!ALLOWED_TYPES.has(contentType) || meta.size > MAX_ASSET_BYTES) {
-      await ctx.storage.delete(args.storageId);
+      if (storageRefs.length === 0) {
+        await ctx.storage.delete(args.storageId);
+      }
       throw new Error("UNSUPPORTED_UPLOAD");
     }
 
@@ -57,7 +76,9 @@ export const register = mutation({
     if (existing && existing.storageId !== args.storageId) {
       const existingUrl = await ctx.storage.getUrl(existing.storageId);
       if (existingUrl) {
-        await ctx.storage.delete(args.storageId);
+        if (storageRefs.length === 0) {
+          await ctx.storage.delete(args.storageId);
+        }
         return { url: existingUrl, storageId: existing.storageId, contentHash: args.contentHash, deduped: true };
       }
     }

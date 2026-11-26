@@ -44,6 +44,10 @@ const DIMENSIONS: Dimension[] = [
   },
 ];
 
+export type ResolvedBriefConflict = DesignBrief["conflicts"][number] & {
+  explicitResolution?: boolean;
+};
+
 /**
  * Conflicts are checked among primary references when there are two or more,
  * otherwise among all non-muted references. Muted references never count.
@@ -70,7 +74,12 @@ export function detectConflicts(
     const questionId = `conflict-${dimension.key}`;
     const answer = answers[questionId];
     const resolution = answer ?? ownerValue ?? undefined;
-    conflicts.push({ dimension: dimension.key, options: values, ...(resolution ? { resolution } : {}) });
+    const conflictEntry: ResolvedBriefConflict = {
+      dimension: dimension.key,
+      options: values,
+      ...(resolution ? { resolution, explicitResolution: Boolean(answer) } : {}),
+    };
+    conflicts.push(conflictEntry);
 
     if (!resolution && questions.length < MAX_QUESTIONS) {
       const first = readings.find((r) => r.value === values[0])!;

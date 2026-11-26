@@ -9,6 +9,7 @@ import {
   getArtboardTree,
 } from "@/lib/agent/canvas-agent-ops";
 import { agentLoadCanvas, rememberRevision } from "@/lib/agent/convex-agent-client";
+import { resolveTree } from "@/lib/canvas/component-resolver";
 import { designNodeToHTML } from "@/lib/canvas/design-node-to-html";
 import { designNodeToTSX } from "@/lib/canvas/design-node-to-tsx";
 import { normalizeRemoteCanvasState } from "@/lib/canvas/canvas-convex-sync";
@@ -77,7 +78,8 @@ export async function POST(req: NextRequest) {
     });
 
     if (format === "html") {
-      const html = designNodeToHTML(tree, nodeIds ? { nodeIdAttributes: true } : undefined);
+      const resolvedTree = resolveTree(tree, canvasState.components ?? []);
+      const html = designNodeToHTML(resolvedTree, nodeIds ? { nodeIdAttributes: true } : undefined);
       return NextResponse.json({
         projectId,
         artboardId,
@@ -90,6 +92,7 @@ export async function POST(req: NextRequest) {
     }
 
     if (format === "tsx") {
+      const resolvedTree = resolveTree(tree, canvasState.components ?? []);
       const artboard = canvasState.items.find(
         (item) => item.kind === "artboard" && item.id === artboardId,
       );
@@ -101,7 +104,7 @@ export async function POST(req: NextRequest) {
         ? componentName
         : `Studio${componentName}`;
       const tsx = designNodeToTSX(
-        tree,
+        resolvedTree,
         nodeIds ? { componentName: safeName, nodeIdAttributes: true } : { componentName: safeName },
       );
       return NextResponse.json({

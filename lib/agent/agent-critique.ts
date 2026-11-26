@@ -10,17 +10,25 @@ import {
   modelFor,
   type ModelRoute,
 } from "@/lib/ai/model-router";
-import { BREAKPOINT_WIDTHS, type Breakpoint } from "@/lib/canvas/compose";
+import { BREAKPOINT_WIDTHS, MOBILE_MEDIA_MAX_WIDTH, type Breakpoint } from "@/lib/canvas/compose";
 import { resolveTree as resolveComponentTree } from "@/lib/canvas/component-resolver";
 import type { ComponentMaster, DesignNode } from "@/lib/canvas/design-node";
 import type { DesignSystemTokens } from "@/lib/canvas/generate-system";
 import { sanitizeTreeStyles } from "@/lib/canvas/design-tree-validator";
 import { artboardBreakpoint, resolveBreakpointTree } from "@/lib/canvas/responsive-tree";
 import type { CanvasItem } from "@/lib/canvas/unified-canvas-state";
-import { renderDesignTree } from "@/lib/render/render";
-import type { RenderResult } from "@/lib/render/types";
+import {
+  collectDesignFontFamilies,
+  SYMBOL_FALLBACK_FAMILIES,
+  treeUsesUnicodeSymbols,
+} from "@/lib/canvas/font-links";
+import { launchRenderBrowser, lockDownPage } from "@/lib/render/browser";
+import { measureRenderedNodes } from "@/lib/render/measure";
+import { buildRenderDocument, designTreeHash, renderDesignTree, withRenderCsp } from "@/lib/render/render";
+import type { FontCheck, RenderedNode, RenderResult, RenderViewport } from "@/lib/render/types";
 import { checkTaste } from "@/lib/taste-check/check-taste";
-import type { TasteCheckResult } from "@/lib/taste-check/types";
+import { collectPageFacts, MAX_ELEMENTS } from "@/lib/taste-check/collect-in-page";
+import type { PageFacts, TasteCheckResult } from "@/lib/taste-check/types";
 import {
   assertIndependentJudge,
   critique as runJudgeCritique,
@@ -50,6 +58,7 @@ export type AgentCheckIssue = {
   patchNode?: {
     itemId: string;
     nodeId: string;
+    breakpoint?: "desktop" | "mobile";
     style?: Record<string, unknown>;
     content?: Record<string, unknown>;
   };
@@ -101,7 +110,7 @@ const FALLBACK_GOOGLE_JUDGE = "google/gemini-2.5-pro";
 const DEFAULT_JUDGE_TIMEOUT_MS = 45_000;
 export const MIN_CRITIQUE_WIDTH = 320;
 export const MAX_CRITIQUE_WIDTH = 2560;
-const MOBILE_VIEWPORT_MAX = 480;
+export const MOBILE_VIEWPORT_MAX = MOBILE_MEDIA_MAX_WIDTH;
 const KNOWN_MODEL_FAMILIES = new Set([
   "anthropic", "openai", "google", "deepseek", "meta-llama", "mistralai", "qwen", "x-ai",
 ]);
@@ -180,7 +189,11 @@ export function resolveCritiqueViewport(
   const artboard = item.kind === "artboard" ? item : null;
   const breakpoint = artboardBreakpoint(artboard, requestedBreakpoint);
   const fallbackWidth = artboard
-    ? BREAKPOINT_WIDTHS[breakpoint]
+    ? artboard.breakpoint === breakpoint &&
+      artboard.width > 0 &&
+      (breakpoint === "desktop" || artboard.width !== BREAKPOINT_WIDTHS.desktop)
+      ? Math.round(artboard.width)
+      : BREAKPOINT_WIDTHS[breakpoint]
     : Math.max(MIN_CRITIQUE_WIDTH, Math.min(MAX_CRITIQUE_WIDTH, Math.round(item.width || BREAKPOINT_WIDTHS.desktop)));
   return { width: width ?? fallbackWidth, breakpoint };
 }
@@ -189,9 +202,16 @@ export function resolveCritiqueViewport(
 function materializeCritiqueTree(tree: DesignNode, components: ComponentMaster[], breakpoint: Breakpoint): DesignNode {
   const resolved = resolveBreakpointTree(resolveComponentTree(tree, components), breakpoint);
   function stripOverrides(node: DesignNode): DesignNode {
-    const { responsiveOverrides: _overrides, ...rest } = node;
+    const { responsiveOverrides: _overrides, hidden, ...rest } = node;
     void _overrides;
-    return node.children ? { ...rest, children: node.children.map(stripOverrides) } : rest;
+    const frozenHidden = hidden
+      ? { desktop: Boolean(hidden[breakpoint]), mobile: Boolean(hidden[breakpoint]) }
+      : undefined;
+    return {
+      ...rest,
+      ...(frozenHidden ? { hidden: frozenHidden } : {}),
+      ...(node.children ? { children: node.children.map(stripOverrides) } : {}),
+    };
   }
   return sanitizeTreeStyles(stripOverrides(resolved));
 }
@@ -306,15 +326,12 @@ function formatCheckIssueForAgent(
         hasContent = true;
       }
     }
-    const overrides = sourceNode?.responsiveOverrides?.mobile;
-    const styleWritable = hasStyle && (
-      breakpoint !== "mobile" || !overrides || !Object.keys(mergedStyle).some((key) => Object.hasOwn(overrides, key))
-    );
-    if (styleWritable || hasContent) {
+    if (hasStyle || hasContent) {
       patchNode = {
         itemId,
         nodeId: issue.nodeId,
-        ...(styleWritable ? { style: mergedStyle } : {}),
+        ...(breakpoint === "mobile" ? { breakpoint: "mobile" } : {}),
+        ...(hasStyle ? { style: mergedStyle } : {}),
         ...(hasContent ? { content: mergedContent } : {}),
       };
     }
@@ -379,7 +396,166 @@ async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: str
       }),
     ]);
   } finally {
-    if (timer) clearTimeout(timer);
+    if (timer !== undefined) clearTimeout(timer);
+    promise.catch(() => undefined);
+  }
+}
+
+const CRITIQUE_VIEWPORT_HEIGHT = 720;
+const TASTE_CHECK_VIEWPORT_HEIGHT = 900;
+const CRITIQUE_SCREENSHOT_TIMEOUT_MS = 12_000;
+const CRITIQUE_FACTS_TIMEOUT_MS = 5_000;
+const MEASURE_NODES_SCRIPT = `(() => {
+  globalThis.__name = globalThis.__name || ((fn) => fn);
+  const measured = (${measureRenderedNodes.toString()})(document.body, 1);
+  const scroller = document.scrollingElement || document.documentElement;
+  return { ...measured, document: { width: scroller.scrollWidth, height: scroller.scrollHeight } };
+})()`;
+
+async function closePageBounded(page: { close(): Promise<void> }): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([
+    page.close().catch(() => undefined),
+    new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, 2_000);
+    }),
+  ]).finally(() => {
+    if (timer !== undefined) clearTimeout(timer);
+  });
+}
+
+async function closeBrowserBounded(browser: Awaited<ReturnType<typeof launchRenderBrowser>>): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const closed = await Promise.race([
+    browser
+      .close()
+      .then(() => true)
+      .catch(() => true),
+    new Promise<boolean>((resolve) => {
+      timer = setTimeout(() => resolve(false), 3_000);
+    }),
+  ]).finally(() => {
+    if (timer !== undefined) clearTimeout(timer);
+  });
+  if (!closed) {
+    try {
+      browser.process()?.kill("SIGKILL");
+    } catch {
+      // Ignore kill errors if the Chromium child already exited.
+    }
+    try {
+      browser.disconnect();
+    } catch {
+      // Ignore disconnect errors if the transport already closed.
+    }
+  }
+}
+
+/**
+ * Single locked-down Chromium render pass that captures both `RenderResult` (for `runChecks` and
+ * the visual judge at height 720) and `PageFacts` (for `checkTaste` at height 900) so
+ * `critique_design` never launches headless Chromium twice on the same tree.
+ */
+export async function renderCritiqueTreeSinglePass(
+  tree: DesignNode,
+  width: number,
+): Promise<{ rendered: RenderResult; pageFacts?: PageFacts }> {
+  const vp: RenderViewport = { width, height: CRITIQUE_VIEWPORT_HEIGHT, deviceScaleFactor: 1 };
+  const treeHash = designTreeHash(tree);
+  const cacheKey = `${treeHash}:${vp.width}x${vp.height}@${vp.deviceScaleFactor}`;
+  const fontFamilies = [
+    ...collectDesignFontFamilies(tree),
+    ...(treeUsesUnicodeSymbols(tree) ? SYMBOL_FALLBACK_FAMILIES : []),
+  ];
+  const html = buildRenderDocument(tree);
+  const started = Date.now();
+  const browser = await launchRenderBrowser();
+  let browserClosed = false;
+  const ensureBrowserClosed = async () => {
+    if (browserClosed) return;
+    browserClosed = true;
+    await closeBrowserBounded(browser);
+  };
+
+  try {
+    const page = await browser.newPage();
+    await lockDownPage(page, "design");
+    await page.emulateTimezone("UTC");
+    await page.emulateMediaFeatures([{ name: "prefers-reduced-motion", value: "reduce" }]);
+    await page.setExtraHTTPHeaders({ "Accept-Language": "en-US" });
+    await page.setViewport(vp);
+    await page.setContent(withRenderCsp(html, "design"), { waitUntil: "networkidle0", timeout: 20_000 });
+
+    const fonts: FontCheck[] = await page.evaluate(async (families: string[]) => {
+      await Promise.all(families.map((family) => document.fonts.load(`16px "${family}"`).catch(() => [])));
+      await document.fonts.ready;
+      return families.map((family) => ({
+        family,
+        loaded:
+          document.fonts.check(`16px "${family}"`) &&
+          [...document.fonts].some((face) => face.family.replace(/["']/g, "") === family && face.status === "loaded"),
+      }));
+    }, fontFamilies);
+    await page.evaluate(() =>
+      Promise.all([...document.images].map((img) => (img.complete ? null : img.decode().catch(() => null)))),
+    );
+
+    const measured = (await page.evaluate(MEASURE_NODES_SCRIPT)) as {
+      nodes: Record<string, RenderedNode>;
+      document: { width: number; height: number };
+    };
+
+    let buffer: Uint8Array;
+    try {
+      buffer = await withTimeout(
+        page.screenshot({ type: "png", fullPage: true, captureBeyondViewport: true }),
+        CRITIQUE_SCREENSHOT_TIMEOUT_MS,
+        "Critique screenshot",
+      );
+    } catch {
+      await closePageBounded(page);
+      await ensureBrowserClosed();
+      const fallback = await renderDesignTree(tree, { width });
+      return { rendered: fallback };
+    }
+    const renderMs = Date.now() - started;
+
+    let pageFacts: PageFacts | undefined;
+    try {
+      await page.setViewport({ width, height: TASTE_CHECK_VIEWPORT_HEIGHT, deviceScaleFactor: 1 });
+      await page.evaluate("globalThis.__name = globalThis.__name || ((fn) => fn)");
+      const rawFacts = await withTimeout(
+        page.evaluate(
+          collectPageFacts,
+          "body > [data-node-id]",
+          MAX_ELEMENTS,
+          "artboard" as const,
+        ),
+        CRITIQUE_FACTS_TIMEOUT_MS,
+        "Critique page facts",
+      );
+      if (rawFacts && typeof rawFacts === "object" && !("error" in rawFacts)) {
+        pageFacts = rawFacts;
+      }
+    } catch {
+      // Fall back to checkTaste's own measure path if in-page fact collection failed.
+    }
+
+    return {
+      rendered: {
+        cacheKey,
+        treeHash,
+        viewport: vp,
+        png: `data:image/png;base64,${Buffer.from(buffer).toString("base64")}`,
+        document: measured.document,
+        nodes: measured.nodes,
+        fonts,
+        ms: renderMs,
+      },
+      pageFacts,
+    };
+  } finally {
+    await ensureBrowserClosed();
   }
 }
 
@@ -404,6 +580,7 @@ export async function executeAgentCritiqueDesign(
     prompt: string;
     briefText?: string;
     tasteProfile?: TasteProfile | null;
+    layeredTaste?: import("@/lib/taste/compile").LayeredTaste | null;
     designTokens?: DesignSystemTokens | null;
     canvasItems: CanvasItem[];
     components?: ComponentMaster[];
@@ -415,9 +592,18 @@ export async function executeAgentCritiqueDesign(
   const critiqueTree = materializeCritiqueTree(args.tree, args.components ?? [], args.breakpoint);
   const artboardHash = computeArtboardCritiqueHash(critiqueTree, args.width);
   const warnings: string[] = [];
+  const effectiveTaste = args.layeredTaste?.tasteProfile ?? args.tasteProfile;
 
-  const renderFn = deps.render ?? ((tree, vp) => renderDesignTree(tree, { width: vp.width }));
-  const rendered = await renderFn(critiqueTree, { width: args.width });
+  let rendered: RenderResult;
+  let sharedPageFacts: PageFacts | undefined;
+  if (!deps.render && !deps.runTasteCheck && effectiveTaste) {
+    const singlePass = await renderCritiqueTreeSinglePass(critiqueTree, args.width);
+    rendered = singlePass.rendered;
+    sharedPageFacts = singlePass.pageFacts;
+  } else {
+    const renderFn = deps.render ?? ((tree, vp) => renderDesignTree(tree, { width: vp.width }));
+    rendered = await renderFn(critiqueTree, { width: args.width });
+  }
 
   // 1. Deterministic structural/layout/a11y checks
   const scan = runChecks({
@@ -433,12 +619,18 @@ export async function executeAgentCritiqueDesign(
 
   // 2. Deterministic taste check (if project has a taste profile)
   let tasteResult: TasteCheckResult | null = null;
-  if (args.tasteProfile) {
+  if (effectiveTaste) {
     try {
       const tasteFn = deps.runTasteCheck ?? checkTaste;
       tasteResult = await tasteFn({
-        taste: args.tasteProfile,
-        source: { kind: "artboard", tree: critiqueTree, width: args.width },
+        taste: effectiveTaste,
+        layered: args.layeredTaste,
+        source: {
+          kind: "artboard",
+          tree: critiqueTree,
+          width: args.width,
+          ...(sharedPageFacts ? { facts: sharedPageFacts } : {}),
+        },
       });
     } catch (error) {
       const msg = error instanceof Error ? error.message : "unknown error";
@@ -455,15 +647,17 @@ export async function executeAgentCritiqueDesign(
   });
 
   let judgeReferences: Array<{ url: string; label: string }> = [];
+  let referenceCountUsed = 0;
   if (resolved.available) {
     try {
       const preparedRefs = await prepareAgentReferences({
         items: args.canvasItems,
         maxWidth: 768,
-        includeRegions: false,
+        includeRegions: true,
         fetchImage: deps.fetchImage,
       });
-      judgeReferences = judgeReferencesFromPrepared(preparedRefs);
+      referenceCountUsed = preparedRefs.returnedCount;
+      judgeReferences = judgeReferencesFromPrepared(preparedRefs, { includeRegions: true });
       for (const skipped of preparedRefs.skipped) {
         warnings.push(`Reference ${skipped.id} skipped for visual critique: ${skipped.reason}`);
       }
@@ -561,7 +755,7 @@ export async function executeAgentCritiqueDesign(
     verdict,
     width: args.width,
     breakpoint: args.breakpoint,
-    referenceCountUsed: judgeReferences.length,
+    referenceCountUsed,
     checks: {
       ran: scan.ran,
       counts: scan.counts,

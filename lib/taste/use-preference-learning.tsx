@@ -77,7 +77,7 @@ export function usePreferenceLearning(projectId: string) {
       const seen = new Set<string>();
       for (const item of items) {
         if (item.kind !== "artboard" || !isGenerationBaseline(item.generationBaseline)) continue;
-        const screenId = screenIdForArtboard(item as ArtboardItem);
+        const screenId = screenIdForArtboard(item as ArtboardItem, items);
         if (seen.has(screenId)) continue; // one breakpoint per screen
         seen.add(screenId);
         const tree = getNodeTree(item);

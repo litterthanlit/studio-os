@@ -809,11 +809,17 @@ export async function extractTasteProfile(body: TasteExtractBody): Promise<Taste
     if (primaryCount > 0) {
       weightContext = `\n\nIMPORTANT — Reference Weighting:\nThe designer has starred ${primaryCount} reference(s) as primary inspiration (labelled "primary"). These starred references should dominate your taste analysis — weight their palette, typography, spacing, and layout signals 2x more heavily than unstarred references. If starred and unstarred references conflict on a dimension (e.g., different palettes), prefer the starred reference's signal.\n`;
     }
-    const roleRefs = references.filter((ref) => ref.role);
+    const roleRefs = references.filter((ref) => (ref.roles?.length ?? 0) > 0 || ref.role);
     if (roleRefs.length > 0) {
       weightContext += `\nReference roles: ${roleRefs
-        .map((ref) => `${ref.id} → ${ref.role}`)
+        .map((ref) => `${ref.id} → ${ref.roles?.length ? ref.roles.join(", ") : ref.role}`)
         .join("; ")}. Take each labelled dimension from the reference assigned to it.\n`;
+    }
+    const annotatedRefs = references.filter((ref) => ref.annotation);
+    if (annotatedRefs.length > 0) {
+      weightContext += `\nDesigner reference notes: ${annotatedRefs
+        .map((ref) => `${ref.id}: "${ref.annotation}"`)
+        .join("; ")}.\n`;
     }
 
     const systemPrompt = buildSystemPrompt();

@@ -57,13 +57,40 @@ async function searchLummiImage(
 
 type IntentTarget = { nodeId: string; field: "content.src" | "style.coverImage" };
 
-/** Hosts whose images are known to serve: the stock provider and Convex file storage. */
-const TRUSTED_IMAGE_HOST = /(^|\.)(lummi\.ai|convex\.cloud|convex\.site)$/i;
+/** Hosts whose images are known to serve: the stock provider; Convex storage is matched against NEXT_PUBLIC_CONVEX_URL. */
+const TRUSTED_IMAGE_HOST = /(^|\.)lummi\.ai$/i;
 const PROBE_TIMEOUT_MS = 3000;
+const MAX_EXTERNAL_PROBES = 24;
+const PROBE_BATCH_SIZE = 6;
 /** Redirect hops a probe follows; each `Location` is checked like the first URL. */
 const MAX_PROBE_REDIRECTS = 3;
 /** Sources that render without a request to a host we would have to trust. */
 const RENDERABLE_INLINE = /^(data:image\/|blob:)/i;
+
+function isTrustedConvexStorageUrl(parsed: URL): boolean {
+  const configured = process.env.NEXT_PUBLIC_CONVEX_URL?.trim();
+  if (!configured) return false;
+  try {
+    const deployment = new URL(configured);
+    if (deployment.protocol !== "https:" && deployment.protocol !== "http:") return false;
+    return (
+      parsed.hostname.toLowerCase() === deployment.hostname.toLowerCase() &&
+      parsed.pathname.startsWith("/api/storage/")
+    );
+  } catch {
+    return false;
+  }
+}
+
+function isTrustedImageUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== "https:" || parsed.username || parsed.password) return false;
+    return TRUSTED_IMAGE_HOST.test(parsed.hostname) || isTrustedConvexStorageUrl(parsed);
+  } catch {
+    return false;
+  }
+}
 
 function isHttpUrl(value: string): boolean {
   return /^https?:\/\//i.test(value);
@@ -132,7 +159,7 @@ async function imageUrlServes(url: string, lookup?: AddressLookup): Promise<bool
     return false;
   }
   if (parsed.protocol !== "https:" || parsed.username || parsed.password) return false;
-  if (TRUSTED_IMAGE_HOST.test(parsed.hostname)) return true;
+  if (TRUSTED_IMAGE_HOST.test(parsed.hostname) || isTrustedConvexStorageUrl(parsed)) return true;
   for (const method of ["HEAD", "GET"] as const) {
     const res = await fetchPublicImage(url, method, lookup);
     if (res === "refused") return false;
@@ -209,12 +236,31 @@ export async function resolveDesignMediaUrls(tree: DesignNode, options: MediaRes
   // Broken external URLs become intents searched from the node's own description.
   if (external.size > 0) {
     const urls = [...external.keys()];
-    const serving = await Promise.all(urls.map((url) => imageUrlServes(url, options.lookup)));
-    urls.forEach((url, index) => {
-      if (serving[index]) return;
+    const servingByUrl = new Map<string, boolean>();
+    const probeQueue: string[] = [];
+    for (const url of urls) {
+      if (isTrustedImageUrl(url)) {
+        servingByUrl.set(url, true);
+      } else if (probeQueue.length < MAX_EXTERNAL_PROBES) {
+        probeQueue.push(url);
+      } else {
+        servingByUrl.set(url, false);
+      }
+    }
+    for (let i = 0; i < probeQueue.length; i += PROBE_BATCH_SIZE) {
+      const batch = probeQueue.slice(i, i + PROBE_BATCH_SIZE);
+      const batchResults = await Promise.all(
+        batch.map((url) => imageUrlServes(url, options.lookup)),
+      );
+      batch.forEach((url, idx) => {
+        servingByUrl.set(url, batchResults[idx] ?? false);
+      });
+    }
+    for (const url of urls) {
+      if (servingByUrl.get(url)) continue;
       console.warn(`[MEDIA-V6] Image URL does not serve an image, searching again: ${url.slice(0, 80)}`);
       for (const target of external.get(url)!) addIntent(describeNode(byId.get(target.nodeId)!), target);
-    });
+    }
   }
 
   const resolved = new Map<string, string>();

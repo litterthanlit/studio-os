@@ -62,10 +62,10 @@ npx tsx packages/connect/src/cli.ts doctor
 
 ## Canvas-as-Truth loop
 
-1. `get_design_brief` / `get_canvas` — read taste targets, tokens, and compact canvas summary.
-2. `get_selection` — inspect what the designer currently has selected.
-3. `submit_design` / `patch_node` / `write_canvas` — author IR v7 screens or edit nodes directly.
-4. `get_render` & `check_taste` — visually inspect the canvas output and check taste compliance.
+1. `get_design_brief`, `get_references`, & `get_canvas` — read taste targets, tokens, reference images/roles, and compact canvas summary.
+2. `get_selection` & `select_on_canvas` — inspect or highlight live selection on the canvas.
+3. `submit_design`, `import_html`, `patch_node` (desktop & mobile), `insert_node`, `delete_node`, `move_node`, & `write_canvas` — author IR v7 screens or edit nodes surgically.
+4. `critique_design`, `get_render`, & `check_taste` — run deterministic + cross-family visual critique, inspect renders, and check taste compliance.
 5. `get_canvas_changes` & `get_screen_design` — pull designer edits back into application code.
 
 Skill file: [`skills/studio-canvas/SKILL.md`](./skills/studio-canvas/SKILL.md).

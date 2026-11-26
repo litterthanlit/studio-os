@@ -15,15 +15,17 @@ import {
 } from "@/lib/canvas/generate-design-core";
 import {
   generateAppScreenSet,
+  SCREEN_RESERVE_MS,
   type GenerateAppScreenSetInput,
   type GenerateAppScreenSetResult,
 } from "@/lib/canvas/generate-screen-set-core";
 import type { DesignSystemTokens } from "@/lib/canvas/generate-system";
 import type { ReferenceItem, UnifiedCanvasState } from "@/lib/canvas/unified-canvas-state";
 import { getEffectiveReferenceWeight } from "@/lib/canvas/unified-canvas-state";
+import { isConvexConfigured } from "@/lib/convex/is-configured";
 import { createEngineDeps } from "@/lib/engine/deps";
-import { executePipeline, engineInputHash } from "@/lib/engine/pipeline";
-import { createMemoryRunStore, type RunPatch, type RunStore } from "@/lib/engine/run-store";
+import { executePipeline, engineInputHash, RUN_STEP_BUDGET_MS } from "@/lib/engine/pipeline";
+import { createConvexRunStore, createMemoryRunStore, type RunPatch, type RunStore } from "@/lib/engine/run-store";
 import { ENGINE_STEPS, type EngineDeps, type EngineInput, type EngineReference } from "@/lib/engine/types";
 import { engineReferencesFromItems } from "@/lib/engine/references";
 import type { TasteProfile } from "@/types/taste-profile";
@@ -44,6 +46,8 @@ export type AgentGenerationDeps = {
   loadDesignState: typeof agentLoadDesignState;
   generateScreen: (input: GenerateV6DesignVariantsInput) => Promise<GenerateV6DesignVariantsResult>;
   generateScreenSet: (input: GenerateAppScreenSetInput) => Promise<GenerateAppScreenSetResult>;
+  /** Custom run store seam for unit proofs; defaults to Convex when configured. */
+  runStore?: RunStore;
   /** Further engine dependency overrides (proofs, benchmarks). */
   engine?: Partial<EngineDeps>;
 };
@@ -73,6 +77,10 @@ export type AgentGenerateScreenInput = {
   designTokens?: DesignSystemTokens | null;
   /** Progress rows for async runs. */
   onProgress?: (step: string, detail?: string) => void | Promise<void>;
+  /** Optional cross-invocation continuation hand-off for multi-screen runs. */
+  continueRun?: (runId: string) => (token: string) => Promise<void>;
+  /** Explicit invocation deadline (epoch ms); defaults to start + 270s (`RUN_STEP_BUDGET_MS`). */
+  deadlineAtMs?: number;
 };
 
 export type AgentGenerateScreenSetInput = Omit<AgentGenerateScreenInput, "name">;
@@ -110,7 +118,7 @@ export function engineReferencesFromCanvas(state: UnifiedCanvasState): EngineRef
 }
 
 /** Progress events worth forwarding to an enclosing run (terminal / status rows are its own). */
-const STATUS_ROWS = new Set(["queued", "running", "resumed", "complete", "partial", "failed"]);
+const STATUS_ROWS = new Set(["queued", "running", "resumed", "continuing", "continuation-waiting", "complete", "partial", "failed"]);
 
 function forwardingStore(inner: RunStore, onProgress?: AgentGenerateScreenInput["onProgress"]): RunStore {
   if (!onProgress) return inner;
@@ -123,11 +131,16 @@ function forwardingStore(inner: RunStore, onProgress?: AgentGenerateScreenInput[
   };
 }
 
+function hasConvexRunStoreAuth(auth: AgentConvexAuth): boolean {
+  return isConvexConfigured() && Boolean(auth.serviceSecret || auth.bearerToken);
+}
+
 async function runAgentPipeline(
   input: AgentGenerateScreenInput,
   mode: "screen" | "screen-set",
   deps: AgentGenerationDeps,
 ): Promise<AgentGenerationOutcome> {
+  const invocationDeadlineAtMs = input.deadlineAtMs ?? Date.now() + RUN_STEP_BUDGET_MS;
   const doc = await deps.loadCanvas(input.auth, input.projectId);
   const state = normalizeRemoteCanvasState(doc?.state ?? null);
 
@@ -144,16 +157,25 @@ async function runAgentPipeline(
     ...(input.designTokens ? { designTokens: input.designTokens } : {}),
   };
 
-  const store = forwardingStore(createMemoryRunStore(new Map()), input.onProgress);
+  const injectedStore = deps.runStore ?? deps.engine?.store;
+  const baseStore =
+    injectedStore ??
+    (hasConvexRunStoreAuth(input.auth) ? createConvexRunStore(input.auth) : createMemoryRunStore(new Map()));
+  const store = forwardingStore(baseStore, input.onProgress);
   const engineDeps = createEngineDeps({
     auth: input.auth,
     projectId: input.projectId,
     store,
     overrides: {
       ...deps.engine,
+      store,
       loadProjectState: async () => {
         const design = await resolveAgentDesignState({ auth: input.auth, projectId: input.projectId, load: deps.loadDesignState });
-        return { tasteProfile: design.tasteProfile, designTokens: design.storedDesignTokens };
+        return {
+          tasteProfile: design.tasteProfile,
+          designTokens: design.storedDesignTokens,
+          tasteCacheKey: design.tasteCacheKey ?? null,
+        };
       },
       generateScreen: deps.generateScreen,
       generateScreenSet: deps.generateScreenSet,
@@ -171,11 +193,57 @@ async function runAgentPipeline(
   const runId = await store.create({
     projectId: input.projectId,
     kind: mode,
-    input: {},
+    // Only persist full EngineInput when a remote continuation handler may resume
+    // this run in a fresh invocation via POST /api/engine/runs/:id. In-process agent
+    // runs pass engineInput directly to executePipeline and never read run.input back.
+    input:
+      mode === "screen-set" && input.continueRun
+        ? (engineInput as unknown as Record<string, unknown>)
+        : {},
     inputHash: engineInputHash(engineInput),
     stepKeys: [...ENGINE_STEPS],
   });
-  const outcome = await executePipeline({ runId, input: engineInput, deps: engineDeps });
+
+  let queuedToken: string | null = null;
+  const inProcessContinue =
+    !input.continueRun && mode === "screen-set"
+      ? async (token: string) => {
+          queuedToken = token;
+        }
+      : undefined;
+  const initialContinueCallback = input.continueRun
+    ? input.continueRun(runId)
+    : inProcessContinue && invocationDeadlineAtMs - Date.now() >= SCREEN_RESERVE_MS
+      ? inProcessContinue
+      : undefined;
+
+  let outcome = await executePipeline({
+    runId,
+    input: engineInput,
+    deps: engineDeps,
+    deadlineAtMs: invocationDeadlineAtMs,
+    ...(initialContinueCallback ? { continueRun: initialContinueCallback } : {}),
+  });
+
+  while (!input.continueRun && queuedToken) {
+    const token = queuedToken;
+    queuedToken = null;
+    const claimed = await store.claimContinuation(runId, token);
+    if (!claimed) break;
+    const canContinueInProcess =
+      Boolean(inProcessContinue) && invocationDeadlineAtMs - Date.now() >= SCREEN_RESERVE_MS;
+    outcome = await executePipeline({
+      runId,
+      input: engineInput,
+      deps: engineDeps,
+      deadlineAtMs: invocationDeadlineAtMs,
+      ...(canContinueInProcess ? { continueRun: inProcessContinue } : {}),
+    });
+  }
+
+  if (outcome.status === "running" && input.continueRun) {
+    return { ok: true, status: 202, body: { runId, status: "running" } };
+  }
 
   if (outcome.status === "failed" || !outcome.result) {
     const run = await store.get(runId);

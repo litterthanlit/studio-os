@@ -12,7 +12,21 @@ Thin Agent / Cursor plugin that wraps the **live** Studio OS MCP. It does not ho
 
 Connect Cursor UI authors: this folder is the plugin path (`extensions/cursor` in [litterthanlit/studio-os](https://github.com/litterthanlit/studio-os)). Point install copy and “Add to Cursor” docs here — not a marketplace listing.
 
-## Install (local)
+## Zero-checkout setup (`~/.cursor/mcp.json`, recommended for any repo)
+
+Cursor connects directly to `https://studio-os.io/api/mcp` via `~/.cursor/mcp.json` without cloning `studio-os` (supports browser OAuth via DCR, or a `Bearer` header from **Agent → Connect Cursor**):
+
+```json
+{
+  "mcpServers": {
+    "studio-os": {
+      "url": "https://studio-os.io/api/mcp"
+    }
+  }
+}
+```
+
+## Plugin install (local contributor checkout)
 
 From a **studio-os repo root**:
 
@@ -38,24 +52,27 @@ cp -R extensions/cursor ~/.cursor/plugins/local/studio-os
 
 Reload Cursor (Developer: Reload Window). Confirm **Studio OS** under Customize → Plugins. Set `STUDIO_OS_API_TOKEN` in the environment, or paste it under Plugins → Configure.
 
-Until a marketplace listing exists (none planned), this symlink/copy is the supported install.
+Until a marketplace listing exists (none planned), `~/.cursor/mcp.json` (any repo) or this symlink/copy (repo contributors) are the supported paths.
 
 ## Token
 
 1. Sign in at [studio-os.io](https://studio-os.io).
-2. On the canvas, open the **Agent** inspector tab and click **Connect Cursor**. That mints a **project-bound** `sos_live_…` token named Cursor.
-3. Or use **Settings → Agent connections** to list/revoke tokens (and mint for Claude/Codex).
-4. Export `STUDIO_OS_API_TOKEN` with the token value, or paste it into Plugins → Configure. The plugin repo never contains a real token.
+2. On the canvas, open the **Agent** inspector tab and click **Cursor** (browser OAuth or **Use a token instead** → **Connect Cursor** to mint a **project-bound** `sos_live_…` token).
+3. Or use **Settings → Agent connections** to list/revoke tokens and OAuth grants.
+4. Export `STUDIO_OS_API_TOKEN` with the token value, or paste it into `~/.cursor/mcp.json` / Plugins → Configure. The plugin repo never contains a real token.
 
 ## Core loop
 
 ```
-list_projects (if the token is unbound)
-  → get_canvas          # compact: { projectId, revision?, summary }
-  → get_node / patch_node   # DesignNode { id, style?, content?, name? }
+list_projects (if the connection is unbound)
+  → get_design_brief + get_references   # taste rules, tokens, reference images & roles
+  → get_canvas / get_selection          # compact: { projectId, revision?, summary }
+  → submit_design / patch_node / insert_node / delete_node / move_node
+  → critique_design / check_taste / get_render
+  → get_canvas_changes / get_screen_design
 ```
 
-Bound token: skip `projectId` on every tool. Unbound: pass `Project.id` from `list_projects`. Never invent canvas data.
+Bound token or project-scoped OAuth grant: skip `projectId` on every tool. Unbound: pass `Project.id` from `list_projects`. Never invent canvas data.
 
 Data shape:
 
@@ -63,9 +80,9 @@ Data shape:
 | --- | --- | --- |
 | Project | `{ id, name, … }` | `list_projects` |
 | Canvas | `{ projectId, revision?, summary \| canvasState }` | `get_canvas` |
-| DesignNode | `{ id, style?, content?, name? }` | `get_node`, `patch_node` |
+| DesignNode | `{ id, style?, content?, name? }` | `get_node`, `patch_node`, `insert_node`, `delete_node`, `move_node` |
 
-`get_canvas` omits `canvasState` unless `includeState: true`. Use `write_canvas` when you need batched ops (`move_item`, `delete_item`, `set_selection`, …).
+`get_canvas` omits `canvasState` unless `includeState: true`. Use `write_canvas` when you need batched ops (`patch_node`, `insert_node`, `delete_node`, `move_node`, `move_item`, `delete_item`, `set_selection`, …).
 
 Skill: `skills/studio-canvas/SKILL.md` (invoke when connecting or editing the canvas).
 

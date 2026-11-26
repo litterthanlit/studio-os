@@ -35,9 +35,13 @@ export function designStyleToCSS(style: DesignNodeStyle): CSSProperties {
   // ── Layout ──
   // IMPORTANT: Only set display when explicitly defined in style.
   // Leaf nodes (text, image, button, divider) should NOT get display: flex.
+  const rawRecord = style as Record<string, unknown>;
   if (style.display === "grid") {
     css.display = "grid";
-    if (style.gridTemplate) css.gridTemplateColumns = style.gridTemplate;
+    const gridTemplate =
+      style.gridTemplate ??
+      (typeof rawRecord.gridTemplateColumns === "string" ? rawRecord.gridTemplateColumns : undefined);
+    if (gridTemplate) css.gridTemplateColumns = gridTemplate;
     if (style.gridTemplateRows) css.gridTemplateRows = style.gridTemplateRows;
   } else if (style.display === "flex" || style.flexDirection) {
     css.display = "flex";
@@ -49,14 +53,25 @@ export function designStyleToCSS(style: DesignNodeStyle): CSSProperties {
     if (typeof style.gap === "string") {
       const parts = String(style.gap).trim().split(/\s+/);
       if (parts.length === 2) {
-        css.rowGap = Number(parts[0]);
-        css.columnGap = Number(parts[1]);
+        const rg = parseFloat(parts[0]!);
+        const cg = parseFloat(parts[1]!);
+        if (Number.isFinite(rg)) css.rowGap = rg;
+        if (Number.isFinite(cg)) css.columnGap = cg;
       } else {
-        css.gap = style.gap;
+        const single = parseFloat(parts[0] ?? "");
+        css.gap = Number.isFinite(single) && /^\d+(?:\.\d+)?(?:px)?$/i.test(parts[0] ?? "") ? single : style.gap;
       }
     } else {
       css.gap = style.gap;
     }
+  }
+  if (rawRecord.rowGap != null) {
+    const rg = typeof rawRecord.rowGap === "number" ? rawRecord.rowGap : parseFloat(String(rawRecord.rowGap));
+    if (Number.isFinite(rg)) css.rowGap = rg;
+  }
+  if (rawRecord.columnGap != null) {
+    const cg = typeof rawRecord.columnGap === "number" ? rawRecord.columnGap : parseFloat(String(rawRecord.columnGap));
+    if (Number.isFinite(cg)) css.columnGap = cg;
   }
   if (style.alignItems) css.alignItems = style.alignItems;
   if (style.justifyContent) css.justifyContent = style.justifyContent;
@@ -65,11 +80,21 @@ export function designStyleToCSS(style: DesignNodeStyle): CSSProperties {
   if (style.aspectRatio != null) css.aspectRatio = style.aspectRatio;
 
   // ── Spacing ──
-  if (style.padding) {
-    if (style.padding.top != null) css.paddingTop = style.padding.top;
-    if (style.padding.right != null) css.paddingRight = style.padding.right;
-    if (style.padding.bottom != null) css.paddingBottom = style.padding.bottom;
-    if (style.padding.left != null) css.paddingLeft = style.padding.left;
+  if (style.padding != null) {
+    const rawPad = style.padding as unknown;
+    if (typeof rawPad === "number" && Number.isFinite(rawPad)) {
+      css.paddingTop = rawPad;
+      css.paddingRight = rawPad;
+      css.paddingBottom = rawPad;
+      css.paddingLeft = rawPad;
+    } else if (typeof rawPad === "string") {
+      css.padding = rawPad;
+    } else if (typeof rawPad === "object") {
+      if (style.padding.top != null) css.paddingTop = style.padding.top;
+      if (style.padding.right != null) css.paddingRight = style.padding.right;
+      if (style.padding.bottom != null) css.paddingBottom = style.padding.bottom;
+      if (style.padding.left != null) css.paddingLeft = style.padding.left;
+    }
   }
 
   // ── Typography ──

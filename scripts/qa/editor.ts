@@ -83,10 +83,10 @@ export async function generateFromPrompt(session: QaSession, prompt: string, idl
   return { runId, projectId, run, payload };
 }
 
-/** Cmd/Ctrl+0: zoom the canvas to fit every artboard. */
+/** Shift+1: zoom the canvas to fit every artboard. */
 export async function zoomToFit(session: QaSession): Promise<void> {
   const { page } = session;
   await page.locator('[data-canvas-surface="true"]').first().click({ position: { x: 20, y: 20 } });
-  await page.keyboard.press("Control+0");
+  await page.keyboard.press("Shift+1");
   await page.waitForTimeout(800);
 }

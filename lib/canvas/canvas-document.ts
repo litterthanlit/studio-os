@@ -30,6 +30,8 @@ export type CanvasDocumentWriteResult = CanvasDocumentSavePayload & {
   applied: string[];
   errors: string[];
   warnings: string[];
+  insertedNodeId?: string;
+  insertedNodeIds: string[];
 };
 
 /**
@@ -64,5 +66,7 @@ export function applyCanvasDocumentWrite(
     applied: result.applied,
     errors: result.errors,
     warnings: result.warnings,
+    ...(result.insertedNodeId !== undefined ? { insertedNodeId: result.insertedNodeId } : {}),
+    insertedNodeIds: result.insertedNodeIds,
   };
 }

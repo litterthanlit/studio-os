@@ -491,7 +491,11 @@ async function testCritiqueTreeAndViewport() {
     id: "art-1", kind: "artboard", siteId: "site-1", name: "Page", breakpoint: "desktop", x: 0, y: 0,
     width: 1440, height: 900, zIndex: 0, locked: false, pageTree: tree,
   };
-  assert.deepEqual(resolveCritiqueViewport(item, undefined, "mobile"), { width: 375, breakpoint: "mobile" });
+  assert.deepEqual(resolveCritiqueViewport(item, undefined, "mobile"), { width: 390, breakpoint: "mobile" });
+  assert.deepEqual(resolveCritiqueViewport({ ...item, breakpoint: "mobile", width: 375 }, undefined, "mobile"), { width: 375, breakpoint: "mobile" });
+  assert.deepEqual(resolveCritiqueViewport(item, 430, "desktop"), { width: 430, breakpoint: "mobile" });
+  assert.deepEqual(resolveCritiqueViewport(item, 767, "desktop"), { width: 767, breakpoint: "mobile" });
+  assert.deepEqual(resolveCritiqueViewport(item, 768, "desktop"), { width: 768, breakpoint: "desktop" });
   assert.deepEqual(resolveCritiqueViewport(item, 900, "mobile"), { width: 900, breakpoint: "desktop" });
   assert.deepEqual(resolveCritiqueViewport({ ...item, breakpoint: "mobile" }, 900, "desktop"), { width: 900, breakpoint: "mobile" });
   const viewport = resolveCritiqueViewport(item, 390, "desktop");
@@ -532,7 +536,7 @@ async function testCritiqueTreeAndViewport() {
 
   const mobileSpacing = result.checks.issues.find((issue) => issue.id === "spacing:sec-hero");
   assert.match(mobileSpacing?.message ?? "", /13px/, "spacing scan inspects mobile padding");
-  assert.equal(mobileSpacing?.patchNode, undefined, "patch_node cannot update the active mobile override");
+  assert.equal(mobileSpacing?.patchNode?.breakpoint, "mobile", "mobile critique patchNode targets breakpoint: mobile");
   const componentSpacing = result.checks.issues.find((issue) => issue.id === `spacing:${componentLabel}`);
   assert.ok(componentSpacing, "deterministic scan includes component descendants");
   assert.equal(componentSpacing.patchNode, undefined, "patch_node cannot update a materialized component child");

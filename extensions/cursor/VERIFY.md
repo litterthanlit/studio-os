@@ -19,7 +19,7 @@ From a studio-os repo root:
 
 ```bash
 mkdir -p ~/.cursor/plugins/local
-ln -s "$PWD" ~/.cursor/plugins/local/studio-os
+ln -sfn "$PWD/extensions/cursor" ~/.cursor/plugins/local/studio-os
 ```
 
 Then: Reload Window → Customize → Plugins → **Studio OS** enabled → Plugins → Configure → `STUDIO_OS_API_TOKEN` = `sos_live_…` from Settings → Agent connections.

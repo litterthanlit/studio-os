@@ -5,7 +5,7 @@
 import type { Id } from "@/convex/_generated/dataModel";
 import type { DesignSystemTokens } from "@/lib/canvas/generate-system";
 import type { TasteProfile } from "@/types/taste-profile";
-import { defaultDesignTokens } from "./default-design-tokens";
+import { defaultDesignTokens, isDefaultDesignTokens } from "./default-design-tokens";
 import {
   agentLoadDesignState,
   type AgentConvexAuth,
@@ -19,6 +19,8 @@ export type ResolvedAgentDesignState = {
   designTokens: DesignSystemTokens;
   /** Tokens exactly as stored/passed (null when defaults were used). */
   storedDesignTokens: DesignSystemTokens | null;
+  /** Cache key for derived taste in Design Memory (null when explicit or request-supplied). */
+  tasteCacheKey?: string | null;
   source: { tasteProfile: DesignStateSource; designTokens: DesignStateSource };
 };
 
@@ -52,7 +54,10 @@ export async function resolveAgentDesignState(args: {
   }
 
   const storedTaste = isTasteProfile(stored?.tasteProfile) ? stored.tasteProfile : null;
-  const storedTokens = isDesignTokens(stored?.designTokens) ? stored.designTokens : null;
+  const storedTokens =
+    isDesignTokens(stored?.designTokens) && !isDefaultDesignTokens(stored.designTokens)
+      ? stored.designTokens
+      : null;
 
   const tasteProfile = passedTaste ?? storedTaste;
   const tokens = passedTokens ?? storedTokens;
@@ -60,6 +65,7 @@ export async function resolveAgentDesignState(args: {
     tasteProfile,
     designTokens: tokens ?? defaultDesignTokens(),
     storedDesignTokens: tokens,
+    tasteCacheKey: passedTaste ? null : (stored?.tasteCacheKey ?? null),
     source: {
       tasteProfile: passedTaste ? "request" : storedTaste ? "project" : "none",
       designTokens: passedTokens ? "request" : storedTokens ? "project" : "default",

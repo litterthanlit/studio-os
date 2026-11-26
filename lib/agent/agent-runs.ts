@@ -39,9 +39,12 @@ export function screenSetRunStatus(
   return { status: missingScreenIds.length > 0 ? "partial" : "complete", missingScreenIds };
 }
 
-function statusForOutcome(kind: AgentRunKind, outcome: AgentGenerationOutcome) {
+export function statusForOutcome(kind: AgentRunKind, outcome: AgentGenerationOutcome) {
   if (!outcome.ok) {
     return { status: "failed" as const, missingScreenIds: [] as string[] };
+  }
+  if (outcome.status === 202 || outcome.body.status === "running") {
+    return { status: "running" as const, missingScreenIds: [] as string[] };
   }
   if (kind === "screen-set") {
     const plan = (outcome.body.plan as Array<{ id: string }> | undefined) ?? [];
@@ -51,7 +54,7 @@ function statusForOutcome(kind: AgentRunKind, outcome: AgentGenerationOutcome) {
   return { status: "complete" as const, missingScreenIds: [] as string[] };
 }
 
-/** Execute a queued run to a terminal status. Never throws. */
+/** Execute a queued run to a terminal status (or `"running"` when handed off to a continuation). Never throws. */
 export async function executeAgentRun(args: {
   store: AgentRunStore;
   runId: string;
@@ -73,6 +76,14 @@ export async function executeAgentRun(args: {
     // Every model call in this run is tagged with its runId.
     const outcome = await withModelTelemetryContext({ runId, projectId: args.projectId }, () => args.execute(progress));
     const { status, missingScreenIds } = statusForOutcome(kind, outcome);
+    if (status === "running") {
+      await store.update(runId, {
+        status: "running",
+        step: "continuing",
+        result: outcome.body,
+      });
+      return "running";
+    }
     const error = !outcome.ok
       ? String(outcome.body.error ?? "Generation failed")
       : status === "partial"

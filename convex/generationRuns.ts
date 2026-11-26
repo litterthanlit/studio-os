@@ -3,7 +3,7 @@ import { v } from "convex/values";
 import { mutation, query } from "./_generated/server";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
-import { canWriteProject, now } from "./authHelpers";
+import { assertServiceSecret, canWriteProject, now } from "./authHelpers";
 import { stepsWithTokenClaimed } from "../lib/engine/continuation-token";
 
 /**
@@ -28,18 +28,13 @@ const access = {
   actingUserId: v.optional(v.id("users")),
 };
 
-function assertServiceSecret(value: string) {
-  const expected = process.env.CONVEX_INTERNAL_API_SECRET;
-  if (!expected || value !== expected) throw new Error("FORBIDDEN");
-}
-
 async function authorizeProject(
   ctx: QueryCtx | MutationCtx,
   projectId: Id<"projects">,
   args: { serviceSecret?: string; actingUserId?: Id<"users"> },
 ): Promise<Doc<"projects">> {
   if (args.serviceSecret) {
-    assertServiceSecret(args.serviceSecret);
+    assertServiceSecret(args.serviceSecret, { userlessAgent: !args.actingUserId });
     const project = await ctx.db.get(projectId);
     if (!project || project.status === "deleted") throw new Error("PROJECT_NOT_FOUND");
     if (args.actingUserId && project.ownerId !== args.actingUserId) throw new Error("PROJECT_FORBIDDEN");
@@ -127,6 +122,7 @@ export const update = mutation({
     result: v.optional(v.any()),
     error: v.optional(v.string()),
     missingScreenIds: v.optional(v.array(v.string())),
+    ifRunningStaleBefore: v.optional(v.number()),
     ...access,
   },
   returns: v.null(),
@@ -134,6 +130,14 @@ export const update = mutation({
     const run = await ctx.db.get(args.runId);
     if (!run) throw new Error("RUN_NOT_FOUND");
     await authorizeProject(ctx, run.projectId, args);
+    if (args.ifRunningStaleBefore !== undefined) {
+      if (
+        (run.status !== "running" && run.status !== "queued") ||
+        run.updatedAt > args.ifRunningStaleBefore
+      ) {
+        return null;
+      }
+    }
     if (args.result !== undefined && JSON.stringify(args.result).length > MAX_RESULT_BYTES) {
       throw new Error("RUN_RESULT_TOO_LARGE");
     }
@@ -179,6 +183,33 @@ export const update = mutation({
     }
     await ctx.db.patch(args.runId, patch);
     return null;
+  },
+});
+
+/**
+ * Atomically claim a failed run for resume (failed → running) in one transaction so concurrent
+ * resume requests cannot launch duplicate pipelines.
+ */
+export const claimResume = mutation({
+  args: {
+    runId: v.id("generationRuns"),
+    ...access,
+  },
+  returns: v.boolean(),
+  handler: async (ctx, args) => {
+    const run = await ctx.db.get(args.runId);
+    if (!run) throw new Error("RUN_NOT_FOUND");
+    await authorizeProject(ctx, run.projectId, args);
+    if (run.status !== "failed") return false;
+    const time = now();
+    await ctx.db.patch(args.runId, {
+      status: "running",
+      error: undefined,
+      completedAt: undefined,
+      updatedAt: time,
+      progress: [...run.progress, { step: "resuming", at: time }].slice(-MAX_PROGRESS_ROWS),
+    });
+    return true;
   },
 });
 

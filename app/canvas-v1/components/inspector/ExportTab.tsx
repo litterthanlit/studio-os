@@ -2,8 +2,7 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { nanoid } from "nanoid";
-import { useMutation } from "convex/react";
+import { useMutation, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import { InspectorSegmentedControl } from "./InspectorField";
 import { designNodeToHTML } from "@/lib/canvas/design-node-to-html";
@@ -13,6 +12,7 @@ import {
   buildTokensCss,
 } from "@/lib/canvas/design-tokens-export";
 import { isDesignNodeTree } from "@/lib/canvas/compose";
+import { responsiveSyncArtboardIds } from "@/lib/canvas/canvas-reducer";
 import type { ArtboardItem } from "@/lib/canvas/unified-canvas-state";
 import type { ComponentMaster, DesignNode } from "@/lib/canvas/design-node";
 import { findDesignNodeById } from "@/lib/canvas/design-node";
@@ -47,28 +47,119 @@ export function ExportTab({
   designTokens = null,
   tasteProfile = null,
 }: ExportTabProps) {
-  const [opts, setOpts] = React.useState<ExportOptions>(DEFAULT_EXPORT_OPTIONS);
+  const [opts, setOpts] = React.useState<ExportOptions>(() => ({
+    ...DEFAULT_EXPORT_OPTIONS,
+    breakpointSource: artboard?.breakpoint === "mobile" ? "active" : DEFAULT_EXPORT_OPTIONS.breakpointSource,
+  }));
   const [copied, setCopied] = React.useState(false);
   const [clipboardError, setClipboardError] = React.useState<string | null>(null);
   const [zipLoading, setZipLoading] = React.useState(false);
   const [publishLoading, setPublishLoading] = React.useState(false);
+  const [unpublishingId, setUnpublishingId] = React.useState<string | null>(null);
   const [publishError, setPublishError] = React.useState<string | null>(null);
   const [publishNeedsSignIn, setPublishNeedsSignIn] = React.useState(false);
-  const [publishUrl, setPublishUrl] = React.useState<string | null>(null);
-  const [linkCopied, setLinkCopied] = React.useState(false);
+  const [recentPublicIds, setRecentPublicIds] = React.useState<string[]>([]);
+  const [unpublishedIds, setUnpublishedIds] = React.useState<Set<string>>(() => new Set());
+  const [copiedPublicId, setCopiedPublicId] = React.useState<string | null>(null);
+  const [olderPublishedIds, setOlderPublishedIds] = React.useState<string[]>([]);
+  const [olderCursor, setOlderCursor] = React.useState<{
+    createdAt: number;
+    publicId: string;
+  } | null>(null);
   const publishExport = useMutation(api.publicContent.publishExport);
-
-  const desktopArtboard = React.useMemo(
-    () => artboards.find((a) => a.breakpoint === "desktop") ?? null,
-    [artboards]
+  const unpublishExport = useMutation(api.publicContent.unpublishExport);
+  const remoteActiveExports = useQuery(api.publicContent.listOwnerExports, {
+    limit: 20,
+  });
+  const olderExportsPage = useQuery(
+    api.publicContent.listOwnerExports,
+    olderCursor !== null
+      ? {
+          limit: 50,
+          beforeCreatedAt: olderCursor.createdAt,
+          beforePublicId: olderCursor.publicId,
+        }
+      : "skip",
   );
+
+  React.useEffect(() => {
+    if (!olderExportsPage || olderCursor === null) return;
+    setOlderPublishedIds((prev) => {
+      const seen = new Set(prev);
+      const next = [...prev];
+      for (const row of olderExportsPage.items) {
+        if (!seen.has(row.publicId)) {
+          seen.add(row.publicId);
+          next.push(row.publicId);
+        }
+      }
+      return next;
+    });
+  }, [olderCursor, olderExportsPage]);
+
+  const lastArtboardIdRef = React.useRef<string | null>(artboard?.id ?? null);
+  React.useEffect(() => {
+    const currentId = artboard?.id ?? null;
+    if (currentId === lastArtboardIdRef.current) return;
+    lastArtboardIdRef.current = currentId;
+    if (!artboard) return;
+    setOpts((prev) => ({
+      ...prev,
+      breakpointSource: artboard.breakpoint === "mobile" ? "active" : "desktop",
+    }));
+    setPublishError(null);
+  }, [artboard]);
+
+  const activePublishedIds = React.useMemo(() => {
+    const seen = new Set<string>();
+    const ids: string[] = [];
+    for (const id of recentPublicIds) {
+      if (!unpublishedIds.has(id) && !seen.has(id)) {
+        seen.add(id);
+        ids.push(id);
+      }
+    }
+    for (const row of remoteActiveExports?.items ?? []) {
+      if (!unpublishedIds.has(row.publicId) && !seen.has(row.publicId)) {
+        seen.add(row.publicId);
+        ids.push(row.publicId);
+      }
+    }
+    for (const id of olderPublishedIds) {
+      if (!unpublishedIds.has(id) && !seen.has(id)) {
+        seen.add(id);
+        ids.push(id);
+      }
+    }
+    return ids;
+  }, [olderPublishedIds, recentPublicIds, remoteActiveExports, unpublishedIds]);
+
+  const hasMoreExports =
+    olderCursor !== null
+      ? Boolean(olderExportsPage?.hasMore)
+      : Boolean(remoteActiveExports?.hasMore);
+  const nextExportCursor =
+    olderCursor !== null
+      ? (olderExportsPage?.nextCursor ?? null)
+      : (remoteActiveExports?.nextCursor ?? null);
+
+  const pairedDesktopArtboard = React.useMemo(() => {
+    if (!artboard) {
+      return artboards.find((a) => a.breakpoint === "desktop") ?? artboards[0] ?? null;
+    }
+    if (artboard.breakpoint === "desktop") {
+      return artboard;
+    }
+    const syncIds = responsiveSyncArtboardIds(artboards, artboard);
+    return artboards.find((a) => a.breakpoint === "desktop" && syncIds.has(a.id)) ?? artboard;
+  }, [artboard, artboards]);
 
   const sourceArtboard = React.useMemo(() => {
     if (opts.breakpointSource === "desktop") {
-      return desktopArtboard ?? artboard;
+      return pairedDesktopArtboard ?? artboard;
     }
-    return artboard;
-  }, [opts.breakpointSource, desktopArtboard, artboard]);
+    return artboard ?? pairedDesktopArtboard;
+  }, [opts.breakpointSource, pairedDesktopArtboard, artboard]);
 
   const rawTree =
     sourceArtboard && isDesignNodeTree(sourceArtboard.pageTree)
@@ -77,12 +168,25 @@ export function ExportTab({
 
   // A mobile artboard is always drawn with its mobile overrides applied. Export it the same way,
   // at any page width. A desktop artboard keeps them as rules for narrow screens.
-  // Breakpoint first, then component instances: the same order as the canvas.
+  // Component instances first, then breakpoint overrides: expanded component children get their
+  // mobile overrides and hidden state resolved before mobile stripOverrides runs.
   const sourceIsMobile = sourceArtboard?.breakpoint === "mobile";
-  const resolvedTree = React.useMemo(
-    () => (rawTree ? resolveTree(resolveBreakpointTree(rawTree, sourceIsMobile ? "mobile" : "desktop"), components) : null),
-    [rawTree, components, sourceIsMobile]
-  );
+  const resolvedTree = React.useMemo(() => {
+    if (!rawTree) return null;
+    const stripOverrides = (n: DesignNode): DesignNode => {
+      const { responsiveOverrides: _dropped, ...rest } = n;
+      void _dropped;
+      return {
+        ...rest,
+        ...(n.children ? { children: n.children.map(stripOverrides) } : {}),
+      };
+    };
+    const tree = resolveBreakpointTree(
+      resolveTree(rawTree, components),
+      sourceIsMobile ? "mobile" : "desktop"
+    );
+    return sourceIsMobile ? stripOverrides(tree) : tree;
+  }, [rawTree, components, sourceIsMobile]);
 
   const exportRoot = React.useMemo(() => {
     if (!resolvedTree) return null;
@@ -128,11 +232,12 @@ export function ExportTab({
     [exportRoot]
   );
 
-  const v6ArtboardCount = React.useMemo(
-    () => artboards.filter((a) => isDesignNodeTree(a.pageTree)).length,
-    [artboards]
-  );
-  const showBreakpointRow = v6ArtboardCount > 1;
+  const showBreakpointRow = React.useMemo(() => {
+    if (artboard) {
+      return responsiveSyncArtboardIds(artboards, artboard).size > 1;
+    }
+    return artboards.filter((a) => isDesignNodeTree(a.pageTree)).length > 1;
+  }, [artboard, artboards]);
 
   const handleCopy = React.useCallback(async () => {
     if (!exportPreview) return;
@@ -195,15 +300,22 @@ export function ExportTab({
     setPublishError(null);
     setPublishNeedsSignIn(false);
     try {
-      const publicId = nanoid(12);
-      await publishExport({
-        publicId,
-        html: publishHtml,
+      const res = await publishExport({ html: publishHtml });
+      setRecentPublicIds((prev) => [res.publicId, ...prev.filter((id) => id !== res.publicId)]);
+      setUnpublishedIds((prev) => {
+        if (!prev.has(res.publicId)) return prev;
+        const next = new Set(prev);
+        next.delete(res.publicId);
+        return next;
       });
-      setPublishUrl(`${window.location.origin}/published/${publicId}`);
     } catch (error) {
-      if (String(error).includes("UNAUTHENTICATED")) {
+      const msg = String(error);
+      if (msg.includes("UNAUTHENTICATED")) {
         setPublishNeedsSignIn(true);
+      } else if (msg.includes("HTML_TOO_LARGE")) {
+        setPublishError("Export exceeds 768 KB publish limit — Download ZIP instead.");
+      } else if (msg.includes("RATE_LIMITED")) {
+        setPublishError("Publish rate limit reached (20 per hour).");
       } else {
         setPublishError("Publish failed.");
       }
@@ -212,16 +324,39 @@ export function ExportTab({
     }
   }, [exportRoot, publishExport]);
 
-  const handleCopyPublishUrl = React.useCallback(async () => {
-    if (!publishUrl) return;
+  const handleUnpublish = React.useCallback(
+    async (publicId: string) => {
+      if (!publicId) return;
+      setUnpublishingId(publicId);
+      setPublishError(null);
+      try {
+        await unpublishExport({ publicId });
+        setRecentPublicIds((prev) => prev.filter((id) => id !== publicId));
+        setUnpublishedIds((prev) => {
+          const next = new Set(prev);
+          next.add(publicId);
+          return next;
+        });
+        setCopiedPublicId((prev) => (prev === publicId ? null : prev));
+      } catch {
+        setPublishError("Could not unpublish link.");
+      } finally {
+        setUnpublishingId(null);
+      }
+    },
+    [unpublishExport],
+  );
+
+  const handleCopyPublishUrl = React.useCallback(async (publicId: string, url: string) => {
+    if (!url) return;
     try {
-      await navigator.clipboard.writeText(publishUrl);
-      setLinkCopied(true);
-      setTimeout(() => setLinkCopied(false), 1500);
+      await navigator.clipboard.writeText(url);
+      setCopiedPublicId(publicId);
+      setTimeout(() => setCopiedPublicId((prev) => (prev === publicId ? null : prev)), 1500);
     } catch {
       setPublishError("Could not copy link — copy manually.");
     }
-  }, [publishUrl]);
+  }, []);
 
   if (!rawTree) {
     return (
@@ -423,14 +558,18 @@ export function ExportTab({
               type="button"
               className="flex h-7 w-full cursor-pointer items-center justify-center rounded-[4px] border border-[var(--inspector-control-border)] bg-transparent px-2.5 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--inspector-control-bg)] hover:text-[var(--text-primary)] disabled:pointer-events-none disabled:opacity-50"
               onClick={handlePublish}
-              disabled={publishLoading || zipLoading || !preflight.ready}
+              disabled={publishLoading || Boolean(unpublishingId) || zipLoading || !preflight.ready}
             >
               {publishLoading ? "Publishing…" : "Publish link"}
             </button>
             {publishNeedsSignIn && (
               <p className="text-[11px] text-[var(--text-muted)]">
                 <Link
-                  href="/auth/login"
+                  href={
+                    typeof window !== "undefined"
+                      ? `/auth/login?next=${encodeURIComponent(window.location.pathname + window.location.search)}`
+                      : "/auth/login"
+                  }
                   className="text-[var(--accent-text,var(--accent))] underline underline-offset-2"
                 >
                   Sign in
@@ -443,29 +582,55 @@ export function ExportTab({
                 {publishError}
               </p>
             )}
-            {publishUrl && (
-              <div className="space-y-1.5">
-                <p className="break-all rounded-[4px] border border-[var(--inspector-border)] bg-[var(--inspector-control-bg)] px-2 py-1.5 font-mono text-[10px] text-[var(--text-secondary)]">
-                  {publishUrl}
-                </p>
-                <div className="grid grid-cols-2 gap-1.5">
+            {activePublishedIds.length > 0 && (
+              <div className="space-y-2">
+                {activePublishedIds.map((publicId) => {
+                  const origin = typeof window !== "undefined" ? window.location.origin : "";
+                  const url = `${origin}/published/${publicId}`;
+                  const isUnpublishing = unpublishingId === publicId;
+                  return (
+                    <div key={publicId} className="space-y-1.5">
+                      <p className="break-all rounded-[4px] border border-[var(--inspector-border)] bg-[var(--inspector-control-bg)] px-2 py-1.5 font-mono text-[10px] text-[var(--text-secondary)]">
+                        {url}
+                      </p>
+                      <div className="grid grid-cols-3 gap-1.5">
+                        <button
+                          type="button"
+                          className="flex h-7 cursor-pointer items-center justify-center rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] px-1.5 text-[11px] font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--inspector-surface-hover)]"
+                          onClick={() => handleCopyPublishUrl(publicId, url)}
+                        >
+                          {copiedPublicId === publicId ? "Copied!" : "Copy"}
+                        </button>
+                        <button
+                          type="button"
+                          className="flex h-7 cursor-pointer items-center justify-center rounded-[4px] border border-[var(--inspector-control-border)] bg-transparent px-1.5 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--inspector-control-bg)] hover:text-[var(--destructive)] disabled:pointer-events-none disabled:opacity-50"
+                          onClick={() => handleUnpublish(publicId)}
+                          disabled={isUnpublishing || publishLoading}
+                        >
+                          {isUnpublishing ? "…" : "Unpublish"}
+                        </button>
+                        <button
+                          type="button"
+                          className="flex h-7 cursor-pointer items-center justify-center rounded-[4px] border border-[var(--inspector-control-border)] bg-transparent px-1.5 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--inspector-control-bg)] hover:text-[var(--text-primary)]"
+                          onClick={() =>
+                            window.open(url, "_blank", "noopener,noreferrer")
+                          }
+                        >
+                          Open
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+                {hasMoreExports && nextExportCursor !== null && (
                   <button
                     type="button"
-                    className="flex h-7 cursor-pointer items-center justify-center rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] px-2 text-[11px] font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--inspector-surface-hover)]"
-                    onClick={handleCopyPublishUrl}
+                    className="flex h-7 w-full cursor-pointer items-center justify-center rounded-[4px] border border-[var(--inspector-control-border)] bg-transparent px-2 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--inspector-control-bg)] hover:text-[var(--text-primary)]"
+                    onClick={() => setOlderCursor(nextExportCursor)}
                   >
-                    {linkCopied ? "Copied!" : "Copy link"}
+                    Show older links
                   </button>
-                  <button
-                    type="button"
-                    className="flex h-7 cursor-pointer items-center justify-center rounded-[4px] border border-[var(--inspector-control-border)] bg-transparent px-2 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--inspector-control-bg)] hover:text-[var(--text-primary)]"
-                    onClick={() =>
-                      window.open(publishUrl, "_blank", "noopener,noreferrer")
-                    }
-                  >
-                    Open
-                  </button>
-                </div>
+                )}
               </div>
             )}
           </div>

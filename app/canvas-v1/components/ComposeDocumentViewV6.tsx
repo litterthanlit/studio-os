@@ -9,6 +9,7 @@ import type { DesignNode, DesignNodeStyle, ComponentMaster } from "@/lib/canvas/
 import { findDesignNodeById, findDesignNodeParent } from "@/lib/canvas/design-node";
 import { getParent } from "@/lib/canvas/nested-selection";
 import { resolveTree, computeComponentsResolveEpoch } from "@/lib/canvas/component-resolver";
+import type { Breakpoint } from "@/lib/canvas/compose";
 import { designStyleToCSS } from "@/lib/canvas/design-style-to-css";
 import {
   TEXT_KICKER_STYLE,
@@ -23,12 +24,14 @@ import {
   inputShellStyle,
   inputTextSpanStyle,
   inputTypeOf,
+  resolveCoverScrimBackground,
   svgWrapperStyle,
   textBlockStyle,
   toggleThumbStyle,
   toggleTrackStyle,
   withoutBorder,
 } from "@/lib/canvas/node-content-style";
+import { safeImageSrc } from "@/lib/security/safe-url";
 import { resolveIcon } from "@/lib/canvas/icon-registry";
 import {
   parseSafeSvgMarkup,
@@ -146,6 +149,8 @@ function V6InsertionBar({
 
 type ComposeDocumentViewV6Props = {
   tree: DesignNode;
+  /** Active breakpoint for hidden node filtering ("desktop" | "mobile"). */
+  breakpoint?: Breakpoint;
   /** Component masters for resolving instance nodes (Track 3). */
   components?: ComponentMaster[];
   selectedNodeId?: string | null;
@@ -494,17 +499,6 @@ function TextContent({ node, isEditing, isSelected = false, onStartEdit, onCommi
   const hasOnlyText =
     typeof content.text === "string" && !content.kicker && !content.subtext;
 
-  const selectionColorStyles = `
-    <style>
-      [data-text-edit-target="true"]::selection {
-        background: #D1E4FC;
-      }
-      [data-text-edit-target="true"]::-moz-selection {
-        background: #D1E4FC;
-      }
-    </style>
-  `;
-
   const tooltipText = isSelected ? "Double-click to edit" : "Click to select";
 
   if (hasOnlyText) {
@@ -514,15 +508,12 @@ function TextContent({ node, isEditing, isSelected = false, onStartEdit, onCommi
         onMouseEnter={() => setIsHovered(true)}
         onMouseLeave={() => setIsHovered(false)}
       >
-        <div
-          dangerouslySetInnerHTML={{ __html: selectionColorStyles }}
-        />
         {/* Hover tooltip */}
         {isHovered && !isEditing && (
           <div
             style={{
               position: "absolute",
-              top: -18,
+              top: -20,
               left: 0,
               zIndex: 10001,
               pointerEvents: "none",
@@ -569,13 +560,12 @@ function TextContent({ node, isEditing, isSelected = false, onStartEdit, onCommi
       onMouseEnter={() => setIsHovered(true)}
       onMouseLeave={() => setIsHovered(false)}
     >
-      <div dangerouslySetInnerHTML={{ __html: selectionColorStyles }} />
       {/* Hover tooltip */}
       {isHovered && !isEditing && (
         <div
           style={{
             position: "absolute",
-            top: -18,
+            top: -20,
             left: 0,
             zIndex: 10001,
             pointerEvents: "none",
@@ -624,6 +614,102 @@ function TextContent({ node, isEditing, isSelected = false, onStartEdit, onCommi
         </span>
       )}
     </div>
+  );
+}
+
+// ── Inline Button Label Editing ───────────────────────────────────
+
+function EditableButtonLabel({
+  node,
+  isEditing,
+  onCommitEdit,
+}: {
+  node: DesignNode;
+  isEditing: boolean;
+  onCommitEdit: (newLabel: string) => void;
+}): React.ReactElement {
+  const spanRef = React.useRef<HTMLSpanElement>(null);
+  const originalTextRef = React.useRef<string>("");
+  const committedRef = React.useRef(false);
+  const onCommitEditRef = React.useRef(onCommitEdit);
+  onCommitEditRef.current = onCommitEdit;
+
+  React.useEffect(() => {
+    if (!isEditing || !spanRef.current) return;
+    const el = spanRef.current;
+    committedRef.current = false;
+    originalTextRef.current = el.textContent || "";
+    el.contentEditable = "true";
+    el.setAttribute("data-v6-text-editing", "true");
+    el.style.caretColor = CANVAS_SEL_CARET;
+    el.style.outline = "none";
+    el.focus();
+
+    const range = document.createRange();
+    const sel = window.getSelection();
+    range.selectNodeContents(el);
+    range.collapse(false);
+    sel?.removeAllRanges();
+    sel?.addRange(range);
+
+    const commit = (textOverride?: string) => {
+      if (committedRef.current) return;
+      committedRef.current = true;
+      const newText = textOverride !== undefined ? textOverride : (el.textContent || "");
+      el.contentEditable = "false";
+      el.removeAttribute("data-v6-text-editing");
+      onCommitEditRef.current(newText);
+    };
+
+    const handleBlur = () => commit();
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) return;
+      if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        e.stopPropagation();
+        commit();
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        el.textContent = originalTextRef.current;
+        commit(originalTextRef.current);
+      } else if (e.key === "a" && (e.metaKey || e.ctrlKey)) {
+        e.preventDefault();
+        e.stopPropagation();
+        const r = document.createRange();
+        r.selectNodeContents(el);
+        const s = window.getSelection();
+        s?.removeAllRanges();
+        s?.addRange(r);
+      } else if (e.key === " ") {
+        e.stopPropagation();
+      }
+    };
+
+    el.addEventListener("keydown", handleKeyDown);
+    el.addEventListener("blur", handleBlur);
+    return () => {
+      el.removeEventListener("keydown", handleKeyDown);
+      el.removeEventListener("blur", handleBlur);
+      el.contentEditable = "false";
+      el.removeAttribute("data-v6-text-editing");
+    };
+  }, [isEditing]);
+
+  if (!isEditing) {
+    return <>{buttonLabel(node) || "Button"}</>;
+  }
+
+  return (
+    <span
+      ref={spanRef}
+      data-text-edit-target="true"
+      style={{ minWidth: "0.6ch", outline: "none", display: "inline-block" }}
+      onClick={(e) => e.stopPropagation()}
+      suppressContentEditableWarning
+    >
+      {buttonLabel(node) || "Button"}
+    </span>
   );
 }
 
@@ -682,8 +768,9 @@ function EmptyFrameLabel({ style }: { style: DesignNodeStyle }) {
 
 // ── Main Render Function ───────────────────────────────────────────
 
-function RenderDesignNode({ node, selectedNodeId, selectedNodeIds, editingNodeId, interactive, onSelect, onToggleSelect, onStartEdit, onCommitEdit, onDiscardTextEdit, onContextMenu, rootNodeId, onInsertSection, onOpenGallery, liveHits }: {
+function RenderDesignNode({ node, breakpoint = "desktop", selectedNodeId, selectedNodeIds, editingNodeId, interactive, onSelect, onToggleSelect, onStartEdit, onCommitEdit, onDiscardTextEdit, onContextMenu, rootNodeId, onInsertSection, onOpenGallery, liveHits }: {
   node: DesignNode;
+  breakpoint?: Breakpoint;
   selectedNodeId: string | null;
   /** All selected node IDs for multi-select outline rendering. */
   selectedNodeIds: string[];
@@ -705,6 +792,7 @@ function RenderDesignNode({ node, selectedNodeId, selectedNodeIds, editingNodeId
   liveHits?: Set<string>;
 }): React.ReactElement | null {
   const [isHovered, setIsHovered] = React.useState(false);
+  if (node.hidden?.[breakpoint]) return null;
   const cssStyle = designStyleToCSS(node.style);
   const selLevel = interactive ? getSelectionLevel(node.id, selectedNodeId, selectedNodeIds) : "none";
   const isSelected = selLevel !== "none";
@@ -722,11 +810,14 @@ function RenderDesignNode({ node, selectedNodeId, selectedNodeIds, editingNodeId
 
   const renderChildren = (hasCover: boolean) =>
     node.children?.map((child) => {
+      if (child.hidden?.[breakpoint]) return null;
+      if (child.type === "image" && !safeImageSrc(child.content?.src)) return null;
       const wrapper = childWrapperStyle(node, child, hasCover);
       return (
         <div key={child.id} style={wrapper}>
           <RenderDesignNode
             node={child}
+            breakpoint={breakpoint}
             selectedNodeId={selectedNodeId}
             selectedNodeIds={selectedNodeIds}
             editingNodeId={editingNodeId}
@@ -746,7 +837,8 @@ function RenderDesignNode({ node, selectedNodeId, selectedNodeIds, editingNodeId
 
   switch (node.type) {
     case "frame": {
-      const hasCover = Boolean(node.style.coverImage);
+      const coverSrc = safeImageSrc(node.style.coverImage);
+      const hasCover = Boolean(coverSrc);
       const needsScrim = hasCover && (
         node.style.scrimEnabled !== undefined
           ? node.style.scrimEnabled
@@ -774,7 +866,6 @@ function RenderDesignNode({ node, selectedNodeId, selectedNodeIds, editingNodeId
             const children = node.children ?? [];
             const elements: React.ReactNode[] = [];
             children.forEach((child, index) => {
-              const wrapper = childWrapperStyle(node, child, hasCover);
               elements.push(
                 <V6InsertionBar
                   key={`insert-${index}`}
@@ -782,10 +873,14 @@ function RenderDesignNode({ node, selectedNodeId, selectedNodeIds, editingNodeId
                   onOpenGallery={onOpenGallery}
                 />
               );
+              if (child.hidden?.[breakpoint]) return;
+              if (child.type === "image" && !safeImageSrc(child.content?.src)) return;
+              const wrapper = childWrapperStyle(node, child, hasCover);
               elements.push(
                 <div key={child.id} style={wrapper}>
                   <RenderDesignNode
                     node={child}
+                    breakpoint={breakpoint}
                     selectedNodeId={selectedNodeId}
                     selectedNodeIds={selectedNodeIds}
                     editingNodeId={editingNodeId}
@@ -828,8 +923,8 @@ function RenderDesignNode({ node, selectedNodeId, selectedNodeIds, editingNodeId
           {...hoverHandlers}
         >
           {showBreakoutBadge && <BreakoutBadge />}
-          {hasCover && <CoverImage src={node.style.coverImage!} size={node.style.coverSize} position={node.style.coverPosition} />}
-          {needsScrim && <CoverScrim />}
+          {hasCover && <CoverImage src={coverSrc} size={node.style.coverSize} position={node.style.coverPosition} />}
+          {needsScrim && <CoverScrim background={resolveCoverScrimBackground(node.style)} />}
           {renderedChildren}
           {(!node.children || node.children.length === 0) && (
             <EmptyFrameLabel style={node.style} />
@@ -881,7 +976,7 @@ function RenderDesignNode({ node, selectedNodeId, selectedNodeIds, editingNodeId
     }
 
     case "image": {
-      const src = node.content?.src;
+      const src = safeImageSrc(node.content?.src);
       if (!src) return null;
 
       const wrapperStyle: React.CSSProperties = {
@@ -934,7 +1029,7 @@ function RenderDesignNode({ node, selectedNodeId, selectedNodeIds, editingNodeId
         ...cssStyle,
         cursor: interactive ? "default" : "pointer",
         boxSizing: "border-box",
-        ...selectionOutlineStyle(selLevel, isLiveHit),
+        ...(isEditing ? {} : selectionOutlineStyle(selLevel, isLiveHit)),
       };
 
       if (showBreakoutBadge && btnStyle.position !== "absolute") {
@@ -949,14 +1044,28 @@ function RenderDesignNode({ node, selectedNodeId, selectedNodeIds, editingNodeId
           style={btnStyle}
           onClick={interactive ? (e) => {
             e.preventDefault(); e.stopPropagation();
+            if (isEditing) return;
             if (e.shiftKey && onToggleSelect) { onToggleSelect(node.id); return; }
             onSelect(node.id);
+          } : undefined}
+          onDoubleClick={interactive ? (e) => {
+            e.preventDefault(); e.stopPropagation();
+            if (isEditing) return;
+            onStartEdit(node.id);
           } : undefined}
           onContextMenu={interactive && onContextMenu ? (e) => { e.preventDefault(); e.stopPropagation(); onContextMenu(node, e); } : undefined}
           {...hoverHandlers}
         >
           {showBreakoutBadge && <BreakoutBadge />}
-          {buttonLabel(node) || "Button"}
+          {interactive ? (
+            <EditableButtonLabel
+              node={node}
+              isEditing={isEditing}
+              onCommitEdit={(newLabel) => onCommitEdit(node.id, newLabel)}
+            />
+          ) : (
+            buttonLabel(node) || "Button"
+          )}
         </button>
       );
     }
@@ -1338,6 +1447,7 @@ function ResizeOverlay({
 
 export function ComposeDocumentViewV6({
   tree,
+  breakpoint = "desktop",
   components = [],
   selectedNodeId = null,
   selectedNodeIds = [],
@@ -1360,6 +1470,12 @@ export function ComposeDocumentViewV6({
   const [editingNodeId, setEditingNodeId] = React.useState<string | null>(null);
   const historyPushedRef = React.useRef(false);
   const containerRef = React.useRef<HTMLDivElement>(null);
+
+  const componentsEpoch = computeComponentsResolveEpoch(components);
+  const resolvedTree = React.useMemo(
+    () => resolveTree(tree, components),
+    masterEditDirty ? [tree, components] : [tree, componentsEpoch]
+  );
 
   // ── Resize state lifted from DesignNodeResizeHandles ──────────────
   const [isResizing, setIsResizing] = React.useState(false);
@@ -1422,7 +1538,7 @@ export function ComposeDocumentViewV6({
     for (let i = 0; i < 4; i++) {
       const line = document.createElement("div");
       line.style.cssText = `
-        position: absolute; background: rgba(255, 105, 180, 0.7);
+        position: absolute; background: rgba(75, 87, 219, 0.75);
         pointer-events: none; z-index: 10000; display: none;
       `;
       containerRef.current.appendChild(line);
@@ -1435,7 +1551,7 @@ export function ComposeDocumentViewV6({
       `;
       pill.innerHTML = `<span style="
         font-size: 9px; font-family: 'IBM Plex Mono', monospace;
-        color: white; background: #FF69B4;
+        color: white; background: #4B57DB;
         padding: 0 4px; border-radius: 2px; white-space: nowrap;
       ">0</span>`;
       containerRef.current.appendChild(pill);
@@ -1537,7 +1653,7 @@ export function ComposeDocumentViewV6({
       if (hoverLabelRef.current && containerRef.current) {
         const containerRect = containerRef.current.getBoundingClientRect();
         const nodeRect = target.getBoundingClientRect();
-        const hoveredDesign = nodeId ? findDesignNodeById(tree, nodeId) : null;
+        const hoveredDesign = nodeId ? findDesignNodeById(resolvedTree, nodeId) : null;
         const displayType = hoveredDesign
           ? formatDesignNodeLabel(hoveredDesign)
           : (() => {
@@ -1554,7 +1670,7 @@ export function ComposeDocumentViewV6({
       // ── Measurement guides: show spacing to nearest siblings ────────
       const hoveredNodeId = target.getAttribute("data-node-id");
       if (hoveredNodeId && hoveredNodeId !== selectedNodeId && !selectedNodeIds.includes(hoveredNodeId) && measureGuidesRef.current) {
-        const parent = findDesignNodeParent(tree, hoveredNodeId);
+        const parent = findDesignNodeParent(resolvedTree, hoveredNodeId);
         if (parent && containerRef.current) {
           const cr = containerRef.current.getBoundingClientRect();
           const hr = target.getBoundingClientRect();
@@ -1638,7 +1754,7 @@ export function ComposeDocumentViewV6({
               const y1 = dir === "top" ? info.sRect.bottom : H.bottom;
               const y2 = dir === "top" ? H.top : info.sRect.top;
               line.style.cssText = `
-                position: absolute; background: rgba(255, 105, 180, 0.7);
+                position: absolute; background: rgba(75, 87, 219, 0.75);
                 pointer-events: none; z-index: 10000; display: block;
                 left: ${x}px; top: ${y1}px; width: 1px; height: ${y2 - y1}px;
               `;
@@ -1653,7 +1769,7 @@ export function ComposeDocumentViewV6({
               const x1 = dir === "left" ? info.sRect.right : H.right;
               const x2 = dir === "left" ? H.left : info.sRect.left;
               line.style.cssText = `
-                position: absolute; background: rgba(255, 105, 180, 0.7);
+                position: absolute; background: rgba(75, 87, 219, 0.75);
                 pointer-events: none; z-index: 10000; display: block;
                 left: ${x1}px; top: ${y}px; width: ${x2 - x1}px; height: 1px;
               `;
@@ -1680,7 +1796,7 @@ export function ComposeDocumentViewV6({
         hideMeasureGuides();
       }
     },
-    [interactive, selectedNodeId, selectedNodeIds, clearHoverOutline, zoom, tree]
+    [interactive, selectedNodeId, selectedNodeIds, clearHoverOutline, zoom, resolvedTree]
   );
 
   const handleHoverLeave = React.useCallback(() => {
@@ -1733,12 +1849,6 @@ export function ComposeDocumentViewV6({
   React.useEffect(() => {
     setDragState({ isDragging, draggedNodeId: draggedNodeId ?? null });
   }, [isDragging, draggedNodeId]);
-
-  const componentsEpoch = computeComponentsResolveEpoch(components);
-  const resolvedTree = React.useMemo(
-    () => resolveTree(tree, components),
-    masterEditDirty ? [tree, components] : [tree, componentsEpoch]
-  );
 
   // ── Rubber-band (marquee) selection ───────────────────────────────
   const rubberBandHandleSetNodes = React.useCallback(
@@ -1984,13 +2094,13 @@ export function ComposeDocumentViewV6({
   // ── Selection label (React-rendered, only changes on selection) ──────
   const selectedNodeInfo = React.useMemo(() => {
     if (!selectedNodeId || editingNodeId) return null;
-    const node = findDesignNodeById(tree, selectedNodeId);
+    const node = findDesignNodeById(resolvedTree, selectedNodeId);
     if (!node) return null;
     return {
       text: formatDesignNodeLabel(node),
       nodeId: selectedNodeId,
     };
-  }, [selectedNodeId, editingNodeId, tree]);
+  }, [selectedNodeId, editingNodeId, resolvedTree]);
 
   const [selLabelPos, setSelLabelPos] = React.useState<{ top: number; left: number } | null>(null);
 
@@ -2006,15 +2116,15 @@ export function ComposeDocumentViewV6({
       top: (nr.top - cr.top) / zoom - 18,
       left: (nr.left - cr.left) / zoom,
     });
-  }, [selectedNodeInfo, zoom, tree]);
+  }, [selectedNodeInfo, zoom, resolvedTree]);
 
   // ── Parent boundary on drill-in (React-rendered) ────────────────────
   const parentBoundaryId = React.useMemo(() => {
     if (!selectedNodeId) return null;
-    const parent = findDesignNodeParent(tree, selectedNodeId);
-    if (!parent || parent.id === tree.id) return null;
+    const parent = findDesignNodeParent(resolvedTree, selectedNodeId);
+    if (!parent || parent.id === resolvedTree.id) return null;
     return parent.id;
-  }, [selectedNodeId, tree]);
+  }, [selectedNodeId, resolvedTree]);
 
   const [parentBounds, setParentBounds] = React.useState<{
     top: number; left: number; width: number; height: number;
@@ -2038,14 +2148,14 @@ export function ComposeDocumentViewV6({
       width: er.width / zoom,
       height: er.height / zoom,
     });
-  }, [parentBoundaryId, zoom, tree, editingNodeId]);
+  }, [parentBoundaryId, zoom, resolvedTree, editingNodeId]);
 
   // Determine if selected node is absolute (for move cursor)
   const selectedNodeIsAbsolute = React.useMemo(() => {
     if (!selectedNodeId || !interactive) return false;
-    const node = findDesignNodeById(tree, selectedNodeId);
+    const node = findDesignNodeById(resolvedTree, selectedNodeId);
     return node?.style.position === "absolute";
-  }, [selectedNodeId, interactive, tree]);
+  }, [selectedNodeId, interactive, resolvedTree]);
 
   // Clear editing state when selection changes
   React.useEffect(() => {
@@ -2123,9 +2233,11 @@ export function ComposeDocumentViewV6({
     (nodeId: string, newText: string) => {
       setEditingNodeId(null);
       historyPushedRef.current = false;
-      onUpdateContent?.(nodeId, "text", newText);
+      const editedNode = findDesignNodeById(resolvedTree, nodeId);
+      const field = editedNode?.type === "button" ? "label" : "text";
+      onUpdateContent?.(nodeId, field, newText);
     },
-    [onUpdateContent]
+    [onUpdateContent, resolvedTree]
   );
 
   const handleDiscardTextEditInner = React.useCallback(
@@ -2139,11 +2251,11 @@ export function ComposeDocumentViewV6({
 
   React.useEffect(() => {
     if (!editingNodeId) return;
-    if (!findDesignNodeById(tree, editingNodeId)) {
+    if (!findDesignNodeById(resolvedTree, editingNodeId)) {
       setEditingNodeId(null);
       historyPushedRef.current = false;
     }
-  }, [tree, editingNodeId]);
+  }, [resolvedTree, editingNodeId]);
 
   // Listen for keyboard-initiated Enter-to-edit and route through the
   // normal V6 edit path so history/edit state stays coherent.
@@ -2243,7 +2355,12 @@ export function ComposeDocumentViewV6({
       <div
         ref={containerRef}
         tabIndex={-1}
-        style={{ width: "100%", overflow: "hidden", outline: "none", position: "relative" }}
+        style={{
+          width: "100%",
+          overflow: interactive && tree.style.overflow !== "hidden" ? "visible" : "hidden",
+          outline: "none",
+          position: "relative",
+        }}
         onMouseMove={interactive ? handleHoverMove : undefined}
         onMouseLeave={interactive ? handleHoverLeave : undefined}
         onDoubleClick={interactive ? handleDoubleClick : undefined}
@@ -2310,6 +2427,7 @@ export function ComposeDocumentViewV6({
       >
         <RenderDesignNode
           node={resolvedTree}
+          breakpoint={breakpoint}
           selectedNodeId={selectedNodeId}
           selectedNodeIds={selectedNodeIds}
           editingNodeId={editingNodeId}
@@ -2346,7 +2464,8 @@ export function ComposeDocumentViewV6({
               pointerEvents: "none",
               zIndex: 9999,
             }}
-          />
+          >
+          </div>
         )}
         {interactive && canvasTool === "frame" && frameDraw.drawRect && (
           <div
@@ -2383,7 +2502,7 @@ export function ComposeDocumentViewV6({
         <ResizeOverlay
           selectedNodeId={selectedNodeId}
           editingNodeId={editingNodeId}
-          tree={tree}
+          tree={resolvedTree}
           containerRef={containerRef}
           zoom={zoom}
           onUpdateNodeStyle={onUpdateNodeStyle}

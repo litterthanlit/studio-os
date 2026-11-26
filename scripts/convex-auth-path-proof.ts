@@ -5,7 +5,7 @@
  * Run: npm run proof:convex-auth-path
  */
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isConvexConfigured, getPublicConvexUrl } from "../lib/convex/is-configured";
@@ -159,11 +159,12 @@ function testMergeProjects() {
 }
 
 function testOnboardingAwaitsConvex() {
-  const onboarding = read("app/onboarding/onboarding-client.tsx");
-  assert.match(onboarding, /await upsertProject/);
-  assert.match(onboarding, /setProjectConvexId/);
-  assert.match(onboarding, /storeCurrent/);
-  assert.doesNotMatch(onboarding, /useConvexAuth/);
+  const onboardingPage = read("app/onboarding/page.tsx");
+  assert.match(
+    onboardingPage,
+    /redirect\(["']\/auth\/login\?next=%2Fcanvas%3Fproject%3Dstarter-canvas["']\)/,
+  );
+  assert.equal(existsSync(join(root, "app/onboarding/onboarding-client.tsx")), false);
 }
 
 function main() {

@@ -41,12 +41,64 @@ export function defaultDesignTokens(): DesignSystemTokens {
   };
 }
 
+function sameColor(actual: string | undefined, expected: string): boolean {
+  return typeof actual === "string" && actual.trim().toUpperCase() === expected.toUpperCase();
+}
+
+function sameJsonValue(actual: unknown, expected: unknown): boolean {
+  if (actual === expected) return true;
+  if (actual === null || expected === null || typeof actual !== typeof expected) return false;
+  if (typeof actual === "string" && typeof expected === "string") {
+    return actual.trim().toLowerCase() === expected.trim().toLowerCase();
+  }
+  if (Array.isArray(actual) || Array.isArray(expected)) {
+    if (!Array.isArray(actual) || !Array.isArray(expected) || actual.length !== expected.length) {
+      return false;
+    }
+    return actual.every((item, i) => sameJsonValue(item, expected[i]));
+  }
+  if (typeof actual === "object" && typeof expected === "object") {
+    const aRec = actual as Record<string, unknown>;
+    const bRec = expected as Record<string, unknown>;
+    const aKeys = Object.keys(aRec).filter((k) => aRec[k] !== undefined);
+    const bKeys = Object.keys(bRec).filter((k) => bRec[k] !== undefined);
+    if (aKeys.length !== bKeys.length) return false;
+    return aKeys.every((k) => sameJsonValue(aRec[k], bRec[k]));
+  }
+  return false;
+}
+
 /**
- * True for the editor's own default tokens (Studio OS chrome: #4B57DB on #FAFAF8). Nobody chose
- * them for the design, so prompt-only generation must not present them as its palette.
+ * True only for the editor's unmodified default tokens (Studio OS chrome defaults).
+ * Comparing all colors plus typography/spacing/radii/shadows/animation ensures a designer
+ * who keeps #4B57DB/#FAFAF8 while customizing primary, fontFamily, spacing, or radii
+ * never has their custom token set discarded.
  */
-export function isDefaultDesignTokens(tokens: Pick<DesignSystemTokens, "colors"> | null | undefined): boolean {
+export function isDefaultDesignTokens(
+  tokens: (Pick<DesignSystemTokens, "colors"> & Partial<Omit<DesignSystemTokens, "colors">>) | null | undefined,
+): boolean {
   if (!tokens?.colors) return true;
-  const defaults = defaultDesignTokens().colors;
-  return tokens.colors.accent?.toUpperCase() === defaults.accent.toUpperCase() && tokens.colors.background?.toUpperCase() === defaults.background.toUpperCase();
+  const defaults = defaultDesignTokens();
+  const colorKeys = Object.keys(defaults.colors) as Array<keyof DesignSystemTokens["colors"]>;
+  for (const key of colorKeys) {
+    if (!sameColor(tokens.colors[key], defaults.colors[key])) {
+      return false;
+    }
+  }
+  if (tokens.typography !== undefined && !sameJsonValue(tokens.typography, defaults.typography)) {
+    return false;
+  }
+  if (tokens.spacing !== undefined && !sameJsonValue(tokens.spacing, defaults.spacing)) {
+    return false;
+  }
+  if (tokens.radii !== undefined && !sameJsonValue(tokens.radii, defaults.radii)) {
+    return false;
+  }
+  if (tokens.shadows !== undefined && !sameJsonValue(tokens.shadows, defaults.shadows)) {
+    return false;
+  }
+  if (tokens.animation !== undefined && !sameJsonValue(tokens.animation, defaults.animation)) {
+    return false;
+  }
+  return true;
 }

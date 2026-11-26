@@ -3,7 +3,7 @@
 // Structural validation, ID deduplication, grid constraint enforcement.
 
 import type { DesignInputState, DesignInputType, DesignNode, DesignNodeStyle, EffectEntry } from "./design-node";
-import { normalizeIconName } from "./icon-registry";
+import { normalizeIconName, resolveIconName } from "./icon-registry";
 import { parseSafeSvgMarkup, sanitizeSvgElements, sanitizeSvgViewBox } from "./safe-svg";
 
 const VALID_TYPES: Set<string> = new Set([
@@ -22,39 +22,158 @@ const VALID_INPUT_STATES = new Set<DesignInputState>(["default", "focus", "error
 
 const VALID_BREAKPOINTS = new Set<string>(["desktop", "mobile"]);
 
+const UNSAFE_CSS_VALUE = /(?:;|url\(|expression\(|javascript:|\{|\})/i;
+
+/**
+ * Split a CSS grid track list on top-level whitespace while respecting balanced parentheses
+ * (e.g. `"240px minmax(0, 1fr)"` → `["240px", "minmax(0, 1fr)"]`).
+ * Returns `null` if parentheses are unbalanced.
+ */
+export function splitGridTracks(template: string): string[] | null {
+  const tracks: string[] = [];
+  let depth = 0;
+  let current = "";
+  for (let i = 0; i < template.length; i++) {
+    const ch = template[i]!;
+    if (ch === "(") {
+      depth++;
+      current += ch;
+    } else if (ch === ")") {
+      depth--;
+      if (depth < 0) return null;
+      current += ch;
+    } else if (depth === 0 && /\s/.test(ch)) {
+      if (current.length > 0) {
+        tracks.push(current);
+        current = "";
+      }
+    } else {
+      current += ch;
+    }
+  }
+  if (depth !== 0) return null;
+  if (current.length > 0) tracks.push(current);
+  return tracks;
+}
+
+const VALID_SIMPLE_TRACK = /^(?:\d+(?:\.\d+)?(?:fr|px|%|rem|em|vw|vh)|0|auto|min-content|max-content|fit-content\(\s*\d+(?:\.\d+)?(?:px|%|rem|em|vw|vh)\s*\))$/;
+
+function isValidSingleGridTrack(track: string): boolean {
+  const t = track.trim();
+  if (!t || UNSAFE_CSS_VALUE.test(t)) return false;
+  if (VALID_SIMPLE_TRACK.test(t)) return true;
+
+  const minmaxMatch = t.match(/^minmax\((.+)\)$/);
+  if (minmaxMatch) {
+    const body = minmaxMatch[1]!;
+    let depth = 0;
+    let commaIndex = -1;
+    for (let i = 0; i < body.length; i++) {
+      const ch = body[i]!;
+      if (ch === "(") depth++;
+      else if (ch === ")") {
+        depth--;
+        if (depth < 0) return false;
+      } else if (ch === "," && depth === 0) {
+        if (commaIndex !== -1) return false;
+        commaIndex = i;
+      }
+    }
+    if (depth !== 0 || commaIndex === -1) return false;
+    const minPart = body.slice(0, commaIndex).trim();
+    const maxPart = body.slice(commaIndex + 1).trim();
+    return VALID_SIMPLE_TRACK.test(minPart) && VALID_SIMPLE_TRACK.test(maxPart);
+  }
+
+  return false;
+}
+
 /**
  * Expanded grid validation — accepts valid CSS grid notation.
  * Allows: fr, px, %, auto, repeat(), minmax(), auto-fit, auto-fill.
- * Rejects: nonsense strings, script injection, > 12 columns.
+ * Rejects: nonsense strings, script/CSS injection, > 12 columns.
  */
-function isValidGrid(template: string): boolean {
+export function isValidGrid(template: string): boolean {
   const t = template.trim();
-  if (t.length === 0 || t.length > 200) return false;
+  if (t.length === 0 || t.length > 200 || UNSAFE_CSS_VALUE.test(t)) return false;
 
-  // Accept repeat() patterns (including auto-fill/auto-fit with minmax)
-  const repeatPattern = /^repeat\(\s*(?:auto-fill|auto-fit|\d+)\s*,\s*.+\)$/;
-  if (repeatPattern.test(t)) {
-    const countMatch = t.match(/^repeat\(\s*(\d+)/);
-    if (countMatch && parseInt(countMatch[1], 10) > 12) return false;
-    return true;
+  const parts = splitGridTracks(t);
+  if (!parts || parts.length === 0 || parts.length > 12) return false;
+
+  let totalColumns = 0;
+  for (const part of parts) {
+    const repeatMatch = part.match(/^repeat\(\s*(auto-fill|auto-fit|\d+)\s*,\s*(.+)\)$/);
+    if (repeatMatch) {
+      const countToken = repeatMatch[1]!;
+      const innerStr = repeatMatch[2]!.trim();
+      const innerTracks = splitGridTracks(innerStr);
+      if (!innerTracks || innerTracks.length === 0) return false;
+      if (!innerTracks.every(isValidSingleGridTrack)) return false;
+      if (countToken === "auto-fill" || countToken === "auto-fit") {
+        totalColumns += innerTracks.length;
+      } else {
+        const count = parseInt(countToken, 10);
+        if (!Number.isFinite(count) || count < 1 || count > 12) return false;
+        totalColumns += count * innerTracks.length;
+      }
+    } else if (isValidSingleGridTrack(part)) {
+      totalColumns += 1;
+    } else {
+      return false;
+    }
   }
 
-  // Accept space-separated track values
-  const parts = t.split(/\s+/);
-  if (parts.length > 12) return false;
-
-  const validTrack = /^(?:\d+(?:\.\d+)?(?:fr|px|%|rem|em|vw|vh)|auto|min-content|max-content|minmax\([^)]+\))$/;
-  return parts.every((p) => validTrack.test(p));
+  return totalColumns >= 1 && totalColumns <= 12;
 }
 
 /** Normalize shorthand grids: "1fr 1fr" → "repeat(2, 1fr)" */
 function normalizeGrid(template: string): string {
   const t = template.trim();
-  const parts = t.split(/\s+/);
-  if (parts.every((p) => p === "1fr") && parts.length >= 2 && parts.length <= 12) {
+  const parts = splitGridTracks(t);
+  if (parts && parts.every((p) => p === "1fr") && parts.length >= 2 && parts.length <= 12) {
     return `repeat(${parts.length}, 1fr)`;
   }
   return t;
+}
+
+function parseNonNegativePx(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!/^\d+(?:\.\d+)?(?:px)?$/i.test(trimmed)) return null;
+  const parsed = parseFloat(trimmed);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : null;
+}
+
+function parsePaddingShorthand(
+  raw: unknown,
+): { top: number; right: number; bottom: number; left: number } | null {
+  if (typeof raw === "number") {
+    if (!Number.isFinite(raw) || raw < 0) return null;
+    return { top: raw, right: raw, bottom: raw, left: raw };
+  }
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    const tokens = trimmed.split(/\s+/);
+    if (tokens.length < 1 || tokens.length > 4) return null;
+    const values: number[] = [];
+    for (const token of tokens) {
+      const num = parseNonNegativePx(token);
+      if (num === null) return null;
+      values.push(num);
+    }
+    if (values.length === 1) {
+      const v = values[0]!;
+      return { top: v, right: v, bottom: v, left: v };
+    }
+    if (values.length === 2) {
+      return { top: values[0]!, right: values[1]!, bottom: values[0]!, left: values[1]! };
+    }
+    if (values.length === 3) {
+      return { top: values[0]!, right: values[1]!, bottom: values[2]!, left: values[1]! };
+    }
+    return { top: values[0]!, right: values[1]!, bottom: values[2]!, left: values[3]! };
+  }
+  return null;
 }
 
 let idCounter = 0;
@@ -82,6 +201,12 @@ function sanitizeEffects(rawEffects: unknown): EffectEntry[] | undefined {
     const enabled = typeof effect.enabled === "boolean" ? effect.enabled : true;
 
     if (type === "dropShadow" || type === "innerShadow") {
+      const safeColor =
+        typeof effect.color === "string" &&
+        effect.color.trim().length > 0 &&
+        !UNSAFE_CSS_VALUE.test(effect.color)
+          ? effect.color.trim()
+          : "rgba(0,0,0,0.15)";
       return [{
         id,
         type,
@@ -90,7 +215,7 @@ function sanitizeEffects(rawEffects: unknown): EffectEntry[] | undefined {
         y: Number(effect.y ?? 0),
         blur: Math.max(0, Number(effect.blur ?? 0)),
         spread: Number(effect.spread ?? 0),
-        color: typeof effect.color === "string" ? effect.color : "rgba(0,0,0,0.15)",
+        color: safeColor,
       }];
     }
 
@@ -109,15 +234,67 @@ function sanitizeEffects(rawEffects: unknown): EffectEntry[] | undefined {
   return sanitized.length > 0 ? sanitized : undefined;
 }
 
+function normalizePaddingValue(
+  rawPadding: unknown,
+  nodeName?: string,
+): { top?: number; right?: number; bottom?: number; left?: number } | undefined {
+  if (typeof rawPadding === "number" || typeof rawPadding === "string") {
+    const parsed = parsePaddingShorthand(rawPadding);
+    if (parsed) return parsed;
+    if (nodeName) {
+      console.warn(`[VALIDATOR] Stripped padding: "${String(rawPadding)}" from node ${nodeName}`);
+    }
+    return undefined;
+  }
+  if (rawPadding && typeof rawPadding === "object" && !Array.isArray(rawPadding)) {
+    const rawPad = rawPadding as Record<string, unknown>;
+    const cleanPad: { top?: number; right?: number; bottom?: number; left?: number } = {};
+    for (const side of ["top", "right", "bottom", "left"] as const) {
+      const val = rawPad[side];
+      if (typeof val === "number") {
+        if (Number.isFinite(val)) {
+          cleanPad[side] = Math.max(0, val);
+        }
+      } else if (typeof val === "string") {
+        const num = parseNonNegativePx(val);
+        if (num !== null) {
+          cleanPad[side] = num;
+        }
+      }
+    }
+    return Object.keys(cleanPad).length > 0 ? cleanPad : undefined;
+  }
+  return undefined;
+}
+
 /**
  * Validates and normalizes a single style object in-place (mutates the copy).
  * Used for both base styles and responsive override styles.
  */
 function normalizeStyle(
   rawStyle: Record<string, unknown>,
-  nodeName: string
+  nodeName: string,
+  options?: { isOverride?: boolean }
 ): Record<string, unknown> {
   const style = { ...rawStyle };
+
+  // Alias CSS `gridTemplateColumns` → DesignNode `gridTemplate` when absent.
+  if (style.gridTemplate === undefined && typeof style.gridTemplateColumns === "string") {
+    style.gridTemplate = style.gridTemplateColumns;
+  }
+  if ("gridTemplateColumns" in style) {
+    delete style.gridTemplateColumns;
+  }
+
+  // Defensively normalize numeric / CSS string shorthand padding (1-4 values) and BoxSpacing objects.
+  if (style.padding !== undefined) {
+    const normalizedPadding = normalizePaddingValue(style.padding, nodeName);
+    if (normalizedPadding) {
+      style.padding = normalizedPadding;
+    } else {
+      delete style.padding;
+    }
+  }
 
   // Validate and normalize grid template. "" is an explicit clear (a breakpoint override that
   // removes the desktop template), not an invalid template.
@@ -166,23 +343,41 @@ function normalizeStyle(
     }
   }
 
-  // Validate gap — accept number or "rowGap colGap" string
+  // Validate gap / rowGap / columnGap — accept number, "Npx", or "rowGap colGap" string
   if (s.gap != null) {
     if (typeof s.gap === "string") {
       const parts = s.gap.trim().split(/\s+/);
       if (parts.length === 2) {
-        if (isNaN(Number(parts[0])) || isNaN(Number(parts[1]))) {
+        const rowVal = parseNonNegativePx(parts[0]!);
+        const colVal = parseNonNegativePx(parts[1]!);
+        if (rowVal !== null && colVal !== null) {
+          s.gap = `${rowVal} ${colVal}`;
+        } else {
           console.warn(`[VALIDATOR] Stripped gap: "${s.gap}" from node ${n.name || n.id}`);
           delete s.gap;
         }
-      } else {
-        const num = Number(s.gap);
-        if (!isNaN(num)) {
+      } else if (parts.length === 1) {
+        const num = parseNonNegativePx(parts[0]!);
+        if (num !== null) {
           s.gap = num;
         } else {
           console.warn(`[VALIDATOR] Stripped gap: "${s.gap}" from node ${n.name || n.id}`);
           delete s.gap;
         }
+      } else {
+        console.warn(`[VALIDATOR] Stripped gap: "${s.gap}" from node ${n.name || n.id}`);
+        delete s.gap;
+      }
+    }
+  }
+
+  for (const gapKey of ["rowGap", "columnGap"] as const) {
+    if (s[gapKey] != null && typeof s[gapKey] === "string") {
+      const parsed = parseNonNegativePx(s[gapKey] as string);
+      if (parsed !== null) {
+        s[gapKey] = parsed;
+      } else {
+        delete s[gapKey];
       }
     }
   }
@@ -208,12 +403,18 @@ function normalizeStyle(
 
   const effects = sanitizeEffects(style.effects);
   if (effects) style.effects = effects;
-  else delete style.effects;
+  else if (options?.isOverride && Array.isArray(rawStyle.effects) && rawStyle.effects.length === 0) {
+    style.effects = [];
+  } else {
+    delete style.effects;
+  }
 
   if (style.gradient) {
     const g = style.gradient as Record<string, unknown>;
     if (g.type !== "linear" && g.type !== "radial") {
       delete style.gradient;
+    } else if (options?.isOverride && Array.isArray(g.stops) && g.stops.length === 0) {
+      style.gradient = { type: g.type, stops: [] };
     } else if (!Array.isArray(g.stops) || (g.stops as unknown[]).length < 2) {
       delete style.gradient;
     } else {
@@ -235,27 +436,39 @@ function normalizeStyle(
     }
   }
 
-  if (style.transform) {
-    const t = style.transform as Record<string, unknown>;
+  if (style.transform && typeof style.transform === "object" && !Array.isArray(style.transform)) {
+    const t = { ...(style.transform as Record<string, unknown>) };
     if (t.rotate !== undefined && typeof t.rotate !== "number") {
       delete t.rotate;
     }
     if (typeof t.rotate === "number") {
       t.rotate = ((t.rotate % 360) + 360) % 360;
-      if (t.rotate === 0) delete t.rotate;
+      if (t.rotate === 0 && !options?.isOverride) delete t.rotate;
     }
-    if (t.scale) {
-      const sc = t.scale as Record<string, unknown>;
-      if (typeof sc.x !== "number" || typeof sc.y !== "number") {
+    if (typeof t.scale === "number" && Number.isFinite(t.scale)) {
+      const clamped = Math.max(0.01, Math.min(10, t.scale));
+      t.scale = { x: clamped, y: clamped };
+    } else if (t.scale && typeof t.scale === "object" && !Array.isArray(t.scale)) {
+      const sc = { ...(t.scale as Record<string, unknown>) };
+      if (typeof sc.x !== "number" || typeof sc.y !== "number" || !Number.isFinite(sc.x) || !Number.isFinite(sc.y)) {
         delete t.scale;
       } else {
-        sc.x = Math.max(0.01, Math.min(10, sc.x as number));
-        sc.y = Math.max(0.01, Math.min(10, sc.y as number));
+        sc.x = Math.max(0.01, Math.min(10, sc.x));
+        sc.y = Math.max(0.01, Math.min(10, sc.y));
+        t.scale = sc;
       }
+    } else {
+      delete t.scale;
     }
-    if (!t.rotate && !t.scale) {
+    if (t.rotate !== undefined || t.scale !== undefined) {
+      style.transform = t;
+    } else if (options?.isOverride) {
+      style.transform = {};
+    } else {
       delete style.transform;
     }
+  } else if ("transform" in style) {
+    delete style.transform;
   }
 
   if (style.transformOrigin) {
@@ -430,8 +643,10 @@ export function validateAndNormalizeDesignTree(
             delete overrides[bp];
             continue;
           }
-          // Normalize the override style with the same rules as the base
-          let normalized = normalizeStyle(overrideVal as Record<string, unknown>, n.name as string);
+          // Normalize the override style with the same rules as the base, preserving cleared sentinels
+          let normalized = normalizeStyle(overrideVal as Record<string, unknown>, n.name as string, {
+            isOverride: true,
+          });
           // Remove properties whose value is identical to the base style (keep overrides sparse)
           const baseStyle = n.style as Record<string, unknown>;
           for (const prop of Object.keys(normalized)) {
@@ -479,7 +694,15 @@ export function validateAndNormalizeDesignTree(
     if (n.type === "icon") {
       const rawContent = n.content && typeof n.content === "object" ? { ...(n.content as Record<string, unknown>) } : {};
       const rawName = typeof rawContent.iconName === "string" ? rawContent.iconName : typeof rawContent.icon === "string" ? rawContent.icon : undefined;
-      rawContent.iconName = normalizeIconName(rawName);
+      const trimmedName = rawName?.trim();
+      const resolvedIcon = resolveIconName(rawName);
+      if (trimmedName && resolvedIcon === null) {
+        warnings.push(
+          `Icon "${trimmedName}" at ${path} is not in Studio OS's curated Lucide set; normalized to "circle"`
+        );
+      }
+      delete rawContent.icon;
+      rawContent.iconName = resolvedIcon ?? normalizeIconName(rawName);
       if (typeof rawContent.strokeWidth === "number" && Number.isFinite(rawContent.strokeWidth)) {
         rawContent.strokeWidth = Math.min(4, Math.max(0.75, rawContent.strokeWidth));
       } else {
@@ -588,9 +811,18 @@ export function validateAndNormalizeDesignSectionTree(
 export function sanitizeUserStyle(style: Partial<DesignNodeStyle>): Partial<DesignNodeStyle> {
   const sanitized = { ...style };
   for (const [key, value] of Object.entries(sanitized)) {
+    if (key === "padding") continue;
     if (typeof value === "string" && /(?:url\(|expression\(|javascript:)/i.test(value)) {
       console.warn(`[VALIDATOR] Sanitized XSS attempt in ${key}`);
       delete (sanitized as Record<string, unknown>)[key];
+    }
+  }
+  if ("padding" in sanitized && sanitized.padding !== undefined) {
+    const normalizedPadding = normalizePaddingValue(sanitized.padding);
+    if (normalizedPadding) {
+      sanitized.padding = normalizedPadding;
+    } else {
+      delete sanitized.padding;
     }
   }
   return sanitized;

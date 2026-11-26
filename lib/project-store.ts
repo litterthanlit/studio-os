@@ -94,12 +94,17 @@ export const PROJECT_TASKS_UPDATED_EVENT = "project-tasks-updated";
 
 const PROJECTS_KEY = "studio-os:projects";
 const TASKS_KEY = "studio-os-tasks";
+const EDITOR_THEME_PREFERENCE_KEY = "studio-os:editor-theme-preference";
+const PROFILE_UPDATED_EVENT_NAME = "studio-os:profile-updated";
 const REFERENCES_PREFIX = "studio-os:references:";
 const PROJECT_STATE_PREFIX = "studio-os:project-state:";
 const LEGACY_COVER_PREFIX = "studio-os:cover:";
 const LEGACY_CANVAS_SYSTEM_PREFIX = "studio-os:canvas-system:";
 const COMPOSE_WORKSPACE_PREFIX = "studio-os:compose-workspace:";
 const CANVAS_SESSION_PREFIX = "studio-os:canvas-session:";
+const CANVAS_V3_PREFIX = "studio-os:canvas-v3:";
+const CANVAS_V3_SYNC_PREFIX = "studio-os:canvas-v3-sync:";
+const CANVAS_CONFLICT_BACKUP_PREFIX = "studio-os:canvas-conflict-backup:";
 
 function getStorage(): Storage | null {
   if (typeof window === "undefined") return null;
@@ -132,12 +137,16 @@ function legacyCoverKey(projectId: string) {
   return `${LEGACY_COVER_PREFIX}${projectId}`;
 }
 
+export const MAX_PROJECT_SLUG_LENGTH = 80;
+
 export function slugify(name: string): string {
   return name
     .toLowerCase()
     .trim()
     .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-|-$/g, "");
+    .replace(/^-|-$/g, "")
+    .slice(0, MAX_PROJECT_SLUG_LENGTH)
+    .replace(/-+$/g, "");
 }
 
 export function getProjects(): StoredProject[] {
@@ -150,12 +159,18 @@ export function getProjectById(projectId: string): StoredProject | null {
 }
 
 export function uniqueProjectSlug(name: string): string {
-  const base = slugify(name);
+  const base = slugify(name) || "project";
   const existing = new Set(getProjects().map((project) => project.id));
   if (!existing.has(base)) return base;
   let suffix = 2;
-  while (existing.has(`${base}-${suffix}`)) suffix += 1;
-  return `${base}-${suffix}`;
+  while (true) {
+    const tail = `-${suffix}`;
+    const trimmedBase =
+      base.slice(0, Math.max(1, MAX_PROJECT_SLUG_LENGTH - tail.length)).replace(/-+$/g, "") || "p";
+    const candidate = `${trimmedBase}${tail}`;
+    if (!existing.has(candidate)) return candidate;
+    suffix += 1;
+  }
 }
 
 export function saveProject(project: StoredProject) {
@@ -180,27 +195,94 @@ export function setProjectConvexId(projectId: string, convexProjectId: string) {
   saveProject({ ...project, convexProjectId });
 }
 
+export function clearProjectConvexId(projectId: string) {
+  const storage = getStorage();
+  if (!storage) return;
+  const projects = getProjects();
+  let changed = false;
+  const nextProjects = projects.map((project) => {
+    if (project.id !== projectId || !project.convexProjectId) return project;
+    changed = true;
+    const next = { ...project };
+    delete next.convexProjectId;
+    return next;
+  });
+  if (!changed) return;
+  storage.setItem(PROJECTS_KEY, JSON.stringify(nextProjects));
+  emit(PROJECTS_UPDATED_EVENT);
+}
+
 export function deleteProject(projectId: string) {
   const storage = getStorage();
   if (!storage) return;
 
-  const nextProjects = getProjects().filter((project) => project.id !== projectId);
+  const existingProjects = getProjects();
+  const matchedProjects = existingProjects.filter(
+    (project) => project.id === projectId || project.convexProjectId === projectId
+  );
+  const nextProjects = existingProjects.filter(
+    (project) => project.id !== projectId && project.convexProjectId !== projectId
+  );
   storage.setItem(PROJECTS_KEY, JSON.stringify(nextProjects));
 
-  storage.removeItem(referencesKey(projectId));
-  storage.removeItem(projectStateKey(projectId));
-  storage.removeItem(legacyCoverKey(projectId));
-  storage.removeItem(`${LEGACY_CANVAS_SYSTEM_PREFIX}${projectId}`);
-  storage.removeItem(`${COMPOSE_WORKSPACE_PREFIX}${projectId}`);
-  storage.removeItem(`${CANVAS_SESSION_PREFIX}${projectId}`);
+  const targetIds = new Set<string>([projectId]);
+  for (const matched of matchedProjects) {
+    if (matched.id) targetIds.add(matched.id);
+    if (matched.convexProjectId) targetIds.add(matched.convexProjectId);
+  }
 
-  const otherTasks = getAllTasks().filter((task) => task.projectId !== projectId);
+  for (const id of targetIds) {
+    storage.removeItem(referencesKey(id));
+    storage.removeItem(projectStateKey(id));
+    storage.removeItem(legacyCoverKey(id));
+    storage.removeItem(`${LEGACY_CANVAS_SYSTEM_PREFIX}${id}`);
+    storage.removeItem(`${COMPOSE_WORKSPACE_PREFIX}${id}`);
+    storage.removeItem(`${CANVAS_SESSION_PREFIX}${id}`);
+    storage.removeItem(`${CANVAS_V3_PREFIX}${id}`);
+    storage.removeItem(`${CANVAS_V3_SYNC_PREFIX}${id}`);
+    storage.removeItem(`${CANVAS_CONFLICT_BACKUP_PREFIX}${id}`);
+  }
+
+  const otherTasks = getAllTasks().filter((task) => !targetIds.has(task.projectId));
   storage.setItem(TASKS_KEY, JSON.stringify(otherTasks));
 
   emit(PROJECTS_UPDATED_EVENT);
   emit(PROJECT_REFERENCES_UPDATED_EVENT);
   emit(PROJECT_STATE_UPDATED_EVENT);
   emit(PROJECT_TASKS_UPDATED_EVENT);
+}
+
+export function clearUserSessionStorage() {
+  const storage = getStorage();
+  if (!storage) return;
+
+  const keysToRemove = new Set<string>();
+  for (let i = 0; i < storage.length; i += 1) {
+    const key = storage.key(i);
+    if (key && key.startsWith("studio-os") && key !== EDITOR_THEME_PREFERENCE_KEY) {
+      keysToRemove.add(key);
+    }
+  }
+  for (const key of Object.keys(storage)) {
+    if (key.startsWith("studio-os") && key !== EDITOR_THEME_PREFERENCE_KEY) {
+      keysToRemove.add(key);
+    }
+  }
+  for (const key of keysToRemove) {
+    storage.removeItem(key);
+  }
+
+  emit(PROJECTS_UPDATED_EVENT);
+  emit(PROJECT_REFERENCES_UPDATED_EVENT);
+  emit(PROJECT_STATE_UPDATED_EVENT);
+  emit(PROJECT_TASKS_UPDATED_EVENT);
+  if (typeof window !== "undefined") {
+    if (typeof CustomEvent === "function") {
+      window.dispatchEvent(new CustomEvent(PROFILE_UPDATED_EVENT_NAME, { detail: { name: "" } }));
+    } else {
+      window.dispatchEvent(new Event(PROFILE_UPDATED_EVENT_NAME));
+    }
+  }
 }
 
 function normalizeReference(

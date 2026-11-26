@@ -227,8 +227,7 @@ async function revokeProjectCredentialsBatch(
 
   const activeTokens = await ctx.db
     .query("agentTokens")
-    .withIndex("by_project", (q) => q.eq("projectId", projectId))
-    .filter((q) => q.eq(q.field("revokedAt"), undefined))
+    .withIndex("by_project_revoked", (q) => q.eq("projectId", projectId).eq("revokedAt", undefined))
     .take(PROJECT_CREDENTIAL_REVOKE_BATCH + 1);
   if (activeTokens.length > PROJECT_CREDENTIAL_REVOKE_BATCH) {
     hasMore = true;
@@ -240,8 +239,7 @@ async function revokeProjectCredentialsBatch(
 
   const activeGrants = await ctx.db
     .query("oauthGrants")
-    .withIndex("by_project", (q) => q.eq("projectId", projectId))
-    .filter((q) => q.eq(q.field("revokedAt"), undefined))
+    .withIndex("by_project_revoked", (q) => q.eq("projectId", projectId).eq("revokedAt", undefined))
     .take(PROJECT_CREDENTIAL_REVOKE_BATCH + 1);
   if (activeGrants.length > PROJECT_CREDENTIAL_REVOKE_BATCH) {
     hasMore = true;

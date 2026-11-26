@@ -56,7 +56,7 @@ export const publishExport = mutation({
 
     const time = now();
     const recentPublishes = await ctx.db
-      .query("publishedExports")
+      .query("publishedExportMeta")
       .withIndex("by_owner", (q) =>
         q.eq("ownerId", user._id).gte("createdAt", time - PUBLISH_RATE_WINDOW_MS)
       )
@@ -70,12 +70,18 @@ export const publishExport = mutation({
     for (let attempt = 0; attempt < 5; attempt++) {
       const candidate = generatePublicId();
       const conflict = await ctx.db
-        .query("publishedExports")
+        .query("publishedExportMeta")
         .withIndex("by_public_id", (q) => q.eq("publicId", candidate))
         .unique();
       if (!conflict) {
-        publicId = candidate;
-        break;
+        const legacyConflict = await ctx.db
+          .query("publishedExports")
+          .withIndex("by_public_id", (q) => q.eq("publicId", candidate))
+          .unique();
+        if (!legacyConflict) {
+          publicId = candidate;
+          break;
+        }
       }
     }
     if (!publicId) throw new Error("PUBLIC_ID_CONFLICT");
@@ -84,6 +90,13 @@ export const publishExport = mutation({
       ownerId: user._id,
       publicId,
       html: args.html,
+      isActive: true,
+      createdAt: time,
+      updatedAt: time,
+    });
+    await ctx.db.insert("publishedExportMeta", {
+      ownerId: user._id,
+      publicId,
       isActive: true,
       createdAt: time,
       updatedAt: time,
@@ -114,7 +127,15 @@ export const unpublishExport = mutation({
     const allowed = row.ownerId === user._id || (await isAdminUser(ctx, user));
     if (!allowed) throw new Error("FORBIDDEN");
 
-    await ctx.db.patch(row._id, { isActive: false, updatedAt: now() });
+    const time = now();
+    await ctx.db.patch(row._id, { isActive: false, updatedAt: time });
+    const metaRow = await ctx.db
+      .query("publishedExportMeta")
+      .withIndex("by_public_id", (q) => q.eq("publicId", args.publicId))
+      .unique();
+    if (metaRow) {
+      await ctx.db.patch(metaRow._id, { isActive: false, updatedAt: time });
+    }
     await writeAuditLog(ctx, {
       actorId: user._id,
       action: "publishedExports.unpublish",
@@ -126,24 +147,45 @@ export const unpublishExport = mutation({
   },
 });
 
+const DEFAULT_EXPORT_LIST_LIMIT = 20;
+const MAX_EXPORT_LIST_LIMIT = 50;
+
 export const listOwnerExports = query({
-  args: {},
-  handler: async (ctx) => {
+  args: {
+    limit: v.optional(v.number()),
+    beforeCreatedAt: v.optional(v.number()),
+  },
+  handler: async (ctx, args) => {
     const user = await getCurrentUser(ctx);
-    if (!user) return [];
+    if (!user) {
+      return { items: [], hasMore: false, nextCursor: null as number | null };
+    }
+    const limit = Math.max(
+      1,
+      Math.min(MAX_EXPORT_LIST_LIMIT, Math.floor(args.limit ?? DEFAULT_EXPORT_LIST_LIMIT))
+    );
     const rows = await ctx.db
-      .query("publishedExports")
-      .withIndex("by_owner", (q) => q.eq("ownerId", user._id))
+      .query("publishedExportMeta")
+      .withIndex("by_owner_active_created", (q) => {
+        const active = q.eq("ownerId", user._id).eq("isActive", true);
+        return args.beforeCreatedAt !== undefined
+          ? active.lt("createdAt", args.beforeCreatedAt)
+          : active;
+      })
       .order("desc")
-      .take(40);
-    return rows
-      .filter((row) => row.isActive)
-      .slice(0, 20)
-      .map((row) => ({
-        publicId: row.publicId,
-        createdAt: row.createdAt,
-        updatedAt: row.updatedAt,
-      }));
+      .take(limit + 1);
+    const hasMore = rows.length > limit;
+    const page = hasMore ? rows.slice(0, limit) : rows;
+    const items = page.map((row) => ({
+      publicId: row.publicId,
+      createdAt: row.createdAt,
+      updatedAt: row.updatedAt,
+    }));
+    return {
+      items,
+      hasMore,
+      nextCursor: hasMore && page.length > 0 ? page[page.length - 1]!.createdAt : null,
+    };
   },
 });
 

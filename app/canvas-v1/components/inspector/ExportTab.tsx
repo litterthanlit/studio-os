@@ -61,9 +61,32 @@ export function ExportTab({
   const [recentPublicIds, setRecentPublicIds] = React.useState<string[]>([]);
   const [unpublishedIds, setUnpublishedIds] = React.useState<Set<string>>(() => new Set());
   const [copiedPublicId, setCopiedPublicId] = React.useState<string | null>(null);
+  const [olderPublishedIds, setOlderPublishedIds] = React.useState<string[]>([]);
+  const [olderCursor, setOlderCursor] = React.useState<number | null>(null);
   const publishExport = useMutation(api.publicContent.publishExport);
   const unpublishExport = useMutation(api.publicContent.unpublishExport);
-  const remoteActiveExports = useQuery(api.publicContent.listOwnerExports);
+  const remoteActiveExports = useQuery(api.publicContent.listOwnerExports, {
+    limit: 20,
+  });
+  const olderExportsPage = useQuery(
+    api.publicContent.listOwnerExports,
+    olderCursor !== null ? { limit: 50, beforeCreatedAt: olderCursor } : "skip",
+  );
+
+  React.useEffect(() => {
+    if (!olderExportsPage || olderCursor === null) return;
+    setOlderPublishedIds((prev) => {
+      const seen = new Set(prev);
+      const next = [...prev];
+      for (const row of olderExportsPage.items) {
+        if (!seen.has(row.publicId)) {
+          seen.add(row.publicId);
+          next.push(row.publicId);
+        }
+      }
+      return next;
+    });
+  }, [olderCursor, olderExportsPage]);
 
   const lastArtboardIdRef = React.useRef<string | null>(artboard?.id ?? null);
   React.useEffect(() => {
@@ -87,14 +110,29 @@ export function ExportTab({
         ids.push(id);
       }
     }
-    for (const row of remoteActiveExports ?? []) {
+    for (const row of remoteActiveExports?.items ?? []) {
       if (!unpublishedIds.has(row.publicId) && !seen.has(row.publicId)) {
         seen.add(row.publicId);
         ids.push(row.publicId);
       }
     }
+    for (const id of olderPublishedIds) {
+      if (!unpublishedIds.has(id) && !seen.has(id)) {
+        seen.add(id);
+        ids.push(id);
+      }
+    }
     return ids;
-  }, [recentPublicIds, remoteActiveExports, unpublishedIds]);
+  }, [olderPublishedIds, recentPublicIds, remoteActiveExports, unpublishedIds]);
+
+  const hasMoreExports =
+    olderCursor !== null
+      ? Boolean(olderExportsPage?.hasMore)
+      : Boolean(remoteActiveExports?.hasMore);
+  const nextExportCursor =
+    olderCursor !== null
+      ? (olderExportsPage?.nextCursor ?? null)
+      : (remoteActiveExports?.nextCursor ?? null);
 
   const pairedDesktopArtboard = React.useMemo(() => {
     if (!artboard) {
@@ -575,6 +613,15 @@ export function ExportTab({
                     </div>
                   );
                 })}
+                {hasMoreExports && nextExportCursor !== null && (
+                  <button
+                    type="button"
+                    className="flex h-7 w-full cursor-pointer items-center justify-center rounded-[4px] border border-[var(--inspector-control-border)] bg-transparent px-2 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--inspector-control-bg)] hover:text-[var(--text-primary)]"
+                    onClick={() => setOlderCursor(nextExportCursor)}
+                  >
+                    Show older links
+                  </button>
+                )}
               </div>
             )}
           </div>

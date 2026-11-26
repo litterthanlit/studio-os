@@ -1237,6 +1237,53 @@ async function proof6CascadeBoundsAndSignedOutResilience() {
       });
     }
 
+    // Also seed 250 already-revoked tokens/grants on alice.projectId to prove compound by_project_revoked skips them
+    for (let i = 0; i < 250; i += 1) {
+      db.insertRaw("agentTokens", {
+        userId: alice.userId,
+        name: `Already revoked ${i}`,
+        tokenHash: `tok-revoked-${i}`,
+        prefix: "sos_live_r",
+        projectId: alice.projectId,
+        createdAt: db.now(),
+        revokedAt: db.now(),
+      });
+      db.insertRaw("oauthGrants", {
+        userId: alice.userId,
+        clientId: `cid-revoked-${i}`,
+        clientName: "Revoked Client",
+        projectId: alice.projectId,
+        accessTokenHash: `acc-revoked-${i}`,
+        accessExpiresAt: db.now() + 60_000,
+        refreshTokenHash: `ref-revoked-${i}`,
+        refreshExpiresAt: db.now() + 3600_000,
+        createdAt: db.now(),
+        revokedAt: db.now(),
+      });
+    }
+
+    const usedIndexes: string[] = [];
+    const origCtxFn = db.ctx.bind(db);
+    db.ctx = () => {
+      const c = origCtxFn();
+      const origQuery = c.db.query.bind(c.db);
+      c.db.query = (table: string) => {
+        const qb = origQuery(table);
+        if (table === "agentTokens" || table === "oauthGrants") {
+          const origWithIndex = qb.withIndex.bind(qb);
+          qb.withIndex = (indexName: string, fn?: unknown) => {
+            usedIndexes.push(`${table}.${indexName}`);
+            return origWithIndex(indexName, fn);
+          };
+          qb.filter = () => {
+            throw new Error(`Unexpected post-index .filter() on ${table}; must use compound by_project_revoked index`);
+          };
+        }
+        return qb;
+      };
+      return c;
+    };
+
     const firstDel = await db.run<{ deleted: boolean }>(projects.deleteProject, {
       projectId: alice.projectId,
     });
@@ -1245,7 +1292,10 @@ async function proof6CascadeBoundsAndSignedOutResilience() {
       projectId: alice.projectId,
     });
     assert.equal(retryDel.deleted, false, "retrying deleteProject is idempotent");
+    db.ctx = origCtxFn;
 
+    assert.ok(usedIndexes.includes("agentTokens.by_project_revoked"), "agentTokens revocation uses by_project_revoked");
+    assert.ok(usedIndexes.includes("oauthGrants.by_project_revoked"), "oauthGrants revocation uses by_project_revoked");
     assert.equal(typeof db.table("agentTokens").get(oldProjectToken)?.revokedAt, "number", "older project token beyond 200-row user window is revoked");
     assert.equal(typeof db.table("oauthGrants").get(oldProjectGrant)?.revokedAt, "number", "older project grant beyond 200-row user window is revoked");
     for (const tid of extraProjectTokens) {

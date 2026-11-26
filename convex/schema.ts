@@ -451,6 +451,19 @@ export default defineSchema({
     .index("by_owner", ["ownerId", "createdAt"])
     .index("by_active", ["isActive"]),
 
+  // Lightweight metadata index for publishedExports so listOwnerExports and hourly
+  // publish rate limiting never read up to 768 KiB HTML bodies into transaction memory.
+  publishedExportMeta: defineTable({
+    ownerId: v.id("users"),
+    publicId: v.string(),
+    isActive: v.boolean(),
+    createdAt: timestamp,
+    updatedAt: timestamp,
+  })
+    .index("by_public_id", ["publicId"])
+    .index("by_owner", ["ownerId", "createdAt"])
+    .index("by_owner_active_created", ["ownerId", "isActive", "createdAt"]),
+
   shareLinks: defineTable({
     ownerId: v.id("users"),
     projectId: v.optional(v.id("projects")),
@@ -555,7 +568,7 @@ export default defineSchema({
     expiresAt: v.optional(timestamp),
   })
     .index("by_user", ["userId"])
-    .index("by_project", ["projectId"])
+    .index("by_project_revoked", ["projectId", "revokedAt"])
     .index("by_hash", ["tokenHash"]),
 
   // OAuth sign-in for MCP clients (plan 033). Public clients only; tokens are stored as SHA-256 hashes.
@@ -604,7 +617,7 @@ export default defineSchema({
     .index("by_refresh_hash", ["refreshTokenHash"])
     .index("by_code", ["codeId"])
     .index("by_user", ["userId"])
-    .index("by_project", ["projectId"])
+    .index("by_project_revoked", ["projectId", "revokedAt"])
     .index("by_refresh_expires_at", ["refreshExpiresAt"]),
 
   // Every refresh token a grant has rotated away. Presenting one revokes the grant (OAuth 2.1 §4.3.1).

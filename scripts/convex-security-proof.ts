@@ -793,6 +793,11 @@ async function proof4PublishExportHardening() {
 
   // Aging one row past 1 hour frees a slot in the rolling window
   await db.ctx().db.patch(first.id, { createdAt: Date.now() - 3_600_001 });
+  const firstMeta = db
+    .rows("publishedExportMeta")
+    .find((row) => row.publicId === first.publicId);
+  assert.ok(firstMeta, "publishExport inserts matching publishedExportMeta row");
+  await db.ctx().db.patch(firstMeta._id, { createdAt: Date.now() - 3_600_001 });
   const afterWindow = await db.run(pub.publishExport, { html: "<p>After rolling window</p>" });
   assert.match(afterWindow.publicId, /^[0-9A-Za-z]{16}$/);
 
@@ -816,15 +821,69 @@ async function proof4PublishExportHardening() {
     .filter((row) => row.action === "publishedExports.unpublish");
   assert.equal(unpubAudits.length, 2);
 
-  // listOwnerExports returns [] when signed out, lists owner's active exports, and drops unpublished ones
+  // listOwnerExports reads ONLY publishedExportMeta (zero HTML payload reads), ignores unpublished rows, and paginates
   db.as(null);
-  assert.deepEqual(await db.run(pub.listOwnerExports, {}), [], "signed-out listOwnerExports returns empty array");
+  assert.deepEqual(
+    await db.run(pub.listOwnerExports, {}),
+    { items: [], hasMore: false, nextCursor: null },
+    "signed-out listOwnerExports returns empty page",
+  );
+
+  // Seed 45 newer unpublished metadata rows ahead of Alice's active links to verify they never crowd out active links
+  const baseTs = Date.now() + 10_000;
+  for (let i = 0; i < 45; i++) {
+    db.insertRaw("publishedExportMeta", {
+      ownerId: alice.userId,
+      publicId: `UnpubMeta${String(i).padStart(7, "0")}`,
+      isActive: false,
+      createdAt: baseTs + i,
+      updatedAt: baseTs + i,
+    });
+  }
+
   db.as(alice.userId);
-  const aliceActive = await db.run<Array<{ publicId: string }>>(pub.listOwnerExports, {});
-  assert.ok(aliceActive.some((row) => row.publicId === exactCap.publicId), "listOwnerExports includes active published export");
-  assert.ok(!aliceActive.some((row) => row.publicId === first.publicId), "listOwnerExports omits unpublished export");
+  let htmlTableQueries = 0;
+  const origCtxFn = db.ctx.bind(db);
+  db.ctx = () => {
+    const c = origCtxFn();
+    const origQuery = c.db.query.bind(c.db);
+    c.db.query = (table: string) => {
+      if (table === "publishedExports") htmlTableQueries += 1;
+      return origQuery(table);
+    };
+    return c;
+  };
+  try {
+    const page1 = await db.run<{
+      items: Array<{ publicId: string; createdAt: number }>;
+      hasMore: boolean;
+      nextCursor: number | null;
+    }>(pub.listOwnerExports, { limit: 10 });
+    assert.equal(htmlTableQueries, 0, "listOwnerExports must NEVER query publishedExports HTML bodies");
+    assert.equal(page1.items.length, 10, "page 1 returns requested 10 active items despite 45 newer unpublished rows");
+    assert.equal(page1.hasMore, true, "page 1 indicates more active links exist");
+    assert.equal(typeof page1.nextCursor, "number");
+    assert.ok(!page1.items.some((row) => row.publicId === first.publicId), "listOwnerExports omits unpublished export");
+
+    const page2 = await db.run<{
+      items: Array<{ publicId: string; createdAt: number }>;
+      hasMore: boolean;
+      nextCursor: number | null;
+    }>(pub.listOwnerExports, { limit: 20, beforeCreatedAt: page1.nextCursor! });
+    assert.equal(htmlTableQueries, 0, "paginated listOwnerExports still never touches publishedExports");
+    const allActiveIds = new Set([...page1.items, ...page2.items].map((row) => row.publicId));
+    assert.ok(allActiveIds.has(exactCap.publicId), "older active export remains reachable via pagination");
+    assert.ok(!allActiveIds.has(first.publicId), "unpublished export never appears");
+  } finally {
+    db.ctx = origCtxFn;
+  }
+
   db.as(bob.userId);
-  assert.deepEqual(await db.run(pub.listOwnerExports, {}), [], "other users cannot see Alice's active published exports");
+  assert.deepEqual(
+    await db.run(pub.listOwnerExports, {}),
+    { items: [], hasMore: false, nextCursor: null },
+    "other users cannot see Alice's active published exports",
+  );
 
   // Route & ExportTab static checks
   const routeSrc = readSource("app/published/[id]/route.ts");

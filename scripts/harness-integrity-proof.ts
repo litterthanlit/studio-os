@@ -2364,6 +2364,31 @@ async function testA2FixupEndToEndReviewFindings() {
   assert.equal(healedAgentState.source.designTokens, "default", "stored defaultDesignTokens() heals to source=default");
   assert.equal(healedAgentState.storedDesignTokens, null, "stored defaultDesignTokens() does not block layered token derivation");
 
+  const customTokensKeepingAccentBg = {
+    ...defaultDesignTokens(),
+    colors: { ...defaultDesignTokens().colors, primary: "#773355" },
+    typography: { ...defaultDesignTokens().typography, fontFamily: "Georgia" },
+  };
+  const keptCustomAgentState = await resolveAgentDesignState({
+    auth: { serviceSecret: "test" },
+    projectId: "projects:custom" as any,
+    load: async () => ({
+      tasteProfile: null,
+      designTokens: customTokensKeepingAccentBg,
+      tasteCacheKey: null,
+      tasteUpdatedAt: null,
+      tokensUpdatedAt: 1,
+      updatedAt: 1,
+    }),
+  });
+  assert.equal(
+    keptCustomAgentState.source.designTokens,
+    "project",
+    "custom primary/fontFamily tokens keeping #4B57DB/#FAFAF8 are preserved as project tokens",
+  );
+  assert.equal(keptCustomAgentState.designTokens.colors.primary, "#773355");
+  assert.equal(keptCustomAgentState.designTokens.typography.fontFamily, "Georgia");
+
   const darkPalette = ["#0B0B0D", "#16161A", "#F4F4F5", "#E85D04"];
   const darkTree: DesignNode = {
     id: "dark-root",

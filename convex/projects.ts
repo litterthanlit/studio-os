@@ -215,6 +215,56 @@ export const upsertBySlug = mutation({
   },
 });
 
+const PROJECT_CREDENTIAL_REVOKE_BATCH = 100;
+
+async function revokeProjectCredentialsBatch(
+  ctx: MutationCtx,
+  projectId: Id<"projects">,
+  time: number,
+): Promise<{ revokedCount: number; hasMore: boolean }> {
+  let revokedCount = 0;
+  let hasMore = false;
+
+  const activeTokens = await ctx.db
+    .query("agentTokens")
+    .withIndex("by_project", (q) => q.eq("projectId", projectId))
+    .filter((q) => q.eq(q.field("revokedAt"), undefined))
+    .take(PROJECT_CREDENTIAL_REVOKE_BATCH + 1);
+  if (activeTokens.length > PROJECT_CREDENTIAL_REVOKE_BATCH) {
+    hasMore = true;
+  }
+  for (const token of activeTokens.slice(0, PROJECT_CREDENTIAL_REVOKE_BATCH)) {
+    await ctx.db.patch(token._id, { revokedAt: time });
+    revokedCount += 1;
+  }
+
+  const activeGrants = await ctx.db
+    .query("oauthGrants")
+    .withIndex("by_project", (q) => q.eq("projectId", projectId))
+    .filter((q) => q.eq(q.field("revokedAt"), undefined))
+    .take(PROJECT_CREDENTIAL_REVOKE_BATCH + 1);
+  if (activeGrants.length > PROJECT_CREDENTIAL_REVOKE_BATCH) {
+    hasMore = true;
+  }
+  let spentDeleteBudget = OAUTH_SPENT_TOKEN_DELETE_BUDGET;
+  for (const grant of activeGrants.slice(0, PROJECT_CREDENTIAL_REVOKE_BATCH)) {
+    await ctx.db.patch(grant._id, { revokedAt: time });
+    revokedCount += 1;
+    if (spentDeleteBudget > 0) {
+      const spent = await ctx.db
+        .query("oauthSpentRefreshTokens")
+        .withIndex("by_grant", (q) => q.eq("grantId", grant._id))
+        .take(spentDeleteBudget);
+      for (const row of spent) {
+        await ctx.db.delete(row._id);
+      }
+      spentDeleteBudget -= spent.length;
+    }
+  }
+
+  return { revokedCount, hasMore };
+}
+
 export const deleteProject = mutation({
   args: { projectId: v.id("projects") },
   returns: v.object({ deleted: v.boolean() }),
@@ -241,45 +291,13 @@ export const deleteProject = mutation({
       metadata: { slug: project.slug },
     });
 
-    const userTokens = await ctx.db
-      .query("agentTokens")
-      .withIndex("by_user", (q) => q.eq("userId", user._id))
-      .order("desc")
-      .take(200);
-    for (const token of userTokens) {
-      if (token.projectId === project._id && !token.revokedAt) {
-        await ctx.db.patch(token._id, { revokedAt: time });
-      }
-    }
-
-    const userGrants = await ctx.db
-      .query("oauthGrants")
-      .withIndex("by_user", (q) => q.eq("userId", user._id))
-      .order("desc")
-      .take(200);
-    let spentDeleteBudget = OAUTH_SPENT_TOKEN_DELETE_BUDGET;
-    for (const grant of userGrants) {
-      if (grant.projectId === project._id && !grant.revokedAt) {
-        await ctx.db.patch(grant._id, { revokedAt: time });
-        if (spentDeleteBudget > 0) {
-          const spent = await ctx.db
-            .query("oauthSpentRefreshTokens")
-            .withIndex("by_grant", (q) => q.eq("grantId", grant._id))
-            .take(spentDeleteBudget);
-          for (const row of spent) {
-            await ctx.db.delete(row._id);
-          }
-          spentDeleteBudget -= spent.length;
-        }
-      }
-    }
-
-    const { hasMore } = await purgeProjectChildrenBatch(
+    const creds = await revokeProjectCredentialsBatch(ctx, project._id, time);
+    const children = await purgeProjectChildrenBatch(
       ctx,
       project._id,
       PROJECT_PURGE_BATCH_LIMIT,
     );
-    if (hasMore) {
+    if (creds.hasMore || children.hasMore) {
       await ctx.scheduler.runAfter(0, internal.projects.purgeDeletedProjectBatch, {
         projectId: project._id,
       });
@@ -299,12 +317,13 @@ export const purgeDeletedProjectBatch = internalMutation({
     if (!current || current.status !== "deleted") {
       return null;
     }
-    const { hasMore } = await purgeProjectChildrenBatch(
+    const creds = await revokeProjectCredentialsBatch(ctx, args.projectId, now());
+    const children = await purgeProjectChildrenBatch(
       ctx,
       args.projectId,
       PROJECT_PURGE_BATCH_LIMIT,
     );
-    if (hasMore) {
+    if (creds.hasMore || children.hasMore) {
       await ctx.scheduler.runAfter(0, internal.projects.purgeDeletedProjectBatch, {
         projectId: args.projectId,
       });

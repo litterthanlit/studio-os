@@ -20,7 +20,7 @@ async function recoverTimedOutRun(
   run: NonNullable<Awaited<ReturnType<ReturnType<typeof runStoreFor>["get"]>>>,
 ) {
   const staleCutoff = Date.now() - RUN_TIMEOUT_MS;
-  if (run.status !== "running" || run.updatedAt > staleCutoff) {
+  if ((run.status !== "running" && run.status !== "queued") || run.updatedAt > staleCutoff) {
     return run;
   }
   const runningStep = run.steps?.find((step) => step.status === "running");
@@ -137,12 +137,17 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
           ifRunningStaleBefore: continuationCutoff,
         })
         .catch(() => undefined);
-      run = (await store.get(id).catch(() => null)) ?? { ...run, status: "failed" };
+      const refreshed = await store.get(id).catch(() => null);
+      if (refreshed) run = refreshed;
     } else {
       run = await recoverTimedOutRun(store, id, run);
     }
     if (run.status !== "failed") {
       return NextResponse.json({ error: `Run is ${run.status}` }, { status: 409 });
+    }
+    if (store.claimResume && !(await store.claimResume(id))) {
+      const latest = await store.get(id).catch(() => null);
+      return NextResponse.json({ error: `Run is ${latest?.status ?? "already resuming"}` }, { status: 409 });
     }
   }
 

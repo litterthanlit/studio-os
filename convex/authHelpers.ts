@@ -137,7 +137,7 @@ export function assertServiceSecret(
   if (!expected || typeof value !== "string" || !constantTimeEqual(value, expected)) {
     throw new Error("FORBIDDEN");
   }
-  if (options?.userlessAgent === true && process.env.ALLOW_SERVICE_AGENT_ACCESS === "false") {
+  if (options?.userlessAgent === true && process.env.ALLOW_SERVICE_AGENT_ACCESS !== "true") {
     throw new Error("FORBIDDEN");
   }
 }

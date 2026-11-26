@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { useMutation } from "convex/react";
+import { useMutation, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import { InspectorSegmentedControl } from "./InspectorField";
 import { designNodeToHTML } from "@/lib/canvas/design-node-to-html";
@@ -51,6 +51,20 @@ export function ExportTab({
     ...DEFAULT_EXPORT_OPTIONS,
     breakpointSource: artboard?.breakpoint === "mobile" ? "active" : DEFAULT_EXPORT_OPTIONS.breakpointSource,
   }));
+  const [copied, setCopied] = React.useState(false);
+  const [clipboardError, setClipboardError] = React.useState<string | null>(null);
+  const [zipLoading, setZipLoading] = React.useState(false);
+  const [publishLoading, setPublishLoading] = React.useState(false);
+  const [unpublishingId, setUnpublishingId] = React.useState<string | null>(null);
+  const [publishError, setPublishError] = React.useState<string | null>(null);
+  const [publishNeedsSignIn, setPublishNeedsSignIn] = React.useState(false);
+  const [recentPublicIds, setRecentPublicIds] = React.useState<string[]>([]);
+  const [unpublishedIds, setUnpublishedIds] = React.useState<Set<string>>(() => new Set());
+  const [copiedPublicId, setCopiedPublicId] = React.useState<string | null>(null);
+  const publishExport = useMutation(api.publicContent.publishExport);
+  const unpublishExport = useMutation(api.publicContent.unpublishExport);
+  const remoteActiveExports = useQuery(api.publicContent.listOwnerExports);
+
   const lastArtboardIdRef = React.useRef<string | null>(artboard?.id ?? null);
   React.useEffect(() => {
     const currentId = artboard?.id ?? null;
@@ -61,20 +75,26 @@ export function ExportTab({
       ...prev,
       breakpointSource: artboard.breakpoint === "mobile" ? "active" : "desktop",
     }));
+    setPublishError(null);
   }, [artboard]);
 
-  const [copied, setCopied] = React.useState(false);
-  const [clipboardError, setClipboardError] = React.useState<string | null>(null);
-  const [zipLoading, setZipLoading] = React.useState(false);
-  const [publishLoading, setPublishLoading] = React.useState(false);
-  const [unpublishLoading, setUnpublishLoading] = React.useState(false);
-  const [publishError, setPublishError] = React.useState<string | null>(null);
-  const [publishNeedsSignIn, setPublishNeedsSignIn] = React.useState(false);
-  const [publishUrl, setPublishUrl] = React.useState<string | null>(null);
-  const [publishedPublicId, setPublishedPublicId] = React.useState<string | null>(null);
-  const [linkCopied, setLinkCopied] = React.useState(false);
-  const publishExport = useMutation(api.publicContent.publishExport);
-  const unpublishExport = useMutation(api.publicContent.unpublishExport);
+  const activePublishedIds = React.useMemo(() => {
+    const seen = new Set<string>();
+    const ids: string[] = [];
+    for (const id of recentPublicIds) {
+      if (!unpublishedIds.has(id) && !seen.has(id)) {
+        seen.add(id);
+        ids.push(id);
+      }
+    }
+    for (const row of remoteActiveExports ?? []) {
+      if (!unpublishedIds.has(row.publicId) && !seen.has(row.publicId)) {
+        seen.add(row.publicId);
+        ids.push(row.publicId);
+      }
+    }
+    return ids;
+  }, [recentPublicIds, remoteActiveExports, unpublishedIds]);
 
   const pairedDesktopArtboard = React.useMemo(() => {
     if (!artboard) {
@@ -234,8 +254,13 @@ export function ExportTab({
     setPublishNeedsSignIn(false);
     try {
       const res = await publishExport({ html: publishHtml });
-      setPublishedPublicId(res.publicId);
-      setPublishUrl(`${window.location.origin}/published/${res.publicId}`);
+      setRecentPublicIds((prev) => [res.publicId, ...prev.filter((id) => id !== res.publicId)]);
+      setUnpublishedIds((prev) => {
+        if (!prev.has(res.publicId)) return prev;
+        const next = new Set(prev);
+        next.delete(res.publicId);
+        return next;
+      });
     } catch (error) {
       const msg = String(error);
       if (msg.includes("UNAUTHENTICATED")) {
@@ -252,32 +277,39 @@ export function ExportTab({
     }
   }, [exportRoot, publishExport]);
 
-  const handleUnpublish = React.useCallback(async () => {
-    if (!publishedPublicId) return;
-    setUnpublishLoading(true);
-    setPublishError(null);
-    try {
-      await unpublishExport({ publicId: publishedPublicId });
-      setPublishUrl(null);
-      setPublishedPublicId(null);
-      setLinkCopied(false);
-    } catch {
-      setPublishError("Could not unpublish link.");
-    } finally {
-      setUnpublishLoading(false);
-    }
-  }, [publishedPublicId, unpublishExport]);
+  const handleUnpublish = React.useCallback(
+    async (publicId: string) => {
+      if (!publicId) return;
+      setUnpublishingId(publicId);
+      setPublishError(null);
+      try {
+        await unpublishExport({ publicId });
+        setRecentPublicIds((prev) => prev.filter((id) => id !== publicId));
+        setUnpublishedIds((prev) => {
+          const next = new Set(prev);
+          next.add(publicId);
+          return next;
+        });
+        setCopiedPublicId((prev) => (prev === publicId ? null : prev));
+      } catch {
+        setPublishError("Could not unpublish link.");
+      } finally {
+        setUnpublishingId(null);
+      }
+    },
+    [unpublishExport],
+  );
 
-  const handleCopyPublishUrl = React.useCallback(async () => {
-    if (!publishUrl) return;
+  const handleCopyPublishUrl = React.useCallback(async (publicId: string, url: string) => {
+    if (!url) return;
     try {
-      await navigator.clipboard.writeText(publishUrl);
-      setLinkCopied(true);
-      setTimeout(() => setLinkCopied(false), 1500);
+      await navigator.clipboard.writeText(url);
+      setCopiedPublicId(publicId);
+      setTimeout(() => setCopiedPublicId((prev) => (prev === publicId ? null : prev)), 1500);
     } catch {
       setPublishError("Could not copy link — copy manually.");
     }
-  }, [publishUrl]);
+  }, []);
 
   if (!rawTree) {
     return (
@@ -479,7 +511,7 @@ export function ExportTab({
               type="button"
               className="flex h-7 w-full cursor-pointer items-center justify-center rounded-[4px] border border-[var(--inspector-control-border)] bg-transparent px-2.5 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--inspector-control-bg)] hover:text-[var(--text-primary)] disabled:pointer-events-none disabled:opacity-50"
               onClick={handlePublish}
-              disabled={publishLoading || unpublishLoading || zipLoading || !preflight.ready}
+              disabled={publishLoading || Boolean(unpublishingId) || zipLoading || !preflight.ready}
             >
               {publishLoading ? "Publishing…" : "Publish link"}
             </button>
@@ -503,37 +535,46 @@ export function ExportTab({
                 {publishError}
               </p>
             )}
-            {publishUrl && (
-              <div className="space-y-1.5">
-                <p className="break-all rounded-[4px] border border-[var(--inspector-border)] bg-[var(--inspector-control-bg)] px-2 py-1.5 font-mono text-[10px] text-[var(--text-secondary)]">
-                  {publishUrl}
-                </p>
-                <div className="grid grid-cols-3 gap-1.5">
-                  <button
-                    type="button"
-                    className="flex h-7 cursor-pointer items-center justify-center rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] px-1.5 text-[11px] font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--inspector-surface-hover)]"
-                    onClick={handleCopyPublishUrl}
-                  >
-                    {linkCopied ? "Copied!" : "Copy"}
-                  </button>
-                  <button
-                    type="button"
-                    className="flex h-7 cursor-pointer items-center justify-center rounded-[4px] border border-[var(--inspector-control-border)] bg-transparent px-1.5 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--inspector-control-bg)] hover:text-[var(--destructive)] disabled:pointer-events-none disabled:opacity-50"
-                    onClick={handleUnpublish}
-                    disabled={unpublishLoading || publishLoading}
-                  >
-                    {unpublishLoading ? "…" : "Unpublish"}
-                  </button>
-                  <button
-                    type="button"
-                    className="flex h-7 cursor-pointer items-center justify-center rounded-[4px] border border-[var(--inspector-control-border)] bg-transparent px-1.5 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--inspector-control-bg)] hover:text-[var(--text-primary)]"
-                    onClick={() =>
-                      window.open(publishUrl, "_blank", "noopener,noreferrer")
-                    }
-                  >
-                    Open
-                  </button>
-                </div>
+            {activePublishedIds.length > 0 && (
+              <div className="space-y-2">
+                {activePublishedIds.map((publicId) => {
+                  const origin = typeof window !== "undefined" ? window.location.origin : "";
+                  const url = `${origin}/published/${publicId}`;
+                  const isUnpublishing = unpublishingId === publicId;
+                  return (
+                    <div key={publicId} className="space-y-1.5">
+                      <p className="break-all rounded-[4px] border border-[var(--inspector-border)] bg-[var(--inspector-control-bg)] px-2 py-1.5 font-mono text-[10px] text-[var(--text-secondary)]">
+                        {url}
+                      </p>
+                      <div className="grid grid-cols-3 gap-1.5">
+                        <button
+                          type="button"
+                          className="flex h-7 cursor-pointer items-center justify-center rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] px-1.5 text-[11px] font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--inspector-surface-hover)]"
+                          onClick={() => handleCopyPublishUrl(publicId, url)}
+                        >
+                          {copiedPublicId === publicId ? "Copied!" : "Copy"}
+                        </button>
+                        <button
+                          type="button"
+                          className="flex h-7 cursor-pointer items-center justify-center rounded-[4px] border border-[var(--inspector-control-border)] bg-transparent px-1.5 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--inspector-control-bg)] hover:text-[var(--destructive)] disabled:pointer-events-none disabled:opacity-50"
+                          onClick={() => handleUnpublish(publicId)}
+                          disabled={isUnpublishing || publishLoading}
+                        >
+                          {isUnpublishing ? "…" : "Unpublish"}
+                        </button>
+                        <button
+                          type="button"
+                          className="flex h-7 cursor-pointer items-center justify-center rounded-[4px] border border-[var(--inspector-control-border)] bg-transparent px-1.5 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--inspector-control-bg)] hover:text-[var(--text-primary)]"
+                          onClick={() =>
+                            window.open(url, "_blank", "noopener,noreferrer")
+                          }
+                        >
+                          Open
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             )}
           </div>

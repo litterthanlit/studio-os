@@ -91,14 +91,33 @@ jobs:
           echo "Using Playwright Chromium: $BIN"
       - name: Render, layout, and lockdown proofs (real Chromium)
         run: |
-          npm run proof:render-fonts
-          npm run proof:flex-grow
-          npm run proof:responsive-export
-          npm run proof:render-lockdown
-          npm run proof:render-parity
-          npm run proof:taste-check
-          npm run proof:verify-checks
-          npm run proof:agent-render
-          npm run proof:html-import
-          npm run proof:impl-review
-          npm run proof:inspector-taste
+          set -euo pipefail
+          if [ -z "${PUPPETEER_EXECUTABLE_PATH:-}" ] || [ ! -x "$PUPPETEER_EXECUTABLE_PATH" ]; then
+            echo "PUPPETEER_EXECUTABLE_PATH is not executable: ${PUPPETEER_EXECUTABLE_PATH:-<empty>}" >&2
+            exit 1
+          fi
+          run_no_skip() {
+            local script="$1"
+            local out
+            out=$(npm run "$script" 2>&1)
+            printf '%s\n' "$out"
+            if printf '%s\n' "$out" | grep -Eq '(^|[[:space:]])SKIP([[:space:]:]|$)'; then
+              echo "::error::Chromium proof $script printed SKIP in chromium-smoke" >&2
+              exit 1
+            fi
+          }
+          for proof in \
+            proof:render-fonts \
+            proof:flex-grow \
+            proof:responsive-export \
+            proof:render-lockdown \
+            proof:render-parity \
+            proof:taste-check \
+            proof:verify-checks \
+            proof:agent-render \
+            proof:html-import \
+            proof:impl-review \
+            proof:inspector-taste \
+            proof:mcp-surgical-connect; do
+            run_no_skip "$proof"
+          done

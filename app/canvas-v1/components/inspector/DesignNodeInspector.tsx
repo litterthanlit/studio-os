@@ -1055,26 +1055,47 @@ export function DesignNodeInspector({
   const imageFileInputRef = React.useRef<HTMLInputElement>(null);
   const coverFileInputRef = React.useRef<HTMLInputElement>(null);
   const [textExtrasOpen, setTextExtrasOpen] = React.useState(false);
+  const [imageUploadError, setImageUploadError] = React.useState<string | null>(null);
+  const [coverUploadError, setCoverUploadError] = React.useState<string | null>(null);
+
+  React.useEffect(() => {
+    setImageUploadError(null);
+    setCoverUploadError(null);
+  }, [primaryNode.id, artboard.id]);
+
+  const MAX_OFFLINE_DATA_URL_BYTES = 256 * 1024;
 
   async function resolveUploadedImage(file: File): Promise<{
     imageUrl: string;
     storageId?: string;
     contentHash?: string;
   }> {
-    try {
-      const uploaded = imageUploader
-        ? await imageUploader.upload(file)
-        : await uploadCanvasImage(file, null);
+    if (imageUploader) {
+      const uploaded = await imageUploader.upload(file);
       return {
         imageUrl: uploaded.imageUrl,
         storageId: uploaded.storageId ? String(uploaded.storageId) : undefined,
         contentHash: uploaded.contentHash,
       };
-    } catch {
+    }
+    try {
+      const uploaded = await uploadCanvasImage(file, null);
+      return {
+        imageUrl: uploaded.imageUrl,
+        storageId: uploaded.storageId ? String(uploaded.storageId) : undefined,
+        contentHash: uploaded.contentHash,
+      };
+    } catch (error) {
+      if (file.size > MAX_OFFLINE_DATA_URL_BYTES) {
+        throw new Error("Image upload failed — sign in or use an image under 256 KB.");
+      }
       const [imageUrl, contentHash] = await Promise.all([
         blobToDataUrl(file),
         sha256Hex(file).catch(() => undefined),
       ]);
+      if (!imageUrl) {
+        throw error;
+      }
       return { imageUrl, contentHash };
     }
   }
@@ -1083,23 +1104,35 @@ export function DesignNodeInspector({
     const file = e.target.files?.[0];
     e.target.value = "";
     if (!file) return;
-    const uploaded = await resolveUploadedImage(file);
-    updateContent(
-      {
-        src: uploaded.imageUrl,
-        ...(uploaded.storageId ? { storageId: uploaded.storageId } : {}),
-        ...(uploaded.contentHash ? { contentHash: uploaded.contentHash } : {}),
-      },
-      "Uploaded image"
-    );
+    setImageUploadError(null);
+    try {
+      const uploaded = await resolveUploadedImage(file);
+      updateContent(
+        {
+          src: uploaded.imageUrl,
+          ...(uploaded.storageId ? { storageId: uploaded.storageId } : {}),
+          ...(uploaded.contentHash ? { contentHash: uploaded.contentHash } : {}),
+        },
+        "Uploaded image"
+      );
+    } catch (error) {
+      const msg = error instanceof Error && error.message ? error.message : "Image upload failed. Please try again.";
+      setImageUploadError(msg);
+    }
   }
 
   async function handleCoverImageFileUpload(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     e.target.value = "";
     if (!file) return;
-    const uploaded = await resolveUploadedImage(file);
-    applyImmediate({ coverImage: uploaded.imageUrl }, "Uploaded cover image");
+    setCoverUploadError(null);
+    try {
+      const uploaded = await resolveUploadedImage(file);
+      applyImmediate({ coverImage: uploaded.imageUrl }, "Uploaded cover image");
+    } catch (error) {
+      const msg = error instanceof Error && error.message ? error.message : "Cover upload failed. Please try again.";
+      setCoverUploadError(msg);
+    }
   }
 
   function updatePaddingPatch(patch: Partial<NonNullable<DesignNodeStyle["padding"]>>) {
@@ -1253,9 +1286,12 @@ export function DesignNodeInspector({
   const fillPaint = paintOf("background");
   const textPaint = paintOf("foreground");
   const borderPaint = paintOf("borderColor");
-  const anyGradient = nodes.some((node) => ownStyle(node).gradient != null);
-  const mixedFillKind = anyGradient && nodes.some((node) => !ownStyle(node).gradient);
-  const fillGradient = mixedFillKind ? undefined : effectiveStyle.gradient;
+  const anyGradient = nodes.some((node) => (ownStyle(node).gradient?.stops.length ?? 0) >= 2);
+  const mixedFillKind = anyGradient && nodes.some((node) => (ownStyle(node).gradient?.stops.length ?? 0) < 2);
+  const fillGradient =
+    mixedFillKind || (effectiveStyle.gradient?.stops.length ?? 0) < 2
+      ? undefined
+      : effectiveStyle.gradient;
   const hasFill = fillPaint.present || anyGradient;
   const hasBorder = borderPaint.present;
   const fillRemoveBlocked = clearBlockedReason(FILL_CLEARS);
@@ -2263,6 +2299,11 @@ export function DesignNodeInspector({
                 </button>
               </div>
             </InspectorFieldRow>
+            {imageUploadError && (
+              <p role="alert" className="text-[11px] leading-[1.4] text-[var(--destructive)]">
+                {imageUploadError}
+              </p>
+            )}
             <InspectorFieldRow label="Alt">
               <InspectorTextInput
                 aria-label="Image alt text"
@@ -3146,6 +3187,11 @@ export function DesignNodeInspector({
                         <IconMinus />
                       </InspectorIconButton>
                     </div>
+                    {coverUploadError && (
+                      <p role="alert" className="text-[11px] leading-[1.4] text-[var(--destructive)]">
+                        {coverUploadError}
+                      </p>
+                    )}
 
                     {effectiveStyle.coverImage !== "https://" && (
                       <div className="h-[60px] w-full overflow-hidden rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)]">

@@ -957,7 +957,7 @@ async function main() {
 
     const visTsx = designNodeToTSX(visibilityTree);
     assert.ok(!visTsx.includes("Secret"), "both-hidden node omitted from TSX export");
-    assert.match(visTsx, /\[@media\(max-width:767px\)\]:hidden[\s\S]*Desktop banner/, "mobile-hidden node gets [@media(max-width:767px)]:hidden in TSX");
+    assert.match(visTsx, /\[@media\(max-width:767px\)\]:!hidden[\s\S]*Desktop banner/, "mobile-hidden node gets [@media(max-width:767px)]:!hidden in TSX");
     assert.match(visTsx, /hidden[\s\S]*\[@media\(max-width:767px\)\]:flex[\s\S]*Mobile drawer/, "desktop-hidden flex frame gets hidden [@media(max-width:767px)]:flex in TSX");
 
     // Resolved mobile artboard flattens hidden cleanly (no responsive rules needed)
@@ -1421,37 +1421,68 @@ async function main() {
     const breakoutKeepTag = tagForId("breakout-keep");
     assert.ok(breakoutKeepTag.includes("absolute"), "breakout node keeps desktop absolute class");
     assert.ok(!breakoutKeepTag.includes("[@media(max-width:767px)]:relative"), "breakout node with mobile x/y does NOT reset position to relative");
-    assert.ok(breakoutKeepTag.includes("[@media(max-width:767px)]:[left:16px]!"), "mobile x=16 emits [left:16px]! over inline left: 120px");
-    assert.ok(breakoutKeepTag.includes("[@media(max-width:767px)]:top-0!"), "mobile y=0 emits top-0! over inline top: 80px");
-    assert.ok(breakoutKeepTag.includes("[@media(max-width:767px)]:w-full!"), "mobile width=fill emits w-full! over inline width: 50%");
-    assert.ok(breakoutKeepTag.includes("[@media(max-width:767px)]:h-[240px]!"), "mobile height=240 emits h-[240px]! over inline height: 40vh");
-    assert.ok(breakoutKeepTag.includes("[@media(max-width:767px)]:z-10!"), "mobile zIndex=10 emits z-10! over inline zIndex: 100");
+    assert.ok(breakoutKeepTag.includes("[@media(max-width:767px)]:![left:16px]"), "mobile x=16 emits ![left:16px] over inline left: 120px");
+    assert.ok(breakoutKeepTag.includes("[@media(max-width:767px)]:!top-0"), "mobile y=0 emits !top-0 over inline top: 80px");
+    assert.ok(breakoutKeepTag.includes("[@media(max-width:767px)]:!w-full"), "mobile width=fill emits !w-full over inline width: 50%");
+    assert.ok(breakoutKeepTag.includes("[@media(max-width:767px)]:!h-[240px]"), "mobile height=240 emits !h-[240px] over inline height: 40vh");
+    assert.ok(breakoutKeepTag.includes("[@media(max-width:767px)]:!z-10"), "mobile zIndex=10 emits !z-10 over inline zIndex: 100");
 
     const breakoutToFlowTag = tagForId("breakout-to-flow");
     assert.ok(breakoutToFlowTag.includes("[@media(max-width:767px)]:relative"), "mobile position=relative emits [@media(max-width:767px)]:relative");
-    assert.ok(breakoutToFlowTag.includes("[@media(max-width:767px)]:[left:auto]!"), "mobile position=relative resets desktop left with [left:auto]!");
-    assert.ok(breakoutToFlowTag.includes("[@media(max-width:767px)]:[top:auto]!"), "mobile position=relative resets desktop top with [top:auto]!");
+    assert.ok(breakoutToFlowTag.includes("[@media(max-width:767px)]:![left:auto]"), "mobile position=relative resets desktop left with ![left:auto]");
+    assert.ok(breakoutToFlowTag.includes("[@media(max-width:767px)]:![top:auto]"), "mobile position=relative resets desktop top with ![top:auto]");
 
     const shorthandCardTag = tagForId("shorthand-card");
-    assert.ok(shorthandCardTag.includes("[@media(max-width:767px)]:bg-[#111827]!"), "mobile background over desktop inline gradient gets !important");
-    assert.ok(shorthandCardTag.includes("[@media(max-width:767px)]:[background-image:none]!"), "cleared mobile gradient emits [background-image:none]!");
-    assert.ok(shorthandCardTag.includes("[@media(max-width:767px)]:rounded-[6px]!"), "mobile borderRadius over desktop per-corner inline radius gets !important");
-    assert.ok(shorthandCardTag.includes("[@media(max-width:767px)]:max-w-[340px]!"), "mobile maxWidth over desktop string inline maxWidth gets !important");
+    assert.ok(shorthandCardTag.includes("[@media(max-width:767px)]:!bg-[#111827]"), "mobile background over desktop inline gradient gets leading !important");
+    assert.ok(shorthandCardTag.includes("[@media(max-width:767px)]:![background-image:none]"), "cleared mobile gradient emits ![background-image:none]");
+    assert.ok(shorthandCardTag.includes("[@media(max-width:767px)]:!rounded-[6px]"), "mobile borderRadius over desktop per-corner inline radius gets leading !important");
+    assert.ok(shorthandCardTag.includes("[@media(max-width:767px)]:!max-w-[340px]"), "mobile maxWidth over desktop string inline maxWidth gets leading !important");
 
     const sameSolidBgClearGradTag = tagForId("same-solid-bg-clear-grad");
     assert.ok(
-      sameSolidBgClearGradTag.includes("[@media(max-width:767px)]:bg-[#0F172A]!"),
-      "clearing desktop gradient while keeping identical solid background emits [@media(max-width:767px)]:bg-[#0F172A]!",
+      sameSolidBgClearGradTag.includes("[@media(max-width:767px)]:!bg-[#0F172A]"),
+      "clearing desktop gradient while keeping identical solid background emits [@media(max-width:767px)]:!bg-[#0F172A]",
     );
     assert.ok(
-      sameSolidBgClearGradTag.includes("[@media(max-width:767px)]:[background-image:none]!"),
-      "clearing desktop gradient while keeping identical solid background emits [@media(max-width:767px)]:[background-image:none]!",
+      sameSolidBgClearGradTag.includes("[@media(max-width:767px)]:![background-image:none]"),
+      "clearing desktop gradient while keeping identical solid background emits [@media(max-width:767px)]:![background-image:none]",
     );
 
     const dividerTag = tagForId("mob-divider");
     assert.ok(dividerTag.startsWith("<hr"), "divider renders <hr>");
     assert.ok(!/\bborder-\[#CCCCCC\]/.test(dividerTag), "divider <hr> omits 4-sided box border class");
-    assert.ok(dividerTag.includes("[@media(max-width:767px)]:[border-top:3px_solid_#4B57DB]!"), "divider <hr> emits mobile border-top override with !important");
+    assert.ok(dividerTag.includes("[@media(max-width:767px)]:![border-top:3px_solid_#4B57DB]"), "divider <hr> emits mobile border-top override with leading !important");
+
+    // Empty/unsafe image root falls back to valid `return (null);`, quoted attributes compile, and linked <img> puts box layout on <a>
+    const emptyImageRootTsx = designNodeToTSX({
+      id: "empty-img",
+      type: "image",
+      name: "Empty",
+      style: { width: 200, height: 120 },
+      content: { src: "javascript:alert(1)" },
+    });
+    assert.ok(emptyImageRootTsx.includes("null"), "empty/unsafe image root returns null");
+    const emptyImgDiag = ts.transpileModule(emptyImageRootTsx, {
+      fileName: "EmptyImg.tsx",
+      reportDiagnostics: true,
+      compilerOptions: { jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2020 },
+    });
+    assert.deepEqual(emptyImgDiag.diagnostics ?? [], [], "empty/unsafe image root TSX compiles cleanly");
+
+    const quotedLinkedImgTsx = designNodeToTSX({
+      id: "quoted-img",
+      type: "image",
+      name: "Linked Photo",
+      style: { position: "absolute", x: 24, y: 32, width: 320, height: 180, objectFit: "cover" },
+      content: { src: "https://example.com/hero.jpg", alt: 'Say "hi" to Studio', href: "https://example.com/docs" },
+    }, { nodeIdAttributes: true });
+    assert.match(quotedLinkedImgTsx, /<a data-node-id="quoted-img"[^>]*absolute[^>]*><img[^>]*alt=\{"Say \\"hi\\" to Studio"\}[^>]*w-full h-full object-cover/, "linked image places layout classes on <a> and safely quotes alt");
+    const quotedDiag = ts.transpileModule(quotedLinkedImgTsx, {
+      fileName: "QuotedLinkedImg.tsx",
+      reportDiagnostics: true,
+      compilerOptions: { jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2020 },
+    });
+    assert.deepEqual(quotedDiag.diagnostics ?? [], [], "quoted linked image TSX compiles cleanly");
 
     const specTranspile = ts.transpileModule(specTsx, {
       fileName: "SpecificityPage.tsx",
@@ -1484,7 +1515,7 @@ async function main() {
     ]) {
       assert.match(specCss, expectedCss, `Tailwind v4 compiled CSS matches ${expectedCss}`);
     }
-    checks.push("5a. TSX mobile inclusive 767px media rule, breakout x/y + [left:auto]! / [top:auto]!, inline-style !important specificity, and divider <hr> verified with real Tailwind v4 compiler");
+    checks.push("5a. TSX mobile inclusive 767px media rule, breakout x/y + ![left:auto] / ![top:auto], v3+v4 leading !important specificity, quoted attrs, linked-image <a> box, and divider <hr> verified with real Tailwind v4 compiler");
 
     // 5b. Component instance root content edits, handleAcceptUpdate across all content types, Cmd+D on instance root + unselected nodeId guard, & ExportTab resolution order
     const btnMaster: ComponentMaster = {

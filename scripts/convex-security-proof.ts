@@ -89,21 +89,29 @@ async function proof1ServiceSecretAndAgentGate() {
   db.as(alice.userId);
   await db.run(projects.saveCanvas, { projectId: alice.projectId, ...wireState("init") });
 
-  delete process.env.ALLOW_SERVICE_AGENT_ACCESS;
-  assert.ok(await db.run(projects.loadCanvasForAgent, { projectId: alice.projectId, serviceSecret: SECRET }));
-  assert.ok(await db.run(dm.getSnapshotForAgent, { projectId: alice.projectId, serviceSecret: SECRET }));
-  await db.run(ds.getForAgent, { projectId: alice.projectId, serviceSecret: SECRET });
-  assert.ok(await db.run(cp.getForAgent, { projectId: alice.projectId, serviceSecret: SECRET }));
-  const seededRunId = await db.run(gr.create, {
-    projectId: alice.projectId,
-    kind: "screen",
-    input: { prompt: "Seed run" },
-    stepKeys: ["generate"],
-    serviceSecret: SECRET,
-  });
-
-  process.env.ALLOW_SERVICE_AGENT_ACCESS = "false";
+  // Explicit opt-in ("true") enables legacy userless *ForAgent paths for dev/migration
+  process.env.ALLOW_SERVICE_AGENT_ACCESS = "true";
+  let seededRunId: string;
   try {
+    assert.ok(await db.run(projects.loadCanvasForAgent, { projectId: alice.projectId, serviceSecret: SECRET }));
+    assert.ok(await db.run(dm.getSnapshotForAgent, { projectId: alice.projectId, serviceSecret: SECRET }));
+    await db.run(ds.getForAgent, { projectId: alice.projectId, serviceSecret: SECRET });
+    assert.ok(await db.run(cp.getForAgent, { projectId: alice.projectId, serviceSecret: SECRET }));
+    seededRunId = await db.run(gr.create, {
+      projectId: alice.projectId,
+      kind: "screen",
+      input: { prompt: "Seed run" },
+      stepKeys: ["generate"],
+      serviceSecret: SECRET,
+    });
+  } finally {
+    delete process.env.ALLOW_SERVICE_AGENT_ACCESS;
+  }
+
+  // Fail-closed by default: BOTH unset (undefined) and "false" reject userless *ForAgent access
+  for (const gateMode of [undefined, "false"] as const) {
+    if (gateMode === undefined) delete process.env.ALLOW_SERVICE_AGENT_ACCESS;
+    else process.env.ALLOW_SERVICE_AGENT_ACCESS = gateMode;
     assert.match(
       await db.fails(projects.assertProjectAccessForAgent, { projectId: alice.projectId, serviceSecret: SECRET }),
       /FORBIDDEN/,
@@ -140,8 +148,6 @@ async function proof1ServiceSecretAndAgentGate() {
       }),
       /FORBIDDEN/,
     );
-
-    // generationRuns.{create, get, update, claimContinuation} reject userless serviceSecret under ALLOW_SERVICE_AGENT_ACCESS="false"
     assert.match(
       await db.fails(gr.create, {
         projectId: alice.projectId,
@@ -163,6 +169,14 @@ async function proof1ServiceSecretAndAgentGate() {
       await db.fails(gr.claimContinuation, { runId: seededRunId, token: "tok-1", serviceSecret: SECRET }),
       /FORBIDDEN/,
     );
+    assert.match(
+      await db.fails(gr.claimResume, { runId: seededRunId, serviceSecret: SECRET }),
+      /FORBIDDEN/,
+    );
+  }
+
+  delete process.env.ALLOW_SERVICE_AGENT_ACCESS;
+  try {
 
     // User-scoped *ForUserAgent, generationRuns with actingUserId, and non-agent service routes remain allowed
     assert.ok(
@@ -328,6 +342,46 @@ async function proof1ServiceSecretAndAgentGate() {
     });
     assert.equal(afterStaleTimeout.status, "failed", "genuinely stale running run transitions to failed");
     assert.equal(afterStaleTimeout.error, "Run timed out after 300s");
+
+    // Atomic claimResume: first caller transitions failed -> running; concurrent second caller gets false
+    const claimed1 = await db.run(gr.claimResume, {
+      runId: staleRunId,
+      serviceSecret: SECRET,
+      actingUserId: alice.userId,
+    });
+    const claimed2 = await db.run(gr.claimResume, {
+      runId: staleRunId,
+      serviceSecret: SECRET,
+      actingUserId: alice.userId,
+    });
+    assert.equal(claimed1, true, "first claimResume atomically claims failed run");
+    assert.equal(claimed2, false, "second concurrent claimResume is rejected");
+
+    // Stale queued run also recovers to failed under ifRunningStaleBefore
+    const queuedRunId = await db.run(gr.create, {
+      projectId: alice.projectId,
+      kind: "screen",
+      input: { prompt: "Queued run" },
+      stepKeys: ["generate"],
+      serviceSecret: SECRET,
+      actingUserId: alice.userId,
+    });
+    await db.ctx().db.patch(queuedRunId, { updatedAt: staleCutoff - 5_000 });
+    await db.run(gr.update, {
+      runId: queuedRunId,
+      status: "failed",
+      step: "failed",
+      error: "Run timed out after 300s",
+      ifRunningStaleBefore: staleCutoff,
+      serviceSecret: SECRET,
+      actingUserId: alice.userId,
+    });
+    const afterQueuedTimeout = await db.run(gr.get, {
+      runId: queuedRunId,
+      serviceSecret: SECRET,
+      actingUserId: alice.userId,
+    });
+    assert.equal(afterQueuedTimeout.status, "failed", "stale queued run recovers to failed");
   } finally {
     delete process.env.ALLOW_SERVICE_AGENT_ACCESS;
   }
@@ -762,11 +816,22 @@ async function proof4PublishExportHardening() {
     .filter((row) => row.action === "publishedExports.unpublish");
   assert.equal(unpubAudits.length, 2);
 
+  // listOwnerExports returns [] when signed out, lists owner's active exports, and drops unpublished ones
+  db.as(null);
+  assert.deepEqual(await db.run(pub.listOwnerExports, {}), [], "signed-out listOwnerExports returns empty array");
+  db.as(alice.userId);
+  const aliceActive = await db.run<Array<{ publicId: string }>>(pub.listOwnerExports, {});
+  assert.ok(aliceActive.some((row) => row.publicId === exactCap.publicId), "listOwnerExports includes active published export");
+  assert.ok(!aliceActive.some((row) => row.publicId === first.publicId), "listOwnerExports omits unpublished export");
+  db.as(bob.userId);
+  assert.deepEqual(await db.run(pub.listOwnerExports, {}), [], "other users cannot see Alice's active published exports");
+
   // Route & ExportTab static checks
   const routeSrc = readSource("app/published/[id]/route.ts");
   assert.match(routeSrc, /ID_RE = \/\^\[a-zA-Z0-9_-\]\{8,32\}\$\//);
   const exportTabSrc = readSource("app/canvas-v1/components/inspector/ExportTab.tsx");
   assert.match(exportTabSrc, /publishExport\(\{\s*html:\s*publishHtml\s*\}\)/);
+  assert.match(exportTabSrc, /listOwnerExports/);
   assert.match(exportTabSrc, /unpublishExport/);
   assert.match(exportTabSrc, /Unpublish/);
   assert.match(
@@ -795,11 +860,12 @@ async function proof5AsyncSnapshotPruning() {
     return c;
   };
 
-  // Revisions 1..20 via saveCanvasForAgent: zero canvasSnapshots reads, zero scheduled jobs
+  // Revisions 1..20 via saveCanvasForUserAgent: zero canvasSnapshots reads, zero scheduled jobs
   for (let rev = 1; rev <= 20; rev++) {
     snapshotQueriesInWrite = 0;
-    await db.run(projects.saveCanvasForAgent, {
+    await db.run(projects.saveCanvasForUserAgent, {
       projectId: alice.projectId,
+      actingUserId: alice.userId,
       ...wireState(`r-${rev}`),
       expectedRevision: rev === 1 ? undefined : rev - 1,
       serviceSecret: SECRET,
@@ -810,8 +876,9 @@ async function proof5AsyncSnapshotPruning() {
 
   // Revision 21: still zero inline canvasSnapshots queries; queues async prune for evictedRevisions: [1]
   snapshotQueriesInWrite = 0;
-  await db.run(projects.saveCanvasForAgent, {
+  await db.run(projects.saveCanvasForUserAgent, {
     projectId: alice.projectId,
+    actingUserId: alice.userId,
     ...wireState("r-21"),
     expectedRevision: 20,
     serviceSecret: SECRET,
@@ -834,7 +901,7 @@ async function proof5AsyncSnapshotPruning() {
     false,
   );
 
-  // Untracked snapshot inserted via ensureCanvasSnapshotForAgent below the keep watermark IS swept
+  // Untracked snapshot inserted via ensureCanvasSnapshotForUserAgent below the keep watermark IS swept
   // once newer snapshots advance maxEvicted past its revision.
   {
     const dbWatermark = new FakeConvex();
@@ -847,8 +914,9 @@ async function proof5AsyncSnapshotPruning() {
         expectedRevision: rev === 1 ? undefined : rev - 1,
       });
     }
-    const ensured = await dbWatermark.run(projects.ensureCanvasSnapshotForAgent, {
+    const ensured = await dbWatermark.run(projects.ensureCanvasSnapshotForUserAgent, {
       projectId: carol.projectId,
+      actingUserId: carol.userId,
       revision: 5,
       serviceSecret: SECRET,
     });
@@ -861,8 +929,9 @@ async function proof5AsyncSnapshotPruning() {
 
     // Advance 21 agent snapshots (revisions 6..26): rev 25 evicts 1, rev 26 evicts 6 (maxEvicted = 6 >= 5).
     for (let rev = 6; rev <= 26; rev++) {
-      await dbWatermark.run(projects.saveCanvasForAgent, {
+      await dbWatermark.run(projects.saveCanvasForUserAgent, {
         projectId: carol.projectId,
+        actingUserId: carol.userId,
         ...wireState(`a-${rev}`),
         expectedRevision: rev - 1,
         serviceSecret: SECRET,

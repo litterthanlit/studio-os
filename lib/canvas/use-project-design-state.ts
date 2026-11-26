@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useMutation, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
+import { isDefaultDesignTokens } from "@/lib/agent/default-design-tokens";
 import type { DesignSystemTokens } from "@/lib/canvas/generate-system";
 import {
   getProjectState,
@@ -123,7 +124,11 @@ export function useProjectDesignState(
       if (local?.tasteProfile && !remote?.tasteProfile) {
         seed.tasteProfile = local.tasteProfile as TasteProfile;
       }
-      if (local?.designTokens && !remote?.designTokens) {
+      if (
+        local?.designTokens &&
+        !isDefaultDesignTokens(local.designTokens as DesignSystemTokens) &&
+        !remote?.designTokens
+      ) {
         seed.designTokens = local.designTokens as DesignSystemTokens;
       }
       if (Object.keys(seed).length > 0) pushRemote(seed);

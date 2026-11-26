@@ -42,7 +42,7 @@ async function handle(req: NextRequest, context: { params: Promise<{ id: string 
       return NextResponse.json({ error: "Token is scoped to a different project" }, { status: 403 });
     }
     const staleCutoff = Date.now() - RUN_TIMEOUT_MS;
-    if (run.status === "running" && run.updatedAt < staleCutoff) {
+    if ((run.status === "running" || run.status === "queued") && run.updatedAt < staleCutoff) {
       const runningStep = run.steps?.find((step) => step.status === "running");
       let updateFailed = false;
       await store

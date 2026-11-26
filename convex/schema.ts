@@ -555,6 +555,7 @@ export default defineSchema({
     expiresAt: v.optional(timestamp),
   })
     .index("by_user", ["userId"])
+    .index("by_project", ["projectId"])
     .index("by_hash", ["tokenHash"]),
 
   // OAuth sign-in for MCP clients (plan 033). Public clients only; tokens are stored as SHA-256 hashes.
@@ -603,6 +604,7 @@ export default defineSchema({
     .index("by_refresh_hash", ["refreshTokenHash"])
     .index("by_code", ["codeId"])
     .index("by_user", ["userId"])
+    .index("by_project", ["projectId"])
     .index("by_refresh_expires_at", ["refreshExpiresAt"]),
 
   // Every refresh token a grant has rotated away. Presenting one revokes the grant (OAuth 2.1 §4.3.1).

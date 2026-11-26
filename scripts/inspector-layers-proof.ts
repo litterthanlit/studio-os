@@ -862,7 +862,7 @@ async function main() {
   assert.match(html, /@media \(max-width: 767px\)[\s\S]*background-color: revert !important/, "HTML: the mobile rule reverts the background");
   assert.match(html, /@media \(max-width: 767px\)[\s\S]*color: revert !important/, "HTML: the mobile rule reverts the text colour");
   const tsx = designNodeToTSX(mobTree);
-  const fontReset = "[@media(max-width:767px)]:[font-family:inherit]!";
+  const fontReset = "[@media(max-width:767px)]:![font-family:inherit]";
   assert.ok(tsx.includes(fontReset), "TSX exports the mobile family reset");
   const { compile } = await import("tailwindcss");
   const css = (await compile("@tailwind utilities;")).build([fontReset]);

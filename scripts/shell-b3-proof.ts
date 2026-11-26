@@ -1162,6 +1162,99 @@ async function proof6CascadeBoundsAndSignedOutResilience() {
     assert.equal(deletedSpent, 200, `expected spent-token deletes to be capped at 200, got ${deletedSpent}`);
   }
 
+  // 6b2. Paginated by_project revocation: >220 historical user tokens/grants + >120 active project credentials
+  // are all revoked across scheduled ticks (and retrying deleteProject is idempotent).
+  {
+    const db = new FakeConvex();
+    const alice = seedOwner(db, "paginated-creds");
+    const survivingProjectId = db.insertRaw("projects", {
+      ownerId: alice.userId,
+      name: "Surviving",
+      slug: "surviving",
+      visibility: "private",
+      status: "active",
+      createdAt: db.now(),
+      updatedAt: db.now(),
+    });
+    db.as(alice.userId);
+
+    // Seed an older active project token & grant FIRST (before 220 newer rows for other projects)
+    const oldProjectToken = db.insertRaw("agentTokens", {
+      userId: alice.userId,
+      name: "Old project token",
+      tokenHash: "tok-old-proj",
+      prefix: "sos_live_old",
+      projectId: alice.projectId,
+      createdAt: db.now(),
+    });
+    const oldProjectGrant = db.insertRaw("oauthGrants", {
+      userId: alice.userId,
+      clientId: "cid-old",
+      clientName: "Old Client",
+      projectId: alice.projectId,
+      accessTokenHash: "acc-old",
+      accessExpiresAt: db.now() + 60_000,
+      refreshTokenHash: "ref-old",
+      refreshExpiresAt: db.now() + 3600_000,
+      createdAt: db.now(),
+    });
+    // Seed 115 more active project tokens (>100 batch size) + 220 newer tokens/grants on survivingProjectId
+    const extraProjectTokens: string[] = [];
+    for (let i = 0; i < 115; i += 1) {
+      extraProjectTokens.push(
+        db.insertRaw("agentTokens", {
+          userId: alice.userId,
+          name: `Proj token ${i}`,
+          tokenHash: `tok-proj-${i}`,
+          prefix: "sos_live_p",
+          projectId: alice.projectId,
+          createdAt: db.now(),
+        }),
+      );
+    }
+    const survivingTokens: string[] = [];
+    for (let i = 0; i < 220; i += 1) {
+      survivingTokens.push(
+        db.insertRaw("agentTokens", {
+          userId: alice.userId,
+          name: `Other token ${i}`,
+          tokenHash: `tok-other-${i}`,
+          prefix: "sos_live_o",
+          projectId: survivingProjectId,
+          createdAt: db.now(),
+        }),
+      );
+      db.insertRaw("oauthGrants", {
+        userId: alice.userId,
+        clientId: `cid-other-${i}`,
+        clientName: "Other Client",
+        projectId: survivingProjectId,
+        accessTokenHash: `acc-other-${i}`,
+        accessExpiresAt: db.now() + 60_000,
+        refreshTokenHash: `ref-other-${i}`,
+        refreshExpiresAt: db.now() + 3600_000,
+        createdAt: db.now(),
+      });
+    }
+
+    const firstDel = await db.run<{ deleted: boolean }>(projects.deleteProject, {
+      projectId: alice.projectId,
+    });
+    assert.equal(firstDel.deleted, true);
+    const retryDel = await db.run<{ deleted: boolean }>(projects.deleteProject, {
+      projectId: alice.projectId,
+    });
+    assert.equal(retryDel.deleted, false, "retrying deleteProject is idempotent");
+
+    assert.equal(typeof db.table("agentTokens").get(oldProjectToken)?.revokedAt, "number", "older project token beyond 200-row user window is revoked");
+    assert.equal(typeof db.table("oauthGrants").get(oldProjectGrant)?.revokedAt, "number", "older project grant beyond 200-row user window is revoked");
+    for (const tid of extraProjectTokens) {
+      assert.equal(typeof db.table("agentTokens").get(tid)?.revokedAt, "number", `paginated token ${tid} revoked`);
+    }
+    assert.equal(db.table("agentTokens").get(survivingTokens[0]!)?.revokedAt, undefined, "surviving project token stays active");
+    assert.equal(db.table("projects").get(alice.projectId), undefined, "project row deleted after all credential batches complete");
+  }
+
   // 6c. Missing _storage blob (both system.get -> null AND storage.delete throwing "Storage id not found") does NOT abort deleteProject
   {
     const db = new FakeConvex();

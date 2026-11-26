@@ -1,5 +1,5 @@
 import { analysisToTokens } from "@/lib/canvas/generate-system";
-import { defaultDesignTokens } from "@/lib/agent/default-design-tokens";
+import { defaultDesignTokens, isDefaultDesignTokens } from "@/lib/agent/default-design-tokens";
 import { compileLayeredTaste, layeredTokens } from "@/lib/taste/compile";
 import type { EngineStep, TasteCheckpoint } from "../types";
 
@@ -40,10 +40,14 @@ export const compileTaste: EngineStep<"compileTaste"> = {
 
     const degraded: NonNullable<TasteCheckpoint["degraded"]> = [];
 
-    let designTokens = input.designTokens ?? project?.designTokens ?? null;
+    const storedProjectTokens =
+      project?.designTokens && !isDefaultDesignTokens(project.designTokens)
+        ? project.designTokens
+        : null;
+    let designTokens = input.designTokens ?? storedProjectTokens ?? null;
     let tokensSource: TasteCheckpoint["sources"]["designTokens"] = input.designTokens
       ? "request"
-      : project?.designTokens
+      : storedProjectTokens
         ? "project"
         : "default";
     if (!designTokens && assets.length > 0) {
@@ -98,12 +102,21 @@ export const compileTaste: EngineStep<"compileTaste"> = {
       }
     }
 
-    // Layered compile: derived ← explicit (already on the profile) ← learned in
-    // scope, plus the brief's measured directives. Measured colors refine derived
-    // or default tokens, never tokens the designer or the request set.
+    // If re-extraction failed or all references were muted while the designer had explicit
+    // overrides locked in, keep the previous profile carrying those explicit overrides rather
+    // than silently dropping them.
+    if (!tasteProfile && explicitOverrides && loaded?.tasteProfile) {
+      tasteProfile = { ...loaded.tasteProfile, userOverrides: explicitOverrides };
+      tasteSource = "project";
+    }
+
+    // Layered compile: derived ← explicit ← learned in scope, plus the brief's measured
+    // directives. Measured colors refine derived or default tokens, never tokens the designer
+    // or the request set.
     const learned = (await deps.loadLearned?.().catch(() => [])) ?? [];
     const layered = compileLayeredTaste({
       derived: tasteProfile,
+      explicit: explicitOverrides,
       learned,
       briefDirectives: brief?.directives ?? [],
       scope: { projectId: input.projectId, ...(input.screenId ? { screenId: input.screenId } : {}) },

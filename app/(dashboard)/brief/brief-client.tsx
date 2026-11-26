@@ -329,10 +329,6 @@ function IdeasSection({
   );
 }
 
-// ─── Constants ────────────────────────────────────────────────────────────────
-
-const USER_NAME = "Nick";
-
 function getGreeting(): string {
   const hour = new Date().getHours();
   if (hour < 12) return "Good morning";
@@ -461,7 +457,7 @@ export function BriefPage() {
       <div className="space-y-3 px-6 py-6">
         <p className="mono-kicker">{dateStr}</p>
         <h1 className="text-[42px] font-medium leading-tight text-text-primary tracking-tight">
-          {greeting}, {USER_NAME}.
+          {greeting}.
         </h1>
         <p className="max-w-2xl text-sm leading-6 text-text-secondary">
           Briefing for the day: what needs focus, what needs taste, and what should resurface before momentum gets lost.

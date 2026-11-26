@@ -12,7 +12,7 @@ import { consumeServerRouteLimit } from "@/lib/convex/server";
 import { canonicalOriginFromRequest } from "@/lib/security/origin";
 
 export const runtime = "nodejs";
-export const maxDuration = 120;
+export const maxDuration = 300;
 
 type AuthedRequest = Request & { auth?: AuthInfo };
 

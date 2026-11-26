@@ -413,6 +413,8 @@ function normalizeStyle(
     const g = style.gradient as Record<string, unknown>;
     if (g.type !== "linear" && g.type !== "radial") {
       delete style.gradient;
+    } else if (options?.isOverride && Array.isArray(g.stops) && g.stops.length === 0) {
+      style.gradient = { type: g.type, stops: [] };
     } else if (!Array.isArray(g.stops) || (g.stops as unknown[]).length < 2) {
       delete style.gradient;
     } else {

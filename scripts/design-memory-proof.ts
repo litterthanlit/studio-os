@@ -65,6 +65,7 @@ async function main() {
   console.log("[proof] 1. owner isolation: other users and signed-out callers are refused; analysis cache is per owner");
 
   // ── 2. Agent paths ─────────────────────────────────────────────────────
+  process.env.ALLOW_SERVICE_AGENT_ACCESS = "true";
   const viaAgent = await db.run(dm.getSnapshotForAgent, { projectId: ana.projectId, serviceSecret: "proof-secret" });
   assert.equal(viaAgent.tokenSets[0].tokens.typography.fontFamily, "Bespoke Serif");
   assert.match(await db.fails(dm.getSnapshotForAgent, { projectId: ana.projectId, serviceSecret: "wrong" }), /FORBIDDEN/);
@@ -113,6 +114,7 @@ async function main() {
   assert.equal(third.migrated, false, "migration never overwrites newer Design Memory rows");
   assert.equal((await db.run(ds.get, { projectId: carol.projectId })).tasteProfile.summary, "Refreshed");
   const viaAgentState = await db.run(ds.getForAgent, { projectId: carol.projectId, serviceSecret: "proof-secret" });
+  delete process.env.ALLOW_SERVICE_AGENT_ACCESS;
   assert.equal(viaAgentState.tasteProfile.summary, "Refreshed", "agents read the migrated state");
   console.log("[proof] 3. migration idempotent (2 layers + token set, then no-ops); 0.4 designState API reads the same data");
 

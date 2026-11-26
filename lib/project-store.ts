@@ -185,6 +185,23 @@ export function setProjectConvexId(projectId: string, convexProjectId: string) {
   saveProject({ ...project, convexProjectId });
 }
 
+export function clearProjectConvexId(projectId: string) {
+  const storage = getStorage();
+  if (!storage) return;
+  const projects = getProjects();
+  let changed = false;
+  const nextProjects = projects.map((project) => {
+    if (project.id !== projectId || !project.convexProjectId) return project;
+    changed = true;
+    const next = { ...project };
+    delete next.convexProjectId;
+    return next;
+  });
+  if (!changed) return;
+  storage.setItem(PROJECTS_KEY, JSON.stringify(nextProjects));
+  emit(PROJECTS_UPDATED_EVENT);
+}
+
 export function deleteProject(projectId: string) {
   const storage = getStorage();
   if (!storage) return;

@@ -923,8 +923,15 @@ async function proof6RouteMediaAndConcurrencyGuards(
   assert.equal(deepSubmitRes.status, 400, "submit-design rejects 1,500-level nested tree with 400");
   assert.match((await deepSubmitRes.json()).error, /maximum nesting depth/i);
 
+  // /api/mcp must allow at least 300s so in-process generate_screen / generate_screen_set after() workers complete
+  const mcpRoute = await import("../app/api/mcp/route");
+  assert.ok(
+    typeof mcpRoute.maxDuration === "number" && mcpRoute.maxDuration >= 300,
+    `/api/mcp maxDuration must be >= 300s for in-process generation budget (got ${String(mcpRoute.maxDuration)})`,
+  );
+
   void db;
-  console.log("[proof:api-oauth-security] 6. waitlist 8KB cap + IP header order, sharp 36MP cap, media 24-probe cap + own Convex host, engine/render/critique/depth guards verified");
+  console.log("[proof:api-oauth-security] 6. waitlist 8KB cap + IP header order, sharp 36MP cap, media 24-probe cap + own Convex host, engine/render/critique/depth guards & 300s MCP budget verified");
 }
 
 async function main() {

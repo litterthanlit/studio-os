@@ -627,6 +627,73 @@ function testSurgicalNodeOperations() {
     "unsetStyleKeys reverts mobile background to desktop value",
   );
 
+  // Mobile gradient: null clears inherited desktop gradient (empty-stops sentinel), and padding: null / { top: null } clears to 0
+  const withDesktopGradient = applyCanvasAgentOperations(mobileReverted.state, [
+    {
+      type: "patch_node",
+      itemId: desktopArtboard.id,
+      nodeId: "hero",
+      breakpoint: "desktop",
+      style: {
+        gradient: {
+          type: "linear",
+          angle: 135,
+          stops: [
+            { color: "#4B57DB", position: 0 },
+            { color: "#111827", position: 100 },
+          ],
+        },
+      },
+    },
+  ]);
+  assert.equal(withDesktopGradient.errors.length, 0);
+  const mobileClearGradAndPad = applyCanvasAgentOperations(withDesktopGradient.state, [
+    {
+      type: "patch_node",
+      itemId: desktopArtboard.id,
+      nodeId: "hero",
+      breakpoint: "mobile",
+      style: {
+        gradient: null,
+        padding: { top: null },
+      },
+    },
+  ]);
+  assert.equal(mobileClearGradAndPad.errors.length, 0);
+  const heroAfterMobClear = findDesignNodeById(
+    resolveBreakpointTree(getArtboardTree(mobileClearGradAndPad.state, desktopArtboard.id)!, "mobile"),
+    "hero",
+  )!;
+  assert.deepEqual(
+    heroAfterMobClear.style.gradient,
+    { type: "linear", stops: [] },
+    "mobile gradient: null stores empty-stops sentinel to clear inherited desktop gradient",
+  );
+  assert.equal(
+    heroAfterMobClear.style.padding?.top,
+    0,
+    "mobile padding: { top: null } clears desktop top padding to 0",
+  );
+  const mobileClearAllPad = applyCanvasAgentOperations(mobileClearGradAndPad.state, [
+    {
+      type: "patch_node",
+      itemId: desktopArtboard.id,
+      nodeId: "hero",
+      breakpoint: "mobile",
+      style: { padding: null },
+    },
+  ]);
+  assert.equal(mobileClearAllPad.errors.length, 0);
+  const heroAfterAllPadClear = findDesignNodeById(
+    resolveBreakpointTree(getArtboardTree(mobileClearAllPad.state, desktopArtboard.id)!, "mobile"),
+    "hero",
+  )!;
+  assert.deepEqual(
+    heroAfterAllPadClear.style.padding,
+    { top: 0, right: 0, bottom: 0, left: 0 },
+    "mobile padding: null clears inherited desktop padding to 0 on all sides",
+  );
+
   // 3. insert_node: index placement, duplicate ID deduplication, and unknown iconName warning
   const inserted = applyCanvasAgentOperations(mobileReverted.state, [
     {
@@ -1266,6 +1333,8 @@ async function testMobileCritiqueAndSinglePassFacts() {
       tasteFromStandalone,
       "single-pass PageFacts produces identical TasteCheckResult to standalone checkTaste",
     );
+  } else {
+    console.log("  SKIP single-pass Chromium 720/900px PageFacts parity (STUDIO_OS_DISABLE_SCREENSHOT=true)");
   }
 
   console.log("  ✓ mobile critique patchNode round-trip, X-ray region crops, and single-pass 720/900px PageFacts parity verified");

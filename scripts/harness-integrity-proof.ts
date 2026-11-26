@@ -47,9 +47,11 @@ import { designStyleToCSS } from "../lib/canvas/design-style-to-css";
 import { deriveDesignKnobs } from "../lib/canvas/design-knobs";
 import { scoreDesignNodeTaste } from "../lib/canvas/design-node-taste-scorer";
 import {
+  computeDesignNodeTasteMetrics,
   repairDesignNodeTaste,
   resolveEffectivePalette,
   validateDesignNodeTaste,
+  type DesignTasteValidationResult,
 } from "../lib/canvas/design-node-taste-validator";
 import {
   buildDesignTreePromptParts,
@@ -1446,7 +1448,21 @@ async function testReferencesConflictsPreferencesPipelineAndTimeoutRecovery() {
       assert.match(String(err), /after.*request scope/i);
     }
     const transitioned2 = await store.get(engineRunId2);
-    assert.equal(transitioned2?.error, "Run timed out after 300s", "POST resume recovered timed-out run before scheduling");
+    assert.equal(transitioned2?.status, "running", "POST resume atomically claims failed run as running");
+    assert.equal(
+      transitioned2?.steps.find((step) => step.key === "generate")?.error,
+      "Run timed out after 300s",
+      "POST resume recovered timed-out step before claiming resume",
+    );
+    const secondResumeRes = await postEngineRun(
+      new NextRequest(`http://localhost/api/engine/runs/${engineRunId2}?projectId=proj_timeout`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "resume" }),
+      }),
+      { params: Promise.resolve({ id: engineRunId2 }) },
+    );
+    assert.equal(secondResumeRes.status, 409, "concurrent second POST resume is rejected with 409");
 
     // Agent run >310s transitions to failed on GET /api/agent/runs/[id].
     const agentRunId = await store.create({
@@ -2331,7 +2347,67 @@ async function testA2FixupEndToEndReviewFindings() {
     "el.text starting with 'Status: error ...' does not exempt off-palette body copy",
   );
 
-  console.log("[proof] 6. A2-Fixup: e2e brief directives + legacy perceptions, JSON verify checkpoint, 270s deadline + 202 running, multi-role taste, mobile sentinels, atomic timeouts, screenIds & density/status rules verified");
+  // Review fix-up: (a) stored defaultDesignTokens() in agent/project state heals to "default" so references/layered tokens apply;
+  // (b) repairDesignNodeTaste preserves already-on-palette dark heroes and dark-mode polarity.
+  const healedAgentState = await resolveAgentDesignState({
+    auth: { serviceSecret: "test" },
+    projectId: "projects:poisoned" as any,
+    load: async () => ({
+      tasteProfile: null,
+      designTokens: defaultDesignTokens(),
+      tasteCacheKey: null,
+      tasteUpdatedAt: null,
+      tokensUpdatedAt: 1,
+      updatedAt: 1,
+    }),
+  });
+  assert.equal(healedAgentState.source.designTokens, "default", "stored defaultDesignTokens() heals to source=default");
+  assert.equal(healedAgentState.storedDesignTokens, null, "stored defaultDesignTokens() does not block layered token derivation");
+
+  const darkPalette = ["#0B0B0D", "#16161A", "#F4F4F5", "#E85D04"];
+  const darkTree: DesignNode = {
+    id: "dark-root",
+    type: "frame",
+    name: "Root",
+    style: { background: "#0B0B0D", foreground: "#F4F4F5", display: "flex", flexDirection: "column" },
+    children: [
+      {
+        id: "dark-hero",
+        type: "frame",
+        name: "Hero",
+        style: { background: "#0B0B0D", foreground: "#FFFFFF", padding: { top: 80, right: 48, bottom: 80, left: 48 } },
+        children: [
+          { id: "dark-h1", type: "text", name: "Heading", style: { foreground: "#FFFFFF", fontSize: 56 }, content: { text: "Night shift" } },
+          { id: "off-palette-card", type: "frame", name: "Card", style: { background: "#1C1E26", foreground: "#E9ECF2" }, children: [] },
+        ],
+      },
+    ],
+  };
+  const darkResult: DesignTasteValidationResult = {
+    passed: false,
+    score: 0.5,
+    repairable: true,
+    violations: [{ severity: "hard", dimension: "palette", message: "off-palette card", repair: "replace-with-nearest-palette" }],
+    metrics: computeDesignNodeTasteMetrics(darkTree, darkPalette),
+  };
+  const repairedDark = repairDesignNodeTaste(darkTree, darkResult, darkPalette);
+  assert.equal(repairedDark.style.background, "#0B0B0D", "on-palette dark root background is untouched");
+  assert.equal(repairedDark.style.foreground, "#F4F4F5", "on-palette light foreground on dark root is untouched");
+  const repairedHero = repairedDark.children![0]!;
+  assert.equal(repairedHero.style.background, "#0B0B0D", "on-palette dark hero stays dark (no white-on-white inversion)");
+  assert.equal(repairedHero.children![0]!.style.foreground, "#FFFFFF", "white hero heading preserved");
+  const repairedCard = repairedHero.children![1]!;
+  assert.ok(
+    repairedCard.style.background === "#0b0b0d" || repairedCard.style.background === "#16161a",
+    `off-palette dark card maps to dark palette entry, got ${repairedCard.style.background}`,
+  );
+  assert.equal(
+    repairedCard.style.foreground?.toLowerCase(),
+    "#f4f4f5",
+    `off-palette light text maps to light palette entry, got ${repairedCard.style.foreground}`,
+  );
+
+  console.log("[proof] 6. A2-Fixup: e2e brief directives + legacy perceptions, JSON verify checkpoint, 270s deadline + 202 running, multi-role taste, mobile sentinels, atomic timeouts, screenIds, default-token healing, dark-mode repair & density/status rules verified");
 }
 
 async function main() {

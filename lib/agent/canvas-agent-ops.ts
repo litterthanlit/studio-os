@@ -279,9 +279,13 @@ function applyAgentStylePatchToNode(
         nextStyle.padding = rawPadding;
       } else if (rawPadding && typeof rawPadding === "object" && !Array.isArray(rawPadding)) {
         const padRecord = rawPadding as Record<string, unknown>;
-        const mergedPad: Record<string, unknown> = {
-          ...((current.style?.padding as Record<string, unknown> | undefined) ?? {}),
-        };
+        const existingDesktopPad = current.style?.padding as unknown;
+        const mergedPad: Record<string, unknown> =
+          typeof existingDesktopPad === "number"
+            ? { top: existingDesktopPad, right: existingDesktopPad, bottom: existingDesktopPad, left: existingDesktopPad }
+            : existingDesktopPad && typeof existingDesktopPad === "object" && !Array.isArray(existingDesktopPad)
+              ? { ...(existingDesktopPad as Record<string, unknown>) }
+              : {};
         for (const side of PADDING_SIDES) {
           if (Object.prototype.hasOwnProperty.call(padRecord, side)) {
             if (padRecord[side] === null || padRecord[side] === undefined) {
@@ -321,23 +325,49 @@ function applyAgentStylePatchToNode(
     delete existingMobile[key];
   }
 
+  // Clear an inherited desktop gradient on mobile using the empty-stops sentinel
+  // supported by designStyleToCSS, HTML export, and TSX export (`background-image: none`).
+  if (nullKeys.includes("gradient")) {
+    const desktopHasGradient =
+      Boolean(current.style?.gradient) &&
+      Array.isArray(current.style?.gradient?.stops) &&
+      current.style.gradient.stops.length >= 2;
+    if (desktopHasGradient) {
+      existingMobile.gradient = { type: "linear", stops: [] };
+    } else {
+      delete existingMobile.gradient;
+    }
+  }
+
   if (hasPaddingKey) {
+    const toPadObject = (val: unknown): Record<string, unknown> => {
+      if (typeof val === "number" && Number.isFinite(val)) {
+        return { top: val, right: val, bottom: val, left: val };
+      }
+      if (val && typeof val === "object" && !Array.isArray(val)) {
+        return { ...(val as Record<string, unknown>) };
+      }
+      return {};
+    };
+    const desktopPadObj = toPadObject(current.style?.padding);
     if (rawPadding === null) {
-      delete existingMobile.padding;
+      if (Object.keys(desktopPadObj).length > 0 || typeof current.style?.padding === "string") {
+        existingMobile.padding = { top: 0, right: 0, bottom: 0, left: 0 };
+      } else {
+        delete existingMobile.padding;
+      }
     } else if (typeof rawPadding === "number" || typeof rawPadding === "string") {
       existingMobile.padding = rawPadding;
     } else if (rawPadding && typeof rawPadding === "object" && !Array.isArray(rawPadding)) {
       const padRecord = rawPadding as Record<string, unknown>;
-      const basePad =
-        (existingMobile.padding as Record<string, unknown> | undefined) ??
-        (current.style?.padding as Record<string, unknown> | undefined) ??
-        {};
-      const mergedPad: Record<string, unknown> = { ...basePad };
+      const mergedPad =
+        existingMobile.padding !== undefined
+          ? toPadObject(existingMobile.padding)
+          : { ...desktopPadObj };
       for (const side of PADDING_SIDES) {
         if (Object.prototype.hasOwnProperty.call(padRecord, side)) {
           if (padRecord[side] === null || padRecord[side] === undefined) {
-            const desktopSide = (current.style?.padding as Record<string, unknown> | undefined)?.[side];
-            if (desktopSide !== undefined) mergedPad[side] = desktopSide;
+            if (desktopPadObj[side] !== undefined) mergedPad[side] = 0;
             else delete mergedPad[side];
           } else {
             mergedPad[side] = padRecord[side];

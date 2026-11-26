@@ -5,7 +5,7 @@
 import type { Id } from "@/convex/_generated/dataModel";
 import type { DesignSystemTokens } from "@/lib/canvas/generate-system";
 import type { TasteProfile } from "@/types/taste-profile";
-import { defaultDesignTokens } from "./default-design-tokens";
+import { defaultDesignTokens, isDefaultDesignTokens } from "./default-design-tokens";
 import {
   agentLoadDesignState,
   type AgentConvexAuth,
@@ -54,7 +54,10 @@ export async function resolveAgentDesignState(args: {
   }
 
   const storedTaste = isTasteProfile(stored?.tasteProfile) ? stored.tasteProfile : null;
-  const storedTokens = isDesignTokens(stored?.designTokens) ? stored.designTokens : null;
+  const storedTokens =
+    isDesignTokens(stored?.designTokens) && !isDefaultDesignTokens(stored.designTokens)
+      ? stored.designTokens
+      : null;
 
   const tasteProfile = passedTaste ?? storedTaste;
   const tokens = passedTokens ?? storedTokens;

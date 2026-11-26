@@ -164,8 +164,15 @@ function cssToTailwindAndInline(
   const inline: CSSProperties = { ...css };
 
   const emit = (key: keyof CSSProperties, prefixedClass: string) => {
-    const bang = overrideInline && desktopInlineConflicts(overrideInline, key) ? "!" : "";
-    classes.push(`${prefixedClass}${bang}`);
+    if (overrideInline && desktopInlineConflicts(overrideInline, key)) {
+      const withImportant =
+        responsivePrefix && prefixedClass.startsWith(responsivePrefix)
+          ? `${responsivePrefix}!${prefixedClass.slice(responsivePrefix.length)}`
+          : `!${prefixedClass}`;
+      classes.push(withImportant);
+    } else {
+      classes.push(prefixedClass);
+    }
   };
 
   const take = (key: keyof CSSProperties, className: string) => {
@@ -533,66 +540,66 @@ function responsiveClassesForNode(node: DesignNode, extraDesktopInline?: CSSProp
     const arb = inlineValueForArbitraryClass(key, val);
     if (!arb) continue;
     const bang = desktopInlineConflicts(desktopInline, key as keyof CSSProperties) ? "!" : "";
-    classes.push(`${mp}[${camelToCssProp(key)}:${arb}]${bang}`);
+    classes.push(`${mp}${bang}[${camelToCssProp(key)}:${arb}]`);
   }
 
   // Breakout (position: "absolute") un-broken-out to relative on mobile: clear desktop left/top offsets.
   if (desktopCss.left !== undefined && mergedMobileCss.left === undefined) {
-    classes.push(`${mp}[left:auto]!`);
+    classes.push(`${mp}![left:auto]`);
   }
   if (desktopCss.top !== undefined && mergedMobileCss.top === undefined) {
-    classes.push(`${mp}[top:auto]!`);
+    classes.push(`${mp}![top:auto]`);
   }
 
   // Neutral resets for desktop properties cleared on mobile.
   if (desktopCss.fontFamily !== undefined && mergedMobileCss.fontFamily === undefined) {
-    classes.push(`${mp}[font-family:inherit]!`);
+    classes.push(`${mp}![font-family:inherit]`);
   }
   if (
     desktopCss.gridTemplateColumns !== undefined &&
     mergedMobileCss.gridTemplateColumns === undefined
   ) {
-    classes.push(`${mp}[grid-template-columns:none]!`);
+    classes.push(`${mp}![grid-template-columns:none]`);
   }
   if (
     desktopCss.gridTemplateRows !== undefined &&
     mergedMobileCss.gridTemplateRows === undefined
   ) {
-    classes.push(`${mp}[grid-template-rows:none]!`);
+    classes.push(`${mp}![grid-template-rows:none]`);
   }
   if (desktopCss.transform !== undefined && mergedMobileCss.transform === undefined) {
-    classes.push(`${mp}[transform:none]!`);
+    classes.push(`${mp}![transform:none]`);
   }
   if (desktopCss.boxShadow !== undefined && mergedMobileCss.boxShadow === undefined) {
-    classes.push(`${mp}[box-shadow:none]!`);
+    classes.push(`${mp}![box-shadow:none]`);
   }
   if (desktopCss.filter !== undefined && mergedMobileCss.filter === undefined) {
-    classes.push(`${mp}[filter:none]!`);
+    classes.push(`${mp}![filter:none]`);
   }
   if (desktopCss.backdropFilter !== undefined && mergedMobileCss.backdropFilter === undefined) {
-    classes.push(`${mp}[backdrop-filter:none]!`, `${mp}[-webkit-backdrop-filter:none]!`);
+    classes.push(`${mp}![backdrop-filter:none]`, `${mp}![-webkit-backdrop-filter:none]`);
   }
   if (desktopCss.mixBlendMode !== undefined && mergedMobileCss.mixBlendMode === undefined) {
-    classes.push(`${mp}[mix-blend-mode:normal]!`);
+    classes.push(`${mp}![mix-blend-mode:normal]`);
   }
   if (desktopCss.clipPath !== undefined && mergedMobileCss.clipPath === undefined) {
-    classes.push(`${mp}[clip-path:none]!`, `${mp}[-webkit-clip-path:none]!`);
+    classes.push(`${mp}![clip-path:none]`, `${mp}![-webkit-clip-path:none]`);
   }
   if (desktopCss.background !== undefined && mergedMobileCss.background === undefined) {
-    classes.push(`${mp}[background-image:none]!`);
+    classes.push(`${mp}![background-image:none]`);
   }
 
   if (desktopCss.backgroundColor !== undefined && mergedMobileCss.backgroundColor === undefined) {
     const bang = desktopInlineConflicts(desktopInline, "backgroundColor") ? "!" : "";
-    classes.push(`${mp}bg-transparent${bang}`);
+    classes.push(`${mp}${bang}bg-transparent`);
   }
   if (desktopCss.color !== undefined && mergedMobileCss.color === undefined) {
     const bang = desktopInlineConflicts(desktopInline, "color") ? "!" : "";
-    classes.push(`${mp}text-inherit${bang}`);
+    classes.push(`${mp}${bang}text-inherit`);
   }
   if (desktopCss.borderColor !== undefined && mergedMobileCss.borderColor === undefined) {
     const bang = desktopInlineConflicts(desktopInline, "borderColor") ? "!" : "";
-    classes.push(`${mp}border-transparent${bang}`);
+    classes.push(`${mp}${bang}border-transparent`);
   }
 
   return classes;
@@ -625,15 +632,19 @@ function defaultMobileDisplayForNode(node: DesignNode): string {
   return "block";
 }
 
+function stripImportantModifier(token: string): string {
+  return token.replace(/^!|!$/g, "");
+}
+
 function applyNodeHiddenClasses(tokens: string[], node: DesignNode): string[] {
   const hideDesktop = Boolean(node.hidden?.desktop);
   const hideMobile = Boolean(node.hidden?.mobile);
   if (!hideDesktop && !hideMobile) return tokens;
 
   const mp = mobileResponsivePrefix();
-  const isDesktopDisplay = (t: string) => DISPLAY_UTILITY_SET.has(t);
+  const isDesktopDisplay = (t: string) => DISPLAY_UTILITY_SET.has(stripImportantModifier(t));
   const isMobileDisplay = (t: string) =>
-    t.startsWith(mp) && DISPLAY_UTILITY_SET.has(t.slice(mp.length));
+    t.startsWith(mp) && DISPLAY_UTILITY_SET.has(stripImportantModifier(t.slice(mp.length)));
 
   if (hideDesktop && hideMobile) {
     const kept = tokens.filter((t) => !isDesktopDisplay(t) && !isMobileDisplay(t));
@@ -641,7 +652,7 @@ function applyNodeHiddenClasses(tokens: string[], node: DesignNode): string[] {
   }
   if (!hideDesktop && hideMobile) {
     const kept = tokens.filter((t) => !isMobileDisplay(t));
-    return [...kept, `${mp}hidden`];
+    return [...kept, `${mp}!hidden`];
   }
   // hideDesktop && !hideMobile
   const kept = tokens.filter((t) => !isDesktopDisplay(t));
@@ -683,6 +694,17 @@ function srcsetUrl(src: string): string {
  */
 function jsxExpressionAttr(value: string): string {
   return `{${JSON.stringify(value)}}`;
+}
+
+/**
+ * Safe JSX attribute value: uses a clean double-quoted string when safe, and falls back to a JSX
+ * expression `{...}` whenever quotes, backslashes, or newlines would break a JSX string literal.
+ */
+function jsxAttrValue(value: string): string {
+  if (/["\\\r\n\u2028\u2029]/.test(value)) {
+    return jsxExpressionAttr(value);
+  }
+  return JSON.stringify(value);
 }
 
 const COVER_FITS = new Set(["cover", "contain"]);
@@ -753,7 +775,8 @@ function renderNode(
     ...responsiveClassesForNode(node),
   ].filter(Boolean);
   const coveredTokens = withOverCoverTokens(rawTokens, node, overCover);
-  const mergedClass = applyNodeHiddenClasses(coveredTokens, node).join(" ");
+  const mergedTokens = applyNodeHiddenClasses(coveredTokens, node);
+  const mergedClass = mergedTokens.join(" ");
   const idAttr = nodeIdAttr(node.id, nodeIdAttributes);
 
   switch (node.type) {
@@ -847,7 +870,7 @@ function renderNode(
     case "text": {
       const href = safeLinkHref(node.content?.href);
       const tag = href ? "a" : "p";
-      const hrefAttr = href ? ` href=${escapeJsxString(href)}` : "";
+      const hrefAttr = href ? ` href=${jsxAttrValue(href)}` : "";
       const lines: string[] = [];
       lines.push(`${pad}<${tag}${idAttr}${hrefAttr}${attrs(mergedClass, styleAttr)}>`);
 
@@ -879,15 +902,18 @@ function renderNode(
       const alt = node.content?.alt || "";
       const href = safeLinkHref(node.content?.href);
       if (href) {
-        const anchorTokens = applyNodeHiddenClasses(
-          withOverCoverTokens(["block"], node, overCover),
-          node,
+        const hasDesktopDisplay = mergedTokens.some((t) =>
+          DISPLAY_UTILITY_SET.has(stripImportantModifier(t)),
         );
-        const imgClass = rawTokens.join(" ");
-        const img = `<img src=${escapeJsxString(src)} alt=${escapeJsxString(alt)}${attrs(imgClass, styleAttr)} />`;
-        return `${pad}<a${idAttr} href=${escapeJsxString(href)}${attrs(anchorTokens.join(" "), "")}>${img}</a>`;
+        const anchorTokens = hasDesktopDisplay ? mergedTokens : ["block", ...mergedTokens];
+        const imgFitTokens = rawTokens.filter(
+          (t) => t.startsWith("object-") || t.includes(":object-"),
+        );
+        const imgClass = ["w-full", "h-full", ...imgFitTokens].join(" ");
+        const img = `<img src=${jsxAttrValue(src)} alt=${jsxAttrValue(alt)}${attrs(imgClass, "")} />`;
+        return `${pad}<a${idAttr} href=${jsxAttrValue(href)}${attrs(anchorTokens.join(" "), styleAttr)}>${img}</a>`;
       }
-      const img = `<img${idAttr} src=${escapeJsxString(src)} alt=${escapeJsxString(alt)}${attrs(mergedClass, styleAttr)} />`;
+      const img = `<img${idAttr} src=${jsxAttrValue(src)} alt=${jsxAttrValue(alt)}${attrs(mergedClass, styleAttr)} />`;
       return `${pad}${img}`;
     }
 
@@ -895,7 +921,7 @@ function renderNode(
       const label = node.content?.label || node.content?.text || "";
       const href = safeLinkHref(node.content?.href);
       if (href) {
-        return `${pad}<a${idAttr} href=${escapeJsxString(href)} role="button"${attrs(mergedClass, styleAttr)}>{${escapeJsxString(label)}}</a>`;
+        return `${pad}<a${idAttr} href=${jsxAttrValue(href)} role="button"${attrs(mergedClass, styleAttr)}>{${escapeJsxString(label)}}</a>`;
       }
       return `${pad}<button${idAttr} type="button"${attrs(mergedClass, styleAttr)}>{${escapeJsxString(label)}}</button>`;
     }
@@ -947,7 +973,7 @@ function renderNode(
           [
             ...(dividerBox.className ? dividerBox.className.split(" ") : []),
             ...responsiveClassesForNode(dividerBoxNode, hrInline),
-            ...(mobileRuleArb ? [`${mp}[border-top:${mobileRuleArb}]!`] : []),
+            ...(mobileRuleArb ? [`${mp}![border-top:${mobileRuleArb}]`] : []),
           ].filter(Boolean),
           dividerBoxNode,
           overCover,
@@ -963,7 +989,7 @@ function renderNode(
       usedIcons.add(icon.pascalName);
       const size = iconSizeOf(node);
       const strokeWidth = iconStrokeWidthOf(node);
-      const aria = node.content?.label ? ` aria-label=${escapeJsxString(node.content.label)}` : ` aria-hidden="true"`;
+      const aria = node.content?.label ? ` aria-label=${jsxAttrValue(node.content.label)}` : ` aria-hidden="true"`;
       return `${pad}<${icon.pascalName}${idAttr} size={${size}} strokeWidth={${strokeWidth}}${aria}${attrs(mergedClass, styleAttr)} />`;
     }
 
@@ -1032,7 +1058,7 @@ function renderNode(
           ["rounded-md", "border", "px-3", "py-2", "text-sm", ...baseShellTokens],
           node,
         ).join(" ");
-        return `${pad}<select${idAttr} defaultValue=${escapeJsxString(value ?? "")}${disabledAttr}${attrs(selectClass, styleAttr)}><option value="">{${escapeJsxString(value || placeholder || "Select...")}}</option></select>`;
+        return `${pad}<select${idAttr} defaultValue=${jsxAttrValue(value ?? "")}${disabledAttr}${attrs(selectClass, styleAttr)}><option value="">{${escapeJsxString(value || placeholder || "Select...")}}</option></select>`;
       }
       if (iType === "search") {
         usedIcons.add("Search");
@@ -1043,7 +1069,7 @@ function renderNode(
         return [
           `${pad}<div${idAttr}${attrs(wrapClass, styleAttr)}>`,
           `${indent(depth + 1)}<Search size={15} className="shrink-0 opacity-55" aria-hidden="true" />`,
-          `${indent(depth + 1)}<input type="search" placeholder=${escapeJsxString(placeholder)}${value ? ` defaultValue=${escapeJsxString(value)}` : ""}${disabledAttr} className="w-full bg-transparent outline-none" />`,
+          `${indent(depth + 1)}<input type="search" placeholder=${jsxAttrValue(placeholder)}${value ? ` defaultValue=${jsxAttrValue(value)}` : ""}${disabledAttr} className="w-full bg-transparent outline-none" />`,
           `${pad}</div>`,
         ].join("\n");
       }
@@ -1051,7 +1077,7 @@ function renderNode(
         ["rounded-md", "border", "px-3", "py-2", "text-sm", ...baseShellTokens],
         node,
       ).join(" ");
-      return `${pad}<input${idAttr} type=${escapeJsxString(iType)} placeholder=${escapeJsxString(placeholder)}${value ? ` defaultValue=${escapeJsxString(value)}` : ""}${disabledAttr}${attrs(inputClass, styleAttr)} />`;
+      return `${pad}<input${idAttr} type=${jsxAttrValue(iType)} placeholder=${jsxAttrValue(placeholder)}${value ? ` defaultValue=${jsxAttrValue(value)}` : ""}${disabledAttr}${attrs(inputClass, styleAttr)} />`;
     }
 
     case "svg": {
@@ -1064,7 +1090,7 @@ function renderNode(
       }
       const inner = svgElementsToJsxLines(elements, indent(depth + 1));
       return [
-        `${pad}<svg${idAttr} viewBox=${escapeJsxString(viewBox)} fill="none" stroke="currentColor"${attrs(mergedClass, styleAttr)}>`,
+        `${pad}<svg${idAttr} viewBox=${jsxAttrValue(viewBox)} fill="none" stroke="currentColor"${attrs(mergedClass, styleAttr)}>`,
         ...inner,
         `${pad}</svg>`,
       ].join("\n");
@@ -1088,7 +1114,8 @@ export function designNodeToTSX(
   const componentName = options?.componentName ?? "StudioExport";
   const nodeIdAttributes = Boolean(options?.nodeIdAttributes);
   const usedIcons = new Set<string>();
-  const body = renderNode(node, 2, true, usedIcons, nodeIdAttributes);
+  const renderedBody = renderNode(node, 2, true, usedIcons, nodeIdAttributes);
+  const body = renderedBody.trim() ? renderedBody : `${indent(2)}null`;
   const iconImport =
     usedIcons.size > 0
       ? `import { ${[...usedIcons].sort().join(", ")} } from "lucide-react";\n\n`

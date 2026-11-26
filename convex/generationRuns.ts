@@ -131,7 +131,10 @@ export const update = mutation({
     if (!run) throw new Error("RUN_NOT_FOUND");
     await authorizeProject(ctx, run.projectId, args);
     if (args.ifRunningStaleBefore !== undefined) {
-      if (run.status !== "running" || run.updatedAt > args.ifRunningStaleBefore) {
+      if (
+        (run.status !== "running" && run.status !== "queued") ||
+        run.updatedAt > args.ifRunningStaleBefore
+      ) {
         return null;
       }
     }
@@ -180,6 +183,33 @@ export const update = mutation({
     }
     await ctx.db.patch(args.runId, patch);
     return null;
+  },
+});
+
+/**
+ * Atomically claim a failed run for resume (failed → running) in one transaction so concurrent
+ * resume requests cannot launch duplicate pipelines.
+ */
+export const claimResume = mutation({
+  args: {
+    runId: v.id("generationRuns"),
+    ...access,
+  },
+  returns: v.boolean(),
+  handler: async (ctx, args) => {
+    const run = await ctx.db.get(args.runId);
+    if (!run) throw new Error("RUN_NOT_FOUND");
+    await authorizeProject(ctx, run.projectId, args);
+    if (run.status !== "failed") return false;
+    const time = now();
+    await ctx.db.patch(args.runId, {
+      status: "running",
+      error: undefined,
+      completedAt: undefined,
+      updatedAt: time,
+      progress: [...run.progress, { step: "resuming", at: time }].slice(-MAX_PROGRESS_ROWS),
+    });
+    return true;
   },
 });
 

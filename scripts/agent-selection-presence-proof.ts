@@ -312,32 +312,37 @@ async function main() {
   assert.equal(userAgentView.designer?.selectedNodeId, "hero-cta");
   assert.equal(userAgentView.agent?.selectedNodeId, "hero-h1");
 
-  const serviceAgentView = await db.run(cp.getForAgent, {
-    projectId: alice.projectId,
-    serviceSecret: "proof-presence-secret",
-  });
-  assert.equal(serviceAgentView.designer?.selectedNodeId, "hero-cta");
-  assert.equal(serviceAgentView.agent?.selectedNodeId, "hero-h1");
+  process.env.ALLOW_SERVICE_AGENT_ACCESS = "true";
+  try {
+    const serviceAgentView = await db.run(cp.getForAgent, {
+      projectId: alice.projectId,
+      serviceSecret: "proof-presence-secret",
+    });
+    assert.equal(serviceAgentView.designer?.selectedNodeId, "hero-cta");
+    assert.equal(serviceAgentView.agent?.selectedNodeId, "hero-h1");
 
-  // Expired row filtering: force agent row into the past
-  const storedAgentRow = db.rows("canvasPresence").find((r) => r.actor === "agent");
-  assert.ok(storedAgentRow);
-  storedAgentRow.expiresAt = Date.now() - 1000;
-  const afterExpiry = await db.run(cp.getForProject, { projectId: alice.projectId });
-  assert.equal(afterExpiry.agent, null, "expired agent row must be filtered out");
-  assert.equal(afterExpiry.designer?.selectedNodeId, "hero-cta");
+    // Expired row filtering: force agent row into the past
+    const storedAgentRow = db.rows("canvasPresence").find((r) => r.actor === "agent");
+    assert.ok(storedAgentRow);
+    storedAgentRow.expiresAt = Date.now() - 1000;
+    const afterExpiry = await db.run(cp.getForProject, { projectId: alice.projectId });
+    assert.equal(afterExpiry.agent, null, "expired agent row must be filtered out");
+    assert.equal(afterExpiry.designer?.selectedNodeId, "hero-cta");
 
-  // Clear agent selection removes stale ids
-  const clearedAgent = await db.run(cp.upsertAgentSelectionForAgent, {
-    projectId: alice.projectId,
-    serviceSecret: "proof-presence-secret",
-    activeItemId: null,
-    selectedNodeId: null,
-    selectedNodeIds: [],
-    selectedItemIds: [],
-  });
-  assert.equal(clearedAgent.activeItemId, undefined);
-  assert.equal(clearedAgent.selectedNodeId, undefined);
+    // Clear agent selection removes stale ids
+    const clearedAgent = await db.run(cp.upsertAgentSelectionForAgent, {
+      projectId: alice.projectId,
+      serviceSecret: "proof-presence-secret",
+      activeItemId: null,
+      selectedNodeId: null,
+      selectedNodeIds: [],
+      selectedItemIds: [],
+    });
+    assert.equal(clearedAgent.activeItemId, undefined);
+    assert.equal(clearedAgent.selectedNodeId, undefined);
+  } finally {
+    delete process.env.ALLOW_SERVICE_AGENT_ACCESS;
+  }
 
   // Zero revision bump on canvasDocuments
   const storedCanvasDoc = db.table("canvasDocuments").get(canvasDocId);

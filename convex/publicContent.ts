@@ -1,6 +1,6 @@
 import { v } from "convex/values";
 import { mutation, query } from "./_generated/server";
-import { isAdminUser, now, requireUser, writeAuditLog } from "./authHelpers";
+import { getCurrentUser, isAdminUser, now, requireUser, writeAuditLog } from "./authHelpers";
 
 const MAX_PUBLISHED_HTML_BYTES = 768 * 1024;
 const PUBLISH_RATE_LIMIT_PER_HOUR = 20;
@@ -123,6 +123,27 @@ export const unpublishExport = mutation({
       metadata: { publicId: args.publicId },
     });
     return { ok: true as const };
+  },
+});
+
+export const listOwnerExports = query({
+  args: {},
+  handler: async (ctx) => {
+    const user = await getCurrentUser(ctx);
+    if (!user) return [];
+    const rows = await ctx.db
+      .query("publishedExports")
+      .withIndex("by_owner", (q) => q.eq("ownerId", user._id))
+      .order("desc")
+      .take(40);
+    return rows
+      .filter((row) => row.isActive)
+      .slice(0, 20)
+      .map((row) => ({
+        publicId: row.publicId,
+        createdAt: row.createdAt,
+        updatedAt: row.updatedAt,
+      }));
   },
 });
 

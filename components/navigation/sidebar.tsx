@@ -421,33 +421,30 @@ function DashboardSidebarContent({
         />
 
         {/* User row */}
-        <div
+        <Link
+          href="/settings"
+          title={!expanded ? profile.name : undefined}
           className={cn(
-            "flex h-9 items-center rounded-[4px] transition-colors duration-150 hover:bg-surface-hover cursor-pointer",
+            "flex h-9 items-center rounded-[4px] transition-colors duration-150 hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-light/60",
             expanded ? "gap-2.5 px-2" : "justify-center px-0"
           )}
         >
           <UserAvatar size={24} initials={profile.initials} />
           <AnimatePresence initial={false}>
             {expanded ? (
-              <motion.div
+              <motion.span
                 key="user-label"
                 initial={{ opacity: 0, width: 0 }}
                 animate={{ opacity: 1, width: "auto" }}
                 exit={{ opacity: 0, width: 0 }}
                 transition={{ duration: 0.15 }}
-                className="flex min-w-0 flex-col overflow-hidden"
+                className="min-w-0 truncate whitespace-nowrap text-[13px] font-medium leading-tight text-text-primary"
               >
-                <span className="whitespace-nowrap text-[13px] font-medium leading-tight text-text-primary">
-                  {profile.name}
-                </span>
-                <span className="whitespace-nowrap text-[11px] leading-tight text-text-muted">
-                  Studio OS
-                </span>
-              </motion.div>
+                {profile.name}
+              </motion.span>
             ) : null}
           </AnimatePresence>
-        </div>
+        </Link>
       </div>
     </div>
   );

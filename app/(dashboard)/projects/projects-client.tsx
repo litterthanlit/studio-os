@@ -9,14 +9,14 @@ import {
   Search,
   ArrowRight,
   Trash2,
+  X,
 } from "lucide-react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { isConvexConfigured } from "@/lib/convex/is-configured";
 import { useStudioProjects } from "@/hooks/use-studio-projects";
 import { relativeProjectTime, type StudioProjectListItem } from "@/lib/studio-projects";
-import { cn } from "@/lib/utils";
-import type { Project, Phase } from "./projects-data";
+import type { Project } from "./projects-data";
 import { useNewProjectModal } from "@/components/new-project-modal";
 import {
   PROJECT_REFERENCES_UPDATED_EVENT,
@@ -78,18 +78,6 @@ function studioItemToProject(sp: StudioProjectListItem): Project {
   };
 }
 
-function StatusDot({ phase }: { phase: Phase }) {
-  const color =
-    phase === "Discovery"
-      ? "bg-amber-400"
-      : phase === "Concept"
-      ? "bg-purple-400"
-      : phase === "Refine"
-      ? "bg-sky-400"
-      : "bg-emerald-400";
-  return <span className={`inline-block h-1.5 w-1.5 shrink-0 rounded-full ${color}`} />;
-}
-
 // ─── Logo Mark (muted, for empty state) ───────────────────────────────────────
 
 function LogoMarkMuted({ size = 48 }: { size?: number }) {
@@ -130,47 +118,6 @@ function LogoMarkMuted({ size = 48 }: { size?: number }) {
   );
 }
 
-// ─── Filter Pill ──────────────────────────────────────────────────────────────
-
-type FilterStatus = "All" | "Draft" | "Active" | "Completed";
-
-function FilterPill({
-  label,
-  active,
-  count,
-  onClick,
-}: {
-  label: string;
-  active: boolean;
-  count?: number;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={cn(
-        "flex items-center gap-1.5 rounded-[4px] px-2.5 py-1.5 text-[12px] font-medium transition-colors duration-150",
-        active
-          ? "bg-accent text-white"
-          : "bg-surface-hover text-text-secondary hover:bg-border hover:text-text-primary"
-      )}
-    >
-      {label}
-      {count !== undefined && count > 0 ? (
-        <span
-          className={cn(
-            "font-mono text-[10px]",
-            active ? "text-white/70" : "text-text-muted"
-          )}
-        >
-          {count}
-        </span>
-      ) : null}
-    </button>
-  );
-}
-
 // ─── Project Row ──────────────────────────────────────────────────────────────
 
 function ProjectRow({
@@ -182,6 +129,8 @@ function ProjectRow({
   canDelete: boolean;
   onDelete: () => void;
 }) {
+  const initial = project.name.trim().charAt(0).toUpperCase() || "P";
+
   return (
     <div className="group/row flex items-center gap-4 rounded-[4px] border border-transparent px-3 py-2.5 transition-all duration-150 ease-out hover:border-border hover:bg-card-bg/70">
       <Link
@@ -199,10 +148,15 @@ function ProjectRow({
             />
           </div>
         ) : (
-          <div
-            className="h-10 w-10 shrink-0 rounded-[4px] border border-border"
-            style={{ backgroundColor: project.color || "#4B57DB" }}
-          />
+          <div className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-[4px] border border-border bg-surface-hover">
+            <span className="text-[13px] font-medium text-text-secondary select-none">
+              {initial}
+            </span>
+            <span
+              className="absolute bottom-1 right-1 h-1.5 w-1.5 rounded-full"
+              style={{ backgroundColor: project.color || "#4B57DB" }}
+            />
+          </div>
         )}
 
         {/* Name + meta */}
@@ -210,17 +164,11 @@ function ProjectRow({
           <span className="truncate text-[14px] font-medium text-text-primary">
             {project.name}
           </span>
-          <span className="text-[11px] text-text-muted">
+          <span className="font-mono text-[11px] text-text-muted">
             {project.lastActivity}
-            {project.references > 0 ? ` · ${project.references} refs` : ""}
-          </span>
-        </div>
-
-        {/* Phase badge */}
-        <div className="flex shrink-0 items-center gap-2">
-          <StatusDot phase={project.phase} />
-          <span className="font-mono text-[11px] text-text-secondary">
-            {project.phase}
+            {project.references > 0
+              ? ` · ${project.references} ref${project.references === 1 ? "" : "s"}`
+              : ""}
           </span>
         </div>
 
@@ -228,7 +176,7 @@ function ProjectRow({
         <ArrowRight
           size={14}
           strokeWidth={1.5}
-          className="shrink-0 text-border transition-all duration-150 group-hover/row:translate-x-0.5 group-hover/row:text-accent"
+          className="shrink-0 text-text-muted/40 transition-all duration-150 group-hover/row:translate-x-0.5 group-hover/row:text-accent"
         />
       </Link>
 
@@ -260,7 +208,6 @@ export function ProjectsPage() {
 
   const [showDemo, setShowDemo] = React.useState(false);
   const [metaTick, setMetaTick] = React.useState(0);
-  const [filter, setFilter] = React.useState<FilterStatus>("All");
   const [searchQuery, setSearchQuery] = React.useState("");
   const [projectPendingDelete, setProjectPendingDelete] =
     React.useState<Project | null>(null);
@@ -326,35 +273,14 @@ export function ProjectsPage() {
     }
   }
 
-  // Map phase to filter status
-  function phaseToFilter(phase: Phase): FilterStatus {
-    if (phase === "Deliver") return "Completed";
-    if (phase === "Discovery") return "Draft";
-    return "Active";
-  }
-
-  // Filter + search
+  const trimmedSearch = searchQuery.trim().toLowerCase();
   const filteredProjects = allProjects.filter((p) => {
-    if (filter !== "All" && phaseToFilter(p.phase) !== filter) return false;
-    if (
-      searchQuery &&
-      !p.name.toLowerCase().includes(searchQuery.toLowerCase()) &&
-      !p.client.toLowerCase().includes(searchQuery.toLowerCase())
-    )
-      return false;
-    return true;
+    if (!trimmedSearch) return true;
+    return (
+      p.name.toLowerCase().includes(trimmedSearch) ||
+      p.id.toLowerCase().includes(trimmedSearch)
+    );
   });
-
-  // Counts for filter pills
-  const counts = {
-    All: allProjects.length,
-    Draft: allProjects.filter((p) => phaseToFilter(p.phase) === "Draft").length,
-    Active: allProjects.filter((p) => phaseToFilter(p.phase) === "Active")
-      .length,
-    Completed: allProjects.filter(
-      (p) => phaseToFilter(p.phase) === "Completed"
-    ).length,
-  };
 
   const isLoadingEmpty = loading && studioProjects.length === 0 && !showDemo;
   const isEmpty = !loading && studioProjects.length === 0 && !showDemo;
@@ -363,60 +289,41 @@ export function ProjectsPage() {
     <>
       <div className="relative z-10 mx-auto max-w-[860px] animate-in fade-in slide-in-from-bottom-2 pt-16 pb-16 duration-300 ease-out">
         {/* ── Header ── */}
-        <div className="mb-8 flex items-start justify-between">
-          <div>
-            <span className="mono-kicker mb-3 block">Studio OS</span>
-            <h1 className="font-serif text-[28px] font-normal tracking-[-0.02em] text-text-primary leading-[1.1]">
-              Projects
-            </h1>
-            <p className="mt-2 text-[14px] text-text-secondary leading-relaxed">
-              Each project is a self-contained workspace — references, palette,
-              typography, and canvas in one room.
-            </p>
-          </div>
+        <div className="mb-8 flex items-center justify-between gap-4">
+          <h1 className="font-serif text-[28px] font-normal tracking-[-0.02em] text-text-primary leading-[1.1]">
+            Projects
+          </h1>
           <button
             type="button"
             onClick={openModal}
-            className="flex shrink-0 items-center gap-1.5 rounded-[4px] bg-accent px-4 py-2 text-[13px] font-medium text-white transition-colors duration-150 hover:bg-accent-hover"
+            className="flex shrink-0 items-center gap-1.5 rounded-[4px] bg-accent px-3.5 py-2 text-[13px] font-medium text-white transition-colors duration-150 hover:bg-accent-hover"
           >
             <Plus size={14} strokeWidth={2} />
             New Project
           </button>
         </div>
 
-        {/* ── Filter Bar ── */}
-        {!isEmpty && !isLoadingEmpty ? (
-          <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            {/* Status pills */}
-            <div className="flex items-center gap-1.5">
-              {(["All", "Draft", "Active", "Completed"] as FilterStatus[]).map(
-                (status) => (
-                  <FilterPill
-                    key={status}
-                    label={status}
-                    active={filter === status}
-                    count={counts[status]}
-                    onClick={() => setFilter(status)}
-                  />
-                )
-              )}
-            </div>
-
-            {/* Search */}
-            <div className="relative">
-              <Search
-                size={14}
-                strokeWidth={1.5}
-                className="absolute left-2.5 top-1/2 -translate-y-1/2 text-text-muted"
-              />
-              <input
-                type="text"
-                placeholder="Search projects..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="h-8 w-full rounded-[2px] border border-border bg-card-bg pl-8 pr-3 text-[13px] text-text-primary outline-none placeholder:text-text-muted transition-colors duration-150 focus:border-border-hover focus:ring-2 focus:ring-accent-light/40 sm:w-[200px]"
-              />
-            </div>
+        {/* ── Search ── */}
+        {!isEmpty && !isLoadingEmpty && allProjects.length > 0 ? (
+          <div className="mb-6 flex items-center gap-2.5 rounded-[4px] border border-border bg-card-bg px-3.5 py-2 transition-colors duration-150 focus-within:border-border-hover focus-within:ring-2 focus-within:ring-accent-light/40">
+            <Search size={14} strokeWidth={1.5} className="shrink-0 text-text-muted" />
+            <input
+              type="text"
+              placeholder="Search projects..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="flex-1 bg-transparent text-[13px] text-text-primary outline-none placeholder:text-text-muted"
+            />
+            {searchQuery ? (
+              <button
+                type="button"
+                onClick={() => setSearchQuery("")}
+                aria-label="Clear search"
+                className="flex h-5 w-5 shrink-0 items-center justify-center rounded-[2px] text-text-muted transition-colors hover:bg-surface-hover hover:text-text-primary"
+              >
+                <X size={13} strokeWidth={1.5} />
+              </button>
+            ) : null}
           </div>
         ) : null}
 
@@ -487,16 +394,10 @@ export function ProjectsPage() {
                           Explore the full workflow
                         </span>
                       </div>
-                      <div className="flex shrink-0 items-center gap-2">
-                        <span className="inline-block h-1.5 w-1.5 rounded-full bg-accent" />
-                        <span className="font-mono text-[11px] text-text-secondary">
-                          Demo
-                        </span>
-                      </div>
                       <ArrowRight
                         size={14}
                         strokeWidth={1.5}
-                        className="shrink-0 text-border transition-all duration-150 group-hover/row:translate-x-0.5 group-hover/row:text-accent"
+                        className="shrink-0 text-text-muted/40 transition-all duration-150 group-hover/row:translate-x-0.5 group-hover/row:text-accent"
                       />
                     </Link>
                     <button
@@ -525,25 +426,18 @@ export function ProjectsPage() {
               />
             ))}
 
-            {/* No results from filter */}
+            {/* No results from search */}
             {filteredProjects.length === 0 && allProjects.length > 0 ? (
               <div className="flex flex-col items-center py-16 text-center">
                 <p className="text-[13px] text-text-muted">
-                  No projects match{" "}
-                  {searchQuery
-                    ? `"${searchQuery}"`
-                    : `the "${filter}" filter`}
-                  .
+                  No projects match &ldquo;{searchQuery}&rdquo;.
                 </p>
                 <button
                   type="button"
-                  onClick={() => {
-                    setFilter("All");
-                    setSearchQuery("");
-                  }}
+                  onClick={() => setSearchQuery("")}
                   className="mt-2 text-[13px] text-accent transition-opacity hover:opacity-70"
                 >
-                  Clear filters
+                  Clear search
                 </button>
               </div>
             ) : null}

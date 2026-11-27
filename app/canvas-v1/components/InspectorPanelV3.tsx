@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * V3 Inspector Panel — tight 2-tab right rail (Design | Agent).
+ * V3 Inspector Panel — pure right-rail Design inspector.
  */
 
 import * as React from "react";
@@ -44,9 +44,7 @@ import {
   InspectorDivider,
 } from "./inspector/InspectorField";
 import { AIPreviewBar } from "./AIPreviewBar";
-import { InspectorTabs, type InspectorTabId } from "./inspector/InspectorTabs";
 import { BreakpointBadge } from "./inspector/BreakpointBadge";
-import { AgentConnectPanel } from "./AgentConnectPanel";
 import { InspectorSkeleton } from "./inspector/InspectorSkeleton";
 import { MultiSelectActionBar } from "./MultiSelectActionBar";
 import { CodeItemInspector } from "./inspector/CodeItemInspector";
@@ -323,7 +321,7 @@ function EmptySelection({
           </p>
         ) : (
           <p className="text-[11px] leading-[1.5] text-[var(--text-muted)]">
-            Drop references onto the canvas to compile a taste profile, or connect an agent in the Agent tab.
+            Drop references onto the canvas to compile a taste profile, or click Connect agent in the top bar.
           </p>
         )}
       </div>
@@ -635,9 +633,6 @@ function formatNodeType(type: string): string {
 
 type InspectorPanelV3Props = {
   projectId?: string;
-  activeTab?: InspectorTabId;
-  onTabChange?: (tab: InspectorTabId) => void;
-  agentActive?: boolean;
   onOpenExport?: () => void;
   onOpenGenerate?: () => void;
   /** Bumps PromptComposerV2 vary signal in the Direction drawer (AI preview vary). */
@@ -646,9 +641,6 @@ type InspectorPanelV3Props = {
 
 export function InspectorPanelV3({
   projectId,
-  activeTab: controlledTab,
-  onTabChange: onControlledTabChange,
-  agentActive = false,
   onOpenExport,
   onOpenGenerate,
   onBumpPromptVary,
@@ -659,20 +651,6 @@ export function InspectorPanelV3({
     useProjectDesignState(projectId);
 
   const containerRef = React.useRef<HTMLDivElement>(null);
-
-  // ── Tab state (controlled or uncontrolled) ─────────────────────────
-  const [internalTab, setInternalTab] = React.useState<InspectorTabId>("design");
-  const activeTab = controlledTab ?? internalTab;
-  const handleTabChange = React.useCallback(
-    (tab: InspectorTabId) => {
-      if (onControlledTabChange) {
-        onControlledTabChange(tab);
-      } else {
-        setInternalTab(tab);
-      }
-    },
-    [onControlledTabChange]
-  );
 
   // ── Inspector content logic ────────────────────────────────────────
 
@@ -936,14 +914,7 @@ export function InspectorPanelV3({
       className="editor-inspector absolute top-[58px] right-3 bottom-3 z-20 flex w-[256px] flex-col overflow-hidden rounded-[6px] border border-[var(--inspector-border)] bg-[var(--inspector-bg)]"
       style={{ boxShadow: "var(--island-shadow)" }}
     >
-      {/* 2-tab bar: Design | Agent */}
-      <InspectorTabs
-        activeTab={activeTab}
-        onTabChange={handleTabChange}
-        agentActive={agentActive}
-      />
-
-      {activeTab === "design" && selectionSummary && (
+      {selectionSummary && (
         <InspectorSelectionSummary
           title={selectionSummary.title}
           meta={selectionSummary.meta}
@@ -954,7 +925,7 @@ export function InspectorPanelV3({
       )}
 
       {/* Breakpoint badge (below header, non-desktop only) — shrink-0 */}
-      {activeTab === "design" && showBreakpointBadge && activeArtboard && (
+      {showBreakpointBadge && activeArtboard && (
         <div className="shrink-0">
           <BreakpointBadge
             breakpoint={artboardBreakpoint as "mobile"}
@@ -963,29 +934,23 @@ export function InspectorPanelV3({
         </div>
       )}
 
-      {/* ── Single content area — flex-1 min-h-0, one mode at a time ── */}
+      {/* ── Single content area — flex-1 min-h-0 ── */}
       <div
         ref={inspectorScrollRef}
         className="min-h-0 flex-1 overflow-y-auto"
       >
-        {activeTab === "design" ? (
-          <>
-            {/* AI Preview bar */}
-            <AnimatePresence>
-              {state.aiPreview?.active && !prompt.isGenerating && (
-                <AIPreviewBar
-                  onAccept={handleAcceptPreview}
-                  onReject={handleRejectPreview}
-                  onVary={handleVaryPreview}
-                />
-              )}
-            </AnimatePresence>
+        {/* AI Preview bar */}
+        <AnimatePresence>
+          {state.aiPreview?.active && !prompt.isGenerating && (
+            <AIPreviewBar
+              onAccept={handleAcceptPreview}
+              onReject={handleRejectPreview}
+              onVary={handleVaryPreview}
+            />
+          )}
+        </AnimatePresence>
 
-            <div>{inspectorContent}</div>
-          </>
-        ) : (
-          <AgentConnectPanel projectId={projectId} agentActive={agentActive} />
-        )}
+        <div>{inspectorContent}</div>
       </div>
     </aside>
   );

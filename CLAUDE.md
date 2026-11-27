@@ -196,7 +196,8 @@ Rules for the bespoke set, enforced by `npm run proof:editor-icons`:
 ### Inspector & Panels
 | File | Purpose |
 |------|---------|
-| `app/canvas-v1/components/InspectorPanelV3.tsx` | Right rail — Design/Agent/Export tabs |
+| `app/canvas-v1/components/InspectorPanelV3.tsx` | Right rail — Design inspector |
+| `app/canvas-v1/components/MiniRail.tsx` | Top floating pills — project/panel toggles, Connect agent (`AgentConnectPanel.tsx`), zoom, Export (`ExportPopover.tsx`) |
 | `app/canvas-v1/components/inspector/DesignNodeInspector.tsx` | V6 inspector — all property sections |
 | `app/canvas-v1/components/LayersPanelV3.tsx` | Tree navigator — Site/Canvas/References/Notes groups |
 | `app/canvas-v1/components/PromptComposerV2.tsx` | Generation pipeline + taste feedback dialog trigger |

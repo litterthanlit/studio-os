@@ -35,7 +35,6 @@ import { CanvasArrow } from "./CanvasArrow";
 import { CanvasFrame } from "./CanvasFrame";
 import { CanvasText } from "./CanvasText";
 import { InspectorPanelV3 } from "./InspectorPanelV3";
-import type { InspectorTabId } from "./inspector/InspectorTabs";
 import { EditorLeftPanel, type EditorLeftTabId } from "./EditorLeftPanel";
 import { EditorTransportBar } from "./EditorTransportBar";
 import { PromptComposerV2 } from "./PromptComposerV2";
@@ -218,7 +217,7 @@ export function UnifiedCanvasView({
   const [promptDrawerOpen, setPromptDrawerOpen] = React.useState(false);
   const [promptVarySignal, setPromptVarySignal] = React.useState(0);
   const [showInspector, setShowInspector] = React.useState(true);
-  const [inspectorTab, setInspectorTab] = React.useState<InspectorTabId>("design");
+  const [agentMenuOpen, setAgentMenuOpen] = React.useState(false);
   const [exportMenuOpen, setExportMenuOpen] = React.useState(false);
   const [showComponentGallery, setShowComponentGallery] = React.useState(false);
   const [activeTool, setActiveTool] = React.useState("select");
@@ -278,9 +277,9 @@ export function UnifiedCanvasView({
     setShowComponentGallery(true);
   }, []);
 
-  const handleOpenAgentTab = React.useCallback(() => {
-    setShowInspector(true);
-    setInspectorTab("agent");
+  const handleOpenAgentMenu = React.useCallback(() => {
+    setExportMenuOpen(false);
+    setAgentMenuOpen(true);
   }, []);
 
   const handleUndo = React.useCallback(() => {
@@ -1256,7 +1255,8 @@ export function UnifiedCanvasView({
               </button>
               <button
                 type="button"
-                onClick={handleOpenAgentTab}
+                data-open-agent-connect="true"
+                onClick={handleOpenAgentMenu}
                 className="flex h-7 cursor-pointer items-center gap-1.5 rounded-[4px] border border-[var(--border-subtle)] bg-[var(--card-bg)] px-2.5 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D1E4FC]/40"
               >
                 <Plug size={13} strokeWidth={1.5} />
@@ -1497,9 +1497,16 @@ export function UnifiedCanvasView({
         onFitToView={zoomToFit}
         onZoomToSelection={zoomToSelection}
         agentPresence={agentPresence}
-        onOpenAgentTab={handleOpenAgentTab}
+        agentMenuOpen={agentMenuOpen}
+        onAgentMenuOpenChange={(open) => {
+          if (open) setExportMenuOpen(false);
+          setAgentMenuOpen(open);
+        }}
         exportMenuOpen={exportMenuOpen}
-        onExportMenuOpenChange={setExportMenuOpen}
+        onExportMenuOpenChange={(open) => {
+          if (open) setAgentMenuOpen(false);
+          setExportMenuOpen(open);
+        }}
         editorThemePreference={preference}
         onCycleEditorTheme={cyclePreference}
         onOpenShortcuts={() => setShortcutsOpen(true)}
@@ -1514,14 +1521,14 @@ export function UnifiedCanvasView({
         />
       )}
 
-      {/* Floating Right Island (Design / Agent) */}
+      {/* Floating Right Island (Design Inspector) */}
       {showInspector && (
         <InspectorPanelV3
           projectId={projectId}
-          activeTab={inspectorTab}
-          onTabChange={setInspectorTab}
-          agentActive={Boolean(agentPresence)}
-          onOpenExport={() => setExportMenuOpen(true)}
+          onOpenExport={() => {
+            setAgentMenuOpen(false);
+            setExportMenuOpen(true);
+          }}
           onOpenGenerate={openPromptDrawer}
           onBumpPromptVary={bumpPromptVary}
         />

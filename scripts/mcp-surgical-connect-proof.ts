@@ -447,31 +447,34 @@ async function testZeroCheckoutConnectAndChrome() {
 
   const miniRail = readRepoFile("app/canvas-v1/components/MiniRail.tsx");
   assert.ok(
-    miniRail.includes("(agentPresence || !inspectorVisible)"),
-    "MiniRail hides idle center Connect agent pill when Inspector is already visible",
+    !miniRail.includes("(agentPresence || !inspectorVisible)"),
+    "MiniRail always renders the center Connect agent pill regardless of inspector visibility",
   );
   assert.ok(!miniRail.includes("IconShare"), "MiniRail removes duplicate Share button next to Export");
   assert.ok(
-    miniRail.includes("<ExportPopover") && miniRail.includes('aria-haspopup="dialog"'),
-    "MiniRail mounts ExportPopover with aria-haspopup=\"dialog\"",
+    miniRail.includes("<AgentConnectPanel") &&
+      miniRail.includes("<ExportPopover") &&
+      miniRail.includes('aria-haspopup="dialog"'),
+    "MiniRail mounts AgentConnectPanel and ExportPopover with aria-haspopup=\"dialog\"",
   );
   assert.ok(
     !miniRail.includes("editor-inspector"),
-    "MiniRail ExportPopover avoids .editor-inspector so <= 920px media query never hides it",
+    "MiniRail popovers avoid .editor-inspector so <= 920px media query never hides them",
   );
 
-  const inspectorTabs = readRepoFile("app/canvas-v1/components/inspector/InspectorTabs.tsx");
-  assert.ok(
-    !inspectorTabs.includes('"export"') && inspectorTabs.includes("grid-cols-2"),
-    "InspectorTabs defines 2 tabs (Design | Agent) with grid-cols-2",
+  assert.equal(
+    existsSync(path.join(ROOT, "app/canvas-v1/components/inspector/InspectorTabs.tsx")),
+    false,
+    "InspectorTabs.tsx is deleted — right rail is pure Design inspector",
   );
 
   const inspector = readRepoFile("app/canvas-v1/components/InspectorPanelV3.tsx");
   assert.ok(
-    inspector.includes("<AgentConnectPanel projectId={projectId} agentActive={agentActive} />"),
-    "Inspector Agent tab renders AgentConnectPanel directly with agentActive",
+    !inspector.includes("AgentConnectPanel") &&
+      !inspector.includes("ExportTab") &&
+      !inspector.includes("InspectorTabs"),
+    "InspectorPanelV3 is a pure tab-free Design inspector without AgentConnectPanel, ExportTab, or InspectorTabs",
   );
-  assert.ok(!inspector.includes("<ExportTab"), "InspectorPanelV3 does not render ExportTab");
   assert.ok(!inspector.includes("AgentDesignHarnessPanel"), "Inspector removes legacy AgentDesignHarnessPanel");
   assert.equal(
     existsSync(path.join(ROOT, "app/canvas-v1/components/AgentDesignHarnessPanel.tsx")),

@@ -1,28 +1,18 @@
 "use client";
 
 import * as React from "react";
+import { Check, ChevronRight } from "lucide-react";
 import { useMutation, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import { useConvexProjectId } from "@/lib/canvas/use-convex-project-id";
 import { isConvexCanvasSyncConfigured } from "@/lib/canvas/canvas-convex-sync";
+import { cn } from "@/lib/utils";
 import {
   ANTIGRAVITY_CONFIG_PATH,
-  ANTIGRAVITY_OAUTH_HINT,
-  CLAUDE_CODE_OAUTH_HINT,
-  CLAUDE_CODE_PLUGIN_HINT,
-  CLAUDE_CODE_PLUGIN_INSTALL,
-  CLAUDE_CODE_VERIFY_HINT,
-  CLAUDE_CONNECTOR_HINT,
   CODEX_CONFIG_PATH,
-  CODEX_VERIFY_HINT,
   CURSOR_CONNECT_TOKEN_NAME,
   CURSOR_MCP_CONFIG_PATH,
-  CURSOR_OAUTH_HINT,
-  CURSOR_PLUGIN_SOURCE_PATH,
-  CURSOR_VERIFY_HINT,
   GEMINI_CLI_CONFIG_PATH,
-  GEMINI_CLI_VERIFY_HINT,
-  STUDIO_OS_API_TOKEN_ENV,
   buildAntigravityMcpConfig,
   buildAntigravityOAuthAddCommand,
   buildAntigravityOAuthMcpConfig,
@@ -40,130 +30,295 @@ import {
   buildGeminiCliMcpConfig,
   formatJsonSnippet,
 } from "@/lib/agent/mcp-config-snippets";
-import { InspectorSection } from "./inspector/InspectorField";
 
 type AgentConnectPanelProps = {
   projectId?: string;
+  agentActive?: boolean;
 };
 
-type AgentClientTab = "claude" | "gemini" | "antigravity" | "cursor" | "codex";
+type AgentClientTab = "claude" | "cursor" | "antigravity" | "codex" | "gemini";
 
 type ClientMeta = {
   id: AgentClientTab;
-  tabLabel: string;
-  tabTitle?: string;
+  label: string;
   tokenName: string;
   connectLabel: string;
   signInLabel: string;
   configPath: string;
+  configLabel: string;
+  supportsOAuth: boolean;
 };
+
+const CLIENT_STORAGE_KEY = "studio-os:agent-client";
+const subscribeNoop = () => () => {};
 
 const AGENT_CLIENTS: ClientMeta[] = [
   {
     id: "claude",
-    tabLabel: "Claude",
-    tabTitle: "Claude Code",
+    label: "Claude Code",
     tokenName: "Claude Code",
     connectLabel: "Connect Claude Code",
     signInLabel: "Sign in to connect Claude Code",
     configPath: "~/.claude.json",
-  },
-  {
-    id: "gemini",
-    tabLabel: "Gemini",
-    tabTitle: "Gemini CLI",
-    tokenName: "Gemini CLI",
-    connectLabel: "Connect Gemini CLI",
-    signInLabel: "Sign in to connect Gemini CLI",
-    configPath: GEMINI_CLI_CONFIG_PATH,
-  },
-  {
-    id: "antigravity",
-    tabLabel: "Antigravity",
-    tabTitle: "Antigravity",
-    tokenName: "Antigravity",
-    connectLabel: "Connect Antigravity",
-    signInLabel: "Sign in to connect Antigravity",
-    configPath: ANTIGRAVITY_CONFIG_PATH,
+    configLabel: ".mcp.json",
+    supportsOAuth: true,
   },
   {
     id: "cursor",
-    tabLabel: "Cursor",
-    tabTitle: "Cursor",
+    label: "Cursor",
     tokenName: CURSOR_CONNECT_TOKEN_NAME,
     connectLabel: "Connect Cursor",
     signInLabel: "Sign in to connect Cursor",
     configPath: CURSOR_MCP_CONFIG_PATH,
+    configLabel: CURSOR_MCP_CONFIG_PATH,
+    supportsOAuth: true,
+  },
+  {
+    id: "antigravity",
+    label: "Antigravity",
+    tokenName: "Antigravity",
+    connectLabel: "Connect Antigravity",
+    signInLabel: "Sign in to connect Antigravity",
+    configPath: ANTIGRAVITY_CONFIG_PATH,
+    configLabel: ANTIGRAVITY_CONFIG_PATH,
+    supportsOAuth: true,
   },
   {
     id: "codex",
-    tabLabel: "Codex",
-    tabTitle: "Codex",
+    label: "Codex",
     tokenName: "Codex",
     connectLabel: "Connect Codex",
     signInLabel: "Sign in to connect Codex",
     configPath: CODEX_CONFIG_PATH,
+    configLabel: CODEX_CONFIG_PATH,
+    supportsOAuth: false,
+  },
+  {
+    id: "gemini",
+    label: "Gemini CLI",
+    tokenName: "Gemini CLI",
+    connectLabel: "Connect Gemini CLI",
+    signInLabel: "Sign in to connect Gemini CLI",
+    configPath: GEMINI_CLI_CONFIG_PATH,
+    configLabel: GEMINI_CLI_CONFIG_PATH,
+    supportsOAuth: false,
   },
 ];
+
+const primaryBtnCls =
+  "flex h-7 w-full cursor-pointer items-center justify-center rounded-[4px] bg-[var(--button-primary-bg)] px-2.5 text-[11px] font-medium text-[var(--button-primary-text)] hover:bg-[var(--accent-hover)] disabled:pointer-events-none disabled:opacity-50";
+
+const inlineLinkBtnCls =
+  "cursor-pointer rounded-[2px] text-[10.5px] text-[var(--text-muted)] hover:text-[var(--text-primary)] disabled:pointer-events-none disabled:opacity-50";
+
+function isAgentClientTab(value: string | null): value is AgentClientTab {
+  return AGENT_CLIENTS.some((client) => client.id === value);
+}
+
+let memorySelectedClient: AgentClientTab = "claude";
+const clientListeners = new Set<() => void>();
+
+function readStoredClient(): AgentClientTab {
+  if (typeof window === "undefined") return "claude";
+  try {
+    const saved = window.localStorage.getItem(CLIENT_STORAGE_KEY);
+    if (isAgentClientTab(saved)) {
+      memorySelectedClient = saved;
+      return saved;
+    }
+  } catch {
+    // Fall back to in-memory selection when storage is unavailable
+  }
+  return memorySelectedClient;
+}
+
+function writeStoredClient(next: AgentClientTab): void {
+  memorySelectedClient = next;
+  if (typeof window !== "undefined") {
+    try {
+      window.localStorage.setItem(CLIENT_STORAGE_KEY, next);
+    } catch {
+      // Ignore storage access failures in restricted environments
+    }
+  }
+  for (const listener of clientListeners) {
+    listener();
+  }
+}
+
+function subscribeStoredClient(listener: () => void): () => void {
+  clientListeners.add(listener);
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === null || event.key === CLIENT_STORAGE_KEY) {
+      listener();
+    }
+  };
+  if (typeof window !== "undefined") {
+    window.addEventListener("storage", onStorage);
+  }
+  return () => {
+    clientListeners.delete(listener);
+    if (typeof window !== "undefined") {
+      window.removeEventListener("storage", onStorage);
+    }
+  };
+}
+
+function normalizeConnectionName(raw: string): string {
+  const trimmed = raw.trim();
+  if (trimmed === "Google Antigravity") return "Antigravity";
+  return trimmed || "Agent";
+}
+
+function buildClientTokenCommand(
+  clientId: AgentClientTab,
+  mcpUrl: string,
+  token: string,
+): string {
+  switch (clientId) {
+    case "claude":
+      return buildClaudeCodeAddCommand(mcpUrl, token);
+    case "cursor":
+      return buildCursorMcpAddCommand(mcpUrl, token);
+    case "antigravity":
+      return buildAntigravityTokenAddCommand(mcpUrl, token);
+    case "codex":
+      return buildCodexAddCommand(mcpUrl, token);
+    case "gemini":
+      return buildGeminiCliAddCommand(mcpUrl, token);
+  }
+}
+
+function buildClientTokenSnippet(
+  clientId: AgentClientTab,
+  mcpUrl: string,
+  token: string,
+): string {
+  switch (clientId) {
+    case "claude":
+      return formatJsonSnippet(buildClaudeCodeMcpConfig(mcpUrl, token));
+    case "cursor":
+      return formatJsonSnippet(buildCursorMcpConfig(mcpUrl, token));
+    case "antigravity":
+      return formatJsonSnippet(buildAntigravityMcpConfig(mcpUrl, token));
+    case "codex":
+      return buildCodexMcpConfig(mcpUrl, token);
+    case "gemini":
+      return formatJsonSnippet(buildGeminiCliMcpConfig(mcpUrl, token));
+  }
+}
+
+function getOAuthStepText(clientId: AgentClientTab): string {
+  switch (clientId) {
+    case "claude":
+      return "Run in terminal, then type /mcp in Claude Code to sign in.";
+    case "cursor":
+      return "Run in terminal, reload Cursor, then click Connect in Tools & MCP.";
+    default:
+      return "Run in terminal, then click Authenticate next to studio-os in Antigravity.";
+  }
+}
+
+function getTokenStepText(clientId: AgentClientTab, clipboardFailed: boolean): string {
+  if (clipboardFailed) {
+    return "Clipboard unavailable. Select the setup command in Manual config.";
+  }
+  switch (clientId) {
+    case "claude":
+      return "Run in terminal, then type /mcp in Claude Code.";
+    case "cursor":
+      return "Run in terminal, then reload Cursor.";
+    case "antigravity":
+      return "Run in terminal, then reopen Antigravity.";
+    case "codex":
+      return "Run in terminal, then restart Codex.";
+    case "gemini":
+      return "Run in terminal, then restart Gemini CLI.";
+  }
+}
 
 function CopyRow({
   label,
   value,
   copied,
   onCopy,
-  accent,
 }: {
   label: string;
   value: string;
   copied: boolean;
   onCopy: () => void;
-  accent?: boolean;
 }) {
   return (
-    <div className="mt-2">
+    <div>
       <div className="mb-1 flex items-center justify-between gap-2">
-        <div className="truncate font-mono text-[9.5px] uppercase tracking-[0.06em] text-[var(--text-muted)]">
+        <span className="truncate font-mono text-[10px] text-[var(--text-muted)]">
           {label}
-        </div>
+        </span>
         <button
           type="button"
-          className="h-5 shrink-0 cursor-pointer rounded-[2px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] px-1.5 text-[10px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--inspector-surface-hover)] hover:text-[var(--text-primary)] disabled:pointer-events-none disabled:opacity-40"
+          className="h-5 shrink-0 cursor-pointer rounded-[2px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] px-1.5 text-[10px] font-medium text-[var(--text-secondary)] hover:bg-[var(--inspector-surface-hover)] hover:text-[var(--text-primary)] disabled:pointer-events-none disabled:opacity-40"
           onClick={onCopy}
           disabled={!value}
         >
           {copied ? "Copied" : "Copy"}
         </button>
       </div>
-      <pre
-        className={
-          accent
-            ? "max-h-24 overflow-x-auto overflow-y-auto rounded-[4px] border border-[#4B57DB]/60 bg-[var(--inspector-control-bg)] p-2 font-mono text-[10px] leading-[1.5] text-[var(--text-primary)] whitespace-pre"
-            : "max-h-28 overflow-x-auto overflow-y-auto rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] p-2 font-mono text-[10px] leading-[1.5] text-[var(--text-secondary)] whitespace-pre"
-        }
-      >
+      <pre className="max-h-40 overflow-x-auto overflow-y-auto rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] p-2 font-mono text-[10px] leading-[1.5] text-[var(--text-secondary)] whitespace-pre select-text">
         {value}
       </pre>
     </div>
   );
 }
 
-export function AgentConnectPanel({ projectId }: AgentConnectPanelProps) {
+export function AgentConnectPanel({
+  projectId,
+  agentActive = false,
+}: AgentConnectPanelProps) {
   const convexReady = isConvexCanvasSyncConfigured();
   const currentUser = useQuery(api.users.current, convexReady ? {} : "skip");
   const convexEnabled = convexReady && Boolean(currentUser);
-  const convexProjectId = useConvexProjectId(projectId ?? "", Boolean(projectId) && convexEnabled);
+  const convexProjectId = useConvexProjectId(
+    projectId ?? "",
+    Boolean(projectId) && convexEnabled,
+  );
+  const grants = useQuery(api.oauth.listMyGrants, convexEnabled ? {} : "skip");
+  const tokens = useQuery(api.agentTokens.listMine, convexEnabled ? {} : "skip");
   const createToken = useMutation(api.agentTokens.create);
 
-  const [selectedClient, setSelectedClient] = React.useState<AgentClientTab>("claude");
-  const [busy, setBusy] = React.useState(false);
+  const [nowMs] = React.useState(() => Date.now());
+  const selectedClient = React.useSyncExternalStore(
+    subscribeStoredClient,
+    readStoredClient,
+    () => "claude" as const,
+  );
+  const [tokenModeByClient, setTokenModeByClient] = React.useState<
+    Partial<Record<AgentClientTab, boolean>>
+  >({});
+  const [tokensByClient, setTokensByClient] = React.useState<
+    Record<string, string | undefined>
+  >({});
+  const [clipboardFailedForClient, setClipboardFailedForClient] = React.useState<
+    Record<string, boolean | undefined>
+  >({});
+  const [manualOpen, setManualOpen] = React.useState(false);
+  const [busyClient, setBusyClient] = React.useState<AgentClientTab | null>(null);
   const [error, setError] = React.useState<string | null>(null);
-  const [plaintext, setPlaintext] = React.useState<string | null>(null);
   const [copiedKey, setCopiedKey] = React.useState<string | null>(null);
-  const [claudeWithToken, setClaudeWithToken] = React.useState(false);
-  const [antigravityWithToken, setAntigravityWithToken] = React.useState(false);
-  const [cursorWithToken, setCursorWithToken] = React.useState(false);
+  const [liveMessage, setLiveMessage] = React.useState("");
+
+  const copyTimerRef = React.useRef<number | null>(null);
+  const radioRefs = React.useRef<Partial<Record<AgentClientTab, HTMLButtonElement | null>>>({});
+
+  React.useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
   const siteOrigin = React.useSyncExternalStore(
-    () => () => undefined,
+    subscribeNoop,
     () => window.location.origin,
     () => "https://studio-os.io",
   );
@@ -176,68 +331,157 @@ export function AgentConnectPanel({ projectId }: AgentConnectPanelProps) {
   const loginHref = `/auth/login?next=${encodeURIComponent(loginNext)}`;
   const mcpUrl = `${siteOrigin}/api/mcp`;
 
-  const claudeOAuthCommand = buildClaudeCodeOAuthAddCommand(mcpUrl);
-  const claudeSignIn = activeClient.id === "claude" && !claudeWithToken;
-  const claudeAddCommand = plaintext ? buildClaudeCodeAddCommand(mcpUrl, plaintext) : "";
-  const claudeMcpSnippet = plaintext
-    ? formatJsonSnippet(buildClaudeCodeMcpConfig(mcpUrl, plaintext))
+  const projectClientKey = `${convexProjectId ?? "local"}:${activeClient.id}`;
+  const useOAuth = activeClient.supportsOAuth && !tokenModeByClient[activeClient.id];
+  const activeToken = tokensByClient[projectClientKey] ?? null;
+  const isBusy = busyClient === activeClient.id;
+  const anyBusy = busyClient !== null;
+
+  const oauthCommand =
+    activeClient.id === "cursor"
+      ? buildCursorOAuthAddCommand(mcpUrl)
+      : activeClient.id === "antigravity"
+        ? buildAntigravityOAuthAddCommand(mcpUrl)
+        : buildClaudeCodeOAuthAddCommand(mcpUrl);
+
+  const cursorOAuthSnippet = React.useMemo(
+    () => formatJsonSnippet(buildCursorOAuthMcpConfig(mcpUrl)),
+    [mcpUrl],
+  );
+  const antigravityOAuthSnippet = React.useMemo(
+    () => formatJsonSnippet(buildAntigravityOAuthMcpConfig(mcpUrl)),
+    [mcpUrl],
+  );
+
+  const tokenCommand = activeToken
+    ? buildClientTokenCommand(activeClient.id, mcpUrl, activeToken)
+    : "";
+  const tokenSnippet = activeToken
+    ? buildClientTokenSnippet(activeClient.id, mcpUrl, activeToken)
     : "";
 
-  const antigravityOAuthCommand = buildAntigravityOAuthAddCommand(mcpUrl);
-  const antigravityOAuthSnippet = formatJsonSnippet(buildAntigravityOAuthMcpConfig(mcpUrl));
-  const antigravitySignIn = activeClient.id === "antigravity" && !antigravityWithToken;
-  const antigravityTokenCommand = plaintext ? buildAntigravityTokenAddCommand(mcpUrl, plaintext) : "";
-  const antigravityMcpSnippet = plaintext
-    ? formatJsonSnippet(buildAntigravityMcpConfig(mcpUrl, plaintext))
-    : "";
+  const connectedLabel = React.useMemo(() => {
+    const matchingGrants = (grants ?? []).filter(
+      (g) => !g.projectId || (Boolean(convexProjectId) && g.projectId === convexProjectId),
+    );
+    const matchingTokens = (tokens ?? []).filter(
+      (t) =>
+        (!t.projectId || (Boolean(convexProjectId) && t.projectId === convexProjectId)) &&
+        (t.expiresAt == null || t.expiresAt > nowMs),
+    );
+    const total = matchingGrants.length + matchingTokens.length;
+    if (total === 0) return null;
 
-  const cursorOAuthCommand = buildCursorOAuthAddCommand(mcpUrl);
-  const cursorOAuthSnippet = formatJsonSnippet(buildCursorOAuthMcpConfig(mcpUrl));
-  const cursorSignIn = activeClient.id === "cursor" && !cursorWithToken;
-  const cursorAddCommand = plaintext ? buildCursorMcpAddCommand(mcpUrl, plaintext) : "";
-  const cursorMcpSnippet = plaintext
-    ? formatJsonSnippet(buildCursorMcpConfig(mcpUrl, plaintext))
-    : "";
+    const seen = new Set<string>();
+    const names: string[] = [];
+    for (const grant of matchingGrants) {
+      const label = normalizeConnectionName(grant.clientName);
+      if (!seen.has(label)) {
+        seen.add(label);
+        names.push(label);
+      }
+    }
+    for (const token of matchingTokens) {
+      const label = normalizeConnectionName(token.name);
+      if (!seen.has(label)) {
+        seen.add(label);
+        names.push(label);
+      }
+    }
 
-  const geminiAddCommand = plaintext ? buildGeminiCliAddCommand(mcpUrl, plaintext) : "";
-  const geminiMcpSnippet = plaintext
-    ? formatJsonSnippet(buildGeminiCliMcpConfig(mcpUrl, plaintext))
-    : "";
+    if (names.length === 1) {
+      return `Connected · ${names[0]}`;
+    }
+    return `${names.length} agents connected`;
+  }, [grants, tokens, convexProjectId, nowMs]);
 
-  const codexAddCommand = plaintext ? buildCodexAddCommand(mcpUrl, plaintext) : "";
-  const codexMcpSnippet = plaintext ? buildCodexMcpConfig(mcpUrl, plaintext) : "";
+  const statusText = agentActive ? "Agent active on canvas" : connectedLabel;
 
-  async function copyValue(key: string, value: string) {
-    if (!value) return;
+  function clearCopyFeedback() {
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = null;
+    }
+    setCopiedKey(null);
+    setLiveMessage("");
+  }
+
+  function selectClient(clientId: AgentClientTab) {
+    setError(null);
+    clearCopyFeedback();
+    writeStoredClient(clientId);
+  }
+
+  function handleRadioKeyDown(event: React.KeyboardEvent<HTMLButtonElement>, index: number) {
+    let nextIndex: number | null = null;
+    if (event.key === "ArrowDown" || event.key === "ArrowRight") {
+      nextIndex = (index + 1) % AGENT_CLIENTS.length;
+    } else if (event.key === "ArrowUp" || event.key === "ArrowLeft") {
+      nextIndex = (index - 1 + AGENT_CLIENTS.length) % AGENT_CLIENTS.length;
+    } else if (event.key === "Home") {
+      nextIndex = 0;
+    } else if (event.key === "End") {
+      nextIndex = AGENT_CLIENTS.length - 1;
+    }
+    if (nextIndex === null) return;
+
+    event.preventDefault();
+    const target = AGENT_CLIENTS[nextIndex];
+    selectClient(target.id);
+    radioRefs.current[target.id]?.focus();
+  }
+
+  async function copyValue(
+    key: string,
+    value: string,
+    expectedClientId?: AgentClientTab,
+  ): Promise<boolean> {
+    if (!value) return false;
     try {
       await navigator.clipboard.writeText(value);
+      if (expectedClientId && readStoredClient() !== expectedClientId) {
+        return true;
+      }
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
       setCopiedKey(key);
-      window.setTimeout(() => setCopiedKey(null), 1400);
+      setLiveMessage("Copied to clipboard");
+      copyTimerRef.current = window.setTimeout(() => {
+        setCopiedKey(null);
+        setLiveMessage("");
+        copyTimerRef.current = null;
+      }, 1600);
+      return true;
     } catch {
-      setCopiedKey(null);
+      if (!expectedClientId || readStoredClient() === expectedClientId) {
+        clearCopyFeedback();
+      }
+      return false;
     }
   }
 
   async function handleConnect() {
-    if (!canConnect || busy || !convexProjectId) return;
-    setBusy(true);
+    if (!canConnect || anyBusy || !convexProjectId) return;
+    const targetClient = activeClient;
+    const targetScopeKey = `${convexProjectId}:${targetClient.id}`;
+    setBusyClient(targetClient.id);
     setError(null);
     try {
       const result = await createToken({
-        name: activeClient.tokenName,
+        name: targetClient.tokenName,
         projectId: convexProjectId,
       });
-      setPlaintext(result.token);
-      if (activeClient.id === "claude") {
-        await copyValue("claude-add", buildClaudeCodeAddCommand(mcpUrl, result.token));
-      } else if (activeClient.id === "antigravity") {
-        await copyValue("antigravity-add", buildAntigravityTokenAddCommand(mcpUrl, result.token));
-      } else if (activeClient.id === "cursor") {
-        await copyValue("cursor-add", buildCursorMcpAddCommand(mcpUrl, result.token));
-      } else if (activeClient.id === "gemini") {
-        await copyValue("gemini-add", buildGeminiCliAddCommand(mcpUrl, result.token));
-      } else if (activeClient.id === "codex") {
-        await copyValue("codex-add", buildCodexAddCommand(mcpUrl, result.token));
+      setTokensByClient((prev) => ({ ...prev, [targetScopeKey]: result.token }));
+      const cmd = buildClientTokenCommand(targetClient.id, mcpUrl, result.token);
+      const ok = await copyValue(
+        `${targetClient.id}:primary-token`,
+        cmd,
+        targetClient.id,
+      );
+      setClipboardFailedForClient((prev) => ({ ...prev, [targetScopeKey]: !ok }));
+      if (!ok && readStoredClient() === targetClient.id) {
+        setManualOpen(true);
       }
     } catch (err) {
       const message = err instanceof Error ? err.message : "Could not create token";
@@ -251,349 +495,345 @@ export function AgentConnectPanel({ projectId }: AgentConnectPanelProps) {
         setError(message);
       }
     } finally {
-      setBusy(false);
+      setBusyClient(null);
     }
   }
 
-  if (convexReady && currentUser === undefined) {
-    return (
-      <InspectorSection label="Connect Agent">
-        <p className="text-[11px] leading-relaxed text-[var(--text-secondary)]">
-          Checking account…
-        </p>
-      </InspectorSection>
-    );
-  }
-
-  const supportsBrowserOAuth =
-    activeClient.id === "claude" ||
-    activeClient.id === "antigravity" ||
-    activeClient.id === "cursor";
+  const primaryOAuthCopyKey = `${activeClient.id}:primary-oauth`;
+  const primaryTokenCopyKey = `${activeClient.id}:primary-token`;
+  const hasReadyProjectToken = canConnect && Boolean(activeToken);
+  const setupCommand = useOAuth ? oauthCommand : hasReadyProjectToken ? tokenCommand : "";
+  const setupCopyKey = useOAuth ? primaryOAuthCopyKey : primaryTokenCopyKey;
+  const showSecondaryTokenLinks =
+    !useOAuth && (hasReadyProjectToken || activeClient.supportsOAuth);
 
   return (
-    <InspectorSection label="Connect Agent">
+    <div className="flex flex-col gap-3 p-3">
+      {statusText && (
+        <div
+          role="status"
+          className="flex items-center gap-2 rounded-[4px] border border-[var(--inspector-border)] bg-[var(--inspector-control-bg)] px-2.5 py-1.5"
+        >
+          <span
+            className="size-1.5 shrink-0 rounded-full bg-[var(--accent)]"
+            aria-hidden="true"
+          />
+          <span className="truncate text-[11px] font-medium text-[var(--text-primary)]">
+            {statusText}
+          </span>
+        </div>
+      )}
+
       <div
-        role="tablist"
-        aria-label="Agent client"
-        className="mb-2 flex items-center justify-between gap-[1px] rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] p-[2px]"
+        role="radiogroup"
+        aria-label="Coding agent"
+        className="flex flex-col gap-[2px] rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] p-[2px]"
       >
-        {AGENT_CLIENTS.map((client) => {
+        {AGENT_CLIENTS.map((client, index) => {
           const active = client.id === activeClient.id;
           return (
             <button
               key={client.id}
+              ref={(el) => {
+                radioRefs.current[client.id] = el;
+              }}
               type="button"
-              role="tab"
-              aria-selected={active}
-              title={client.tabTitle ?? client.tokenName}
-              aria-label={client.tabTitle ?? client.tokenName}
-              onClick={() => setSelectedClient(client.id)}
-              className={
+              role="radio"
+              aria-checked={active}
+              tabIndex={active ? 0 : -1}
+              onClick={() => selectClient(client.id)}
+              onKeyDown={(e) => handleRadioKeyDown(e, index)}
+              className={cn(
+                "flex h-[26px] w-full cursor-pointer items-center justify-between rounded-[3px] px-2 text-[11px]",
                 active
-                  ? "flex h-[22px] shrink-0 cursor-pointer items-center justify-center whitespace-nowrap rounded-[2px] bg-[var(--seg-active-bg,var(--inspector-surface-hover))] px-1.5 text-[9.5px] font-medium tracking-[-0.01em] text-[var(--text-primary)] shadow-[var(--shadow-xs)] transition-colors"
-                  : "flex h-[22px] shrink-0 cursor-pointer items-center justify-center whitespace-nowrap rounded-[2px] px-1.5 text-[9.5px] font-medium tracking-[-0.01em] text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)]"
-              }
+                  ? "bg-[var(--seg-active-bg)] font-medium text-[var(--text-primary)] shadow-xs"
+                  : "text-[var(--text-secondary)] hover:bg-[var(--inspector-surface-hover)] hover:text-[var(--text-primary)]",
+              )}
             >
-              {client.tabLabel}
+              <span className="truncate">{client.label}</span>
+              {active && (
+                <Check
+                  size={11}
+                  strokeWidth={2}
+                  className="shrink-0 text-[var(--accent-text)]"
+                  aria-hidden="true"
+                />
+              )}
             </button>
           );
         })}
       </div>
 
-      {claudeSignIn ? (
-        <>
-          <p className="text-[11px] leading-[1.45] text-[var(--text-secondary)]">
-            Add Studio OS to Claude Code from any folder. No token to copy.
-          </p>
-          <CopyRow
-            label="Paste in terminal"
-            value={claudeOAuthCommand}
-            copied={copiedKey === "claude-oauth"}
-            onCopy={() => void copyValue("claude-oauth", claudeOAuthCommand)}
-            accent
-          />
-          <p className="mt-1.5 text-[11px] leading-relaxed text-[var(--text-secondary)]">
-            {CLAUDE_CODE_OAUTH_HINT}
-          </p>
-          <CopyRow
-            label="claude.ai / Desktop URL"
-            value={mcpUrl}
-            copied={copiedKey === "claude-connector"}
-            onCopy={() => void copyValue("claude-connector", mcpUrl)}
-          />
-          <p className="mt-1.5 text-[11px] leading-relaxed text-[var(--text-secondary)]">
-            {CLAUDE_CONNECTOR_HINT}
-          </p>
-          <details className="mt-2 rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] px-2 py-1.5">
-            <summary className="cursor-pointer font-mono text-[9.5px] uppercase tracking-[0.06em] text-[var(--text-muted)] select-none">
-              Contributor / repo plugin
-            </summary>
-            <CopyRow
-              label="Plugin (optional)"
-              value={CLAUDE_CODE_PLUGIN_INSTALL}
-              copied={copiedKey === "claude-plugin"}
-              onCopy={() => void copyValue("claude-plugin", CLAUDE_CODE_PLUGIN_INSTALL)}
-            />
-            <p className="mt-1 text-[10.5px] leading-relaxed text-[var(--text-muted)]">
-              {CLAUDE_CODE_PLUGIN_HINT}
-            </p>
-          </details>
-          <button
-            type="button"
-            onClick={() => setClaudeWithToken(true)}
-            className="mt-2 block cursor-pointer text-[10.5px] text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)]"
-          >
-            Use a token instead
-          </button>
-        </>
-      ) : antigravitySignIn ? (
-        <>
-          <p className="text-[11px] leading-[1.45] text-[var(--text-secondary)]">
-            Add Studio OS to Antigravity in one step. Preserves your existing MCP servers.
-          </p>
-          <CopyRow
-            label="Paste in terminal"
-            value={antigravityOAuthCommand}
-            copied={copiedKey === "antigravity-oauth-cmd"}
-            onCopy={() => void copyValue("antigravity-oauth-cmd", antigravityOAuthCommand)}
-            accent
-          />
-          <p className="mt-1.5 text-[11px] leading-relaxed text-[var(--text-secondary)]">
-            {ANTIGRAVITY_OAUTH_HINT}
-          </p>
-          <CopyRow
-            label="mcp_config.json"
-            value={antigravityOAuthSnippet}
-            copied={copiedKey === "antigravity-oauth-json"}
-            onCopy={() => void copyValue("antigravity-oauth-json", antigravityOAuthSnippet)}
-          />
-          <button
-            type="button"
-            onClick={() => setAntigravityWithToken(true)}
-            className="mt-2 block cursor-pointer text-[10.5px] text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)]"
-          >
-            Use a token instead
-          </button>
-        </>
-      ) : cursorSignIn ? (
-        <>
-          <p className="text-[11px] leading-[1.45] text-[var(--text-secondary)]">
-            Add Studio OS to Cursor from any project. Preserves your existing MCP servers.
-          </p>
-          <CopyRow
-            label="Paste in terminal"
-            value={cursorOAuthCommand}
-            copied={copiedKey === "cursor-oauth-cmd"}
-            onCopy={() => void copyValue("cursor-oauth-cmd", cursorOAuthCommand)}
-            accent
-          />
-          <p className="mt-1.5 text-[11px] leading-relaxed text-[var(--text-secondary)]">
-            {CURSOR_OAUTH_HINT}
-          </p>
-          <CopyRow
-            label={CURSOR_MCP_CONFIG_PATH}
-            value={cursorOAuthSnippet}
-            copied={copiedKey === "cursor-oauth-json"}
-            onCopy={() => void copyValue("cursor-oauth-json", cursorOAuthSnippet)}
-          />
-          <details className="mt-2 rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] px-2 py-1.5">
-            <summary className="cursor-pointer font-mono text-[9.5px] uppercase tracking-[0.06em] text-[var(--text-muted)] select-none">
-              Contributor / repo plugin
-            </summary>
-            <p className="mt-1 text-[10.5px] leading-relaxed text-[var(--text-muted)]">
-              Studio OS contributors can also link <code className="font-mono">{CURSOR_PLUGIN_SOURCE_PATH}</code> locally with <code className="font-mono">{STUDIO_OS_API_TOKEN_ENV}</code>.
-            </p>
-          </details>
-          <button
-            type="button"
-            onClick={() => setCursorWithToken(true)}
-            className="mt-2 block cursor-pointer text-[10.5px] text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)]"
-          >
-            Use a token instead
-          </button>
-        </>
-      ) : (
-        <>
-          {!currentUser ? (
+      <div className="space-y-2">
+        {useOAuth ? (
+          <>
+            <button
+              type="button"
+              className={primaryBtnCls}
+              onClick={() => {
+                const clientId = activeClient.id;
+                void copyValue(primaryOAuthCopyKey, oauthCommand, clientId).then((ok) => {
+                  if (!ok && readStoredClient() === clientId) {
+                    setManualOpen(true);
+                  }
+                });
+              }}
+            >
+              {copiedKey === primaryOAuthCopyKey
+                ? "Copied — paste in terminal"
+                : "Copy setup command"}
+            </button>
             <p className="text-[11px] leading-[1.45] text-[var(--text-secondary)]">
-              Sign in to mint a project-bound token and copy one-line MCP setup for {activeClient.tokenName}.
+              {getOAuthStepText(activeClient.id)}
             </p>
-          ) : !displayId ? (
-            <p className="text-[11px] leading-[1.45] text-[var(--text-secondary)]">
-              This project is not synced yet — create or reopen it while signed in, then connect {activeClient.tokenName}.
-            </p>
-          ) : (
-            <p className="text-[11px] leading-[1.45] text-[var(--text-secondary)]">
-              One click mints a project-bound token for{" "}
-              <span className="font-medium text-[var(--text-primary)]">{activeClient.tokenName}</span>{" "}
-              and copies a safe command for{" "}
-              <code className="font-mono text-[10px] text-[var(--text-primary)]">{activeClient.configPath}</code>.
-            </p>
-          )}
-
-          {!currentUser ? (
+          </>
+        ) : convexReady && currentUser === undefined ? (
+          <button type="button" className={primaryBtnCls} disabled>
+            Checking account…
+          </button>
+        ) : !currentUser ? (
+          <>
             <a
               href={loginHref}
-              className="mt-2 inline-flex h-7 w-full items-center justify-center rounded-[4px] bg-[#4B57DB] px-2.5 text-[11px] font-medium text-white transition-colors hover:bg-[#3D49C7]"
+              className="flex h-7 w-full items-center justify-center rounded-[4px] bg-[var(--button-primary-bg)] px-2.5 text-[11px] font-medium text-[var(--button-primary-text)] hover:bg-[var(--accent-hover)]"
             >
               {activeClient.signInLabel}
             </a>
-          ) : (
+            <p className="text-[11px] leading-[1.45] text-[var(--text-secondary)]">
+              Sign in to create a project token and copy the setup command.
+            </p>
+          </>
+        ) : !displayId ? (
+          <>
+            <button type="button" className={primaryBtnCls} disabled>
+              {activeClient.connectLabel}
+            </button>
+            <p className="text-[11px] leading-[1.45] text-[var(--text-secondary)]">
+              Reopen this project while signed in to sync it first.
+            </p>
+          </>
+        ) : !activeToken ? (
+          <>
             <button
               type="button"
-              className="mt-2 inline-flex h-7 w-full cursor-pointer items-center justify-center rounded-[4px] bg-[#4B57DB] px-2.5 text-[11px] font-medium text-white transition-colors hover:bg-[#3D49C7] disabled:pointer-events-none disabled:opacity-50"
+              className={primaryBtnCls}
               onClick={() => void handleConnect()}
-              disabled={!canConnect || busy}
+              disabled={anyBusy}
             >
-              {busy
-                ? "Connecting…"
-                : plaintext
-                  ? "Generate another token"
-                  : activeClient.connectLabel}
+              {isBusy ? "Connecting…" : activeClient.connectLabel}
             </button>
-          )}
-
-          {error && <p className="mt-2 text-[11px] text-[var(--destructive)]">{error}</p>}
-
-          {plaintext && (
-            <div className="mt-3">
-              <p className="text-[11px] leading-relaxed text-[var(--text-secondary)]">
-                The command below holds your token and is on your clipboard. The token is shown once and expires in 90 days.
-              </p>
-
-              {activeClient.id === "claude" && (
-                <>
-                  <CopyRow
-                    label="Paste in terminal"
-                    value={claudeAddCommand}
-                    copied={copiedKey === "claude-add"}
-                    onCopy={() => void copyValue("claude-add", claudeAddCommand)}
-                    accent
-                  />
-                  <p className="mt-1.5 text-[11px] leading-relaxed text-[var(--text-secondary)]">
-                    {CLAUDE_CODE_VERIFY_HINT}
-                  </p>
-                  <CopyRow
-                    label="Project .mcp.json"
-                    value={claudeMcpSnippet}
-                    copied={copiedKey === "claude-json"}
-                    onCopy={() => void copyValue("claude-json", claudeMcpSnippet)}
-                  />
-                </>
+            <p className="text-[11px] leading-[1.45] text-[var(--text-secondary)]">
+              Creates a project token and copies the terminal setup command.
+            </p>
+          </>
+        ) : (
+          <>
+            <button
+              type="button"
+              className={primaryBtnCls}
+              onClick={() => {
+                const clientId = activeClient.id;
+                const scopeKey = projectClientKey;
+                setClipboardFailedForClient((prev) => ({ ...prev, [scopeKey]: false }));
+                void copyValue(primaryTokenCopyKey, tokenCommand, clientId).then((ok) => {
+                  if (!ok) {
+                    setClipboardFailedForClient((prev) => ({ ...prev, [scopeKey]: true }));
+                    if (readStoredClient() === clientId) {
+                      setManualOpen(true);
+                    }
+                  }
+                });
+              }}
+            >
+              {copiedKey === primaryTokenCopyKey
+                ? "Copied — paste in terminal"
+                : "Copy setup command"}
+            </button>
+            <p className="text-[11px] leading-[1.45] text-[var(--text-secondary)]">
+              {getTokenStepText(
+                activeClient.id,
+                Boolean(clipboardFailedForClient[projectClientKey]),
               )}
+            </p>
+          </>
+        )}
 
-              {activeClient.id === "gemini" && (
-                <>
-                  <CopyRow
-                    label="Paste in terminal"
-                    value={geminiAddCommand}
-                    copied={copiedKey === "gemini-add"}
-                    onCopy={() => void copyValue("gemini-add", geminiAddCommand)}
-                    accent
-                  />
-                  <p className="mt-1.5 text-[11px] leading-relaxed text-[var(--text-secondary)]">
-                    {GEMINI_CLI_VERIFY_HINT}
-                  </p>
-                  <CopyRow
-                    label={GEMINI_CLI_CONFIG_PATH}
-                    value={geminiMcpSnippet}
-                    copied={copiedKey === "gemini-json"}
-                    onCopy={() => void copyValue("gemini-json", geminiMcpSnippet)}
-                  />
-                </>
-              )}
+        {showSecondaryTokenLinks && (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            {hasReadyProjectToken && (
+              <button
+                type="button"
+                className={inlineLinkBtnCls}
+                disabled={anyBusy}
+                onClick={() => void handleConnect()}
+              >
+                New token
+              </button>
+            )}
+            {activeClient.supportsOAuth && (
+              <button
+                type="button"
+                className={inlineLinkBtnCls}
+                onClick={() => {
+                  setError(null);
+                  clearCopyFeedback();
+                  setTokenModeByClient((prev) => ({ ...prev, [activeClient.id]: false }));
+                }}
+              >
+                Use browser sign-in
+              </button>
+            )}
+          </div>
+        )}
 
-              {activeClient.id === "antigravity" && (
-                <>
-                  <CopyRow
-                    label="Paste in terminal"
-                    value={antigravityTokenCommand}
-                    copied={copiedKey === "antigravity-add"}
-                    onCopy={() => void copyValue("antigravity-add", antigravityTokenCommand)}
-                    accent
-                  />
-                  <CopyRow
-                    label="mcp_config.json"
-                    value={antigravityMcpSnippet}
-                    copied={copiedKey === "antigravity-json"}
-                    onCopy={() => void copyValue("antigravity-json", antigravityMcpSnippet)}
-                  />
-                </>
-              )}
+        {!useOAuth && error && (
+          <p role="alert" className="text-[11px] text-[var(--destructive)]">
+            {error}
+          </p>
+        )}
+      </div>
 
-              {activeClient.id === "cursor" && (
-                <>
-                  <CopyRow
-                    label="Paste in terminal"
-                    value={cursorAddCommand}
-                    copied={copiedKey === "cursor-add"}
-                    onCopy={() => void copyValue("cursor-add", cursorAddCommand)}
-                    accent
-                  />
-                  <p className="mt-1.5 text-[11px] leading-relaxed text-[var(--text-secondary)]">
-                    {CURSOR_VERIFY_HINT}
-                  </p>
+      <div className="border-t border-[var(--inspector-border)] pt-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <button
+            type="button"
+            aria-expanded={manualOpen}
+            aria-controls="agent-manual-config"
+            onClick={() => setManualOpen((v) => !v)}
+            className="inline-flex cursor-pointer items-center gap-1 rounded-[2px] text-[10.5px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+          >
+            <ChevronRight
+              size={11}
+              strokeWidth={1.5}
+              className={cn("transition-transform duration-150", manualOpen && "rotate-90")}
+              aria-hidden="true"
+            />
+            <span>Manual config</span>
+          </button>
+          <a
+            href="/settings"
+            className="rounded-[2px] text-[10.5px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+          >
+            Settings
+          </a>
+        </div>
+
+        {manualOpen && (
+          <div id="agent-manual-config" className="mt-2.5 space-y-2.5">
+            {setupCommand && (
+              <CopyRow
+                label="Setup command"
+                value={setupCommand}
+                copied={copiedKey === setupCopyKey}
+                onCopy={() => void copyValue(setupCopyKey, setupCommand, activeClient.id)}
+              />
+            )}
+            {useOAuth ? (
+              <>
+                {activeClient.id === "claude" && (
+                  <div>
+                    <CopyRow
+                      label="claude.ai / Desktop URL"
+                      value={mcpUrl}
+                      copied={copiedKey === `${activeClient.id}:manual-url`}
+                      onCopy={() =>
+                        void copyValue(
+                          `${activeClient.id}:manual-url`,
+                          mcpUrl,
+                          activeClient.id,
+                        )
+                      }
+                    />
+                    <p className="mt-1 text-[10.5px] leading-[1.4] text-[var(--text-muted)]">
+                      Settings → Connectors → Add custom connector.
+                    </p>
+                  </div>
+                )}
+                {activeClient.id === "cursor" && (
                   <CopyRow
                     label={CURSOR_MCP_CONFIG_PATH}
-                    value={cursorMcpSnippet}
-                    copied={copiedKey === "cursor-json"}
-                    onCopy={() => void copyValue("cursor-json", cursorMcpSnippet)}
+                    value={cursorOAuthSnippet}
+                    copied={copiedKey === `${activeClient.id}:manual-oauth-config`}
+                    onCopy={() =>
+                      void copyValue(
+                        `${activeClient.id}:manual-oauth-config`,
+                        cursorOAuthSnippet,
+                        activeClient.id,
+                      )
+                    }
                   />
-                </>
-              )}
-
-              {activeClient.id === "codex" && (
-                <>
+                )}
+                {activeClient.id === "antigravity" && (
                   <CopyRow
-                    label="Paste in terminal"
-                    value={codexAddCommand}
-                    copied={copiedKey === "codex-add"}
-                    onCopy={() => void copyValue("codex-add", codexAddCommand)}
-                    accent
+                    label={ANTIGRAVITY_CONFIG_PATH}
+                    value={antigravityOAuthSnippet}
+                    copied={copiedKey === `${activeClient.id}:manual-oauth-config`}
+                    onCopy={() =>
+                      void copyValue(
+                        `${activeClient.id}:manual-oauth-config`,
+                        antigravityOAuthSnippet,
+                        activeClient.id,
+                      )
+                    }
                   />
-                  <p className="mt-1.5 text-[11px] leading-relaxed text-[var(--text-secondary)]">
-                    {CODEX_VERIFY_HINT}
-                  </p>
-                  <CopyRow
-                    label={CODEX_CONFIG_PATH}
-                    value={codexMcpSnippet}
-                    copied={copiedKey === "codex-toml"}
-                    onCopy={() => void copyValue("codex-toml", codexMcpSnippet)}
-                  />
-                </>
-              )}
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setError(null);
+                    clearCopyFeedback();
+                    setTokenModeByClient((prev) => ({ ...prev, [activeClient.id]: true }));
+                    setManualOpen(false);
+                  }}
+                  className={cn("block", inlineLinkBtnCls)}
+                >
+                  Use a token instead
+                </button>
+              </>
+            ) : hasReadyProjectToken && activeToken ? (
+              <>
+                <CopyRow
+                  label={activeClient.configLabel}
+                  value={tokenSnippet}
+                  copied={copiedKey === `${activeClient.id}:manual-config`}
+                  onCopy={() =>
+                    void copyValue(
+                      `${activeClient.id}:manual-config`,
+                      tokenSnippet,
+                      activeClient.id,
+                    )
+                  }
+                />
+                <CopyRow
+                  label="Token"
+                  value={activeToken}
+                  copied={copiedKey === `${activeClient.id}:manual-token`}
+                  onCopy={() =>
+                    void copyValue(
+                      `${activeClient.id}:manual-token`,
+                      activeToken,
+                      activeClient.id,
+                    )
+                  }
+                />
+              </>
+            ) : (
+              <p className="text-[10.5px] leading-[1.45] text-[var(--text-muted)]">
+                {!currentUser
+                  ? "Sign in above to configure "
+                  : !displayId
+                    ? "Sync this project to configure "
+                    : "Connect above to configure "}
+                <code className="font-mono text-[10px]">{activeClient.configPath}</code>.
+              </p>
+            )}
+          </div>
+        )}
+      </div>
 
-              <CopyRow
-                label="Token"
-                value={plaintext}
-                copied={copiedKey === "token"}
-                onCopy={() => void copyValue("token", plaintext)}
-              />
-            </div>
-          )}
-
-          {supportsBrowserOAuth && (
-            <button
-              type="button"
-              onClick={() => {
-                if (activeClient.id === "claude") setClaudeWithToken(false);
-                else if (activeClient.id === "antigravity") setAntigravityWithToken(false);
-                else if (activeClient.id === "cursor") setCursorWithToken(false);
-              }}
-              className="mt-2 block cursor-pointer text-[10.5px] text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)]"
-            >
-              Sign in through the browser instead
-            </button>
-          )}
-        </>
-      )}
-
-      <a
-        href="/settings"
-        className="mt-2.5 inline-flex text-[10.5px] font-medium text-[var(--accent-text,var(--accent))] hover:underline"
-      >
-        Manage connections in Settings
-      </a>
-    </InspectorSection>
+      <span className="sr-only" role="status" aria-live="polite">
+        {liveMessage}
+      </span>
+    </div>
   );
 }

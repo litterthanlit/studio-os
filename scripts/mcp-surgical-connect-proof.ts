@@ -413,8 +413,26 @@ async function testZeroCheckoutConnectAndChrome() {
 
   // UI & Chrome Subtraction static checks
   const connectPanel = readRepoFile("app/canvas-v1/components/AgentConnectPanel.tsx");
+  assert.ok(connectPanel.includes("p-3"), "AgentConnectPanel restores outer p-3 padding inside InspectorPanelV3");
   assert.ok(!connectPanel.includes("$(pwd)/extensions/"), "AgentConnectPanel has zero repo-relative extension commands");
   assert.ok(!connectPanel.includes("packages/connect/src/cli.ts"), "AgentConnectPanel has zero repo-only CLI commands");
+  assert.ok(
+    !connectPanel.includes("CLAUDE_CODE_PLUGIN_INSTALL") &&
+      !connectPanel.includes("CURSOR_PLUGIN_SOURCE_PATH"),
+    "AgentConnectPanel removes contributor repo-plugin noise from product UI",
+  );
+  assert.ok(
+    !connectPanel.includes("#4B57DB") && !connectPanel.includes("#3D49C7"),
+    "AgentConnectPanel uses semantic CSS variables for Light/Dark parity",
+  );
+  assert.ok(
+    !connectPanel.includes("transition-colors"),
+    "AgentConnectPanel snaps active/hover/focus state changes on the frame without transition-colors",
+  );
+  assert.ok(
+    connectPanel.includes('role="radiogroup"'),
+    "AgentConnectPanel uses role=\"radiogroup\" for the 5-client selector",
+  );
   assert.ok(connectPanel.includes("CURSOR_MCP_CONFIG_PATH") || connectPanel.includes(CURSOR_MCP_CONFIG_PATH), "AgentConnectPanel renders ~/.cursor/mcp.json");
   assert.ok(connectPanel.includes('"Antigravity"'), "AgentConnectPanel uses full Antigravity label");
   assert.ok(!connectPanel.includes('tabLabel: "AG"') && !connectPanel.includes('label: "AG"'), "AgentConnectPanel no longer abbreviates Antigravity as AG");
@@ -429,18 +447,62 @@ async function testZeroCheckoutConnectAndChrome() {
 
   const miniRail = readRepoFile("app/canvas-v1/components/MiniRail.tsx");
   assert.ok(
-    miniRail.includes("(agentPresence || !inspectorVisible)"),
-    "MiniRail hides idle center Connect agent pill when Inspector is already visible",
+    !miniRail.includes("(agentPresence || !inspectorVisible)"),
+    "MiniRail always renders the center Connect agent pill regardless of inspector visibility",
   );
   assert.ok(!miniRail.includes("IconShare"), "MiniRail removes duplicate Share button next to Export");
+  assert.ok(
+    miniRail.includes("<AgentConnectPanel") &&
+      miniRail.includes("<ExportPopover") &&
+      miniRail.includes('aria-haspopup="dialog"'),
+    "MiniRail mounts AgentConnectPanel and ExportPopover with aria-haspopup=\"dialog\"",
+  );
+  assert.ok(
+    !miniRail.includes("editor-inspector"),
+    "MiniRail popovers avoid .editor-inspector so <= 920px media query never hides them",
+  );
+
+  assert.equal(
+    existsSync(path.join(ROOT, "app/canvas-v1/components/inspector/InspectorTabs.tsx")),
+    false,
+    "InspectorTabs.tsx is deleted — right rail is pure Design inspector",
+  );
 
   const inspector = readRepoFile("app/canvas-v1/components/InspectorPanelV3.tsx");
-  assert.ok(inspector.includes("<AgentConnectPanel projectId={projectId} />"), "Inspector Agent tab renders AgentConnectPanel directly");
+  assert.ok(
+    !inspector.includes("AgentConnectPanel") &&
+      !inspector.includes("ExportTab") &&
+      !inspector.includes("InspectorTabs"),
+    "InspectorPanelV3 is a pure tab-free Design inspector without AgentConnectPanel, ExportTab, or InspectorTabs",
+  );
   assert.ok(!inspector.includes("AgentDesignHarnessPanel"), "Inspector removes legacy AgentDesignHarnessPanel");
   assert.equal(
     existsSync(path.join(ROOT, "app/canvas-v1/components/AgentDesignHarnessPanel.tsx")),
     false,
     "Legacy AgentDesignHarnessPanel.tsx is deleted",
+  );
+
+  const exportPopover = readRepoFile("app/canvas-v1/components/ExportPopover.tsx");
+  assert.ok(
+    !exportPopover.includes("transition-colors"),
+    "ExportPopover has zero transition-colors",
+  );
+  assert.ok(
+    !exportPopover.includes("#4B57DB") && !exportPopover.includes("#3D49C7"),
+    "ExportPopover uses semantic CSS variables without hardcoded hexes",
+  );
+  assert.ok(!exportPopover.includes("<pre"), "ExportPopover has zero <pre code walls");
+  assert.ok(
+    !exportPopover.includes("rounded-lg") && !exportPopover.includes("rounded-xl"),
+    "ExportPopover obeys Studio OS border radius rules",
+  );
+  assert.ok(
+    exportPopover.includes("if (!convexReady)"),
+    "ExportPopover guards handlePublish when !convexReady",
+  );
+  assert.ok(
+    exportPopover.includes('buttonClassName="transition-none"'),
+    "ExportPopover snaps Screen | Selection segmented buttons without transition",
   );
 
   console.log("  ✓ zero-checkout 5-client mergers, per-server key preservation, and chrome subtraction verified");

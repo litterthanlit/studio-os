@@ -77,6 +77,8 @@ function main() {
     "app/canvas-v1/components/MasterEditOverlay.tsx",
     "app/canvas-v1/components/WelcomeOverlay.tsx",
     "app/canvas-v1/components/ColorPickerPopover.tsx",
+    "app/canvas-v1/components/AgentConnectPanel.tsx",
+    "app/canvas-v1/components/ExportPopover.tsx",
   ];
   const radiusHits = radiusAuditedFiles.flatMap((file) =>
     findPatternMatches(file, /\brounded-(?:lg|xl)\b/),
@@ -108,6 +110,8 @@ function main() {
     "app/canvas-v1/components/SectionActionRail.tsx",
     "app/canvas-v1/components/WelcomeOverlay.tsx",
     "app/canvas-v1/components/CanvasCode.tsx",
+    "app/canvas-v1/components/AgentConnectPanel.tsx",
+    "app/canvas-v1/components/ExportPopover.tsx",
   ];
   const bgWhiteHits = darkReadyFiles.flatMap((file) =>
     findPatternMatches(file, /\bbg-white(?:\b|\/)/),

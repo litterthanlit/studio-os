@@ -1313,6 +1313,48 @@ function RenderDesignNode({ node, breakpoint = "desktop", selectedNodeId, select
   }
 }
 
+// ── Unscaled Layout Measurement ─────────────────────────────────────
+// Reads world-space box relative to `container` via offsetParent chain so
+// parent CSS `transform: scale(zoom)` transitions never produce stale rects.
+
+function measureRelativeToContainer(
+  el: HTMLElement,
+  container: HTMLElement,
+  zoom: number,
+): { top: number; left: number; width: number; height: number } {
+  let top = 0;
+  let left = 0;
+  let cur: HTMLElement | null = el;
+  while (cur && cur !== container) {
+    left += cur.offsetLeft;
+    top += cur.offsetTop;
+    const parent = cur.offsetParent as HTMLElement | null;
+    if (!parent) break;
+    if (parent !== container) {
+      left += parent.clientLeft;
+      top += parent.clientTop;
+    }
+    cur = parent;
+  }
+  if (cur === container && (el.offsetWidth > 0 || el.offsetHeight > 0)) {
+    return {
+      top,
+      left,
+      width: el.offsetWidth,
+      height: el.offsetHeight,
+    };
+  }
+  const cr = container.getBoundingClientRect();
+  const er = el.getBoundingClientRect();
+  const safeZoom = zoom || 1;
+  return {
+    top: (er.top - cr.top) / safeZoom,
+    left: (er.left - cr.left) / safeZoom,
+    width: el.offsetWidth > 0 ? el.offsetWidth : er.width / safeZoom,
+    height: el.offsetHeight > 0 ? el.offsetHeight : er.height / safeZoom,
+  };
+}
+
 // ── Resize Overlay ────────────────────────────────────────────────
 // Measures the selected node's DOM element and positions resize handles over it.
 
@@ -1356,14 +1398,7 @@ function ResizeOverlay({
     }
 
     const measure = () => {
-      const containerRect = container.getBoundingClientRect();
-      const elRect = nodeEl.getBoundingClientRect();
-      setNodeRect({
-        top: (elRect.top - containerRect.top) / zoom,
-        left: (elRect.left - containerRect.left) / zoom,
-        width: elRect.width / zoom,
-        height: elRect.height / zoom,
-      });
+      setNodeRect(measureRelativeToContainer(nodeEl, container, zoom));
     };
 
     measure();
@@ -1376,9 +1411,19 @@ function ResizeOverlay({
     const mutationObserver = new MutationObserver(measure);
     mutationObserver.observe(container, { childList: true, subtree: true });
 
+    // Re-measure after discrete zoom CSS transform transition settles
+    const surface = container.closest<HTMLElement>('[data-canvas-surface="true"]');
+    const onTransitionEnd = (e: TransitionEvent) => {
+      if (e.propertyName === "transform") measure();
+    };
+    surface?.addEventListener("transitionend", onTransitionEnd);
+    const fallbackTimer = window.setTimeout(measure, 180);
+
     return () => {
       observer.disconnect();
       mutationObserver.disconnect();
+      surface?.removeEventListener("transitionend", onTransitionEnd);
+      window.clearTimeout(fallbackTimer);
     };
   }, [selectedNodeId, editingNodeId, containerRef, zoom, tree]);
 
@@ -2126,16 +2171,29 @@ export function ComposeDocumentViewV6({
 
   React.useEffect(() => {
     if (!selectedNodeInfo || !containerRef.current) { setSelLabelPos(null); return; }
-    const el = containerRef.current.querySelector<HTMLElement>(
+    const container = containerRef.current;
+    const el = container.querySelector<HTMLElement>(
       `[data-node-id="${selectedNodeInfo.nodeId}"]`
     );
     if (!el) { setSelLabelPos(null); return; }
-    const cr = containerRef.current.getBoundingClientRect();
-    const nr = el.getBoundingClientRect();
-    setSelLabelPos({
-      top: (nr.top - cr.top) / zoom - 16,
-      left: (nr.left - cr.left) / zoom,
-    });
+    const measure = () => {
+      const rect = measureRelativeToContainer(el, container, zoom);
+      setSelLabelPos({
+        top: rect.top - 16,
+        left: rect.left,
+      });
+    };
+    measure();
+    const surface = container.closest<HTMLElement>('[data-canvas-surface="true"]');
+    const onTransitionEnd = (e: TransitionEvent) => {
+      if (e.propertyName === "transform") measure();
+    };
+    surface?.addEventListener("transitionend", onTransitionEnd);
+    const fallbackTimer = window.setTimeout(measure, 180);
+    return () => {
+      surface?.removeEventListener("transitionend", onTransitionEnd);
+      window.clearTimeout(fallbackTimer);
+    };
   }, [selectedNodeInfo, zoom, resolvedTree]);
 
   // ── Parent boundary on drill-in (React-rendered) ────────────────────
@@ -2156,18 +2214,25 @@ export function ComposeDocumentViewV6({
       return;
     }
     if (!parentBoundaryId || !containerRef.current) { setParentBounds(null); return; }
-    const el = containerRef.current.querySelector<HTMLElement>(
+    const container = containerRef.current;
+    const el = container.querySelector<HTMLElement>(
       `[data-node-id="${parentBoundaryId}"]`
     );
     if (!el) { setParentBounds(null); return; }
-    const cr = containerRef.current.getBoundingClientRect();
-    const er = el.getBoundingClientRect();
-    setParentBounds({
-      top: (er.top - cr.top) / zoom,
-      left: (er.left - cr.left) / zoom,
-      width: er.width / zoom,
-      height: er.height / zoom,
-    });
+    const measure = () => {
+      setParentBounds(measureRelativeToContainer(el, container, zoom));
+    };
+    measure();
+    const surface = container.closest<HTMLElement>('[data-canvas-surface="true"]');
+    const onTransitionEnd = (e: TransitionEvent) => {
+      if (e.propertyName === "transform") measure();
+    };
+    surface?.addEventListener("transitionend", onTransitionEnd);
+    const fallbackTimer = window.setTimeout(measure, 180);
+    return () => {
+      surface?.removeEventListener("transitionend", onTransitionEnd);
+      window.clearTimeout(fallbackTimer);
+    };
   }, [parentBoundaryId, zoom, resolvedTree, editingNodeId]);
 
   // Determine if selected node is absolute (for move cursor)

@@ -9,7 +9,7 @@
  */
 
 import * as React from "react";
-import { Loader2, RefreshCw } from "lucide-react";
+import { ChevronDown, Loader2, RefreshCw, X } from "lucide-react";
 import { useCanvas } from "@/lib/canvas/canvas-context";
 import { BREAKPOINT_WIDTHS } from "@/lib/canvas/compose";
 import type { DesignNode } from "@/lib/canvas/design-node";
@@ -1012,15 +1012,17 @@ export function PromptComposerV2({
     const el = textareaRef.current;
     if (!el) return;
     el.style.height = "auto";
-    const minHeight = 35; // 2 clean rows at 12px * 1.45
-    const maxHeight = 88; // ~5 rows cap
+    const minHeight = compactFloating ? 44 : 35;
+    const maxHeight = compactFloating ? 152 : 88;
     const nextHeight = Math.max(minHeight, Math.min(el.scrollHeight, maxHeight));
     el.style.height = `${nextHeight}px`;
-  }, [textareaRef]);
+  }, [textareaRef, compactFloating]);
 
   React.useEffect(() => {
-    adjustTextareaHeight();
-  }, [prompt.value, adjustTextareaHeight]);
+    if (open) {
+      adjustTextareaHeight();
+    }
+  }, [prompt.value, open, adjustTextareaHeight]);
 
   const targetNodeLabel = selectedSection?.name ?? selectedNode?.name ?? null;
   const promptPlaceholder = selectedSection
@@ -1030,6 +1032,81 @@ export function PromptComposerV2({
       : "Describe a change for this screen or the whole page...";
 
   const previewRefs = referenceItems.slice(0, 4);
+  const hasTasteOrRefs = Boolean(tasteProfile) || referenceItems.length > 0;
+  const showQuickChips = hasArtboards && !prompt.value.trim() && !selectedSection;
+
+  const promptTextarea = (
+    <textarea
+      ref={textareaRef}
+      id="prompt-textarea"
+      data-focus-within-input
+      value={prompt.value}
+      onChange={(e) => {
+        dispatch({ type: "SET_PROMPT", value: e.target.value });
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" && (!e.shiftKey || e.metaKey || e.ctrlKey)) {
+          e.preventDefault();
+          if (!isGenerating && prompt.value.trim()) {
+            void handleGenerate();
+          }
+        } else if (e.key === "Escape" && onClose) {
+          e.preventDefault();
+          onClose();
+        }
+      }}
+      placeholder={promptPlaceholder}
+      rows={2}
+      disabled={isGenerating}
+      className={
+        compactFloating
+          ? "min-h-[44px] flex-1 resize-none bg-transparent text-[12.5px] leading-[1.5] text-[var(--text-primary)] placeholder:text-[var(--text-placeholder)] outline-none disabled:cursor-wait disabled:opacity-60"
+          : "flex-1 resize-none bg-transparent text-[12px] leading-[1.45] text-[var(--text-primary)] placeholder:text-[var(--text-placeholder)] outline-none disabled:cursor-wait disabled:opacity-60"
+      }
+    />
+  );
+
+  const quickChips = showQuickChips ? (
+    <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+      <button
+        type="button"
+        disabled={isGenerating}
+        onClick={() => {
+          dispatch({ type: "SET_PROMPT", value: "Tighten spacing" });
+          textareaRef.current?.focus();
+        }}
+        className="h-[22px] cursor-pointer rounded-[3px] border border-[var(--border-subtle)] bg-[var(--inspector-control-bg)] px-2 text-[10.5px] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-secondary)] hover:text-[var(--text-primary)] disabled:opacity-40"
+      >
+        Tighten spacing
+      </button>
+      <button
+        type="button"
+        disabled={isGenerating}
+        onClick={() => {
+          dispatch({ type: "SET_PROMPT", value: "More editorial" });
+          textareaRef.current?.focus();
+        }}
+        className="h-[22px] cursor-pointer rounded-[3px] border border-[var(--border-subtle)] bg-[var(--inspector-control-bg)] px-2 text-[10.5px] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-secondary)] hover:text-[var(--text-primary)] disabled:opacity-40"
+      >
+        More editorial
+      </button>
+      <button
+        type="button"
+        disabled={isGenerating}
+        onClick={() => {
+          if (hasArtboards) {
+            handleRestyle("refined hierarchy, tighter contrast, and cleaner rhythm");
+          } else {
+            dispatch({ type: "SET_PROMPT", value: "Restyle with stronger visual direction" });
+            textareaRef.current?.focus();
+          }
+        }}
+        className="h-[22px] cursor-pointer rounded-[3px] border border-[var(--border-subtle)] bg-[var(--inspector-control-bg)] px-2 text-[10.5px] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-secondary)] hover:text-[var(--text-primary)] disabled:opacity-40"
+      >
+        Restyle
+      </button>
+    </div>
+  ) : null;
 
   // ── Render ─────────────────────────────────────────────────────────
 
@@ -1037,7 +1114,7 @@ export function PromptComposerV2({
     <div
       className={
         compactFloating
-          ? "flex flex-col bg-[var(--card-bg)]"
+          ? "flex flex-col bg-[var(--topbar-bg)]"
           : "flex h-full min-h-0 flex-col bg-[var(--card-bg)]"
       }
     >
@@ -1063,192 +1140,279 @@ export function PromptComposerV2({
         />
       )}
 
-      {/* Top 32px context strip: ref stack + taste status | fidelity + Esc */}
-      <div className="flex h-8 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--inspector-surface)] px-2.5">
-        <div className="flex min-w-0 items-center gap-2">
-          {previewRefs.length > 0 && (
-            <div className="flex shrink-0 -space-x-1">
-              {previewRefs.map((ref) =>
-                ref.imageUrl ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img
-                    key={ref.id}
-                    src={ref.imageUrl}
-                    alt=""
-                    className="h-4 w-4 rounded-[2px] border border-[var(--card-bg)] object-cover"
-                  />
-                ) : (
-                  <span
-                    key={ref.id}
-                    className="h-4 w-4 rounded-[2px] border border-[var(--border-subtle)] bg-[var(--inspector-control-bg)]"
-                  />
-                )
-              )}
-            </div>
-          )}
-          <span className="truncate font-mono text-[10px] tabular-nums text-[var(--text-secondary)]">
-            {contextStatus}
-          </span>
-        </div>
-
-        <div className="flex shrink-0 items-center gap-1.5">
-          <select
-            aria-label="Fidelity mode"
-            value={fidelityMode}
-            onChange={(e) => handleFidelityChange(e.target.value as FidelityMode)}
-            className="h-[22px] cursor-pointer rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] px-1.5 font-mono text-[10px] text-[var(--text-secondary)] outline-none transition-colors focus:border-[var(--accent)]"
-          >
-            <option value="balanced">Balanced</option>
-            <option value="close">Close</option>
-            <option value="push">Push</option>
-          </select>
-          {onClose && (
-            <button
-              type="button"
-              onClick={onClose}
-              title="Close Direction (Esc)"
-              aria-label="Close Direction"
-              className="flex h-[22px] cursor-pointer items-center rounded-[3px] border border-[var(--border-subtle)] bg-[var(--inspector-control-bg)] px-1.5 font-mono text-[9.5px] text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)]"
-            >
-              Esc
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* Section regeneration bar (when a root-level section is selected) */}
-      {selectedSection && (
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-1.5 border-b border-[var(--border-subtle)] bg-[var(--accent-subtle)] px-2.5 py-1.5">
-          <div className="flex min-w-0 items-center gap-1.5 font-mono text-[10px] text-[var(--accent-text)]">
-            <RefreshCw size={11} strokeWidth={1.6} className="shrink-0" />
-            <span className="truncate">Section regen · {selectedSection.name}</span>
+      {/* Top 32px context strip (non-floating mode only) */}
+      {!compactFloating && (
+        <div className="flex h-8 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--inspector-surface)] px-2.5">
+          <div className="flex min-w-0 items-center gap-2">
+            {previewRefs.length > 0 && (
+              <div className="flex shrink-0 -space-x-1">
+                {previewRefs.map((ref) =>
+                  ref.imageUrl ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      key={ref.id}
+                      src={ref.imageUrl}
+                      alt=""
+                      className="h-4 w-4 rounded-[2px] border border-[var(--card-bg)] object-cover"
+                    />
+                  ) : (
+                    <span
+                      key={ref.id}
+                      className="h-4 w-4 rounded-[2px] border border-[var(--border-subtle)] bg-[var(--inspector-control-bg)]"
+                    />
+                  )
+                )}
+              </div>
+            )}
+            <span className="truncate font-mono text-[10px] tabular-nums text-[var(--text-secondary)]">
+              {contextStatus}
+            </span>
           </div>
-          <div className="flex items-center gap-1">
-            {SECTION_REGEN_MODES.map((mode) => (
+
+          <div className="flex shrink-0 items-center gap-1.5">
+            <select
+              aria-label="Fidelity mode"
+              value={fidelityMode}
+              onChange={(e) => handleFidelityChange(e.target.value as FidelityMode)}
+              className="h-[22px] cursor-pointer rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] px-1.5 font-mono text-[10px] text-[var(--text-secondary)] outline-none transition-colors focus:border-[var(--accent)]"
+            >
+              <option value="balanced">Balanced</option>
+              <option value="close">Close</option>
+              <option value="push">Push</option>
+            </select>
+            {onClose && (
               <button
-                key={mode.label}
                 type="button"
-                disabled={isGenerating}
-                onClick={() => {
-                  dispatch({ type: "SET_PROMPT", value: mode.prompt });
-                  textareaRef.current?.focus();
-                }}
-                className="h-5 cursor-pointer rounded-[3px] border border-[var(--border-subtle)] bg-[var(--card-bg)] px-1.5 text-[10px] text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)] disabled:opacity-40"
+                onClick={onClose}
+                title="Close Direction (Esc)"
+                aria-label="Close Direction"
+                className="flex h-[22px] cursor-pointer items-center rounded-[3px] border border-[var(--border-subtle)] bg-[var(--inspector-control-bg)] px-1.5 font-mono text-[9.5px] text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)]"
               >
-                {mode.label}
+                Esc
               </button>
-            ))}
+            )}
           </div>
         </div>
       )}
 
-      {/* Main Prompt Input + Bottom Micro-Strip */}
-      <div className="shrink-0 p-2.5">
-        <div className="flex items-end gap-2 rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] p-2 transition-colors focus-within:border-[var(--accent)]">
-          <textarea
-            ref={textareaRef}
-            id="prompt-textarea"
-            value={prompt.value}
-            onChange={(e) => {
-              dispatch({ type: "SET_PROMPT", value: e.target.value });
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && (!e.shiftKey || e.metaKey || e.ctrlKey)) {
-                e.preventDefault();
-                if (!isGenerating && prompt.value.trim()) {
-                  void handleGenerate();
-                }
-              } else if (e.key === "Escape" && onClose) {
-                e.preventDefault();
-                onClose();
-              }
-            }}
-            placeholder={promptPlaceholder}
-            rows={2}
-            disabled={isGenerating}
-            className="flex-1 resize-none bg-transparent text-[12px] leading-[1.45] text-[var(--text-primary)] placeholder:text-[var(--text-placeholder)] outline-none disabled:cursor-wait disabled:opacity-60"
-          />
-          <RunButtonWithHint
-            onClick={() => {
-              void handleGenerate();
-            }}
-            disabled={isGenerating || !prompt.value.trim()}
-            isGenerating={isGenerating}
-          />
-        </div>
+      {compactFloating ? (
+        <>
+          {/* Prompt-first primary area */}
+          <div className="shrink-0 px-3 py-2.5">
+            <div className="flex items-start gap-2">
+              {promptTextarea}
+              {onClose && (
+                <button
+                  type="button"
+                  onClick={onClose}
+                  title="Close Direction (Esc)"
+                  aria-label="Close Direction"
+                  className="mt-0.5 flex size-[22px] shrink-0 cursor-pointer items-center justify-center rounded-[4px] text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+                >
+                  <X size={13} strokeWidth={1.6} />
+                </button>
+              )}
+            </div>
 
-        {/* Bottom micro-strip: 3 quiet suggestion chips + collapsible Intent toggle */}
-        <div className="mt-2 flex items-center justify-between gap-2">
-          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              disabled={isGenerating}
-              onClick={() => {
-                dispatch({ type: "SET_PROMPT", value: "Tighten spacing" });
-                textareaRef.current?.focus();
-              }}
-              className="h-[22px] cursor-pointer rounded-[3px] border border-[var(--border-subtle)] bg-[var(--inspector-control-bg)] px-2 text-[10.5px] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-secondary)] hover:text-[var(--text-primary)] disabled:opacity-40"
-            >
-              Tighten spacing
-            </button>
-            <button
-              type="button"
-              disabled={isGenerating}
-              onClick={() => {
-                dispatch({ type: "SET_PROMPT", value: "More editorial" });
-                textareaRef.current?.focus();
-              }}
-              className="h-[22px] cursor-pointer rounded-[3px] border border-[var(--border-subtle)] bg-[var(--inspector-control-bg)] px-2 text-[10.5px] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-secondary)] hover:text-[var(--text-primary)] disabled:opacity-40"
-            >
-              More editorial
-            </button>
-            <button
-              type="button"
-              disabled={isGenerating}
-              onClick={() => {
-                if (hasArtboards) {
-                  handleRestyle("refined hierarchy, tighter contrast, and cleaner rhythm");
-                } else {
-                  dispatch({ type: "SET_PROMPT", value: "Restyle with stronger visual direction" });
-                  textareaRef.current?.focus();
-                }
-              }}
-              className="h-[22px] cursor-pointer rounded-[3px] border border-[var(--border-subtle)] bg-[var(--inspector-control-bg)] px-2 text-[10.5px] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-secondary)] hover:text-[var(--text-primary)] disabled:opacity-40"
-            >
-              Restyle
-            </button>
-          </div>
+            {quickChips && <div className="mt-2">{quickChips}</div>}
 
-          <button
-            type="button"
-            aria-expanded={intentOpen}
-            onClick={() => setIntentOpen((prev) => !prev)}
-            className="flex shrink-0 cursor-pointer items-center gap-1 font-mono text-[9.5px] uppercase tracking-[0.06em] text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)]"
-          >
-            {intentCard?.question && (
-              <span className="h-1.5 w-1.5 rounded-full bg-[var(--accent)]" aria-hidden="true" />
+            {error && (
+              <div className="mt-1.5 text-[11px] text-[var(--destructive)]">{error}</div>
             )}
-            <span>Intent {intentOpen ? "▴" : "▾"}</span>
-          </button>
-        </div>
 
-        {/* Inline error */}
-        {error && (
-          <div className="mt-1.5 text-[11px] text-[var(--destructive)]">{error}</div>
-        )}
-
-        {/* Live engine step progress */}
-        {isGenerating && (
-          <div className="mt-1.5 flex items-center gap-1.5 font-mono text-[10px] text-[var(--text-muted)]">
-            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--accent)]" />
-            <span className="truncate">
-              {agentSteps[agentSteps.length - 1]?.replace(/\.\.\.$/, "\u2026") || getGenerationStageLabel(getGenerationStage(agentSteps))}
-            </span>
+            {isGenerating && (
+              <div className="mt-1.5 flex items-center gap-1.5 font-mono text-[10px] text-[var(--text-muted)]">
+                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--accent)]" />
+                <span className="truncate">
+                  {agentSteps[agentSteps.length - 1]?.replace(/\.\.\.$/, "\u2026") || getGenerationStageLabel(getGenerationStage(agentSteps))}
+                </span>
+              </div>
+            )}
           </div>
-        )}
-      </div>
 
-      {/* Collapsible Intent Drawer: IntentSliders, IntentCard, TasteMemory, TasteCard, SiteType, History */}
+          {/* Optional contextual banner ONLY when selectedSection is active */}
+          {selectedSection && (
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-1.5 border-t border-[var(--border-subtle)] bg-[var(--accent-subtle)] px-3 py-1.5">
+              <div className="flex min-w-0 items-center gap-1.5 font-mono text-[10px] text-[var(--accent-text)]">
+                <RefreshCw size={11} strokeWidth={1.6} className="shrink-0" />
+                <span className="truncate">Section · {selectedSection.name}</span>
+              </div>
+              <div className="flex items-center gap-1">
+                {SECTION_REGEN_MODES.map((mode) => (
+                  <button
+                    key={mode.label}
+                    type="button"
+                    disabled={isGenerating}
+                    onClick={() => {
+                      dispatch({ type: "SET_PROMPT", value: mode.prompt });
+                      textareaRef.current?.focus();
+                    }}
+                    className="h-5 cursor-pointer rounded-[3px] border border-[var(--border-subtle)] bg-[var(--card-bg)] px-1.5 text-[10px] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-secondary)] hover:text-[var(--text-primary)] disabled:opacity-40"
+                  >
+                    {mode.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Single unified compact bottom toolbar */}
+          <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-t border-[var(--border-subtle)] px-2.5">
+            <div className="flex min-w-0 items-center gap-1.5">
+              {referenceItems.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setIntentOpen((prev) => !prev)}
+                  aria-expanded={intentOpen}
+                  title="Toggle reference & taste details"
+                  className="flex h-6 shrink-0 cursor-pointer items-center gap-1.5 rounded-[4px] border border-[var(--border-subtle)] bg-[var(--inspector-control-bg)] px-1.5 text-[10.5px] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-secondary)] hover:text-[var(--text-primary)]"
+                >
+                  <span className="flex shrink-0 -space-x-1">
+                    {previewRefs.map((ref) =>
+                      ref.imageUrl ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          key={ref.id}
+                          src={ref.imageUrl}
+                          alt=""
+                          className="h-4 w-4 rounded-[2px] border border-[var(--card-bg)] object-cover"
+                        />
+                      ) : (
+                        <span
+                          key={ref.id}
+                          className="h-4 w-4 rounded-[2px] border border-[var(--border-subtle)] bg-[var(--card-bg)]"
+                        />
+                      )
+                    )}
+                  </span>
+                  <span className="font-mono text-[10px] tabular-nums">
+                    {referenceItems.length} {referenceItems.length === 1 ? "ref" : "refs"}
+                  </span>
+                </button>
+              )}
+
+              {hasTasteOrRefs && (
+                <select
+                  aria-label="Fidelity mode"
+                  title="Reference fidelity"
+                  value={fidelityMode}
+                  onChange={(e) => handleFidelityChange(e.target.value as FidelityMode)}
+                  className="h-6 cursor-pointer rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] px-1.5 font-mono text-[10px] text-[var(--text-secondary)] outline-none transition-colors focus:border-[var(--accent)]"
+                >
+                  <option value="balanced">Balanced</option>
+                  <option value="close">Close</option>
+                  <option value="push">Push</option>
+                </select>
+              )}
+
+              <button
+                type="button"
+                aria-expanded={intentOpen}
+                onClick={() => setIntentOpen((prev) => !prev)}
+                className="flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-[4px] px-1.5 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+              >
+                {intentCard?.question && (
+                  <span className="h-1.5 w-1.5 rounded-full bg-[var(--accent)]" aria-hidden="true" />
+                )}
+                <span>{tasteProfile ? "Taste" : "Options"}</span>
+                <ChevronDown
+                  size={12}
+                  strokeWidth={1.6}
+                  aria-hidden="true"
+                  className={`text-[var(--text-muted)] transition-transform ${intentOpen ? "rotate-180" : ""}`}
+                />
+              </button>
+            </div>
+
+            <RunButtonWithHint
+              onClick={() => {
+                void handleGenerate();
+              }}
+              disabled={isGenerating || !prompt.value.trim()}
+              isGenerating={isGenerating}
+            />
+          </div>
+        </>
+      ) : (
+        <>
+          {/* Section regeneration bar (when a root-level section is selected) */}
+          {selectedSection && (
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-1.5 border-b border-[var(--border-subtle)] bg-[var(--accent-subtle)] px-2.5 py-1.5">
+              <div className="flex min-w-0 items-center gap-1.5 font-mono text-[10px] text-[var(--accent-text)]">
+                <RefreshCw size={11} strokeWidth={1.6} className="shrink-0" />
+                <span className="truncate">Section · {selectedSection.name}</span>
+              </div>
+              <div className="flex items-center gap-1">
+                {SECTION_REGEN_MODES.map((mode) => (
+                  <button
+                    key={mode.label}
+                    type="button"
+                    disabled={isGenerating}
+                    onClick={() => {
+                      dispatch({ type: "SET_PROMPT", value: mode.prompt });
+                      textareaRef.current?.focus();
+                    }}
+                    className="h-5 cursor-pointer rounded-[3px] border border-[var(--border-subtle)] bg-[var(--card-bg)] px-1.5 text-[10px] text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)] disabled:opacity-40"
+                  >
+                    {mode.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Main Prompt Input + Bottom Micro-Strip */}
+          <div className="shrink-0 p-2.5">
+            <div className="flex items-end gap-2 rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] p-2 transition-colors focus-within:border-[var(--accent)]">
+              {promptTextarea}
+              <RunButtonWithHint
+                onClick={() => {
+                  void handleGenerate();
+                }}
+                disabled={isGenerating || !prompt.value.trim()}
+                isGenerating={isGenerating}
+              />
+            </div>
+
+            <div className="mt-2 flex items-center justify-between gap-2">
+              {quickChips ?? <div />}
+
+              <button
+                type="button"
+                aria-expanded={intentOpen}
+                onClick={() => setIntentOpen((prev) => !prev)}
+                className="flex shrink-0 cursor-pointer items-center gap-1 text-[11px] font-medium text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)]"
+              >
+                {intentCard?.question && (
+                  <span className="h-1.5 w-1.5 rounded-full bg-[var(--accent)]" aria-hidden="true" />
+                )}
+                <span>{tasteProfile ? "Taste" : "Options"}</span>
+                <ChevronDown
+                  size={12}
+                  strokeWidth={1.6}
+                  aria-hidden="true"
+                  className={`transition-transform ${intentOpen ? "rotate-180" : ""}`}
+                />
+              </button>
+            </div>
+
+            {error && (
+              <div className="mt-1.5 text-[11px] text-[var(--destructive)]">{error}</div>
+            )}
+
+            {isGenerating && (
+              <div className="mt-1.5 flex items-center gap-1.5 font-mono text-[10px] text-[var(--text-muted)]">
+                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--accent)]" />
+                <span className="truncate">
+                  {agentSteps[agentSteps.length - 1]?.replace(/\.\.\.$/, "\u2026") || getGenerationStageLabel(getGenerationStage(agentSteps))}
+                </span>
+              </div>
+            )}
+          </div>
+        </>
+      )}
+
+      {/* Collapsible Taste / Options Drawer */}
       {intentOpen && (
         <div
           className={
@@ -1257,35 +1421,50 @@ export function PromptComposerV2({
               : "min-h-0 flex-1 overflow-y-auto border-t border-[var(--border-subtle)] bg-[var(--sidebar-bg)]"
           }
         >
-          <IntentSliders
-            tasteProfile={tasteProfile}
-            appOutput={appOutput}
-            baselineKey={sliderBaselineKey}
-            disabled={isGenerating}
-            onChange={handleSliderChange}
-            onRestyle={items.some((item) => item.kind === "artboard") ? handleRestyle : undefined}
-          />
-          {intentCard && (
-            <IntentCard model={intentCard} disabled={isGenerating} onAnswer={handleBriefAnswer} />
-          )}
-          {convexProjectId && <TasteMemoryPanel convexProjectId={convexProjectId} />}
+          {hasTasteOrRefs ? (
+            <>
+              <IntentSliders
+                tasteProfile={tasteProfile}
+                appOutput={appOutput}
+                baselineKey={sliderBaselineKey}
+                disabled={isGenerating}
+                onChange={handleSliderChange}
+                onRestyle={items.some((item) => item.kind === "artboard") ? handleRestyle : undefined}
+              />
+              {intentCard && (
+                <IntentCard model={intentCard} disabled={isGenerating} onAnswer={handleBriefAnswer} />
+              )}
+              {convexProjectId && <TasteMemoryPanel convexProjectId={convexProjectId} />}
 
-          <div className="border-t border-[var(--border-subtle)]">
-            <TasteCard
-              tasteProfile={tasteProfile}
-              fidelityMode={fidelityMode}
-              onFidelityChange={handleFidelityChange}
-              onRefresh={handleRefreshTaste}
-              isRefreshing={isRefreshingTaste}
-              refreshError={refreshError}
-              hasReferences={usableRefCount > 0}
-            />
-          </div>
+              <div className="border-t border-[var(--border-subtle)]">
+                <TasteCard
+                  tasteProfile={tasteProfile}
+                  fidelityMode={fidelityMode}
+                  onFidelityChange={handleFidelityChange}
+                  onRefresh={handleRefreshTaste}
+                  isRefreshing={isRefreshingTaste}
+                  refreshError={refreshError}
+                  hasReferences={usableRefCount > 0}
+                  hideFidelity={compactFloating}
+                />
+              </div>
 
-          {referenceItems.length > 0 && (
-            <div className="border-t border-[var(--border-subtle)]">
-              <ReferenceRail references={referenceItems} />
-            </div>
+              {referenceItems.length > 0 && (
+                <div className="border-t border-[var(--border-subtle)]">
+                  <ReferenceRail references={referenceItems} />
+                </div>
+              )}
+            </>
+          ) : (
+            <>
+              {intentCard && (
+                <IntentCard model={intentCard} disabled={isGenerating} onAnswer={handleBriefAnswer} />
+              )}
+              {convexProjectId && <TasteMemoryPanel convexProjectId={convexProjectId} />}
+              <p className="px-3 py-2.5 text-[11px] leading-snug text-[var(--text-muted)]">
+                Drop reference images onto the canvas to extract taste and tune sliders.
+              </p>
+            </>
           )}
 
           {/* Output site type */}

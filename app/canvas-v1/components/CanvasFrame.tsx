@@ -1,12 +1,11 @@
 "use client";
 
 import React from "react";
-import { cn } from "@/lib/utils";
 import type { FrameItem } from "@/lib/canvas/unified-canvas-state";
 import { useCanvasDispatch, useCanvasSelector } from "@/lib/canvas/canvas-store";
 import { canvasItemToDesignNode } from "@/lib/canvas/canvas-item-conversion";
 import { ComposeDocumentViewV6 } from "./ComposeDocumentViewV6";
-import { findDesignNodeById, type DesignNode, type DesignNodeStyle } from "@/lib/canvas/design-node";
+import { findDesignNodeById, type DesignNodeStyle } from "@/lib/canvas/design-node";
 import { splitCompositeId } from "@/lib/canvas/component-resolver";
 import { resolveBreakpointTree } from "@/lib/canvas/responsive-tree";
 
@@ -18,7 +17,6 @@ type CanvasFrameProps = {
 };
 
 const EMPTY_SELECTED_NODE_IDS: string[] = [];
-const FRAME_LABEL_STYLE: React.CSSProperties = { lineHeight: "1.2" };
 
 export const CanvasFrame = React.memo(function CanvasFrame({ item, zoom, isDragging, onPointerDown }: CanvasFrameProps) {
   const dispatch = useCanvasDispatch();
@@ -38,6 +36,9 @@ export const CanvasFrame = React.memo(function CanvasFrame({ item, zoom, isDragg
     () => resolveBreakpointTree(rawTree, activeBreakpoint),
     [rawTree, activeBreakpoint]
   );
+
+  const invZoom = 1 / Math.max(zoom, 0.25);
+  const effectiveSelectedNodeId = selectedNodeId ?? (isSelected && isActive ? tree.id : null);
 
   const handleNodeSelect = React.useCallback(
     (nodeId: string | null) => {
@@ -97,19 +98,6 @@ export const CanvasFrame = React.memo(function CanvasFrame({ item, zoom, isDragg
     [dispatch, item.id]
   );
 
-  const handleInsertSection = React.useCallback(
-    (index: number, section: DesignNode, parentNodeId?: string | null) => {
-      dispatch({
-        type: "INSERT_SECTION",
-        itemId: item.id,
-        index,
-        section,
-        parentNodeId: parentNodeId ?? undefined,
-      });
-    },
-    [dispatch, item.id]
-  );
-
   const handleToggleNodeSelection = React.useCallback(
     (nodeId: string) => {
       dispatch({ type: "TOGGLE_NODE_SELECTION", itemId: item.id, nodeId });
@@ -143,12 +131,40 @@ export const CanvasFrame = React.memo(function CanvasFrame({ item, zoom, isDragg
     [item.x, item.y, item.width, item.zIndex, isDragging]
   );
 
+  const hasFill =
+    Boolean(item.style.background && item.style.background !== "transparent") ||
+    Boolean(item.style.gradient) ||
+    Boolean(item.style.coverImage);
+  const hasBorder = Boolean(item.style.borderWidth && item.style.borderWidth > 0);
+  const isEmptyTransparent =
+    !hasFill && !hasBorder && (!item.children || item.children.length === 0);
+
   const bodyStyle = React.useMemo<React.CSSProperties>(
     () => ({
       width: item.width,
       height: item.height,
+      outline:
+        isSelected || isActive
+          ? `${invZoom}px solid #4B57DB`
+          : isEmptyTransparent
+            ? `${invZoom}px solid var(--border-control)`
+            : undefined,
+      outlineOffset: 0,
     }),
-    [item.width, item.height]
+    [item.width, item.height, invZoom, isSelected, isActive, isEmptyTransparent]
+  );
+
+  const labelStyle = React.useMemo<React.CSSProperties>(
+    () => ({
+      position: "absolute",
+      bottom: "100%",
+      left: 0,
+      transform: `scale(${invZoom})`,
+      transformOrigin: "bottom left",
+      paddingBottom: 4,
+      color: isSelected || isActive ? "var(--accent-text)" : "var(--text-muted)",
+    }),
+    [invZoom, isSelected, isActive]
   );
 
   const handleWrapperPointerDown = React.useCallback(
@@ -182,23 +198,17 @@ export const CanvasFrame = React.memo(function CanvasFrame({ item, zoom, isDragg
       style={wrapperStyle}
       onPointerDown={handleWrapperPointerDown}
     >
-      {/* Frame label — shown above the frame when hovered or selected */}
+      {/* Frame label — Figma-style counter-scaled header above the top-left corner */}
       <div
-        className={cn(
-          "mb-1 font-mono text-[10px] uppercase tracking-[1px] transition-opacity duration-100",
-          isSelected ? "text-[#4B57DB] opacity-100" : "text-[var(--text-muted)] opacity-0 hover:opacity-100"
-        )}
-        style={FRAME_LABEL_STYLE}
+        className="font-sans text-[11px] font-medium leading-none whitespace-nowrap select-none"
+        style={labelStyle}
       >
         {item.name}
       </div>
 
       {/* Frame body */}
       <div
-        className={cn(
-          "relative",
-          isSelected && "outline outline-2 outline-[#4B57DB]"
-        )}
+        className="relative"
         style={bodyStyle}
         onClick={handleBodyClick}
       >
@@ -207,7 +217,7 @@ export const CanvasFrame = React.memo(function CanvasFrame({ item, zoom, isDragg
           breakpoint={activeBreakpoint}
           components={components}
           masterEditDirty={masterEditDirty}
-          selectedNodeId={selectedNodeId}
+          selectedNodeId={effectiveSelectedNodeId}
           selectedNodeIds={selectedNodeIds}
           onSelectNode={handleNodeSelect}
           onToggleNodeSelection={handleToggleNodeSelection}
@@ -215,7 +225,7 @@ export const CanvasFrame = React.memo(function CanvasFrame({ item, zoom, isDragg
           onUpdateContent={handleUpdateContent}
           onUpdateNodeStyle={handleUpdateNodeStyle}
           onPushHistory={handlePushHistory}
-          onInsertSection={handleInsertSection}
+          hideRootSelectionChrome
           itemId={item.id}
           zoom={zoom}
           interactive

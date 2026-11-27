@@ -1103,6 +1103,14 @@ export function canvasReducer(
       const { x, y, width, height } = action;
       const id = uid("frame");
       const maxZ = state.items.reduce((max, item) => Math.max(max, item.zIndex), 0);
+      let maxFrameNum = 0;
+      for (const existing of state.items) {
+        if (existing.kind !== "frame") continue;
+        const match = /^Frame\s+(\d+)$/i.exec(existing.name.trim());
+        if (match) {
+          maxFrameNum = Math.max(maxFrameNum, Number.parseInt(match[1]!, 10));
+        }
+      }
       const newFrame: FrameItem = {
         id,
         kind: "frame",
@@ -1112,13 +1120,14 @@ export function canvasReducer(
         height,
         zIndex: maxZ + 1,
         locked: false,
-        name: "Frame",
+        name: `Frame ${maxFrameNum + 1}`,
         style: {
           width,
           height,
           display: "flex",
           flexDirection: "column",
-          padding: { top: 12, right: 12, bottom: 12, left: 12 },
+          background: "#FFFFFF",
+          padding: { top: 0, right: 0, bottom: 0, left: 0 },
         },
         children: [],
       };

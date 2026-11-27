@@ -187,6 +187,8 @@ type ComposeDocumentViewV6Props = {
   masterEditDirty?: boolean;
   /** Opens the full component library (e.g. from insertion bar “Browse all”). */
   onOpenGallery?: () => void;
+  /** Hide root frame's selection outline & label when the host wrapper (CanvasFrame) renders them. */
+  hideRootSelectionChrome?: boolean;
 };
 
 /** Legacy ADD_TEXT placeholder — Esc still discards if unchanged from this string. */
@@ -768,7 +770,7 @@ function EmptyFrameLabel({ style }: { style: DesignNodeStyle }) {
 
 // ── Main Render Function ───────────────────────────────────────────
 
-function RenderDesignNode({ node, breakpoint = "desktop", selectedNodeId, selectedNodeIds, editingNodeId, interactive, onSelect, onToggleSelect, onStartEdit, onCommitEdit, onDiscardTextEdit, onContextMenu, rootNodeId, onInsertSection, onOpenGallery, liveHits }: {
+function RenderDesignNode({ node, breakpoint = "desktop", selectedNodeId, selectedNodeIds, editingNodeId, interactive, onSelect, onToggleSelect, onStartEdit, onCommitEdit, onDiscardTextEdit, onContextMenu, rootNodeId, hideRootSelectionChrome = false, onInsertSection, onOpenGallery, liveHits }: {
   node: DesignNode;
   breakpoint?: Breakpoint;
   selectedNodeId: string | null;
@@ -785,6 +787,8 @@ function RenderDesignNode({ node, breakpoint = "desktop", selectedNodeId, select
   onContextMenu?: (node: DesignNode, event: React.MouseEvent) => void;
   /** ID of the root node — used to detect root frame for insertion bars */
   rootNodeId?: string;
+  /** Suppress root frame selection outline when rendered inside CanvasFrame */
+  hideRootSelectionChrome?: boolean;
   /** Insert callback — only used at root frame level */
   onInsertSection?: (index: number, section: DesignNode, parentNodeId?: string | null) => void;
   onOpenGallery?: () => void;
@@ -845,11 +849,15 @@ function RenderDesignNode({ node, breakpoint = "desktop", selectedNodeId, select
           : isLightColor(node.style.foreground)
       );
 
+      // Check if this is the root frame — interleave insertion bars only when populated
+      const isRootFrame = rootNodeId != null && node.id === rootNodeId;
+      const suppressRootOutline = isRootFrame && hideRootSelectionChrome;
+
       const frameStyle: React.CSSProperties = {
         ...cssStyle,
         ...(hasCover ? { position: "relative", overflow: "hidden" } : {}),
         boxSizing: "border-box",
-        ...selectionOutlineStyle(selLevel, isLiveHit),
+        ...(suppressRootOutline ? {} : selectionOutlineStyle(selLevel, isLiveHit)),
       };
 
       // Breakout badge needs a positioning context
@@ -857,11 +865,11 @@ function RenderDesignNode({ node, breakpoint = "desktop", selectedNodeId, select
         frameStyle.position = "relative";
       }
 
-      // Check if this is the root frame — interleave insertion bars
-      const isRootFrame = rootNodeId != null && node.id === rootNodeId;
-      const showInsertionBars = isRootFrame && interactive && onInsertSection;
+      const showInsertionBars =
+        isRootFrame && interactive && onInsertSection && (node.children?.length ?? 0) > 0;
 
-      const renderedChildren = showInsertionBars
+      const renderedChildren =
+        showInsertionBars && onInsertSection
         ? (() => {
             const children = node.children ?? [];
             const elements: React.ReactNode[] = [];
@@ -1466,6 +1474,7 @@ export function ComposeDocumentViewV6({
   canvasTool = "select",
   masterEditDirty = false,
   onOpenGallery,
+  hideRootSelectionChrome = false,
 }: ComposeDocumentViewV6Props) {
   const [editingNodeId, setEditingNodeId] = React.useState<string | null>(null);
   const historyPushedRef = React.useRef(false);
@@ -1634,8 +1643,11 @@ export function ComposeDocumentViewV6({
         return;
       }
       const nodeId = target.getAttribute("data-node-id");
-      // Selected nodes must never keep the hover chip (must run before stale same-target return)
-      if (nodeId && (nodeId === selectedNodeId || selectedNodeIds.includes(nodeId))) {
+      // Selected nodes (or root frame when CanvasFrame owns root chrome) must never keep hover chrome
+      if (
+        (hideRootSelectionChrome && nodeId === resolvedTree.id) ||
+        (nodeId && (nodeId === selectedNodeId || selectedNodeIds.includes(nodeId)))
+      ) {
         clearHoverOutline();
         return;
       }
@@ -1661,8 +1673,15 @@ export function ComposeDocumentViewV6({
               return nodeType.charAt(0).toUpperCase() + nodeType.slice(1);
             })();
 
-        hoverLabelRef.current.style.top = `${(nodeRect.top - containerRect.top) / zoom - 18}px`;
+        const invZoom = 1 / Math.max(zoom, 0.25);
+        hoverLabelRef.current.style.height = "16px";
+        hoverLabelRef.current.style.display = "flex";
+        hoverLabelRef.current.style.alignItems = "flex-end";
+        hoverLabelRef.current.style.paddingBottom = "4px";
+        hoverLabelRef.current.style.top = `${(nodeRect.top - containerRect.top) / zoom - 16}px`;
         hoverLabelRef.current.style.left = `${(nodeRect.left - containerRect.left) / zoom}px`;
+        hoverLabelRef.current.style.transform = `scale(${invZoom})`;
+        hoverLabelRef.current.style.transformOrigin = "bottom left";
         hoverLabelRef.current.querySelector("span")!.textContent = displayType;
         hoverLabelRef.current.style.opacity = "1";
       }
@@ -1796,7 +1815,7 @@ export function ComposeDocumentViewV6({
         hideMeasureGuides();
       }
     },
-    [interactive, selectedNodeId, selectedNodeIds, clearHoverOutline, zoom, resolvedTree]
+    [interactive, selectedNodeId, selectedNodeIds, clearHoverOutline, zoom, resolvedTree, hideRootSelectionChrome]
   );
 
   const handleHoverLeave = React.useCallback(() => {
@@ -2094,13 +2113,14 @@ export function ComposeDocumentViewV6({
   // ── Selection label (React-rendered, only changes on selection) ──────
   const selectedNodeInfo = React.useMemo(() => {
     if (!selectedNodeId || editingNodeId) return null;
+    if (hideRootSelectionChrome && selectedNodeId === resolvedTree.id) return null;
     const node = findDesignNodeById(resolvedTree, selectedNodeId);
     if (!node) return null;
     return {
       text: formatDesignNodeLabel(node),
       nodeId: selectedNodeId,
     };
-  }, [selectedNodeId, editingNodeId, resolvedTree]);
+  }, [selectedNodeId, editingNodeId, resolvedTree, hideRootSelectionChrome]);
 
   const [selLabelPos, setSelLabelPos] = React.useState<{ top: number; left: number } | null>(null);
 
@@ -2113,7 +2133,7 @@ export function ComposeDocumentViewV6({
     const cr = containerRef.current.getBoundingClientRect();
     const nr = el.getBoundingClientRect();
     setSelLabelPos({
-      top: (nr.top - cr.top) / zoom - 18,
+      top: (nr.top - cr.top) / zoom - 16,
       left: (nr.left - cr.left) / zoom,
     });
   }, [selectedNodeInfo, zoom, resolvedTree]);
@@ -2180,6 +2200,7 @@ export function ComposeDocumentViewV6({
   // ── Drag opacity: dim selection outline during drag ────────────────
   React.useEffect(() => {
     if (!isDragging || !selectedNodeId || !containerRef.current || editingNodeId) return;
+    if (hideRootSelectionChrome && selectedNodeId === resolvedTree.id) return;
     const el = containerRef.current.querySelector<HTMLElement>(
       `[data-node-id="${selectedNodeId}"]`
     );
@@ -2192,7 +2213,7 @@ export function ComposeDocumentViewV6({
       el.style.outline = `1px solid ${CANVAS_SEL_PRIMARY}`;
       el.style.outlineOffset = "-1px";
     };
-  }, [isDragging, selectedNodeId, editingNodeId]);
+  }, [isDragging, selectedNodeId, editingNodeId, hideRootSelectionChrome, resolvedTree.id]);
 
   const handleSelect = React.useCallback(
     (nodeId: string) => {
@@ -2439,6 +2460,7 @@ export function ComposeDocumentViewV6({
           onDiscardTextEdit={handleDiscardTextEditInner}
           onContextMenu={onContextMenu}
           rootNodeId={tree.id}
+          hideRootSelectionChrome={hideRootSelectionChrome}
           onInsertSection={onInsertSection}
           onOpenGallery={onOpenGallery}
           liveHits={rubberBand.liveHits}
@@ -2516,11 +2538,21 @@ export function ComposeDocumentViewV6({
       {/* ── Selection label ── */}
       {interactive && selectedNodeInfo && selLabelPos && (
         <div style={{
-          position: "absolute", top: selLabelPos.top, left: selLabelPos.left,
-          zIndex: 10001, pointerEvents: "none",
+          position: "absolute",
+          top: selLabelPos.top,
+          left: selLabelPos.left,
+          height: 16,
+          display: "flex",
+          alignItems: "flex-end",
+          paddingBottom: 4,
+          transform: `scale(${1 / Math.max(zoom, 0.25)})`,
+          transformOrigin: "bottom left",
+          zIndex: 10001,
+          pointerEvents: "none",
         }}>
           <span style={{
             fontSize: 10,
+            lineHeight: 1,
             fontFamily: "system-ui, -apple-system, sans-serif",
             fontWeight: 500,
             color: CANVAS_SEL_LABEL,

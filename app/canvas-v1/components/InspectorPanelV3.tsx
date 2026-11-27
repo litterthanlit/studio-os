@@ -553,7 +553,7 @@ function ArtboardInspector({
   onOpenExport,
 }: {
   item: ArtboardItem;
-  onOpenExport: () => void;
+  onOpenExport?: (trigger: HTMLButtonElement) => void;
 }) {
   const { dispatch } = useCanvas();
 
@@ -610,7 +610,8 @@ function ArtboardInspector({
       <InspectorDivider />
       <button
         type="button"
-        onClick={onOpenExport}
+        aria-haspopup="dialog"
+        onClick={(event) => onOpenExport?.(event.currentTarget)}
         className={ghostBtnCls + " w-full"}
       >
         Export artboard
@@ -633,7 +634,7 @@ function formatNodeType(type: string): string {
 
 type InspectorPanelV3Props = {
   projectId?: string;
-  onOpenExport?: () => void;
+  onOpenExport?: (trigger: HTMLButtonElement) => void;
   onOpenGenerate?: () => void;
   /** Bumps PromptComposerV2 vary signal in the Direction drawer (AI preview vary). */
   onBumpPromptVary?: () => void;
@@ -863,7 +864,7 @@ export function InspectorPanelV3({
     inspectorContent = <CodeItemInspector item={singleSelected} />;
   } else if (singleSelected?.kind === "artboard") {
     inspectorContent = (
-      <ArtboardInspector item={singleSelected} onOpenExport={() => onOpenExport?.()} />
+      <ArtboardInspector item={singleSelected} onOpenExport={onOpenExport} />
     );
   } else {
     inspectorContent = (

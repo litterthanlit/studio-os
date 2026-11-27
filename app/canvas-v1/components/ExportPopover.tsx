@@ -31,16 +31,20 @@ import { buildExportZipBlob } from "@/lib/canvas/build-export-zip";
 
 type ExportPopoverProps = {
   projectId?: string;
+  open: boolean;
 };
+
+const EMPTY_ITEMS: CanvasItem[] = [];
 
 function isArtboard(item: CanvasItem): item is ArtboardItem {
   return item.kind === "artboard";
 }
 
-export function ExportPopover({ projectId }: ExportPopoverProps) {
+export function ExportPopover({ projectId, open }: ExportPopoverProps) {
   const { state } = useCanvas();
-  const { items, selection, components } = state;
-  const { tasteProfile, designTokens } = useProjectDesignState(projectId);
+  const { selection, components } = state;
+  const items = open ? state.items : EMPTY_ITEMS;
+  const { tasteProfile, designTokens } = useProjectDesignState(open ? projectId : undefined);
 
   const [scope, setScope] = React.useState<"screen" | "selection">("screen");
   const [copiedKey, setCopiedKey] = React.useState<string | null>(null);
@@ -62,6 +66,9 @@ export function ExportPopover({ projectId }: ExportPopoverProps) {
     createdAt: number;
     publicId: string;
   } | null>(null);
+
+  // Keep in-flight operations mounted while restoring the default export scope on reopen.
+  if (!open && scope !== "screen") setScope("screen");
 
   const copyTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -103,11 +110,11 @@ export function ExportPopover({ projectId }: ExportPopoverProps) {
   const unpublishExport = useMutation(api.publicContent.unpublishExport);
   const remoteActiveExports = useQuery(
     api.publicContent.listOwnerExports,
-    convexReady ? { limit: 20 } : "skip",
+    open && convexReady ? { limit: 20 } : "skip",
   );
   const olderExportsPage = useQuery(
     api.publicContent.listOwnerExports,
-    convexReady && olderCursor !== null
+    open && convexReady && olderCursor !== null
       ? {
           limit: 50,
           beforeCreatedAt: olderCursor.createdAt,
@@ -226,6 +233,11 @@ export function ExportPopover({ projectId }: ExportPopoverProps) {
     effectiveScope === "selection" && selectedSubNode
       ? selectedSubNode
       : resolvedTree;
+  const copyTargetKey = `export:${JSON.stringify([currentSourceId, exportRoot?.id])}`;
+  const tsxCopyKey = `${copyTargetKey}:tsx`;
+  const htmlCopyKey = `${copyTargetKey}:html`;
+  const showCopyAnnouncement =
+    !copiedKey?.startsWith("export:") || copiedKey === tsxCopyKey || copiedKey === htmlCopyKey;
 
   const safeName = React.useMemo(() => {
     const componentName =
@@ -248,6 +260,7 @@ export function ExportPopover({ projectId }: ExportPopoverProps) {
       null
     );
   }, [preflight]);
+  const warnings = preflight.issues.filter((issue) => issue.severity === "warning");
 
   const activePublishedIds = React.useMemo(() => {
     const seen = new Set<string>();
@@ -300,11 +313,11 @@ export function ExportPopover({ projectId }: ExportPopoverProps) {
     try {
       const tsx = designNodeToTSX(exportRoot, { componentName: safeName });
       await navigator.clipboard.writeText(tsx);
-      setCopiedFeedback("tsx", "Copied TSX to clipboard");
+      setCopiedFeedback(tsxCopyKey, "Copied TSX to clipboard");
     } catch {
       setErrorMessage("Clipboard unavailable — use HTTPS or Download ZIP.");
     }
-  }, [exportRoot, safeName, setCopiedFeedback, setErrorMessage]);
+  }, [exportRoot, safeName, setCopiedFeedback, setErrorMessage, tsxCopyKey]);
 
   const handleCopyHtml = React.useCallback(async () => {
     if (!exportRoot) return;
@@ -312,11 +325,11 @@ export function ExportPopover({ projectId }: ExportPopoverProps) {
     try {
       const html = designNodeToHTML(exportRoot, { outputMode: "fragment" });
       await navigator.clipboard.writeText(html);
-      setCopiedFeedback("html", "Copied HTML to clipboard");
+      setCopiedFeedback(htmlCopyKey, "Copied HTML to clipboard");
     } catch {
       setErrorMessage("Clipboard unavailable — use HTTPS or Download ZIP.");
     }
-  }, [exportRoot, setCopiedFeedback, setErrorMessage]);
+  }, [exportRoot, htmlCopyKey, setCopiedFeedback, setErrorMessage]);
 
   const handleDownloadZip = React.useCallback(async () => {
     if (!exportRoot) return;
@@ -349,6 +362,7 @@ export function ExportPopover({ projectId }: ExportPopoverProps) {
   }, [exportRoot, safeName, designTokens, tasteProfile, setErrorMessage]);
 
   const handlePublish = React.useCallback(async () => {
+    if (publishLoading) return;
     const publishHtml = exportRoot
       ? designNodeToHTML(exportRoot, { outputMode: "document" })
       : "";
@@ -401,7 +415,7 @@ export function ExportPopover({ projectId }: ExportPopoverProps) {
     } finally {
       setPublishLoading(false);
     }
-  }, [convexReady, exportRoot, publishExport, setCopiedFeedback, setErrorMessage]);
+  }, [convexReady, exportRoot, publishExport, publishLoading, setCopiedFeedback, setErrorMessage]);
 
   const handleUnpublish = React.useCallback(
     async (publicId: string) => {
@@ -440,6 +454,8 @@ export function ExportPopover({ projectId }: ExportPopoverProps) {
     [setCopiedFeedback, setErrorMessage],
   );
 
+  if (!open) return null;
+
   if (!exportRoot) {
     return (
       <div className="p-3 text-[11px] leading-[1.45] text-[var(--text-muted)]">
@@ -472,7 +488,7 @@ export function ExportPopover({ projectId }: ExportPopoverProps) {
           onClick={() => void handleCopyTsx()}
           className="flex h-7 w-full cursor-pointer items-center justify-center rounded-[4px] bg-[var(--button-primary-bg)] px-2 text-[11px] font-medium text-[var(--button-primary-text)] hover:bg-[var(--accent-hover)]"
         >
-          {copiedKey === "tsx" ? "Copied TSX" : "Copy TSX"}
+          {copiedKey === tsxCopyKey ? "Copied TSX" : "Copy TSX"}
         </button>
 
         <button
@@ -480,7 +496,7 @@ export function ExportPopover({ projectId }: ExportPopoverProps) {
           onClick={() => void handleCopyHtml()}
           className="flex h-7 w-full cursor-pointer items-center justify-center rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] px-2 text-[11px] font-medium text-[var(--text-primary)] hover:bg-[var(--inspector-surface-hover)]"
         >
-          {copiedKey === "html" ? "Copied HTML" : "Copy HTML"}
+          {copiedKey === htmlCopyKey ? "Copied HTML" : "Copy HTML"}
         </button>
       </div>
 
@@ -492,6 +508,20 @@ export function ExportPopover({ projectId }: ExportPopoverProps) {
       >
         {zipLoading ? "Building ZIP…" : "Download ZIP"}
       </button>
+
+      {warnings.length > 0 && (
+        <ul aria-label="Export warnings" className="space-y-1.5 rounded-[4px] border border-amber-500/30 bg-amber-500/10 px-2.5 py-2 text-[10.5px] leading-[1.4] text-[var(--text-secondary)]">
+          {warnings.map((issue) => (
+            <li key={issue.id}>
+              <span className="font-medium text-[var(--text-primary)]">{issue.label}</span>
+              {" — "}
+              {issue.id === "external-images"
+                ? "Exported pages need internet access to display these images."
+                : issue.detail}
+            </li>
+          ))}
+        </ul>
+      )}
 
       <div className="space-y-2 border-t border-[var(--inspector-border)] pt-2.5">
         <button
@@ -616,7 +646,7 @@ export function ExportPopover({ projectId }: ExportPopoverProps) {
       </div>
 
       <span className="sr-only" role="status" aria-live="polite">
-        {liveMessage}
+        {showCopyAnnouncement ? liveMessage : ""}
       </span>
     </div>
   );

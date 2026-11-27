@@ -221,7 +221,7 @@ function getOAuthStepText(clientId: AgentClientTab): string {
 
 function getTokenStepText(clientId: AgentClientTab, clipboardFailed: boolean): string {
   if (clipboardFailed) {
-    return "Token ready — click Copy setup command, then run it in your terminal.";
+    return "Clipboard unavailable. Select the setup command in Manual config.";
   }
   switch (clientId) {
     case "claude":
@@ -263,7 +263,7 @@ function CopyRow({
           {copied ? "Copied" : "Copy"}
         </button>
       </div>
-      <pre className="max-h-40 overflow-x-auto overflow-y-auto rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] p-2 font-mono text-[10px] leading-[1.5] text-[var(--text-secondary)] whitespace-pre">
+      <pre className="max-h-40 overflow-x-auto overflow-y-auto rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] p-2 font-mono text-[10px] leading-[1.5] text-[var(--text-secondary)] whitespace-pre select-text">
         {value}
       </pre>
     </div>
@@ -480,6 +480,9 @@ export function AgentConnectPanel({
         targetClient.id,
       );
       setClipboardFailedForClient((prev) => ({ ...prev, [targetScopeKey]: !ok }));
+      if (!ok && readStoredClient() === targetClient.id) {
+        setManualOpen(true);
+      }
     } catch (err) {
       const message = err instanceof Error ? err.message : "Could not create token";
       if (message.includes("TOKEN_LIMIT_REACHED")) {
@@ -499,6 +502,8 @@ export function AgentConnectPanel({
   const primaryOAuthCopyKey = `${activeClient.id}:primary-oauth`;
   const primaryTokenCopyKey = `${activeClient.id}:primary-token`;
   const hasReadyProjectToken = canConnect && Boolean(activeToken);
+  const setupCommand = useOAuth ? oauthCommand : hasReadyProjectToken ? tokenCommand : "";
+  const setupCopyKey = useOAuth ? primaryOAuthCopyKey : primaryTokenCopyKey;
   const showSecondaryTokenLinks =
     !useOAuth && (hasReadyProjectToken || activeClient.supportsOAuth);
 
@@ -715,6 +720,14 @@ export function AgentConnectPanel({
 
         {manualOpen && (
           <div id="agent-manual-config" className="mt-2.5 space-y-2.5">
+            {setupCommand && (
+              <CopyRow
+                label="Setup command"
+                value={setupCommand}
+                copied={copiedKey === setupCopyKey}
+                onCopy={() => void copyValue(setupCopyKey, setupCommand, activeClient.id)}
+              />
+            )}
             {useOAuth ? (
               <>
                 {activeClient.id === "claude" && (

@@ -218,7 +218,7 @@ export function UnifiedCanvasView({
   const [promptVarySignal, setPromptVarySignal] = React.useState(0);
   const [showInspector, setShowInspector] = React.useState(true);
   const [agentMenuOpen, setAgentMenuOpen] = React.useState(false);
-  const [exportMenuOpen, setExportMenuOpen] = React.useState(false);
+  const [exportMenu, setExportMenu] = React.useState<{ trigger?: HTMLButtonElement } | null>(null);
   const [showComponentGallery, setShowComponentGallery] = React.useState(false);
   const [activeTool, setActiveTool] = React.useState("select");
   const [sectionLibraryInsertIndex, setSectionLibraryInsertIndex] =
@@ -278,7 +278,7 @@ export function UnifiedCanvasView({
   }, []);
 
   const handleOpenAgentMenu = React.useCallback(() => {
-    setExportMenuOpen(false);
+    setExportMenu(null);
     setAgentMenuOpen(true);
   }, []);
 
@@ -1499,13 +1499,14 @@ export function UnifiedCanvasView({
         agentPresence={agentPresence}
         agentMenuOpen={agentMenuOpen}
         onAgentMenuOpenChange={(open) => {
-          if (open) setExportMenuOpen(false);
+          if (open) setExportMenu(null);
           setAgentMenuOpen(open);
         }}
-        exportMenuOpen={exportMenuOpen}
+        exportMenuOpen={exportMenu !== null}
+        exportMenuTrigger={exportMenu?.trigger}
         onExportMenuOpenChange={(open) => {
           if (open) setAgentMenuOpen(false);
-          setExportMenuOpen(open);
+          setExportMenu(open ? {} : null);
         }}
         editorThemePreference={preference}
         onCycleEditorTheme={cyclePreference}
@@ -1525,9 +1526,9 @@ export function UnifiedCanvasView({
       {showInspector && (
         <InspectorPanelV3
           projectId={projectId}
-          onOpenExport={() => {
+          onOpenExport={(trigger) => {
             setAgentMenuOpen(false);
-            setExportMenuOpen(true);
+            setExportMenu({ trigger });
           }}
           onOpenGenerate={openPromptDrawer}
           onBumpPromptVary={bumpPromptVary}

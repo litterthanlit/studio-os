@@ -81,6 +81,7 @@ type MiniRailProps = {
   onAgentMenuOpenChange?: (open: boolean) => void;
   onOpenExport?: () => void;
   exportMenuOpen?: boolean;
+  exportMenuTrigger?: HTMLButtonElement;
   onExportMenuOpenChange?: (open: boolean) => void;
   editorThemePreference?: EditorThemePreference;
   onCycleEditorTheme?: () => void;
@@ -178,6 +179,7 @@ export function MiniRail({
   onAgentMenuOpenChange,
   onOpenExport,
   exportMenuOpen,
+  exportMenuTrigger,
   onExportMenuOpenChange,
   editorThemePreference = "system",
   onCycleEditorTheme,
@@ -250,6 +252,10 @@ export function MiniRail({
   const agentButtonRef = React.useRef<HTMLButtonElement>(null);
   const exportPopoverRef = React.useRef<HTMLDivElement>(null);
   const exportButtonRef = React.useRef<HTMLButtonElement>(null);
+
+  React.useLayoutEffect(() => {
+    if (exportOpen) exportPopoverRef.current?.focus({ preventScroll: true });
+  }, [exportOpen, exportMenuTrigger]);
 
   React.useEffect(() => {
     const syncLocalName = () => {
@@ -356,7 +362,9 @@ export function MiniRail({
         e.preventDefault();
         e.stopPropagation();
         setExportOpen(false);
-        exportButtonRef.current?.focus();
+        const trigger = exportMenuTrigger ?? exportButtonRef.current;
+        trigger?.focus({ preventScroll: true });
+        if (document.activeElement !== trigger) exportButtonRef.current?.focus();
       }
     };
 
@@ -366,7 +374,7 @@ export function MiniRail({
       document.removeEventListener("mousedown", handlePointerDown, true);
       window.removeEventListener("keydown", handleKeyDown, true);
     };
-  }, [exportOpen, setExportOpen]);
+  }, [exportMenuTrigger, exportOpen, setExportOpen]);
 
   const zoomPercent = `${Math.round(zoom * 100)}%`;
   const agentLabel = agentPresence?.actorLabel?.trim() || "Agent active";
@@ -702,19 +710,19 @@ export function MiniRail({
             </RailButton>
           )}
 
-          {exportOpen && (
-            <div
-              ref={exportPopoverRef}
-              role="dialog"
-              aria-label="Export"
-              data-studio-context-menu-open="true"
-              {...STUDIO_INSPECTOR_ROOT_PROPS}
-              className="absolute right-0 top-full z-50 mt-[10px] max-h-[calc(100dvh-70px)] w-[256px] overflow-y-auto overscroll-contain rounded-[6px] border border-[var(--inspector-border)] bg-[var(--inspector-bg)] text-[11px]"
-              style={{ boxShadow: "var(--island-shadow)" }}
-            >
-              <ExportPopover projectId={projectId} />
-            </div>
-          )}
+          <div
+            ref={exportPopoverRef}
+            role="dialog"
+            aria-label="Export"
+            hidden={!exportOpen}
+            tabIndex={-1}
+            data-studio-context-menu-open={exportOpen ? "true" : undefined}
+            {...STUDIO_INSPECTOR_ROOT_PROPS}
+            className="absolute right-0 top-full z-50 mt-[10px] max-h-[calc(100dvh-70px)] w-[256px] overflow-y-auto overscroll-contain rounded-[6px] border border-[var(--inspector-border)] bg-[var(--inspector-bg)] text-[11px] outline-none"
+            style={{ boxShadow: "var(--island-shadow)" }}
+          >
+            <ExportPopover projectId={projectId} open={exportOpen} />
+          </div>
         </div>
       </div>
     </header>

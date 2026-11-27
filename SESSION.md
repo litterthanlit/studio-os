@@ -6,6 +6,8 @@ This repo has no external project-memory service. Continuity for the next coding
 
 ## Last updated
 
+2026-11-28 — PR #92 review fixes. Export keeps pending publish requests when the popover closes, returns keyboard focus to the opener, and shows non-blocking preflight warnings. Manual config shows the setup command when clipboard access fails.
+
 2026-11-27 (`feat/simplify-agent-panel` — Tab-Free Design Inspector + Top-Bar `Connect agent` & `Export` Popovers):
 - **Pure tab-free `InspectorPanelV3` & `MiniRail` `Connect agent` / `Export` popovers (`MiniRail.tsx`, `InspectorPanelV3.tsx`, `ExportPopover.tsx`, `UnifiedCanvasView.tsx`, deleted `InspectorTabs.tsx`):** Removed the inspector tab bar completely so `InspectorPanelV3` is a pure Design inspector; anchored `AgentConnectPanel` as a centered popover under `MiniRail`'s always-visible `Connect agent` / live MCP presence pill, and anchored a 1-click `ExportPopover` (`Copy TSX`, `Copy HTML`, `Download ZIP`, `Publish link`, conditional `Screen | Selection` scope) under `MiniRail`'s top-right `Export` button with 3-way mutual exclusion across `Connect agent`, `Zoom`, and `Export`, `Escape` focus return, short-viewport scroll safety, and responsive reflow down to `320px`. Kept `ExportTab.tsx` intact for existing unit/smoke proof compatibility and updated `scripts/qa/flows/export.ts`.
 - **Simplified `AgentConnectPanel` (`app/canvas-v1/components/AgentConnectPanel.tsx`):** Replaced the overflowing 5-button horizontal tab bar, stacked `<pre>` script walls, redundant kickers, and contributor repo-plugin `<details>` (`CLAUDE_CODE_PLUGIN_INSTALL`, `CURSOR_PLUGIN_SOURCE_PATH`) with a 5-row `role="radiogroup"` client selector (`Claude Code`, `Cursor`, `Antigravity`, `Codex`, `Gemini CLI`, persisted in `studio-os:agent-client`), one primary `h-7` setup CTA + one plain-English follow-up line at rest, reactive connected/live status strip (`agentActive` + project-scoped `listMyGrants` / `listMine`), client/project-scoped clipboard & token state, frame-snapped active states (zero `transition-colors`), semantic editor CSS variables for Light/Dark parity, and a quiet `Manual config` disclosure (`~/.cursor/mcp.json`, `~/.gemini/config/mcp_config.json`, `claude.ai` URL, token fallback).
@@ -59,6 +61,8 @@ This repo has no external project-memory service. Continuity for the next coding
 - **Still open:** section regeneration (`/api/canvas/generate-component`) returned 500 once, not investigated; headless Chromium cannot start on Vercel (`libnss3.so`), so the visual-refine pass never runs; a run killed at 300 s stays `running`; Restyle reuses whatever text is in the prompt box.
 
 ## Resume point
+
+PR #92 contains the follow-up fixes for the Connect agent and Export popovers. Review and merge the updated PR before verifying the deployed editor.
 
 **Current program:** `docs/superpowers/plans/2026-09-23-master-plan-design-brain-atlas.md`, built on the evidence in `docs/superpowers/plans/2026-09-22-architecture-review-design-brain.md`.
 - **Pre-dogfooding stabilization (`feat/stabilization-sprint-a-b`, Sprints A + B + review fix-up) is ready for live prod/preview gates and merge.**

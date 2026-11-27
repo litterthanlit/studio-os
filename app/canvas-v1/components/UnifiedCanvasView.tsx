@@ -219,7 +219,7 @@ export function UnifiedCanvasView({
   const [promptVarySignal, setPromptVarySignal] = React.useState(0);
   const [showInspector, setShowInspector] = React.useState(true);
   const [inspectorTab, setInspectorTab] = React.useState<InspectorTabId>("design");
-  const [shareScrollSignal, setShareScrollSignal] = React.useState(0);
+  const [exportMenuOpen, setExportMenuOpen] = React.useState(false);
   const [showComponentGallery, setShowComponentGallery] = React.useState(false);
   const [activeTool, setActiveTool] = React.useState("select");
   const [sectionLibraryInsertIndex, setSectionLibraryInsertIndex] =
@@ -281,21 +281,6 @@ export function UnifiedCanvasView({
   const handleOpenAgentTab = React.useCallback(() => {
     setShowInspector(true);
     setInspectorTab("agent");
-  }, []);
-
-  const handleOpenExportTab = React.useCallback(() => {
-    setShowInspector(true);
-    setInspectorTab("export");
-  }, []);
-
-  const handleOpenShare = React.useCallback(() => {
-    setShowInspector(true);
-    setInspectorTab("export");
-    setShareScrollSignal((n) => n + 1);
-  }, []);
-
-  const handleShareScrollConsumed = React.useCallback(() => {
-    setShareScrollSignal(0);
   }, []);
 
   const handleUndo = React.useCallback(() => {
@@ -1513,8 +1498,8 @@ export function UnifiedCanvasView({
         onZoomToSelection={zoomToSelection}
         agentPresence={agentPresence}
         onOpenAgentTab={handleOpenAgentTab}
-        onOpenShare={handleOpenShare}
-        onOpenExport={handleOpenExportTab}
+        exportMenuOpen={exportMenuOpen}
+        onExportMenuOpenChange={setExportMenuOpen}
         editorThemePreference={preference}
         onCycleEditorTheme={cyclePreference}
         onOpenShortcuts={() => setShortcutsOpen(true)}
@@ -1529,15 +1514,14 @@ export function UnifiedCanvasView({
         />
       )}
 
-      {/* Floating Right Island (Design / Agent / Export) */}
+      {/* Floating Right Island (Design / Agent) */}
       {showInspector && (
         <InspectorPanelV3
           projectId={projectId}
           activeTab={inspectorTab}
           onTabChange={setInspectorTab}
           agentActive={Boolean(agentPresence)}
-          shareScrollSignal={shareScrollSignal}
-          onShareScrollConsumed={handleShareScrollConsumed}
+          onOpenExport={() => setExportMenuOpen(true)}
           onOpenGenerate={openPromptDrawer}
           onBumpPromptVary={bumpPromptVary}
         />

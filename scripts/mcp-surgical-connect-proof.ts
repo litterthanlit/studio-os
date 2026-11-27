@@ -451,17 +451,55 @@ async function testZeroCheckoutConnectAndChrome() {
     "MiniRail hides idle center Connect agent pill when Inspector is already visible",
   );
   assert.ok(!miniRail.includes("IconShare"), "MiniRail removes duplicate Share button next to Export");
+  assert.ok(
+    miniRail.includes("<ExportPopover") && miniRail.includes('aria-haspopup="dialog"'),
+    "MiniRail mounts ExportPopover with aria-haspopup=\"dialog\"",
+  );
+  assert.ok(
+    !miniRail.includes("editor-inspector"),
+    "MiniRail ExportPopover avoids .editor-inspector so <= 920px media query never hides it",
+  );
+
+  const inspectorTabs = readRepoFile("app/canvas-v1/components/inspector/InspectorTabs.tsx");
+  assert.ok(
+    !inspectorTabs.includes('"export"') && inspectorTabs.includes("grid-cols-2"),
+    "InspectorTabs defines 2 tabs (Design | Agent) with grid-cols-2",
+  );
 
   const inspector = readRepoFile("app/canvas-v1/components/InspectorPanelV3.tsx");
   assert.ok(
     inspector.includes("<AgentConnectPanel projectId={projectId} agentActive={agentActive} />"),
     "Inspector Agent tab renders AgentConnectPanel directly with agentActive",
   );
+  assert.ok(!inspector.includes("<ExportTab"), "InspectorPanelV3 does not render ExportTab");
   assert.ok(!inspector.includes("AgentDesignHarnessPanel"), "Inspector removes legacy AgentDesignHarnessPanel");
   assert.equal(
     existsSync(path.join(ROOT, "app/canvas-v1/components/AgentDesignHarnessPanel.tsx")),
     false,
     "Legacy AgentDesignHarnessPanel.tsx is deleted",
+  );
+
+  const exportPopover = readRepoFile("app/canvas-v1/components/ExportPopover.tsx");
+  assert.ok(
+    !exportPopover.includes("transition-colors"),
+    "ExportPopover has zero transition-colors",
+  );
+  assert.ok(
+    !exportPopover.includes("#4B57DB") && !exportPopover.includes("#3D49C7"),
+    "ExportPopover uses semantic CSS variables without hardcoded hexes",
+  );
+  assert.ok(!exportPopover.includes("<pre"), "ExportPopover has zero <pre code walls");
+  assert.ok(
+    !exportPopover.includes("rounded-lg") && !exportPopover.includes("rounded-xl"),
+    "ExportPopover obeys Studio OS border radius rules",
+  );
+  assert.ok(
+    exportPopover.includes("if (!convexReady)"),
+    "ExportPopover guards handlePublish when !convexReady",
+  );
+  assert.ok(
+    exportPopover.includes('buttonClassName="transition-none"'),
+    "ExportPopover snaps Screen | Selection segmented buttons without transition",
   );
 
   console.log("  ✓ zero-checkout 5-client mergers, per-server key preservation, and chrome subtraction verified");

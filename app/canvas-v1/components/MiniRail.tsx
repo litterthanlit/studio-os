@@ -19,6 +19,8 @@ import {
   IconPlus,
   IconSunMinimal,
 } from "./EditorIcons";
+import { STUDIO_INSPECTOR_ROOT_PROPS } from "../hooks/canvas-keyboard-scope";
+import { ExportPopover } from "./ExportPopover";
 
 function LogoMark({ size = 16 }: { size?: number }) {
   const h = Math.round(size / 1.53);
@@ -75,8 +77,9 @@ type MiniRailProps = {
   onZoomToSelection?: () => void;
   agentPresence?: AgentPresenceSelection | null;
   onOpenAgentTab: () => void;
-  onOpenShare?: () => void;
-  onOpenExport: () => void;
+  onOpenExport?: () => void;
+  exportMenuOpen?: boolean;
+  onExportMenuOpenChange?: (open: boolean) => void;
   editorThemePreference?: EditorThemePreference;
   onCycleEditorTheme?: () => void;
   onOpenShortcuts?: () => void;
@@ -171,6 +174,8 @@ export function MiniRail({
   agentPresence = null,
   onOpenAgentTab,
   onOpenExport,
+  exportMenuOpen,
+  onExportMenuOpenChange,
   editorThemePreference = "system",
   onCycleEditorTheme,
   onOpenShortcuts,
@@ -184,9 +189,28 @@ export function MiniRail({
 
   const { projects } = useStudioProjects();
   const [localProjectName, setLocalProjectName] = React.useState<string | null>(null);
-  const [zoomMenuOpen, setZoomMenuOpen] = React.useState(false);
+  const [rawZoomMenuOpen, setZoomMenuOpen] = React.useState(false);
   const zoomMenuRef = React.useRef<HTMLDivElement>(null);
   const zoomButtonRef = React.useRef<HTMLButtonElement>(null);
+
+  const [internalExportOpen, setInternalExportOpen] = React.useState(false);
+  const exportOpen = exportMenuOpen ?? internalExportOpen;
+  if (exportOpen && rawZoomMenuOpen) {
+    setZoomMenuOpen(false);
+  }
+  const zoomMenuOpen = rawZoomMenuOpen && !exportOpen;
+  const setExportOpen = React.useCallback(
+    (next: boolean) => {
+      setZoomMenuOpen(false);
+      if (exportMenuOpen === undefined) {
+        setInternalExportOpen(next);
+      }
+      onExportMenuOpenChange?.(next);
+    },
+    [exportMenuOpen, onExportMenuOpenChange],
+  );
+  const exportPopoverRef = React.useRef<HTMLDivElement>(null);
+  const exportButtonRef = React.useRef<HTMLButtonElement>(null);
 
   React.useEffect(() => {
     const syncLocalName = () => {
@@ -236,6 +260,36 @@ export function MiniRail({
       window.removeEventListener("keydown", handleKeyDown, true);
     };
   }, [zoomMenuOpen]);
+
+  React.useEffect(() => {
+    if (!exportOpen) return;
+
+    const handlePointerDown = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (
+        !exportButtonRef.current?.contains(target) &&
+        !exportPopoverRef.current?.contains(target)
+      ) {
+        setExportOpen(false);
+      }
+    };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        setExportOpen(false);
+        exportButtonRef.current?.focus();
+      }
+    };
+
+    document.addEventListener("mousedown", handlePointerDown, true);
+    window.addEventListener("keydown", handleKeyDown, true);
+    return () => {
+      document.removeEventListener("mousedown", handlePointerDown, true);
+      window.removeEventListener("keydown", handleKeyDown, true);
+    };
+  }, [exportOpen, setExportOpen]);
 
   const zoomPercent = `${Math.round(zoom * 100)}%`;
   const agentLabel = agentPresence?.actorLabel?.trim() || "Agent active";
@@ -350,17 +404,22 @@ export function MiniRail({
       {/* Right Floating Pill: Zoom + Export + Theme + Shortcuts */}
       <div className="pointer-events-none flex flex-1 shrink-0 items-center justify-end">
         <div
-          className="pointer-events-auto flex h-9 items-center gap-1 rounded-[6px] border border-[var(--border-subtle)] bg-[var(--topbar-bg)] px-1.5"
+          className="pointer-events-auto relative flex h-9 items-center gap-1 rounded-[6px] border border-[var(--border-subtle)] bg-[var(--topbar-bg)] px-1.5"
           style={{ boxShadow: "var(--pill-shadow)" }}
         >
           <div ref={zoomMenuRef} className="relative">
             <button
               ref={zoomButtonRef}
               type="button"
-              onClick={() => setZoomMenuOpen((open) => !open)}
+              onClick={() => {
+                const next = !zoomMenuOpen;
+                if (next) setExportOpen(false);
+                setZoomMenuOpen(next);
+              }}
               onKeyDown={(e) => {
                 if (e.key === "ArrowDown" && !zoomMenuOpen) {
                   e.preventDefault();
+                  setExportOpen(false);
                   setZoomMenuOpen(true);
                 }
               }}
@@ -456,15 +515,25 @@ export function MiniRail({
           </div>
 
           <button
+            ref={exportButtonRef}
             type="button"
-            onClick={onOpenExport}
+            onClick={() => {
+              const next = !exportOpen;
+              if (next) {
+                setZoomMenuOpen(false);
+                onOpenExport?.();
+              }
+              setExportOpen(next);
+            }}
             title="Export & share"
             aria-label="Export"
+            aria-haspopup="dialog"
+            aria-expanded={exportOpen}
             className={cn(
-              "flex h-[26px] cursor-pointer items-center gap-1.5 rounded-[4px] px-2 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50",
-              inspectorVisible
-                ? "bg-transparent text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
-                : "bg-[var(--accent)] px-2.5 text-white hover:bg-[var(--accent-hover)]"
+              "flex h-[26px] cursor-pointer items-center gap-1.5 rounded-[4px] px-2 text-[11px] font-medium focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50",
+              exportOpen
+                ? "bg-[var(--surface-hover)] text-[var(--text-primary)]"
+                : "bg-transparent text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
             )}
           >
             <IconExport size={13.5} strokeWidth={1.1} />
@@ -491,6 +560,20 @@ export function MiniRail({
             >
               <IconHelp size={13.5} strokeWidth={1.1} />
             </RailButton>
+          )}
+
+          {exportOpen && (
+            <div
+              ref={exportPopoverRef}
+              role="dialog"
+              aria-label="Export"
+              data-studio-context-menu-open="true"
+              {...STUDIO_INSPECTOR_ROOT_PROPS}
+              className="absolute right-0 top-full z-50 mt-[10px] w-[256px] overflow-hidden rounded-[6px] border border-[var(--inspector-border)] bg-[var(--inspector-bg)] text-[11px]"
+              style={{ boxShadow: "var(--island-shadow)" }}
+            >
+              <ExportPopover projectId={projectId} />
+            </div>
           )}
         </div>
       </div>

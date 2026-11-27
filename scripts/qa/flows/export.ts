@@ -24,8 +24,8 @@ export const exportZip: QaFlow = {
     await page.waitForTimeout(500);
     await session.shot("canvas-artboard");
 
-    // The EXPORT tab sits right after AGENT in the right rail (other "Export" buttons open dialogs).
-    await page.locator("xpath=//button[normalize-space()='Agent']/following-sibling::button[1]").click();
+    // Open the top-right Export popover in MiniRail.
+    await page.getByRole("button", { name: "Export", exact: true }).click();
     await page.getByRole("button", { name: "Download ZIP" }).waitFor({ state: "visible", timeout: 15_000 });
     const publishEnabled = await page.getByRole("button", { name: "Publish link" }).isEnabled();
     console.log(`  publish link ${publishEnabled ? "enabled" : "blocked by preflight"}`);

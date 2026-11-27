@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * V3 Inspector Panel — tight 3-tab right rail (Design | Agent | Export).
+ * V3 Inspector Panel — tight 2-tab right rail (Design | Agent).
  */
 
 import * as React from "react";
@@ -46,7 +46,6 @@ import {
 import { AIPreviewBar } from "./AIPreviewBar";
 import { InspectorTabs, type InspectorTabId } from "./inspector/InspectorTabs";
 import { BreakpointBadge } from "./inspector/BreakpointBadge";
-import { ExportTab } from "./inspector/ExportTab";
 import { AgentConnectPanel } from "./AgentConnectPanel";
 import { InspectorSkeleton } from "./inspector/InspectorSkeleton";
 import { MultiSelectActionBar } from "./MultiSelectActionBar";
@@ -639,9 +638,7 @@ type InspectorPanelV3Props = {
   activeTab?: InspectorTabId;
   onTabChange?: (tab: InspectorTabId) => void;
   agentActive?: boolean;
-  shareScrollSignal?: number;
-  /** Called once the inspector has acted on `shareScrollSignal`; the parent resets it. */
-  onShareScrollConsumed?: () => void;
+  onOpenExport?: () => void;
   onOpenGenerate?: () => void;
   /** Bumps PromptComposerV2 vary signal in the Direction drawer (AI preview vary). */
   onBumpPromptVary?: () => void;
@@ -652,8 +649,7 @@ export function InspectorPanelV3({
   activeTab: controlledTab,
   onTabChange: onControlledTabChange,
   agentActive = false,
-  shareScrollSignal = 0,
-  onShareScrollConsumed,
+  onOpenExport,
   onOpenGenerate,
   onBumpPromptVary,
 }: InspectorPanelV3Props) {
@@ -698,11 +694,6 @@ export function InspectorPanelV3({
   );
   const singleSelected: CanvasItem | null =
     selectedItems.length === 1 ? selectedItems[0] : null;
-
-  const artboardItems = React.useMemo(
-    () => items.filter((item): item is ArtboardItem => item.kind === "artboard"),
-    [items]
-  );
 
   // For canvas-level frame/text items, synthesize a minimal ArtboardItem so
   // DesignNodeInspector can handle them without any changes to that component.
@@ -866,10 +857,6 @@ export function InspectorPanelV3({
     onOpenGenerate?.();
   }, [dispatch, onOpenGenerate, prompt.value, selectionSummary?.title]);
 
-  const handleOpenExportTab = React.useCallback(() => {
-    handleTabChange("export");
-  }, [handleTabChange]);
-
   let inspectorContent: React.ReactNode;
 
   if (selectedDesignNodes.length > 0 && activeArtboard) {
@@ -898,7 +885,7 @@ export function InspectorPanelV3({
     inspectorContent = <CodeItemInspector item={singleSelected} />;
   } else if (singleSelected?.kind === "artboard") {
     inspectorContent = (
-      <ArtboardInspector item={singleSelected} onOpenExport={handleOpenExportTab} />
+      <ArtboardInspector item={singleSelected} onOpenExport={() => onOpenExport?.()} />
     );
   } else {
     inspectorContent = (
@@ -910,7 +897,7 @@ export function InspectorPanelV3({
     );
   }
 
-  // ── Scroll-to on node selection & Share scroll ───────────────────────
+  // ── Scroll-to on node selection ──────────────────────────────────────
   const inspectorScrollRef = React.useRef<HTMLDivElement>(null);
 
   React.useEffect(() => {
@@ -924,18 +911,6 @@ export function InspectorPanelV3({
       target.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "nearest" });
     }
   }, [selection.selectedNodeId]);
-
-  React.useEffect(() => {
-    if (shareScrollSignal === 0 || activeTab !== "export") return;
-    // The parent owns the signal and clears it here, so a remount of the inspector
-    // never replays a Share click that was already handled.
-    onShareScrollConsumed?.();
-    const scrollEl = inspectorScrollRef.current;
-    if (!scrollEl) return;
-    requestAnimationFrame(() => {
-      scrollEl.scrollTo({ top: scrollEl.scrollHeight, behavior: "smooth" });
-    });
-  }, [shareScrollSignal, activeTab, onShareScrollConsumed]);
 
   const handleAcceptPreview = React.useCallback(() => {
     dispatch({ type: "ACCEPT_AI_PREVIEW" });
@@ -961,7 +936,7 @@ export function InspectorPanelV3({
       className="editor-inspector absolute top-[58px] right-3 bottom-3 z-20 flex w-[256px] flex-col overflow-hidden rounded-[6px] border border-[var(--inspector-border)] bg-[var(--inspector-bg)]"
       style={{ boxShadow: "var(--island-shadow)" }}
     >
-      {/* 3-tab bar: Design | Agent | Export */}
+      {/* 2-tab bar: Design | Agent */}
       <InspectorTabs
         activeTab={activeTab}
         onTabChange={handleTabChange}
@@ -1008,15 +983,6 @@ export function InspectorPanelV3({
 
             <div>{inspectorContent}</div>
           </>
-        ) : activeTab === "export" ? (
-          <ExportTab
-            artboard={activeArtboard}
-            artboards={artboardItems}
-            components={state.components}
-            selectedNodeId={selection.selectedNodeId}
-            designTokens={projectTokens}
-            tasteProfile={projectTasteProfile}
-          />
         ) : (
           <AgentConnectPanel projectId={projectId} agentActive={agentActive} />
         )}

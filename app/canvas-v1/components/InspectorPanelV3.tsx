@@ -1018,7 +1018,7 @@ export function InspectorPanelV3({
             tasteProfile={projectTasteProfile}
           />
         ) : (
-          <AgentConnectPanel projectId={projectId} />
+          <AgentConnectPanel projectId={projectId} agentActive={agentActive} />
         )}
       </div>
     </aside>

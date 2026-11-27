@@ -413,8 +413,26 @@ async function testZeroCheckoutConnectAndChrome() {
 
   // UI & Chrome Subtraction static checks
   const connectPanel = readRepoFile("app/canvas-v1/components/AgentConnectPanel.tsx");
+  assert.ok(connectPanel.includes("p-3"), "AgentConnectPanel restores outer p-3 padding inside InspectorPanelV3");
   assert.ok(!connectPanel.includes("$(pwd)/extensions/"), "AgentConnectPanel has zero repo-relative extension commands");
   assert.ok(!connectPanel.includes("packages/connect/src/cli.ts"), "AgentConnectPanel has zero repo-only CLI commands");
+  assert.ok(
+    !connectPanel.includes("CLAUDE_CODE_PLUGIN_INSTALL") &&
+      !connectPanel.includes("CURSOR_PLUGIN_SOURCE_PATH"),
+    "AgentConnectPanel removes contributor repo-plugin noise from product UI",
+  );
+  assert.ok(
+    !connectPanel.includes("#4B57DB") && !connectPanel.includes("#3D49C7"),
+    "AgentConnectPanel uses semantic CSS variables for Light/Dark parity",
+  );
+  assert.ok(
+    !connectPanel.includes("transition-colors"),
+    "AgentConnectPanel snaps active/hover/focus state changes on the frame without transition-colors",
+  );
+  assert.ok(
+    connectPanel.includes('role="radiogroup"'),
+    "AgentConnectPanel uses role=\"radiogroup\" for the 5-client selector",
+  );
   assert.ok(connectPanel.includes("CURSOR_MCP_CONFIG_PATH") || connectPanel.includes(CURSOR_MCP_CONFIG_PATH), "AgentConnectPanel renders ~/.cursor/mcp.json");
   assert.ok(connectPanel.includes('"Antigravity"'), "AgentConnectPanel uses full Antigravity label");
   assert.ok(!connectPanel.includes('tabLabel: "AG"') && !connectPanel.includes('label: "AG"'), "AgentConnectPanel no longer abbreviates Antigravity as AG");
@@ -435,7 +453,10 @@ async function testZeroCheckoutConnectAndChrome() {
   assert.ok(!miniRail.includes("IconShare"), "MiniRail removes duplicate Share button next to Export");
 
   const inspector = readRepoFile("app/canvas-v1/components/InspectorPanelV3.tsx");
-  assert.ok(inspector.includes("<AgentConnectPanel projectId={projectId} />"), "Inspector Agent tab renders AgentConnectPanel directly");
+  assert.ok(
+    inspector.includes("<AgentConnectPanel projectId={projectId} agentActive={agentActive} />"),
+    "Inspector Agent tab renders AgentConnectPanel directly with agentActive",
+  );
   assert.ok(!inspector.includes("AgentDesignHarnessPanel"), "Inspector removes legacy AgentDesignHarnessPanel");
   assert.equal(
     existsSync(path.join(ROOT, "app/canvas-v1/components/AgentDesignHarnessPanel.tsx")),

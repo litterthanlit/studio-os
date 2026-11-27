@@ -96,9 +96,9 @@ function testAgentUiTruth() {
   assert.match(panel, /Connect Cursor/);
   assert.match(panel, /Sign in to connect Cursor/);
   assert.match(panel, /CURSOR_CONNECT_TOKEN_NAME/);
-  assert.match(panel, /CURSOR_PLUGIN_SOURCE_PATH/);
+  assert.match(panel, /buildCursorOAuthAddCommand/);
   assert.match(panel, /api\.agentTokens\.create/);
-  assert.match(panel, /STUDIO_OS_API_TOKEN/);
+  assert.doesNotMatch(panel, /CURSOR_PLUGIN_SOURCE_PATH/);
   assert.doesNotMatch(panel, /Open Settings to generate a token/);
   assert.doesNotMatch(panel, /this project id/);
   assert.doesNotMatch(panel, /cursor\.com\/marketplace/);

@@ -665,6 +665,16 @@ export function UnifiedCanvasView({
   // So:  worldX = hookPayload.x - pan.x / zoom
   //      worldY = hookPayload.y - pan.y / zoom
 
+  // Track whether a drag selection or draw-tool commit just completed so we suppress click-to-deselect
+  const didDragSelectRef = React.useRef(false);
+
+  const suppressNextCanvasClick = React.useCallback(() => {
+    didDragSelectRef.current = true;
+    requestAnimationFrame(() => {
+      didDragSelectRef.current = false;
+    });
+  }, []);
+
   const handleCanvasFrameCommit = React.useCallback(
     (payload: FrameDrawCommitPayload) => {
       const { pan, zoom } = viewport;
@@ -672,6 +682,7 @@ export function UnifiedCanvasView({
       const worldY = payload.y - pan.y / zoom;
       const worldWidth = payload.width;
       const worldHeight = payload.height;
+      suppressNextCanvasClick();
       dispatch({
         type: "ADD_FRAME",
         x: Math.round(worldX),
@@ -681,7 +692,7 @@ export function UnifiedCanvasView({
       });
       setActiveTool("select");
     },
-    [viewport, dispatch],
+    [viewport, dispatch, suppressNextCanvasClick],
   );
 
   const handleCanvasTextCommit = React.useCallback(
@@ -691,6 +702,7 @@ export function UnifiedCanvasView({
       const worldY = payload.y - pan.y / zoom;
       const worldWidth = payload.width;
       const worldHeight = payload.height;
+      suppressNextCanvasClick();
       dispatch({
         type: "ADD_TEXT",
         x: Math.round(worldX),
@@ -701,7 +713,7 @@ export function UnifiedCanvasView({
       });
       setActiveTool("select");
     },
-    [viewport, dispatch],
+    [viewport, dispatch, suppressNextCanvasClick],
   );
 
   const canvasFrameDraw = useFrameDraw({
@@ -932,9 +944,6 @@ export function UnifiedCanvasView({
     currentY: number;
   } | null>(null);
 
-  // Track whether a drag selection just completed so we can suppress the click-to-deselect
-  const didDragSelectRef = React.useRef(false);
-
   const handleDragSelectDown = React.useCallback(
     (e: React.MouseEvent) => {
       // Only left mouse button
@@ -990,10 +999,7 @@ export function UnifiedCanvasView({
       if (dx < 5 && dy < 5) return;
 
       // Mark that a drag selection just completed so we suppress the click handler
-      didDragSelectRef.current = true;
-      requestAnimationFrame(() => {
-        didDragSelectRef.current = false;
-      });
+      suppressNextCanvasClick();
 
       // Calculate bounding box
       const selBox = {
@@ -1027,7 +1033,7 @@ export function UnifiedCanvasView({
       window.removeEventListener("mousemove", handleMouseMove);
       window.removeEventListener("mouseup", handleMouseUp);
     };
-  }, [dragSelection, screenToCanvas, items, dispatch]);
+  }, [dragSelection, screenToCanvas, items, dispatch, suppressNextCanvasClick]);
 
   // ── File drop support ──────────────────────────────────────────────
 

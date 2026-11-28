@@ -3,6 +3,7 @@
 import * as React from "react";
 import { useTheme } from "next-themes";
 import { cn } from "@/lib/utils";
+import { IconChevronDown } from "@/app/canvas-v1/components/EditorIcons";
 import {
   EDITOR_THEME_STORAGE_KEY,
   readEditorThemePreference,
@@ -12,25 +13,6 @@ import {
 import { useUserDisplayProfile, writeStoredProfile } from "@/lib/profile-store";
 import { AgentConnectionsSection } from "./AgentConnectionsSection";
 import { SettingsAccountAuth } from "./SettingsAccountAuth";
-
-// ─── Helpers ──────────────────────────────────────────────────────────────────
-
-function exportAllProjects() {
-  try {
-    const projects = JSON.parse(localStorage.getItem("studio-os:projects") ?? "[]");
-    const tasks = JSON.parse(localStorage.getItem("studio-os-tasks") ?? "[]");
-    const blob = new Blob(
-      [JSON.stringify({ projects, tasks, exportedAt: new Date().toISOString() }, null, 2)],
-      { type: "application/json" }
-    );
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `studio-os-export-${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-  } catch { /* ignore */ }
-}
 
 // ─── Primitives ───────────────────────────────────────────────────────────────
 
@@ -83,9 +65,9 @@ function SegmentedThemeControl({
             onClick={() => onChange(opt)}
             aria-pressed={active}
             className={cn(
-              "rounded-[4px] px-4 py-2 text-[13px] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4B57DB]/30",
+              "rounded-[4px] px-4 py-2 text-[13px] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/30",
               active
-                ? "bg-[#4B57DB] text-white"
+                ? "bg-button-primary-bg text-button-primary-text"
                 : "bg-transparent text-text-secondary hover:bg-surface-hover"
             )}
           >
@@ -100,17 +82,26 @@ function SegmentedThemeControl({
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
 export default function SettingsPage() {
-  const { resolvedTheme, setTheme } = useTheme();
+  const { theme, setTheme } = useTheme();
   const profile = useUserDisplayProfile();
   const [mounted, setMounted] = React.useState(false);
   const [name, setName] = React.useState("");
   const [nameDirty, setNameDirty] = React.useState(false);
   const [clearConfirm, setClearConfirm] = React.useState(false);
   const [editorChromeTheme, setEditorChromeTheme] = React.useState<EditorThemePreference>("system");
+  const [hasStoredEditorTheme, setHasStoredEditorTheme] = React.useState(false);
+  const [showEditorChrome, setShowEditorChrome] = React.useState(false);
   const [savedNotice, setSavedNotice] = React.useState<"" | "name">("");
+  const didInitDisclosureRef = React.useRef(false);
 
   React.useEffect(() => {
     setEditorChromeTheme(readEditorThemePreference());
+    try {
+      const raw = localStorage.getItem(EDITOR_THEME_STORAGE_KEY);
+      setHasStoredEditorTheme(raw === "light" || raw === "dark" || raw === "system");
+    } catch {
+      setHasStoredEditorTheme(false);
+    }
     setMounted(true);
   }, []);
 
@@ -129,12 +120,14 @@ export default function SettingsPage() {
       const ce = e as CustomEvent<EditorThemePreference>;
       if (ce.detail === "light" || ce.detail === "dark" || ce.detail === "system") {
         setEditorChromeTheme(ce.detail);
+        setHasStoredEditorTheme(true);
       }
     };
     const onStorage = (e: StorageEvent) => {
       if (e.key !== EDITOR_THEME_STORAGE_KEY || e.storageArea !== localStorage) return;
       if (e.newValue === "light" || e.newValue === "dark" || e.newValue === "system") {
         setEditorChromeTheme(e.newValue);
+        setHasStoredEditorTheme(true);
       }
     };
     window.addEventListener("studio-os:editor-theme-preference", onThemePref);
@@ -151,6 +144,20 @@ export default function SettingsPage() {
     return () => clearTimeout(timeout);
   }, [savedNotice]);
 
+  const activeTheme: EditorThemePreference | null = mounted
+    ? theme === "light" || theme === "dark" || theme === "system"
+      ? theme
+      : "light"
+    : null;
+
+  React.useEffect(() => {
+    if (!mounted || didInitDisclosureRef.current || !activeTheme) return;
+    didInitDisclosureRef.current = true;
+    if (hasStoredEditorTheme && editorChromeTheme !== activeTheme) {
+      setShowEditorChrome(true);
+    }
+  }, [mounted, activeTheme, hasStoredEditorTheme, editorChromeTheme]);
+
   function saveName() {
     const trimmed = name.trim();
     writeStoredProfile({ name: trimmed });
@@ -160,14 +167,21 @@ export default function SettingsPage() {
   }
 
   function handleTheme(value: string) {
-    setTheme(value);
+    const next = value as EditorThemePreference;
+    setTheme(next);
+    writeEditorThemePreference(next);
+    setEditorChromeTheme(next);
+    setHasStoredEditorTheme(true);
   }
 
-  function handleClearData() {
-    if (!clearConfirm) {
-      setClearConfirm(true);
-      return;
-    }
+  function handleEditorChromeTheme(value: string) {
+    const next = value as EditorThemePreference;
+    writeEditorThemePreference(next);
+    setEditorChromeTheme(next);
+    setHasStoredEditorTheme(true);
+  }
+
+  function handleClearCache() {
     const keysToRemove = Object.keys(localStorage).filter((k) =>
       k.startsWith("studio-os")
     );
@@ -176,15 +190,13 @@ export default function SettingsPage() {
     window.location.reload();
   }
 
-  const activeTheme = mounted ? (resolvedTheme ?? "system") : null;
   const themeOptions = ["light", "dark", "system"] as const;
 
   return (
     <div className="relative z-10 mx-auto max-w-[600px] animate-in fade-in slide-in-from-bottom-2 pt-16 pb-20 duration-300 ease-out text-text-primary">
       {/* ── Header ── */}
-      <div className="mb-12">
-        <span className="mono-kicker mb-3 block">Studio OS</span>
-        <h1 className="font-serif text-[28px] font-normal tracking-[-0.02em] text-text-primary leading-[1.1]">
+      <div className="mb-10">
+        <h1 className="font-serif text-[32px] font-normal tracking-[-0.02em] text-text-primary leading-[1.1]">
           Settings
         </h1>
       </div>
@@ -223,25 +235,38 @@ export default function SettingsPage() {
         {/* ── Appearance ── */}
         <SectionGroup label="Appearance">
           <div>
-            <FieldLabel>Dashboard & marketing theme</FieldLabel>
-            <FieldHint>Applies to home, projects, and this settings page.</FieldHint>
+            <FieldLabel>Theme</FieldLabel>
+            <FieldHint>Applies across the dashboard and canvas editor chrome.</FieldHint>
             <SegmentedThemeControl value={activeTheme} onChange={handleTheme} options={themeOptions} />
           </div>
-          <div>
-            <FieldLabel>Editor chrome</FieldLabel>
-            <FieldHint>
-              Fullscreen canvas: panel chrome and the infinite workspace follow light or dark; frames stay a light
-              “paper” surface. Syncs with the rail theme control.
-            </FieldHint>
-            <SegmentedThemeControl
-              value={editorChromeTheme}
-              onChange={(v) => {
-                const next = v as EditorThemePreference;
-                writeEditorThemePreference(next);
-                setEditorChromeTheme(next);
-              }}
-              options={themeOptions}
-            />
+          <div className="pt-1">
+            <button
+              type="button"
+              aria-expanded={showEditorChrome}
+              onClick={() => setShowEditorChrome((prev) => !prev)}
+              className="inline-flex items-center gap-1.5 text-[12px] text-text-muted transition-colors duration-150 hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/30 rounded-[4px]"
+            >
+              <span>Customize editor chrome separately</span>
+              <IconChevronDown
+                size={12}
+                strokeWidth={1.1}
+                className={cn("transition-transform duration-150", showEditorChrome && "rotate-180")}
+              />
+            </button>
+            {showEditorChrome && (
+              <div className="mt-3 border-t border-border/60 pt-4">
+                <FieldLabel>Editor chrome</FieldLabel>
+                <FieldHint>
+                  Fullscreen canvas: panel chrome and workspace follow light or dark; frames stay a light
+                  “paper” surface. Syncs with the rail theme control.
+                </FieldHint>
+                <SegmentedThemeControl
+                  value={mounted ? editorChromeTheme : null}
+                  onChange={handleEditorChromeTheme}
+                  options={themeOptions}
+                />
+              </div>
+            )}
           </div>
         </SectionGroup>
 
@@ -256,35 +281,38 @@ export default function SettingsPage() {
         {/* ── Data ── */}
         <SectionGroup label="Data">
           <div className="flex items-center justify-between gap-4">
-            <div>
-              <div className="text-[13px] text-text-primary">Export all projects</div>
-              <FieldHint>Downloads a JSON file with all your projects and tasks</FieldHint>
+            <div className="min-w-0">
+              <div className="text-[13px] text-text-primary">Clear local cache</div>
+              <FieldHint>
+                Clears local browser drafts and preferences. Cloud-synced projects stay safe in your account.
+              </FieldHint>
             </div>
-            <button
-              type="button"
-              onClick={exportAllProjects}
-              className="shrink-0 rounded-[4px] border border-border px-3 py-2 text-[12px] text-text-secondary transition-colors duration-150 hover:border-border-hover hover:text-accent"
-            >
-              Export JSON
-            </button>
-          </div>
-          <div className="flex items-center justify-between gap-4">
-            <div>
-              <div className="text-[13px] text-text-primary">Clear all data</div>
-              <FieldHint>Removes all projects, tasks, and preferences from this browser</FieldHint>
-            </div>
-            <button
-              type="button"
-              onClick={handleClearData}
-              className={cn(
-                "shrink-0 text-[13px] transition-colors duration-150",
-                clearConfirm
-                  ? "text-red-600 hover:text-red-700"
-                  : "text-red-500 hover:text-red-600"
-              )}
-            >
-              {clearConfirm ? "Confirm clear" : "Clear data"}
-            </button>
+            {clearConfirm ? (
+              <div className="flex shrink-0 items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setClearConfirm(false)}
+                  className="rounded-[4px] border border-border px-3 py-1.5 text-[12px] text-text-secondary transition-colors duration-150 hover:border-border-hover hover:text-text-primary"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={handleClearCache}
+                  className="rounded-[4px] bg-red-600 px-3 py-1.5 text-[12px] font-medium text-white transition-colors duration-150 hover:bg-red-700"
+                >
+                  Confirm clear
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setClearConfirm(true)}
+                className="shrink-0 rounded-[4px] border border-border px-3 py-1.5 text-[12px] text-red-500 transition-colors duration-150 hover:border-red-500/40 hover:bg-red-500/5 hover:text-red-600"
+              >
+                Clear cache
+              </button>
+            )}
           </div>
         </SectionGroup>
 

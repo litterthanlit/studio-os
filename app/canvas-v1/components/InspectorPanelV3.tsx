@@ -64,8 +64,6 @@ import type { PageNode } from "@/lib/canvas/compose";
 const ghostBtnCls =
   "h-7 inline-flex items-center justify-center cursor-pointer border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] rounded-[4px] px-2 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--inspector-surface-hover)] hover:text-[var(--text-primary)] transition-colors";
 
-const DEFAULT_OVERVIEW_SWATCHES = ["#141416", "#FAFAF8", "#233348", "#4B57DB"];
-
 type SummaryIcon = React.ComponentType<{
   size?: number;
   strokeWidth?: number;
@@ -304,12 +302,7 @@ function deriveOverviewSwatches(
   }
 
   const deduped = dedupeDocumentColors(candidates);
-  const result = deduped.slice(0, 4);
-  for (const fallback of DEFAULT_OVERVIEW_SWATCHES) {
-    if (result.length >= 4) break;
-    if (!result.includes(fallback)) result.push(fallback);
-  }
-  return result.slice(0, 4);
+  return deduped.slice(0, 4);
 }
 
 
@@ -374,59 +367,49 @@ function EmptySelection({
               {refCount === 1 ? "ref" : "refs"}
             </span>
           </div>
-          <div className="flex items-center gap-1 pt-1">
-            {paletteSwatches.map((swatch, idx) => (
-              <span
-                key={`${swatch}-${idx}`}
-                title={swatch}
-                className="h-3 flex-1 rounded-[2px] border border-[var(--inspector-border)]"
-                style={{ backgroundColor: swatch }}
-              />
-            ))}
-          </div>
+          {paletteSwatches.length > 0 && (
+            <div className="flex items-center gap-1 pt-1">
+              {paletteSwatches.map((swatch, idx) => (
+                <span
+                  key={`${swatch}-${idx}`}
+                  title={swatch}
+                  className="h-3 flex-1 rounded-[2px] border border-[var(--inspector-border)]"
+                  style={{ backgroundColor: swatch }}
+                />
+              ))}
+            </div>
+          )}
         </div>
       </div>
 
-      <div>
-        <div className="mb-1.5 font-mono text-[9.5px] uppercase tracking-[0.1em] text-[var(--text-muted)]">
-          Taste Profile
-        </div>
-        {tasteProfile?.summary ? (
+      {tasteProfile?.summary && (
+        <div>
+          <div className="mb-1.5 font-mono text-[9.5px] uppercase tracking-[0.1em] text-[var(--text-muted)]">
+            Taste Profile
+          </div>
           <p className="text-[11px] leading-[1.5] text-[var(--text-secondary)]">
             {tasteProfile.summary}
           </p>
-        ) : (
-          <p className="text-[11px] leading-[1.5] text-[var(--text-muted)]">
-            Drop references onto the canvas to compile a taste profile, or click Connect agent in the top bar.
-          </p>
-        )}
-      </div>
+        </div>
+      )}
 
-      <div className="grid grid-cols-2 gap-1.5 pt-0.5">
-        <button
-          type="button"
-          className={ghostBtnCls}
-          onClick={() => {
-            dispatch({
-              type: "SET_VIEWPORT",
-              pan: { x: 0, y: 0 },
-              zoom: 0.42,
-            });
-          }}
-        >
-          Fit view
-        </button>
-        <button
-          type="button"
-          className={ghostBtnCls}
-          onClick={() => {
-            dispatch({ type: "PUSH_HISTORY", description: "Add code" });
-            dispatch({ type: "ADD_CODE" });
-          }}
-        >
-          + Add code
-        </button>
-      </div>
+      {state.items.length > 0 && (
+        <div className="pt-0.5">
+          <button
+            type="button"
+            className={ghostBtnCls + " w-full"}
+            onClick={() => {
+              dispatch({
+                type: "SET_VIEWPORT",
+                pan: { x: 0, y: 0 },
+                zoom: 0.42,
+              });
+            }}
+          >
+            Fit view
+          </button>
+        </div>
+      )}
     </div>
   );
 }

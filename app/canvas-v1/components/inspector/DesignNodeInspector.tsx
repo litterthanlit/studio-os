@@ -1559,6 +1559,42 @@ export function DesignNodeInspector({
     }
   };
 
+  const hasTransform = Boolean(
+    (effectiveStyle.transform?.scale &&
+      (effectiveStyle.transform.scale.x !== 1 || effectiveStyle.transform.scale.y !== 1)) ||
+      (effectiveStyle.transformOrigin &&
+        (effectiveStyle.transformOrigin.x !== 50 || effectiveStyle.transformOrigin.y !== 50))
+  );
+  const [transformExpandedState, setTransformExpandedState] = React.useState<{ key: string; open: boolean } | null>(
+    null
+  );
+  const transformExpanded =
+    transformExpandedState?.key === selectionKey ? transformExpandedState.open : false;
+  const setTransformExpanded = (open: boolean) =>
+    setTransformExpandedState({ key: selectionKey, open });
+  const showTransformBody = hasTransform || transformExpanded;
+
+  function resetTransformSection() {
+    const patch: Partial<DesignNodeStyle> = {};
+    if (
+      effectiveStyle.transform?.scale &&
+      (effectiveStyle.transform.scale.x !== 1 || effectiveStyle.transform.scale.y !== 1)
+    ) {
+      const rotate = effectiveStyle.transform.rotate;
+      patch.transform = rotate && rotate !== 0 ? { rotate } : undefined;
+    }
+    if (
+      effectiveStyle.transformOrigin &&
+      (effectiveStyle.transformOrigin.x !== 50 || effectiveStyle.transformOrigin.y !== 50)
+    ) {
+      patch.transformOrigin = undefined;
+    }
+    if (Object.keys(patch).length > 0) {
+      applyImmediate(patch, "Reset transform");
+    }
+    setTransformExpanded(false);
+  }
+
   // ── Position mode ──
   const isBreakout = effectiveStyle.position === "absolute";
 
@@ -3507,15 +3543,34 @@ export function DesignNodeInspector({
       {renderEffectsSection("Shadow")}
       {renderEffectsSection("Effects")}
 
-      {/* ── TRANSFORM (end of inspector — visual rotate / scale / origin) ─ */}
+      {/* ── TRANSFORM (end of inspector — visual scale / origin) ───────── */}
       {sections.showSize && (
         <InspectorSectionCluster ariaLabel="Transform">
-          <InspectorDrawerSection title="Transform">
+          <InspectorDrawerSection
+            title="Transform"
+            empty={!showTransformBody}
+            actions={
+              !showTransformBody ? (
+                <InspectorIconButton
+                  label="Add transform"
+                  expanded={showTransformBody}
+                  disabled={isForbiddenField("transform")}
+                  onClick={() => setTransformExpanded(true)}
+                >
+                  <IconPlus />
+                </InspectorIconButton>
+              ) : (
+                <InspectorIconButton
+                  label={hasTransform ? "Reset transform" : "Collapse transform"}
+                  disabled={isForbiddenField("transform")}
+                  onClick={resetTransformSection}
+                >
+                  <IconMinus />
+                </InspectorIconButton>
+              )
+            }
+          >
             <div className="px-4 space-y-1.5 pb-3">
-              <p className="-mt-0.5 text-[11px] leading-snug text-[var(--text-muted)]">
-                Scale how the layer looks on the canvas; origin is the pivot for scale and rotation (rotation is in Position). Does not change layout size.
-              </p>
-
               {/* Scale X / Y */}
               <InspectorFieldRow label="Scale">
                 <div className="flex items-center gap-1">

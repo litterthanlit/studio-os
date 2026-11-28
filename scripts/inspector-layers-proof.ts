@@ -1015,7 +1015,9 @@ async function main() {
       await pick("Polygon preset", "diamond");
     }, find: () => find("Point 1 X", "INPUT") && find("Remove point 1", "BUTTON") && first(container, (el) => el.tagName === "BUTTON" && el.textContent.includes("Add point")) },
     { field: "Selection colours", nodeId: "box", find: () => section("Selection colours") },
-    { field: "Transform scale and origin", nodeId: "box", find: () => (section("Transform") && first(section("Transform")!, (el) => el.tagName === "BUTTON" && el.getAttribute("title") === "Origin 0% 0%")) },
+    { field: "Transform scale and origin", nodeId: "box", setup: async () => {
+      if (find("Add transform", "BUTTON")) await click("Add transform");
+    }, find: () => (section("Transform") && first(section("Transform")!, (el) => el.tagName === "BUTTON" && el.getAttribute("title") === "Origin 0% 0%")) },
   ];
   for (const entry of REACHABLE) {
     await show("desk", entry.nodeId);

@@ -26,7 +26,7 @@ const POPOVER_WIDTH = 240;
 const VIEWPORT_PADDING = 8;
 const GRADIENT_WIDTH = 216;
 const GRADIENT_HEIGHT = 160;
-const SLIDER_HEIGHT = 12;
+const SLIDER_HEIGHT = 14;
 
 // ─── Color Math ──────────────────────────────────────────────────────────────
 
@@ -292,6 +292,7 @@ export function ColorPickerPopover({
   const [sat, _setSat] = React.useState(initialHsv.s);
   const [bri, _setBri] = React.useState(initialHsv.v);
   const [opacity, setOpacity] = React.useState(100);
+  const [opacityInput, setOpacityInput] = React.useState("100");
   const [hexInput, setHexInput] = React.useState(
     (normalizeHexColor(value) ?? "#FFFFFF").slice(1)
   );
@@ -342,6 +343,7 @@ export function ColorPickerPopover({
       }
       setHexInput(hex.slice(1));
       setOpacity(opacityPct);
+      setOpacityInput(String(opacityPct));
     }
     wasOpenRef.current = open;
   }, [open, value]);
@@ -349,6 +351,10 @@ export function ColorPickerPopover({
   React.useEffect(() => {
     setHexInput(currentHex.slice(1));
   }, [currentHex]);
+
+  React.useEffect(() => {
+    setOpacityInput(String(opacity));
+  }, [opacity]);
 
   React.useEffect(() => {
     if (!open) return;
@@ -676,6 +682,7 @@ export function ColorPickerPopover({
               <span className="font-mono text-[11px] text-[var(--text-muted)]">#</span>
               <input
                 type="text"
+                data-focus-within-input
                 value={hexInput}
                 onChange={(e) => onHexInputChange(e.target.value)}
                 onKeyDown={(e) => {
@@ -691,10 +698,43 @@ export function ColorPickerPopover({
                 className="w-full bg-transparent text-[11px] font-mono tabular-nums text-[var(--inspector-control-text,var(--text-primary))] outline-none placeholder:text-[var(--text-placeholder)]"
               />
             </div>
-            <div className="flex h-[26px] items-center rounded-[4px] border border-[var(--inspector-control-border,var(--border))] bg-[var(--inspector-control-bg,var(--bg-input))] px-2">
-              <span className="text-[11px] font-mono tabular-nums text-[var(--inspector-control-text,var(--text-primary))]">
-                {opacity}%
-              </span>
+            <div className="flex h-[26px] w-[62px] items-center gap-0.5 rounded-[4px] border border-[var(--inspector-control-border,var(--border))] bg-[var(--inspector-control-bg,var(--bg-input))] px-2 transition-colors focus-within:border-[var(--accent)]">
+              <input
+                type="text"
+                inputMode="numeric"
+                data-focus-within-input
+                aria-label="Opacity percentage"
+                value={opacityInput}
+                onChange={(e) => {
+                  const digits = e.target.value.replace(/[^0-9]/g, "").slice(0, 3);
+                  setOpacityInput(digits);
+                  if (digits !== "") {
+                    const clamped = Math.min(100, Math.max(0, Number(digits)));
+                    setOpacity(clamped);
+                  }
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    const clamped =
+                      opacityInput === ""
+                        ? opacity
+                        : Math.min(100, Math.max(0, Number(opacityInput)));
+                    setOpacity(clamped);
+                    setOpacityInput(String(clamped));
+                    onSelectRef.current(formatColorOutput(currentHex, clamped));
+                  }
+                }}
+                onBlur={() => {
+                  const clamped =
+                    opacityInput === ""
+                      ? opacity
+                      : Math.min(100, Math.max(0, Number(opacityInput)));
+                  setOpacity(clamped);
+                  setOpacityInput(String(clamped));
+                }}
+                className="w-full bg-transparent text-right text-[11px] font-mono tabular-nums text-[var(--inspector-control-text,var(--text-primary))] outline-none"
+              />
+              <span className="select-none font-mono text-[11px] text-[var(--text-muted)]">%</span>
             </div>
           </div>
 

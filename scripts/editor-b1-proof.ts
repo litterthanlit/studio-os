@@ -364,21 +364,22 @@ async function main() {
     assert.equal(deskImg.content?.alt, "Editorial product overview");
     assert.equal(deskImg.content?.href, "/features");
 
-    // Text Link + `+`-collapsed Kicker & Subtext (Typography first, Content second)
+    // Text Link, Kicker & Subtext collapsed behind `+` (Typography first, Content second)
     inspectedNodeId = "hero-copy";
     await act(async () => rerenderInspector());
     assert.equal(inspectorSectionTitles()[0], "Typography", "text node keeps Typography first");
     assert.equal(inspectorSectionTitles()[1], "Content", "text node surfaces Content right after Typography");
     assert.equal(inspectorSectionTitles().at(-1), "Selection colours", "text node keeps Selection colours last");
-    assert.ok(host.querySelector('input[aria-label="Text link"]'), "text Link field visible by default");
+    assert.equal(host.querySelector('input[aria-label="Text link"]'), null, "Link collapsed behind + on plain text node");
     assert.equal(host.querySelector('input[aria-label="Text kicker"]'), null, "Kicker collapsed behind + on plain text node");
     assert.equal(host.querySelector('input[aria-label="Text subtext"]'), null, "Subtext collapsed behind + on plain text node");
-    await setInputValue("Text link", "#overview");
-    const expandBtn = host.querySelector('button[aria-label="Kicker and subtext"]') as HTMLButtonElement | null;
-    assert.ok(expandBtn, "Kicker and subtext + button rendered");
+    const expandBtn = host.querySelector('button[aria-label="Add link, kicker or subtext"]') as HTMLButtonElement | null;
+    assert.ok(expandBtn, "Content + button rendered");
     await act(async () => {
       expandBtn.click();
     });
+    assert.ok(host.querySelector('input[aria-label="Text link"]'), "text Link field revealed after clicking +");
+    await setInputValue("Text link", "#overview");
     await setInputValue("Text kicker", "RELEASE 2.4");
     await setInputValue("Text subtext", "Built for high-craft teams");
     const deskCopy = findDesignNodeById((current.items[0] as ArtboardItem).pageTree as DesignNode, "hero-copy")!;

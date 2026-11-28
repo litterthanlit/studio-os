@@ -62,7 +62,7 @@ import type { PageNode } from "@/lib/canvas/compose";
 // ─── Shared classes ──────────────────────────────────────────────────────────
 
 const ghostBtnCls =
-  "h-7 inline-flex items-center justify-center cursor-pointer border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] rounded-[4px] px-2 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--inspector-surface-hover)] hover:text-[var(--text-primary)] transition-colors";
+  "h-7 inline-flex items-center justify-center cursor-pointer border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] rounded-[4px] px-2 text-[12px] font-medium text-[var(--text-secondary)] hover:bg-[var(--inspector-surface-hover)] hover:text-[var(--text-primary)] transition-colors";
 
 type SummaryIcon = React.ComponentType<{
   size?: number;
@@ -207,7 +207,7 @@ function InspectorSelectionSummary({
               {title}
             </div>
           )}
-          <div className="truncate font-mono text-[9.5px] uppercase tracking-[0.04em] text-[var(--text-muted)]">
+          <div className="truncate font-mono text-[10.5px] uppercase tracking-[0.04em] text-[var(--text-muted)]">
             {meta}
           </div>
         </div>
@@ -217,7 +217,7 @@ function InspectorSelectionSummary({
         <button
           type="button"
           onClick={onRefineWithTaste}
-          className="flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] px-2 text-[10.5px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--inspector-surface-hover)] hover:text-[var(--text-primary)]"
+          className="flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] px-2 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--inspector-surface-hover)] hover:text-[var(--text-primary)]"
         >
           <IconPrompt
             size={10}
@@ -354,15 +354,15 @@ function EmptySelection({
   return (
     <div className="space-y-3.5 p-3">
       <div>
-        <div className="mb-1.5 font-mono text-[9.5px] uppercase tracking-[0.1em] text-[var(--text-muted)]">
+        <div className="mb-1.5 font-mono text-[10.5px] uppercase tracking-[0.1em] text-[var(--text-muted)]">
           Canvas
         </div>
         <div className="space-y-1.5 rounded-[4px] border border-[var(--inspector-border)] bg-[var(--inspector-control-bg)] p-2.5">
-          <div className="flex items-center justify-between gap-2 text-[11.5px]">
+          <div className="flex items-center justify-between gap-2 text-[12px]">
             <span className="truncate font-medium text-[var(--text-primary)]">
               {projectName}
             </span>
-            <span className="shrink-0 font-mono tabular-nums text-[10px] text-[var(--text-muted)]">
+            <span className="shrink-0 font-mono tabular-nums text-[10.5px] text-[var(--text-muted)]">
               {artboardCount} {artboardCount === 1 ? "screen" : "screens"} · {refCount}{" "}
               {refCount === 1 ? "ref" : "refs"}
             </span>
@@ -384,10 +384,10 @@ function EmptySelection({
 
       {tasteProfile?.summary && (
         <div>
-          <div className="mb-1.5 font-mono text-[9.5px] uppercase tracking-[0.1em] text-[var(--text-muted)]">
+          <div className="mb-1.5 font-mono text-[10.5px] uppercase tracking-[0.1em] text-[var(--text-muted)]">
             Taste Profile
           </div>
-          <p className="text-[11px] leading-[1.5] text-[var(--text-secondary)]">
+          <p className="text-[12px] leading-[1.5] text-[var(--text-secondary)]">
             {tasteProfile.summary}
           </p>
         </div>
@@ -402,7 +402,7 @@ function EmptySelection({
               dispatch({
                 type: "SET_VIEWPORT",
                 pan: { x: 0, y: 0 },
-                zoom: 0.42,
+                zoom: 1,
               });
             }}
           >
@@ -476,7 +476,7 @@ function ReferenceInspector({ item }: { item: ReferenceItem }) {
               {item.extracted.tags.map((tag) => (
                 <span
                   key={tag}
-                  className="rounded-[2px] bg-[var(--surface)] px-1.5 py-0.5 text-[10px] text-[var(--text-secondary)]"
+                  className="rounded-[2px] bg-[var(--surface)] px-1.5 py-0.5 text-[10.5px] text-[var(--text-secondary)]"
                 >
                   {tag}
                 </span>
@@ -594,7 +594,7 @@ function ReferenceInspector({ item }: { item: ReferenceItem }) {
         </button>
         <button
           type="button"
-          className="h-7 w-full cursor-pointer rounded-[4px] text-[11px] font-medium text-[var(--destructive)] transition-colors hover:bg-[var(--surface-hover)]"
+          className="h-7 w-full cursor-pointer rounded-[4px] text-[12px] font-medium text-[var(--destructive)] transition-colors hover:bg-[var(--surface-hover)]"
           onClick={() => {
             dispatch({ type: "PUSH_HISTORY", description: "Removed reference" });
             dispatch({ type: "REMOVE_ITEM", itemId: item.id });
@@ -609,20 +609,15 @@ function ReferenceInspector({ item }: { item: ReferenceItem }) {
 
 function ArtboardInspector({
   item,
-  onOpenExport,
 }: {
   item: ArtboardItem;
-  onOpenExport?: (trigger: HTMLButtonElement) => void;
 }) {
   const { dispatch } = useCanvas();
 
   return (
     <div className="px-3 pb-3">
       <InspectorSection label={`Artboard · ${item.breakpoint.charAt(0).toUpperCase() + item.breakpoint.slice(1)}`}>
-        <div className="space-y-0.5 text-[11px] text-[var(--text-secondary)]">
-          <div className="text-[var(--text-primary)]">{item.name}</div>
-          <div className="font-mono text-[10px] text-[var(--text-muted)]">Site: {item.siteId.slice(0, 12)}…</div>
-        </div>
+        <div className="text-[12px] text-[var(--text-primary)]">{item.name}</div>
       </InspectorSection>
 
       <InspectorSection label="Position">
@@ -665,16 +660,6 @@ function ArtboardInspector({
           <div />
         </InspectorRow>
       </InspectorSection>
-
-      <InspectorDivider />
-      <button
-        type="button"
-        aria-haspopup="dialog"
-        onClick={(event) => onOpenExport?.(event.currentTarget)}
-        className={ghostBtnCls + " w-full"}
-      >
-        Export artboard
-      </button>
     </div>
   );
 }
@@ -701,7 +686,6 @@ type InspectorPanelV3Props = {
 
 export function InspectorPanelV3({
   projectId,
-  onOpenExport,
   onOpenGenerate,
   onBumpPromptVary,
 }: InspectorPanelV3Props) {
@@ -887,7 +871,7 @@ export function InspectorPanelV3({
         title: nodeTitle,
         meta: `${kindMeta} · ${artboardBreakpoint.toUpperCase()}`,
         icon: getSelectionSummaryIcon(node.type, effectiveNodeStyle),
-        canRefine: !isBlankCanvasFrame,
+        canRefine: !isBlankCanvasFrame && node.type !== "text" && singleSelected?.kind !== "text",
         onRename,
       };
     }
@@ -898,7 +882,7 @@ export function InspectorPanelV3({
         title: nodeTitle,
         meta: `${formatNodeType(selectedNode.type).toUpperCase()} · ${artboardBreakpoint.toUpperCase()}`,
         icon: getSelectionSummaryIcon(selectedNode.type),
-        canRefine: true,
+        canRefine: selectedNode.type !== "heading" && selectedNode.type !== "paragraph",
         onRename: activeArtboard
           ? (nextName: string) => {
               dispatch({ type: "PUSH_HISTORY", description: "Renamed layer" });
@@ -947,8 +931,7 @@ export function InspectorPanelV3({
         canRefine:
           !isBlankCanvasFrame &&
           (singleSelected.kind === "artboard" ||
-            singleSelected.kind === "frame" ||
-            singleSelected.kind === "text"),
+            singleSelected.kind === "frame"),
         onRename,
       };
     }
@@ -1009,7 +992,7 @@ export function InspectorPanelV3({
     inspectorContent = <CodeItemInspector item={singleSelected} />;
   } else if (singleSelected?.kind === "artboard") {
     inspectorContent = (
-      <ArtboardInspector item={singleSelected} onOpenExport={onOpenExport} />
+      <ArtboardInspector item={singleSelected} />
     );
   } else {
     inspectorContent = (
@@ -1057,7 +1040,7 @@ export function InspectorPanelV3({
     <aside
       ref={containerRef}
       {...STUDIO_INSPECTOR_ROOT_PROPS}
-      className="editor-inspector absolute top-[58px] right-3 bottom-3 z-20 flex w-[256px] flex-col overflow-hidden rounded-[6px] border border-[var(--inspector-border)] bg-[var(--inspector-bg)]"
+      className="editor-inspector absolute top-[62px] right-3 bottom-3 z-20 flex w-[268px] flex-col overflow-hidden rounded-[6px] border border-[var(--inspector-border)] bg-[var(--inspector-bg)]"
       style={{ boxShadow: "var(--island-shadow)" }}
     >
       {selectionSummary && (

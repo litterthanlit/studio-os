@@ -33,12 +33,12 @@ export function InspectorFieldRow({
 }) {
   return (
     <div
-      className={cn("flex items-start min-h-[26px] gap-2 py-0.5 text-[11px]", className)}
+      className={cn("flex items-start min-h-7 gap-2 py-0.5 text-[12px]", className)}
       title={disabled ? "Controlled by master component" : undefined}
     >
       <span
         className={cn(
-          "w-[54px] shrink-0 pt-[5px] text-[10.5px] font-normal leading-tight flex items-center gap-1.5",
+          "w-[54px] shrink-0 pt-[6px] text-[11px] font-normal leading-tight flex items-center gap-1.5",
           disabled
             ? "text-[var(--text-placeholder)] opacity-60"
             : "text-[var(--text-muted)]"
@@ -80,7 +80,7 @@ export function InspectorLabel({
   return (
     <span
       className={cn(
-        "mb-1.5 flex items-center gap-1.5 text-[10.5px] tracking-normal text-[var(--text-muted)]",
+        "mb-1.5 flex items-center gap-1.5 text-[11px] tracking-normal text-[var(--text-muted)]",
         className
       )}
     >
@@ -111,7 +111,7 @@ export function InspectorTextInput({
       type="text"
       {...props}
       className={cn(
-        "w-full h-[26px] border border-[var(--inspector-control-border)] rounded-[4px] bg-[var(--inspector-control-bg)] px-[7px] py-0 font-mono tabular-nums text-[11px] text-[var(--inspector-control-text)] placeholder:text-[var(--text-placeholder)] outline-none transition-colors focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]/20",
+        "w-full h-7 border border-[var(--inspector-control-border)] rounded-[4px] bg-[var(--inspector-control-bg)] px-[7px] py-0 font-mono tabular-nums text-[12px] text-[var(--inspector-control-text)] placeholder:text-[var(--text-placeholder)] outline-none transition-colors focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]/20",
         className
       )}
     />
@@ -146,7 +146,7 @@ export function InspectorTextarea({
         props.onInput?.(e);
       }}
       className={cn(
-        "w-full border border-[var(--inspector-control-border)] rounded-[4px] bg-[var(--inspector-control-bg)] px-2 py-1.5 font-mono text-[11px] text-[var(--inspector-control-text)] placeholder:text-[var(--text-placeholder)] outline-none transition-colors resize-none min-h-[56px] focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]/20",
+        "w-full border border-[var(--inspector-control-border)] rounded-[4px] bg-[var(--inspector-control-bg)] px-2 py-1.5 font-mono text-[12px] text-[var(--inspector-control-text)] placeholder:text-[var(--text-placeholder)] outline-none transition-colors resize-none min-h-[56px] focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]/20",
         className
       )}
     />
@@ -350,7 +350,7 @@ export function InspectorNumberInput({
         onKeyDown={handleKeyDown}
         onChange={handleChange}
         className={cn(
-          "w-full h-[26px] text-left border border-[var(--inspector-control-border)] rounded-[4px] bg-[var(--inspector-control-bg)] px-[7px] py-0 font-mono tabular-nums text-[11px] text-[var(--inspector-control-text)] placeholder:text-[var(--text-placeholder)] outline-none transition-colors focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]/20 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none",
+          "w-full h-7 text-left border border-[var(--inspector-control-border)] rounded-[4px] bg-[var(--inspector-control-bg)] px-[7px] py-0 font-mono tabular-nums text-[12px] text-[var(--inspector-control-text)] placeholder:text-[var(--text-placeholder)] outline-none transition-colors focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]/20 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none",
           unit && "pr-6",
           focused ? "cursor-text" : "cursor-ew-resize",
           isMixed && "placeholder:text-[var(--text-muted)]",
@@ -358,7 +358,7 @@ export function InspectorNumberInput({
         )}
       />
       {unit && (
-        <span className="absolute right-2 text-[10px] font-mono tabular-nums text-[var(--text-muted)] pointer-events-none">
+        <span className="absolute right-2 text-[10.5px] font-mono tabular-nums text-[var(--text-muted)] pointer-events-none">
           {unit}
         </span>
       )}
@@ -378,7 +378,7 @@ export function InspectorSelect({
       <select
         {...props}
         className={cn(
-          "w-full h-[26px] appearance-none border border-[var(--inspector-control-border)] rounded-[4px] bg-[var(--inspector-control-bg)] px-[7px] py-0 pr-6 font-mono text-[11px] text-[var(--inspector-control-text)] outline-none transition-colors cursor-pointer focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]/20",
+          "w-full h-7 appearance-none border border-[var(--inspector-control-border)] rounded-[4px] bg-[var(--inspector-control-bg)] px-[7px] py-0 pr-6 font-mono text-[12px] text-[var(--inspector-control-text)] outline-none transition-colors cursor-pointer focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]/20",
           className
         )}
       >
@@ -538,7 +538,7 @@ export function InspectorColorField({
           ref={setSwatchEl}
           type="button"
           className={cn(
-            "h-[26px] w-[26px] rounded-[4px] border shrink-0 cursor-pointer",
+            "h-7 w-7 rounded-[4px] border shrink-0 cursor-pointer",
             isMixed
               ? "border-[var(--inspector-control-border)]"
               : isEmpty
@@ -582,7 +582,7 @@ export function InspectorColorField({
           }
         }}
         className={cn(
-          "flex-1 min-w-0 h-[26px] border border-[var(--inspector-control-border)] rounded-[4px] bg-[var(--inspector-control-bg)] px-[7px] py-0 font-mono tabular-nums text-[11px] text-[var(--inspector-control-text)] placeholder:text-[var(--text-placeholder)] outline-none transition-colors focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]/20",
+          "flex-1 min-w-0 h-7 border border-[var(--inspector-control-border)] rounded-[4px] bg-[var(--inspector-control-bg)] px-[7px] py-0 font-mono tabular-nums text-[12px] text-[var(--inspector-control-text)] placeholder:text-[var(--text-placeholder)] outline-none transition-colors focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]/20",
           isMixed && "opacity-60 text-[var(--text-muted)] cursor-not-allowed"
         )}
       />
@@ -600,9 +600,9 @@ export function InspectorColorField({
             setOpacityFocused(false);
             onCommit?.();
           }}
-          className="w-full h-[26px] border border-[var(--inspector-control-border)] rounded-[4px] bg-[var(--inspector-control-bg)] px-1.5 py-0 pr-4 font-mono tabular-nums text-[11px] text-[var(--inspector-control-text)] outline-none transition-colors focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]/20 text-right [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
+          className="w-full h-7 border border-[var(--inspector-control-border)] rounded-[4px] bg-[var(--inspector-control-bg)] px-1.5 py-0 pr-4 font-mono tabular-nums text-[12px] text-[var(--inspector-control-text)] outline-none transition-colors focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]/20 text-right [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
         />
-        <span className="pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2 text-[10px] font-mono tabular-nums text-[var(--text-muted)]">%</span>
+        <span className="pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2 text-[10.5px] font-mono tabular-nums text-[var(--text-muted)]">%</span>
       </div>
     </div>
   );
@@ -798,7 +798,7 @@ export function InspectorSliderField({
           onBlur={handleNumberBlur}
           onKeyDown={handleNumberKeyDown}
           className={cn(
-            "w-[52px] h-[26px] text-center border border-[var(--inspector-control-border)] rounded-[4px] bg-[var(--inspector-control-bg)] px-1.5 font-mono tabular-nums text-[11px] text-[var(--inspector-control-text)] outline-none transition-colors focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]/20 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none shrink-0",
+            "w-[52px] h-7 text-center border border-[var(--inspector-control-border)] rounded-[4px] bg-[var(--inspector-control-bg)] px-1.5 font-mono tabular-nums text-[12px] text-[var(--inspector-control-text)] outline-none transition-colors focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]/20 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none shrink-0",
             isFocused ? "cursor-text" : "cursor-ew-resize"
           )}
         />
@@ -838,7 +838,7 @@ export function InspectorSegmentedControl<T extends string = string>({
       role="group"
       aria-label={ariaLabel}
       className={cn(
-        "grid w-full h-[26px] items-center rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] p-[2px] gap-[2px]",
+        "grid w-full h-7 items-center rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] p-[2px] gap-[2px]",
         className
       )}
       style={{ gridTemplateColumns: `repeat(${options.length}, minmax(0, 1fr))` }}
@@ -853,7 +853,7 @@ export function InspectorSegmentedControl<T extends string = string>({
             aria-pressed={active}
             onClick={() => onChange(opt.value)}
             className={cn(
-              "h-[20px] min-w-0 rounded-[3px] px-1.5 text-[10.5px] font-medium flex items-center justify-center truncate cursor-pointer transition-colors",
+              "h-[22px] min-w-0 rounded-[3px] px-1.5 text-[11px] font-medium flex items-center justify-center truncate cursor-pointer transition-colors",
               active
                 ? "bg-[var(--seg-active-bg,var(--inspector-surface-hover))] text-[var(--text-primary)] shadow-[var(--shadow-xs)]"
                 : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]",
@@ -881,7 +881,7 @@ export function InspectorSection({
 }) {
   return (
     <div className={cn("mt-4 first:mt-0", className)}>
-      <span className="mono-kicker mb-1.5 block text-[9.5px] tracking-[0.1em] text-[var(--text-muted)]">
+      <span className="mono-kicker mb-1.5 block text-[10.5px] tracking-[0.1em] text-[var(--text-muted)]">
         {label}
       </span>
       {children}

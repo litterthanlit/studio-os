@@ -502,7 +502,7 @@ function artboardHeight(breakpoint: Breakpoint): number {
 export function createEmptyCanvas(): UnifiedCanvasState {
   return {
     schemaVersion: 4,
-    viewport: { pan: { x: 0, y: 0 }, zoom: 0.42 },
+    viewport: { pan: { x: 0, y: 0 }, zoom: 1 },
     items: [],
     components: [],
     activeBreakpoint: "desktop",
@@ -832,13 +832,13 @@ export function migrateToV3(projectId: string): UnifiedCanvasState {
     if (composeDoc) {
       state.viewport = {
         pan: composeDoc.pan || { x: 0, y: 0 },
-        zoom: composeDoc.zoom || 0.42,
+        zoom: composeDoc.zoom || 1,
       };
     } else {
-      state.viewport = { pan: { x: 0, y: 0 }, zoom: 0.42 };
+      state.viewport = { pan: { x: 0, y: 0 }, zoom: 1 };
     }
   } catch {
-    state.viewport = { pan: { x: 0, y: 0 }, zoom: 0.42 };
+    state.viewport = { pan: { x: 0, y: 0 }, zoom: 1 };
   }
 
   // Migrate prompt state

@@ -158,7 +158,7 @@ async function testZeroCheckoutConnectAndChrome() {
       timeoutSeconds: 45,
     });
 
-    // Cursor OAuth + Token mergers preserve sibling servers & per-server keys
+    // Cursor OAuth + Token mergers replace the transport and preserve tool preferences.
     const cursorConfigPath = path.join(fakeHome, ".cursor", "mcp.json");
     mkdirSync(path.dirname(cursorConfigPath), { recursive: true });
     writeFileSync(
@@ -168,8 +168,10 @@ async function testZeroCheckoutConnectAndChrome() {
           mcpServers: {
             linear: { url: "https://mcp.linear.app/sse" },
             "studio-os": {
-              url: "https://old.example.com/api/mcp",
-              headers: { Authorization: "Bearer old" },
+              command: "npx",
+              args: ["mcp-remote", "https://old.example.com/api/mcp"],
+              env: { OLD_SETTING: "old" },
+              cwd: "/old/workdir",
               disabledTools: ["request_design"],
             },
           },
@@ -427,8 +429,13 @@ async function testZeroCheckoutConnectAndChrome() {
   assert.deepEqual(decodedCursorConfig, { url: "https://studio-os.io/api/mcp" });
   assert.equal(
     buildAntigravityCliAddCommand("https://studio-os.io/api/mcp"),
-    "agy mcp add studio-os 'https://studio-os.io/api/mcp'",
-    "Antigravity primary CLI command uses native agy mcp add",
+    'agy mcp add --type http studio-os "https://studio-os.io/api/mcp"',
+    "Antigravity CLI selects the HTTP transport with a URL argument usable in cmd.exe",
+  );
+  assert.equal(
+    buildAntigravityCliAddCommand("http://[::1]:3000/api/mcp"),
+    'agy mcp add --type http studio-os "http://[::1]:3000/api/mcp"',
+    "Antigravity CLI quotes bracketed IPv6 origins too",
   );
 
   // UI & Chrome Subtraction static checks

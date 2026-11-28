@@ -3,6 +3,7 @@ export const CURSOR_PLUGIN_LOCAL_PATH = "~/.cursor/plugins/local/studio-os";
 export const GEMINI_EXTENSION_SOURCE_PATH = "extensions/gemini";
 export const ANTIGRAVITY_PLUGIN_SOURCE_PATH = "extensions/antigravity";
 export const ANTIGRAVITY_CONFIG_PATH = "~/.gemini/config/mcp_config.json";
+export const ANTIGRAVITY_MCP_CLI_MIN_VERSION = "1.1.16";
 export const STUDIO_OS_API_TOKEN_ENV = "STUDIO_OS_API_TOKEN";
 export const CURSOR_CONNECT_TOKEN_NAME = "Cursor";
 
@@ -120,7 +121,7 @@ function buildSafeJsonServerMergeScript(args: {
     `const servers=c.mcpServers===undefined?{}:(c.mcpServers&&typeof c.mcpServers==="object"&&!Array.isArray(c.mcpServers)?c.mcpServers:null);` +
     `if(!servers)throw new Error(p+" mcpServers is not an object");` +
     `const prev=(servers["studio-os"]&&typeof servers["studio-os"]==="object"&&!Array.isArray(servers["studio-os"])&&servers["studio-os"])||{};` +
-    `const {headers:_h,url:_u,httpUrl:_hu,serverUrl:_su,type:_t,authProviderType:_a,oauth:_o,...rest}=prev;` +
+    `const {command:_c,args:_args,env:_e,cwd:_cwd,headers:_h,url:_u,httpUrl:_hu,serverUrl:_su,type:_t,authProviderType:_a,oauth:_o,...rest}=prev;` +
     `c.mcpServers={...servers,"studio-os":{...rest,${args.serverPatchExpr}}};` +
     `fs.writeFileSync(p,JSON.stringify(c,null,2)+"\\n",existed?undefined:{mode:0o600});` +
     legacyCleanup +
@@ -145,7 +146,9 @@ function toBase64Utf8(value: string): string {
  * ~/.gemini/config/mcp_config.json (shared by Antigravity App, IDE, and CLI).
  */
 export function buildAntigravityCliAddCommand(mcpUrl: string): string {
-  return `agy mcp add studio-os ${shellSingleQuote(mcpUrl)}`;
+  // Studio OS origins need no shell escaping beyond quoting. Double quotes also work in cmd.exe.
+  const urlArgument = /^[\w:/.[\]-]+$/.test(mcpUrl) ? `"${mcpUrl}"` : shellSingleQuote(mcpUrl);
+  return `agy mcp add --type http studio-os ${urlArgument}`;
 }
 
 /**

@@ -9,6 +9,7 @@ import { isConvexCanvasSyncConfigured } from "@/lib/canvas/canvas-convex-sync";
 import { cn } from "@/lib/utils";
 import {
   ANTIGRAVITY_CONFIG_PATH,
+  ANTIGRAVITY_MCP_CLI_MIN_VERSION,
   CODEX_CONFIG_PATH,
   CURSOR_CONNECT_TOKEN_NAME,
   CURSOR_MCP_CONFIG_PATH,
@@ -215,9 +216,9 @@ function getOAuthStepText(clientId: AgentClientTab): string {
     case "claude":
       return "Run in terminal, then type /mcp in Claude Code to sign in.";
     case "cursor":
-      return "Opens Cursor to install Studio OS, then click Connect in Tools & MCP to sign in.";
+      return "Confirm the install in Cursor, then click Connect in Tools & MCP. For terminal setup, open Manual config.";
     default:
-      return "Run in terminal, then click Authenticate next to studio-os in Antigravity.";
+      return `Run in a terminal with agy ${ANTIGRAVITY_MCP_CLI_MIN_VERSION} or later, then click Authenticate in Antigravity. For older versions or an existing Studio OS entry, use Config-file setup in Manual config.`;
   }
 }
 
@@ -738,7 +739,7 @@ export function AgentConnectPanel({
           <div id="agent-manual-config" className="mt-2.5 space-y-2.5">
             {setupCommand && (
               <CopyRow
-                label="Setup command"
+                label={useOAuth && activeClient.id === "cursor" ? "Terminal setup" : "Setup command"}
                 value={setupCommand}
                 copied={copiedKey === setupCopyKey}
                 onCopy={() => void copyValue(setupCopyKey, setupCommand, activeClient.id)}
@@ -782,7 +783,7 @@ export function AgentConnectPanel({
                 {activeClient.id === "antigravity" && (
                   <>
                     <CopyRow
-                      label="Without agy CLI (writes config)"
+                      label="Config-file setup"
                       value={antigravityMergerCommand}
                       copied={copiedKey === `${activeClient.id}:manual-merger`}
                       onCopy={() =>

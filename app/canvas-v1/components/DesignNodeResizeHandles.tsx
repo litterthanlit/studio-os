@@ -17,9 +17,10 @@
  */
 
 import * as React from "react";
-import { useCallback, useRef } from "react";
+import { useCallback, useRef, useState } from "react";
 import type { DesignNode, DesignNodeStyle } from "@/lib/canvas/design-node";
 import { CANVAS_SEL_HANDLE_HOVER, CANVAS_SEL_HANDLE_STROKE } from "@/app/canvas-v1/canvas-selection-tokens";
+import { DimensionPill } from "./DimensionPill";
 
 // ── Handle Types ─────────────────────────────────────────────────────
 
@@ -106,6 +107,7 @@ export function DesignNodeResizeHandles({
   onSizingModeChanged,
   getBreakoutOrigin,
 }: DesignNodeResizeHandlesProps) {
+  const [liveSize, setLiveSize] = useState<{ width: number; height: number } | null>(null);
   const resizingRef = useRef<{
     handle: HandlePosition;
     startScreenX: number;
@@ -360,6 +362,10 @@ export function DesignNodeResizeHandles({
           resizingRef.current.historyCaptured = true;
         }
         resizingRef.current.lastUpdateKey = updateKey;
+        setLiveSize({
+          width: typeof update.width === "number" ? update.width : resizingRef.current.startW,
+          height: typeof update.height === "number" ? update.height : resizingRef.current.startH,
+        });
         onResize(update);
       };
 
@@ -373,6 +379,7 @@ export function DesignNodeResizeHandles({
           }
         }
         resizingRef.current = null;
+        setLiveSize(null);
         onResizeDone?.();
         window.removeEventListener("pointermove", handlePointerMove);
         window.removeEventListener("pointerup", handlePointerUp);
@@ -496,6 +503,9 @@ export function DesignNodeResizeHandles({
             />
           </div>
         ))}
+        {liveSize && (
+          <DimensionPill width={liveSize.width} height={liveSize.height} zoom={zoom} />
+        )}
       </>
     );
   }
@@ -624,6 +634,9 @@ export function DesignNodeResizeHandles({
           />
         );
       })}
+      {liveSize && (
+        <DimensionPill width={liveSize.width} height={liveSize.height} zoom={zoom} />
+      )}
     </>
   );
 }

@@ -66,6 +66,8 @@ import { resolveTree } from "@/lib/canvas/component-resolver";
 import { canvasItemToDesignNode, getNodeTree } from "@/lib/canvas/canvas-item-conversion";
 import { MasterEditOverlay } from "./MasterEditOverlay";
 import { AgentSelectionOverlay } from "./AgentSelectionOverlay";
+import { DimensionPill } from "./DimensionPill";
+import { AltSpacingOverlay } from "./AltSpacingOverlay";
 import { CanvasAssetUploadContext, useCanvasAssetUpload } from "@/lib/canvas/use-canvas-asset-upload";
 import { useDataUrlAssetMigration, withAssetIdentity } from "@/lib/canvas/use-data-url-asset-migration";
 import type { HandlePosition } from "../hooks/useResize";
@@ -550,21 +552,67 @@ export function UnifiedCanvasView({
   // ── Resize handlers for references ───────────────────────────────────
 
   const [resizingId, setResizingId] = React.useState<string | null>(null);
+  const [resizingBounds, setResizingBounds] = React.useState<{
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  } | null>(null);
 
   const resizeHandlers = useResize({
     zoom: viewport.zoom,
     onResizeStart: (itemId) => {
       setResizingId(itemId);
+      setResizingBounds(null);
       dispatch({ type: "PUSH_HISTORY", description: "Resized reference" });
     },
     onResize: (itemId, bounds) => {
+      setResizingBounds(bounds);
       dispatch({ type: "UPDATE_ITEM", itemId, changes: { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height } });
     },
     onResizeEnd: (itemId, bounds) => {
       dispatch({ type: "UPDATE_ITEM", itemId, changes: { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height } });
       setResizingId(null);
+      setResizingBounds(null);
     },
   });
+
+  // ── Alt/Option-hover spacing guides ──────────────────────────────────
+
+  const [altHeld, setAltHeld] = React.useState(false);
+  const altHeldRef = React.useRef(false);
+  const [hoveredItemId, setHoveredItemId] = React.useState<string | null>(null);
+
+  React.useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Alt" && !altHeldRef.current) {
+        altHeldRef.current = true;
+        setAltHeld(true);
+      }
+    };
+    const handleKeyUp = (e: KeyboardEvent) => {
+      if (e.key === "Alt" && altHeldRef.current) {
+        altHeldRef.current = false;
+        setAltHeld(false);
+        setHoveredItemId(null);
+      }
+    };
+    const handleBlur = () => {
+      if (altHeldRef.current) {
+        altHeldRef.current = false;
+        setAltHeld(false);
+      }
+      setHoveredItemId(null);
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    window.addEventListener("keyup", handleKeyUp);
+    window.addEventListener("blur", handleBlur);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("keyup", handleKeyUp);
+      window.removeEventListener("blur", handleBlur);
+    };
+  }, []);
 
   // Stable callback refs so React.memo canvas items do not re-render on pan/zoom/drag ticks
   const dragPointerDownRef = React.useRef(dragHandlers.onPointerDown);
@@ -1198,6 +1246,14 @@ export function UnifiedCanvasView({
 
   // ── Render ─────────────────────────────────────────────────────────
   const moodboardBounds = getMoodboardBounds(items);
+  const selectedItemForAlt =
+    altHeld && state.selection.selectedItemIds.length > 0
+      ? items.find((i) => i.id === state.selection.selectedItemIds[0]) ?? null
+      : null;
+  const hoveredItemForAlt =
+    altHeld && hoveredItemId
+      ? items.find((i) => i.id === hoveredItemId) ?? null
+      : null;
 
   return (
     <CanvasAssetUploadContext.Provider value={imageUploader}>
@@ -1229,6 +1285,18 @@ export function UnifiedCanvasView({
         onPointerMove={(e) => {
           canvasFrameDraw.handlePointerMove(e);
           canvasTextPlace.handlePointerMove(e);
+          if (altHeldRef.current) {
+            const nextHoveredId =
+              (e.target as HTMLElement)
+                .closest("[data-canvas-item-id]")
+                ?.getAttribute("data-canvas-item-id") ?? null;
+            setHoveredItemId((prev) => (prev === nextHoveredId ? prev : nextHoveredId));
+          }
+        }}
+        onPointerLeave={() => {
+          if (altHeldRef.current) {
+            setHoveredItemId(null);
+          }
         }}
         onPointerUp={(e) => {
           canvasFrameDraw.handlePointerUp(e);
@@ -1454,11 +1522,19 @@ export function UnifiedCanvasView({
               top: canvasFrameDraw.drawRect.y - viewport.pan.y / viewport.zoom,
               width: canvasFrameDraw.drawRect.width,
               height: canvasFrameDraw.drawRect.height,
-              border: `1px dashed ${CANVAS_SEL_PRIMARY}`,
+              border: `${1 / Math.max(viewport.zoom, 0.25)}px dashed ${CANVAS_SEL_PRIMARY}`,
               backgroundColor: CANVAS_SEL_FILL_SOFT,
               pointerEvents: "none",
             }}
-          />
+          >
+            {(canvasFrameDraw.drawRect.width >= 4 || canvasFrameDraw.drawRect.height >= 4) && (
+              <DimensionPill
+                width={canvasFrameDraw.drawRect.width}
+                height={canvasFrameDraw.drawRect.height}
+                zoom={viewport.zoom}
+              />
+            )}
+          </div>
         )}
 
         {/* Text place preview */}
@@ -1470,12 +1546,56 @@ export function UnifiedCanvasView({
               top: canvasTextPlace.drawRect.y - viewport.pan.y / viewport.zoom,
               width: canvasTextPlace.drawRect.width,
               height: canvasTextPlace.drawRect.height,
-              border: `1px dashed ${CANVAS_SEL_PRIMARY}`,
+              border: `${1 / Math.max(viewport.zoom, 0.25)}px dashed ${CANVAS_SEL_PRIMARY}`,
               backgroundColor: CANVAS_SEL_FILL_SOFT,
               pointerEvents: "none",
             }}
-          />
+          >
+            {(canvasTextPlace.drawRect.width >= 4 || canvasTextPlace.drawRect.height >= 4) && (
+              <DimensionPill
+                width={canvasTextPlace.drawRect.width}
+                height={canvasTextPlace.drawRect.height}
+                zoom={viewport.zoom}
+              />
+            )}
+          </div>
         )}
+
+        {/* Live resize dimension pill */}
+        {resizingBounds && (
+          <div
+            style={{
+              position: "absolute",
+              left: resizingBounds.x,
+              top: resizingBounds.y,
+              width: resizingBounds.width,
+              height: resizingBounds.height,
+              pointerEvents: "none",
+              zIndex: 9999,
+            }}
+          >
+            <DimensionPill
+              width={resizingBounds.width}
+              height={resizingBounds.height}
+              zoom={viewport.zoom}
+            />
+          </div>
+        )}
+
+        {/* Alt/Option-hover spacing guides */}
+        {altHeld &&
+          selectedItemForAlt &&
+          hoveredItemForAlt &&
+          hoveredItemForAlt.id !== selectedItemForAlt.id &&
+          !draggingId &&
+          !isPanningRef.current &&
+          !resizingBounds && (
+            <AltSpacingOverlay
+              source={selectedItemForAlt}
+              target={hoveredItemForAlt}
+              zoom={viewport.zoom}
+            />
+          )}
       </div>
 
       <AgentSelectionOverlay

@@ -6,7 +6,7 @@
  * Which keys reach the canvas depends on the focused element: see canvas-keyboard-scope.ts.
  */
 
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import type { CanvasAction } from "@/lib/canvas/canvas-reducer";
 import type { ArtboardItem, CanvasItem, UnifiedCanvasState } from "@/lib/canvas/unified-canvas-state";
 import {
@@ -207,6 +207,8 @@ export function useCanvasKeyboard({
   clipboard: clipboardState,
   setClipboard,
 }: KeyboardOptions) {
+  const lastNudgeAtRef = useRef<number>(0);
+
   // Separate from the handler effect below, which re-runs on every state change: re-installing
   // there would drop the record of which element was focused by a pointer.
   useEffect(() => installFocusModalityTracking(document), []);
@@ -366,7 +368,18 @@ export function useCanvasKeyboard({
       if (isMeta && (e.key === "d" || e.key === "D")) {
         e.preventDefault();
         if (state.selection.selectedNodeId && state.selection.activeItemId) {
-          dispatch({ type: "DUPLICATE_SECTION", itemId: state.selection.activeItemId, nodeId: state.selection.selectedNodeId });
+          const activeItem = getActiveItem();
+          const activeTree = activeItem ? getNodeTree(activeItem) : null;
+          if (
+            activeItem &&
+            (activeItem.kind === "frame" || activeItem.kind === "text") &&
+            activeTree?.id === state.selection.selectedNodeId
+          ) {
+            dispatch({ type: "PUSH_HISTORY", description: "Duplicated item" });
+            dispatch({ type: "DUPLICATE_ITEM", itemId: activeItem.id });
+          } else {
+            dispatch({ type: "DUPLICATE_SECTION", itemId: state.selection.activeItemId, nodeId: state.selection.selectedNodeId });
+          }
         } else if (state.selection.selectedItemIds.length > 0) {
           dispatch({
             type: "PUSH_HISTORY",
@@ -677,7 +690,18 @@ export function useCanvasKeyboard({
       if (e.key === "Delete" || e.key === "Backspace") {
         if (state.selection.selectedNodeId && state.selection.activeItemId) {
           e.preventDefault();
-          dispatch({ type: "DELETE_SECTION", itemId: state.selection.activeItemId, nodeId: state.selection.selectedNodeId });
+          const activeItem = getActiveItem();
+          const activeTree = activeItem ? getNodeTree(activeItem) : null;
+          if (
+            activeItem &&
+            (activeItem.kind === "frame" || activeItem.kind === "text") &&
+            activeTree?.id === state.selection.selectedNodeId
+          ) {
+            dispatch({ type: "PUSH_HISTORY", description: "Deleted item" });
+            dispatch({ type: "REMOVE_ITEM", itemId: activeItem.id });
+          } else {
+            dispatch({ type: "DELETE_SECTION", itemId: state.selection.activeItemId, nodeId: state.selection.selectedNodeId });
+          }
         } else if (state.selection.selectedItemIds.length > 0) {
           e.preventDefault();
           dispatch({ type: "PUSH_HISTORY", description: "Deleted items" });
@@ -933,6 +957,69 @@ export function useCanvasKeyboard({
 
       // Single key shortcuts (no modifier)
       if (!isMeta && !e.altKey) {
+        if (
+          (e.key === "ArrowUp" ||
+            e.key === "ArrowDown" ||
+            e.key === "ArrowLeft" ||
+            e.key === "ArrowRight") &&
+          !hasBlockingPopoverOpen()
+        ) {
+          const step = e.shiftKey ? 10 : 1;
+          const dx = e.key === "ArrowLeft" ? -step : e.key === "ArrowRight" ? step : 0;
+          const dy = e.key === "ArrowUp" ? -step : e.key === "ArrowDown" ? step : 0;
+
+          const activeItem = getActiveItem();
+          const rootTree = activeItem ? getNodeTree(activeItem) : null;
+          const { activeItemId, selectedNodeId, selectedItemIds } = state.selection;
+
+          // Case A: inner non-root DesignNode selected (only nudge absolute-positioned nodes)
+          if (activeItemId && activeItem && selectedNodeId && rootTree && selectedNodeId !== rootTree.id) {
+            const node = findDesignNodeById(rootTree, selectedNodeId);
+            if (node?.style.position === "absolute") {
+              e.preventDefault();
+              const now = Date.now();
+              if (now - lastNudgeAtRef.current > 350) {
+                dispatch({ type: "PUSH_HISTORY", description: "Nudge" });
+              }
+              lastNudgeAtRef.current = now;
+              dispatch({
+                type: "UPDATE_NODE_STYLE",
+                itemId: activeItem.id,
+                nodeId: node.id,
+                style: {
+                  x: Math.round((node.style.x ?? 0) + dx),
+                  y: Math.round((node.style.y ?? 0) + dy),
+                },
+              });
+            }
+            return;
+          }
+
+          // Case B: canvas-level selection (no active item, or root node selected)
+          if (selectedItemIds.length > 0 && (!activeItemId || selectedNodeId === rootTree?.id)) {
+            const unlockedItems = state.items.filter(
+              (item) => selectedItemIds.includes(item.id) && !item.locked
+            );
+            if (unlockedItems.length > 0) {
+              e.preventDefault();
+              const now = Date.now();
+              if (now - lastNudgeAtRef.current > 350) {
+                dispatch({ type: "PUSH_HISTORY", description: "Nudge" });
+              }
+              lastNudgeAtRef.current = now;
+              for (const item of unlockedItems) {
+                dispatch({
+                  type: "MOVE_ITEM",
+                  itemId: item.id,
+                  x: Math.round(item.x + dx),
+                  y: Math.round(item.y + dy),
+                });
+              }
+            }
+            return;
+          }
+        }
+
         if (e.key === "Enter") {
           if (hasBlockingPopoverOpen()) return;
 

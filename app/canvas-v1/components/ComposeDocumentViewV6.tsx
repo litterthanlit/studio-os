@@ -43,6 +43,7 @@ import { useDragDesignNode } from "@/app/canvas-v1/hooks/useDragDesignNode";
 import { useSnapGuides } from "@/app/canvas-v1/hooks/useSnapGuides";
 import { ENTER_TEXT_EDIT_MODE_EVENT } from "@/app/canvas-v1/hooks/useCanvasKeyboard";
 import { DesignNodeResizeHandles } from "./DesignNodeResizeHandles";
+import { DimensionPill } from "./DimensionPill";
 import { SizingModeToast } from "./SizingModeToast";
 import { SnapGuideLines } from "./SnapGuideLines";
 import { Plus } from "lucide-react";
@@ -2534,12 +2535,20 @@ export function ComposeDocumentViewV6({
               top: frameDraw.drawRect.y,
               width: frameDraw.drawRect.width,
               height: frameDraw.drawRect.height,
-              border: `1px solid ${CANVAS_SEL_PRIMARY}`,
+              border: `${1 / Math.max(zoom, 0.25)}px solid ${CANVAS_SEL_PRIMARY}`,
               background: CANVAS_SEL_FILL_SOFT,
               pointerEvents: "none",
               zIndex: 9998,
             }}
-          />
+          >
+            {(frameDraw.drawRect.width >= 4 || frameDraw.drawRect.height >= 4) && (
+              <DimensionPill
+                width={frameDraw.drawRect.width}
+                height={frameDraw.drawRect.height}
+                zoom={zoom}
+              />
+            )}
+          </div>
         )}
         {interactive && canvasTool === "text" && textPlace.drawRect && (
           <div
@@ -2549,12 +2558,20 @@ export function ComposeDocumentViewV6({
               top: textPlace.drawRect.y,
               width: textPlace.drawRect.width,
               height: textPlace.drawRect.height,
-              border: `1px solid ${CANVAS_SEL_PRIMARY}`,
+              border: `${1 / Math.max(zoom, 0.25)}px solid ${CANVAS_SEL_PRIMARY}`,
               background: "rgba(191, 219, 254, 0.12)",
               pointerEvents: "none",
               zIndex: 9998,
             }}
-          />
+          >
+            {(textPlace.drawRect.width >= 4 || textPlace.drawRect.height >= 4) && (
+              <DimensionPill
+                width={textPlace.drawRect.width}
+                height={textPlace.drawRect.height}
+                zoom={zoom}
+              />
+            )}
+          </div>
         )}
       </div>
       {interactive && selectedNodeId && !editingNodeId && selectedNodeIds.length <= 1 && (

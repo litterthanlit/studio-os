@@ -15,6 +15,8 @@ import { useCanvas } from "@/lib/canvas/canvas-context";
 import { getProjectState, PROJECT_STATE_UPDATED_EVENT } from "@/lib/project-store";
 import type { DesignSystemTokens } from "@/lib/canvas/generate-system";
 import {
+  CODE_ITEM_MIN_HEIGHT,
+  CODE_ITEM_MIN_WIDTH,
   createMoodboardReferenceItem,
   getArtboardStartX,
   getMoodboardBounds,
@@ -558,7 +560,7 @@ export function UnifiedCanvasView({
     },
   });
 
-  // ── Resize handlers for references ───────────────────────────────────
+  // ── Resize handlers for references and code previews ──────────────────
 
   const [resizingId, setResizingId] = React.useState<string | null>(null);
   const [resizingBounds, setResizingBounds] = React.useState<{
@@ -570,10 +572,14 @@ export function UnifiedCanvasView({
 
   const resizeHandlers = useResize({
     zoom: viewport.zoom,
+    getMinimumSize: (itemId) => itemsRef.current.find((item) => item.id === itemId)?.kind === "code"
+      ? { width: CODE_ITEM_MIN_WIDTH, height: CODE_ITEM_MIN_HEIGHT }
+      : undefined,
     onResizeStart: (itemId) => {
       setResizingId(itemId);
       setResizingBounds(null);
-      dispatch({ type: "PUSH_HISTORY", description: "Resized reference" });
+      const kind = itemsRef.current.find((item) => item.id === itemId)?.kind;
+      dispatch({ type: "PUSH_HISTORY", description: kind === "code" ? "Resize code item" : "Resized reference" });
     },
     onResize: (itemId, bounds) => {
       setResizingBounds(bounds);
@@ -1449,6 +1455,7 @@ export function UnifiedCanvasView({
                 <CanvasCode
                   key={item.id}
                   item={item}
+                  theme={effectiveTheme}
                   isDragging={draggingId === item.id}
                   isResizing={resizingId === item.id}
                   onPointerDown={handleItemPointerDown}

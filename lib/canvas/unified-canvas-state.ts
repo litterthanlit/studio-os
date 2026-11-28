@@ -213,6 +213,8 @@ export const CODE_ITEM_DEFAULT_X = 340;
 export const CODE_ITEM_DEFAULT_Y = 120;
 export const CODE_ITEM_DEFAULT_WIDTH = 480;
 export const CODE_ITEM_DEFAULT_HEIGHT = 280;
+export const CODE_ITEM_MIN_WIDTH = 120;
+export const CODE_ITEM_MIN_HEIGHT = 80;
 export const CODE_PREVIEW_DEFAULT_WIDTH = 640;
 export const CODE_PREVIEW_DEFAULT_HEIGHT = 420;
 export const CODE_CONTENT_MAX_CHARS = 100_000;
@@ -279,6 +281,14 @@ export function defaultCodeViewMode(
   return "code";
 }
 
+export function getCodePreviewState(item: Pick<CodeItem, "language" | "previewUrl" | "viewMode">) {
+  const url = sanitizePreviewUrl(item.previewUrl);
+  const available = Boolean(url) || isPreviewableCodeLanguage(item.language);
+  // Existing cards with no saved mode were created as text-only surfaces.
+  const mode = available && item.viewMode === "preview" ? "preview" : "code";
+  return { url, available, mode } as const;
+}
+
 export function normalizeCodeLanguage(raw: string | undefined): string {
   const value = (raw ?? "typescript").trim().toLowerCase().slice(0, 32);
   if (!value) return "typescript";
@@ -327,8 +337,8 @@ export function createCodeItem(input: {
     kind: "code",
     x: input.x ?? (last ? last.x + 32 : CODE_ITEM_DEFAULT_X),
     y: input.y ?? (last ? last.y + 32 : CODE_ITEM_DEFAULT_Y),
-    width: Math.max(120, input.width ?? defaultWidth),
-    height: Math.max(80, input.height ?? defaultHeight),
+    width: Math.max(CODE_ITEM_MIN_WIDTH, input.width ?? defaultWidth),
+    height: Math.max(CODE_ITEM_MIN_HEIGHT, input.height ?? defaultHeight),
     zIndex: input.zIndex ?? maxZ + 1,
     locked: false,
     name,

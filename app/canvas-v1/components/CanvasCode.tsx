@@ -5,15 +5,13 @@ import { Pause, Play, RotateCcw, Hand } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useCanvasDispatch, useCanvasSelector } from "@/lib/canvas/canvas-store";
 import {
-  defaultCodeViewMode,
-  isPreviewableCodeLanguage,
-  sanitizePreviewUrl,
+  CODE_CONTENT_MAX_CHARS,
+  getCodePreviewState,
   type CodeItem,
   type CodeViewMode,
 } from "@/lib/canvas/unified-canvas-state";
 import {
   buildCodePreviewSrcDoc,
-  isCrossOriginPreviewUrl,
   PREVIEW_BRIDGE_SOURCE_EVENT,
   PREVIEW_PAUSE_COMMAND_EVENT,
 } from "@/lib/canvas/code-preview-doc";
@@ -23,6 +21,7 @@ import { SelectionOutlineOverlay } from "./SelectionOutlineOverlay";
 
 type CanvasCodeProps = {
   item: CodeItem;
+  theme?: "light" | "dark";
   isDragging?: boolean;
   isResizing?: boolean;
   onPointerDown?: (e: React.PointerEvent, itemId: string, x: number, y: number) => void;
@@ -39,6 +38,7 @@ type CanvasCodeProps = {
 
 export const CanvasCode = React.memo(function CanvasCode({
   item,
+  theme = "light",
   isDragging,
   isResizing,
   onPointerDown,
@@ -52,55 +52,46 @@ export const CanvasCode = React.memo(function CanvasCode({
   const [replayKey, setReplayKey] = React.useState(0);
   const [paused, setPaused] = React.useState(false);
   const [interacting, setInteracting] = React.useState(false);
-  const [previewErrorState, setPreviewErrorState] = React.useState<{
-    key: string;
-    message: string;
-  } | null>(null);
+  const [previewError, setPreviewError] = React.useState<string | null>(null);
   const textareaRef = React.useRef<HTMLTextAreaElement>(null);
   const iframeRef = React.useRef<HTMLIFrameElement>(null);
 
-  const safeUrl = sanitizePreviewUrl(item.previewUrl);
-  const canPreview = Boolean(safeUrl) || isPreviewableCodeLanguage(item.language);
-  const mode: CodeViewMode =
-    canPreview &&
-    (item.viewMode === "preview" ||
-      (item.viewMode === undefined && defaultCodeViewMode(item.language, safeUrl) === "preview"))
-      ? "preview"
-      : "code";
-  const previewRunKey = `${mode}:${safeUrl ?? ""}:${item.language}:${item.content}:${replayKey}`;
-  const previewError =
-    previewErrorState?.key === previewRunKey ? previewErrorState.message : null;
-  const effectiveInteracting = isSelected && interacting;
-
-  React.useEffect(() => {
-    if (!editing) setDraft(item.content);
-  }, [item.content, editing]);
+  const { available: canPreview, mode, url: safeUrl } = getCodePreviewState(item);
+  const previewDoc = React.useMemo(() => {
+    if (mode !== "preview" || safeUrl) return null;
+    return buildCodePreviewSrcDoc({ content: item.content, language: item.language, theme });
+  }, [mode, safeUrl, item.content, item.language, theme]);
+  const hasInlinePreview = Boolean(previewDoc && previewDoc.kind !== "empty");
+  const hasPreview = Boolean(safeUrl) || hasInlinePreview;
+  const previewRunKey = hasInlinePreview ? `${item.language}:${theme}:${replayKey}:${item.content}` : "";
+  const [previousPreviewRunKey, setPreviousPreviewRunKey] = React.useState(previewRunKey);
+  if (previewRunKey !== previousPreviewRunKey) {
+    setPreviousPreviewRunKey(previewRunKey);
+    setPreviewError(null);
+  }
+  const canInteract = mode === "preview" && hasPreview && isSelected;
+  if (!canInteract && interacting) setInteracting(false);
+  const effectiveInteracting = canInteract && interacting && !isResizing;
 
   React.useEffect(() => {
     if (editing) textareaRef.current?.focus();
   }, [editing]);
 
-  React.useEffect(() => {
-    if (mode !== "preview") return;
+  React.useLayoutEffect(() => {
+    if (previewRunKey === "") return;
     const handleMessage = (event: MessageEvent) => {
-      if (!iframeRef.current || event.source !== iframeRef.current.contentWindow) return;
+      if (event.origin !== "null" || event.source !== iframeRef.current?.contentWindow) return;
       const data = event.data as { type?: unknown; status?: unknown; message?: unknown } | null;
       if (!data || typeof data !== "object" || data.type !== PREVIEW_BRIDGE_SOURCE_EVENT) return;
       if (data.status === "error") {
-        setPreviewErrorState({
-          key: previewRunKey,
-          message:
-            typeof data.message === "string" && data.message
-              ? data.message
-              : "Preview runtime error",
-        });
-      } else if (data.status === "ready") {
-        setPreviewErrorState(null);
+        setPreviewError(
+          typeof data.message === "string" && data.message ? data.message.slice(0, 500) : "Preview runtime error",
+        );
       }
     };
     window.addEventListener("message", handleMessage);
     return () => window.removeEventListener("message", handleMessage);
-  }, [mode, previewRunKey]);
+  }, [previewRunKey]);
 
   const postPauseToFrame = React.useCallback((nextPaused: boolean) => {
     try {
@@ -114,10 +105,10 @@ export const CanvasCode = React.memo(function CanvasCode({
   }, []);
 
   React.useEffect(() => {
-    if (mode === "preview") {
+    if (hasInlinePreview) {
       postPauseToFrame(paused);
     }
-  }, [mode, paused, postPauseToFrame]);
+  }, [hasInlinePreview, paused, postPauseToFrame]);
 
   const commit = React.useCallback(() => {
     setEditing(false);
@@ -147,24 +138,6 @@ export const CanvasCode = React.memo(function CanvasCode({
     },
     [dispatch, item.id, mode]
   );
-
-  const isDarkTheme =
-    typeof document !== "undefined" &&
-    Boolean(document.querySelector('.editor-shell[data-editor-theme="dark"]'));
-
-  const previewDoc = React.useMemo(() => {
-    if (mode !== "preview" || safeUrl) return null;
-    return buildCodePreviewSrcDoc({
-      content: item.content,
-      language: item.language,
-      theme: isDarkTheme ? "dark" : "light",
-    });
-  }, [mode, safeUrl, item.content, item.language, isDarkTheme]);
-
-  const allowCrossOriginUrl =
-    Boolean(safeUrl) &&
-    typeof window !== "undefined" &&
-    isCrossOriginPreviewUrl(safeUrl!, window.location.origin);
 
   const wrapperStyle = React.useMemo<React.CSSProperties>(
     () => ({
@@ -197,14 +170,13 @@ export const CanvasCode = React.memo(function CanvasCode({
     >
       <div
         className={cn(
-          "relative flex h-full w-full flex-col overflow-hidden rounded-[4px] border bg-[var(--card-bg)] transition-[border-color,box-shadow] duration-150",
-          isSelected
-            ? "border-[#4B57DB]"
-            : "border-[var(--border-control)] hover:outline hover:outline-1 hover:outline-[#4B57DB]/45"
+          "relative flex h-full w-full flex-col rounded-[4px] bg-[var(--card-bg)] transition-shadow duration-150",
+          mode === "code" && "overflow-hidden border border-[var(--border-control)]",
+          !isSelected && "outline outline-1 outline-[var(--border-control)] hover:outline-[#4B57DB]/45",
         )}
         style={cardStyle}
         onPointerDown={(e) => {
-          if (editing || effectiveInteracting) {
+          if (editing) {
             e.stopPropagation();
             return;
           }
@@ -221,10 +193,7 @@ export const CanvasCode = React.memo(function CanvasCode({
         }}
         onDoubleClick={(e) => {
           e.stopPropagation();
-          if (mode === "preview") {
-            setInteracting(true);
-            return;
-          }
+          if (mode === "preview") return;
           setDraft(item.content);
           setEditing(true);
         }}
@@ -232,7 +201,12 @@ export const CanvasCode = React.memo(function CanvasCode({
         {isSelected && <SelectionOutlineOverlay color="#4B57DB" zoom={zoom} offsetPx={-0.5} />}
 
         {/* Compact header */}
-        <div className="flex h-7 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--inspector-surface)] px-2">
+        <div
+          className={cn(
+            "flex min-h-7 shrink-0 items-center justify-between gap-x-2 border-b border-[var(--border-subtle)] bg-[var(--inspector-surface)] px-2",
+            mode === "preview" && "absolute inset-x-0 bottom-full flex-wrap rounded-t-[4px] border border-b-0 border-[var(--border-control)]",
+          )}
+        >
           <div className="flex min-w-0 items-center gap-1.5">
             <span className="truncate text-[11.5px] font-medium text-[var(--text-primary)]">
               {item.name}
@@ -243,17 +217,17 @@ export const CanvasCode = React.memo(function CanvasCode({
           </div>
 
           <div
-            className="flex shrink-0 items-center gap-1"
+            className="flex max-w-full shrink-0 flex-wrap items-center gap-1"
             onPointerDown={(e) => e.stopPropagation()}
             onClick={(e) => e.stopPropagation()}
             onDoubleClick={(e) => e.stopPropagation()}
           >
-            {mode === "preview" && (
+            {mode === "preview" && hasPreview && (
               <>
                 <button
                   type="button"
-                  aria-label="Replay preview"
-                  title="Replay animations"
+                  aria-label={safeUrl ? "Reload live preview" : "Replay preview"}
+                  title={safeUrl ? "Reload live preview" : "Replay animations"}
                   onClick={() => {
                     setPaused(false);
                     setReplayKey((k) => k + 1);
@@ -262,21 +236,22 @@ export const CanvasCode = React.memo(function CanvasCode({
                 >
                   <RotateCcw size={11} strokeWidth={1.6} />
                 </button>
-                <button
-                  type="button"
-                  aria-label={paused ? "Play animations" : "Pause animations"}
-                  aria-pressed={paused}
-                  title={paused ? "Play animations" : "Pause animations"}
-                  onClick={() => setPaused((p) => !p)}
-                  className={cn(
-                    "flex h-5 w-5 cursor-pointer items-center justify-center rounded-[2px] transition-colors",
-                    paused
-                      ? "bg-[var(--accent-subtle)] text-[var(--accent-text)]"
-                      : "text-[var(--text-muted)] hover:bg-[var(--inspector-surface-hover)] hover:text-[var(--text-primary)]"
-                  )}
-                >
-                  {paused ? <Play size={11} strokeWidth={1.6} /> : <Pause size={11} strokeWidth={1.6} />}
-                </button>
+                {!safeUrl && (
+                  <button
+                    type="button"
+                    aria-label={paused ? "Play animations" : "Pause animations"}
+                    title={paused ? "Play animations" : "Pause animations"}
+                    onClick={() => setPaused((p) => !p)}
+                    className={cn(
+                      "flex h-5 w-5 cursor-pointer items-center justify-center rounded-[2px] transition-colors",
+                      paused
+                        ? "bg-[var(--accent-subtle)] text-[var(--accent-text)]"
+                        : "text-[var(--text-muted)] hover:bg-[var(--inspector-surface-hover)] hover:text-[var(--text-primary)]"
+                    )}
+                  >
+                    {paused ? <Play size={11} strokeWidth={1.6} /> : <Pause size={11} strokeWidth={1.6} />}
+                  </button>
+                )}
                 <button
                   type="button"
                   aria-label="Interact with preview"
@@ -298,7 +273,7 @@ export const CanvasCode = React.memo(function CanvasCode({
                   )}
                 >
                   <Hand size={10} strokeWidth={1.6} />
-                  <span>{effectiveInteracting ? "Live" : "Interact"}</span>
+                  {item.width >= 240 && <span>{effectiveInteracting ? "Live" : "Interact"}</span>}
                 </button>
               </>
             )}
@@ -336,30 +311,32 @@ export const CanvasCode = React.memo(function CanvasCode({
 
         {/* Body: Live Sandboxed Preview OR Code View */}
         {mode === "preview" ? (
-          <div className="relative min-h-0 flex-1 bg-[var(--card-bg)]">
+          <div className="relative min-h-0 flex-1 overflow-hidden rounded-b-[4px] bg-[var(--card-bg)]">
             {safeUrl ? (
               <iframe
                 key={`${safeUrl}:${replayKey}`}
-                ref={iframeRef}
                 src={safeUrl}
                 title={item.name}
-                sandbox={allowCrossOriginUrl ? "allow-scripts allow-same-origin allow-forms" : "allow-scripts"}
-                onLoad={() => {
-                  if (paused) postPauseToFrame(true);
-                }}
-                className={cn("h-full w-full border-0 bg-transparent", !effectiveInteracting && "pointer-events-none")}
+                sandbox="allow-scripts"
+                referrerPolicy="no-referrer"
+                inert={!effectiveInteracting}
+                tabIndex={effectiveInteracting ? 0 : -1}
+                className={cn("block h-full w-full border-0 bg-transparent", !effectiveInteracting && "pointer-events-none")}
               />
             ) : previewDoc && previewDoc.kind !== "empty" ? (
               <iframe
-                key={replayKey}
+                key={previewRunKey}
                 ref={iframeRef}
                 srcDoc={previewDoc.html}
                 title={item.name}
                 sandbox="allow-scripts"
+                referrerPolicy="no-referrer"
+                inert={!effectiveInteracting}
+                tabIndex={effectiveInteracting ? 0 : -1}
                 onLoad={() => {
                   if (paused) postPauseToFrame(true);
                 }}
-                className={cn("h-full w-full border-0 bg-transparent", !effectiveInteracting && "pointer-events-none")}
+                className={cn("block h-full w-full border-0 bg-transparent", !effectiveInteracting && "pointer-events-none")}
               />
             ) : (
               <div className="flex h-full w-full items-center justify-center px-4 text-center text-[11.5px] text-[var(--text-muted)]">
@@ -368,7 +345,7 @@ export const CanvasCode = React.memo(function CanvasCode({
             )}
 
             {/* Cover layer intercepts canvas drag/select until Interact / double-click */}
-            {!effectiveInteracting && (
+            {hasPreview && !effectiveInteracting && (
               <div
                 aria-hidden="true"
                 className="absolute inset-0 cursor-pointer"
@@ -390,7 +367,7 @@ export const CanvasCode = React.memo(function CanvasCode({
                   type="button"
                   onClick={(e) => {
                     e.stopPropagation();
-                    setPreviewErrorState(null);
+                    setPreviewError(null);
                   }}
                   className="shrink-0 cursor-pointer text-[10px] underline"
                 >
@@ -403,6 +380,7 @@ export const CanvasCode = React.memo(function CanvasCode({
           <textarea
             ref={textareaRef}
             value={draft}
+            maxLength={CODE_CONTENT_MAX_CHARS}
             onChange={(e) => setDraft(e.target.value)}
             onBlur={commit}
             onKeyDown={(e) => {

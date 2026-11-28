@@ -2,14 +2,15 @@
 
 import * as React from "react";
 import { cn } from "@/lib/utils";
-import { useCanvas } from "@/lib/canvas/canvas-context";
+import { useCanvasDispatch, useCanvasStateGetter } from "@/lib/canvas/canvas-store";
 import {
+  CODE_CONTENT_MAX_CHARS,
+  CODE_ITEM_MIN_HEIGHT,
+  CODE_ITEM_MIN_WIDTH,
   CODE_LANGUAGES,
-  defaultCodeViewMode,
-  isPreviewableCodeLanguage,
+  getCodePreviewState,
   sanitizePreviewUrl,
   type CodeItem,
-  type CodeViewMode,
 } from "@/lib/canvas/unified-canvas-state";
 import {
   InspectorSection,
@@ -19,31 +20,6 @@ import {
   InspectorNumberInput,
 } from "./InspectorField";
 
-function useDebouncedCallback<T extends (...args: unknown[]) => void>(
-  fn: T,
-  delay: number,
-) {
-  const timeoutRef = React.useRef<number | null>(null);
-  const fnRef = React.useRef(fn);
-  React.useEffect(() => {
-    fnRef.current = fn;
-  }, [fn]);
-  React.useEffect(() => {
-    return () => {
-      if (timeoutRef.current != null) window.clearTimeout(timeoutRef.current);
-    };
-  }, []);
-  return React.useCallback(
-    (...args: Parameters<T>) => {
-      if (timeoutRef.current != null) window.clearTimeout(timeoutRef.current);
-      timeoutRef.current = window.setTimeout(() => {
-        fnRef.current(...args);
-      }, delay);
-    },
-    [delay],
-  );
-}
-
 const VIEWPORT_PRESETS = [
   { label: "Mobile", width: 390, height: 680 },
   { label: "Card", width: 640, height: 420 },
@@ -51,46 +27,53 @@ const VIEWPORT_PRESETS = [
 ] as const;
 
 export function CodeItemInspector({ item }: { item: CodeItem }) {
-  const { dispatch } = useCanvas();
+  const dispatch = useCanvasDispatch();
+  const getState = useCanvasStateGetter();
   const [name, setName] = React.useState(item.name);
   const [content, setContent] = React.useState(item.content);
   const [urlDraft, setUrlDraft] = React.useState(item.previewUrl ?? "");
   const [urlError, setUrlError] = React.useState<string | null>(null);
   const [widthDraft, setWidthDraft] = React.useState(String(Math.round(item.width)));
   const [heightDraft, setHeightDraft] = React.useState(String(Math.round(item.height)));
+  const [previousItem, setPreviousItem] = React.useState(item);
+  const pendingContent = React.useRef<{ content: string; previous: string; timeout: number } | null>(null);
 
-  React.useEffect(() => {
-    setName(item.name);
-    setContent(item.content);
-    setUrlDraft(item.previewUrl ?? "");
-    setUrlError(null);
-    setWidthDraft(String(Math.round(item.width)));
-    setHeightDraft(String(Math.round(item.height)));
-  }, [item.id, item.name, item.content, item.previewUrl, item.width, item.height]);
+  if (item !== previousItem) {
+    setPreviousItem(item);
+    if (item.name !== previousItem.name) setName(item.name);
+    if (item.content !== previousItem.content) setContent(item.content);
+    if (item.width !== previousItem.width) setWidthDraft(String(Math.round(item.width)));
+    if (item.height !== previousItem.height) setHeightDraft(String(Math.round(item.height)));
+    if (item.previewUrl !== previousItem.previewUrl) {
+      setUrlDraft(item.previewUrl ?? "");
+      setUrlError(null);
+    }
+  }
 
-  const safeUrl = sanitizePreviewUrl(item.previewUrl);
-  const canPreview = Boolean(safeUrl) || isPreviewableCodeLanguage(item.language);
-  const mode: CodeViewMode =
-    canPreview &&
-    (item.viewMode === "preview" ||
-      (item.viewMode === undefined && defaultCodeViewMode(item.language, safeUrl) === "preview"))
-      ? "preview"
-      : "code";
-
-  const debouncedContent = useDebouncedCallback((...args: unknown[]) => {
-    const next = args[0] as string;
+  const { mode, available: canPreview } = getCodePreviewState(item);
+  const flushContent = React.useCallback(() => {
+    const pending = pendingContent.current;
+    if (!pending) return;
+    window.clearTimeout(pending.timeout);
+    pendingContent.current = null;
+    const current = getState().items.find((entry) => entry.id === item.id);
+    if (current?.kind !== "code" || current.content !== pending.previous || current.content === pending.content) return;
     dispatch({ type: "PUSH_HISTORY", description: "Edit code" });
     dispatch({
       type: "UPDATE_ITEM",
       itemId: item.id,
-      changes: { content: next } as Partial<CodeItem>,
+      changes: { content: pending.content },
     });
-  }, 400);
+  }, [dispatch, getState, item.id]);
+
+  React.useEffect(() => flushContent, [flushContent]);
 
   const commitSize = (nextW: number, nextH: number, label = "Resize preview") => {
-    const clampedW = Math.max(120, Math.round(nextW));
-    const clampedH = Math.max(80, Math.round(nextH));
-    if (clampedW === Math.round(item.width) && clampedH === Math.round(item.height)) return;
+    const clampedW = Math.max(CODE_ITEM_MIN_WIDTH, Math.round(nextW));
+    const clampedH = Math.max(CODE_ITEM_MIN_HEIGHT, Math.round(nextH));
+    setWidthDraft(String(clampedW));
+    setHeightDraft(String(clampedH));
+    if (clampedW === item.width && clampedH === item.height) return;
     dispatch({ type: "PUSH_HISTORY", description: label });
     dispatch({
       type: "UPDATE_ITEM",
@@ -102,6 +85,7 @@ export function CodeItemInspector({ item }: { item: CodeItem }) {
   const commitPreviewUrl = () => {
     const trimmed = urlDraft.trim();
     if (!trimmed) {
+      setUrlDraft("");
       setUrlError(null);
       if (!item.previewUrl) return;
       dispatch({ type: "PUSH_HISTORY", description: "Clear preview URL" });
@@ -114,9 +98,10 @@ export function CodeItemInspector({ item }: { item: CodeItem }) {
     }
     const sanitized = sanitizePreviewUrl(trimmed);
     if (!sanitized) {
-      setUrlError("Enter an https:// URL or http://localhost URL");
+      setUrlError("Enter an HTTPS URL or a loopback HTTP URL.");
       return;
     }
+    setUrlDraft(sanitized);
     setUrlError(null);
     if (sanitized === item.previewUrl) return;
     dispatch({ type: "PUSH_HISTORY", description: "Set preview URL" });
@@ -158,13 +143,7 @@ export function CodeItemInspector({ item }: { item: CodeItem }) {
               dispatch({
                 type: "UPDATE_ITEM",
                 itemId: item.id,
-                changes: {
-                  language: nextLanguage,
-                  ...(item.viewMode === undefined &&
-                  defaultCodeViewMode(nextLanguage, item.previewUrl) === "preview"
-                    ? { viewMode: "preview" }
-                    : {}),
-                } as Partial<CodeItem>,
+                changes: { language: nextLanguage },
               });
             }}
           >
@@ -191,6 +170,7 @@ export function CodeItemInspector({ item }: { item: CodeItem }) {
                   key={tab}
                   type="button"
                   disabled={disabled}
+                  aria-pressed={active}
                   onClick={() => {
                     if (active) return;
                     dispatch({ type: "PUSH_HISTORY", description: `Switch to ${tab} mode` });
@@ -218,11 +198,12 @@ export function CodeItemInspector({ item }: { item: CodeItem }) {
       <InspectorSection label="Viewport">
         <div className="grid grid-cols-3 gap-1">
           {VIEWPORT_PRESETS.map((preset) => {
-            const active = Math.round(item.width) === preset.width;
+            const active = item.width === preset.width && item.height === preset.height;
             return (
               <button
                 key={preset.label}
                 type="button"
+                aria-pressed={active}
                 onClick={() => commitSize(preset.width, preset.height, `Set ${preset.label} preview size`)}
                 className={cn(
                   "h-6 cursor-pointer rounded-[4px] border text-[10.5px] font-medium transition-colors",
@@ -241,7 +222,7 @@ export function CodeItemInspector({ item }: { item: CodeItem }) {
             <span className="w-3 shrink-0 font-mono">W</span>
             <InspectorNumberInput
               aria-label="Preview width"
-              min={120}
+              min={CODE_ITEM_MIN_WIDTH}
               value={widthDraft}
               onChange={(e) => setWidthDraft(e.target.value)}
               onBlur={() => {
@@ -258,7 +239,7 @@ export function CodeItemInspector({ item }: { item: CodeItem }) {
             <span className="w-3 shrink-0 font-mono">H</span>
             <InspectorNumberInput
               aria-label="Preview height"
-              min={80}
+              min={CODE_ITEM_MIN_HEIGHT}
               value={heightDraft}
               onChange={(e) => setHeightDraft(e.target.value)}
               onBlur={() => {
@@ -277,6 +258,7 @@ export function CodeItemInspector({ item }: { item: CodeItem }) {
       <InspectorSection label="Live URL">
         <InspectorTextInput
           aria-label="Preview URL"
+          aria-invalid={urlError !== null}
           value={urlDraft}
           onChange={(e) => {
             setUrlDraft(e.target.value);
@@ -299,14 +281,22 @@ export function CodeItemInspector({ item }: { item: CodeItem }) {
         <InspectorTextarea
           aria-label="Code content"
           value={content}
+          maxLength={CODE_CONTENT_MAX_CHARS}
           rows={10}
           spellCheck={false}
           className="min-h-[160px] font-mono"
           placeholder="Paste HTML, TSX, SVG, CSS, or spec…"
           onChange={(e) => {
-            setContent(e.target.value);
-            debouncedContent(e.target.value);
+            const next = e.target.value;
+            setContent(next);
+            if (pendingContent.current) window.clearTimeout(pendingContent.current.timeout);
+            pendingContent.current = {
+              content: next,
+              previous: item.content,
+              timeout: window.setTimeout(flushContent, 400),
+            };
           }}
+          onBlur={flushContent}
         />
       </InspectorSection>
     </div>

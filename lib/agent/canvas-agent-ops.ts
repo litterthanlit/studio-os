@@ -11,6 +11,8 @@ import {
 } from "@/lib/canvas/design-tree-validator";
 import { getNodeTree, withUpdatedTree } from "@/lib/canvas/canvas-item-conversion";
 import {
+  CODE_ITEM_MIN_HEIGHT,
+  CODE_ITEM_MIN_WIDTH,
   clampCodeContent,
   createCodeItem,
   createEmptyCanvas,
@@ -752,6 +754,10 @@ export function applyCanvasAgentOperations(
     }
 
     if (operation.type === "add_code_item") {
+      if ([operation.name, operation.language, operation.content].some((value) => value !== undefined && typeof value !== "string")) {
+        errors.push("add_code_item: name, language, and content must be strings");
+        continue;
+      }
       if (operation.x !== undefined && !Number.isFinite(operation.x)) {
         errors.push("add_code_item: x must be a finite number");
         continue;
@@ -770,10 +776,10 @@ export function applyCanvasAgentOperations(
       }
       if (
         operation.previewUrl !== undefined &&
-        operation.previewUrl.trim() !== "" &&
-        !sanitizePreviewUrl(operation.previewUrl)
+        (typeof operation.previewUrl !== "string" ||
+          (operation.previewUrl.trim() !== "" && !sanitizePreviewUrl(operation.previewUrl)))
       ) {
-        errors.push("add_code_item: previewUrl must be https:// or http://localhost");
+        errors.push("add_code_item: previewUrl must be an HTTPS or loopback HTTP URL");
         continue;
       }
       if (
@@ -809,6 +815,10 @@ export function applyCanvasAgentOperations(
       }
       if (!isCodeItem(item)) {
         errors.push(`patch_code: item ${operation.itemId} is ${item.kind}, not code`);
+        continue;
+      }
+      if ([operation.name, operation.language, operation.content].some((value) => value !== undefined && typeof value !== "string")) {
+        errors.push("patch_code: name, language, and content must be strings");
         continue;
       }
       const hasContent = operation.content !== undefined;
@@ -847,16 +857,11 @@ export function applyCanvasAgentOperations(
         continue;
       }
       let nextPreviewUrl: string | undefined;
-      if (operation.previewUrl !== undefined) {
-        if (operation.previewUrl === null || operation.previewUrl.trim() === "") {
-          nextPreviewUrl = undefined;
-        } else {
-          const sanitized = sanitizePreviewUrl(operation.previewUrl);
-          if (!sanitized) {
-            errors.push("patch_code: previewUrl must be https:// or http://localhost");
-            continue;
-          }
-          nextPreviewUrl = sanitized;
+      if (operation.previewUrl !== undefined && operation.previewUrl !== null) {
+        nextPreviewUrl = sanitizePreviewUrl(operation.previewUrl);
+        if (!nextPreviewUrl && (typeof operation.previewUrl !== "string" || operation.previewUrl.trim() !== "")) {
+          errors.push("patch_code: previewUrl must be an HTTPS or loopback HTTP URL");
+          continue;
         }
       }
       const next: CodeItem = { ...item };
@@ -864,12 +869,13 @@ export function applyCanvasAgentOperations(
       if (hasLanguage) next.language = normalizeCodeLanguage(operation.language);
       if (name) next.name = name;
       if (hasViewMode) next.viewMode = operation.viewMode;
+      else if (nextPreviewUrl) next.viewMode = "preview";
       if (hasPreviewUrl) {
         if (nextPreviewUrl) next.previewUrl = nextPreviewUrl;
         else delete next.previewUrl;
       }
-      if (hasWidth) next.width = Math.max(120, Math.round(operation.width!));
-      if (hasHeight) next.height = Math.max(80, Math.round(operation.height!));
+      if (operation.width !== undefined) next.width = Math.max(CODE_ITEM_MIN_WIDTH, Math.round(operation.width));
+      if (operation.height !== undefined) next.height = Math.max(CODE_ITEM_MIN_HEIGHT, Math.round(operation.height));
       const index = state.items.findIndex((entry) => entry.id === operation.itemId);
       state.items[index] = next;
       applied.push(`patch_code:${operation.itemId}`);

@@ -1053,7 +1053,7 @@ export function InspectorPanelV3({
   } else if (singleSelected?.kind === "reference") {
     inspectorContent = <ReferenceInspector key={singleSelected.id} item={singleSelected} />;
   } else if (singleSelected?.kind === "code") {
-    inspectorContent = <CodeItemInspector item={singleSelected} />;
+    inspectorContent = <CodeItemInspector key={singleSelected.id} item={singleSelected} />;
   } else if (singleSelected?.kind === "artboard") {
     inspectorContent = (
       <ArtboardInspector item={singleSelected} />

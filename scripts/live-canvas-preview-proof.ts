@@ -3,12 +3,12 @@
  *
  * Verifies:
  * 1. `sanitizePreviewUrl` allows https:// and loopback http://localhost|127.0.0.1|[::1] only.
- * 2. `isCrossOriginPreviewUrl` isolates same-origin vs cross-origin preview URLs.
+ * 2. A fixed opaque-origin sandbox applies to live URLs and inline previews.
  * 3. `rewritePreviewImports` strips `"use client"`, CSS side-effect imports, preserves
  *    pinned React 19 / Framer Motion importmap entries, and rewrites unknown packages to esm.sh.
  * 4. `buildCodePreviewSrcDoc` renders empty, html, svg, css (@keyframes), and tsx/module modes,
  *    escapes `</script>`, and injects the pause/status Preview Bridge.
- * 5. `CanvasCode.tsx` mounts `srcDoc` strictly with `sandbox="allow-scripts"` (no `allow-same-origin`).
+ * 5. `CanvasCode.tsx` omits the editor referrer from preview requests.
  * 6. Agent ops (`add_code_item`, `patch_code`) round-trip `viewMode`, `previewUrl`, `width`, `height`,
  *    reject unsafe `previewUrl`, and update persist fingerprints cleanly.
  *
@@ -21,7 +21,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   buildCodePreviewSrcDoc,
-  isCrossOriginPreviewUrl,
+  PREVIEW_IMPORT_MAP,
   PREVIEW_PAUSE_COMMAND_EVENT,
   rewritePreviewImports,
 } from "../lib/canvas/code-preview-doc";
@@ -37,6 +37,7 @@ import {
   createCodeItem,
   createEmptyCanvas,
   defaultCodeViewMode,
+  getCodePreviewState,
   isCodeItem,
   isPreviewableCodeLanguage,
   sanitizePreviewUrl,
@@ -58,9 +59,6 @@ function testUrlSanitization() {
   assert.equal(sanitizePreviewUrl("https://user:pass@litt.md"), undefined);
   assert.equal(sanitizePreviewUrl("not a url"), undefined);
 
-  assert.equal(isCrossOriginPreviewUrl("https://litt.md", "https://studio-os.io"), true);
-  assert.equal(isCrossOriginPreviewUrl("http://localhost:3000", "http://localhost:3000"), false);
-  assert.equal(isCrossOriginPreviewUrl("http://localhost:4000", "http://localhost:3000"), true);
 }
 
 function testDefaultsAndModes() {
@@ -77,6 +75,12 @@ function testDefaultsAndModes() {
   assert.equal(htmlCard.viewMode, "preview");
   assert.equal(htmlCard.width, CODE_PREVIEW_DEFAULT_WIDTH);
   assert.equal(htmlCard.height, CODE_PREVIEW_DEFAULT_HEIGHT);
+  assert.equal(getCodePreviewState(htmlCard).mode, "preview");
+  assert.deepEqual(getCodePreviewState({ ...htmlCard, viewMode: undefined }), {
+    url: undefined,
+    available: true,
+    mode: "code",
+  }, "a saved HTML card without an explicit mode remains in code view");
 }
 
 function testImportRewriter() {
@@ -130,6 +134,12 @@ function testSrcDocBuilder() {
     language: "html",
   });
   assert.ok(fullDoc.html.includes(PREVIEW_PAUSE_COMMAND_EVENT), "injects bridge into full HTML docs");
+  const implicitHead = buildCodePreviewSrcDoc({
+    content: "<!-- intro --><!doctype html><html><body><header>Title</header></body></html>",
+    language: "html",
+  });
+  assert.match(implicitHead.html, /^<!-- intro --><!doctype html><html>\s*<script>/);
+  assert.match(implicitHead.html, /<header>Title<\/header>/);
 
   const cssDoc = buildCodePreviewSrcDoc({
     content: "@keyframes floatUp { from { opacity: 0; } to { opacity: 1; } }",
@@ -152,18 +162,20 @@ function testSrcDocBuilder() {
   assert.equal(tsxDoc.kind, "module");
   assert.ok(tsxDoc.html.includes('<script type="importmap">'), "includes React 19 + Framer Motion importmap");
   assert.ok(tsxDoc.html.includes("sucrase"), "loads Sucrase TSX compiler");
+  assert.match(PREVIEW_IMPORT_MAP["react-dom/client"], /\?external=react$/);
   assert.ok(!tsxDoc.html.includes('const x = "</script>"'), "escapes closing script tag inside serialized TSX");
   assert.ok(tsxDoc.html.includes("\\u003c/script>"), "preserves escaped script tag safely");
 }
 
 function testCanvasCodeSandboxContract() {
   const src = readFileSync(join(root, "app/canvas-v1/components/CanvasCode.tsx"), "utf8");
-  const srcDocIframes = src.match(/<iframe[\s\S]*?\/>/g) ?? [];
-  assert.ok(srcDocIframes.length >= 2, "CanvasCode renders srcUrl and srcDoc iframes");
-  const srcDocTag = srcDocIframes.find((tag) => tag.includes("srcDoc="));
-  assert.ok(srcDocTag, "found srcDoc iframe");
-  assert.match(srcDocTag, /sandbox="allow-scripts"/, "srcDoc iframe strictly uses sandbox='allow-scripts'");
-  assert.doesNotMatch(srcDocTag, /allow-same-origin/, "srcDoc iframe must never allow-same-origin");
+  const iframes = src.match(/<iframe[\s\S]*?\/>/g) ?? [];
+  assert.ok(iframes.some((tag) => tag.includes("src={safeUrl}")), "found the live URL iframe");
+  assert.ok(iframes.some((tag) => tag.includes("srcDoc=")), "found the inline preview iframe");
+  for (const tag of iframes) {
+    assert.match(tag, /sandbox="allow-scripts"/, "preview sandbox permissions stay fixed across navigation");
+    assert.match(tag, /referrerPolicy="no-referrer"/, "preview requests omit the editor referrer");
+  }
 }
 
 function testAgentOpsRoundTrip() {
@@ -210,6 +222,12 @@ function testAgentOpsRoundTrip() {
   assert.equal(getCanvasCode(cleared.state, item.id)?.previewUrl, undefined);
   assert.equal(getCanvasCode(cleared.state, item.id)?.viewMode, "code");
 
+  const revived = applyCanvasAgentOperations(cleared.state, [
+    { type: "patch_code", itemId: item.id, previewUrl: "https://example.com/demo" },
+  ]);
+  const revivedCode = getCanvasCode(revived.state, item.id)!;
+  assert.equal(getCodePreviewState(revivedCode).mode, "preview");
+
   const badUrl = applyCanvasAgentOperations(added.state, [
     {
       type: "add_code_item",
@@ -219,6 +237,15 @@ function testAgentOpsRoundTrip() {
   ]);
   assert.equal(badUrl.applied.length, 0);
   assert.ok(badUrl.errors.some((e) => e.includes("previewUrl")));
+
+  const invalidJsonUrl = 12 as unknown as string;
+  const malformed = applyCanvasAgentOperations(added.state, [
+    { type: "add_code_item", previewUrl: invalidJsonUrl },
+    { type: "patch_code", itemId: item.id, previewUrl: invalidJsonUrl },
+  ]);
+  assert.equal(malformed.applied.length, 0);
+  assert.equal(malformed.errors.length, 2);
+  assert.ok(malformed.errors.every((error) => error.includes("previewUrl")));
 }
 
 function main() {

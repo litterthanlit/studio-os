@@ -13,8 +13,8 @@ export const PREVIEW_PAUSE_COMMAND_EVENT = "studio-preview:pause";
 
 export const PREVIEW_IMPORT_MAP: Record<string, string> = {
   react: "https://esm.sh/react@19.1.0",
-  "react-dom": "https://esm.sh/react-dom@19.1.0",
-  "react-dom/client": "https://esm.sh/react-dom@19.1.0/client",
+  "react-dom": "https://esm.sh/react-dom@19.1.0?external=react",
+  "react-dom/client": "https://esm.sh/react-dom@19.1.0/client?external=react",
   "react/jsx-runtime": "https://esm.sh/react@19.1.0/jsx-runtime",
   "react/jsx-dev-runtime": "https://esm.sh/react@19.1.0/jsx-dev-runtime",
   "framer-motion": "https://esm.sh/framer-motion@12.6.3?external=react,react-dom",
@@ -82,6 +82,7 @@ function buildPreviewBridgeScript(): string {
   return `<script>
 (function(){
   var PAUSE_STYLE_ID="__studio_preview_pause__";
+  var pausedAnimations=new Set();
   function makeMemStore(){
     var d={};
     return {
@@ -124,18 +125,24 @@ function buildPreviewBridgeScript(): string {
         st.textContent="*,*::before,*::after{animation-play-state:paused!important;transition-property:none!important;}";
         document.head.appendChild(st);
       }
-    }else if(existing){
-      existing.remove();
-    }
-    if(typeof document.getAnimations==="function"){
-      var anims=document.getAnimations();
-      for(var i=0;i<anims.length;i++){
-        try{ if(paused) anims[i].pause(); else anims[i].play(); }catch(_e){}
+      if(typeof document.getAnimations==="function"){
+        document.getAnimations().forEach(function(animation){
+          if(animation.playState!=="running") return;
+          animation.pause();
+          pausedAnimations.add(animation);
+        });
       }
+      return;
     }
+    if(existing) existing.remove();
+    pausedAnimations.forEach(function(animation){
+      if(animation.playState==="paused") animation.play();
+    });
+    pausedAnimations.clear();
   }
   window.addEventListener("message",function(ev){
-    var data=ev&&ev.data;
+    if(ev.source!==window.parent) return;
+    var data=ev.data;
     if(!data||typeof data!=="object") return;
     if(data.type===${JSON.stringify(PREVIEW_PAUSE_COMMAND_EVENT)}){
       applyPause(Boolean(data.paused));
@@ -146,19 +153,8 @@ function buildPreviewBridgeScript(): string {
 }
 
 function injectBridgeIntoHtmlDocument(rawHtml: string, bridge: string): string {
-  if (/<head[^>]*>/i.test(rawHtml)) {
-    return rawHtml.replace(/<head[^>]*>/i, (tag) => `${tag}\n${bridge}`);
-  }
-  if (/<\/head>/i.test(rawHtml)) {
-    return rawHtml.replace(/<\/head>/i, `${bridge}\n</head>`);
-  }
-  if (/<body[^>]*>/i.test(rawHtml)) {
-    return rawHtml.replace(/<body[^>]*>/i, (tag) => `${tag}\n${bridge}`);
-  }
-  if (/<html[^>]*>/i.test(rawHtml)) {
-    return rawHtml.replace(/<html[^>]*>/i, (tag) => `${tag}\n<head>${bridge}</head>`);
-  }
-  return `${bridge}\n${rawHtml}`;
+  const opening = /^(?:\s|<!--[\s\S]*?-->)*(?:<!doctype\b[^>]*>(?:\s|<!--[\s\S]*?-->)*)?(?:<html(?=[\s>])[^>]*>(?:\s|<!--[\s\S]*?-->)*)?(?:<head(?=[\s>])[^>]*>)?/i;
+  return rawHtml.replace(opening, (prefix) => `${prefix}\n${bridge}\n`);
 }
 
 function themeColors(theme: "light" | "dark") {
@@ -197,7 +193,7 @@ export function buildCodePreviewSrcDoc({
   const colors = themeColors(theme);
 
   if (lang === "html") {
-    const isFullDoc = /<!doctype\b|<html[\s>]/i.test(trimmed);
+    const isFullDoc = /^(?:\s|<!--[\s\S]*?-->)*(?:<!doctype\b|<html(?=[\s>]))/i.test(trimmed);
     if (isFullDoc) {
       return {
         kind: "html",
@@ -293,7 +289,7 @@ ${stageMarkup}
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width,initial-scale=1"/>
 <script type="importmap">${JSON.parse(importMapJson)}</script>
-<script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+<script async src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
 <style>
 *,*::before,*::after{box-sizing:border-box;}
 html,body{margin:0;padding:0;min-height:100%;background:${colors.bg};color:${colors.fg};font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;-webkit-font-smoothing:antialiased;}
@@ -304,33 +300,10 @@ ${bridge}
 <body>
 <div id="root"></div>
 <script type="module">
-import React from "react";
-import { createRoot } from "react-dom/client";
-import { transform } from "https://esm.sh/sucrase@3.35.0";
-
 const rawSource = ${serializedSource};
 const transforms = ${JSON.stringify(
       isTs ? (isJsx ? ["typescript", "jsx"] : ["typescript"]) : isJsx ? ["jsx"] : []
     )};
-
-class PreviewErrorBoundary extends React.Component {
-  constructor(props){
-    super(props);
-    this.state = { error: null };
-  }
-  static getDerivedStateFromError(error){
-    return { error };
-  }
-  componentDidCatch(error){
-    window.__studioPreviewError && window.__studioPreviewError(error && error.message ? error.message : String(error));
-  }
-  render(){
-    if(this.state.error){
-      return React.createElement("div",{style:{padding:16,fontFamily:"ui-monospace,monospace",fontSize:12,color:"#EF4444"}},String(this.state.error.message||this.state.error));
-    }
-    return this.props.children;
-  }
-}
 
 function pickComponent(mod){
   if(!mod || typeof mod !== "object") return null;
@@ -351,12 +324,13 @@ function pickComponent(mod){
   }
   return null;
 }
-
 (async () => {
   try {
-    const compiled = transforms.length > 0
-      ? transform(rawSource, { transforms, jsxRuntime: "automatic", production: true }).code
-      : rawSource;
+    let compiled = rawSource;
+    if(transforms.length > 0){
+      const { transform } = await import("https://esm.sh/sucrase@3.35.0");
+      compiled = transform(rawSource, { transforms, jsxRuntime: "automatic", production: true }).code;
+    }
     const blob = new Blob([compiled], { type: "text/javascript" });
     const blobUrl = URL.createObjectURL(blob);
     let mod;
@@ -367,9 +341,11 @@ function pickComponent(mod){
     }
     const Comp = pickComponent(mod);
     if(Comp){
-      const root = createRoot(document.getElementById("root"));
-      const el = typeof Comp === "function" ? React.createElement(Comp) : Comp;
-      root.render(React.createElement(PreviewErrorBoundary, null, el));
+      const [React, { createRoot }] = await Promise.all([import("react"), import("react-dom/client")]);
+      const root = createRoot(document.getElementById("root"), {
+        onUncaughtError: window.__studioPreviewError,
+      });
+      root.render(React.isValidElement(Comp) ? Comp : React.createElement(Comp));
     }
     window.__studioPreviewReady && window.__studioPreviewReady();
   } catch (err) {
@@ -380,17 +356,4 @@ function pickComponent(mod){
 </body>
 </html>`,
   };
-}
-
-/**
- * Only allow `allow-same-origin` on cross-origin live URLs (e.g. external sites or
- * another localhost port); never add `allow-same-origin` on same-origin URLs or `srcDoc`.
- */
-export function isCrossOriginPreviewUrl(url: string, currentOrigin?: string): boolean {
-  if (!currentOrigin) return true;
-  try {
-    return new URL(url).origin !== new URL(currentOrigin).origin;
-  } catch {
-    return false;
-  }
 }

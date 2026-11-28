@@ -13,6 +13,7 @@ export type HandlePosition =
   | "left";
 
 type ResizeCallbacks = {
+  getMinimumSize?: (itemId: string) => { width: number; height: number } | undefined;
   onResizeStart: (itemId: string) => void;
   onResize: (
     itemId: string,
@@ -49,7 +50,7 @@ const MIN_SIZE = 40;
  * - Adjusts x/y when dragging from top or left edges.
  */
 export function useResize(options: ResizeCallbacks): ResizeHandlers {
-  const { onResizeStart, onResize, onResizeEnd, zoom } = options;
+  const { getMinimumSize, onResizeStart, onResize, onResizeEnd, zoom } = options;
 
   const resizingRef = useRef<{
     itemId: string;
@@ -90,6 +91,9 @@ export function useResize(options: ResizeCallbacks): ResizeHandlers {
       };
 
       onResizeStart(itemId);
+      const minimum = getMinimumSize?.(itemId);
+      const minW = minimum?.width ?? MIN_SIZE;
+      const minH = minimum?.height ?? MIN_SIZE;
 
       const computeBounds = (
         screenX: number,
@@ -134,13 +138,13 @@ export function useResize(options: ResizeCallbacks): ResizeHandlers {
         }
 
         // Clamp to minimum size
-        if (newW < MIN_SIZE) {
-          if (affectsLeft) newX -= MIN_SIZE - newW;
-          newW = MIN_SIZE;
+        if (newW < minW) {
+          if (affectsLeft) newX -= minW - newW;
+          newW = minW;
         }
-        if (newH < MIN_SIZE) {
-          if (affectsTop) newY -= MIN_SIZE - newH;
-          newH = MIN_SIZE;
+        if (newH < minH) {
+          if (affectsTop) newY -= minH - newH;
+          newH = minH;
         }
 
         return { x: newX, y: newY, width: newW, height: newH };
@@ -172,7 +176,7 @@ export function useResize(options: ResizeCallbacks): ResizeHandlers {
       window.addEventListener("pointermove", handlePointerMove);
       window.addEventListener("pointerup", handlePointerUp);
     },
-    [onResizeStart, onResize, onResizeEnd, zoom]
+    [getMinimumSize, onResizeStart, onResize, onResizeEnd, zoom]
   );
 
   return { onHandlePointerDown: handlePointerDown };

@@ -55,7 +55,7 @@ function StarterCanvasPreview({ onOpen }: { onOpen: () => void }) {
     <button
       type="button"
       onClick={onOpen}
-      aria-label="Open the starter canvas: references on the left, a type and color system in the middle, and a generated site artboard on the right"
+      aria-label="Open the starter canvas: references, a taste profile and the site they produce"
       className="group mt-10 block w-full overflow-hidden rounded-[6px] border border-border text-left transition-colors hover:border-border-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-light/60"
       style={NEUTRAL_DOT_GRID_STYLE}
     >

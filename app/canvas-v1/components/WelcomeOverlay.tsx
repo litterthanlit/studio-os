@@ -61,23 +61,16 @@ type WelcomeOverlayProps = {
 
 export function WelcomeOverlay({ visible, onDismiss, projectId }: WelcomeOverlayProps) {
   const isStarter = projectId === STARTER_CANVAS_PROJECT_ID;
+  const dialogRef = React.useRef<HTMLDialogElement>(null);
   const primaryRef = React.useRef<HTMLButtonElement>(null);
 
-  React.useEffect(() => {
-    if (visible) primaryRef.current?.focus();
+  React.useLayoutEffect(() => {
+    const dialog = dialogRef.current;
+    if (!visible || !dialog) return;
+    dialog.showModal();
+    primaryRef.current?.focus({ preventScroll: true });
+    return () => dialog.close();
   }, [visible]);
-
-  // Handle Escape key
-  React.useEffect(() => {
-    if (!visible) return;
-    const handleKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        onDismiss();
-      }
-    };
-    window.addEventListener("keydown", handleKey);
-    return () => window.removeEventListener("keydown", handleKey);
-  }, [visible, onDismiss]);
 
   if (!visible) return null;
 
@@ -106,19 +99,24 @@ export function WelcomeOverlay({ visible, onDismiss, projectId }: WelcomeOverlay
   };
 
   return (
-    <div
-      className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/45 p-4"
+    <dialog
+      ref={dialogRef}
+      className="fixed inset-0 m-0 h-full max-h-none w-full max-w-none border-0 bg-transparent p-4 backdrop:bg-black/45 open:flex open:items-center open:justify-center"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="welcome-title"
       onClick={handleBackdropClick}
+      onCancel={(event) => {
+        event.preventDefault();
+        onDismiss();
+      }}
     >
       <div
-        className="w-full max-w-[480px] rounded-[6px] border border-[var(--border-control)] bg-[var(--card-bg)]"
+        className="flex max-h-full w-full max-w-[480px] flex-col overflow-hidden rounded-[6px] border border-[var(--border-control)] bg-[var(--card-bg)]"
         style={{ boxShadow: "var(--float-shadow)" }}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="welcome-title"
       >
         {/* Content */}
-        <div className="px-7 pt-7 pb-5">
+        <div className="min-h-0 overflow-y-auto overscroll-contain px-7 pt-7 pb-5">
           <p className="mb-1.5 font-mono text-[10px] uppercase tracking-[0.08em] text-[var(--text-muted)]">
             Studio OS
           </p>
@@ -151,7 +149,7 @@ export function WelcomeOverlay({ visible, onDismiss, projectId }: WelcomeOverlay
         </div>
 
         {/* CTAs */}
-        <div className="flex gap-2.5 border-t border-[var(--border-subtle)] px-7 py-4">
+        <div className="flex shrink-0 gap-2.5 border-t border-[var(--border-subtle)] px-4 py-4 sm:px-7">
           <button
             ref={primaryRef}
             type="button"
@@ -169,6 +167,6 @@ export function WelcomeOverlay({ visible, onDismiss, projectId }: WelcomeOverlay
           </button>
         </div>
       </div>
-    </div>
+    </dialog>
   );
 }

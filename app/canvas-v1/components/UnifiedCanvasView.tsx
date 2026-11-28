@@ -1261,7 +1261,7 @@ export function UnifiedCanvasView({
 
   React.useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "?") return;
+      if (e.key !== "?" || isModalDialogOpen(document)) return;
       const t = e.target as HTMLElement;
       if (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable) return;
       e.preventDefault();
@@ -1657,7 +1657,7 @@ export function UnifiedCanvasView({
       />
       </div>
 
-      {/* Floating top chrome: 3 quiet Paper × UI3 pills */}
+      {/* Floating project controls and canvas actions */}
       <MiniRail
         projectId={projectId}
         layersVisible={showLayers}

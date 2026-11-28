@@ -63,12 +63,11 @@ function LogoMark({ size = 16 }: { size?: number }) {
 }
 
 /**
- * Shared shell for the rail's dialogs (Connect agent, Export): a compact popover that hugs its
- * content, anchored under its trigger and right-aligned to it. mt-4 clears the 40px pill
- * around the 28px trigger with the same 10px gap the other floating chrome uses.
+ * Both rail dialogs align with their trigger on desktop and with the right rail on narrow
+ * screens so the dialog stays inside the viewport.
  */
 const RAIL_POPOVER_CLASS =
-  "absolute right-0 top-full z-50 mt-4 max-h-[calc(100dvh-74px)] w-[268px] overflow-y-auto overscroll-contain rounded-[6px] border border-[var(--inspector-border)] bg-[var(--inspector-bg)] text-[12px]";
+  "absolute right-0 top-full z-50 mt-[10px] max-h-[calc(100dvh-74px)] w-[268px] max-w-[calc(100dvw-1rem)] overflow-y-auto overscroll-contain rounded-[6px] border border-[var(--inspector-border)] bg-[var(--inspector-bg)] text-[12px] max-[374px]:max-h-[calc(100dvh-120px)] sm:mt-4";
 /**
  * The dialog itself takes focus on open (so Escape and Tab start inside it). That focus is
  * programmatic, so the container draws no ring; the controls inside keep theirs. Inline because
@@ -412,7 +411,7 @@ export function MiniRail({
   };
 
   return (
-    <header className="pointer-events-none absolute inset-x-2 top-3 z-30 flex items-center justify-between gap-1.5 sm:inset-x-3 sm:gap-2">
+    <header className="pointer-events-none absolute inset-x-2 top-3 z-30 flex items-center justify-between gap-1.5 max-[374px]:flex-col max-[374px]:items-stretch sm:inset-x-3 sm:gap-2">
       {/* Left Floating Pill: Mark + Project + Rail toggles + Insert */}
       <div className="pointer-events-none flex flex-1 items-center justify-start sm:min-w-0">
         <div
@@ -628,7 +627,7 @@ export function MiniRail({
           />
 
           {/* Connect agent: a secondary action, so it sits beside Export instead of top-center. */}
-          <div className="relative">
+          <div className="sm:relative">
             <button
               ref={agentButtonRef}
               type="button"
@@ -689,7 +688,7 @@ export function MiniRail({
             )}
           </div>
 
-          <div className="relative">
+          <div className="sm:relative">
             <button
               ref={exportButtonRef}
               type="button"

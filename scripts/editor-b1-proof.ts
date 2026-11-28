@@ -10,7 +10,7 @@
  *      nested Cmd+D at arbitrary depth, and zoom keyboard shortcuts aligned 1-to-1 with MiniRail.
  *   4. 767px mobile media query & 390px default mobile artboard width (preserving stored 375px artboards),
  *      multi-screen ExportTab screen selection & mobile default, cover/scrim/URL/inline-override TSX parity,
- *      and Starter Canvas v9 craft invariants.
+ *      and Starter Canvas layout and persistence invariants.
  *
  * Run: npm run proof:editor-b1
  */
@@ -92,7 +92,7 @@ async function main() {
     createInitialReducerState,
     responsiveSyncArtboardIds,
   } = await import("../lib/canvas/canvas-reducer");
-  const { createEmptyCanvas } = await import("../lib/canvas/unified-canvas-state");
+  const { createEmptyCanvas, loadSavedUnifiedCanvas, saveUnifiedCanvas } = await import("../lib/canvas/unified-canvas-state");
   const { CanvasContext } = await import("../lib/canvas/canvas-context");
   const { CanvasAssetUploadContext } = await import("../lib/canvas/use-canvas-asset-upload");
   const { findDesignNodeById } = await import("../lib/canvas/design-node");
@@ -101,12 +101,12 @@ async function main() {
   const { designNodeToHTML } = await import("../lib/canvas/design-node-to-html");
   const { designNodeToTSX } = await import("../lib/canvas/design-node-to-tsx");
   const {
-    STARTER_CANVAS_LAYOUT_VERSION,
     STARTER_CANVAS_PROJECT_ID,
     createStarterCanvasProject,
     hydrateStarterCanvas,
+    persistStarterCanvas,
   } = await import("../lib/canvas/starter-canvas");
-  const { upsertProjectState } = await import("../lib/project-store");
+  const { deleteProject, getProjectById, saveProject, upsertProjectState } = await import("../lib/project-store");
   const { resolveCritiqueViewport } = await import("../lib/agent/agent-critique");
 
   const {
@@ -1272,7 +1272,6 @@ async function main() {
 
   // ── Starter Canvas v12 & Globals CSS Craft ────────────────────────────────
   {
-    assert.equal(STARTER_CANVAS_LAYOUT_VERSION, 12, "STARTER_CANVAS_LAYOUT_VERSION bumped to 12 so saved starters drop the preselected section");
     const { canvasState } = createStarterCanvasProject();
     assert.deepEqual(
       canvasState.selection,
@@ -1362,26 +1361,29 @@ async function main() {
     }
     assert.deepEqual(translucent, [], "no starter node uses a translucent rgba( fill (it would turn grey on the dark canvas)");
 
-    // Hydrate: a save at the current version is the user's canvas, even after moving 01 / Cover;
-    // a v10 save is upgraded once.
     const versionKey = "studio-os:starter-canvas-layout-version";
-    const priorVersion = window.localStorage.getItem(versionKey);
-    window.localStorage.setItem(versionKey, String(STARTER_CANVAS_LAYOUT_VERSION));
+    assert.ok(hydrateStarterCanvas(STARTER_CANVAS_PROJECT_ID, createEmptyCanvas()).items.length > 0, "a missing starter receives the current layout");
+    assert.equal(persistStarterCanvas(), STARTER_CANVAS_PROJECT_ID);
+    assert.ok(loadSavedUnifiedCanvas(STARTER_CANVAS_PROJECT_ID)?.items.some((i) => i.id === heroFrame.id), "opening a new starter persists the example");
+    const starter = getProjectById(STARTER_CANVAS_PROJECT_ID)!;
+    saveProject({ ...starter, name: "My starter" });
+    window.localStorage.setItem(versionKey, "10");
     const movedCover = {
       ...canvasState,
       items: canvasState.items.map((i) => (i.id === "starter-frame-hero" ? { ...i, x: i.x + 400, y: i.y + 200 } : i)),
     };
-    assert.equal(hydrateStarterCanvas(STARTER_CANVAS_PROJECT_ID, movedCover), movedCover, "current-version starter with 01 / Cover moved is kept, not rebuilt");
-    const deletedCover = { ...canvasState, items: canvasState.items.filter((i) => i.id !== "starter-frame-hero") };
-    assert.equal(hydrateStarterCanvas(STARTER_CANVAS_PROJECT_ID, deletedCover), deletedCover, "current-version starter with 01 / Cover deleted is kept, not rebuilt");
-    window.localStorage.setItem(versionKey, "10");
-    const upgraded = hydrateStarterCanvas(STARTER_CANVAS_PROJECT_ID, movedCover);
-    assert.notEqual(upgraded, movedCover, "v10 starter save is rebuilt on load");
-    assert.equal(upgraded.items.find((i) => i.id === "starter-frame-hero")?.x, heroFrame.x, "rebuilt v10 starter has the current 01 / Cover position");
-    assert.equal(window.localStorage.getItem(versionKey), String(STARTER_CANVAS_LAYOUT_VERSION), "rebuild records the current layout version");
-    assert.equal(hydrateStarterCanvas(STARTER_CANVAS_PROJECT_ID, upgraded), upgraded, "rebuilt starter is kept on the next load");
-    if (priorVersion === null) window.localStorage.removeItem(versionKey);
-    else window.localStorage.setItem(versionKey, priorVersion);
+    saveUnifiedCanvas(STARTER_CANVAS_PROJECT_ID, movedCover);
+    assert.equal(hydrateStarterCanvas(STARTER_CANVAS_PROJECT_ID, movedCover), movedCover, "an older saved starter keeps its edits");
+    persistStarterCanvas();
+    assert.equal(loadSavedUnifiedCanvas(STARTER_CANVAS_PROJECT_ID)?.items.find((i) => i.id === heroFrame.id)?.x, heroFrame.x + 400, "reopening from Home or Welcome leaves the user's layout intact");
+    assert.equal(getProjectById(STARTER_CANVAS_PROJECT_ID)?.name, "My starter");
+    const emptyStarter = { ...canvasState, items: [] };
+    saveUnifiedCanvas(STARTER_CANVAS_PROJECT_ID, emptyStarter);
+    assert.equal(hydrateStarterCanvas(STARTER_CANVAS_PROJECT_ID, emptyStarter), emptyStarter, "deleting every item leaves a saved starter blank");
+    persistStarterCanvas();
+    assert.equal(loadSavedUnifiedCanvas(STARTER_CANVAS_PROJECT_ID)?.items.length, 0, "reopening a saved blank starter leaves it blank");
+    deleteProject(STARTER_CANVAS_PROJECT_ID);
+    window.localStorage.removeItem(versionKey);
 
     const mobileProof = canvasState.items.find((i): i is FrameItem => i.id === "starter-frame-mobile-proof")!;
     assert.equal(mobileProof.width, 390, "Starter Mobile Proof frame is 390px wide");
@@ -1393,7 +1395,7 @@ async function main() {
     const v6Src = readFileSync(join(repoRoot, "app/canvas-v1/components/ComposeDocumentViewV6.tsx"), "utf8");
     assert.ok(!v6Src.includes("selectionColorStyles"), "per-node inline <style> selection injection removed from ComposeDocumentViewV6");
     assert.ok(!v6Src.includes("#FF69B4") && !v6Src.includes("255, 105, 180"), "hot-pink distance guides replaced with #4B57DB accent");
-    checks.push("4c. Starter Canvas v11 (01 / Cover #FFFFFF paper card, no overlaps with 24px label bands, >= 80px gutters, connected arrows, opaque fills, version-only hydrate, unclipped 02 / Type System, 390px Mobile Proof, viewport framing) and globals.css verified");
+    checks.push("4c. Starter Canvas (01 / Cover #FFFFFF paper card, no overlaps with 24px label bands, >= 80px gutters, connected arrows, opaque fills, saved edits preserved, unclipped 02 / Type System, 390px Mobile Proof, viewport framing) and globals.css verified");
   }
 
   // ═══════════════════════════════════════════════════════════════════════════

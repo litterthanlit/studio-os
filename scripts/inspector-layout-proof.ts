@@ -503,6 +503,21 @@ async function main() {
     assert.equal(parts.reduce((a, b) => a + b, 0), 100, `${template}: the ratio adds to 100`);
   }
   assert.ok(!/[A-Za-z]{2,}/.test(String(nodeOf("desk", "grid").style.gridTemplate).replace(/fr|repeat/g, "")), "no display text reached the template");
+  const largeTrack = `1${"0".repeat(308)}fr`;
+  for (const [template, leading] of [
+    ["[content-start] 1fr [content-end full-start] 2fr", "2 cols"],
+    ["repeat(2, minmax(0, 1fr) 2fr)", "4 cols"],
+    ["repeat(2, 1fr) repeat(3, 2fr)", "Cols"],
+    ["none", "Cols"],
+    [`${largeTrack} ${largeTrack} 1fr`, "3 cols"],
+    [`1${"0".repeat(309)}fr 1fr`, "2 cols"],
+  ] as const) {
+    await fire(input("Grid columns"), "onFocus");
+    await type(input("Grid columns"), template);
+    await fire(input("Grid columns"), "onBlur");
+    assert.equal(columnsLeading(), leading, `${template}: column summary reflects the actual tracks`);
+    assert.equal(columnsValue(), template, `${template}: preserve CSS when it cannot be summarized as a ratio`);
+  }
   results.push("(e) templates: the popover shows ten thumbnails, one writes gridTemplate with history first, Escape closes it and focus returns; Columns reads as count + ratio, focus edits the raw template, N writes repeat(N, 1fr), a ratio writes fr tracks, Enter/Escape keep the editable form, ratios add to 100 with equal tracks equal");
 
   // ── (f) instance-forbidden fields ──────────────────────────────────────────

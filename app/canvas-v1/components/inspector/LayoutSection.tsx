@@ -271,15 +271,26 @@ function AlignmentGrid({
 
 // ── Draft text field (grid tracks) ──────────────────────────────────────────
 
-const FR_TRACK = /^(\d*\.?\d+)fr$/;
-const RATIO_TEXT = /^\d*\.?\d+(\s*\/\s*\d*\.?\d+)+$/;
+const FR_TRACK = /^(\d+(?:\.\d+)?|\.\d+)fr$/;
+const RATIO_TEXT = /^(?:\d+(?:\.\d+)?|\.\d+)(?:\s*\/\s*(?:\d+(?:\.\d+)?|\.\d+))+$/;
 
-/** Splits a track list on top-level spaces, keeping `minmax(…)` / `repeat(…)` whole. */
+/** Splits a track list on top-level spaces and ignores optional grid line names. */
 function splitTracks(template: string): string[] {
   const tracks: string[] = [];
   let depth = 0;
+  let inLineNames = false;
   let current = "";
   for (const ch of template.trim()) {
+    if (inLineNames) {
+      if (ch === "]") inLineNames = false;
+      continue;
+    }
+    if (ch === "[" && depth === 0) {
+      if (current) tracks.push(current);
+      current = "";
+      inLineNames = true;
+      continue;
+    }
     if (ch === "(") depth += 1;
     if (ch === ")") depth = Math.max(0, depth - 1);
     if (/\s/.test(ch) && depth === 0) {
@@ -300,8 +311,9 @@ function splitTracks(template: string): string[] {
  * rounding error leans furthest that way first). When no group fits the remaining difference the
  * tracks stay equal and the sum can be off by that much.
  */
-function percentages(weights: number[]): number[] {
+function percentages(weights: number[]): number[] | null {
   const total = weights.reduce((a, b) => a + b, 0);
+  if (!Number.isFinite(total) || total <= 0) return null;
   const groups = new Map<number, { raw: number; value: number; size: number }>();
   for (const w of weights) {
     const g = groups.get(w);
@@ -331,21 +343,28 @@ function percentages(weights: number[]): number[] {
 function describeColumns(template: string | undefined): { count: number | null; display: string } {
   const value = template?.trim() ?? "";
   if (!value) return { count: null, display: "" };
-  const repeat = /^repeat\(\s*(\d+)\s*,\s*(.+)\)$/.exec(value);
-  if (repeat) {
-    return { count: Number(repeat[1]), display: repeat[2].trim() === "1fr" ? "Equal" : value };
-  }
-  if (/repeat\(/.test(value)) return { count: null, display: value };
   const tracks = splitTracks(value);
+  const repeat = tracks.length === 1 ? /^repeat\(\s*(\d+)\s*,\s*(.+)\)$/.exec(tracks[0]) : null;
+  if (repeat) {
+    const count = Number(repeat[1]) * splitTracks(repeat[2]).length;
+    return {
+      count: Number.isSafeInteger(count) && count > 0 ? count : null,
+      display: !value.includes("[") && repeat[2].trim() === "1fr" ? "Equal" : value,
+    };
+  }
+  if (/repeat\(|^(none|subgrid|masonry|inherit|initial|unset|revert(?:-layer)?)(?:\s|$)/.test(value)) {
+    return { count: null, display: value };
+  }
   const frs = tracks.map((t) => FR_TRACK.exec(t));
-  if (frs.every(Boolean)) {
+  if (tracks.length > 0 && !value.includes("[") && frs.every(Boolean)) {
     const weights = frs.map((m) => Number(m![1]));
-    if (weights.every((w) => w > 0)) {
+    if (weights.every((w) => Number.isFinite(w) && w > 0)) {
       const equal = weights.every((w) => w === weights[0]);
-      return { count: tracks.length, display: equal ? "Equal" : percentages(weights).join(" / ") };
+      const ratio = equal ? "Equal" : percentages(weights)?.join(" / ");
+      if (ratio) return { count: tracks.length, display: ratio };
     }
   }
-  return { count: tracks.length, display: value };
+  return { count: tracks.length || null, display: value };
 }
 
 /** Field text back to a track list: "40 / 60" becomes "40fr 60fr"; the rest goes through fieldToTracks. */
@@ -354,7 +373,7 @@ function columnsFieldToTracks(text: string): string | undefined {
   if (RATIO_TEXT.test(value)) {
     return value
       .split("/")
-      .map((part) => `${Number(part.trim())}fr`)
+      .map((part) => `${part.trim()}fr`)
       .join(" ");
   }
   return fieldToTracks(value, "columns");

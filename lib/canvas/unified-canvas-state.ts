@@ -955,13 +955,9 @@ export function saveUnifiedCanvas(
   }
 }
 
-/**
- * Load unified canvas state from localStorage.
- * Falls back to migrateToV3() if no V3 data exists or it's malformed.
- */
-export function loadUnifiedCanvas(projectId: string): UnifiedCanvasState {
-  runAutoToHugMigration();
-  if (typeof window === "undefined") return createEmptyCanvas();
+/** Read a saved canvas, including an intentionally empty one. */
+export function loadSavedUnifiedCanvas(projectId: string): UnifiedCanvasState | null {
+  if (typeof window === "undefined") return null;
 
   try {
     const raw = window.localStorage.getItem(`${CANVAS_V3_PREFIX}${projectId}`);
@@ -995,8 +991,20 @@ export function loadUnifiedCanvas(projectId: string): UnifiedCanvasState {
       }
     }
   } catch {
-    // Malformed data — fall through to migration
+    // Malformed data — let the caller fall back to migration or a fresh canvas.
   }
+  return null;
+}
+
+/**
+ * Load unified canvas state from localStorage.
+ * Falls back to migrateToV3() if no V3 data exists or it's malformed.
+ */
+export function loadUnifiedCanvas(projectId: string): UnifiedCanvasState {
+  runAutoToHugMigration();
+  if (typeof window === "undefined") return createEmptyCanvas();
+  const saved = loadSavedUnifiedCanvas(projectId);
+  if (saved) return saved;
 
   // No valid V3 state — run migration from legacy data
   try {

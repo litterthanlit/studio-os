@@ -2,6 +2,7 @@ import type { DesignSystemTokens } from "@/lib/canvas/generate-system";
 import type { ImageAnalysis } from "@/lib/canvas/analyze-images";
 import type { TasteProfile } from "@/types/taste-profile";
 import {
+  getProjectById,
   saveProject,
   upsertProjectState,
   type StoredProject,
@@ -10,6 +11,8 @@ import type { DesignNode, DesignNodeStyle } from "./design-node";
 import {
   createMoodboardReferenceItem,
   createEmptyCanvas,
+  loadSavedUnifiedCanvas,
+  saveUnifiedCanvas,
   type ArtboardItem,
   type ArrowItem,
   type CanvasItem,
@@ -20,9 +23,6 @@ import {
 import type { SiteType } from "./templates";
 
 export const STARTER_CANVAS_PROJECT_ID = "starter-canvas";
-export const STARTER_CANVAS_LAYOUT_VERSION = 12;
-
-const STARTER_LAYOUT_LS_KEY = "studio-os:starter-canvas-layout-version";
 
 const C = {
   accent: "#2563FF",
@@ -1361,27 +1361,27 @@ export function createStarterCanvasProject(): {
 }
 
 export function persistStarterCanvas(): string {
+  const existing = getProjectById(STARTER_CANVAS_PROJECT_ID);
+  const saved = loadSavedUnifiedCanvas(STARTER_CANVAS_PROJECT_ID);
+  if (existing && saved) return STARTER_CANVAS_PROJECT_ID;
+
   const { project, canvasState } = createStarterCanvasProject();
-
-  saveProject(project);
-
-  if (typeof window !== "undefined") {
-    window.localStorage.setItem(
-      `studio-os:canvas-v3:${project.id}`,
-      JSON.stringify(canvasState)
-    );
-    window.localStorage.setItem(STARTER_LAYOUT_LS_KEY, String(STARTER_CANVAS_LAYOUT_VERSION));
+  if (!saved) {
+    saveUnifiedCanvas(project.id, canvasState, { touchSyncMeta: false });
   }
 
-  upsertProjectState(project.id, {
-    canvas: {
-      tasteProfile: starterTasteProfile,
-      designTokens: starterDesignTokens,
-      analysis: starterAnalysis,
-      siteType: STARTER_SITE_TYPE,
-      fidelityMode: "balanced",
-    },
-  });
+  if (!existing) {
+    saveProject(project);
+    upsertProjectState(project.id, {
+      canvas: {
+        tasteProfile: starterTasteProfile,
+        designTokens: starterDesignTokens,
+        analysis: starterAnalysis,
+        siteType: STARTER_SITE_TYPE,
+        fidelityMode: "balanced",
+      },
+    });
+  }
 
   return project.id;
 }
@@ -1391,20 +1391,6 @@ export function hydrateStarterCanvas(
   state: UnifiedCanvasState
 ): UnifiedCanvasState {
   if (projectId !== STARTER_CANVAS_PROJECT_ID || typeof window === "undefined") return state;
-
-  const storedVersion = parseInt(
-    window.localStorage.getItem(STARTER_LAYOUT_LS_KEY) ?? "0",
-    10
-  );
-  // Rebuild only for a save from an older layout version (a one-time
-  // upgrade) or when nothing was saved. A starter saved at the current version
-  // is the user's own canvas: never rebuild it because they moved or deleted
-  // an item.
-  if (storedVersion >= STARTER_CANVAS_LAYOUT_VERSION && state.items.length > 0) {
-    return state;
-  }
-
-  const { canvasState } = createStarterCanvasProject();
-  window.localStorage.setItem(STARTER_LAYOUT_LS_KEY, String(STARTER_CANVAS_LAYOUT_VERSION));
-  return canvasState;
+  if (state.items.length > 0 || loadSavedUnifiedCanvas(projectId)) return state;
+  return createStarterCanvasProject().canvasState;
 }

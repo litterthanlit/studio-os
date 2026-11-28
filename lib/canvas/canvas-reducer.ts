@@ -2281,11 +2281,18 @@ export function canvasReducer(
           : [...state.selection.selectedItemIds, action.itemId]
         : [action.itemId];
 
+      const singleItem =
+        ids.length === 1 ? state.items.find((item) => item.id === ids[0]) : undefined;
+      const singleDesignItemId =
+        singleItem && (singleItem.kind === "frame" || singleItem.kind === "text")
+          ? singleItem.id
+          : null;
+
       return {
         ...state,
         selection: {
           selectedItemIds: ids,
-          activeItemId: null,
+          activeItemId: singleDesignItemId,
           selectedNodeId: null,
           selectedNodeIds: [],
         },

@@ -142,8 +142,23 @@ function DesignNodeIcon({ node, active }: { node: DesignNode; active?: boolean }
 }
 
 function formatDesignNodeLabel(node: DesignNode): string {
-  const label = node.name || node.content?.text || node.type;
+  const rawName = (node.name ?? "").trim();
+  const isDefaultTextName =
+    node.type === "text" && (!rawName || /^text(\s+\d+)?$/i.test(rawName));
+  const contentText = (node.content?.text ?? node.content?.label ?? "").trim();
+  const label = (isDefaultTextName && contentText) || rawName || contentText || node.type;
   return label.length > 28 ? `${label.slice(0, 28)}…` : label;
+}
+
+function formatCanvasDesignItemLabel(item: FrameItem | TextItem): string {
+  const rawName = (item.name ?? "").trim();
+  if (item.kind === "text") {
+    const contentText = (item.content?.text ?? "").trim();
+    const isDefaultTextName = !rawName || /^text(\s+\d+)?$/i.test(rawName);
+    const label = (isDefaultTextName && contentText) || rawName || contentText || "Text";
+    return label.length > 28 ? `${label.slice(0, 28)}…` : label;
+  }
+  return rawName || "Frame";
 }
 
 // ─── Drop Indicator ─────────────────────────────────────────────────────────
@@ -1359,7 +1374,7 @@ export function LayersPanelV3({
                           canvasRowSelected && "font-medium text-[var(--accent-text)]"
                         )}
                       >
-                        {item.name || (item.kind === "frame" ? "Frame" : "Text")}
+                        {formatCanvasDesignItemLabel(item)}
                       </span>
                     </button>
                     {/* Children tree for FrameItems */}

@@ -52,6 +52,7 @@ import {
   IconPadRight,
   IconPadTop,
   IconPaddingSides,
+  IconPlus,
   IconSpaceBetween,
   IconTemplates,
   IconWrap,
@@ -450,6 +451,18 @@ export function LayoutSection({
     applyDerived((own) => ({ gap: formatGap({ ...parseGap(own.gap), ...next }) }), "Changed gap", true);
   }
 
+  const hasPaddingValue = Boolean(
+    padding && (padding.top || padding.right || padding.bottom || padding.left)
+  );
+  const [paddingOpenState, setPaddingOpenState] = React.useState<{ key: string; open: boolean }>({
+    key: "",
+    open: false,
+  });
+  const paddingOpen =
+    showLayout ||
+    hasPaddingValue ||
+    (paddingOpenState.key === selectionKey && paddingOpenState.open);
+
   const linkButton = showPadding ? (
     <InspectorIconButton
       label={linked ? "Edit each padding side" : "Same padding on all sides"}
@@ -460,6 +473,26 @@ export function LayoutSection({
       <IconPaddingSides />
     </InspectorIconButton>
   ) : null;
+
+  if (!showLayout && showPadding && !paddingOpen) {
+    return (
+      <div data-layout-section>
+        <InspectorDrawerSection
+          title="Padding"
+          empty
+          actions={
+            <InspectorIconButton
+              label="Add padding"
+              disabled={isForbiddenField("padding")}
+              onClick={() => setPaddingOpenState({ key: selectionKey, open: true })}
+            >
+              <IconPlus />
+            </InspectorIconButton>
+          }
+        />
+      </div>
+    );
+  }
 
   // Canvas keys (Tab, Escape, Delete, Enter, Space) pressed on a control here never reach the
   // canvas: the canvas handler ignores every key from inside the inspector root except undo/redo

@@ -518,8 +518,24 @@ async function main() {
 
   // Rotation on an instance child: master rotate 10. A scale edit copies the resolved rotate into
   // the override; that is not a rotate override.
-  const scaleX = first(section("Transform"), (el) => el.tagName === "INPUT" && inputType(el) === "number");
-  assert.ok(scaleX, "Transform has a scale input");
+  assert.equal(section("Transform").getAttribute("data-section-empty"), "true", "Transform starts collapsed when scale/origin are defaults");
+  assert.equal(
+    first(section("Transform"), (el) => el.tagName === "INPUT" && inputType(el) === "number"),
+    null,
+    "Transform has no scale input visible at rest",
+  );
+  const addTransformBtn = first(
+    section("Transform"),
+    (el) => el.tagName === "BUTTON" && (el.getAttribute("aria-label") === "Add transform" || reactProps(el)["aria-label"] === "Add transform"),
+  );
+  assert.ok(addTransformBtn, "Transform has an Add transform button at rest");
+  assert.equal(reactProps(addTransformBtn)["aria-expanded"], false, "Add transform button starts collapsed");
+  await fire(addTransformBtn, "onClick");
+  const scaleX = first(
+    section("Transform"),
+    (el) => el.tagName === "INPUT" && (el.getAttribute("aria-label") === "Scale X" || reactProps(el)["aria-label"] === "Scale X"),
+  );
+  assert.ok(scaleX, "Transform reveals Scale X input after clicking Add transform");
   await fire(scaleX, "onChange", "2");
   assert.deepEqual(instOverrides()?.transform, { rotate: 10, scale: { x: 2, y: 2 } }, "instance child: scale edit stores the full transform");
   assert.ok(resetIn("Rotation") === null, "instance child: a scale edit shows no rotate-override marker");

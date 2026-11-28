@@ -32,6 +32,8 @@ function isDarkHex(hex: string): boolean {
 export const CanvasNote = React.memo(function CanvasNote({ item, isDragging, onPointerDown }: CanvasNoteProps) {
   const dispatch = useCanvasDispatch();
   const isSelected = useCanvasSelector((s) => s.selection.selectedItemIds.includes(item.id));
+  const zoom = useCanvasSelector((s) => (isSelected ? s.viewport.zoom : 1));
+  const invZoom = 1 / Math.max(zoom, 0.25);
   const paperColor = item.color || DEFAULT_NOTE_PAPER;
   const darkSurface = isDarkHex(paperColor);
 
@@ -44,11 +46,12 @@ export const CanvasNote = React.memo(function CanvasNote({ item, isDragging, onP
       zIndex: item.zIndex,
       backgroundColor: paperColor,
       color: darkSurface ? "#F4F4F5" : "#1F1D1A",
+      outline: isSelected ? `${invZoom}px solid #4B57DB` : undefined,
       boxShadow: isDragging
         ? "var(--float-shadow)"
         : "var(--artboard-shadow, 0 1px 2px rgba(0,0,0,0.06), 0 8px 20px rgba(0,0,0,0.08))",
     }),
-    [item.x, item.y, item.width, item.height, item.zIndex, paperColor, darkSurface, isDragging]
+    [item.x, item.y, item.width, item.height, item.zIndex, paperColor, darkSurface, isSelected, invZoom, isDragging]
   );
 
   return (
@@ -57,7 +60,7 @@ export const CanvasNote = React.memo(function CanvasNote({ item, isDragging, onP
       className={cn(
         "absolute cursor-pointer overflow-hidden rounded-[4px] border p-3 text-[12.5px] leading-[1.55] transition-[border-color,box-shadow] duration-150",
         isSelected
-          ? "border-[#4B57DB] outline outline-1 outline-[#4B57DB]"
+          ? "border-[#4B57DB]"
           : darkSurface
             ? "border-white/15 hover:outline hover:outline-1 hover:outline-[#4B57DB]/45"
             : "border-black/10 hover:outline hover:outline-1 hover:outline-[#4B57DB]/45"

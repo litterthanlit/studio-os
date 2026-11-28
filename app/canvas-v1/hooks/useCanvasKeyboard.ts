@@ -995,8 +995,8 @@ export function useCanvasKeyboard({
             return;
           }
 
-          // Case B: canvas-level selection (no active item, or root node selected)
-          if (selectedItemIds.length > 0 && (!activeItemId || selectedNodeId === rootTree?.id)) {
+          // Case B: canvas-level selection (no active item, no inner node, or root node selected)
+          if (selectedItemIds.length > 0 && (!activeItemId || !selectedNodeId || selectedNodeId === rootTree?.id)) {
             const unlockedItems = state.items.filter(
               (item) => selectedItemIds.includes(item.id) && !item.locked
             );

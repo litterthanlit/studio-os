@@ -1282,16 +1282,17 @@ export function UnifiedCanvasView({
           canvasTextPlace.handlePointerDown(e);
           handlePointerDown(e);
         }}
+        onPointerMoveCapture={(e) => {
+          if (!altHeldRef.current) return;
+          const nextHoveredId =
+            (e.target as HTMLElement)
+              .closest("[data-canvas-item-id]")
+              ?.getAttribute("data-canvas-item-id") ?? null;
+          setHoveredItemId((prev) => (prev === nextHoveredId ? prev : nextHoveredId));
+        }}
         onPointerMove={(e) => {
           canvasFrameDraw.handlePointerMove(e);
           canvasTextPlace.handlePointerMove(e);
-          if (altHeldRef.current) {
-            const nextHoveredId =
-              (e.target as HTMLElement)
-                .closest("[data-canvas-item-id]")
-                ?.getAttribute("data-canvas-item-id") ?? null;
-            setHoveredItemId((prev) => (prev === nextHoveredId ? prev : nextHoveredId));
-          }
         }}
         onPointerLeave={() => {
           if (altHeldRef.current) {

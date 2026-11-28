@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * EditorTransportBar — quiet floating bottom dock for canvas tools, undo/redo, and Direction (K).
+ * EditorTransportBar — quiet floating bottom dock for canvas tools and Direction (K).
  */
 
 import * as React from "react";
@@ -11,9 +11,7 @@ import {
   IconCursorArrow,
   IconHandPalm,
   IconPrompt,
-  IconRedoArrow,
   IconTextSerif,
-  IconUndoArrow,
   type EditorIconProps,
 } from "./EditorIcons";
 
@@ -35,10 +33,6 @@ const CANVAS_TOOLS: CanvasToolDef[] = [
 type EditorTransportBarProps = {
   activeTool: string;
   onToolChange: (tool: string) => void;
-  canUndo: boolean;
-  canRedo: boolean;
-  onUndo: () => void;
-  onRedo: () => void;
   promptOpen: boolean;
   onTogglePrompt: () => void;
 };
@@ -46,10 +40,6 @@ type EditorTransportBarProps = {
 export function EditorTransportBar({
   activeTool,
   onToolChange,
-  canUndo,
-  canRedo,
-  onUndo,
-  onRedo,
   promptOpen,
   onTogglePrompt,
 }: EditorTransportBarProps) {
@@ -84,42 +74,6 @@ export function EditorTransportBar({
             </button>
           );
         })}
-      </div>
-
-      <div className="mx-1 h-4 w-px shrink-0 bg-[var(--border-subtle)]" aria-hidden="true" />
-
-      {/* Undo / Redo */}
-      <div className="flex flex-row items-center gap-0.5">
-        <button
-          type="button"
-          onClick={onUndo}
-          disabled={!canUndo}
-          title="Undo (⌘Z)"
-          aria-label="Undo (⌘Z)"
-          className={cn(
-            "flex size-8 items-center justify-center rounded-[4px] transition-colors duration-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50",
-            canUndo
-              ? "cursor-pointer text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
-              : "cursor-not-allowed text-[var(--text-muted)] opacity-40"
-          )}
-        >
-          <IconUndoArrow size={15} strokeWidth={1.1} />
-        </button>
-        <button
-          type="button"
-          onClick={onRedo}
-          disabled={!canRedo}
-          title="Redo (⌘⇧Z)"
-          aria-label="Redo (⌘⇧Z)"
-          className={cn(
-            "flex size-8 items-center justify-center rounded-[4px] transition-colors duration-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50",
-            canRedo
-              ? "cursor-pointer text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
-              : "cursor-not-allowed text-[var(--text-muted)] opacity-40"
-          )}
-        >
-          <IconRedoArrow size={15} strokeWidth={1.1} />
-        </button>
       </div>
 
       <div className="mx-1 h-4 w-px shrink-0 bg-[var(--border-subtle)]" aria-hidden="true" />

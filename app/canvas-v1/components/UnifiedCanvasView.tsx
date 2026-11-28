@@ -205,7 +205,7 @@ export function UnifiedCanvasView({
   initialFocusItemId,
   initialFocusNodeId,
 }: UnifiedCanvasViewProps) {
-  const { state, dispatch, canUndo, canRedo, agentPresence } = useCanvas();
+  const { state, dispatch, agentPresence } = useCanvas();
   const imageUploader = useCanvasAssetUpload(projectId);
   // Existing data-URL images move to file storage in the background once signed in.
   useDataUrlAssetMigration({ items: state.items, uploader: imageUploader, dispatch });
@@ -307,14 +307,6 @@ export function UnifiedCanvasView({
     setExportMenu(null);
     setAgentMenuOpen(true);
   }, []);
-
-  const handleUndo = React.useCallback(() => {
-    dispatch({ type: "UNDO" });
-  }, [dispatch]);
-
-  const handleRedo = React.useCallback(() => {
-    dispatch({ type: "REDO" });
-  }, [dispatch]);
 
   // Discrete zoom flag — enables CSS transition during step/zoom-to-fit/zoom-to-selection actions
   const [isDiscreteZoom, setIsDiscreteZoom] = React.useState(false);
@@ -1762,10 +1754,6 @@ export function UnifiedCanvasView({
       <EditorTransportBar
         activeTool={activeTool}
         onToolChange={handleToolChange}
-        canUndo={canUndo}
-        canRedo={canRedo}
-        onUndo={handleUndo}
-        onRedo={handleRedo}
         promptOpen={promptDrawerOpen}
         onTogglePrompt={togglePromptDrawer}
       />

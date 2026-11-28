@@ -1057,7 +1057,7 @@ export function InspectorPanelV3({
     <aside
       ref={containerRef}
       {...STUDIO_INSPECTOR_ROOT_PROPS}
-      className="editor-inspector absolute top-[58px] right-3 bottom-3 z-20 flex w-[256px] flex-col overflow-hidden rounded-[6px] border border-[var(--inspector-border)] bg-[var(--inspector-bg)]"
+      className="editor-inspector absolute top-[58px] right-3 z-20 flex max-h-[calc(100%-70px)] w-[256px] flex-col overflow-hidden rounded-[6px] border border-[var(--inspector-border)] bg-[var(--inspector-bg)]"
       style={{ boxShadow: "var(--island-shadow)" }}
     >
       {selectionSummary && (
@@ -1081,10 +1081,10 @@ export function InspectorPanelV3({
         </div>
       )}
 
-      {/* ── Single content area — flex-1 min-h-0 ── */}
+      {/* Content area: hugs its content; scrolls once the panel hits its max height. */}
       <div
         ref={inspectorScrollRef}
-        className="min-h-0 flex-1 overflow-y-auto"
+        className="min-h-0 flex-initial overflow-y-auto overscroll-contain"
       >
         {/* AI Preview bar */}
         <AnimatePresence>

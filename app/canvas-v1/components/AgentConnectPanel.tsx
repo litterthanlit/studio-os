@@ -106,10 +106,10 @@ const AGENT_CLIENTS: ClientMeta[] = [
 ];
 
 const primaryBtnCls =
-  "flex h-7 w-full cursor-pointer items-center justify-center rounded-[4px] bg-[var(--button-primary-bg)] px-2.5 text-[11px] font-medium text-[var(--button-primary-text)] hover:bg-[var(--accent-hover)] disabled:pointer-events-none disabled:opacity-50";
+  "flex h-7 w-full cursor-pointer items-center justify-center rounded-[4px] bg-[var(--button-primary-bg)] px-2.5 text-[11px] font-medium text-[var(--button-primary-text)] hover:bg-[var(--accent-hover)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)] disabled:pointer-events-none disabled:opacity-50";
 
 const inlineLinkBtnCls =
-  "cursor-pointer rounded-[2px] text-[10.5px] text-[var(--text-muted)] hover:text-[var(--text-primary)] disabled:pointer-events-none disabled:opacity-50";
+  "cursor-pointer rounded-[2px] text-[10.5px] text-[var(--text-muted)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)] disabled:pointer-events-none disabled:opacity-50";
 
 function isAgentClientTab(value: string | null): value is AgentClientTab {
   return AGENT_CLIENTS.some((client) => client.id === value);
@@ -251,12 +251,15 @@ function CopyRow({
   return (
     <div>
       <div className="mb-1 flex items-center justify-between gap-2">
-        <span className="truncate font-mono text-[10px] text-[var(--text-muted)]">
+        <span
+          title={label}
+          className="min-w-0 truncate font-mono text-[10px] text-[var(--text-muted)]"
+        >
           {label}
         </span>
         <button
           type="button"
-          className="h-5 shrink-0 cursor-pointer rounded-[2px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] px-1.5 text-[10px] font-medium text-[var(--text-secondary)] hover:bg-[var(--inspector-surface-hover)] hover:text-[var(--text-primary)] disabled:pointer-events-none disabled:opacity-40"
+          className="h-5 shrink-0 cursor-pointer rounded-[2px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] px-1.5 text-[10px] font-medium text-[var(--text-secondary)] hover:bg-[var(--inspector-surface-hover)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)] disabled:pointer-events-none disabled:opacity-40"
           onClick={onCopy}
           disabled={!value}
         >
@@ -518,7 +521,10 @@ export function AgentConnectPanel({
             className="size-1.5 shrink-0 rounded-full bg-[var(--accent)]"
             aria-hidden="true"
           />
-          <span className="truncate text-[11px] font-medium text-[var(--text-primary)]">
+          <span
+            title={statusText}
+            className="min-w-0 truncate text-[11px] font-medium text-[var(--text-primary)]"
+          >
             {statusText}
           </span>
         </div>
@@ -544,7 +550,7 @@ export function AgentConnectPanel({
               onClick={() => selectClient(client.id)}
               onKeyDown={(e) => handleRadioKeyDown(e, index)}
               className={cn(
-                "flex h-[26px] w-full cursor-pointer items-center justify-between rounded-[3px] px-2 text-[11px]",
+                "flex h-[26px] w-full cursor-pointer items-center justify-between rounded-[3px] px-2 text-[11px] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]",
                 active
                   ? "bg-[var(--seg-active-bg)] font-medium text-[var(--text-primary)] shadow-xs"
                   : "text-[var(--text-secondary)] hover:bg-[var(--inspector-surface-hover)] hover:text-[var(--text-primary)]",
@@ -595,7 +601,7 @@ export function AgentConnectPanel({
           <>
             <a
               href={loginHref}
-              className="flex h-7 w-full items-center justify-center rounded-[4px] bg-[var(--button-primary-bg)] px-2.5 text-[11px] font-medium text-[var(--button-primary-text)] hover:bg-[var(--accent-hover)]"
+              className="flex h-7 w-full items-center justify-center rounded-[4px] bg-[var(--button-primary-bg)] px-2.5 text-[11px] font-medium text-[var(--button-primary-text)] hover:bg-[var(--accent-hover)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
             >
               {activeClient.signInLabel}
             </a>
@@ -700,7 +706,7 @@ export function AgentConnectPanel({
             aria-expanded={manualOpen}
             aria-controls="agent-manual-config"
             onClick={() => setManualOpen((v) => !v)}
-            className="inline-flex cursor-pointer items-center gap-1 rounded-[2px] text-[10.5px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+            className="inline-flex cursor-pointer items-center gap-1 rounded-[2px] text-[10.5px] text-[var(--text-muted)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
           >
             <ChevronRight
               size={11}
@@ -712,7 +718,7 @@ export function AgentConnectPanel({
           </button>
           <a
             href="/settings"
-            className="rounded-[2px] text-[10.5px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+            className="rounded-[2px] text-[10.5px] text-[var(--text-muted)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
           >
             Settings
           </a>

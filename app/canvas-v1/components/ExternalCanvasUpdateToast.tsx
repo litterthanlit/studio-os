@@ -1,5 +1,7 @@
 "use client";
 
+import { X } from "lucide-react";
+
 type ExternalCanvasUpdateToastProps = {
   visible: boolean;
   message?: string;
@@ -21,47 +23,18 @@ export function ExternalCanvasUpdateToast({
     <div
       role="status"
       aria-live="polite"
-      style={{
-        position: "fixed",
-        bottom: 48,
-        left: "50%",
-        transform: "translateX(-50%)",
-        zIndex: 9999,
-      }}
+      className="pointer-events-none fixed bottom-[68px] left-1/2 z-[9999] -translate-x-1/2"
     >
       {visible ? (
         <div
           data-external-canvas-toast="true"
-          style={{
-            backgroundColor: "#1A1A1A",
-            color: "#FFFFFF",
-            fontSize: 12,
-            lineHeight: 1.4,
-            borderRadius: 4,
-            padding: "8px 12px",
-            display: "flex",
-            alignItems: "center",
-            gap: 12,
-            width: "max-content",
-            maxWidth: "min(560px, calc(100vw - 32px))",
-            boxShadow: "0 4px 16px rgba(0,0,0,0.18)",
-          }}
+          className="pointer-events-auto flex w-max max-w-[min(560px,calc(100vw-32px))] items-center gap-2.5 rounded-[6px] border border-[var(--border-control)] bg-[var(--card-bg)] px-3 py-1.5 text-[11.5px] leading-[1.4] text-[var(--text-primary)] shadow-[var(--island-shadow,var(--float-shadow))]"
         >
-          <span style={{ minWidth: 0 }}>{message}</span>
+          <span className="min-w-0 font-medium">{message}</span>
           <button
             type="button"
             onClick={onReload}
-            style={{
-              backgroundColor: "#4B57DB",
-              color: "#FFFFFF",
-              border: "none",
-              borderRadius: 4,
-              padding: "4px 10px",
-              fontSize: 12,
-              cursor: "pointer",
-              flexShrink: 0,
-              whiteSpace: "nowrap",
-            }}
+            className="shrink-0 cursor-pointer whitespace-nowrap rounded-[4px] bg-[#4B57DB] px-2.5 py-1 text-[11.5px] font-medium text-white transition-colors hover:bg-[#3D49C7] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#4B57DB]"
           >
             {actionLabel}
           </button>
@@ -69,18 +42,9 @@ export function ExternalCanvasUpdateToast({
             type="button"
             onClick={onDismiss}
             aria-label="Dismiss"
-            style={{
-              background: "transparent",
-              border: "none",
-              color: "#A0A0A0",
-              fontSize: 16,
-              lineHeight: 1,
-              cursor: "pointer",
-              padding: 0,
-              flexShrink: 0,
-            }}
+            className="flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-[3px] text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#4B57DB]"
           >
-            ×
+            <X size={13} strokeWidth={1.5} />
           </button>
         </div>
       ) : null}

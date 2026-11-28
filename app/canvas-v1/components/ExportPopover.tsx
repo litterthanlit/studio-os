@@ -482,11 +482,24 @@ export function ExportPopover({ projectId, open }: ExportPopoverProps) {
         />
       )}
 
+      <div className="flex items-center justify-between gap-2 px-0.5">
+        <span className="min-w-0 truncate text-[11px] font-medium text-[var(--text-secondary)]">
+          {effectiveScope === "selection" && selectedSubNode
+            ? selectedSubNode.name
+            : (sourceArtboard?.name || "Frame")}
+        </span>
+        {effectiveScope === "screen" && sourceArtboard ? (
+          <span className="shrink-0 font-mono text-[10px] tabular-nums text-[var(--text-muted)]">
+            {Math.round(sourceArtboard.width)} × {Math.round(sourceArtboard.height)}
+          </span>
+        ) : null}
+      </div>
+
       <div className="grid grid-cols-2 gap-1.5">
         <button
           type="button"
           onClick={() => void handleCopyTsx()}
-          className="flex h-7 w-full cursor-pointer items-center justify-center rounded-[4px] bg-[var(--button-primary-bg)] px-2 text-[11px] font-medium text-[var(--button-primary-text)] hover:bg-[var(--accent-hover)]"
+          className="flex h-7 w-full cursor-pointer items-center justify-center rounded-[4px] bg-[var(--button-primary-bg)] px-2 text-[11px] font-medium text-[var(--button-primary-text)] hover:bg-[var(--accent-hover)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
         >
           {copiedKey === tsxCopyKey ? "Copied TSX" : "Copy TSX"}
         </button>
@@ -494,7 +507,7 @@ export function ExportPopover({ projectId, open }: ExportPopoverProps) {
         <button
           type="button"
           onClick={() => void handleCopyHtml()}
-          className="flex h-7 w-full cursor-pointer items-center justify-center rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] px-2 text-[11px] font-medium text-[var(--text-primary)] hover:bg-[var(--inspector-surface-hover)]"
+          className="flex h-7 w-full cursor-pointer items-center justify-center rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] px-2 text-[11px] font-medium text-[var(--text-primary)] hover:bg-[var(--inspector-surface-hover)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
         >
           {copiedKey === htmlCopyKey ? "Copied HTML" : "Copy HTML"}
         </button>
@@ -504,7 +517,7 @@ export function ExportPopover({ projectId, open }: ExportPopoverProps) {
         type="button"
         onClick={() => void handleDownloadZip()}
         disabled={zipLoading || publishLoading}
-        className="flex h-7 w-full cursor-pointer items-center justify-center rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] px-2.5 text-[11px] font-medium text-[var(--text-primary)] hover:bg-[var(--inspector-surface-hover)] disabled:pointer-events-none disabled:opacity-50"
+        className="flex h-7 w-full cursor-pointer items-center justify-center rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] px-2.5 text-[11px] font-medium text-[var(--text-primary)] hover:bg-[var(--inspector-surface-hover)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)] disabled:pointer-events-none disabled:opacity-50"
       >
         {zipLoading ? "Building ZIP…" : "Download ZIP"}
       </button>
@@ -533,7 +546,7 @@ export function ExportPopover({ projectId, open }: ExportPopoverProps) {
             zipLoading ||
             !preflight.ready
           }
-          className="flex h-7 w-full cursor-pointer items-center justify-center rounded-[4px] border border-[var(--inspector-control-border)] bg-transparent px-2.5 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--inspector-control-bg)] hover:text-[var(--text-primary)] disabled:pointer-events-none disabled:opacity-50"
+          className="flex h-7 w-full cursor-pointer items-center justify-center rounded-[4px] border border-[var(--inspector-control-border)] bg-transparent px-2.5 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--inspector-control-bg)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)] disabled:pointer-events-none disabled:opacity-50"
         >
           {publishLoading
             ? "Publishing…"
@@ -556,7 +569,7 @@ export function ExportPopover({ projectId, open }: ExportPopoverProps) {
                   ? `/auth/login?next=${encodeURIComponent(window.location.pathname + window.location.search)}`
                   : "/auth/login"
               }
-              className="rounded-[2px] text-[var(--accent-text)] underline underline-offset-2"
+              className="rounded-[2px] text-[var(--accent-text)] underline underline-offset-2 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
             >
               Sign in
             </Link>{" "}
@@ -592,7 +605,7 @@ export function ExportPopover({ projectId, open }: ExportPopoverProps) {
                     <button
                       type="button"
                       onClick={() => void handleCopyPublishUrl(publicId, url)}
-                      className="h-5 cursor-pointer rounded-[2px] border border-[var(--inspector-control-border)] bg-[var(--inspector-bg)] px-1.5 text-[10px] font-medium text-[var(--text-primary)] hover:bg-[var(--inspector-surface-hover)]"
+                      className="h-5 cursor-pointer rounded-[2px] border border-[var(--inspector-control-border)] bg-[var(--inspector-bg)] px-1.5 text-[10px] font-medium text-[var(--text-primary)] hover:bg-[var(--inspector-surface-hover)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
                     >
                       {copiedKey === `pub:${publicId}` ? "Copied" : "Copy"}
                     </button>
@@ -601,7 +614,7 @@ export function ExportPopover({ projectId, open }: ExportPopoverProps) {
                       onClick={() =>
                         window.open(url, "_blank", "noopener,noreferrer")
                       }
-                      className="h-5 cursor-pointer rounded-[2px] px-1 text-[10px] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                      className="h-5 cursor-pointer rounded-[2px] px-1 text-[10px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
                     >
                       Open
                     </button>
@@ -609,7 +622,7 @@ export function ExportPopover({ projectId, open }: ExportPopoverProps) {
                       type="button"
                       onClick={() => void handleUnpublish(publicId)}
                       disabled={isUnpublishing || publishLoading}
-                      className="h-5 cursor-pointer rounded-[2px] px-1 text-[10px] text-[var(--text-muted)] hover:text-[var(--destructive)] disabled:pointer-events-none disabled:opacity-50"
+                      className="h-5 cursor-pointer rounded-[2px] px-1 text-[10px] text-[var(--text-muted)] hover:text-[var(--destructive)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)] disabled:pointer-events-none disabled:opacity-50"
                     >
                       {isUnpublishing ? "…" : "Unpublish"}
                     </button>
@@ -636,7 +649,7 @@ export function ExportPopover({ projectId, open }: ExportPopoverProps) {
                   }
                   setOlderCursor(nextExportCursor);
                 }}
-                className="flex h-6 w-full cursor-pointer items-center justify-center rounded-[4px] border border-[var(--inspector-control-border)] bg-transparent px-2 text-[10.5px] font-medium text-[var(--text-secondary)] hover:bg-[var(--inspector-control-bg)] hover:text-[var(--text-primary)]"
+                className="flex h-6 w-full cursor-pointer items-center justify-center rounded-[4px] border border-[var(--inspector-control-border)] bg-transparent px-2 text-[10.5px] font-medium text-[var(--text-secondary)] hover:bg-[var(--inspector-control-bg)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
               >
                 Show older links
               </button>

@@ -6,6 +6,11 @@ This repo has no external project-memory service. Continuity for the next coding
 
 ## Last updated
 
+2026-11-28 — Production UX/UI polish & simplification landed directly on `main` (`c243c57`, `bb26ed4`, `f54e003`, `351508f`, `ac6b8f2`):
+- **Figma-grade Canvas Frame & Selection Chrome (`CanvasFrame.tsx`, `DesignNodeResizeHandles.tsx`, `ComposeDocumentViewV6.tsx`, `UnifiedCanvasView.tsx`, `canvas-reducer.ts`, `canvas-selection-tokens.ts`):** Auto-incrementing `Frame N` names with `#FFFFFF` background and `0` padding; single counter-scaled non-uppercase label above top-left (`hideRootSelectionChrome` removes double root `Frame` label/outline); zoom-compensated 1px hairline border; 7px square corner handles + invisible 8px edge hit strips; removed `+`/`TEMPLATES` popover from blank canvas frames and empty root artboards; unscaled layout-space measurement + `transitionend` re-measure across discrete zoom transitions; suppressed post-`pointerup` surface deselect right after frame/text draw.
+- **Simplified Direction Drawer (`PromptComposerV2.tsx`, `UnifiedCanvasView.tsx`, `TasteCard.tsx`, `globals.css`):** Eliminated double nested focus ring via `[data-focus-within-input]:focus-visible { outline: none; }`; collapsed stacked top headers into one prompt-first bar (`minHeight: 44px`, `maxHeight: 152px`) with quiet `×` close, single footer toolbar (`refs`, `Fidelity`, `Taste`/`Options`, `Run ⌘↵`), contextual preset chips only on existing artboards with empty prompt, and non-duplicated Fidelity in `TasteCard`.
+- **Home, Projects, Sidebar & `⌘K` Cleanup (`home-client.tsx`, `projects-client.tsx`, `sidebar.tsx`, `command-palette.tsx`):** Removed raw `convexProjectId` strings, duplicate `Quick Actions` grid, fake `All | Draft | Active | Completed` pills and `Discovery` badges, fake `⌘K` filter badge, and dead Sidebar user `<div>` (now `<Link href="/settings">`); refined cover/initial project tiles; rewired `⌘K` to `useStudioProjects()` -> `/canvas?project=...` using semantic light/dark design tokens.
+
 2026-11-28 — PR #92 review fixes. Export keeps pending publish requests when the popover closes, returns keyboard focus to the opener, and shows non-blocking preflight warnings. Manual config shows the setup command when clipboard access fails.
 
 2026-11-27 (`feat/simplify-agent-panel` — Tab-Free Design Inspector + Top-Bar `Connect agent` & `Export` Popovers):
@@ -62,7 +67,7 @@ This repo has no external project-memory service. Continuity for the next coding
 
 ## Resume point
 
-PR #92 contains the follow-up fixes for the Connect agent and Export popovers. Review and merge the updated PR before verifying the deployed editor.
+Production UX/UI polish & simplification (`c243c57`, `bb26ed4`, `f54e003`, `351508f`, `ac6b8f2`) is committed on `main` and verified (`npm run verify` green, `90/92` offline proofs pass under `chrome-headless-shell` with `proof:render-lockdown` passing under `Chrome.app` and `proof:html-import` stalling at step 11 under `chrome-headless-shell`, plus live Playwright light/dark visual verification across Canvas Frame, Direction drawer, Home, Projects, and `⌘K`). Note: commits are local on `main` awaiting explicit push/deploy if desired.
 
 **Current program:** `docs/superpowers/plans/2026-09-23-master-plan-design-brain-atlas.md`, built on the evidence in `docs/superpowers/plans/2026-09-22-architecture-review-design-brain.md`.
 - **Pre-dogfooding stabilization (`feat/stabilization-sprint-a-b`, Sprints A + B + review fix-up) is ready for live prod/preview gates and merge.**

@@ -450,7 +450,7 @@ export default defineSchema({
     updatedAt: timestamp,
   })
     .index("by_public_id", ["publicId"])
-    .index("by_owner", ["ownerId", "createdAt"])
+    .index("by_owner", ["ownerId"])
     .index("by_owner_active_meta_created_id", ["ownerId", "isActive", "hasMeta", "createdAt", "publicId"])
     .index("by_active", ["isActive"]),
 

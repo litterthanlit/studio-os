@@ -6,6 +6,7 @@ import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import {
   ANTIGRAVITY_CONFIG_PATH,
+  ANTIGRAVITY_MCP_CLI_MIN_VERSION,
   ANTIGRAVITY_OAUTH_HINT,
   CLAUDE_CODE_OAUTH_HINT,
   CODEX_CONFIG_PATH,
@@ -16,6 +17,7 @@ import {
   CURSOR_PLUGIN_SOURCE_PATH,
   GEMINI_CLI_CONFIG_PATH,
   STUDIO_OS_API_TOKEN_ENV,
+  buildAntigravityCliAddCommand,
   buildAntigravityMcpConfig,
   buildAntigravityOAuthAddCommand,
   buildAntigravityOAuthMcpConfig,
@@ -28,6 +30,7 @@ import {
   buildCursorMcpAddCommand,
   buildCursorMcpConfig,
   buildCursorOAuthAddCommand,
+  buildCursorOAuthDeepLink,
   buildCursorOAuthMcpConfig,
   buildGeminiCliAddCommand,
   buildGeminiCliMcpConfig,
@@ -118,8 +121,11 @@ export function AgentConnectionsSection() {
   const snippetToken = plaintext;
 
   const claudeOAuthCommand = buildClaudeCodeOAuthAddCommand(mcpUrl);
+  const antigravityCliCommand = buildAntigravityCliAddCommand(mcpUrl);
   const antigravityOAuthCommand = buildAntigravityOAuthAddCommand(mcpUrl);
   const antigravityOAuthSnippet = formatJsonSnippet(buildAntigravityOAuthMcpConfig(mcpUrl));
+  // The native link can be followed before hydration. Wait for this deployment's origin.
+  const cursorDeepLink = origin ? buildCursorOAuthDeepLink(mcpUrl) : null;
   const cursorOAuthCommand = buildCursorOAuthAddCommand(mcpUrl);
   const cursorOAuthSnippet = formatJsonSnippet(buildCursorOAuthMcpConfig(mcpUrl));
 
@@ -394,26 +400,25 @@ export function AgentConnectionsSection() {
         <div>
           <FieldLabel>Browser sign-in (no token)</FieldLabel>
           <FieldHint>
-            Run from any folder — no Studio OS checkout required. Preserves your existing MCP servers.
+            Install directly in Cursor, or run a setup command for your client from any folder.
           </FieldHint>
         </div>
+        <div>
+          <FieldLabel>Cursor — one-click install</FieldLabel>
+          <FieldHint>
+            Opens Cursor with Studio OS pre-filled, then click Connect in Tools &amp; MCP to sign in.
+          </FieldHint>
+          {cursorDeepLink && (
+            <a
+              href={cursorDeepLink}
+              className="mt-2 inline-flex rounded-[4px] bg-button-primary-bg px-3 py-2 text-[12px] font-medium text-button-primary-text transition-colors hover:bg-accent-hover"
+            >
+              Open in Cursor
+            </a>
+          )}
+        </div>
         <CopyBlock
-          label="Claude Code — one-command setup"
-          hint={CLAUDE_CODE_OAUTH_HINT}
-          value={claudeOAuthCommand}
-        />
-        <CopyBlock
-          label="Antigravity — one-command setup"
-          hint={`Merges studio-os into ${ANTIGRAVITY_CONFIG_PATH}. ${ANTIGRAVITY_OAUTH_HINT}`}
-          value={antigravityOAuthCommand}
-        />
-        <CopyBlock
-          label={`Antigravity — ${ANTIGRAVITY_CONFIG_PATH}`}
-          hint="Or merge into Manage MCP Servers → View raw config."
-          value={antigravityOAuthSnippet}
-        />
-        <CopyBlock
-          label="Cursor — one-command setup"
+          label="Cursor — terminal fallback"
           hint={`Merges studio-os into ${CURSOR_MCP_CONFIG_PATH}. ${CURSOR_OAUTH_HINT}`}
           value={cursorOAuthCommand}
         />
@@ -421,6 +426,26 @@ export function AgentConnectionsSection() {
           label={`Cursor — ${CURSOR_MCP_CONFIG_PATH}`}
           hint={`Zero-token OAuth entry for ${CURSOR_MCP_CONFIG_PATH}. Studio OS contributors can also link ${CURSOR_PLUGIN_SOURCE_PATH} to ${CURSOR_PLUGIN_LOCAL_PATH} with ${STUDIO_OS_API_TOKEN_ENV}.`}
           value={cursorOAuthSnippet}
+        />
+        <CopyBlock
+          label="Claude Code — one-command setup"
+          hint={CLAUDE_CODE_OAUTH_HINT}
+          value={claudeOAuthCommand}
+        />
+        <CopyBlock
+          label="Antigravity — one-command setup (agy CLI)"
+          hint={`Requires agy ${ANTIGRAVITY_MCP_CLI_MIN_VERSION} or later. ${ANTIGRAVITY_OAUTH_HINT}`}
+          value={antigravityCliCommand}
+        />
+        <CopyBlock
+          label="Antigravity — config-file setup"
+          hint={`Use Node.js for older CLI versions or to update an existing Studio OS entry in ${ANTIGRAVITY_CONFIG_PATH}.`}
+          value={antigravityOAuthCommand}
+        />
+        <CopyBlock
+          label={`Antigravity — ${ANTIGRAVITY_CONFIG_PATH}`}
+          hint="Or merge into Manage MCP Servers → View raw config."
+          value={antigravityOAuthSnippet}
         />
       </div>
 

@@ -6,6 +6,11 @@ This repo has no external project-memory service. Continuity for the next coding
 
 ## Last updated
 
+2026-11-28 — PR #96 review fixes. The Antigravity command selects HTTP explicitly and supports Windows Command Prompt for Studio OS URLs. Both setup surfaces show the minimum CLI version and point to config-file setup for older installs and updates. Config mergers remove stale stdio fields when switching to a remote endpoint. Settings waits for the current site origin before enabling the Cursor install link and places the terminal fallback alongside it.
+
+2026-11-28 (`feat/agent-connect-deeplink-and-cli` — 1-Click Cursor Deep Link & Clean Antigravity CLI Setup):
+- **Cursor 1-click install & Antigravity CLI (`lib/agent/mcp-config-snippets.ts`, `app/canvas-v1/components/AgentConnectPanel.tsx`, `app/(dashboard)/settings/AgentConnectionsSection.tsx`, `scripts/mcp-surgical-connect-proof.ts`):** Both canvas Connect agent and Settings offer **Open in Cursor**, a terminal merger, and a `~/.cursor/mcp.json` snippet. Antigravity offers `agy mcp add --type http studio-os "https://studio-os.io/api/mcp"`, a config-file setup command, and a `~/.gemini/config/mcp_config.json` snippet.
+
 2026-11-28 — Tier 1 production polish landed on `polish/tier-1-inspector-home-settings` (`fe849e9`, `8e4672b`, `81b6d8d`, stacked on PR #93):
 - **Quiet Inspector & `EmptySelection` (`DesignNodeInspector.tsx`, `InspectorPanelV3.tsx`, `inspector-rows-proof.ts`, `inspector-layers-proof.ts`):** Collapsed `Transform` to a quiet `Transform +` row by default (removing the 3-line help prose) and updated inspector proofs; removed hardcoded `DEFAULT_OVERVIEW_SWATCHES` padding, duplicate empty-state taste copy, `+ Add code`, and empty-canvas `Fit view` from `EmptySelection`.
 - **Calm `/home` Wireframe Previews & Greeting (`home-client.tsx`):** Dropped the generic `"Designer"` fallback from the Home greeting for unnamed users, switched preview dot-grids to neutral monochrome, and added SSR-safe architectural mini-wireframe canvas previews + screen/frame metadata to project cards.
@@ -77,7 +82,7 @@ This repo has no external project-memory service. Continuity for the next coding
 
 ## Resume point
 
-Tier 1 polish (`fe849e9`, `8e4672b`, `81b6d8d`) is verified on `polish/tier-1-inspector-home-settings` stacked on PR #93 (`polish/production-ux-simplification`, `06524ea`) — `npm run verify` is green, all 9 affected `proof:*` scripts pass, and live Playwright light/dark checks pass with 0 console errors. Ready to merge PR #93 and the Tier 1 PR, then move to real end-to-end dogfooding.
+PRs #93, #94, and #95 are merged on `main`. PR #96 adds the Cursor install link and the native Antigravity HTTP setup command, with config-file setup for older CLI versions and existing installs. After merge, run end-to-end `litt.md` dogfooding and submit `extensions/antigravity` to the Antigravity Partner Marketplace to enable `antigravity://plugin/studio-os` install links.
 
 **Current program:** `docs/superpowers/plans/2026-09-23-master-plan-design-brain-atlas.md`, built on the evidence in `docs/superpowers/plans/2026-09-22-architecture-review-design-brain.md`.
 - **Pre-dogfooding stabilization (`feat/stabilization-sprint-a-b`, Sprints A + B + review fix-up) is ready for live prod/preview gates and merge.**

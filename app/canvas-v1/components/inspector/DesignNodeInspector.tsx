@@ -1078,7 +1078,10 @@ export function DesignNodeInspector({
   const imageUploader = useCanvasImageUploader();
   const imageFileInputRef = React.useRef<HTMLInputElement>(null);
   const coverFileInputRef = React.useRef<HTMLInputElement>(null);
-  const [textExtrasOpen, setTextExtrasOpen] = React.useState(false);
+  const [textContentOpen, setTextContentOpen] = React.useState<{ key: string; open: boolean }>({
+    key: "",
+    open: false,
+  });
   const [imageUploadError, setImageUploadError] = React.useState<string | null>(null);
   const [coverUploadError, setCoverUploadError] = React.useState<string | null>(null);
 
@@ -2130,6 +2133,9 @@ export function DesignNodeInspector({
             const inheritedLabel = inheritedWeight != null
               ? FONT_WEIGHTS.find((w) => w.value === inheritedWeight)?.label ?? String(inheritedWeight)
               : null;
+            const emptyWeightLabel = weightMixed || explicitWeight != null
+              ? "Inherit"
+              : inheritedLabel ?? "Regular";
             return (
               <InspectorGlyphSelect
                 leading="Wt"
@@ -2161,7 +2167,7 @@ export function DesignNodeInspector({
                   </option>
                 )}
                 <option value="" disabled={weightInheritsByReset && !hasOverride("fontWeight")}>
-                  {inheritedLabel ? `Inherit (${inheritedLabel})` : "Inherit"}
+                  {emptyWeightLabel}
                 </option>
                 {options.map((w) => (
                   <option key={w.value} value={String(w.value)}>
@@ -2533,69 +2539,79 @@ export function DesignNodeInspector({
   const textContentSection =
     !isMultiSelect && primaryNode.type === "text"
       ? (() => {
-          const textExtrasSet = Boolean(primaryNode.content?.kicker || primaryNode.content?.subtext);
-          const showTextExtras = textExtrasOpen || textExtrasSet;
+          const hasAnyTextContentMeta = Boolean(
+            primaryNode.content?.href ||
+              primaryNode.content?.kicker ||
+              primaryNode.content?.subtext
+          );
+          const showTextContentFields =
+            hasAnyTextContentMeta ||
+            (textContentOpen.key === selectionKey && textContentOpen.open);
           return (
             <InspectorSectionCluster ariaLabel="Content">
               <InspectorDrawerSection
                 title="Content"
+                empty={!showTextContentFields}
                 actions={
                   <InspectorIconButton
                     label={
-                      textExtrasSet
-                        ? "Kicker and subtext stay open while set"
-                        : showTextExtras
-                          ? "Hide kicker and subtext"
-                          : "Kicker and subtext"
+                      hasAnyTextContentMeta
+                        ? "Content fields stay open while set"
+                        : showTextContentFields
+                          ? "Hide link, kicker and subtext"
+                          : "Add link, kicker or subtext"
                     }
-                    pressed={showTextExtras}
-                    disabled={textExtrasSet}
-                    disabledReason="Kicker and subtext stay open while set"
-                    onClick={() => setTextExtrasOpen((open) => !open)}
+                    pressed={showTextContentFields}
+                    disabled={hasAnyTextContentMeta}
+                    disabledReason="Content fields stay open while set"
+                    onClick={() =>
+                      setTextContentOpen({
+                        key: selectionKey,
+                        open: !showTextContentFields,
+                      })
+                    }
                   >
                     <IconPlus />
                   </InspectorIconButton>
                 }
               >
-                <div className="px-4 space-y-2 pb-3">
-                  <InspectorFieldRow label="Link">
-                    <InspectorTextInput
-                      aria-label="Text link"
-                      value={primaryNode.content?.href ?? ""}
-                      placeholder="https://… or /path"
-                      onChange={(e) =>
-                        updateContent({ href: e.target.value }, "Edited text link", true)
-                      }
-                      onBlur={() => history.flush()}
-                    />
-                  </InspectorFieldRow>
-                  {showTextExtras && (
-                    <>
-                      <InspectorFieldRow label="Kicker">
-                        <InspectorTextInput
-                          aria-label="Text kicker"
-                          value={primaryNode.content?.kicker ?? ""}
-                          placeholder="Eyebrow label"
-                          onChange={(e) =>
-                            updateContent({ kicker: e.target.value }, "Edited kicker", true)
-                          }
-                          onBlur={() => history.flush()}
-                        />
-                      </InspectorFieldRow>
-                      <InspectorFieldRow label="Subtext">
-                        <InspectorTextInput
-                          aria-label="Text subtext"
-                          value={primaryNode.content?.subtext ?? ""}
-                          placeholder="Supporting caption"
-                          onChange={(e) =>
-                            updateContent({ subtext: e.target.value }, "Edited subtext", true)
-                          }
-                          onBlur={() => history.flush()}
-                        />
-                      </InspectorFieldRow>
-                    </>
-                  )}
-                </div>
+                {showTextContentFields ? (
+                  <div className="px-4 space-y-2 pb-3">
+                    <InspectorFieldRow label="Link">
+                      <InspectorTextInput
+                        aria-label="Text link"
+                        value={primaryNode.content?.href ?? ""}
+                        placeholder="https://… or /path"
+                        onChange={(e) =>
+                          updateContent({ href: e.target.value }, "Edited text link", true)
+                        }
+                        onBlur={() => history.flush()}
+                      />
+                    </InspectorFieldRow>
+                    <InspectorFieldRow label="Kicker">
+                      <InspectorTextInput
+                        aria-label="Text kicker"
+                        value={primaryNode.content?.kicker ?? ""}
+                        placeholder="Eyebrow label"
+                        onChange={(e) =>
+                          updateContent({ kicker: e.target.value }, "Edited kicker", true)
+                        }
+                        onBlur={() => history.flush()}
+                      />
+                    </InspectorFieldRow>
+                    <InspectorFieldRow label="Subtext">
+                      <InspectorTextInput
+                        aria-label="Text subtext"
+                        value={primaryNode.content?.subtext ?? ""}
+                        placeholder="Supporting caption"
+                        onChange={(e) =>
+                          updateContent({ subtext: e.target.value }, "Edited subtext", true)
+                        }
+                        onBlur={() => history.flush()}
+                      />
+                    </InspectorFieldRow>
+                  </div>
+                ) : null}
               </InspectorDrawerSection>
             </InspectorSectionCluster>
           );

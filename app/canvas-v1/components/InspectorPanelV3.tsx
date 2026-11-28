@@ -5,6 +5,7 @@
  */
 
 import * as React from "react";
+import { useRailResize } from "../hooks/useRailResize";
 import { AnimatePresence } from "framer-motion";
 import { Code, StickyNote } from "lucide-react";
 import {
@@ -695,6 +696,13 @@ export function InspectorPanelV3({
     useProjectDesignState(projectId);
 
   const containerRef = React.useRef<HTMLDivElement>(null);
+  const { width: panelWidth, resizing: isResizing, handleProps: resizeHandleProps } = useRailResize({
+    side: "right",
+    storageKey: "studio-os:right-panel-width",
+    defaultWidth: 268,
+    minWidth: 240,
+    maxWidth: 380,
+  });
 
   // ── Inspector content logic ────────────────────────────────────────
 
@@ -1040,9 +1048,21 @@ export function InspectorPanelV3({
     <aside
       ref={containerRef}
       {...STUDIO_INSPECTOR_ROOT_PROPS}
-      className="editor-inspector absolute top-[62px] right-3 bottom-3 z-20 flex w-[268px] flex-col overflow-hidden rounded-[6px] border border-[var(--inspector-border)] bg-[var(--inspector-bg)]"
-      style={{ boxShadow: "var(--island-shadow)" }}
+      className="editor-inspector absolute top-[62px] right-3 bottom-3 z-20 flex flex-col overflow-hidden rounded-[6px] border border-[var(--inspector-border)] bg-[var(--inspector-bg)]"
+      style={{ width: panelWidth, boxShadow: "var(--island-shadow)" }}
     >
+      {/* Left-edge resize handle */}
+      <div
+        {...resizeHandleProps}
+        aria-label="Resize inspector panel"
+        className="group absolute top-0 bottom-0 left-0 z-30 w-1.5 cursor-col-resize touch-none select-none"
+      >
+        <span
+          className={`pointer-events-none absolute top-0 bottom-0 left-0 w-px transition-colors ${
+            isResizing ? "bg-[var(--accent)]" : "bg-transparent group-hover:bg-[var(--accent)]/60 group-focus-visible:bg-[var(--accent)]"
+          }`}
+        />
+      </div>
       {selectionSummary && (
         <InspectorSelectionSummary
           title={selectionSummary.title}

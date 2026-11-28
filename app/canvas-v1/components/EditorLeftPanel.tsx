@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { useRailResize } from "../hooks/useRailResize";
 import { Star, EyeOff, Upload } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useCanvas } from "@/lib/canvas/canvas-context";
@@ -202,6 +203,13 @@ export function EditorLeftPanel({
   const fileInputRef = React.useRef<HTMLInputElement>(null);
   const [isUploading, setIsUploading] = React.useState(false);
   const [uploadError, setUploadError] = React.useState<string | null>(null);
+  const { width: panelWidth, resizing: isResizing, handleProps: resizeHandleProps } = useRailResize({
+    side: "left",
+    storageKey: "studio-os:left-panel-width",
+    defaultWidth: 240,
+    minWidth: 200,
+    maxWidth: 360,
+  });
 
   const refCount = React.useMemo(
     () => state.items.filter((i) => i.kind === "reference").length,
@@ -266,8 +274,8 @@ export function EditorLeftPanel({
 
   return (
     <aside
-      className="editor-left-panel absolute top-[62px] left-3 bottom-3 z-20 flex w-[240px] flex-col overflow-hidden rounded-[6px] border border-[var(--border-subtle)] bg-[var(--sidebar-bg)]"
-      style={{ boxShadow: "var(--island-shadow)" }}
+      className="editor-left-panel absolute top-[62px] left-3 bottom-3 z-20 flex flex-col overflow-hidden rounded-[6px] border border-[var(--border-subtle)] bg-[var(--sidebar-bg)]"
+      style={{ width: panelWidth, boxShadow: "var(--island-shadow)" }}
     >
       <input
         ref={fileInputRef}
@@ -351,6 +359,20 @@ export function EditorLeftPanel({
             canUpload={Boolean(imageUploader)}
           />
         )}
+      </div>
+
+      {/* Right-edge resize handle */}
+      <div
+        {...resizeHandleProps}
+        aria-label="Resize left panel"
+        className="group absolute top-0 right-0 bottom-0 z-30 w-1.5 cursor-col-resize touch-none select-none [@media(max-width:920px)]:hidden"
+      >
+        <span
+          className={cn(
+            "pointer-events-none absolute top-0 right-0 bottom-0 w-px transition-colors",
+            isResizing ? "bg-[var(--accent)]" : "bg-transparent group-hover:bg-[var(--accent)]/60 group-focus-visible:bg-[var(--accent)]"
+          )}
+        />
       </div>
     </aside>
   );

@@ -5,6 +5,7 @@ import type { TextItem } from "@/lib/canvas/unified-canvas-state";
 import { useCanvasDispatch, useCanvasSelector } from "@/lib/canvas/canvas-store";
 import { canvasItemToDesignNode } from "@/lib/canvas/canvas-item-conversion";
 import { ComposeDocumentViewV6 } from "./ComposeDocumentViewV6";
+import { SelectionOutlineOverlay } from "./SelectionOutlineOverlay";
 import { ENTER_TEXT_EDIT_MODE_EVENT } from "@/app/canvas-v1/hooks/useCanvasKeyboard";
 import { findDesignNodeById, type DesignNodeStyle } from "@/lib/canvas/design-node";
 
@@ -30,7 +31,6 @@ export const CanvasText = React.memo(function CanvasText({ item, zoom, isDraggin
   );
 
   const tree = React.useMemo(() => canvasItemToDesignNode(item), [item]);
-  const invZoom = 1 / Math.max(zoom, 0.25);
   const effectiveSelectedNodeId = selectedNodeId ?? (isSelected && isActive ? tree.id : null);
 
   // Auto-enter inline text edit mode immediately when a newly placed empty text item mounts
@@ -127,10 +127,8 @@ export const CanvasText = React.memo(function CanvasText({ item, zoom, isDraggin
       zIndex: item.zIndex,
       opacity: isDragging ? 0.6 : 1,
       cursor: isDragging ? "grabbing" : "text",
-      outline: isSelected || isActive ? `${invZoom}px solid #4B57DB` : undefined,
-      outlineOffset: 0,
     }),
-    [item.x, item.y, item.style.width, computedHeight, item.zIndex, isDragging, isSelected, isActive, invZoom]
+    [item.x, item.y, item.style.width, computedHeight, item.zIndex, isDragging]
   );
 
   const handleWrapperPointerDown = React.useCallback(
@@ -161,6 +159,7 @@ export const CanvasText = React.memo(function CanvasText({ item, zoom, isDraggin
       onPointerDown={handleWrapperPointerDown}
       onClick={handleWrapperClick}
     >
+      {(isSelected || isActive) && <SelectionOutlineOverlay color="#4B57DB" zoom={zoom} />}
       <ComposeDocumentViewV6
         tree={tree}
         components={components}

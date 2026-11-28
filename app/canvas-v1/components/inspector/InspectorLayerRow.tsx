@@ -199,7 +199,7 @@ export function InspectorLayerRow({
       {!gradient && (
         <ColorPickerPopover
           open={open}
-          value={color || "#FFFFFF"}
+          value={color ?? ""}
           anchorEl={swatchEl}
           documentColors={documentColors}
           onSelect={(c) => onChange(c)}

@@ -32,6 +32,7 @@ import {
   withoutBorder,
 } from "@/lib/canvas/node-content-style";
 import { safeImageSrc } from "@/lib/security/safe-url";
+import { contrastRatio, parseColor } from "@/lib/verify/color";
 import { resolveIcon } from "@/lib/canvas/icon-registry";
 import {
   parseSafeSvgMarkup,
@@ -43,6 +44,7 @@ import { useDragDesignNode } from "@/app/canvas-v1/hooks/useDragDesignNode";
 import { useSnapGuides } from "@/app/canvas-v1/hooks/useSnapGuides";
 import { ENTER_TEXT_EDIT_MODE_EVENT } from "@/app/canvas-v1/hooks/useCanvasKeyboard";
 import { DesignNodeResizeHandles } from "./DesignNodeResizeHandles";
+import { SelectionOutlineOverlay } from "./SelectionOutlineOverlay";
 import { DimensionPill } from "./DimensionPill";
 import { SizingModeToast } from "./SizingModeToast";
 import { SnapGuideLines } from "./SnapGuideLines";
@@ -290,32 +292,44 @@ function isLightColor(hex?: string): boolean {
 
 type SelectionLevel = "primary" | "secondary" | "none";
 
-function selectionOutlineStyle(
-  level: SelectionLevel,
-  isLiveHit?: boolean,
-  /** Softer outline + outward offset so type selection is less tight on glyphs */
-  variant?: "default" | "text",
-  zoom: number = 1,
-): React.CSSProperties {
-  const text = variant === "text";
+const SELECTION_OUTLINE_COLORS = {
+  box: { primary: CANVAS_SEL_PRIMARY, secondary: CANVAS_SEL_SECONDARY, live: CANVAS_SEL_LIVE },
+  text: { primary: CANVAS_SEL_TEXT_PRIMARY, secondary: CANVAS_SEL_TEXT_SECONDARY, live: CANVAS_SEL_TEXT_LIVE },
+};
+
+function selectionOutlineStyle({
+  level,
+  isLiveHit,
+  isText,
+  isMultiSelect,
+  zoom,
+  authoredShadow,
+}: {
+  level: SelectionLevel;
+  isLiveHit?: boolean;
+  isText: boolean;
+  isMultiSelect: boolean;
+  zoom: number;
+  authoredShadow: React.CSSProperties["boxShadow"];
+}): React.CSSProperties {
+  if (level === "none" && !isLiveHit) return {};
+  const color = SELECTION_OUTLINE_COLORS[isText ? "text" : "box"][level === "none" ? "live" : level];
+
   const invZoom = 1 / Math.max(zoom, 0.1);
-  const offset = text ? 3 * invZoom : -invZoom;
-  if (level === "primary") {
-    return text
-      ? { outline: `${invZoom}px solid ${CANVAS_SEL_TEXT_PRIMARY}`, outlineOffset: offset }
-      : { outline: `${invZoom}px solid ${CANVAS_SEL_PRIMARY}`, outlineOffset: offset };
+  if (zoom > 1) {
+    // A single primary selection is drawn by the measured overlay.
+    if (level === "primary" && !isMultiSelect) return {};
+    const highlight = `inset 0 0 0 ${invZoom}px ${color}`;
+    return {
+      boxShadow: authoredShadow && authoredShadow !== "none"
+        ? `${highlight}, ${authoredShadow}`
+        : highlight,
+    };
   }
-  if (level === "secondary") {
-    return text
-      ? { outline: `${invZoom}px solid ${CANVAS_SEL_TEXT_SECONDARY}`, outlineOffset: offset }
-      : { outline: `${invZoom}px solid ${CANVAS_SEL_SECONDARY}`, outlineOffset: offset };
-  }
-  if (isLiveHit) {
-    return text
-      ? { outline: `${invZoom}px solid ${CANVAS_SEL_TEXT_LIVE}`, outlineOffset: offset }
-      : { outline: `${invZoom}px solid ${CANVAS_SEL_LIVE}`, outlineOffset: offset };
-  }
-  return {};
+  return {
+    outline: `${invZoom}px solid ${color}`,
+    outlineOffset: isText ? 3 * invZoom : -invZoom,
+  };
 }
 
 /** Determine selection level for a node given primary ID and full multi-select array. */
@@ -729,6 +743,16 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, selectedNode
   const isSelected = selLevel !== "none";
   const isLiveHit = interactive && !isSelected && liveHits?.has(node.id);
   const isEditing = node.id === editingNodeId;
+  const selectionStyle = isEditing || suppressRootOutline
+    ? {}
+    : selectionOutlineStyle({
+        level: selLevel,
+        isLiveHit,
+        isText: node.type === "text",
+        isMultiSelect: selectedNodeIds.length > 1,
+        zoom,
+        authoredShadow: cssStyle.boxShadow,
+      });
   const isAbsolute = node.style.position === "absolute";
   const showBreakoutBadge = interactive && isAbsolute && (isSelected || isHovered);
 
@@ -784,7 +808,7 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, selectedNode
         ...cssStyle,
         ...(hasCover ? { position: "relative", overflow: "hidden" } : {}),
         boxSizing: "border-box",
-        ...(suppressRootOutline ? {} : selectionOutlineStyle(selLevel, isLiveHit, "default", zoom)),
+        ...selectionStyle,
       };
 
       // Breakout badge needs a positioning context
@@ -870,7 +894,7 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, selectedNode
       const textStyle: React.CSSProperties = {
         ...cssStyle,
         boxSizing: "border-box",
-        ...(isEditing || suppressRootOutline ? {} : selectionOutlineStyle(selLevel, isLiveHit, "text", zoom)),
+        ...selectionStyle,
       };
 
       if (showBreakoutBadge && textStyle.position !== "absolute") {
@@ -916,7 +940,7 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, selectedNode
         display: "block",
         boxSizing: "border-box",
         overflow: cssStyle.overflow ?? "hidden",
-        ...selectionOutlineStyle(selLevel, isLiveHit, "default", zoom),
+        ...selectionStyle,
       };
 
       if (showBreakoutBadge && wrapperStyle.position !== "absolute") {
@@ -961,7 +985,7 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, selectedNode
         ...cssStyle,
         cursor: interactive ? "default" : "pointer",
         boxSizing: "border-box",
-        ...(isEditing ? {} : selectionOutlineStyle(selLevel, isLiveHit, "default", zoom)),
+        ...selectionStyle,
       };
 
       if (showBreakoutBadge && btnStyle.position !== "absolute") {
@@ -1006,7 +1030,7 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, selectedNode
       const wrapperStyle: React.CSSProperties = {
         ...withoutBorder(cssStyle),
         boxSizing: "border-box",
-        ...selectionOutlineStyle(selLevel, isLiveHit, "default", zoom),
+        ...selectionStyle,
       };
 
       if (showBreakoutBadge && wrapperStyle.position !== "absolute") {
@@ -1040,7 +1064,7 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, selectedNode
       const strokeWidth = iconStrokeWidthOf(node);
       const wrapperStyle: React.CSSProperties = {
         ...iconWrapperStyle(cssStyle, node),
-        ...selectionOutlineStyle(selLevel, isLiveHit, "default", zoom),
+        ...selectionStyle,
       };
       if (showBreakoutBadge && wrapperStyle.position !== "absolute") {
         wrapperStyle.position = "relative";
@@ -1090,7 +1114,7 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, selectedNode
         const checked = Boolean(node.content?.checked);
         const wrapperStyle: React.CSSProperties = {
           ...toggleTrackStyle(cssStyle, node),
-          ...selectionOutlineStyle(selLevel, isLiveHit, "default", zoom),
+          ...selectionStyle,
         };
         if (showBreakoutBadge && wrapperStyle.position !== "absolute") {
           wrapperStyle.position = "relative";
@@ -1120,7 +1144,7 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, selectedNode
       const { text: displayText, isPlaceholder } = inputDisplayText(node);
       const wrapperStyle: React.CSSProperties = {
         ...inputShellStyle(cssStyle, node),
-        ...selectionOutlineStyle(selLevel, isLiveHit, "default", zoom),
+        ...selectionStyle,
       };
       if (showBreakoutBadge && wrapperStyle.position !== "absolute") {
         wrapperStyle.position = "relative";
@@ -1194,7 +1218,7 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, selectedNode
       }
       const wrapperStyle: React.CSSProperties = {
         ...svgWrapperStyle(cssStyle),
-        ...selectionOutlineStyle(selLevel, isLiveHit, "default", zoom),
+        ...selectionStyle,
       };
       if (showBreakoutBadge && wrapperStyle.position !== "absolute") {
         wrapperStyle.position = "relative";
@@ -1288,6 +1312,7 @@ function ResizeOverlay({
   tree,
   containerRef,
   zoom,
+  hideRootSelectionChrome = false,
   onUpdateNodeStyle,
   onPushHistory,
   onResizeStart,
@@ -1299,6 +1324,7 @@ function ResizeOverlay({
   tree: DesignNode;
   containerRef: React.RefObject<HTMLDivElement | null>;
   zoom: number;
+  hideRootSelectionChrome?: boolean;
   onUpdateNodeStyle?: (nodeId: string, style: Partial<DesignNodeStyle>) => void;
   onPushHistory?: (description: string) => void;
   onResizeStart?: () => void;
@@ -1375,7 +1401,9 @@ function ResizeOverlay({
     };
   }, [containerRef, selectedNode, tree, zoom]);
 
-  if (!nodeRect || !selectedNode || !onUpdateNodeStyle || editingNodeId) return null;
+  if (!nodeRect || !selectedNode || editingNodeId) return null;
+  const showOutline = zoom > 1 && (!hideRootSelectionChrome || selectedNode.id !== tree.id);
+  if (!showOutline && !onUpdateNodeStyle) return null;
 
   // Apply the node's rotation to the resize overlay so handles match the element
   const rotation = selectedNode.style.transform?.rotate ?? 0;
@@ -1398,24 +1426,33 @@ function ResizeOverlay({
         } : {}),
       }}
     >
-      <div style={{ pointerEvents: "auto" }}>
-        <DesignNodeResizeHandles
-          node={selectedNode}
-          nodeRect={{ width: nodeRect.width, height: nodeRect.height }}
+      {showOutline && (
+        <SelectionOutlineOverlay
+          color={selectedNode.type === "text" ? CANVAS_SEL_TEXT_PRIMARY : CANVAS_SEL_PRIMARY}
           zoom={zoom}
-          onResize={(styleUpdate) => {
-            onUpdateNodeStyle(selectedNode.id, styleUpdate);
-          }}
-          onResizeEnd={(styleUpdate) => {
-            onUpdateNodeStyle(selectedNode.id, styleUpdate);
-            onPushHistory?.("Resize element");
-          }}
-          onResizeStart={onResizeStart}
-          onResizeDone={onResizeDone}
-          onSizingModeChanged={onSizingModeChanged}
-          getBreakoutOrigin={getResizeBreakoutOrigin}
+          offsetPx={selectedNode.type === "text" ? 3 : 0}
         />
-      </div>
+      )}
+      {onUpdateNodeStyle && (
+        <div style={{ pointerEvents: "auto" }}>
+          <DesignNodeResizeHandles
+            node={selectedNode}
+            nodeRect={{ width: nodeRect.width, height: nodeRect.height }}
+            zoom={zoom}
+            onResize={(styleUpdate) => {
+              onUpdateNodeStyle(selectedNode.id, styleUpdate);
+            }}
+            onResizeEnd={(styleUpdate) => {
+              onUpdateNodeStyle(selectedNode.id, styleUpdate);
+              onPushHistory?.("Resize element");
+            }}
+            onResizeStart={onResizeStart}
+            onResizeDone={onResizeDone}
+            onSizingModeChanged={onSizingModeChanged}
+            getBreakoutOrigin={getResizeBreakoutOrigin}
+          />
+        </div>
+      )}
     </div>
   );
 }
@@ -1574,20 +1611,21 @@ export function ComposeDocumentViewV6({
   const clearHoverOutline = React.useCallback(() => {
     const el = hoverElRef.current;
     if (el) {
-      // Only clear the outline if React hasn't taken ownership (i.e. it's not a selected node)
       const nodeId = el.getAttribute("data-node-id");
-      if (nodeId !== selectedNodeId && !(nodeId && selectedNodeIds.includes(nodeId))) {
+      const selected = nodeId === selectedNodeId || (nodeId && selectedNodeIds.includes(nodeId));
+      // At high zoom, selection uses the SVG overlay or an inset shadow.
+      if (zoom > 1 || !selected) {
         el.style.outline = "";
         el.style.outlineOffset = "";
-        el.style.cursor = "";
       }
+      el.style.cursor = "";
     }
     hoverElRef.current = null;
     if (hoverLabelRef.current) {
       hoverLabelRef.current.style.opacity = "0";
     }
     hideMeasureGuides();
-  }, [selectedNodeId, selectedNodeIds]);
+  }, [selectedNodeId, selectedNodeIds, zoom]);
 
   const handleHoverMove = React.useCallback(
     (e: React.MouseEvent) => {
@@ -1884,6 +1922,9 @@ export function ComposeDocumentViewV6({
       if (!parentNode) return;
       const index = parentNode.children?.length ?? 0;
 
+      const parentDisplay = designStyleToCSS(parentNode.style).display;
+      const isFlowParent = parentDisplay === "flex" || parentDisplay === "grid";
+
       const cr = containerRef.current?.getBoundingClientRect();
       if (!cr) return;
       const pr = target.offsetElement.getBoundingClientRect();
@@ -1896,9 +1937,13 @@ export function ComposeDocumentViewV6({
         type: "frame",
         name: "Frame",
         style: {
-          position: "absolute",
-          x: Math.round(payload.x - ox),
-          y: Math.round(payload.y - oy),
+          ...(isFlowParent
+            ? {}
+            : {
+                position: "absolute" as const,
+                x: Math.round(payload.x - ox),
+                y: Math.round(payload.y - oy),
+              }),
           width: Math.max(24, Math.round(payload.width)),
           height: Math.max(24, Math.round(payload.height)),
           display: "flex",
@@ -1936,6 +1981,16 @@ export function ComposeDocumentViewV6({
       if (!parentNode) return;
       const index = parentNode.children?.length ?? 0;
 
+      const parentDisplay = designStyleToCSS(parentNode.style).display;
+      const isFlowParent = parentDisplay === "flex" || parentDisplay === "grid";
+      const parentBg = parseColor(parentNode.style.background);
+      const darkText = parseColor("#161618")!;
+      const lightText = parseColor("#F0F0F2")!;
+      const defaultForeground =
+        parentBg?.a === 1 && contrastRatio(lightText, parentBg) > contrastRatio(darkText, parentBg)
+          ? "#F0F0F2"
+          : "#161618";
+
       const cr = containerRef.current?.getBoundingClientRect();
       if (!cr) return;
       const pr = target.offsetElement.getBoundingClientRect();
@@ -1952,14 +2007,18 @@ export function ComposeDocumentViewV6({
         type: "text",
         name: "Text",
         style: {
-          position: "absolute",
-          x: Math.round(payload.x - ox),
-          y: Math.round(payload.y - oy),
+          ...(isFlowParent
+            ? {}
+            : {
+                position: "absolute" as const,
+                x: Math.round(payload.x - ox),
+                y: Math.round(payload.y - oy),
+              }),
           width: w,
           height: h,
           fontSize: 16,
           lineHeight: 1.4,
-          foreground: "#1A1A1A",
+          foreground: defaultForeground,
         },
         content: { text: "" },
       };
@@ -2583,6 +2642,7 @@ export function ComposeDocumentViewV6({
           tree={resolvedTree}
           containerRef={containerRef}
           zoom={zoom}
+          hideRootSelectionChrome={hideRootSelectionChrome}
           onUpdateNodeStyle={onUpdateNodeStyle}
           onPushHistory={onPushHistory}
           onResizeStart={() => setIsResizing(true)}

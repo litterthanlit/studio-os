@@ -20,7 +20,7 @@ import {
 import type { SiteType } from "./templates";
 
 export const STARTER_CANVAS_PROJECT_ID = "starter-canvas";
-export const STARTER_CANVAS_LAYOUT_VERSION = 10;
+export const STARTER_CANVAS_LAYOUT_VERSION = 11;
 
 const STARTER_LAYOUT_LS_KEY = "studio-os:starter-canvas-layout-version";
 
@@ -695,6 +695,7 @@ function proofHero(): DesignNode {
       display: "flex",
       flexDirection: "column",
       justifyContent: "space-between",
+      gap: 20,
     }, [
       textNode("starter-proof-kicker", "OS FOR CREATIVE OPERATIONS", {
         fontFamily: FONT.mono,
@@ -705,13 +706,15 @@ function proofHero(): DesignNode {
       }),
       textNode("starter-proof-headline", "A calm command center for shipping sharper product stories.", {
         fontFamily: FONT.serif,
-        fontSize: 70,
+        fontSize: 56,
         fontWeight: 500,
-        lineHeight: 0.96,
+        lineHeight: 1,
         foreground: C.primary,
       }),
       frameNode("starter-proof-actions", "Actions", {
         display: "flex",
+        flexDirection: "row",
+        alignItems: "center",
         gap: 12,
       }, [
         buttonNode("starter-proof-primary-button", "Build from references", true),
@@ -729,6 +732,7 @@ function proofHero(): DesignNode {
     }, [
       frameNode("starter-proof-product-top", "Product header", {
         display: "flex",
+        flexDirection: "row",
         justifyContent: "space-between",
         alignItems: "center",
       }, [
@@ -1391,20 +1395,11 @@ export function hydrateStarterCanvas(
     window.localStorage.getItem(STARTER_LAYOUT_LS_KEY) ?? "0",
     10
   );
-  const heroFrame = state.items.find((item) => item.id === "starter-frame-hero");
-  const productRef = state.items.find((item) => item.id === "starter-ref-product-module");
-  const hasCurrentMoodboardLayout =
-    heroFrame?.x === COL_B_X &&
-    heroFrame.y === HERO_Y &&
-    productRef?.kind === "reference" &&
-    productRef.weight === "muted" &&
-    productRef.x < 700;
-
-  if (
-    storedVersion >= STARTER_CANVAS_LAYOUT_VERSION &&
-    state.items.length > 0 &&
-    hasCurrentMoodboardLayout
-  ) {
+  // Rebuild only for a save from an older layout version (a one-time
+  // upgrade) or when nothing was saved. A starter saved at the current version
+  // is the user's own canvas: never rebuild it because they moved or deleted
+  // an item.
+  if (storedVersion >= STARTER_CANVAS_LAYOUT_VERSION && state.items.length > 0) {
     return state;
   }
 

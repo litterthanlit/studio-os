@@ -11,15 +11,19 @@ import {
 } from "@/lib/canvas/design-tree-validator";
 import { getNodeTree, withUpdatedTree } from "@/lib/canvas/canvas-item-conversion";
 import {
+  CODE_ITEM_MIN_HEIGHT,
+  CODE_ITEM_MIN_WIDTH,
   clampCodeContent,
   createCodeItem,
   createEmptyCanvas,
   isCodeItem,
   normalizeCodeLanguage,
+  sanitizePreviewUrl,
   type ArtboardItem,
   type Breakpoint,
   type CanvasItem,
   type CodeItem,
+  type CodeViewMode,
   type FrameItem,
   type NoteItem,
   type ReferenceItem,
@@ -83,6 +87,8 @@ export type CanvasAgentOperation =
       y?: number;
       width?: number;
       height?: number;
+      viewMode?: CodeViewMode;
+      previewUrl?: string;
     }
   | {
       type: "patch_code";
@@ -90,6 +96,10 @@ export type CanvasAgentOperation =
       content?: string;
       language?: string;
       name?: string;
+      viewMode?: CodeViewMode;
+      previewUrl?: string | null;
+      width?: number;
+      height?: number;
     }
   | {
       type: "patch_node";
@@ -581,6 +591,8 @@ export function buildCanvasSummary(state: UnifiedCanvasState) {
     name: item.name,
     language: item.language,
     contentLength: item.content.length,
+    ...(item.viewMode ? { viewMode: item.viewMode } : {}),
+    ...(item.previewUrl ? { previewUrl: item.previewUrl } : {}),
   }));
 
   const items = state.items.map((item) => ({
@@ -742,12 +754,40 @@ export function applyCanvasAgentOperations(
     }
 
     if (operation.type === "add_code_item") {
+      if ([operation.name, operation.language, operation.content].some((value) => value !== undefined && typeof value !== "string")) {
+        errors.push("add_code_item: name, language, and content must be strings");
+        continue;
+      }
       if (operation.x !== undefined && !Number.isFinite(operation.x)) {
         errors.push("add_code_item: x must be a finite number");
         continue;
       }
       if (operation.y !== undefined && !Number.isFinite(operation.y)) {
         errors.push("add_code_item: y must be a finite number");
+        continue;
+      }
+      if (operation.width !== undefined && !Number.isFinite(operation.width)) {
+        errors.push("add_code_item: width must be a finite number");
+        continue;
+      }
+      if (operation.height !== undefined && !Number.isFinite(operation.height)) {
+        errors.push("add_code_item: height must be a finite number");
+        continue;
+      }
+      if (
+        operation.previewUrl !== undefined &&
+        (typeof operation.previewUrl !== "string" ||
+          (operation.previewUrl.trim() !== "" && !sanitizePreviewUrl(operation.previewUrl)))
+      ) {
+        errors.push("add_code_item: previewUrl must be an HTTPS or loopback HTTP URL");
+        continue;
+      }
+      if (
+        operation.viewMode !== undefined &&
+        operation.viewMode !== "preview" &&
+        operation.viewMode !== "code"
+      ) {
+        errors.push('add_code_item: viewMode must be "preview" or "code"');
         continue;
       }
       const code = createCodeItem({
@@ -758,6 +798,8 @@ export function applyCanvasAgentOperations(
         y: operation.y,
         width: operation.width,
         height: operation.height,
+        viewMode: operation.viewMode,
+        previewUrl: operation.previewUrl,
         existingItems: state.items,
       });
       state.items.push(code);
@@ -775,17 +817,65 @@ export function applyCanvasAgentOperations(
         errors.push(`patch_code: item ${operation.itemId} is ${item.kind}, not code`);
         continue;
       }
+      if ([operation.name, operation.language, operation.content].some((value) => value !== undefined && typeof value !== "string")) {
+        errors.push("patch_code: name, language, and content must be strings");
+        continue;
+      }
       const hasContent = operation.content !== undefined;
       const hasLanguage = typeof operation.language === "string";
       const name = typeof operation.name === "string" ? operation.name.trim() : undefined;
-      if (!hasContent && !hasLanguage && !name) {
-        errors.push("patch_code: content, language, or name is required");
+      const hasViewMode = operation.viewMode !== undefined;
+      const hasPreviewUrl = operation.previewUrl !== undefined;
+      const hasWidth = operation.width !== undefined;
+      const hasHeight = operation.height !== undefined;
+      if (
+        !hasContent &&
+        !hasLanguage &&
+        !name &&
+        !hasViewMode &&
+        !hasPreviewUrl &&
+        !hasWidth &&
+        !hasHeight
+      ) {
+        errors.push("patch_code: at least one field is required");
         continue;
+      }
+      if (hasWidth && !Number.isFinite(operation.width)) {
+        errors.push("patch_code: width must be a finite number");
+        continue;
+      }
+      if (hasHeight && !Number.isFinite(operation.height)) {
+        errors.push("patch_code: height must be a finite number");
+        continue;
+      }
+      if (
+        hasViewMode &&
+        operation.viewMode !== "preview" &&
+        operation.viewMode !== "code"
+      ) {
+        errors.push('patch_code: viewMode must be "preview" or "code"');
+        continue;
+      }
+      let nextPreviewUrl: string | undefined;
+      if (operation.previewUrl !== undefined && operation.previewUrl !== null) {
+        nextPreviewUrl = sanitizePreviewUrl(operation.previewUrl);
+        if (!nextPreviewUrl && (typeof operation.previewUrl !== "string" || operation.previewUrl.trim() !== "")) {
+          errors.push("patch_code: previewUrl must be an HTTPS or loopback HTTP URL");
+          continue;
+        }
       }
       const next: CodeItem = { ...item };
       if (hasContent) next.content = clampCodeContent(operation.content);
       if (hasLanguage) next.language = normalizeCodeLanguage(operation.language);
       if (name) next.name = name;
+      if (hasViewMode) next.viewMode = operation.viewMode;
+      else if (nextPreviewUrl) next.viewMode = "preview";
+      if (hasPreviewUrl) {
+        if (nextPreviewUrl) next.previewUrl = nextPreviewUrl;
+        else delete next.previewUrl;
+      }
+      if (operation.width !== undefined) next.width = Math.max(CODE_ITEM_MIN_WIDTH, Math.round(operation.width));
+      if (operation.height !== undefined) next.height = Math.max(CODE_ITEM_MIN_HEIGHT, Math.round(operation.height));
       const index = state.items.findIndex((entry) => entry.id === operation.itemId);
       state.items[index] = next;
       applied.push(`patch_code:${operation.itemId}`);

@@ -188,12 +188,16 @@ export type TextItem = BaseCanvasItem & {
   hidden?: Partial<Record<Breakpoint, boolean>>;
 };
 
-/** Code/spec surface on the canvas. Sibling of notes — no DesignNode tree. */
+export type CodeViewMode = "code" | "preview";
+
+/** Code/spec or live preview surface on the canvas. Sibling of notes — no DesignNode tree. */
 export type CodeItem = BaseCanvasItem & {
   kind: "code";
   name: string;
   language: string;
   content: string;
+  viewMode?: CodeViewMode;
+  previewUrl?: string;
 };
 
 export type CanvasItem =
@@ -205,21 +209,85 @@ export type CanvasItem =
   | TextItem
   | CodeItem;
 
+export const CODE_ITEM_DEFAULT_X = 340;
+export const CODE_ITEM_DEFAULT_Y = 120;
 export const CODE_ITEM_DEFAULT_WIDTH = 480;
 export const CODE_ITEM_DEFAULT_HEIGHT = 280;
+export const CODE_ITEM_MIN_WIDTH = 120;
+export const CODE_ITEM_MIN_HEIGHT = 80;
+export const CODE_PREVIEW_DEFAULT_WIDTH = 640;
+export const CODE_PREVIEW_DEFAULT_HEIGHT = 420;
 export const CODE_CONTENT_MAX_CHARS = 100_000;
 export const CODE_LANGUAGES = [
-  "typescript",
-  "javascript",
-  "tsx",
-  "css",
   "html",
+  "tsx",
+  "jsx",
+  "svg",
+  "css",
+  "javascript",
+  "typescript",
   "json",
   "markdown",
   "spec",
   "python",
   "plaintext",
 ] as const;
+
+const PREVIEWABLE_CODE_LANGUAGES = new Set([
+  "html",
+  "tsx",
+  "jsx",
+  "svg",
+  "javascript",
+  "typescript",
+  "css",
+]);
+
+const DEFAULT_PREVIEW_LANGUAGES = new Set(["html", "tsx", "jsx", "svg"]);
+
+export function isPreviewableCodeLanguage(language: string | undefined): boolean {
+  return PREVIEWABLE_CODE_LANGUAGES.has(normalizeCodeLanguage(language));
+}
+
+export function sanitizePreviewUrl(raw: string | undefined): string | undefined {
+  if (typeof raw !== "string") return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 2048) return undefined;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return undefined;
+  }
+  if (parsed.username || parsed.password) return undefined;
+  if (parsed.protocol === "https:") {
+    return parsed.toString();
+  }
+  if (parsed.protocol === "http:") {
+    const host = parsed.hostname.toLowerCase();
+    if (host === "localhost" || host === "127.0.0.1" || host === "[::1]") {
+      return parsed.toString();
+    }
+  }
+  return undefined;
+}
+
+export function defaultCodeViewMode(
+  language: string | undefined,
+  previewUrl?: string
+): CodeViewMode {
+  if (sanitizePreviewUrl(previewUrl)) return "preview";
+  if (DEFAULT_PREVIEW_LANGUAGES.has(normalizeCodeLanguage(language))) return "preview";
+  return "code";
+}
+
+export function getCodePreviewState(item: Pick<CodeItem, "language" | "previewUrl" | "viewMode">) {
+  const url = sanitizePreviewUrl(item.previewUrl);
+  const available = Boolean(url) || isPreviewableCodeLanguage(item.language);
+  // Existing cards with no saved mode were created as text-only surfaces.
+  const mode = available && item.viewMode === "preview" ? "preview" : "code";
+  return { url, available, mode } as const;
+}
 
 export function normalizeCodeLanguage(raw: string | undefined): string {
   const value = (raw ?? "typescript").trim().toLowerCase().slice(0, 32);
@@ -248,6 +316,8 @@ export function createCodeItem(input: {
   name?: string;
   language?: string;
   content?: string;
+  viewMode?: CodeViewMode;
+  previewUrl?: string;
   existingItems?: CanvasItem[];
 }): CodeItem {
   const existing = input.existingItems ?? [];
@@ -255,18 +325,29 @@ export function createCodeItem(input: {
   const maxZ = existing.reduce((max, item) => Math.max(max, item.zIndex), 0);
   const last = codes[codes.length - 1];
   const name = input.name?.trim() || "Code";
+  const language = normalizeCodeLanguage(input.language);
+  const previewUrl = sanitizePreviewUrl(input.previewUrl);
+  const effectiveViewMode = input.viewMode ?? defaultCodeViewMode(language, previewUrl);
+  const defaultWidth =
+    effectiveViewMode === "preview" ? CODE_PREVIEW_DEFAULT_WIDTH : CODE_ITEM_DEFAULT_WIDTH;
+  const defaultHeight =
+    effectiveViewMode === "preview" ? CODE_PREVIEW_DEFAULT_HEIGHT : CODE_ITEM_DEFAULT_HEIGHT;
   return {
     id: input.id ?? uid("code"),
     kind: "code",
-    x: input.x ?? (last ? last.x + 32 : 80),
-    y: input.y ?? (last ? last.y + 32 : 80),
-    width: Math.max(120, input.width ?? CODE_ITEM_DEFAULT_WIDTH),
-    height: Math.max(80, input.height ?? CODE_ITEM_DEFAULT_HEIGHT),
+    x: input.x ?? (last ? last.x + 32 : CODE_ITEM_DEFAULT_X),
+    y: input.y ?? (last ? last.y + 32 : CODE_ITEM_DEFAULT_Y),
+    width: Math.max(CODE_ITEM_MIN_WIDTH, input.width ?? defaultWidth),
+    height: Math.max(CODE_ITEM_MIN_HEIGHT, input.height ?? defaultHeight),
     zIndex: input.zIndex ?? maxZ + 1,
     locked: false,
     name,
-    language: normalizeCodeLanguage(input.language),
+    language,
     content: clampCodeContent(input.content),
+    ...(input.viewMode !== undefined || effectiveViewMode === "preview"
+      ? { viewMode: effectiveViewMode }
+      : {}),
+    ...(previewUrl ? { previewUrl } : {}),
   };
 }
 

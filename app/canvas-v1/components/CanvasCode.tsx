@@ -1,32 +1,114 @@
 "use client";
 
 import * as React from "react";
+import { Pause, Play, RotateCcw, Hand } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useCanvasDispatch, useCanvasSelector } from "@/lib/canvas/canvas-store";
-import type { CodeItem } from "@/lib/canvas/unified-canvas-state";
+import {
+  CODE_CONTENT_MAX_CHARS,
+  getCodePreviewState,
+  type CodeItem,
+  type CodeViewMode,
+} from "@/lib/canvas/unified-canvas-state";
+import {
+  buildCodePreviewSrcDoc,
+  PREVIEW_BRIDGE_SOURCE_EVENT,
+  PREVIEW_PAUSE_COMMAND_EVENT,
+} from "@/lib/canvas/code-preview-doc";
+import type { HandlePosition } from "../hooks/useResize";
+import { ResizeHandles } from "./ResizeHandles";
 import { SelectionOutlineOverlay } from "./SelectionOutlineOverlay";
 
 type CanvasCodeProps = {
   item: CodeItem;
+  theme?: "light" | "dark";
   isDragging?: boolean;
+  isResizing?: boolean;
   onPointerDown?: (e: React.PointerEvent, itemId: string, x: number, y: number) => void;
+  onResizeHandlePointerDown?: (
+    e: React.PointerEvent,
+    itemId: string,
+    handle: HandlePosition,
+    itemX: number,
+    itemY: number,
+    itemW: number,
+    itemH: number
+  ) => void;
 };
 
-export const CanvasCode = React.memo(function CanvasCode({ item, isDragging, onPointerDown }: CanvasCodeProps) {
+export const CanvasCode = React.memo(function CanvasCode({
+  item,
+  theme = "light",
+  isDragging,
+  isResizing,
+  onPointerDown,
+  onResizeHandlePointerDown,
+}: CanvasCodeProps) {
   const dispatch = useCanvasDispatch();
   const isSelected = useCanvasSelector((s) => s.selection.selectedItemIds.includes(item.id));
   const zoom = useCanvasSelector((s) => (isSelected ? s.viewport.zoom : 1));
   const [editing, setEditing] = React.useState(false);
   const [draft, setDraft] = React.useState(item.content);
+  const [replayKey, setReplayKey] = React.useState(0);
+  const [paused, setPaused] = React.useState(false);
+  const [interacting, setInteracting] = React.useState(false);
+  const [previewError, setPreviewError] = React.useState<string | null>(null);
   const textareaRef = React.useRef<HTMLTextAreaElement>(null);
+  const iframeRef = React.useRef<HTMLIFrameElement>(null);
 
-  React.useEffect(() => {
-    if (!editing) setDraft(item.content);
-  }, [item.content, editing]);
+  const { available: canPreview, mode, url: safeUrl } = getCodePreviewState(item);
+  const previewDoc = React.useMemo(() => {
+    if (mode !== "preview" || safeUrl) return null;
+    return buildCodePreviewSrcDoc({ content: item.content, language: item.language, theme });
+  }, [mode, safeUrl, item.content, item.language, theme]);
+  const hasInlinePreview = Boolean(previewDoc && previewDoc.kind !== "empty");
+  const hasPreview = Boolean(safeUrl) || hasInlinePreview;
+  const previewRunKey = hasInlinePreview ? `${item.language}:${theme}:${replayKey}:${item.content}` : "";
+  const [previousPreviewRunKey, setPreviousPreviewRunKey] = React.useState(previewRunKey);
+  if (previewRunKey !== previousPreviewRunKey) {
+    setPreviousPreviewRunKey(previewRunKey);
+    setPreviewError(null);
+  }
+  const canInteract = mode === "preview" && hasPreview && isSelected;
+  if (!canInteract && interacting) setInteracting(false);
+  const effectiveInteracting = canInteract && interacting && !isResizing;
 
   React.useEffect(() => {
     if (editing) textareaRef.current?.focus();
   }, [editing]);
+
+  React.useLayoutEffect(() => {
+    if (previewRunKey === "") return;
+    const handleMessage = (event: MessageEvent) => {
+      if (event.origin !== "null" || event.source !== iframeRef.current?.contentWindow) return;
+      const data = event.data as { type?: unknown; status?: unknown; message?: unknown } | null;
+      if (!data || typeof data !== "object" || data.type !== PREVIEW_BRIDGE_SOURCE_EVENT) return;
+      if (data.status === "error") {
+        setPreviewError(
+          typeof data.message === "string" && data.message ? data.message.slice(0, 500) : "Preview runtime error",
+        );
+      }
+    };
+    window.addEventListener("message", handleMessage);
+    return () => window.removeEventListener("message", handleMessage);
+  }, [previewRunKey]);
+
+  const postPauseToFrame = React.useCallback((nextPaused: boolean) => {
+    try {
+      iframeRef.current?.contentWindow?.postMessage(
+        { type: PREVIEW_PAUSE_COMMAND_EVENT, paused: nextPaused },
+        "*"
+      );
+    } catch {
+      // ignore cross-frame messaging errors before frame mount
+    }
+  }, []);
+
+  React.useEffect(() => {
+    if (hasInlinePreview) {
+      postPauseToFrame(paused);
+    }
+  }, [hasInlinePreview, paused, postPauseToFrame]);
 
   const commit = React.useCallback(() => {
     setEditing(false);
@@ -39,6 +121,24 @@ export const CanvasCode = React.memo(function CanvasCode({ item, isDragging, onP
     });
   }, [dispatch, draft, item.content, item.id]);
 
+  const setViewMode = React.useCallback(
+    (nextMode: CodeViewMode) => {
+      if (nextMode === mode) return;
+      setEditing(false);
+      if (nextMode === "code") setInteracting(false);
+      dispatch({
+        type: "PUSH_HISTORY",
+        description: nextMode === "preview" ? "Switch to live preview" : "Switch to code view",
+      });
+      dispatch({
+        type: "UPDATE_ITEM",
+        itemId: item.id,
+        changes: { viewMode: nextMode } as Partial<CodeItem>,
+      });
+    },
+    [dispatch, item.id, mode]
+  );
+
   const wrapperStyle = React.useMemo<React.CSSProperties>(
     () => ({
       left: item.x,
@@ -46,73 +146,272 @@ export const CanvasCode = React.memo(function CanvasCode({ item, isDragging, onP
       width: item.width,
       height: item.height,
       zIndex: item.zIndex,
-      boxShadow: isDragging
-        ? "var(--float-shadow)"
-        : "var(--artboard-shadow, 0 1px 2px rgba(0,0,0,0.06), 0 8px 20px rgba(0,0,0,0.08))",
     }),
-    [item.x, item.y, item.width, item.height, item.zIndex, isDragging]
+    [item.x, item.y, item.width, item.height, item.zIndex]
+  );
+
+  const cardStyle = React.useMemo<React.CSSProperties>(
+    () => ({
+      boxShadow:
+        isDragging || isResizing
+          ? "var(--float-shadow)"
+          : "var(--artboard-shadow, 0 1px 2px rgba(0,0,0,0.06), 0 8px 20px rgba(0,0,0,0.08))",
+    }),
+    [isDragging, isResizing]
   );
 
   return (
     <div
       data-canvas-item-id={item.id}
       data-code-item="true"
-      className={cn(
-        "absolute flex flex-col overflow-hidden rounded-[4px] border bg-[var(--card-bg)] transition-[border-color,box-shadow] duration-150",
-        isSelected
-          ? "border-[#4B57DB]"
-          : "border-[var(--border-control)] hover:outline hover:outline-1 hover:outline-[#4B57DB]/45",
-      )}
+      data-code-mode={mode}
+      className="absolute"
       style={wrapperStyle}
-      onPointerDown={(e) => {
-        if (editing) {
-          e.stopPropagation();
-          return;
-        }
-        onPointerDown?.(e, item.id, item.x, item.y);
-      }}
-      onClick={(e) => {
-        e.stopPropagation();
-        dispatch({
-          type: "SELECT_ITEM",
-          itemId: item.id,
-          addToSelection: e.shiftKey,
-        });
-      }}
-      onDoubleClick={(e) => {
-        e.stopPropagation();
-        setDraft(item.content);
-        setEditing(true);
-      }}
     >
-      {isSelected && <SelectionOutlineOverlay color="#4B57DB" zoom={zoom} offsetPx={-0.5} />}
-      <div className="flex h-7 shrink-0 items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--inspector-surface)] px-2.5">
-        <span className="truncate text-[11.5px] font-medium text-[var(--text-primary)]">{item.name}</span>
-        <span className="mono-kicker ml-2 shrink-0">{item.language}</span>
-      </div>
-      {editing ? (
-        <textarea
-          ref={textareaRef}
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          onBlur={commit}
-          onKeyDown={(e) => {
-            if (e.key === "Escape") {
-              setDraft(item.content);
-              setEditing(false);
-            }
+      <div
+        className={cn(
+          "relative flex h-full w-full flex-col rounded-[4px] bg-[var(--card-bg)] transition-shadow duration-150",
+          mode === "code" && "overflow-hidden border border-[var(--border-control)]",
+          !isSelected && "outline outline-1 outline-[var(--border-control)] hover:outline-[#4B57DB]/45",
+        )}
+        style={cardStyle}
+        onPointerDown={(e) => {
+          if (editing) {
             e.stopPropagation();
-          }}
-          onPointerDown={(e) => e.stopPropagation()}
-          spellCheck={false}
-          className="min-h-0 flex-1 resize-none bg-[var(--card-bg)] px-2.5 py-2 font-mono text-[11px] leading-relaxed text-[var(--text-primary)] outline-none"
-        />
-      ) : (
-        <pre className="min-h-0 flex-1 overflow-hidden whitespace-pre-wrap break-words bg-[var(--card-bg)] px-2.5 py-2 font-mono text-[11px] leading-relaxed text-[var(--text-primary)]">
-          {item.content || (
-            <span className="text-[var(--text-placeholder)]">Double-click to edit</span>
+            return;
+          }
+          onPointerDown?.(e, item.id, item.x, item.y);
+        }}
+        onClick={(e) => {
+          e.stopPropagation();
+          if (!isSelected) setInteracting(false);
+          dispatch({
+            type: "SELECT_ITEM",
+            itemId: item.id,
+            addToSelection: e.shiftKey,
+          });
+        }}
+        onDoubleClick={(e) => {
+          e.stopPropagation();
+          if (mode === "preview") return;
+          setDraft(item.content);
+          setEditing(true);
+        }}
+      >
+        {isSelected && <SelectionOutlineOverlay color="#4B57DB" zoom={zoom} offsetPx={-0.5} />}
+
+        {/* Compact header */}
+        <div
+          className={cn(
+            "flex min-h-7 shrink-0 items-center justify-between gap-x-2 border-b border-[var(--border-subtle)] bg-[var(--inspector-surface)] px-2",
+            mode === "preview" && "absolute inset-x-0 bottom-full flex-wrap rounded-t-[4px] border border-b-0 border-[var(--border-control)]",
           )}
-        </pre>
+        >
+          <div className="flex min-w-0 items-center gap-1.5">
+            <span className="truncate text-[11.5px] font-medium text-[var(--text-primary)]">
+              {item.name}
+            </span>
+            <span className="shrink-0 font-mono text-[9.5px] uppercase tracking-[0.06em] text-[var(--text-muted)]">
+              {safeUrl ? "LIVE" : item.language}
+            </span>
+          </div>
+
+          <div
+            className="flex max-w-full shrink-0 flex-wrap items-center gap-1"
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => e.stopPropagation()}
+            onDoubleClick={(e) => e.stopPropagation()}
+          >
+            {mode === "preview" && hasPreview && (
+              <>
+                <button
+                  type="button"
+                  aria-label={safeUrl ? "Reload live preview" : "Replay preview"}
+                  title={safeUrl ? "Reload live preview" : "Replay animations"}
+                  onClick={() => {
+                    setPaused(false);
+                    setReplayKey((k) => k + 1);
+                  }}
+                  className="flex h-5 w-5 cursor-pointer items-center justify-center rounded-[2px] text-[var(--text-muted)] transition-colors hover:bg-[var(--inspector-surface-hover)] hover:text-[var(--text-primary)]"
+                >
+                  <RotateCcw size={11} strokeWidth={1.6} />
+                </button>
+                {!safeUrl && (
+                  <button
+                    type="button"
+                    aria-label={paused ? "Play animations" : "Pause animations"}
+                    title={paused ? "Play animations" : "Pause animations"}
+                    onClick={() => setPaused((p) => !p)}
+                    className={cn(
+                      "flex h-5 w-5 cursor-pointer items-center justify-center rounded-[2px] transition-colors",
+                      paused
+                        ? "bg-[var(--accent-subtle)] text-[var(--accent-text)]"
+                        : "text-[var(--text-muted)] hover:bg-[var(--inspector-surface-hover)] hover:text-[var(--text-primary)]"
+                    )}
+                  >
+                    {paused ? <Play size={11} strokeWidth={1.6} /> : <Pause size={11} strokeWidth={1.6} />}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  aria-label="Interact with preview"
+                  aria-pressed={effectiveInteracting}
+                  title={effectiveInteracting ? "Lock canvas drag" : "Interact with preview"}
+                  onClick={() => {
+                    if (!isSelected) {
+                      dispatch({ type: "SELECT_ITEM", itemId: item.id });
+                      setInteracting(true);
+                      return;
+                    }
+                    setInteracting((prev) => !prev);
+                  }}
+                  className={cn(
+                    "flex h-5 cursor-pointer items-center gap-1 rounded-[2px] px-1.5 text-[10px] font-medium transition-colors",
+                    effectiveInteracting
+                      ? "bg-[#4B57DB] text-[#FFFFFF]"
+                      : "text-[var(--text-muted)] hover:bg-[var(--inspector-surface-hover)] hover:text-[var(--text-primary)]"
+                  )}
+                >
+                  <Hand size={10} strokeWidth={1.6} />
+                  {item.width >= 240 && <span>{effectiveInteracting ? "Live" : "Interact"}</span>}
+                </button>
+              </>
+            )}
+
+            {canPreview && (
+              <div
+                role="group"
+                aria-label="Canvas code view mode"
+                className="flex items-center rounded-[3px] border border-[var(--border-subtle)] bg-[var(--inspector-control-bg)] p-[1px]"
+              >
+                {(["preview", "code"] as const).map((tab) => {
+                  const active = mode === tab;
+                  return (
+                    <button
+                      key={tab}
+                      type="button"
+                      aria-label={tab === "preview" ? "Preview mode" : "Code mode"}
+                      aria-pressed={active}
+                      onClick={() => setViewMode(tab)}
+                      className={cn(
+                        "h-4 cursor-pointer rounded-[2px] px-1.5 text-[10px] font-medium capitalize transition-colors",
+                        active
+                          ? "bg-[var(--card-bg)] text-[var(--text-primary)]"
+                          : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                      )}
+                    >
+                      {tab}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Body: Live Sandboxed Preview OR Code View */}
+        {mode === "preview" ? (
+          <div className="relative min-h-0 flex-1 overflow-hidden rounded-b-[4px] bg-[var(--card-bg)]">
+            {safeUrl ? (
+              <iframe
+                key={`${safeUrl}:${replayKey}`}
+                src={safeUrl}
+                title={item.name}
+                sandbox="allow-scripts"
+                referrerPolicy="no-referrer"
+                inert={!effectiveInteracting}
+                tabIndex={effectiveInteracting ? 0 : -1}
+                className={cn("block h-full w-full border-0 bg-transparent", !effectiveInteracting && "pointer-events-none")}
+              />
+            ) : previewDoc && previewDoc.kind !== "empty" ? (
+              <iframe
+                key={previewRunKey}
+                ref={iframeRef}
+                srcDoc={previewDoc.html}
+                title={item.name}
+                sandbox="allow-scripts"
+                referrerPolicy="no-referrer"
+                inert={!effectiveInteracting}
+                tabIndex={effectiveInteracting ? 0 : -1}
+                onLoad={() => {
+                  if (paused) postPauseToFrame(true);
+                }}
+                className={cn("block h-full w-full border-0 bg-transparent", !effectiveInteracting && "pointer-events-none")}
+              />
+            ) : (
+              <div className="flex h-full w-full items-center justify-center px-4 text-center text-[11.5px] text-[var(--text-muted)]">
+                Paste HTML, TSX, SVG, CSS, or a live URL in the inspector, or push via MCP <span className="ml-1 font-mono text-[var(--text-secondary)]">add_code_item</span>.
+              </div>
+            )}
+
+            {/* Cover layer intercepts canvas drag/select until Interact / double-click */}
+            {hasPreview && !effectiveInteracting && (
+              <div
+                aria-hidden="true"
+                className="absolute inset-0 cursor-pointer"
+                onDoubleClick={(e) => {
+                  e.stopPropagation();
+                  if (!isSelected) dispatch({ type: "SELECT_ITEM", itemId: item.id });
+                  setInteracting(true);
+                }}
+              />
+            )}
+
+            {previewError && (
+              <div
+                role="alert"
+                className="absolute right-2 bottom-2 left-2 flex items-center justify-between gap-2 rounded-[4px] border border-red-500/40 bg-[var(--card-bg)] px-2.5 py-1.5 font-mono text-[10.5px] text-red-500"
+              >
+                <span className="truncate">{previewError}</span>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setPreviewError(null);
+                  }}
+                  className="shrink-0 cursor-pointer text-[10px] underline"
+                >
+                  Dismiss
+                </button>
+              </div>
+            )}
+          </div>
+        ) : editing ? (
+          <textarea
+            ref={textareaRef}
+            value={draft}
+            maxLength={CODE_CONTENT_MAX_CHARS}
+            onChange={(e) => setDraft(e.target.value)}
+            onBlur={commit}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                setDraft(item.content);
+                setEditing(false);
+              }
+              e.stopPropagation();
+            }}
+            onPointerDown={(e) => e.stopPropagation()}
+            spellCheck={false}
+            className="min-h-0 flex-1 resize-none bg-[var(--card-bg)] px-2.5 py-2 font-mono text-[11px] leading-relaxed text-[var(--text-primary)] outline-none"
+          />
+        ) : (
+          <pre className="min-h-0 flex-1 overflow-hidden whitespace-pre-wrap break-words bg-[var(--card-bg)] px-2.5 py-2 font-mono text-[11px] leading-relaxed text-[var(--text-primary)]">
+            {item.content || (
+              <span className="text-[var(--text-placeholder)]">Double-click to edit</span>
+            )}
+          </pre>
+        )}
+      </div>
+
+      {isSelected && onResizeHandlePointerDown && (
+        <ResizeHandles
+          width={item.width}
+          height={item.height}
+          zoom={zoom}
+          onHandlePointerDown={(e, handle) =>
+            onResizeHandlePointerDown(e, item.id, handle, item.x, item.y, item.width, item.height)
+          }
+        />
       )}
     </div>
   );

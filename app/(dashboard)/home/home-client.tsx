@@ -31,6 +31,10 @@ import {
   persistStarterCanvas,
 } from "@/lib/canvas/starter-canvas";
 import {
+  loadUnifiedCanvas,
+  type CanvasItem,
+} from "@/lib/canvas/unified-canvas-state";
+import {
   Dialog,
   DialogContent,
   DialogDescription,
@@ -38,6 +42,143 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
+
+const NEUTRAL_DOT_GRID_STYLE: React.CSSProperties = {
+  backgroundImage:
+    "radial-gradient(circle, rgba(128, 128, 128, 0.16) 1px, transparent 1px)",
+  backgroundSize: "14px 14px",
+};
+
+type PreviewCanvasRect = {
+  id: string;
+  kind: "artboard" | "frame" | "reference" | "text";
+  leftPct: number;
+  topPct: number;
+  widthPct: number;
+  heightPct: number;
+  fill: string | null;
+  imageUrl?: string;
+  hasChildren?: boolean;
+};
+
+type ProjectCardMeta = {
+  coverImage: string | null;
+  refCount: number;
+  screenCount: number;
+  frameCount: number;
+  previewRects: PreviewCanvasRect[];
+};
+
+const PREVIEW_VIEW_W = 320;
+const PREVIEW_VIEW_H = 200;
+const PREVIEW_PAD = 20;
+
+function extractSurfaceFill(background: unknown): string | null {
+  if (typeof background !== "string") return null;
+  const trimmed = background.trim();
+  if (!trimmed || trimmed.toLowerCase() === "transparent") return null;
+  return trimmed;
+}
+
+function buildCanvasPreviewRects(items: CanvasItem[]): PreviewCanvasRect[] {
+  const candidates = items
+    .filter(
+      (
+        item,
+      ): item is Extract<
+        CanvasItem,
+        { kind: "artboard" | "frame" | "reference" | "text" }
+      > =>
+        (item.kind === "artboard" ||
+          item.kind === "frame" ||
+          item.kind === "reference" ||
+          item.kind === "text") &&
+        Number.isFinite(item.x) &&
+        Number.isFinite(item.y),
+    )
+    .sort((a, b) => (a.zIndex ?? 0) - (b.zIndex ?? 0))
+    .slice(0, 32);
+
+  if (candidates.length === 0) return [];
+
+  const normalized = candidates.map((item) => {
+    const fallbackW = item.kind === "text" ? 180 : 320;
+    const fallbackH = item.kind === "text" ? 36 : 200;
+    const w = Number.isFinite(item.width) && item.width > 0 ? item.width : fallbackW;
+    const h = Number.isFinite(item.height) && item.height > 0 ? item.height : fallbackH;
+    return { item, x: item.x, y: item.y, w, h };
+  });
+
+  const minX = Math.min(...normalized.map((r) => r.x));
+  const minY = Math.min(...normalized.map((r) => r.y));
+  const maxX = Math.max(...normalized.map((r) => r.x + r.w));
+  const maxY = Math.max(...normalized.map((r) => r.y + r.h));
+
+  const bboxW = Math.max(maxX - minX, 1);
+  const bboxH = Math.max(maxY - minY, 1);
+  const availW = PREVIEW_VIEW_W - PREVIEW_PAD * 2;
+  const availH = PREVIEW_VIEW_H - PREVIEW_PAD * 2;
+  const scale = Math.min(availW / bboxW, availH / bboxH, 1);
+
+  const offsetX = (PREVIEW_VIEW_W - bboxW * scale) / 2;
+  const offsetY = (PREVIEW_VIEW_H - bboxH * scale) / 2;
+
+  return normalized.map(({ item, x, y, w, h }) => {
+    const leftPct = ((offsetX + (x - minX) * scale) / PREVIEW_VIEW_W) * 100;
+    const topPct = ((offsetY + (y - minY) * scale) / PREVIEW_VIEW_H) * 100;
+    const widthPct = Math.max(((w * scale) / PREVIEW_VIEW_W) * 100, 1.5);
+    const heightPct = Math.max(((h * scale) / PREVIEW_VIEW_H) * 100, 1.5);
+
+    if (item.kind === "artboard") {
+      return {
+        id: item.id,
+        kind: "artboard",
+        leftPct,
+        topPct,
+        widthPct,
+        heightPct,
+        fill: extractSurfaceFill(item.pageTree?.style?.background),
+        hasChildren: Boolean(item.pageTree?.children?.length),
+      };
+    }
+
+    if (item.kind === "frame") {
+      return {
+        id: item.id,
+        kind: "frame",
+        leftPct,
+        topPct,
+        widthPct,
+        heightPct,
+        fill: extractSurfaceFill(item.style?.background),
+        hasChildren: Boolean(item.children?.length),
+      };
+    }
+
+    if (item.kind === "reference") {
+      return {
+        id: item.id,
+        kind: "reference",
+        leftPct,
+        topPct,
+        widthPct,
+        heightPct,
+        fill: null,
+        imageUrl: item.imageUrl,
+      };
+    }
+
+    return {
+      id: item.id,
+      kind: "text",
+      leftPct,
+      topPct,
+      widthPct,
+      heightPct,
+      fill: null,
+    };
+  });
+}
 
 function getGreeting() {
   const h = new Date().getHours();
@@ -65,6 +206,7 @@ export function HomeClient() {
     function bumpMeta() {
       setMetaTick((v) => v + 1);
     }
+    bumpMeta();
     window.addEventListener(PROJECT_STATE_UPDATED_EVENT, bumpMeta);
     window.addEventListener(PROJECT_REFERENCES_UPDATED_EVENT, bumpMeta);
     window.addEventListener("storage", bumpMeta);
@@ -74,6 +216,12 @@ export function HomeClient() {
       window.removeEventListener("storage", bumpMeta);
     };
   }, []);
+
+  const hasDisplayName = Boolean(
+    profile.storedName.trim() ||
+      profile.user?.name?.trim() ||
+      profile.user?.email?.split("@")[0]?.trim(),
+  );
 
   const trimmedQuery = searchQuery.trim().toLowerCase();
   const filteredProjects = React.useMemo(() => {
@@ -86,14 +234,39 @@ export function HomeClient() {
   }, [projects, trimmedQuery]);
 
   const projectMetaById = React.useMemo(() => {
-    void metaTick;
-    const map = new Map<string, { coverImage: string | null; refCount: number }>();
+    const map = new Map<string, ProjectCardMeta>();
+    if (metaTick === 0) return map;
     for (const project of filteredProjects) {
-      const state = getProjectState(project.id);
-      const refs = listProjectReferences(project.id);
+      let coverImage: string | null = null;
+      let storedRefCount = 0;
+      let items: CanvasItem[] = [];
+      try {
+        const state = getProjectState(project.id);
+        coverImage = state.coverImage ?? null;
+      } catch {
+        coverImage = null;
+      }
+      try {
+        storedRefCount = listProjectReferences(project.id).length;
+      } catch {
+        storedRefCount = 0;
+      }
+      try {
+        items = loadUnifiedCanvas(project.id).items;
+      } catch {
+        items = [];
+      }
+
+      const screenCount = items.filter((item) => item.kind === "artboard").length;
+      const frameCount = items.filter((item) => item.kind === "frame").length;
+      const canvasRefCount = items.filter((item) => item.kind === "reference").length;
+
       map.set(project.id, {
-        coverImage: state.coverImage ?? null,
-        refCount: refs.length,
+        coverImage,
+        refCount: Math.max(storedRefCount, canvasRefCount),
+        screenCount,
+        frameCount,
+        previewRects: buildCanvasPreviewRects(items),
       });
     }
     return map;
@@ -140,7 +313,7 @@ export function HomeClient() {
         {/* ── Header ── */}
         <div className="mb-8 flex flex-wrap items-center justify-between gap-4">
           <h1 className="font-serif text-[32px] font-normal leading-[1.1] tracking-[-0.02em] text-text-primary">
-            {getGreeting()}, {profile.name}
+            {hasDisplayName ? `${getGreeting()}, ${profile.name}` : getGreeting()}
           </h1>
           {projects.length > 0 ? (
             <div className="flex shrink-0 items-center gap-2">
@@ -230,11 +403,7 @@ export function HomeClient() {
           <div className="overflow-hidden rounded-[6px] border border-border bg-card-bg">
             <div
               className="flex h-24 items-center justify-center border-b border-border/60 bg-surface-hover/40"
-              style={{
-                backgroundImage:
-                  "radial-gradient(circle, var(--border-hover) 1px, transparent 1px)",
-                backgroundSize: "14px 14px",
-              }}
+              style={NEUTRAL_DOT_GRID_STYLE}
             >
               <div className="flex items-center gap-2 rounded-[4px] border border-border bg-card-bg px-3 py-1.5">
                 <span className="h-2 w-2 rounded-full bg-accent" />
@@ -299,6 +468,9 @@ export function HomeClient() {
               const meta = projectMetaById.get(project.id);
               const coverImage = meta?.coverImage ?? null;
               const refCount = meta?.refCount ?? 0;
+              const screenCount = meta?.screenCount ?? 0;
+              const frameCount = meta?.frameCount ?? 0;
+              const previewRects = meta?.previewRects ?? [];
               const initial = project.name.trim().charAt(0).toUpperCase() || "P";
 
               return (
@@ -308,7 +480,7 @@ export function HomeClient() {
                 >
                   <Link
                     href={targetHref}
-                    className="relative block aspect-[16/10] w-full overflow-hidden border-b border-border/60 bg-surface-hover/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-light/60"
+                    className="relative block aspect-[16/10] w-full overflow-hidden border-b border-border/60 bg-surface-hover/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-light/60"
                   >
                     {coverImage ? (
                       /* eslint-disable-next-line @next/next/no-img-element */
@@ -317,14 +489,102 @@ export function HomeClient() {
                         alt={project.name}
                         className="h-full w-full object-cover transition-transform duration-300 ease-out group-hover/card:scale-[1.02]"
                       />
+                    ) : previewRects.length > 0 ? (
+                      <div
+                        className="relative h-full w-full overflow-hidden"
+                        style={NEUTRAL_DOT_GRID_STYLE}
+                      >
+                        {previewRects.map((rect) => {
+                          const boxStyle: React.CSSProperties = {
+                            left: `${rect.leftPct}%`,
+                            top: `${rect.topPct}%`,
+                            width: `${rect.widthPct}%`,
+                            height: `${rect.heightPct}%`,
+                            ...(rect.fill ? { backgroundColor: rect.fill } : {}),
+                          };
+
+                          if (rect.kind === "reference") {
+                            return (
+                              <div
+                                key={rect.id}
+                                style={boxStyle}
+                                className="absolute overflow-hidden rounded-[2px] border border-border bg-card-bg shadow-[0_1px_2px_rgba(0,0,0,0.05)]"
+                              >
+                                {rect.imageUrl ? (
+                                  /* eslint-disable-next-line @next/next/no-img-element */
+                                  <img
+                                    src={rect.imageUrl}
+                                    alt=""
+                                    loading="lazy"
+                                    onError={(e) => {
+                                      e.currentTarget.style.display = "none";
+                                    }}
+                                    className="h-full w-full object-cover opacity-90"
+                                  />
+                                ) : null}
+                              </div>
+                            );
+                          }
+
+                          if (rect.kind === "text") {
+                            return (
+                              <div
+                                key={rect.id}
+                                style={boxStyle}
+                                className="absolute flex flex-col justify-center gap-[2px] rounded-[2px] px-[3%]"
+                              >
+                                <div className="h-[2px] w-4/5 rounded-[1px] bg-text-muted/45" />
+                                <div className="h-[2px] w-1/2 rounded-[1px] bg-text-muted/25" />
+                              </div>
+                            );
+                          }
+
+                          return (
+                            <div
+                              key={rect.id}
+                              style={boxStyle}
+                              className={`absolute overflow-hidden rounded-[3px] border border-border shadow-[0_1px_2px_rgba(0,0,0,0.06)] ${
+                                rect.fill ? "" : "bg-card-bg"
+                              }`}
+                            >
+                              {rect.kind === "artboard" || rect.hasChildren ? (
+                                <div className="flex h-full w-full flex-col gap-[8%] p-[9%]">
+                                  <div
+                                    className="h-[10%] min-h-[2px] w-2/5 rounded-[1px]"
+                                    style={{
+                                      backgroundColor: "rgba(128, 128, 128, 0.24)",
+                                    }}
+                                  />
+                                  <div
+                                    className="h-[18%] min-h-[3px] w-full rounded-[1px]"
+                                    style={{
+                                      backgroundColor: "rgba(128, 128, 128, 0.14)",
+                                    }}
+                                  />
+                                  <div className="grid flex-1 grid-cols-2 gap-[8%]">
+                                    <div
+                                      className="rounded-[1px]"
+                                      style={{
+                                        backgroundColor: "rgba(128, 128, 128, 0.12)",
+                                      }}
+                                    />
+                                    <div
+                                      className="rounded-[1px]"
+                                      style={{
+                                        backgroundColor: "rgba(128, 128, 128, 0.12)",
+                                      }}
+                                    />
+                                  </div>
+                                </div>
+                              ) : null}
+                            </div>
+                          );
+                        })}
+                      </div>
                     ) : (
                       <div
                         className="flex h-full w-full items-center justify-center"
-                        style={{
-                          backgroundImage:
-                            "radial-gradient(circle, var(--border-hover) 1px, transparent 1px)",
-                          backgroundSize: "14px 14px",
-                        }}
+                        style={NEUTRAL_DOT_GRID_STYLE}
                       >
                         <div className="flex items-center gap-2 rounded-[4px] border border-border bg-card-bg/90 px-3 py-1.5">
                           <span
@@ -349,6 +609,11 @@ export function HomeClient() {
                       </div>
                       <div className="mt-0.5 truncate font-mono text-[11px] text-text-muted">
                         {relativeProjectTime(project.createdAt)}
+                        {screenCount > 0
+                          ? ` · ${screenCount} screen${screenCount === 1 ? "" : "s"}`
+                          : frameCount > 0
+                            ? ` · ${frameCount} frame${frameCount === 1 ? "" : "s"}`
+                            : ""}
                         {refCount > 0
                           ? ` · ${refCount} ref${refCount === 1 ? "" : "s"}`
                           : ""}

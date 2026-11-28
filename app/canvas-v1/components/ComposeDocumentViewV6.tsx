@@ -187,6 +187,8 @@ type ComposeDocumentViewV6Props = {
   masterEditDirty?: boolean;
   /** Opens the full component library (e.g. from insertion bar “Browse all”). */
   onOpenGallery?: () => void;
+  /** Hide root frame's selection outline & label when the host wrapper (CanvasFrame) renders them. */
+  hideRootSelectionChrome?: boolean;
 };
 
 /** Legacy ADD_TEXT placeholder — Esc still discards if unchanged from this string. */
@@ -741,34 +743,9 @@ function BreakoutBadge() {
   );
 }
 
-// ── Empty Frame Indicator ─────────────────────────────────────────
-
-function EmptyFrameLabel({ style }: { style: DesignNodeStyle }) {
-  const w = typeof style.width === "number" ? style.width : 0;
-  const h = typeof style.height === "number" ? style.height : 0;
-  if (w < 100 || h < 60) return null;
-  return (
-    <span
-      style={{
-        position: "absolute",
-        top: "50%",
-        left: "50%",
-        transform: "translate(-50%, -50%)",
-        fontSize: 10,
-        color: "#A0A0A0",
-        fontStyle: "italic",
-        pointerEvents: "none",
-        whiteSpace: "nowrap",
-      }}
-    >
-      Empty
-    </span>
-  );
-}
-
 // ── Main Render Function ───────────────────────────────────────────
 
-function RenderDesignNode({ node, breakpoint = "desktop", selectedNodeId, selectedNodeIds, editingNodeId, interactive, onSelect, onToggleSelect, onStartEdit, onCommitEdit, onDiscardTextEdit, onContextMenu, rootNodeId, onInsertSection, onOpenGallery, liveHits }: {
+function RenderDesignNode({ node, breakpoint = "desktop", selectedNodeId, selectedNodeIds, editingNodeId, interactive, onSelect, onToggleSelect, onStartEdit, onCommitEdit, onDiscardTextEdit, onContextMenu, rootNodeId, hideRootSelectionChrome = false, onInsertSection, onOpenGallery, liveHits }: {
   node: DesignNode;
   breakpoint?: Breakpoint;
   selectedNodeId: string | null;
@@ -785,6 +762,8 @@ function RenderDesignNode({ node, breakpoint = "desktop", selectedNodeId, select
   onContextMenu?: (node: DesignNode, event: React.MouseEvent) => void;
   /** ID of the root node — used to detect root frame for insertion bars */
   rootNodeId?: string;
+  /** Suppress root frame selection outline when rendered inside CanvasFrame */
+  hideRootSelectionChrome?: boolean;
   /** Insert callback — only used at root frame level */
   onInsertSection?: (index: number, section: DesignNode, parentNodeId?: string | null) => void;
   onOpenGallery?: () => void;
@@ -845,11 +824,15 @@ function RenderDesignNode({ node, breakpoint = "desktop", selectedNodeId, select
           : isLightColor(node.style.foreground)
       );
 
+      // Check if this is the root frame — interleave insertion bars only when populated
+      const isRootFrame = rootNodeId != null && node.id === rootNodeId;
+      const suppressRootOutline = isRootFrame && hideRootSelectionChrome;
+
       const frameStyle: React.CSSProperties = {
         ...cssStyle,
         ...(hasCover ? { position: "relative", overflow: "hidden" } : {}),
         boxSizing: "border-box",
-        ...selectionOutlineStyle(selLevel, isLiveHit),
+        ...(suppressRootOutline ? {} : selectionOutlineStyle(selLevel, isLiveHit)),
       };
 
       // Breakout badge needs a positioning context
@@ -857,11 +840,11 @@ function RenderDesignNode({ node, breakpoint = "desktop", selectedNodeId, select
         frameStyle.position = "relative";
       }
 
-      // Check if this is the root frame — interleave insertion bars
-      const isRootFrame = rootNodeId != null && node.id === rootNodeId;
-      const showInsertionBars = isRootFrame && interactive && onInsertSection;
+      const showInsertionBars =
+        isRootFrame && interactive && onInsertSection && (node.children?.length ?? 0) > 0;
 
-      const renderedChildren = showInsertionBars
+      const renderedChildren =
+        showInsertionBars && onInsertSection
         ? (() => {
             const children = node.children ?? [];
             const elements: React.ReactNode[] = [];
@@ -926,9 +909,6 @@ function RenderDesignNode({ node, breakpoint = "desktop", selectedNodeId, select
           {hasCover && <CoverImage src={coverSrc} size={node.style.coverSize} position={node.style.coverPosition} />}
           {needsScrim && <CoverScrim background={resolveCoverScrimBackground(node.style)} />}
           {renderedChildren}
-          {(!node.children || node.children.length === 0) && (
-            <EmptyFrameLabel style={node.style} />
-          )}
         </div>
       );
     }
@@ -1305,6 +1285,48 @@ function RenderDesignNode({ node, breakpoint = "desktop", selectedNodeId, select
   }
 }
 
+// ── Unscaled Layout Measurement ─────────────────────────────────────
+// Reads world-space box relative to `container` via offsetParent chain so
+// parent CSS `transform: scale(zoom)` transitions never produce stale rects.
+
+function measureRelativeToContainer(
+  el: HTMLElement,
+  container: HTMLElement,
+  zoom: number,
+): { top: number; left: number; width: number; height: number } {
+  let top = 0;
+  let left = 0;
+  let cur: HTMLElement | null = el;
+  while (cur && cur !== container) {
+    left += cur.offsetLeft;
+    top += cur.offsetTop;
+    const parent = cur.offsetParent as HTMLElement | null;
+    if (!parent) break;
+    if (parent !== container) {
+      left += parent.clientLeft;
+      top += parent.clientTop;
+    }
+    cur = parent;
+  }
+  if (cur === container && (el.offsetWidth > 0 || el.offsetHeight > 0)) {
+    return {
+      top,
+      left,
+      width: el.offsetWidth,
+      height: el.offsetHeight,
+    };
+  }
+  const cr = container.getBoundingClientRect();
+  const er = el.getBoundingClientRect();
+  const safeZoom = zoom || 1;
+  return {
+    top: (er.top - cr.top) / safeZoom,
+    left: (er.left - cr.left) / safeZoom,
+    width: el.offsetWidth > 0 ? el.offsetWidth : er.width / safeZoom,
+    height: el.offsetHeight > 0 ? el.offsetHeight : er.height / safeZoom,
+  };
+}
+
 // ── Resize Overlay ────────────────────────────────────────────────
 // Measures the selected node's DOM element and positions resize handles over it.
 
@@ -1348,14 +1370,7 @@ function ResizeOverlay({
     }
 
     const measure = () => {
-      const containerRect = container.getBoundingClientRect();
-      const elRect = nodeEl.getBoundingClientRect();
-      setNodeRect({
-        top: (elRect.top - containerRect.top) / zoom,
-        left: (elRect.left - containerRect.left) / zoom,
-        width: elRect.width / zoom,
-        height: elRect.height / zoom,
-      });
+      setNodeRect(measureRelativeToContainer(nodeEl, container, zoom));
     };
 
     measure();
@@ -1368,9 +1383,19 @@ function ResizeOverlay({
     const mutationObserver = new MutationObserver(measure);
     mutationObserver.observe(container, { childList: true, subtree: true });
 
+    // Re-measure after discrete zoom CSS transform transition settles
+    const surface = container.closest<HTMLElement>('[data-canvas-surface="true"]');
+    const onTransitionEnd = (e: TransitionEvent) => {
+      if (e.propertyName === "transform") measure();
+    };
+    surface?.addEventListener("transitionend", onTransitionEnd);
+    const fallbackTimer = window.setTimeout(measure, 180);
+
     return () => {
       observer.disconnect();
       mutationObserver.disconnect();
+      surface?.removeEventListener("transitionend", onTransitionEnd);
+      window.clearTimeout(fallbackTimer);
     };
   }, [selectedNodeId, editingNodeId, containerRef, zoom, tree]);
 
@@ -1466,6 +1491,7 @@ export function ComposeDocumentViewV6({
   canvasTool = "select",
   masterEditDirty = false,
   onOpenGallery,
+  hideRootSelectionChrome = false,
 }: ComposeDocumentViewV6Props) {
   const [editingNodeId, setEditingNodeId] = React.useState<string | null>(null);
   const historyPushedRef = React.useRef(false);
@@ -1634,8 +1660,11 @@ export function ComposeDocumentViewV6({
         return;
       }
       const nodeId = target.getAttribute("data-node-id");
-      // Selected nodes must never keep the hover chip (must run before stale same-target return)
-      if (nodeId && (nodeId === selectedNodeId || selectedNodeIds.includes(nodeId))) {
+      // Selected nodes (or root frame when CanvasFrame owns root chrome) must never keep hover chrome
+      if (
+        (hideRootSelectionChrome && nodeId === resolvedTree.id) ||
+        (nodeId && (nodeId === selectedNodeId || selectedNodeIds.includes(nodeId)))
+      ) {
         clearHoverOutline();
         return;
       }
@@ -1661,8 +1690,15 @@ export function ComposeDocumentViewV6({
               return nodeType.charAt(0).toUpperCase() + nodeType.slice(1);
             })();
 
-        hoverLabelRef.current.style.top = `${(nodeRect.top - containerRect.top) / zoom - 18}px`;
+        const invZoom = 1 / Math.max(zoom, 0.25);
+        hoverLabelRef.current.style.height = "16px";
+        hoverLabelRef.current.style.display = "flex";
+        hoverLabelRef.current.style.alignItems = "flex-end";
+        hoverLabelRef.current.style.paddingBottom = "4px";
+        hoverLabelRef.current.style.top = `${(nodeRect.top - containerRect.top) / zoom - 16}px`;
         hoverLabelRef.current.style.left = `${(nodeRect.left - containerRect.left) / zoom}px`;
+        hoverLabelRef.current.style.transform = `scale(${invZoom})`;
+        hoverLabelRef.current.style.transformOrigin = "bottom left";
         hoverLabelRef.current.querySelector("span")!.textContent = displayType;
         hoverLabelRef.current.style.opacity = "1";
       }
@@ -1796,7 +1832,7 @@ export function ComposeDocumentViewV6({
         hideMeasureGuides();
       }
     },
-    [interactive, selectedNodeId, selectedNodeIds, clearHoverOutline, zoom, resolvedTree]
+    [interactive, selectedNodeId, selectedNodeIds, clearHoverOutline, zoom, resolvedTree, hideRootSelectionChrome]
   );
 
   const handleHoverLeave = React.useCallback(() => {
@@ -2094,28 +2130,42 @@ export function ComposeDocumentViewV6({
   // ── Selection label (React-rendered, only changes on selection) ──────
   const selectedNodeInfo = React.useMemo(() => {
     if (!selectedNodeId || editingNodeId) return null;
+    if (hideRootSelectionChrome && selectedNodeId === resolvedTree.id) return null;
     const node = findDesignNodeById(resolvedTree, selectedNodeId);
     if (!node) return null;
     return {
       text: formatDesignNodeLabel(node),
       nodeId: selectedNodeId,
     };
-  }, [selectedNodeId, editingNodeId, resolvedTree]);
+  }, [selectedNodeId, editingNodeId, resolvedTree, hideRootSelectionChrome]);
 
   const [selLabelPos, setSelLabelPos] = React.useState<{ top: number; left: number } | null>(null);
 
   React.useEffect(() => {
     if (!selectedNodeInfo || !containerRef.current) { setSelLabelPos(null); return; }
-    const el = containerRef.current.querySelector<HTMLElement>(
+    const container = containerRef.current;
+    const el = container.querySelector<HTMLElement>(
       `[data-node-id="${selectedNodeInfo.nodeId}"]`
     );
     if (!el) { setSelLabelPos(null); return; }
-    const cr = containerRef.current.getBoundingClientRect();
-    const nr = el.getBoundingClientRect();
-    setSelLabelPos({
-      top: (nr.top - cr.top) / zoom - 18,
-      left: (nr.left - cr.left) / zoom,
-    });
+    const measure = () => {
+      const rect = measureRelativeToContainer(el, container, zoom);
+      setSelLabelPos({
+        top: rect.top - 16,
+        left: rect.left,
+      });
+    };
+    measure();
+    const surface = container.closest<HTMLElement>('[data-canvas-surface="true"]');
+    const onTransitionEnd = (e: TransitionEvent) => {
+      if (e.propertyName === "transform") measure();
+    };
+    surface?.addEventListener("transitionend", onTransitionEnd);
+    const fallbackTimer = window.setTimeout(measure, 180);
+    return () => {
+      surface?.removeEventListener("transitionend", onTransitionEnd);
+      window.clearTimeout(fallbackTimer);
+    };
   }, [selectedNodeInfo, zoom, resolvedTree]);
 
   // ── Parent boundary on drill-in (React-rendered) ────────────────────
@@ -2136,18 +2186,25 @@ export function ComposeDocumentViewV6({
       return;
     }
     if (!parentBoundaryId || !containerRef.current) { setParentBounds(null); return; }
-    const el = containerRef.current.querySelector<HTMLElement>(
+    const container = containerRef.current;
+    const el = container.querySelector<HTMLElement>(
       `[data-node-id="${parentBoundaryId}"]`
     );
     if (!el) { setParentBounds(null); return; }
-    const cr = containerRef.current.getBoundingClientRect();
-    const er = el.getBoundingClientRect();
-    setParentBounds({
-      top: (er.top - cr.top) / zoom,
-      left: (er.left - cr.left) / zoom,
-      width: er.width / zoom,
-      height: er.height / zoom,
-    });
+    const measure = () => {
+      setParentBounds(measureRelativeToContainer(el, container, zoom));
+    };
+    measure();
+    const surface = container.closest<HTMLElement>('[data-canvas-surface="true"]');
+    const onTransitionEnd = (e: TransitionEvent) => {
+      if (e.propertyName === "transform") measure();
+    };
+    surface?.addEventListener("transitionend", onTransitionEnd);
+    const fallbackTimer = window.setTimeout(measure, 180);
+    return () => {
+      surface?.removeEventListener("transitionend", onTransitionEnd);
+      window.clearTimeout(fallbackTimer);
+    };
   }, [parentBoundaryId, zoom, resolvedTree, editingNodeId]);
 
   // Determine if selected node is absolute (for move cursor)
@@ -2180,6 +2237,7 @@ export function ComposeDocumentViewV6({
   // ── Drag opacity: dim selection outline during drag ────────────────
   React.useEffect(() => {
     if (!isDragging || !selectedNodeId || !containerRef.current || editingNodeId) return;
+    if (hideRootSelectionChrome && selectedNodeId === resolvedTree.id) return;
     const el = containerRef.current.querySelector<HTMLElement>(
       `[data-node-id="${selectedNodeId}"]`
     );
@@ -2192,7 +2250,7 @@ export function ComposeDocumentViewV6({
       el.style.outline = `1px solid ${CANVAS_SEL_PRIMARY}`;
       el.style.outlineOffset = "-1px";
     };
-  }, [isDragging, selectedNodeId, editingNodeId]);
+  }, [isDragging, selectedNodeId, editingNodeId, hideRootSelectionChrome, resolvedTree.id]);
 
   const handleSelect = React.useCallback(
     (nodeId: string) => {
@@ -2439,6 +2497,7 @@ export function ComposeDocumentViewV6({
           onDiscardTextEdit={handleDiscardTextEditInner}
           onContextMenu={onContextMenu}
           rootNodeId={tree.id}
+          hideRootSelectionChrome={hideRootSelectionChrome}
           onInsertSection={onInsertSection}
           onOpenGallery={onOpenGallery}
           liveHits={rubberBand.liveHits}
@@ -2516,11 +2575,21 @@ export function ComposeDocumentViewV6({
       {/* ── Selection label ── */}
       {interactive && selectedNodeInfo && selLabelPos && (
         <div style={{
-          position: "absolute", top: selLabelPos.top, left: selLabelPos.left,
-          zIndex: 10001, pointerEvents: "none",
+          position: "absolute",
+          top: selLabelPos.top,
+          left: selLabelPos.left,
+          height: 16,
+          display: "flex",
+          alignItems: "flex-end",
+          paddingBottom: 4,
+          transform: `scale(${1 / Math.max(zoom, 0.25)})`,
+          transformOrigin: "bottom left",
+          zIndex: 10001,
+          pointerEvents: "none",
         }}>
           <span style={{
             fontSize: 10,
+            lineHeight: 1,
             fontFamily: "system-ui, -apple-system, sans-serif",
             fontWeight: 500,
             color: CANVAS_SEL_LABEL,

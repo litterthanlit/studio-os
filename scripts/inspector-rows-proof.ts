@@ -283,7 +283,40 @@ async function main() {
     return counts;
   };
   await show("desk", "box");
-  // number: X Y rot Z W H opacity radius TL TR BR BL; select: W/H menus, ratio, blend; text: min W, min H, max W
+  // Appearance starts minimal at rest (Opacity + Radius; Blend mode, Overflow, Clip mask tucked behind disclosure).
+  const isHiddenDescendant = (el: FakeElement) => {
+    for (let n: FakeElement | null = el; n; n = n.parentNode as FakeElement | null) {
+      if (n.hasAttribute("hidden")) return true;
+    }
+    return false;
+  };
+  const appearanceSec = section("Appearance");
+  const appearanceExtras = first(appearanceSec, byAttr("data-appearance-extras"));
+  assert.ok(appearanceExtras && appearanceExtras.hasAttribute("hidden"), "Appearance extras start hidden at rest");
+  const visibleAppearance = all(appearanceSec, isFieldControl).filter((el) => !isHiddenDescendant(el));
+  assert.deepEqual(
+    visibleAppearance.map((el) => el.getAttribute("aria-label") ?? reactProps(el)["aria-label"]),
+    ["Opacity", "Corner radius", "Top left radius", "Top right radius", "Bottom right radius", "Bottom left radius"],
+    "Appearance at rest shows only Opacity and Corner radius controls",
+  );
+  const appearancePlus = first(
+    appearanceSec,
+    (el) => el.tagName === "BUTTON" && /more appearance options/i.test(el.getAttribute("aria-label") ?? ""),
+  );
+  assert.ok(appearancePlus, "Appearance has a More appearance options disclosure button");
+  assert.equal(reactProps(appearancePlus)["aria-expanded"], false, "Appearance disclosure starts collapsed");
+  await fire(appearancePlus, "onClick");
+  assert.equal(reactProps(appearancePlus)["aria-expanded"], true, "Appearance disclosure expands on click");
+  assert.equal(
+    first(appearanceSec, byAttr("data-appearance-extras"))?.hasAttribute("hidden"),
+    false,
+    "Appearance extras are revealed after clicking disclosure",
+  );
+  const clipLeading = first(field("Clip mask"), byAttr("data-field-leading"));
+  assert.ok(clipLeading && all(clipLeading, (el) => el.tagName === "SVG").length > 0, "Clip mask uses an SVG icon leading");
+  assert.equal(clipLeading.textContent.trim(), "", "Clip mask leading does not render 'Mk'");
+
+  // number: X Y rot Z W H opacity radius TL TR BR BL; select: W/H menus, ratio, blend, overflow, clip; text: min W, min H, max W
   const frameCount = checkGlyphs("frame", ["Position", "Size", "Appearance"], { number: 12, select: 4, text: 3 });
   await show("desk", "title");
   // number: X Y rot W H opacity radius size lh ls; select: W/H menus, blend, font, weight
@@ -545,6 +578,29 @@ async function main() {
   }
   assert.ok(exercised >= 20, `exercised ${exercised} controls on the text node, expected at least 20`);
   results.push(`(e) no vertical-align control; ${exercised} controls on a text node never wrote display, flexDirection or justifyContent`);
+
+  // ── (f) Appearance disclosure controls (Blend mode, Overflow, Clip mask) ──
+  await show("desk", "box");
+  const disclosureBtn = first(
+    section("Appearance"),
+    (el) => el.tagName === "BUTTON" && /more appearance options/i.test(el.getAttribute("aria-label") ?? ""),
+  )!;
+  await fire(disclosureBtn, "onClick");
+  const blendSelect = first(field("Blend mode"), (el) => el.tagName === "SELECT")!;
+  await fire(blendSelect, "onChange", "multiply");
+  assert.equal(nodeOf("desk", "box").style.blendMode, "multiply", "Blend mode writes blendMode");
+  const overflowSelect = first(field("Overflow"), (el) => el.tagName === "SELECT")!;
+  await fire(overflowSelect, "onChange", "hidden");
+  assert.equal(nodeOf("desk", "box").style.overflow, "hidden", "Overflow writes hidden");
+  const clipSelect = first(field("Clip mask"), (el) => el.tagName === "SELECT")!;
+  await fire(clipSelect, "onChange", "circle");
+  assert.equal(nodeOf("desk", "box").style.clipPath?.type, "circle", "Clip mask writes circle");
+  const lockedDisclosure = first(
+    section("Appearance"),
+    (el) => el.tagName === "BUTTON" && /stay open while set/i.test(el.getAttribute("aria-label") ?? ""),
+  )!;
+  assert.equal(reactProps(lockedDisclosure).disabled, true, "Appearance disclosure stays open while blend/overflow/clip is set");
+  results.push("(f) Appearance stays minimal at rest; disclosure reveals Blend mode, Overflow and Clip mask (SVG icon) and auto-expands when set");
 
   await act(async () => root.unmount());
   for (const line of results) console.log(line);

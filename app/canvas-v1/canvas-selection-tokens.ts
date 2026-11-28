@@ -13,10 +13,10 @@ export const CANVAS_SEL_TEXT_SECONDARY = "rgba(59, 130, 246, 0.26)";
 export const CANVAS_SEL_TEXT_LIVE = "rgba(59, 130, 246, 0.16)";
 
 /** Floating label above selection (text only — no heavy filled badge) */
-export const CANVAS_SEL_LABEL = "rgba(37, 99, 235, 0.78)";
+export const CANVAS_SEL_LABEL = "rgba(37, 99, 235, 0.88)";
 
-export const CANVAS_SEL_HANDLE_STROKE = "rgba(59, 130, 250, 0.52)";
-export const CANVAS_SEL_HANDLE_HOVER = "rgba(59, 130, 250, 0.16)";
+export const CANVAS_SEL_HANDLE_STROKE = "rgba(59, 130, 246, 0.85)";
+export const CANVAS_SEL_HANDLE_HOVER = "rgba(59, 130, 246, 0.22)";
 
 export const CANVAS_SEL_FILL_SOFT = "rgba(191, 219, 254, 0.22)";
 export const CANVAS_SEL_MARQUEE_BORDER = "rgba(59, 130, 246, 0.28)";

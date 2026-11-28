@@ -11,7 +11,7 @@ import {
 } from "@/lib/canvas/unified-canvas-state";
 import { useCanvasImageUploader } from "@/lib/canvas/use-canvas-asset-upload";
 import { withAssetIdentity } from "@/lib/canvas/use-data-url-asset-migration";
-import { IconDesktopDevice, IconMobileDevice, IconPlus } from "./EditorIcons";
+import { IconPlus } from "./EditorIcons";
 import { LayersPanelV3 } from "./LayersPanelV3";
 
 export type EditorLeftTabId = "layers" | "sources";
@@ -203,7 +203,6 @@ export function EditorLeftPanel({
   const [isUploading, setIsUploading] = React.useState(false);
   const [uploadError, setUploadError] = React.useState<string | null>(null);
 
-  const activeBreakpoint = state.activeBreakpoint ?? "desktop";
   const refCount = React.useMemo(
     () => state.items.filter((i) => i.kind === "reference").length,
     [state.items]
@@ -279,7 +278,7 @@ export function EditorLeftPanel({
         onChange={(e) => void handleFilesSelected(e.target.files)}
       />
 
-      {/* Single crisp header row: pill tabs (Layers | Sources) + inline breakpoint toggle or + Add */}
+      {/* Single crisp header row: pill tabs (Layers | Sources) + Add (when on Sources) */}
       <div className="flex h-9 shrink-0 items-center justify-between gap-1 border-b border-[var(--border-subtle)] px-2">
         <div
           className="flex min-w-0 items-center gap-1"
@@ -318,40 +317,7 @@ export function EditorLeftPanel({
           })}
         </div>
 
-        {activeTab === "layers" ? (
-          <div className="grid w-[48px] shrink-0 grid-cols-2 gap-[2px] rounded-[4px] border border-[var(--border-subtle)] bg-[var(--inspector-control-bg)] p-[2px]">
-            <button
-              type="button"
-              title="Desktop breakpoint"
-              aria-label="Desktop breakpoint"
-              aria-pressed={activeBreakpoint === "desktop"}
-              onClick={() => dispatch({ type: "SET_ACTIVE_BREAKPOINT", breakpoint: "desktop" })}
-              className={cn(
-                "flex h-[19px] cursor-pointer items-center justify-center rounded-[2.5px] transition-colors",
-                activeBreakpoint === "desktop"
-                  ? "bg-[var(--seg-active-bg)] text-[var(--text-primary)] shadow-[0_1px_2px_rgba(0,0,0,0.18)]"
-                  : "bg-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-              )}
-            >
-              <IconDesktopDevice size={11} strokeWidth={1.1} />
-            </button>
-            <button
-              type="button"
-              title="Mobile breakpoint"
-              aria-label="Mobile breakpoint"
-              aria-pressed={activeBreakpoint === "mobile"}
-              onClick={() => dispatch({ type: "SET_ACTIVE_BREAKPOINT", breakpoint: "mobile" })}
-              className={cn(
-                "flex h-[19px] cursor-pointer items-center justify-center rounded-[2.5px] transition-colors",
-                activeBreakpoint === "mobile"
-                  ? "bg-[var(--seg-active-bg)] text-[var(--text-primary)] shadow-[0_1px_2px_rgba(0,0,0,0.18)]"
-                  : "bg-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-              )}
-            >
-              <IconMobileDevice size={11} strokeWidth={1.1} />
-            </button>
-          </div>
-        ) : (
+        {activeTab === "sources" && (
           <button
             type="button"
             onClick={triggerUpload}

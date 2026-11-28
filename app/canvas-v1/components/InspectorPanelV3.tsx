@@ -114,6 +114,7 @@ type InspectorSelectionSummaryProps = {
   icon: SummaryIcon;
   showTasteAction: boolean;
   onRefineWithTaste: () => void;
+  onRename?: (nextName: string) => void;
 };
 
 function InspectorSelectionSummary({
@@ -122,17 +123,92 @@ function InspectorSelectionSummary({
   icon: Icon,
   showTasteAction,
   onRefineWithTaste,
+  onRename,
 }: InspectorSelectionSummaryProps) {
+  const [isEditing, setIsEditing] = React.useState(false);
+  const [draft, setDraft] = React.useState(title);
+  const [syncedTitle, setSyncedTitle] = React.useState(title);
+  const inputRef = React.useRef<HTMLInputElement>(null);
+  const skipBlurCommitRef = React.useRef(false);
+
+  if (syncedTitle !== title) {
+    setSyncedTitle(title);
+    setIsEditing(false);
+    setDraft(title);
+  }
+
+  React.useEffect(() => {
+    if (!isEditing) return;
+    inputRef.current?.focus();
+    inputRef.current?.select();
+  }, [isEditing]);
+
+  const startEdit = () => {
+    if (!onRename) return;
+    skipBlurCommitRef.current = false;
+    setDraft(title);
+    setIsEditing(true);
+  };
+
+  const commitRename = () => {
+    if (skipBlurCommitRef.current) {
+      skipBlurCommitRef.current = false;
+      return;
+    }
+    const trimmed = draft.trim();
+    setIsEditing(false);
+    if (trimmed && trimmed !== title) {
+      onRename?.(trimmed);
+    } else {
+      setDraft(title);
+    }
+  };
+
   return (
     <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--inspector-border)] bg-[var(--inspector-bg)] px-3 py-2.5">
-      <div className="flex min-w-0 items-center gap-2">
+      <div className="flex min-w-0 flex-1 items-center gap-2">
         <div className="flex size-6 shrink-0 items-center justify-center rounded-[4px] bg-[var(--accent-subtle)] text-[var(--accent-text,var(--accent))]">
           <Icon size={12.5} strokeWidth={1.1} />
         </div>
-        <div className="min-w-0">
-          <div className="truncate text-[12px] font-medium leading-tight text-[var(--text-primary)]">
-            {title}
-          </div>
+        <div className="min-w-0 flex-1">
+          {isEditing && onRename ? (
+            <input
+              ref={inputRef}
+              type="text"
+              aria-label="Rename selection"
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              onBlur={commitRename}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  commitRename();
+                } else if (e.key === "Escape") {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  skipBlurCommitRef.current = true;
+                  setDraft(title);
+                  setIsEditing(false);
+                }
+              }}
+              className="h-5 w-full min-w-0 rounded-[3px] border border-[var(--accent)] bg-[var(--inspector-control-bg)] px-1 text-[12px] font-medium leading-tight text-[var(--text-primary)] outline-none"
+            />
+          ) : onRename ? (
+            <button
+              type="button"
+              onClick={startEdit}
+              onDoubleClick={startEdit}
+              title="Click to rename"
+              className="block w-full cursor-text truncate rounded-[2px] text-left text-[12px] font-medium leading-tight text-[var(--text-primary)] transition-colors hover:bg-[var(--inspector-surface-hover)]"
+            >
+              {title}
+            </button>
+          ) : (
+            <div className="truncate text-[12px] font-medium leading-tight text-[var(--text-primary)]">
+              {title}
+            </div>
+          )}
           <div className="truncate font-mono text-[9.5px] uppercase tracking-[0.04em] text-[var(--text-muted)]">
             {meta}
           </div>
@@ -762,6 +838,20 @@ export function InspectorPanelV3({
       ? Math.round(activeArtboard.width)
       : BREAKPOINT_WIDTHS[artboardBreakpoint];
 
+  const isCanvasRootItem =
+    singleSelected?.kind === "frame" || singleSelected?.kind === "text";
+
+  const isBlankCanvasFrame =
+    singleSelected?.kind === "frame" && (singleSelected.children?.length ?? 0) === 0;
+
+  const handleMoveCanvasItem = React.useCallback(
+    (x: number, y: number) => {
+      if (!singleSelected) return;
+      dispatch({ type: "MOVE_ITEM", itemId: singleSelected.id, x, y });
+    },
+    [dispatch, singleSelected]
+  );
+
   const selectionSummary = React.useMemo(() => {
     if (selectedDesignNodes.length > 1) {
       const firstNode = selectedDesignNodes[0];
@@ -773,6 +863,7 @@ export function InspectorPanelV3({
         meta: activeArtboard ? `MULTI · ${artboardBreakpoint.toUpperCase()}` : "MULTI-EDIT",
         icon: getSelectionSummaryIcon(firstNode?.type, firstEffectiveStyle),
         canRefine: true,
+        onRename: undefined,
       };
     }
 
@@ -788,11 +879,33 @@ export function InspectorPanelV3({
               ? "STACK"
               : "FRAME"
           : formatNodeType(node.type).toUpperCase();
+      const onRename =
+        isCanvasRootItem && singleSelected && node.id === singleSelected.id
+          ? (nextName: string) => {
+              dispatch({ type: "PUSH_HISTORY", description: "Renamed item" });
+              dispatch({
+                type: "UPDATE_ITEM",
+                itemId: singleSelected.id,
+                changes: { name: nextName } as Partial<FrameItem | TextItem>,
+              });
+            }
+          : activeArtboard && !node.id.includes("::")
+            ? (nextName: string) => {
+                dispatch({ type: "PUSH_HISTORY", description: "Renamed layer" });
+                dispatch({
+                  type: "UPDATE_NODE",
+                  itemId: activeArtboard.id,
+                  nodeId: node.id,
+                  changes: { name: nextName },
+                });
+              }
+            : undefined;
       return {
         title: nodeTitle,
         meta: `${kindMeta} · ${artboardBreakpoint.toUpperCase()}`,
         icon: getSelectionSummaryIcon(node.type, effectiveNodeStyle),
-        canRefine: true,
+        canRefine: !isBlankCanvasFrame,
+        onRename,
       };
     }
 
@@ -803,27 +916,71 @@ export function InspectorPanelV3({
         meta: `${formatNodeType(selectedNode.type).toUpperCase()} · ${artboardBreakpoint.toUpperCase()}`,
         icon: getSelectionSummaryIcon(selectedNode.type),
         canRefine: true,
+        onRename: activeArtboard
+          ? (nextName: string) => {
+              dispatch({ type: "PUSH_HISTORY", description: "Renamed layer" });
+              dispatch({
+                type: "UPDATE_NODE",
+                itemId: activeArtboard.id,
+                nodeId: selectedNode.id,
+                changes: { name: nextName },
+              });
+            }
+          : undefined,
       };
     }
 
     if (singleSelected) {
       const kindLabel = formatNodeType(singleSelected.kind).toUpperCase();
+      const onRename =
+        singleSelected.kind === "reference"
+          ? (nextName: string) => {
+              dispatch({ type: "PUSH_HISTORY", description: "Renamed reference" });
+              dispatch({
+                type: "UPDATE_ITEM",
+                itemId: singleSelected.id,
+                changes: { title: nextName } as Partial<ReferenceItem>,
+              });
+            }
+          : "name" in singleSelected
+            ? (nextName: string) => {
+                dispatch({ type: "PUSH_HISTORY", description: "Renamed item" });
+                dispatch({
+                  type: "UPDATE_ITEM",
+                  itemId: singleSelected.id,
+                  changes: { name: nextName } as Partial<CanvasItem>,
+                });
+              }
+            : undefined;
       return {
         title:
           "name" in singleSelected && singleSelected.name
             ? singleSelected.name
-            : formatNodeType(singleSelected.kind),
+            : singleSelected.kind === "reference" && singleSelected.title
+              ? singleSelected.title
+              : formatNodeType(singleSelected.kind),
         meta: `${kindLabel} · ${Math.round(singleSelected.width)} × ${Math.round(singleSelected.height)}`,
         icon: getSelectionSummaryIcon(singleSelected.kind),
         canRefine:
-          singleSelected.kind === "artboard" ||
-          singleSelected.kind === "frame" ||
-          singleSelected.kind === "text",
+          !isBlankCanvasFrame &&
+          (singleSelected.kind === "artboard" ||
+            singleSelected.kind === "frame" ||
+            singleSelected.kind === "text"),
+        onRename,
       };
     }
 
     return null;
-  }, [activeArtboard, artboardBreakpoint, selectedDesignNodes, selectedNode, singleSelected]);
+  }, [
+    activeArtboard,
+    artboardBreakpoint,
+    dispatch,
+    isBlankCanvasFrame,
+    isCanvasRootItem,
+    selectedDesignNodes,
+    selectedNode,
+    singleSelected,
+  ]);
 
   const handleRefineWithTaste = React.useCallback(() => {
     const target = selectionSummary?.title ?? "the current canvas";
@@ -847,6 +1004,11 @@ export function InspectorPanelV3({
           nodes={selectedDesignNodes}
           documentColors={documentColors}
           tasteProfile={projectTasteProfile}
+          isCanvasRootItem={isCanvasRootItem}
+          canvasPosition={
+            singleSelected ? { x: singleSelected.x, y: singleSelected.y } : undefined
+          }
+          onMoveCanvasItem={isCanvasRootItem ? handleMoveCanvasItem : undefined}
         />
       </>
     );
@@ -922,6 +1084,7 @@ export function InspectorPanelV3({
           icon={selectionSummary.icon}
           showTasteAction={selectionSummary.canRefine}
           onRefineWithTaste={handleRefineWithTaste}
+          onRename={selectionSummary.onRename}
         />
       )}
 

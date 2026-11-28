@@ -608,6 +608,9 @@ type DesignNodeInspectorProps = {
   documentColors: string[];
   /** The project's taste profile: marks, tokens, off-taste hints and the spacing scale. */
   tasteProfile?: TasteProfile | null;
+  isCanvasRootItem?: boolean;
+  canvasPosition?: { x: number; y: number };
+  onMoveCanvasItem?: (x: number, y: number) => void;
 };
 
 export function DesignNodeInspector({
@@ -615,6 +618,9 @@ export function DesignNodeInspector({
   nodes,
   documentColors,
   tasteProfile,
+  isCanvasRootItem = false,
+  canvasPosition,
+  onMoveCanvasItem,
 }: DesignNodeInspectorProps) {
   const { dispatch, state: canvasState } = useCanvas();
   const zoom = canvasState.viewport.zoom || 1;
@@ -848,6 +854,24 @@ export function DesignNodeInspector({
     () => (tree && !isMultiSelect ? resolveInheritedTypography(primaryNode, tree, breakpoint) : null),
     [primaryNode, tree, isMultiSelect, breakpoint]
   );
+
+  const isCanvasRoot = Boolean(
+    isCanvasRootItem && !isMultiSelect && primaryNode.id === artboard.id
+  );
+  const useCanvasPosition = Boolean(
+    isCanvasRoot && canvasPosition && onMoveCanvasItem
+  );
+  const parentNode =
+    !isCanvasRoot && !isMultiSelect && tree
+      ? findDesignNodeParent(tree, primaryNode.id)
+      : null;
+  const parentEffectiveStyle = parentNode
+    ? resolveEffectiveStyle(parentNode, breakpoint)
+    : null;
+  const isPageRoot =
+    !isCanvasRoot && !isMultiSelect && Boolean(tree && primaryNode.id === tree.id);
+  const showFlexChildControls =
+    !isCanvasRoot && !isPageRoot && parentEffectiveStyle?.display !== "grid";
 
   // Debounced history
   const history = useDebouncedHistoryBurst(
@@ -1618,6 +1642,15 @@ export function DesignNodeInspector({
     return values.every((v) => v === values[0]) ? String(values[0]) : "Mixed";
   }
 
+  const [appearanceExtras, setAppearanceExtras] = React.useState<{ key: string; open: boolean } | null>(null);
+  const appearanceExtrasSet =
+    (effectiveStyle.blendMode != null && effectiveStyle.blendMode !== "normal") ||
+    effectiveStyle.overflow === "hidden" ||
+    Boolean(effectiveStyle.clipPath);
+  const showAppearanceExtras =
+    appearanceExtrasSet ||
+    (appearanceExtras?.key === selectionKey ? appearanceExtras.open : false);
+  const appearanceExtrasId = React.useId();
   const [sizeExtrasOpen, setSizeExtrasOpen] = React.useState(false);
   const sizeExtrasSet =
     effectiveStyle.minWidth != null ||
@@ -1678,7 +1711,10 @@ export function DesignNodeInspector({
     return <OverrideResetDot label={label} onReset={() => resetSlot(overridden, label)} />;
   }
 
-  const textFillSection = showStylesTextColorRow ? (
+  const hideEmptyRootTextFill =
+    isCanvasRoot && primaryNode.type === "frame" && !textPaint.present;
+
+  const textFillSection = showStylesTextColorRow && !hideEmptyRootTextFill ? (
     <InspectorSectionCluster ariaLabel="Text fill">
       <InspectorDrawerSection
         title="Text fill"
@@ -2615,25 +2651,57 @@ export function DesignNodeInspector({
             <InspectorGlyphNumberField
               leading="X"
               label="X"
-              value={isBreakout ? effectiveStyle.x ?? 0 : ""}
-              placeholder={isBreakout ? "0" : "—"}
-              hasOverride={hasOverride("x")}
-              onResetOverride={() => resetOverride("x")}
-              disabled={isForbiddenField("x") || !isBreakout}
-              disabledReason={isForbiddenField("x") ? undefined : BREAKOUT_ONLY_TITLE}
-              onChange={(e) => updateStyle({ x: Number(e.target.value) || 0 })}
+              value={
+                useCanvasPosition
+                  ? Math.round(canvasPosition!.x)
+                  : isBreakout
+                    ? effectiveStyle.x ?? 0
+                    : ""
+              }
+              placeholder={useCanvasPosition || isBreakout ? "0" : "—"}
+              hasOverride={!useCanvasPosition && hasOverride("x")}
+              onResetOverride={useCanvasPosition ? undefined : () => resetOverride("x")}
+              disabled={useCanvasPosition ? false : isForbiddenField("x") || !isBreakout}
+              disabledReason={
+                useCanvasPosition || isForbiddenField("x") ? undefined : BREAKOUT_ONLY_TITLE
+              }
+              onChange={(e) => {
+                const nextX = Number(e.target.value) || 0;
+                if (useCanvasPosition) {
+                  history.begin(`Moved ${primaryNode.type}`);
+                  onMoveCanvasItem!(nextX, canvasPosition!.y);
+                } else {
+                  updateStyle({ x: nextX });
+                }
+              }}
               onBlur={() => history.flush()}
             />
             <InspectorGlyphNumberField
               leading="Y"
               label="Y"
-              value={isBreakout ? effectiveStyle.y ?? 0 : ""}
-              placeholder={isBreakout ? "0" : "—"}
-              hasOverride={hasOverride("y")}
-              onResetOverride={() => resetOverride("y")}
-              disabled={isForbiddenField("y") || !isBreakout}
-              disabledReason={isForbiddenField("y") ? undefined : BREAKOUT_ONLY_TITLE}
-              onChange={(e) => updateStyle({ y: Number(e.target.value) || 0 })}
+              value={
+                useCanvasPosition
+                  ? Math.round(canvasPosition!.y)
+                  : isBreakout
+                    ? effectiveStyle.y ?? 0
+                    : ""
+              }
+              placeholder={useCanvasPosition || isBreakout ? "0" : "—"}
+              hasOverride={!useCanvasPosition && hasOverride("y")}
+              onResetOverride={useCanvasPosition ? undefined : () => resetOverride("y")}
+              disabled={useCanvasPosition ? false : isForbiddenField("y") || !isBreakout}
+              disabledReason={
+                useCanvasPosition || isForbiddenField("y") ? undefined : BREAKOUT_ONLY_TITLE
+              }
+              onChange={(e) => {
+                const nextY = Number(e.target.value) || 0;
+                if (useCanvasPosition) {
+                  history.begin(`Moved ${primaryNode.type}`);
+                  onMoveCanvasItem!(canvasPosition!.x, nextY);
+                } else {
+                  updateStyle({ y: nextY });
+                }
+              }}
               onBlur={() => history.flush()}
             />
             {/* Rotation shows where the old Transform › Rotate row did (sections.showSize). */}
@@ -2653,24 +2721,26 @@ export function DesignNodeInspector({
             )}
           </div>
 
-          <div
-            className={cn(isForbiddenField("position") && "cursor-not-allowed opacity-50")}
-            title={isForbiddenField("position") ? FORBIDDEN_FIELD_TITLE : undefined}
-            data-inspector-segmented="Position mode"
-            data-disabled={isForbiddenField("position") ? "true" : undefined}
-          >
-            <InspectorSegmented
-              value={isBreakout ? "absolute" : "relative"}
-              options={[
-                { value: "relative", label: "Flow" },
-                { value: "absolute", label: "Breakout" },
-              ]}
-              onChange={togglePositionMode}
-              disabled={isForbiddenField("position")}
-            />
-          </div>
+          {!isCanvasRoot && (
+            <div
+              className={cn(isForbiddenField("position") && "cursor-not-allowed opacity-50")}
+              title={isForbiddenField("position") ? FORBIDDEN_FIELD_TITLE : undefined}
+              data-inspector-segmented="Position mode"
+              data-disabled={isForbiddenField("position") ? "true" : undefined}
+            >
+              <InspectorSegmented
+                value={isBreakout ? "absolute" : "relative"}
+                options={[
+                  { value: "relative", label: "Flow" },
+                  { value: "absolute", label: "Breakout" },
+                ]}
+                onChange={togglePositionMode}
+                disabled={isForbiddenField("position")}
+              />
+            </div>
+          )}
 
-          {isBreakout && (
+          {!isCanvasRoot && isBreakout && (
             <div className="grid grid-cols-3 gap-1.5">
               <InspectorGlyphNumberField
                 leading="Z"
@@ -2864,6 +2934,7 @@ export function DesignNodeInspector({
             hasOverride={hasOverride}
             resetOverride={resetOverride}
             isForbiddenField={isForbiddenField}
+            showFlexChildControls={showFlexChildControls}
             taste={
               taste === NO_TASTE
                 ? undefined
@@ -2884,7 +2955,29 @@ export function DesignNodeInspector({
       {/* ── APPEARANCE (opacity, radius, blend, overflow, clip mask) ──────────────────────── */}
       {sections.showAppearance && (
         <InspectorSectionCluster ariaLabel="Appearance">
-        <InspectorDrawerSection title="Appearance">
+        <InspectorDrawerSection
+          title="Appearance"
+          actions={
+            <InspectorIconButton
+              label={
+                appearanceExtrasSet
+                  ? "Blend mode, overflow and clip mask stay open while set"
+                  : showAppearanceExtras
+                    ? "Hide more appearance options"
+                    : "More appearance options"
+              }
+              expanded={showAppearanceExtras}
+              controls={appearanceExtrasId}
+              disabled={appearanceExtrasSet}
+              disabledReason="Blend mode, overflow and clip mask stay open while any of them is set"
+              onClick={() =>
+                setAppearanceExtras({ key: selectionKey, open: !showAppearanceExtras })
+              }
+            >
+              <IconPlus />
+            </InspectorIconButton>
+          }
+        >
           <div className={SECTION_BODY}>
             <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_24px] items-center gap-1.5">
               <InspectorGlyphNumberField
@@ -2972,81 +3065,88 @@ export function DesignNodeInspector({
               </div>
             )}
 
-            <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_24px] items-center gap-1.5">
-              <InspectorGlyphSelect
-                leading={<IconBlend />}
-                label="Blend mode"
-                value={effectiveStyle.blendMode ?? "normal"}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  updateStyle({ blendMode: val === "normal" ? undefined : (val as DesignNodeStyle["blendMode"]) });
-                  history.flush();
-                }}
-              >
-                <optgroup label="Common">
-                  <option value="normal">Normal</option>
-                  <option value="multiply">Multiply</option>
-                  <option value="screen">Screen</option>
-                  <option value="overlay">Overlay</option>
-                  <option value="darken">Darken</option>
-                  <option value="lighten">Lighten</option>
-                  <option value="soft-light">Soft Light</option>
-                </optgroup>
-                <optgroup label="More">
-                  <option value="color-dodge">Color Dodge</option>
-                  <option value="color-burn">Color Burn</option>
-                  <option value="hard-light">Hard Light</option>
-                  <option value="difference">Difference</option>
-                  <option value="exclusion">Exclusion</option>
-                  <option value="hue">Hue</option>
-                  <option value="saturation">Saturation</option>
-                  <option value="color">Color</option>
-                  <option value="luminosity">Luminosity</option>
-                </optgroup>
-              </InspectorGlyphSelect>
-              <InspectorGlyphSelect
-                leading={<IconClip />}
-                label="Overflow"
-                value={effectiveStyle.overflow ?? "visible"}
-                hasOverride={hasOverride("overflow")}
-                onResetOverride={() => resetOverride("overflow")}
-                disabled={isForbiddenField("overflow")}
-                onChange={(e) => {
-                  const v = e.target.value as "visible" | "hidden";
-                  applyImmediate({ overflow: v }, v === "hidden" ? "Clip content" : "Overflow visible");
-                }}
-              >
-                <option value="visible">Visible</option>
-                <option value="hidden">Clip</option>
-              </InspectorGlyphSelect>
-            </div>
-
             {/* Object fit (multi-select image nodes; single-select renders inside top Image section) */}
             {isMultiSelect && nodes.every((n) => n.type === "image") && imageFitControl}
 
-            {/* Clip mask: a shape the layer is cut to */}
-            <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_24px] items-center gap-1.5">
-              <InspectorGlyphSelect
-                leading="Mk"
-                label="Clip mask"
-                value={clip?.type ?? "none"}
-                hasOverride={hasOverride("clipPath")}
-                onResetOverride={() => resetOverride("clipPath")}
-                disabled={clipForbidden}
-                onChange={(e) => setClipType(e.target.value)}
-                className="col-span-2"
-                title={clipNoneBlocked}
-              >
-                <option value="none" disabled={Boolean(clipNoneBlocked)}>
-                  {clipNoneBlocked ? `No clip mask (set ${isInstanceChild ? "by the master" : "on desktop"})` : "No clip mask"}
-                </option>
-                <option value="circle">Circle</option>
-                <option value="ellipse">Ellipse</option>
-                <option value="inset">Inset</option>
-                <option value="polygon">Polygon</option>
-              </InspectorGlyphSelect>
+            <div
+              id={appearanceExtrasId}
+              data-appearance-extras
+              hidden={!showAppearanceExtras}
+              className={cn("flex flex-col gap-2", !showAppearanceExtras && "hidden")}
+            >
+              <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_24px] items-center gap-1.5">
+                <InspectorGlyphSelect
+                  leading={<IconBlend />}
+                  label="Blend mode"
+                  value={effectiveStyle.blendMode ?? "normal"}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    updateStyle({ blendMode: val === "normal" ? undefined : (val as DesignNodeStyle["blendMode"]) });
+                    history.flush();
+                  }}
+                >
+                  <optgroup label="Common">
+                    <option value="normal">Normal</option>
+                    <option value="multiply">Multiply</option>
+                    <option value="screen">Screen</option>
+                    <option value="overlay">Overlay</option>
+                    <option value="darken">Darken</option>
+                    <option value="lighten">Lighten</option>
+                    <option value="soft-light">Soft Light</option>
+                  </optgroup>
+                  <optgroup label="More">
+                    <option value="color-dodge">Color Dodge</option>
+                    <option value="color-burn">Color Burn</option>
+                    <option value="hard-light">Hard Light</option>
+                    <option value="difference">Difference</option>
+                    <option value="exclusion">Exclusion</option>
+                    <option value="hue">Hue</option>
+                    <option value="saturation">Saturation</option>
+                    <option value="color">Color</option>
+                    <option value="luminosity">Luminosity</option>
+                  </optgroup>
+                </InspectorGlyphSelect>
+                <InspectorGlyphSelect
+                  leading={<IconClip />}
+                  label="Overflow"
+                  value={effectiveStyle.overflow ?? "visible"}
+                  hasOverride={hasOverride("overflow")}
+                  onResetOverride={() => resetOverride("overflow")}
+                  disabled={isForbiddenField("overflow")}
+                  onChange={(e) => {
+                    const v = e.target.value as "visible" | "hidden";
+                    applyImmediate({ overflow: v }, v === "hidden" ? "Clip content" : "Overflow visible");
+                  }}
+                >
+                  <option value="visible">Visible</option>
+                  <option value="hidden">Clip</option>
+                </InspectorGlyphSelect>
+              </div>
+
+              {/* Clip mask: a shape the layer is cut to */}
+              <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_24px] items-center gap-1.5">
+                <InspectorGlyphSelect
+                  leading={<IconClip />}
+                  label="Clip mask"
+                  value={clip?.type ?? "none"}
+                  hasOverride={hasOverride("clipPath")}
+                  onResetOverride={() => resetOverride("clipPath")}
+                  disabled={clipForbidden}
+                  onChange={(e) => setClipType(e.target.value)}
+                  className="col-span-2"
+                  title={clipNoneBlocked}
+                >
+                  <option value="none" disabled={Boolean(clipNoneBlocked)}>
+                    {clipNoneBlocked ? `No clip mask (set ${isInstanceChild ? "by the master" : "on desktop"})` : "No clip mask"}
+                  </option>
+                  <option value="circle">Circle</option>
+                  <option value="ellipse">Ellipse</option>
+                  <option value="inset">Inset</option>
+                  <option value="polygon">Polygon</option>
+                </InspectorGlyphSelect>
+              </div>
+              {renderClipControls()}
             </div>
-            {renderClipControls()}
           </div>
         </InspectorDrawerSection>
         </InspectorSectionCluster>

@@ -591,6 +591,10 @@ html[data-theme="light"] {
   outline-offset: 1px;
 }
 
+.editor-shell [data-focus-within-input]:focus-visible {
+  outline: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .editor-shell *,
   .editor-shell *::before,

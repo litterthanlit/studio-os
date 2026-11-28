@@ -106,6 +106,7 @@ export type LayoutSectionProps = {
   hasOverride: (property: keyof DesignNodeStyle) => boolean;
   resetOverride: (property: keyof DesignNodeStyle) => void;
   isForbiddenField: (field: string) => boolean;
+  showFlexChildControls?: boolean;
   taste?: LayoutTaste;
 };
 
@@ -422,6 +423,7 @@ export function LayoutSection({
   hasOverride,
   resetOverride,
   isForbiddenField,
+  showFlexChildControls = true,
   taste,
 }: LayoutSectionProps) {
   const mode = layoutModeOf(style);
@@ -622,11 +624,12 @@ export function LayoutSection({
               </div>
             )}
 
-            {!isGrid && (
+            {!isGrid && showFlexChildControls && (
               <div className="grid grid-cols-2 gap-1.5">
                 <InspectorGlyphNumberField
-                  leading="G"
+                  leading="Grow"
                   label="Flex grow"
+                  className="[&_[data-field-leading]]:w-auto [&_[data-field-leading]]:pr-0.5"
                   value={style.flexGrow ?? 0}
                   min={0}
                   step={1}
@@ -637,8 +640,9 @@ export function LayoutSection({
                   onBlur={historyFlush}
                 />
                 <InspectorGlyphNumberField
-                  leading="S"
+                  leading="Shrink"
                   label="Flex shrink"
+                  className="[&_[data-field-leading]]:w-auto [&_[data-field-leading]]:pr-0.5"
                   value={style.flexShrink ?? 1}
                   min={0}
                   step={1}

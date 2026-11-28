@@ -46,7 +46,7 @@ import { exitAnyActiveTextEditing } from "./ComposeDocumentView";
 import { useReferenceExtractor } from "../hooks/useReferenceExtractor";
 import { isModalDialogOpen, useCanvasKeyboard, type ClipboardEntry } from "../hooks/useCanvasKeyboard";
 import { AnimatePresence } from "framer-motion";
-import { Plug, X } from "lucide-react";
+import { Plug } from "lucide-react";
 import { SectionLibraryPanel } from "./SectionLibraryPanel";
 import { ComponentGalleryPanel } from "./ComponentGalleryPanel";
 import {
@@ -665,6 +665,16 @@ export function UnifiedCanvasView({
   // So:  worldX = hookPayload.x - pan.x / zoom
   //      worldY = hookPayload.y - pan.y / zoom
 
+  // Track whether a drag selection or draw-tool commit just completed so we suppress click-to-deselect
+  const didDragSelectRef = React.useRef(false);
+
+  const suppressNextCanvasClick = React.useCallback(() => {
+    didDragSelectRef.current = true;
+    requestAnimationFrame(() => {
+      didDragSelectRef.current = false;
+    });
+  }, []);
+
   const handleCanvasFrameCommit = React.useCallback(
     (payload: FrameDrawCommitPayload) => {
       const { pan, zoom } = viewport;
@@ -672,6 +682,7 @@ export function UnifiedCanvasView({
       const worldY = payload.y - pan.y / zoom;
       const worldWidth = payload.width;
       const worldHeight = payload.height;
+      suppressNextCanvasClick();
       dispatch({
         type: "ADD_FRAME",
         x: Math.round(worldX),
@@ -681,7 +692,7 @@ export function UnifiedCanvasView({
       });
       setActiveTool("select");
     },
-    [viewport, dispatch],
+    [viewport, dispatch, suppressNextCanvasClick],
   );
 
   const handleCanvasTextCommit = React.useCallback(
@@ -691,6 +702,7 @@ export function UnifiedCanvasView({
       const worldY = payload.y - pan.y / zoom;
       const worldWidth = payload.width;
       const worldHeight = payload.height;
+      suppressNextCanvasClick();
       dispatch({
         type: "ADD_TEXT",
         x: Math.round(worldX),
@@ -701,7 +713,7 @@ export function UnifiedCanvasView({
       });
       setActiveTool("select");
     },
-    [viewport, dispatch],
+    [viewport, dispatch, suppressNextCanvasClick],
   );
 
   const canvasFrameDraw = useFrameDraw({
@@ -932,9 +944,6 @@ export function UnifiedCanvasView({
     currentY: number;
   } | null>(null);
 
-  // Track whether a drag selection just completed so we can suppress the click-to-deselect
-  const didDragSelectRef = React.useRef(false);
-
   const handleDragSelectDown = React.useCallback(
     (e: React.MouseEvent) => {
       // Only left mouse button
@@ -990,10 +999,7 @@ export function UnifiedCanvasView({
       if (dx < 5 && dy < 5) return;
 
       // Mark that a drag selection just completed so we suppress the click handler
-      didDragSelectRef.current = true;
-      requestAnimationFrame(() => {
-        didDragSelectRef.current = false;
-      });
+      suppressNextCanvasClick();
 
       // Calculate bounding box
       const selBox = {
@@ -1027,7 +1033,7 @@ export function UnifiedCanvasView({
       window.removeEventListener("mousemove", handleMouseMove);
       window.removeEventListener("mouseup", handleMouseUp);
     };
-  }, [dragSelection, screenToCanvas, items, dispatch]);
+  }, [dragSelection, screenToCanvas, items, dispatch, suppressNextCanvasClick]);
 
   // ── File drop support ──────────────────────────────────────────────
 
@@ -1487,8 +1493,9 @@ export function UnifiedCanvasView({
         onToggleLayers={() => setShowLayers((v) => !v)}
         inspectorVisible={showInspector}
         onToggleInspector={() => setShowInspector((v) => !v)}
-        componentGalleryVisible={showComponentGallery}
-        onToggleComponentGallery={() => setShowComponentGallery((v) => !v)}
+        hasArtboards={hasArtboards}
+        activeBreakpoint={state.activeBreakpoint ?? "desktop"}
+        onBreakpointChange={(bp) => dispatch({ type: "SET_ACTIVE_BREAKPOINT", breakpoint: bp })}
         zoom={viewport.zoom}
         onResetZoom={handleResetZoom}
         onZoomIn={handleZoomIn}
@@ -1558,34 +1565,12 @@ export function UnifiedCanvasView({
         aria-label="Direction & Taste Prompt"
         aria-hidden={!promptDrawerOpen}
         className={cn(
-          "absolute bottom-[58px] left-1/2 z-30 flex max-h-[min(68vh,560px)] w-[500px] max-w-[calc(100%-24px)] -translate-x-1/2 flex-col overflow-hidden rounded-[6px] border border-[var(--border-subtle)] bg-[var(--topbar-bg)]",
+          "absolute bottom-[58px] left-1/2 z-30 flex max-h-[min(68vh,560px)] w-[520px] max-w-[calc(100%-24px)] -translate-x-1/2 flex-col overflow-hidden rounded-[6px] border border-[var(--border-subtle)] bg-[var(--topbar-bg)] transition-colors focus-within:border-[var(--accent)]",
           !promptDrawerOpen && "hidden"
         )}
         style={{ boxShadow: "var(--island-shadow)" }}
         onKeyDown={handlePromptDrawerKeyDown}
       >
-        <div className="flex h-8 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--inspector-surface)] px-2.5">
-          <div className="flex items-center gap-2">
-            <IconPrompt size={12} strokeWidth={1.1} className="text-[var(--accent-text)]" />
-            <span className="font-mono text-[9.5px] uppercase tracking-[0.1em] text-[var(--text-muted)]">
-              Direction
-            </span>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <kbd className="rounded-[3px] border border-[var(--border-subtle)] bg-[var(--inspector-control-bg)] px-1.5 py-0.5 font-mono text-[9.5px] text-[var(--text-muted)]">
-              Esc
-            </kbd>
-            <button
-              type="button"
-              onClick={() => setPromptDrawerOpen(false)}
-              title="Close Direction (Esc)"
-              aria-label="Close Direction"
-              className="flex size-[22px] cursor-pointer items-center justify-center rounded-[4px] text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50"
-            >
-              <X size={13} strokeWidth={1.6} />
-            </button>
-          </div>
-        </div>
         <div className="min-h-0 flex-1 overflow-y-auto">
           <PromptComposerV2
             textareaRef={promptTextareaRef}
@@ -1595,6 +1580,7 @@ export function UnifiedCanvasView({
             retryRef={promptRetryRef}
             compactFloating
             open={promptDrawerOpen}
+            onClose={() => setPromptDrawerOpen(false)}
           />
         </div>
       </div>

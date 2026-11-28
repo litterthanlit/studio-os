@@ -760,16 +760,22 @@ async function proof4PermanentSaveErrorGuard() {
 }
 
 function proof5SourceRouteAndDeadCodeHygiene() {
-  // 5a. Zero Acme Rebrand / picsum.photos anywhere in app/(dashboard)/projects/
-  const projectFiles = collectFilesRecursive(join(root, "app/(dashboard)/projects"));
-  for (const file of projectFiles) {
-    const content = readFileSync(file, "utf8");
-    assert.doesNotMatch(content, /Acme Rebrand/, `unexpected Acme Rebrand in ${file}`);
-    assert.doesNotMatch(content, /picsum\.photos/, `unexpected picsum.photos in ${file}`);
+  // 5a. Zero Acme Rebrand / picsum.photos anywhere in app/(dashboard)/projects/ or app/(dashboard)/home/
+  for (const dir of ["app/(dashboard)/projects", "app/(dashboard)/home"]) {
+    const files = collectFilesRecursive(join(root, dir));
+    for (const file of files) {
+      const content = readFileSync(file, "utf8");
+      assert.doesNotMatch(content, /Acme Rebrand/, `unexpected Acme Rebrand in ${file}`);
+      assert.doesNotMatch(content, /picsum\.photos/, `unexpected picsum.photos in ${file}`);
+    }
   }
-  const projectsClient = readSource("app/(dashboard)/projects/projects-client.tsx");
-  assert.match(projectsClient, /useStudioProjects/);
-  assert.match(projectsClient, /api\.projects\.deleteProject/);
+  const projectsPage = readSource("app/(dashboard)/projects/page.tsx");
+  assert.match(projectsPage, /redirect\(["']\/home["']\)/);
+  assert.equal(existsSync(join(root, "app/(dashboard)/projects/projects-client.tsx")), false);
+
+  const homeClient = readSource("app/(dashboard)/home/home-client.tsx");
+  assert.match(homeClient, /useStudioProjects/);
+  assert.match(homeClient, /api\.projects\.deleteProject/);
 
   // 5b. Zero "Nick" / "NG" defaults across profile-store, home-client, sidebar, settings
   for (const rel of [
@@ -802,12 +808,12 @@ function proof5SourceRouteAndDeadCodeHygiene() {
   const accountAuth = readSource("app/(dashboard)/settings/SettingsAccountAuth.tsx");
   assert.match(accountAuth, /clearUserSessionStorage\(\)/);
 
-  // 5d. Home search & real quick actions, Modal palette & radii, Admin viewerAccess, Share/Privacy/Marketing nav
-  const homeClient = readSource("app/(dashboard)/home/home-client.tsx");
+  // 5d. Unified /home Projects workspace, Modal palette & radii, Admin viewerAccess, Share/Privacy/Marketing nav
   assert.doesNotMatch(homeClient, /Generate Brief/);
   assert.doesNotMatch(homeClient, /Type Explorer/);
+  assert.doesNotMatch(homeClient, /\/component-gallery/);
+  assert.doesNotMatch(homeClient, /\{project\.convexProjectId\}/);
   assert.match(homeClient, /\/canvas\?project=/);
-  assert.match(homeClient, /\/component-gallery/);
 
   const modalSrc = readSource("components/new-project-modal.tsx");
   assert.match(modalSrc, /ACCENT_COLORS\s*=\s*\[\s*["']#4B57DB["']/);
@@ -838,19 +844,18 @@ function proof5SourceRouteAndDeadCodeHygiene() {
     "useStudioProjects must keep loading === true while signed in and remote listMine is still undefined",
   );
 
-  const projectsClientSrc = readSource("app/(dashboard)/projects/projects-client.tsx");
   assert.match(
-    projectsClientSrc,
-    /const\s*\{\s*projects:\s*studioProjects,\s*signedIn,\s*loading\s*\}\s*=\s*useStudioProjects\(\)/,
+    homeClient,
+    /const\s*\{\s*projects,\s*signedIn,\s*loading\s*\}\s*=\s*useStudioProjects\(\)/,
   );
   assert.match(
-    projectsClientSrc,
+    homeClient,
     /if\s*\(\s*projectPendingDelete\.convexProjectId\s*&&\s*convexReady\s*&&\s*signedIn\s*\)/,
-    "projects-client.tsx must gate remote deleteProjectMutation on signedIn",
+    "home-client.tsx must gate remote deleteProjectMutation on signedIn",
   );
   assert.match(
-    projectsClientSrc,
-    /loading\s*&&\s*studioProjects\.length\s*===\s*0\s*&&\s*!showDemo/,
+    homeClient,
+    /loading\s*&&\s*projects\.length\s*===\s*0/,
   );
 
   const sharePage = readSource("app/share/[id]/page.tsx");
@@ -887,6 +892,11 @@ function proof5SourceRouteAndDeadCodeHygiene() {
     "app/canvas-v1/components/FloatingPromptPanel.tsx",
     "app/canvas-v1/components/NodeFormatToolbar.tsx",
     "app/(dashboard)/projects/project-room.tsx",
+    "app/(dashboard)/projects/projects-client.tsx",
+    "app/(dashboard)/brief/brief-client.tsx",
+    "app/(dashboard)/type/type-client.tsx",
+    "app/(dashboard)/vision/vision-client.tsx",
+    "app/(dashboard)/flow/flow-client.tsx",
   ];
   for (const rel of deletedPaths) {
     assert.equal(existsSync(join(root, rel)), false, `expected deleted path to be absent: ${rel}`);

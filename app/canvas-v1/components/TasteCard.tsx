@@ -14,6 +14,7 @@ interface TasteCardProps {
   isRefreshing: boolean;
   refreshError: boolean;
   hasReferences: boolean;
+  hideFidelity?: boolean;
 }
 
 const FIDELITY_OPTIONS: Array<{ value: FidelityMode; label: string }> = [
@@ -30,6 +31,7 @@ export function TasteCard({
   isRefreshing,
   refreshError,
   hasReferences,
+  hideFidelity = false,
 }: TasteCardProps) {
   // Empty state — no taste profile
   if (!tasteProfile) {
@@ -219,14 +221,16 @@ export function TasteCard({
       )}
 
       {/* Fidelity selector */}
-      <div className="pt-1">
-        <InspectorSegmentedControl
-          ariaLabel="Taste fidelity"
-          value={fidelityMode}
-          options={FIDELITY_OPTIONS}
-          onChange={onFidelityChange}
-        />
-      </div>
+      {!hideFidelity && (
+        <div className="pt-1">
+          <InspectorSegmentedControl
+            ariaLabel="Taste fidelity"
+            value={fidelityMode}
+            options={FIDELITY_OPTIONS}
+            onChange={onFidelityChange}
+          />
+        </div>
+      )}
     </div>
   );
 }

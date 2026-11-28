@@ -5,7 +5,8 @@ import type { TextItem } from "@/lib/canvas/unified-canvas-state";
 import { useCanvasDispatch, useCanvasSelector } from "@/lib/canvas/canvas-store";
 import { canvasItemToDesignNode } from "@/lib/canvas/canvas-item-conversion";
 import { ComposeDocumentViewV6 } from "./ComposeDocumentViewV6";
-import type { DesignNode, DesignNodeStyle } from "@/lib/canvas/design-node";
+import { ENTER_TEXT_EDIT_MODE_EVENT } from "@/app/canvas-v1/hooks/useCanvasKeyboard";
+import { findDesignNodeById, type DesignNodeStyle } from "@/lib/canvas/design-node";
 
 type CanvasTextProps = {
   item: TextItem;
@@ -18,6 +19,7 @@ const EMPTY_SELECTED_NODE_IDS: string[] = [];
 
 export const CanvasText = React.memo(function CanvasText({ item, zoom, isDragging, onPointerDown }: CanvasTextProps) {
   const dispatch = useCanvasDispatch();
+  const isSelected = useCanvasSelector((s) => s.selection.selectedItemIds.includes(item.id));
   const isActive = useCanvasSelector((s) => s.selection.activeItemId === item.id);
   const components = useCanvasSelector((s) => s.components);
   const masterEditDirty = useCanvasSelector((s) => Boolean(s.masterEditSession?.dirty));
@@ -28,6 +30,26 @@ export const CanvasText = React.memo(function CanvasText({ item, zoom, isDraggin
   );
 
   const tree = React.useMemo(() => canvasItemToDesignNode(item), [item]);
+  const invZoom = 1 / Math.max(zoom, 0.25);
+  const effectiveSelectedNodeId = selectedNodeId ?? (isSelected && isActive ? tree.id : null);
+
+  // Auto-enter inline text edit mode immediately when a newly placed empty text item mounts
+  const didAutoEditRef = React.useRef(false);
+  const itemText = item.content?.text;
+  React.useEffect(() => {
+    if (didAutoEditRef.current) return;
+    if (itemText === "" && isActive) {
+      didAutoEditRef.current = true;
+      const raf = requestAnimationFrame(() => {
+        window.dispatchEvent(
+          new CustomEvent(ENTER_TEXT_EDIT_MODE_EVENT, {
+            detail: { itemId: item.id, nodeId: tree.id },
+          })
+        );
+      });
+      return () => cancelAnimationFrame(raf);
+    }
+  }, [itemText, isActive, item.id, tree.id]);
 
   // Determine height: "hug" means height is not numeric — use minHeight only
   const heightIsNumeric = typeof item.style.height === "number";
@@ -46,18 +68,15 @@ export const CanvasText = React.memo(function CanvasText({ item, zoom, isDraggin
 
   const handleUpdateContent = React.useCallback(
     (nodeId: string, key: string, value: string) => {
-      if (key === "text") {
-        dispatch({ type: "UPDATE_TEXT_CONTENT_SITE", itemId: item.id, nodeId, text: value });
-        return;
-      }
+      const existingContent = findDesignNodeById(tree, nodeId)?.content ?? {};
       dispatch({
         type: "UPDATE_NODE",
         itemId: item.id,
         nodeId,
-        changes: { content: { [key]: value } },
+        changes: { content: { ...existingContent, [key]: value } },
       });
     },
-    [dispatch, item.id]
+    [dispatch, item.id, tree]
   );
 
   const handleUpdateNodeStyle = React.useCallback(
@@ -101,18 +120,22 @@ export const CanvasText = React.memo(function CanvasText({ item, zoom, isDraggin
     () => ({
       left: item.x,
       top: item.y,
-      width: item.width,
+      width: typeof item.style.width === "number" ? item.style.width : "max-content",
+      minWidth: typeof item.style.width === "number" ? undefined : 16,
       height: computedHeight,
       minHeight: computedHeight ? undefined : 20,
       zIndex: item.zIndex,
       opacity: isDragging ? 0.6 : 1,
       cursor: isDragging ? "grabbing" : "text",
+      outline: isSelected || isActive ? `${invZoom}px solid #4B57DB` : undefined,
+      outlineOffset: 0,
     }),
-    [item.x, item.y, item.width, computedHeight, item.zIndex, isDragging]
+    [item.x, item.y, item.style.width, computedHeight, item.zIndex, isDragging, isSelected, isActive, invZoom]
   );
 
   const handleWrapperPointerDown = React.useCallback(
     (e: React.PointerEvent) => {
+      if ((e.target as HTMLElement).closest("[data-v6-text-editing='true']")) return;
       if (onPointerDown) {
         onPointerDown(e, item.id, item.x, item.y);
       }
@@ -142,7 +165,7 @@ export const CanvasText = React.memo(function CanvasText({ item, zoom, isDraggin
         tree={tree}
         components={components}
         masterEditDirty={masterEditDirty}
-        selectedNodeId={selectedNodeId}
+        selectedNodeId={effectiveSelectedNodeId}
         selectedNodeIds={selectedNodeIds}
         onSelectNode={handleNodeSelect}
         onToggleNodeSelection={handleToggleNodeSelection}
@@ -151,6 +174,8 @@ export const CanvasText = React.memo(function CanvasText({ item, zoom, isDraggin
         onUpdateNodeStyle={handleUpdateNodeStyle}
         onPushHistory={handlePushHistory}
         onDiscardTextEdit={handleDiscardTextEdit}
+        hideRootSelectionChrome
+        canvasTool="select"
         itemId={item.id}
         zoom={zoom}
         interactive

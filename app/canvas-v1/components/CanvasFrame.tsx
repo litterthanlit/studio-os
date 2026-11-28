@@ -4,21 +4,28 @@ import React from "react";
 import type { FrameItem } from "@/lib/canvas/unified-canvas-state";
 import { useCanvasDispatch, useCanvasSelector } from "@/lib/canvas/canvas-store";
 import { canvasItemToDesignNode } from "@/lib/canvas/canvas-item-conversion";
-import { ComposeDocumentViewV6 } from "./ComposeDocumentViewV6";
-import { findDesignNodeById, type DesignNodeStyle } from "@/lib/canvas/design-node";
+import { ComposeDocumentViewV6, exitAnyActiveTextEditingV6 } from "./ComposeDocumentViewV6";
+import { findDesignNodeById, type DesignNode, type DesignNodeStyle } from "@/lib/canvas/design-node";
 import { splitCompositeId } from "@/lib/canvas/component-resolver";
 import { resolveBreakpointTree } from "@/lib/canvas/responsive-tree";
 
 type CanvasFrameProps = {
   item: FrameItem;
   zoom: number;
+  activeTool?: string;
   isDragging?: boolean;
   onPointerDown?: (e: React.PointerEvent, itemId: string, itemX: number, itemY: number) => void;
 };
 
 const EMPTY_SELECTED_NODE_IDS: string[] = [];
 
-export const CanvasFrame = React.memo(function CanvasFrame({ item, zoom, isDragging, onPointerDown }: CanvasFrameProps) {
+export const CanvasFrame = React.memo(function CanvasFrame({
+  item,
+  zoom,
+  activeTool = "select",
+  isDragging,
+  onPointerDown,
+}: CanvasFrameProps) {
   const dispatch = useCanvasDispatch();
   const isSelected = useCanvasSelector((s) => s.selection.selectedItemIds.includes(item.id));
   const isActive = useCanvasSelector((s) => s.selection.activeItemId === item.id);
@@ -62,10 +69,6 @@ export const CanvasFrame = React.memo(function CanvasFrame({ item, zoom, isDragg
           masterNodeId,
           override: { content: { [key]: value } },
         });
-        return;
-      }
-      if (key === "text") {
-        dispatch({ type: "UPDATE_TEXT_CONTENT_SITE", itemId: item.id, nodeId, text: value });
         return;
       }
       const existingContent = findDesignNodeById(rawTree, nodeId)?.content ?? {};
@@ -119,6 +122,26 @@ export const CanvasFrame = React.memo(function CanvasFrame({ item, zoom, isDragg
     [dispatch]
   );
 
+  const handleInsertSection = React.useCallback(
+    (index: number, section: DesignNode, parentNodeId?: string | null) => {
+      dispatch({
+        type: "INSERT_SECTION",
+        itemId: item.id,
+        index,
+        section,
+        parentNodeId: parentNodeId ?? undefined,
+      });
+    },
+    [dispatch, item.id]
+  );
+
+  const handleDiscardTextEdit = React.useCallback(
+    (nodeId: string) => {
+      dispatch({ type: "DELETE_SECTION", itemId: item.id, nodeId });
+    },
+    [dispatch, item.id]
+  );
+
   const wrapperStyle = React.useMemo<React.CSSProperties>(
     () => ({
       left: item.x,
@@ -136,8 +159,9 @@ export const CanvasFrame = React.memo(function CanvasFrame({ item, zoom, isDragg
     Boolean(item.style.gradient) ||
     Boolean(item.style.coverImage);
   const hasBorder = Boolean(item.style.borderWidth && item.style.borderWidth > 0);
+  const hasSurface = hasFill || hasBorder;
   const isEmptyTransparent =
-    !hasFill && !hasBorder && (!item.children || item.children.length === 0);
+    !hasSurface && (!item.children || item.children.length === 0);
 
   const bodyStyle = React.useMemo<React.CSSProperties>(
     () => ({
@@ -150,8 +174,13 @@ export const CanvasFrame = React.memo(function CanvasFrame({ item, zoom, isDragg
             ? `${invZoom}px solid var(--border-control)`
             : undefined,
       outlineOffset: 0,
+      boxShadow: hasSurface
+        ? isDragging
+          ? "var(--float-shadow)"
+          : `0 0 0 ${invZoom}px var(--border-subtle), var(--artboard-shadow)`
+        : undefined,
     }),
-    [item.width, item.height, invZoom, isSelected, isActive, isEmptyTransparent]
+    [item.width, item.height, invZoom, isSelected, isActive, isEmptyTransparent, hasSurface, isDragging]
   );
 
   const labelStyle = React.useMemo<React.CSSProperties>(
@@ -209,6 +238,8 @@ export const CanvasFrame = React.memo(function CanvasFrame({ item, zoom, isDragg
 
   const handleWrapperPointerDown = React.useCallback(
     (e: React.PointerEvent) => {
+      // Let frame/text placement inside the frame reach ComposeDocumentViewV6
+      if (activeTool === "frame" || activeTool === "text") return;
       // Initiate drag if handler is provided
       if (onPointerDown) {
         onPointerDown(e, item.id, item.x, item.y);
@@ -218,13 +249,14 @@ export const CanvasFrame = React.memo(function CanvasFrame({ item, zoom, isDragg
       if (!(e.target as HTMLElement).dataset.canvasItemId) return;
       dispatch({ type: "SELECT_ITEM", itemId: item.id });
     },
-    [dispatch, item.id, item.x, item.y, onPointerDown]
+    [activeTool, dispatch, item.id, item.x, item.y, onPointerDown]
   );
 
   const handleBodyClick = React.useCallback(
     (e: React.MouseEvent) => {
       e.stopPropagation();
       if (!(e.target as HTMLElement).closest("[data-node-id]")) {
+        exitAnyActiveTextEditingV6();
         dispatch({ type: "SELECT_ITEM", itemId: item.id });
       }
     },
@@ -296,6 +328,9 @@ export const CanvasFrame = React.memo(function CanvasFrame({ item, zoom, isDragg
           onUpdateContent={handleUpdateContent}
           onUpdateNodeStyle={handleUpdateNodeStyle}
           onPushHistory={handlePushHistory}
+          onDiscardTextEdit={handleDiscardTextEdit}
+          onInsertSection={handleInsertSection}
+          canvasTool={activeTool}
           hideRootSelectionChrome
           itemId={item.id}
           zoom={zoom}

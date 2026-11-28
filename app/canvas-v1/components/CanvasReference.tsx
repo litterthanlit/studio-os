@@ -52,6 +52,7 @@ export const CanvasReference = React.memo(function CanvasReference({
   const dispatch = useCanvasDispatch();
   const [natural, setNatural] = React.useState<{ width: number; height: number } | null>(null);
   const [lassoRole, setLassoRole] = React.useState<ReferenceRole | null>(null);
+  const [xrayOpen, setXrayOpen] = React.useState(false);
   const [isHovered, setIsHovered] = React.useState(false);
   const roles = item.roles ?? [];
   const displayName = item.title || "reference";
@@ -61,7 +62,8 @@ export const CanvasReference = React.memo(function CanvasReference({
   const zoom = useCanvasSelector((s) => s.viewport.zoom);
   const invZoom = 1 / Math.max(zoom, 0.25);
   // Zoom only feeds the region lasso; keep lassoZoom gated on lassoActive.
-  const lassoActive = xray && isSelected && lassoRole !== null;
+  const showXrayOverlay = xray || (isSelected && xrayOpen);
+  const lassoActive = showXrayOverlay && isSelected && lassoRole !== null;
   const lassoZoom = useCanvasSelector((s) => (lassoActive ? s.viewport.zoom : 1));
   const extractedColors = item.extracted?.colors ?? [];
   const hasExtractedColors = extractedColors.length > 0;
@@ -162,10 +164,10 @@ export const CanvasReference = React.memo(function CanvasReference({
           onLoad={(e) => setNatural({ width: e.currentTarget.naturalWidth, height: e.currentTarget.naturalHeight })}
         />
 
-        {xray && (
+        {showXrayOverlay && (
           <ReferenceXray summary={item.perception} regions={item.regions} natural={natural} box={xrayBox} />
         )}
-        {xray && isSelected && lassoRole && (
+        {showXrayOverlay && isSelected && lassoRole && (
           <RegionLasso
             role={lassoRole}
             natural={natural}
@@ -249,10 +251,32 @@ export const CanvasReference = React.memo(function CanvasReference({
           style={rolesPanelStyle}
           onPointerDown={(e) => e.stopPropagation()}
         >
-          <RoleChips roles={roles} onToggle={setRoles} label={`Roles for ${displayName}`} />
-          {xray && (
+          <div className="flex flex-wrap items-center gap-1">
+            <RoleChips roles={roles} onToggle={setRoles} label={`Roles for ${displayName}`} />
+            {(xray || Boolean(item.perception) || (item.regions ?? []).length > 0) && (
+              <button
+                type="button"
+                aria-expanded={xrayOpen}
+                aria-pressed={xrayOpen}
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setXrayOpen((prev) => !prev);
+                }}
+                className={cn(
+                  "cursor-pointer rounded-[3px] border px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-[0.05em] outline-none transition-colors focus-visible:ring-1 focus-visible:ring-[#4B57DB]",
+                  xrayOpen
+                    ? "border-[#4B57DB] bg-[var(--accent-subtle)] text-[var(--accent-text)]"
+                    : "border-[var(--border-control)] bg-[var(--inspector-control-bg)] text-[var(--text-secondary)] hover:border-[#4B57DB]/60 hover:text-[var(--text-primary)]"
+                )}
+              >
+                X-ray
+              </button>
+            )}
+          </div>
+          {xrayOpen && (
             <>
-              <div className="flex flex-wrap items-center gap-1">
+              <div className="flex flex-wrap items-center gap-1 border-t border-[var(--border-subtle)] pt-1.5">
                 <span className="mono-kicker mr-1">Region</span>
                 {REGION_ROLES.map((role) => (
                   <button

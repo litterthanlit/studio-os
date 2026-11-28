@@ -341,7 +341,7 @@ function pickComponent(mod){
     }
     const Comp = pickComponent(mod);
     if(Comp){
-      const [React, { createRoot }] = await Promise.all([import("react"), import("react-dom/client")]);
+      const [{ default: React }, { createRoot }] = await Promise.all([import("react"), import("react-dom/client")]);
       const root = createRoot(document.getElementById("root"), {
         onUncaughtError: window.__studioPreviewError,
       });

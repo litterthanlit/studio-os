@@ -454,13 +454,13 @@ async function main() {
   await show("desk", "title");
   const weightSelect = first(field("Font weight"), (el) => el.tagName === "SELECT");
   assert.ok(weightSelect);
-  assert.ok(
-    weightSelect.options.some((o) => o.value === "" && o.textContent.trim().length > 0),
-    "weight select offers inherited empty option"
-  );
+  assert.equal(weightSelect.options.find((o) => o.value === "")?.textContent.trim(), "Inherit", "reset has a distinct label when a weight is set");
+  assert.equal(weightSelect.options.find((o) => o.value === "700")?.textContent.trim(), "Bold");
   await fire(weightSelect, "onChange", "");
   assert.equal(nodeOf("desk", "title").style.fontWeight, undefined, "weight Inherit writes undefined");
-  await fire(first(field("Font weight"), (el) => el.tagName === "SELECT")!, "onChange", "500");
+  const inheritedWeightSelect = first(field("Font weight"), (el) => el.tagName === "SELECT")!;
+  assert.equal(inheritedWeightSelect.options.find((o) => o.value === "")?.textContent.trim(), "Regular", "an unset weight shows the inherited value");
+  await fire(inheritedWeightSelect, "onChange", "500");
   assert.equal(nodeOf("desk", "title").style.fontWeight, 500, "weight select writes a number");
   results.push(
     "(c) override reset: width, rotate (base rotate restored, scale kept), font size (width kept), font family and " +

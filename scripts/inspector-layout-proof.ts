@@ -122,6 +122,14 @@ async function main() {
       ]),
       artboard("mob", "mobile", [
         { id: "stack", type: "frame", name: "Stack", style: stackStyle(), children: [] },
+        {
+          id: "text-with-zero-padding",
+          type: "text",
+          name: "Text",
+          style: { padding: { top: 8, right: 8, bottom: 8, left: 8 } },
+          responsiveOverrides: { mobile: { padding: { top: 0, right: 0, bottom: 0, left: 0 } } },
+          content: { text: "Text with a mobile padding override" },
+        },
         { id: "mgrid", type: "frame", name: "Grid", style: { display: "grid", justifyContent: "space-between" }, children: [] },
         {
           id: "mgrid2",
@@ -562,6 +570,15 @@ async function main() {
   const savedMob = findDesignNodeById(saved.find((i) => i.id === "mob")!.pageTree as DesignNode, "stack")!;
   assert.equal(savedMob.responsiveOverrides?.mobile?.gap, 0, "mobile gap 0 survives a JSON round trip");
   assert.ok(first(field("Column gap"), byAttr("data-override-reset")), "mobile gap 0 shows the override marker");
+  await show("mob", "text-with-zero-padding");
+  const paddingField = () => first(container, byAttr("data-inspector-field", "Padding, all sides"));
+  const zeroPadding = paddingField();
+  assert.ok(zeroPadding, "an explicit all-zero text padding override stays visible");
+  const resetPadding = first(zeroPadding, byAttr("data-override-reset"));
+  assert.ok(resetPadding, "the zero override keeps its Reset to desktop action");
+  await click(resetPadding);
+  assert.equal(nodeOf("mob", "text-with-zero-padding").responsiveOverrides?.mobile?.padding, undefined);
+  assert.equal(String(reactProps(first(paddingField()!, (e) => e.tagName === "INPUT")!).value), "8", "reset restores desktop padding");
   results.push("(g4) mobile: a cross-axis click writes only alignItems, a repeat click writes nothing, mode writes only flexDirection, gap 0 saves and shows its override");
 
   // ── (h) re-review cases ────────────────────────────────────────────────────

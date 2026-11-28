@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { useRailResize } from "../hooks/useRailResize";
 import { Star, EyeOff, Upload } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useCanvas } from "@/lib/canvas/canvas-context";
@@ -192,15 +193,6 @@ function SourcesTab({
   );
 }
 
-const LEFT_PANEL_WIDTH_STORAGE_KEY = "studio-os:left-panel-width";
-const LEFT_PANEL_DEFAULT_WIDTH = 240;
-const LEFT_PANEL_MIN_WIDTH = 200;
-const LEFT_PANEL_MAX_WIDTH = 360;
-
-function clampLeftPanelWidth(w: number): number {
-  return Math.min(LEFT_PANEL_MAX_WIDTH, Math.max(LEFT_PANEL_MIN_WIDTH, Math.round(w)));
-}
-
 export function EditorLeftPanel({
   projectId,
   activeTab,
@@ -211,61 +203,13 @@ export function EditorLeftPanel({
   const fileInputRef = React.useRef<HTMLInputElement>(null);
   const [isUploading, setIsUploading] = React.useState(false);
   const [uploadError, setUploadError] = React.useState<string | null>(null);
-  const [panelWidth, setPanelWidth] = React.useState(LEFT_PANEL_DEFAULT_WIDTH);
-  const [isResizing, setIsResizing] = React.useState(false);
-  const resizeDragRef = React.useRef<{ startX: number; startWidth: number } | null>(null);
-  const panelWidthRef = React.useRef(panelWidth);
-  panelWidthRef.current = panelWidth;
-
-  React.useEffect(() => {
-    try {
-      const stored = window.localStorage.getItem(LEFT_PANEL_WIDTH_STORAGE_KEY);
-      if (!stored) return;
-      const parsed = Number(stored);
-      if (Number.isFinite(parsed) && parsed > 0) {
-        setPanelWidth(clampLeftPanelWidth(parsed));
-      }
-    } catch {
-      // ignore storage errors
-    }
-  }, []);
-
-  const persistPanelWidth = React.useCallback((width: number) => {
-    try {
-      window.localStorage.setItem(LEFT_PANEL_WIDTH_STORAGE_KEY, String(width));
-    } catch {
-      // ignore storage errors
-    }
-  }, []);
-
-  const handleResizePointerDown = React.useCallback((e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0) return;
-    e.preventDefault();
-    e.stopPropagation();
-    e.currentTarget.setPointerCapture(e.pointerId);
-    resizeDragRef.current = { startX: e.clientX, startWidth: panelWidthRef.current };
-    setIsResizing(true);
-  }, []);
-
-  const handleResizePointerMove = React.useCallback((e: React.PointerEvent<HTMLDivElement>) => {
-    if (!resizeDragRef.current) return;
-    const next = clampLeftPanelWidth(
-      resizeDragRef.current.startWidth + (e.clientX - resizeDragRef.current.startX)
-    );
-    setPanelWidth(next);
-  }, []);
-
-  const finishResize = React.useCallback(() => {
-    if (!resizeDragRef.current) return;
-    resizeDragRef.current = null;
-    setIsResizing(false);
-    persistPanelWidth(panelWidthRef.current);
-  }, [persistPanelWidth]);
-
-  const resetPanelWidth = React.useCallback(() => {
-    setPanelWidth(LEFT_PANEL_DEFAULT_WIDTH);
-    persistPanelWidth(LEFT_PANEL_DEFAULT_WIDTH);
-  }, [persistPanelWidth]);
+  const { width: panelWidth, resizing: isResizing, handleProps: resizeHandleProps } = useRailResize({
+    side: "left",
+    storageKey: "studio-os:left-panel-width",
+    defaultWidth: 240,
+    minWidth: 200,
+    maxWidth: 360,
+  });
 
   const refCount = React.useMemo(
     () => state.items.filter((i) => i.kind === "reference").length,
@@ -419,25 +363,14 @@ export function EditorLeftPanel({
 
       {/* Right-edge resize handle */}
       <div
-        role="separator"
-        aria-orientation="vertical"
+        {...resizeHandleProps}
         aria-label="Resize left panel"
-        aria-valuemin={LEFT_PANEL_MIN_WIDTH}
-        aria-valuemax={LEFT_PANEL_MAX_WIDTH}
-        aria-valuenow={panelWidth}
-        title="Drag to resize · Double-click to reset"
-        onPointerDown={handleResizePointerDown}
-        onPointerMove={handleResizePointerMove}
-        onPointerUp={finishResize}
-        onPointerCancel={finishResize}
-        onLostPointerCapture={finishResize}
-        onDoubleClick={resetPanelWidth}
-        className="group absolute top-0 right-0 bottom-0 z-30 w-1.5 cursor-col-resize touch-none select-none"
+        className="group absolute top-0 right-0 bottom-0 z-30 w-1.5 cursor-col-resize touch-none select-none max-[920px]:hidden"
       >
         <span
           className={cn(
             "pointer-events-none absolute top-0 right-0 bottom-0 w-px transition-colors",
-            isResizing ? "bg-[var(--accent)]" : "bg-transparent group-hover:bg-[var(--accent)]/60"
+            isResizing ? "bg-[var(--accent)]" : "bg-transparent group-hover:bg-[var(--accent)]/60 group-focus-visible:bg-[var(--accent)]"
           )}
         />
       </div>

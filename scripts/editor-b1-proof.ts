@@ -930,7 +930,7 @@ async function main() {
       name: "Root",
       style: { display: "flex", flexDirection: "column", width: 1200 },
       children: [
-        { id: "only-desk", type: "frame", name: "DeskOnly", hidden: { mobile: true }, style: { display: "flex", height: 40 }, children: [{ id: "od-t", type: "text", name: "T", style: {}, content: { text: "Desktop banner" } }] },
+        { id: "only-desk", type: "frame", name: "DeskOnly", hidden: { mobile: true }, style: { display: "flex", height: 40, shadow: "0px 4px 8px #000000" }, children: [{ id: "od-t", type: "text", name: "T", style: {}, content: { text: "Desktop banner" } }] },
         { id: "only-mob", type: "frame", name: "MobOnly", hidden: { desktop: true }, style: { display: "flex", height: 40 }, children: [{ id: "om-t", type: "text", name: "T", style: {}, content: { text: "Mobile drawer" } }] },
         { id: "both-hidden", type: "text", name: "HiddenBoth", hidden: { desktop: true, mobile: true }, style: {}, content: { text: "Secret" } },
       ],
@@ -947,6 +947,26 @@ async function main() {
     await act(async () => visRoot.render(React.createElement(ComposeDocumentViewV6, { tree: visibilityTree, breakpoint: "mobile" })));
     assert.equal(visHost.querySelector('[data-node-id="only-desk"]'), null, "mobile canvas omits mobile-hidden node");
     assert.ok(visHost.querySelector('[data-node-id="only-mob"]'), "mobile canvas renders desktop-hidden node");
+
+    const zoomedProps = { tree: visibilityTree, breakpoint: "desktop" as const, interactive: true, zoom: 4 };
+    await act(async () => visRoot.render(React.createElement(ComposeDocumentViewV6, zoomedProps)));
+    const zoomedCard = visHost.querySelector<HTMLElement>('[data-node-id="only-desk"]')!;
+    await act(async () => zoomedCard.dispatchEvent(new MouseEvent("mousemove", { bubbles: true })));
+    assert.ok(zoomedCard.style.outline, "hover draws the editor's outline before selection");
+    await act(async () => visRoot.render(React.createElement(ComposeDocumentViewV6, {
+      ...zoomedProps,
+      selectedNodeId: "only-desk",
+      selectedNodeIds: ["only-desk"],
+    })));
+    assert.ok(visHost.querySelector('[data-selection-outline="true"] rect[vector-effect="non-scaling-stroke"]'), "a zoomed selection draws a hairline even without resize callbacks");
+    assert.equal(zoomedCard.style.outline, "", "the old hover outline is cleared when the overlay takes over");
+    await act(async () => visRoot.render(React.createElement(ComposeDocumentViewV6, {
+      ...zoomedProps,
+      selectedNodeId: "od-t",
+      selectedNodeIds: ["od-t", "only-desk"],
+    })));
+    assert.match(zoomedCard.style.boxShadow, /inset .*0px 4px 8px/, "secondary selection preserves the authored shadow alongside the highlight");
+
     await act(async () => visRoot.unmount());
     visHost.remove();
 
@@ -965,7 +985,7 @@ async function main() {
     const resolvedMobVis = resolveBreakpointTree(visibilityTree, "mobile");
     const mobVisHtml = designNodeToHTML(resolvedMobVis, { outputMode: "fragment" });
     assert.ok(!mobVisHtml.includes("Desktop banner") && mobVisHtml.includes("Mobile drawer"), "resolveBreakpointTree materializes mobile hidden state");
-    checks.push("3b. Nested Cmd+D at depth 3 and node.hidden across reducer, V6 canvas, HTML export, and TSX export verified");
+    checks.push("3b. Nested Cmd+D, breakpoint visibility, and high-zoom canvas selection verified");
   }
 
   // ── Keyboard Shortcuts (⌘+ / ⌘= / ⌘- / ⌘0 / ⇧1 / ⌘1) & MiniRail 1-to-1 ──

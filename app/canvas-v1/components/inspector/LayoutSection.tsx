@@ -461,6 +461,7 @@ export function LayoutSection({
   const paddingOpen =
     showLayout ||
     hasPaddingValue ||
+    hasOverride("padding") ||
     (paddingOpenState.key === selectionKey && paddingOpenState.open);
 
   const linkButton = showPadding ? (

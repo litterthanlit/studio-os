@@ -4,6 +4,7 @@ import * as React from "react";
 import { createPortal } from "react-dom";
 import { STUDIO_INSPECTOR_ROOT_PROPS, STUDIO_INSPECTOR_SELECTOR } from "../hooks/canvas-keyboard-scope";
 import { AnimatePresence, motion } from "framer-motion";
+import { formatPaint, parsePaint } from "./inspector/layer-paint";
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
@@ -105,33 +106,16 @@ function normalizeHexColor(value: string): string | null {
   return `#${expanded.toUpperCase()}`;
 }
 
-/** Solid hex + opacity % from any supported color string. */
-function parseColorInput(value: string): { hex: string; opacityPct: number } {
-  const t = value.trim();
-  const rgba = /^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*(?:,\s*([\d.]+)\s*)?\)/.exec(t);
-  if (rgba) {
-    const r = parseInt(rgba[1], 10);
-    const g = parseInt(rgba[2], 10);
-    const b = parseInt(rgba[3], 10);
-    const a = rgba[4] !== undefined ? parseFloat(rgba[4]) : 1;
-    const hex = `#${[r, g, b]
-      .map((x) => x.toString(16).padStart(2, "0"))
-      .join("")
-      .toUpperCase()}`;
-    return { hex, opacityPct: Math.max(0, Math.min(100, Math.round(a * 100))) };
-  }
-  const norm = normalizeHexColor(t) ?? "#FFFFFF";
-  return { hex: norm, opacityPct: 100 };
-}
+type PickerColor = { h: number; s: number; v: number; opacity: number };
 
-function formatColorOutput(hex: string, opacityPct: number): string {
-  if (opacityPct >= 100) return hex;
-  const clean = hex.replace("#", "");
-  if (clean.length !== 6) return hex;
-  const r = parseInt(clean.slice(0, 2), 16);
-  const g = parseInt(clean.slice(2, 4), 16);
-  const b = parseInt(clean.slice(4, 6), 16);
-  return `rgba(${r}, ${g}, ${b}, ${opacityPct / 100})`;
+function readPickerColor(value: string): PickerColor {
+  const paint = parsePaint(value);
+  const hsv = paint ? hexToHsv(paint.hex) : null;
+  const fallbackAlpha = value.trim().toLowerCase() === "transparent" ? 0 : 1;
+  return {
+    ...(hsv ?? { h: 0, s: 0, v: 1 }),
+    opacity: Math.round((paint?.alpha ?? fallbackAlpha) * 100),
+  };
 }
 
 function dedupeColors(colors: string[]): string[] {
@@ -281,85 +265,50 @@ export function ColorPickerPopover({
     left: number;
   } | null>(null);
 
-  // HSV state
-  const initialHsv = React.useMemo(
-    () => hexToHsv(value) ?? { h: 0, s: 0, v: 1 },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    []
-  );
-
-  const [hue, _setHue] = React.useState(initialHsv.h);
-  const [sat, _setSat] = React.useState(initialHsv.s);
-  const [bri, _setBri] = React.useState(initialHsv.v);
-  const [opacity, setOpacity] = React.useState(100);
-  const [opacityInput, setOpacityInput] = React.useState("100");
-  const [hexInput, setHexInput] = React.useState(
-    (normalizeHexColor(value) ?? "#FFFFFF").slice(1)
-  );
-
-  // Refs so drag handlers don't go stale
-  const hueValRef = React.useRef(initialHsv.h);
-  const satValRef = React.useRef(initialHsv.s);
-  const briValRef = React.useRef(initialHsv.v);
+  const [color, setColor] = React.useState(() => readPickerColor(value));
+  const colorRef = React.useRef(color);
+  const lastOutputRef = React.useRef(value);
+  const { h: hue, s: sat, v: bri, opacity } = color;
+  const [opacityDraft, setOpacityDraft] = React.useState<string | null>(null);
+  const [hexDraft, setHexDraft] = React.useState<string | null>(null);
   const onSelectRef = React.useRef(onSelect);
   onSelectRef.current = onSelect;
 
-  const setHue = (v: number) => {
-    hueValRef.current = v;
-    _setHue(v);
-  };
-  const setSat = (v: number) => {
-    satValRef.current = v;
-    _setSat(v);
-  };
-  const setBri = (v: number) => {
-    briValRef.current = v;
-    _setBri(v);
-  };
+  const updateColor = React.useCallback((next: PickerColor) => {
+    colorRef.current = next;
+    setColor(next);
+  }, []);
 
   const currentHex = React.useMemo(() => hsvToHex(hue, sat, bri), [hue, sat, bri]);
-
-  const outputColor = React.useMemo(
-    () => formatColorOutput(currentHex, opacity),
-    [currentHex, opacity]
-  );
+  const selectColor = React.useCallback((patch: Partial<PickerColor>, explicit = false) => {
+    const previous = colorRef.current;
+    const next = { ...previous, ...patch };
+    updateColor(next);
+    const before = formatPaint(hsvToHex(previous.h, previous.s, previous.v), previous.opacity / 100);
+    const after = formatPaint(hsvToHex(next.h, next.s, next.v), next.opacity / 100);
+    if (after !== lastOutputRef.current && (explicit || before !== after)) {
+      lastOutputRef.current = after;
+      onSelectRef.current(after);
+    }
+  }, [updateColor]);
 
   // ── Mount ──────────────────────────────────────────────────────────────
   React.useEffect(() => {
     setMounted(true);
   }, []);
 
-  // ── Sync HSV from value prop when popover opens ────────────────────────
+  // Opening only loads the controls. Swatches, fields and sliders emit intentional changes.
   const wasOpenRef = React.useRef(false);
 
   React.useEffect(() => {
     if (open && !wasOpenRef.current) {
-      const { hex, opacityPct } = parseColorInput(value);
-      const hsv = hexToHsv(hex);
-      if (hsv) {
-        setHue(hsv.h);
-        setSat(hsv.s);
-        setBri(hsv.v);
-      }
-      setHexInput(hex.slice(1));
-      setOpacity(opacityPct);
-      setOpacityInput(String(opacityPct));
+      updateColor(readPickerColor(value));
+      lastOutputRef.current = value;
+      setHexDraft(null);
+      setOpacityDraft(null);
     }
     wasOpenRef.current = open;
-  }, [open, value]);
-
-  React.useEffect(() => {
-    setHexInput(currentHex.slice(1));
-  }, [currentHex]);
-
-  React.useEffect(() => {
-    setOpacityInput(String(opacity));
-  }, [opacity]);
-
-  React.useEffect(() => {
-    if (!open) return;
-    onSelectRef.current(outputColor);
-  }, [open, outputColor]);
+  }, [open, updateColor, value]);
 
   // ── Draw gradient canvas ───────────────────────────────────────────────
   React.useEffect(() => {
@@ -449,92 +398,47 @@ export function ColorPickerPopover({
       // does not also walk the canvas selection up (focus is on body after a gradient drag).
       event.preventDefault();
       onClose();
+      anchorEl?.focus({ preventScroll: true });
     };
     document.addEventListener("keydown", handleKeyDown);
     return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [onClose, open]);
+  }, [anchorEl, onClose, open]);
 
-  // ── Gradient drag ──────────────────────────────────────────────────────
-  const gradDragging = React.useRef(false);
-
-  function pickFromGradient(cx: number, cy: number) {
-    const canvas = gradientRef.current;
+  const dragTargetRef = React.useRef<"gradient" | "hue" | "opacity" | null>(null);
+  const pickAt = React.useCallback((clientX: number, clientY: number) => {
+    const target = dragTargetRef.current;
+    if (!target) return;
+    const canvas = target === "gradient" ? gradientRef.current : target === "hue" ? hueRef.current : opacityRef.current;
     if (!canvas) return;
-    const r = canvas.getBoundingClientRect();
-    setSat(Math.max(0, Math.min((cx - r.left) / r.width, 1)));
-    setBri(Math.max(0, Math.min(1 - (cy - r.top) / r.height, 1)));
-  }
+    const rect = canvas.getBoundingClientRect();
+    const x = Math.max(0, Math.min((clientX - rect.left) / rect.width, 1));
+    if (target === "gradient") {
+      const y = Math.max(0, Math.min((clientY - rect.top) / rect.height, 1));
+      setHexDraft(null);
+      selectColor({ s: x, v: 1 - y });
+    } else if (target === "hue") {
+      setHexDraft(null);
+      selectColor({ h: Math.round(x * 360) });
+    } else {
+      setOpacityDraft(null);
+      selectColor({ opacity: Math.round(x * 100) });
+    }
+  }, [selectColor]);
 
   React.useEffect(() => {
-    const onMove = (e: MouseEvent) => {
-      if (gradDragging.current) pickFromGradient(e.clientX, e.clientY);
-    };
+    if (!open) return;
+    const onMove = (event: MouseEvent) => pickAt(event.clientX, event.clientY);
     const onUp = () => {
-      gradDragging.current = false;
+      dragTargetRef.current = null;
     };
     window.addEventListener("mousemove", onMove);
     window.addEventListener("mouseup", onUp);
     return () => {
+      dragTargetRef.current = null;
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  // ── Hue drag ───────────────────────────────────────────────────────────
-  const hueDragging = React.useRef(false);
-
-  function pickFromHue(cx: number) {
-    const canvas = hueRef.current;
-    if (!canvas) return;
-    const r = canvas.getBoundingClientRect();
-    setHue(
-      Math.round(Math.max(0, Math.min((cx - r.left) / r.width, 1)) * 360)
-    );
-  }
-
-  React.useEffect(() => {
-    const onMove = (e: MouseEvent) => {
-      if (hueDragging.current) pickFromHue(e.clientX);
-    };
-    const onUp = () => {
-      hueDragging.current = false;
-    };
-    window.addEventListener("mousemove", onMove);
-    window.addEventListener("mouseup", onUp);
-    return () => {
-      window.removeEventListener("mousemove", onMove);
-      window.removeEventListener("mouseup", onUp);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  // ── Opacity drag ───────────────────────────────────────────────────────
-  const opacityDragging = React.useRef(false);
-
-  function pickFromOpacity(cx: number) {
-    const canvas = opacityRef.current;
-    if (!canvas) return;
-    const r = canvas.getBoundingClientRect();
-    const val = Math.max(0, Math.min((cx - r.left) / r.width, 1));
-    setOpacity(Math.round(val * 100));
-  }
-
-  React.useEffect(() => {
-    const onMove = (e: MouseEvent) => {
-      if (opacityDragging.current) pickFromOpacity(e.clientX);
-    };
-    const onUp = () => {
-      opacityDragging.current = false;
-    };
-    window.addEventListener("mousemove", onMove);
-    window.addEventListener("mouseup", onUp);
-    return () => {
-      window.removeEventListener("mousemove", onMove);
-      window.removeEventListener("mouseup", onUp);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [open, pickAt]);
 
   // ── Hex input handler ──────────────────────────────────────────────────
   function onHexInputChange(raw: string) {
@@ -542,16 +446,12 @@ export function ColorPickerPopover({
       .replace(/[^0-9a-fA-F]/g, "")
       .slice(0, 6)
       .toUpperCase();
-    setHexInput(sanitized);
+    setHexDraft(sanitized);
 
     const normalized = normalizeHexColor(sanitized);
     if (!normalized) return;
     const hsv = hexToHsv(normalized);
-    if (hsv) {
-      setHue(hsv.h);
-      setSat(hsv.s);
-      setBri(hsv.v);
-    }
+    if (hsv) selectColor(hsv);
   }
 
   // ── Apply a swatch color ───────────────────────────────────────────────
@@ -560,9 +460,8 @@ export function ColorPickerPopover({
     if (!normalized) return;
     const hsv = hexToHsv(normalized);
     if (hsv) {
-      setHue(hsv.h);
-      setSat(hsv.s);
-      setBri(hsv.v);
+      setHexDraft(null);
+      selectColor(hsv, true);
     }
   }
 
@@ -613,8 +512,8 @@ export function ColorPickerPopover({
               height={GRADIENT_HEIGHT}
               className="h-full w-full cursor-crosshair rounded-[4px] ring-1 ring-inset ring-black/10"
               onMouseDown={(e) => {
-                gradDragging.current = true;
-                pickFromGradient(e.clientX, e.clientY);
+                dragTargetRef.current = "gradient";
+                pickAt(e.clientX, e.clientY);
               }}
             />
             {/* Indicator dot */}
@@ -637,8 +536,8 @@ export function ColorPickerPopover({
               height={SLIDER_HEIGHT}
               className="h-full w-full cursor-pointer rounded-full ring-1 ring-inset ring-black/10"
               onMouseDown={(e) => {
-                hueDragging.current = true;
-                pickFromHue(e.clientX);
+                dragTargetRef.current = "hue";
+                pickAt(e.clientX, e.clientY);
               }}
             />
             {/* Hue thumb */}
@@ -660,8 +559,8 @@ export function ColorPickerPopover({
               height={SLIDER_HEIGHT}
               className="h-full w-full cursor-pointer rounded-full ring-1 ring-inset ring-black/10"
               onMouseDown={(e) => {
-                opacityDragging.current = true;
-                pickFromOpacity(e.clientX);
+                dragTargetRef.current = "opacity";
+                pickAt(e.clientX, e.clientY);
               }}
             />
             {/* Opacity thumb */}
@@ -683,16 +582,19 @@ export function ColorPickerPopover({
               <input
                 type="text"
                 data-focus-within-input
-                value={hexInput}
+                value={hexDraft ?? currentHex.slice(1)}
+                aria-label="Hex color"
                 onChange={(e) => onHexInputChange(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === "Enter") {
-                    const normalized = normalizeHexColor(hexInput);
-                    if (normalized) {
-                      onSelectRef.current(formatColorOutput(normalized, opacity));
+                    e.preventDefault();
+                    if (hexDraft !== null) {
+                      if (normalizeHexColor(hexDraft)) applySwatchColor(hexDraft);
+                      setHexDraft(null);
                     }
                   }
                 }}
+                onBlur={() => setHexDraft(null)}
                 maxLength={6}
                 spellCheck={false}
                 className="w-full bg-transparent text-[11px] font-mono tabular-nums text-[var(--inspector-control-text,var(--text-primary))] outline-none placeholder:text-[var(--text-placeholder)]"
@@ -704,34 +606,19 @@ export function ColorPickerPopover({
                 inputMode="numeric"
                 data-focus-within-input
                 aria-label="Opacity percentage"
-                value={opacityInput}
-                onChange={(e) => {
-                  const digits = e.target.value.replace(/[^0-9]/g, "").slice(0, 3);
-                  setOpacityInput(digits);
-                  if (digits !== "") {
-                    const clamped = Math.min(100, Math.max(0, Number(digits)));
-                    setOpacity(clamped);
+                value={opacityDraft ?? String(opacity)}
+                onChange={(event) => {
+                  const digits = event.target.value.replace(/[^0-9]/g, "").slice(0, 3);
+                  setOpacityDraft(digits);
+                  if (digits !== "") selectColor({ opacity: Math.min(100, Number(digits)) }, true);
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    setOpacityDraft(null);
                   }
                 }}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    const clamped =
-                      opacityInput === ""
-                        ? opacity
-                        : Math.min(100, Math.max(0, Number(opacityInput)));
-                    setOpacity(clamped);
-                    setOpacityInput(String(clamped));
-                    onSelectRef.current(formatColorOutput(currentHex, clamped));
-                  }
-                }}
-                onBlur={() => {
-                  const clamped =
-                    opacityInput === ""
-                      ? opacity
-                      : Math.min(100, Math.max(0, Number(opacityInput)));
-                  setOpacity(clamped);
-                  setOpacityInput(String(clamped));
-                }}
+                onBlur={() => setOpacityDraft(null)}
                 className="w-full bg-transparent text-right text-[11px] font-mono tabular-nums text-[var(--inspector-control-text,var(--text-primary))] outline-none"
               />
               <span className="select-none font-mono text-[11px] text-[var(--text-muted)]">%</span>

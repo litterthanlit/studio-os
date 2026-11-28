@@ -2133,6 +2133,9 @@ export function DesignNodeInspector({
             const inheritedLabel = inheritedWeight != null
               ? FONT_WEIGHTS.find((w) => w.value === inheritedWeight)?.label ?? String(inheritedWeight)
               : null;
+            const emptyWeightLabel = weightMixed || explicitWeight != null
+              ? "Inherit"
+              : inheritedLabel ?? "Regular";
             return (
               <InspectorGlyphSelect
                 leading="Wt"
@@ -2164,7 +2167,7 @@ export function DesignNodeInspector({
                   </option>
                 )}
                 <option value="" disabled={weightInheritsByReset && !hasOverride("fontWeight")}>
-                  {inheritedLabel ?? "Regular"}
+                  {emptyWeightLabel}
                 </option>
                 {options.map((w) => (
                   <option key={w.value} value={String(w.value)}>

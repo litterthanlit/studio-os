@@ -550,7 +550,7 @@ export function InspectorColorField({
         />
         <ColorPickerPopover
           open={open}
-          value={color || "#FFFFFF"}
+          value={isMixed ? "" : color}
           anchorEl={swatchEl}
           documentColors={documentColors}
           onSelect={(c) => {

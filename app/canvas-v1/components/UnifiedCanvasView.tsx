@@ -1460,6 +1460,7 @@ export function UnifiedCanvasView({
                   key={item.id}
                   item={item as FrameItem}
                   zoom={viewport.zoom}
+                  activeTool={activeTool}
                   isDragging={draggingId === item.id}
                   onPointerDown={handleItemPointerDown}
                 />

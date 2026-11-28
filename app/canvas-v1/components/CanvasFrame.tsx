@@ -15,6 +15,7 @@ type CanvasFrameProps = {
   activeTool?: string;
   isDragging?: boolean;
   onPointerDown?: (e: React.PointerEvent, itemId: string, itemX: number, itemY: number) => void;
+  onDrawComplete?: () => void;
 };
 
 const EMPTY_SELECTED_NODE_IDS: string[] = [];
@@ -25,6 +26,7 @@ export const CanvasFrame = React.memo(function CanvasFrame({
   activeTool = "select",
   isDragging,
   onPointerDown,
+  onDrawComplete,
 }: CanvasFrameProps) {
   const dispatch = useCanvasDispatch();
   const isSelected = useCanvasSelector((s) => s.selection.selectedItemIds.includes(item.id));
@@ -331,6 +333,7 @@ export const CanvasFrame = React.memo(function CanvasFrame({
           onDiscardTextEdit={handleDiscardTextEdit}
           onInsertSection={handleInsertSection}
           canvasTool={activeTool}
+          onDrawComplete={onDrawComplete}
           hideRootSelectionChrome
           itemId={item.id}
           zoom={zoom}

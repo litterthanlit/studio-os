@@ -774,6 +774,11 @@ export function UnifiedCanvasView({
     [viewport, dispatch, suppressNextCanvasClick, effectiveTheme],
   );
 
+  const handleNestedDrawComplete = React.useCallback(() => {
+    suppressNextCanvasClick();
+    setActiveTool("select");
+  }, [suppressNextCanvasClick]);
+
   const canvasFrameDraw = useFrameDraw({
     containerRef,
     zoom: viewport.zoom,
@@ -1425,6 +1430,7 @@ export function UnifiedCanvasView({
                   onFocusPromptWithPrefill={focusPromptWithPrefill}
                   onPointerDown={handleItemPointerDown}
                   onRetry={handleRetryGeneration}
+                  onDrawComplete={handleNestedDrawComplete}
                 />
               );
             case "note":
@@ -1463,6 +1469,7 @@ export function UnifiedCanvasView({
                   activeTool={activeTool}
                   isDragging={draggingId === item.id}
                   onPointerDown={handleItemPointerDown}
+                  onDrawComplete={handleNestedDrawComplete}
                 />
               );
             case "text":

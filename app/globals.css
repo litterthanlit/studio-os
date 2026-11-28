@@ -383,8 +383,14 @@ html[data-theme="light"] {
   }
 }
 
+body:has(.editor-shell)::after {
+  display: none;
+}
+
 .editor-shell,
 .editor-shell[data-editor-theme="dark"] {
+  isolation: isolate;
+  z-index: 1;
   color-scheme: dark;
   --accent: #4B57DB;
   --accent-hover: #5B67E8;

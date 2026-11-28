@@ -190,6 +190,8 @@ type ComposeDocumentViewV6Props = {
   onOpenGallery?: () => void;
   /** Hide root frame's selection outline & label when the host wrapper (CanvasFrame) renders them. */
   hideRootSelectionChrome?: boolean;
+  /** Invoked when an inline frame draw or text placement inside V6 commits. */
+  onDrawComplete?: () => void;
 };
 
 /** Legacy ADD_TEXT placeholder — Esc still discards if unchanged from this string. */
@@ -1442,9 +1444,11 @@ export function ComposeDocumentViewV6({
   masterEditDirty = false,
   onOpenGallery,
   hideRootSelectionChrome = false,
+  onDrawComplete,
 }: ComposeDocumentViewV6Props) {
   const [editingNodeId, setEditingNodeId] = React.useState<string | null>(null);
   const historyPushedRef = React.useRef(false);
+  const pendingAutoEditNodeIdRef = React.useRef<string | null>(null);
   const containerRef = React.useRef<HTMLDivElement>(null);
 
   const componentsEpoch = computeComponentsResolveEpoch(components);
@@ -1912,8 +1916,9 @@ export function ComposeDocumentViewV6({
       });
       onInsertSection(index, section, target.parentId);
       onSelectNode?.(id);
+      onDrawComplete?.();
     },
-    [onInsertSection, onSelectNode, tree, resolvedTree, zoom]
+    [onInsertSection, onSelectNode, onDrawComplete, tree, resolvedTree, zoom]
   );
 
   const handleTextCommit = React.useCallback(
@@ -1962,19 +1967,12 @@ export function ComposeDocumentViewV6({
       requestAnimationFrame(() => {
         suppressNextClickRef.current = false;
       });
+      pendingAutoEditNodeIdRef.current = id;
       onInsertSection(index, section, target.parentId);
       onSelectNode?.(id);
-      if (itemId) {
-        requestAnimationFrame(() => {
-          window.dispatchEvent(
-            new CustomEvent<InlineTextEditEventDetail>(ENTER_TEXT_EDIT_MODE_EVENT, {
-              detail: { itemId, nodeId: id },
-            })
-          );
-        });
-      }
+      onDrawComplete?.();
     },
-    [onInsertSection, onSelectNode, tree, resolvedTree, zoom, itemId]
+    [onInsertSection, onSelectNode, onDrawComplete, tree, resolvedTree, zoom]
   );
 
   const frameDraw = useFrameDraw({
@@ -2188,12 +2186,24 @@ export function ComposeDocumentViewV6({
     return node?.style.position === "absolute";
   }, [selectedNodeId, interactive, resolvedTree]);
 
-  // Clear editing state when selection changes
+  // Clear editing state when selection changes, or promote newly inserted text straight into edit mode.
   React.useEffect(() => {
+    const pendingId = pendingAutoEditNodeIdRef.current;
+    if (
+      pendingId &&
+      interactive &&
+      selectedNodeId === pendingId &&
+      findDesignNodeById(resolvedTree, pendingId)
+    ) {
+      pendingAutoEditNodeIdRef.current = null;
+      historyPushedRef.current = false;
+      setEditingNodeId(pendingId);
+      return;
+    }
     if (selectedNodeId !== editingNodeId) {
       setEditingNodeId(null);
     }
-  }, [selectedNodeId, editingNodeId]);
+  }, [resolvedTree, selectedNodeId, editingNodeId, interactive]);
 
   // Apply move cursor to selected absolute node (not while typing)
   React.useEffect(() => {
@@ -2421,6 +2431,11 @@ export function ComposeDocumentViewV6({
         onPointerLeave={interactive ? () => {
           clearHover();
           resetCycle();
+        } : undefined}
+        onClickCapture={interactive ? (e) => {
+          if (suppressNextClickRef.current) {
+            e.stopPropagation();
+          }
         } : undefined}
         onClick={interactive ? (e) => {
           const isCmd = e.metaKey || e.ctrlKey;

@@ -32,6 +32,7 @@
     "proof:app-ui-capability": "npx tsx scripts/app-ui-capability-proof.ts",
     "proof:code-export": "npx tsx scripts/code-export-proof.ts",
     "proof:code-on-canvas": "npx tsx scripts/code-on-canvas-proof.ts",
+    "proof:live-canvas-preview": "npx tsx scripts/live-canvas-preview-proof.ts",
     "proof:agent-presence": "npx tsx scripts/agent-presence-proof.ts",
     "proof:session-continuity": "npx tsx scripts/session-continuity-proof.ts",
     "proof:render-fonts": "npx tsx scripts/render-fonts-proof.ts",

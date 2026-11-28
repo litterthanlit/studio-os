@@ -1,17 +1,28 @@
-'use client';
+"use client";
 
 import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { useMutation } from "convex/react";
+import { Trash2, X } from "lucide-react";
+import { api } from "@/convex/_generated/api";
+import type { Id } from "@/convex/_generated/dataModel";
+import {
+  IconPlus,
+  IconSearch,
+} from "@/app/canvas-v1/components/EditorIcons";
 import { useNewProjectModal } from "@/components/new-project-modal";
-import { Search, Plus, ArrowRight, X } from "lucide-react";
 import { useUserDisplayProfile } from "@/lib/profile-store";
 import { useStudioProjects } from "@/hooks/use-studio-projects";
-import { relativeProjectTime } from "@/lib/studio-projects";
+import {
+  relativeProjectTime,
+  type StudioProjectListItem,
+} from "@/lib/studio-projects";
 import { isConvexConfigured } from "@/lib/convex/is-configured";
 import {
   PROJECT_REFERENCES_UPDATED_EVENT,
   PROJECT_STATE_UPDATED_EVENT,
+  deleteProject,
   getProjectState,
   listProjectReferences,
 } from "@/lib/project-store";
@@ -19,6 +30,14 @@ import {
   STARTER_CANVAS_PROJECT_ID,
   persistStarterCanvas,
 } from "@/lib/canvas/starter-canvas";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Button } from "@/components/ui/button";
 
 function getGreeting() {
   const h = new Date().getHours();
@@ -32,9 +51,15 @@ export function HomeClient() {
   const { openModal } = useNewProjectModal();
   const profile = useUserDisplayProfile();
   const { projects, signedIn, loading } = useStudioProjects();
+  const convexReady = isConvexConfigured();
+  const deleteProjectMutation = useMutation(api.projects.deleteProject);
+
   const [searchQuery, setSearchQuery] = React.useState("");
   const [metaTick, setMetaTick] = React.useState(0);
-  const convexReady = isConvexConfigured();
+  const [projectPendingDelete, setProjectPendingDelete] =
+    React.useState<StudioProjectListItem | null>(null);
+  const [deleting, setDeleting] = React.useState(false);
+  const [deleteError, setDeleteError] = React.useState<string | null>(null);
 
   React.useEffect(() => {
     function bumpMeta() {
@@ -60,12 +85,10 @@ export function HomeClient() {
     );
   }, [projects, trimmedQuery]);
 
-  const recent = trimmedQuery ? filteredProjects.slice(0, 12) : projects.slice(0, 8);
-
   const projectMetaById = React.useMemo(() => {
     void metaTick;
     const map = new Map<string, { coverImage: string | null; refCount: number }>();
-    for (const project of recent) {
+    for (const project of filteredProjects) {
       const state = getProjectState(project.id);
       const refs = listProjectReferences(project.id);
       map.set(project.id, {
@@ -74,137 +97,204 @@ export function HomeClient() {
       });
     }
     return map;
-  }, [recent, metaTick]);
+  }, [filteredProjects, metaTick]);
 
   function openStarterCanvas() {
     persistStarterCanvas();
     router.push(`/canvas?project=${STARTER_CANVAS_PROJECT_ID}`);
   }
 
+  async function handleConfirmDelete() {
+    if (!projectPendingDelete || deleting) return;
+    setDeleting(true);
+    setDeleteError(null);
+    try {
+      if (projectPendingDelete.convexProjectId && convexReady && signedIn) {
+        try {
+          await deleteProjectMutation({
+            projectId: projectPendingDelete.convexProjectId as Id<"projects">,
+          });
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          if (!msg.includes("PROJECT_NOT_FOUND")) {
+            throw err;
+          }
+        }
+      }
+      deleteProject(projectPendingDelete.id);
+      if (projectPendingDelete.convexProjectId) {
+        deleteProject(projectPendingDelete.convexProjectId);
+      }
+      setProjectPendingDelete(null);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "";
+      setDeleteError(msg || "Couldn’t delete the project. Please try again.");
+    } finally {
+      setDeleting(false);
+    }
+  }
+
   return (
-    <div className="relative z-10 mx-auto max-w-[860px] pt-20 pb-16">
-      {/* ── Header ── */}
-      <div className="mb-8 flex items-center justify-between gap-4">
-        <h1 className="font-serif text-[32px] font-normal tracking-[-0.02em] text-text-primary leading-[1.1]">
-          {getGreeting()}, {profile.name}
-        </h1>
-        <button
-          type="button"
-          onClick={openModal}
-          className="flex shrink-0 items-center gap-1.5 rounded-[4px] bg-accent px-3.5 py-2 text-[13px] font-medium text-white transition-colors duration-150 hover:bg-accent-hover"
-        >
-          <Plus size={14} strokeWidth={2} />
-          New Project
-        </button>
-      </div>
-
-      {/* ── Search ── */}
-      {projects.length > 0 ? (
-        <div className="mb-10 flex items-center gap-2.5 rounded-[4px] border border-border bg-card-bg px-3.5 py-2.5 transition-colors duration-150 focus-within:border-border-hover focus-within:ring-2 focus-within:ring-accent-light/40">
-          <Search size={15} strokeWidth={1.5} className="shrink-0 text-text-muted" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                e.preventDefault();
-                if (filteredProjects[0]) {
-                  router.push(`/canvas?project=${encodeURIComponent(filteredProjects[0].id)}`);
-                } else {
-                  router.push("/projects");
-                }
-              }
-            }}
-            placeholder="Search projects..."
-            className="flex-1 bg-transparent text-[13px] text-text-primary outline-none placeholder:text-text-muted"
-          />
-          {searchQuery ? (
-            <button
-              type="button"
-              onClick={() => setSearchQuery("")}
-              aria-label="Clear search"
-              className="flex h-5 w-5 shrink-0 items-center justify-center rounded-[2px] text-text-muted transition-colors hover:bg-surface-hover hover:text-text-primary"
-            >
-              <X size={13} strokeWidth={1.5} />
-            </button>
-          ) : null}
-        </div>
-      ) : null}
-
-      {/* ── Recent Projects ── */}
-      <div>
-        <div className="mb-3 flex items-center justify-between">
-          <h2 className="mono-kicker">
-            {trimmedQuery ? "Matching Projects" : "Recent Projects"}
-          </h2>
+    <>
+      <div className="relative z-10 mx-auto max-w-[960px] pt-16 pb-16">
+        {/* ── Header ── */}
+        <div className="mb-8 flex flex-wrap items-center justify-between gap-4">
+          <h1 className="font-serif text-[32px] font-normal leading-[1.1] tracking-[-0.02em] text-text-primary">
+            {getGreeting()}, {profile.name}
+          </h1>
           {projects.length > 0 ? (
-            <button
-              type="button"
-              onClick={() => router.push("/projects")}
-              className="flex items-center gap-1 text-[11px] text-text-muted transition-colors duration-150 hover:text-accent"
-            >
-              View all
-              <ArrowRight size={11} strokeWidth={1.5} />
-            </button>
+            <div className="flex shrink-0 items-center gap-2">
+              <button
+                type="button"
+                onClick={openStarterCanvas}
+                className="rounded-[4px] border border-border bg-transparent px-3 py-2 text-[12.5px] font-medium text-text-secondary transition-colors duration-150 hover:border-border-hover hover:bg-surface-hover hover:text-text-primary"
+              >
+                Starter Canvas
+              </button>
+              <button
+                type="button"
+                onClick={openModal}
+                className="flex items-center gap-1.5 rounded-[4px] bg-accent px-3.5 py-2 text-[13px] font-medium text-white transition-colors duration-150 hover:bg-accent-hover"
+              >
+                <IconPlus size={14} strokeWidth={1.1} />
+                New Project
+              </button>
+            </div>
           ) : null}
         </div>
 
-        <div className="flex flex-col gap-1">
-          {loading ? (
-            <p className="px-3 py-4 text-[13px] text-text-muted">Loading projects…</p>
-          ) : projects.length === 0 ? (
-            <div className="rounded-[4px] border border-border bg-card-bg/60 px-5 py-7">
-              <p className="text-[14px] font-medium text-text-primary">No projects yet</p>
-              <p className="mt-1 text-[13px] text-text-muted">
+        {/* ── Search & Count ── */}
+        {projects.length > 0 ? (
+          <div className="mb-6 flex items-center justify-between gap-4">
+            <div className="flex max-w-[360px] flex-1 items-center gap-2 rounded-[4px] border border-border bg-card-bg px-3 py-1.5 transition-colors duration-150 focus-within:border-border-hover focus-within:ring-2 focus-within:ring-accent-light/40">
+              <IconSearch
+                size={14}
+                strokeWidth={1.1}
+                className="shrink-0 text-text-muted"
+              />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    if (filteredProjects[0]) {
+                      router.push(
+                        `/canvas?project=${encodeURIComponent(filteredProjects[0].id)}`,
+                      );
+                    }
+                  }
+                }}
+                placeholder="Search projects..."
+                className="flex-1 bg-transparent text-[13px] text-text-primary outline-none placeholder:text-text-muted"
+              />
+              {searchQuery ? (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery("")}
+                  aria-label="Clear search"
+                  className="flex h-5 w-5 shrink-0 items-center justify-center rounded-[2px] text-text-muted transition-colors hover:bg-surface-hover hover:text-text-primary"
+                >
+                  <X size={13} strokeWidth={1.5} />
+                </button>
+              ) : null}
+            </div>
+            <span className="shrink-0 font-mono text-[11px] tabular-nums text-text-muted">
+              {trimmedQuery
+                ? `${filteredProjects.length} of ${projects.length}`
+                : projects.length}{" "}
+              {projects.length === 1 ? "project" : "projects"}
+            </span>
+          </div>
+        ) : null}
+
+        {/* ── Workspace Content ── */}
+        {loading && projects.length === 0 ? (
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {[0, 1, 2].map((slot) => (
+              <div
+                key={slot}
+                className="overflow-hidden rounded-[6px] border border-border bg-card-bg/60"
+              >
+                <div className="aspect-[16/10] w-full animate-pulse border-b border-border/60 bg-surface-hover/50" />
+                <div className="space-y-2 px-3.5 py-3">
+                  <div className="h-3.5 w-2/3 animate-pulse rounded-[2px] bg-surface-hover" />
+                  <div className="h-2.5 w-1/3 animate-pulse rounded-[2px] bg-surface-hover" />
+                </div>
+              </div>
+            ))}
+            <span className="sr-only">Loading projects…</span>
+          </div>
+        ) : projects.length === 0 ? (
+          <div className="overflow-hidden rounded-[6px] border border-border bg-card-bg">
+            <div
+              className="flex h-24 items-center justify-center border-b border-border/60 bg-surface-hover/40"
+              style={{
+                backgroundImage:
+                  "radial-gradient(circle, var(--border-hover) 1px, transparent 1px)",
+                backgroundSize: "14px 14px",
+              }}
+            >
+              <div className="flex items-center gap-2 rounded-[4px] border border-border bg-card-bg px-3 py-1.5">
+                <span className="h-2 w-2 rounded-full bg-accent" />
+                <span className="font-mono text-[11px] text-text-secondary">
+                  Projects Workspace
+                </span>
+              </div>
+            </div>
+            <div className="px-6 py-7">
+              <p className="text-[15px] font-medium text-text-primary">
+                No projects yet
+              </p>
+              <p className="mt-1 max-w-[460px] text-[13px] text-text-muted">
                 {convexReady && !signedIn
                   ? "Sign in to sync projects across sessions, or explore the starter canvas."
                   : "Create a project to start collecting references, or explore the starter canvas."}
               </p>
-              <div className="mt-4 flex flex-wrap items-center gap-2">
-                {convexReady && !signedIn ? (
-                  <a
-                    href="/auth/login?next=/home"
-                    className="rounded-[4px] bg-accent px-3.5 py-1.5 text-[12px] font-medium text-white transition-colors hover:bg-accent-hover"
-                  >
-                    Sign in
-                  </a>
-                ) : null}
+              <div className="mt-5 flex flex-wrap items-center gap-2.5">
                 <button
                   type="button"
                   onClick={openModal}
-                  className={
-                    convexReady && !signedIn
-                      ? "rounded-[4px] border border-border bg-card-bg px-3 py-1.5 text-[12px] text-text-secondary transition-colors hover:border-border-hover hover:text-text-primary"
-                      : "rounded-[4px] bg-accent px-3.5 py-1.5 text-[12px] font-medium text-white transition-colors hover:bg-accent-hover"
-                  }
+                  className="flex items-center gap-1.5 rounded-[4px] bg-accent px-3.5 py-1.5 text-[12.5px] font-medium text-white transition-colors hover:bg-accent-hover"
                 >
+                  <IconPlus size={14} strokeWidth={1.1} />
                   New Project
                 </button>
                 <button
                   type="button"
                   onClick={openStarterCanvas}
-                  className="rounded-[4px] border border-border bg-card-bg px-3 py-1.5 text-[12px] text-text-secondary transition-colors hover:border-border-hover hover:text-text-primary"
+                  className="rounded-[4px] border border-border bg-transparent px-3 py-1.5 text-[12.5px] font-medium text-text-secondary transition-colors hover:border-border-hover hover:bg-surface-hover hover:text-text-primary"
                 >
-                  Starter Canvas
+                  Open Starter Canvas
                 </button>
+                {convexReady && !signedIn ? (
+                  <a
+                    href="/auth/login?next=/home"
+                    className="rounded-[4px] border border-border bg-transparent px-3 py-1.5 text-[12.5px] font-medium text-text-secondary transition-colors hover:border-border-hover hover:bg-surface-hover hover:text-text-primary"
+                  >
+                    Sign in
+                  </a>
+                ) : null}
               </div>
             </div>
-          ) : recent.length === 0 ? (
-            <div className="rounded-[4px] border border-border px-4 py-6">
-              <p className="text-[13px] text-text-muted">
-                No projects match &ldquo;{searchQuery}&rdquo;.
-              </p>
-              <button
-                type="button"
-                onClick={() => setSearchQuery("")}
-                className="mt-2 text-[12px] text-accent transition-opacity hover:opacity-75"
-              >
-                Clear search
-              </button>
-            </div>
-          ) : (
-            recent.map((project) => {
+          </div>
+        ) : filteredProjects.length === 0 ? (
+          <div className="rounded-[6px] border border-border bg-card-bg/60 px-5 py-8 text-center">
+            <p className="text-[13px] text-text-muted">
+              No projects match &ldquo;{searchQuery}&rdquo;.
+            </p>
+            <button
+              type="button"
+              onClick={() => setSearchQuery("")}
+              className="mt-2 text-[12px] text-accent transition-opacity hover:opacity-75"
+            >
+              Clear search
+            </button>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {filteredProjects.map((project) => {
               const targetHref = `/canvas?project=${encodeURIComponent(project.id)}`;
               const meta = projectMetaById.get(project.id);
               const coverImage = meta?.coverImage ?? null;
@@ -214,78 +304,129 @@ export function HomeClient() {
               return (
                 <div
                   key={project.convexProjectId ?? project.id}
-                  onClick={() => router.push(targetHref)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.preventDefault();
-                      router.push(targetHref);
-                    }
-                  }}
-                  role="button"
-                  tabIndex={0}
-                  className="group/row flex items-center gap-4 rounded-[4px] border border-transparent px-3 py-2.5 transition-all duration-150 ease-out cursor-pointer hover:border-border hover:bg-card-bg/70"
+                  className="group/card overflow-hidden rounded-[6px] border border-border bg-card-bg transition-colors duration-150 hover:border-border-hover"
                 >
-                  {coverImage ? (
-                    <div className="h-10 w-10 shrink-0 overflow-hidden rounded-[4px] border border-border">
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <Link
+                    href={targetHref}
+                    className="relative block aspect-[16/10] w-full overflow-hidden border-b border-border/60 bg-surface-hover/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-light/60"
+                  >
+                    {coverImage ? (
+                      /* eslint-disable-next-line @next/next/no-img-element */
                       <img
                         src={coverImage}
                         alt={project.name}
-                        className="h-full w-full object-cover"
+                        className="h-full w-full object-cover transition-transform duration-300 ease-out group-hover/card:scale-[1.02]"
                       />
-                    </div>
-                  ) : (
-                    <div className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-[4px] border border-border bg-surface-hover">
-                      <span className="text-[13px] font-medium text-text-secondary select-none">
-                        {initial}
-                      </span>
-                      <span
-                        className="absolute bottom-1 right-1 h-1.5 w-1.5 rounded-full"
-                        style={{ backgroundColor: project.color || "#4B57DB" }}
-                      />
-                    </div>
-                  )}
-                  <div className="flex min-w-0 flex-1 flex-col">
-                    <span className="truncate text-[14px] font-medium text-text-primary">
-                      {project.name}
-                    </span>
-                    <span className="font-mono text-[11px] text-text-muted">
-                      {relativeProjectTime(project.createdAt)}
-                      {refCount > 0 ? ` · ${refCount} ref${refCount === 1 ? "" : "s"}` : ""}
-                      {!project.convexProjectId && convexReady && signedIn ? " · Local" : ""}
-                    </span>
+                    ) : (
+                      <div
+                        className="flex h-full w-full items-center justify-center"
+                        style={{
+                          backgroundImage:
+                            "radial-gradient(circle, var(--border-hover) 1px, transparent 1px)",
+                          backgroundSize: "14px 14px",
+                        }}
+                      >
+                        <div className="flex items-center gap-2 rounded-[4px] border border-border bg-card-bg/90 px-3 py-1.5">
+                          <span
+                            className="h-2 w-2 shrink-0 rounded-full"
+                            style={{ backgroundColor: project.color || "#4B57DB" }}
+                          />
+                          <span className="font-mono text-[12px] font-medium text-text-secondary select-none">
+                            {initial}
+                          </span>
+                        </div>
+                      </div>
+                    )}
+                  </Link>
+
+                  <div className="flex items-center justify-between gap-2 px-3.5 py-3">
+                    <Link
+                      href={targetHref}
+                      className="min-w-0 flex-1 focus-visible:outline-none"
+                    >
+                      <div className="truncate text-[13.5px] font-medium text-text-primary">
+                        {project.name}
+                      </div>
+                      <div className="mt-0.5 truncate font-mono text-[11px] text-text-muted">
+                        {relativeProjectTime(project.createdAt)}
+                        {refCount > 0
+                          ? ` · ${refCount} ref${refCount === 1 ? "" : "s"}`
+                          : ""}
+                        {!project.convexProjectId && convexReady && signedIn
+                          ? " · Local"
+                          : ""}
+                      </div>
+                    </Link>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDeleteError(null);
+                        setProjectPendingDelete(project);
+                      }}
+                      aria-label={`Delete ${project.name}`}
+                      className="shrink-0 rounded-[4px] p-1.5 text-text-muted opacity-0 transition-all duration-150 hover:bg-red-500/10 hover:text-red-500 focus-visible:opacity-100 group-hover/card:opacity-100"
+                    >
+                      <Trash2 size={14} strokeWidth={1.5} />
+                    </button>
                   </div>
-                  <ArrowRight
-                    size={14}
-                    strokeWidth={1.5}
-                    className="shrink-0 text-text-muted/40 transition-all duration-150 group-hover/row:translate-x-0.5 group-hover/row:text-accent"
-                  />
                 </div>
               );
-            })
-          )}
-        </div>
+            })}
+          </div>
+        )}
       </div>
 
-      {/* ── Quiet Utility Links ── */}
-      {projects.length > 0 ? (
-        <div className="mt-8 flex items-center gap-5 border-t border-border/60 pt-4 text-[12px] text-text-muted">
-          <button
-            type="button"
-            onClick={openStarterCanvas}
-            className="transition-colors duration-150 hover:text-text-primary"
-          >
-            Starter Canvas
-          </button>
-          <span className="text-border" aria-hidden="true">·</span>
-          <Link
-            href="/component-gallery"
-            className="transition-colors duration-150 hover:text-text-primary"
-          >
-            Component Gallery
-          </Link>
-        </div>
-      ) : null}
-    </div>
+      {/* ── Delete Confirmation Dialog ── */}
+      <Dialog
+        open={projectPendingDelete !== null}
+        onOpenChange={(open) => {
+          if (!open && !deleting) {
+            setDeleteError(null);
+            setProjectPendingDelete(null);
+          }
+        }}
+      >
+        <DialogContent className="max-w-[520px]">
+          <DialogHeader>
+            <DialogTitle>Delete project?</DialogTitle>
+            <DialogDescription>
+              {projectPendingDelete
+                ? `This will permanently delete "${projectPendingDelete.name}" and its canvas, references, design memory, and connected agent tokens. This action cannot be undone.`
+                : "This will permanently delete the project and all of its data."}
+            </DialogDescription>
+          </DialogHeader>
+
+          {deleteError ? (
+            <p role="alert" className="mt-3 text-[12px] text-red-500">
+              {deleteError}
+            </p>
+          ) : null}
+
+          <div className="mt-5 flex items-center justify-end gap-3">
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={deleting}
+              className="rounded-[4px] border border-border bg-transparent text-text-secondary hover:border-border-hover hover:text-text-primary"
+              onClick={() => {
+                setDeleteError(null);
+                setProjectPendingDelete(null);
+              }}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="danger"
+              disabled={deleting}
+              onClick={() => void handleConfirmDelete()}
+            >
+              {deleting ? "Deleting…" : "Delete Project"}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+    </>
   );
 }

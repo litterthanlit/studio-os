@@ -5,10 +5,10 @@ import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
 import { useTheme } from "next-themes";
 import {
-  SearchIcon,
-  ProjectsIcon,
-  ZapIcon,
-} from "@/components/ui/icon";
+  IconFolder,
+  IconPrompt,
+  IconSearch,
+} from "@/app/canvas-v1/components/EditorIcons";
 import { AnimatePresence, motion } from "framer-motion";
 import { useNewProjectModal } from "@/components/new-project-modal";
 import { useStudioProjects } from "@/hooks/use-studio-projects";
@@ -47,10 +47,13 @@ const CATEGORY_LABELS: Record<ItemCategory, string> = {
   actions: "Actions",
 };
 
-const CATEGORY_ICONS: Record<ItemCategory, React.ComponentType<{ className?: string }>> = {
-  recent: SearchIcon,
-  projects: ProjectsIcon,
-  actions: ZapIcon,
+const CATEGORY_ICONS: Record<
+  ItemCategory,
+  React.ComponentType<{ size?: number; strokeWidth?: number; className?: string }>
+> = {
+  recent: IconSearch,
+  projects: IconFolder,
+  actions: IconPrompt,
 };
 
 function fuzzyScore(input: string, query: string): number {
@@ -147,25 +150,11 @@ export function CommandPalette({ showTrigger = true }: { showTrigger?: boolean }
         action: { type: "new-project" },
       },
       {
-        id: "action-go-home",
-        title: "Go to Home",
-        subtitle: "Navigate to Home",
+        id: "action-go-projects",
+        title: "Projects",
+        subtitle: "Open Projects workspace",
         category: "actions",
         action: { type: "navigate", href: "/home" },
-      },
-      {
-        id: "action-go-projects",
-        title: "Go to Projects",
-        subtitle: "Navigate to Projects",
-        category: "actions",
-        action: { type: "navigate", href: "/projects" },
-      },
-      {
-        id: "action-component-gallery",
-        title: "Component Gallery",
-        subtitle: "Browse reusable components",
-        category: "actions",
-        action: { type: "navigate", href: "/component-gallery" },
       },
       {
         id: "action-settings",
@@ -363,7 +352,7 @@ export function CommandPalette({ showTrigger = true }: { showTrigger?: boolean }
           aria-label="Search (⌘K)"
           className="flex items-center justify-start gap-2 rounded-[4px] border border-border bg-card-bg px-2.5 py-1.5 text-text-muted transition-[border-color,color] duration-200 ease-out hover:border-border-hover hover:text-text-primary"
         >
-          <SearchIcon className="h-3.5 w-3.5 shrink-0" bare />
+          <IconSearch size={14} strokeWidth={1.1} className="shrink-0" />
           <kbd className="rounded-[2px] border border-border bg-surface-hover px-1.5 py-0.5 font-mono text-[9px] text-text-muted">
             ⌘K
           </kbd>
@@ -407,9 +396,10 @@ export function CommandPalette({ showTrigger = true }: { showTrigger?: boolean }
                     }}
                   >
                     <div className="flex items-center gap-2 border-b border-border px-3.5">
-                      <SearchIcon
-                        className="h-4 w-4 shrink-0 text-text-muted"
-                        bare
+                      <IconSearch
+                        size={15}
+                        strokeWidth={1.1}
+                        className="shrink-0 text-text-muted"
                       />
                       <input
                         ref={inputRef}
@@ -462,7 +452,9 @@ export function CommandPalette({ showTrigger = true }: { showTrigger?: boolean }
                                       }`}
                                     >
                                       <Icon
-                                        className={`h-4 w-4 shrink-0 transition-colors duration-100 ${
+                                        size={15}
+                                        strokeWidth={1.1}
+                                        className={`shrink-0 transition-colors duration-100 ${
                                           isSelected ? "text-accent" : "text-text-muted"
                                         }`}
                                       />

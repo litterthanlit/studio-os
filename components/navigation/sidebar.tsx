@@ -7,19 +7,18 @@ import { motion, AnimatePresence } from "framer-motion";
 import {
   Layers,
   Wand2,
-  Home,
-  FolderOpen,
-  Search,
   ChevronsLeft,
   ChevronsRight,
-  LayoutGrid,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { IconSettings } from "@/app/canvas-v1/components/EditorIcons";
+import {
+  IconFolder,
+  IconSearch,
+  IconSettings,
+} from "@/app/canvas-v1/components/EditorIcons";
 import { useCanvasStage } from "@/lib/canvas-stage-context";
 import { useUserDisplayProfile } from "@/lib/profile-store";
 import { useStudioProjects } from "@/hooks/use-studio-projects";
-import { isConvexConfigured } from "@/lib/convex/is-configured";
 
 // ─── V2 Logo Mark — Vertical-slat folder ─────────────────────────────────────
 
@@ -95,6 +94,7 @@ function NavItem({
   onClick,
   href,
   tooltip,
+  badge,
 }: {
   icon: React.ElementType;
   label: string;
@@ -104,6 +104,7 @@ function NavItem({
   onClick?: () => void;
   href?: string;
   tooltip?: string;
+  badge?: number;
 }) {
   const cls = cn(
     "group relative flex h-8 w-full items-center rounded-[4px] transition-colors duration-150",
@@ -122,8 +123,8 @@ function NavItem({
 
   const iconEl = (
     <Icon
-      size={18}
-      strokeWidth={1}
+      size={15}
+      strokeWidth={1.1}
       className={cn(
         "shrink-0 transition-colors duration-150",
         active ? "text-accent" : "text-text-muted group-hover:text-text-secondary"
@@ -141,11 +142,23 @@ function NavItem({
           exit={{ opacity: 0, width: 0 }}
           transition={{ duration: 0.15 }}
           className={cn(
-            "overflow-hidden whitespace-nowrap text-[13px]",
+            "flex min-w-0 flex-1 items-center justify-between gap-2 overflow-hidden whitespace-nowrap text-[13px]",
             active ? "font-medium text-accent" : "text-text-secondary"
           )}
         >
-          {label}
+          <span className="truncate">{label}</span>
+          {badge !== undefined && badge > 0 ? (
+            <span
+              className={cn(
+                "rounded-[3px] px-1.5 py-0.5 font-mono text-[10px] leading-none tabular-nums",
+                active
+                  ? "bg-accent/10 text-accent"
+                  : "bg-surface-hover text-text-muted"
+              )}
+            >
+              {badge}
+            </span>
+          ) : null}
         </motion.span>
       ) : null}
     </AnimatePresence>
@@ -181,18 +194,6 @@ function NavItem({
 
 // ─── Dashboard Sidebar Content ────────────────────────────────────────────────
 
-const DASH_NAV = [
-  { href: "/home", label: "Home", icon: Home },
-  { href: "/projects", label: "Projects", icon: FolderOpen },
-  { href: "/component-gallery", label: "Components", icon: LayoutGrid },
-];
-
-interface SidebarProject {
-  id: string;
-  name: string;
-  color: string;
-}
-
 function DashboardSidebarContent({
   expanded,
   onCmdK,
@@ -206,12 +207,11 @@ function DashboardSidebarContent({
   const railPx = expanded ? "px-3" : "px-1.5";
   const profile = useUserDisplayProfile();
   const { projects } = useStudioProjects();
-  const sidebarProjects: SidebarProject[] = projects.slice(0, 8).map((project) => ({
-    id: project.id,
-    name: project.name,
-    color: project.color,
-  }));
-  const convexReady = isConvexConfigured();
+  const projectsActive =
+    pathname === "/home" ||
+    pathname.startsWith("/home/") ||
+    pathname === "/projects" ||
+    pathname.startsWith("/projects/");
 
   return (
     <div className="flex h-full flex-col overflow-hidden">
@@ -280,91 +280,14 @@ function DashboardSidebarContent({
 
       {/* ── Main nav ── */}
       <div className={cn("mt-2 flex flex-col gap-0.5", railPx)}>
-        {DASH_NAV.map(({ href, label, icon }) => {
-          const active =
-            href === "/home"
-              ? pathname === "/home"
-              : pathname === href || pathname.startsWith(`${href}/`);
-          return (
-            <NavItem
-              key={href}
-              icon={icon}
-              label={label}
-              active={active}
-              expanded={expanded}
-              href={href}
-            />
-          );
-        })}
-      </div>
-
-      {/* ── Projects section ── */}
-      {expanded ? (
-        <div className="mt-5 px-3">
-          <span className="mono-kicker whitespace-nowrap select-none">
-            Projects
-          </span>
-        </div>
-      ) : (
-        <div className="mx-auto mt-5 mb-1 h-px w-5 bg-border" />
-      )}
-
-      <div className={cn("mt-1.5 flex flex-col gap-0.5", railPx)}>
-        {sidebarProjects.length === 0 ? (
-          expanded ? (
-            <p className="px-2 py-1.5 text-[12px] text-text-muted">
-              {convexReady ? "No synced projects" : "No local projects"}
-            </p>
-          ) : null
-        ) : (
-          sidebarProjects.map((project) => {
-          const href = `/canvas?project=${encodeURIComponent(project.id)}`;
-          const legacyHref = `/projects/${project.id}`;
-          const active =
-            pathname === legacyHref || pathname.startsWith(`${legacyHref}/`);
-          return (
-            <Link
-              key={project.id}
-              href={href}
-              title={!expanded ? project.name : undefined}
-              className={cn(
-                "group relative flex h-8 items-center rounded-[4px] transition-colors duration-150",
-                expanded ? "gap-2.5 px-2" : "justify-center px-0",
-                active
-                  ? "bg-accent-light/40"
-                  : "hover:bg-surface-hover"
-              )}
-            >
-              {active ? (
-                <span className="absolute left-0 top-1.5 bottom-1.5 w-[2px] rounded-full bg-accent" />
-              ) : null}
-              <span
-                className="h-[6px] w-[6px] shrink-0 rounded-full"
-                style={{ backgroundColor: project.color }}
-              />
-              <AnimatePresence initial={false}>
-                {expanded ? (
-                  <motion.span
-                    key={`${project.id}-label`}
-                    initial={{ opacity: 0, width: 0 }}
-                    animate={{ opacity: 1, width: "auto" }}
-                    exit={{ opacity: 0, width: 0 }}
-                    transition={{ duration: 0.15 }}
-                    className={cn(
-                      "overflow-hidden whitespace-nowrap text-[13px] truncate",
-                      active
-                        ? "font-medium text-accent"
-                        : "text-text-secondary"
-                    )}
-                  >
-                    {project.name}
-                  </motion.span>
-                ) : null}
-              </AnimatePresence>
-            </Link>
-          );
-          })
-        )}
+        <NavItem
+          icon={IconFolder}
+          label="Projects"
+          active={projectsActive}
+          expanded={expanded}
+          href="/home"
+          badge={projects.length}
+        />
       </div>
 
       {/* Spacer */}
@@ -387,9 +310,9 @@ function DashboardSidebarContent({
             expanded ? "px-2 gap-2.5" : "justify-center px-0"
           )}
         >
-          <Search
-            size={18}
-            strokeWidth={1}
+          <IconSearch
+            size={15}
+            strokeWidth={1.1}
             className="shrink-0 text-text-muted transition-colors duration-150 group-hover:text-text-secondary"
           />
           <AnimatePresence initial={false}>

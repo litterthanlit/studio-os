@@ -651,3 +651,22 @@ export function IconTemplates({ size = 14, strokeWidth = 1.1, className }: Edito
     </svg>
   );
 }
+
+/** Architectural folder with tab */
+export function IconFolder({ size = 14, strokeWidth = 1.1, className }: EditorIconProps) {
+  return (
+    <svg {...createSvgProps(size, strokeWidth, className)}>
+      <path d="M1.5 3h4l1.25 1.5H12.5v7h-11Z" />
+    </svg>
+  );
+}
+
+/** Magnifying glass */
+export function IconSearch({ size = 14, strokeWidth = 1.1, className }: EditorIconProps) {
+  return (
+    <svg {...createSvgProps(size, strokeWidth, className)}>
+      <circle cx="6.25" cy="6.25" r="3.75" />
+      <path d="M9 9l3 3" />
+    </svg>
+  );
+}

@@ -128,7 +128,7 @@ function createLoadingArtboards(currentItems: CanvasItem[]) {
 
 const CHROME_GAP = 12;
 const TOP_CHROME_INSET = 48; // MiniRail: top-3 h-9
-const BOTTOM_CHROME_INSET = 48; // EditorTransportBar: bottom-3 h-9
+const BOTTOM_CHROME_INSET = 60; // EditorTransportBar: bottom-3 (12px) + h-12 (48px)
 
 type VisibleCanvasRect = { x: number; y: number; width: number; height: number };
 
@@ -205,7 +205,7 @@ export function UnifiedCanvasView({
   initialFocusItemId,
   initialFocusNodeId,
 }: UnifiedCanvasViewProps) {
-  const { state, dispatch, canUndo, canRedo, agentPresence } = useCanvas();
+  const { state, dispatch, agentPresence } = useCanvas();
   const imageUploader = useCanvasAssetUpload(projectId);
   // Existing data-URL images move to file storage in the background once signed in.
   useDataUrlAssetMigration({ items: state.items, uploader: imageUploader, dispatch });
@@ -307,14 +307,6 @@ export function UnifiedCanvasView({
     setExportMenu(null);
     setAgentMenuOpen(true);
   }, []);
-
-  const handleUndo = React.useCallback(() => {
-    dispatch({ type: "UNDO" });
-  }, [dispatch]);
-
-  const handleRedo = React.useCallback(() => {
-    dispatch({ type: "REDO" });
-  }, [dispatch]);
 
   // Discrete zoom flag — enables CSS transition during step/zoom-to-fit/zoom-to-selection actions
   const [isDiscreteZoom, setIsDiscreteZoom] = React.useState(false);
@@ -1474,7 +1466,9 @@ export function UnifiedCanvasView({
                   key={item.id}
                   item={item}
                   isDragging={draggingId === item.id}
+                  isResizing={resizingId === item.id}
                   onPointerDown={handleItemPointerDown}
+                  onResizeHandlePointerDown={handleResizePointerDown}
                 />
               );
             case "arrow":
@@ -1736,7 +1730,7 @@ export function UnifiedCanvasView({
         aria-label="Direction & Taste Prompt"
         aria-hidden={!promptDrawerOpen}
         className={cn(
-          "absolute bottom-[58px] left-1/2 z-30 flex max-h-[min(68vh,560px)] w-[520px] max-w-[calc(100%-24px)] -translate-x-1/2 flex-col overflow-hidden rounded-[6px] border border-[var(--border-subtle)] bg-[var(--topbar-bg)] transition-colors focus-within:border-[var(--accent)]",
+          "absolute bottom-[68px] left-1/2 z-30 flex max-h-[min(68vh,560px)] w-[520px] max-w-[calc(100%-24px)] -translate-x-1/2 flex-col overflow-hidden rounded-[6px] border border-[var(--border-subtle)] bg-[var(--topbar-bg)] transition-colors focus-within:border-[var(--accent)]",
           !promptDrawerOpen && "hidden"
         )}
         style={{ boxShadow: "var(--island-shadow)" }}
@@ -1760,10 +1754,6 @@ export function UnifiedCanvasView({
       <EditorTransportBar
         activeTool={activeTool}
         onToolChange={handleToolChange}
-        canUndo={canUndo}
-        canRedo={canRedo}
-        onUndo={handleUndo}
-        onRedo={handleRedo}
         promptOpen={promptDrawerOpen}
         onTogglePrompt={togglePromptDrawer}
       />

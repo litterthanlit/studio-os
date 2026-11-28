@@ -243,6 +243,8 @@ export type CanvasAction =
       name?: string;
       language?: string;
       content?: string;
+      viewMode?: import("./unified-canvas-state").CodeViewMode;
+      previewUrl?: string;
     }
   | { type: "ADD_ARTBOARD"; x: number; y: number; breakpoint: Breakpoint; name?: string; siteId?: string }
   | { type: "CONVERT_TO_ARTBOARD"; itemId: string; breakpoint: Breakpoint }
@@ -1210,6 +1212,8 @@ export function canvasReducer(
         name: action.name,
         language: action.language,
         content: action.content,
+        viewMode: action.viewMode,
+        previewUrl: action.previewUrl,
         existingItems: state.items,
       });
       return {

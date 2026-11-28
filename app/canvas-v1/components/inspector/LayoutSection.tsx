@@ -143,6 +143,39 @@ function numberOrUndefined(raw: string): number | undefined {
 const BOTH_FILL_HINT = "Turn off Stretch or Space between to place items";
 const STRETCH_HINT = "Stretch fills the cross axis";
 
+const ALIGN_COL_CLASSES = ["items-start", "items-center", "items-end"] as const;
+
+function alignBarWidths(row: AlignIndex, col: AlignIndex): readonly [string, string] {
+  if (row === 0) return col === 1 ? ["w-[12px]", "w-[8px]"] : ["w-[16px]", "w-[11px]"];
+  if (row === 1) return ["w-[9px]", "w-[9px]"];
+  return col === 1 ? ["w-[8px]", "w-[12px]"] : ["w-[11px]", "w-[16px]"];
+}
+
+function AlignmentCellGlyph({
+  row,
+  col,
+  className,
+}: {
+  row: AlignIndex;
+  col: AlignIndex;
+  className?: string;
+}) {
+  const [topWidth, bottomWidth] = alignBarWidths(row, col);
+  return (
+    <span
+      aria-hidden
+      className={cn(
+        "flex w-[16px] flex-col gap-[2px]",
+        ALIGN_COL_CLASSES[col],
+        className
+      )}
+    >
+      <span className={cn("h-[3px] rounded-[1px] bg-current", topWidth)} />
+      <span className={cn("h-[3px] rounded-[1px] bg-current", bottomWidth)} />
+    </span>
+  );
+}
+
 function AlignmentGrid({
   style,
   disabled,
@@ -229,13 +262,24 @@ function AlignmentGrid({
               )}
             >
               {lit ? (
-                <span aria-hidden className="flex w-3 flex-col gap-[2.5px]">
-                  <span className="h-[1.5px] w-3 bg-current" />
-                  <span className="h-[1.5px] w-2 bg-current" />
-                  <span className="h-[1.5px] w-2.5 bg-current" />
-                </span>
+                <AlignmentCellGlyph row={cell.row} col={cell.col} />
               ) : (
-                <span aria-hidden className="h-[3px] w-[3px] rounded-full bg-current" />
+                <>
+                  <span
+                    aria-hidden
+                    className={cn(
+                      "h-[3px] w-[3px] rounded-full bg-current",
+                      !disabled && "group-hover:hidden"
+                    )}
+                  />
+                  {!disabled && (
+                    <AlignmentCellGlyph
+                      row={cell.row}
+                      col={cell.col}
+                      className="hidden opacity-65 group-hover:flex"
+                    />
+                  )}
+                </>
               )}
             </button>
           );

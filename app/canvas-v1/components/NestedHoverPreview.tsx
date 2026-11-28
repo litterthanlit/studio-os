@@ -72,6 +72,11 @@ export function NestedHoverPreview({
   const targetName = targetNode.name || targetNode.type;
   const parentName = immediateParent?.name || immediateParent?.type;
 
+  if (typeof document === "undefined") {
+    return null;
+  }
+  const portalTarget = document.querySelector(".editor-shell") ?? document.body;
+
   return ReactDOM.createPortal(
     <div className="fixed inset-0 pointer-events-none">
       {/* Dashed outline */}
@@ -82,8 +87,8 @@ export function NestedHoverPreview({
           top: screenY,
           width: screenWidth,
           height: screenHeight,
-          border: "1px dashed rgba(59, 130, 246, 0.4)",
-          backgroundColor: "rgba(191, 219, 254, 0.06)",
+          border: "1px dashed rgba(75, 87, 219, 0.5)",
+          backgroundColor: "rgba(75, 87, 219, 0.06)",
           zIndex: 40,
           borderRadius: 2,
         }}
@@ -99,26 +104,17 @@ export function NestedHoverPreview({
           zIndex: 41,
         }}
       >
-        <div
-          className="flex items-center gap-1 px-2 py-1 bg-white border rounded text-[11px] whitespace-nowrap"
-          style={{
-            borderColor: "#E5E5E0",
-            borderRadius: 4,
-            fontFamily: "var(--font-geist-sans)",
-            color: "#1A1A1A",
-            boxShadow: "0 2px 4px rgba(0, 0, 0, 0.1)",
-          }}
-        >
+        <div className="flex items-center gap-1 whitespace-nowrap rounded-[4px] border border-[var(--border-control)] bg-[var(--card-bg)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-primary)] shadow-[var(--float-shadow)]">
           <span>{targetName}</span>
           {parentName && (
             <>
-              <span style={{ color: "#A0A0A0" }}>→</span>
-              <span>{parentName}</span>
+              <span className="text-[var(--text-muted)]">→</span>
+              <span className="text-[var(--text-secondary)]">{parentName}</span>
             </>
           )}
         </div>
       </div>
     </div>,
-    document.body
+    portalTarget
   );
 }

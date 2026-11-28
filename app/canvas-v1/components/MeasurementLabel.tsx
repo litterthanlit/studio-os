@@ -20,22 +20,15 @@ export function MeasurementLabel({ value, x, y, visible, label }: MeasurementLab
   // Add 12px offset so label doesn't obscure the cursor/handle
   const offsetX = 12;
   const offsetY = -28; // above the cursor
-  
+
   return (
     <div
+      className="pointer-events-none fixed z-[10000] whitespace-nowrap rounded-[3px] bg-[#4B57DB] font-mono text-[10px] font-medium tabular-nums leading-none text-white select-none"
       style={{
-        position: "fixed", // Use fixed to stay at screen coordinates
         left: x + offsetX,
         top: y + offsetY,
-        background: "#1A1A1A",
-        color: "white",
-        fontFamily: "ui-monospace, SFMono-Regular, Menlo, Monaco, monospace",
-        fontSize: 11,
-        padding: "2px 8px",
-        borderRadius: 4,
-        pointerEvents: "none",
-        zIndex: 10000,
-        whiteSpace: "nowrap",
+        padding: "2px 6px",
+        boxShadow: "var(--pill-shadow, 0 2px 8px rgba(0, 0, 0, 0.18))",
         opacity: visible ? 1 : 0,
         transition: "opacity 150ms ease-out",
       }}

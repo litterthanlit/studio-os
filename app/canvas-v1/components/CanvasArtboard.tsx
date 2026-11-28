@@ -98,6 +98,7 @@ export const CanvasArtboard = React.memo(function CanvasArtboard({
   const editorBreakpoint = useCanvasSelector((s) => s.activeBreakpoint);
   const activeBreakpoint = artboardBreakpoint(item, editorBreakpoint);
   const zoom = useCanvasSelector((s) => s.viewport.zoom);
+  const invZoom = 1 / Math.max(zoom, 0.25);
   const components = useCanvasSelector((s) => s.components);
   const masterEditDirty = useCanvasSelector((s) => Boolean(s.masterEditSession?.dirty));
   // Node selection only matters to the active artboard outside variant preview; the others
@@ -366,12 +367,18 @@ export const CanvasArtboard = React.memo(function CanvasArtboard({
   const bodyStyle = React.useMemo<React.CSSProperties>(
     () => ({
       background: warmBg ? "#F5F5F4" : "#FFFFFF",
+      outline:
+        isTemplateFallback && !isGenerating
+          ? `${1.5 * invZoom}px solid #F59E0B`
+          : isSelected || isActiveArtboard
+            ? `${invZoom}px solid #4B57DB`
+            : undefined,
       boxShadow: isDragging
         ? "var(--float-shadow)"
         : "var(--artboard-shadow, 0 1px 2px rgba(0,0,0,0.06), 0 12px 32px rgba(0,0,0,0.08))",
       transition: handoffState === "normalizing" ? "background 150ms ease" : "none",
     }),
-    [warmBg, handoffState, isDragging]
+    [warmBg, isTemplateFallback, isGenerating, invZoom, isSelected, isActiveArtboard, isDragging, handoffState]
   );
 
   const contentFadeStyle = React.useMemo<React.CSSProperties>(
@@ -415,6 +422,23 @@ export const CanvasArtboard = React.memo(function CanvasArtboard({
   const variantCarouselCrowded = Boolean(variantPreview) && activeBreakpoint !== "desktop";
   const showVerification =
     usesV6Renderer && !isGenerating && (isSelected || isActiveArtboard) && !variantCarouselCrowded;
+  const headerReserve = showVerification ? VERIFICATION_PILL_RESERVE / Math.max(zoom, 0.05) : 0;
+  const artboardHeaderStyle = React.useMemo<React.CSSProperties>(
+    () => ({
+      transform: `scale(${invZoom})`,
+      transformOrigin: "bottom left",
+      maxWidth: Math.max(40, Math.floor((breakpointWidth - headerReserve) / invZoom)),
+    }),
+    [invZoom, breakpointWidth, headerReserve]
+  );
+  const templateBadgeStyle = React.useMemo<React.CSSProperties>(
+    () => ({
+      ...TEMPLATE_BADGE_STYLE,
+      transform: `scale(${invZoom})`,
+      transformOrigin: "top left",
+    }),
+    [invZoom]
+  );
 
   return (
     <div
@@ -424,12 +448,15 @@ export const CanvasArtboard = React.memo(function CanvasArtboard({
       onPointerDown={handleWrapperPointerDown}
     >
       {/* Artboard header */}
-      <div className="relative mb-2 flex items-center justify-between gap-2 select-none">
+      <div
+        className="relative flex items-end justify-between gap-2 select-none"
+        style={{ marginBottom: 8 * invZoom }}
+      >
         {/* The checks pill row sits absolutely at the header's right end, counter-scaled;
             reserve its on-screen width so it never covers the name. */}
         <div
           className="flex min-w-0 items-baseline gap-2"
-          style={showVerification ? { paddingRight: VERIFICATION_PILL_RESERVE / Math.max(zoom, 0.05) } : undefined}
+          style={artboardHeaderStyle}
         >
           <span
             className={cn(
@@ -464,11 +491,9 @@ export const CanvasArtboard = React.memo(function CanvasArtboard({
 
       {/* Artboard body */}
       <div
+        data-canvas-artboard-body="true"
         className={cn(
           "canvas-artboard relative",
-          isTemplateFallback && !isGenerating
-            ? "outline outline-2 outline-[#F59E0B]"
-            : (isSelected || isActiveArtboard) && "outline outline-1 outline-[#4B57DB]",
           isActiveArtboard && "editing"
         )}
         style={bodyStyle}
@@ -478,7 +503,7 @@ export const CanvasArtboard = React.memo(function CanvasArtboard({
         {isTemplateFallback && !isGenerating && (
           <div
             className="absolute top-0 left-0 z-10 px-1.5 py-0.5"
-            style={TEMPLATE_BADGE_STYLE}
+            style={templateBadgeStyle}
           >
             TEMPLATE
           </div>

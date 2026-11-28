@@ -14,6 +14,8 @@ type CanvasCodeProps = {
 export const CanvasCode = React.memo(function CanvasCode({ item, isDragging, onPointerDown }: CanvasCodeProps) {
   const dispatch = useCanvasDispatch();
   const isSelected = useCanvasSelector((s) => s.selection.selectedItemIds.includes(item.id));
+  const zoom = useCanvasSelector((s) => (isSelected ? s.viewport.zoom : 1));
+  const invZoom = 1 / Math.max(zoom, 0.25);
   const [editing, setEditing] = React.useState(false);
   const [draft, setDraft] = React.useState(item.content);
   const textareaRef = React.useRef<HTMLTextAreaElement>(null);
@@ -44,11 +46,12 @@ export const CanvasCode = React.memo(function CanvasCode({ item, isDragging, onP
       width: item.width,
       height: item.height,
       zIndex: item.zIndex,
+      outline: isSelected ? `${invZoom}px solid #4B57DB` : undefined,
       boxShadow: isDragging
         ? "var(--float-shadow)"
         : "var(--artboard-shadow, 0 1px 2px rgba(0,0,0,0.06), 0 8px 20px rgba(0,0,0,0.08))",
     }),
-    [item.x, item.y, item.width, item.height, item.zIndex, isDragging]
+    [item.x, item.y, item.width, item.height, item.zIndex, isSelected, invZoom, isDragging]
   );
 
   return (
@@ -58,7 +61,7 @@ export const CanvasCode = React.memo(function CanvasCode({ item, isDragging, onP
       className={cn(
         "absolute flex flex-col overflow-hidden rounded-[4px] border bg-[var(--card-bg)] transition-[border-color,box-shadow] duration-150",
         isSelected
-          ? "border-[#4B57DB] outline outline-1 outline-[#4B57DB]"
+          ? "border-[#4B57DB]"
           : "border-[var(--border-control)] hover:outline hover:outline-1 hover:outline-[#4B57DB]/45",
       )}
       style={wrapperStyle}

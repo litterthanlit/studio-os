@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { Star } from "lucide-react";
+import { EyeOff, Star } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useCanvasDispatch, useCanvasSelector } from "@/lib/canvas/canvas-store";
 import { getEffectiveReferenceWeight, nextCycledReferenceWeight } from "@/lib/canvas/unified-canvas-state";
@@ -52,15 +52,19 @@ export const CanvasReference = React.memo(function CanvasReference({
   const dispatch = useCanvasDispatch();
   const [natural, setNatural] = React.useState<{ width: number; height: number } | null>(null);
   const [lassoRole, setLassoRole] = React.useState<ReferenceRole | null>(null);
+  const [isHovered, setIsHovered] = React.useState(false);
   const roles = item.roles ?? [];
   const displayName = item.title || "reference";
   const setRoles = (role: ReferenceRole) =>
     dispatch({ type: "UPDATE_ITEM", itemId: item.id, changes: { roles: toggleReferenceRole(item.roles, role) } });
   const isSelected = useCanvasSelector((s) => s.selection.selectedItemIds.includes(item.id));
-  // Zoom only feeds the region lasso; other references select a constant and skip zoom changes.
+  const zoom = useCanvasSelector((s) => s.viewport.zoom);
+  const invZoom = 1 / Math.max(zoom, 0.25);
+  // Zoom only feeds the region lasso; keep lassoZoom gated on lassoActive.
   const lassoActive = xray && isSelected && lassoRole !== null;
   const lassoZoom = useCanvasSelector((s) => (lassoActive ? s.viewport.zoom : 1));
   const extractedColors = item.extracted?.colors ?? [];
+  const hasExtractedColors = extractedColors.length > 0;
 
   const currentWeight = getEffectiveReferenceWeight(item);
   const isAutoWeighted = !item.weight && currentWeight !== "default";
@@ -89,13 +93,18 @@ export const CanvasReference = React.memo(function CanvasReference({
       width: item.width,
       height: item.height,
       opacity: currentWeight === "muted" ? 0.4 : 1,
-      outline: currentWeight === "primary" ? "2px solid #4B57DB" : undefined,
+      outline:
+        isSelected || currentWeight === "primary"
+          ? `${invZoom}px solid #4B57DB`
+          : isHovered
+            ? `${invZoom}px solid rgba(75, 87, 219, 0.45)`
+            : undefined,
       boxShadow:
         isDragging || isResizing
           ? "var(--float-shadow)"
           : "var(--artboard-shadow, 0 1px 2px rgba(0,0,0,0.06), 0 8px 20px rgba(0,0,0,0.08))",
     }),
-    [item.width, item.height, currentWeight, isDragging, isResizing]
+    [item.width, item.height, currentWeight, isSelected, isHovered, invZoom, isDragging, isResizing]
   );
 
   const xrayBox = React.useMemo(
@@ -105,10 +114,18 @@ export const CanvasReference = React.memo(function CanvasReference({
 
   const rolesPanelStyle = React.useMemo<React.CSSProperties>(
     () => ({
-      width: Math.max(item.width, 240),
-      boxShadow: "var(--float-shadow)",
+      position: "absolute",
+      top: "100%",
+      left: 0,
+      marginTop: (hasExtractedColors ? 18 : 6) * invZoom,
+      minWidth: 220,
+      width: Math.max(220, Math.round(item.width / invZoom)),
+      zIndex: 20,
+      transform: `scale(${invZoom})`,
+      transformOrigin: "top left",
+      boxShadow: "var(--island-shadow, var(--float-shadow))",
     }),
-    [item.width]
+    [hasExtractedColors, invZoom, item.width]
   );
 
   return (
@@ -121,11 +138,11 @@ export const CanvasReference = React.memo(function CanvasReference({
       <div
         className={cn(
           "canvas-reference group relative cursor-pointer overflow-hidden rounded-[4px] border bg-[var(--card-bg)] transition-[border-color,box-shadow,opacity] duration-150",
-          isSelected
-            ? "border-[#4B57DB] outline outline-1 outline-[#4B57DB]"
-            : "border-[var(--border-control)] hover:outline hover:outline-1 hover:outline-[#4B57DB]/45"
+          isSelected ? "border-[#4B57DB]" : "border-[var(--border-control)]"
         )}
         style={cardStyle}
+        onMouseEnter={() => setIsHovered(true)}
+        onMouseLeave={() => setIsHovered(false)}
         onPointerDown={(e) => onPointerDown?.(e, item.id, item.x, item.y)}
         onClick={(e) => {
           e.stopPropagation();
@@ -184,10 +201,14 @@ export const CanvasReference = React.memo(function CanvasReference({
           type="button"
           onClick={handleWeightToggle}
           className={cn(
-            "absolute top-2 right-2 flex h-5 w-5 cursor-pointer items-center justify-center rounded-[3px] border border-white/15 transition-opacity",
+            "absolute flex h-5 w-5 cursor-pointer items-center justify-center rounded-[3px] border border-white/15 transition-opacity",
             currentWeight === "default" ? "opacity-0 group-hover:opacity-100" : "opacity-100"
           )}
           style={{
+            top: 6 * invZoom,
+            right: 6 * invZoom,
+            transform: `scale(${invZoom})`,
+            transformOrigin: "top right",
             background:
               currentWeight === "primary"
                 ? "#4B57DB"
@@ -205,7 +226,7 @@ export const CanvasReference = React.memo(function CanvasReference({
         >
           {currentWeight === "primary" && <Star size={11} fill="#FFFFFF" stroke="none" />}
           {currentWeight === "default" && <Star size={11} stroke="#FFFFFF" strokeWidth={1.6} fill="none" />}
-          {currentWeight === "muted" && <span className="font-mono text-[10px] leading-none text-white">×</span>}
+          {currentWeight === "muted" && <EyeOff size={10} strokeWidth={1.6} className="text-white" aria-hidden />}
         </button>
       </div>
 
@@ -214,6 +235,7 @@ export const CanvasReference = React.memo(function CanvasReference({
         <ResizeHandles
           width={item.width}
           height={item.height}
+          zoom={zoom}
           onHandlePointerDown={(e, handle) =>
             onResizeHandlePointerDown(e, item.id, handle, item.x, item.y, item.width, item.height)
           }
@@ -223,7 +245,7 @@ export const CanvasReference = React.memo(function CanvasReference({
       {/* Roles, regions and X-ray facts for the selected reference (1.8) */}
       {isSelected && (
         <div
-          className="mt-1.5 flex flex-col gap-1.5 rounded-[4px] border border-[var(--border-control)] bg-[var(--card-bg)] p-2"
+          className="flex flex-col gap-1.5 rounded-[4px] border border-[var(--border-control)] bg-[var(--card-bg)] p-2"
           style={rolesPanelStyle}
           onPointerDown={(e) => e.stopPropagation()}
         >
@@ -292,7 +314,14 @@ export const CanvasReference = React.memo(function CanvasReference({
 
       {/* Extracted color dots — below the card, outside the border */}
       {extractedColors.length > 0 && (
-        <div className="mt-1.5 flex gap-1 opacity-80">
+        <div
+          className="flex gap-1 opacity-80"
+          style={{
+            marginTop: 6 * invZoom,
+            transform: `scale(${invZoom})`,
+            transformOrigin: "top left",
+          }}
+        >
           {extractedColors.slice(0, 5).map((color, i) => (
             <div
               key={`${color}-${i}`}

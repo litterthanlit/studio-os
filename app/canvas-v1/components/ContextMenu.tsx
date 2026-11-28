@@ -129,6 +129,7 @@ export function ContextMenu({
     <motion.div
       ref={menuRef}
       role="menu"
+      data-studio-context-menu-open="true"
       initial={{ opacity: 0, scale: 0.96, y: -3 }}
       animate={{ opacity: 1, scale: 1, y: 0 }}
       exit={{ opacity: 0, scale: 0.96, y: -3 }}
@@ -215,12 +216,12 @@ export function ContextMenu({
       <button
         type="button"
         role="menuitem"
-        className="flex h-7 w-full cursor-pointer items-center gap-2 rounded-[4px] px-2 text-left text-[11.5px] text-red-500 transition-colors hover:bg-red-500/10 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-red-500/40"
+        className="flex h-7 w-full cursor-pointer items-center gap-2 rounded-[4px] px-2 text-left text-[11.5px] text-[var(--destructive)] transition-colors hover:bg-[var(--destructive)]/10 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--destructive)]/40"
         onClick={runAction(onDelete)}
       >
-        <Trash2 size={13} strokeWidth={1.5} className="shrink-0 text-red-500" />
+        <Trash2 size={13} strokeWidth={1.5} className="shrink-0 text-[var(--destructive)]" />
         Delete
-        <span className="ml-auto font-mono text-[10px] text-red-500/70">⌫</span>
+        <span className="ml-auto font-mono text-[10px] text-[var(--destructive)]/70">⌫</span>
       </button>
     </motion.div>,
     portalTarget

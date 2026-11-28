@@ -62,18 +62,18 @@ function MenuItem({
       }}
       disabled={disabled}
       className={cn(
-        "flex h-7 w-full items-center gap-2 rounded-[4px] px-2 text-left text-[11.5px] transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50",
+        "flex h-7 w-full items-center gap-2 rounded-[4px] px-2 text-left text-[11.5px] transition-colors focus-visible:outline-none focus-visible:ring-1",
         disabled
           ? "cursor-default text-[var(--text-muted)] opacity-45"
           : danger
-            ? "cursor-pointer text-red-500 hover:bg-red-500/10"
-            : "cursor-pointer text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+            ? "cursor-pointer text-[var(--destructive)] hover:bg-[var(--destructive)]/10 focus-visible:ring-[var(--destructive)]/40"
+            : "cursor-pointer text-[var(--text-primary)] hover:bg-[var(--surface-hover)] focus-visible:ring-[var(--accent)]/50"
       )}
     >
       <span
         className={cn(
           "flex shrink-0 items-center",
-          danger ? "text-red-500" : "text-[var(--text-muted)]"
+          danger ? "text-[var(--destructive)]" : "text-[var(--text-muted)]"
         )}
       >
         {icon}
@@ -176,6 +176,7 @@ export function DesignNodeContextMenu({
     <div
       ref={menuRef}
       role="menu"
+      data-studio-context-menu-open="true"
       className="fixed z-[9999] min-w-[204px] rounded-[6px] border border-[var(--border-control)] bg-[var(--card-bg)] p-1"
       style={{ left: position.x, top: position.y, boxShadow: "var(--float-shadow)" }}
     >
@@ -338,7 +339,7 @@ export function DesignNodeContextMenu({
                     onSaveToLibrary(saveName.trim());
                   }
                 }}
-                className="h-7 shrink-0 cursor-pointer rounded-[4px] px-2 text-[11.5px] font-medium text-[var(--accent-text)] transition-colors hover:bg-[var(--accent-subtle)]"
+                className="h-7 shrink-0 cursor-pointer rounded-[4px] px-2 text-[11.5px] font-medium text-[var(--accent-text)] transition-colors hover:bg-[var(--accent-subtle)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50"
               >
                 Save
               </button>

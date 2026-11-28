@@ -544,12 +544,14 @@ export function registerStudioOsMcpTools(
     "add_code_item",
     {
       description:
-        "Create a code/spec item on the canvas (no DesignNode tree). Persists on the same Convex document as other items.",
+        "Create a live sandboxed preview or code/spec item on the canvas (no DesignNode tree). Supports viewMode='preview' for animated HTML/CSS/JS, React/TSX (Framer Motion / motion / Lucide / Tailwind / GSAP / Three.js / ESM packages), SVG, or a live https:// / localhost previewUrl.",
       inputSchema: {
         projectId: z.string().optional(),
         name: z.string().optional(),
         language: z.string().optional(),
         content: z.string().optional(),
+        viewMode: z.enum(["preview", "code"]).optional(),
+        previewUrl: z.string().optional(),
         x: z.number().optional(),
         y: z.number().optional(),
         width: z.number().optional(),
@@ -567,6 +569,8 @@ export function registerStudioOsMcpTools(
               name: args.name,
               language: args.language,
               content: args.content,
+              viewMode: args.viewMode,
+              previewUrl: args.previewUrl,
               x: args.x,
               y: args.y,
               width: args.width,
@@ -580,13 +584,18 @@ export function registerStudioOsMcpTools(
   server.registerTool(
     "patch_code",
     {
-      description: "Update content, language, and/or label on a canvas code item.",
+      description:
+        "Update content, language, label, viewMode ('preview'|'code'), live previewUrl, or viewport width/height on a canvas code/preview item.",
       inputSchema: {
         projectId: z.string().optional(),
         itemId: z.string(),
         content: z.string().optional(),
         language: z.string().optional(),
         name: z.string().optional(),
+        viewMode: z.enum(["preview", "code"]).optional(),
+        previewUrl: z.string().nullable().optional(),
+        width: z.number().optional(),
+        height: z.number().optional(),
       },
     },
     async (args, extra) =>
@@ -601,6 +610,10 @@ export function registerStudioOsMcpTools(
               content: args.content,
               language: args.language,
               name: args.name,
+              viewMode: args.viewMode,
+              previewUrl: args.previewUrl,
+              width: args.width,
+              height: args.height,
             },
           ],
         }),

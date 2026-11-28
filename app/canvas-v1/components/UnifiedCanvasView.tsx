@@ -1450,7 +1450,9 @@ export function UnifiedCanvasView({
                   key={item.id}
                   item={item}
                   isDragging={draggingId === item.id}
+                  isResizing={resizingId === item.id}
                   onPointerDown={handleItemPointerDown}
+                  onResizeHandlePointerDown={handleResizePointerDown}
                 />
               );
             case "arrow":

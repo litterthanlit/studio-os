@@ -92,14 +92,17 @@ export function WelcomeOverlay({ visible, onDismiss, projectId }: WelcomeOverlay
       onDismiss();
       return;
     }
-    const projectId = persistStarterCanvas();
+    const starterId = persistStarterCanvas();
     onDismiss();
     // Navigate to the starter canvas
-    window.location.href = `/canvas?project=${encodeURIComponent(projectId)}`;
+    window.location.href = `/canvas?project=${encodeURIComponent(starterId)}`;
   };
 
   const handleStartScratch = () => {
     onDismiss();
+    // New projects are created through the dashboard's modal, so on the
+    // starter canvas this button routes back to the projects list.
+    if (isStarter) window.location.href = "/home";
   };
 
   return (
@@ -162,7 +165,7 @@ export function WelcomeOverlay({ visible, onDismiss, projectId }: WelcomeOverlay
             onClick={handleStartScratch}
             className="h-9 flex-1 cursor-pointer rounded-[4px] border border-[var(--border-control)] bg-[var(--inspector-control-bg)] text-[13px] font-medium text-[var(--text-secondary)] transition-colors duration-150 hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/60"
           >
-            Start from scratch
+            {isStarter ? "Back to projects" : "Start from scratch"}
           </button>
         </div>
       </div>

@@ -27,6 +27,7 @@ export interface HistoryEntry {
   stateBefore: CanvasItem[];
   selectionBefore: UnifiedCanvasState["selection"];
   componentsBefore: ComponentMaster[];  // NEW — Track 3
+  coalesceKey?: symbol;
 }
 
 export interface HistoryStack {
@@ -61,8 +62,14 @@ export function pushHistory(
   description: string,
   itemsBefore: CanvasItem[],
   selectionBefore: UnifiedCanvasState["selection"],
-  componentsBefore: ComponentMaster[] = []
+  componentsBefore: ComponentMaster[] = [],
+  coalesceKey?: symbol,
 ): HistoryStack {
+  // Only the current entry can absorb another edit in the same group.
+  if (coalesceKey && !canRedo(stack) && stack.entries[stack.cursor]?.coalesceKey === coalesceKey) {
+    return stack;
+  }
+
   // Truncate any future entries beyond the cursor
   const entries = stack.entries.slice(0, stack.cursor + 1);
 
@@ -72,6 +79,7 @@ export function pushHistory(
     stateBefore: itemsBefore,
     selectionBefore,
     componentsBefore,
+    ...(coalesceKey && { coalesceKey }),
   });
 
   // Drop oldest if over the cap
@@ -121,6 +129,8 @@ export function undo(
     selectionBefore: currentSelection,
     componentsBefore: currentComponents,
   };
+  // Undo ends the group, even if the user immediately redoes it.
+  delete updatedEntries[stack.cursor].coalesceKey;
 
   return {
     stack: {

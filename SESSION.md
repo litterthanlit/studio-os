@@ -6,6 +6,8 @@ This repo has no external project-memory service. Continuity for the next coding
 
 ## Last updated
 
+2026-11-28 — PR #97 review fixes. Keyboard nudges use the active breakpoint, preserve fractional positions, and start a new undo entry after Undo or Redo. Alt/Option spacing guides measure the rendered artboard body.
+
 2026-11-28 — Tier 2 native canvas interaction feel, populated canvas polish, and in-depth Light/Dark token pass landed on `polish/tier-2-native-feel-and-depth`:
 - **Live Dimension Pills, `Alt`-Hover Spacing Guides, Figma Handles & Keyboard Nudge (`DimensionPill.tsx`, `AltSpacingOverlay.tsx`, `UnifiedCanvasView.tsx`, `DesignNodeResizeHandles.tsx`, `ComposeDocumentViewV6.tsx`, `ResizeHandles.tsx`, `useCanvasKeyboard.ts`):** Added counter-scaled Figma-style `#4B57DB` live `W × H` `DimensionPill` overlays during frame/text draw and frame/node resize; added capture-phase `Alt`/Option-hover edge-to-edge red pixel distance guides (`#E11D48`) across canvas items including `FrameItem`/`ArtboardItem` bodies; upgraded `ResizeHandles.tsx` to zoom-compensated `7px` corner squares + invisible `8px` edge hit strips; fixed root `FrameItem`/`TextItem` `Delete`/`Backspace`/`⌘D` handling and added coalesced `Arrow` (1px) / `Shift+Arrow` (10px) keyboard nudging (including immediately after `ADD_FRAME`/`ADD_TEXT`).
 - **Populated Canvas Visual & Zoom-Scaling Polish (`VariantCarousel.tsx`, `CanvasReference.tsx`, `CanvasArtboard.tsx`, `MeasurementLabel.tsx`, `SnapGuideLines.tsx`, `CanvasCode.tsx`, `CanvasNote.tsx`):** Migrated `VariantCarousel.tsx` to `.editor-shell` Light/Dark tokens counter-scaled cleanly above the artboard header; counter-scaled `CanvasReference.tsx` weight toggle badge, extracted swatches, and `RoleChips`/X-ray panel with zoom-compensated selection outlines; counter-scaled `CanvasArtboard` header labels, `TEMPLATE` badge, and selection outlines; aligned `MeasurementLabel` onto `#4B57DB`, `SnapGuideLines` onto zoom-compensated `1px` hairlines, and `CanvasCode`/`CanvasNote` onto zoom-compensated selection borders.
@@ -81,6 +83,8 @@ This repo has no external project-memory service. Continuity for the next coding
 - **Still open:** section regeneration (`/api/canvas/generate-component`) returned 500 once, not investigated; headless Chromium cannot start on Vercel (`libnss3.so`), so the visual-refine pass never runs; a run killed at 300 s stays `running`; Restyle reuses whatever text is in the prompt box.
 
 ## Resume point
+
+PR #97 now includes fixes for the keyboard nudge and spacing guide regressions found in review. The focused checks cover mobile coordinates, fractional positions, undo grouping, and rendered spacing.
 
 Tier 1 polish (`fe849e9`, `8e4672b`, `81b6d8d`) is verified on `polish/tier-1-inspector-home-settings` stacked on PR #93 (`polish/production-ux-simplification`, `06524ea`) — `npm run verify` is green, all 9 affected `proof:*` scripts pass, and live Playwright light/dark checks pass with 0 console errors. Ready to merge PR #93 and the Tier 1 PR, then move to real end-to-end dogfooding.
 

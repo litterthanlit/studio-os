@@ -491,6 +491,7 @@ export const CanvasArtboard = React.memo(function CanvasArtboard({
 
       {/* Artboard body */}
       <div
+        data-canvas-artboard-body="true"
         className={cn(
           "canvas-artboard relative",
           isActiveArtboard && "editing"

@@ -23,6 +23,8 @@
  *       canvas walking the selection up;
  *   (h) Space-to-pan (`useCanvasGestures`) holds only for Space the canvas owns; an inspector button
  *       keeps Space (no preventDefault), and keyup always clears the held state.
+ *   (i) Arrow nudges use the effective breakpoint, preserve fractional positions, and coalesce
+ *       only while the original undo entry is current.
  *
  * Focus modality comes from `installFocusModalityTracking` (installed by the hook), driven here by
  * real events: "mouse" focus dispatches pointerdown and mousedown on the element, then focuses it;
@@ -98,6 +100,10 @@ async function main() {
     STUDIO_INSPECTOR_SELECTOR,
   } = await import("../app/canvas-v1/hooks/canvas-keyboard-scope");
   const { createEmptyCanvas } = await import("../lib/canvas/unified-canvas-state");
+  const { canvasReducer, createInitialReducerState } = await import("../lib/canvas/canvas-reducer");
+  const { getNodeTree } = await import("../lib/canvas/canvas-item-conversion");
+  const { findDesignNodeById } = await import("../lib/canvas/design-node");
+  type ReducerState = ReturnType<typeof createInitialReducerState>;
   type State = import("../lib/canvas/unified-canvas-state").UnifiedCanvasState;
   type DesignNode = import("../lib/canvas/design-node").DesignNode;
 
@@ -586,6 +592,79 @@ async function main() {
   });
 
   await act(async () => pickerRoot.unmount());
+
+  // Run the keyboard hook with the real reducer to check coordinates and history together.
+  let nudgeState: ReducerState;
+  function NudgeHarness({ initial }: { initial: State }) {
+    const [current, dispatch] = React.useReducer(canvasReducer, initial, createInitialReducerState);
+    nudgeState = current;
+    const noop = () => {};
+    useCanvasKeyboard({ state: current, dispatch, onToggleLayers: noop, onToggleInspector: noop, onFocusPrompt: noop });
+    return null;
+  }
+  const renderNudge = async (key: string, initial: State) => {
+    focusWith(null, "keyboard");
+    await act(async () => root.render(React.createElement(NudgeHarness, { key, initial })));
+  };
+  const pressNudgeKey = async (p: Press) => {
+    await act(async () => { fire(doc.body, "keydown", p); });
+  };
+
+  await check("(i) mobile nudges use the rendered position and change one axis", async () => {
+    const artboard = state.items[0];
+    assert.equal(artboard.kind, "artboard");
+    const absoluteOnMobile = {
+      ...node("b"),
+      style: { position: "relative", x: 10, y: 20 } as const,
+      responsiveOverrides: { mobile: { position: "absolute", x: 100.25, y: 200.5 } as const },
+    };
+    const mobileArtboard = { ...artboard, breakpoint: "mobile" as const, pageTree: node("root", [absoluteOnMobile]) };
+    await renderNudge("mobile", { ...state, activeBreakpoint: "desktop", items: [mobileArtboard] });
+    await pressNudgeKey({ key: "ArrowRight" });
+    const tree = getNodeTree(nudgeState.items[0]);
+    assert.ok(tree);
+    const nudged = findDesignNodeById(tree, "b");
+    assert.deepEqual(nudged?.style, absoluteOnMobile.style);
+    assert.deepEqual(nudged?.responsiveOverrides?.mobile, { ...absoluteOnMobile.responsiveOverrides.mobile, x: 101.25 });
+  });
+
+  await check("(i) canvas nudge bursts preserve fractions and restart after undo or redo", async () => {
+    const item = { ...state.items[0], x: 0.25, y: 2.5 };
+    await renderNudge("history", {
+      ...state,
+      items: [item],
+      selection: { selectedItemIds: [item.id], activeItemId: null, selectedNodeId: null, selectedNodeIds: [] },
+    });
+    const positions = () => nudgeState.items.map(({ x, y }) => [x, y]);
+    const realNow = Date.now;
+    let time = realNow();
+    Date.now = () => time;
+    const key = async (p: Press) => {
+      time += 25;
+      await pressNudgeKey(p);
+    };
+    const undo = { key: "z", meta: true };
+    const redo = { ...undo, shift: true };
+    try {
+      await key({ key: "ArrowDown" });
+      await key({ key: "ArrowRight", shift: true });
+      assert.deepEqual(positions(), [[10.25, 3.5]]);
+      await key(undo);
+      assert.deepEqual(positions(), [[0.25, 2.5]], "one undo restores the whole burst");
+      await key(redo);
+      await key({ key: "ArrowUp" });
+      await key(undo);
+      assert.deepEqual(positions(), [[10.25, 3.5]], "a nudge after redo starts a new entry");
+      await key(undo);
+      await key({ key: "ArrowLeft" });
+      assert.deepEqual(positions(), [[-0.75, 2.5]]);
+      await key(undo);
+      assert.deepEqual(positions(), [[0.25, 2.5]], "a nudge after undo starts a new entry");
+    } finally {
+      Date.now = realNow;
+    }
+  });
+
   await act(async () => root.unmount());
   await happyWindow.happyDOM.close();
 

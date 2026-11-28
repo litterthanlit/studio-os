@@ -18,6 +18,7 @@ import {
 } from "@/lib/canvas/compose";
 import { findDesignNodeById, findDesignNodeParent, cloneDesignNode, type DesignNode, type DesignNodeStyle } from "@/lib/canvas/design-node";
 import { resolveTree } from "@/lib/canvas/component-resolver";
+import { artboardBreakpoint } from "@/lib/canvas/responsive-tree";
 import {
   serializeDesignNodesForClipboard,
   setMemoryDesignClip,
@@ -207,7 +208,12 @@ export function useCanvasKeyboard({
   clipboard: clipboardState,
   setClipboard,
 }: KeyboardOptions) {
-  const lastNudgeAtRef = useRef<number>(0);
+  const nudgeGroupRef = useRef<{
+    key: symbol;
+    at: number;
+    selection: UnifiedCanvasState["selection"];
+    breakpoint: UnifiedCanvasState["activeBreakpoint"];
+  } | null>(null);
 
   // Separate from the handler effect below, which re-runs on every state change: re-installing
   // there would drop the record of which element was focused by a pointer.
@@ -297,6 +303,18 @@ export function useCanvasKeyboard({
 
     const hasBlockingPopoverOpen = () =>
       Boolean(document.querySelector("[data-studio-context-menu-open='true']"));
+
+    const pushNudgeHistory = () => {
+      const at = Date.now();
+      const { selection, activeBreakpoint: breakpoint } = state;
+      const previous = nudgeGroupRef.current;
+      const key = previous && at - previous.at <= 350 &&
+        previous.selection === selection && previous.breakpoint === breakpoint
+        ? previous.key
+        : Symbol("Nudge");
+      nudgeGroupRef.current = { key, at, selection, breakpoint };
+      dispatch({ type: "PUSH_HISTORY", description: "Nudge", coalesceKey: key });
+    };
 
     const handler = (e: KeyboardEvent) => {
       const isMeta = e.metaKey || e.ctrlKey;
@@ -975,21 +993,17 @@ export function useCanvasKeyboard({
           // Case A: inner non-root DesignNode selected (only nudge absolute-positioned nodes)
           if (activeItemId && activeItem && selectedNodeId && rootTree && selectedNodeId !== rootTree.id) {
             const node = findDesignNodeById(rootTree, selectedNodeId);
-            if (node?.style.position === "absolute") {
+            if (!node) return;
+            const breakpoint = artboardBreakpoint(activeItem.kind === "artboard" ? activeItem : null, state.activeBreakpoint);
+            const style = breakpoint === "desktop" ? node.style : { ...node.style, ...node.responsiveOverrides?.[breakpoint] };
+            if (style.position === "absolute") {
               e.preventDefault();
-              const now = Date.now();
-              if (now - lastNudgeAtRef.current > 350) {
-                dispatch({ type: "PUSH_HISTORY", description: "Nudge" });
-              }
-              lastNudgeAtRef.current = now;
+              pushNudgeHistory();
               dispatch({
                 type: "UPDATE_NODE_STYLE",
                 itemId: activeItem.id,
                 nodeId: node.id,
-                style: {
-                  x: Math.round((node.style.x ?? 0) + dx),
-                  y: Math.round((node.style.y ?? 0) + dy),
-                },
+                style: dx ? { x: (style.x ?? 0) + dx } : { y: (style.y ?? 0) + dy },
               });
             }
             return;
@@ -1002,17 +1016,13 @@ export function useCanvasKeyboard({
             );
             if (unlockedItems.length > 0) {
               e.preventDefault();
-              const now = Date.now();
-              if (now - lastNudgeAtRef.current > 350) {
-                dispatch({ type: "PUSH_HISTORY", description: "Nudge" });
-              }
-              lastNudgeAtRef.current = now;
+              pushNudgeHistory();
               for (const item of unlockedItems) {
                 dispatch({
                   type: "MOVE_ITEM",
                   itemId: item.id,
-                  x: Math.round(item.x + dx),
-                  y: Math.round(item.y + dy),
+                  x: item.x + dx,
+                  y: item.y + dy,
                 });
               }
             }

@@ -18,6 +18,8 @@ This repo has no external project-memory service. Continuity for the next coding
 - **Instant Text Authoring & Hover Pill Removal (`ComposeDocumentViewV6.tsx`, `CanvasText.tsx`, `UnifiedCanvasView.tsx`, `canvas-reducer.ts`, `canvas-selection-tokens.ts`):** Removed `"CLICK TO SELECT"` / `"DOUBLE-CLICK TO EDIT"` hover tooltips; switched click-to-place text (`ADD_TEXT` + V6) to `"hug"` width, theme-aware fill (`#F0F0F2` dark / `#161618` light), auto-entering inline edit mode immediately on place (both root and nested inside frames/artboards via `pendingAutoEditNodeIdRef` + click-capture suppression), and clean `Escape` discard when empty; aligned V6 hover/selection outlines on zoom-compensated `#4B57DB`.
 - **Direct Nested Drawing & Reparenting Inside `CanvasFrame` (`CanvasFrame.tsx`, `CanvasArtboard.tsx`, `UnifiedCanvasView.tsx`, `canvas-reducer.ts`, `CanvasReference.tsx`):** Enabled drawing child frames/text and drag-reparenting directly inside `CanvasFrame`s with crisp elevation shadows and automatic `onDrawComplete` reset back to `"select"`; hid empty-canvas onboarding cue during active frame/text tool or draw; added incremental `⌘D` duplicate names (`Frame 1` → `Frame 2`); collapsed reference `Region`/X-ray facts behind an `X-ray` toggle pill.
 
+2026-11-28 — PR #102 review fixes. Merged the latest `main` into the first-run polish branch. Existing starters retain saved edits and can be reopened from Home or Welcome. The new layout applies when creating a starter. The welcome dialog contains keyboard focus, the mobile rail keeps Export reachable, and the grid inspector handles large track weights.
+
 2026-11-28 — PR #97 review fixes. Keyboard nudges use the active breakpoint, preserve fractional positions, and start a new undo entry after Undo or Redo. Alt/Option spacing guides measure the rendered artboard body.
 
 2026-11-28 — Tier 2 native canvas interaction feel, populated canvas polish, and in-depth Light/Dark token pass landed on `polish/tier-2-native-feel-and-depth`:
@@ -103,7 +105,7 @@ This repo has no external project-memory service. Continuity for the next coding
 
 PRs #93 through #96 are merged on `main`, including the Cursor install link and Antigravity setup. PR #97 includes the Tier 2 canvas polish and review fixes for nudging, undo grouping, and spacing guides. After merge, run end-to-end `litt.md` dogfooding and submit `extensions/antigravity` to the Antigravity Partner Marketplace to enable `antigravity://plugin/studio-os` install links.
 
-PR #100 ports Wave 3 authoring to `main` and contains the follow-up editor fixes. PR #101 uses PR #100 as its base.
+PR #100 landed on `main` with Wave 3 authoring and the follow-up editor fixes. PR #101 merged into `fix/wave-3-main-and-inspector-rows` after PR #100 landed and remains off `main`. PR #102 is open and includes the latest `main` and the integrated first-run canvas polish.
 
 **Current program:** `docs/superpowers/plans/2026-09-23-master-plan-design-brain-atlas.md`, built on the evidence in `docs/superpowers/plans/2026-09-22-architecture-review-design-brain.md`.
 - **Pre-dogfooding stabilization (`feat/stabilization-sprint-a-b`, Sprints A + B + review fix-up) is ready for live prod/preview gates and merge.**

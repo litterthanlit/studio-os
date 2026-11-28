@@ -12,8 +12,10 @@
  *   (c) the padding link writes all four sides from one field, and unlinked fields write one side;
  *   (d) a split gap "16 24" shows column 24 / row 16, edits keep "row column" exactly, and equal
  *       values collapse to one number;
- *   (e) the templates popover opens from its button, a thumbnail writes gridTemplate, the C field
- *       writes repeat(N, 1fr), and Escape closes the popover with focus back on the button;
+ *   (e) the templates popover opens from its button, a thumbnail writes gridTemplate, the Columns
+ *       field reads "2 cols" / "33 / 67" at rest and the raw template on focus, writes repeat(N, 1fr)
+ *       for a count and fr tracks for a ratio, keeps the editable form after Enter / Escape, rounds
+ *       ratios to 100 with equal tracks equal, and Escape closes the popover with focus back on the button;
  *   (f) on a component instance, mode, alignment, gap, wrap, space-between and template controls
  *       are disabled, while padding (an allowed override) stays enabled;
  *   (g) review cases: a justifyContent left on a grid is named and cleared (flex-start override on
@@ -220,7 +222,7 @@ async function main() {
   const cells = () => all(layout(), byAttr("data-align-cell"));
   const pressed = () => cells().map((c) => c.getAttribute("aria-pressed") === "true");
 
-  type Handler = "onChange" | "onClick" | "onKeyDown" | "onBlur";
+  type Handler = "onChange" | "onClick" | "onKeyDown" | "onBlur" | "onFocus";
   const inside = (el: FakeElement) => first(el, (e) => e.tagName === "BUTTON")!;
   /**
    * Bubbles a keydown from `el` through every ancestor's React onKeyDown, as the browser would,
@@ -460,12 +462,71 @@ async function main() {
   assert.equal(reactProps(first(layout(), byAttr("data-grid-templates"))!).tabIndex, -1, "the panel takes focus on padding clicks (tabIndex -1)");
   await fire(wrapper, "onBlur", { relatedTarget: cells()[0], currentTarget: wrapper });
   assert.ok(first(layout(), byAttr("data-grid-templates")) === null, "focus moving to another control closes the popover");
-  assert.equal(String(reactProps(input("Grid columns")).value), "1fr 2fr", "C shows a custom template as written");
+  const columnsLeading = () => first(field("Grid columns"), byAttr("data-field-leading"))!.textContent.trim();
+  assert.equal(String(reactProps(input("Grid columns")).value), "33 / 67", "Columns reads fr tracks as a ratio at rest");
+  assert.equal(columnsLeading(), "2 cols", "Columns leads with the track count");
+  assert.equal(field("Grid columns").getAttribute("title"), "1fr 2fr", "the raw template stays in the title");
+  await fire(input("Grid columns"), "onFocus");
+  assert.equal(String(reactProps(input("Grid columns")).value), "1fr 2fr", "focus shows the template as written for editing");
   await type(input("Grid columns"), "4");
   await fire(input("Grid columns"), "onBlur");
-  assert.equal(nodeOf("desk", "grid").style.gridTemplate, "repeat(4, 1fr)", "C = 4 writes repeat(4, 1fr)");
-  assert.equal(String(reactProps(input("Grid columns")).value), "4", "C shows the count back");
-  results.push("(e) templates: the popover shows ten thumbnails, one writes gridTemplate with history first, Escape closes it and focus returns; C writes repeat(N, 1fr)");
+  assert.equal(nodeOf("desk", "grid").style.gridTemplate, "repeat(4, 1fr)", "Columns = 4 writes repeat(4, 1fr)");
+  assert.equal(String(reactProps(input("Grid columns")).value), "Equal", "repeat(4, 1fr) reads as Equal at rest");
+  assert.equal(columnsLeading(), "4 cols", "and leads with 4 cols");
+  await fire(input("Grid columns"), "onFocus");
+  assert.equal(String(reactProps(input("Grid columns")).value), "4", "focus shows the count to edit");
+  await type(input("Grid columns"), "40 / 60");
+  await fire(input("Grid columns"), "onBlur");
+  assert.equal(nodeOf("desk", "grid").style.gridTemplate, "40fr 60fr", "a typed ratio writes fr tracks");
+  // Enter / Escape keep focus in the field: it must keep the editable form, never the display text.
+  const columnsValue = () => String(reactProps(input("Grid columns")).value);
+  await fire(input("Grid columns"), "onFocus");
+  await type(input("Grid columns"), "4");
+  await fire(input("Grid columns"), "onKeyDown", { key: "Enter" });
+  assert.equal(nodeOf("desk", "grid").style.gridTemplate, "repeat(4, 1fr)", "Enter commits the count");
+  assert.equal(columnsValue(), "4", "after Enter the focused field still holds the count, not Equal");
+  await type(input("Grid columns"), "42");
+  await fire(input("Grid columns"), "onBlur");
+  assert.equal(nodeOf("desk", "grid").style.gridTemplate, "repeat(42, 1fr)", "typing on after Enter edits the count");
+  assert.equal(columnsValue(), "Equal", "blur shows the display again");
+  await fire(input("Grid columns"), "onFocus");
+  await type(input("Grid columns"), "7");
+  await fire(input("Grid columns"), "onKeyDown", { key: "Escape" });
+  assert.equal(columnsValue(), "42", "Escape drops the draft and shows the editable count");
+  await type(input("Grid columns"), "43");
+  await fire(input("Grid columns"), "onBlur");
+  assert.equal(nodeOf("desk", "grid").style.gridTemplate, "repeat(43, 1fr)", "typing on after Escape edits the count");
+  // Ratios: whole percentages that add to 100, equal tracks equal.
+  for (const [template, expected] of [
+    ["3fr 3fr 1fr", "43 / 43 / 14"],
+    ["1fr 1fr 1fr 3fr", "17 / 17 / 17 / 49"],
+    ["0.85fr 1.15fr", "43 / 57"],
+  ] as const) {
+    await fire(input("Grid columns"), "onFocus");
+    await type(input("Grid columns"), template);
+    await fire(input("Grid columns"), "onBlur");
+    assert.equal(nodeOf("desk", "grid").style.gridTemplate, template, `${template} is stored as typed`);
+    assert.equal(columnsValue(), expected, `${template} reads ${expected}`);
+    const parts = expected.split(" / ").map(Number);
+    assert.equal(parts.reduce((a, b) => a + b, 0), 100, `${template}: the ratio adds to 100`);
+  }
+  assert.ok(!/[A-Za-z]{2,}/.test(String(nodeOf("desk", "grid").style.gridTemplate).replace(/fr|repeat/g, "")), "no display text reached the template");
+  const largeTrack = `1${"0".repeat(308)}fr`;
+  for (const [template, leading] of [
+    ["[content-start] 1fr [content-end full-start] 2fr", "2 cols"],
+    ["repeat(2, minmax(0, 1fr) 2fr)", "4 cols"],
+    ["repeat(2, 1fr) repeat(3, 2fr)", "Cols"],
+    ["none", "Cols"],
+    [`${largeTrack} ${largeTrack} 1fr`, "3 cols"],
+    [`1${"0".repeat(309)}fr 1fr`, "2 cols"],
+  ] as const) {
+    await fire(input("Grid columns"), "onFocus");
+    await type(input("Grid columns"), template);
+    await fire(input("Grid columns"), "onBlur");
+    assert.equal(columnsLeading(), leading, `${template}: column summary reflects the actual tracks`);
+    assert.equal(columnsValue(), template, `${template}: preserve CSS when it cannot be summarized as a ratio`);
+  }
+  results.push("(e) templates: the popover shows ten thumbnails, one writes gridTemplate with history first, Escape closes it and focus returns; Columns reads as count + ratio, focus edits the raw template, N writes repeat(N, 1fr), a ratio writes fr tracks, Enter/Escape keep the editable form, ratios add to 100 with equal tracks equal");
 
   // ── (f) instance-forbidden fields ──────────────────────────────────────────
   await show("desk", "inst");

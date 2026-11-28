@@ -49,6 +49,75 @@ const NEUTRAL_DOT_GRID_STYLE: React.CSSProperties = {
   backgroundSize: "14px 14px",
 };
 
+function StarterCanvasPreview({ onOpen }: { onOpen: () => void }) {
+  const bar = "rounded-[2px] bg-border";
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      aria-label="Open the starter canvas: references, a taste profile and the site they produce"
+      className="group mt-10 block w-full overflow-hidden rounded-[6px] border border-border text-left transition-colors hover:border-border-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-light/60"
+      style={NEUTRAL_DOT_GRID_STYLE}
+    >
+      <div
+        aria-hidden="true"
+        className="grid grid-cols-[1fr_1.2fr] gap-4 p-4 sm:grid-cols-[0.8fr_1fr_2fr] sm:gap-6 sm:p-8"
+      >
+        <div className="hidden flex-col gap-3 sm:flex">
+          <p className="mono-kicker">References</p>
+          {["bg-surface-hover", "bg-accent-light", "bg-border"].map((tone, i) => (
+            <div
+              key={tone}
+              className={`aspect-[16/10] rounded-[4px] border border-border ${tone} ${i === 1 ? "opacity-80" : ""}`}
+            />
+          ))}
+        </div>
+        <div className="flex flex-col gap-3">
+          <p className="mono-kicker">Taste</p>
+          <div className="rounded-[6px] border border-border bg-card-bg p-4">
+            <p className="font-serif text-[40px] leading-none text-text-primary">Aa</p>
+            <div className="mt-3 space-y-1.5">
+              <div className={`${bar} h-1.5 w-4/5`} />
+              <div className={`${bar} h-1.5 w-3/5`} />
+            </div>
+            <div className="mt-4 flex gap-1.5">
+              {["bg-accent", "bg-accent-light", "bg-surface-hover", "bg-text-primary"].map((c) => (
+                <span key={c} className={`h-5 w-5 rounded-[2px] border border-border ${c}`} />
+              ))}
+            </div>
+          </div>
+        </div>
+        <div className="flex flex-col gap-3">
+          <p className="mono-kicker">Site</p>
+          <div className="overflow-hidden rounded-[6px] border border-border bg-card-bg">
+            <div className="flex items-center gap-1.5 border-b border-border/60 px-3 py-2">
+              <span className="h-1.5 w-1.5 rounded-full bg-border" />
+              <span className="h-1.5 w-1.5 rounded-full bg-border" />
+              <span className="h-1.5 w-1.5 rounded-full bg-border" />
+            </div>
+            <div className="space-y-3 px-5 py-6 sm:px-8 sm:py-10">
+              <div className={`${bar} h-1.5 w-12`} />
+              <p className="font-serif text-[22px] leading-tight text-text-primary sm:text-[30px]">
+                Quiet interiors, made to last.
+              </p>
+              <div className="space-y-1.5">
+                <div className={`${bar} h-1.5 w-3/4`} />
+                <div className={`${bar} h-1.5 w-1/2`} />
+              </div>
+              <span className="mt-2 inline-block h-6 w-20 rounded-[4px] bg-accent" />
+              <div className="grid grid-cols-3 gap-2 pt-3">
+                {[0, 1, 2].map((n) => (
+                  <div key={n} className="aspect-[4/3] rounded-[4px] border border-border bg-surface-hover" />
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </button>
+  );
+}
+
 type PreviewCanvasRect = {
   id: string;
   kind: "artboard" | "frame" | "reference" | "text";
@@ -400,28 +469,18 @@ export function HomeClient() {
             <span className="sr-only">Loading projects…</span>
           </div>
         ) : projects.length === 0 ? (
-          <div className="overflow-hidden rounded-[6px] border border-border bg-card-bg">
-            <div
-              className="flex h-24 items-center justify-center border-b border-border/60 bg-surface-hover/40"
-              style={NEUTRAL_DOT_GRID_STYLE}
-            >
-              <div className="flex items-center gap-2 rounded-[4px] border border-border bg-card-bg px-3 py-1.5">
-                <span className="h-2 w-2 rounded-full bg-accent" />
-                <span className="font-mono text-[11px] text-text-secondary">
-                  Projects Workspace
-                </span>
-              </div>
-            </div>
-            <div className="px-6 py-7">
-              <p className="text-[15px] font-medium text-text-primary">
-                No projects yet
-              </p>
-              <p className="mt-1 max-w-[460px] text-[13px] text-text-muted">
+          <div className="py-4 sm:py-8">
+            <div className="max-w-[520px]">
+              <p className="mono-kicker">Start here</p>
+              <h2 className="mt-3 font-serif text-[32px] leading-[1.1] text-text-primary sm:text-[40px]">
+                Begin with a reference.
+              </h2>
+              <p className="mt-3 max-w-[460px] text-[14px] leading-relaxed text-text-muted">
                 {convexReady && !signedIn
                   ? "Sign in to sync projects across sessions, or explore the starter canvas."
                   : "Create a project to start collecting references, or explore the starter canvas."}
               </p>
-              <div className="mt-5 flex flex-wrap items-center gap-2.5">
+              <div className="mt-6 flex flex-wrap items-center gap-2.5">
                 <button
                   type="button"
                   onClick={openModal}
@@ -447,6 +506,7 @@ export function HomeClient() {
                 ) : null}
               </div>
             </div>
+            <StarterCanvasPreview onOpen={openStarterCanvas} />
           </div>
         ) : filteredProjects.length === 0 ? (
           <div className="rounded-[6px] border border-border bg-card-bg/60 px-5 py-8 text-center">

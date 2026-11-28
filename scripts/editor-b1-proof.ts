@@ -10,7 +10,7 @@
  *      nested Cmd+D at arbitrary depth, and zoom keyboard shortcuts aligned 1-to-1 with MiniRail.
  *   4. 767px mobile media query & 390px default mobile artboard width (preserving stored 375px artboards),
  *      multi-screen ExportTab screen selection & mobile default, cover/scrim/URL/inline-override TSX parity,
- *      and Starter Canvas v9 craft invariants.
+ *      and Starter Canvas layout and persistence invariants.
  *
  * Run: npm run proof:editor-b1
  */
@@ -92,7 +92,7 @@ async function main() {
     createInitialReducerState,
     responsiveSyncArtboardIds,
   } = await import("../lib/canvas/canvas-reducer");
-  const { createEmptyCanvas } = await import("../lib/canvas/unified-canvas-state");
+  const { createEmptyCanvas, loadSavedUnifiedCanvas, saveUnifiedCanvas } = await import("../lib/canvas/unified-canvas-state");
   const { CanvasContext } = await import("../lib/canvas/canvas-context");
   const { CanvasAssetUploadContext } = await import("../lib/canvas/use-canvas-asset-upload");
   const { findDesignNodeById } = await import("../lib/canvas/design-node");
@@ -101,10 +101,12 @@ async function main() {
   const { designNodeToHTML } = await import("../lib/canvas/design-node-to-html");
   const { designNodeToTSX } = await import("../lib/canvas/design-node-to-tsx");
   const {
-    STARTER_CANVAS_LAYOUT_VERSION,
+    STARTER_CANVAS_PROJECT_ID,
     createStarterCanvasProject,
+    hydrateStarterCanvas,
+    persistStarterCanvas,
   } = await import("../lib/canvas/starter-canvas");
-  const { upsertProjectState } = await import("../lib/project-store");
+  const { deleteProject, getProjectById, saveProject, upsertProjectState } = await import("../lib/project-store");
   const { resolveCritiqueViewport } = await import("../lib/agent/agent-critique");
 
   const {
@@ -1289,11 +1291,15 @@ async function main() {
     checks.push("4b. Cover direct-child layout, custom scrim, URL sanitization, empty img omission, and mobile inline TSX overrides verified");
   }
 
-  // ── Starter Canvas v10 & Globals CSS Craft ────────────────────────────────
+  // ── Starter Canvas v12 & Globals CSS Craft ────────────────────────────────
   {
-    assert.equal(STARTER_CANVAS_LAYOUT_VERSION, 10, "STARTER_CANVAS_LAYOUT_VERSION bumped to 10");
     const { canvasState } = createStarterCanvasProject();
-    assert.deepEqual(canvasState.viewport, { pan: { x: 256, y: 72 }, zoom: 0.44 }, "starter viewport clears 220px left Layers island");
+    assert.deepEqual(
+      canvasState.selection,
+      { selectedItemIds: [], activeItemId: null, selectedNodeId: null, selectedNodeIds: [] },
+      "starter opens with nothing selected"
+    );
+    assert.deepEqual(canvasState.viewport, { pan: { x: 250, y: 189 }, zoom: 0.33 }, "starter viewport fits moodboard, system column and the whole desktop artboard between the Layers panel and inspector at 1440x900");
 
     const heroFrame = canvasState.items.find((i): i is FrameItem => i.id === "starter-frame-hero")!;
     assert.equal(heroFrame.style.background, "#FFFFFF", "01 / Cover has crisp solid #FFFFFF paper background for dark-mode legibility");
@@ -1307,12 +1313,13 @@ async function main() {
     const layoutFrame = canvasState.items.find((i): i is FrameItem => i.id === "starter-frame-layout-tokens")!;
     const synthesisFrame = canvasState.items.find((i): i is FrameItem => i.id === "starter-frame-synthesis")!;
     const desktopProof = canvasState.items.find((i): i is ArtboardItem => i.id === "starter-desktop-proof")!;
-    assert.ok(typeFrame.y - (heroFrame.y + heroFrame.height) >= 24, "03 / Type System has >= 24px vertical gap below 01 / Cover");
-    assert.ok(layoutFrame.y - (heroFrame.y + heroFrame.height) >= 24, "04 / Layout Tokens has >= 24px vertical gap below 01 / Cover");
-    assert.ok(synthesisFrame.y - (typeFrame.y + typeFrame.height) >= 24, "06 / System Map has >= 24px vertical gap below 03 / Type System");
-    assert.ok(desktopProof.y - (layoutFrame.y + layoutFrame.height) >= 24, "Desktop Proof has >= 24px vertical gap below 04 / Layout Tokens");
+    assert.ok(typeFrame.y - (heroFrame.y + heroFrame.height) >= 24, "02 / Type System has >= 24px vertical gap below 01 / Cover");
+    assert.ok(layoutFrame.y - (heroFrame.y + heroFrame.height) >= 24, "03 / Layout Tokens has >= 24px vertical gap below 01 / Cover");
+    assert.ok(synthesisFrame.y - (typeFrame.y + typeFrame.height) >= 24, "04 / System Map has >= 24px vertical gap below 02 / Type System");
+    assert.ok(desktopProof.x >= layoutFrame.x + layoutFrame.width + 80, "Desktop Proof sits right of the system column (03 / Layout Tokens) with >= 80px gutter");
+    assert.equal(desktopProof.y, heroFrame.y, "Desktop Proof top lines up with 01 / Cover top");
 
-    assert.equal(typeFrame.height, 212, "03 / Type System frame height is 212px (unclipped)");
+    assert.equal(typeFrame.height, 212, "02 / Type System frame height is 212px (unclipped)");
     const typeRoot: DesignNode = { id: "tf", type: "frame", name: "TF", style: typeFrame.style, children: typeFrame.children };
     const sansSpecimen = findDesignNodeById(typeRoot, "starter-type-sans")!;
     assert.equal(sansSpecimen.style.fontSize, 18, "starter-type-sans fontSize is 18px so Neutral Sans fits without wrapping/clipping");
@@ -1321,6 +1328,83 @@ async function main() {
     for (const swatch of paletteStrip.children ?? []) {
       assert.equal(swatch.style.height, 22, `${swatch.id} matches 22px palette strip height`);
     }
+
+    // Geometry: every non-arrow item gets a 24px title-label band on top.
+    const LABEL_BAND = 24;
+    const boxes = canvasState.items
+      .filter((i) => i.kind !== "arrow")
+      .map((i) => ({ id: i.id, kind: i.kind, x: i.x, y: i.y - LABEL_BAND, r: i.x + i.width, b: i.y + i.height }));
+    for (let a = 0; a < boxes.length; a++) {
+      for (let c = a + 1; c < boxes.length; c++) {
+        const A = boxes[a], B = boxes[c];
+        const overlapX = A.x < B.r && B.x < A.r;
+        const overlapY = A.y < B.b && B.y < A.b;
+        assert.ok(!(overlapX && overlapY), `starter items ${A.id} and ${B.id} overlap (including 24px label band)`);
+        // References share the moodboard's internal 24px grid; every other pair needs an 80px gutter.
+        if (A.kind === "reference" || B.kind === "reference") continue;
+        const gap = overlapX
+          ? Math.max(B.y - A.b, A.y - B.b)
+          : overlapY
+            ? Math.max(B.x - A.r, A.x - B.r)
+            : Math.max(B.x - A.r, A.x - B.r, B.y - A.b, A.y - B.b);
+        assert.ok(gap >= 80, `starter items ${A.id} and ${B.id} have a ${gap}px gutter, need >= 80px`);
+      }
+    }
+    const expectedArrows: Record<string, [string, string]> = {
+      "starter-arrow-refs-cover": ["starter-ref-components", "starter-frame-hero"],
+      "starter-arrow-map-desktop": ["starter-frame-synthesis", "starter-desktop-proof"],
+      "starter-arrow-desktop-mobile": ["starter-desktop-proof", "starter-frame-mobile-proof"],
+    };
+    const arrows = canvasState.items.filter((i) => i.kind === "arrow");
+    assert.deepEqual(arrows.map((a) => a.id).sort(), Object.keys(expectedArrows).sort(), "starter has exactly the three connecting arrows");
+    for (const arrow of arrows) {
+      const [fromId, toId] = expectedArrows[arrow.id]!;
+      const from = canvasState.items.find((i) => i.id === fromId)!;
+      const to = canvasState.items.find((i) => i.id === toId)!;
+      const cy = arrow.y + arrow.height / 2;
+      assert.equal(arrow.x, from.x + from.width, `${arrow.id} starts on the right edge of ${fromId}`);
+      assert.equal(arrow.x + arrow.width, to.x, `${arrow.id} ends on the left edge of ${toId}`);
+      assert.ok(cy >= from.y && cy <= from.y + from.height, `${arrow.id} line (y ${cy}) is within ${fromId}'s height`);
+      assert.ok(cy >= to.y && cy <= to.y + to.height, `${arrow.id} line (y ${cy}) is within ${toId}'s height`);
+    }
+    const translucent: string[] = [];
+    type FillNode = { id: string; style?: object; children?: FillNode[] };
+    const scanFills = (node: FillNode) => {
+      for (const key of ["background", "backgroundColor"] as const) {
+        const value = (node.style as Record<string, unknown> | undefined)?.[key];
+        if (typeof value === "string" && /rgba\(/i.test(value)) translucent.push(`${node.id}.${key}=${value}`);
+      }
+      for (const child of node.children ?? []) scanFills(child);
+    };
+    for (const item of canvasState.items) {
+      if (item.kind === "frame") scanFills(item);
+      if (item.kind === "artboard") scanFills(item.pageTree as FillNode);
+    }
+    assert.deepEqual(translucent, [], "no starter node uses a translucent rgba( fill (it would turn grey on the dark canvas)");
+
+    const versionKey = "studio-os:starter-canvas-layout-version";
+    assert.ok(hydrateStarterCanvas(STARTER_CANVAS_PROJECT_ID, createEmptyCanvas()).items.length > 0, "a missing starter receives the current layout");
+    assert.equal(persistStarterCanvas(), STARTER_CANVAS_PROJECT_ID);
+    assert.ok(loadSavedUnifiedCanvas(STARTER_CANVAS_PROJECT_ID)?.items.some((i) => i.id === heroFrame.id), "opening a new starter persists the example");
+    const starter = getProjectById(STARTER_CANVAS_PROJECT_ID)!;
+    saveProject({ ...starter, name: "My starter" });
+    window.localStorage.setItem(versionKey, "10");
+    const movedCover = {
+      ...canvasState,
+      items: canvasState.items.map((i) => (i.id === "starter-frame-hero" ? { ...i, x: i.x + 400, y: i.y + 200 } : i)),
+    };
+    saveUnifiedCanvas(STARTER_CANVAS_PROJECT_ID, movedCover);
+    assert.equal(hydrateStarterCanvas(STARTER_CANVAS_PROJECT_ID, movedCover), movedCover, "an older saved starter keeps its edits");
+    persistStarterCanvas();
+    assert.equal(loadSavedUnifiedCanvas(STARTER_CANVAS_PROJECT_ID)?.items.find((i) => i.id === heroFrame.id)?.x, heroFrame.x + 400, "reopening from Home or Welcome leaves the user's layout intact");
+    assert.equal(getProjectById(STARTER_CANVAS_PROJECT_ID)?.name, "My starter");
+    const emptyStarter = { ...canvasState, items: [] };
+    saveUnifiedCanvas(STARTER_CANVAS_PROJECT_ID, emptyStarter);
+    assert.equal(hydrateStarterCanvas(STARTER_CANVAS_PROJECT_ID, emptyStarter), emptyStarter, "deleting every item leaves a saved starter blank");
+    persistStarterCanvas();
+    assert.equal(loadSavedUnifiedCanvas(STARTER_CANVAS_PROJECT_ID)?.items.length, 0, "reopening a saved blank starter leaves it blank");
+    deleteProject(STARTER_CANVAS_PROJECT_ID);
+    window.localStorage.removeItem(versionKey);
 
     const mobileProof = canvasState.items.find((i): i is FrameItem => i.id === "starter-frame-mobile-proof")!;
     assert.equal(mobileProof.width, 390, "Starter Mobile Proof frame is 390px wide");
@@ -1332,7 +1416,7 @@ async function main() {
     const v6Src = readFileSync(join(repoRoot, "app/canvas-v1/components/ComposeDocumentViewV6.tsx"), "utf8");
     assert.ok(!v6Src.includes("selectionColorStyles"), "per-node inline <style> selection injection removed from ComposeDocumentViewV6");
     assert.ok(!v6Src.includes("#FF69B4") && !v6Src.includes("255, 105, 180"), "hot-pink distance guides replaced with #4B57DB accent");
-    checks.push("4c. Starter Canvas v10 (01 / Cover #FFFFFF paper card & >= 24px vertical clearances, unclipped 03 / Type System, 390px Mobile Proof, viewport framing) and globals.css verified");
+    checks.push("4c. Starter Canvas (01 / Cover #FFFFFF paper card, no overlaps with 24px label bands, >= 80px gutters, connected arrows, opaque fills, saved edits preserved, unclipped 02 / Type System, 390px Mobile Proof, viewport framing) and globals.css verified");
   }
 
   // ═══════════════════════════════════════════════════════════════════════════

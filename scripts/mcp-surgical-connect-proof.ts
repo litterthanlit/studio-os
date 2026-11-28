@@ -491,8 +491,26 @@ async function testZeroCheckoutConnectAndChrome() {
   const miniRail = readRepoFile("app/canvas-v1/components/MiniRail.tsx");
   assert.ok(
     !miniRail.includes("(agentPresence || !inspectorVisible)"),
-    "MiniRail always renders the center Connect agent pill regardless of inspector visibility",
+    "MiniRail always renders the Connect agent trigger regardless of inspector visibility",
   );
+  {
+    const zoomAt = miniRail.indexOf('title="Zoom options"');
+    const agentAt = miniRail.indexOf("ref={agentButtonRef}");
+    const exportAt = miniRail.indexOf("ref={exportButtonRef}");
+    assert.ok(
+      !miniRail.includes("Center Floating Pill") &&
+        zoomAt !== -1 &&
+        zoomAt < agentAt &&
+        agentAt < exportAt &&
+        miniRail.includes('"Connect agent"'),
+      "MiniRail places the Connect agent trigger in the right-hand group next to Export, not top-center",
+    );
+    assert.equal(
+      miniRail.split("className={RAIL_POPOVER_CLASS}").length - 1,
+      2,
+      "MiniRail renders Connect agent and Export as the same anchored popover shell",
+    );
+  }
   assert.ok(!miniRail.includes("IconShare"), "MiniRail removes duplicate Share button next to Export");
   assert.ok(
     miniRail.includes("<AgentConnectPanel") &&

@@ -62,6 +62,22 @@ function LogoMark({ size = 16 }: { size?: number }) {
   );
 }
 
+/**
+ * Both rail dialogs align with their trigger on desktop and with the right rail on narrow
+ * screens so the dialog stays inside the viewport.
+ */
+const RAIL_POPOVER_CLASS =
+  "absolute right-0 top-full z-50 mt-[10px] max-h-[calc(100dvh-74px)] w-[268px] max-w-[calc(100dvw-1rem)] overflow-y-auto overscroll-contain rounded-[6px] border border-[var(--inspector-border)] bg-[var(--inspector-bg)] text-[12px] max-[374px]:max-h-[calc(100dvh-120px)] sm:mt-4";
+/**
+ * The dialog itself takes focus on open (so Escape and Tab start inside it). That focus is
+ * programmatic, so the container draws no ring; the controls inside keep theirs. Inline because
+ * the editor's global `:focus-visible` outline is unlayered and beats a utility class.
+ */
+const RAIL_POPOVER_STYLE: React.CSSProperties = {
+  boxShadow: "var(--island-shadow)",
+  outline: "none",
+};
+
 type MiniRailProps = {
   projectId?: string;
   layersVisible: boolean;
@@ -256,9 +272,14 @@ export function MiniRail({
   const exportPopoverRef = React.useRef<HTMLDivElement>(null);
   const exportButtonRef = React.useRef<HTMLButtonElement>(null);
 
+  // Both rail dialogs take focus when they open and hand it back to their trigger on Escape.
   React.useLayoutEffect(() => {
     if (exportOpen) exportPopoverRef.current?.focus({ preventScroll: true });
   }, [exportOpen, exportMenuTrigger]);
+
+  React.useLayoutEffect(() => {
+    if (agentOpen) agentPopoverRef.current?.focus({ preventScroll: true });
+  }, [agentOpen]);
 
   React.useEffect(() => {
     const syncLocalName = () => {
@@ -309,7 +330,7 @@ export function MiniRail({
         e.preventDefault();
         e.stopPropagation();
         setAgentOpen(false);
-        agentButtonRef.current?.focus();
+        agentButtonRef.current?.focus({ preventScroll: true });
       }
     };
 
@@ -390,7 +411,7 @@ export function MiniRail({
   };
 
   return (
-    <header className="pointer-events-none absolute inset-x-2 top-3 z-30 flex items-center justify-between gap-1.5 sm:inset-x-3 sm:gap-2">
+    <header className="pointer-events-none absolute inset-x-2 top-3 z-30 flex items-center justify-between gap-1.5 max-[374px]:flex-col max-[374px]:items-stretch sm:inset-x-3 sm:gap-2">
       {/* Left Floating Pill: Mark + Project + Rail toggles + Insert */}
       <div className="pointer-events-none flex flex-1 items-center justify-start sm:min-w-0">
         <div
@@ -438,101 +459,7 @@ export function MiniRail({
         </div>
       </div>
 
-      {/* Center Floating Pill: Live MCP Agent Presence + Connect Agent Popover */}
-      <div className="pointer-events-none flex shrink-0 items-center justify-center">
-        <div className="pointer-events-auto relative flex items-center justify-center">
-          {agentPresence ? (
-            <button
-              ref={agentButtonRef}
-              type="button"
-              onClick={() => {
-                const next = !agentOpen;
-                if (next) {
-                  setZoomMenuOpen(false);
-                  setExportOpen(false);
-                }
-                setAgentOpen(next);
-              }}
-              title="Agent connection"
-              aria-label={agentLabel}
-              aria-haspopup="dialog"
-              aria-expanded={agentOpen}
-              className={cn(
-                "flex h-10 max-w-[76px] cursor-pointer items-center gap-1.5 rounded-[6px] border px-2.5 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50 sm:max-w-[280px] sm:gap-2 sm:px-3",
-                agentOpen
-                  ? "bg-[var(--inspector-surface)]"
-                  : "bg-[var(--topbar-bg)] hover:bg-[var(--inspector-surface)]"
-              )}
-              style={{
-                boxShadow: "var(--pill-shadow)",
-                borderColor: "rgba(var(--accent-rgb), 0.32)",
-              }}
-            >
-              <span
-                className="size-2 shrink-0 rounded-full bg-[var(--accent)]"
-                style={{ animation: "studio-breathe 2.4s ease-in-out infinite" }}
-                aria-hidden="true"
-              />
-              <span className="truncate text-[12px] font-medium text-[var(--text-primary)]">
-                {agentLabel}
-              </span>
-              <span className="hidden max-w-[110px] shrink-0 truncate font-mono text-[10.5px] text-[var(--text-muted)] sm:inline">
-                {agentSubLabel}
-              </span>
-            </button>
-          ) : (
-            <button
-              ref={agentButtonRef}
-              type="button"
-              onClick={() => {
-                const next = !agentOpen;
-                if (next) {
-                  setZoomMenuOpen(false);
-                  setExportOpen(false);
-                }
-                setAgentOpen(next);
-              }}
-              title="Connect a coding agent via MCP"
-              aria-label="Connect agent"
-              aria-haspopup="dialog"
-              aria-expanded={agentOpen}
-              className={cn(
-                "flex h-10 cursor-pointer items-center gap-2 rounded-[6px] border px-3 text-[12px] font-medium focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50 sm:px-3.5",
-                agentOpen
-                  ? "border-[var(--border-control)] bg-[var(--inspector-surface)] text-[var(--text-primary)]"
-                  : "border-[var(--border-subtle)] bg-[var(--topbar-bg)] text-[var(--text-secondary)] hover:border-[var(--border-control)] hover:text-[var(--text-primary)]"
-              )}
-              style={{ boxShadow: "var(--pill-shadow)" }}
-            >
-              <span
-                className="size-1.5 shrink-0 rounded-full bg-[var(--text-muted)] opacity-70"
-                aria-hidden="true"
-              />
-              <span className="hidden sm:inline">Connect agent</span>
-              <span className="sm:hidden">Agent</span>
-            </button>
-          )}
-
-          {agentOpen && (
-            <div
-              ref={agentPopoverRef}
-              role="dialog"
-              aria-label="Connect agent"
-              data-studio-context-menu-open="true"
-              {...STUDIO_INSPECTOR_ROOT_PROPS}
-              className="absolute left-1/2 top-full z-50 mt-[10px] max-h-[calc(100dvh-70px)] w-[268px] -translate-x-1/2 overflow-y-auto overscroll-contain rounded-[6px] border border-[var(--inspector-border)] bg-[var(--inspector-bg)] text-[12px]"
-              style={{ boxShadow: "var(--island-shadow)" }}
-            >
-              <AgentConnectPanel
-                projectId={projectId}
-                agentActive={Boolean(agentPresence)}
-              />
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* Right Floating Pill: Breakpoint (when artboards exist) + Zoom + Export + Theme + Shortcuts */}
+      {/* Right Floating Pill: Breakpoint (when artboards exist) + Zoom + Connect agent + Export + Theme + Shortcuts. Top-center stays empty. */}
       <div className="pointer-events-none flex flex-1 shrink-0 items-center justify-end">
         <div
           className="pointer-events-auto relative flex h-10 items-center gap-1 rounded-[6px] border border-[var(--border-subtle)] bg-[var(--topbar-bg)] px-1.5 sm:px-2"
@@ -694,32 +621,112 @@ export function MiniRail({
             )}
           </div>
 
-          <button
-            ref={exportButtonRef}
-            type="button"
-            onClick={() => {
-              const next = !exportOpen;
-              if (next) {
-                setAgentOpen(false);
-                setZoomMenuOpen(false);
-                onOpenExport?.();
-              }
-              setExportOpen(next);
-            }}
-            title="Export & share"
-            aria-label="Export"
-            aria-haspopup="dialog"
-            aria-expanded={exportOpen}
-            className={cn(
-              "flex h-7 cursor-pointer items-center gap-1.5 rounded-[4px] px-2.5 text-[12px] font-medium focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50",
-              exportOpen
-                ? "bg-[var(--surface-hover)] text-[var(--text-primary)]"
-                : "bg-transparent text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+          <div
+            className="mx-0.5 hidden h-3.5 w-px shrink-0 bg-[var(--border-subtle)] sm:block"
+            aria-hidden="true"
+          />
+
+          {/* Connect agent: a secondary action, so it sits beside Export instead of top-center. */}
+          <div className="sm:relative">
+            <button
+              ref={agentButtonRef}
+              type="button"
+              onClick={() => setAgentOpen(!agentOpen)}
+              title={agentPresence ? "Agent connection" : "Connect a coding agent via MCP"}
+              aria-label={agentPresence ? agentLabel : "Connect agent"}
+              aria-haspopup="dialog"
+              aria-expanded={agentOpen}
+              className={cn(
+                "flex h-7 max-w-[180px] cursor-pointer items-center gap-1.5 rounded-[4px] px-2.5 text-[12px] font-medium focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50",
+                agentOpen
+                  ? "bg-[var(--surface-hover)] text-[var(--text-primary)]"
+                  : "bg-transparent text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+              )}
+            >
+              {agentPresence ? (
+                <>
+                  <span
+                    className="size-1.5 shrink-0 rounded-full bg-[var(--accent)]"
+                    style={{ animation: "studio-breathe 2.4s ease-in-out infinite" }}
+                    aria-hidden="true"
+                  />
+                  <span className="hidden truncate text-[var(--text-primary)] md:inline">
+                    {agentLabel}
+                  </span>
+                  <span className="hidden shrink-0 font-mono text-[10px] font-normal text-[var(--text-muted)] lg:inline">
+                    {agentSubLabel}
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span
+                    className="size-1.5 shrink-0 rounded-full bg-[var(--text-muted)] opacity-70"
+                    aria-hidden="true"
+                  />
+                  <span className="hidden md:inline">Connect agent</span>
+                  <span className="md:hidden">Agent</span>
+                </>
+              )}
+            </button>
+
+            {agentOpen && (
+              <div
+                ref={agentPopoverRef}
+                role="dialog"
+                aria-label="Connect agent"
+                tabIndex={-1}
+                data-studio-context-menu-open="true"
+                {...STUDIO_INSPECTOR_ROOT_PROPS}
+                className={RAIL_POPOVER_CLASS}
+                style={RAIL_POPOVER_STYLE}
+              >
+                <AgentConnectPanel
+                  projectId={projectId}
+                  agentActive={Boolean(agentPresence)}
+                />
+              </div>
             )}
-          >
-            <IconExport size={14} strokeWidth={1.1} />
-            <span className="hidden md:inline">Export</span>
-          </button>
+          </div>
+
+          <div className="sm:relative">
+            <button
+              ref={exportButtonRef}
+              type="button"
+              onClick={() => {
+                const next = !exportOpen;
+                if (next) onOpenExport?.();
+                setExportOpen(next);
+              }}
+              title="Export & share"
+              aria-label="Export"
+              aria-haspopup="dialog"
+              aria-expanded={exportOpen}
+              className={cn(
+                "flex h-7 cursor-pointer items-center gap-1.5 rounded-[4px] px-2.5 text-[12px] font-medium focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50",
+                exportOpen
+                  ? "bg-[var(--surface-hover)] text-[var(--text-primary)]"
+                  : "bg-transparent text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+              )}
+            >
+              <IconExport size={14} strokeWidth={1.1} />
+              <span className="hidden md:inline">Export</span>
+            </button>
+
+            {/* Kept mounted (hidden) so in-flight copy/publish state survives a close. */}
+            <div
+              ref={exportPopoverRef}
+              role="dialog"
+              aria-label="Export"
+              hidden={!exportOpen}
+              tabIndex={-1}
+              data-studio-context-menu-open={exportOpen ? "true" : undefined}
+              {...STUDIO_INSPECTOR_ROOT_PROPS}
+              className={RAIL_POPOVER_CLASS}
+              style={RAIL_POPOVER_STYLE}
+            >
+              <ExportPopover projectId={projectId} open={exportOpen} />
+            </div>
+          </div>
 
           {(onCycleEditorTheme || onOpenShortcuts) && (
             <div
@@ -747,20 +754,6 @@ export function MiniRail({
               <IconHelp size={15} strokeWidth={1.1} />
             </RailButton>
           )}
-
-          <div
-            ref={exportPopoverRef}
-            role="dialog"
-            aria-label="Export"
-            hidden={!exportOpen}
-            tabIndex={-1}
-            data-studio-context-menu-open={exportOpen ? "true" : undefined}
-            {...STUDIO_INSPECTOR_ROOT_PROPS}
-            className="absolute right-0 top-full z-50 mt-[10px] max-h-[calc(100dvh-70px)] w-[268px] overflow-y-auto overscroll-contain rounded-[6px] border border-[var(--inspector-border)] bg-[var(--inspector-bg)] text-[12px] outline-none"
-            style={{ boxShadow: "var(--island-shadow)" }}
-          >
-            <ExportPopover projectId={projectId} open={exportOpen} />
-          </div>
         </div>
       </div>
     </header>

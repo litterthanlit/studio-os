@@ -2,6 +2,7 @@ import type { DesignSystemTokens } from "@/lib/canvas/generate-system";
 import type { ImageAnalysis } from "@/lib/canvas/analyze-images";
 import type { TasteProfile } from "@/types/taste-profile";
 import {
+  getProjectById,
   saveProject,
   upsertProjectState,
   type StoredProject,
@@ -10,20 +11,18 @@ import type { DesignNode, DesignNodeStyle } from "./design-node";
 import {
   createMoodboardReferenceItem,
   createEmptyCanvas,
+  loadSavedUnifiedCanvas,
+  saveUnifiedCanvas,
   type ArtboardItem,
   type ArrowItem,
   type CanvasItem,
   type FrameItem,
-  type NoteItem,
   type ReferenceItem,
   type UnifiedCanvasState,
 } from "./unified-canvas-state";
 import type { SiteType } from "./templates";
 
 export const STARTER_CANVAS_PROJECT_ID = "starter-canvas";
-export const STARTER_CANVAS_LAYOUT_VERSION = 10;
-
-const STARTER_LAYOUT_LS_KEY = "studio-os:starter-canvas-layout-version";
 
 const C = {
   accent: "#2563FF",
@@ -45,8 +44,53 @@ const FONT = {
 
 const SITE_ID = "starter-site-systems";
 const DESKTOP_ARTBOARD_ID = "starter-desktop-proof";
-const SELECTED_SECTION_ID = "starter-proof-system-section";
+const SYSTEM_SECTION_ID = "starter-proof-system-section";
 const STARTER_SITE_TYPE: SiteType = "saas-landing";
+
+/**
+ * Canvas layout: three columns that read left to right as one story.
+ *   A  Moodboard (fixed by MOODBOARD_X/Y/WIDTH: x 72-732, y 88 down)
+ *   B  The extracted system: Cover, Type, Layout, System Map (390 wide)
+ *   C  The desktop site, with the mobile site to its right
+ * Every item top sits at ROW_TOP so its 24px title label lines up with the
+ * moodboard's top edge. Gutters are 80px between boxes, measured from the
+ * bottom of one box to the top of the next item's label.
+ */
+const GUTTER = 80;
+const LABEL = 24;
+const ROW_TOP = 112;
+const MOODBOARD_RIGHT = 732;
+const COL_B_X = MOODBOARD_RIGHT + GUTTER; // 812
+const COL_B_WIDTH = 390;
+const DESKTOP_X = COL_B_X + COL_B_WIDTH + GUTTER; // 1282
+const DESKTOP_WIDTH = 1440;
+const DESKTOP_HEIGHT = 1380;
+const MOBILE_X = DESKTOP_X + DESKTOP_WIDTH + GUTTER; // 2802
+const HERO_Y = ROW_TOP; // 112..428
+const HERO_HEIGHT = 316;
+const TYPE_Y = HERO_Y + HERO_HEIGHT + GUTTER + LABEL; // 532..744
+const TYPE_HEIGHT = 212;
+const LAYOUT_Y = TYPE_Y + TYPE_HEIGHT + GUTTER + LABEL; // 848..1060
+const LAYOUT_HEIGHT = 212;
+const MAP_Y = LAYOUT_Y + LAYOUT_HEIGHT + GUTTER + LABEL; // 1164..1474
+const MAP_HEIGHT = 310;
+
+/**
+ * Opening viewport (screen = pan + world * zoom). At 1440x900 the clear area
+ * between the Layers panel, inspector, top bar and toolbar is x 240-1170,
+ * y 60-840. The story spans world x 72 (moodboard) to 2722 (desktop right
+ * edge) and y 88 (labels) to 1492 (desktop bottom): 2650 x 1404.
+ * Zoom 0.33 makes that 874.5 x 463 on screen, centred vertically:
+ *   pan.y = 60 + (780 - 463.3) / 2 - 88 * 0.33 = 189
+ * Horizontally it is nudged 6px right of centre (244 -> 250) so the mobile
+ * site starts fully behind the inspector (x >= 1172) instead of showing a
+ * 3px sliver at its edge:
+ *   moodboard  x 250 + 72 * 0.33   = 274  (clear of the Layers panel at 240)
+ *   desktop    x 250 + 1282 * 0.33 = 673 to 250 + 2722 * 0.33 = 1148 (<= 1170)
+ *   desktop    y 189 + 88 * 0.33   = 218 (label) to 189 + 1492 * 0.33 = 681
+ *   mobile     x 250 + 2802 * 0.33 = 1175, one pan away
+ */
+const STARTER_VIEWPORT = { pan: { x: 250, y: 189 }, zoom: 0.33 };
 
 function svgDataUrl(svg: string): string {
   return `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(svg)}`;
@@ -267,6 +311,18 @@ function createReferences(): ReferenceItem[] {
     },
   ];
 
+  // Explicit slots inside the moodboard (x 72-732, cards from y 146): the
+  // primary reference large on the left, the rest in a 2-column stack to its
+  // right, 24px apart side by side and 48px apart vertically (the colour dots
+  // under each card take about 14 screen px at any zoom). Sizes keep the
+  // 520x680 aspect.
+  const slots: Record<string, { x: number; y: number; width: number; height: number }> = {
+    "starter-ref-premium-saas": { x: 98, y: 146, width: 260, height: 340 },
+    "starter-ref-typography": { x: 382, y: 146, width: 150, height: 196 },
+    "starter-ref-components": { x: 556, y: 146, width: 150, height: 196 },
+    "starter-ref-product-module": { x: 382, y: 390, width: 140, height: 183 },
+  };
+
   const placed: CanvasItem[] = [];
 
   return refs.map((ref, index) => {
@@ -284,6 +340,7 @@ function createReferences(): ReferenceItem[] {
 
     const next: ReferenceItem = {
       ...item,
+      ...slots[ref.id],
       annotation:
         ref.weight === "primary"
           ? "AI composition confidence: high. Treated as the primary style reference."
@@ -330,15 +387,15 @@ function createHeroFrame(): FrameItem {
     id: "starter-frame-hero",
     kind: "frame",
     name: "01 / Cover",
-    x: 820,
-    y: 92,
-    width: 390,
-    height: 316,
+    x: COL_B_X,
+    y: HERO_Y,
+    width: COL_B_WIDTH,
+    height: HERO_HEIGHT,
     zIndex: 10,
     locked: false,
     style: {
-      width: 390,
-      height: 316,
+      width: COL_B_WIDTH,
+      height: HERO_HEIGHT,
       display: "flex",
       flexDirection: "column",
       gap: 18,
@@ -379,167 +436,13 @@ function createHeroFrame(): FrameItem {
           foreground: C.primary,
         }),
       ]),
-      textNode("starter-hero-subtitle", "A shared space for thinking in systems.\nAlign on direction. Build with confidence.", {
+      textNode("starter-hero-subtitle", "Your references, read as a system.\nType, layout and colour you can build on.", {
         width: "fill",
         fontFamily: FONT.sans,
         fontSize: 15,
         lineHeight: 1.45,
         foreground: C.secondary,
       }),
-    ],
-  };
-}
-
-function createProjectMetaFrame(): FrameItem {
-  return {
-    id: "starter-frame-project-meta",
-    kind: "frame",
-    name: "Project Status",
-    x: 1230,
-    y: 110,
-    width: 210,
-    height: 160,
-    zIndex: 11,
-    locked: false,
-    style: {
-      width: 210,
-      height: 160,
-      display: "flex",
-      flexDirection: "column",
-      gap: 18,
-      padding: { top: 18, right: 18, bottom: 18, left: 18 },
-      background: "rgba(255,255,255,0.58)",
-      borderColor: C.border,
-      borderWidth: 1,
-      borderRadius: 6,
-    },
-    children: [
-      textNode("starter-meta-project-label", "PROJECT", {
-        fontFamily: FONT.mono,
-        fontSize: 9,
-        fontWeight: 650,
-        foreground: C.secondary,
-      }),
-      textNode("starter-meta-project-name", "Northstar", {
-        fontFamily: FONT.sans,
-        fontSize: 15,
-        fontWeight: 600,
-        foreground: C.primary,
-      }),
-      textNode("starter-meta-updated", "LAST UPDATED\nToday, 10:42 AM", {
-        fontFamily: FONT.mono,
-        fontSize: 9,
-        lineHeight: 1.7,
-        foreground: C.secondary,
-      }),
-      textNode("starter-meta-status", "STATUS\nIn progress", {
-        fontFamily: FONT.mono,
-        fontSize: 9,
-        lineHeight: 1.7,
-        foreground: C.accent,
-      }),
-    ],
-  };
-}
-
-function createPrincipleFrame(): FrameItem {
-  return {
-    id: "starter-frame-principle",
-    kind: "frame",
-    name: "Principle Card",
-    x: 1515,
-    y: 92,
-    width: 300,
-    height: 190,
-    zIndex: 12,
-    locked: false,
-    style: {
-      width: 300,
-      height: 190,
-      display: "flex",
-      flexDirection: "column",
-      justifyContent: "space-between",
-      padding: { top: 24, right: 24, bottom: 24, left: 24 },
-      background: "#121214",
-      borderColor: "#25252A",
-      borderWidth: 1,
-      borderRadius: 6,
-    },
-    children: [
-      textNode("starter-principle-label", "PRINCIPLE", {
-        fontFamily: FONT.mono,
-        fontSize: 9,
-        fontWeight: 650,
-        foreground: "#A6A6A6",
-      }),
-      textNode("starter-principle-title", "Clarity\nat scale.", {
-        fontFamily: FONT.serif,
-        fontSize: 34,
-        lineHeight: 1.02,
-        foreground: C.surface,
-      }),
-      textNode("starter-principle-body", "Design systems\nthat amplify impact.", {
-        fontFamily: FONT.sans,
-        fontSize: 12,
-        lineHeight: 1.45,
-        foreground: "#BDBDB7",
-      }),
-    ],
-  };
-}
-
-function createTasteSignalsFrame(): FrameItem {
-  return {
-    id: "starter-frame-taste-signals",
-    kind: "frame",
-    name: "02 / Taste Signals",
-    x: 80,
-    y: 760,
-    width: 340,
-    height: 300,
-    zIndex: 13,
-    locked: false,
-    style: {
-      width: 340,
-      height: 300,
-      display: "flex",
-      flexDirection: "column",
-      gap: 18,
-      padding: { top: 24, right: 24, bottom: 24, left: 24 },
-      background: "rgba(255,255,255,0.64)",
-      borderColor: C.border,
-      borderWidth: 1,
-      borderRadius: 6,
-    },
-    children: [
-      textNode("starter-taste-label", "02 / TASTE SIGNALS", {
-        fontFamily: FONT.mono,
-        fontSize: 9,
-        fontWeight: 650,
-        foreground: C.secondary,
-      }),
-      textNode("starter-taste-title", "Shared taste.\nStronger products.", {
-        fontFamily: FONT.serif,
-        fontSize: 29,
-        lineHeight: 1.02,
-        foreground: C.primary,
-      }),
-      textNode("starter-taste-body", "Signals from research, culture,\nand our best work.", {
-        fontFamily: FONT.sans,
-        fontSize: 13,
-        lineHeight: 1.45,
-        foreground: C.secondary,
-      }),
-      frameNode("starter-taste-thumbnails", "Taste thumbnails", {
-        display: "grid",
-        gridTemplate: "1fr 1fr 1fr 1fr",
-        gap: 10,
-      }, [
-        swatchCard("starter-swatch-blue", C.accent),
-        swatchCard("starter-swatch-warm", "#FF7043"),
-        swatchCard("starter-swatch-noise", "#111111"),
-        swatchCard("starter-swatch-pale", "#BFD6FF"),
-      ]),
     ],
   };
 }
@@ -558,27 +461,27 @@ function createTypeSystemFrame(): FrameItem {
   return {
     id: "starter-frame-type-system",
     kind: "frame",
-    name: "03 / Type System",
-    x: 820,
-    y: 444,
-    width: 280,
-    height: 212,
-    zIndex: 14,
+    name: "02 / Type System",
+    x: COL_B_X,
+    y: TYPE_Y,
+    width: COL_B_WIDTH,
+    height: TYPE_HEIGHT,
+    zIndex: 11,
     locked: false,
     style: {
-      width: 280,
-      height: 212,
+      width: COL_B_WIDTH,
+      height: TYPE_HEIGHT,
       display: "flex",
       flexDirection: "column",
       gap: 16,
       padding: { top: 20, right: 20, bottom: 20, left: 20 },
-      background: "rgba(255,255,255,0.58)",
+      background: "#FDFDFC",
       borderColor: C.border,
       borderWidth: 1,
       borderRadius: 6,
     },
     children: [
-      textNode("starter-type-label", "03 / TYPE SYSTEM", {
+      textNode("starter-type-label", "02 / TYPE SYSTEM", {
         fontFamily: FONT.mono,
         fontSize: 9,
         fontWeight: 650,
@@ -625,21 +528,21 @@ function createLayoutTokensFrame(): FrameItem {
   return {
     id: "starter-frame-layout-tokens",
     kind: "frame",
-    name: "04 / Layout Tokens",
-    x: 1150,
-    y: 444,
-    width: 300,
-    height: 212,
-    zIndex: 15,
+    name: "03 / Layout Tokens",
+    x: COL_B_X,
+    y: LAYOUT_Y,
+    width: COL_B_WIDTH,
+    height: LAYOUT_HEIGHT,
+    zIndex: 12,
     locked: false,
     style: {
-      width: 300,
-      height: 212,
+      width: COL_B_WIDTH,
+      height: LAYOUT_HEIGHT,
       display: "grid",
       gridTemplate: "0.7fr 1.3fr",
       gap: 18,
       padding: { top: 20, right: 20, bottom: 20, left: 20 },
-      background: "rgba(255,255,255,0.58)",
+      background: "#FDFDFC",
       borderColor: C.border,
       borderWidth: 1,
       borderRadius: 6,
@@ -650,7 +553,7 @@ function createLayoutTokensFrame(): FrameItem {
         flexDirection: "column",
         gap: 10,
       }, [
-        textNode("starter-layout-label", "04 / LAYOUT TOKENS", {
+        textNode("starter-layout-label", "03 / LAYOUT TOKENS", {
           fontFamily: FONT.mono,
           fontSize: 9,
           fontWeight: 650,
@@ -678,80 +581,31 @@ function createLayoutTokensFrame(): FrameItem {
   };
 }
 
-function createTasteAlignmentFrame(): FrameItem {
-  return {
-    id: "starter-frame-taste-alignment",
-    kind: "frame",
-    name: "05 / Data Module",
-    x: 86,
-    y: 790,
-    width: 260,
-    height: 210,
-    zIndex: 16,
-    locked: false,
-    style: {
-      width: 260,
-      height: 210,
-      display: "flex",
-      flexDirection: "column",
-      justifyContent: "space-between",
-      padding: { top: 22, right: 22, bottom: 22, left: 22 },
-      background: "#121214",
-      borderColor: "#25252A",
-      borderWidth: 1,
-      borderRadius: 6,
-    },
-    children: [
-      textNode("starter-align-label", "05 / DATA MODULE", {
-        fontFamily: FONT.mono,
-        fontSize: 9,
-        foreground: "#A6A6A6",
-      }),
-      textNode("starter-align-title", "Taste alignment", {
-        fontFamily: FONT.serif,
-        fontSize: 21,
-        foreground: C.surface,
-      }),
-      textNode("starter-align-score", "84%", {
-        fontFamily: FONT.sans,
-        fontSize: 40,
-        lineHeight: 1,
-        foreground: C.accent,
-      }),
-      textNode("starter-align-delta", "+12% vs last 30 days", {
-        fontFamily: FONT.mono,
-        fontSize: 10,
-        foreground: "#7AA3FF",
-      }),
-    ],
-  };
-}
-
 function createSynthesisFrame(): FrameItem {
   return {
     id: "starter-frame-synthesis",
     kind: "frame",
-    name: "06 / System Map",
-    x: 460,
-    y: 684,
-    width: 440,
-    height: 310,
-    zIndex: 17,
+    name: "04 / System Map",
+    x: COL_B_X,
+    y: MAP_Y,
+    width: COL_B_WIDTH,
+    height: MAP_HEIGHT,
+    zIndex: 13,
     locked: false,
     style: {
-      width: 440,
-      height: 310,
+      width: COL_B_WIDTH,
+      height: MAP_HEIGHT,
       display: "flex",
       flexDirection: "column",
       gap: 20,
       padding: { top: 24, right: 24, bottom: 24, left: 24 },
-      background: "rgba(255,255,255,0.42)",
+      background: "#FCFCFB",
       borderColor: C.accent,
       borderWidth: 1,
       borderRadius: 6,
     },
     children: [
-      textNode("starter-synthesis-label", "06 / SYSTEM MAP", {
+      textNode("starter-synthesis-label", "04 / SYSTEM MAP", {
         fontFamily: FONT.mono,
         fontSize: 9,
         fontWeight: 650,
@@ -762,7 +616,7 @@ function createSynthesisFrame(): FrameItem {
         gridTemplate: "1fr 1fr 1fr",
         gap: 22,
       }, [
-        systemPill("starter-synth-taste", "Taste\nsignals"),
+        systemPill("starter-synth-taste", "Reference\nset"),
         systemPill("starter-synth-type", "Type\nsystem"),
         systemPill("starter-synth-layout", "Layout\ntokens"),
       ]),
@@ -796,10 +650,10 @@ function createSynthesisFrame(): FrameItem {
       frameNode("starter-synthesis-outputs", "Outputs", {
         display: "grid",
         gridTemplate: "1fr 1fr",
-        gap: 86,
+        gap: 22,
       }, [
-        systemPill("starter-synth-components", "Components\nlibrary"),
-        systemPill("starter-synth-handoff", "Handoff\nspecs"),
+        systemPill("starter-synth-components", "Desktop\nsite"),
+        systemPill("starter-synth-handoff", "Mobile\nsite"),
       ]),
     ],
   };
@@ -812,7 +666,7 @@ function systemPill(id: string, label: string): DesignNode {
     alignItems: "center",
     justifyContent: "center",
     padding: { top: 12, right: 12, bottom: 12, left: 12 },
-    background: "rgba(255,255,255,0.72)",
+    background: "#FEFEFE",
     borderColor: C.border,
     borderWidth: 1,
     borderRadius: 5,
@@ -825,136 +679,6 @@ function systemPill(id: string, label: string): DesignNode {
       foreground: C.primary,
     }),
   ]);
-}
-
-function createComponentFrame(): FrameItem {
-  return {
-    id: "starter-frame-component",
-    kind: "frame",
-    name: "06 / Component",
-    x: 470,
-    y: 1059,
-    width: 290,
-    height: 150,
-    zIndex: 18,
-    locked: false,
-    style: {
-      width: 290,
-      height: 150,
-      display: "flex",
-      flexDirection: "column",
-      gap: 16,
-      padding: { top: 18, right: 18, bottom: 18, left: 18 },
-      background: "rgba(255,255,255,0.62)",
-      borderColor: C.border,
-      borderWidth: 1,
-      borderRadius: 6,
-    },
-    children: [
-      textNode("starter-component-label", "06 / COMPONENT", {
-        fontFamily: FONT.mono,
-        fontSize: 9,
-        fontWeight: 650,
-        foreground: C.secondary,
-      }),
-      textNode("starter-component-title", "Button / Primary", {
-        fontFamily: FONT.sans,
-        fontSize: 17,
-        fontWeight: 650,
-        foreground: C.primary,
-      }),
-      buttonNode("starter-component-button", "Label", true),
-    ],
-  };
-}
-
-function createHandoffFrame(): FrameItem {
-  return {
-    id: "starter-frame-handoff",
-    kind: "frame",
-    name: "07 / Handoff",
-    x: 825,
-    y: 1059,
-    width: 260,
-    height: 168,
-    zIndex: 19,
-    locked: false,
-    style: {
-      width: 260,
-      height: 168,
-      display: "flex",
-      flexDirection: "column",
-      gap: 14,
-      padding: { top: 20, right: 20, bottom: 20, left: 20 },
-      background: "rgba(255,255,255,0.62)",
-      borderColor: C.border,
-      borderWidth: 1,
-      borderRadius: 6,
-    },
-    children: [
-      textNode("starter-handoff-label", "07 / HANDOFF", {
-        fontFamily: FONT.mono,
-        fontSize: 9,
-        foreground: C.secondary,
-      }),
-      textNode("starter-handoff-title", "Ready for dev", {
-        fontFamily: FONT.serif,
-        fontSize: 24,
-        lineHeight: 1.05,
-        foreground: C.primary,
-      }),
-      textNode("starter-handoff-list", "Specs complete\nTokens synced\nAssets ready", {
-        fontFamily: FONT.sans,
-        fontSize: 13,
-        lineHeight: 1.55,
-        foreground: C.primary,
-      }),
-      textNode("starter-handoff-link", "Open handoff spec ->", {
-        fontFamily: FONT.sans,
-        fontSize: 12,
-        foreground: C.accent,
-      }),
-    ],
-  };
-}
-
-function createClosingFrame(): FrameItem {
-  return {
-    id: "starter-frame-output-proof",
-    kind: "frame",
-    name: "Output Proof",
-    x: 1160,
-    y: 804,
-    width: 210,
-    height: 170,
-    zIndex: 20,
-    locked: false,
-    style: {
-      width: 210,
-      height: 170,
-      display: "flex",
-      flexDirection: "column",
-      gap: 8,
-      padding: { top: 20, right: 20, bottom: 20, left: 20 },
-      background: "rgba(255,255,255,0.6)",
-      borderColor: C.border,
-      borderWidth: 1,
-      borderRadius: 6,
-    },
-    children: [
-      textNode("starter-output-label", "OUTPUT", {
-        fontFamily: FONT.mono,
-        fontSize: 9,
-        foreground: C.secondary,
-      }),
-      textNode("starter-output-title", "Taste.\nCanvas.\nHandoff.", {
-        fontFamily: FONT.serif,
-        fontSize: 31,
-        lineHeight: 1,
-        foreground: C.primary,
-      }),
-    ],
-  };
 }
 
 function proofHero(): DesignNode {
@@ -971,6 +695,7 @@ function proofHero(): DesignNode {
       display: "flex",
       flexDirection: "column",
       justifyContent: "space-between",
+      gap: 20,
     }, [
       textNode("starter-proof-kicker", "OS FOR CREATIVE OPERATIONS", {
         fontFamily: FONT.mono,
@@ -981,13 +706,15 @@ function proofHero(): DesignNode {
       }),
       textNode("starter-proof-headline", "A calm command center for shipping sharper product stories.", {
         fontFamily: FONT.serif,
-        fontSize: 70,
+        fontSize: 56,
         fontWeight: 500,
-        lineHeight: 0.96,
+        lineHeight: 1,
         foreground: C.primary,
       }),
       frameNode("starter-proof-actions", "Actions", {
         display: "flex",
+        flexDirection: "row",
+        alignItems: "center",
         gap: 12,
       }, [
         buttonNode("starter-proof-primary-button", "Build from references", true),
@@ -1005,10 +732,11 @@ function proofHero(): DesignNode {
     }, [
       frameNode("starter-proof-product-top", "Product header", {
         display: "flex",
+        flexDirection: "row",
         justifyContent: "space-between",
         alignItems: "center",
       }, [
-        textNode("starter-proof-product-title", "Live system proof", {
+        textNode("starter-proof-product-title", "Your taste profile", {
           fontFamily: FONT.sans,
           fontSize: 20,
           fontWeight: 650,
@@ -1057,7 +785,7 @@ function metricNode(id: string, label: string, value: string): DesignNode {
 }
 
 function proofSystemSection(): DesignNode {
-  return frameNode(SELECTED_SECTION_ID, "Selected system section", {
+  return frameNode(SYSTEM_SECTION_ID, "System section", {
     width: "fill",
     height: 360,
     display: "grid",
@@ -1085,7 +813,7 @@ function proofSystemSection(): DesignNode {
         lineHeight: 1,
         foreground: C.primary,
       }),
-      textNode("starter-proof-system-body", "The mid-page module is selected on load so editing starts inside the proof, not outside the product story.", {
+      textNode("starter-proof-system-body", "Studio OS reads the references you love for palette, type and rhythm, then builds every section from that profile. The first draft already looks like your work.", {
         fontFamily: FONT.sans,
         fontSize: 17,
         lineHeight: 1.55,
@@ -1100,7 +828,7 @@ function proofSystemSection(): DesignNode {
       systemCard("starter-proof-card-palette", "Palette", "Neutral surfaces with a single blue signal."),
       systemCard("starter-proof-card-type", "Type", "Display serif moments over clean sans utility."),
       systemCard("starter-proof-card-layout", "Layout", "Spacious sections with strict modular rhythm."),
-      systemCard("starter-proof-card-export", "Handoff", "Real markup stays close to the canvas tree."),
+      systemCard("starter-proof-card-export", "Handoff", "Clean HTML your engineers can ship as is."),
     ]),
   ]);
 }
@@ -1143,7 +871,7 @@ function proofWorkflow(): DesignNode {
   }, [
     workflowCard("starter-proof-flow-1", "01", "References", "Bring in source material and choose what carries the strongest signal."),
     workflowCard("starter-proof-flow-2", "02", "Synthesis", "Extract palette, type, spacing, and section grammar from the set."),
-    workflowCard("starter-proof-flow-3", "03", "Handoff", "Refine the live proof and export when the direction is real."),
+    workflowCard("starter-proof-flow-3", "03", "Handoff", "Refine the page on the canvas, then export when it feels right."),
   ]);
 }
 
@@ -1275,7 +1003,7 @@ function buildMobilePage(): DesignNode {
         lineHeight: 1,
         foreground: C.primary,
       }),
-      textNode("starter-mobile-body", "References, synthesis, canvas, and export in one responsive proof.", {
+      textNode("starter-mobile-body", "Turn the references you love into a site that looks like yours.", {
         fontFamily: FONT.sans,
         fontSize: 16,
         lineHeight: 1.45,
@@ -1324,7 +1052,7 @@ function buildMobilePage(): DesignNode {
         lineHeight: 1,
         foreground: C.surface,
       }),
-      textNode("starter-mobile-footer-body", "Export a responsive proof when the system is ready.", {
+      textNode("starter-mobile-footer-body", "Export responsive HTML the moment the design is ready.", {
         fontFamily: FONT.sans,
         fontSize: 15,
         lineHeight: 1.45,
@@ -1339,10 +1067,10 @@ function createArtboards(): ArtboardItem[] {
     {
       id: DESKTOP_ARTBOARD_ID,
       kind: "artboard",
-      x: 1420,
-      y: 704,
-      width: 1440,
-      height: 1380,
+      x: DESKTOP_X,
+      y: ROW_TOP,
+      width: DESKTOP_WIDTH,
+      height: DESKTOP_HEIGHT,
       zIndex: 20,
       locked: false,
       siteId: SITE_ID,
@@ -1360,8 +1088,8 @@ function createMobileProofFrame(): FrameItem {
     id: "starter-frame-mobile-proof",
     kind: "frame",
     name: "Mobile Proof - 390px",
-    x: 2920,
-    y: 704,
+    x: MOBILE_X,
+    y: ROW_TOP,
     width: 390,
     height: 1040,
     zIndex: 21,
@@ -1380,90 +1108,44 @@ function createMobileProofFrame(): FrameItem {
   };
 }
 
-function createNotes(): NoteItem[] {
-  return [
-    {
-      id: "starter-note-swap-reference",
-      kind: "note",
-      x: 1015,
-      y: 754,
-      width: 150,
-      height: 58,
-      zIndex: 30,
-      locked: false,
-      text: "Consider consolidating primitive names.",
-      color: C.surface,
-    },
-    {
-      id: "starter-note-refine-section",
-      kind: "note",
-      x: 170,
-      y: 1065,
-      width: 172,
-      height: 58,
-      zIndex: 31,
-      locked: false,
-      text: "Refine hierarchy scale ramp",
-      color: C.surface,
-    },
-    {
-      id: "starter-note-export-desktop",
-      kind: "note",
-      x: 1120,
-      y: 1054,
-      width: 170,
-      height: 58,
-      zIndex: 32,
-      locked: false,
-      text: "Review spacing naming",
-      color: C.surface,
-    },
-  ];
-}
-
 function createArrows(): ArrowItem[] {
+  // Arrows draw a horizontal line through their vertical centre, so each one
+  // spans exactly the gutter between the two items it connects.
+  const ARROW_HEIGHT = 24;
   return [
     {
-      id: "starter-arrow-refs-synthesis",
+      // Component System reference (right edge 706, y 146-342) -> 01 / Cover (x 812, y 112-428)
+      id: "starter-arrow-refs-cover",
       kind: "arrow",
-      x: 420,
-      y: 560,
-      width: 76,
-      height: 24,
+      x: 706,
+      y: 244 - ARROW_HEIGHT / 2,
+      width: COL_B_X - 706,
+      height: ARROW_HEIGHT,
       zIndex: 33,
       locked: false,
       color: C.accent,
     },
     {
-      id: "starter-arrow-synthesis-taste",
+      // 04 / System Map (right edge 1202) -> Desktop site (x 1282)
+      id: "starter-arrow-map-desktop",
       kind: "arrow",
-      x: 780,
-      y: 537,
-      width: 48,
-      height: 24,
+      x: COL_B_X + COL_B_WIDTH,
+      y: MAP_Y + MAP_HEIGHT / 2 - ARROW_HEIGHT / 2,
+      width: GUTTER,
+      height: ARROW_HEIGHT,
       zIndex: 34,
       locked: false,
       color: C.accent,
     },
     {
-      id: "starter-arrow-taste-proof",
+      // Desktop site (right edge 2722) -> Mobile site (x 2802)
+      id: "starter-arrow-desktop-mobile",
       kind: "arrow",
-      x: 665,
-      y: 620,
-      width: 24,
-      height: 56,
+      x: DESKTOP_X + DESKTOP_WIDTH,
+      y: ROW_TOP + 520 - ARROW_HEIGHT / 2,
+      width: GUTTER,
+      height: ARROW_HEIGHT,
       zIndex: 35,
-      locked: false,
-      color: C.accent,
-    },
-    {
-      id: "starter-arrow-proof-handoff",
-      kind: "arrow",
-      x: 760,
-      y: 1134,
-      width: 66,
-      height: 24,
-      zIndex: 36,
       locked: false,
       color: C.accent,
     },
@@ -1638,30 +1320,23 @@ export function createStarterCanvasProject(): {
   const canvasState = createEmptyCanvas();
 
   canvasState.items = [
-    createHeroFrame(),
-    createProjectMetaFrame(),
-    createPrincipleFrame(),
     ...createReferences(),
-    createTasteSignalsFrame(),
+    createHeroFrame(),
     createTypeSystemFrame(),
     createLayoutTokensFrame(),
-    createTasteAlignmentFrame(),
     createSynthesisFrame(),
-    createComponentFrame(),
-    createHandoffFrame(),
-    createClosingFrame(),
     ...createArtboards(),
     createMobileProofFrame(),
-    ...createNotes(),
     ...createArrows(),
   ];
-  canvasState.viewport = { pan: { x: 256, y: 72 }, zoom: 0.44 };
+  canvasState.viewport = STARTER_VIEWPORT;
   canvasState.activeBreakpoint = "desktop";
+  // Open calm: nothing selected, so the inspector is empty until the user picks something.
   canvasState.selection = {
-    selectedItemIds: [DESKTOP_ARTBOARD_ID],
-    activeItemId: DESKTOP_ARTBOARD_ID,
-    selectedNodeId: SELECTED_SECTION_ID,
-    selectedNodeIds: [SELECTED_SECTION_ID],
+    selectedItemIds: [],
+    activeItemId: null,
+    selectedNodeId: null,
+    selectedNodeIds: [],
   };
   canvasState.prompt = {
     ...canvasState.prompt,
@@ -1686,27 +1361,27 @@ export function createStarterCanvasProject(): {
 }
 
 export function persistStarterCanvas(): string {
+  const existing = getProjectById(STARTER_CANVAS_PROJECT_ID);
+  const saved = loadSavedUnifiedCanvas(STARTER_CANVAS_PROJECT_ID);
+  if (existing && saved) return STARTER_CANVAS_PROJECT_ID;
+
   const { project, canvasState } = createStarterCanvasProject();
-
-  saveProject(project);
-
-  if (typeof window !== "undefined") {
-    window.localStorage.setItem(
-      `studio-os:canvas-v3:${project.id}`,
-      JSON.stringify(canvasState)
-    );
-    window.localStorage.setItem(STARTER_LAYOUT_LS_KEY, String(STARTER_CANVAS_LAYOUT_VERSION));
+  if (!saved) {
+    saveUnifiedCanvas(project.id, canvasState, { touchSyncMeta: false });
   }
 
-  upsertProjectState(project.id, {
-    canvas: {
-      tasteProfile: starterTasteProfile,
-      designTokens: starterDesignTokens,
-      analysis: starterAnalysis,
-      siteType: STARTER_SITE_TYPE,
-      fidelityMode: "balanced",
-    },
-  });
+  if (!existing) {
+    saveProject(project);
+    upsertProjectState(project.id, {
+      canvas: {
+        tasteProfile: starterTasteProfile,
+        designTokens: starterDesignTokens,
+        analysis: starterAnalysis,
+        siteType: STARTER_SITE_TYPE,
+        fidelityMode: "balanced",
+      },
+    });
+  }
 
   return project.id;
 }
@@ -1716,28 +1391,6 @@ export function hydrateStarterCanvas(
   state: UnifiedCanvasState
 ): UnifiedCanvasState {
   if (projectId !== STARTER_CANVAS_PROJECT_ID || typeof window === "undefined") return state;
-
-  const storedVersion = parseInt(
-    window.localStorage.getItem(STARTER_LAYOUT_LS_KEY) ?? "0",
-    10
-  );
-  const heroFrame = state.items.find((item) => item.id === "starter-frame-hero");
-  const productRef = state.items.find((item) => item.id === "starter-ref-product-module");
-  const hasCurrentMoodboardLayout =
-    heroFrame?.x === 820 &&
-    productRef?.kind === "reference" &&
-    productRef.weight === "muted" &&
-    productRef.x < 700;
-
-  if (
-    storedVersion >= STARTER_CANVAS_LAYOUT_VERSION &&
-    state.items.length > 0 &&
-    hasCurrentMoodboardLayout
-  ) {
-    return state;
-  }
-
-  const { canvasState } = createStarterCanvasProject();
-  window.localStorage.setItem(STARTER_LAYOUT_LS_KEY, String(STARTER_CANVAS_LAYOUT_VERSION));
-  return canvasState;
+  if (state.items.length > 0 || loadSavedUnifiedCanvas(projectId)) return state;
+  return createStarterCanvasProject().canvasState;
 }

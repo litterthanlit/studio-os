@@ -7,7 +7,8 @@
  * - Alignment: a 3×3 grid mapped by lib/canvas/alignment-grid.ts, with Space-between, Wrap and
  *   Stretch toggles under it. On a grid container the cells set only alignItems (by row).
  * - Gap: column and row fields over `gap` (a number, or "row column").
- * - Grid: C and R fields for the track lists, and the ten templates in a popover.
+ * - Grid: Columns and Rows fields for the track lists, and the ten templates in a popover. Columns
+ *   reads as a count and a ratio ("2 cols", "43 / 57"); focus shows the template to edit.
  * - Grow/Shrink for a stack.
  * - Padding: four sides, or one field while the header link is on.
  *
@@ -271,10 +272,119 @@ function AlignmentGrid({
 
 // ── Draft text field (grid tracks) ──────────────────────────────────────────
 
+const FR_TRACK = /^(\d+(?:\.\d+)?|\.\d+)fr$/;
+const RATIO_TEXT = /^(?:\d+(?:\.\d+)?|\.\d+)(?:\s*\/\s*(?:\d+(?:\.\d+)?|\.\d+))+$/;
+
+/** Splits a track list on top-level spaces and ignores optional grid line names. */
+function splitTracks(template: string): string[] {
+  const tracks: string[] = [];
+  let depth = 0;
+  let inLineNames = false;
+  let current = "";
+  for (const ch of template.trim()) {
+    if (inLineNames) {
+      if (ch === "]") inLineNames = false;
+      continue;
+    }
+    if (ch === "[" && depth === 0) {
+      if (current) tracks.push(current);
+      current = "";
+      inLineNames = true;
+      continue;
+    }
+    if (ch === "(") depth += 1;
+    if (ch === ")") depth = Math.max(0, depth - 1);
+    if (/\s/.test(ch) && depth === 0) {
+      if (current) tracks.push(current);
+      current = "";
+    } else {
+      current += ch;
+    }
+  }
+  if (current) tracks.push(current);
+  return tracks;
+}
+
+/**
+ * Whole-number percentages that add to 100, e.g. 0.85fr 1.15fr → 43 / 57, 3fr 3fr 1fr → 43 / 43 / 14.
+ * Tracks with the same weight always get the same number: each weight is rounded, then the
+ * difference from 100 is settled one weight-group at a time (whole groups only, the group whose
+ * rounding error leans furthest that way first). When no group fits the remaining difference the
+ * tracks stay equal and the sum can be off by that much.
+ */
+function percentages(weights: number[]): number[] | null {
+  const total = weights.reduce((a, b) => a + b, 0);
+  if (!Number.isFinite(total) || total <= 0) return null;
+  const groups = new Map<number, { raw: number; value: number; size: number }>();
+  for (const w of weights) {
+    const g = groups.get(w);
+    if (g) g.size += 1;
+    else groups.set(w, { raw: (w / total) * 100, value: Math.round((w / total) * 100), size: 1 });
+  }
+  let diff = 100 - [...groups.values()].reduce((sum, g) => sum + g.value * g.size, 0);
+  while (diff !== 0) {
+    const step = Math.sign(diff);
+    let best: { raw: number; value: number; size: number } | undefined;
+    for (const g of groups.values()) {
+      if (g.size > Math.abs(diff)) continue;
+      if (!best || (g.raw - g.value) * step > (best.raw - best.value) * step) best = g;
+    }
+    if (!best) break;
+    best.value += step;
+    diff -= step * best.size;
+  }
+  return weights.map((w) => groups.get(w)!.value);
+}
+
+/**
+ * How the Columns field reads at rest: the track count for the leading label, and the value as a
+ * designer reads it ("Equal" for repeat(N, 1fr), "43 / 57" for fr tracks). Anything else (px,
+ * minmax, auto-fill) shows as written. The raw template is in the title and comes back on focus.
+ */
+function describeColumns(template: string | undefined): { count: number | null; display: string } {
+  const value = template?.trim() ?? "";
+  if (!value) return { count: null, display: "" };
+  const tracks = splitTracks(value);
+  const repeat = tracks.length === 1 ? /^repeat\(\s*(\d+)\s*,\s*(.+)\)$/.exec(tracks[0]) : null;
+  if (repeat) {
+    const count = Number(repeat[1]) * splitTracks(repeat[2]).length;
+    return {
+      count: Number.isSafeInteger(count) && count > 0 ? count : null,
+      display: !value.includes("[") && repeat[2].trim() === "1fr" ? "Equal" : value,
+    };
+  }
+  if (/repeat\(|^(none|subgrid|masonry|inherit|initial|unset|revert(?:-layer)?)(?:\s|$)/.test(value)) {
+    return { count: null, display: value };
+  }
+  const frs = tracks.map((t) => FR_TRACK.exec(t));
+  if (tracks.length > 0 && !value.includes("[") && frs.every(Boolean)) {
+    const weights = frs.map((m) => Number(m![1]));
+    if (weights.every((w) => Number.isFinite(w) && w > 0)) {
+      const equal = weights.every((w) => w === weights[0]);
+      const ratio = equal ? "Equal" : percentages(weights)?.join(" / ");
+      if (ratio) return { count: tracks.length, display: ratio };
+    }
+  }
+  return { count: tracks.length || null, display: value };
+}
+
+/** Field text back to a track list: "40 / 60" becomes "40fr 60fr"; the rest goes through fieldToTracks. */
+function columnsFieldToTracks(text: string): string | undefined {
+  const value = text.trim();
+  if (RATIO_TEXT.test(value)) {
+    return value
+      .split("/")
+      .map((part) => `${part.trim()}fr`)
+      .join(" ");
+  }
+  return fieldToTracks(value, "columns");
+}
+
 function TrackField({
   leading,
   label,
   value,
+  display,
   placeholder,
   disabled,
   hasOverride,
@@ -283,7 +393,10 @@ function TrackField({
 }: {
   leading: string;
   label: string;
+  /** Editable text (what focus shows and what a commit is compared against). */
   value: string;
+  /** Text at rest; defaults to `value`. */
+  display?: string;
   placeholder: string;
   disabled?: boolean;
   hasOverride?: boolean;
@@ -291,6 +404,9 @@ function TrackField({
   onCommit: (text: string) => void;
 }) {
   const [draft, setDraft] = React.useState<string | null>(null);
+  // The at-rest text ("Equal", "43 / 57") is display only: while focused the field always holds the
+  // editable form, so Enter / Escape followed by more typing never edits the display text.
+  const [focused, setFocused] = React.useState(false);
   const commit = () => {
     if (draft !== null && draft !== value) onCommit(draft);
     setDraft(null);
@@ -299,14 +415,19 @@ function TrackField({
     <InspectorGlyphTextField
       leading={leading}
       label={label}
-      value={draft ?? value}
+      className="[&_[data-field-leading]]:w-auto [&_[data-field-leading]]:pr-1"
+      value={draft ?? (focused ? value : display ?? value)}
       placeholder={placeholder}
       disabled={disabled}
       hasOverride={hasOverride}
       onResetOverride={onResetOverride}
       title={value || undefined}
+      onFocus={() => setFocused(true)}
       onChange={(e) => setDraft(e.target.value)}
-      onBlur={commit}
+      onBlur={() => {
+        setFocused(false);
+        commit();
+      }}
       onKeyDown={(e) => {
         if (e.key === "Enter") commit();
         if (e.key === "Escape") setDraft(null);
@@ -430,6 +551,7 @@ export function LayoutSection({
   const mode = layoutModeOf(style);
   const isGrid = mode === "grid";
   const display = styleToDisplay(style);
+  const columns = describeColumns(style.gridTemplate);
   const gap = parseGap(style.gap);
   const padding = style.padding;
 
@@ -630,20 +752,21 @@ export function LayoutSection({
             {isGrid && (
               <div className="grid grid-cols-2 gap-1.5">
                 <TrackField
-                  leading="C"
+                  leading={columns.count === null ? "Cols" : `${columns.count} ${columns.count === 1 ? "col" : "cols"}`}
                   label="Grid columns"
                   value={tracksToField(style.gridTemplate, "columns")}
+                  display={columns.display}
                   placeholder="1"
                   disabled={isForbiddenField("gridTemplate")}
                   hasOverride={hasOverride("gridTemplate")}
                   onResetOverride={() => resetOverride("gridTemplate")}
                   onCommit={(text) => {
-                    const next = fieldToTracks(text, "columns");
+                    const next = columnsFieldToTracks(text);
                     applyImmediate({ gridTemplate: next }, next ? `Grid columns: ${next}` : "Removed grid columns");
                   }}
                 />
                 <TrackField
-                  leading="R"
+                  leading="Rows"
                   label="Grid rows"
                   value={tracksToField(style.gridTemplateRows, "rows")}
                   placeholder="auto"

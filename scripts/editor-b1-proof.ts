@@ -1270,10 +1270,15 @@ async function main() {
     checks.push("4b. Cover direct-child layout, custom scrim, URL sanitization, empty img omission, and mobile inline TSX overrides verified");
   }
 
-  // ── Starter Canvas v11 & Globals CSS Craft ────────────────────────────────
+  // ── Starter Canvas v12 & Globals CSS Craft ────────────────────────────────
   {
-    assert.equal(STARTER_CANVAS_LAYOUT_VERSION, 11, "STARTER_CANVAS_LAYOUT_VERSION bumped to 11 for the three-column layout");
+    assert.equal(STARTER_CANVAS_LAYOUT_VERSION, 12, "STARTER_CANVAS_LAYOUT_VERSION bumped to 12 so saved starters drop the preselected section");
     const { canvasState } = createStarterCanvasProject();
+    assert.deepEqual(
+      canvasState.selection,
+      { selectedItemIds: [], activeItemId: null, selectedNodeId: null, selectedNodeIds: [] },
+      "starter opens with nothing selected"
+    );
     assert.deepEqual(canvasState.viewport, { pan: { x: 250, y: 189 }, zoom: 0.33 }, "starter viewport fits moodboard, system column and the whole desktop artboard between the Layers panel and inspector at 1440x900");
 
     const heroFrame = canvasState.items.find((i): i is FrameItem => i.id === "starter-frame-hero")!;

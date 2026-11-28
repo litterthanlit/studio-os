@@ -316,11 +316,18 @@ async function main() {
   assert.ok(clipLeading && all(clipLeading, (el) => el.tagName === "SVG").length > 0, "Clip mask uses an SVG icon leading");
   assert.equal(clipLeading.textContent.trim(), "", "Clip mask leading does not render 'Mk'");
 
+  const positionFields = () =>
+    all(section("Position"), isFieldControl).map((el) => el.getAttribute("aria-label") ?? reactProps(el)["aria-label"]);
+  // A Breakout (absolute) node keeps X/Y and gains Z.
+  assert.deepEqual(positionFields(), ["X", "Y", "Rotation", "Z-index"], "breakout frame: Position shows X, Y, rotation and Z");
   // number: X Y rot Z W H opacity radius TL TR BR BL; select: W/H menus, ratio, blend, overflow, clip; text: min W, min H, max W
   const frameCount = checkGlyphs("frame", ["Position", "Size", "Appearance"], { number: 12, select: 4, text: 3 });
   await show("desk", "title");
-  // number: X Y rot W H opacity radius size lh ls; select: W/H menus, blend, font, weight
-  const textCount = checkGlyphs("text", ["Position", "Size", "Appearance", "Typography"], { number: 10, select: 5, text: 0 });
+  // A Flow node has no X/Y to edit: Position shows rotation and the Flow/Breakout toggle only.
+  assert.deepEqual(positionFields(), ["Rotation"], "flow text: Position hides X and Y, keeps rotation");
+  assert.ok(first(section("Position"), byAttr("data-inspector-segmented", "Position mode")), "flow text: the Flow/Breakout toggle stays");
+  // number: rot W H opacity radius size lh ls; select: W/H menus, blend, font, weight
+  const textCount = checkGlyphs("text", ["Position", "Size", "Appearance", "Typography"], { number: 8, select: 5, text: 0 });
   results.push(
     `(a) glyphs: frame ${frameCount.number} numeric / ${frameCount.select} select / ${frameCount.text} text fields, ` +
       `text node ${textCount.number} / ${textCount.select} / ${textCount.text}, each with a glyph or letter`,

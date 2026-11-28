@@ -330,7 +330,6 @@ function getSizingMode(value: number | "hug" | "fill" | undefined): SizingMode {
 // ── Inspector row constants ─────────────────────────────────────────────────
 
 const SECTION_BODY = "flex flex-col gap-2 px-4 pb-3";
-const BREAKOUT_ONLY_TITLE = "X and Y apply in Breakout";
 
 // ── Paint layers and effects ────────────────────────────────────────────────
 
@@ -1597,6 +1596,8 @@ export function DesignNodeInspector({
 
   // ── Position mode ──
   const isBreakout = effectiveStyle.position === "absolute";
+  /** X/Y exist for a canvas-surface item and a Breakout node; a Flow node has no position to edit. */
+  const showPositionXY = useCanvasPosition || isBreakout;
 
   function togglePositionMode(mode: string) {
     if (mode === "absolute") {
@@ -2681,119 +2682,110 @@ export function DesignNodeInspector({
         {textContentSection}
         <InspectorSectionCluster isFirst={!textFirst && !hasLeadingContentSection} ariaLabel="Frame">
       {/* ── POSITION ─────────────────────────────────────────────────── */}
-      <InspectorDrawerSection title="Position">
-        <div className={SECTION_BODY}>
-          <div className="grid grid-cols-3 gap-1.5">
-            <InspectorGlyphNumberField
-              leading="X"
-              label="X"
-              value={
-                useCanvasPosition
-                  ? Math.round(canvasPosition!.x)
-                  : isBreakout
-                    ? effectiveStyle.x ?? 0
-                    : ""
-              }
-              placeholder={useCanvasPosition || isBreakout ? "0" : "—"}
-              hasOverride={!useCanvasPosition && hasOverride("x")}
-              onResetOverride={useCanvasPosition ? undefined : () => resetOverride("x")}
-              disabled={useCanvasPosition ? false : isForbiddenField("x") || !isBreakout}
-              disabledReason={
-                useCanvasPosition || isForbiddenField("x") ? undefined : BREAKOUT_ONLY_TITLE
-              }
-              onChange={(e) => {
-                const nextX = Number(e.target.value) || 0;
-                if (useCanvasPosition) {
-                  history.begin(`Moved ${primaryNode.type}`);
-                  onMoveCanvasItem!(nextX, canvasPosition!.y);
-                } else {
-                  updateStyle({ x: nextX });
-                }
-              }}
-              onBlur={() => history.flush()}
-            />
-            <InspectorGlyphNumberField
-              leading="Y"
-              label="Y"
-              value={
-                useCanvasPosition
-                  ? Math.round(canvasPosition!.y)
-                  : isBreakout
-                    ? effectiveStyle.y ?? 0
-                    : ""
-              }
-              placeholder={useCanvasPosition || isBreakout ? "0" : "—"}
-              hasOverride={!useCanvasPosition && hasOverride("y")}
-              onResetOverride={useCanvasPosition ? undefined : () => resetOverride("y")}
-              disabled={useCanvasPosition ? false : isForbiddenField("y") || !isBreakout}
-              disabledReason={
-                useCanvasPosition || isForbiddenField("y") ? undefined : BREAKOUT_ONLY_TITLE
-              }
-              onChange={(e) => {
-                const nextY = Number(e.target.value) || 0;
-                if (useCanvasPosition) {
-                  history.begin(`Moved ${primaryNode.type}`);
-                  onMoveCanvasItem!(canvasPosition!.x, nextY);
-                } else {
-                  updateStyle({ y: nextY });
-                }
-              }}
-              onBlur={() => history.flush()}
-            />
-            {/* Rotation shows where the old Transform › Rotate row did (sections.showSize). */}
-            {sections.showSize && (
-              <InspectorGlyphNumberField
-                leading={<IconRotation />}
-                label="Rotation"
-                unit="°"
-                value={effectiveStyle.transform?.rotate ?? 0}
-                placeholder="0"
-                hasOverride={hasRotateOverride}
-                onResetOverride={resetRotateOverride}
-                disabled={isForbiddenField("transform")}
-                onChange={(e) => updateTransform({ rotate: Number(e.target.value) || 0 })}
-                onBlur={() => history.flush()}
-              />
+      {(showPositionXY || sections.showSize || !isCanvasRoot) && (
+        <InspectorDrawerSection title="Position">
+          <div className={SECTION_BODY}>
+            {(showPositionXY || sections.showSize) && (
+              <div className="grid grid-cols-3 gap-1.5">
+                {/* Flow children have no X/Y: the Flow/Breakout toggle below says why. */}
+                {showPositionXY && (
+                  <InspectorGlyphNumberField
+                    leading="X"
+                    label="X"
+                    value={useCanvasPosition ? Math.round(canvasPosition!.x) : effectiveStyle.x ?? 0}
+                    placeholder="0"
+                    hasOverride={!useCanvasPosition && hasOverride("x")}
+                    onResetOverride={useCanvasPosition ? undefined : () => resetOverride("x")}
+                    disabled={useCanvasPosition ? false : isForbiddenField("x")}
+                    onChange={(e) => {
+                      const nextX = Number(e.target.value) || 0;
+                      if (useCanvasPosition) {
+                        history.begin(`Moved ${primaryNode.type}`);
+                        onMoveCanvasItem!(nextX, canvasPosition!.y);
+                      } else {
+                        updateStyle({ x: nextX });
+                      }
+                    }}
+                    onBlur={() => history.flush()}
+                  />
+                )}
+                {showPositionXY && (
+                  <InspectorGlyphNumberField
+                    leading="Y"
+                    label="Y"
+                    value={useCanvasPosition ? Math.round(canvasPosition!.y) : effectiveStyle.y ?? 0}
+                    placeholder="0"
+                    hasOverride={!useCanvasPosition && hasOverride("y")}
+                    onResetOverride={useCanvasPosition ? undefined : () => resetOverride("y")}
+                    disabled={useCanvasPosition ? false : isForbiddenField("y")}
+                    onChange={(e) => {
+                      const nextY = Number(e.target.value) || 0;
+                      if (useCanvasPosition) {
+                        history.begin(`Moved ${primaryNode.type}`);
+                        onMoveCanvasItem!(canvasPosition!.x, nextY);
+                      } else {
+                        updateStyle({ y: nextY });
+                      }
+                    }}
+                    onBlur={() => history.flush()}
+                  />
+                )}
+                {/* Rotation shows where the old Transform › Rotate row did (sections.showSize). */}
+                {sections.showSize && (
+                  <InspectorGlyphNumberField
+                    leading={<IconRotation />}
+                    label="Rotation"
+                    unit="°"
+                    value={effectiveStyle.transform?.rotate ?? 0}
+                    placeholder="0"
+                    hasOverride={hasRotateOverride}
+                    onResetOverride={resetRotateOverride}
+                    disabled={isForbiddenField("transform")}
+                    onChange={(e) => updateTransform({ rotate: Number(e.target.value) || 0 })}
+                    onBlur={() => history.flush()}
+                  />
+                )}
+              </div>
+            )}
+
+            {!isCanvasRoot && (
+              <div
+                className={cn(isForbiddenField("position") && "cursor-not-allowed opacity-50")}
+                title={isForbiddenField("position") ? FORBIDDEN_FIELD_TITLE : undefined}
+                data-inspector-segmented="Position mode"
+                data-disabled={isForbiddenField("position") ? "true" : undefined}
+              >
+                <InspectorSegmented
+                  value={isBreakout ? "absolute" : "relative"}
+                  options={[
+                    { value: "relative", label: "Flow" },
+                    { value: "absolute", label: "Breakout" },
+                  ]}
+                  onChange={togglePositionMode}
+                  disabled={isForbiddenField("position")}
+                />
+              </div>
+            )}
+
+            {!isCanvasRoot && isBreakout && (
+              <div className="grid grid-cols-3 gap-1.5">
+                <InspectorGlyphNumberField
+                  leading="Z"
+                  label="Z-index"
+                  value={effectiveStyle.zIndex ?? 1}
+                  placeholder="1"
+                  min={0}
+                  hasOverride={hasOverride("zIndex")}
+                  onResetOverride={() => resetOverride("zIndex")}
+                  disabled={isForbiddenField("zIndex")}
+                  onChange={(e) => updateStyle({ zIndex: Number(e.target.value) || undefined })}
+                  onBlur={() => history.flush()}
+                />
+              </div>
             )}
           </div>
-
-          {!isCanvasRoot && (
-            <div
-              className={cn(isForbiddenField("position") && "cursor-not-allowed opacity-50")}
-              title={isForbiddenField("position") ? FORBIDDEN_FIELD_TITLE : undefined}
-              data-inspector-segmented="Position mode"
-              data-disabled={isForbiddenField("position") ? "true" : undefined}
-            >
-              <InspectorSegmented
-                value={isBreakout ? "absolute" : "relative"}
-                options={[
-                  { value: "relative", label: "Flow" },
-                  { value: "absolute", label: "Breakout" },
-                ]}
-                onChange={togglePositionMode}
-                disabled={isForbiddenField("position")}
-              />
-            </div>
-          )}
-
-          {!isCanvasRoot && isBreakout && (
-            <div className="grid grid-cols-3 gap-1.5">
-              <InspectorGlyphNumberField
-                leading="Z"
-                label="Z-index"
-                value={effectiveStyle.zIndex ?? 1}
-                placeholder="1"
-                min={0}
-                hasOverride={hasOverride("zIndex")}
-                onResetOverride={() => resetOverride("zIndex")}
-                disabled={isForbiddenField("zIndex")}
-                onChange={(e) => updateStyle({ zIndex: Number(e.target.value) || undefined })}
-                onBlur={() => history.flush()}
-              />
-            </div>
-          )}
-        </div>
-      </InspectorDrawerSection>
+        </InspectorDrawerSection>
+      )}
 
       {/* ── SIZE ──────────────────────────────────────────────────────── */}
       {sections.showSize && (

@@ -20,7 +20,7 @@ import {
 import type { SiteType } from "./templates";
 
 export const STARTER_CANVAS_PROJECT_ID = "starter-canvas";
-export const STARTER_CANVAS_LAYOUT_VERSION = 11;
+export const STARTER_CANVAS_LAYOUT_VERSION = 12;
 
 const STARTER_LAYOUT_LS_KEY = "studio-os:starter-canvas-layout-version";
 
@@ -44,7 +44,7 @@ const FONT = {
 
 const SITE_ID = "starter-site-systems";
 const DESKTOP_ARTBOARD_ID = "starter-desktop-proof";
-const SELECTED_SECTION_ID = "starter-proof-system-section";
+const SYSTEM_SECTION_ID = "starter-proof-system-section";
 const STARTER_SITE_TYPE: SiteType = "saas-landing";
 
 /**
@@ -785,7 +785,7 @@ function metricNode(id: string, label: string, value: string): DesignNode {
 }
 
 function proofSystemSection(): DesignNode {
-  return frameNode(SELECTED_SECTION_ID, "Selected system section", {
+  return frameNode(SYSTEM_SECTION_ID, "System section", {
     width: "fill",
     height: 360,
     display: "grid",
@@ -1331,11 +1331,12 @@ export function createStarterCanvasProject(): {
   ];
   canvasState.viewport = STARTER_VIEWPORT;
   canvasState.activeBreakpoint = "desktop";
+  // Open calm: nothing selected, so the inspector is empty until the user picks something.
   canvasState.selection = {
-    selectedItemIds: [DESKTOP_ARTBOARD_ID],
-    activeItemId: DESKTOP_ARTBOARD_ID,
-    selectedNodeId: SELECTED_SECTION_ID,
-    selectedNodeIds: [SELECTED_SECTION_ID],
+    selectedItemIds: [],
+    activeItemId: null,
+    selectedNodeId: null,
+    selectedNodeIds: [],
   };
   canvasState.prompt = {
     ...canvasState.prompt,

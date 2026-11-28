@@ -12,8 +12,9 @@
  *   (c) the padding link writes all four sides from one field, and unlinked fields write one side;
  *   (d) a split gap "16 24" shows column 24 / row 16, edits keep "row column" exactly, and equal
  *       values collapse to one number;
- *   (e) the templates popover opens from its button, a thumbnail writes gridTemplate, the C field
- *       writes repeat(N, 1fr), and Escape closes the popover with focus back on the button;
+ *   (e) the templates popover opens from its button, a thumbnail writes gridTemplate, the Columns
+ *       field reads "2 cols" / "33 / 67" at rest and the raw template on focus, writes repeat(N, 1fr)
+ *       for a count and fr tracks for a ratio, and Escape closes the popover with focus back on the button;
  *   (f) on a component instance, mode, alignment, gap, wrap, space-between and template controls
  *       are disabled, while padding (an allowed override) stays enabled;
  *   (g) review cases: a justifyContent left on a grid is named and cleared (flex-start override on
@@ -212,7 +213,7 @@ async function main() {
   const cells = () => all(layout(), byAttr("data-align-cell"));
   const pressed = () => cells().map((c) => c.getAttribute("aria-pressed") === "true");
 
-  type Handler = "onChange" | "onClick" | "onKeyDown" | "onBlur";
+  type Handler = "onChange" | "onClick" | "onKeyDown" | "onBlur" | "onFocus";
   const inside = (el: FakeElement) => first(el, (e) => e.tagName === "BUTTON")!;
   /**
    * Bubbles a keydown from `el` through every ancestor's React onKeyDown, as the browser would,
@@ -452,12 +453,23 @@ async function main() {
   assert.equal(reactProps(first(layout(), byAttr("data-grid-templates"))!).tabIndex, -1, "the panel takes focus on padding clicks (tabIndex -1)");
   await fire(wrapper, "onBlur", { relatedTarget: cells()[0], currentTarget: wrapper });
   assert.ok(first(layout(), byAttr("data-grid-templates")) === null, "focus moving to another control closes the popover");
-  assert.equal(String(reactProps(input("Grid columns")).value), "1fr 2fr", "C shows a custom template as written");
+  const columnsLeading = () => first(field("Grid columns"), byAttr("data-field-leading"))!.textContent.trim();
+  assert.equal(String(reactProps(input("Grid columns")).value), "33 / 67", "Columns reads fr tracks as a ratio at rest");
+  assert.equal(columnsLeading(), "2 cols", "Columns leads with the track count");
+  assert.equal(field("Grid columns").getAttribute("title"), "1fr 2fr", "the raw template stays in the title");
+  await fire(input("Grid columns"), "onFocus");
+  assert.equal(String(reactProps(input("Grid columns")).value), "1fr 2fr", "focus shows the template as written for editing");
   await type(input("Grid columns"), "4");
   await fire(input("Grid columns"), "onBlur");
-  assert.equal(nodeOf("desk", "grid").style.gridTemplate, "repeat(4, 1fr)", "C = 4 writes repeat(4, 1fr)");
-  assert.equal(String(reactProps(input("Grid columns")).value), "4", "C shows the count back");
-  results.push("(e) templates: the popover shows ten thumbnails, one writes gridTemplate with history first, Escape closes it and focus returns; C writes repeat(N, 1fr)");
+  assert.equal(nodeOf("desk", "grid").style.gridTemplate, "repeat(4, 1fr)", "Columns = 4 writes repeat(4, 1fr)");
+  assert.equal(String(reactProps(input("Grid columns")).value), "Equal", "repeat(4, 1fr) reads as Equal at rest");
+  assert.equal(columnsLeading(), "4 cols", "and leads with 4 cols");
+  await fire(input("Grid columns"), "onFocus");
+  assert.equal(String(reactProps(input("Grid columns")).value), "4", "focus shows the count to edit");
+  await type(input("Grid columns"), "40 / 60");
+  await fire(input("Grid columns"), "onBlur");
+  assert.equal(nodeOf("desk", "grid").style.gridTemplate, "40fr 60fr", "a typed ratio writes fr tracks");
+  results.push("(e) templates: the popover shows ten thumbnails, one writes gridTemplate with history first, Escape closes it and focus returns; Columns reads as count + ratio, focus edits the raw template, N writes repeat(N, 1fr), a ratio writes fr tracks");
 
   // ── (f) instance-forbidden fields ──────────────────────────────────────────
   await show("desk", "inst");

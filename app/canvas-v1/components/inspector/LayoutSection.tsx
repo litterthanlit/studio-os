@@ -7,7 +7,8 @@
  * - Alignment: a 3×3 grid mapped by lib/canvas/alignment-grid.ts, with Space-between, Wrap and
  *   Stretch toggles under it. On a grid container the cells set only alignItems (by row).
  * - Gap: column and row fields over `gap` (a number, or "row column").
- * - Grid: C and R fields for the track lists, and the ten templates in a popover.
+ * - Grid: Columns and Rows fields for the track lists, and the ten templates in a popover. Columns
+ *   reads as a count and a ratio ("2 cols", "43 / 57"); focus shows the template to edit.
  * - Grow/Shrink for a stack.
  * - Padding: four sides, or one field while the header link is on.
  *
@@ -270,10 +271,80 @@ function AlignmentGrid({
 
 // ── Draft text field (grid tracks) ──────────────────────────────────────────
 
+const FR_TRACK = /^(\d*\.?\d+)fr$/;
+const RATIO_TEXT = /^\d*\.?\d+(\s*\/\s*\d*\.?\d+)+$/;
+
+/** Splits a track list on top-level spaces, keeping `minmax(…)` / `repeat(…)` whole. */
+function splitTracks(template: string): string[] {
+  const tracks: string[] = [];
+  let depth = 0;
+  let current = "";
+  for (const ch of template.trim()) {
+    if (ch === "(") depth += 1;
+    if (ch === ")") depth = Math.max(0, depth - 1);
+    if (/\s/.test(ch) && depth === 0) {
+      if (current) tracks.push(current);
+      current = "";
+    } else {
+      current += ch;
+    }
+  }
+  if (current) tracks.push(current);
+  return tracks;
+}
+
+/** Whole-number percentages that add to 100 (largest remainder), e.g. 0.85fr 1.15fr → 43 / 57. */
+function percentages(weights: number[]): number[] {
+  const total = weights.reduce((a, b) => a + b, 0);
+  const raw = weights.map((w) => (w / total) * 100);
+  const out = raw.map(Math.floor);
+  const order = raw.map((r, i) => [r - Math.floor(r), i] as const).sort((a, b) => b[0] - a[0]);
+  for (let k = 0; k < 100 - out.reduce((a, b) => a + b, 0); k += 1) out[order[k % order.length][1]] += 1;
+  return out;
+}
+
+/**
+ * How the Columns field reads at rest: the track count for the leading label, and the value as a
+ * designer reads it ("Equal" for repeat(N, 1fr), "43 / 57" for fr tracks). Anything else (px,
+ * minmax, auto-fill) shows as written. The raw template is in the title and comes back on focus.
+ */
+function describeColumns(template: string | undefined): { count: number | null; display: string } {
+  const value = template?.trim() ?? "";
+  if (!value) return { count: null, display: "" };
+  const repeat = /^repeat\(\s*(\d+)\s*,\s*(.+)\)$/.exec(value);
+  if (repeat) {
+    return { count: Number(repeat[1]), display: repeat[2].trim() === "1fr" ? "Equal" : value };
+  }
+  if (/repeat\(/.test(value)) return { count: null, display: value };
+  const tracks = splitTracks(value);
+  const frs = tracks.map((t) => FR_TRACK.exec(t));
+  if (frs.every(Boolean)) {
+    const weights = frs.map((m) => Number(m![1]));
+    if (weights.every((w) => w > 0)) {
+      const equal = weights.every((w) => w === weights[0]);
+      return { count: tracks.length, display: equal ? "Equal" : percentages(weights).join(" / ") };
+    }
+  }
+  return { count: tracks.length, display: value };
+}
+
+/** Field text back to a track list: "40 / 60" becomes "40fr 60fr"; the rest goes through fieldToTracks. */
+function columnsFieldToTracks(text: string): string | undefined {
+  const value = text.trim();
+  if (RATIO_TEXT.test(value)) {
+    return value
+      .split("/")
+      .map((part) => `${Number(part.trim())}fr`)
+      .join(" ");
+  }
+  return fieldToTracks(value, "columns");
+}
+
 function TrackField({
   leading,
   label,
   value,
+  display,
   placeholder,
   disabled,
   hasOverride,
@@ -282,7 +353,10 @@ function TrackField({
 }: {
   leading: string;
   label: string;
+  /** Editable text (what focus shows and what a commit is compared against). */
   value: string;
+  /** Text at rest; defaults to `value`. */
+  display?: string;
   placeholder: string;
   disabled?: boolean;
   hasOverride?: boolean;
@@ -298,12 +372,14 @@ function TrackField({
     <InspectorGlyphTextField
       leading={leading}
       label={label}
-      value={draft ?? value}
+      className="[&_[data-field-leading]]:w-auto [&_[data-field-leading]]:pr-1"
+      value={draft ?? display ?? value}
       placeholder={placeholder}
       disabled={disabled}
       hasOverride={hasOverride}
       onResetOverride={onResetOverride}
       title={value || undefined}
+      onFocus={() => setDraft((d) => d ?? value)}
       onChange={(e) => setDraft(e.target.value)}
       onBlur={commit}
       onKeyDown={(e) => {
@@ -429,6 +505,7 @@ export function LayoutSection({
   const mode = layoutModeOf(style);
   const isGrid = mode === "grid";
   const display = styleToDisplay(style);
+  const columns = describeColumns(style.gridTemplate);
   const gap = parseGap(style.gap);
   const padding = style.padding;
 
@@ -596,20 +673,21 @@ export function LayoutSection({
             {isGrid && (
               <div className="grid grid-cols-2 gap-1.5">
                 <TrackField
-                  leading="C"
+                  leading={columns.count === null ? "Cols" : `${columns.count} ${columns.count === 1 ? "col" : "cols"}`}
                   label="Grid columns"
                   value={tracksToField(style.gridTemplate, "columns")}
+                  display={columns.display}
                   placeholder="1"
                   disabled={isForbiddenField("gridTemplate")}
                   hasOverride={hasOverride("gridTemplate")}
                   onResetOverride={() => resetOverride("gridTemplate")}
                   onCommit={(text) => {
-                    const next = fieldToTracks(text, "columns");
+                    const next = columnsFieldToTracks(text);
                     applyImmediate({ gridTemplate: next }, next ? `Grid columns: ${next}` : "Removed grid columns");
                   }}
                 />
                 <TrackField
-                  leading="R"
+                  leading="Rows"
                   label="Grid rows"
                   value={tracksToField(style.gridTemplateRows, "rows")}
                   placeholder="auto"

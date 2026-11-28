@@ -6,6 +6,11 @@ This repo has no external project-memory service. Continuity for the next coding
 
 ## Last updated
 
+2026-11-28 — Tier 1 production polish landed on `polish/tier-1-inspector-home-settings` (`fe849e9`, `8e4672b`, `81b6d8d`, stacked on PR #93):
+- **Quiet Inspector & `EmptySelection` (`DesignNodeInspector.tsx`, `InspectorPanelV3.tsx`, `inspector-rows-proof.ts`, `inspector-layers-proof.ts`):** Collapsed `Transform` to a quiet `Transform +` row by default (removing the 3-line help prose) and updated inspector proofs; removed hardcoded `DEFAULT_OVERVIEW_SWATCHES` padding, duplicate empty-state taste copy, `+ Add code`, and empty-canvas `Fit view` from `EmptySelection`.
+- **Calm `/home` Wireframe Previews & Greeting (`home-client.tsx`):** Dropped the generic `"Designer"` fallback from the Home greeting for unnamed users, switched preview dot-grids to neutral monochrome, and added SSR-safe architectural mini-wireframe canvas previews + screen/frame metadata to project cards.
+- **Unified Settings Theme & Cache Cleanup (`settings/page.tsx`):** Removed the redundant `STUDIO OS` eyebrow, unified `Theme (Light | Dark | System)` across dashboard and editor chrome (with collapsed `Customize editor chrome separately` disclosure), removed legacy `localStorage` tasks export cruft, and clarified `Clear local cache`.
+
 2026-11-28 — Round 2 production polish & simplification landed directly on `main` (`c8bd490`, `d5cff9e`, `833e7fc`), PR #74 closed as superseded:
 - **Unified `1.1px` `EditorIcons` + Single Projects Workspace (`EditorIcons.tsx`, `sidebar.tsx`, `command-palette.tsx`, `home-client.tsx`, `projects/page.tsx`, deleted `projects-client.tsx` & orphaned `brief-client`/`type-client`/`vision-client`/`flow-client`):** Added `IconFolder` and `IconSearch` (`14×14`, `strokeWidth=1.1`), unified `sidebar.tsx` and `command-palette.tsx` onto `EditorIcons`, collapsed `Home` + `Projects` into one visual card-grid Projects workspace on `/home` (`/projects` redirects to `/home`), removed duplicate sidebar project list and `Components` top-level nav, and updated `scripts/shell-b3-proof.ts`.
 - **Clean Canvas Chrome & Breakpoint Relocation (`ComposeDocumentViewV6.tsx`, `CanvasFrame.tsx`, `MiniRail.tsx`, `EditorLeftPanel.tsx`, `UnifiedCanvasView.tsx`):** Removed `EmptyFrameLabel` (`"Empty"` text inside blank frames), added double-click inline frame renaming on canvas labels (`CanvasFrame`), removed unlabeled `+` from top-left `MiniRail`, and moved the Desktop/Mobile breakpoint toggle from `EditorLeftPanel` into `MiniRail` (shown only when artboards exist).
@@ -72,7 +77,7 @@ This repo has no external project-memory service. Continuity for the next coding
 
 ## Resume point
 
-Round 1 + Round 2 production polish & simplification (`c243c57`, `bb26ed4`, `f54e003`, `351508f`, `ac6b8f2`, `e7a6697`, `c8bd490`, `d5cff9e`, `833e7fc`) are committed on `main` and verified (`npm run verify` green: lint 0 errors, typecheck 0 errors, 65/65 routes built; all 16 affected `proof:*` scripts pass; live Playwright light/dark checks pass with 0 console errors; PR #74 closed as superseded). Commits are local on `main` awaiting explicit push/deploy if desired.
+Tier 1 polish (`fe849e9`, `8e4672b`, `81b6d8d`) is verified on `polish/tier-1-inspector-home-settings` stacked on PR #93 (`polish/production-ux-simplification`, `06524ea`) — `npm run verify` is green, all 9 affected `proof:*` scripts pass, and live Playwright light/dark checks pass with 0 console errors. Ready to merge PR #93 and the Tier 1 PR, then move to real end-to-end dogfooding.
 
 **Current program:** `docs/superpowers/plans/2026-09-23-master-plan-design-brain-atlas.md`, built on the evidence in `docs/superpowers/plans/2026-09-22-architecture-review-design-brain.md`.
 - **Pre-dogfooding stabilization (`feat/stabilization-sprint-a-b`, Sprints A + B + review fix-up) is ready for live prod/preview gates and merge.**

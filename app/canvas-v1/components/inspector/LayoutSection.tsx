@@ -293,14 +293,34 @@ function splitTracks(template: string): string[] {
   return tracks;
 }
 
-/** Whole-number percentages that add to 100 (largest remainder), e.g. 0.85fr 1.15fr → 43 / 57. */
+/**
+ * Whole-number percentages that add to 100, e.g. 0.85fr 1.15fr → 43 / 57, 3fr 3fr 1fr → 43 / 43 / 14.
+ * Tracks with the same weight always get the same number: each weight is rounded, then the
+ * difference from 100 is settled one weight-group at a time (whole groups only, the group whose
+ * rounding error leans furthest that way first). When no group fits the remaining difference the
+ * tracks stay equal and the sum can be off by that much.
+ */
 function percentages(weights: number[]): number[] {
   const total = weights.reduce((a, b) => a + b, 0);
-  const raw = weights.map((w) => (w / total) * 100);
-  const out = raw.map(Math.floor);
-  const order = raw.map((r, i) => [r - Math.floor(r), i] as const).sort((a, b) => b[0] - a[0]);
-  for (let k = 0; k < 100 - out.reduce((a, b) => a + b, 0); k += 1) out[order[k % order.length][1]] += 1;
-  return out;
+  const groups = new Map<number, { raw: number; value: number; size: number }>();
+  for (const w of weights) {
+    const g = groups.get(w);
+    if (g) g.size += 1;
+    else groups.set(w, { raw: (w / total) * 100, value: Math.round((w / total) * 100), size: 1 });
+  }
+  let diff = 100 - [...groups.values()].reduce((sum, g) => sum + g.value * g.size, 0);
+  while (diff !== 0) {
+    const step = Math.sign(diff);
+    let best: { raw: number; value: number; size: number } | undefined;
+    for (const g of groups.values()) {
+      if (g.size > Math.abs(diff)) continue;
+      if (!best || (g.raw - g.value) * step > (best.raw - best.value) * step) best = g;
+    }
+    if (!best) break;
+    best.value += step;
+    diff -= step * best.size;
+  }
+  return weights.map((w) => groups.get(w)!.value);
 }
 
 /**
@@ -364,6 +384,9 @@ function TrackField({
   onCommit: (text: string) => void;
 }) {
   const [draft, setDraft] = React.useState<string | null>(null);
+  // The at-rest text ("Equal", "43 / 57") is display only: while focused the field always holds the
+  // editable form, so Enter / Escape followed by more typing never edits the display text.
+  const [focused, setFocused] = React.useState(false);
   const commit = () => {
     if (draft !== null && draft !== value) onCommit(draft);
     setDraft(null);
@@ -373,15 +396,18 @@ function TrackField({
       leading={leading}
       label={label}
       className="[&_[data-field-leading]]:w-auto [&_[data-field-leading]]:pr-1"
-      value={draft ?? display ?? value}
+      value={draft ?? (focused ? value : display ?? value)}
       placeholder={placeholder}
       disabled={disabled}
       hasOverride={hasOverride}
       onResetOverride={onResetOverride}
       title={value || undefined}
-      onFocus={() => setDraft((d) => d ?? value)}
+      onFocus={() => setFocused(true)}
       onChange={(e) => setDraft(e.target.value)}
-      onBlur={commit}
+      onBlur={() => {
+        setFocused(false);
+        commit();
+      }}
       onKeyDown={(e) => {
         if (e.key === "Enter") commit();
         if (e.key === "Escape") setDraft(null);

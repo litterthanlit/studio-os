@@ -14,7 +14,8 @@
  *       values collapse to one number;
  *   (e) the templates popover opens from its button, a thumbnail writes gridTemplate, the Columns
  *       field reads "2 cols" / "33 / 67" at rest and the raw template on focus, writes repeat(N, 1fr)
- *       for a count and fr tracks for a ratio, and Escape closes the popover with focus back on the button;
+ *       for a count and fr tracks for a ratio, keeps the editable form after Enter / Escape, rounds
+ *       ratios to 100 with equal tracks equal, and Escape closes the popover with focus back on the button;
  *   (f) on a component instance, mode, alignment, gap, wrap, space-between and template controls
  *       are disabled, while padding (an allowed override) stays enabled;
  *   (g) review cases: a justifyContent left on a grid is named and cleared (flex-start override on
@@ -469,7 +470,40 @@ async function main() {
   await type(input("Grid columns"), "40 / 60");
   await fire(input("Grid columns"), "onBlur");
   assert.equal(nodeOf("desk", "grid").style.gridTemplate, "40fr 60fr", "a typed ratio writes fr tracks");
-  results.push("(e) templates: the popover shows ten thumbnails, one writes gridTemplate with history first, Escape closes it and focus returns; Columns reads as count + ratio, focus edits the raw template, N writes repeat(N, 1fr), a ratio writes fr tracks");
+  // Enter / Escape keep focus in the field: it must keep the editable form, never the display text.
+  const columnsValue = () => String(reactProps(input("Grid columns")).value);
+  await fire(input("Grid columns"), "onFocus");
+  await type(input("Grid columns"), "4");
+  await fire(input("Grid columns"), "onKeyDown", { key: "Enter" });
+  assert.equal(nodeOf("desk", "grid").style.gridTemplate, "repeat(4, 1fr)", "Enter commits the count");
+  assert.equal(columnsValue(), "4", "after Enter the focused field still holds the count, not Equal");
+  await type(input("Grid columns"), "42");
+  await fire(input("Grid columns"), "onBlur");
+  assert.equal(nodeOf("desk", "grid").style.gridTemplate, "repeat(42, 1fr)", "typing on after Enter edits the count");
+  assert.equal(columnsValue(), "Equal", "blur shows the display again");
+  await fire(input("Grid columns"), "onFocus");
+  await type(input("Grid columns"), "7");
+  await fire(input("Grid columns"), "onKeyDown", { key: "Escape" });
+  assert.equal(columnsValue(), "42", "Escape drops the draft and shows the editable count");
+  await type(input("Grid columns"), "43");
+  await fire(input("Grid columns"), "onBlur");
+  assert.equal(nodeOf("desk", "grid").style.gridTemplate, "repeat(43, 1fr)", "typing on after Escape edits the count");
+  // Ratios: whole percentages that add to 100, equal tracks equal.
+  for (const [template, expected] of [
+    ["3fr 3fr 1fr", "43 / 43 / 14"],
+    ["1fr 1fr 1fr 3fr", "17 / 17 / 17 / 49"],
+    ["0.85fr 1.15fr", "43 / 57"],
+  ] as const) {
+    await fire(input("Grid columns"), "onFocus");
+    await type(input("Grid columns"), template);
+    await fire(input("Grid columns"), "onBlur");
+    assert.equal(nodeOf("desk", "grid").style.gridTemplate, template, `${template} is stored as typed`);
+    assert.equal(columnsValue(), expected, `${template} reads ${expected}`);
+    const parts = expected.split(" / ").map(Number);
+    assert.equal(parts.reduce((a, b) => a + b, 0), 100, `${template}: the ratio adds to 100`);
+  }
+  assert.ok(!/[A-Za-z]{2,}/.test(String(nodeOf("desk", "grid").style.gridTemplate).replace(/fr|repeat/g, "")), "no display text reached the template");
+  results.push("(e) templates: the popover shows ten thumbnails, one writes gridTemplate with history first, Escape closes it and focus returns; Columns reads as count + ratio, focus edits the raw template, N writes repeat(N, 1fr), a ratio writes fr tracks, Enter/Escape keep the editable form, ratios add to 100 with equal tracks equal");
 
   // ── (f) instance-forbidden fields ──────────────────────────────────────────
   await show("desk", "inst");

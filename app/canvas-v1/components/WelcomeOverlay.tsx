@@ -7,7 +7,7 @@
  */
 
 import * as React from "react";
-import { persistStarterCanvas } from "@/lib/canvas/starter-canvas";
+import { persistStarterCanvas, STARTER_CANVAS_PROJECT_ID } from "@/lib/canvas/starter-canvas";
 
 // ── Constants ────────────────────────────────────────────────────────────────
 
@@ -56,9 +56,17 @@ export function useWelcomeOverlay() {
 type WelcomeOverlayProps = {
   visible: boolean;
   onDismiss: () => void;
+  projectId?: string;
 };
 
-export function WelcomeOverlay({ visible, onDismiss }: WelcomeOverlayProps) {
+export function WelcomeOverlay({ visible, onDismiss, projectId }: WelcomeOverlayProps) {
+  const isStarter = projectId === STARTER_CANVAS_PROJECT_ID;
+  const primaryRef = React.useRef<HTMLButtonElement>(null);
+
+  React.useEffect(() => {
+    if (visible) primaryRef.current?.focus();
+  }, [visible]);
+
   // Handle Escape key
   React.useEffect(() => {
     if (!visible) return;
@@ -79,7 +87,11 @@ export function WelcomeOverlay({ visible, onDismiss }: WelcomeOverlayProps) {
     }
   };
 
-  const handleOpenStarter = () => {
+  const handlePrimary = () => {
+    if (isStarter) {
+      onDismiss();
+      return;
+    }
     const projectId = persistStarterCanvas();
     onDismiss();
     // Navigate to the starter canvas
@@ -114,7 +126,9 @@ export function WelcomeOverlay({ visible, onDismiss }: WelcomeOverlayProps) {
             Turn references into an editable site
           </h2>
           <p className="mb-5 text-[13px] leading-[1.55] text-[var(--text-secondary)]">
-            Studio OS learns your taste first, generates an editable direction, and syncs live with your coding agent over MCP.
+            {isStarter
+              ? "This starter canvas shows the loop end to end. Look around, then try the steps below with your own references."
+              : "Studio OS learns your taste first, generates an editable direction, and syncs live with your coding agent over MCP."}
           </p>
 
           {/* Steps */}
@@ -136,11 +150,12 @@ export function WelcomeOverlay({ visible, onDismiss }: WelcomeOverlayProps) {
         {/* CTAs */}
         <div className="flex gap-2.5 border-t border-[var(--border-subtle)] px-7 py-4">
           <button
+            ref={primaryRef}
             type="button"
-            onClick={handleOpenStarter}
+            onClick={handlePrimary}
             className="h-9 flex-1 cursor-pointer rounded-[4px] border-none bg-[var(--accent)] text-[13px] font-medium text-white transition-colors duration-150 hover:bg-[var(--accent-hover)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/60"
           >
-            Open starter canvas
+            {isStarter ? "Explore the canvas" : "Open starter canvas"}
           </button>
           <button
             type="button"

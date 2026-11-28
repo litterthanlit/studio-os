@@ -1731,7 +1731,7 @@ export function UnifiedCanvasView({
       )}
 
       {/* Welcome overlay for first-time users */}
-      <WelcomeOverlay visible={welcomeVisible} onDismiss={dismissWelcome} />
+      <WelcomeOverlay visible={welcomeVisible} onDismiss={dismissWelcome} projectId={projectId} />
 
     </div>
     </CanvasAssetUploadContext.Provider>

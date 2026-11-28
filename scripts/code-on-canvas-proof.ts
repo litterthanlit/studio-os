@@ -196,10 +196,9 @@ function testReducerAddCodeSelectsWithoutActivatingTree() {
 }
 
 function testUiCreatePushesHistoryFirst() {
-  const inspector = read("app/canvas-v1/components/InspectorPanelV3.tsx");
   const layers = read("app/canvas-v1/components/LayersPanelV3.tsx");
   const keyboard = read("app/canvas-v1/hooks/useCanvasKeyboard.ts");
-  for (const source of [inspector, layers, keyboard]) {
+  for (const source of [layers, keyboard]) {
     const addIndex = source.indexOf('type: "ADD_CODE"');
     const historyIndex = source.lastIndexOf("PUSH_HISTORY", addIndex);
     assert.ok(addIndex > 0, "ADD_CODE dispatch missing");

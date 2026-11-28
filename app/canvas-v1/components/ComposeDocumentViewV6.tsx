@@ -743,31 +743,6 @@ function BreakoutBadge() {
   );
 }
 
-// ── Empty Frame Indicator ─────────────────────────────────────────
-
-function EmptyFrameLabel({ style }: { style: DesignNodeStyle }) {
-  const w = typeof style.width === "number" ? style.width : 0;
-  const h = typeof style.height === "number" ? style.height : 0;
-  if (w < 100 || h < 60) return null;
-  return (
-    <span
-      style={{
-        position: "absolute",
-        top: "50%",
-        left: "50%",
-        transform: "translate(-50%, -50%)",
-        fontSize: 10,
-        color: "#A0A0A0",
-        fontStyle: "italic",
-        pointerEvents: "none",
-        whiteSpace: "nowrap",
-      }}
-    >
-      Empty
-    </span>
-  );
-}
-
 // ── Main Render Function ───────────────────────────────────────────
 
 function RenderDesignNode({ node, breakpoint = "desktop", selectedNodeId, selectedNodeIds, editingNodeId, interactive, onSelect, onToggleSelect, onStartEdit, onCommitEdit, onDiscardTextEdit, onContextMenu, rootNodeId, hideRootSelectionChrome = false, onInsertSection, onOpenGallery, liveHits }: {
@@ -934,9 +909,6 @@ function RenderDesignNode({ node, breakpoint = "desktop", selectedNodeId, select
           {hasCover && <CoverImage src={coverSrc} size={node.style.coverSize} position={node.style.coverPosition} />}
           {needsScrim && <CoverScrim background={resolveCoverScrimBackground(node.style)} />}
           {renderedChildren}
-          {(!node.children || node.children.length === 0) && (
-            <EmptyFrameLabel style={node.style} />
-          )}
         </div>
       );
     }

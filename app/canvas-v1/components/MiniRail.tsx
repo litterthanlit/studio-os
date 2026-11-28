@@ -10,13 +10,14 @@ import { useStudioProjects } from "@/hooks/use-studio-projects";
 import { getProjectById, PROJECTS_UPDATED_EVENT } from "@/lib/project-store";
 import { cn } from "@/lib/utils";
 import {
+  IconDesktopDevice,
   IconExport,
   IconHelp,
+  IconMobileDevice,
   IconMonitorMinimal,
   IconMoonMinimal,
   IconPanelLeft,
   IconPanelRight,
-  IconPlus,
   IconSunMinimal,
 } from "./EditorIcons";
 import { STUDIO_INSPECTOR_ROOT_PROPS } from "../hooks/canvas-keyboard-scope";
@@ -67,8 +68,9 @@ type MiniRailProps = {
   onToggleLayers: () => void;
   inspectorVisible: boolean;
   onToggleInspector: () => void;
-  componentGalleryVisible?: boolean;
-  onToggleComponentGallery?: () => void;
+  hasArtboards?: boolean;
+  activeBreakpoint?: "desktop" | "mobile";
+  onBreakpointChange?: (bp: "desktop" | "mobile") => void;
   zoom: number;
   onResetZoom?: () => void;
   onZoomIn?: () => void;
@@ -165,8 +167,9 @@ export function MiniRail({
   onToggleLayers,
   inspectorVisible,
   onToggleInspector,
-  componentGalleryVisible = false,
-  onToggleComponentGallery,
+  hasArtboards = false,
+  activeBreakpoint = "desktop",
+  onBreakpointChange,
   zoom,
   onResetZoom,
   onZoomIn,
@@ -431,16 +434,6 @@ export function MiniRail({
             >
               <IconPanelRight size={14} strokeWidth={1.1} />
             </RailButton>
-
-            {onToggleComponentGallery && (
-              <RailButton
-                active={componentGalleryVisible}
-                onClick={onToggleComponentGallery}
-                title="Insert Component (+)"
-              >
-                <IconPlus size={14} strokeWidth={1.1} />
-              </RailButton>
-            )}
           </div>
         </div>
       </div>
@@ -539,12 +532,57 @@ export function MiniRail({
         </div>
       </div>
 
-      {/* Right Floating Pill: Zoom + Export + Theme + Shortcuts */}
+      {/* Right Floating Pill: Breakpoint (when artboards exist) + Zoom + Export + Theme + Shortcuts */}
       <div className="pointer-events-none flex flex-1 shrink-0 items-center justify-end">
         <div
           className="pointer-events-auto relative flex h-9 items-center gap-1 rounded-[6px] border border-[var(--border-subtle)] bg-[var(--topbar-bg)] px-1 sm:px-1.5"
           style={{ boxShadow: "var(--pill-shadow)" }}
         >
+          {hasArtboards && onBreakpointChange && (
+            <>
+              <div
+                role="group"
+                aria-label="Viewport breakpoint"
+                className="flex h-[26px] shrink-0 items-center gap-[2px] rounded-[4px] border border-[var(--border-subtle)] bg-[var(--inspector-control-bg)] p-[2px]"
+              >
+                <button
+                  type="button"
+                  title="Desktop breakpoint"
+                  aria-label="Desktop breakpoint"
+                  aria-pressed={activeBreakpoint === "desktop"}
+                  onClick={() => onBreakpointChange("desktop")}
+                  className={cn(
+                    "flex h-5 w-[22px] cursor-pointer items-center justify-center rounded-[2.5px] transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50",
+                    activeBreakpoint === "desktop"
+                      ? "bg-[var(--seg-active-bg)] text-[var(--text-primary)] shadow-[0_1px_2px_rgba(0,0,0,0.18)]"
+                      : "bg-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                  )}
+                >
+                  <IconDesktopDevice size={12} strokeWidth={1.1} />
+                </button>
+                <button
+                  type="button"
+                  title="Mobile breakpoint"
+                  aria-label="Mobile breakpoint"
+                  aria-pressed={activeBreakpoint === "mobile"}
+                  onClick={() => onBreakpointChange("mobile")}
+                  className={cn(
+                    "flex h-5 w-[22px] cursor-pointer items-center justify-center rounded-[2.5px] transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50",
+                    activeBreakpoint === "mobile"
+                      ? "bg-[var(--seg-active-bg)] text-[var(--text-primary)] shadow-[0_1px_2px_rgba(0,0,0,0.18)]"
+                      : "bg-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                  )}
+                >
+                  <IconMobileDevice size={12} strokeWidth={1.1} />
+                </button>
+              </div>
+              <div
+                className="mx-0.5 h-3.5 w-px shrink-0 bg-[var(--border-subtle)]"
+                aria-hidden="true"
+              />
+            </>
+          )}
+
           <div ref={zoomMenuRef} className="relative">
             <button
               ref={zoomButtonRef}

@@ -1493,8 +1493,9 @@ export function UnifiedCanvasView({
         onToggleLayers={() => setShowLayers((v) => !v)}
         inspectorVisible={showInspector}
         onToggleInspector={() => setShowInspector((v) => !v)}
-        componentGalleryVisible={showComponentGallery}
-        onToggleComponentGallery={() => setShowComponentGallery((v) => !v)}
+        hasArtboards={hasArtboards}
+        activeBreakpoint={state.activeBreakpoint ?? "desktop"}
+        onBreakpointChange={(bp) => dispatch({ type: "SET_ACTIVE_BREAKPOINT", breakpoint: bp })}
         zoom={viewport.zoom}
         onResetZoom={handleResetZoom}
         onZoomIn={handleZoomIn}

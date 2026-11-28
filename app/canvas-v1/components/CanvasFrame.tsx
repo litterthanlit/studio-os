@@ -167,6 +167,46 @@ export const CanvasFrame = React.memo(function CanvasFrame({ item, zoom, isDragg
     [invZoom, isSelected, isActive]
   );
 
+  const [isRenaming, setIsRenaming] = React.useState(false);
+  const [draftName, setDraftName] = React.useState(item.name);
+  const renameInputRef = React.useRef<HTMLInputElement>(null);
+  const renameSettledRef = React.useRef(false);
+
+  React.useEffect(() => {
+    if (!isRenaming) return;
+    const input = renameInputRef.current;
+    if (!input) return;
+    input.focus();
+    input.select();
+  }, [isRenaming]);
+
+  const startRename = React.useCallback((e: React.MouseEvent) => {
+    e.stopPropagation();
+    renameSettledRef.current = false;
+    setDraftName(item.name);
+    setIsRenaming(true);
+  }, [item.name]);
+
+  const commitRename = React.useCallback(() => {
+    if (renameSettledRef.current) return;
+    renameSettledRef.current = true;
+    const trimmed = draftName.trim();
+    setIsRenaming(false);
+    if (trimmed && trimmed !== item.name) {
+      dispatch({ type: "PUSH_HISTORY", description: "Renamed frame" });
+      dispatch({ type: "UPDATE_ITEM", itemId: item.id, changes: { name: trimmed } });
+    } else {
+      setDraftName(item.name);
+    }
+  }, [dispatch, draftName, item.id, item.name]);
+
+  const cancelRename = React.useCallback(() => {
+    if (renameSettledRef.current) return;
+    renameSettledRef.current = true;
+    setDraftName(item.name);
+    setIsRenaming(false);
+  }, [item.name]);
+
   const handleWrapperPointerDown = React.useCallback(
     (e: React.PointerEvent) => {
       // Initiate drag if handler is provided
@@ -203,7 +243,38 @@ export const CanvasFrame = React.memo(function CanvasFrame({ item, zoom, isDragg
         className="font-sans text-[11px] font-medium leading-none whitespace-nowrap select-none"
         style={labelStyle}
       >
-        {item.name}
+        {isRenaming ? (
+          <input
+            ref={renameInputRef}
+            type="text"
+            value={draftName}
+            aria-label="Frame name"
+            onChange={(e) => setDraftName(e.target.value)}
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => e.stopPropagation()}
+            onDoubleClick={(e) => e.stopPropagation()}
+            onBlur={commitRename}
+            onKeyDown={(e) => {
+              e.stopPropagation();
+              if (e.key === "Enter") {
+                e.preventDefault();
+                commitRename();
+              } else if (e.key === "Escape") {
+                e.preventDefault();
+                cancelRename();
+              }
+            }}
+            className="min-w-[64px] rounded-[2px] border border-[var(--accent)] bg-[var(--topbar-bg)] px-1 py-0.5 font-sans text-[11px] font-medium leading-none text-[var(--text-primary)] outline-none"
+            style={{ width: `${Math.max(draftName.length, item.name.length, 6) + 2}ch` }}
+          />
+        ) : (
+          <span
+            onDoubleClick={startRename}
+            className="cursor-default"
+          >
+            {item.name}
+          </span>
+        )}
       </div>
 
       {/* Frame body */}

@@ -6,6 +6,9 @@ This repo has no external project-memory service. Continuity for the next coding
 
 ## Last updated
 
+2026-11-28 (`feat/agent-connect-deeplink-and-cli` — 1-Click Cursor Deep Link & Clean Antigravity CLI Setup):
+- **Cursor 1-click install & Antigravity CLI (`lib/agent/mcp-config-snippets.ts`, `app/canvas-v1/components/AgentConnectPanel.tsx`, `app/(dashboard)/settings/AgentConnectionsSection.tsx`, `scripts/mcp-surgical-connect-proof.ts`):** Added `buildCursorOAuthDeepLink` (`cursor://anysphere.cursor-deeplink/mcp/install?name=studio-os&config=...`) as a real 1-click **Open in Cursor** CTA in both the canvas `Connect agent` popover and Settings (keeping the safe `node -e` merger and `~/.cursor/mcp.json` snippet in `Manual config`); added `buildAntigravityCliAddCommand` (`agy mcp add studio-os 'https://studio-os.io/api/mcp'`) as Antigravity's clean primary setup command while keeping `buildAntigravityOAuthAddCommand` as a `Without agy CLI` fallback and `~/.gemini/config/mcp_config.json` in `Manual config`.
+
 2026-11-28 — Tier 1 production polish landed on `polish/tier-1-inspector-home-settings` (`fe849e9`, `8e4672b`, `81b6d8d`, stacked on PR #93):
 - **Quiet Inspector & `EmptySelection` (`DesignNodeInspector.tsx`, `InspectorPanelV3.tsx`, `inspector-rows-proof.ts`, `inspector-layers-proof.ts`):** Collapsed `Transform` to a quiet `Transform +` row by default (removing the 3-line help prose) and updated inspector proofs; removed hardcoded `DEFAULT_OVERVIEW_SWATCHES` padding, duplicate empty-state taste copy, `+ Add code`, and empty-canvas `Fit view` from `EmptySelection`.
 - **Calm `/home` Wireframe Previews & Greeting (`home-client.tsx`):** Dropped the generic `"Designer"` fallback from the Home greeting for unnamed users, switched preview dot-grids to neutral monochrome, and added SSR-safe architectural mini-wireframe canvas previews + screen/frame metadata to project cards.
@@ -77,7 +80,7 @@ This repo has no external project-memory service. Continuity for the next coding
 
 ## Resume point
 
-Tier 1 polish (`fe849e9`, `8e4672b`, `81b6d8d`) is verified on `polish/tier-1-inspector-home-settings` stacked on PR #93 (`polish/production-ux-simplification`, `06524ea`) — `npm run verify` is green, all 9 affected `proof:*` scripts pass, and live Playwright light/dark checks pass with 0 console errors. Ready to merge PR #93 and the Tier 1 PR, then move to real end-to-end dogfooding.
+PRs #93, #94, and #95 are merged on `main`. `feat/agent-connect-deeplink-and-cli` adds the 1-click `cursor://` install deep link (**Open in Cursor**) and clean `agy mcp add` Antigravity CLI command (with `Without agy CLI` config-merger fallback) across `AgentConnectPanel` and Settings. Next: merge and move to real end-to-end `litt.md` dogfooding (and submit `extensions/antigravity` to the Antigravity Partner Marketplace to unlock 1-click `antigravity://plugin/studio-os` deep linking).
 
 **Current program:** `docs/superpowers/plans/2026-09-23-master-plan-design-brain-atlas.md`, built on the evidence in `docs/superpowers/plans/2026-09-22-architecture-review-design-brain.md`.
 - **Pre-dogfooding stabilization (`feat/stabilization-sprint-a-b`, Sprints A + B + review fix-up) is ready for live prod/preview gates and merge.**

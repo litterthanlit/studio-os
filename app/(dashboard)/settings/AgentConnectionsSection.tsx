@@ -16,6 +16,7 @@ import {
   CURSOR_PLUGIN_SOURCE_PATH,
   GEMINI_CLI_CONFIG_PATH,
   STUDIO_OS_API_TOKEN_ENV,
+  buildAntigravityCliAddCommand,
   buildAntigravityMcpConfig,
   buildAntigravityOAuthAddCommand,
   buildAntigravityOAuthMcpConfig,
@@ -28,6 +29,7 @@ import {
   buildCursorMcpAddCommand,
   buildCursorMcpConfig,
   buildCursorOAuthAddCommand,
+  buildCursorOAuthDeepLink,
   buildCursorOAuthMcpConfig,
   buildGeminiCliAddCommand,
   buildGeminiCliMcpConfig,
@@ -118,8 +120,10 @@ export function AgentConnectionsSection() {
   const snippetToken = plaintext;
 
   const claudeOAuthCommand = buildClaudeCodeOAuthAddCommand(mcpUrl);
+  const antigravityCliCommand = buildAntigravityCliAddCommand(mcpUrl);
   const antigravityOAuthCommand = buildAntigravityOAuthAddCommand(mcpUrl);
   const antigravityOAuthSnippet = formatJsonSnippet(buildAntigravityOAuthMcpConfig(mcpUrl));
+  const cursorDeepLink = buildCursorOAuthDeepLink(mcpUrl);
   const cursorOAuthCommand = buildCursorOAuthAddCommand(mcpUrl);
   const cursorOAuthSnippet = formatJsonSnippet(buildCursorOAuthMcpConfig(mcpUrl));
 
@@ -394,8 +398,20 @@ export function AgentConnectionsSection() {
         <div>
           <FieldLabel>Browser sign-in (no token)</FieldLabel>
           <FieldHint>
-            Run from any folder — no Studio OS checkout required. Preserves your existing MCP servers.
+            Install directly in Cursor, or run one command from any folder for Claude Code and Antigravity — preserves your existing MCP servers.
           </FieldHint>
+        </div>
+        <div>
+          <FieldLabel>Cursor — one-click install</FieldLabel>
+          <FieldHint>
+            Opens Cursor with Studio OS pre-filled, then click Connect in Tools &amp; MCP to sign in.
+          </FieldHint>
+          <a
+            href={cursorDeepLink}
+            className="mt-2 inline-flex rounded-[4px] bg-button-primary-bg px-3 py-2 text-[12px] font-medium text-button-primary-text transition-colors hover:bg-accent-hover"
+          >
+            Open in Cursor
+          </a>
         </div>
         <CopyBlock
           label="Claude Code — one-command setup"
@@ -403,8 +419,13 @@ export function AgentConnectionsSection() {
           value={claudeOAuthCommand}
         />
         <CopyBlock
-          label="Antigravity — one-command setup"
-          hint={`Merges studio-os into ${ANTIGRAVITY_CONFIG_PATH}. ${ANTIGRAVITY_OAUTH_HINT}`}
+          label="Antigravity — one-command setup (agy CLI)"
+          hint={`Adds studio-os to ${ANTIGRAVITY_CONFIG_PATH}. ${ANTIGRAVITY_OAUTH_HINT}`}
+          value={antigravityCliCommand}
+        />
+        <CopyBlock
+          label="Antigravity — without agy CLI (writes config)"
+          hint={`Merges studio-os into ${ANTIGRAVITY_CONFIG_PATH} using Node without clobbering existing servers.`}
           value={antigravityOAuthCommand}
         />
         <CopyBlock
@@ -413,7 +434,7 @@ export function AgentConnectionsSection() {
           value={antigravityOAuthSnippet}
         />
         <CopyBlock
-          label="Cursor — one-command setup"
+          label="Cursor — terminal fallback"
           hint={`Merges studio-os into ${CURSOR_MCP_CONFIG_PATH}. ${CURSOR_OAUTH_HINT}`}
           value={cursorOAuthCommand}
         />

@@ -13,6 +13,7 @@ import {
   CURSOR_CONNECT_TOKEN_NAME,
   CURSOR_MCP_CONFIG_PATH,
   GEMINI_CLI_CONFIG_PATH,
+  buildAntigravityCliAddCommand,
   buildAntigravityMcpConfig,
   buildAntigravityOAuthAddCommand,
   buildAntigravityOAuthMcpConfig,
@@ -25,6 +26,7 @@ import {
   buildCursorMcpAddCommand,
   buildCursorMcpConfig,
   buildCursorOAuthAddCommand,
+  buildCursorOAuthDeepLink,
   buildCursorOAuthMcpConfig,
   buildGeminiCliAddCommand,
   buildGeminiCliMcpConfig,
@@ -213,7 +215,7 @@ function getOAuthStepText(clientId: AgentClientTab): string {
     case "claude":
       return "Run in terminal, then type /mcp in Claude Code to sign in.";
     case "cursor":
-      return "Run in terminal, reload Cursor, then click Connect in Tools & MCP.";
+      return "Opens Cursor to install Studio OS, then click Connect in Tools & MCP to sign in.";
     default:
       return "Run in terminal, then click Authenticate next to studio-os in Antigravity.";
   }
@@ -341,9 +343,17 @@ export function AgentConnectPanel({
     activeClient.id === "cursor"
       ? buildCursorOAuthAddCommand(mcpUrl)
       : activeClient.id === "antigravity"
-        ? buildAntigravityOAuthAddCommand(mcpUrl)
+        ? buildAntigravityCliAddCommand(mcpUrl)
         : buildClaudeCodeOAuthAddCommand(mcpUrl);
 
+  const cursorDeepLink = React.useMemo(
+    () => buildCursorOAuthDeepLink(mcpUrl),
+    [mcpUrl],
+  );
+  const antigravityMergerCommand = React.useMemo(
+    () => buildAntigravityOAuthAddCommand(mcpUrl),
+    [mcpUrl],
+  );
   const cursorOAuthSnippet = React.useMemo(
     () => formatJsonSnippet(buildCursorOAuthMcpConfig(mcpUrl)),
     [mcpUrl],
@@ -567,22 +577,28 @@ export function AgentConnectPanel({
       <div className="space-y-2">
         {useOAuth ? (
           <>
-            <button
-              type="button"
-              className={primaryBtnCls}
-              onClick={() => {
-                const clientId = activeClient.id;
-                void copyValue(primaryOAuthCopyKey, oauthCommand, clientId).then((ok) => {
-                  if (!ok && readStoredClient() === clientId) {
-                    setManualOpen(true);
-                  }
-                });
-              }}
-            >
-              {copiedKey === primaryOAuthCopyKey
-                ? "Copied — paste in terminal"
-                : "Copy setup command"}
-            </button>
+            {activeClient.id === "cursor" ? (
+              <a href={cursorDeepLink} className={primaryBtnCls}>
+                Open in Cursor
+              </a>
+            ) : (
+              <button
+                type="button"
+                className={primaryBtnCls}
+                onClick={() => {
+                  const clientId = activeClient.id;
+                  void copyValue(primaryOAuthCopyKey, oauthCommand, clientId).then((ok) => {
+                    if (!ok && readStoredClient() === clientId) {
+                      setManualOpen(true);
+                    }
+                  });
+                }}
+              >
+                {copiedKey === primaryOAuthCopyKey
+                  ? "Copied — paste in terminal"
+                  : "Copy setup command"}
+              </button>
+            )}
             <p className="text-[11px] leading-[1.45] text-[var(--text-secondary)]">
               {getOAuthStepText(activeClient.id)}
             </p>
@@ -764,18 +780,32 @@ export function AgentConnectPanel({
                   />
                 )}
                 {activeClient.id === "antigravity" && (
-                  <CopyRow
-                    label={ANTIGRAVITY_CONFIG_PATH}
-                    value={antigravityOAuthSnippet}
-                    copied={copiedKey === `${activeClient.id}:manual-oauth-config`}
-                    onCopy={() =>
-                      void copyValue(
-                        `${activeClient.id}:manual-oauth-config`,
-                        antigravityOAuthSnippet,
-                        activeClient.id,
-                      )
-                    }
-                  />
+                  <>
+                    <CopyRow
+                      label="Without agy CLI (writes config)"
+                      value={antigravityMergerCommand}
+                      copied={copiedKey === `${activeClient.id}:manual-merger`}
+                      onCopy={() =>
+                        void copyValue(
+                          `${activeClient.id}:manual-merger`,
+                          antigravityMergerCommand,
+                          activeClient.id,
+                        )
+                      }
+                    />
+                    <CopyRow
+                      label={ANTIGRAVITY_CONFIG_PATH}
+                      value={antigravityOAuthSnippet}
+                      copied={copiedKey === `${activeClient.id}:manual-oauth-config`}
+                      onCopy={() =>
+                        void copyValue(
+                          `${activeClient.id}:manual-oauth-config`,
+                          antigravityOAuthSnippet,
+                          activeClient.id,
+                        )
+                      }
+                    />
+                  </>
                 )}
                 <button
                   type="button"

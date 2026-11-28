@@ -22,6 +22,7 @@ import path from "node:path";
 import sharp from "sharp";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import {
+  buildAntigravityCliAddCommand,
   buildAntigravityOAuthAddCommand,
   buildAntigravityTokenAddCommand,
   buildCodexAddCommand,
@@ -29,6 +30,7 @@ import {
   buildCursorMcpAddCommand,
   buildCursorMcpConfig,
   buildCursorOAuthAddCommand,
+  buildCursorOAuthDeepLink,
   buildGeminiCliAddCommand,
   CURSOR_MCP_CONFIG_PATH,
 } from "../lib/agent/mcp-config-snippets";
@@ -411,6 +413,24 @@ async function testZeroCheckoutConnectAndChrome() {
     rmSync(tmpRoot, { recursive: true, force: true });
   }
 
+  // Cursor 1-click deep link and native Antigravity CLI command checks
+  const cursorDeepLink = buildCursorOAuthDeepLink("https://studio-os.io/api/mcp");
+  assert.ok(
+    cursorDeepLink.startsWith("cursor://anysphere.cursor-deeplink/mcp/install?"),
+    "Cursor OAuth deep link uses official cursor:// install scheme",
+  );
+  const deepLinkUrl = new URL(cursorDeepLink);
+  assert.equal(deepLinkUrl.searchParams.get("name"), "studio-os");
+  const decodedCursorConfig = JSON.parse(
+    Buffer.from(deepLinkUrl.searchParams.get("config") ?? "", "base64").toString("utf8"),
+  ) as { url?: string };
+  assert.deepEqual(decodedCursorConfig, { url: "https://studio-os.io/api/mcp" });
+  assert.equal(
+    buildAntigravityCliAddCommand("https://studio-os.io/api/mcp"),
+    "agy mcp add studio-os 'https://studio-os.io/api/mcp'",
+    "Antigravity primary CLI command uses native agy mcp add",
+  );
+
   // UI & Chrome Subtraction static checks
   const connectPanel = readRepoFile("app/canvas-v1/components/AgentConnectPanel.tsx");
   assert.ok(connectPanel.includes("p-3"), "AgentConnectPanel restores outer p-3 padding inside InspectorPanelV3");
@@ -433,6 +453,14 @@ async function testZeroCheckoutConnectAndChrome() {
     connectPanel.includes('role="radiogroup"'),
     "AgentConnectPanel uses role=\"radiogroup\" for the 5-client selector",
   );
+  assert.ok(
+    connectPanel.includes("buildCursorOAuthDeepLink") && connectPanel.includes("Open in Cursor"),
+    "AgentConnectPanel wires 1-click Open in Cursor deep link",
+  );
+  assert.ok(
+    connectPanel.includes("buildAntigravityCliAddCommand") && connectPanel.includes("buildAntigravityOAuthAddCommand"),
+    "AgentConnectPanel uses clean agy CLI command with config merger fallback",
+  );
   assert.ok(connectPanel.includes("CURSOR_MCP_CONFIG_PATH") || connectPanel.includes(CURSOR_MCP_CONFIG_PATH), "AgentConnectPanel renders ~/.cursor/mcp.json");
   assert.ok(connectPanel.includes('"Antigravity"'), "AgentConnectPanel uses full Antigravity label");
   assert.ok(!connectPanel.includes('tabLabel: "AG"') && !connectPanel.includes('label: "AG"'), "AgentConnectPanel no longer abbreviates Antigravity as AG");
@@ -444,6 +472,14 @@ async function testZeroCheckoutConnectAndChrome() {
   assert.ok(!settingsConnections.includes("$(pwd)/extensions/"), "Settings AgentConnectionsSection has zero repo-relative extension commands");
   assert.ok(!settingsConnections.includes("packages/connect/src/cli.ts"), "Settings AgentConnectionsSection has zero repo-only CLI commands");
   assert.ok(!settingsConnections.includes("whitespace-pre-wrap") && !settingsConnections.includes("break-all"), "Settings AgentConnectionsSection <pre> blocks do not break mid-token");
+  assert.ok(
+    settingsConnections.includes("buildCursorOAuthDeepLink") && settingsConnections.includes("Open in Cursor"),
+    "Settings AgentConnectionsSection wires 1-click Open in Cursor deep link",
+  );
+  assert.ok(
+    settingsConnections.includes("buildAntigravityCliAddCommand"),
+    "Settings AgentConnectionsSection surfaces clean agy CLI command",
+  );
 
   const miniRail = readRepoFile("app/canvas-v1/components/MiniRail.tsx");
   assert.ok(

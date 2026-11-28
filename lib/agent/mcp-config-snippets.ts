@@ -128,6 +128,26 @@ function buildSafeJsonServerMergeScript(args: {
   );
 }
 
+function toBase64Utf8(value: string): string {
+  if (typeof Buffer !== "undefined") {
+    return Buffer.from(value, "utf8").toString("base64");
+  }
+  const bytes = new TextEncoder().encode(value);
+  let binary = "";
+  for (const byte of bytes) {
+    binary += String.fromCharCode(byte);
+  }
+  return btoa(binary);
+}
+
+/**
+ * Clean native Antigravity CLI command that registers Studio OS in
+ * ~/.gemini/config/mcp_config.json (shared by Antigravity App, IDE, and CLI).
+ */
+export function buildAntigravityCliAddCommand(mcpUrl: string): string {
+  return `agy mcp add studio-os ${shellSingleQuote(mcpUrl)}`;
+}
+
 /**
  * One terminal command that safely merges the token-free Studio OS server into
  * ~/.gemini/config/mcp_config.json without clobbering existing MCP servers or
@@ -179,6 +199,19 @@ export function buildCursorOAuthMcpConfig(mcpUrl: string) {
       },
     },
   };
+}
+
+/**
+ * Official 1-click Cursor MCP install deep link (zero-token Streamable HTTP OAuth).
+ * Opens Cursor directly with a confirmation dialog pre-filled with Studio OS.
+ */
+export function buildCursorOAuthDeepLink(mcpUrl: string): string {
+  const config = toBase64Utf8(JSON.stringify({ url: mcpUrl }));
+  const params = new URLSearchParams({
+    name: "studio-os",
+    config,
+  });
+  return `cursor://anysphere.cursor-deeplink/mcp/install?${params.toString()}`;
 }
 
 /**

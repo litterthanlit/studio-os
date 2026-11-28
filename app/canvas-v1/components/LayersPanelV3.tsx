@@ -2,7 +2,8 @@
 
 /**
  * V3 Layers Panel — grouped collapsible tree for the unified canvas.
- * Groups: Site (artboards with page tree), References, Notes, Code.
+ * Groups, in order: Site (artboards with page tree), Canvas (loose frame/text items),
+ * References, Notes, Code.
  */
 
 import { screenIdForArtboard } from "@/lib/taste/preferences";
@@ -141,9 +142,37 @@ function DesignNodeIcon({ node, active }: { node: DesignNode; active?: boolean }
   }
 }
 
+// Names the factories, the starter canvas, the generator prompt examples and the "T" tool give
+// text-bearing nodes when nobody chose one ("Text", "Text 2", "Button", "Label", "Link", or the
+// node's own type). A row with one of these shows its content instead, the way Figma auto-names
+// text layers. Display only: the stored name is untouched, and any other name is shown as is.
+const DEFAULT_TEXT_LAYER_NAME = /^(?:text|button|label|link)(?:\s+\d+)?$/i;
+const CONTENT_LABEL_MAX = 32;
+
+function isDefaultTextLayerName(name: string | undefined, type: string): boolean {
+  const trimmed = (name ?? "").trim();
+  return trimmed === "" || trimmed.toLowerCase() === type.toLowerCase() || DEFAULT_TEXT_LAYER_NAME.test(trimmed);
+}
+
+function truncateLabel(label: string, max: number): string {
+  return label.length > max ? `${label.slice(0, max).trimEnd()}…` : label;
+}
+
+/** The label a layer row shows: its name, or its text content when the name is a default. */
+function deriveLayerLabel(
+  name: string | undefined,
+  type: string,
+  content: DesignNode["content"] | undefined,
+  fallback: string,
+): string {
+  if (!isDefaultTextLayerName(name, type)) return truncateLabel(name!.trim(), 28);
+  const text = (content?.text || content?.label || "").replace(/\s+/g, " ").trim();
+  if (text) return truncateLabel(text, CONTENT_LABEL_MAX);
+  return name?.trim() || fallback;
+}
+
 function formatDesignNodeLabel(node: DesignNode): string {
-  const label = node.name || node.content?.text || node.type;
-  return label.length > 28 ? `${label.slice(0, 28)}…` : label;
+  return deriveLayerLabel(node.name, node.type, node.content, node.type);
 }
 
 // ─── Drop Indicator ─────────────────────────────────────────────────────────
@@ -1330,65 +1359,7 @@ export function LayersPanelV3({
           onKeyDown={handleTreeKeyDown}
           className="space-y-0.5 p-1.5"
         >
-          {/* Canvas group — loose frame/text items on the canvas surface */}
-          {canvasDesignItems.length > 0 && (
-            <Group label="Canvas" count={canvasDesignItems.length} defaultOpen>
-              {canvasDesignItems.map((item) => {
-                const canvasRowSelected = selection.selectedItemIds.includes(item.id);
-                return (
-                  <div key={item.id}>
-                    <button
-                      type="button"
-                      role="treeitem"
-                      aria-selected={canvasRowSelected}
-                      aria-level={1}
-                      data-layer-id={item.id}
-                      onClick={() => handleSelectItem(item.id)}
-                      className={cn(
-                        "flex h-[26px] w-full cursor-pointer select-none items-center gap-1.5 rounded-[4px] px-2 text-left text-[11.5px] transition-colors duration-100",
-                        canvasRowSelected ? LAYER_ROW_SELECTED : LAYER_ROW_DEFAULT
-                      )}
-                    >
-                      {item.kind === "frame"
-                        ? <IconFrameBox size={13} strokeWidth={1.1} className={cn("shrink-0", canvasRowSelected ? "text-[var(--accent-text)]" : "text-[var(--text-muted)]")} />
-                        : <IconTextSerif size={13} strokeWidth={1.1} className={cn("shrink-0", canvasRowSelected ? "text-[var(--accent-text)]" : "text-[var(--text-muted)]")} />
-                      }
-                      <span
-                        className={cn(
-                          "min-w-0 flex-1 truncate text-[11.5px] leading-none",
-                          canvasRowSelected && "font-medium text-[var(--accent-text)]"
-                        )}
-                      >
-                        {item.name || (item.kind === "frame" ? "Frame" : "Text")}
-                      </span>
-                    </button>
-                    {/* Children tree for FrameItems */}
-                    {item.kind === "frame" && (item as FrameItem).children.length > 0 && (
-                      <CanvasItemDesignTree
-                        item={item as FrameItem}
-                        components={state.components}
-                        masterEditDirty={masterEditDirty}
-                        selectedNodeId={selection.activeItemId === item.id ? selection.selectedNodeId : null}
-                        selectedNodeIds={selection.activeItemId === item.id ? selection.selectedNodeIds : []}
-                        onSelectNode={handleSelectNode}
-                        onContextMenu={handleDesignNodeContextMenu}
-                        dispatch={dispatch}
-                        draggedId={draggedId}
-                        dropTarget={dropTarget}
-                        isValidDrop={isValidDrop}
-                        onDragPointerDown={dragHook.handlePointerDown}
-                        expandedNodeIds={expandedNodeIds}
-                        onToggleExpanded={handleToggleExpanded}
-                        getNodeDepth={getNodeDepth}
-                      />
-                    )}
-                  </div>
-                );
-              })}
-            </Group>
-          )}
-
-          {/* Site group */}
+          {/* Site group — first: the user's actual site (artboards and sections) */}
           {orderedArtboards.length > 0 && (
             <Group label="Site" defaultOpen>
               {orderedArtboards.map((artboard) => {
@@ -1458,6 +1429,66 @@ export function LayersPanelV3({
                           </div>
                         )
                     }
+                  </div>
+                );
+              })}
+            </Group>
+          )}
+
+          {/* Canvas group — loose frame/text items on the canvas surface */}
+          {canvasDesignItems.length > 0 && (
+            <Group label="Canvas" count={canvasDesignItems.length} defaultOpen>
+              {canvasDesignItems.map((item) => {
+                const canvasRowSelected = selection.selectedItemIds.includes(item.id);
+                return (
+                  <div key={item.id}>
+                    <button
+                      type="button"
+                      role="treeitem"
+                      aria-selected={canvasRowSelected}
+                      aria-level={1}
+                      data-layer-id={item.id}
+                      onClick={() => handleSelectItem(item.id)}
+                      className={cn(
+                        "flex h-[26px] w-full cursor-pointer select-none items-center gap-1.5 rounded-[4px] px-2 text-left text-[11.5px] transition-colors duration-100",
+                        canvasRowSelected ? LAYER_ROW_SELECTED : LAYER_ROW_DEFAULT
+                      )}
+                    >
+                      {item.kind === "frame"
+                        ? <IconFrameBox size={13} strokeWidth={1.1} className={cn("shrink-0", canvasRowSelected ? "text-[var(--accent-text)]" : "text-[var(--text-muted)]")} />
+                        : <IconTextSerif size={13} strokeWidth={1.1} className={cn("shrink-0", canvasRowSelected ? "text-[var(--accent-text)]" : "text-[var(--text-muted)]")} />
+                      }
+                      <span
+                        className={cn(
+                          "min-w-0 flex-1 truncate text-[11.5px] leading-none",
+                          canvasRowSelected && "font-medium text-[var(--accent-text)]"
+                        )}
+                      >
+                        {item.kind === "text"
+                          ? deriveLayerLabel(item.name, "text", item.content, "Text")
+                          : item.name || "Frame"}
+                      </span>
+                    </button>
+                    {/* Children tree for FrameItems */}
+                    {item.kind === "frame" && (item as FrameItem).children.length > 0 && (
+                      <CanvasItemDesignTree
+                        item={item as FrameItem}
+                        components={state.components}
+                        masterEditDirty={masterEditDirty}
+                        selectedNodeId={selection.activeItemId === item.id ? selection.selectedNodeId : null}
+                        selectedNodeIds={selection.activeItemId === item.id ? selection.selectedNodeIds : []}
+                        onSelectNode={handleSelectNode}
+                        onContextMenu={handleDesignNodeContextMenu}
+                        dispatch={dispatch}
+                        draggedId={draggedId}
+                        dropTarget={dropTarget}
+                        isValidDrop={isValidDrop}
+                        onDragPointerDown={dragHook.handlePointerDown}
+                        expandedNodeIds={expandedNodeIds}
+                        onToggleExpanded={handleToggleExpanded}
+                        getNodeDepth={getNodeDepth}
+                      />
+                    )}
                   </div>
                 );
               })}

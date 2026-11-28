@@ -192,6 +192,14 @@ function getVisibleCanvasCenter(container: HTMLElement): { x: number; y: number 
   return { x: view.x + view.width / 2, y: view.y + view.height / 2 };
 }
 
+const LAYERS_DEFAULT_OPEN_QUERY = "(min-width: 1200px)";
+
+function subscribeLayersDefaultQuery(onChange: () => void): () => void {
+  const query = window.matchMedia(LAYERS_DEFAULT_OPEN_QUERY);
+  query.addEventListener("change", onChange);
+  return () => query.removeEventListener("change", onChange);
+}
+
 export function UnifiedCanvasView({
   projectId,
   initialFocusItemId,
@@ -214,7 +222,23 @@ export function UnifiedCanvasView({
   const [shortcutsOpen, setShortcutsOpen] = React.useState(false);
 
   // Panel visibility & tab state
-  const [showLayers, setShowLayers] = React.useState(true);
+  // Layers defaults to open at 1200px and wider, collapsed below, so on a narrow window the
+  // artboard isn't squeezed between Layers and the Inspector. The default comes from matchMedia
+  // through useSyncExternalStore (server snapshot: open), so hydration never mismatches. Once the
+  // user toggles (MiniRail button or shortcut), that choice wins and resizing no longer changes
+  // it. Visibility is not persisted across loads.
+  const layersWideByDefault = React.useSyncExternalStore(
+    subscribeLayersDefaultQuery,
+    () => window.matchMedia(LAYERS_DEFAULT_OPEN_QUERY).matches,
+    () => true,
+  );
+  const [layersUserChoice, setLayersUserChoice] = React.useState<boolean | null>(null);
+  const showLayers = layersUserChoice ?? layersWideByDefault;
+  const setShowLayers = React.useCallback(
+    (next: (visible: boolean) => boolean) =>
+      setLayersUserChoice((prev) => next(prev ?? layersWideByDefault)),
+    [layersWideByDefault],
+  );
   const [leftPanelTab, setLeftPanelTab] = React.useState<EditorLeftTabId>("layers");
   const [promptDrawerOpen, setPromptDrawerOpen] = React.useState(false);
   const [promptVarySignal, setPromptVarySignal] = React.useState(0);

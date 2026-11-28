@@ -233,7 +233,7 @@ export type CanvasAction =
 
   // Canvas-level creation tools
   | { type: "ADD_FRAME"; x: number; y: number; width: number; height: number }
-  | { type: "ADD_TEXT"; x: number; y: number; width: number; height: number; mode: "click" | "drag" }
+  | { type: "ADD_TEXT"; x: number; y: number; width: number; height: number; mode: "click" | "drag"; foreground?: string }
   | {
       type: "ADD_CODE";
       x?: number;
@@ -246,7 +246,7 @@ export type CanvasAction =
     }
   | { type: "ADD_ARTBOARD"; x: number; y: number; breakpoint: Breakpoint; name?: string; siteId?: string }
   | { type: "CONVERT_TO_ARTBOARD"; itemId: string; breakpoint: Breakpoint }
-  | { type: "REPARENT_TO_ARTBOARD"; itemId: string; artboardId: string; parentNodeId: string; index: number }
+  | { type: "REPARENT_TO_ARTBOARD"; itemId: string; artboardId: string; parentNodeId: string; index: number; skipHistory?: boolean }
   | { type: "REPARENT_TO_CANVAS"; artboardId: string; nodeId: string }
 
   // Persistence
@@ -1035,12 +1035,30 @@ export function canvasReducer(
       if (!original) return state;
 
       const maxZ = Math.max(0, ...state.items.map((item) => item.zIndex));
+      let nextNamePatch: { name: string } | undefined;
+      if ("name" in original && typeof original.name === "string" && original.name.trim()) {
+        const trimmed = original.name.trim();
+        const match = /^(.*?)\s+(\d+)$/.exec(trimmed);
+        const baseName = match && match[1]?.trim() ? match[1].trim() : trimmed;
+        let nextNum = match ? Number.parseInt(match[2]!, 10) + 1 : 2;
+        const usedNames = new Set(
+          state.items
+            .filter((item): item is typeof item & { name: string } => "name" in item && typeof item.name === "string")
+            .map((item) => item.name.trim().toLowerCase())
+        );
+        while (usedNames.has(`${baseName} ${nextNum}`.toLowerCase())) {
+          nextNum += 1;
+        }
+        nextNamePatch = { name: `${baseName} ${nextNum}` };
+      }
+
       const duplicate: CanvasItem = {
         ...structuredClone(original),
         id: uid(original.kind),
         x: original.x + 20,
         y: original.y + 20,
         zIndex: maxZ + 1,
+        ...nextNamePatch,
         // A copied artboard is a standalone page. Keeping the siteId would add a
         // repeated breakpoint to the original's group, which turns a desktop/mobile
         // pair into a screen set and stops it syncing.
@@ -1146,25 +1164,26 @@ export function canvasReducer(
     }
 
     case "ADD_TEXT": {
-      const { x, y, width, height, mode } = action;
+      const { x, y, width, height, mode, foreground } = action;
       const id = uid("text");
       const maxZ = state.items.reduce((max, item) => Math.max(max, item.zIndex), 0);
+      const isClick = mode === "click";
       const newText: TextItem = {
         id,
         kind: "text",
         x,
         y,
-        width,
-        height: mode === "click" ? 28 : height,
+        width: isClick ? 24 : Math.max(24, width),
+        height: isClick ? 28 : height,
         zIndex: maxZ + 1,
         locked: false,
         name: "Text",
         style: {
-          width,
-          height: mode === "click" ? "hug" : height,
+          width: isClick ? "hug" : width,
+          height: isClick ? "hug" : height,
           fontSize: 16,
           lineHeight: 1.4,
-          foreground: "#1A1A1A",
+          foreground: foreground ?? "#161618",
         },
         content: { text: "" },
       };
@@ -1175,8 +1194,8 @@ export function canvasReducer(
           ...state.selection,
           selectedItemIds: [id],
           activeItemId: id,
-          selectedNodeId: null,
-          selectedNodeIds: [],
+          selectedNodeId: id,
+          selectedNodeIds: [id],
         },
         updatedAt: now(),
       };
@@ -1300,27 +1319,58 @@ export function canvasReducer(
     }
 
     case "REPARENT_TO_ARTBOARD": {
-      const { itemId, artboardId, parentNodeId, index } = action;
+      const { itemId, artboardId, parentNodeId, index, skipHistory } = action;
+      if (itemId === artboardId) return state;
+
       const sourceItem = state.items.find((i) => i.id === itemId);
       if (!sourceItem || (sourceItem.kind !== "frame" && sourceItem.kind !== "text")) return state;
 
-      const artboard = state.items.find((i) => i.id === artboardId);
-      if (!artboard || artboard.kind !== "artboard") return state;
+      const target = state.items.find((i) => i.id === artboardId);
+      if (!target || (target.kind !== "artboard" && target.kind !== "frame")) return state;
+
+      const historyAfterReparent = skipHistory
+        ? state.history
+        : pushHistory(
+            state.history,
+            `Moved ${sourceItem.name} into ${target.name}`,
+            state.items,
+            state.selection,
+            state.components
+          );
 
       const node = canvasItemToDesignNode(sourceItem as FrameItem | TextItem);
 
-      // Recalculate position: canvas-world → artboard-local
-      node.style = {
-        ...node.style,
-        position: "absolute",
-        x: Math.round(sourceItem.x - artboard.x),
-        y: Math.round(sourceItem.y - artboard.y),
-      };
+      if (target.kind === "artboard") {
+        // Recalculate position: canvas-world → artboard-local
+        node.style = {
+          ...node.style,
+          position: "absolute",
+          x: Math.round(sourceItem.x - target.x),
+          y: Math.round(sourceItem.y - target.y),
+        };
+      } else {
+        // Frame target: preserve stack placement unless absolute layout is used
+        const isStackLayout = target.style.display === "flex" || target.style.display === "grid";
+        if (!isStackLayout || node.style.position === "absolute") {
+          node.style = {
+            ...node.style,
+            position: "absolute",
+            x: Math.round(sourceItem.x - target.x),
+            y: Math.round(sourceItem.y - target.y),
+          };
+        } else {
+          const nextStyle = { ...node.style };
+          delete nextStyle.x;
+          delete nextStyle.y;
+          node.style = nextStyle;
+        }
+      }
 
-      // Insert node into artboard tree
-      const tree = getNodeTree(artboard);
+      // Insert node into target tree
+      const tree = getNodeTree(target);
       if (!tree) return state;
 
+      const resolvedParentId = parentNodeId || tree.id;
       const insertIntoTree = (root: DesignNode, targetId: string, child: DesignNode, idx: number): DesignNode => {
         if (root.id === targetId) {
           const children = [...(root.children || [])];
@@ -1338,7 +1388,7 @@ export function canvasReducer(
         };
       };
 
-      const updatedTree = insertIntoTree(tree, parentNodeId, node, index);
+      const updatedTree = insertIntoTree(tree, resolvedParentId, node, index);
 
       return {
         ...state,
@@ -1347,11 +1397,12 @@ export function canvasReducer(
           .map((i) => (i.id === artboardId ? withUpdatedTree(i, updatedTree) : i)),
         selection: {
           ...state.selection,
-          selectedItemIds: [artboardId],
-          activeItemId: artboardId,
+          selectedItemIds: [target.id],
+          activeItemId: target.id,
           selectedNodeId: node.id,
           selectedNodeIds: [node.id],
         },
+        history: historyAfterReparent,
         updatedAt: now(),
       };
     }

@@ -126,7 +126,7 @@ function V6InsertionBar({
           setPickerAnchorRect(e.currentTarget.getBoundingClientRect());
           setPickerOpen(true);
         }}
-        className={`relative z-10 flex h-5 w-5 items-center justify-center rounded-full bg-white transition-all duration-100 ${hovered ? "border border-[rgb(59,130,250)] text-[rgb(59,130,250)]" : "border border-[#E5E5E0] text-[#A0A0A0] hover:border-[#BFDBFE] hover:text-[rgb(59,130,250)]"}`}
+        className={`relative z-10 flex h-5 w-5 items-center justify-center rounded-full bg-white transition-all duration-100 ${hovered ? "border border-[#4B57DB] text-[#4B57DB]" : "border border-[#E5E5E0] text-[#A0A0A0] hover:border-[#4B57DB] hover:text-[#4B57DB]"}`}
         style={{ opacity: hovered || pickerOpen ? 1 : 0, transform: hovered || pickerOpen ? "scale(1)" : "scale(0.8)" }}
       >
         <Plus size={12} />
@@ -190,17 +190,25 @@ type ComposeDocumentViewV6Props = {
   onOpenGallery?: () => void;
   /** Hide root frame's selection outline & label when the host wrapper (CanvasFrame) renders them. */
   hideRootSelectionChrome?: boolean;
+  /** Invoked when an inline frame draw or text placement inside V6 commits. */
+  onDrawComplete?: () => void;
 };
 
 /** Legacy ADD_TEXT placeholder — Esc still discards if unchanged from this string. */
 const LEGACY_TEXT_PLACEHOLDER = "Type something";
 
 function textEditableSurfaceStyle(node: DesignNode, isEditing: boolean): React.CSSProperties {
+  const base = textBlockStyle(node);
   return {
-    ...textBlockStyle(node),
-    minWidth: "0.6ch",
+    ...base,
+    minWidth: isEditing ? 16 : "0.6ch",
     outline: "none",
-    ...(isEditing ? { caretColor: CANVAS_SEL_CARET } : {}),
+    ...(isEditing
+      ? {
+          minHeight: typeof base.minHeight === "number" ? Math.max(base.minHeight, 20) : 20,
+          caretColor: CANVAS_SEL_CARET,
+        }
+      : {}),
   };
 }
 
@@ -287,22 +295,25 @@ function selectionOutlineStyle(
   isLiveHit?: boolean,
   /** Softer outline + outward offset so type selection is less tight on glyphs */
   variant?: "default" | "text",
+  zoom: number = 1,
 ): React.CSSProperties {
   const text = variant === "text";
+  const invZoom = 1 / Math.max(zoom, 0.1);
+  const offset = text ? 3 * invZoom : -invZoom;
   if (level === "primary") {
     return text
-      ? { outline: `1px solid ${CANVAS_SEL_TEXT_PRIMARY}`, outlineOffset: 3 }
-      : { outline: `1px solid ${CANVAS_SEL_PRIMARY}`, outlineOffset: -1 };
+      ? { outline: `${invZoom}px solid ${CANVAS_SEL_TEXT_PRIMARY}`, outlineOffset: offset }
+      : { outline: `${invZoom}px solid ${CANVAS_SEL_PRIMARY}`, outlineOffset: offset };
   }
   if (level === "secondary") {
     return text
-      ? { outline: `1px solid ${CANVAS_SEL_TEXT_SECONDARY}`, outlineOffset: 3 }
-      : { outline: `1px solid ${CANVAS_SEL_SECONDARY}`, outlineOffset: -1 };
+      ? { outline: `${invZoom}px solid ${CANVAS_SEL_TEXT_SECONDARY}`, outlineOffset: offset }
+      : { outline: `${invZoom}px solid ${CANVAS_SEL_SECONDARY}`, outlineOffset: offset };
   }
   if (isLiveHit) {
     return text
-      ? { outline: `1px solid ${CANVAS_SEL_TEXT_LIVE}`, outlineOffset: 3 }
-      : { outline: `1px solid ${CANVAS_SEL_LIVE}`, outlineOffset: -1 };
+      ? { outline: `${invZoom}px solid ${CANVAS_SEL_TEXT_LIVE}`, outlineOffset: offset }
+      : { outline: `${invZoom}px solid ${CANVAS_SEL_LIVE}`, outlineOffset: offset };
   }
   return {};
 }
@@ -330,10 +341,9 @@ function formatDesignNodeLabel(node: DesignNode): string {
 
 // ── Text Content Renderer ──────────────────────────────────────────
 
-function TextContent({ node, isEditing, isSelected = false, onStartEdit, onCommitEdit, onDiscardEdit }: {
+function TextContent({ node, isEditing, onStartEdit, onCommitEdit, onDiscardEdit }: {
   node: DesignNode;
   isEditing: boolean;
-  isSelected?: boolean;
   onStartEdit: () => void;
   onCommitEdit: (newText: string) => void;
   /** When Esc or blur with no typed text — parent removes the layer/node. */
@@ -347,7 +357,6 @@ function TextContent({ node, isEditing, isSelected = false, onStartEdit, onCommi
   onCommitEditRef.current = onCommitEdit;
   onDiscardEditRef.current = onDiscardEdit;
   const content = node.content;
-  const [isHovered, setIsHovered] = React.useState(false);
   const clickCountRef = React.useRef(0);
   const clickTimeoutRef = React.useRef<NodeJS.Timeout | null>(null);
 
@@ -407,6 +416,7 @@ function TextContent({ node, isEditing, isSelected = false, onStartEdit, onCommi
       if (e.isComposing || e.keyCode === 229) return;
       if (e.key === "Enter" && !e.shiftKey) {
         e.preventDefault();
+        e.stopPropagation();
         if (shouldDiscardEmptyNewText() && onDiscardEditRef.current) {
           discardedRef.current = true;
           el.contentEditable = "false";
@@ -420,6 +430,7 @@ function TextContent({ node, isEditing, isSelected = false, onStartEdit, onCommi
       }
       if (e.key === "Escape") {
         e.preventDefault();
+        e.stopPropagation();
         if (shouldDiscardEmptyNewText() && onDiscardEditRef.current) {
           discardedRef.current = true;
           el.contentEditable = "false";
@@ -502,93 +513,30 @@ function TextContent({ node, isEditing, isSelected = false, onStartEdit, onCommi
   const hasOnlyText =
     typeof content.text === "string" && !content.kicker && !content.subtext;
 
-  const tooltipText = isSelected ? "Double-click to edit" : "Click to select";
-
+  // Double-click to edit text inline
   if (hasOnlyText) {
     return (
       <div
-        style={{ position: "relative" }}
-        onMouseEnter={() => setIsHovered(true)}
-        onMouseLeave={() => setIsHovered(false)}
+        ref={textRef}
+        data-text-edit-target="true"
+        style={textEditableSurfaceStyle(node, isEditing)}
+        onClick={handleClick}
+        onDoubleClick={(e) => {
+          e.stopPropagation();
+          // Already editing — let native double-click-to-select-word work
+          if (isEditing) return;
+          onStartEdit();
+        }}
+        suppressContentEditableWarning
       >
-        {/* Hover tooltip */}
-        {isHovered && !isEditing && (
-          <div
-            style={{
-              position: "absolute",
-              top: -20,
-              left: 0,
-              zIndex: 10001,
-              pointerEvents: "none",
-            }}
-          >
-            <span style={{
-              fontSize: 9,
-              fontFamily: "'IBM Plex Mono', monospace",
-              textTransform: "uppercase",
-              letterSpacing: "0.05em",
-              color: "#A0A0A0",
-              background: "rgba(255,255,255,0.9)",
-              padding: "1px 4px",
-              borderRadius: 2,
-              whiteSpace: "nowrap",
-            }}>
-              {tooltipText}
-            </span>
-          </div>
-        )}
-        <div
-          ref={textRef}
-          data-text-edit-target="true"
-          style={textEditableSurfaceStyle(node, isEditing)}
-          onClick={handleClick}
-          onDoubleClick={(e) => {
-            e.stopPropagation();
-            // Already editing — let native double-click-to-select-word work
-            if (isEditing) return;
-            onStartEdit();
-          }}
-          suppressContentEditableWarning
-        >
-          {content.text}
-        </div>
+        {content.text}
       </div>
     );
   }
 
   // Multi-field text content (kicker + text + subtext)
   return (
-    <div
-      style={{ position: "relative" }}
-      onMouseEnter={() => setIsHovered(true)}
-      onMouseLeave={() => setIsHovered(false)}
-    >
-      {/* Hover tooltip */}
-      {isHovered && !isEditing && (
-        <div
-          style={{
-            position: "absolute",
-            top: -20,
-            left: 0,
-            zIndex: 10001,
-            pointerEvents: "none",
-          }}
-        >
-          <span style={{
-            fontSize: 9,
-            fontFamily: "'IBM Plex Mono', monospace",
-            textTransform: "uppercase",
-            letterSpacing: "0.05em",
-            color: "#A0A0A0",
-            background: "rgba(255,255,255,0.9)",
-            padding: "1px 4px",
-            borderRadius: 2,
-            whiteSpace: "nowrap",
-          }}>
-            {tooltipText}
-          </span>
-        </div>
-      )}
+    <div style={{ position: "relative" }}>
       {content.kicker && (
         <span style={TEXT_KICKER_STYLE}>
           {content.kicker}
@@ -746,9 +694,10 @@ function BreakoutBadge() {
 
 // ── Main Render Function ───────────────────────────────────────────
 
-function RenderDesignNode({ node, breakpoint = "desktop", selectedNodeId, selectedNodeIds, editingNodeId, interactive, onSelect, onToggleSelect, onStartEdit, onCommitEdit, onDiscardTextEdit, onContextMenu, rootNodeId, hideRootSelectionChrome = false, onInsertSection, onOpenGallery, liveHits }: {
+function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, selectedNodeId, selectedNodeIds, editingNodeId, interactive, onSelect, onToggleSelect, onStartEdit, onCommitEdit, onDiscardTextEdit, onContextMenu, rootNodeId, hideRootSelectionChrome = false, onInsertSection, onOpenGallery, liveHits }: {
   node: DesignNode;
   breakpoint?: Breakpoint;
+  zoom?: number;
   selectedNodeId: string | null;
   /** All selected node IDs for multi-select outline rendering. */
   selectedNodeIds: string[];
@@ -775,6 +724,8 @@ function RenderDesignNode({ node, breakpoint = "desktop", selectedNodeId, select
   if (node.hidden?.[breakpoint]) return null;
   const cssStyle = designStyleToCSS(node.style);
   const selLevel = interactive ? getSelectionLevel(node.id, selectedNodeId, selectedNodeIds) : "none";
+  const isRootNode = rootNodeId != null && node.id === rootNodeId;
+  const suppressRootOutline = isRootNode && hideRootSelectionChrome;
   const isSelected = selLevel !== "none";
   const isLiveHit = interactive && !isSelected && liveHits?.has(node.id);
   const isEditing = node.id === editingNodeId;
@@ -798,6 +749,7 @@ function RenderDesignNode({ node, breakpoint = "desktop", selectedNodeId, select
           <RenderDesignNode
             node={child}
             breakpoint={breakpoint}
+            zoom={zoom}
             selectedNodeId={selectedNodeId}
             selectedNodeIds={selectedNodeIds}
             editingNodeId={editingNodeId}
@@ -826,14 +778,13 @@ function RenderDesignNode({ node, breakpoint = "desktop", selectedNodeId, select
       );
 
       // Check if this is the root frame — interleave insertion bars only when populated
-      const isRootFrame = rootNodeId != null && node.id === rootNodeId;
-      const suppressRootOutline = isRootFrame && hideRootSelectionChrome;
+      const isRootFrame = isRootNode;
 
       const frameStyle: React.CSSProperties = {
         ...cssStyle,
         ...(hasCover ? { position: "relative", overflow: "hidden" } : {}),
         boxSizing: "border-box",
-        ...(suppressRootOutline ? {} : selectionOutlineStyle(selLevel, isLiveHit)),
+        ...(suppressRootOutline ? {} : selectionOutlineStyle(selLevel, isLiveHit, "default", zoom)),
       };
 
       // Breakout badge needs a positioning context
@@ -865,6 +816,7 @@ function RenderDesignNode({ node, breakpoint = "desktop", selectedNodeId, select
                   <RenderDesignNode
                     node={child}
                     breakpoint={breakpoint}
+                    zoom={zoom}
                     selectedNodeId={selectedNodeId}
                     selectedNodeIds={selectedNodeIds}
                     editingNodeId={editingNodeId}
@@ -918,7 +870,7 @@ function RenderDesignNode({ node, breakpoint = "desktop", selectedNodeId, select
       const textStyle: React.CSSProperties = {
         ...cssStyle,
         boxSizing: "border-box",
-        ...(isEditing ? {} : selectionOutlineStyle(selLevel, isLiveHit, "text")),
+        ...(isEditing || suppressRootOutline ? {} : selectionOutlineStyle(selLevel, isLiveHit, "text", zoom)),
       };
 
       if (showBreakoutBadge && textStyle.position !== "absolute") {
@@ -945,7 +897,6 @@ function RenderDesignNode({ node, breakpoint = "desktop", selectedNodeId, select
           <TextContent
             node={node}
             isEditing={isEditing}
-            isSelected={isSelected}
             onStartEdit={() => onStartEdit(node.id)}
             onCommitEdit={(newText) => onCommitEdit(node.id, newText)}
             onDiscardEdit={
@@ -965,7 +916,7 @@ function RenderDesignNode({ node, breakpoint = "desktop", selectedNodeId, select
         display: "block",
         boxSizing: "border-box",
         overflow: cssStyle.overflow ?? "hidden",
-        ...selectionOutlineStyle(selLevel, isLiveHit),
+        ...selectionOutlineStyle(selLevel, isLiveHit, "default", zoom),
       };
 
       if (showBreakoutBadge && wrapperStyle.position !== "absolute") {
@@ -1010,7 +961,7 @@ function RenderDesignNode({ node, breakpoint = "desktop", selectedNodeId, select
         ...cssStyle,
         cursor: interactive ? "default" : "pointer",
         boxSizing: "border-box",
-        ...(isEditing ? {} : selectionOutlineStyle(selLevel, isLiveHit)),
+        ...(isEditing ? {} : selectionOutlineStyle(selLevel, isLiveHit, "default", zoom)),
       };
 
       if (showBreakoutBadge && btnStyle.position !== "absolute") {
@@ -1055,7 +1006,7 @@ function RenderDesignNode({ node, breakpoint = "desktop", selectedNodeId, select
       const wrapperStyle: React.CSSProperties = {
         ...withoutBorder(cssStyle),
         boxSizing: "border-box",
-        ...selectionOutlineStyle(selLevel, isLiveHit),
+        ...selectionOutlineStyle(selLevel, isLiveHit, "default", zoom),
       };
 
       if (showBreakoutBadge && wrapperStyle.position !== "absolute") {
@@ -1089,7 +1040,7 @@ function RenderDesignNode({ node, breakpoint = "desktop", selectedNodeId, select
       const strokeWidth = iconStrokeWidthOf(node);
       const wrapperStyle: React.CSSProperties = {
         ...iconWrapperStyle(cssStyle, node),
-        ...selectionOutlineStyle(selLevel, isLiveHit),
+        ...selectionOutlineStyle(selLevel, isLiveHit, "default", zoom),
       };
       if (showBreakoutBadge && wrapperStyle.position !== "absolute") {
         wrapperStyle.position = "relative";
@@ -1139,7 +1090,7 @@ function RenderDesignNode({ node, breakpoint = "desktop", selectedNodeId, select
         const checked = Boolean(node.content?.checked);
         const wrapperStyle: React.CSSProperties = {
           ...toggleTrackStyle(cssStyle, node),
-          ...selectionOutlineStyle(selLevel, isLiveHit),
+          ...selectionOutlineStyle(selLevel, isLiveHit, "default", zoom),
         };
         if (showBreakoutBadge && wrapperStyle.position !== "absolute") {
           wrapperStyle.position = "relative";
@@ -1169,7 +1120,7 @@ function RenderDesignNode({ node, breakpoint = "desktop", selectedNodeId, select
       const { text: displayText, isPlaceholder } = inputDisplayText(node);
       const wrapperStyle: React.CSSProperties = {
         ...inputShellStyle(cssStyle, node),
-        ...selectionOutlineStyle(selLevel, isLiveHit),
+        ...selectionOutlineStyle(selLevel, isLiveHit, "default", zoom),
       };
       if (showBreakoutBadge && wrapperStyle.position !== "absolute") {
         wrapperStyle.position = "relative";
@@ -1243,7 +1194,7 @@ function RenderDesignNode({ node, breakpoint = "desktop", selectedNodeId, select
       }
       const wrapperStyle: React.CSSProperties = {
         ...svgWrapperStyle(cssStyle),
-        ...selectionOutlineStyle(selLevel, isLiveHit),
+        ...selectionOutlineStyle(selLevel, isLiveHit, "default", zoom),
       };
       if (showBreakoutBadge && wrapperStyle.position !== "absolute") {
         wrapperStyle.position = "relative";
@@ -1493,9 +1444,11 @@ export function ComposeDocumentViewV6({
   masterEditDirty = false,
   onOpenGallery,
   hideRootSelectionChrome = false,
+  onDrawComplete,
 }: ComposeDocumentViewV6Props) {
   const [editingNodeId, setEditingNodeId] = React.useState<string | null>(null);
   const historyPushedRef = React.useRef(false);
+  const pendingAutoEditNodeIdRef = React.useRef<string | null>(null);
   const containerRef = React.useRef<HTMLDivElement>(null);
 
   const componentsEpoch = computeComponentsResolveEpoch(components);
@@ -1673,8 +1626,9 @@ export function ComposeDocumentViewV6({
       if (target === hoverElRef.current) return;
       // Swap outline
       clearHoverOutline();
-      target.style.outline = "1px solid rgba(59, 130, 246, 0.35)";
-      target.style.outlineOffset = "-1px";
+      const hoverInvZoom = 1 / Math.max(zoom, 0.1);
+      target.style.outline = `${hoverInvZoom}px solid rgba(75, 87, 219, 0.45)`;
+      target.style.outlineOffset = `${-hoverInvZoom}px`;
       // ── Cursor: pointer for unselected hovered nodes ──────────────
       target.style.cursor = "pointer";
       hoverElRef.current = target;
@@ -1782,6 +1736,8 @@ export function ComposeDocumentViewV6({
 
           // Position the guide elements
           const { lines, pills } = measureGuidesRef.current;
+          const guideInvZoom = 1 / Math.max(zoom, 0.1);
+          const pillInvScale = 1 / Math.max(zoom, 0.25);
 
           for (const [dir, info] of Object.entries(closestPerDir)) {
             if (guideIndex >= 4) break;
@@ -1797,11 +1753,11 @@ export function ComposeDocumentViewV6({
               line.style.cssText = `
                 position: absolute; background: rgba(75, 87, 219, 0.75);
                 pointer-events: none; z-index: 10000; display: block;
-                left: ${x}px; top: ${y1}px; width: 1px; height: ${y2 - y1}px;
+                left: ${x}px; top: ${y1}px; width: ${guideInvZoom}px; height: ${y2 - y1}px;
               `;
               pill.style.cssText = `
                 position: absolute; z-index: 10001; pointer-events: none; display: block;
-                transform: translate(-50%, -50%);
+                transform: translate(-50%, -50%) scale(${pillInvScale});
                 left: ${x}px; top: ${(y1 + y2) / 2}px;
               `;
             } else {
@@ -1812,11 +1768,11 @@ export function ComposeDocumentViewV6({
               line.style.cssText = `
                 position: absolute; background: rgba(75, 87, 219, 0.75);
                 pointer-events: none; z-index: 10000; display: block;
-                left: ${x1}px; top: ${y}px; width: ${x2 - x1}px; height: 1px;
+                left: ${x1}px; top: ${y}px; width: ${x2 - x1}px; height: ${guideInvZoom}px;
               `;
               pill.style.cssText = `
                 position: absolute; z-index: 10001; pointer-events: none; display: block;
-                transform: translate(-50%, -50%);
+                transform: translate(-50%, -50%) scale(${pillInvScale});
                 left: ${(x1 + x2) / 2}px; top: ${y}px;
               `;
             }
@@ -1915,6 +1871,7 @@ export function ComposeDocumentViewV6({
   }, [onSelectNode]);
 
   const rubberBandEnabled = canvasTool === "select";
+  const suppressNextClickRef = React.useRef(false);
 
   const handleFrameCommit = React.useCallback(
     (payload: FrameDrawCommitPayload) => {
@@ -1950,13 +1907,22 @@ export function ComposeDocumentViewV6({
           height: Math.max(24, Math.round(payload.height)),
           display: "flex",
           flexDirection: "column",
-          padding: { top: 12, right: 12, bottom: 12, left: 12 },
+          background: "#FFFFFF",
+          borderWidth: 1,
+          borderColor: "rgba(0, 0, 0, 0.1)",
+          padding: { top: 0, right: 0, bottom: 0, left: 0 },
         },
         children: [],
       };
+      suppressNextClickRef.current = true;
+      requestAnimationFrame(() => {
+        suppressNextClickRef.current = false;
+      });
       onInsertSection(index, section, target.parentId);
+      onSelectNode?.(id);
+      onDrawComplete?.();
     },
-    [onInsertSection, tree, resolvedTree, zoom]
+    [onInsertSection, onSelectNode, onDrawComplete, tree, resolvedTree, zoom]
   );
 
   const handleTextCommit = React.useCallback(
@@ -1981,11 +1947,9 @@ export function ComposeDocumentViewV6({
       const oy = (pr.top - cr.top) / zoom;
 
       const id = `text-${Date.now()}-${++_insertCounter}`;
-      const w = Math.max(24, Math.round(payload.width));
-      const h =
-        payload.mode === "click"
-          ? ("hug" as const)
-          : Math.max(20, Math.round(payload.height));
+      const isClick = payload.mode === "click";
+      const w = isClick ? ("hug" as const) : Math.max(24, Math.round(payload.width));
+      const h = isClick ? ("hug" as const) : Math.max(20, Math.round(payload.height));
 
       const section: DesignNode = {
         id,
@@ -1996,16 +1960,23 @@ export function ComposeDocumentViewV6({
           x: Math.round(payload.x - ox),
           y: Math.round(payload.y - oy),
           width: w,
-          ...(payload.mode === "drag" ? { height: h } : { height: "hug" }),
+          height: h,
           fontSize: 16,
           lineHeight: 1.4,
           foreground: "#1A1A1A",
         },
         content: { text: "" },
       };
+      suppressNextClickRef.current = true;
+      requestAnimationFrame(() => {
+        suppressNextClickRef.current = false;
+      });
+      pendingAutoEditNodeIdRef.current = id;
       onInsertSection(index, section, target.parentId);
+      onSelectNode?.(id);
+      onDrawComplete?.();
     },
-    [onInsertSection, tree, resolvedTree, zoom]
+    [onInsertSection, onSelectNode, onDrawComplete, tree, resolvedTree, zoom]
   );
 
   const frameDraw = useFrameDraw({
@@ -2222,12 +2193,24 @@ export function ComposeDocumentViewV6({
     return node?.style.position === "absolute";
   }, [selectedNodeId, interactive, resolvedTree]);
 
-  // Clear editing state when selection changes
+  // Clear editing state when selection changes, or promote newly inserted text straight into edit mode.
   React.useEffect(() => {
+    const pendingId = pendingAutoEditNodeIdRef.current;
+    if (
+      pendingId &&
+      interactive &&
+      selectedNodeId === pendingId &&
+      findDesignNodeById(resolvedTree, pendingId)
+    ) {
+      pendingAutoEditNodeIdRef.current = null;
+      historyPushedRef.current = false;
+      setEditingNodeId(pendingId);
+      return;
+    }
     if (selectedNodeId !== editingNodeId) {
       setEditingNodeId(null);
     }
-  }, [selectedNodeId, editingNodeId]);
+  }, [resolvedTree, selectedNodeId, editingNodeId, interactive]);
 
   // Apply move cursor to selected absolute node (not while typing)
   React.useEffect(() => {
@@ -2250,32 +2233,35 @@ export function ComposeDocumentViewV6({
       `[data-node-id="${selectedNodeId}"]`
     );
     if (!el) return;
+    const dragInvZoom = 1 / Math.max(zoom, 0.1);
     // Drop selection outline to 60% opacity during drag
-    el.style.outline = `1px solid ${CANVAS_SEL_DRAG_DIM}`;
-    el.style.outlineOffset = "-1px";
+    el.style.outline = `${dragInvZoom}px solid ${CANVAS_SEL_DRAG_DIM}`;
+    el.style.outlineOffset = `${-dragInvZoom}px`;
     return () => {
       // Restore full selection outline on drag end
-      el.style.outline = `1px solid ${CANVAS_SEL_PRIMARY}`;
-      el.style.outlineOffset = "-1px";
+      el.style.outline = `${dragInvZoom}px solid ${CANVAS_SEL_PRIMARY}`;
+      el.style.outlineOffset = `${-dragInvZoom}px`;
     };
-  }, [isDragging, selectedNodeId, editingNodeId, hideRootSelectionChrome, resolvedTree.id]);
+  }, [isDragging, selectedNodeId, editingNodeId, hideRootSelectionChrome, resolvedTree.id, zoom]);
 
   const handleSelect = React.useCallback(
     (nodeId: string) => {
+      if (suppressNextClickRef.current || canvasTool === "frame" || canvasTool === "text") return;
       exitAnyActiveTextEditingV6();
       setEditingNodeId(null);
       onSelectNode?.(nodeId);
     },
-    [onSelectNode]
+    [onSelectNode, canvasTool]
   );
 
   const handleToggleSelect = React.useCallback(
     (nodeId: string) => {
+      if (suppressNextClickRef.current || canvasTool === "frame" || canvasTool === "text") return;
       exitAnyActiveTextEditingV6();
       setEditingNodeId(null);
       onToggleNodeSelection?.(nodeId);
     },
-    [onToggleNodeSelection]
+    [onToggleNodeSelection, canvasTool]
   );
 
   const handleStartEdit = React.useCallback(
@@ -2285,25 +2271,34 @@ export function ComposeDocumentViewV6({
       if (selectedNodeId !== nodeId) {
         onSelectNode?.(nodeId);
       }
-      // Push history before first edit
-      if (!historyPushedRef.current) {
+      // Defer history push for brand-new empty text so Esc/empty blur leaves undo clean.
+      const targetNode = findDesignNodeById(resolvedTree, nodeId);
+      const isEmptyNewText =
+        targetNode?.type === "text" && (targetNode.content?.text ?? "").trim() === "";
+      if (!historyPushedRef.current && !isEmptyNewText) {
         onPushHistory?.("Edit text");
         historyPushedRef.current = true;
       }
       setEditingNodeId(nodeId);
     },
-    [interactive, onPushHistory, selectedNodeId, onSelectNode]
+    [interactive, onPushHistory, selectedNodeId, onSelectNode, resolvedTree]
   );
 
   const handleCommitEdit = React.useCallback(
     (nodeId: string, newText: string) => {
       setEditingNodeId(null);
-      historyPushedRef.current = false;
       const editedNode = findDesignNodeById(resolvedTree, nodeId);
+      const prevText = editedNode?.type === "button"
+        ? (editedNode.content?.label ?? editedNode.content?.text ?? "")
+        : (editedNode?.content?.text ?? "");
+      if (!historyPushedRef.current && newText !== prevText) {
+        onPushHistory?.("Edit text");
+      }
+      historyPushedRef.current = false;
       const field = editedNode?.type === "button" ? "label" : "text";
       onUpdateContent?.(nodeId, field, newText);
     },
-    [onUpdateContent, resolvedTree]
+    [onUpdateContent, onPushHistory, resolvedTree]
   );
 
   const handleDiscardTextEditInner = React.useCallback(
@@ -2444,6 +2439,11 @@ export function ComposeDocumentViewV6({
           clearHover();
           resetCycle();
         } : undefined}
+        onClickCapture={interactive ? (e) => {
+          if (suppressNextClickRef.current) {
+            e.stopPropagation();
+          }
+        } : undefined}
         onClick={interactive ? (e) => {
           const isCmd = e.metaKey || e.ctrlKey;
           const isShift = e.shiftKey;
@@ -2494,6 +2494,7 @@ export function ComposeDocumentViewV6({
         <RenderDesignNode
           node={resolvedTree}
           breakpoint={breakpoint}
+          zoom={zoom}
           selectedNodeId={selectedNodeId}
           selectedNodeIds={selectedNodeIds}
           editingNodeId={editingNodeId}
@@ -2527,7 +2528,7 @@ export function ComposeDocumentViewV6({
               top: rubberBand.marqueeRect.y,
               width: rubberBand.marqueeRect.width,
               height: rubberBand.marqueeRect.height,
-              border: `1px solid ${CANVAS_SEL_MARQUEE_BORDER}`,
+              border: `${1 / Math.max(zoom, 0.1)}px solid ${CANVAS_SEL_MARQUEE_BORDER}`,
               background: CANVAS_SEL_MARQUEE_FILL,
               pointerEvents: "none",
               zIndex: 9999,
@@ -2543,7 +2544,7 @@ export function ComposeDocumentViewV6({
               top: frameDraw.drawRect.y,
               width: frameDraw.drawRect.width,
               height: frameDraw.drawRect.height,
-              border: `${1 / Math.max(zoom, 0.25)}px solid ${CANVAS_SEL_PRIMARY}`,
+              border: `${1 / Math.max(zoom, 0.1)}px solid ${CANVAS_SEL_PRIMARY}`,
               background: CANVAS_SEL_FILL_SOFT,
               pointerEvents: "none",
               zIndex: 9998,
@@ -2566,8 +2567,8 @@ export function ComposeDocumentViewV6({
               top: textPlace.drawRect.y,
               width: textPlace.drawRect.width,
               height: textPlace.drawRect.height,
-              border: `${1 / Math.max(zoom, 0.25)}px solid ${CANVAS_SEL_PRIMARY}`,
-              background: "rgba(191, 219, 254, 0.12)",
+              border: `${1 / Math.max(zoom, 0.1)}px solid ${CANVAS_SEL_PRIMARY}`,
+              background: CANVAS_SEL_FILL_SOFT,
               pointerEvents: "none",
               zIndex: 9998,
             }}
@@ -2632,7 +2633,7 @@ export function ComposeDocumentViewV6({
           position: "absolute",
           top: parentBounds.top, left: parentBounds.left,
           width: parentBounds.width, height: parentBounds.height,
-          border: "1px dashed #E5E5E0",
+          border: `${1 / Math.max(zoom, 0.1)}px dashed #E5E5E0`,
           pointerEvents: "none", zIndex: 9998,
         }} />
       )}
@@ -2669,7 +2670,7 @@ export function ComposeDocumentViewV6({
             fontFamily: "'IBM Plex Mono', monospace",
             color: CANVAS_SEL_LABEL,
             background: "rgba(255,255,255,0.94)",
-            border: "1px solid rgba(59, 130, 250, 0.35)",
+            border: "1px solid rgba(75, 87, 219, 0.35)",
             padding: "2px 6px",
             borderRadius: 4,
             whiteSpace: "nowrap",

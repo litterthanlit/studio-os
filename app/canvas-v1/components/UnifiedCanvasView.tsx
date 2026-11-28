@@ -513,7 +513,7 @@ export function UnifiedCanvasView({
     onDragMove: (itemId, newPos) => {
       dispatch({ type: "MOVE_ITEM", itemId, x: newPos.x, y: newPos.y });
 
-      // Detect artboard overlap for frame/text items
+      // Detect artboard or frame overlap for frame/text items
       const currentItems = itemsRef.current;
       const draggedItem = currentItems.find((i) => i.id === itemId);
       if (draggedItem && (draggedItem.kind === "frame" || draggedItem.kind === "text")) {
@@ -521,16 +521,22 @@ export function UnifiedCanvasView({
         const dragCenterX = newPos.x + draggedItem.width / 2;
         const dragCenterY = newPos.y + draggedItem.height / 2;
 
-        const targetArtboard = currentItems.find(
+        // Prefer highest-zIndex containing artboard or frame (never the dragged item itself)
+        const candidates = currentItems.filter(
           (i) =>
-            i.kind === "artboard" &&
+            i.id !== draggedItem.id &&
+            (i.kind === "artboard" || i.kind === "frame") &&
             dragCenterX >= i.x &&
             dragCenterX <= i.x + i.width &&
             dragCenterY >= i.y &&
             dragCenterY <= i.y + i.height
         );
+        const targetContainer = candidates.reduce<(typeof candidates)[number] | undefined>(
+          (best, cand) => (!best || cand.zIndex >= best.zIndex ? cand : best),
+          undefined
+        );
 
-        setDropTargetArtboardId(targetArtboard?.id ?? null);
+        setDropTargetArtboardId(targetContainer?.id ?? null);
       } else {
         setDropTargetArtboardId(null);
       }
@@ -544,14 +550,16 @@ export function UnifiedCanvasView({
 
       if (dropTarget) {
         const draggedItem = itemsRef.current.find((i) => i.id === itemId);
-        const artboard = itemsRef.current.find((i) => i.id === dropTarget);
+        const targetContainer = itemsRef.current.find((i) => i.id === dropTarget);
 
         if (
           draggedItem &&
           (draggedItem.kind === "frame" || draggedItem.kind === "text") &&
-          artboard
+          targetContainer &&
+          targetContainer.id !== draggedItem.id &&
+          (targetContainer.kind === "artboard" || targetContainer.kind === "frame")
         ) {
-          const tree = getNodeTree(artboard);
+          const tree = getNodeTree(targetContainer);
           if (tree) {
             dispatch({
               type: "REPARENT_TO_ARTBOARD",
@@ -559,6 +567,7 @@ export function UnifiedCanvasView({
               artboardId: dropTarget,
               parentNodeId: tree.id,
               index: -1, // append
+              skipHistory: true,
             });
             setDropTargetArtboardId(null);
             setDraggingId(null);
@@ -783,11 +792,17 @@ export function UnifiedCanvasView({
         width: Math.max(24, Math.round(worldWidth)),
         height: Math.max(20, Math.round(worldHeight)),
         mode: payload.mode,
+        foreground: effectiveTheme === "dark" ? "#F0F0F2" : "#161618",
       });
       setActiveTool("select");
     },
-    [viewport, dispatch, suppressNextCanvasClick],
+    [viewport, dispatch, suppressNextCanvasClick, effectiveTheme],
   );
+
+  const handleNestedDrawComplete = React.useCallback(() => {
+    suppressNextCanvasClick();
+    setActiveTool("select");
+  }, [suppressNextCanvasClick]);
 
   const canvasFrameDraw = useFrameDraw({
     containerRef,
@@ -825,16 +840,17 @@ export function UnifiedCanvasView({
   // ── Zoom-to-fit: center all artboards in viewport ──────────────────
 
   const zoomToFit = React.useCallback(() => {
-    const artboards = items.filter((i) => i.kind === "artboard" || i.kind === "frame" || i.kind === "text");
-    if (artboards.length === 0) return;
+    const primary = items.filter((i) => i.kind === "artboard" || i.kind === "frame" || i.kind === "text");
+    const targets = primary.length > 0 ? primary : items;
+    if (targets.length === 0) return;
 
     const PADDING = 136;
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-    for (const ab of artboards) {
-      minX = Math.min(minX, ab.x);
-      minY = Math.min(minY, ab.y);
-      maxX = Math.max(maxX, ab.x + ab.width);
-      maxY = Math.max(maxY, ab.y + ab.height);
+    for (const item of targets) {
+      minX = Math.min(minX, item.x);
+      minY = Math.min(minY, item.y);
+      maxX = Math.max(maxX, item.x + item.width);
+      maxY = Math.max(maxY, item.y + item.height);
     }
 
     const container = containerRef.current;
@@ -844,7 +860,7 @@ export function UnifiedCanvasView({
       container,
       { x: minX, y: minY, width: maxX - minX, height: maxY - minY },
       PADDING,
-      3,
+      1.0,
     );
 
     triggerDiscreteZoom();
@@ -1335,7 +1351,11 @@ export function UnifiedCanvasView({
         data-canvas-surface="true"
       >
       {/* Quiet empty canvas onboarding cue */}
-      {items.length === 0 && (
+      {items.length === 0 &&
+        activeTool !== "frame" &&
+        activeTool !== "text" &&
+        !canvasFrameDraw.drawRect &&
+        !canvasTextPlace.drawRect && (
         <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-6">
           <div className="pointer-events-auto flex max-w-[360px] flex-col items-center text-center">
             <p className="text-[13px] font-medium text-[var(--text-primary)]">
@@ -1436,6 +1456,7 @@ export function UnifiedCanvasView({
                   onFocusPromptWithPrefill={focusPromptWithPrefill}
                   onPointerDown={handleItemPointerDown}
                   onRetry={handleRetryGeneration}
+                  onDrawComplete={handleNestedDrawComplete}
                 />
               );
             case "note":
@@ -1471,8 +1492,10 @@ export function UnifiedCanvasView({
                   key={item.id}
                   item={item as FrameItem}
                   zoom={viewport.zoom}
+                  activeTool={activeTool}
                   isDragging={draggingId === item.id}
                   onPointerDown={handleItemPointerDown}
+                  onDrawComplete={handleNestedDrawComplete}
                 />
               );
             case "text":
@@ -1505,7 +1528,7 @@ export function UnifiedCanvasView({
             />
           ))}
 
-        {/* Drop target artboard highlight — shown while dragging a frame/text over an artboard */}
+        {/* Drop target artboard/frame highlight — shown while dragging a frame/text over a container */}
         {dropTargetArtboardId && (() => {
           const target = state.items.find((i) => i.id === dropTargetArtboardId);
           if (!target) return null;
@@ -1517,8 +1540,8 @@ export function UnifiedCanvasView({
                 top: target.y,
                 width: target.width,
                 height: target.height,
-                border: `1px solid ${CANVAS_SEL_PRIMARY}`,
-                backgroundColor: "rgba(191, 219, 254, 0.22)",
+                border: `${1 / Math.max(viewport.zoom, 0.25)}px solid ${CANVAS_SEL_PRIMARY}`,
+                backgroundColor: CANVAS_SEL_FILL_SOFT,
                 pointerEvents: "none",
                 borderRadius: 4,
                 zIndex: 999999,

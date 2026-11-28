@@ -76,17 +76,17 @@ function SourcesTab({
         {refs.length === 0 ? (
           <div className="flex flex-col items-center justify-center rounded-[4px] border border-dashed border-[var(--border-subtle)] px-3 py-6 text-center">
             <Upload size={15} strokeWidth={1.5} className="mb-2 text-[var(--text-muted)]" />
-            <p className="text-[11px] font-medium text-[var(--text-secondary)]">
+            <p className="text-[12px] font-medium text-[var(--text-secondary)]">
               No references yet
             </p>
-            <p className="mt-0.5 text-[10px] leading-snug text-[var(--text-muted)]">
+            <p className="mt-0.5 text-[11px] leading-snug text-[var(--text-muted)]">
               Drop or paste images on the canvas to anchor taste.
             </p>
             <button
               type="button"
               onClick={onAddClick}
               disabled={!canUpload || isUploading}
-              className="mt-3 flex h-[26px] cursor-pointer items-center gap-1.5 rounded-[4px] border border-[var(--border-subtle)] bg-[var(--inspector-control-bg)] px-2.5 text-[11px] font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50 disabled:cursor-not-allowed disabled:opacity-45"
+              className="mt-3 flex h-7 cursor-pointer items-center gap-1.5 rounded-[4px] border border-[var(--border-subtle)] bg-[var(--inspector-control-bg)] px-2.5 text-[12px] font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50 disabled:cursor-not-allowed disabled:opacity-45"
             >
               <IconPlus size={12} strokeWidth={1.1} />
               <span>{isUploading ? "Adding…" : "Add images"}</span>
@@ -131,12 +131,12 @@ function SourcesTab({
 
                   {/* Metadata */}
                   <div className="min-w-0 flex-1">
-                    <div className="truncate text-[11px] font-medium leading-tight text-[var(--text-primary)]">
+                    <div className="truncate text-[12px] font-medium leading-tight text-[var(--text-primary)]">
                       {refItem.title || "Untitled"}
                     </div>
                     <div
                       className={cn(
-                        "mt-0.5 truncate font-mono text-[9.5px] tabular-nums",
+                        "mt-0.5 truncate font-mono text-[10.5px] tabular-nums",
                         isPrimary ? "text-[var(--accent-text)]" : "text-[var(--text-muted)]"
                       )}
                     >
@@ -266,7 +266,7 @@ export function EditorLeftPanel({
 
   return (
     <aside
-      className="editor-left-panel absolute top-[58px] left-3 bottom-3 z-20 flex w-[220px] flex-col overflow-hidden rounded-[6px] border border-[var(--border-subtle)] bg-[var(--sidebar-bg)]"
+      className="editor-left-panel absolute top-[62px] left-3 bottom-3 z-20 flex w-[240px] flex-col overflow-hidden rounded-[6px] border border-[var(--border-subtle)] bg-[var(--sidebar-bg)]"
       style={{ boxShadow: "var(--island-shadow)" }}
     >
       <input
@@ -279,7 +279,7 @@ export function EditorLeftPanel({
       />
 
       {/* Single crisp header row: pill tabs (Layers | Sources) + Add (when on Sources) */}
-      <div className="flex h-9 shrink-0 items-center justify-between gap-1 border-b border-[var(--border-subtle)] px-2">
+      <div className="flex h-10 shrink-0 items-center justify-between gap-1 border-b border-[var(--border-subtle)] px-2">
         <div
           className="flex min-w-0 items-center gap-1"
           role="tablist"
@@ -300,7 +300,7 @@ export function EditorLeftPanel({
                 aria-selected={isActive}
                 onClick={() => onTabChange(tab.id)}
                 className={cn(
-                  "flex h-6 cursor-pointer items-center gap-1 rounded-[4px] px-2 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/40",
+                  "flex h-7 cursor-pointer items-center gap-1 rounded-[4px] px-2.5 text-[12px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/40",
                   isActive
                     ? "bg-[var(--inspector-control-bg)] text-[var(--text-primary)]"
                     : "bg-transparent text-[var(--text-muted)] hover:text-[var(--text-secondary)]"
@@ -308,7 +308,7 @@ export function EditorLeftPanel({
               >
                 <span>{tab.label}</span>
                 {tab.count !== null && (
-                  <span className="font-mono text-[9.5px] tabular-nums opacity-80">
+                  <span className="font-mono text-[10.5px] tabular-nums opacity-80">
                     {tab.count}
                   </span>
                 )}
@@ -323,9 +323,9 @@ export function EditorLeftPanel({
             onClick={triggerUpload}
             disabled={!imageUploader || isUploading}
             title="Add reference images"
-            className="flex h-6 shrink-0 cursor-pointer items-center gap-0.5 rounded-[4px] px-1.5 text-[10.5px] font-medium text-[var(--accent-text)] transition-colors hover:bg-[var(--inspector-control-bg)] disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50"
+            className="flex h-7 shrink-0 cursor-pointer items-center gap-0.5 rounded-[4px] px-2 text-[11px] font-medium text-[var(--accent-text)] transition-colors hover:bg-[var(--inspector-control-bg)] disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50"
           >
-            <IconPlus size={11} strokeWidth={1.1} />
+            <IconPlus size={12} strokeWidth={1.1} />
             <span>{isUploading ? "Adding…" : "Add"}</span>
           </button>
         )}
@@ -334,7 +334,7 @@ export function EditorLeftPanel({
       {uploadError && (
         <div
           role="alert"
-          className="shrink-0 border-b border-[var(--border-subtle)] px-2 py-1.5 text-[10.5px] leading-snug text-[var(--text-secondary)]"
+          className="shrink-0 border-b border-[var(--border-subtle)] px-2 py-1.5 text-[11px] leading-snug text-[var(--text-secondary)]"
         >
           {uploadError}
         </div>

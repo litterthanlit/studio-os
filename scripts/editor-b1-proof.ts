@@ -1272,7 +1272,7 @@ async function main() {
   {
     assert.equal(STARTER_CANVAS_LAYOUT_VERSION, 10, "STARTER_CANVAS_LAYOUT_VERSION bumped to 10");
     const { canvasState } = createStarterCanvasProject();
-    assert.deepEqual(canvasState.viewport, { pan: { x: 256, y: 72 }, zoom: 0.44 }, "starter viewport clears 220px left Layers island");
+    assert.deepEqual(canvasState.viewport, { pan: { x: 250, y: 189 }, zoom: 0.33 }, "starter viewport fits moodboard, system column and the whole desktop artboard between the Layers panel and inspector at 1440x900");
 
     const heroFrame = canvasState.items.find((i): i is FrameItem => i.id === "starter-frame-hero")!;
     assert.equal(heroFrame.style.background, "#FFFFFF", "01 / Cover has crisp solid #FFFFFF paper background for dark-mode legibility");
@@ -1286,12 +1286,13 @@ async function main() {
     const layoutFrame = canvasState.items.find((i): i is FrameItem => i.id === "starter-frame-layout-tokens")!;
     const synthesisFrame = canvasState.items.find((i): i is FrameItem => i.id === "starter-frame-synthesis")!;
     const desktopProof = canvasState.items.find((i): i is ArtboardItem => i.id === "starter-desktop-proof")!;
-    assert.ok(typeFrame.y - (heroFrame.y + heroFrame.height) >= 24, "03 / Type System has >= 24px vertical gap below 01 / Cover");
-    assert.ok(layoutFrame.y - (heroFrame.y + heroFrame.height) >= 24, "04 / Layout Tokens has >= 24px vertical gap below 01 / Cover");
-    assert.ok(synthesisFrame.y - (typeFrame.y + typeFrame.height) >= 24, "06 / System Map has >= 24px vertical gap below 03 / Type System");
-    assert.ok(desktopProof.y - (layoutFrame.y + layoutFrame.height) >= 24, "Desktop Proof has >= 24px vertical gap below 04 / Layout Tokens");
+    assert.ok(typeFrame.y - (heroFrame.y + heroFrame.height) >= 24, "02 / Type System has >= 24px vertical gap below 01 / Cover");
+    assert.ok(layoutFrame.y - (heroFrame.y + heroFrame.height) >= 24, "03 / Layout Tokens has >= 24px vertical gap below 01 / Cover");
+    assert.ok(synthesisFrame.y - (typeFrame.y + typeFrame.height) >= 24, "04 / System Map has >= 24px vertical gap below 02 / Type System");
+    assert.ok(desktopProof.x >= layoutFrame.x + layoutFrame.width + 80, "Desktop Proof sits right of the system column (03 / Layout Tokens) with >= 80px gutter");
+    assert.equal(desktopProof.y, heroFrame.y, "Desktop Proof top lines up with 01 / Cover top");
 
-    assert.equal(typeFrame.height, 212, "03 / Type System frame height is 212px (unclipped)");
+    assert.equal(typeFrame.height, 212, "02 / Type System frame height is 212px (unclipped)");
     const typeRoot: DesignNode = { id: "tf", type: "frame", name: "TF", style: typeFrame.style, children: typeFrame.children };
     const sansSpecimen = findDesignNodeById(typeRoot, "starter-type-sans")!;
     assert.equal(sansSpecimen.style.fontSize, 18, "starter-type-sans fontSize is 18px so Neutral Sans fits without wrapping/clipping");
@@ -1311,7 +1312,7 @@ async function main() {
     const v6Src = readFileSync(join(repoRoot, "app/canvas-v1/components/ComposeDocumentViewV6.tsx"), "utf8");
     assert.ok(!v6Src.includes("selectionColorStyles"), "per-node inline <style> selection injection removed from ComposeDocumentViewV6");
     assert.ok(!v6Src.includes("#FF69B4") && !v6Src.includes("255, 105, 180"), "hot-pink distance guides replaced with #4B57DB accent");
-    checks.push("4c. Starter Canvas v10 (01 / Cover #FFFFFF paper card & >= 24px vertical clearances, unclipped 03 / Type System, 390px Mobile Proof, viewport framing) and globals.css verified");
+    checks.push("4c. Starter Canvas v10 (01 / Cover #FFFFFF paper card & >= 24px vertical clearances, unclipped 02 / Type System, 390px Mobile Proof, viewport framing) and globals.css verified");
   }
 
   // ═══════════════════════════════════════════════════════════════════════════

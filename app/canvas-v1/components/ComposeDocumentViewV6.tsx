@@ -1680,7 +1680,11 @@ export function ComposeDocumentViewV6({
       hoverElRef.current = target;
 
       // ── Hover label: position and show (same formatter as selection label) ──
-      if (hoverLabelRef.current && containerRef.current) {
+      // Root only, as in Figma: a nested node's label would sit 16px up, on the
+      // previous sibling's content. The layers panel and inspector name nested nodes.
+      if (hoverLabelRef.current && nodeId !== resolvedTree.id) {
+        hoverLabelRef.current.style.opacity = "0";
+      } else if (hoverLabelRef.current && containerRef.current) {
         const containerRect = containerRef.current.getBoundingClientRect();
         const nodeRect = target.getBoundingClientRect();
         const hoveredDesign = nodeId ? findDesignNodeById(resolvedTree, nodeId) : null;
@@ -2132,6 +2136,9 @@ export function ComposeDocumentViewV6({
   const selectedNodeInfo = React.useMemo(() => {
     if (!selectedNodeId || editingNodeId) return null;
     if (hideRootSelectionChrome && selectedNodeId === resolvedTree.id) return null;
+    // Root only, as in Figma: a nested node's label would paint over the sibling
+    // above it. The inspector header and layers panel name nested selections.
+    if (selectedNodeId !== resolvedTree.id) return null;
     const node = findDesignNodeById(resolvedTree, selectedNodeId);
     if (!node) return null;
     return {

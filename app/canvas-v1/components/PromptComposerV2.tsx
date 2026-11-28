@@ -1034,6 +1034,13 @@ export function PromptComposerV2({
   const previewRefs = referenceItems.slice(0, 4);
   const hasTasteOrRefs = Boolean(tasteProfile) || referenceItems.length > 0;
   const showQuickChips = hasArtboards && !prompt.value.trim() && !selectedSection;
+  const isEmptyFloatingDirection =
+    compactFloating &&
+    referenceItems.length === 0 &&
+    !tasteProfile &&
+    prompt.history.length === 0 &&
+    !intentCard &&
+    !selectedSection;
 
   const promptTextarea = (
     <textarea
@@ -1305,23 +1312,25 @@ export function PromptComposerV2({
                 </select>
               )}
 
-              <button
-                type="button"
-                aria-expanded={intentOpen}
-                onClick={() => setIntentOpen((prev) => !prev)}
-                className="flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-[4px] px-1.5 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
-              >
-                {intentCard?.question && (
-                  <span className="h-1.5 w-1.5 rounded-full bg-[var(--accent)]" aria-hidden="true" />
-                )}
-                <span>{tasteProfile ? "Taste" : "Options"}</span>
-                <ChevronDown
-                  size={12}
-                  strokeWidth={1.6}
-                  aria-hidden="true"
-                  className={`text-[var(--text-muted)] transition-transform ${intentOpen ? "rotate-180" : ""}`}
-                />
-              </button>
+              {!isEmptyFloatingDirection && (
+                <button
+                  type="button"
+                  aria-expanded={intentOpen}
+                  onClick={() => setIntentOpen((prev) => !prev)}
+                  className="flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-[4px] px-1.5 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+                >
+                  {intentCard?.question && (
+                    <span className="h-1.5 w-1.5 rounded-full bg-[var(--accent)]" aria-hidden="true" />
+                  )}
+                  <span>{tasteProfile ? "Taste" : "Options"}</span>
+                  <ChevronDown
+                    size={12}
+                    strokeWidth={1.6}
+                    aria-hidden="true"
+                    className={`text-[var(--text-muted)] transition-transform ${intentOpen ? "rotate-180" : ""}`}
+                  />
+                </button>
+              )}
             </div>
 
             <RunButtonWithHint

@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import type { CanvasItem } from "@/lib/canvas/unified-canvas-state";
 
 type Rect = {
   x: number;
@@ -10,19 +11,60 @@ type Rect = {
 };
 
 export type AltSpacingOverlayProps = {
-  source: Rect;
-  target: Rect;
+  source: CanvasItem;
+  target: CanvasItem;
   zoom: number;
+  worldRef: React.RefObject<HTMLDivElement | null>;
 };
 
 const GUIDE_COLOR = "#E11D48";
 const EXTENSION_COLOR = "rgba(225, 29, 72, 0.55)";
 
+function readSpacingBounds(item: CanvasItem, artboardBody: HTMLElement | null | undefined): Rect {
+  if (!artboardBody) return item;
+  // The artboard body is positioned relative to its item wrapper. Layout metrics stay in
+  // canvas units during zoom transitions and exclude the header from the measurement.
+  return {
+    x: item.x + artboardBody.offsetLeft,
+    y: item.y + artboardBody.offsetTop,
+    width: artboardBody.offsetWidth,
+    height: artboardBody.offsetHeight,
+  };
+}
+
 /**
  * Figma-style red edge-to-edge distance guides rendered when holding Alt/Option
  * and hovering another canvas item relative to the primary selection.
  */
-export function AltSpacingOverlay({ source, target, zoom }: AltSpacingOverlayProps) {
+export function AltSpacingOverlay({ source: sourceItem, target: targetItem, zoom, worldRef }: AltSpacingOverlayProps) {
+  const [bounds, setBounds] = React.useState<{ source: Rect; target: Rect } | null>(null);
+
+  React.useLayoutEffect(() => {
+    const getArtboardBody = (item: CanvasItem) => item.kind === "artboard"
+      ? worldRef.current?.querySelector<HTMLElement>(
+          `[data-canvas-item-id="${CSS.escape(item.id)}"] > [data-canvas-artboard-body]`,
+        )
+      : null;
+    const sourceBody = getArtboardBody(sourceItem);
+    const targetBody = getArtboardBody(targetItem);
+    const measure = () => setBounds({
+      source: readSpacingBounds(sourceItem, sourceBody),
+      target: readSpacingBounds(targetItem, targetBody),
+    });
+    measure();
+
+    if (!sourceBody && !targetBody) return;
+    const observer = new ResizeObserver(measure);
+    for (const body of [sourceBody, targetBody]) {
+      if (body) {
+        observer.observe(body);
+        if (body.parentElement) observer.observe(body.parentElement);
+      }
+    }
+    return () => observer.disconnect();
+  }, [sourceItem, targetItem, worldRef]);
+
+  const { source, target } = bounds ?? { source: sourceItem, target: targetItem };
   const invZoom = 1 / Math.max(zoom, 0.25);
   const tickLength = 6 * invZoom;
   const tickHalf = tickLength / 2;

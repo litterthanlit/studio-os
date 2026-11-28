@@ -590,6 +590,7 @@ export function UnifiedCanvasView({
 
   const [altHeld, setAltHeld] = React.useState(false);
   const altHeldRef = React.useRef(false);
+  const canvasWorldRef = React.useRef<HTMLDivElement>(null);
   const [hoveredItemId, setHoveredItemId] = React.useState<string | null>(null);
 
   React.useEffect(() => {
@@ -1364,6 +1365,7 @@ export function UnifiedCanvasView({
 
       {/* Transformed canvas world */}
       <div
+        ref={canvasWorldRef}
         style={{
           transform: `translate(${viewport.pan.x}px, ${viewport.pan.y}px) scale(${viewport.zoom})`,
           transformOrigin: "0 0",
@@ -1618,6 +1620,7 @@ export function UnifiedCanvasView({
               source={selectedItemForAlt}
               target={hoveredItemForAlt}
               zoom={viewport.zoom}
+              worldRef={canvasWorldRef}
             />
           )}
       </div>

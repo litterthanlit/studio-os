@@ -169,7 +169,7 @@ export type CanvasAction =
   // History
   | { type: "UNDO" }
   | { type: "REDO" }
-  | { type: "PUSH_HISTORY"; description: string }
+  | { type: "PUSH_HISTORY"; description: string; coalesceKey?: symbol }
   /**
    * Drops the newest history entry when it records no change: the items and components it holds
    * equal the current ones (an edit reverted inside its own burst, e.g. Escape in a hex field).
@@ -2760,16 +2760,15 @@ export function canvasReducer(
     }
 
     case "PUSH_HISTORY": {
-      return {
-        ...state,
-        history: pushHistory(
-          state.history,
-          action.description,
-          state.items,
-          state.selection,
-          state.components
-        ),
-      };
+      const history = pushHistory(
+        state.history,
+        action.description,
+        state.items,
+        state.selection,
+        state.components,
+        action.coalesceKey
+      );
+      return history === state.history ? state : { ...state, history };
     }
 
     case "UNDO": {

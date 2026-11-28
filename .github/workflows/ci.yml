@@ -99,9 +99,14 @@ jobs:
           run_no_skip() {
             local script="$1"
             local out
-            out=$(npm run "$script" 2>&1)
+            local status=0
+            out=$(npm run "$script" 2>&1) || status=$?
             printf '%s\n' "$out"
-            if printf '%s\n' "$out" | grep -Eq '(^|[[:space:]])SKIP([[:space:]:]|$)'; then
+            if (( status != 0 )); then
+              echo "::error::Chromium proof $script failed with exit code $status" >&2
+              return "$status"
+            fi
+            if grep -Eq '(^|[[:space:]])SKIP([[:space:]:]|$)' <<< "$out"; then
               echo "::error::Chromium proof $script printed SKIP in chromium-smoke" >&2
               exit 1
             fi

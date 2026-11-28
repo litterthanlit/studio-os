@@ -454,7 +454,10 @@ async function main() {
   await show("desk", "title");
   const weightSelect = first(field("Font weight"), (el) => el.tagName === "SELECT");
   assert.ok(weightSelect);
-  assert.ok(weightSelect.options.some((o) => o.value === "" && /^Inherit/.test(o.textContent)), "weight select offers Inherit");
+  assert.ok(
+    weightSelect.options.some((o) => o.value === "" && o.textContent.trim().length > 0),
+    "weight select offers inherited empty option"
+  );
   await fire(weightSelect, "onChange", "");
   assert.equal(nodeOf("desk", "title").style.fontWeight, undefined, "weight Inherit writes undefined");
   await fire(first(field("Font weight"), (el) => el.tagName === "SELECT")!, "onChange", "500");

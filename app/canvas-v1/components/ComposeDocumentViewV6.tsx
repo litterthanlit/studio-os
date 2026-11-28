@@ -2508,6 +2508,7 @@ export function ComposeDocumentViewV6({
             guides={snapGuidesHook.activeGuides}
             containerWidth={containerWidth || 1200}
             containerHeight={containerHeight || 2000}
+            zoom={zoom}
           />
         )}
         {/* ── Rubber-band marquee overlay ── */}

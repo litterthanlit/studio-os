@@ -235,6 +235,7 @@ export const CanvasReference = React.memo(function CanvasReference({
         <ResizeHandles
           width={item.width}
           height={item.height}
+          zoom={zoom}
           onHandlePointerDown={(e, handle) =>
             onResizeHandlePointerDown(e, item.id, handle, item.x, item.y, item.width, item.height)
           }

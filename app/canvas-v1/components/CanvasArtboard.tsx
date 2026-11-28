@@ -18,6 +18,7 @@ import type { DesignSystemTokens } from "@/lib/canvas/generate-system";
 import { GenerationAnimation } from "./GenerationAnimation";
 import { VariantCarousel } from "./VariantCarousel";
 import { VerificationStrip } from "./verify/VerificationStrip";
+import { SelectionOutlineOverlay } from "./SelectionOutlineOverlay";
 
 type CanvasArtboardProps = {
   item: ArtboardItem;
@@ -369,18 +370,12 @@ export const CanvasArtboard = React.memo(function CanvasArtboard({
   const bodyStyle = React.useMemo<React.CSSProperties>(
     () => ({
       background: warmBg ? "#F5F5F4" : "#FFFFFF",
-      outline:
-        isTemplateFallback && !isGenerating
-          ? `${1.5 * invZoom}px solid #F59E0B`
-          : isSelected || isActiveArtboard
-            ? `${invZoom}px solid #4B57DB`
-            : undefined,
       boxShadow: isDragging
         ? "var(--float-shadow)"
         : "var(--artboard-shadow, 0 1px 2px rgba(0,0,0,0.06), 0 12px 32px rgba(0,0,0,0.08))",
       transition: handoffState === "normalizing" ? "background 150ms ease" : "none",
     }),
-    [warmBg, isTemplateFallback, isGenerating, invZoom, isSelected, isActiveArtboard, isDragging, handoffState]
+    [warmBg, isDragging, handoffState]
   );
 
   const contentFadeStyle = React.useMemo<React.CSSProperties>(
@@ -501,6 +496,13 @@ export const CanvasArtboard = React.memo(function CanvasArtboard({
         style={bodyStyle}
         onClick={handleBodyClick}
       >
+        {(isTemplateFallback && !isGenerating) || isSelected || isActiveArtboard ? (
+          <SelectionOutlineOverlay
+            color={isTemplateFallback && !isGenerating ? "#F59E0B" : "#4B57DB"}
+            strokeWidth={isTemplateFallback && !isGenerating ? 1.5 : 1}
+            zoom={zoom}
+          />
+        ) : null}
         {/* Template fallback badge */}
         {isTemplateFallback && !isGenerating && (
           <div

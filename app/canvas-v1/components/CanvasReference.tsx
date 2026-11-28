@@ -8,6 +8,7 @@ import { getEffectiveReferenceWeight, nextCycledReferenceWeight } from "@/lib/ca
 import type { ReferenceItem } from "@/lib/canvas/unified-canvas-state";
 import type { HandlePosition } from "../hooks/useResize";
 import { ResizeHandles } from "./ResizeHandles";
+import { SelectionOutlineOverlay } from "./SelectionOutlineOverlay";
 import { ReferenceXray } from "./intent/ReferenceXray";
 import { RegionLasso } from "./intent/RegionLasso";
 import { RoleChips } from "./intent/RoleChips";
@@ -95,18 +96,12 @@ export const CanvasReference = React.memo(function CanvasReference({
       width: item.width,
       height: item.height,
       opacity: currentWeight === "muted" ? 0.4 : 1,
-      outline:
-        isSelected || currentWeight === "primary"
-          ? `${invZoom}px solid #4B57DB`
-          : isHovered
-            ? `${invZoom}px solid rgba(75, 87, 219, 0.45)`
-            : undefined,
       boxShadow:
         isDragging || isResizing
           ? "var(--float-shadow)"
           : "var(--artboard-shadow, 0 1px 2px rgba(0,0,0,0.06), 0 8px 20px rgba(0,0,0,0.08))",
     }),
-    [item.width, item.height, currentWeight, isSelected, isHovered, invZoom, isDragging, isResizing]
+    [item.width, item.height, currentWeight, isDragging, isResizing]
   );
 
   const xrayBox = React.useMemo(
@@ -163,6 +158,18 @@ export const CanvasReference = React.memo(function CanvasReference({
           draggable={false}
           onLoad={(e) => setNatural({ width: e.currentTarget.naturalWidth, height: e.currentTarget.naturalHeight })}
         />
+
+        {(isSelected || currentWeight === "primary" || isHovered) && (
+          <SelectionOutlineOverlay
+            color={
+              isSelected || currentWeight === "primary"
+                ? "#4B57DB"
+                : "rgba(75, 87, 219, 0.45)"
+            }
+            zoom={zoom}
+            offsetPx={-0.5}
+          />
+        )}
 
         {showXrayOverlay && (
           <ReferenceXray summary={item.perception} regions={item.regions} natural={natural} box={xrayBox} />

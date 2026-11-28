@@ -4,6 +4,7 @@ import * as React from "react";
 import { cn } from "@/lib/utils";
 import { useCanvasDispatch, useCanvasSelector } from "@/lib/canvas/canvas-store";
 import type { NoteItem } from "@/lib/canvas/unified-canvas-state";
+import { SelectionOutlineOverlay } from "./SelectionOutlineOverlay";
 
 type CanvasNoteProps = {
   item: NoteItem;
@@ -33,7 +34,6 @@ export const CanvasNote = React.memo(function CanvasNote({ item, isDragging, onP
   const dispatch = useCanvasDispatch();
   const isSelected = useCanvasSelector((s) => s.selection.selectedItemIds.includes(item.id));
   const zoom = useCanvasSelector((s) => (isSelected ? s.viewport.zoom : 1));
-  const invZoom = 1 / Math.max(zoom, 0.25);
   const paperColor = item.color || DEFAULT_NOTE_PAPER;
   const darkSurface = isDarkHex(paperColor);
 
@@ -46,12 +46,11 @@ export const CanvasNote = React.memo(function CanvasNote({ item, isDragging, onP
       zIndex: item.zIndex,
       backgroundColor: paperColor,
       color: darkSurface ? "#F4F4F5" : "#1F1D1A",
-      outline: isSelected ? `${invZoom}px solid #4B57DB` : undefined,
       boxShadow: isDragging
         ? "var(--float-shadow)"
         : "var(--artboard-shadow, 0 1px 2px rgba(0,0,0,0.06), 0 8px 20px rgba(0,0,0,0.08))",
     }),
-    [item.x, item.y, item.width, item.height, item.zIndex, paperColor, darkSurface, isSelected, invZoom, isDragging]
+    [item.x, item.y, item.width, item.height, item.zIndex, paperColor, darkSurface, isDragging]
   );
 
   return (
@@ -76,6 +75,7 @@ export const CanvasNote = React.memo(function CanvasNote({ item, isDragging, onP
         });
       }}
     >
+      {isSelected && <SelectionOutlineOverlay color="#4B57DB" zoom={zoom} offsetPx={-0.5} />}
       {item.text}
     </div>
   );

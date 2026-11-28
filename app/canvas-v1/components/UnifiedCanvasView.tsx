@@ -128,7 +128,7 @@ function createLoadingArtboards(currentItems: CanvasItem[]) {
 
 const CHROME_GAP = 12;
 const TOP_CHROME_INSET = 48; // MiniRail: top-3 h-9
-const BOTTOM_CHROME_INSET = 48; // EditorTransportBar: bottom-3 h-9
+const BOTTOM_CHROME_INSET = 60; // EditorTransportBar: bottom-3 (12px) + h-12 (48px)
 
 type VisibleCanvasRect = { x: number; y: number; width: number; height: number };
 
@@ -1730,7 +1730,7 @@ export function UnifiedCanvasView({
         aria-label="Direction & Taste Prompt"
         aria-hidden={!promptDrawerOpen}
         className={cn(
-          "absolute bottom-[58px] left-1/2 z-30 flex max-h-[min(68vh,560px)] w-[520px] max-w-[calc(100%-24px)] -translate-x-1/2 flex-col overflow-hidden rounded-[6px] border border-[var(--border-subtle)] bg-[var(--topbar-bg)] transition-colors focus-within:border-[var(--accent)]",
+          "absolute bottom-[68px] left-1/2 z-30 flex max-h-[min(68vh,560px)] w-[520px] max-w-[calc(100%-24px)] -translate-x-1/2 flex-col overflow-hidden rounded-[6px] border border-[var(--border-subtle)] bg-[var(--topbar-bg)] transition-colors focus-within:border-[var(--accent)]",
           !promptDrawerOpen && "hidden"
         )}
         style={{ boxShadow: "var(--island-shadow)" }}

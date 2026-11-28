@@ -684,6 +684,15 @@ type InspectorPanelV3Props = {
   onBumpPromptVary?: () => void;
 };
 
+const RIGHT_PANEL_WIDTH_STORAGE_KEY = "studio-os:right-panel-width";
+const RIGHT_PANEL_DEFAULT_WIDTH = 268;
+const RIGHT_PANEL_MIN_WIDTH = 240;
+const RIGHT_PANEL_MAX_WIDTH = 380;
+
+function clampRightPanelWidth(w: number): number {
+  return Math.min(RIGHT_PANEL_MAX_WIDTH, Math.max(RIGHT_PANEL_MIN_WIDTH, Math.round(w)));
+}
+
 export function InspectorPanelV3({
   projectId,
   onOpenGenerate,
@@ -695,6 +704,61 @@ export function InspectorPanelV3({
     useProjectDesignState(projectId);
 
   const containerRef = React.useRef<HTMLDivElement>(null);
+  const [panelWidth, setPanelWidth] = React.useState(RIGHT_PANEL_DEFAULT_WIDTH);
+  const [isResizing, setIsResizing] = React.useState(false);
+  const resizeDragRef = React.useRef<{ startX: number; startWidth: number } | null>(null);
+  const panelWidthRef = React.useRef(panelWidth);
+  panelWidthRef.current = panelWidth;
+
+  React.useEffect(() => {
+    try {
+      const stored = window.localStorage.getItem(RIGHT_PANEL_WIDTH_STORAGE_KEY);
+      if (!stored) return;
+      const parsed = Number(stored);
+      if (Number.isFinite(parsed) && parsed > 0) {
+        setPanelWidth(clampRightPanelWidth(parsed));
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const persistPanelWidth = React.useCallback((width: number) => {
+    try {
+      window.localStorage.setItem(RIGHT_PANEL_WIDTH_STORAGE_KEY, String(width));
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const handleResizePointerDown = React.useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    resizeDragRef.current = { startX: e.clientX, startWidth: panelWidthRef.current };
+    setIsResizing(true);
+  }, []);
+
+  const handleResizePointerMove = React.useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    if (!resizeDragRef.current) return;
+    const next = clampRightPanelWidth(
+      resizeDragRef.current.startWidth + (resizeDragRef.current.startX - e.clientX)
+    );
+    setPanelWidth(next);
+  }, []);
+
+  const finishResize = React.useCallback(() => {
+    if (!resizeDragRef.current) return;
+    resizeDragRef.current = null;
+    setIsResizing(false);
+    persistPanelWidth(panelWidthRef.current);
+  }, [persistPanelWidth]);
+
+  const resetPanelWidth = React.useCallback(() => {
+    setPanelWidth(RIGHT_PANEL_DEFAULT_WIDTH);
+    persistPanelWidth(RIGHT_PANEL_DEFAULT_WIDTH);
+  }, [persistPanelWidth]);
 
   // ── Inspector content logic ────────────────────────────────────────
 
@@ -1040,9 +1104,32 @@ export function InspectorPanelV3({
     <aside
       ref={containerRef}
       {...STUDIO_INSPECTOR_ROOT_PROPS}
-      className="editor-inspector absolute top-[62px] right-3 bottom-3 z-20 flex w-[268px] flex-col overflow-hidden rounded-[6px] border border-[var(--inspector-border)] bg-[var(--inspector-bg)]"
-      style={{ boxShadow: "var(--island-shadow)" }}
+      className="editor-inspector absolute top-[62px] right-3 bottom-3 z-20 flex flex-col overflow-hidden rounded-[6px] border border-[var(--inspector-border)] bg-[var(--inspector-bg)]"
+      style={{ width: panelWidth, boxShadow: "var(--island-shadow)" }}
     >
+      {/* Left-edge resize handle */}
+      <div
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Resize inspector panel"
+        aria-valuemin={RIGHT_PANEL_MIN_WIDTH}
+        aria-valuemax={RIGHT_PANEL_MAX_WIDTH}
+        aria-valuenow={panelWidth}
+        title="Drag to resize · Double-click to reset"
+        onPointerDown={handleResizePointerDown}
+        onPointerMove={handleResizePointerMove}
+        onPointerUp={finishResize}
+        onPointerCancel={finishResize}
+        onLostPointerCapture={finishResize}
+        onDoubleClick={resetPanelWidth}
+        className="group absolute top-0 bottom-0 left-0 z-30 w-1.5 cursor-col-resize touch-none select-none"
+      >
+        <span
+          className={`pointer-events-none absolute top-0 bottom-0 left-0 w-px transition-colors ${
+            isResizing ? "bg-[var(--accent)]" : "bg-transparent group-hover:bg-[var(--accent)]/60"
+          }`}
+        />
+      </div>
       {selectionSummary && (
         <InspectorSelectionSummary
           title={selectionSummary.title}

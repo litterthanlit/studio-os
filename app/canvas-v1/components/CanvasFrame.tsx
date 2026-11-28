@@ -5,6 +5,7 @@ import type { FrameItem } from "@/lib/canvas/unified-canvas-state";
 import { useCanvasDispatch, useCanvasSelector } from "@/lib/canvas/canvas-store";
 import { canvasItemToDesignNode } from "@/lib/canvas/canvas-item-conversion";
 import { ComposeDocumentViewV6, exitAnyActiveTextEditingV6 } from "./ComposeDocumentViewV6";
+import { SelectionOutlineOverlay } from "./SelectionOutlineOverlay";
 import { findDesignNodeById, type DesignNode, type DesignNodeStyle } from "@/lib/canvas/design-node";
 import { splitCompositeId } from "@/lib/canvas/component-resolver";
 import { resolveBreakpointTree } from "@/lib/canvas/responsive-tree";
@@ -169,20 +170,13 @@ export const CanvasFrame = React.memo(function CanvasFrame({
     () => ({
       width: item.width,
       height: item.height,
-      outline:
-        isSelected || isActive
-          ? `${invZoom}px solid #4B57DB`
-          : isEmptyTransparent
-            ? `${invZoom}px solid var(--border-control)`
-            : undefined,
-      outlineOffset: 0,
       boxShadow: hasSurface
         ? isDragging
           ? "var(--float-shadow)"
-          : `0 0 0 ${invZoom}px var(--border-subtle), var(--artboard-shadow)`
+          : "var(--artboard-shadow)"
         : undefined,
     }),
-    [item.width, item.height, invZoom, isSelected, isActive, isEmptyTransparent, hasSurface, isDragging]
+    [item.width, item.height, hasSurface, isDragging]
   );
 
   const labelStyle = React.useMemo<React.CSSProperties>(
@@ -317,6 +311,18 @@ export const CanvasFrame = React.memo(function CanvasFrame({
         style={bodyStyle}
         onClick={handleBodyClick}
       >
+        {(isSelected || isActive || isEmptyTransparent || hasSurface) && (
+          <SelectionOutlineOverlay
+            color={
+              isSelected || isActive
+                ? "#4B57DB"
+                : isEmptyTransparent
+                  ? "var(--border-control)"
+                  : "var(--border-subtle)"
+            }
+            zoom={zoom}
+          />
+        )}
         <ComposeDocumentViewV6
           tree={tree}
           breakpoint={activeBreakpoint}

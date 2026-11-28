@@ -4,6 +4,7 @@ import * as React from "react";
 import { cn } from "@/lib/utils";
 import { useCanvasDispatch, useCanvasSelector } from "@/lib/canvas/canvas-store";
 import type { CodeItem } from "@/lib/canvas/unified-canvas-state";
+import { SelectionOutlineOverlay } from "./SelectionOutlineOverlay";
 
 type CanvasCodeProps = {
   item: CodeItem;
@@ -15,7 +16,6 @@ export const CanvasCode = React.memo(function CanvasCode({ item, isDragging, onP
   const dispatch = useCanvasDispatch();
   const isSelected = useCanvasSelector((s) => s.selection.selectedItemIds.includes(item.id));
   const zoom = useCanvasSelector((s) => (isSelected ? s.viewport.zoom : 1));
-  const invZoom = 1 / Math.max(zoom, 0.25);
   const [editing, setEditing] = React.useState(false);
   const [draft, setDraft] = React.useState(item.content);
   const textareaRef = React.useRef<HTMLTextAreaElement>(null);
@@ -46,12 +46,11 @@ export const CanvasCode = React.memo(function CanvasCode({ item, isDragging, onP
       width: item.width,
       height: item.height,
       zIndex: item.zIndex,
-      outline: isSelected ? `${invZoom}px solid #4B57DB` : undefined,
       boxShadow: isDragging
         ? "var(--float-shadow)"
         : "var(--artboard-shadow, 0 1px 2px rgba(0,0,0,0.06), 0 8px 20px rgba(0,0,0,0.08))",
     }),
-    [item.x, item.y, item.width, item.height, item.zIndex, isSelected, invZoom, isDragging]
+    [item.x, item.y, item.width, item.height, item.zIndex, isDragging]
   );
 
   return (
@@ -86,6 +85,7 @@ export const CanvasCode = React.memo(function CanvasCode({ item, isDragging, onP
         setEditing(true);
       }}
     >
+      {isSelected && <SelectionOutlineOverlay color="#4B57DB" zoom={zoom} offsetPx={-0.5} />}
       <div className="flex h-7 shrink-0 items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--inspector-surface)] px-2.5">
         <span className="truncate text-[11.5px] font-medium text-[var(--text-primary)]">{item.name}</span>
         <span className="mono-kicker ml-2 shrink-0">{item.language}</span>

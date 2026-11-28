@@ -185,7 +185,7 @@ export function InspectorGlyphField({
       aria-disabled={disabled || undefined}
       title={disabled ? disabledReason ?? FORBIDDEN_FIELD_TITLE : title}
       className={cn(
-        "flex h-[26px] min-w-0 items-center gap-1.5 rounded-[2px] border border-transparent bg-[var(--inspector-control-bg)] pl-[6px] pr-[6px] transition-colors",
+        "flex h-7 min-w-0 items-center gap-1.5 rounded-[4px] border border-transparent bg-[var(--inspector-control-bg)] pl-[6px] pr-[6px] transition-colors",
         "hover:border-[var(--inspector-control-border)] focus-within:border-[var(--accent-light)] focus-within:ring-2 focus-within:ring-[var(--accent-light)]/40 focus-within:hover:border-[var(--accent-light)]",
         disabled && "cursor-not-allowed opacity-50 hover:border-transparent",
         className
@@ -417,7 +417,7 @@ export function InspectorIconSegmented<T extends string = string>({
       data-disabled={disabled ? "true" : undefined}
       title={disabled ? FORBIDDEN_FIELD_TITLE : undefined}
       className={cn(
-        "relative grid h-[26px] auto-cols-fr grid-flow-col gap-[2px] rounded-[4px] bg-[var(--inspector-control-bg)] p-[2px]",
+        "relative grid h-7 auto-cols-fr grid-flow-col gap-[2px] rounded-[4px] bg-[var(--inspector-control-bg)] p-[2px]",
         disabled && "cursor-not-allowed opacity-50",
         showReset && "pl-[18px]",
         className
@@ -435,7 +435,7 @@ export function InspectorIconSegmented<T extends string = string>({
             disabled={disabled}
             onClick={() => onChange(opt.value)}
             className={cn(
-              "flex h-[22px] min-w-0 cursor-pointer items-center justify-center rounded-[2px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-light)] disabled:cursor-not-allowed",
+              "flex h-[24px] min-w-0 cursor-pointer items-center justify-center rounded-[4px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-light)] disabled:cursor-not-allowed",
               active
                 ? "bg-[var(--seg-active-bg)] text-[var(--text-primary)] shadow-[var(--shadow-xs)]"
                 : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
@@ -452,7 +452,7 @@ export function InspectorIconSegmented<T extends string = string>({
           data-override-reset
           title={OVERRIDE_TITLE}
           aria-label={`Reset ${ariaLabel} override`}
-          className="absolute left-[1px] top-1/2 flex h-4 w-4 -translate-y-1/2 cursor-pointer items-center justify-center rounded-[2px] outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-light)]"
+          className="absolute left-[1px] top-1/2 flex h-4 w-4 -translate-y-1/2 cursor-pointer items-center justify-center rounded-[4px] outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-light)]"
           onClick={(e) => {
             e.stopPropagation();
             onResetOverride?.();

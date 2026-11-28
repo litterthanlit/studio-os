@@ -490,7 +490,7 @@ function InstanceRootBanner({
   return (
     <div className="px-4 py-3 border-b border-[var(--inspector-border)]">
       <div className="flex items-center gap-2">
-        <span className="text-[11px] font-medium text-[var(--text-primary)]">{context.master?.name}</span>
+        <span className="text-[12px] font-medium text-[var(--text-primary)]">{context.master?.name}</span>
         <span className="text-[11px] text-[var(--text-muted)]">Component Instance</span>
       </div>
       {overriddenMasterNodeCount > 0 ? (
@@ -504,7 +504,7 @@ function InstanceRootBanner({
         <button
           type="button"
           onClick={onEditMaster}
-          className="h-[26px] text-[11px] text-[var(--text-secondary)] bg-[var(--inspector-control-bg)] border border-[var(--inspector-control-border)] rounded-[4px] px-2 hover:border-[var(--accent)] hover:text-[var(--accent-text)] transition-colors cursor-pointer"
+          className="h-7 text-[12px] text-[var(--text-secondary)] bg-[var(--inspector-control-bg)] border border-[var(--inspector-control-border)] rounded-[4px] px-2 hover:border-[var(--accent)] hover:text-[var(--accent-text)] transition-colors cursor-pointer"
         >
           Edit Master
         </button>
@@ -512,7 +512,7 @@ function InstanceRootBanner({
           <button
             type="button"
             onClick={onResetAllOverrides}
-            className="h-[26px] text-[11px] text-[var(--text-secondary)] bg-[var(--inspector-control-bg)] border border-[var(--inspector-control-border)] rounded-[4px] px-2 hover:border-[var(--accent)] hover:text-[var(--accent-text)] transition-colors cursor-pointer"
+            className="h-7 text-[12px] text-[var(--text-secondary)] bg-[var(--inspector-control-bg)] border border-[var(--inspector-control-border)] rounded-[4px] px-2 hover:border-[var(--accent)] hover:text-[var(--accent-text)] transition-colors cursor-pointer"
           >
             Reset all to master
           </button>
@@ -521,7 +521,7 @@ function InstanceRootBanner({
           type="button"
           onClick={() => confirming ? onDetach() : setConfirming(true)}
           className={cn(
-            "h-[26px] text-[11px] bg-[var(--inspector-control-bg)] border rounded-[4px] px-2 transition-colors cursor-pointer",
+            "h-7 text-[12px] bg-[var(--inspector-control-bg)] border rounded-[4px] px-2 transition-colors cursor-pointer",
             confirming
               ? "border-[var(--destructive)]/50 text-[var(--destructive)]"
               : "border-[var(--inspector-control-border)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
@@ -549,7 +549,7 @@ function InstanceChildBanner({
   const hasOverrides = isNonEmptyOverride(context.overrides);
   return (
     <div className="px-4 py-2 border-b border-[var(--inspector-border)]">
-      <span className="text-[11px] font-medium text-[var(--text-primary)]">{nodeName}</span>
+      <span className="text-[12px] font-medium text-[var(--text-primary)]">{nodeName}</span>
       <span className="text-[11px] text-[var(--text-muted)] ml-1">in {context.master?.name}</span>
       {hasOverrides && (
         <button
@@ -2365,7 +2365,7 @@ export function DesignNodeInspector({
                   type="button"
                   aria-label="Upload image"
                   onClick={() => imageFileInputRef.current?.click()}
-                  className="h-[26px] shrink-0 rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] px-2 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--inspector-surface-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+                  className="h-7 shrink-0 rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] px-2 text-[12px] font-medium text-[var(--text-secondary)] hover:bg-[var(--inspector-surface-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
                 >
                   Upload
                 </button>
@@ -2654,20 +2654,20 @@ export function DesignNodeInspector({
       )}
       {isInstanceRoot && instanceRootContext?.isStale && (
         <div className="mx-4 mt-2 p-3 bg-amber-500/12 border border-amber-500/30 rounded-[4px]">
-          <div className="text-[11px] font-medium text-amber-700 dark:text-amber-300">Master updated</div>
+          <div className="text-[12px] font-medium text-amber-700 dark:text-amber-300">Master updated</div>
           <div className="text-[11px] text-amber-700/80 dark:text-amber-300/80 mt-0.5">Some overrides may no longer apply.</div>
           <div className="flex gap-2 mt-2">
             <button
               type="button"
               onClick={handleAcceptUpdate}
-              className="h-[26px] text-[11px] text-amber-700 dark:text-amber-300 border border-amber-500/40 rounded-[4px] px-2 hover:bg-amber-500/15 transition-colors cursor-pointer"
+              className="h-7 text-[12px] text-amber-700 dark:text-amber-300 border border-amber-500/40 rounded-[4px] px-2 hover:bg-amber-500/15 transition-colors cursor-pointer"
             >
               Accept Update
             </button>
             <button
               type="button"
               onClick={handleDetach}
-              className="h-[26px] text-[11px] text-amber-700 dark:text-amber-300 hover:underline cursor-pointer"
+              className="h-7 text-[12px] text-amber-700 dark:text-amber-300 hover:underline cursor-pointer"
             >
               Detach
             </button>
@@ -3299,7 +3299,7 @@ export function DesignNodeInspector({
                         aria-label="Upload cover image"
                         disabled={isForbiddenField("coverImage")}
                         onClick={() => coverFileInputRef.current?.click()}
-                        className="h-[26px] shrink-0 rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] px-2 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--inspector-surface-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
+                        className="h-7 shrink-0 rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] px-2 text-[12px] font-medium text-[var(--text-secondary)] hover:bg-[var(--inspector-surface-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
                       >
                         Upload
                       </button>
@@ -3526,7 +3526,7 @@ export function DesignNodeInspector({
                   />
                   {/* The model stores no border style; the renderer always draws solid. */}
                   <span
-                    className="flex h-[26px] items-center px-1.5 text-[11px] text-[var(--text-muted)]"
+                    className="flex h-7 items-center px-1.5 text-[12px] text-[var(--text-muted)]"
                     title="Borders render solid; the design model has no border style"
                   >
                     Solid
@@ -3596,7 +3596,7 @@ export function DesignNodeInspector({
                     type="button"
                     onClick={() => setScaleLocked(!scaleLocked)}
                     className={cn(
-                      "h-[26px] w-[26px] shrink-0 flex items-center justify-center rounded-[4px] border transition-colors cursor-pointer",
+                      "h-7 w-7 shrink-0 flex items-center justify-center rounded-[4px] border transition-colors cursor-pointer",
                       scaleLocked
                         ? "border-[var(--accent)] bg-[var(--accent-subtle)] text-[var(--accent-text)]"
                         : "border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
@@ -3660,27 +3660,29 @@ export function DesignNodeInspector({
       )}
 
       {/* ── SELECTION COLOURS (last) ─────────────────────────────────────── */}
-      <InspectorSectionCluster ariaLabel="Selection colours">
-        <InspectorDrawerSection title="Selection colours">
-          <div className="flex flex-col gap-1.5 px-4 pb-3">
-            {selectionColorsList.map(({ hex, key }) => (
-              <div key={`${key}-${hex}`} className="flex min-h-[26px] items-center gap-2">
-                <span
-                  className="h-[14px] w-[14px] shrink-0 rounded-[2px] border border-[var(--inspector-control-border)]"
-                  style={{ backgroundColor: hex }}
-                />
-                <span className="flex-1 truncate font-mono text-[11px] uppercase tabular-nums text-[var(--text-primary)]">
-                  {hex.slice(1)}
-                </span>
-                <span className="font-mono text-[11px] tabular-nums text-[var(--text-muted)]">100%</span>
-              </div>
-            ))}
-            {selectionColorsList.length === 0 && (
-              <span className="text-[11px] text-[var(--text-muted)]">No solid colours in selection</span>
-            )}
-          </div>
-        </InspectorDrawerSection>
-      </InspectorSectionCluster>
+      {(selectionColorsList.length > 0 || !nodes.every((n) => n.type === "frame")) && (
+        <InspectorSectionCluster ariaLabel="Selection colours">
+          <InspectorDrawerSection title="Selection colours">
+            <div className="flex flex-col gap-1.5 px-4 pb-3">
+              {selectionColorsList.map(({ hex, key }) => (
+                <div key={`${key}-${hex}`} className="flex min-h-7 items-center gap-2">
+                  <span
+                    className="h-[14px] w-[14px] shrink-0 rounded-[2px] border border-[var(--inspector-control-border)]"
+                    style={{ backgroundColor: hex }}
+                  />
+                  <span className="flex-1 truncate font-mono text-[12px] uppercase tabular-nums text-[var(--text-primary)]">
+                    {hex.slice(1)}
+                  </span>
+                  <span className="font-mono text-[12px] tabular-nums text-[var(--text-muted)]">100%</span>
+                </div>
+              ))}
+              {selectionColorsList.length === 0 && (
+                <span className="text-[12px] text-[var(--text-muted)]">No solid colours in selection</span>
+              )}
+            </div>
+          </InspectorDrawerSection>
+        </InspectorSectionCluster>
+      )}
       </div>
     </div>
   );

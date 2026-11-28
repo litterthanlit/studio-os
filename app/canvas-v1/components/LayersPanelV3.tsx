@@ -215,7 +215,7 @@ function InstanceContextMenu({
       className="fixed z-[9999] min-w-[180px] rounded-[4px] border border-[var(--border-subtle)] bg-[var(--card-bg)] py-1 shadow-lg"
       style={{ left: position.x, top: position.y }}
     >
-      <div className="px-3 py-1 font-mono text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
+      <div className="px-3 py-1 font-mono text-[10.5px] uppercase tracking-wider text-[var(--text-muted)]">
         {isInstanceRoot ? "Instance" : "Instance Child"} · {node.name}
       </div>
       <div className="my-1 h-px bg-[var(--border-subtle)]" />
@@ -251,7 +251,7 @@ function InstanceContextMenuItem({
       type="button"
       onClick={(e) => { e.stopPropagation(); onClick(); }}
       className={cn(
-        "flex w-full cursor-pointer items-center px-3 py-1.5 text-left text-[11.5px] transition-colors",
+        "flex w-full cursor-pointer items-center px-3 py-1.5 text-left text-[12px] transition-colors",
         danger
           ? "text-[var(--destructive)] hover:bg-[var(--destructive)]/10"
           : "text-[var(--text-primary)] hover:bg-[var(--inspector-control-bg)]"
@@ -376,7 +376,7 @@ function DesignTreeNode({
         }}
         onContextMenu={(e) => onContextMenu?.(node, itemId, e)}
         className={cn(
-          "group flex h-[26px] w-full cursor-pointer select-none items-center gap-1.5 rounded-[4px] px-2 text-left text-[11.5px] transition-colors duration-100",
+          "group flex h-7 w-full cursor-pointer select-none items-center gap-1.5 rounded-[4px] px-2 text-left text-[12px] transition-colors duration-100",
           isPrimary
             ? LAYER_ROW_SELECTED
             : isSecondary
@@ -417,7 +417,7 @@ function DesignTreeNode({
         }
         <span
           className={cn(
-            "min-w-0 flex-1 truncate text-[11.5px] leading-none",
+            "min-w-0 flex-1 truncate text-[12px] leading-none",
             isPrimary ? "font-medium text-[var(--accent-text)]" : isSecondary ? "text-[var(--accent-text)]" : ""
           )}
         >
@@ -442,12 +442,12 @@ function DesignTreeNode({
           />
         )}
         {node.isGroup && (
-          <span className="ml-auto font-mono text-[9.5px] text-[var(--text-muted)]">
+          <span className="ml-auto font-mono text-[10.5px] text-[var(--text-muted)]">
             Group
           </span>
         )}
         {isPrimary && selectedNodeIds.length > 1 && (
-          <span className="ml-auto rounded-[2px] border border-[var(--border-subtle)] bg-[var(--inspector-control-bg)] px-1 py-0.5 font-mono text-[9px] uppercase tracking-wide text-[var(--accent-text)]">
+          <span className="ml-auto rounded-[2px] border border-[var(--border-subtle)] bg-[var(--inspector-control-bg)] px-1 py-0.5 font-mono text-[10.5px] uppercase tracking-wide text-[var(--accent-text)]">
             primary
           </span>
         )}
@@ -531,7 +531,7 @@ function TreeNode({
         data-layer-id={node.id}
         onClick={() => onSelectNode(itemId, node.id)}
         className={cn(
-          "group flex h-[26px] w-full cursor-pointer select-none items-center gap-1.5 rounded-[4px] px-2 text-left text-[11.5px] transition-colors duration-100",
+          "group flex h-7 w-full cursor-pointer select-none items-center gap-1.5 rounded-[4px] px-2 text-left text-[12px] transition-colors duration-100",
           isSelected ? LAYER_ROW_SELECTED : LAYER_ROW_DEFAULT
         )}
       >
@@ -554,7 +554,7 @@ function TreeNode({
           </span>
         )}
         <NodeIcon type={node.type} selected={isSelected} />
-        <span className={cn("min-w-0 flex-1 truncate text-[11.5px] leading-none", isSelected && "font-medium text-[var(--accent-text)]")}>
+        <span className={cn("min-w-0 flex-1 truncate text-[12px] leading-none", isSelected && "font-medium text-[var(--accent-text)]")}>
           {formatLabel(node)}
         </span>
       </button>
@@ -581,7 +581,7 @@ function Group({ label, count, defaultOpen, children }: {
         type="button"
         aria-expanded={open}
         onClick={() => setOpen(!open)}
-        className="flex h-7 w-full cursor-pointer items-center gap-1.5 rounded-[4px] px-2 text-left font-mono text-[9.5px] uppercase tracking-[0.1em] text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)]"
+        className="flex h-7 w-full cursor-pointer items-center gap-1.5 rounded-[4px] px-2 text-left font-mono text-[10.5px] uppercase tracking-[0.1em] text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)]"
       >
         <ChevronRight
           size={11}
@@ -590,7 +590,7 @@ function Group({ label, count, defaultOpen, children }: {
         />
         <span className="truncate">{label}</span>
         {typeof count === "number" && (
-          <span className="ml-auto shrink-0 font-mono text-[9.5px] tabular-nums text-[var(--text-muted)]">
+          <span className="ml-auto shrink-0 font-mono text-[10.5px] tabular-nums text-[var(--text-muted)]">
             {count}
           </span>
         )}
@@ -1272,14 +1272,14 @@ export function LayersPanelV3({
         "relative z-20 flex h-full min-h-0 shrink-0 flex-col bg-[var(--sidebar-bg)]",
         embedded
           ? "min-w-0 w-full max-w-none flex-1 border-r-0"
-          : "w-[260px] min-w-[260px] max-w-[260px] border-r border-[var(--border-subtle)]"
+          : "w-[240px] min-w-[240px] max-w-[240px] border-r border-[var(--border-subtle)]"
       )}
       style={{ contain: "strict" }}
     >
       {!embedded && (
         <div className="flex h-8 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-2.5">
           <span
-            className="font-mono text-[9.5px] uppercase tracking-[0.1em] text-[var(--text-muted)] select-none"
+            className="font-mono text-[10.5px] uppercase tracking-[0.1em] text-[var(--text-muted)] select-none"
             title="Drag a row to move or reparent. Esc cancels."
           >
             Tree
@@ -1345,7 +1345,7 @@ export function LayersPanelV3({
                       data-layer-id={item.id}
                       onClick={() => handleSelectItem(item.id)}
                       className={cn(
-                        "flex h-[26px] w-full cursor-pointer select-none items-center gap-1.5 rounded-[4px] px-2 text-left text-[11.5px] transition-colors duration-100",
+                        "flex h-7 w-full cursor-pointer select-none items-center gap-1.5 rounded-[4px] px-2 text-left text-[12px] transition-colors duration-100",
                         canvasRowSelected ? LAYER_ROW_SELECTED : LAYER_ROW_DEFAULT
                       )}
                     >
@@ -1355,7 +1355,7 @@ export function LayersPanelV3({
                       }
                       <span
                         className={cn(
-                          "min-w-0 flex-1 truncate text-[11.5px] leading-none",
+                          "min-w-0 flex-1 truncate text-[12px] leading-none",
                           canvasRowSelected && "font-medium text-[var(--accent-text)]"
                         )}
                       >
@@ -1403,7 +1403,7 @@ export function LayersPanelV3({
                       data-layer-id={artboard.id}
                       onClick={() => handleSelectItem(artboard.id)}
                       className={cn(
-                        "flex h-[26px] w-full cursor-pointer select-none items-center gap-1.5 rounded-[4px] px-2 text-left text-[11.5px] transition-colors duration-100",
+                        "flex h-7 w-full cursor-pointer select-none items-center gap-1.5 rounded-[4px] px-2 text-left text-[12px] transition-colors duration-100",
                         siteRowSelected
                           ? LAYER_ROW_ARTBOARD_SELECTED
                           : "font-medium text-[var(--text-primary)] hover:bg-[var(--inspector-control-bg)]"
@@ -1412,13 +1412,13 @@ export function LayersPanelV3({
                       <BreakpointIcon bp={artboard.breakpoint} selected={siteRowSelected} />
                       <span
                         className={cn(
-                          "min-w-0 flex-1 truncate text-[11.5px] leading-none",
+                          "min-w-0 flex-1 truncate text-[12px] leading-none",
                           siteRowSelected ? "font-medium text-[var(--accent-text)]" : "text-[var(--text-primary)]"
                         )}
                       >
                         {artboard.breakpoint.charAt(0).toUpperCase() + artboard.breakpoint.slice(1)}
                       </span>
-                      <span className="ml-auto shrink-0 font-mono text-[9.5px] tabular-nums text-[var(--text-muted)]">
+                      <span className="ml-auto shrink-0 font-mono text-[10.5px] tabular-nums text-[var(--text-muted)]">
                         {artboard.width > 0 ? Math.round(artboard.width) : BREAKPOINT_WIDTHS[artboard.breakpoint]}
                       </span>
                     </button>
@@ -1479,7 +1479,7 @@ export function LayersPanelV3({
                     data-layer-id={ref.id}
                     onClick={() => handleSelectItem(ref.id)}
                     className={cn(
-                      "flex h-[26px] w-full cursor-pointer select-none items-center gap-1.5 rounded-[4px] px-2 text-left text-[11.5px] transition-colors duration-100",
+                      "flex h-7 w-full cursor-pointer select-none items-center gap-1.5 rounded-[4px] px-2 text-left text-[12px] transition-colors duration-100",
                       refSelected ? LAYER_ROW_SELECTED : LAYER_ROW_DEFAULT
                     )}
                   >
@@ -1491,7 +1491,7 @@ export function LayersPanelV3({
                     />
                     <span
                       className={cn(
-                        "min-w-0 flex-1 truncate text-[11.5px] leading-none",
+                        "min-w-0 flex-1 truncate text-[12px] leading-none",
                         refSelected && "font-medium text-[var(--accent-text)]"
                       )}
                     >
@@ -1518,7 +1518,7 @@ export function LayersPanelV3({
                     data-layer-id={note.id}
                     onClick={() => handleSelectItem(note.id)}
                     className={cn(
-                      "flex h-[26px] w-full cursor-pointer select-none items-center gap-1.5 rounded-[4px] px-2 text-left text-[11.5px] transition-colors duration-100",
+                      "flex h-7 w-full cursor-pointer select-none items-center gap-1.5 rounded-[4px] px-2 text-left text-[12px] transition-colors duration-100",
                       noteSelected ? LAYER_ROW_SELECTED : LAYER_ROW_DEFAULT
                     )}
                   >
@@ -1529,7 +1529,7 @@ export function LayersPanelV3({
                     />
                     <span
                       className={cn(
-                        "min-w-0 flex-1 truncate text-[11.5px] leading-none",
+                        "min-w-0 flex-1 truncate text-[12px] leading-none",
                         noteSelected && "font-medium text-[var(--accent-text)]"
                       )}
                     >
@@ -1556,7 +1556,7 @@ export function LayersPanelV3({
                     data-layer-id={code.id}
                     onClick={() => handleSelectItem(code.id)}
                     className={cn(
-                      "flex h-[26px] w-full cursor-pointer select-none items-center gap-1.5 rounded-[4px] px-2 text-left text-[11.5px] transition-colors duration-100",
+                      "flex h-7 w-full cursor-pointer select-none items-center gap-1.5 rounded-[4px] px-2 text-left text-[12px] transition-colors duration-100",
                       codeSelected ? LAYER_ROW_SELECTED : LAYER_ROW_DEFAULT
                     )}
                   >
@@ -1567,13 +1567,13 @@ export function LayersPanelV3({
                     />
                     <span
                       className={cn(
-                        "min-w-0 flex-1 truncate text-[11.5px] leading-none",
+                        "min-w-0 flex-1 truncate text-[12px] leading-none",
                         codeSelected && "font-medium text-[var(--accent-text)]"
                       )}
                     >
                       {code.name}
                     </span>
-                    <span className="shrink-0 font-mono text-[9.5px] uppercase tracking-[0.06em] text-[var(--text-muted)]">
+                    <span className="shrink-0 font-mono text-[10.5px] uppercase tracking-[0.06em] text-[var(--text-muted)]">
                       {code.language}
                     </span>
                   </button>
@@ -1585,7 +1585,7 @@ export function LayersPanelV3({
                   dispatch({ type: "PUSH_HISTORY", description: "Add code" });
                   dispatch({ type: "ADD_CODE" });
                 }}
-                className="flex h-[26px] w-full cursor-pointer select-none items-center gap-1.5 rounded-[4px] px-2 text-left text-[11.5px] text-[var(--text-muted)] transition-colors duration-100 hover:bg-[var(--inspector-control-bg)] hover:text-[var(--text-primary)]"
+                className="flex h-7 w-full cursor-pointer select-none items-center gap-1.5 rounded-[4px] px-2 text-left text-[12px] text-[var(--text-muted)] transition-colors duration-100 hover:bg-[var(--inspector-control-bg)] hover:text-[var(--text-primary)]"
               >
                 + Add code
               </button>

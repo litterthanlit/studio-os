@@ -36,6 +36,7 @@ type CanvasArtboardProps = {
   onOpenComponentGallery?: () => void;
   onFocusPromptWithPrefill?: (prefill: string) => void;
   onRetry?: () => void;
+  onDrawComplete?: () => void;
 };
 
 const EMPTY_SELECTED_NODE_IDS: string[] = [];
@@ -75,6 +76,7 @@ export const CanvasArtboard = React.memo(function CanvasArtboard({
   onOpenComponentGallery,
   onFocusPromptWithPrefill,
   onRetry,
+  onDrawComplete,
 }: CanvasArtboardProps) {
   const dispatch = useCanvasDispatch();
   const getCanvasState = useCanvasStateGetter();
@@ -549,6 +551,7 @@ export const CanvasArtboard = React.memo(function CanvasArtboard({
                   canvasTool={variantPreview ? "select" : activeTool}
                   onInsertSection={variantPreview ? NOOP : handleInsertSectionV6}
                   onOpenGallery={variantPreview ? undefined : onOpenComponentGallery}
+                  onDrawComplete={variantPreview ? undefined : onDrawComplete}
                   interactive={!variantPreview}
                 />
               ) : tokens ? (

@@ -365,7 +365,7 @@ export function EditorLeftPanel({
       <div
         {...resizeHandleProps}
         aria-label="Resize left panel"
-        className="group absolute top-0 right-0 bottom-0 z-30 w-1.5 cursor-col-resize touch-none select-none max-[920px]:hidden"
+        className="group absolute top-0 right-0 bottom-0 z-30 w-1.5 cursor-col-resize touch-none select-none [@media(max-width:920px)]:hidden"
       >
         <span
           className={cn(

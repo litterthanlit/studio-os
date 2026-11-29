@@ -3,7 +3,9 @@
 // Structural validation, ID deduplication, grid constraint enforcement.
 
 import type { DesignInputState, DesignInputType, DesignNode, DesignNodeStyle, EffectEntry } from "./design-node";
+import { sanitizeMotionValue, sanitizeTransitionValue } from "./design-motion";
 import { normalizeIconName, resolveIconName } from "./icon-registry";
+import { sanitizeVectorDocumentData } from "./pen-path";
 import { parseSafeSvgMarkup, sanitizeSvgElements, sanitizeSvgViewBox } from "./safe-svg";
 
 const VALID_TYPES: Set<string> = new Set([
@@ -265,6 +267,17 @@ function normalizePaddingValue(
     return Object.keys(cleanPad).length > 0 ? cleanPad : undefined;
   }
   return undefined;
+}
+
+/** Null carries an intentional clear on overrides and survives JSON persistence. */
+function sanitizeMotionFields(style: { motion?: unknown; transition?: unknown }, isOverride = false): void {
+  const fields = { motion: sanitizeMotionValue, transition: sanitizeTransitionValue } as const;
+  for (const key of ["motion", "transition"] as const) {
+    if (!(key in style) || (isOverride && style[key] === null)) continue;
+    const value = fields[key](style[key]);
+    if (value === undefined) delete style[key];
+    else style[key] = value;
+  }
 }
 
 /**
@@ -549,6 +562,7 @@ function normalizeStyle(
     }
   }
 
+  sanitizeMotionFields(style, options?.isOverride);
   return style;
 }
 
@@ -750,6 +764,14 @@ export function validateAndNormalizeDesignTree(
       }
       rawContent.svgViewBox = viewBox;
       rawContent.svgElements = elements;
+      if (rawContent.vectorData !== undefined) {
+        const cleanVectorData = sanitizeVectorDocumentData(rawContent.vectorData);
+        if (cleanVectorData) {
+          rawContent.vectorData = cleanVectorData;
+        } else {
+          delete rawContent.vectorData;
+        }
+      }
       n.content = rawContent;
     }
 
@@ -819,10 +841,13 @@ export function validateAndNormalizeDesignSectionTree(
   return { ok: true, tree: section, warnings: wrappedResult.warnings };
 }
 
-export function sanitizeUserStyle(style: Partial<DesignNodeStyle>): Partial<DesignNodeStyle> {
+export function sanitizeUserStyle(
+  style: Partial<DesignNodeStyle>,
+  options?: { isOverride?: boolean },
+): Partial<DesignNodeStyle> {
   const sanitized = { ...style };
   for (const [key, value] of Object.entries(sanitized)) {
-    if (key === "padding") continue;
+    if (key === "padding" || key === "motion" || key === "transition") continue;
     if (typeof value === "string" && /(?:url\(|expression\(|javascript:)/i.test(value)) {
       console.warn(`[VALIDATOR] Sanitized XSS attempt in ${key}`);
       delete (sanitized as Record<string, unknown>)[key];
@@ -836,6 +861,7 @@ export function sanitizeUserStyle(style: Partial<DesignNodeStyle>): Partial<Desi
       delete sanitized.padding;
     }
   }
+  sanitizeMotionFields(sanitized, options?.isOverride);
   return sanitized;
 }
 
@@ -848,7 +874,7 @@ export function sanitizeTreeStyles<T extends { type?: unknown; content?: unknown
   if (next.responsiveOverrides?.mobile && typeof next.responsiveOverrides.mobile === "object") {
     next.responsiveOverrides = {
       ...next.responsiveOverrides,
-      mobile: sanitizeUserStyle(next.responsiveOverrides.mobile as Partial<DesignNodeStyle>),
+      mobile: sanitizeUserStyle(next.responsiveOverrides.mobile as Partial<DesignNodeStyle>, { isOverride: true }),
     };
   }
   if (next.type === "svg" && next.content && typeof next.content === "object") {
@@ -863,6 +889,14 @@ export function sanitizeTreeStyles<T extends { type?: unknown; content?: unknown
     delete rawContent.svgMarkup;
     rawContent.svgViewBox = viewBox;
     rawContent.svgElements = elements;
+    if (rawContent.vectorData !== undefined) {
+      const cleanVectorData = sanitizeVectorDocumentData(rawContent.vectorData);
+      if (cleanVectorData) {
+        rawContent.vectorData = cleanVectorData;
+      } else {
+        delete rawContent.vectorData;
+      }
+    }
     next.content = rawContent;
   }
   if (Array.isArray(next.children)) next.children = next.children.map((child) => sanitizeTreeStyles(child));

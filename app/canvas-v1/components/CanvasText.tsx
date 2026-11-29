@@ -8,6 +8,7 @@ import { ComposeDocumentViewV6 } from "./ComposeDocumentViewV6";
 import { SelectionOutlineOverlay } from "./SelectionOutlineOverlay";
 import { ENTER_TEXT_EDIT_MODE_EVENT } from "@/app/canvas-v1/hooks/useCanvasKeyboard";
 import { findDesignNodeById, type DesignNodeStyle } from "@/lib/canvas/design-node";
+import { resolveBreakpointTree } from "@/lib/canvas/responsive-tree";
 
 type CanvasTextProps = {
   item: TextItem;
@@ -22,6 +23,7 @@ export const CanvasText = React.memo(function CanvasText({ item, zoom, isDraggin
   const dispatch = useCanvasDispatch();
   const isSelected = useCanvasSelector((s) => s.selection.selectedItemIds.includes(item.id));
   const isActive = useCanvasSelector((s) => s.selection.activeItemId === item.id);
+  const breakpoint = useCanvasSelector((s) => s.activeBreakpoint ?? "desktop");
   const components = useCanvasSelector((s) => s.components);
   const masterEditDirty = useCanvasSelector((s) => Boolean(s.masterEditSession?.dirty));
   // Node selection only matters to the active item; other items select constants and skip it.
@@ -30,7 +32,7 @@ export const CanvasText = React.memo(function CanvasText({ item, zoom, isDraggin
     isActive ? s.selection.selectedNodeIds : EMPTY_SELECTED_NODE_IDS
   );
 
-  const tree = React.useMemo(() => canvasItemToDesignNode(item), [item]);
+  const tree = React.useMemo(() => resolveBreakpointTree(canvasItemToDesignNode(item), breakpoint), [item, breakpoint]);
   const effectiveSelectedNodeId = selectedNodeId ?? (isSelected && isActive ? tree.id : null);
 
   // Auto-enter inline text edit mode immediately when a newly placed empty text item mounts
@@ -52,8 +54,8 @@ export const CanvasText = React.memo(function CanvasText({ item, zoom, isDraggin
   }, [itemText, isActive, item.id, tree.id]);
 
   // Determine height: "hug" means height is not numeric — use minHeight only
-  const heightIsNumeric = typeof item.style.height === "number";
-  const computedHeight = heightIsNumeric ? (item.style.height as number) : undefined;
+  const computedHeight = typeof tree.style.height === "number" ? tree.style.height : undefined;
+  const width = tree.style.width;
 
   const handleNodeSelect = React.useCallback(
     (nodeId: string | null) => {
@@ -120,15 +122,15 @@ export const CanvasText = React.memo(function CanvasText({ item, zoom, isDraggin
     () => ({
       left: item.x,
       top: item.y,
-      width: typeof item.style.width === "number" ? item.style.width : "max-content",
-      minWidth: typeof item.style.width === "number" ? undefined : 16,
+      width: typeof width === "number" ? width : "max-content",
+      minWidth: typeof width === "number" ? undefined : 16,
       height: computedHeight,
       minHeight: computedHeight ? undefined : 20,
       zIndex: item.zIndex,
       opacity: isDragging ? 0.6 : 1,
       cursor: isDragging ? "grabbing" : "text",
     }),
-    [item.x, item.y, item.style.width, computedHeight, item.zIndex, isDragging]
+    [item.x, item.y, width, computedHeight, item.zIndex, isDragging]
   );
 
   const handleWrapperPointerDown = React.useCallback(
@@ -162,6 +164,7 @@ export const CanvasText = React.memo(function CanvasText({ item, zoom, isDraggin
       {(isSelected || isActive) && <SelectionOutlineOverlay color="#4B57DB" zoom={zoom} />}
       <ComposeDocumentViewV6
         tree={tree}
+        breakpoint={breakpoint}
         components={components}
         masterEditDirty={masterEditDirty}
         selectedNodeId={effectiveSelectedNodeId}
@@ -176,6 +179,7 @@ export const CanvasText = React.memo(function CanvasText({ item, zoom, isDraggin
         hideRootSelectionChrome
         canvasTool="select"
         itemId={item.id}
+        isItemDragging={isDragging}
         zoom={zoom}
         interactive
       />

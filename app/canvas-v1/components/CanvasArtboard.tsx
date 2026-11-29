@@ -3,11 +3,17 @@
 import { LiveBuildPreview } from "./live-build/LiveBuildPreview";
 import { useCanvasImageUploader } from "@/lib/canvas/use-canvas-asset-upload";
 import * as React from "react";
+import { RotateCcw } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useCanvasDispatch, useCanvasSelector, useCanvasStateGetter } from "@/lib/canvas/canvas-store";
 import { ComposeDocumentView, exitAnyActiveTextEditing } from "./ComposeDocumentView";
 import { artboardBreakpoint, resolveBreakpointTree } from "@/lib/canvas/responsive-tree";
-import { ComposeDocumentViewV6, exitAnyActiveTextEditingV6 } from "./ComposeDocumentViewV6";
+import {
+  ComposeDocumentViewV6,
+  dispatchMotionReplay,
+  exitAnyActiveTextEditingV6,
+  treeHasReplayableMotion,
+} from "./ComposeDocumentViewV6";
 import { BREAKPOINT_WIDTHS, findNodeById, isDesignNodeTree } from "@/lib/canvas/compose";
 import type { ArtboardItem, GenerationResult } from "@/lib/canvas/unified-canvas-state";
 import { responsiveSyncArtboardIds } from "@/lib/canvas/canvas-reducer";
@@ -127,6 +133,12 @@ export const CanvasArtboard = React.memo(function CanvasArtboard({
   );
   const artboardName =
     item.name?.trim() || `${activeBreakpoint.charAt(0).toUpperCase()}${activeBreakpoint.slice(1)}`;
+
+  const hasReplayableMotion = React.useMemo(
+    () => !isGenerating && isDesignNodeTree(displayTree) &&
+      treeHasReplayableMotion(displayTree as DesignNode, activeBreakpoint, components),
+    [isGenerating, displayTree, activeBreakpoint, components],
+  );
 
   // ── Handoff sequence state ─────────────────────────────────────────
   // Tracks the transition from animation → real content
@@ -452,7 +464,7 @@ export const CanvasArtboard = React.memo(function CanvasArtboard({
         {/* The checks pill row sits absolutely at the header's right end, counter-scaled;
             reserve its on-screen width so it never covers the name. */}
         <div
-          className="flex min-w-0 items-baseline gap-2"
+          className="flex min-w-0 items-center gap-2"
           style={artboardHeaderStyle}
         >
           <span
@@ -468,6 +480,23 @@ export const CanvasArtboard = React.memo(function CanvasArtboard({
           <span className="shrink-0 font-mono text-[10px] tabular-nums leading-none text-[var(--text-muted)]">
             {breakpointWidth} × {breakpointHeight}
           </span>
+          {hasReplayableMotion && (
+            <button
+              type="button"
+              data-motion-replay-btn="true"
+              aria-label="Replay motion"
+              title="Replay animations"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                dispatchMotionReplay(item.id);
+              }}
+              className="inline-flex h-[18px] shrink-0 cursor-pointer items-center gap-1 rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--card-bg)] px-1.5 font-sans text-[10px] font-medium leading-none text-[var(--text-secondary)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent-text)] outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-light)]"
+            >
+              <RotateCcw size={10} strokeWidth={1.75} aria-hidden />
+              <span>Replay</span>
+            </button>
+          )}
         </div>
         {showVerification ? (
           <VerificationStrip
@@ -554,6 +583,7 @@ export const CanvasArtboard = React.memo(function CanvasArtboard({
                   onInsertSection={variantPreview ? NOOP : handleInsertSectionV6}
                   onOpenGallery={variantPreview ? undefined : onOpenComponentGallery}
                   onDrawComplete={variantPreview ? undefined : onDrawComplete}
+                  isItemDragging={isDragging}
                   interactive={!variantPreview}
                 />
               ) : tokens ? (

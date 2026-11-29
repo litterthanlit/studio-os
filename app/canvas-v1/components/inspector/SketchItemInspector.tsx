@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { Eye, EyeOff, Trash2, Unlink } from "lucide-react";
+import { ArrowRight, Eye, EyeOff, Trash2, Unlink } from "lucide-react";
 import { useCanvas } from "@/lib/canvas/canvas-context";
 import type { CanvasItem, SketchItem } from "@/lib/canvas/unified-canvas-state";
 import { isValidSketchTarget } from "@/lib/canvas/sketch-path";
@@ -27,11 +27,13 @@ function targetDisplayName(item: CanvasItem): string {
 type SketchItemInspectorProps = {
   item: SketchItem;
   onContinueSketching?: (sketchId: string) => void;
+  onOpenBrainstorm?: (sketchId: string) => void;
 };
 
 export function SketchItemInspector({
   item,
   onContinueSketching,
+  onOpenBrainstorm,
 }: SketchItemInspectorProps) {
   const { state, dispatch } = useCanvas();
   const [labelDraft, setLabelDraft] = React.useState(item.label ?? "");
@@ -206,6 +208,16 @@ export function SketchItemInspector({
             >
               <IconSketchBrush size={13} strokeWidth={1.1} />
               <span>Continue sketching (B)</span>
+            </button>
+          )}
+          {onOpenBrainstorm && (
+            <button
+              type="button"
+              onClick={() => onOpenBrainstorm(item.id)}
+              className="inline-flex h-7 w-full cursor-pointer items-center justify-center gap-1.5 rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] px-2.5 text-[12px] font-medium text-[var(--accent-text)] transition-colors hover:border-[#4B57DB] hover:bg-[var(--accent-subtle)]"
+            >
+              <span>Brainstorm</span>
+              <ArrowRight size={12} strokeWidth={1.5} />
             </button>
           )}
           <button

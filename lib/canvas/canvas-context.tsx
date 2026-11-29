@@ -104,6 +104,8 @@ type CanvasContextValue = {
   canUndo: boolean;
   canRedo: boolean;
   agentPresence: AgentPresenceSelection | null;
+  isHydrated?: boolean;
+  initialReconcileDone?: boolean;
 };
 
 export const CanvasContext = createContext<CanvasContextValue | null>(null);
@@ -177,6 +179,7 @@ export function CanvasProvider({
   const hasHydratedRef = useRef(false);
   const hydratedProjectRef = useRef<string | null>(null);
   const [hydratedProjectId, setHydratedProjectId] = useState<string | null>(null);
+  const [initialReconciledProjectId, setInitialReconciledProjectId] = useState<string | null>(null);
   const [remoteApplySeq, setRemoteApplySeq] = useState(0);
   const hasInitialReconciledRef = useRef(false);
   const appliedRemoteRevisionRef = useRef<number | null>(null);
@@ -422,6 +425,7 @@ export function CanvasProvider({
     });
 
     hasInitialReconciledRef.current = true;
+    setInitialReconciledProjectId(projectId);
     // No Convex document and no local sync metadata: applied revision 0, so the seed save
     // conflicts with a document an agent created first instead of overwriting it.
     const initial = initialSyncDecision({ remoteDoc: remote, reconcile: result });
@@ -977,6 +981,8 @@ export function CanvasProvider({
 
   const canvasState = useMemo(() => extractCanvasState(reducerState), [reducerState]);
 
+  const initialReconcileDone = initialReconciledProjectId === projectId;
+
   const contextValue: CanvasContextValue = useMemo(
     () => ({
       state: canvasState,
@@ -984,8 +990,10 @@ export function CanvasProvider({
       canUndo: canUndoState(reducerState),
       canRedo: canRedoState(reducerState),
       agentPresence,
+      isHydrated,
+      initialReconcileDone,
     }),
-    [agentPresence, canvasState, dispatchGuarded, reducerState],
+    [agentPresence, canvasState, dispatchGuarded, initialReconcileDone, isHydrated, reducerState],
   );
 
   return (

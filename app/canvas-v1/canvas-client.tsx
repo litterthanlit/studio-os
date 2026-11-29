@@ -8,10 +8,12 @@ export function UnifiedCanvasPage({
   projectId,
   initialFocusItemId,
   initialFocusNodeId,
+  initialFocusDirectionId,
 }: {
   projectId: string;
   initialFocusItemId?: string | null;
   initialFocusNodeId?: string | null;
+  initialFocusDirectionId?: string | null;
 }) {
   return (
     <CanvasProvider key={projectId} projectId={projectId}>
@@ -21,6 +23,7 @@ export function UnifiedCanvasPage({
           projectId={projectId}
           initialFocusItemId={initialFocusItemId}
           initialFocusNodeId={initialFocusNodeId}
+          initialFocusDirectionId={initialFocusDirectionId}
         />
       </div>
     </CanvasProvider>

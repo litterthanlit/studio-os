@@ -17,12 +17,15 @@ import {
   PREVIEW_BRIDGE_SOURCE_EVENT,
   PREVIEW_PAUSE_COMMAND_EVENT,
 } from "@/lib/canvas/code-preview-doc";
+import type { DesignSystemTokens } from "@/lib/canvas/generate-system";
 import type { HandlePosition } from "../hooks/useResize";
 import { ResizeHandles } from "./ResizeHandles";
 import { SelectionOutlineOverlay } from "./SelectionOutlineOverlay";
+import { BrainstormOptionBadge, useBrainstormOptionForItem } from "./BrainstormOptionBadge";
 
 type CanvasCodeProps = {
   item: CodeItem;
+  designTokens?: DesignSystemTokens | null;
   isDragging?: boolean;
   isResizing?: boolean;
   onPointerDown?: (e: React.PointerEvent, itemId: string, x: number, y: number) => void;
@@ -35,18 +38,22 @@ type CanvasCodeProps = {
     itemW: number,
     itemH: number
   ) => void;
+  onSketchOver?: (itemId: string, directionId?: string) => void;
 };
 
 export const CanvasCode = React.memo(function CanvasCode({
   item,
+  designTokens,
   isDragging,
   isResizing,
   onPointerDown,
   onResizeHandlePointerDown,
+  onSketchOver,
 }: CanvasCodeProps) {
   const dispatch = useCanvasDispatch();
   const isSelected = useCanvasSelector((s) => s.selection.selectedItemIds.includes(item.id));
   const zoom = useCanvasSelector((s) => (isSelected ? s.viewport.zoom : 1));
+  const brainstormMatch = useBrainstormOptionForItem(item.id);
   const [editing, setEditing] = React.useState(false);
   const [draft, setDraft] = React.useState(item.content);
   const [replayKey, setReplayKey] = React.useState(0);
@@ -158,8 +165,9 @@ export const CanvasCode = React.memo(function CanvasCode({
       content: item.content,
       language: item.language,
       theme: isDarkTheme ? "dark" : "light",
+      designTokens,
     });
-  }, [mode, safeUrl, item.content, item.language, isDarkTheme]);
+  }, [mode, safeUrl, item.content, item.language, isDarkTheme, designTokens]);
 
   const allowCrossOriginUrl =
     Boolean(safeUrl) &&
@@ -192,9 +200,23 @@ export const CanvasCode = React.memo(function CanvasCode({
       data-canvas-item-id={item.id}
       data-code-item="true"
       data-code-mode={mode}
-      className="absolute"
+      className={cn(
+        "absolute",
+        brainstormMatch?.isUnpickedInPickedRound &&
+          "opacity-55 hover:opacity-100 transition-opacity",
+      )}
       style={wrapperStyle}
     >
+      {brainstormMatch && (
+        <BrainstormOptionBadge
+          itemId={item.id}
+          direction={brainstormMatch.direction}
+          option={brainstormMatch.option}
+          isPicked={brainstormMatch.isPicked}
+          offsetY={8}
+          onSketchOver={onSketchOver}
+        />
+      )}
       <div
         className={cn(
           "relative flex h-full w-full flex-col overflow-hidden rounded-[4px] border bg-[var(--card-bg)] transition-[border-color,box-shadow] duration-150",

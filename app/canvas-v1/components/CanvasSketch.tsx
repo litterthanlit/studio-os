@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { EyeOff, Trash2 } from "lucide-react";
+import { ArrowRight, EyeOff, Trash2 } from "lucide-react";
 import { useCanvasDispatch, useCanvasSelector } from "@/lib/canvas/canvas-store";
 import type { CanvasItem, SketchItem } from "@/lib/canvas/unified-canvas-state";
 import {
@@ -19,6 +19,7 @@ type CanvasSketchProps = {
   activeTool: string;
   isDragging?: boolean;
   onPointerDown?: (e: React.PointerEvent, itemId: string, x: number, y: number) => void;
+  onOpenBrainstorm?: (sketchId: string) => void;
 };
 
 type DerivedStroke = {
@@ -46,6 +47,7 @@ export const CanvasSketch = React.memo(function CanvasSketch({
   activeTool,
   isDragging,
   onPointerDown,
+  onOpenBrainstorm,
 }: CanvasSketchProps) {
   const dispatch = useCanvasDispatch();
   const isSelected = useCanvasSelector((s) => s.selection.selectedItemIds.includes(item.id));
@@ -202,6 +204,22 @@ export const CanvasSketch = React.memo(function CanvasSketch({
           <span className="font-mono text-[10px] tabular-nums text-[var(--text-muted)]">
             {item.strokes.length}
           </span>
+          {onOpenBrainstorm && (
+            <button
+              type="button"
+              aria-label={`Brainstorm with ${item.name}`}
+              title="Attach sketch and open Brainstorm"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpenBrainstorm(item.id);
+              }}
+              className="ml-0.5 inline-flex h-4 cursor-pointer items-center gap-0.5 rounded-[2px] px-1 text-[10px] font-medium text-[var(--accent-text)] transition-colors hover:bg-[var(--accent-subtle)]"
+            >
+              <span>Brainstorm</span>
+              <ArrowRight size={10} strokeWidth={1.6} />
+            </button>
+          )}
           <button
             type="button"
             aria-label={`Hide ${item.name}`}

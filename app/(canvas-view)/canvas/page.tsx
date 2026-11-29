@@ -14,6 +14,7 @@ export default async function Page({
     step?: string;
     item?: string | string[];
     node?: string | string[];
+    direction?: string | string[];
   }>;
 }) {
   const params = await Promise.resolve(searchParams);
@@ -24,15 +25,22 @@ export default async function Page({
   const query = new URLSearchParams();
   const rawItem = Array.isArray(params.item) ? params.item[0] : params.item;
   const rawNode = Array.isArray(params.node) ? params.node[0] : params.node;
+  const rawDirection = Array.isArray(params.direction) ? params.direction[0] : params.direction;
   if (rawItem) query.set("item", rawItem);
   if (rawNode) query.set("node", rawNode);
-  const { itemId: initialFocusItemId, nodeId: initialFocusNodeId } = parseCanvasDeepLink(query);
+  if (rawDirection) query.set("direction", rawDirection);
+  const {
+    itemId: initialFocusItemId,
+    nodeId: initialFocusNodeId,
+    directionId: initialFocusDirectionId,
+  } = parseCanvasDeepLink(query);
 
   // V3: If URL has legacy `step` param, redirect once to clean URL without it (preserving deep link)
   if (params.step) {
     const cleanParams = new URLSearchParams({ project: params.project });
     if (initialFocusItemId) cleanParams.set("item", initialFocusItemId);
     if (initialFocusItemId && initialFocusNodeId) cleanParams.set("node", initialFocusNodeId);
+    if (initialFocusDirectionId) cleanParams.set("direction", initialFocusDirectionId);
     redirect(`/canvas?${cleanParams.toString()}`);
   }
 
@@ -41,6 +49,7 @@ export default async function Page({
       projectId={params.project}
       initialFocusItemId={initialFocusItemId}
       initialFocusNodeId={initialFocusNodeId}
+      initialFocusDirectionId={initialFocusDirectionId}
     />
   );
 }

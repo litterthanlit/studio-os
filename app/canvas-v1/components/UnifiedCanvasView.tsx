@@ -19,7 +19,7 @@ import {
   getArtboardStartX,
   getMoodboardBounds,
 } from "@/lib/canvas/unified-canvas-state";
-import type { CanvasItem, ReferenceItem, ArtboardItem, FrameItem, NoteItem, TextItem, SketchItem } from "@/lib/canvas/unified-canvas-state";
+import type { AgentDirection, CanvasItem, ReferenceItem, ArtboardItem, FrameItem, NoteItem, TextItem, SketchItem } from "@/lib/canvas/unified-canvas-state";
 import {
   SKETCH_INK_SWATCHES,
   resolveSketchWorldRect,
@@ -50,7 +50,11 @@ import { InspectorPanelV3 } from "./InspectorPanelV3";
 import { EditorLeftPanel, type EditorLeftTabId } from "./EditorLeftPanel";
 import { EditorTransportBar } from "./EditorTransportBar";
 import { PromptComposerV2 } from "./PromptComposerV2";
-import { isOpenAgentDirection } from "@/lib/canvas/agent-direction";
+import {
+  findActiveBrainstormOptionForItem,
+  getLatestBrainstormOptions,
+  isOpenAgentDirection,
+} from "@/lib/canvas/agent-direction";
 import { useEditorTheme } from "../hooks/useEditorTheme";
 import { EditorShortcutsModal } from "./EditorShortcutsModal";
 import { IconPrompt } from "./EditorIcons";
@@ -59,7 +63,7 @@ import { exitAnyActiveTextEditing } from "./ComposeDocumentView";
 import { useReferenceExtractor } from "../hooks/useReferenceExtractor";
 import { isModalDialogOpen, useCanvasKeyboard, type ClipboardEntry } from "../hooks/useCanvasKeyboard";
 import { AnimatePresence } from "framer-motion";
-import { Plug } from "lucide-react";
+import { Plug, X } from "lucide-react";
 import { SectionLibraryPanel } from "./SectionLibraryPanel";
 import { ComponentGalleryPanel } from "./ComponentGalleryPanel";
 import {
@@ -105,6 +109,7 @@ type UnifiedCanvasViewProps = {
   projectId: string;
   initialFocusItemId?: string | null;
   initialFocusNodeId?: string | null;
+  initialFocusDirectionId?: string | null;
 };
 
 function createLoadingArtboards(currentItems: CanvasItem[]) {
@@ -216,6 +221,46 @@ function getItemWorldRect(
   return { x: item.x, y: item.y, width: item.width, height: item.height };
 }
 
+function getLatestOptionsMessageId(direction: AgentDirection): string | null {
+  const messages = direction.messages;
+  if (!messages || messages.length === 0) return null;
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const msg = messages[i];
+    if (msg?.options && msg.options.length > 0) return msg.id;
+  }
+  return null;
+}
+
+function getDirectionFocusItemIds(
+  direction: AgentDirection,
+  allItems: readonly CanvasItem[],
+): string[] {
+  const presentIds = new Set(allItems.map((i) => i.id));
+  const optionItemIds = getLatestBrainstormOptions(direction)
+    .map((opt) => opt.artifactItemId)
+    .filter((id): id is string => typeof id === "string" && presentIds.has(id));
+  if (optionItemIds.length > 0) return optionItemIds;
+
+  const sketchIds = (direction.sketchItemIds ?? []).filter((id) => presentIds.has(id));
+  if (sketchIds.length > 0) return sketchIds;
+
+  if (direction.targetItemId && presentIds.has(direction.targetItemId)) {
+    return [direction.targetItemId];
+  }
+  return [];
+}
+
+function isTypingInEditableElement(): boolean {
+  if (typeof document === "undefined") return false;
+  const active = document.activeElement as HTMLElement | null;
+  if (!active) return false;
+  return (
+    active.tagName === "INPUT" ||
+    active.tagName === "TEXTAREA" ||
+    active.isContentEditable
+  );
+}
+
 const LAYERS_DEFAULT_OPEN_QUERY = "(min-width: 1200px)";
 
 function subscribeLayersDefaultQuery(onChange: () => void): () => void {
@@ -228,8 +273,9 @@ export function UnifiedCanvasView({
   projectId,
   initialFocusItemId,
   initialFocusNodeId,
+  initialFocusDirectionId,
 }: UnifiedCanvasViewProps) {
-  const { state, dispatch, agentPresence } = useCanvas();
+  const { state, dispatch, agentPresence, isHydrated, initialReconcileDone } = useCanvas();
   const imageUploader = useCanvasAssetUpload(projectId);
   // Existing data-URL images move to file storage in the background once signed in.
   useDataUrlAssetMigration({ items: state.items, uploader: imageUploader, dispatch });
@@ -265,6 +311,14 @@ export function UnifiedCanvasView({
   );
   const [leftPanelTab, setLeftPanelTab] = React.useState<EditorLeftTabId>("layers");
   const [promptDrawerOpen, setPromptDrawerOpen] = React.useState(false);
+  const [drawerView, setDrawerView] = React.useState<"direction" | "brainstorm">("direction");
+  const [activeBrainstormDirectionId, setActiveBrainstormDirectionId] = React.useState<string | null>(null);
+  const [attachedBrainstormSketchIds, setAttachedBrainstormSketchIds] = React.useState<string[]>([]);
+  const [liveOptionsBanner, setLiveOptionsBanner] = React.useState<{
+    directionId: string;
+    optionCount: number;
+    itemIds: string[];
+  } | null>(null);
   const [promptVarySignal, setPromptVarySignal] = React.useState(0);
   const pendingDirectionCount = React.useMemo(
     () => (state.agentDirections ?? []).filter(isOpenAgentDirection).length,
@@ -394,6 +448,7 @@ export function UnifiedCanvasView({
   }, []);
 
   const openEngineDirection = React.useCallback(() => {
+    setDrawerView("direction");
     setDirectionMode("engine");
     openPromptDrawer();
   }, [openPromptDrawer]);
@@ -437,12 +492,14 @@ export function UnifiedCanvasView({
   }, []);
 
   const handleRetryGeneration = React.useCallback(() => {
+    setDrawerView("direction");
     setDirectionMode("engine");
     setPromptDrawerOpen(true);
     promptRetryRef.current?.();
   }, []);
 
   const focusPromptWithPrefill = React.useCallback((prefill: string) => {
+    setDrawerView("direction");
     setDirectionMode("engine");
     setPromptDrawerOpen(true);
     dispatch({ type: "SET_PROMPT", value: prefill });
@@ -456,6 +513,7 @@ export function UnifiedCanvasView({
   }, [dispatch]);
 
   const bumpPromptVary = React.useCallback(() => {
+    setDrawerView("direction");
     setDirectionMode("engine");
     setPromptVarySignal((v) => v + 1);
   }, []);
@@ -549,22 +607,54 @@ export function UnifiedCanvasView({
     setActiveTool("sketch");
   }, [dispatch, items]);
 
-  const handleOpenDirectionFromSketch = React.useCallback(() => {
-    const sketches = items.filter((i): i is SketchItem => i.kind === "sketch");
-    const targetSketch =
-      (activeSessionSketchId
-        ? sketches.find((s) => s.id === activeSessionSketchId)
-        : undefined) ??
-      sketches.reduce<SketchItem | undefined>(
-        (best, s) => (!best || s.zIndex >= best.zIndex ? s : best),
-        undefined,
-      );
-    if (targetSketch) {
-      dispatch({ type: "SELECT_ITEM", itemId: targetSketch.id });
-    }
-    exitSketchMode();
-    openPromptDrawer();
-  }, [activeSessionSketchId, dispatch, exitSketchMode, items, openPromptDrawer]);
+  const handleSketchOver = React.useCallback(
+    (_itemId: string, directionId?: string) => {
+      if (directionId) {
+        setActiveBrainstormDirectionId(directionId);
+      }
+      setPromptDrawerOpen(false);
+      setSketchEraser(false);
+      setActiveSessionSketchId(null);
+      setActiveTool("sketch");
+    },
+    [],
+  );
+
+  const handleOpenBrainstormFromSketch = React.useCallback(
+    (explicitSketchId?: string) => {
+      const sketches = items.filter((i): i is SketchItem => i.kind === "sketch");
+      const targetSketch =
+        (explicitSketchId
+          ? sketches.find((s) => s.id === explicitSketchId)
+          : undefined) ??
+        (activeSessionSketchId
+          ? sketches.find((s) => s.id === activeSessionSketchId)
+          : undefined) ??
+        sketches.reduce<SketchItem | undefined>(
+          (best, s) => (!best || s.zIndex >= best.zIndex ? s : best),
+          undefined,
+        );
+      if (targetSketch) {
+        dispatch({ type: "SELECT_ITEM", itemId: targetSketch.id });
+        setAttachedBrainstormSketchIds((prev) =>
+          prev.includes(targetSketch.id) ? prev : [...prev, targetSketch.id],
+        );
+        if (targetSketch.targetItemId) {
+          const matchedOption = findActiveBrainstormOptionForItem(
+            state.agentDirections,
+            targetSketch.targetItemId,
+          );
+          if (matchedOption) {
+            setActiveBrainstormDirectionId(matchedOption.direction.id);
+          }
+        }
+      }
+      exitSketchMode();
+      setDrawerView("brainstorm");
+      setPromptDrawerOpen(true);
+    },
+    [activeSessionSketchId, dispatch, exitSketchMode, items, state.agentDirections],
+  );
 
   const commentItems = React.useMemo(
     () => items.filter((i): i is NoteItem => i.kind === "note" && i.variant === "comment"),
@@ -1212,6 +1302,159 @@ export function UnifiedCanvasView({
     currentY: number;
   } | null>(null);
 
+  const focusCanvasItems = React.useCallback(
+    (itemIds: string[]) => {
+      const container = containerRef.current;
+      if (!container || itemIds.length === 0) return;
+      const currentItems = itemsRef.current;
+      const idSet = new Set(itemIds);
+      const targets = currentItems.filter((item) => idSet.has(item.id));
+      if (targets.length === 0) return;
+
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+      for (const target of targets) {
+        const rect = getItemWorldRect(target, currentItems);
+        minX = Math.min(minX, rect.x);
+        minY = Math.min(minY, rect.y);
+        maxX = Math.max(maxX, rect.x + rect.width);
+        maxY = Math.max(maxY, rect.y + rect.height);
+      }
+
+      const { pan, zoom } = fitBoxInVisibleRect(
+        container,
+        { x: minX, y: minY, width: maxX - minX, height: maxY - minY },
+        124,
+        targets.length === 1 ? 1.5 : 1.0,
+      );
+      triggerDiscreteZoom();
+      dispatch({ type: "SET_VIEWPORT", pan, zoom });
+      if (targets.length === 1) {
+        dispatch({ type: "SELECT_ITEM", itemId: targets[0]!.id });
+      }
+    },
+    [containerRef, dispatch, triggerDiscreteZoom],
+  );
+
+  const userBusyRef = React.useRef(false);
+  React.useEffect(() => {
+    userBusyRef.current =
+      draggingId !== null ||
+      resizingId !== null ||
+      Boolean(dragSelection) ||
+      activeTool === "sketch" ||
+      activeTool === "pen" ||
+      activeTool === "frame" ||
+      activeTool === "text";
+  }, [activeTool, dragSelection, draggingId, resizingId]);
+
+  const seenOptionRoundsRef = React.useRef<Set<string> | null>(null);
+  const absorbedReconcileRef = React.useRef(false);
+  const appliedInitialDirectionRef = React.useRef(false);
+
+  // Deep-link focus (?direction=<id>): once canvas hydrates and matches initialFocusDirectionId,
+  // fit the option artifacts (or linked sketches / target) in view and open Brainstorm once.
+  React.useEffect(() => {
+    if (appliedInitialDirectionRef.current || !initialFocusDirectionId || isHydrated === false) {
+      return;
+    }
+    const direction = (state.agentDirections ?? []).find(
+      (d) => d.id === initialFocusDirectionId,
+    );
+    if (!direction) return;
+
+    appliedInitialDirectionRef.current = true;
+    const latestMsgId = getLatestOptionsMessageId(direction);
+    if (latestMsgId) {
+      if (!seenOptionRoundsRef.current) seenOptionRoundsRef.current = new Set();
+      seenOptionRoundsRef.current.add(`${direction.id}:${latestMsgId}`);
+    }
+
+    const focusIds = getDirectionFocusItemIds(direction, items);
+    if (focusIds.length > 0) {
+      focusCanvasItems(focusIds);
+    }
+    setActiveBrainstormDirectionId(direction.id);
+    setDrawerView("brainstorm");
+    setPromptDrawerOpen(true);
+  }, [focusCanvasItems, initialFocusDirectionId, isHydrated, items, state.agentDirections]);
+
+  // Live agent `options_ready` arrival: seed from hydrated state (and initial Convex reconcile)
+  // so initial load never triggers false arrivals; subsequent agent option rounds auto-focus
+  // when idle or surface a crisp non-blocking banner when the user is mid-gesture / typing.
+  React.useEffect(() => {
+    if (isHydrated === false) return;
+    const directions = state.agentDirections ?? [];
+    const currentReadyRounds: Array<{
+      key: string;
+      direction: AgentDirection;
+      updatedAtMs: number;
+    }> = [];
+
+    for (const dir of directions) {
+      if (dir.status !== "options_ready") continue;
+      const latestMsgId = getLatestOptionsMessageId(dir);
+      if (!latestMsgId) continue;
+      currentReadyRounds.push({
+        key: `${dir.id}:${latestMsgId}`,
+        direction: dir,
+        updatedAtMs: Number.isFinite(Date.parse(dir.updatedAt))
+          ? Date.parse(dir.updatedAt)
+          : 0,
+      });
+    }
+
+    if (seenOptionRoundsRef.current === null) {
+      seenOptionRoundsRef.current = new Set(currentReadyRounds.map((r) => r.key));
+      absorbedReconcileRef.current = Boolean(initialReconcileDone);
+      return;
+    }
+
+    if (initialReconcileDone && !absorbedReconcileRef.current) {
+      for (const r of currentReadyRounds) {
+        seenOptionRoundsRef.current.add(r.key);
+      }
+      absorbedReconcileRef.current = true;
+      return;
+    }
+
+    const newlyArrived = currentReadyRounds.filter(
+      (r) => !seenOptionRoundsRef.current!.has(r.key),
+    );
+    if (newlyArrived.length === 0) return;
+
+    for (const r of newlyArrived) {
+      seenOptionRoundsRef.current.add(r.key);
+    }
+    newlyArrived.sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+    const newest = newlyArrived[0]!.direction;
+    const focusIds = getDirectionFocusItemIds(newest, items);
+    const optionCount = getLatestBrainstormOptions(newest).length;
+
+    const isBusy =
+      userBusyRef.current ||
+      isPanningRef.current ||
+      isTypingInEditableElement();
+
+    if (!isBusy) {
+      if (focusIds.length > 0) {
+        focusCanvasItems(focusIds);
+      }
+      setActiveBrainstormDirectionId(newest.id);
+      setDrawerView("brainstorm");
+      setPromptDrawerOpen(true);
+      setLiveOptionsBanner(null);
+    } else {
+      setLiveOptionsBanner({
+        directionId: newest.id,
+        optionCount,
+        itemIds: focusIds,
+      });
+    }
+  }, [focusCanvasItems, initialReconcileDone, isHydrated, isPanningRef, items, state.agentDirections]);
+
   const handleDragSelectDown = React.useCallback(
     (e: React.MouseEvent) => {
       // Only left mouse button
@@ -1685,6 +1928,7 @@ export function UnifiedCanvasView({
                   onPointerDown={handleItemPointerDown}
                   onRetry={handleRetryGeneration}
                   onDrawComplete={handleNestedDrawComplete}
+                  onSketchOver={handleSketchOver}
                 />
               );
             case "note": {
@@ -1716,10 +1960,12 @@ export function UnifiedCanvasView({
                 <CanvasCode
                   key={item.id}
                   item={item}
+                  designTokens={tokens}
                   isDragging={draggingId === item.id}
                   isResizing={resizingId === item.id}
                   onPointerDown={handleItemPointerDown}
                   onResizeHandlePointerDown={handleResizePointerDown}
+                  onSketchOver={handleSketchOver}
                 />
               );
             case "arrow":
@@ -1762,6 +2008,7 @@ export function UnifiedCanvasView({
                   activeTool={activeTool}
                   isDragging={draggingId === item.id}
                   onPointerDown={handleItemPointerDown}
+                  onOpenBrainstorm={handleOpenBrainstormFromSketch}
                 />
               );
             default:
@@ -2020,6 +2267,7 @@ export function UnifiedCanvasView({
           onOpenGenerate={openEngineDirection}
           onBumpPromptVary={bumpPromptVary}
           onContinueSketching={handleContinueSketching}
+          onOpenBrainstorm={handleOpenBrainstormFromSketch}
         />
       )}
 
@@ -2064,9 +2312,62 @@ export function UnifiedCanvasView({
             compactFloating
             open={promptDrawerOpen}
             onClose={() => setPromptDrawerOpen(false)}
+            drawerView={drawerView}
+            onDrawerViewChange={setDrawerView}
+            activeBrainstormDirectionId={activeBrainstormDirectionId}
+            onSelectBrainstormDirectionId={setActiveBrainstormDirectionId}
+            initialAttachedSketchIds={attachedBrainstormSketchIds}
+            onFocusItems={focusCanvasItems}
+            onSketchOver={handleSketchOver}
           />
         </div>
       </div>
+
+      {/* Non-blocking live agent visual options arrival banner when user is mid-gesture / typing */}
+      {liveOptionsBanner && !promptDrawerOpen && (
+        <div
+          role="status"
+          aria-live="polite"
+          data-brainstorm-arrival-banner="true"
+          className={cn(
+            "pointer-events-auto absolute left-1/2 z-40 flex w-max max-w-[min(520px,calc(100%-24px))] -translate-x-1/2 items-center gap-2.5 rounded-[6px] border border-[var(--border-control)] bg-[var(--card-bg)] px-3 py-1.5 text-[11.5px] leading-[1.4] text-[var(--text-primary)]",
+            activeTool === "sketch" ? "bottom-[114px]" : "bottom-[70px]",
+          )}
+          style={{ boxShadow: "var(--island-shadow, var(--float-shadow))" }}
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#4B57DB]" aria-hidden="true" />
+          <span className="min-w-0 font-medium">
+            Agent presented {liveOptionsBanner.optionCount}{" "}
+            visual {liveOptionsBanner.optionCount === 1 ? "option" : "options"}
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              const banner = liveOptionsBanner;
+              setLiveOptionsBanner(null);
+              if (activeTool === "sketch") exitSketchMode();
+              if (banner.itemIds.length > 0) {
+                focusCanvasItems(banner.itemIds);
+              }
+              setActiveBrainstormDirectionId(banner.directionId);
+              setDrawerView("brainstorm");
+              setPromptDrawerOpen(true);
+            }}
+            className="shrink-0 cursor-pointer whitespace-nowrap rounded-[4px] bg-[#4B57DB] px-2.5 py-1 text-[11px] font-medium text-white transition-colors hover:bg-[#3D49C7] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#4B57DB]"
+          >
+            View
+          </button>
+          <button
+            type="button"
+            onClick={() => setLiveOptionsBanner(null)}
+            aria-label="Dismiss visual options notification"
+            className="flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-[3px] text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#4B57DB]"
+          >
+            <X size={13} strokeWidth={1.5} />
+          </button>
+        </div>
+      )}
 
       {/* Floating Sketch sub-bar above bottom dock */}
       {activeTool === "sketch" && !promptDrawerOpen && (
@@ -2085,7 +2386,7 @@ export function UnifiedCanvasView({
           isEraser={sketchEraser}
           onToggleEraser={() => setSketchEraser((v) => !v)}
           hasSketches={items.some((i) => i.kind === "sketch")}
-          onOpenDirection={handleOpenDirectionFromSketch}
+          onOpenBrainstorm={() => handleOpenBrainstormFromSketch()}
         />
       )}
 

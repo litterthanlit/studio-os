@@ -25,6 +25,7 @@ import { GenerationAnimation } from "./GenerationAnimation";
 import { VariantCarousel } from "./VariantCarousel";
 import { VerificationStrip } from "./verify/VerificationStrip";
 import { SelectionOutlineOverlay } from "./SelectionOutlineOverlay";
+import { BrainstormOptionBadge, useBrainstormOptionForItem } from "./BrainstormOptionBadge";
 
 type CanvasArtboardProps = {
   item: ArtboardItem;
@@ -44,6 +45,7 @@ type CanvasArtboardProps = {
   onFocusPromptWithPrefill?: (prefill: string) => void;
   onRetry?: () => void;
   onDrawComplete?: () => void;
+  onSketchOver?: (itemId: string, directionId?: string) => void;
 };
 
 const EMPTY_SELECTED_NODE_IDS: string[] = [];
@@ -84,11 +86,13 @@ export const CanvasArtboard = React.memo(function CanvasArtboard({
   onFocusPromptWithPrefill,
   onRetry,
   onDrawComplete,
+  onSketchOver,
 }: CanvasArtboardProps) {
   const dispatch = useCanvasDispatch();
   const getCanvasState = useCanvasStateGetter();
   const isSelected = useCanvasSelector((s) => s.selection.selectedItemIds.includes(item.id));
   const isActiveArtboard = useCanvasSelector((s) => s.selection.activeItemId === item.id);
+  const brainstormMatch = useBrainstormOptionForItem(item.id);
   const contentRef = React.useRef<HTMLDivElement>(null);
 
   // Variant preview: if this artboard is showing variants, display the active variant tree
@@ -452,10 +456,24 @@ export const CanvasArtboard = React.memo(function CanvasArtboard({
   return (
     <div
       data-canvas-item-id={item.id}
-      className="absolute"
+      className={cn(
+        "absolute",
+        brainstormMatch?.isUnpickedInPickedRound &&
+          "opacity-55 hover:opacity-100 transition-opacity",
+      )}
       style={wrapperStyle}
       onPointerDown={handleWrapperPointerDown}
     >
+      {brainstormMatch && (
+        <BrainstormOptionBadge
+          itemId={item.id}
+          direction={brainstormMatch.direction}
+          option={brainstormMatch.option}
+          isPicked={brainstormMatch.isPicked}
+          offsetY={8}
+          onSketchOver={onSketchOver}
+        />
+      )}
       {/* Artboard header */}
       <div
         className="relative flex items-end justify-between gap-2 select-none"

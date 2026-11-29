@@ -19,7 +19,7 @@ export type SketchSubBarProps = {
   isEraser: boolean;
   onToggleEraser: () => void;
   hasSketches: boolean;
-  onOpenDirection: () => void;
+  onOpenBrainstorm: () => void;
 };
 
 const STYLE_OPTIONS: ReadonlyArray<{
@@ -45,7 +45,7 @@ export function SketchSubBar({
   isEraser,
   onToggleEraser,
   hasSketches,
-  onOpenDirection,
+  onOpenBrainstorm,
 }: SketchSubBarProps) {
   return (
     <div
@@ -129,17 +129,17 @@ export function SketchSubBar({
         })}
       </div>
 
-      {/* Quick handoff into Direction drawer */}
+      {/* Quick handoff into Brainstorm drawer */}
       {hasSketches && (
         <>
           <div className="h-4 w-px shrink-0 bg-[var(--dock-border)]" aria-hidden="true" />
           <button
             type="button"
-            onClick={onOpenDirection}
-            title="Select sketch and open Direction (K)"
-            className="flex h-6 cursor-pointer items-center gap-1 rounded-[4px] px-2 text-[11.5px] font-medium text-[var(--text-secondary)] transition-colors duration-100 hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/60"
+            onClick={onOpenBrainstorm}
+            title="Attach sketch and open Brainstorm (K)"
+            className="flex h-6 cursor-pointer items-center gap-1 rounded-[4px] px-2 text-[11.5px] font-medium text-[var(--accent-text)] transition-colors duration-100 hover:bg-[var(--accent-subtle)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/60"
           >
-            <span>Open Direction</span>
+            <span>Brainstorm</span>
             <ArrowRight size={12} strokeWidth={1.5} className="shrink-0" />
           </button>
         </>

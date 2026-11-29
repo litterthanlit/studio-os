@@ -691,6 +691,7 @@ type InspectorPanelV3Props = {
   /** Bumps PromptComposerV2 vary signal in the Direction drawer (AI preview vary). */
   onBumpPromptVary?: () => void;
   onContinueSketching?: (sketchId: string) => void;
+  onOpenBrainstorm?: (sketchId: string) => void;
 };
 
 export function InspectorPanelV3({
@@ -700,6 +701,7 @@ export function InspectorPanelV3({
   onOpenGenerate,
   onBumpPromptVary,
   onContinueSketching,
+  onOpenBrainstorm,
 }: InspectorPanelV3Props) {
   const { state, dispatch } = useCanvas();
   const { selection, items, prompt } = state;
@@ -1043,6 +1045,7 @@ export function InspectorPanelV3({
         key={singleSelected.id}
         item={singleSelected}
         onContinueSketching={onContinueSketching}
+        onOpenBrainstorm={onOpenBrainstorm}
       />
     );
   } else if (singleSelected?.kind === "artboard") {

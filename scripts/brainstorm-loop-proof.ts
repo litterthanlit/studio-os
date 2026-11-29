@@ -6,6 +6,8 @@
  * Run: npm run proof:brainstorm-loop
  */
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { buildAgentDesignBrief } from "../lib/agent/agent-design-brief";
 import {
@@ -15,6 +17,7 @@ import {
 } from "../lib/agent/canvas-agent-ops";
 import { buildCanvasUrl, parseCanvasDeepLink } from "../lib/agent/canvas-url";
 import { defaultDesignTokens } from "../lib/agent/default-design-tokens";
+import { buildCodePreviewSrcDoc } from "../lib/canvas/code-preview-doc";
 import {
   registerStudioOsMcpTools,
   STUDIO_OS_MCP_INSTRUCTIONS,
@@ -982,6 +985,159 @@ async function testMcpRegistryAndDispatch() {
   console.log("  ✓ MCP registry exposes 34 tools and dispatches present_visual_options + update_direction");
 }
 
+function testPhase3bEyesTokensAndUiContracts() {
+  const root = path.resolve(__dirname, "..");
+
+  // 1. Omitting designTokens keeps legacy output 100% unchanged (no Eyes token block)
+  const legacyHtml = buildCodePreviewSrcDoc({
+    content: "<section>Hero</section>",
+    language: "html",
+    theme: "light",
+  });
+  const nullTokensHtml = buildCodePreviewSrcDoc({
+    content: "<section>Hero</section>",
+    language: "html",
+    theme: "light",
+    designTokens: null,
+  });
+  assert.equal(legacyHtml.html, nullTokensHtml.html);
+  assert.ok(!legacyHtml.html.includes("__studio_eyes_tokens__"));
+  assert.ok(!legacyHtml.html.includes("--studio-accent"));
+
+  // 2. Providing designTokens injects sanitized :root CSS variables & font links
+  const baseTokens = defaultDesignTokens();
+  const styledTokens = {
+    ...baseTokens,
+    colors: {
+      ...baseTokens.colors,
+      background: "#FAFAF8",
+      text: "#1A1A1A",
+      accent: "#4B57DB",
+      surface: "#FFFFFF",
+      textMuted: "#6B6B6B",
+      border: "#E5E5E0",
+    },
+    typography: {
+      ...baseTokens.typography,
+      fontFamily: "'Instrument Serif', 'Inter', sans-serif",
+    },
+  };
+  const withTokensHtml = buildCodePreviewSrcDoc({
+    content: "<section>Hero</section>",
+    language: "html",
+    theme: "light",
+    designTokens: styledTokens,
+  });
+  assert.ok(withTokensHtml.html.includes('id="__studio_eyes_tokens__"'));
+  assert.ok(withTokensHtml.html.includes("--studio-bg: #FAFAF8;"));
+  assert.ok(withTokensHtml.html.includes("--studio-fg: #1A1A1A;"));
+  assert.ok(withTokensHtml.html.includes("--studio-accent: #4B57DB;"));
+  assert.ok(withTokensHtml.html.includes("--studio-surface: #FFFFFF;"));
+  assert.ok(withTokensHtml.html.includes("--studio-muted: #6B6B6B;"));
+  assert.ok(withTokensHtml.html.includes("--studio-border: #E5E5E0;"));
+  assert.ok(
+    withTokensHtml.html.includes("--studio-font-display: 'Instrument Serif', Inter, sans-serif;"),
+  );
+  assert.ok(
+    withTokensHtml.html.includes("fonts.googleapis.com/css2?family=Instrument+Serif"),
+    "injects web-font stylesheet link for Instrument Serif",
+  );
+
+  const withTokensTsx = buildCodePreviewSrcDoc({
+    content: "export default function Demo() { return <div />; }",
+    language: "tsx",
+    designTokens: styledTokens,
+  });
+  assert.equal(withTokensTsx.kind, "module");
+  assert.ok(withTokensTsx.html.includes("--studio-accent: #4B57DB;"));
+
+  // 3. Malicious CSS injection attempts in colors or font names are strictly stripped
+  const evilTokens = {
+    ...styledTokens,
+    colors: {
+      ...styledTokens.colors,
+      background: "#FFFFFF; } body { background: url(https://evil.test/x) }",
+      accent: "</style><script>alert(1)</script>",
+      text: "rgb(20, 20, 20)",
+    },
+    typography: {
+      ...styledTokens.typography,
+      fontFamily: "Inter'; } body { display: none } /*, 'Space Grotesk', sans-serif",
+    },
+  };
+  const sanitizedDoc = buildCodePreviewSrcDoc({
+    content: "<div>Safe</div>",
+    language: "html",
+    designTokens: evilTokens,
+  });
+  assert.ok(!sanitizedDoc.html.includes("evil.test"), "strips URL CSS breakout");
+  assert.ok(!sanitizedDoc.html.includes("alert(1)"), "strips </style><script> breakout");
+  assert.ok(!sanitizedDoc.html.includes("display: none"), "strips malicious font stack payload");
+  assert.ok(sanitizedDoc.html.includes("--studio-fg: rgb(20, 20, 20);"), "keeps safe rgb() color");
+  assert.ok(
+    sanitizedDoc.html.includes("--studio-font-body: 'Space Grotesk', sans-serif;"),
+    "keeps only safe font segments",
+  );
+
+  // 4. Phase 3B UI structural contracts
+  const pageSrc = readFileSync(path.join(root, "app/(canvas-view)/canvas/page.tsx"), "utf8");
+  assert.ok(pageSrc.includes("direction?: string | string[]"), "canvas/page.tsx accepts direction query param");
+  assert.ok(pageSrc.includes("initialFocusDirectionId"), "canvas/page.tsx forwards initialFocusDirectionId");
+  assert.ok(
+    pageSrc.includes('cleanParams.set("direction", initialFocusDirectionId)'),
+    "canvas/page.tsx preserves direction across legacy step redirect",
+  );
+
+  const badgeSrc = readFileSync(
+    path.join(root, "app/canvas-v1/components/BrainstormOptionBadge.tsx"),
+    "utf8",
+  );
+  assert.ok(badgeSrc.includes('type: "PICK_BRAINSTORM_OPTION"'));
+  assert.ok(badgeSrc.includes("Sketch over"));
+  assert.ok(badgeSrc.includes("IconSketchBrush"));
+  assert.ok(badgeSrc.includes('transformOrigin: "bottom left"'));
+  assert.equal(/\brounded-(?:xl|lg)\b/.test(badgeSrc), false, "BrainstormOptionBadge avoids rounded-xl/lg");
+  assert.equal(/\bbackdrop-blur/.test(badgeSrc), false, "BrainstormOptionBadge avoids backdrop-blur");
+
+  const panelSrc = readFileSync(
+    path.join(root, "app/canvas-v1/components/BrainstormPanel.tsx"),
+    "utf8",
+  );
+  assert.ok(panelSrc.includes('type: "ADD_AGENT_DIRECTION"'));
+  assert.ok(panelSrc.includes('type: "APPEND_DIRECTION_MESSAGE"'));
+  assert.ok(panelSrc.includes('type: "PICK_BRAINSTORM_OPTION"'));
+  assert.ok(panelSrc.includes('type: "CLEANUP_UNPICKED_OPTIONS"'));
+  assert.ok(panelSrc.includes('type: "PUSH_HISTORY"'));
+  assert.ok(panelSrc.includes("buildSmoothSketchPathD"));
+  assert.ok(panelSrc.includes("formatAgentDirectionBrief"));
+  assert.equal(/\brounded-(?:xl|lg)\b/.test(panelSrc), false, "BrainstormPanel avoids rounded-xl/lg");
+  assert.equal(/\bbackdrop-blur/.test(panelSrc), false, "BrainstormPanel avoids backdrop-blur");
+
+  const composerSrc = readFileSync(
+    path.join(root, "app/canvas-v1/components/PromptComposerV2.tsx"),
+    "utf8",
+  );
+  assert.ok(composerSrc.includes('"Options ready"'), "PromptComposerV2 maps options_ready status label");
+  assert.ok(composerSrc.includes('"Picked"'), "PromptComposerV2 maps picked status label");
+  assert.ok(composerSrc.includes("BrainstormPanel"), "PromptComposerV2 mounts BrainstormPanel");
+
+  const canvasCodeSrc = readFileSync(
+    path.join(root, "app/canvas-v1/components/CanvasCode.tsx"),
+    "utf8",
+  );
+  assert.ok(canvasCodeSrc.includes("designTokens"), "CanvasCode forwards designTokens to preview doc");
+  assert.ok(canvasCodeSrc.includes("BrainstormOptionBadge"), "CanvasCode mounts BrainstormOptionBadge");
+
+  const canvasArtboardSrc = readFileSync(
+    path.join(root, "app/canvas-v1/components/CanvasArtboard.tsx"),
+    "utf8",
+  );
+  assert.ok(canvasArtboardSrc.includes("BrainstormOptionBadge"), "CanvasArtboard mounts BrainstormOptionBadge");
+  assert.ok(canvasArtboardSrc.includes("opacity-55"), "CanvasArtboard dims unpicked options in picked round");
+
+  console.log("  ✓ Phase 3B Eyes token injection, CSS sanitization, ?direction= forwarding, and UI contracts");
+}
+
 async function main() {
   testSanitizerCapsAndLegacyCompat();
   testThreeWayMessageMerge();
@@ -989,7 +1145,8 @@ async function main() {
   testReducerActionsAndSketchDetach();
   testPresentVisualOptionsAndUpdateReply();
   await testMcpRegistryAndDispatch();
-  console.log("proof:brainstorm-loop passed (6/6)");
+  testPhase3bEyesTokensAndUiContracts();
+  console.log("proof:brainstorm-loop passed (7/7)");
 }
 
 main().catch((err) => {

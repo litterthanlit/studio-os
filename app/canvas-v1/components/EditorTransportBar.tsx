@@ -27,12 +27,16 @@ function DockIcon({ icon: Icon, className }: { icon: React.ComponentType<EditorI
   return <Icon size={DOCK_ICON_SIZE} strokeWidth={DOCK_ICON_STROKE} className={cn("shrink-0", className)} />;
 }
 
-/** Shared cell style: 36px, 4px radius, soft accent tint when on. */
+/**
+ * Shared cell style: 36px, 4px radius. On = accent-light tint with an accent glyph (about 1.3:1 against the dock in
+ * both themes, where accent-subtle was 1.15:1). The focus ring uses --accent-text, which is the accent in light
+ * (5.7:1 on the white dock) and the lighter #ACB5FF in dark (7.9:1; the plain accent is only 2.7:1 there).
+ */
 function dockCellClass(active: boolean) {
   return cn(
-    "flex h-9 cursor-pointer items-center justify-center rounded-[4px] transition-colors duration-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/60",
+    "flex h-9 cursor-pointer items-center justify-center rounded-[4px] transition-colors duration-100 focus-visible:outline-none focus-visible:ring-[1.5px] focus-visible:ring-[var(--accent-text)]",
     active
-      ? "bg-[var(--accent-subtle)] text-[var(--accent-text)]"
+      ? "bg-[var(--accent-light)] text-[var(--accent-text)]"
       : "text-[var(--text-primary)]/85 hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
   );
 }
@@ -162,14 +166,15 @@ export function EditorTransportBar({
         onClick={onTogglePrompt}
         className={cn(dockCellClass(promptOpen), "gap-2 px-2.5 text-[12.5px] font-medium")}
       >
-        <DockIcon icon={IconPrompt} className="text-[var(--accent-text)]" />
+        <DockIcon icon={IconPrompt} />
         <span>Direction</span>
         {dockBadgeCount > 0 && (
           <span
             data-testid="direction-dock-badge"
             className={cn(
               "rounded-[2px] px-1 py-[2px] font-mono text-[10px] leading-none tabular-nums",
-              pendingDirectionCount > 0
+              // Solid accent while queued or while the cell's own tint would swallow a tinted badge.
+              pendingDirectionCount > 0 || promptOpen
                 ? "bg-[var(--accent)] text-white"
                 : "bg-[var(--accent-subtle)] text-[var(--accent-text)]"
             )}

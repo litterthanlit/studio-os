@@ -343,6 +343,29 @@ function normalizeStyle(
     }
   }
 
+  // Validate borderSides — per-side numeric border widths clamped 0..64
+  if (s.borderSides !== undefined) {
+    if (s.borderSides && typeof s.borderSides === "object" && !Array.isArray(s.borderSides)) {
+      const rawSides = s.borderSides as Record<string, unknown>;
+      const cleanSides: { top?: number; right?: number; bottom?: number; left?: number } = {};
+      for (const side of ["top", "right", "bottom", "left"] as const) {
+        const val = rawSides[side];
+        if (typeof val === "number" && Number.isFinite(val)) {
+          cleanSides[side] = Math.max(0, Math.min(64, val));
+        }
+      }
+      if (Object.keys(cleanSides).length > 0) {
+        s.borderSides = cleanSides;
+      } else if (options?.isOverride) {
+        s.borderSides = {};
+      } else {
+        delete s.borderSides;
+      }
+    } else {
+      delete s.borderSides;
+    }
+  }
+
   // Validate gap / rowGap / columnGap — accept number, "Npx", or "rowGap colGap" string
   if (s.gap != null) {
     if (typeof s.gap === "string") {

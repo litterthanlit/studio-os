@@ -6,17 +6,14 @@ import { findDesignNodeById } from "@/lib/canvas/design-node";
 import { GapHandle } from "./GapHandle";
 import { PaddingHandle } from "./PaddingHandle";
 import { MeasurementLabel } from "./MeasurementLabel";
-import { useLayoutDrag } from "@/app/canvas-v1/hooks/useLayoutDrag";
-import { 
-  calculateGapRects, 
-  deltaToGap, 
-  constrainValue, 
+import {
+  calculateGapRects,
+  constrainValue,
   type GapRect,
-  calculatePaddingPositions, 
-  deltaToPadding, 
-  mergePadding,
+  calculatePaddingPositions,
+  deltaToPadding,
   applyPaddingModifiers,
-  type PaddingHandlePosition 
+  type PaddingHandlePosition,
 } from "@/app/canvas-v1/lib/layout-handle-math";
 
 export type LayoutHandlesOverlayProps = {
@@ -28,6 +25,21 @@ export type LayoutHandlesOverlayProps = {
   onPushHistory: (description: string) => void;
 };
 
+type PaddingSide = "top" | "right" | "bottom" | "left";
+type PaddingObject = { top?: number; right?: number; bottom?: number; left?: number };
+
+function normalizePaddingObject(raw: DesignNodeStyle["padding"]): PaddingObject {
+  if (!raw || typeof raw !== "object") return {};
+  return {
+    top: raw.top,
+    right: raw.right,
+    bottom: raw.bottom,
+    left: raw.left,
+  };
+}
+
+const subscribeNoop = () => () => {};
+
 export function LayoutHandlesOverlay({
   tree,
   selectedNodeId,
@@ -37,11 +49,12 @@ export function LayoutHandlesOverlay({
   onPushHistory,
 }: LayoutHandlesOverlayProps) {
   // Skip SSR - DOM-dependent component
-  const [isMounted, setIsMounted] = React.useState(false);
-  React.useEffect(() => {
-    setIsMounted(true);
-  }, []);
-  
+  const isMounted = React.useSyncExternalStore(
+    subscribeNoop,
+    () => true,
+    () => false,
+  );
+
   const [hoveredGapIndex, setHoveredGapIndex] = React.useState<number | null>(null);
   const [gapRects, setGapRects] = React.useState<GapRect[]>([]);
   const [dragState, setDragState] = React.useState<{
@@ -59,11 +72,12 @@ export function LayoutHandlesOverlay({
     pointerX: 0,
     pointerY: 0,
   });
+
   const [paddingPositions, setPaddingPositions] = React.useState<PaddingHandlePosition[]>([]);
   const [hoveredPaddingSide, setHoveredPaddingSide] = React.useState<string | null>(null);
   const [paddingDragState, setPaddingDragState] = React.useState<{
     isDragging: boolean;
-    side: "top" | "right" | "bottom" | "left" | null;
+    side: PaddingSide | null;
     startValue: number;
     currentValue: number;
     pointerX: number;
@@ -78,14 +92,49 @@ export function LayoutHandlesOverlay({
     pointerY: 0,
     modifiers: { shift: false, option: false },
   });
-  
+
+  // Refs hold exact drag origin & once-per-gesture history state so pointermove
+  // computes total delta from start (never per-frame drift) and pushes history
+  // strictly BEFORE the first mutation.
+  const gapDragRef = React.useRef<{
+    gapIndex: number;
+    startClientX: number;
+    startClientY: number;
+    startValue: number;
+    initialGap: number | string | undefined;
+    historyPushed: boolean;
+    lastEmittedValue: number | null;
+  } | null>(null);
+
+  const paddingDragRef = React.useRef<{
+    side: PaddingSide;
+    startClientX: number;
+    startClientY: number;
+    startValue: number;
+    initialPadding: PaddingObject;
+    historyPushed: boolean;
+    lastEmittedKey: string | null;
+  } | null>(null);
+
   const selectedNode = selectedNodeId ? findDesignNodeById(tree, selectedNodeId) : null;
+  const isVectorFrame = Boolean(
+    selectedNode?.children?.length === 1 && selectedNode.children[0]?.type === "svg",
+  );
+  // Restrict strictly to container frame nodes (excluding text, image, button, input, divider, icon, svg, vector frames).
+  const isNonContainerLeaf =
+    !selectedNode ||
+    selectedNode.type !== "frame" ||
+    isVectorFrame;
+
   const selectedGap =
     typeof selectedNode?.style.gap === "number" ? selectedNode.style.gap : 0;
-  const isLayoutContainer = selectedNode && 
-    (selectedNode.style.display === "flex" || selectedNode.style.display === "grid") &&
-    (selectedNode.children && selectedNode.children.length > 1);
-  
+  // Enable gap handles only for 1D flex containers (never 2D display: "grid").
+  const isLayoutContainer =
+    !isNonContainerLeaf &&
+    selectedNode.style.display !== "grid" &&
+    (selectedNode.style.display === "flex" || Boolean(selectedNode.style.flexDirection)) &&
+    Boolean(selectedNode.children && selectedNode.children.length > 1);
+
   // Measure gaps when selection changes
   React.useEffect(() => {
     if (!isLayoutContainer || !containerRef.current || !selectedNodeId || !selectedNode) {
@@ -95,7 +144,7 @@ export function LayoutHandlesOverlay({
 
     const container = containerRef.current;
     const parentEl = container.querySelector<HTMLElement>(
-      `[data-node-id="${selectedNodeId}"]`
+      `[data-node-id="${selectedNodeId}"]`,
     );
 
     if (!parentEl) {
@@ -114,7 +163,7 @@ export function LayoutHandlesOverlay({
       const finalChildren: HTMLElement[] = [];
       for (const child of treeChildren) {
         const el: HTMLElement | null = parentEl.querySelector<HTMLElement>(
-          `[data-node-id="${child.id}"]`
+          `[data-node-id="${child.id}"]`,
         );
         if (el && el !== parentEl) finalChildren.push(el);
       }
@@ -133,36 +182,44 @@ export function LayoutHandlesOverlay({
       // inside a CSS transform:scale(zoom) subtree — convert to container-local CSS px.
       const ox = (parentRect.left - containerRect.left) / z;
       const oy = (parentRect.top - containerRect.top) / z;
-      const transformed = rects.map((r) => ({
-        ...r,
-        x: ox + r.x / z,
-        y: oy + r.y / z,
-        width: r.width / z,
-        height: r.height / z,
-        centerX: ox + r.centerX / z,
-        centerY: oy + r.centerY / z,
-      }));
+      const transformed = rects
+        .map((r) => ({
+          ...r,
+          x: ox + r.x / z,
+          y: oy + r.y / z,
+          width: r.width / z,
+          height: r.height / z,
+          centerX: ox + r.centerX / z,
+          centerY: oy + r.centerY / z,
+        }))
+        // Skip zero/tiny or wrapped/overlapping gaps so phantom dots never land on children
+        .filter((r) =>
+          direction === "row"
+            ? r.width >= 4 && r.height > 0
+            : r.height >= 4 && r.width > 0,
+        );
       setGapRects(transformed);
     };
 
     measure();
 
+    if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(measure);
     observer.observe(parentEl);
 
     return () => observer.disconnect();
   }, [selectedNodeId, selectedNode, isLayoutContainer, containerRef, tree, zoom]);
-  
+
   // Measure padding when selection changes
   React.useEffect(() => {
-    if (!selectedNodeId || !containerRef.current) {
+    if (!selectedNodeId || isNonContainerLeaf || !containerRef.current) {
       setPaddingPositions([]);
       return;
     }
 
     const container = containerRef.current;
     const nodeEl = container.querySelector<HTMLElement>(
-      `[data-node-id="${selectedNodeId}"]`
+      `[data-node-id="${selectedNodeId}"]`,
     );
     if (!nodeEl) {
       setPaddingPositions([]);
@@ -181,72 +238,148 @@ export function LayoutHandlesOverlay({
         height: nodeRect.height / z,
       };
 
-      const padding = selectedNode?.style.padding || {};
-      const positions = calculatePaddingPositions(relativeRect, padding);
+      // Hide padding handles on small frames so edge resize and child clicks stay unobstructed
+      if (relativeRect.width < 64 || relativeRect.height < 64) {
+        setPaddingPositions([]);
+        return;
+      }
+
+      const padding = normalizePaddingObject(selectedNode?.style.padding);
+      const minInset = 10;
+      const maxInsetX = Math.max(minInset, relativeRect.width / 2 - 12);
+      const maxInsetY = Math.max(minInset, relativeRect.height / 2 - 12);
+      const positions = calculatePaddingPositions(relativeRect, padding).map((pos) => {
+        if (pos.side === "top") {
+          const inset = Math.min(maxInsetY, Math.max(minInset, pos.currentValue / 2));
+          return { ...pos, y: relativeRect.y + inset };
+        }
+        if (pos.side === "bottom") {
+          const inset = Math.min(maxInsetY, Math.max(minInset, pos.currentValue / 2));
+          return { ...pos, y: relativeRect.y + relativeRect.height - inset };
+        }
+        if (pos.side === "left") {
+          const inset = Math.min(maxInsetX, Math.max(minInset, pos.currentValue / 2));
+          return { ...pos, x: relativeRect.x + inset };
+        }
+        const inset = Math.min(maxInsetX, Math.max(minInset, pos.currentValue / 2));
+        return { ...pos, x: relativeRect.x + relativeRect.width - inset };
+      });
       setPaddingPositions(positions);
     };
 
     measure();
 
+    if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(measure);
     observer.observe(nodeEl);
 
     return () => observer.disconnect();
-  }, [selectedNodeId, selectedNode, containerRef, zoom]);
-  
-  const handleGapDragStart = React.useCallback((gapIndex: number, pointerEvent: React.PointerEvent) => {
-    const gapRect = gapRects[gapIndex];
-    if (!gapRect || !selectedNode) return;
-    
-    const startValue = typeof selectedNode.style.gap === "number" ? selectedNode.style.gap : 0;
-    
-    setDragState({
-      isDragging: true,
-      gapIndex,
-      startValue,
-      currentValue: startValue,
-      pointerX: pointerEvent.clientX,
-      pointerY: pointerEvent.clientY,
-    });
-    
-    // Capture pointer
-    (pointerEvent.currentTarget as HTMLElement).setPointerCapture(pointerEvent.pointerId);
-  }, [gapRects, selectedNode]);
-  
-  const handleGapDragMove = React.useCallback((e: React.PointerEvent) => {
-    if (!dragState.isDragging || dragState.gapIndex === null || !selectedNode) return;
-    
-    const direction = selectedNode.style.flexDirection === "column" ? "column" : "row";
-    const deltaX = (e.clientX - dragState.pointerX) / (zoom > 0 ? zoom : 1);
-    const deltaY = (e.clientY - dragState.pointerY) / (zoom > 0 ? zoom : 1);
-    const deltaPixels = direction === "row" ? deltaX : deltaY;
-    
-    // Check shift key
-    const isShift = e.shiftKey;
-    const increment = isShift ? 10 : 1;
-    
-    const newValue = constrainValue(
-      dragState.startValue + Math.round(deltaPixels / increment) * increment,
-      0
-    );
-    
-    setDragState((prev) => ({
-      ...prev,
-      currentValue: newValue,
-      pointerX: e.clientX,
-      pointerY: e.clientY,
-    }));
-  }, [dragState, selectedNode, zoom]);
-  
+  }, [selectedNodeId, selectedNode, isNonContainerLeaf, containerRef, zoom]);
+
+  const handleGapDragStart = React.useCallback(
+    (gapIndex: number, pointerEvent: React.PointerEvent) => {
+      if (pointerEvent.button !== 0) return;
+      const gapRect = gapRects[gapIndex];
+      if (!gapRect || !selectedNode || isVectorFrame) return;
+
+      pointerEvent.stopPropagation();
+      pointerEvent.preventDefault();
+
+      const startValue = typeof selectedNode.style.gap === "number" ? selectedNode.style.gap : 0;
+
+      gapDragRef.current = {
+        gapIndex,
+        startClientX: pointerEvent.clientX,
+        startClientY: pointerEvent.clientY,
+        startValue,
+        initialGap: selectedNode.style.gap,
+        historyPushed: false,
+        lastEmittedValue: null,
+      };
+
+      setDragState({
+        isDragging: true,
+        gapIndex,
+        startValue,
+        currentValue: startValue,
+        pointerX: pointerEvent.clientX,
+        pointerY: pointerEvent.clientY,
+      });
+
+      try {
+        (pointerEvent.currentTarget as HTMLElement).setPointerCapture(pointerEvent.pointerId);
+      } catch {
+        // Ignore in synthetic test environments
+      }
+    },
+    [gapRects, selectedNode, isVectorFrame],
+  );
+
+  const handleGapDragMove = React.useCallback(
+    (e: React.PointerEvent) => {
+      const session = gapDragRef.current;
+      if (!session || !selectedNode || !selectedNodeId) return;
+      e.stopPropagation();
+
+      const dxScreen = e.clientX - session.startClientX;
+      const dyScreen = e.clientY - session.startClientY;
+      if (!session.historyPushed && Math.hypot(dxScreen, dyScreen) <= 1) {
+        return;
+      }
+
+      const direction = selectedNode.style.flexDirection === "column" ? "column" : "row";
+      const z = zoom > 0 ? zoom : 1;
+      const deltaPixels = direction === "row" ? dxScreen / z : dyScreen / z;
+
+      const increment = e.shiftKey ? 10 : 1;
+      const newValue = constrainValue(
+        session.startValue + Math.round(deltaPixels / increment) * increment,
+        0,
+      );
+
+      if (!session.historyPushed && newValue === session.startValue) {
+        setDragState((prev) => ({
+          ...prev,
+          currentValue: newValue,
+          pointerX: e.clientX,
+          pointerY: e.clientY,
+        }));
+        return;
+      }
+
+      // Push history strictly BEFORE the first mutation (once per drag gesture).
+      if (!session.historyPushed) {
+        session.historyPushed = true;
+        onPushHistory("Adjusted gap");
+      }
+
+      if (session.lastEmittedValue !== newValue) {
+        session.lastEmittedValue = newValue;
+        onUpdateNodeStyle(selectedNodeId, { gap: newValue });
+      }
+
+      setDragState((prev) => ({
+        ...prev,
+        currentValue: newValue,
+        pointerX: e.clientX,
+        pointerY: e.clientY,
+      }));
+    },
+    [selectedNode, selectedNodeId, zoom, onPushHistory, onUpdateNodeStyle],
+  );
+
   const handleGapDragEnd = React.useCallback((e: React.PointerEvent) => {
-    if (!dragState.isDragging || dragState.gapIndex === null || !selectedNodeId) return;
-    
-    (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
-    
-    // Capture final value before clearing state
-    const finalValue = dragState.currentValue;
-    
-    // Clear drag state first (must happen before dispatch to avoid render-phase update)
+    const session = gapDragRef.current;
+    if (!session) return;
+    e.stopPropagation();
+
+    try {
+      (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
+    } catch {
+      // Ignore in synthetic test environments
+    }
+
+    gapDragRef.current = null;
     setDragState({
       isDragging: false,
       gapIndex: null,
@@ -255,80 +388,127 @@ export function LayoutHandlesOverlay({
       pointerX: 0,
       pointerY: 0,
     });
-    
-    // History first (it records the state before the change), then the style update. Not in a
-    // transition: canvas dispatches must render at blocking priority (see canvas-store.tsx).
-    onPushHistory(`Adjusted gap to ${Math.round(finalValue)}px`);
-    onUpdateNodeStyle(selectedNodeId, { gap: finalValue });
-  }, [dragState, selectedNodeId, onUpdateNodeStyle, onPushHistory]);
-  
-  const handlePaddingDragStart = React.useCallback((side: "top" | "right" | "bottom" | "left", pointerEvent: React.PointerEvent) => {
-    const position = paddingPositions.find(p => p.side === side);
-    if (!position || !selectedNode) return;
-    
-    const startValue = position.currentValue;
-    const isShift = pointerEvent.shiftKey;
-    const isOption = pointerEvent.altKey || pointerEvent.metaKey; // Option on Mac
-    
-    setPaddingDragState({
-      isDragging: true,
-      side,
-      startValue,
-      currentValue: startValue,
-      pointerX: pointerEvent.clientX,
-      pointerY: pointerEvent.clientY,
-      modifiers: { shift: isShift, option: isOption },
-    });
-    
-    (pointerEvent.currentTarget as HTMLElement).setPointerCapture(pointerEvent.pointerId);
-  }, [paddingPositions, selectedNode]);
-  
-  const handlePaddingDragMove = React.useCallback((e: React.PointerEvent) => {
-    if (!paddingDragState.isDragging || !paddingDragState.side || !selectedNode) return;
-    
-    const side = paddingDragState.side;
-    const deltaX = e.clientX - paddingDragState.pointerX;
-    const deltaY = e.clientY - paddingDragState.pointerY;
-    const deltaPixels = side === "left" || side === "right" ? deltaX : deltaY;
-    
-    // Apply shift snapping
-    const isShift = e.shiftKey;
-    const increment = isShift ? 10 : 1;
-    const rawDelta = deltaToPadding(deltaPixels, side, zoom);
-    const snappedDelta = Math.round(rawDelta / increment) * increment;
-    
-    const newValue = constrainValue(paddingDragState.startValue + snappedDelta, 0);
-    
-    setPaddingDragState((prev) => ({
-      ...prev,
-      currentValue: newValue,
-      pointerX: e.clientX,
-      pointerY: e.clientY,
-      modifiers: { ...prev.modifiers, shift: isShift },
-    }));
-  }, [paddingDragState, selectedNode, zoom]);
-  
+  }, []);
+
+  const handlePaddingDragStart = React.useCallback(
+    (side: PaddingSide, pointerEvent: React.PointerEvent) => {
+      if (pointerEvent.button !== 0) return;
+      const position = paddingPositions.find((p) => p.side === side);
+      if (!position || !selectedNode || isVectorFrame) return;
+
+      pointerEvent.stopPropagation();
+      pointerEvent.preventDefault();
+
+      const startValue = position.currentValue;
+      const isShift = pointerEvent.shiftKey;
+      const isOption = pointerEvent.altKey || pointerEvent.metaKey;
+
+      paddingDragRef.current = {
+        side,
+        startClientX: pointerEvent.clientX,
+        startClientY: pointerEvent.clientY,
+        startValue,
+        initialPadding: normalizePaddingObject(selectedNode.style.padding),
+        historyPushed: false,
+        lastEmittedKey: null,
+      };
+
+      setPaddingDragState({
+        isDragging: true,
+        side,
+        startValue,
+        currentValue: startValue,
+        pointerX: pointerEvent.clientX,
+        pointerY: pointerEvent.clientY,
+        modifiers: { shift: isShift, option: isOption },
+      });
+
+      try {
+        (pointerEvent.currentTarget as HTMLElement).setPointerCapture(pointerEvent.pointerId);
+      } catch {
+        // Ignore in synthetic test environments
+      }
+    },
+    [paddingPositions, selectedNode, isVectorFrame],
+  );
+
+  const handlePaddingDragMove = React.useCallback(
+    (e: React.PointerEvent) => {
+      const session = paddingDragRef.current;
+      if (!session || !selectedNode || !selectedNodeId) return;
+      e.stopPropagation();
+
+      const dxScreen = e.clientX - session.startClientX;
+      const dyScreen = e.clientY - session.startClientY;
+      if (!session.historyPushed && Math.hypot(dxScreen, dyScreen) <= 1) {
+        return;
+      }
+
+      const side = session.side;
+      const deltaPixels = side === "left" || side === "right" ? dxScreen : dyScreen;
+      const z = zoom > 0 ? zoom : 1;
+
+      const isShift = e.shiftKey;
+      const isOption = e.altKey || e.metaKey;
+      const increment = isShift ? 10 : 1;
+      // Inward drag increases padding (negates deltaToPadding's outward convention).
+      const rawDelta = -deltaToPadding(deltaPixels, side, z);
+      const snappedDelta = Math.round(rawDelta / increment) * increment;
+      const newValue = constrainValue(session.startValue + snappedDelta, 0);
+
+      if (!session.historyPushed && newValue === session.startValue) {
+        setPaddingDragState((prev) => ({
+          ...prev,
+          currentValue: newValue,
+          pointerX: e.clientX,
+          pointerY: e.clientY,
+          modifiers: { shift: isShift, option: isOption },
+        }));
+        return;
+      }
+
+      // Push history strictly BEFORE the first mutation (once per drag gesture).
+      if (!session.historyPushed) {
+        session.historyPushed = true;
+        onPushHistory(`Adjusted ${side} padding`);
+      }
+
+      const nextPadding = applyPaddingModifiers(
+        session.initialPadding,
+        side,
+        newValue,
+        { shift: isShift, option: isOption },
+      );
+      const emitKey = `${nextPadding.top ?? 0}:${nextPadding.right ?? 0}:${nextPadding.bottom ?? 0}:${nextPadding.left ?? 0}`;
+      if (session.lastEmittedKey !== emitKey) {
+        session.lastEmittedKey = emitKey;
+        // Emit full merged padding object to avoid wiping sibling sides
+        onUpdateNodeStyle(selectedNodeId, { padding: nextPadding });
+      }
+
+      setPaddingDragState((prev) => ({
+        ...prev,
+        currentValue: newValue,
+        pointerX: e.clientX,
+        pointerY: e.clientY,
+        modifiers: { shift: isShift, option: isOption },
+      }));
+    },
+    [selectedNode, selectedNodeId, zoom, onPushHistory, onUpdateNodeStyle],
+  );
+
   const handlePaddingDragEnd = React.useCallback((e: React.PointerEvent) => {
-    if (!paddingDragState.isDragging || !paddingDragState.side || !selectedNodeId || !selectedNode) return;
-    
-    (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
-    
-    const side = paddingDragState.side;
-    const newValue = paddingDragState.currentValue;
-    
-    // Apply modifiers for final value
-    const currentPadding = selectedNode.style.padding || {};
-    const finalPadding = applyPaddingModifiers(
-      currentPadding,
-      side,
-      newValue,
-      paddingDragState.modifiers
-    );
-    
-    // Capture description before clearing state
-    const description = `Adjusted ${side} padding to ${Math.round(newValue)}px`;
-    
-    // Clear drag state first (must happen before dispatch to avoid render-phase update)
+    const session = paddingDragRef.current;
+    if (!session) return;
+    e.stopPropagation();
+
+    try {
+      (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
+    } catch {
+      // Ignore in synthetic test environments
+    }
+
+    paddingDragRef.current = null;
     setPaddingDragState({
       isDragging: false,
       side: null,
@@ -338,48 +518,63 @@ export function LayoutHandlesOverlay({
       pointerY: 0,
       modifiers: { shift: false, option: false },
     });
-    
-    // History first, then the style update; not in a transition (see the gap handler above).
-    onPushHistory(description);
-    // CRITICAL: Emit full merged padding object (prevents shallow-merge bug)
-    onUpdateNodeStyle(selectedNodeId, { padding: finalPadding });
-  }, [paddingDragState, selectedNodeId, selectedNode, onUpdateNodeStyle, onPushHistory]);
-  
-  // Handle keyboard cancel
+  }, []);
+
+  // Handle keyboard cancel in capture phase so Escape cancels the drag without deselecting the node
   React.useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape" && (dragState.isDragging || paddingDragState.isDragging)) {
-        // Cancel both gap and padding drag
-        setDragState({ isDragging: false, gapIndex: null, startValue: 0, currentValue: 0, pointerX: 0, pointerY: 0 });
-        setPaddingDragState({ isDragging: false, side: null, startValue: 0, currentValue: 0, pointerX: 0, pointerY: 0, modifiers: { shift: false, option: false } });
+        e.preventDefault();
+        e.stopPropagation();
+        if (gapDragRef.current?.historyPushed && selectedNodeId) {
+          onUpdateNodeStyle(selectedNodeId, { gap: gapDragRef.current.initialGap });
+        }
+        if (paddingDragRef.current?.historyPushed && selectedNodeId) {
+          onUpdateNodeStyle(selectedNodeId, { padding: paddingDragRef.current.initialPadding });
+        }
+        gapDragRef.current = null;
+        paddingDragRef.current = null;
+        setDragState({
+          isDragging: false,
+          gapIndex: null,
+          startValue: 0,
+          currentValue: 0,
+          pointerX: 0,
+          pointerY: 0,
+        });
+        setPaddingDragState({
+          isDragging: false,
+          side: null,
+          startValue: 0,
+          currentValue: 0,
+          pointerX: 0,
+          pointerY: 0,
+          modifiers: { shift: false, option: false },
+        });
       }
     };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [dragState.isDragging, paddingDragState.isDragging]);
-  
-  // Padding handles show on ANY selected frame
-  const showPaddingHandles = !!selectedNodeId;
-  const showGapHandles = isLayoutContainer && gapRects.length > 0;
+    window.addEventListener("keydown", handleKeyDown, true);
+    return () => window.removeEventListener("keydown", handleKeyDown, true);
+  }, [dragState.isDragging, paddingDragState.isDragging, selectedNodeId, onUpdateNodeStyle]);
 
-  React.useEffect(() => {
-    if (!selectedNodeId || !selectedNode) return;
-  }, [isLayoutContainer, selectedNode, selectedNodeId, showGapHandles, showPaddingHandles]);
-  
-  // Text nodes: no gap/padding chrome (matches no resize handles on text)
-  if (selectedNode?.type === "text") {
+  // Exclude text, leaf primitives, and single-SVG transparent vector frames
+  if (isNonContainerLeaf) {
     return null;
   }
+
+  const showPaddingHandles = !!selectedNodeId && paddingPositions.length > 0;
+  const showGapHandles = isLayoutContainer && gapRects.length > 0;
 
   // Skip during SSR and if nothing to show
   if (!isMounted || (!showPaddingHandles && !showGapHandles)) {
     return null;
   }
-  
+
   const direction = selectedNode?.style.flexDirection === "column" ? "column" : "row";
-  
+
   return (
     <div
+      data-layout-handles-overlay="true"
       style={{
         position: "absolute",
         top: 0,
@@ -387,7 +582,7 @@ export function LayoutHandlesOverlay({
         width: "100%",
         height: "100%",
         pointerEvents: "none",
-        zIndex: 11, // Above ResizeOverlay (10), below text editing
+        zIndex: 25, // Below ResizeOverlay (30) so resize edges & gradient handles take priority
       }}
     >
       {/* Gap handles */}

@@ -31,6 +31,7 @@ export const OVERRIDE_CLEARED_VALUE: { [K in keyof DesignNodeStyle]?: DesignNode
   opacity: 1,
   borderRadius: 0,
   borderWidth: 0,
+  borderSides: { top: 0, right: 0, bottom: 0, left: 0 },
   letterSpacing: 0,
   blur: 0,
   effects: [],
@@ -81,6 +82,17 @@ export function overridePatch(
     // A non-empty effects list replaces the legacy shadow/blur, so they can simply go
     // (a neutral blur 0 would still write `filter: blur(0px)`).
     else if ((key === "blur" || key === "shadow") && Array.isArray(patch.effects) && patch.effects.length > 0) drop.push(key);
+    // Switching from desktop per-side borders to a uniform positive borderWidth clears
+    // borderSides with an empty object (preserved for overrides by design-tree-validator)
+    // instead of all-zero sides which would zero out the new uniform width.
+    else if (
+      key === "borderSides" &&
+      typeof patch.borderWidth === "number" &&
+      Number.isFinite(patch.borderWidth) &&
+      patch.borderWidth > 0
+    ) {
+      set[key] = {};
+    }
     else if (key in OVERRIDE_CLEARED_VALUE) set[key] = OVERRIDE_CLEARED_VALUE[key];
     else drop.push(key);
   }

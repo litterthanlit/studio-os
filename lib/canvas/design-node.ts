@@ -103,11 +103,18 @@ export type TransformValue = {
   };
 };
 
+export type BorderSides = {
+  top?: number;
+  right?: number;
+  bottom?: number;
+  left?: number;
+};
+
 // === Component System Types (Track 3) ===
 
 export type AllowedStyleOverride = Pick<DesignNodeStyle,
   | "background" | "gradient" | "foreground" | "muted" | "accent"
-  | "borderColor" | "borderWidth" | "borderRadius"
+  | "borderColor" | "borderWidth" | "borderSides" | "borderRadius"
   | "opacity" | "shadow" | "blur" | "effects"
   | "fontFamily" | "fontSize" | "fontWeight" | "lineHeight"
   | "letterSpacing" | "fontStyle" | "textDecoration" | "textAlign"
@@ -120,7 +127,7 @@ export type AllowedStyleOverride = Pick<DesignNodeStyle,
 
 export const ALLOWED_STYLE_FIELDS = new Set<string>([
   "background", "gradient", "foreground", "muted", "accent",
-  "borderColor", "borderWidth", "borderRadius",
+  "borderColor", "borderWidth", "borderSides", "borderRadius",
   "opacity", "shadow", "blur", "effects",
   "fontFamily", "fontSize", "fontWeight", "lineHeight",
   "letterSpacing", "fontStyle", "textDecoration", "textAlign",
@@ -254,6 +261,7 @@ export type DesignNodeStyle = {
   accent?: string;
   borderColor?: string;
   borderWidth?: number;
+  borderSides?: BorderSides;
   borderRadius?: number | string;
   opacity?: number;
   shadow?: string;           // Raw CSS box-shadow value
@@ -335,12 +343,25 @@ export function cloneDesignNodeWithIdMap(
     return {
       ...n,
       id: newId,
-      style: { ...n.style, padding: n.style.padding ? { ...n.style.padding } : undefined },
+      style: {
+        ...n.style,
+        padding: n.style.padding ? { ...n.style.padding } : undefined,
+        borderSides: n.style.borderSides ? { ...n.style.borderSides } : undefined,
+      },
       content: n.content ? { ...n.content } : undefined,
       children: n.children?.map(cloneNode),
       responsiveOverrides: n.responsiveOverrides
         ? Object.fromEntries(
-            Object.entries(n.responsiveOverrides).map(([bp, style]) => [bp, { ...style }])
+            Object.entries(n.responsiveOverrides).map(([bp, style]) => [
+              bp,
+              style
+                ? {
+                    ...style,
+                    ...(style.padding ? { padding: { ...style.padding } } : {}),
+                    ...(style.borderSides ? { borderSides: { ...style.borderSides } } : {}),
+                  }
+                : style,
+            ])
           ) as DesignNode["responsiveOverrides"]
         : undefined,
       hidden: n.hidden ? { ...n.hidden } : undefined,

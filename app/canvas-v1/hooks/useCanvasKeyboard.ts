@@ -14,9 +14,10 @@ import {
   findNodeById,
   findNodePath,
   findParentNode,
-  type PageNodeStyle,
 } from "@/lib/canvas/compose";
 import { findDesignNodeById, findDesignNodeParent, cloneDesignNode, type DesignNode, type DesignNodeStyle } from "@/lib/canvas/design-node";
+import { resolveEffectiveStyle } from "@/lib/canvas/breakpoint-override";
+import { pickColorWithEyeDropper } from "@/lib/canvas/eyedropper";
 import { resolveTree } from "@/lib/canvas/component-resolver";
 import { artboardBreakpoint } from "@/lib/canvas/responsive-tree";
 import {
@@ -148,12 +149,22 @@ export function planMultiSelectReorder(
   return { parentNodeId, moves };
 }
 
-const STYLE_COPY_KEYS: Array<keyof PageNodeStyle> = [
+export const STYLE_COPY_KEYS: ReadonlyArray<keyof DesignNodeStyle> = [
   "background",
+  "gradient",
   "foreground",
   "muted",
   "accent",
   "borderColor",
+  "borderWidth",
+  "borderSides",
+  "borderRadius",
+  "opacity",
+  "shadow",
+  "effects",
+  "blur",
+  "blendMode",
+  "clipPath",
   "fontFamily",
   "fontSize",
   "fontWeight",
@@ -161,13 +172,50 @@ const STYLE_COPY_KEYS: Array<keyof PageNodeStyle> = [
   "letterSpacing",
   "fontStyle",
   "textDecoration",
-  "borderRadius",
-  "opacity",
-  "blur",
-  "shadow",
+  "textAlign",
+  "padding",
+  "gap",
 ];
 
-let copiedStyleClipboard: Partial<PageNodeStyle> | null = null;
+function deepCloneStyleValue<T>(value: T): T {
+  if (value === null || typeof value !== "object") return value;
+  if (Array.isArray(value)) {
+    return value.map((item) => deepCloneStyleValue(item)) as unknown as T;
+  }
+  const cloned: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+    if (v !== undefined) {
+      cloned[k] = deepCloneStyleValue(v);
+    }
+  }
+  return cloned as T;
+}
+
+export function extractCopyableDesignStyle(
+  style: DesignNodeStyle
+): Partial<DesignNodeStyle> {
+  const out: Partial<DesignNodeStyle> = {};
+  for (const key of STYLE_COPY_KEYS) {
+    const value = style[key];
+    if (value !== undefined) {
+      (out as Record<string, unknown>)[key] = deepCloneStyleValue(value);
+    }
+  }
+  // Complementary clears so pasting a solid fill clears an existing gradient, and
+  // pasting a uniform border clears per-side borders (and vice versa).
+  if (out.background !== undefined && out.gradient === undefined) {
+    out.gradient = undefined;
+  }
+  if (out.borderWidth !== undefined && out.borderSides === undefined) {
+    out.borderSides = undefined;
+  }
+  if (out.borderSides !== undefined && out.borderWidth === undefined) {
+    out.borderWidth = undefined;
+  }
+  return out;
+}
+
+let copiedStyleClipboard: Partial<DesignNodeStyle> | null = null;
 
 export type ClipboardEntry = {
   node: DesignNode;
@@ -218,10 +266,18 @@ export function useCanvasKeyboard({
     selection: UnifiedCanvasState["selection"];
     breakpoint: UnifiedCanvasState["activeBreakpoint"];
   } | null>(null);
+  const eyedropperAbortRef = useRef<AbortController | null>(null);
 
   // Separate from the handler effect below, which re-runs on every state change: re-installing
   // there would drop the record of which element was focused by a pointer.
   useEffect(() => installFocusModalityTracking(document), []);
+
+  useEffect(() => {
+    return () => {
+      eyedropperAbortRef.current?.abort();
+      eyedropperAbortRef.current = null;
+    };
+  }, []);
 
   useEffect(() => {
     const getActiveItem = (): CanvasItem | null =>
@@ -263,33 +319,49 @@ export function useCanvasKeyboard({
       const metadata = getSelectedNodeMetadata();
       if (!metadata) return;
 
-      const nextClipboard: Partial<PageNodeStyle> = {};
-      for (const key of STYLE_COPY_KEYS) {
-        const value = metadata.node.style?.[key];
-        if (value !== undefined) {
-          (
-            nextClipboard as Record<
-              keyof PageNodeStyle,
-              PageNodeStyle[keyof PageNodeStyle]
-            >
-          )[key] = value as PageNodeStyle[keyof PageNodeStyle];
-        }
-      }
+      const breakpoint = artboardBreakpoint(
+        metadata.activeItem.kind === "artboard" ? metadata.activeItem : null,
+        state.activeBreakpoint
+      );
+      const effectiveStyle = resolveEffectiveStyle(metadata.node as DesignNode, breakpoint);
+      const nextClipboard = extractCopyableDesignStyle(effectiveStyle);
 
       copiedStyleClipboard = Object.keys(nextClipboard).length > 0 ? nextClipboard : null;
     };
 
     const pasteSelectedNodeStyle = () => {
-      const metadata = getSelectedNodeMetadata();
-      if (!metadata || !copiedStyleClipboard) return;
+      if (!copiedStyleClipboard) return;
+      const activeItem = getActiveItem();
+      const activeTree = activeItem ? getNodeTree(activeItem) : null;
+      if (!activeItem || !activeTree) return;
+
+      const targetIds =
+        state.selection.selectedNodeIds.length > 1
+          ? state.selection.selectedNodeIds.filter((id) => Boolean(findDesignNodeById(activeTree, id)))
+          : state.selection.selectedNodeId && findDesignNodeById(activeTree, state.selection.selectedNodeId)
+            ? [state.selection.selectedNodeId]
+            : [];
+      if (targetIds.length === 0) return;
 
       dispatch({ type: "PUSH_HISTORY", description: "Pasted style" });
-      dispatch({
-        type: "UPDATE_NODE_STYLE",
-        itemId: metadata.activeItem.id,
-        nodeId: metadata.node.id,
-        style: copiedStyleClipboard,
-      });
+      for (const nodeId of targetIds) {
+        const stylePatch = deepCloneStyleValue(copiedStyleClipboard);
+        if ("gradient" in copiedStyleClipboard && copiedStyleClipboard.gradient === undefined) {
+          stylePatch.gradient = undefined;
+        }
+        if ("borderSides" in copiedStyleClipboard && copiedStyleClipboard.borderSides === undefined) {
+          stylePatch.borderSides = undefined;
+        }
+        if ("borderWidth" in copiedStyleClipboard && copiedStyleClipboard.borderWidth === undefined) {
+          stylePatch.borderWidth = undefined;
+        }
+        dispatch({
+          type: "UPDATE_NODE_STYLE",
+          itemId: activeItem.id,
+          nodeId,
+          style: stylePatch,
+        });
+      }
     };
 
     const flashTopLevelSections = (itemId: string, nodeIds: string[]) => {
@@ -596,13 +668,13 @@ export function useCanvasKeyboard({
         return;
       }
 
-      if (isMeta && e.altKey && (e.key === "c" || e.key === "C")) {
+      if (isMeta && e.altKey && (e.key === "c" || e.key === "C" || e.code === "KeyC")) {
         e.preventDefault();
         copySelectedNodeStyle();
         return;
       }
 
-      if (isMeta && e.altKey && (e.key === "v" || e.key === "V")) {
+      if (isMeta && e.altKey && (e.key === "v" || e.key === "V" || e.code === "KeyV")) {
         e.preventDefault();
         pasteSelectedNodeStyle();
         return;
@@ -1100,7 +1172,7 @@ export function useCanvasKeyboard({
           }
         }
 
-        // Shift+R (toggle edge rulers), Shift+D (Inspect / Dev Mode), Shift+C (add code item)
+        // Shift+R (toggle edge rulers), Shift+D (Inspect / Dev Mode), Shift+C (add code item), Shift+I (eyedropper)
         if (!isMeta && !e.altKey && e.shiftKey) {
           if (e.key === "R" || e.key === "r") {
             if (onToggleRulers) {
@@ -1120,6 +1192,50 @@ export function useCanvasKeyboard({
             e.preventDefault();
             dispatch({ type: "PUSH_HISTORY", description: "Add code" });
             dispatch({ type: "ADD_CODE" });
+            return;
+          }
+          if (e.key === "I" || e.key === "i") {
+            const activeItem = getActiveItem();
+            const activeTree = activeItem ? getNodeTree(activeItem) : null;
+            if (!activeItem || !activeTree) return;
+            const targetNodes =
+              state.selection.selectedNodeIds.length > 1
+                ? state.selection.selectedNodeIds
+                    .map((id) => findDesignNodeById(activeTree, id))
+                    .filter((n): n is DesignNode => Boolean(n))
+                : state.selection.selectedNodeId
+                  ? [findDesignNodeById(activeTree, state.selection.selectedNodeId)].filter(
+                      (n): n is DesignNode => Boolean(n)
+                    )
+                  : [];
+            if (targetNodes.length === 0) return;
+            e.preventDefault();
+            const targetItemId = activeItem.id;
+            const targets = targetNodes.map((n) => ({ id: n.id, type: n.type }));
+            eyedropperAbortRef.current?.abort();
+            const controller = new AbortController();
+            eyedropperAbortRef.current = controller;
+            void pickColorWithEyeDropper({ signal: controller.signal }).then((hex) => {
+              if (eyedropperAbortRef.current === controller) {
+                eyedropperAbortRef.current = null;
+              }
+              if (!hex || controller.signal.aborted) return;
+              dispatch({ type: "PUSH_HISTORY", description: "Sampled color" });
+              for (const target of targets) {
+                const stylePatch: Partial<DesignNodeStyle> =
+                  target.type === "text" || target.type === "icon"
+                    ? { foreground: hex }
+                    : target.type === "divider"
+                      ? { borderColor: hex }
+                      : { background: hex, gradient: undefined };
+                dispatch({
+                  type: "UPDATE_NODE_STYLE",
+                  itemId: targetItemId,
+                  nodeId: target.id,
+                  style: stylePatch,
+                });
+              }
+            });
             return;
           }
         }
@@ -1167,7 +1283,7 @@ export function useCanvasKeyboard({
         }
 
         // I — Toggle inspector panel
-        if (e.key === "i" || e.key === "I") {
+        if (!e.shiftKey && (e.key === "i" || e.key === "I")) {
           e.preventDefault();
           onToggleInspector();
           return;

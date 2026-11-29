@@ -44,6 +44,8 @@ import { useDragDesignNode } from "@/app/canvas-v1/hooks/useDragDesignNode";
 import { useSnapGuides } from "@/app/canvas-v1/hooks/useSnapGuides";
 import { ENTER_TEXT_EDIT_MODE_EVENT } from "@/app/canvas-v1/hooks/useCanvasKeyboard";
 import { DesignNodeResizeHandles } from "./DesignNodeResizeHandles";
+import { DirectManipulationHandles } from "./DirectManipulationHandles";
+import { LayoutHandlesOverlay } from "./LayoutHandlesOverlay";
 import { SelectionOutlineOverlay } from "./SelectionOutlineOverlay";
 import { DimensionPill } from "./DimensionPill";
 import { SizingModeToast } from "./SizingModeToast";
@@ -1313,11 +1315,14 @@ function ResizeOverlay({
   containerRef,
   zoom,
   hideRootSelectionChrome = false,
+  isResizing = false,
+  showDirectHandles = false,
   onUpdateNodeStyle,
   onPushHistory,
   onResizeStart,
   onResizeDone,
   onSizingModeChanged,
+  onDirectManipulateChange,
 }: {
   selectedNodeId: string | null;
   editingNodeId: string | null;
@@ -1325,11 +1330,14 @@ function ResizeOverlay({
   containerRef: React.RefObject<HTMLDivElement | null>;
   zoom: number;
   hideRootSelectionChrome?: boolean;
+  isResizing?: boolean;
+  showDirectHandles?: boolean;
   onUpdateNodeStyle?: (nodeId: string, style: Partial<DesignNodeStyle>) => void;
   onPushHistory?: (description: string) => void;
   onResizeStart?: () => void;
   onResizeDone?: () => void;
   onSizingModeChanged?: (axes: "width" | "height" | "both") => void;
+  onDirectManipulateChange?: (dragging: boolean) => void;
 }) {
   const [nodeRect, setNodeRect] = React.useState<{ top: number; left: number; width: number; height: number } | null>(null);
 
@@ -1453,6 +1461,16 @@ function ResizeOverlay({
           />
         </div>
       )}
+      {onUpdateNodeStyle && !isResizing && showDirectHandles && (
+        <DirectManipulationHandles
+          node={selectedNode}
+          nodeRect={{ width: nodeRect.width, height: nodeRect.height }}
+          zoom={zoom}
+          onUpdateStyle={(styleUpdate) => onUpdateNodeStyle(selectedNode.id, styleUpdate)}
+          onPushHistory={onPushHistory}
+          onDragStateChange={onDirectManipulateChange}
+        />
+      )}
     </div>
   );
 }
@@ -1496,6 +1514,7 @@ export function ComposeDocumentViewV6({
 
   // ── Resize state lifted from DesignNodeResizeHandles ──────────────
   const [isResizing, setIsResizing] = React.useState(false);
+  const [isDirectManipulating, setIsDirectManipulating] = React.useState(false);
 
   // ── Sizing mode toast state ────────────────────────────────────────
   const [sizingToast, setSizingToast] = React.useState<"width" | "height" | "both" | null>(null);
@@ -2156,11 +2175,12 @@ export function ComposeDocumentViewV6({
     isInteractingRef.current =
       isDragging ||
       isResizing ||
+      isDirectManipulating ||
       editingNodeId !== null ||
       rubberBand.marqueeRect !== null ||
       frameDraw.drawRect !== null ||
       textPlace.drawRect !== null;
-  }, [isDragging, isResizing, editingNodeId, rubberBand.marqueeRect, frameDraw.drawRect, textPlace.drawRect]);
+  }, [isDragging, isResizing, isDirectManipulating, editingNodeId, rubberBand.marqueeRect, frameDraw.drawRect, textPlace.drawRect]);
 
   // ── Selection label (React-rendered, only changes on selection) ──────
   const selectedNodeInfo = React.useMemo(() => {
@@ -2487,7 +2507,7 @@ export function ComposeDocumentViewV6({
         onPointerDown={interactive ? mergedPointerDown : undefined}
         onPointerMove={interactive ? (e) => {
           // Track hover position for nested selection (Track 4)
-          if (!isDragging && !isResizing && !editingNodeId) {
+          if (!isDragging && !isResizing && !isDirectManipulating && !editingNodeId) {
             setHoverPosition(e.clientX, e.clientY);
             setHoverPositionLocal({ x: e.clientX, y: e.clientY });
           }
@@ -2650,13 +2670,34 @@ export function ComposeDocumentViewV6({
           containerRef={containerRef}
           zoom={zoom}
           hideRootSelectionChrome={hideRootSelectionChrome}
+          isResizing={isResizing}
+          showDirectHandles={canvasTool === "select" && selectedNodeIds.length <= 1}
           onUpdateNodeStyle={onUpdateNodeStyle}
           onPushHistory={onPushHistory}
           onResizeStart={() => setIsResizing(true)}
           onResizeDone={() => setIsResizing(false)}
           onSizingModeChanged={handleSizingModeChanged}
+          onDirectManipulateChange={setIsDirectManipulating}
         />
       )}
+      {interactive &&
+        onUpdateNodeStyle &&
+        onPushHistory &&
+        selectedNodeId &&
+        selectedNodeIds.length <= 1 &&
+        !editingNodeId &&
+        !isResizing &&
+        !isDirectManipulating &&
+        canvasTool === "select" && (
+          <LayoutHandlesOverlay
+            tree={resolvedTree}
+            selectedNodeId={selectedNodeId}
+            zoom={zoom}
+            containerRef={containerRef}
+            onUpdateNodeStyle={onUpdateNodeStyle}
+            onPushHistory={onPushHistory}
+          />
+        )}
       <SizingModeToast axes={sizingToast} onDismiss={handleToastDismiss} />
       {/* ── Selection label ── */}
       {interactive && selectedNodeInfo && selLabelPos && (

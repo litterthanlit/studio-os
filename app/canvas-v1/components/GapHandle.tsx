@@ -27,32 +27,44 @@ export function GapHandle({
   onDragMove,
   onDragEnd,
 }: GapHandleProps) {
-  const visualRef = React.useRef<HTMLDivElement | null>(null);
-
-  React.useEffect(() => {
-    if (!visualRef.current) return;
-    const style = window.getComputedStyle(visualRef.current);
-  }, [direction, gapRect.centerX, gapRect.centerY, gapRect.height, gapRect.index, gapRect.width]);
-
-  // Calculate visual size based on state
-  // Idle (not hovered): 4px dot, #A0A0A0 at 30% opacity
-  // Hovered: 6px circle, #4B57DB (accent)
-  // Dragging: 8px circle, #4B57DB
-
+  // Visual dot/pill sizing by interaction state
   const size = isDragging ? 8 : isHovered ? 6 : 4;
-  const opacity = isDragging ? 1 : isHovered ? 1 : 0.3;
+  const opacity = isDragging ? 1 : isHovered ? 1 : 0.35;
   const color = isHovered || isDragging ? "#4B57DB" : "#A0A0A0";
-  
+
+  // Compact centered hit target inside the gap so adjacent children remain freely clickable
+  const hitWidth =
+    direction === "row" ? Math.max(16, Math.min(gapRect.width, 24)) : 18;
+  const hitHeight =
+    direction === "column" ? Math.max(16, Math.min(gapRect.height, 24)) : 18;
+
   return (
     <>
-      {/* Hit area - extended for easier targeting */}
+      {/* Outer gap indicator strip — visual highlight only, never intercepts clicks */}
+      {(isHovered || isDragging) && (
+        <div
+          style={{
+            position: "absolute",
+            left: gapRect.x,
+            top: gapRect.y,
+            width: gapRect.width,
+            height: gapRect.height,
+            backgroundColor: "rgba(75, 87, 219, 0.12)",
+            pointerEvents: "none",
+            zIndex: 19,
+          }}
+        />
+      )}
+
+      {/* Compact centered hit target */}
       <div
+        data-gap-handle={gapRect.index}
         style={{
           position: "absolute",
-          left: gapRect.x - 12,
-          top: gapRect.y - 12,
-          width: gapRect.width + 24,
-          height: gapRect.height + 24,
+          left: gapRect.centerX - hitWidth / 2,
+          top: gapRect.centerY - hitHeight / 2,
+          width: hitWidth,
+          height: hitHeight,
           cursor: direction === "row" ? "ew-resize" : "ns-resize",
           zIndex: 20,
           pointerEvents: "auto",
@@ -64,9 +76,8 @@ export function GapHandle({
         onPointerUp={onDragEnd}
       />
 
-      {/* Visual handle */}
+      {/* Visual handle dot */}
       <div
-        ref={visualRef}
         style={{
           position: "absolute",
           left: gapRect.centerX - size / 2,

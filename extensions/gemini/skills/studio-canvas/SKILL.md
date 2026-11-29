@@ -45,7 +45,7 @@ Organize every call around returned records. Treat extra fields as opaque; do no
    - For server-side generation (`generate_screen`, `generate_screen_set`), poll `get_run` with the returned `runId` until `status` is `complete`, `partial`, or `failed`. Never re-issue a running job.
 5. **Verify visually and against taste.**
    - Call `critique_design` for deterministic layout, accessibility, and taste checks (pass `width: 390` for mobile). Pass the design author's actual model or provider in `authorModel` (for example, `"google"` for a Gemini-authored design) to request visual critique from a different model family.
-   - Call `get_render` after writes to inspect the rendered artboard or single `nodeId`, and `review_implementation` (or legacy `submit_screenshot_for_review` / `request_design`) when verifying rendered app implementations against the canvas.
+   - Call `get_render` after writes to inspect the rendered artboard or single `nodeId` (automatically overlays visible redline sketches; pass `sketchId` or `region` to inspect freehand sketches, redlined references/previews, and spatial Eyes context), and `review_implementation` (or legacy `submit_screenshot_for_review` / `request_design`) when verifying rendered app implementations against the canvas.
    - Call `check_taste` (use `targetsOnly: true` before designing if helpful, then check the artboard and re-check with `previousIssueIds` until `verdict` is `on-taste`).
 6. **Pull designer edits into code.**
    - Before modifying code after the designer edited the canvas, call `get_canvas_changes` with your saved `revision`.

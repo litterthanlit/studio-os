@@ -32,8 +32,10 @@ import {
   type FrameItem,
   type NoteItem,
   type ReferenceItem,
+  type SketchItem,
   type UnifiedCanvasState,
 } from "@/lib/canvas/unified-canvas-state";
+import { resolveSketchWorldRect } from "@/lib/canvas/sketch-path";
 import { stripCanvasForPersistence } from "@/lib/canvas/canvas-convex-sync";
 
 /**
@@ -171,7 +173,13 @@ function uid(prefix: string): string {
 }
 
 function itemName(item: CanvasItem): string | null {
-  if (item.kind === "artboard" || item.kind === "frame" || item.kind === "text" || item.kind === "code") {
+  if (
+    item.kind === "artboard" ||
+    item.kind === "frame" ||
+    item.kind === "text" ||
+    item.kind === "code" ||
+    item.kind === "sketch"
+  ) {
     return item.name;
   }
   if (item.kind === "note") return item.text.slice(0, 40) || null;
@@ -657,6 +665,26 @@ export function buildCanvasSummary(state: UnifiedCanvasState) {
       ...(direction.agentNote ? { agentNote: direction.agentNote } : {}),
     }));
 
+  const sketches = state.items
+    .filter((item): item is SketchItem => item.kind === "sketch")
+    .map((sketch) => {
+      const world = resolveSketchWorldRect(sketch, state.items);
+      return {
+        id: sketch.id,
+        name: sketch.name,
+        strokeCount: sketch.strokes.length,
+        targetItemId: sketch.targetItemId ?? null,
+        label: sketch.label?.trim() || null,
+        visible: sketch.visible !== false,
+        worldBounds: {
+          x: world.x,
+          y: world.y,
+          width: world.width,
+          height: world.height,
+        },
+      };
+    });
+
   return {
     artboardCount: artboards.length,
     referenceCount: references.length,
@@ -666,6 +694,8 @@ export function buildCanvasSummary(state: UnifiedCanvasState) {
     references,
     codeItems,
     codeCount: codeItems.length,
+    sketches,
+    sketchCount: sketches.length,
     comments,
     openCommentCount: comments.length,
     pendingDirections,

@@ -25,7 +25,7 @@ export const STUDIO_OS_MCP_INSTRUCTIONS = [
   "1. Project discovery: omit projectId when your token is already bound to a project; otherwise call list_projects first.",
   "2. Read taste, constraints, and visual references first: call get_design_brief (or check_taste with targetsOnly: true) and, when the project has references, call get_references so you see the actual reference pixels, weights, roles, and designer annotations before designing. Also check get_directions (or pendingDirections in get_canvas / get_design_brief) for designer instructions queued from the canvas Direction (K) drawer, and call update_direction (in_progress -> done with agentNote and optional resolveComments: true) as you work.",
   "3. Author or update designs: submit complete IR v7 DesignNode screens with submit_design, or make surgical co-edits with patch_node (supports breakpoint: \"mobile\", null style clears, and hidden), insert_node, delete_node, move_node, or write_canvas.",
-  "4. Run critique_design for deterministic checks. Pass the design author's actual model or provider in authorModel to request a visual critique from a different model family. Inspect visually with get_render and verify taste rules with check_taste (re-checking with previousIssueIds until clean).",
+  "4. Run critique_design for deterministic checks. Pass the design author's actual model or provider in authorModel to request a visual critique from a different model family. Inspect visually with get_render (automatically overlays visible redline sketches on artboards, and accepts sketchId or region to inspect freehand sketches, redlined references, and spatial Eyes context) and verify taste rules with check_taste (re-checking with previousIssueIds until clean).",
   "5. Code handoff and co-editing: export React + Tailwind TSX via get_screen_design(format: \"tsx\", nodeIds: true), and pull designer canvas edits back into code with get_selection and get_canvas_changes.",
 ].join("\n");
 
@@ -196,13 +196,24 @@ export function registerStudioOsMcpTools(
     "get_render",
     {
       description:
-        "Render an artboard or frame (or one node inside it) as a PNG image so you can visually inspect your work. Omit artboardId/itemId to render the first artboard on the canvas. Pass nodeId to crop to one section or element. Also returns a canvasUrl deep link the designer can open.",
+        "Render an artboard, frame, sketch, or arbitrary canvas region as a PNG image so you can visually inspect your work and designer redlines. Automatically overlays visible redline sketches on artboards (set includeSketches: false to hide them). Pass sketchId or region to inspect freehand sketches, redlined references/previews, and spatial Eyes context (references, comments, taste summary). Omit artboardId/itemId/sketchId/region to render the first artboard on the canvas. Pass nodeId to crop to one section or element. Also returns a canvasUrl deep link the designer can open.",
       inputSchema: {
         projectId: z.string().optional(),
         artboardId: z.string().optional(),
         itemId: z.string().optional(),
         nodeId: z.string().optional(),
         width: z.number().int().min(320).max(2560).optional(),
+        sketchId: z.string().optional(),
+        region: z
+          .object({
+            x: z.number(),
+            y: z.number(),
+            width: z.number(),
+            height: z.number(),
+          })
+          .optional(),
+        includeSketches: z.boolean().optional(),
+        includeEyesContext: z.boolean().optional(),
       },
     },
     async (args, extra) => {
@@ -218,6 +229,10 @@ export function registerStudioOsMcpTools(
           itemId: args.itemId,
           nodeId: args.nodeId,
           width: args.width,
+          sketchId: args.sketchId,
+          region: args.region,
+          includeSketches: args.includeSketches,
+          includeEyesContext: args.includeEyesContext,
         });
         const { imageBase64, ...meta } = result;
         return {
@@ -753,7 +768,7 @@ export function registerStudioOsMcpTools(
     "get_design_brief",
     {
       description:
-        "Load the project's compiled design brief before authoring a screen: taste summary, HARD/SOFT/AVOID directives, measurable taste targets, design tokens, reference and artboard summaries, and the IR v7 DesignNode authoring guide.",
+        "Load the project's compiled design brief before authoring a screen: taste summary, HARD/SOFT/AVOID directives, measurable taste targets, design tokens, reference, artboard, and sketch summaries, and the IR v7 DesignNode authoring guide.",
       inputSchema: {
         projectId: z.string().optional(),
         fidelityMode: z.enum(["close", "balanced", "push"]).optional(),

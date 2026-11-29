@@ -158,6 +158,7 @@ export type BrainstormPanelProps = {
   activeDirectionId: string | null;
   onSelectDirectionId: (directionId: string | null) => void;
   initialAttachedSketchIds?: string[];
+  onAttachedSketchIdsChange?: (ids: string[]) => void;
   onFocusItems?: (itemIds: string[]) => void;
   onSketchOver?: (itemId: string, directionId?: string) => void;
   onClose?: () => void;
@@ -168,6 +169,7 @@ export function BrainstormPanel({
   activeDirectionId,
   onSelectDirectionId,
   initialAttachedSketchIds = [],
+  onAttachedSketchIdsChange,
   onFocusItems,
   onSketchOver,
   onClose,
@@ -181,9 +183,8 @@ export function BrainstormPanel({
   );
 
   const [draft, setDraft] = React.useState("");
-  const [draftSketchIds, setDraftSketchIds] = React.useState<string[]>(
-    () => initialAttachedSketchIds,
-  );
+  const [uncontrolledDraftSketchIds, setUncontrolledDraftSketchIds] =
+    React.useState<string[]>(() => initialAttachedSketchIds);
   const [sketchPickerOpen, setSketchPickerOpen] = React.useState(false);
   const [copyFeedback, setCopyFeedback] = React.useState<
     { directionId: string; manualBrief?: string } | null
@@ -192,17 +193,23 @@ export function BrainstormPanel({
   const textareaRef = React.useRef<HTMLTextAreaElement>(null);
   const timelineEndRef = React.useRef<HTMLDivElement>(null);
 
-  // Merge newly provided initialAttachedSketchIds (e.g. from SketchSubBar "Brainstorm →")
-  const incomingKey = initialAttachedSketchIds.join(",");
-  const [syncedIncomingKey, setSyncedIncomingKey] = React.useState(incomingKey);
-  if (syncedIncomingKey !== incomingKey) {
-    setSyncedIncomingKey(incomingKey);
-    if (initialAttachedSketchIds.length > 0) {
-      setDraftSketchIds((prev) =>
-        Array.from(new Set([...prev, ...initialAttachedSketchIds])),
-      );
-    }
-  }
+  // Single source of truth: when parent owns attached sketch IDs, read/write directly.
+  const isControlledSketches = Boolean(onAttachedSketchIdsChange);
+  const draftSketchIds = isControlledSketches
+    ? initialAttachedSketchIds
+    : uncontrolledDraftSketchIds;
+  const setDraftSketchIds = React.useCallback(
+    (next: string[] | ((prev: string[]) => string[])) => {
+      if (onAttachedSketchIdsChange) {
+        const resolved =
+          typeof next === "function" ? next(initialAttachedSketchIds) : next;
+        onAttachedSketchIdsChange(resolved);
+      } else {
+        setUncontrolledDraftSketchIds(next);
+      }
+    },
+    [initialAttachedSketchIds, onAttachedSketchIdsChange],
+  );
 
   React.useEffect(() => {
     if (!copyFeedback || copyFeedback.manualBrief) return;
@@ -403,6 +410,7 @@ export function BrainstormPanel({
     queueIssue,
     selectedTargetItem,
     selection.selectedNodeId,
+    setDraftSketchIds,
     sketchById,
     targetName,
     threadSketchIdSet,

@@ -453,6 +453,12 @@ export const CanvasArtboard = React.memo(function CanvasArtboard({
     [invZoom]
   );
 
+  const headerVisualH = hasReplayableMotion || showVerification ? 22 : 14;
+  const badgeOffsetY =
+    Math.ceil(headerVisualH * Math.max(0, 1 - 1 / invZoom)) +
+    8 +
+    (variantPreview ? 44 : 0);
+
   return (
     <div
       data-canvas-item-id={item.id}
@@ -470,7 +476,7 @@ export const CanvasArtboard = React.memo(function CanvasArtboard({
           direction={brainstormMatch.direction}
           option={brainstormMatch.option}
           isPicked={brainstormMatch.isPicked}
-          offsetY={8}
+          offsetY={badgeOffsetY}
           onSketchOver={onSketchOver}
         />
       )}

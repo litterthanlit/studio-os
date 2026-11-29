@@ -1303,13 +1303,20 @@ export function UnifiedCanvasView({
   } | null>(null);
 
   const focusCanvasItems = React.useCallback(
-    (itemIds: string[]) => {
+    (itemIds: string[]): boolean => {
       const container = containerRef.current;
-      if (!container || itemIds.length === 0) return;
+      if (
+        !container ||
+        container.clientWidth < 1 ||
+        container.clientHeight < 1 ||
+        itemIds.length === 0
+      ) {
+        return false;
+      }
       const currentItems = itemsRef.current;
       const idSet = new Set(itemIds);
       const targets = currentItems.filter((item) => idSet.has(item.id));
-      if (targets.length === 0) return;
+      if (targets.length === 0) return false;
 
       let minX = Infinity;
       let minY = Infinity;
@@ -1334,6 +1341,7 @@ export function UnifiedCanvasView({
       if (targets.length === 1) {
         dispatch({ type: "SELECT_ITEM", itemId: targets[0]!.id });
       }
+      return true;
     },
     [containerRef, dispatch, triggerDiscreteZoom],
   );
@@ -1365,20 +1373,53 @@ export function UnifiedCanvasView({
     );
     if (!direction) return;
 
-    appliedInitialDirectionRef.current = true;
     const latestMsgId = getLatestOptionsMessageId(direction);
-    if (latestMsgId) {
-      if (!seenOptionRoundsRef.current) seenOptionRoundsRef.current = new Set();
-      seenOptionRoundsRef.current.add(`${direction.id}:${latestMsgId}`);
+    const focusIds = getDirectionFocusItemIds(direction, items);
+    let cancelled = false;
+    let rafId: number | null = null;
+    let attempts = 0;
+
+    const applyFocus = (): boolean => {
+      if (cancelled || appliedInitialDirectionRef.current) return true;
+      if (focusIds.length > 0 && !focusCanvasItems(focusIds)) {
+        return false;
+      }
+      appliedInitialDirectionRef.current = true;
+      if (latestMsgId && seenOptionRoundsRef.current) {
+        seenOptionRoundsRef.current.add(`${direction.id}:${latestMsgId}`);
+      }
+      setActiveBrainstormDirectionId(direction.id);
+      setDrawerView("brainstorm");
+      setPromptDrawerOpen(true);
+      return true;
+    };
+
+    if (!applyFocus()) {
+      const retry = () => {
+        if (cancelled) return;
+        attempts += 1;
+        if (applyFocus()) return;
+        if (attempts < 60) {
+          rafId = window.requestAnimationFrame(retry);
+        } else {
+          appliedInitialDirectionRef.current = true;
+          if (latestMsgId && seenOptionRoundsRef.current) {
+            seenOptionRoundsRef.current.add(`${direction.id}:${latestMsgId}`);
+          }
+          setActiveBrainstormDirectionId(direction.id);
+          setDrawerView("brainstorm");
+          setPromptDrawerOpen(true);
+        }
+      };
+      rafId = window.requestAnimationFrame(retry);
     }
 
-    const focusIds = getDirectionFocusItemIds(direction, items);
-    if (focusIds.length > 0) {
-      focusCanvasItems(focusIds);
-    }
-    setActiveBrainstormDirectionId(direction.id);
-    setDrawerView("brainstorm");
-    setPromptDrawerOpen(true);
+    return () => {
+      cancelled = true;
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+      }
+    };
   }, [focusCanvasItems, initialFocusDirectionId, isHydrated, items, state.agentDirections]);
 
   // Live agent `options_ready` arrival: seed from hydrated state (and initial Convex reconcile)
@@ -2317,6 +2358,7 @@ export function UnifiedCanvasView({
             activeBrainstormDirectionId={activeBrainstormDirectionId}
             onSelectBrainstormDirectionId={setActiveBrainstormDirectionId}
             initialAttachedSketchIds={attachedBrainstormSketchIds}
+            onAttachedSketchIdsChange={setAttachedBrainstormSketchIds}
             onFocusItems={focusCanvasItems}
             onSketchOver={handleSketchOver}
           />

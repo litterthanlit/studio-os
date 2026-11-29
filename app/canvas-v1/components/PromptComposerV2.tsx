@@ -325,6 +325,7 @@ type PromptComposerV2Props = {
   activeBrainstormDirectionId?: string | null;
   onSelectBrainstormDirectionId?: (directionId: string | null) => void;
   initialAttachedSketchIds?: string[];
+  onAttachedSketchIdsChange?: (ids: string[]) => void;
   onFocusItems?: (itemIds: string[]) => void;
   onSketchOver?: (itemId: string, directionId?: string) => void;
 };
@@ -345,6 +346,7 @@ export function PromptComposerV2({
   activeBrainstormDirectionId,
   onSelectBrainstormDirectionId,
   initialAttachedSketchIds,
+  onAttachedSketchIdsChange,
   onFocusItems,
   onSketchOver,
 }: PromptComposerV2Props) {
@@ -1688,6 +1690,7 @@ export function PromptComposerV2({
               activeDirectionId={effectiveBrainstormId}
               onSelectDirectionId={setEffectiveBrainstormId}
               initialAttachedSketchIds={initialAttachedSketchIds}
+              onAttachedSketchIdsChange={onAttachedSketchIdsChange}
               onFocusItems={onFocusItems}
               onSketchOver={onSketchOver}
               onClose={onClose}
@@ -1858,6 +1861,7 @@ export function PromptComposerV2({
           activeDirectionId={effectiveBrainstormId}
           onSelectDirectionId={setEffectiveBrainstormId}
           initialAttachedSketchIds={initialAttachedSketchIds}
+          onAttachedSketchIdsChange={onAttachedSketchIdsChange}
           onFocusItems={onFocusItems}
           onSketchOver={onSketchOver}
           onClose={onClose}

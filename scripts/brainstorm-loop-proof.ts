@@ -1059,6 +1059,8 @@ function testPhase3bEyesTokensAndUiContracts() {
       background: "#FFFFFF; } body { background: url(https://evil.test/x) }",
       accent: "</style><script>alert(1)</script>",
       text: "rgb(20, 20, 20)",
+      surface: "rgba(0, 0, 0, 0)",
+      border: "hsla(220, 50%, 50%, 0)",
     },
     typography: {
       ...styledTokens.typography,
@@ -1074,6 +1076,8 @@ function testPhase3bEyesTokensAndUiContracts() {
   assert.ok(!sanitizedDoc.html.includes("alert(1)"), "strips </style><script> breakout");
   assert.ok(!sanitizedDoc.html.includes("display: none"), "strips malicious font stack payload");
   assert.ok(sanitizedDoc.html.includes("--studio-fg: rgb(20, 20, 20);"), "keeps safe rgb() color");
+  assert.ok(sanitizedDoc.html.includes("--studio-surface: rgba(0, 0, 0, 0);"), "keeps integer 0 alpha in rgba()");
+  assert.ok(sanitizedDoc.html.includes("--studio-border: hsla(220, 50%, 50%, 0);"), "keeps integer 0 alpha in hsla()");
   assert.ok(
     sanitizedDoc.html.includes("--studio-font-body: 'Space Grotesk', sans-serif;"),
     "keeps only safe font segments",

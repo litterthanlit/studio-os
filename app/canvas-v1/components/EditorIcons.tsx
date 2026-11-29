@@ -680,12 +680,11 @@ export function IconSearch({ size = 14, strokeWidth = 1.1, className }: EditorIc
   );
 }
 
-/** Ruler: wide 45° straightedge with 0.8 corners and alternating graduation ticks */
+/** Measure: two end stops with a bold double-headed arrow between them (│←→│), for the Ruler & Measure tool */
 export function IconRuler({ size = 14, strokeWidth = 1.1, className }: EditorIconProps) {
   return (
     <svg {...createSvgProps(size, strokeWidth, className)}>
-      <path d="M2.06 8.74 8.74 2.06A0.8 0.8 0 0 1 9.86 2.06L11.94 4.14A0.8 0.8 0 0 1 11.94 5.26L5.26 11.94A0.8 0.8 0 0 1 4.14 11.94L2.06 9.86A0.8 0.8 0 0 1 2.06 8.74Z" />
-      <path d="M7.3 3.5 8.4 4.6M5.4 5.4 6.9 6.9M3.5 7.3 4.6 8.4" />
+      <path d="M2 3.5v7M12 3.5v7M3.5 7h7M5.5 5 3.5 7l2 2M8.5 5l2 2-2 2" />
     </svg>
   );
 }

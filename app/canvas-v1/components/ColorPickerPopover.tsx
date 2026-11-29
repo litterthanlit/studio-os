@@ -180,6 +180,12 @@ function hsvToRgb(h: number, s: number, v: number): [number, number, number] {
   ];
 }
 
+function normalizeColorKey(raw: string): string {
+  const parsed = parsePaint(raw);
+  if (parsed) return formatPaint(parsed.hex, parsed.alpha);
+  return raw.trim().toLowerCase();
+}
+
 // ─── Canvas Drawing ──────────────────────────────────────────────────────────
 
 function drawSaturationBrightness(
@@ -310,6 +316,7 @@ export function ColorPickerPopover({
   const [color, setColor] = React.useState(() => readPickerColor(effectiveValue));
   const colorRef = React.useRef(color);
   const lastOutputRef = React.useRef(effectiveValue);
+  const lastPropValueRef = React.useRef(effectiveValue);
   const { h: hue, s: sat, v: bri, opacity } = color;
   const [opacityDraft, setOpacityDraft] = React.useState<string | null>(null);
   const [hexDraft, setHexDraft] = React.useState<string | null>(null);
@@ -337,6 +344,7 @@ export function ColorPickerPopover({
     (nextValue: string) => {
       updateColor(readPickerColor(nextValue));
       lastOutputRef.current = nextValue;
+      lastPropValueRef.current = nextValue;
       setHexDraft(null);
       setOpacityDraft(null);
     },
@@ -390,6 +398,8 @@ export function ColorPickerPopover({
   }, []);
 
   // Opening only loads the controls. Swatches, fields and sliders emit intentional changes.
+  // External prop updates (e.g. Undo/Redo while open) resync controls when the incoming value
+  // differs from both the previously observed prop and our last emitted paint.
   const wasOpenRef = React.useRef(false);
   const lastSyncKeyRef = React.useRef<string>("");
 
@@ -400,12 +410,33 @@ export function ColorPickerPopover({
       const initialVal = isGradientMode ? (activeStops[0]?.color ?? "#000000") : value;
       syncControlsToValue(initialVal);
       lastSyncKeyRef.current = `${isGradientMode ? "gradient" : "solid"}:0`;
-    } else if (open && lastSyncKeyRef.current !== syncKey) {
-      syncControlsToValue(effectiveValue);
-      lastSyncKeyRef.current = syncKey;
+    } else if (open) {
+      if (selectedStopIndex !== clampedStopIndex) {
+        setSelectedStopIndex(clampedStopIndex);
+      }
+      if (lastSyncKeyRef.current !== syncKey) {
+        syncControlsToValue(effectiveValue);
+        lastSyncKeyRef.current = syncKey;
+      } else if (effectiveValue !== lastPropValueRef.current) {
+        lastPropValueRef.current = effectiveValue;
+        const incomingKey = normalizeColorKey(effectiveValue);
+        const emittedKey = normalizeColorKey(lastOutputRef.current);
+        if (incomingKey !== emittedKey) {
+          syncControlsToValue(effectiveValue);
+        }
+      }
     }
     wasOpenRef.current = open;
-  }, [activeStops, clampedStopIndex, effectiveValue, isGradientMode, open, syncControlsToValue, value]);
+  }, [
+    activeStops,
+    clampedStopIndex,
+    effectiveValue,
+    isGradientMode,
+    open,
+    selectedStopIndex,
+    syncControlsToValue,
+    value,
+  ]);
 
   // ── Draw saturation/brightness canvas ──────────────────────────────────
   React.useEffect(() => {
@@ -436,22 +467,24 @@ export function ColorPickerPopover({
     if (!open || !anchorEl) return;
 
     const anchorRect = anchorEl.getBoundingClientRect();
+    const maxHeight = Math.max(160, window.innerHeight - VIEWPORT_PADDING * 2);
     const popoverWidth = popoverRef.current?.offsetWidth ?? POPOVER_WIDTH;
-    const popoverHeight = popoverRef.current?.offsetHeight ?? (isGradientMode ? 480 : 400);
+    const rawHeight = popoverRef.current?.offsetHeight ?? (isGradientMode ? 480 : 400);
+    const popoverHeight = Math.min(rawHeight, maxHeight);
 
     let left = anchorRect.left;
-    left = Math.min(
-      Math.max(VIEWPORT_PADDING, left),
-      window.innerWidth - popoverWidth - VIEWPORT_PADDING
+    left = Math.max(
+      VIEWPORT_PADDING,
+      Math.min(left, window.innerWidth - popoverWidth - VIEWPORT_PADDING)
     );
 
     let top = anchorRect.bottom + 8;
     if (top + popoverHeight > window.innerHeight - VIEWPORT_PADDING) {
       top = anchorRect.top - popoverHeight - 8;
     }
-    top = Math.min(
-      Math.max(VIEWPORT_PADDING, top),
-      window.innerHeight - popoverHeight - VIEWPORT_PADDING
+    top = Math.max(
+      VIEWPORT_PADDING,
+      Math.min(top, window.innerHeight - popoverHeight - VIEWPORT_PADDING)
     );
 
     setPosition({ top, left });
@@ -464,12 +497,16 @@ export function ColorPickerPopover({
 
   React.useEffect(() => {
     if (!open) return;
-    const handler = () => updatePosition();
-    window.addEventListener("resize", handler);
-    window.addEventListener("scroll", handler, true);
+    const handleResize = () => updatePosition();
+    const handleScroll = (event: Event) => {
+      if (event.target === popoverRef.current) return;
+      updatePosition();
+    };
+    window.addEventListener("resize", handleResize);
+    window.addEventListener("scroll", handleScroll, true);
     return () => {
-      window.removeEventListener("resize", handler);
-      window.removeEventListener("scroll", handler, true);
+      window.removeEventListener("resize", handleResize);
+      window.removeEventListener("scroll", handleScroll, true);
     };
   }, [open, updatePosition]);
 
@@ -604,7 +641,11 @@ export function ColorPickerPopover({
       return;
     }
 
-    const colorAtPct = interpolateStopColorAt(activeGradient.stops, pct);
+    const colorAtPct = interpolateStopColorAt(
+      activeGradient.stops,
+      pct,
+      activeGradient.interpolation
+    );
     const newStop: GradientStop = { color: colorAtPct, position: pct };
     const insertIdx = activeGradient.stops.findIndex((s) => s.position > pct);
     const nextIdx = insertIdx === -1 ? activeGradient.stops.length : insertIdx;
@@ -629,7 +670,7 @@ export function ColorPickerPopover({
         ? stops[clampedStopIndex + 1]
         : stops[clampedStopIndex - 1];
     const midPos = Math.round(((current?.position ?? 0) + (neighbor?.position ?? 100)) / 2);
-    const colorAtMid = interpolateStopColorAt(stops, midPos);
+    const colorAtMid = interpolateStopColorAt(stops, midPos, activeGradient.interpolation);
     const insertIdx = stops.findIndex((s) => s.position > midPos);
     const nextIdx = insertIdx === -1 ? stops.length : insertIdx;
     const nextStops = [
@@ -680,13 +721,17 @@ export function ColorPickerPopover({
     lastSyncKeyRef.current = "gradient:0";
   }
 
-  function updateSelectedStopPosition(rawPos: number) {
-    if (!activeGradient) return;
+  function updateStopPosition(index: number, rawPos: number) {
+    if (!activeGradient || index < 0 || index >= activeGradient.stops.length) return;
     const pos = Math.round(Math.max(0, Math.min(100, Number.isFinite(rawPos) ? rawPos : 0)));
     const nextStops = activeGradient.stops.map((stop, i) =>
-      i === clampedStopIndex ? { ...stop, position: pos } : stop
+      i === index ? { ...stop, position: pos } : stop
     );
     emitGradient({ ...activeGradient, stops: nextStops });
+  }
+
+  function updateSelectedStopPosition(rawPos: number) {
+    updateStopPosition(clampedStopIndex, rawPos);
   }
 
   // ── Hex input handler ──────────────────────────────────────────────────
@@ -746,9 +791,10 @@ export function ColorPickerPopover({
             top: position?.top ?? VIEWPORT_PADDING,
             left: position?.left ?? VIEWPORT_PADDING,
             width: POPOVER_WIDTH,
+            maxHeight: `calc(100vh - ${VIEWPORT_PADDING * 2}px)`,
             boxShadow: "var(--float-shadow, var(--shadow-lg))",
           }}
-          className="z-[100] rounded-[6px] border border-[var(--inspector-control-border,var(--border))] bg-[var(--card-bg)] p-3 text-[var(--text-primary)]"
+          className="z-[100] overflow-y-auto overflow-x-hidden rounded-[6px] border border-[var(--inspector-control-border,var(--border))] bg-[var(--card-bg)] p-3 text-[var(--text-primary)]"
           onMouseDown={(e) => e.stopPropagation()}
         >
           {/* ── 0. Paint Mode Tabs (Solid | Gradient) ────────────────── */}
@@ -893,6 +939,7 @@ export function ColorPickerPopover({
                         type="button"
                         aria-label={`Gradient stop ${idx + 1}`}
                         aria-pressed={isSelected}
+                        onClick={() => handleSelectStop(idx)}
                         onMouseDown={(event) => {
                           event.stopPropagation();
                           handleSelectStop(idx);
@@ -903,7 +950,10 @@ export function ColorPickerPopover({
                             event.preventDefault();
                             const step = event.shiftKey ? 10 : 1;
                             const delta = event.key === "ArrowLeft" ? -step : step;
-                            updateSelectedStopPosition(stop.position + delta);
+                            if (idx !== clampedStopIndex) {
+                              handleSelectStop(idx);
+                            }
+                            updateStopPosition(idx, stop.position + delta);
                           } else if (
                             (event.key === "Backspace" || event.key === "Delete") &&
                             activeStops.length > 2
@@ -1092,9 +1142,8 @@ export function ColorPickerPopover({
 
           {/* ── 1. Saturation x Brightness Gradient ─────────────────── */}
           <div
-            className="relative select-none"
+            className="relative w-full select-none"
             style={{
-              width: GRADIENT_WIDTH,
               height: GRADIENT_HEIGHT,
             }}
           >
@@ -1112,8 +1161,8 @@ export function ColorPickerPopover({
             <div
               className="pointer-events-none absolute h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white"
               style={{
-                left: sat * GRADIENT_WIDTH,
-                top: (1 - bri) * GRADIENT_HEIGHT,
+                left: `${sat * 100}%`,
+                top: `${(1 - bri) * 100}%`,
                 boxShadow:
                   "0 0 0 1px rgba(0,0,0,0.6), 0 2px 6px rgba(0,0,0,0.4)",
               }}

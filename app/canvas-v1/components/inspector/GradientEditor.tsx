@@ -78,7 +78,7 @@ export function GradientEditor({
     const last = stops[stops.length - 1];
     const prev = stops[stops.length - 2];
     const midPos = Math.round((prev.position + last.position) / 2);
-    const midColor = interpolateStopColorAt(stops, midPos);
+    const midColor = interpolateStopColorAt(stops, midPos, value.interpolation);
     const newStops = [
       ...stops.slice(0, -1),
       { color: midColor, position: midPos },
@@ -103,7 +103,7 @@ export function GradientEditor({
       Math.max(0, Math.min(100, ((event.clientX - rect.left) / rect.width) * 100))
     );
     if (stops.length >= 8) return;
-    const color = interpolateStopColorAt(stops, pct);
+    const color = interpolateStopColorAt(stops, pct, value.interpolation);
     const insertIdx = stops.findIndex((s) => s.position > pct);
     const nextIdx = insertIdx === -1 ? stops.length : insertIdx;
     const nextStops = [

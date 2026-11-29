@@ -130,7 +130,7 @@ const INK_FLOOR: Record<string, number> = {
   IconRatioUnlink: 38.94,
   IconRedoArrow: 28.20,
   IconRotation: 23.96,
-  IconRuler: 29.48,
+  IconRuler: 38.31,
   IconSearch: 27.80,
   IconSettings: 61.33,
   IconShare: 36.06,

@@ -684,7 +684,7 @@ export function IconSearch({ size = 14, strokeWidth = 1.1, className }: EditorIc
 export function IconRuler({ size = 14, strokeWidth = 1.1, className }: EditorIconProps) {
   return (
     <svg {...createSvgProps(size, strokeWidth, className)}>
-      <path d="M2 3v8M12 3v8M4.5 7h5M6 5.5 4.5 7 6 8.5M8 5.5 9.5 7 8 8.5" />
+      <path d="M1.5 2v10M12.5 2v10M3.5 7h7M5.5 5 3.5 7l2 2M8.5 5l2 2-2 2" />
     </svg>
   );
 }

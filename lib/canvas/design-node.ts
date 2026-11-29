@@ -105,6 +105,56 @@ export type TransformValue = {
   };
 };
 
+// === Motion & Transition Types (Track B) ===
+
+export type MotionPreset =
+  | "fadeIn"
+  | "fadeUp"
+  | "fadeDown"
+  | "slideLeft"
+  | "slideRight"
+  | "scaleIn"
+  | "blurIn"
+  | "float"
+  | "pulse"
+  | "spin";
+
+export type MotionEasing =
+  | "ease"
+  | "ease-in"
+  | "ease-out"
+  | "ease-in-out"
+  | "linear"
+  | "spring";
+
+export type MotionTrigger = "mount" | "hover" | "loop";
+
+export type MotionValue = {
+  preset: MotionPreset;
+  trigger?: MotionTrigger;
+  durationMs?: number;
+  delayMs?: number;
+  easing?: MotionEasing;
+  distancePx?: number;
+  iterations?: number | "infinite";
+};
+
+export type TransitionProperty =
+  | "all"
+  | "transform"
+  | "opacity"
+  | "colors"
+  | "shadow";
+
+export type TransitionValue = {
+  property?: TransitionProperty;
+  durationMs?: number;
+  easing?: MotionEasing;
+  hoverScale?: number;
+  hoverTranslateY?: number;
+  hoverOpacity?: number;
+};
+
 // === Component System Types (Track 3) ===
 
 export type AllowedStyleOverride = Pick<DesignNodeStyle,
@@ -118,6 +168,7 @@ export type AllowedStyleOverride = Pick<DesignNodeStyle,
   | "transform" | "transformOrigin"
   | "blendMode"
   | "clipPath"
+  | "motion" | "transition"
 >;
 
 export const ALLOWED_STYLE_FIELDS = new Set<string>([
@@ -131,6 +182,7 @@ export const ALLOWED_STYLE_FIELDS = new Set<string>([
   "transform", "transformOrigin",
   "blendMode",
   "clipPath",
+  "motion", "transition",
 ]);
 
 export type NodeOverride = {
@@ -271,6 +323,12 @@ export type DesignNodeStyle = {
   minHeight?: number | string;
   blendMode?: "normal" | "multiply" | "screen" | "overlay" | "darken" | "lighten" | "color-dodge" | "color-burn" | "hard-light" | "soft-light" | "difference" | "exclusion" | "hue" | "saturation" | "color" | "luminosity";
   clipPath?: ClipPathValue;
+
+  // ── Motion & Transitions ──
+  /** A null override disables the inherited preset. */
+  motion?: MotionValue | null;
+  /** A null override disables the inherited transition. */
+  transition?: TransitionValue | null;
 };
 
 // ── Helpers ──
@@ -338,12 +396,26 @@ export function cloneDesignNodeWithIdMap(
     return {
       ...n,
       id: newId,
-      style: { ...n.style, padding: n.style.padding ? { ...n.style.padding } : undefined },
+      style: {
+        ...n.style,
+        padding: n.style.padding ? { ...n.style.padding } : undefined,
+        ...(n.style.motion ? { motion: { ...n.style.motion } } : {}),
+        ...(n.style.transition ? { transition: { ...n.style.transition } } : {}),
+      },
       content: n.content ? { ...n.content } : undefined,
       children: n.children?.map(cloneNode),
       responsiveOverrides: n.responsiveOverrides
         ? Object.fromEntries(
-            Object.entries(n.responsiveOverrides).map(([bp, style]) => [bp, { ...style }])
+            Object.entries(n.responsiveOverrides).map(([bp, style]) => [
+              bp,
+              style
+                ? {
+                    ...style,
+                    ...(style.motion ? { motion: { ...style.motion } } : {}),
+                    ...(style.transition ? { transition: { ...style.transition } } : {}),
+                  }
+                : style,
+            ])
           ) as DesignNode["responsiveOverrides"]
         : undefined,
       hidden: n.hidden ? { ...n.hidden } : undefined,

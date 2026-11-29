@@ -12,6 +12,16 @@ import { resolveTree, computeComponentsResolveEpoch } from "@/lib/canvas/compone
 import type { Breakpoint } from "@/lib/canvas/compose";
 import { designStyleToCSS } from "@/lib/canvas/design-style-to-css";
 import {
+  collectTreeMotionCss,
+  escapeCssAttributeValue,
+  isLoopMotionPreset,
+  sanitizeMotionValue,
+  treeHasMotion,
+  withoutMotionStyleProperties,
+} from "@/lib/canvas/design-motion";
+import { resolveEffectiveStyle } from "@/lib/canvas/breakpoint-override";
+import { resolveBreakpointTree } from "@/lib/canvas/responsive-tree";
+import {
   TEXT_KICKER_STYLE,
   TEXT_SUBTEXT_STYLE,
   buttonLabel,
@@ -194,6 +204,8 @@ type ComposeDocumentViewV6Props = {
   hideRootSelectionChrome?: boolean;
   /** Invoked when an inline frame draw or text placement inside V6 commits. */
   onDrawComplete?: () => void;
+  /** Pause native motion while the containing canvas item is being dragged. */
+  isItemDragging?: boolean;
 };
 
 /** Legacy ADD_TEXT placeholder — Esc still discards if unchanged from this string. */
@@ -218,6 +230,39 @@ type InlineTextEditEventDetail = {
   itemId: string;
   nodeId: string;
 };
+
+// ── Motion replay custom event (shared by inspector & canvas items) ─
+
+const MOTION_REPLAY_EVENT = "studio-os:replay-motion";
+
+type MotionReplayEventDetail = {
+  itemId: string;
+  nodeId?: string;
+};
+
+export function dispatchMotionReplay(itemId: string, nodeId?: string): void {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(
+    new CustomEvent<MotionReplayEventDetail>(MOTION_REPLAY_EVENT, {
+      detail: { itemId, nodeId },
+    }),
+  );
+}
+
+export function treeHasReplayableMotion(
+  tree: DesignNode,
+  breakpoint: Breakpoint,
+  components: ComponentMaster[],
+): boolean {
+  function visit(node: DesignNode): boolean {
+    if (node.hidden?.[breakpoint]) return false;
+    const motion = sanitizeMotionValue(resolveEffectiveStyle(node, breakpoint).motion);
+    const trigger = motion?.trigger ?? (motion && isLoopMotionPreset(motion.preset) ? "loop" : "mount");
+    return Boolean(motion && trigger !== "hover") || Boolean(node.children?.some(visit));
+  }
+
+  return visit(resolveTree(tree, components));
+}
 
 // ── Exit any active text editing (exported for CanvasArtboard) ─────
 
@@ -736,7 +781,7 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, selectedNode
 }): React.ReactElement | null {
   const [isHovered, setIsHovered] = React.useState(false);
   if (node.hidden?.[breakpoint]) return null;
-  const cssStyle = designStyleToCSS(node.style);
+  const cssStyle = withoutMotionStyleProperties(designStyleToCSS(node.style), node, breakpoint);
   const selLevel = interactive ? getSelectionLevel(node.id, selectedNodeId, selectedNodeIds) : "none";
   const isRootNode = rootNodeId != null && node.id === rootNodeId;
   const suppressRootOutline = isRootNode && hideRootSelectionChrome;
@@ -1113,7 +1158,7 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, selectedNode
       if (iType === "toggle") {
         const checked = Boolean(node.content?.checked);
         const wrapperStyle: React.CSSProperties = {
-          ...toggleTrackStyle(cssStyle, node),
+          ...withoutMotionStyleProperties(toggleTrackStyle(cssStyle, node), node, breakpoint),
           ...selectionStyle,
         };
         if (showBreakoutBadge && wrapperStyle.position !== "absolute") {
@@ -1143,7 +1188,7 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, selectedNode
 
       const { text: displayText, isPlaceholder } = inputDisplayText(node);
       const wrapperStyle: React.CSSProperties = {
-        ...inputShellStyle(cssStyle, node),
+        ...withoutMotionStyleProperties(inputShellStyle(cssStyle, node), node, breakpoint),
         ...selectionStyle,
       };
       if (showBreakoutBadge && wrapperStyle.position !== "absolute") {
@@ -1482,17 +1527,49 @@ export function ComposeDocumentViewV6({
   onOpenGallery,
   hideRootSelectionChrome = false,
   onDrawComplete,
+  isItemDragging = false,
 }: ComposeDocumentViewV6Props) {
   const [editingNodeId, setEditingNodeId] = React.useState<string | null>(null);
   const historyPushedRef = React.useRef(false);
   const pendingAutoEditNodeIdRef = React.useRef<string | null>(null);
   const containerRef = React.useRef<HTMLDivElement>(null);
+  const motionScopeId = React.useId();
+  const [replay, setReplay] = React.useState(() => ({ all: 0, nodes: new Map<string, number>() }));
 
   const componentsEpoch = computeComponentsResolveEpoch(components);
-  const resolvedTree = React.useMemo(
+  const instanceTree = React.useMemo(
     () => resolveTree(tree, components),
     masterEditDirty ? [tree, components] : [tree, componentsEpoch]
   );
+  const resolvedTree = React.useMemo(() => resolveBreakpointTree(instanceTree, breakpoint), [instanceTree, breakpoint]);
+
+  React.useEffect(() => {
+    if (!itemId) return;
+    const handler = (event: Event) => {
+      const detail = (event as CustomEvent<MotionReplayEventDetail>).detail;
+      if (detail?.itemId !== itemId) return;
+      const { nodeId } = detail;
+      setReplay((current) => {
+        if (nodeId === undefined) return { all: current.all + 1, nodes: new Map() };
+        const nodes = new Map(current.nodes);
+        nodes.set(nodeId, (nodes.get(nodeId) ?? 0) + 1);
+        return { all: current.all, nodes };
+      });
+    };
+    window.addEventListener(MOTION_REPLAY_EVENT, handler);
+    return () => window.removeEventListener(MOTION_REPLAY_EVENT, handler);
+  }, [itemId]);
+
+  const motionScope = `[data-motion-scope="${escapeCssAttributeValue(motionScopeId)}"]`;
+  const motionCss = React.useMemo(() => {
+    if (!treeHasMotion(resolvedTree, breakpoint)) return "";
+    return collectTreeMotionCss(resolvedTree, {
+      breakpoint,
+      scopePrefix: motionScopeId,
+      selectorForNode: (nodeId) => `${motionScope} [data-node-id="${escapeCssAttributeValue(nodeId)}"]`,
+      replayKeyForNode: (nodeId) => `${replay.all}:${replay.nodes.get(nodeId) ?? 0}`,
+    }).css;
+  }, [breakpoint, motionScope, motionScopeId, replay, resolvedTree]);
 
   // ── Resize state lifted from DesignNodeResizeHandles ──────────────
   const [isResizing, setIsResizing] = React.useState(false);
@@ -2471,7 +2548,16 @@ export function ComposeDocumentViewV6({
   const containerHeight = typeof tree.style.height === "number" ? tree.style.height : 0;
 
   return (
-    <div style={{ position: "relative", width: "100%" }}>
+    <div
+      style={{ position: "relative", width: "100%" }}
+      data-motion-scope={motionCss ? motionScopeId : undefined}
+      data-motion-paused={motionCss && (isItemDragging || isDragging || isResizing) ? "true" : undefined}
+    >
+      {motionCss && (
+        <style data-motion-style={motionScopeId}>
+          {`${motionCss}\n${motionScope}[data-motion-paused="true"] [data-node-id] { animation-play-state: paused !important; transition: none !important; }`}
+        </style>
+      )}
       <div
         ref={containerRef}
         tabIndex={-1}

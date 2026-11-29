@@ -1,10 +1,16 @@
 "use client";
 
 import React from "react";
+import { RotateCcw } from "lucide-react";
 import type { FrameItem } from "@/lib/canvas/unified-canvas-state";
 import { useCanvasDispatch, useCanvasSelector } from "@/lib/canvas/canvas-store";
 import { canvasItemToDesignNode } from "@/lib/canvas/canvas-item-conversion";
-import { ComposeDocumentViewV6, exitAnyActiveTextEditingV6 } from "./ComposeDocumentViewV6";
+import {
+  ComposeDocumentViewV6,
+  dispatchMotionReplay,
+  exitAnyActiveTextEditingV6,
+  treeHasReplayableMotion,
+} from "./ComposeDocumentViewV6";
 import { SelectionOutlineOverlay } from "./SelectionOutlineOverlay";
 import { findDesignNodeById, type DesignNode, type DesignNodeStyle } from "@/lib/canvas/design-node";
 import { splitCompositeId } from "@/lib/canvas/component-resolver";
@@ -54,6 +60,11 @@ export const CanvasFrame = React.memo(function CanvasFrame({
 
   const invZoom = 1 / Math.max(zoom, 0.25);
   const effectiveSelectedNodeId = selectedNodeId ?? (isSelected && isActive ? tree.id : null);
+
+  const hasReplayableMotion = React.useMemo(
+    () => treeHasReplayableMotion(rawTree, activeBreakpoint, components),
+    [rawTree, activeBreakpoint, components],
+  );
 
   const handleNodeSelect = React.useCallback(
     (nodeId: string | null) => {
@@ -198,6 +209,19 @@ export const CanvasFrame = React.memo(function CanvasFrame({
     [invZoom, isSelected, isActive]
   );
 
+  const replayStyle = React.useMemo<React.CSSProperties>(
+    () => ({
+      position: "absolute",
+      bottom: "100%",
+      right: 0,
+      transform: `scale(${invZoom})`,
+      transformOrigin: "bottom right",
+      paddingBottom: 4,
+      zIndex: 10,
+    }),
+    [invZoom]
+  );
+
   const [isRenaming, setIsRenaming] = React.useState(false);
   const [draftName, setDraftName] = React.useState(item.name);
   const renameInputRef = React.useRef<HTMLInputElement>(null);
@@ -321,6 +345,26 @@ export const CanvasFrame = React.memo(function CanvasFrame({
         )}
       </div>
 
+      {hasReplayableMotion && (
+        <div
+          style={replayStyle}
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <button
+            type="button"
+            data-motion-replay-btn="true"
+            aria-label="Replay motion"
+            title="Replay animations"
+            onClick={() => dispatchMotionReplay(item.id)}
+            className="inline-flex h-[18px] cursor-pointer items-center gap-1 rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--card-bg)] px-1.5 font-sans text-[10px] font-medium leading-none text-[var(--text-secondary)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent-text)] outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-light)]"
+          >
+            <RotateCcw size={10} strokeWidth={1.75} aria-hidden />
+            <span>Replay</span>
+          </button>
+        </div>
+      )}
+
       {/* Frame body */}
       <div
         className="relative"
@@ -357,6 +401,7 @@ export const CanvasFrame = React.memo(function CanvasFrame({
           onInsertSection={handleInsertSection}
           canvasTool={activeTool}
           onDrawComplete={onDrawComplete}
+          isItemDragging={isDragging}
           hideRootSelectionChrome
           itemId={item.id}
           zoom={zoom}

@@ -72,6 +72,7 @@ import {
 import type { TasteProfile } from "@/types/taste-profile";
 import { InspectorDrawerSection } from "./InspectorDrawerSection";
 import { GradientEditor } from "./GradientEditor";
+import { MotionSection } from "./MotionSection";
 import { InspectorSegmented } from "./InspectorSegmented";
 import { getFontsByCategory } from "@/lib/canvas/font-library";
 import type { ArtboardItem, FrameItem } from "@/lib/canvas/unified-canvas-state";
@@ -3742,6 +3743,33 @@ export function DesignNodeInspector({
           </InspectorDrawerSection>
         </InspectorSectionCluster>
       )}
+
+      {/* ── MOTION (native entrance / loop / hover transition) ────────── */}
+      <MotionSection
+        itemId={artboard.id}
+        primaryNodeId={primaryNode.id}
+        motion={effectiveStyle.motion}
+        transition={effectiveStyle.transition}
+        isMultiSelect={isMultiSelect}
+        isMixedMotion={
+          isMultiSelect &&
+          nodes.some(
+            (n) =>
+              JSON.stringify(ownStyle(n).motion ?? null) !== JSON.stringify(effectiveStyle.motion ?? null) ||
+              JSON.stringify(ownStyle(n).transition ?? null) !== JSON.stringify(effectiveStyle.transition ?? null),
+          )
+        }
+        hasMotionOverride={hasOverride("motion")}
+        hasTransitionOverride={hasOverride("transition")}
+        onResetMotionOverride={() => resetOverride("motion")}
+        onResetTransitionOverride={() => resetOverride("transition")}
+        overrideDot={slotOverrideDot("Motion", ["motion", "transition"])}
+        motionDisabled={isForbiddenField("motion")}
+        transitionDisabled={isForbiddenField("transition")}
+        onApplyImmediate={applyImmediate}
+        onApplyDerived={applyDerived}
+        onFlushHistory={() => history.flush()}
+      />
 
       {/* ── SELECTION COLOURS (last) ─────────────────────────────────────── */}
       {(selectionColorsList.length > 0 || !nodes.every((n) => n.type === "frame")) && (

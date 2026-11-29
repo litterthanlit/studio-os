@@ -270,6 +270,7 @@ export function buildAgentDesignBrief(input: BuildAgentDesignBriefInput): AgentD
       effectsAndVisuals: [
         'Use style.effects for ordered shadows/blurs: [{ id, type: "dropShadow"|"innerShadow", enabled: true, x, y, blur, spread, color }] or [{ id, type: "layerBlur"|"backgroundBlur", enabled: true, radius }].',
         'Use style.gradient: { type: "linear"|"radial", angle?, stops: [{ color, position }] } for gradients; use style.foreground for text/icon color.',
+        'Use style.motion: { preset: "fadeIn"|"fadeUp"|"fadeDown"|"slideLeft"|"slideRight"|"scaleIn"|"blurIn"|"float"|"pulse"|"spin", trigger?: "mount"|"hover"|"loop", durationMs?, delayMs?, easing?: "ease"|"ease-in"|"ease-out"|"ease-in-out"|"linear"|"spring", distancePx?, iterations? } for keyframe animations, and style.transition: { property?: "all"|"transform"|"opacity"|"colors"|"shadow", durationMs?, easing?, hoverScale?, hoverTranslateY?, hoverOpacity? } for hover transitions.',
       ],
       responsiveMobile:
         'Provide mobile breakpoint overrides via node.responsiveOverrides: { mobile: { flexDirection: "column", gridTemplate: "1fr", fontSize: ..., padding: ... } } (responsive.mobile layout overrides) and optional node.hidden: { mobile: true }.',

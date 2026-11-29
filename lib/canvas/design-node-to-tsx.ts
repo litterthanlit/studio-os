@@ -3,6 +3,14 @@
 
 import type { CSSProperties } from "react";
 import type { DesignNode, DesignNodeStyle } from "./design-node";
+import {
+  collectTreeMotionCss,
+  exportMotionScope,
+  nodeHasMotion,
+  sanitizeTransitionValue,
+  scopedMotionExportId,
+  withoutMotionStyleProperties,
+} from "./design-motion";
 import { resolveEffectiveStyle } from "./breakpoint-override";
 import { designStyleToCSS } from "./design-style-to-css";
 import { MOBILE_MEDIA_MAX_WIDTH } from "./compose";
@@ -398,13 +406,12 @@ function cssToTailwindAndInline(
   return { classes, inline };
 }
 
-function styleFromNode(style: DesignNodeStyle, responsivePrefix = ""): {
+function styleFromNode(css: CSSProperties): {
   className: string;
   styleAttr: string;
   inline: CSSProperties;
 } {
-  const css = designStyleToCSS(style);
-  const { classes, inline } = cssToTailwindAndInline(css, responsivePrefix);
+  const { classes, inline } = cssToTailwindAndInline(css);
   const className = classes.filter(Boolean).join(" ");
   const styleAttr = serializeJsxStyle(inline);
   return { className, styleAttr, inline };
@@ -542,17 +549,21 @@ function inlineValueForArbitraryClass(key: string, value: unknown): string | nul
   return sanitizeArbitrary(cleaned);
 }
 
-function responsiveClassesForNode(node: DesignNode, extraDesktopInline?: CSSProperties): string[] {
+function responsiveClassesForNode(
+  node: DesignNode,
+  extraDesktopInline?: CSSProperties,
+  hasMotion = false,
+): string[] {
   const mobile = node.responsiveOverrides?.mobile;
   if (!mobile || Object.keys(mobile).length === 0) return [];
   const mp = mobileResponsivePrefix();
-  const desktopCss = designStyleToCSS(node.style);
+  const desktopCss = exportNodeStyle(node, hasMotion);
   const desktopConverted = cssToTailwindAndInline(desktopCss);
   const desktopInline: CSSProperties = extraDesktopInline
     ? { ...desktopConverted.inline, ...extraDesktopInline }
     : desktopConverted.inline;
 
-  const mergedMobileCss = designStyleToCSS(resolveEffectiveStyle(node, "mobile"));
+  const mergedMobileCss = exportNodeStyle(node, hasMotion, "mobile");
   const diffCss: CSSProperties = {};
   for (const [key, mobileVal] of Object.entries(mergedMobileCss)) {
     const mobileSerialized = serializeComparableCssValue(key, mobileVal);
@@ -840,6 +851,36 @@ function isObjectFitToken(token: string): boolean {
   );
 }
 
+function motionNodeClass(scope: string, nodeId: string): string {
+  return `sos-node-${scopedMotionExportId(scope, nodeId)}`;
+}
+
+const TRANSITION_TAILWIND_CLASS: Record<string, string> = {
+  all: "transition-all",
+  transform: "transition-transform",
+  opacity: "transition-opacity",
+  colors: "transition-colors",
+  shadow: "transition-shadow",
+};
+
+function exportNodeStyle(node: DesignNode, hasMotion: boolean, breakpoint?: "mobile"): CSSProperties {
+  const css = designStyleToCSS(resolveEffectiveStyle(node, breakpoint));
+  return hasMotion ? withoutMotionStyleProperties(css, node) : css;
+}
+
+function motionClassesForNode(node: DesignNode, scope: string): string[] {
+  const classes = ["sos-motion", motionNodeClass(scope, node.id)];
+  const desktopTransition = sanitizeTransitionValue(node.style.transition);
+  if (desktopTransition) {
+    classes.push(TRANSITION_TAILWIND_CLASS[desktopTransition.property ?? "all"] ?? "transition-all");
+  }
+  return classes;
+}
+
+function escapeTemplateLiteral(value: string): string {
+  return value.replace(/\\/g, "\\\\").replace(/`/g, "\\`").replace(/\$\{/g, "\\${");
+}
+
 function renderNode(
   node: DesignNode,
   depth: number,
@@ -847,15 +888,20 @@ function renderNode(
   usedIcons: Set<string>,
   nodeIdAttributes: boolean,
   overCover = false,
+  motionScope?: string,
 ): string {
   if (!isExportRoot && Boolean(node.hidden?.desktop) && Boolean(node.hidden?.mobile)) {
     return "";
   }
   const pad = indent(depth);
-  const { className, styleAttr, inline: nodeInline } = styleFromNode(node.style);
+  const hasMotion = Boolean(motionScope && nodeHasMotion(node));
+  const css = exportNodeStyle(node, hasMotion);
+  const { className, styleAttr, inline: nodeInline } = styleFromNode(css);
+  const motionClasses = motionScope && hasMotion ? motionClassesForNode(node, motionScope) : [];
   const rawTokens = [
     ...(className ? className.split(" ") : []),
-    ...responsiveClassesForNode(node),
+    ...responsiveClassesForNode(node, undefined, hasMotion),
+    ...motionClasses,
   ].filter(Boolean);
   const coveredTokens = withOverCoverTokens(rawTokens, node, overCover);
   const mergedTokens = applyNodeHiddenClasses(coveredTokens, node);
@@ -942,7 +988,7 @@ function renderNode(
       }
 
       for (const child of node.children ?? []) {
-        const rendered = renderNode(child, depth + 1, false, usedIcons, nodeIdAttributes, hasAnyCover);
+        const rendered = renderNode(child, depth + 1, false, usedIcons, nodeIdAttributes, hasAnyCover, motionScope);
         if (rendered) lines.push(rendered);
       }
 
@@ -1037,7 +1083,7 @@ function renderNode(
             }
           : {}),
       };
-      const dividerBox = styleFromNode(dividerBoxNode.style);
+      const dividerBox = styleFromNode(exportNodeStyle(dividerBoxNode, hasMotion));
       const desktopBorderWidth =
         typeof node.style.borderWidth === "number" && Number.isFinite(node.style.borderWidth)
           ? node.style.borderWidth
@@ -1066,8 +1112,9 @@ function renderNode(
         withOverCoverTokens(
           [
             ...(dividerBox.className ? dividerBox.className.split(" ") : []),
-            ...responsiveClassesForNode(dividerBoxNode, hrInline),
+            ...responsiveClassesForNode(dividerBoxNode, hrInline, hasMotion),
             ...(mobileRuleArb ? [`${mp}![border-top:${mobileRuleArb}]`] : []),
+            ...motionClasses,
           ].filter(Boolean),
           dividerBoxNode,
           overCover,
@@ -1094,7 +1141,8 @@ function renderNode(
       if (iType === "toggle") {
         const checked = Boolean(node.content?.checked);
         // Same track/knob geometry and colors as the canvas (toggleTrackStyle / toggleThumbStyle).
-        const track = cssToTailwindAndInline(toggleTrackStyle(designStyleToCSS(node.style), node));
+        const trackCss = toggleTrackStyle(css, node);
+        const track = cssToTailwindAndInline(hasMotion ? withoutMotionStyleProperties(trackCss, node) : trackCss);
         const knob = Number(toggleThumbStyle(node).width);
         const mobileKnob = Number(toggleThumbStyle(resolveBreakpointTree(node, "mobile")).width);
         const trackTokens = applyNodeHiddenClasses(
@@ -1102,7 +1150,8 @@ function renderNode(
             [
               "transition-colors",
               ...track.classes,
-              ...responsiveClassesForNode(node, track.inline),
+              ...responsiveClassesForNode(node, track.inline, hasMotion),
+              ...motionClasses.filter((cls) => cls !== "transition-colors"),
             ].filter(Boolean),
             node,
             overCover,
@@ -1126,7 +1175,7 @@ function renderNode(
       const baseShellTokens = stateClass
         ? withOverCoverTokens(
             [
-              ...styleFromNode({ ...node.style, borderColor: undefined }).className.split(" ").filter(Boolean),
+              ...styleFromNode({ ...css, borderColor: undefined }).className.split(" ").filter(Boolean),
               ...responsiveClassesForNode(
                 node.responsiveOverrides?.mobile
                   ? {
@@ -1138,8 +1187,11 @@ function renderNode(
                       },
                     }
                   : { ...node, style: { ...node.style, borderColor: undefined } },
+                undefined,
+                hasMotion,
               ),
               ...stateClass.split(" ").filter(Boolean),
+              ...motionClasses,
             ],
             node,
             overCover,
@@ -1216,13 +1268,45 @@ export function designNodeToTSX(
 ): string {
   const componentName = options?.componentName ?? "StudioExport";
   const nodeIdAttributes = Boolean(options?.nodeIdAttributes);
+  const motionScope = exportMotionScope(node);
+  const motionCss = motionScope
+    ? collectTreeMotionCss(node, {
+        scopePrefix: `sos-${motionScope}`,
+        selectorForNode: (nodeId) => `.${motionNodeClass(motionScope, nodeId)}`,
+      }).css
+    : "";
+  const hasActiveMotion = Boolean(motionCss);
   const usedIcons = new Set<string>();
-  const renderedBody = renderNode(node, 2, true, usedIcons, nodeIdAttributes);
-  const body = renderedBody.trim() ? renderedBody : `${indent(2)}null`;
+  const renderedBody = renderNode(
+    node,
+    hasActiveMotion ? 3 : 2,
+    true,
+    usedIcons,
+    nodeIdAttributes,
+    false,
+    motionScope,
+  );
+  const body = renderedBody.trim() ? renderedBody : `${indent(hasActiveMotion ? 3 : 2)}null`;
   const iconImport =
     usedIcons.size > 0
       ? `import { ${[...usedIcons].sort().join(", ")} } from "lucide-react";\n\n`
       : "";
+
+  if (hasActiveMotion) {
+    const safeCss = escapeTemplateLiteral(motionCss);
+    return `/** Generated by Studio OS — React + Tailwind export */
+${iconImport}export function ${componentName}() {
+  return (
+    <>
+      <style>{\`
+${safeCss}
+      \`}</style>
+${body}
+    </>
+  );
+}
+`;
+  }
 
   return `/** Generated by Studio OS — React + Tailwind export */
 ${iconImport}export function ${componentName}() {

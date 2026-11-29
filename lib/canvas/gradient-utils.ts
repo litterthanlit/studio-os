@@ -136,13 +136,69 @@ export function gradientRampCss(
   return `linear-gradient(90deg${interp}, ${formatStopsList(safeStops)})`;
 }
 
+function srgbChannelToLinear(c: number): number {
+  return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+}
+
+function linearChannelToSrgb(c: number): number {
+  const clamped = clamp(c, 0, 1);
+  return clamped <= 0.0031308
+    ? 12.92 * clamped
+    : 1.055 * Math.pow(clamped, 1 / 2.4) - 0.055;
+}
+
+function rgbaToOklch(c: RgbaColor): { L: number; C: number; H: number | null } {
+  const lr = srgbChannelToLinear(c.r / 255);
+  const lg = srgbChannelToLinear(c.g / 255);
+  const lb = srgbChannelToLinear(c.b / 255);
+
+  const l_ = Math.cbrt(0.4122214708 * lr + 0.5363325363 * lg + 0.0514459929 * lb);
+  const m_ = Math.cbrt(0.2119034982 * lr + 0.6806995451 * lg + 0.1073969566 * lb);
+  const s_ = Math.cbrt(0.0883024619 * lr + 0.2817188376 * lg + 0.6299787005 * lb);
+
+  const L = 0.2104542553 * l_ + 0.793617785 * m_ - 0.0040720468 * s_;
+  const a = 1.9779984951 * l_ - 2.428592205 * m_ + 0.4505937099 * s_;
+  const b = 0.0259040371 * l_ + 0.7827717662 * m_ - 0.808675766 * s_;
+
+  const C = Math.hypot(a, b);
+  // Achromatic colors have a powerless/missing hue in CSS Color 4 so the other endpoint's hue carries forward.
+  const H = C < 1e-6 ? null : (((Math.atan2(b, a) * 180) / Math.PI) + 360) % 360;
+  return { L, C, H };
+}
+
+function oklchToSrgb(L: number, C: number, H: number): [number, number, number] {
+  const hRad = (H * Math.PI) / 180;
+  const a = C * Math.cos(hRad);
+  const b = C * Math.sin(hRad);
+
+  const l_ = L + 0.3963377774 * a + 0.2158037573 * b;
+  const m_ = L - 0.1055613458 * a - 0.0638541728 * b;
+  const s_ = L - 0.0894841775 * a - 1.291485548 * b;
+
+  const l = l_ * l_ * l_;
+  const m = m_ * m_ * m_;
+  const s = s_ * s_ * s_;
+
+  const lr = +4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s;
+  const lg = -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s;
+  const lb = -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s;
+
+  return [
+    linearChannelToSrgb(lr) * 255,
+    linearChannelToSrgb(lg) * 255,
+    linearChannelToSrgb(lb) * 255,
+  ];
+}
+
 /**
- * Computes the linearly interpolated RGB + alpha color at `position` (0-100) between
- * neighboring stops so clicking anywhere on the ramp inserts a seamless stop.
+ * Computes the CSS-matching interpolated color at `position` (0-100) between
+ * neighboring stops using premultiplied alpha in either sRGB or OKLCh shorter-hue
+ * space so clicking anywhere on the ramp inserts a seamless stop.
  */
 export function interpolateStopColorAt(
   stops: readonly GradientStop[],
   position: number,
+  interpolation: "srgb" | "oklch" = "srgb",
 ): string {
   if (!stops || stops.length === 0) return "#808080";
   const pos = clamp(Number.isFinite(position) ? position : 50, 0, 100);
@@ -169,11 +225,56 @@ export function interpolateStopColorAt(
     return t < 0.5 ? left.color : right.color;
   }
 
+  const alpha = c1.a + (c2.a - c1.a) * t;
+
+  if (interpolation === "oklch") {
+    const lch1 = rgbaToOklch(c1);
+    const lch2 = rgbaToOklch(c2);
+
+    const L =
+      alpha <= 1e-6
+        ? lch1.L + (lch2.L - lch1.L) * t
+        : (lch1.L * c1.a * (1 - t) + lch2.L * c2.a * t) / alpha;
+    const C =
+      alpha <= 1e-6
+        ? lch1.C + (lch2.C - lch1.C) * t
+        : (lch1.C * c1.a * (1 - t) + lch2.C * c2.a * t) / alpha;
+
+    let H: number;
+    if (lch1.H === null && lch2.H === null) {
+      H = 0;
+    } else if (lch1.H === null) {
+      H = lch2.H!;
+    } else if (lch2.H === null) {
+      H = lch1.H;
+    } else {
+      let diff = lch2.H - lch1.H;
+      if (diff > 180) diff -= 360;
+      else if (diff < -180) diff += 360;
+      H = ((lch1.H + diff * t) % 360 + 360) % 360;
+    }
+
+    const [r, g, b] = oklchToSrgb(L, C, H);
+    return formatColorRgba(r, g, b, alpha);
+  }
+
+  // Premultiplied sRGB interpolation matching CSS Images 3/4.
+  if (alpha <= 1e-6) {
+    return formatColorRgba(
+      c1.r + (c2.r - c1.r) * t,
+      c1.g + (c2.g - c1.g) * t,
+      c1.b + (c2.b - c1.b) * t,
+      0,
+    );
+  }
+
+  const w1 = c1.a * (1 - t);
+  const w2 = c2.a * t;
   return formatColorRgba(
-    c1.r + (c2.r - c1.r) * t,
-    c1.g + (c2.g - c1.g) * t,
-    c1.b + (c2.b - c1.b) * t,
-    c1.a + (c2.a - c1.a) * t,
+    (c1.r * w1 + c2.r * w2) / alpha,
+    (c1.g * w1 + c2.g * w2) / alpha,
+    (c1.b * w1 + c2.b * w2) / alpha,
+    alpha,
   );
 }
 

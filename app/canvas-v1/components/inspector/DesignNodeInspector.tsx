@@ -73,11 +73,12 @@ import type { TasteProfile } from "@/types/taste-profile";
 import { InspectorDrawerSection } from "./InspectorDrawerSection";
 import { GradientEditor } from "./GradientEditor";
 import { createDefaultGradientFromColor, formatGradientSummary, gradientToCss } from "@/lib/canvas/gradient-utils";
+import { MotionSection } from "./MotionSection";
 import { InspectorSegmented } from "./InspectorSegmented";
 import { Scan, Square } from "lucide-react";
 import { getFontsByCategory } from "@/lib/canvas/font-library";
-import type { ArtboardItem } from "@/lib/canvas/unified-canvas-state";
-import type { BorderSides, DesignNode, DesignNodeStyle, Breakpoint, EffectEntry, EffectType, ShadowEffect, TransformValue, ClipPathValue } from "@/lib/canvas/design-node";
+import type { ArtboardItem, FrameItem } from "@/lib/canvas/unified-canvas-state";
+import type { BorderSides, DesignNode, DesignNodeContent, DesignNodeStyle, Breakpoint, EffectEntry, EffectType, ShadowEffect, TransformValue, ClipPathValue } from "@/lib/canvas/design-node";
 import { findDesignNodeParent, findDesignNodeById, ALLOWED_STYLE_FIELDS } from "@/lib/canvas/design-node";
 import type { NodeOverride } from "@/lib/canvas/design-node";
 import { findMaster, getInstanceBaseTree, splitCompositeId, filterAllowedOverrides } from "@/lib/canvas/component-resolver";
@@ -91,7 +92,8 @@ import { isDesignNodeTree, BREAKPOINT_WIDTHS } from "@/lib/canvas/compose";
 import { useBatchUpdate } from "@/app/canvas-v1/hooks/useBatchUpdate";
 import { normalizeLegacyEffects } from "@/lib/canvas/design-effects";
 import { listIconNames, resolveIconName } from "@/lib/canvas/icon-registry";
-import { sanitizeSvgViewBox } from "@/lib/canvas/safe-svg";
+import { isEditableVectorFrame } from "@/lib/canvas/pen-path";
+import { VectorInspectorSection } from "./VectorInspectorSection";
 import type { DesignInputState, DesignInputType } from "@/lib/canvas/design-node";
 import { useCanvasImageUploader } from "@/lib/canvas/use-canvas-asset-upload";
 import { blobToDataUrl, sha256Hex, uploadCanvasImage } from "@/lib/canvas/reference-upload";
@@ -614,6 +616,7 @@ type DesignNodeInspectorProps = {
   isCanvasRootItem?: boolean;
   canvasPosition?: { x: number; y: number };
   onMoveCanvasItem?: (x: number, y: number) => void;
+  onEditVector?: (itemId: string) => void;
 };
 
 export function DesignNodeInspector({
@@ -624,6 +627,7 @@ export function DesignNodeInspector({
   isCanvasRootItem = false,
   canvasPosition,
   onMoveCanvasItem,
+  onEditVector,
 }: DesignNodeInspectorProps) {
   const { dispatch, state: canvasState } = useCanvas();
   const zoom = canvasState.viewport.zoom || 1;
@@ -2351,13 +2355,74 @@ export function DesignNodeInspector({
     </InspectorSectionCluster>
   ) : null;
 
+  const parentCanvasItem =
+    canvasState.items.find((item) => item.id === artboard.id) ?? null;
+  const editableVectorFrame: FrameItem | null = isEditableVectorFrame(parentCanvasItem)
+    ? parentCanvasItem
+    : null;
+  const isVectorFrameRoot = Boolean(
+    !isMultiSelect &&
+      parentCanvasItem?.kind === "frame" &&
+      primaryNode.id === parentCanvasItem.id &&
+      primaryNode.children?.length === 1 &&
+      primaryNode.children[0]?.type === "svg"
+  );
+  const vectorTargetSvgNode: DesignNode | null = !isMultiSelect
+    ? primaryNode.type === "svg"
+      ? primaryNode
+      : isVectorFrameRoot
+        ? primaryNode.children![0]!
+        : null
+    : null;
+
+  const handleUpdateVectorSvgContent = (
+    patch: Partial<DesignNodeContent>,
+    historyLabel: string,
+    burst = false
+  ) => {
+    if (!vectorTargetSvgNode) return;
+    if (primaryNode.type === "svg") {
+      updateContent(patch, historyLabel, burst);
+      return;
+    }
+    if (burst) {
+      history.begin(historyLabel);
+    } else {
+      history.flush();
+      dispatch({ type: "PUSH_HISTORY", description: historyLabel });
+    }
+    dispatch({
+      type: "UPDATE_NODE",
+      itemId: artboard.id,
+      nodeId: vectorTargetSvgNode.id,
+      changes: { content: { ...vectorTargetSvgNode.content, ...patch } },
+      siteContentPatch: patch,
+    });
+  };
+
+  const handleUpdateVectorFrame = editableVectorFrame
+    ? (changes: Partial<FrameItem>, historyLabel: string, burst = false) => {
+        if (burst) {
+          history.begin(historyLabel);
+        } else {
+          history.flush();
+          dispatch({ type: "PUSH_HISTORY", description: historyLabel });
+        }
+        dispatch({
+          type: "UPDATE_ITEM",
+          itemId: editableVectorFrame.id,
+          changes,
+        });
+      }
+    : undefined;
+
   const hasLeadingContentSection =
     !isMultiSelect &&
     (primaryNode.type === "button" ||
       primaryNode.type === "image" ||
       primaryNode.type === "icon" ||
       primaryNode.type === "input" ||
-      primaryNode.type === "svg");
+      vectorTargetSvgNode !== null);
 
   const imageFitControl = (
     <div
@@ -2589,26 +2654,21 @@ export function DesignNodeInspector({
           </div>
         </InspectorDrawerSection>
       </InspectorSectionCluster>
-    ) : primaryNode.type === "svg" ? (
-      <InspectorSectionCluster isFirst ariaLabel="Vector">
-        <InspectorDrawerSection title="Vector">
-          <div className="px-4 space-y-2 pb-3">
-            <InspectorFieldRow label="ViewBox">
-              <DraftCommitTextInput
-                key={primaryNode.id}
-                value={primaryNode.content?.svgViewBox ?? "0 0 24 24"}
-                normalize={(raw) => sanitizeSvgViewBox(raw, primaryNode.content?.svgViewBox ?? "0 0 24 24")}
-                onCommit={(svgViewBox) => updateContent({ svgViewBox }, "Changed viewBox")}
-              />
-            </InspectorFieldRow>
-            <InspectorFieldRow label="Shapes">
-              <span className="text-[11px] font-mono tabular-nums text-[var(--text-muted)]">
-                {primaryNode.content?.svgElements?.length ?? 0} primitives
-              </span>
-            </InspectorFieldRow>
-          </div>
-        </InspectorDrawerSection>
-      </InspectorSectionCluster>
+    ) : vectorTargetSvgNode ? (
+      <VectorInspectorSection
+        key={vectorTargetSvgNode.id}
+        svgNode={vectorTargetSvgNode}
+        vectorFrame={editableVectorFrame}
+        documentColors={documentColors}
+        onUpdateSvgContent={handleUpdateVectorSvgContent}
+        onUpdateVectorFrame={handleUpdateVectorFrame}
+        onFlushHistory={() => history.flush()}
+        onEditVector={
+          editableVectorFrame && onEditVector
+            ? () => onEditVector(editableVectorFrame.id)
+            : undefined
+        }
+      />
     ) : null
   ) : null;
 
@@ -3882,6 +3942,33 @@ export function DesignNodeInspector({
           </InspectorDrawerSection>
         </InspectorSectionCluster>
       )}
+
+      {/* ── MOTION (native entrance / loop / hover transition) ────────── */}
+      <MotionSection
+        itemId={artboard.id}
+        primaryNodeId={primaryNode.id}
+        motion={effectiveStyle.motion}
+        transition={effectiveStyle.transition}
+        isMultiSelect={isMultiSelect}
+        isMixedMotion={
+          isMultiSelect &&
+          nodes.some(
+            (n) =>
+              JSON.stringify(ownStyle(n).motion ?? null) !== JSON.stringify(effectiveStyle.motion ?? null) ||
+              JSON.stringify(ownStyle(n).transition ?? null) !== JSON.stringify(effectiveStyle.transition ?? null),
+          )
+        }
+        hasMotionOverride={hasOverride("motion")}
+        hasTransitionOverride={hasOverride("transition")}
+        onResetMotionOverride={() => resetOverride("motion")}
+        onResetTransitionOverride={() => resetOverride("transition")}
+        overrideDot={slotOverrideDot("Motion", ["motion", "transition"])}
+        motionDisabled={isForbiddenField("motion")}
+        transitionDisabled={isForbiddenField("transition")}
+        onApplyImmediate={applyImmediate}
+        onApplyDerived={applyDerived}
+        onFlushHistory={() => history.flush()}
+      />
 
       {/* ── SELECTION COLOURS (last) ─────────────────────────────────────── */}
       {(selectionColorsList.length > 0 || !nodes.every((n) => n.type === "frame")) && (

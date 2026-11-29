@@ -2,6 +2,13 @@
 // Pure conversion: DesignNode tree → clean HTML string with inline styles.
 
 import type { DesignNode } from "./design-node";
+import {
+  collectTreeMotionCss,
+  exportMotionScope,
+  nodeHasMotion,
+  scopedMotionExportId,
+  withoutMotionStyleProperties,
+} from "./design-motion";
 import { designStyleToCSS } from "./design-style-to-css";
 import { MOBILE_MEDIA_MAX_WIDTH } from "./compose";
 import { resolveBreakpointTree } from "./responsive-tree";
@@ -232,6 +239,7 @@ function srcsetUrl(src: string): string {
 type RenderContext = {
   responsive: ResponsiveRules;
   nodeIdAttributes: boolean;
+  motionScope?: string;
 };
 
 const SYMBOL_FALLBACK_STACK = SYMBOL_FALLBACK_FAMILIES.map((f) => `"${f}"`).join(", ");
@@ -280,14 +288,19 @@ function renderNode(
   const idAttrs = ctx.nodeIdAttributes
     ? ` data-node-id="${escapeHtml(node.id)}" data-node-type="${escapeHtml(node.type)}"`
     : "";
-  /** Attributes of the node's own element: class (if any), node id, style. */
+  const motionId = ctx.motionScope && nodeHasMotion(node) ? scopedMotionExportId(ctx.motionScope, node.id) : "";
+  const motionAttrs = motionId ? ` data-motion-id="${motionId}"` : "";
+  /** Attributes of the node's own element: class (if any), node id, motion id, style. */
   const applyRootHidden = (s: CSSProperties, hidden: boolean): CSSProperties =>
     hidden ? { ...s, display: "none" } : s;
   const own = (desktop: CSSProperties, mobileStyle: CSSProperties) => {
     const d = isExportRoot ? applyRootHidden(desktop, Boolean(node.hidden?.desktop)) : desktop;
     const m = isExportRoot ? applyRootHidden(mobileStyle, Boolean(mobile.hidden?.mobile)) : mobileStyle;
-    const { classAttr, styleAttr } = attrs(d, m);
-    return `${classAttr}${idAttrs}${styleAttr}`;
+    const { classAttr, styleAttr } = attrs(
+      motionId ? withoutMotionStyleProperties(d, node) : d,
+      motionId ? withoutMotionStyleProperties(m, node) : m,
+    );
+    return `${classAttr}${idAttrs}${motionAttrs}${styleAttr}`;
   };
   /** Attributes of an inner element: class (if any) and style. */
   const plain = (desktop: CSSProperties, mobileStyle: CSSProperties) => {
@@ -619,12 +632,14 @@ export function designNodeToHTML(
   options?: DesignNodeToHTMLOptions,
 ): string {
   // The passed node is always the export root
+  const motionScope = exportMotionScope(node);
   const mobileTree = resolveBreakpointTree(node, "mobile");
   const renderWith = (token: string) => {
     const responsive = createResponsiveRules(token);
     const body = renderNode(node, mobileTree, 0, true, {
       responsive,
       nodeIdAttributes: options?.nodeIdAttributes ?? false,
+      motionScope,
     });
     return { responsive, body };
   };
@@ -636,17 +651,34 @@ export function designNodeToHTML(
     : draft;
   let html = body;
 
-  // Prepend the mobile rules, if any element differs at the mobile breakpoint
+  const motionCss = motionScope
+    ? collectTreeMotionCss(node, {
+        scopePrefix: `sos-${motionScope}`,
+        selectorForNode: (nodeId) => `[data-motion-id="${scopedMotionExportId(motionScope, nodeId)}"]`,
+      }).css
+    : "";
+
+  // Prepend mobile responsive rules and/or native motion CSS inside a single <style> block
+  const styleParts: string[] = [];
   if (responsive.rules.length > 0) {
-    const styleLines = [
-      "<style>",
-      `  @media (max-width: ${MOBILE_MEDIA_MAX_WIDTH}px) {`,
-      ...responsive.rules.map((rule) => `    ${rule}`),
-      "  }",
-      "</style>",
-      "",
-    ];
-    html = styleLines.join("\n") + html;
+    styleParts.push(
+      [
+        `  @media (max-width: ${MOBILE_MEDIA_MAX_WIDTH}px) {`,
+        ...responsive.rules.map((rule) => `    ${rule}`),
+        "  }",
+      ].join("\n"),
+    );
+  }
+  if (motionCss) {
+    styleParts.push(
+      motionCss
+        .split("\n")
+        .map((line) => (line ? `  ${line}` : ""))
+        .join("\n"),
+    );
+  }
+  if (styleParts.length > 0) {
+    html = `<style>\n${styleParts.join("\n")}\n</style>\n${html}`;
   }
 
   const outputMode = options?.outputMode ?? "fragment";

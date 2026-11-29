@@ -21,6 +21,14 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import {
+  FakeElement,
+  byAttr,
+  document as fakeDocument,
+  first,
+  noopEvent,
+  reactProps,
+} from "./lib/fake-inspector-dom";
 import type { DesignNode, GradientValue } from "../lib/canvas/design-node";
 import {
   createDefaultGradientFromColor,
@@ -40,7 +48,7 @@ import { designNodeToTSX } from "../lib/canvas/design-node-to-tsx";
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const read = (rel: string) => readFileSync(join(root, rel), "utf8");
 
-function main() {
+async function main() {
   const results: string[] = [];
 
   // ── 1. gradientToCss: linear, radial, conic, oklch, unsorted stops ────────
@@ -155,7 +163,49 @@ function main() {
     "rgba(0, 0, 255, 0.5)",
     "alpha midpoint interpolates cleanly to 0.5"
   );
-  results.push("2. interpolateStopColorAt RGB and alpha midpoint interpolation");
+
+  // Premultiplied alpha: opaque red -> transparent stays pure red at 0.5 opacity (no dark muddying)
+  const redToTransparent = [
+    { color: "#FF0000", position: 0 },
+    { color: "transparent", position: 100 },
+  ];
+  assert.equal(
+    interpolateStopColorAt(redToTransparent, 50, "srgb"),
+    "rgba(255, 0, 0, 0.5)",
+    "sRGB premultiplied interpolation keeps red hue toward transparent"
+  );
+  assert.equal(
+    interpolateStopColorAt(redToTransparent, 50, "oklch"),
+    "rgba(255, 0, 0, 0.5)",
+    "OKLCh premultiplied interpolation keeps red hue toward transparent"
+  );
+
+  // OKLCh shorter hue: red -> blue goes through vivid magenta (~#BA00C2), not dark sRGB #800080
+  const redToBlue = [
+    { color: "#FF0000", position: 0 },
+    { color: "#0000FF", position: 100 },
+  ];
+  assert.equal(
+    interpolateStopColorAt(redToBlue, 50, "srgb"),
+    "#800080",
+    "sRGB midpoint of red -> blue is #800080"
+  );
+  const oklchMid = interpolateStopColorAt(redToBlue, 50, "oklch");
+  assert.notEqual(oklchMid, "#800080", "OKLCh midpoint differs from dark sRGB midpoint");
+  assert.equal(oklchMid, "#BA00C2", "OKLCh shorter-hue midpoint of red -> blue matches CSS magenta");
+
+  // Achromatic white -> blue in OKLCh carries blue's hue (no rainbow/green/magenta shift)
+  const whiteToBlue = [
+    { color: "#FFFFFF", position: 0 },
+    { color: "#0000FF", position: 100 },
+  ];
+  const whiteBlueMid = interpolateStopColorAt(whiteToBlue, 50, "oklch");
+  assert.ok(/^#[0-9A-F]{6}$/.test(whiteBlueMid), "white -> blue OKLCh midpoint returns valid hex");
+  const wbR = parseInt(whiteBlueMid.slice(1, 3), 16);
+  const wbG = parseInt(whiteBlueMid.slice(3, 5), 16);
+  const wbB = parseInt(whiteBlueMid.slice(5, 7), 16);
+  assert.ok(wbB > wbR && wbB > wbG, `white -> blue OKLCh midpoint stays blue-dominant (${whiteBlueMid})`);
+  results.push("2. interpolateStopColorAt premultiplied sRGB + OKLCh shorter-hue midpoint interpolation");
 
   // ── 3. flipGradientStops, rotateGradientAngle, defaults, presets ──────────
   const flipped = flipGradientStops({
@@ -300,6 +350,23 @@ function main() {
   );
   assert.ok(pickerSrc.includes("data-gradient-ramp") && pickerSrc.includes("draggingStopRef"), "ColorPickerPopover implements interactive draggable gradient stop ramp");
   assert.ok(pickerSrc.includes("STUDIO_INSPECTOR_ROOT_PROPS"), "ColorPickerPopover preserves inspector keyboard scope marker");
+  assert.ok(
+    pickerSrc.includes("lastPropValueRef") && pickerSrc.includes("normalizeColorKey"),
+    "ColorPickerPopover resyncs controls when external Undo/Redo updates the active paint while open"
+  );
+  assert.ok(
+    pickerSrc.includes("updateStopPosition(idx, stop.position + delta)") &&
+      pickerSrc.includes("onClick={() => handleSelectStop(idx)}"),
+    "ColorPickerPopover arrow keys move and select the focused stop index instead of the previously selected stop"
+  );
+  assert.ok(
+    pickerSrc.includes("maxHeight:") && pickerSrc.includes("overflow-y-auto"),
+    "ColorPickerPopover limits height to viewport with internal vertical scrolling"
+  );
+  assert.ok(
+    pickerSrc.includes("activeGradient.interpolation") && gradEditorSrc.includes("value.interpolation"),
+    "ColorPickerPopover and GradientEditor pass active gradient interpolation space into stop insertion"
+  );
   assert.ok(layerRowSrc.includes("gradientSupport") && layerRowSrc.includes("data-field-leading"), "InspectorLayerRow wires gradientSupport with clickable leading swatch");
   assert.ok(gradEditorSrc.includes('"conic"') && gradEditorSrc.includes("Pick color for stop"), "GradientEditor supports conic and preserves stop swatch labels");
 
@@ -312,10 +379,192 @@ function main() {
     assert.ok(!/backdrop-blur/.test(src), `${label} has zero backdrop-blur`);
     assert.ok(!/\bbg-white(?:\b|\/)/.test(src), `${label} has zero hardcoded bg-white`);
   }
-  results.push("6. ColorPickerPopover, InspectorLayerRow, and GradientEditor markup & design-system hygiene checks");
+  results.push("6. ColorPickerPopover, InspectorLayerRow, and GradientEditor markup, review regressions & design-system hygiene checks");
+
+  // ── 7. Mounted ColorPickerPopover behavioral regressions (PR #110 review) ─
+  (FakeElement.prototype as unknown as { getContext?: () => null }).getContext = () => null;
+  Object.assign(window as unknown as Record<string, unknown>, {
+    innerWidth: 1024,
+    innerHeight: 540,
+  });
+
+  const React = await import("react");
+  const { createRoot } = await import("react-dom/client");
+  const { act } = React;
+  const { ColorPickerPopover } = await import("../app/canvas-v1/components/ColorPickerPopover");
+
+  const host = fakeDocument.createElement("div");
+  fakeDocument.body.appendChild(host);
+  const anchorEl = fakeDocument.createElement("button");
+  (anchorEl as unknown as { getBoundingClientRect: () => Record<string, number> }).getBoundingClientRect = () => ({
+    top: 260,
+    bottom: 286,
+    left: 760,
+    right: 860,
+    width: 100,
+    height: 26,
+  });
+  fakeDocument.body.appendChild(anchorEl);
+
+  let currentGradient: GradientValue = {
+    type: "linear",
+    angle: 90,
+    interpolation: "oklch",
+    stops: [
+      { color: "#FF0000", position: 0 },
+      { color: "#0000FF", position: 100 },
+    ],
+  };
+
+  const rootInstance = createRoot(host as unknown as Element);
+  const renderPicker = () =>
+    React.createElement(ColorPickerPopover, {
+      open: true,
+      value: "#FF0000",
+      anchorEl: anchorEl as unknown as HTMLElement,
+      onSelect: () => {},
+      onClose: () => {},
+      gradientSupport: {
+        mode: "gradient",
+        gradient: currentGradient,
+        onModeChange: () => {},
+        onGradientChange: (next) => {
+          currentGradient = next;
+        },
+      },
+    });
+
+  await act(async () => {
+    rootInstance.render(renderPicker());
+  });
+
+  // (a) Short viewport (1024 x 540): simulate a 566px gradient popover & trigger layout re-measure
+  const popoverEl = first(
+    fakeDocument.body,
+    (el) => el.style.position === "fixed" && el.className.includes("overflow-y-auto")
+  );
+  assert.ok(popoverEl, "mounted ColorPickerPopover renders fixed scrollable popover container");
+  Object.defineProperty(popoverEl, "offsetHeight", { value: 566, configurable: true });
+  Object.defineProperty(popoverEl, "offsetWidth", { value: 248, configurable: true });
+  await act(async () => {
+    currentGradient = { ...currentGradient, type: "conic" };
+    rootInstance.render(renderPicker());
+  });
+  assert.equal(popoverEl.style.maxHeight, "calc(100vh - 16px)", "popover constrains maxHeight to viewport");
+  const topPx = parseFloat(popoverEl.style.top || "0");
+  assert.equal(topPx, 8, `short viewport clamps 566px popover top to 8px (not -34px; got ${topPx}px)`);
+  await act(async () => {
+    currentGradient = { ...currentGradient, type: "linear" };
+    rootInstance.render(renderPicker());
+  });
+
+  // (b) Undo + opacity: change stop 0 to green, simulate Undo back to red, then edit only opacity -> stays red
+  const hexInput = first(fakeDocument.body, byAttr("aria-label", "Hex color"));
+  const opacityInput = first(fakeDocument.body, byAttr("aria-label", "Opacity percentage"));
+  assert.ok(hexInput && opacityInput, "hex and opacity inputs are mounted");
+
+  await act(async () => {
+    (reactProps(hexInput).onChange as (e: unknown) => void)({ target: { value: "22C55E" } });
+  });
+  await act(async () => {
+    rootInstance.render(renderPicker());
+  });
+  assert.equal(currentGradient.stops[0].color, "#22C55E", "hex edit updates stop 0 to green");
+
+  // External Undo restores stop 0 back to red while popover stays open
+  await act(async () => {
+    currentGradient = {
+      ...currentGradient,
+      stops: [
+        { color: "#FF0000", position: 0 },
+        { color: "#0000FF", position: 100 },
+      ],
+    };
+    rootInstance.render(renderPicker());
+  });
+  assert.equal(hexInput.value, "FF0000", "after Undo while open, hex input resyncs to restored red");
+
+  // Changing ONLY opacity now writes red at 50% opacity, never the undone green
+  await act(async () => {
+    (reactProps(opacityInput).onChange as (e: unknown) => void)({ target: { value: "50" } });
+  });
+  await act(async () => {
+    rootInstance.render(renderPicker());
+  });
+  assert.equal(
+    currentGradient.stops[0].color,
+    "rgba(255, 0, 0, 0.5)",
+    "editing opacity after Undo writes restored red at 50%, not undone green"
+  );
+
+  // Restore full-opacity red for arrow-key & OKLCh midpoint checks
+  await act(async () => {
+    currentGradient = {
+      type: "linear",
+      angle: 90,
+      interpolation: "oklch",
+      stops: [
+        { color: "#FF0000", position: 0 },
+        { color: "#0000FF", position: 100 },
+      ],
+    };
+    rootInstance.render(renderPicker());
+  });
+
+  // (c) Arrow keys on focused stop 2 while stop 1 is selected move stop 2 (100% -> 99%), not stop 1
+  const stop1Btn = first(fakeDocument.body, byAttr("aria-label", "Gradient stop 1"));
+  const stop2Btn = first(fakeDocument.body, byAttr("aria-label", "Gradient stop 2"));
+  assert.ok(stop1Btn && stop2Btn, "both gradient stop buttons are mounted");
+  assert.equal(stop1Btn.getAttribute("aria-pressed"), "true", "stop 1 starts selected");
+  assert.equal(stop2Btn.getAttribute("aria-pressed"), "false", "stop 2 starts unselected");
+
+  await act(async () => {
+    (reactProps(stop2Btn).onKeyDown as (e: unknown) => void)({
+      ...noopEvent,
+      key: "ArrowLeft",
+      shiftKey: false,
+    });
+  });
+  await act(async () => {
+    rootInstance.render(renderPicker());
+  });
+  assert.equal(currentGradient.stops[0].position, 0, "stop 1 remains at 0%");
+  assert.equal(currentGradient.stops[1].position, 99, "focused stop 2 moves from 100% to 99%");
+  assert.equal(stop2Btn.getAttribute("aria-pressed"), "true", "moving focused stop 2 selects it");
+
+  // (d) Adding a midpoint stop on an OKLCh red -> blue gradient inserts vivid magenta, not dark #800080
+  await act(async () => {
+    currentGradient = {
+      type: "linear",
+      angle: 90,
+      interpolation: "oklch",
+      stops: [
+        { color: "#FF0000", position: 0 },
+        { color: "#0000FF", position: 100 },
+      ],
+    };
+    rootInstance.render(renderPicker());
+  });
+  const addStopBtn = first(fakeDocument.body, byAttr("aria-label", "Add gradient stop"));
+  assert.ok(addStopBtn, "Add gradient stop button is mounted");
+  await act(async () => {
+    (reactProps(addStopBtn).onClick as () => void)();
+  });
+  assert.equal(currentGradient.stops.length, 3, "Add stop inserts a 3rd stop");
+  assert.equal(currentGradient.stops[1].position, 50, "inserted stop lands at midpoint 50%");
+  assert.equal(
+    currentGradient.stops[1].color,
+    "#BA00C2",
+    "OKLCh midpoint stop uses CSS-matching OKLCh magenta instead of dark sRGB #800080"
+  );
+
+  await act(async () => {
+    rootInstance.unmount();
+  });
+  results.push("7. Mounted ColorPickerPopover behavioral regressions (Undo+opacity, arrow-key stop, OKLCh add-stop, 540px viewport clamp)");
 
   for (const line of results) console.log(`PASS  ${line}`);
   console.log(`color-picker-gradients proof: ${results.length}/${results.length} checks passed`);
 }
 
-main();
+void main();

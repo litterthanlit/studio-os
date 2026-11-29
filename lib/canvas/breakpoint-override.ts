@@ -23,9 +23,9 @@ export function resolveEffectiveStyle(
 
 /**
  * The value an override stores when a patch clears a key the base style sets. Numeric and
- * structural keys get a neutral value; colour, font, cover and grid strings get "" (renders
- * nothing or inherits). A cleared key not listed here is dropped from the override, so the base
- * value shows.
+ * structural keys get a neutral value, colour, font, cover and grid strings get "", and motion
+ * fields get null. A cleared key not listed here is dropped from the override, so the base value
+ * shows.
  */
 export const OVERRIDE_CLEARED_VALUE: { [K in keyof DesignNodeStyle]?: DesignNodeStyle[K] } = {
   opacity: 1,
@@ -39,6 +39,8 @@ export const OVERRIDE_CLEARED_VALUE: { [K in keyof DesignNodeStyle]?: DesignNode
   blendMode: "normal",
   transform: {},
   transformOrigin: { x: 50, y: 50 },
+  motion: null,
+  transition: null,
   minWidth: 0,
   minHeight: 0,
   maxWidth: "none",

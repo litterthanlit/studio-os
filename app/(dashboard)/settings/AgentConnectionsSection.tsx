@@ -15,7 +15,6 @@ import {
   CURSOR_OAUTH_HINT,
   CURSOR_PLUGIN_LOCAL_PATH,
   CURSOR_PLUGIN_SOURCE_PATH,
-  GEMINI_CLI_CONFIG_PATH,
   STUDIO_OS_API_TOKEN_ENV,
   buildAntigravityCliAddCommand,
   buildAntigravityMcpConfig,
@@ -32,10 +31,9 @@ import {
   buildCursorOAuthAddCommand,
   buildCursorOAuthDeepLink,
   buildCursorOAuthMcpConfig,
-  buildGeminiCliAddCommand,
-  buildGeminiCliMcpConfig,
   formatJsonSnippet,
 } from "@/lib/agent/mcp-config-snippets";
+import { AgentClientLogo, type AgentLogoId } from "@/app/canvas-v1/components/AgentClientLogos";
 import { isConvexCanvasSyncConfigured } from "@/lib/canvas/canvas-convex-sync";
 
 function FieldLabel({ children }: { children: React.ReactNode }) {
@@ -58,17 +56,22 @@ function CopyBlock({
   label,
   hint,
   value,
+  clientId,
 }: {
   label: string;
   hint: string;
   value: string;
+  clientId?: AgentLogoId;
 }) {
   const [copied, setCopied] = React.useState(false);
 
   return (
     <div>
       <div className="mb-1.5 flex items-center justify-between gap-2">
-        <FieldLabel>{label}</FieldLabel>
+        <label className="mb-1.5 flex items-center gap-1.5 text-[12px] font-medium text-text-secondary">
+          {clientId && <AgentClientLogo clientId={clientId} size={14} className="shrink-0 text-text-primary" />}
+          <span>{label}</span>
+        </label>
         <button
           type="button"
           onClick={async () => {
@@ -129,8 +132,6 @@ export function AgentConnectionsSection() {
   const cursorOAuthCommand = buildCursorOAuthAddCommand(mcpUrl);
   const cursorOAuthSnippet = formatJsonSnippet(buildCursorOAuthMcpConfig(mcpUrl));
 
-  const geminiAddCommand = snippetToken ? buildGeminiCliAddCommand(mcpUrl, snippetToken) : "";
-  const geminiSnippet = snippetToken ? formatJsonSnippet(buildGeminiCliMcpConfig(mcpUrl, snippetToken)) : "";
   const antigravityTokenCommand = snippetToken ? buildAntigravityTokenAddCommand(mcpUrl, snippetToken) : "";
   const antigravitySnippet = snippetToken
     ? formatJsonSnippet(buildAntigravityMcpConfig(mcpUrl, snippetToken))
@@ -194,7 +195,7 @@ export function AgentConnectionsSection() {
     <div className="space-y-5">
       <div>
         <p className="text-[13px] text-text-secondary">
-          Claude Code, Antigravity, and Cursor connect with one terminal command from any folder and sign in through your browser (no token needed). Gemini CLI and Codex use a project-bound token below.
+          Claude Code, Antigravity, and Cursor connect with one terminal command from any folder and sign in through your browser (no token needed). Codex uses a project-bound token below.
         </p>
         <FieldHint>
           Tokens are shown once. Bound tokens skip projectId on every tool call. Revoke unused tokens here.
@@ -404,7 +405,10 @@ export function AgentConnectionsSection() {
           </FieldHint>
         </div>
         <div>
-          <FieldLabel>Cursor — one-click install</FieldLabel>
+          <label className="mb-1.5 flex items-center gap-1.5 text-[12px] font-medium text-text-secondary">
+            <AgentClientLogo clientId="cursor" size={14} className="shrink-0 text-text-primary" />
+            <span>Cursor — one-click install</span>
+          </label>
           <FieldHint>
             Opens Cursor with Studio OS pre-filled, then click Connect in Tools &amp; MCP to sign in.
           </FieldHint>
@@ -418,31 +422,37 @@ export function AgentConnectionsSection() {
           )}
         </div>
         <CopyBlock
+          clientId="cursor"
           label="Cursor — terminal fallback"
           hint={`Merges studio-os into ${CURSOR_MCP_CONFIG_PATH}. ${CURSOR_OAUTH_HINT}`}
           value={cursorOAuthCommand}
         />
         <CopyBlock
+          clientId="cursor"
           label={`Cursor — ${CURSOR_MCP_CONFIG_PATH}`}
           hint={`Zero-token OAuth entry for ${CURSOR_MCP_CONFIG_PATH}. Studio OS contributors can also link ${CURSOR_PLUGIN_SOURCE_PATH} to ${CURSOR_PLUGIN_LOCAL_PATH} with ${STUDIO_OS_API_TOKEN_ENV}.`}
           value={cursorOAuthSnippet}
         />
         <CopyBlock
+          clientId="claude"
           label="Claude Code — one-command setup"
           hint={CLAUDE_CODE_OAUTH_HINT}
           value={claudeOAuthCommand}
         />
         <CopyBlock
+          clientId="antigravity"
           label="Antigravity — one-command setup (agy CLI)"
           hint={`Requires agy ${ANTIGRAVITY_MCP_CLI_MIN_VERSION} or later. ${ANTIGRAVITY_OAUTH_HINT}`}
           value={antigravityCliCommand}
         />
         <CopyBlock
+          clientId="antigravity"
           label="Antigravity — config-file setup"
           hint={`Use Node.js for older CLI versions or to update an existing Studio OS entry in ${ANTIGRAVITY_CONFIG_PATH}.`}
           value={antigravityOAuthCommand}
         />
         <CopyBlock
+          clientId="antigravity"
           label={`Antigravity — ${ANTIGRAVITY_CONFIG_PATH}`}
           hint="Or merge into Manage MCP Servers → View raw config."
           value={antigravityOAuthSnippet}
@@ -451,7 +461,7 @@ export function AgentConnectionsSection() {
 
       <div className="space-y-4 border-t border-border pt-5">
         <div>
-          <FieldLabel>Token-based setup (Gemini CLI, Codex, and headless environments)</FieldLabel>
+          <FieldLabel>Token-based setup (Codex and headless environments)</FieldLabel>
           <FieldHint>
             Safe one-line mergers update your client config without clobbering existing settings or servers.
           </FieldHint>
@@ -459,51 +469,49 @@ export function AgentConnectionsSection() {
         {snippetToken ? (
           <>
             <CopyBlock
-              label="Gemini CLI — one-command setup"
-              hint={`Merges studio-os into ${GEMINI_CLI_CONFIG_PATH} without overwriting theme or other mcpServers.`}
-              value={geminiAddCommand}
-            />
-            <CopyBlock
-              label={`Gemini CLI — ${GEMINI_CLI_CONFIG_PATH}`}
-              hint="Merge mcpServers.studio-os into your existing ~/.gemini/settings.json."
-              value={geminiSnippet}
-            />
-            <CopyBlock
+              clientId="codex"
               label="Codex — one-command setup"
               hint={`Updates [mcp_servers.studio-os] in ${CODEX_CONFIG_PATH} without overwriting existing TOML tables.`}
               value={codexAddCommand}
             />
             <CopyBlock
+              clientId="codex"
               label={`Codex — ${CODEX_CONFIG_PATH}`}
               hint="Append or update [mcp_servers.studio-os] in ~/.codex/config.toml."
               value={codexSnippet}
             />
             <CopyBlock
+              clientId="cursor"
               label="Cursor (token fallback) — one-command setup"
               hint={`Merges token header into ${CURSOR_MCP_CONFIG_PATH}.`}
               value={cursorAddCommand}
             />
             <CopyBlock
+              clientId="cursor"
               label={`Cursor (token fallback) — ${CURSOR_MCP_CONFIG_PATH}`}
               hint="Merge mcpServers.studio-os into ~/.cursor/mcp.json."
               value={cursorSnippet}
             />
             <CopyBlock
+              clientId="claude"
               label="Claude Code (token fallback)"
               hint='Registers studio-os at user scope with Authorization header (or merge into .mcp.json below).'
               value={claudeAddCommand}
             />
             <CopyBlock
+              clientId="claude"
               label="Claude Code — .mcp.json"
               hint='Must include "type": "http" or Claude treats it as stdio.'
               value={claudeSnippet}
             />
             <CopyBlock
+              clientId="antigravity"
               label="Antigravity (token fallback)"
               hint={`Merges token header into ${ANTIGRAVITY_CONFIG_PATH} for headless environments.`}
               value={antigravityTokenCommand}
             />
             <CopyBlock
+              clientId="antigravity"
               label={`Antigravity (token fallback) — ${ANTIGRAVITY_CONFIG_PATH}`}
               hint="Raw config fallback for CLI-only environments without browser sign-in."
               value={antigravitySnippet}
@@ -511,7 +519,7 @@ export function AgentConnectionsSection() {
           </>
         ) : (
           <p className="text-[12px] text-text-muted">
-            Generate a token to copy Claude and Codex snippets, Gemini CLI setup, and headless token fallbacks. Placeholder tokens are not shown.
+            Generate a token to copy Claude and Codex snippets and headless token fallbacks. Placeholder tokens are not shown.
           </p>
         )}
       </div>

@@ -3,11 +3,18 @@
 import { LiveBuildPreview } from "./live-build/LiveBuildPreview";
 import { useCanvasImageUploader } from "@/lib/canvas/use-canvas-asset-upload";
 import * as React from "react";
+import { RotateCcw } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useCanvasDispatch, useCanvasSelector, useCanvasStateGetter } from "@/lib/canvas/canvas-store";
 import { ComposeDocumentView, exitAnyActiveTextEditing } from "./ComposeDocumentView";
 import { artboardBreakpoint, resolveBreakpointTree } from "@/lib/canvas/responsive-tree";
-import { ComposeDocumentViewV6, exitAnyActiveTextEditingV6 } from "./ComposeDocumentViewV6";
+import {
+  ComposeDocumentViewV6,
+  MOTION_REPLAY_EVENT,
+  exitAnyActiveTextEditingV6,
+  type MotionReplayEventDetail,
+} from "./ComposeDocumentViewV6";
+import { treeHasMotion } from "@/lib/canvas/design-motion";
 import { BREAKPOINT_WIDTHS, findNodeById, isDesignNodeTree } from "@/lib/canvas/compose";
 import type { ArtboardItem, GenerationResult } from "@/lib/canvas/unified-canvas-state";
 import { responsiveSyncArtboardIds } from "@/lib/canvas/canvas-reducer";
@@ -127,6 +134,23 @@ export const CanvasArtboard = React.memo(function CanvasArtboard({
   );
   const artboardName =
     item.name?.trim() || `${activeBreakpoint.charAt(0).toUpperCase()}${activeBreakpoint.slice(1)}`;
+
+  // ── Motion replay state + inspector custom event bridge ────────────
+  const [motionReplayKey, setMotionReplayKey] = React.useState(0);
+  const hasMotion = React.useMemo(
+    () => usesV6Renderer && !isGenerating && treeHasMotion(renderTree as DesignNode),
+    [usesV6Renderer, isGenerating, renderTree],
+  );
+
+  React.useEffect(() => {
+    const handler = (event: Event) => {
+      const detail = (event as CustomEvent<MotionReplayEventDetail>).detail;
+      if (!detail || (detail.itemId && detail.itemId !== item.id)) return;
+      setMotionReplayKey((k) => k + 1);
+    };
+    window.addEventListener(MOTION_REPLAY_EVENT, handler as EventListener);
+    return () => window.removeEventListener(MOTION_REPLAY_EVENT, handler as EventListener);
+  }, [item.id]);
 
   // ── Handoff sequence state ─────────────────────────────────────────
   // Tracks the transition from animation → real content
@@ -452,7 +476,7 @@ export const CanvasArtboard = React.memo(function CanvasArtboard({
         {/* The checks pill row sits absolutely at the header's right end, counter-scaled;
             reserve its on-screen width so it never covers the name. */}
         <div
-          className="flex min-w-0 items-baseline gap-2"
+          className="flex min-w-0 items-center gap-2"
           style={artboardHeaderStyle}
         >
           <span
@@ -468,6 +492,23 @@ export const CanvasArtboard = React.memo(function CanvasArtboard({
           <span className="shrink-0 font-mono text-[10px] tabular-nums leading-none text-[var(--text-muted)]">
             {breakpointWidth} × {breakpointHeight}
           </span>
+          {hasMotion && (
+            <button
+              type="button"
+              data-motion-replay-btn="true"
+              aria-label="Replay motion"
+              title="Replay entrance animations"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                setMotionReplayKey((k) => k + 1);
+              }}
+              className="inline-flex h-[18px] shrink-0 cursor-pointer items-center gap-1 rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--card-bg)] px-1.5 font-sans text-[10px] font-medium leading-none text-[var(--text-secondary)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent-text)] outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-light)]"
+            >
+              <RotateCcw size={10} strokeWidth={1.75} aria-hidden />
+              <span>Replay</span>
+            </button>
+          )}
         </div>
         {showVerification ? (
           <VerificationStrip
@@ -554,6 +595,7 @@ export const CanvasArtboard = React.memo(function CanvasArtboard({
                   onInsertSection={variantPreview ? NOOP : handleInsertSectionV6}
                   onOpenGallery={variantPreview ? undefined : onOpenComponentGallery}
                   onDrawComplete={variantPreview ? undefined : onDrawComplete}
+                  motionReplayKey={motionReplayKey}
                   interactive={!variantPreview}
                 />
               ) : tokens ? (

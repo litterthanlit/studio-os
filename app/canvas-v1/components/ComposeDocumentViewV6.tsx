@@ -11,6 +11,7 @@ import { getParent } from "@/lib/canvas/nested-selection";
 import { resolveTree, computeComponentsResolveEpoch } from "@/lib/canvas/component-resolver";
 import type { Breakpoint } from "@/lib/canvas/compose";
 import { designStyleToCSS } from "@/lib/canvas/design-style-to-css";
+import { collectTreeMotionCss, treeHasMotion } from "@/lib/canvas/design-motion";
 import {
   TEXT_KICKER_STYLE,
   TEXT_SUBTEXT_STYLE,
@@ -194,6 +195,8 @@ type ComposeDocumentViewV6Props = {
   hideRootSelectionChrome?: boolean;
   /** Invoked when an inline frame draw or text placement inside V6 commits. */
   onDrawComplete?: () => void;
+  /** Increment to cleanly replay mount entrance animations without remounting nodes. */
+  motionReplayKey?: number;
 };
 
 /** Legacy ADD_TEXT placeholder — Esc still discards if unchanged from this string. */
@@ -218,6 +221,24 @@ type InlineTextEditEventDetail = {
   itemId: string;
   nodeId: string;
 };
+
+// ── Motion replay custom event (shared by inspector & canvas items) ─
+
+export const MOTION_REPLAY_EVENT = "studio-os:replay-motion";
+
+export type MotionReplayEventDetail = {
+  itemId: string;
+  nodeId?: string;
+};
+
+export function dispatchMotionReplay(itemId: string, nodeId?: string): void {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(
+    new CustomEvent<MotionReplayEventDetail>(MOTION_REPLAY_EVENT, {
+      detail: { itemId, nodeId },
+    }),
+  );
+}
 
 // ── Exit any active text editing (exported for CanvasArtboard) ─────
 
@@ -708,7 +729,7 @@ function BreakoutBadge() {
 
 // ── Main Render Function ───────────────────────────────────────────
 
-function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, selectedNodeId, selectedNodeIds, editingNodeId, interactive, onSelect, onToggleSelect, onStartEdit, onCommitEdit, onDiscardTextEdit, onContextMenu, rootNodeId, hideRootSelectionChrome = false, onInsertSection, onOpenGallery, liveHits }: {
+function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, selectedNodeId, selectedNodeIds, editingNodeId, interactive, onSelect, onToggleSelect, onStartEdit, onCommitEdit, onDiscardTextEdit, onContextMenu, rootNodeId, hideRootSelectionChrome = false, onInsertSection, onOpenGallery, liveHits, motionAnimations, motionTransitions }: {
   node: DesignNode;
   breakpoint?: Breakpoint;
   zoom?: number;
@@ -733,10 +754,23 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, selectedNode
   onOpenGallery?: () => void;
   /** Node IDs currently intersecting the rubber-band marquee. */
   liveHits?: Set<string>;
+  /** Scoped per-node CSS `animation` strings keyed by node ID. */
+  motionAnimations?: Record<string, string>;
+  /** Scoped per-node CSS `transition` strings keyed by node ID. */
+  motionTransitions?: Record<string, string>;
 }): React.ReactElement | null {
   const [isHovered, setIsHovered] = React.useState(false);
   if (node.hidden?.[breakpoint]) return null;
   const cssStyle = designStyleToCSS(node.style);
+  const nodeAnimation = motionAnimations?.[node.id];
+  const nodeTransition = motionTransitions?.[node.id];
+  const motionStyle: React.CSSProperties =
+    nodeAnimation || nodeTransition
+      ? {
+          ...(nodeAnimation ? { animation: nodeAnimation } : {}),
+          ...(nodeTransition ? { transition: nodeTransition } : {}),
+        }
+      : {};
   const selLevel = interactive ? getSelectionLevel(node.id, selectedNodeId, selectedNodeIds) : "none";
   const isRootNode = rootNodeId != null && node.id === rootNodeId;
   const suppressRootOutline = isRootNode && hideRootSelectionChrome;
@@ -786,6 +820,8 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, selectedNode
             onContextMenu={onContextMenu}
             onOpenGallery={onOpenGallery}
             liveHits={liveHits}
+            motionAnimations={motionAnimations}
+            motionTransitions={motionTransitions}
           />
         </div>
       );
@@ -808,6 +844,7 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, selectedNode
         ...cssStyle,
         ...(hasCover ? { position: "relative", overflow: "hidden" } : {}),
         boxSizing: "border-box",
+        ...motionStyle,
         ...selectionStyle,
       };
 
@@ -853,6 +890,8 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, selectedNode
                     onContextMenu={onContextMenu}
                     onOpenGallery={onOpenGallery}
                     liveHits={liveHits}
+                    motionAnimations={motionAnimations}
+                    motionTransitions={motionTransitions}
                   />
                 </div>
               );
@@ -872,6 +911,7 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, selectedNode
         <div
           key={node.id}
           data-node-id={node.id}
+          data-design-node-id={node.id}
           data-node-type={node.type}
           style={frameStyle}
           onClick={interactive ? (e) => {
@@ -894,6 +934,7 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, selectedNode
       const textStyle: React.CSSProperties = {
         ...cssStyle,
         boxSizing: "border-box",
+        ...motionStyle,
         ...selectionStyle,
       };
 
@@ -905,6 +946,7 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, selectedNode
         <div
           key={node.id}
           data-node-id={node.id}
+          data-design-node-id={node.id}
           data-node-type={node.type}
           style={textStyle}
           onClick={interactive ? (e) => {
@@ -940,6 +982,7 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, selectedNode
         display: "block",
         boxSizing: "border-box",
         overflow: cssStyle.overflow ?? "hidden",
+        ...motionStyle,
         ...selectionStyle,
       };
 
@@ -959,6 +1002,7 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, selectedNode
         <div
           key={node.id}
           data-node-id={node.id}
+          data-design-node-id={node.id}
           data-node-type={node.type}
           style={wrapperStyle}
           onClick={interactive ? (e) => {
@@ -985,6 +1029,7 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, selectedNode
         ...cssStyle,
         cursor: interactive ? "default" : "pointer",
         boxSizing: "border-box",
+        ...motionStyle,
         ...selectionStyle,
       };
 
@@ -996,6 +1041,7 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, selectedNode
         <button
           key={node.id}
           data-node-id={node.id}
+          data-design-node-id={node.id}
           data-node-type={node.type}
           style={btnStyle}
           onClick={interactive ? (e) => {
@@ -1030,6 +1076,7 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, selectedNode
       const wrapperStyle: React.CSSProperties = {
         ...withoutBorder(cssStyle),
         boxSizing: "border-box",
+        ...motionStyle,
         ...selectionStyle,
       };
 
@@ -1043,6 +1090,7 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, selectedNode
         <div
           key={node.id}
           data-node-id={node.id}
+          data-design-node-id={node.id}
           data-node-type={node.type}
           style={wrapperStyle}
           onClick={interactive ? (e) => {
@@ -1064,6 +1112,7 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, selectedNode
       const strokeWidth = iconStrokeWidthOf(node);
       const wrapperStyle: React.CSSProperties = {
         ...iconWrapperStyle(cssStyle, node),
+        ...motionStyle,
         ...selectionStyle,
       };
       if (showBreakoutBadge && wrapperStyle.position !== "absolute") {
@@ -1074,6 +1123,7 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, selectedNode
         <span
           key={node.id}
           data-node-id={node.id}
+          data-design-node-id={node.id}
           data-node-type={node.type}
           role={node.content?.label ? "img" : undefined}
           aria-label={node.content?.label || undefined}
@@ -1114,6 +1164,7 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, selectedNode
         const checked = Boolean(node.content?.checked);
         const wrapperStyle: React.CSSProperties = {
           ...toggleTrackStyle(cssStyle, node),
+          ...motionStyle,
           ...selectionStyle,
         };
         if (showBreakoutBadge && wrapperStyle.position !== "absolute") {
@@ -1123,6 +1174,7 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, selectedNode
           <div
             key={node.id}
             data-node-id={node.id}
+            data-design-node-id={node.id}
             data-node-type={node.type}
             role="switch"
             aria-checked={checked}
@@ -1144,6 +1196,7 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, selectedNode
       const { text: displayText, isPlaceholder } = inputDisplayText(node);
       const wrapperStyle: React.CSSProperties = {
         ...inputShellStyle(cssStyle, node),
+        ...motionStyle,
         ...selectionStyle,
       };
       if (showBreakoutBadge && wrapperStyle.position !== "absolute") {
@@ -1156,6 +1209,7 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, selectedNode
         <div
           key={node.id}
           data-node-id={node.id}
+          data-design-node-id={node.id}
           data-node-type={node.type}
           style={wrapperStyle}
           onClick={interactive ? (e) => {
@@ -1218,6 +1272,7 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, selectedNode
       }
       const wrapperStyle: React.CSSProperties = {
         ...svgWrapperStyle(cssStyle),
+        ...motionStyle,
         ...selectionStyle,
       };
       if (showBreakoutBadge && wrapperStyle.position !== "absolute") {
@@ -1228,6 +1283,7 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, selectedNode
         <div
           key={node.id}
           data-node-id={node.id}
+          data-design-node-id={node.id}
           data-node-type={node.type}
           style={wrapperStyle}
           onClick={interactive ? (e) => {
@@ -1482,17 +1538,38 @@ export function ComposeDocumentViewV6({
   onOpenGallery,
   hideRootSelectionChrome = false,
   onDrawComplete,
+  motionReplayKey = 0,
 }: ComposeDocumentViewV6Props) {
   const [editingNodeId, setEditingNodeId] = React.useState<string | null>(null);
   const historyPushedRef = React.useRef(false);
   const pendingAutoEditNodeIdRef = React.useRef<string | null>(null);
   const containerRef = React.useRef<HTMLDivElement>(null);
+  const reactScopeId = React.useId();
 
   const componentsEpoch = computeComponentsResolveEpoch(components);
   const resolvedTree = React.useMemo(
     () => resolveTree(tree, components),
     masterEditDirty ? [tree, components] : [tree, componentsEpoch]
   );
+
+  // ── Scoped native motion CSS (only computed/injected when tree has motion) ──
+  const motionScopeId = React.useMemo(() => {
+    const raw = itemId ? `item-${itemId}` : `doc-${reactScopeId}`;
+    return raw.replace(/[^a-zA-Z0-9_-]/g, "");
+  }, [itemId, reactScopeId]);
+
+  const hasMotion = React.useMemo(() => treeHasMotion(resolvedTree), [resolvedTree]);
+
+  const motionCss = React.useMemo(() => {
+    if (!hasMotion) return null;
+    return collectTreeMotionCss(resolvedTree, {
+      scopePrefix: `${motionScopeId}-r${motionReplayKey}`,
+      selectorForNode: (nodeId) => {
+        const escaped = nodeId.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+        return `[data-motion-scope="${motionScopeId}"] [data-design-node-id="${escaped}"]`;
+      },
+    });
+  }, [hasMotion, resolvedTree, motionScopeId, motionReplayKey]);
 
   // ── Resize state lifted from DesignNodeResizeHandles ──────────────
   const [isResizing, setIsResizing] = React.useState(false);
@@ -2471,7 +2548,16 @@ export function ComposeDocumentViewV6({
   const containerHeight = typeof tree.style.height === "number" ? tree.style.height : 0;
 
   return (
-    <div style={{ position: "relative", width: "100%" }}>
+    <div
+      style={{ position: "relative", width: "100%" }}
+      data-motion-scope={hasMotion ? motionScopeId : undefined}
+      data-motion-paused={hasMotion && (isDragging || isResizing) ? "true" : undefined}
+    >
+      {motionCss && motionCss.css && (
+        <style data-motion-style={motionScopeId}>
+          {`${motionCss.css}\n[data-motion-scope="${motionScopeId}"][data-motion-paused="true"] [data-design-node-id] { animation-play-state: paused !important; transition: none !important; }`}
+        </style>
+      )}
       <div
         ref={containerRef}
         tabIndex={-1}
@@ -2569,6 +2655,8 @@ export function ComposeDocumentViewV6({
           onInsertSection={onInsertSection}
           onOpenGallery={onOpenGallery}
           liveHits={rubberBand.liveHits}
+          motionAnimations={motionCss?.nodeAnimations}
+          motionTransitions={motionCss?.nodeTransitions}
         />
         {interactive && dragState.isDragging && snapGuidesHook.activeGuides.length > 0 && (
           <SnapGuideLines

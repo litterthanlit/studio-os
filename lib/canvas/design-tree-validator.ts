@@ -4,6 +4,7 @@
 
 import type { DesignInputState, DesignInputType, DesignNode, DesignNodeStyle, EffectEntry } from "./design-node";
 import { normalizeIconName, resolveIconName } from "./icon-registry";
+import { sanitizeVectorDocumentData } from "./pen-path";
 import { parseSafeSvgMarkup, sanitizeSvgElements, sanitizeSvgViewBox } from "./safe-svg";
 
 const VALID_TYPES: Set<string> = new Set([
@@ -739,6 +740,14 @@ export function validateAndNormalizeDesignTree(
       }
       rawContent.svgViewBox = viewBox;
       rawContent.svgElements = elements;
+      if (rawContent.vectorData !== undefined) {
+        const cleanVectorData = sanitizeVectorDocumentData(rawContent.vectorData);
+        if (cleanVectorData) {
+          rawContent.vectorData = cleanVectorData;
+        } else {
+          delete rawContent.vectorData;
+        }
+      }
       n.content = rawContent;
     }
 
@@ -852,6 +861,14 @@ export function sanitizeTreeStyles<T extends { type?: unknown; content?: unknown
     delete rawContent.svgMarkup;
     rawContent.svgViewBox = viewBox;
     rawContent.svgElements = elements;
+    if (rawContent.vectorData !== undefined) {
+      const cleanVectorData = sanitizeVectorDocumentData(rawContent.vectorData);
+      if (cleanVectorData) {
+        rawContent.vectorData = cleanVectorData;
+      } else {
+        delete rawContent.vectorData;
+      }
+    }
     next.content = rawContent;
   }
   if (Array.isArray(next.children)) next.children = next.children.map((child) => sanitizeTreeStyles(child));

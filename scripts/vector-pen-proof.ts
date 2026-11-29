@@ -1,0 +1,893 @@
+/**
+ * Proof gate — Geometric Vector Pen, Construction Guides, Shape Builder & Round-Trip SVG.
+ *
+ * Verifies:
+ * 1. Analytical geometric intersections & tangents (`lib/canvas/vector-geometry.ts`).
+ * 2. Priority-ordered geometric snapping (`snapPointWithGuides`).
+ * 3. Auto-curve handle fitting, 3-point circular arcs, clamped corner fillets, and direct segment bending.
+ * 4. Shape Builder planar arrangement, face hit-testing, boolean union, and concentric ring holes (`lib/canvas/vector-shape-builder.ts`).
+ * 5. Round-trip persistence, non-printing construction guide isolation, HTML/TSX export purity,
+ *    defensive `validateAndNormalizeDesignTree` handling, post-resize extraction, and legacy SVG fallback.
+ * 6. UI surface rendering (`PenModeBar`, `VectorInspectorSection`) and design-token purity
+ *    (zero `rounded-xl`, `rounded-lg`, or `backdrop-blur`).
+ *
+ * Run: npm run proof:vector-pen
+ */
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import * as React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { PenModeBar } from "../app/canvas-v1/components/PenModeBar";
+import { VectorInspectorSection } from "../app/canvas-v1/components/inspector/VectorInspectorSection";
+import type { DesignNode } from "../lib/canvas/design-node";
+import { designNodeToHTML } from "../lib/canvas/design-node-to-html";
+import { designNodeToTSX } from "../lib/canvas/design-node-to-tsx";
+import { validateAndNormalizeDesignTree } from "../lib/canvas/design-tree-validator";
+import {
+  DEFAULT_VECTOR_STYLE,
+  extractVectorDocumentFromFrame,
+  isEditableVectorFrame,
+  sanitizeVectorColor,
+  vectorDocumentToFrameItem,
+} from "../lib/canvas/pen-path";
+import { sanitizeSvgElements } from "../lib/canvas/safe-svg";
+import type { FrameItem } from "../lib/canvas/unified-canvas-state";
+import {
+  arcThroughThreePoints,
+  bendBezierSegment,
+  computeCircleTangentsFromPoint,
+  computeGuideIntersections,
+  distance,
+  evalCubicBezier,
+  expandCornerFillets,
+  fitAutoCurveHandles,
+  intersectCircleCircle,
+  intersectLineCircle,
+  intersectLineLine,
+  snapPointWithGuides,
+} from "../lib/canvas/vector-geometry";
+import {
+  buildShapeArrangement,
+  hitTestArrangementFace,
+  mergeShapeBuilderFaces,
+} from "../lib/canvas/vector-shape-builder";
+import type {
+  ConstructionGuide,
+  PenAnchor,
+  PenPoint,
+  VectorDocumentData,
+  VectorPath,
+} from "../lib/canvas/vector-types";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+
+function assertNear(actual: number, expected: number, tol: number, label: string) {
+  assert.ok(
+    Math.abs(actual - expected) <= tol,
+    `${label}: expected ${expected} (±${tol}), got ${actual}`,
+  );
+}
+
+function assertPointNear(actual: PenPoint, expected: PenPoint, tol: number, label: string) {
+  const d = distance(actual, expected);
+  assert.ok(
+    d <= tol,
+    `${label}: expected (${expected.x}, ${expected.y}) ±${tol}, got (${actual.x}, ${actual.y}) [dist=${d}]`,
+  );
+}
+
+function sampleClosedVectorPathArea(path: VectorPath, stepsPerSeg = 16): number {
+  const expanded = expandCornerFillets(path.anchors, path.closed);
+  const n = expanded.length;
+  if (n < 3) return 0;
+
+  const poly: PenPoint[] = [];
+  for (let i = 0; i < n; i += 1) {
+    const a = expanded[i]!;
+    const b = expanded[(i + 1) % n]!;
+    const hasOut = Boolean(a.handleOut && distance(a.handleOut, a) > 0.01);
+    const hasIn = Boolean(b.handleIn && distance(b.handleIn, b) > 0.01);
+    if (!hasOut && !hasIn) {
+      poly.push({ x: a.x, y: a.y });
+    } else {
+      const c1 = hasOut ? a.handleOut! : a;
+      const c2 = hasIn ? b.handleIn! : b;
+      for (let s = 0; s < stepsPerSeg; s += 1) {
+        poly.push(evalCubicBezier(a, c1, c2, b, s / stepsPerSeg));
+      }
+    }
+  }
+
+  let sum = 0;
+  for (let i = 0; i < poly.length; i += 1) {
+    const p0 = poly[i]!;
+    const p1 = poly[(i + 1) % poly.length]!;
+    sum += p0.x * p1.y - p1.x * p0.y;
+  }
+  return Math.abs(sum) * 0.5;
+}
+
+function main() {
+  // 1. Analytical Geometric Intersections & Tangents
+  {
+    const cross = intersectLineLine(
+      { x: 0, y: 0 },
+      { x: 100, y: 100 },
+      { x: 100, y: 0 },
+      { x: 0, y: 100 },
+    );
+    assert.ok(cross, "crossing diagonals must intersect");
+    assertPointNear(cross, { x: 50, y: 50 }, 1e-4, "diagonal intersection");
+
+    const parallel = intersectLineLine(
+      { x: 0, y: 0 },
+      { x: 100, y: 0 },
+      { x: 0, y: 40 },
+      { x: 100, y: 40 },
+    );
+    assert.equal(parallel, null, "parallel lines must return null");
+
+    const lcHits = intersectLineCircle(
+      { x: 0, y: 100 },
+      { x: 200, y: 100 },
+      { x: 100, y: 100 },
+      50,
+    ).sort((a, b) => a.x - b.x);
+    assert.equal(lcHits.length, 2, "horizontal diameter must hit circle twice");
+    assertPointNear(lcHits[0]!, { x: 50, y: 100 }, 1e-4, "left diameter intersection");
+    assertPointNear(lcHits[1]!, { x: 150, y: 100 }, 1e-4, "right diameter intersection");
+
+    const ccHits = intersectCircleCircle(
+      { x: 100, y: 100 },
+      60,
+      { x: 160, y: 100 },
+      60,
+    ).sort((a, b) => a.y - b.y);
+    const expectedH = Math.sqrt(60 * 60 - 30 * 30);
+    assert.equal(ccHits.length, 2, "overlapping circles must intersect at two points");
+    assertPointNear(ccHits[0]!, { x: 130, y: 100 - expectedH }, 1e-4, "top circle-circle hit");
+    assertPointNear(ccHits[1]!, { x: 130, y: 100 + expectedH }, 1e-4, "bottom circle-circle hit");
+
+    const extPt = { x: 200, y: 100 };
+    const circleCenter = { x: 100, y: 100 };
+    const tangents = computeCircleTangentsFromPoint(extPt, circleCenter, 50);
+    assert.equal(tangents.length, 2, "external point must produce 2 exact tangent points");
+    for (const tp of tangents) {
+      assertNear(distance(tp, circleCenter), 50, 1e-4, "tangent lies on circle perimeter");
+      const dot =
+        (tp.x - circleCenter.x) * (tp.x - extPt.x) +
+        (tp.y - circleCenter.y) * (tp.y - extPt.y);
+      assertNear(dot, 0, 1e-3, "radius orthogonal to tangent ray");
+    }
+
+    const guides: ConstructionGuide[] = [
+      { id: "g-c", kind: "circle", cx: 100, cy: 100, r: 50 },
+      { id: "g-axis", kind: "axis", origin: { x: 100, y: 100 }, angleDeg: 90 },
+      { id: "g-line", kind: "line", x1: 0, y1: 100, x2: 200, y2: 100 },
+    ];
+    const allIntersections = computeGuideIntersections(guides);
+    assert.equal(
+      allIntersections.length,
+      5,
+      "circle + vertical axis + horizontal diameter yield 5 deduplicated intersections",
+    );
+    const expectedPts: PenPoint[] = [
+      { x: 100, y: 100 },
+      { x: 100, y: 50 },
+      { x: 100, y: 150 },
+      { x: 50, y: 100 },
+      { x: 150, y: 100 },
+    ];
+    for (const exp of expectedPts) {
+      assert.ok(
+        allIntersections.some((p) => distance(p, exp) < 1e-3),
+        `missing expected guide intersection (${exp.x}, ${exp.y})`,
+      );
+    }
+    for (let i = 0; i < allIntersections.length; i += 1) {
+      for (let j = i + 1; j < allIntersections.length; j += 1) {
+        assert.ok(
+          distance(allIntersections[i]!, allIntersections[j]!) > 0.25,
+          "guide intersections must be deduplicated",
+        );
+      }
+    }
+
+    console.log(
+      "[PASS] 1-analytical-intersections: Line/circle intersections, tangents, and deduplicated guide intersections verified",
+    );
+  }
+
+  // 2. Smart Geometric Snapping (`snapPointWithGuides`)
+  {
+    const diagGuides: ConstructionGuide[] = [
+      { id: "g-circle", kind: "circle", cx: 100, cy: 100, r: 50 },
+      { id: "g-diag", kind: "line", x1: 0, y1: 0, x2: 200, y2: 200 },
+    ];
+    const exactInt: PenPoint = {
+      x: 100 + 50 / Math.SQRT2,
+      y: 100 + 50 / Math.SQRT2,
+    };
+    const intSnap = snapPointWithGuides(
+      { x: exactInt.x + 2, y: exactInt.y - 2 },
+      {
+        guides: diagGuides,
+        paths: [],
+        snapEnabled: true,
+        snapRadius: 10,
+      },
+    );
+    assert.equal(
+      intSnap.snapKind,
+      "intersection",
+      "guide-guide intersection must take priority over on-guide perimeter",
+    );
+    assertPointNear(intSnap.point, exactInt, 1e-3, "intersection snap coordinates");
+
+    const shiftSnap = snapPointWithGuides(
+      { x: 100, y: 92 },
+      {
+        guides: [],
+        paths: [],
+        fromAnchor: { x: 0, y: 0 },
+        snapEnabled: true,
+        shiftPressed: true,
+        snapRadius: 10,
+      },
+    );
+    assert.equal(shiftSnap.snapKind, "angle", "shiftPressed locks to 15-degree angle constraint");
+    assertNear(shiftSnap.angleDeg ?? -1, 45, 1e-3, "45-degree angle lock");
+    assertNear(shiftSnap.point.x, shiftSnap.point.y, 1e-3, "45-degree locked point has x === y");
+
+    const tangentGuide: ConstructionGuide[] = [
+      { id: "g-tan-c", kind: "circle", cx: 100, cy: 100, r: 50 },
+    ];
+    const tanFrom: PenPoint = { x: 200, y: 100 };
+    const [expectedTan] = computeCircleTangentsFromPoint(tanFrom, { x: 100, y: 100 }, 50);
+    assert.ok(expectedTan, "expected tangent point exists");
+    const tanSnap = snapPointWithGuides(
+      { x: expectedTan.x + 2, y: expectedTan.y - 1 },
+      {
+        guides: tangentGuide,
+        paths: [],
+        fromAnchor: tanFrom,
+        snapEnabled: true,
+        snapRadius: 10,
+      },
+    );
+    assert.equal(tanSnap.snapKind, "tangent", "tangent snap triggers near circle tangent point");
+    assertPointNear(tanSnap.point, expectedTan, 1e-3, "tangent snap coordinates");
+    assert.ok(
+      tanSnap.visualGuides.some((vg) => vg.kind === "right-angle"),
+      "tangent snap emits right-angle visual indicator",
+    );
+
+    const gridSnap = snapPointWithGuides(
+      { x: 37, y: 59 },
+      {
+        guides: [],
+        paths: [],
+        snapEnabled: true,
+        gridStep: 16,
+        snapRadius: 8,
+      },
+    );
+    assert.equal(gridSnap.snapKind, "grid", "grid snap activates when no higher-priority target is nearby");
+    assertPointNear(gridSnap.point, { x: 32, y: 64 }, 1e-4, "16px grid snap point");
+
+    console.log(
+      "[PASS] 2-smart-snapping: Intersection priority, Shift 15deg lock, tangent snap, and 16px grid snap verified",
+    );
+  }
+
+  // 3. Easy Curves, 3-Point Arcs, Corner Fillets & Direct Segment Bending
+  {
+    const mixedAnchors: PenAnchor[] = [
+      { x: 0, y: 0, mode: "corner" },
+      { x: 100, y: 0, mode: "auto" },
+      { x: 150, y: 80, mode: "auto" },
+      { x: 50, y: 120, mode: "corner" },
+    ];
+    const fitted = fitAutoCurveHandles(mixedAnchors, true, 0.5);
+    assert.equal(fitted.length, 4);
+    assert.equal(fitted[0]!.handleIn, undefined, "corner anchor keeps zero handleIn");
+    assert.equal(fitted[0]!.handleOut, undefined, "corner anchor keeps zero handleOut");
+    assert.equal(fitted[3]!.handleIn, undefined, "second corner anchor keeps zero handleIn");
+    assert.equal(fitted[3]!.handleOut, undefined, "second corner anchor keeps zero handleOut");
+
+    for (const idx of [1, 2]) {
+      const a = fitted[idx]!;
+      assert.ok(a.handleIn && a.handleOut, `auto anchor ${idx} generates both handles`);
+      const vIn = { x: a.handleIn.x - a.x, y: a.handleIn.y - a.y };
+      const vOut = { x: a.handleOut.x - a.x, y: a.handleOut.y - a.y };
+      assert.ok(Math.hypot(vIn.x, vIn.y) > 5, `auto anchor ${idx} handleIn is non-zero`);
+      assert.ok(Math.hypot(vOut.x, vOut.y) > 5, `auto anchor ${idx} handleOut is non-zero`);
+      const cross = vIn.x * vOut.y - vIn.y * vOut.x;
+      const dot = vIn.x * vOut.x + vIn.y * vOut.y;
+      assertNear(cross, 0, 1e-3, `auto anchor ${idx} handles are collinear`);
+      assert.ok(dot < 0, `auto anchor ${idx} handles point in opposite directions`);
+    }
+
+    const arc = arcThroughThreePoints({ x: 0, y: 0 }, { x: 50, y: -50 }, { x: 100, y: 0 });
+    assert.ok(arc, "3-point semicircle arc must resolve");
+    assertNear(arc.cx, 50, 1e-3, "semicircle center x");
+    assertNear(arc.cy, 0, 1e-3, "semicircle center y");
+    assertNear(arc.r, 50, 1e-3, "semicircle radius");
+    assertNear(Math.abs(arc.sweepDeg), 180, 1e-3, "semicircle sweepDeg");
+    assert.ok(arc.anchors.length >= 3, "semicircle splits into >= 2 cubic segments");
+    for (let i = 0; i < arc.anchors.length - 1; i += 1) {
+      const a = arc.anchors[i]!;
+      const b = arc.anchors[i + 1]!;
+      const c1 = a.handleOut ?? a;
+      const c2 = b.handleIn ?? b;
+      for (const t of [0.1, 0.25, 0.5, 0.75, 0.9]) {
+        const pt = evalCubicBezier(a, c1, c2, b, t);
+        assertNear(
+          distance(pt, { x: arc.cx, y: arc.cy }),
+          50,
+          0.5,
+          `arc cubic sample (seg=${i}, t=${t}) stays within 0.5px of radius`,
+        );
+      }
+    }
+
+    const square20: PenAnchor[] = [
+      { x: 0, y: 0, mode: "corner", cornerRadius: 20 },
+      { x: 100, y: 0, mode: "corner", cornerRadius: 20 },
+      { x: 100, y: 100, mode: "corner", cornerRadius: 20 },
+      { x: 0, y: 100, mode: "corner", cornerRadius: 20 },
+    ];
+    const filleted20 = expandCornerFillets(square20, true);
+    assert.equal(filleted20.length, 8, "4 filleted corners expand into 8 tangent anchors");
+    assertPointNear(filleted20[0]!, { x: 0, y: 20 }, 1e-4, "corner 0 tangent-in");
+    assertPointNear(filleted20[1]!, { x: 20, y: 0 }, 1e-4, "corner 0 tangent-out");
+    assert.ok(filleted20[0]!.handleOut && filleted20[1]!.handleIn, "fillet emits smooth Bezier handles");
+
+    const squareClamped: PenAnchor[] = square20.map((a) => ({ ...a, cornerRadius: 999 }));
+    const filletedClamped = expandCornerFillets(squareClamped, true);
+    assert.equal(filletedClamped.length, 8, "clamped fillet preserves 8 tangent anchors");
+    for (const pt of filletedClamped) {
+      assert.ok(
+        pt.x >= -1e-4 && pt.x <= 100 + 1e-4 && pt.y >= -1e-4 && pt.y <= 100 + 1e-4,
+        "clamped fillet never leaves square bounds",
+      );
+    }
+    // Corner 0 tangent-out and Corner 1 tangent-in meet cleanly at (50, 0) without crossing
+    assertPointNear(filletedClamped[1]!, { x: 50, y: 0 }, 1e-4, "clamped corner 0 tangent-out");
+    assertPointNear(filletedClamped[2]!, { x: 50, y: 0 }, 1e-4, "clamped corner 1 tangent-in");
+    assert.ok(
+      filletedClamped[1]!.x <= filletedClamped[2]!.x + 1e-4,
+      "clamped adjacent fillets never self-intersect or exceed half-segment length",
+    );
+
+    const bent = bendBezierSegment(
+      { x: 0, y: 0 },
+      { x: 100, y: 0 },
+      0.5,
+      { x: 50, y: 40 },
+    );
+    assert.ok(bent.nextA.handleOut && bent.nextB.handleIn, "segment bend populates cubic handles");
+    const bentMid = evalCubicBezier(
+      bent.nextA,
+      bent.nextA.handleOut,
+      bent.nextB.handleIn,
+      bent.nextB,
+      0.5,
+    );
+    assertPointNear(bentMid, { x: 50, y: 40 }, 0.5, "bent Bezier passes through drag target at t=0.5");
+
+    console.log(
+      "[PASS] 3-curves-arcs-fillets-bend: Auto-curves, 3-point semicircle arc, clamped fillets, and segment bending verified",
+    );
+  }
+
+  // 4. Shape Builder Planar Arrangement & Boolean Merge
+  {
+    const overlappingCircles: ConstructionGuide[] = [
+      { id: "c-left", kind: "circle", cx: 100, cy: 100, r: 50 },
+      { id: "c-right", kind: "circle", cx: 150, cy: 100, r: 50 },
+    ];
+    const arrangement = buildShapeArrangement(overlappingCircles, []);
+    assert.equal(arrangement.faces.length, 3, "two overlapping circles yield 3 atomic faces");
+
+    const leftFace = hitTestArrangementFace(arrangement, { x: 70, y: 100 });
+    const lensFace = hitTestArrangementFace(arrangement, { x: 125, y: 100 });
+    const rightFace = hitTestArrangementFace(arrangement, { x: 180, y: 100 });
+    const outsideHit = hitTestArrangementFace(arrangement, { x: 0, y: 0 });
+
+    assert.ok(leftFace, "hitTestArrangementFace hits left crescent at (70, 100)");
+    assert.ok(lensFace, "hitTestArrangementFace hits center lens at (125, 100)");
+    assert.ok(rightFace, "hitTestArrangementFace hits right crescent at (180, 100)");
+    assert.equal(outsideHit, null, "hitTestArrangementFace returns null outside at (0, 0)");
+    assert.equal(
+      new Set([leftFace.id, lensFace.id, rightFace.id]).size,
+      3,
+      "left crescent, lens, and right crescent are 3 distinct faces",
+    );
+
+    const mergedUnion = mergeShapeBuilderFaces(
+      [leftFace, lensFace, rightFace],
+      DEFAULT_VECTOR_STYLE,
+    );
+    assert.equal(mergedUnion.length, 1, "uniting all 3 faces produces 1 closed outer VectorPath");
+    assert.equal(mergedUnion[0]!.closed, true, "merged union path is closed");
+    assert.equal(mergedUnion[0]!.holes?.length ?? 0, 0, "merged union cancels interior shared arcs");
+
+    const expectedUnionArea = leftFace.area + lensFace.area + rightFace.area;
+    const mergedArea = sampleClosedVectorPathArea(mergedUnion[0]!);
+    const relError = Math.abs(mergedArea - expectedUnionArea) / expectedUnionArea;
+    assert.ok(
+      relError < 0.02,
+      `merged union area (${mergedArea.toFixed(1)}) matches sum of 3 faces (${expectedUnionArea.toFixed(1)}) within 2% [err=${(relError * 100).toFixed(2)}%]`,
+    );
+
+    const concentricCircles: ConstructionGuide[] = [
+      { id: "c-outer", kind: "circle", cx: 100, cy: 100, r: 60 },
+      { id: "c-inner", kind: "circle", cx: 100, cy: 100, r: 30 },
+    ];
+    const ringArr = buildShapeArrangement(concentricCircles, []);
+    assert.equal(ringArr.faces.length, 2, "concentric circles produce outer ring + inner disk");
+
+    const ringFace = hitTestArrangementFace(ringArr, { x: 145, y: 100 });
+    const diskFace = hitTestArrangementFace(ringArr, { x: 100, y: 100 });
+    assert.ok(ringFace, "outer ring face hit at (145, 100)");
+    assert.ok(diskFace, "inner disk face hit at (100, 100)");
+    assert.notEqual(ringFace.id, diskFace.id, "ring and inner disk are distinct faces");
+    assert.equal(ringFace.holes?.length, 1, "outer ring face carries 1 interior hole");
+    assert.equal(diskFace.holes?.length ?? 0, 0, "inner disk face has no holes");
+
+    const mergedRing = mergeShapeBuilderFaces([ringFace], {
+      ...DEFAULT_VECTOR_STYLE,
+      fill: "#4B57DB",
+      fillRule: "nonzero",
+    });
+    assert.equal(mergedRing.length, 1, "merging outer ring yields 1 VectorPath");
+    assert.equal(mergedRing[0]!.holes?.length, 1, "merged outer ring preserves interior hole");
+    assert.equal(mergedRing[0]!.style.fillRule, "evenodd", "merged ring forces fillRule='evenodd'");
+
+    console.log(
+      "[PASS] 4-shape-builder: Overlapping circles, hit-testing, 3-face union, and concentric ring holes verified",
+    );
+  }
+
+  // 5. Round-Trip Persistence, Non-Printing Guides & Export Purity
+  let sharedVectorFrame: FrameItem;
+  let sharedSvgNode: DesignNode;
+  {
+    const doc: VectorDocumentData = {
+      version: 1,
+      paths: [
+        {
+          id: "p-main",
+          closed: true,
+          anchors: [
+            { x: 20, y: 40, mode: "corner", cornerRadius: 12 },
+            { x: 100, y: 40, mode: "corner", cornerRadius: 12 },
+            { x: 100, y: 100, mode: "corner", cornerRadius: 12 },
+            { x: 20, y: 100, mode: "corner", cornerRadius: 12 },
+          ],
+          style: {
+            ...DEFAULT_VECTOR_STYLE,
+            fill: "#4B57DB",
+            fillOpacity: 0.2,
+            stroke: "#111827",
+            strokeWidth: 2,
+          },
+        },
+      ],
+      guides: [
+        { id: "g-circle", kind: "circle", cx: 120, cy: 70, r: 90 },
+        { id: "g-line", kind: "line", x1: 0, y1: 70, x2: 240, y2: 70 },
+      ],
+      symmetry: {
+        enabled: true,
+        origin: { x: 120, y: 70 },
+        axisAngleDeg: 90,
+      },
+    };
+
+    const frame = vectorDocumentToFrameItem(doc, []);
+    sharedVectorFrame = frame;
+    assert.equal(isEditableVectorFrame(frame), true, "vectorDocumentToFrameItem creates editable vector frame");
+
+    const svgNode = frame.children[0]!;
+    sharedSvgNode = svgNode;
+    assert.equal(svgNode.type, "svg");
+    const sanitized = sanitizeSvgElements(svgNode.content?.svgElements);
+    assert.equal(sanitized.length, 2, "mirror symmetry emits exactly 2 rendered path elements");
+    assert.ok(
+      sanitized.every((el) => el.tag === "path"),
+      "non-printing construction guides (circle/line) never leak into svgElements",
+    );
+
+    const html = designNodeToHTML(svgNode);
+    assert.ok(html.includes("<svg"), "designNodeToHTML renders <svg>");
+    assert.equal((html.match(/<path\b/g) ?? []).length, 2, "HTML export contains both mirrored paths");
+    assert.ok(!html.includes("<circle") && !html.includes("<line"), "HTML export has zero guide leaks");
+
+    const tsx = designNodeToTSX(svgNode, { componentName: "VectorMark" });
+    assert.ok(tsx.includes("<svg"), "designNodeToTSX renders <svg>");
+    assert.equal((tsx.match(/<path\b/g) ?? []).length, 2, "TSX export contains both mirrored paths");
+    assert.ok(!tsx.includes("<circle") && !tsx.includes("<line"), "TSX export has zero guide leaks");
+
+    // Validator preservation & defensive stripping
+    const validTreeRaw = {
+      id: "page-root",
+      type: "frame",
+      name: "Page",
+      style: { width: "1280px" },
+      children: [
+        {
+          id: "sec-1",
+          type: "frame",
+          name: "Hero",
+          style: { width: "fill" },
+          children: [structuredClone(svgNode)],
+        },
+      ],
+    };
+    const validRes = validateAndNormalizeDesignTree(validTreeRaw);
+    assert.equal(validRes.ok, true, "valid vector tree passes validateAndNormalizeDesignTree");
+    if (validRes.ok) {
+      const normalizedSvg = validRes.tree.children?.[0]?.children?.[0];
+      assert.ok(normalizedSvg?.content?.vectorData, "valid vectorData is preserved by validator");
+      assert.equal(normalizedSvg.content.vectorData.paths.length, 1);
+      assert.equal(normalizedSvg.content.vectorData.guides.length, 2);
+      assert.equal(normalizedSvg.content.vectorData.symmetry?.enabled, true);
+    }
+
+    const malformedTreeRaw = structuredClone(validTreeRaw);
+    (malformedTreeRaw.children[0]!.children[0]!.content as Record<string, unknown>).vectorData = {
+      version: 99,
+      paths: "corrupt",
+    };
+    const malformedRes = validateAndNormalizeDesignTree(malformedTreeRaw);
+    assert.equal(malformedRes.ok, true, "malformed vectorData does not crash tree validation");
+    if (malformedRes.ok) {
+      const normalizedSvg = malformedRes.tree.children?.[0]?.children?.[0];
+      assert.equal(
+        normalizedSvg?.content?.vectorData,
+        undefined,
+        "malformed vectorData is stripped defensively",
+      );
+    }
+
+    // Canvas-space round-trip extraction
+    const extracted = extractVectorDocumentFromFrame(frame);
+    assert.equal(extracted.paths.length, 1, "round-trip preserves authored path count");
+    assert.equal(extracted.guides.length, 2, "round-trip preserves 2 construction guides");
+    assert.equal(extracted.symmetry?.enabled, true, "round-trip preserves enabled symmetry");
+    assertPointNear(extracted.symmetry!.origin, { x: 120, y: 70 }, 0.05, "round-trip symmetry origin");
+    assertPointNear(extracted.paths[0]!.anchors[0]!, { x: 20, y: 40 }, 0.05, "round-trip anchor 0");
+    assertNear(extracted.paths[0]!.anchors[0]!.cornerRadius ?? 0, 12, 0.05, "round-trip cornerRadius");
+    const circleGuide = extracted.guides.find((g) => g.kind === "circle");
+    assert.ok(circleGuide && circleGuide.kind === "circle");
+    assertPointNear({ x: circleGuide.cx, y: circleGuide.cy }, { x: 120, y: 70 }, 0.05, "round-trip guide circle center");
+    assertNear(circleGuide.r, 90, 0.05, "round-trip guide circle radius");
+
+    // Simulated post-creation frame move + 2x resize
+    const resizedFrame: FrameItem = {
+      ...frame,
+      x: frame.x + 30,
+      y: frame.y + 20,
+      width: frame.width * 2,
+      height: frame.height * 2,
+    };
+    const resizedDoc = extractVectorDocumentFromFrame(resizedFrame);
+    const expectedResizedAnchor0: PenPoint = {
+      x: resizedFrame.x + (20 - frame.x) * 2,
+      y: resizedFrame.y + (40 - frame.y) * 2,
+    };
+    assertPointNear(
+      resizedDoc.paths[0]!.anchors[0]!,
+      expectedResizedAnchor0,
+      0.05,
+      "resized frame scales anchors into canvas space",
+    );
+    assertNear(
+      resizedDoc.paths[0]!.anchors[0]!.cornerRadius ?? 0,
+      24,
+      0.05,
+      "resized frame scales cornerRadius proportionally",
+    );
+    const resizedCircleGuide = resizedDoc.guides.find((g) => g.kind === "circle");
+    assert.ok(resizedCircleGuide && resizedCircleGuide.kind === "circle");
+    assertNear(resizedCircleGuide.r, 180, 0.05, "resized frame scales guide circle radius");
+    assertPointNear(
+      resizedDoc.symmetry!.origin,
+      {
+        x: resizedFrame.x + (120 - frame.x) * 2,
+        y: resizedFrame.y + (70 - frame.y) * 2,
+      },
+      0.05,
+      "resized frame transforms symmetry origin",
+    );
+
+    // Simulated post-creation non-uniform frame resize (2x width, 1x height):
+    // Must match <svg preserveAspectRatio="xMidYMid meet"> uniform scale=1 + horizontal centering
+    const nonUniformFrame: FrameItem = {
+      ...frame,
+      x: frame.x + 10,
+      y: frame.y + 15,
+      width: frame.width * 2,
+      height: frame.height,
+    };
+    const nonUniformDoc = extractVectorDocumentFromFrame(nonUniformFrame);
+    const expectedPadX = (nonUniformFrame.width - frame.width) * 0.5;
+    const expectedNonUniformAnchor0: PenPoint = {
+      x: nonUniformFrame.x + expectedPadX + (20 - frame.x),
+      y: nonUniformFrame.y + (40 - frame.y),
+    };
+    const expectedNonUniformAnchor1: PenPoint = {
+      x: nonUniformFrame.x + expectedPadX + (100 - frame.x),
+      y: nonUniformFrame.y + (40 - frame.y),
+    };
+    const expectedNonUniformAnchor2: PenPoint = {
+      x: nonUniformFrame.x + expectedPadX + (100 - frame.x),
+      y: nonUniformFrame.y + (100 - frame.y),
+    };
+    assertPointNear(
+      nonUniformDoc.paths[0]!.anchors[0]!,
+      expectedNonUniformAnchor0,
+      0.05,
+      "non-uniform resize centers anchor 0 via xMidYMid meet",
+    );
+    assertNear(
+      nonUniformDoc.paths[0]!.anchors[1]!.x - nonUniformDoc.paths[0]!.anchors[0]!.x,
+      80,
+      0.05,
+      "non-uniform resize preserves path width without horizontal stretching",
+    );
+    assertNear(
+      nonUniformDoc.paths[0]!.anchors[2]!.y - nonUniformDoc.paths[0]!.anchors[1]!.y,
+      60,
+      0.05,
+      "non-uniform resize preserves path height and exact aspect ratio",
+    );
+    assertPointNear(
+      nonUniformDoc.paths[0]!.anchors[1]!,
+      expectedNonUniformAnchor1,
+      0.05,
+      "non-uniform resize preserves anchor 1 centered position",
+    );
+    assertPointNear(
+      nonUniformDoc.paths[0]!.anchors[2]!,
+      expectedNonUniformAnchor2,
+      0.05,
+      "non-uniform resize preserves anchor 2 centered position",
+    );
+    const nonUniformCircleGuide = nonUniformDoc.guides.find((g) => g.kind === "circle");
+    assert.ok(nonUniformCircleGuide && nonUniformCircleGuide.kind === "circle");
+    assertNear(
+      nonUniformCircleGuide.r,
+      90,
+      0.05,
+      "non-uniform resize preserves circle guide radius under uniform xMidYMid meet",
+    );
+    assertPointNear(
+      { x: nonUniformCircleGuide.cx, y: nonUniformCircleGuide.cy },
+      {
+        x: nonUniformFrame.x + expectedPadX + (120 - frame.x),
+        y: nonUniformFrame.y + (70 - frame.y),
+      },
+      0.05,
+      "non-uniform resize centers circle guide origin",
+    );
+
+    // Vector color sanitizer allowlist (matches safe-svg.ts)
+    assert.equal(sanitizeVectorColor("#4B57DB"), "#4B57DB", "accepts 6-digit hex");
+    assert.equal(sanitizeVectorColor("#fff"), "#fff", "accepts 3-digit hex");
+    assert.equal(sanitizeVectorColor("#11223344"), "#11223344", "accepts 8-digit hex");
+    assert.equal(
+      sanitizeVectorColor("rgba(75, 87, 219, 0.14)"),
+      "rgba(75, 87, 219, 0.14)",
+      "accepts rgba()",
+    );
+    assert.equal(sanitizeVectorColor("none"), "none", "accepts none");
+    assert.equal(sanitizeVectorColor("currentColor"), "currentColor", "accepts currentColor");
+    assert.equal(sanitizeVectorColor("transparent"), "transparent", "accepts transparent");
+    assert.equal(sanitizeVectorColor("url(#evil)"), null, "rejects url(...)");
+    assert.equal(sanitizeVectorColor("javascript:alert(1)"), null, "rejects javascript:");
+    assert.equal(sanitizeVectorColor("var(--x)"), null, "rejects CSS var(...)");
+    assert.equal(sanitizeVectorColor("<script>"), null, "rejects angle brackets");
+
+    // Legacy fallback: FrameItem with svgElements (M/L/C/Z) and NO vectorData
+    const legacyFrame: FrameItem = {
+      id: "legacy-vec-frame",
+      kind: "frame",
+      x: 50,
+      y: 80,
+      width: 120,
+      height: 100,
+      zIndex: 5,
+      locked: false,
+      name: "Legacy Vector",
+      style: {
+        background: "transparent",
+        padding: { top: 0, right: 0, bottom: 0, left: 0 },
+      },
+      children: [
+        {
+          id: "legacy-svg",
+          type: "svg",
+          name: "Path",
+          style: { width: "fill", height: "fill" },
+          content: {
+            svgViewBox: "0 0 120 100",
+            svgElements: [
+              {
+                tag: "path",
+                attrs: {
+                  d: "M 10 10 L 90 10 C 110 10 110 80 90 80 L 10 80 Z",
+                  stroke: "#111827",
+                  "stroke-width": 2,
+                  fill: "#4B57DB",
+                },
+              },
+            ],
+          },
+        },
+      ],
+    };
+    assert.equal(isEditableVectorFrame(legacyFrame), true, "legacy SVG frame is editable");
+    const legacyDoc = extractVectorDocumentFromFrame(legacyFrame);
+    assert.equal(legacyDoc.paths.length, 1, "legacy fallback extracts 1 editable VectorPath");
+    assert.equal(legacyDoc.paths[0]!.closed, true, "legacy Z path marked closed");
+    assert.equal(legacyDoc.paths[0]!.anchors.length, 4, "legacy M/L/C/L/Z extracts 4 anchors");
+    assertPointNear(legacyDoc.paths[0]!.anchors[0]!, { x: 60, y: 90 }, 0.05, "legacy anchor 0 in canvas space");
+    assertPointNear(
+      legacyDoc.paths[0]!.anchors[1]!.handleOut!,
+      { x: 160, y: 90 },
+      0.05,
+      "legacy cubic handleOut extracted in canvas space",
+    );
+    assertPointNear(
+      legacyDoc.paths[0]!.anchors[2]!.handleIn!,
+      { x: 160, y: 160 },
+      0.05,
+      "legacy cubic handleIn extracted in canvas space",
+    );
+
+    console.log(
+      "[PASS] 5-roundtrip-export-purity: Frame conversion, guide isolation, HTML/TSX purity, validator, uniform/non-uniform resize, color sanitizer, and legacy fallback verified",
+    );
+  }
+
+  // 6. UI Surface & Design Token Proof (`PenModeBar`, `VectorInspectorSection`)
+  {
+    const noop = () => {};
+    const constructBarHtml = renderToStaticMarkup(
+      React.createElement(PenModeBar, {
+        mode: "construct",
+        onModeChange: noop,
+        constructKind: "polygon",
+        onConstructKindChange: noop,
+        polygonSides: 6,
+        onPolygonSidesChange: noop,
+        guideCount: 2,
+        onClearGuides: noop,
+        snapEnabled: true,
+        onToggleSnap: noop,
+        gridSnap: false,
+        onToggleGridSnap: noop,
+        mirrorEnabled: true,
+        onToggleMirror: noop,
+        selectedAnchorInfo: null,
+        onCornerRadiusChange: noop,
+        onToggleAnchorSmooth: noop,
+        onDeleteSelection: noop,
+        hasSelectedGuide: false,
+        canDone: true,
+        onDone: noop,
+      }),
+    );
+
+    for (const label of [
+      "Pen",
+      "Curve",
+      "Arc",
+      "Construct",
+      "Build",
+      "Edit",
+      "Snap",
+      "Grid",
+      "Mirror",
+      "Done",
+      "Decrease polygon sides",
+      "Increase polygon sides",
+      "Clear guides (2)",
+    ]) {
+      assert.ok(
+        constructBarHtml.includes(label),
+        `PenModeBar (construct/polygon) missing "${label}"`,
+      );
+    }
+    assert.ok(constructBarHtml.includes(">6<"), "PenModeBar renders polygon side count 6");
+
+    const editBarHtml = renderToStaticMarkup(
+      React.createElement(PenModeBar, {
+        mode: "edit",
+        onModeChange: noop,
+        constructKind: "circle",
+        onConstructKindChange: noop,
+        polygonSides: 6,
+        onPolygonSidesChange: noop,
+        guideCount: 0,
+        onClearGuides: noop,
+        snapEnabled: true,
+        onToggleSnap: noop,
+        gridSnap: false,
+        onToggleGridSnap: noop,
+        mirrorEnabled: false,
+        onToggleMirror: noop,
+        selectedAnchorInfo: {
+          isSharpCorner: true,
+          canFillet: true,
+          cornerRadius: 16,
+          isSmooth: false,
+        },
+        onCornerRadiusChange: noop,
+        onToggleAnchorSmooth: noop,
+        onDeleteSelection: noop,
+        hasSelectedGuide: false,
+        canDone: true,
+        onDone: noop,
+      }),
+    );
+    for (const label of ["Corner R", 'aria-label="Corner radius"', 'value="16"', "Convert to Smooth"]) {
+      assert.ok(editBarHtml.includes(label), `PenModeBar (edit) missing "${label}"`);
+    }
+
+    const inspectorHtml = renderToStaticMarkup(
+      React.createElement(VectorInspectorSection, {
+        svgNode: sharedSvgNode,
+        vectorFrame: sharedVectorFrame,
+        onUpdateSvgContent: noop,
+        onUpdateVectorFrame: noop,
+        onEditVector: noop,
+      }),
+    );
+    for (const label of [
+      "Edit vector path",
+      "Fill",
+      "Stroke",
+      "Width",
+      "Cap",
+      "Join",
+      "Corner",
+      "Guides",
+      "2 construction guides",
+      "ViewBox",
+    ]) {
+      assert.ok(
+        inspectorHtml.includes(label),
+        `VectorInspectorSection missing "${label}"`,
+      );
+    }
+
+    const uiFiles = [
+      "app/canvas-v1/components/PenModeBar.tsx",
+      "app/canvas-v1/components/CanvasPenOverlay.tsx",
+      "app/canvas-v1/components/inspector/VectorInspectorSection.tsx",
+    ];
+    for (const relPath of uiFiles) {
+      const src = readFileSync(join(root, relPath), "utf8");
+      for (const forbidden of ["rounded-xl", "rounded-lg", "backdrop-blur"]) {
+        assert.ok(
+          !src.includes(forbidden),
+          `${relPath} must not contain forbidden design token "${forbidden}"`,
+        );
+      }
+    }
+
+    console.log(
+      "[PASS] 6-ui-surface-design-tokens: PenModeBar, VectorInspectorSection, and zero forbidden utility classes verified",
+    );
+  }
+
+  console.log("[proof:vector-pen] ok (6/6 checks passed)");
+}
+
+main();

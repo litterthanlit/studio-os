@@ -264,6 +264,12 @@ export function UnifiedCanvasView({
   const [exportMenu, setExportMenu] = React.useState<{ trigger?: HTMLButtonElement } | null>(null);
   const [showComponentGallery, setShowComponentGallery] = React.useState(false);
   const [activeTool, setActiveTool] = React.useState("select");
+  const [editingVectorItemId, setEditingVectorItemId] = React.useState<string | null>(null);
+  const editingVectorFrame = React.useMemo<FrameItem | null>(() => {
+    if (!editingVectorItemId) return null;
+    const found = items.find((i) => i.id === editingVectorItemId && i.kind === "frame");
+    return found && found.kind === "frame" ? found : null;
+  }, [editingVectorItemId, items]);
   const [inspectMode, setInspectMode] = React.useState(false);
   const [showRulers, setShowRulers] = React.useState(false);
   const [guides, setGuides] = React.useState<CanvasGuide[]>([]);
@@ -385,15 +391,33 @@ export function UnifiedCanvasView({
     }
   }, [promptDrawerOpen, openPromptDrawer]);
 
+  const penCommitRef = React.useRef<(() => void) | null>(null);
+
+  const handleEditVector = React.useCallback((itemId: string) => {
+    setEditingVectorItemId(itemId);
+    setActiveTool("select");
+  }, []);
+
   const handleToolChange = React.useCallback(
     (tool: string) => {
       if (tool === "prompt") {
         togglePromptDrawer();
         return;
       }
+      if (editingVectorItemId !== null) {
+        if (tool === "pen") return;
+        penCommitRef.current?.();
+        setEditingVectorItemId(null);
+        setActiveTool(tool);
+        return;
+      }
+      if (activeTool === "pen") {
+        if (tool === "pen") return;
+        penCommitRef.current?.();
+      }
       setActiveTool(tool);
     },
-    [togglePromptDrawer]
+    [activeTool, editingVectorItemId, togglePromptDrawer]
   );
 
   // Close the Direction drawer on Escape pressed inside it (attached to the drawer as
@@ -1615,6 +1639,8 @@ export function UnifiedCanvasView({
                   zoom={viewport.zoom}
                   activeTool={activeTool}
                   isDragging={draggingId === item.id}
+                  isEditingVector={editingVectorItemId === item.id}
+                  onEditVector={handleEditVector}
                   onPointerDown={handleItemPointerDown}
                   onDrawComplete={handleNestedDrawComplete}
                 />
@@ -1782,14 +1808,20 @@ export function UnifiedCanvasView({
         screenToCanvas={screenToCanvas}
       />
 
-      {/* Vector Bezier Pen drawing overlay */}
-      {activeTool === "pen" && (
+      {/* Vector Bezier Pen & Geometric Construction overlay */}
+      {(activeTool === "pen" || editingVectorFrame !== null) && (
         <CanvasPenOverlay
+          key={editingVectorFrame?.id ?? "new-vector"}
           viewport={viewport}
           screenToCanvas={screenToCanvas}
           existingItems={items}
+          editingFrame={editingVectorFrame}
+          commitRef={penCommitRef}
           dispatch={dispatch}
-          onDone={() => setActiveTool("select")}
+          onDone={() => {
+            setEditingVectorItemId(null);
+            setActiveTool("select");
+          }}
         />
       )}
 
@@ -1865,6 +1897,7 @@ export function UnifiedCanvasView({
           }}
           onOpenGenerate={openEngineDirection}
           onBumpPromptVary={bumpPromptVary}
+          onEditVector={handleEditVector}
         />
       )}
 

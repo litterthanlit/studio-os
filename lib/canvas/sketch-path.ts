@@ -436,9 +436,115 @@ export function computeWorldBoundsForPoints(
 /** Alias retained for Plan 035 references. */
 export const computeStrokeBounds = computeWorldBoundsForPoints;
 
+const VALID_SKETCH_TARGET_KINDS = new Set<CanvasItem["kind"]>([
+  "artboard",
+  "frame",
+  "code",
+  "reference",
+]);
+
+/**
+ * Only design/reference surfaces (`artboard`, `frame`, `code`, `reference`) can own
+ * target-relative redline sketches — never another `sketch`, `note`, or `arrow`.
+ */
+export function isValidSketchTarget(item: CanvasItem | null | undefined): boolean {
+  return Boolean(item && VALID_SKETCH_TARGET_KINDS.has(item.kind));
+}
+
+/**
+ * Shift a stroke's quantized half-pixel points by integer delta `(qdx, qdy)`.
+ */
+export function shiftSketchStrokePoints(
+  stroke: SketchStroke,
+  qdx: number,
+  qdy: number,
+): SketchStroke {
+  if (qdx === 0 && qdy === 0) return stroke;
+  const shifted = new Array<number>(stroke.points.length);
+  for (let i = 0; i < stroke.points.length; i += 2) {
+    shifted[i] = normalizeZero((stroke.points[i] ?? 0) + qdx);
+    if (i + 1 < stroke.points.length) {
+      shifted[i + 1] = normalizeZero((stroke.points[i + 1] ?? 0) + qdy);
+    }
+  }
+  return { ...stroke, points: shifted };
+}
+
+/**
+ * Given strokes whose quantized coordinates are expressed relative to `anchorOrigin`,
+ * compute tight enclosing bounds (with per-stroke padding and minimum 24x24, snapping
+ * origin shift to exact half-pixel steps so rebasing introduces zero drift) and return
+ * the new bounds alongside rebased strokes.
+ */
+export function fitSketchBoundsToStrokes(
+  strokes: readonly SketchStroke[],
+  anchorOrigin: SketchPoint,
+  fallbackBounds: { x: number; y: number; width: number; height: number },
+): {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  strokes: SketchStroke[];
+} {
+  let minLocalX = Number.POSITIVE_INFINITY;
+  let minLocalY = Number.POSITIVE_INFINITY;
+  let maxLocalX = Number.NEGATIVE_INFINITY;
+  let maxLocalY = Number.NEGATIVE_INFINITY;
+
+  for (const stroke of strokes) {
+    const pad = strokePadding(stroke.strokeWidth);
+    const pts = dequantizeSketchPoints(stroke.points);
+    for (const pt of pts) {
+      if (pt.x - pad < minLocalX) minLocalX = pt.x - pad;
+      if (pt.y - pad < minLocalY) minLocalY = pt.y - pad;
+      if (pt.x + pad > maxLocalX) maxLocalX = pt.x + pad;
+      if (pt.y + pad > maxLocalY) maxLocalY = pt.y + pad;
+    }
+  }
+
+  if (!Number.isFinite(minLocalX)) {
+    return {
+      x: fallbackBounds.x,
+      y: fallbackBounds.y,
+      width: Math.max(MIN_SKETCH_SIZE, fallbackBounds.width),
+      height: Math.max(MIN_SKETCH_SIZE, fallbackBounds.height),
+      strokes: [...strokes],
+    };
+  }
+
+  const rawWidth = maxLocalX - minLocalX;
+  const rawHeight = maxLocalY - minLocalY;
+  const centerX = (minLocalX + maxLocalX) / 2;
+  const centerY = (minLocalY + maxLocalY) / 2;
+
+  const targetMinX = rawWidth < MIN_SKETCH_SIZE ? centerX - MIN_SKETCH_SIZE / 2 : minLocalX;
+  const targetMinY = rawHeight < MIN_SKETCH_SIZE ? centerY - MIN_SKETCH_SIZE / 2 : minLocalY;
+
+  // Snap origin offset relative to anchorOrigin to exact half-pixel steps -> zero rebase drift.
+  const originQdx = Math.floor(targetMinX * 2);
+  const originQdy = Math.floor(targetMinY * 2);
+  const nextX = anchorOrigin.x + originQdx / 2;
+  const nextY = anchorOrigin.y + originQdy / 2;
+  const nextWidth = Math.max(MIN_SKETCH_SIZE, Math.ceil(maxLocalX - originQdx / 2));
+  const nextHeight = Math.max(MIN_SKETCH_SIZE, Math.ceil(maxLocalY - originQdy / 2));
+
+  const rebasedStrokes = strokes.map((stroke) =>
+    shiftSketchStrokePoints(stroke, -originQdx, -originQdy),
+  );
+
+  return {
+    x: nextX,
+    y: nextY,
+    width: nextWidth,
+    height: nextHeight,
+    strokes: rebasedStrokes,
+  };
+}
+
 /**
  * Resolve a `SketchItem`'s absolute canvas/world rect.
- * When `targetItemId` matches an existing item, `sketch.x`/`sketch.y` are
+ * When `targetItemId` matches an existing valid target item, `sketch.x`/`sketch.y` are
  * interpreted relative to that target's `(x, y)` so redlines move in lockstep.
  */
 export function resolveSketchWorldRect(
@@ -447,7 +553,10 @@ export function resolveSketchWorldRect(
 ): SketchWorldRect {
   if (sketch.targetItemId) {
     const target = items.find(
-      (item) => item.id === sketch.targetItemId && item.id !== sketch.id,
+      (item) =>
+        item.id === sketch.targetItemId &&
+        item.id !== sketch.id &&
+        isValidSketchTarget(item),
     );
     if (target) {
       return {
@@ -472,7 +581,7 @@ export function resolveSketchWorldRect(
 
 /**
  * Create a new `SketchItem` from raw world-space stroke points.
- * Computes target-relative `(x, y)` when `targetItemId` matches an existing item.
+ * Computes target-relative `(x, y)` when `targetItemId` matches an existing valid target item.
  */
 export function createSketchItemFromStroke(input: CreateSketchItemInput): SketchItem {
   const existing = input.existingItems ?? [];
@@ -482,7 +591,7 @@ export function createSketchItemFromStroke(input: CreateSketchItemInput): Sketch
   const worldBounds = computeWorldBoundsForPoints(simplified, pad);
 
   const target = input.targetItemId
-    ? existing.find((item) => item.id === input.targetItemId)
+    ? existing.find((item) => item.id === input.targetItemId && isValidSketchTarget(item))
     : undefined;
 
   const storedX = target ? worldBounds.x - target.x : worldBounds.x;
@@ -527,9 +636,9 @@ export function createSketchItemFromStroke(input: CreateSketchItemInput): Sketch
 
 /**
  * Append a new world-space stroke to an existing `SketchItem`.
- * Expands bounds to the union of existing + new bounds, rebases existing quantized
- * points by the exact origin delta `(dx, dy)` when the origin moves, and enforces
- * `MAX_SKETCH_STROKES`.
+ * Expands bounds to the union of existing + new bounds, snapping upward/leftward
+ * origin shifts to exact half-pixel multiples of `currentWorld` so existing strokes
+ * suffer zero quantization drift, and enforces `MAX_SKETCH_STROKES`.
  */
 export function appendStrokeToSketch(
   sketch: SketchItem,
@@ -545,34 +654,25 @@ export function appendStrokeToSketch(
   const pad = strokePadding(strokeWidth);
   const newBounds = computeWorldBoundsForPoints(simplified, pad);
 
-  const minX = Math.min(currentWorld.x, newBounds.x);
-  const minY = Math.min(currentWorld.y, newBounds.y);
+  // Snap leftward/upward expansion to exact half-pixel multiples of currentWorld -> zero drift.
+  const qdx = newBounds.x < currentWorld.x ? Math.ceil((currentWorld.x - newBounds.x) * 2) : 0;
+  const qdy = newBounds.y < currentWorld.y ? Math.ceil((currentWorld.y - newBounds.y) * 2) : 0;
+  const nextMinX = currentWorld.x - qdx / 2;
+  const nextMinY = currentWorld.y - qdy / 2;
   const maxX = Math.max(currentWorld.x + currentWorld.width, newBounds.x + newBounds.width);
   const maxY = Math.max(currentWorld.y + currentWorld.height, newBounds.y + newBounds.height);
 
   const nextWorld = {
-    x: minX,
-    y: minY,
-    width: Math.max(MIN_SKETCH_SIZE, maxX - minX),
-    height: Math.max(MIN_SKETCH_SIZE, maxY - minY),
+    x: nextMinX,
+    y: nextMinY,
+    width: Math.max(MIN_SKETCH_SIZE, maxX - nextMinX),
+    height: Math.max(MIN_SKETCH_SIZE, maxY - nextMinY),
   };
-
-  const qdx = Math.round((currentWorld.x - nextWorld.x) * 2);
-  const qdy = Math.round((currentWorld.y - nextWorld.y) * 2);
 
   const rebasedStrokes: SketchStroke[] =
     qdx === 0 && qdy === 0
       ? sketch.strokes
-      : sketch.strokes.map((stroke) => {
-          const shifted = new Array<number>(stroke.points.length);
-          for (let i = 0; i < stroke.points.length; i += 2) {
-            shifted[i] = normalizeZero((stroke.points[i] ?? 0) + qdx);
-            if (i + 1 < stroke.points.length) {
-              shifted[i + 1] = normalizeZero((stroke.points[i + 1] ?? 0) + qdy);
-            }
-          }
-          return { ...stroke, points: shifted };
-        });
+      : sketch.strokes.map((stroke) => shiftSketchStrokePoints(stroke, qdx, qdy));
 
   const quantized = quantizeSketchPoints(simplified, { x: nextWorld.x, y: nextWorld.y });
   if (quantized.length < 2) return sketch;
@@ -600,7 +700,9 @@ export function appendStrokeToSketch(
   let storedX = nextWorld.x;
   let storedY = nextWorld.y;
   if (currentWorld.attached && sketch.targetItemId) {
-    const target = items.find((item) => item.id === sketch.targetItemId);
+    const target = items.find(
+      (item) => item.id === sketch.targetItemId && isValidSketchTarget(item),
+    );
     if (target) {
       storedX = nextWorld.x - target.x;
       storedY = nextWorld.y - target.y;
@@ -755,6 +857,7 @@ export function sanitizeSketchStroke(raw: unknown): SketchStroke | null {
 
 /**
  * Sanitize a `SketchItem`: deduplicates & caps strokes to `MAX_SKETCH_STROKES`,
+ * caps `id`/`targetItemId`/`name`/`label`, clears self-targeting (`targetItemId === id`),
  * clamps finite geometry, ensures valid `name` and `visible` boolean, and strips
  * any unknown keys.
  */
@@ -774,7 +877,10 @@ export function sanitizeSketchItem(item: SketchItem): SketchItem {
       ? sanitizedStrokes.slice(-MAX_SKETCH_STROKES)
       : sanitizedStrokes;
 
-  const id = typeof item.id === "string" && item.id.trim() ? item.id.trim() : uid("sketch");
+  const id =
+    typeof item.id === "string" && item.id.trim()
+      ? item.id.trim().slice(0, MAX_NAME_CHARS)
+      : uid("sketch");
   const name =
     typeof item.name === "string" && item.name.trim()
       ? item.name.trim().slice(0, MAX_NAME_CHARS)
@@ -783,10 +889,11 @@ export function sanitizeSketchItem(item: SketchItem): SketchItem {
     typeof item.label === "string" && item.label.trim()
       ? item.label.trim().slice(0, MAX_LABEL_CHARS)
       : undefined;
-  const targetItemId =
+  const rawTargetId =
     typeof item.targetItemId === "string" && item.targetItemId.trim()
-      ? item.targetItemId.trim()
+      ? item.targetItemId.trim().slice(0, MAX_NAME_CHARS)
       : null;
+  const targetItemId = rawTargetId && rawTargetId !== id ? rawTargetId : null;
 
   return {
     id,

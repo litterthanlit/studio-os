@@ -65,6 +65,7 @@ import {
   createSketchItemFromStroke,
   detachSketchFromTarget,
   enforceCanvasSketchByteBudget,
+  isValidSketchTarget,
   resolveSketchWorldRect,
   sanitizeSketchItem,
 } from "./sketch-path";
@@ -1073,6 +1074,20 @@ export function canvasReducer(
     // ── Items ──────────────────────────────────────────────────────────────
 
     case "ADD_ITEM": {
+      if (action.item.kind === "sketch") {
+        let sanitized = sanitizeSketchItem(action.item);
+        if (sanitized.targetItemId) {
+          const target = state.items.find((item) => item.id === sanitized.targetItemId);
+          if (target && !isValidSketchTarget(target)) {
+            sanitized = { ...sanitized, targetItemId: null };
+          }
+        }
+        return {
+          ...state,
+          items: enforceCanvasSketchByteBudget([...state.items, sanitized]),
+          updatedAt: now(),
+        };
+      }
       return {
         ...state,
         items: [...state.items, action.item],
@@ -1178,13 +1193,26 @@ export function canvasReducer(
     }
 
     case "UPDATE_ITEM": {
+      let touchedSketch = false;
+      const mapped = state.items.map((item) => {
+        if (item.id !== action.itemId) return item;
+        const merged = { ...item, ...action.changes, id: item.id, kind: item.kind } as CanvasItem;
+        if (merged.kind === "sketch") {
+          touchedSketch = true;
+          let sanitized = sanitizeSketchItem(merged);
+          if (sanitized.targetItemId) {
+            const target = state.items.find((t) => t.id === sanitized.targetItemId);
+            if (target && !isValidSketchTarget(target)) {
+              sanitized = { ...sanitized, targetItemId: null };
+            }
+          }
+          return sanitized;
+        }
+        return merged;
+      });
       return {
         ...state,
-        items: state.items.map((item) =>
-          item.id === action.itemId
-            ? ({ ...item, ...action.changes, id: item.id, kind: item.kind } as CanvasItem)
-            : item
-        ),
+        items: touchedSketch ? enforceCanvasSketchByteBudget(mapped) : mapped,
         updatedAt: now(),
       };
     }
@@ -4102,14 +4130,19 @@ export function canvasReducer(
         const nextTargetId = action.patch.targetItemId ?? null;
         if (nextTargetId === null) {
           if (next.targetItemId) {
-            const currentTarget = state.items.find((item) => item.id === next.targetItemId);
+            const currentTarget = state.items.find(
+              (item) => item.id === next.targetItemId && isValidSketchTarget(item),
+            );
             next = currentTarget
               ? detachSketchFromTarget(next, currentTarget)
               : { ...next, targetItemId: null };
           }
         } else if (nextTargetId !== next.targetItemId) {
           const newTarget = state.items.find(
-            (item) => item.id === nextTargetId && item.id !== next.id,
+            (item) =>
+              item.id === nextTargetId &&
+              item.id !== next.id &&
+              isValidSketchTarget(item),
           );
           if (newTarget) {
             const world = resolveSketchWorldRect(next, state.items);

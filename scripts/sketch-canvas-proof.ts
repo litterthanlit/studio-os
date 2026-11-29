@@ -34,6 +34,7 @@ import {
   detachSketchFromTarget,
   enforceCanvasSketchByteBudget,
   hitTestSketchStroke,
+  isValidSketchTarget,
   measureSketchItemsBytes,
   quantizeSketchPoints,
   resolveSketchWorldRect,
@@ -47,6 +48,7 @@ import {
   isSketchItem,
   type ArtboardItem,
   type CanvasItem,
+  type NoteItem,
   type SketchItem,
   type UnifiedCanvasState,
 } from "../lib/canvas/unified-canvas-state";
@@ -620,6 +622,378 @@ proofCase("8. SketchItem never syncs across desktop/mobile responsive artboard c
   const sketchesAfter = state.items.filter(isSketchItem);
   assert.equal(sketchesAfter.length, 1, "no mirrored sketch created for mobile");
   assert.equal(sketchesAfter[0]!.targetItemId, desktop.id);
+});
+
+// ─── 9. Concurrent 3-way merge with origin expansion & dangling target detach ─
+
+proofCase("9. 3-way merge rebases stroke origins on expansion, keeps erasures, and detaches deleted targets", () => {
+  const strokeWorldPoints = (sketch: SketchItem, strokeId: string, items: CanvasItem[]) => {
+    const rect = resolveSketchWorldRect(sketch, items);
+    const stroke = sketch.strokes.find((s) => s.id === strokeId);
+    assert.ok(stroke, `expected stroke ${strokeId} to exist`);
+    return dequantizeSketchPoints(stroke.points).map((pt) => ({
+      x: rect.x + pt.x,
+      y: rect.y + pt.y,
+    }));
+  };
+
+  // Base sketch with s1 at world (200, 200) -> (260, 240)
+  const baseSketch = createSketchItemFromStroke({
+    id: "sk-exp",
+    strokeId: "s1",
+    points: [
+      { x: 200, y: 200 },
+      { x: 260, y: 240 },
+    ],
+    color: "#1A1A1A",
+    strokeWidth: 2.5,
+    style: "pen",
+  });
+  const baseS1World = strokeWorldPoints(baseSketch, "s1", [baseSketch]);
+
+  // (a) Local expands left (adding sLeft), remote expands right (adding sRight)
+  const localLeft = appendStrokeToSketch(
+    baseSketch,
+    [
+      { x: 110, y: 210 },
+      { x: 150, y: 230 },
+    ],
+    { id: "sLeft", color: "#DC2626", strokeWidth: 2.5, style: "pen" },
+    [baseSketch],
+  );
+  const remoteRight = appendStrokeToSketch(
+    baseSketch,
+    [
+      { x: 320, y: 210 },
+      { x: 380, y: 250 },
+    ],
+    { id: "sRight", color: "#4B57DB", strokeWidth: 2.5, style: "pen" },
+    [baseSketch],
+  );
+  const sLeftExpected = strokeWorldPoints(localLeft, "sLeft", [localLeft]);
+  const sRightExpected = strokeWorldPoints(remoteRight, "sRight", [remoteRight]);
+
+  const mergedLR = mergeCanvasStates({
+    base: makeCanvas([baseSketch]),
+    local: makeCanvas([localLeft]),
+    remote: makeCanvas([remoteRight]),
+  });
+  assert.equal(mergedLR.conflicts.length, 0, "left + right expansion must have 0 conflicts");
+  const skLR = mergedLR.state.items.find(isSketchItem)!;
+  assert.deepEqual(new Set(skLR.strokes.map((s) => s.id)), new Set(["s1", "sLeft", "sRight"]));
+  assert.deepEqual(strokeWorldPoints(skLR, "s1", mergedLR.state.items), baseS1World, "s1 world coords exact");
+  assert.deepEqual(strokeWorldPoints(skLR, "sLeft", mergedLR.state.items), sLeftExpected, "sLeft world coords exact");
+  assert.deepEqual(strokeWorldPoints(skLR, "sRight", mergedLR.state.items), sRightExpected, "sRight world coords exact");
+  assert.ok(skLR.x <= localLeft.x, "merged origin covers left expansion");
+  assert.ok(skLR.x + skLR.width >= remoteRight.x + remoteRight.width, "merged width covers union");
+
+  // (b) Both expand up-left -> 0 false conflicts, all world positions exact
+  const localUpLeft = appendStrokeToSketch(
+    baseSketch,
+    [
+      { x: 90, y: 120 },
+      { x: 130, y: 150 },
+    ],
+    { id: "sUL1", color: "#D97706", strokeWidth: 5, style: "marker" },
+    [baseSketch],
+  );
+  const remoteUpLeft = appendStrokeToSketch(
+    baseSketch,
+    [
+      { x: 120, y: 80 },
+      { x: 160, y: 110 },
+    ],
+    { id: "sUL2", color: "#059669", strokeWidth: 5, style: "marker" },
+    [baseSketch],
+  );
+  const ul1Expected = strokeWorldPoints(localUpLeft, "sUL1", [localUpLeft]);
+  const ul2Expected = strokeWorldPoints(remoteUpLeft, "sUL2", [remoteUpLeft]);
+
+  const mergedUL = mergeCanvasStates({
+    base: makeCanvas([baseSketch]),
+    local: makeCanvas([localUpLeft]),
+    remote: makeCanvas([remoteUpLeft]),
+  });
+  assert.equal(mergedUL.conflicts.length, 0, "both expanding up-left must produce 0 false conflicts");
+  const skUL = mergedUL.state.items.find(isSketchItem)!;
+  assert.deepEqual(new Set(skUL.strokes.map((s) => s.id)), new Set(["s1", "sUL1", "sUL2"]));
+  assert.deepEqual(strokeWorldPoints(skUL, "s1", mergedUL.state.items), baseS1World);
+  assert.deepEqual(strokeWorldPoints(skUL, "sUL1", mergedUL.state.items), ul1Expected);
+  assert.deepEqual(strokeWorldPoints(skUL, "sUL2", mergedUL.state.items), ul2Expected);
+
+  // (c) Local erases s1 while remote expands left adding s3 (rebasing remote's s1) -> s1 MUST stay erased, 0 conflicts
+  const localErased: SketchItem = { ...baseSketch, strokes: [] };
+  const remoteExpandedLeft = appendStrokeToSketch(
+    baseSketch,
+    [
+      { x: 80, y: 180 },
+      { x: 140, y: 220 },
+    ],
+    { id: "s3", color: "#DC2626", strokeWidth: 2.5, style: "pen" },
+    [baseSketch],
+  );
+  const s3Expected = strokeWorldPoints(remoteExpandedLeft, "s3", [remoteExpandedLeft]);
+
+  const mergedErase = mergeCanvasStates({
+    base: makeCanvas([baseSketch]),
+    local: makeCanvas([localErased]),
+    remote: makeCanvas([remoteExpandedLeft]),
+  });
+  assert.equal(mergedErase.conflicts.length, 0, "erasing s1 while remote expands left must have 0 conflicts");
+  const skErase = mergedErase.state.items.find(isSketchItem)!;
+  assert.deepEqual(skErase.strokes.map((s) => s.id), ["s3"], "s1 must NOT be resurrected by remote rebase");
+  assert.deepEqual(strokeWorldPoints(skErase, "s3", mergedErase.state.items), s3Expected);
+
+  // (d) Remote deletes target artboard while local edits attached sketch -> sketch detaches preserving exact world position
+  const artboard = makeArtboard("ab-del-merge", 1200, 150);
+  const attachedBase = createSketchItemFromStroke({
+    id: "sk-attached-merge",
+    strokeId: "sa1",
+    points: [
+      { x: 1280, y: 220 },
+      { x: 1360, y: 280 },
+    ],
+    color: "#DC2626",
+    strokeWidth: 2.5,
+    targetItemId: artboard.id,
+    existingItems: [artboard],
+  });
+  const attachedLocalEdited = appendStrokeToSketch(
+    attachedBase,
+    [
+      { x: 1300, y: 310 },
+      { x: 1380, y: 340 },
+    ],
+    { id: "sa2", color: "#4B57DB", strokeWidth: 2.5 },
+    [artboard, attachedBase],
+  );
+  const expectedWorldBeforeMerge = resolveSketchWorldRect(attachedLocalEdited, [artboard, attachedLocalEdited]);
+
+  const mergedDeletedTarget = mergeCanvasStates({
+    base: makeCanvas([artboard, attachedBase]),
+    local: makeCanvas([artboard, attachedLocalEdited]),
+    remote: makeCanvas([attachedBase]), // remote deleted artboard, left sketch alone
+  });
+  assert.equal(mergedDeletedTarget.state.items.some((i) => i.id === artboard.id), false, "deleted artboard stays deleted");
+  const survivingSketch = mergedDeletedTarget.state.items.find(isSketchItem)!;
+  assert.ok(survivingSketch, "locally edited sketch survives");
+  assert.equal(survivingSketch.targetItemId, null, "dangling targetItemId detached to null");
+  assert.equal(survivingSketch.x, expectedWorldBeforeMerge.x, "world X preserved on detach");
+  assert.equal(survivingSketch.y, expectedWorldBeforeMerge.y, "world Y preserved on detach");
+});
+
+// ─── 10. Zero half-pixel drift on fractional origin expansion ───────────────
+
+proofCase("10. appendStrokeToSketch preserves exact stroke world coordinates on fractional origins (zero drift)", () => {
+  const artboard = makeArtboard("ab-frac", 100.3, 200.7);
+  const sketch: SketchItem = {
+    id: "sk-frac",
+    kind: "sketch",
+    x: 50.1, // currentWorld.x = 150.4 (fractional!)
+    y: 40.1, // currentWorld.y = 240.8 (fractional!)
+    width: 100,
+    height: 100,
+    zIndex: 2,
+    locked: false,
+    name: "Fractional",
+    targetItemId: artboard.id,
+    visible: true,
+    strokes: [
+      { id: "st-orig", points: [20, 30, 80, 90], color: "#1A1A1A", strokeWidth: 2.5, style: "pen" },
+    ],
+  };
+
+  const beforeRect = resolveSketchWorldRect(sketch, [artboard, sketch]);
+  const beforeWorld = dequantizeSketchPoints(sketch.strokes[0]!.points).map((p) => ({
+    x: beforeRect.x + p.x,
+    y: beforeRect.y + p.y,
+  }));
+
+  // Expand both left and up with multiple sequential strokes
+  let current = sketch;
+  const expansions = [
+    [{ x: 110.2, y: 205.6 }, { x: 130.8, y: 220.4 }],
+    [{ x: 60.7, y: 150.3 }, { x: 90.1, y: 175.9 }],
+    [{ x: 15.9, y: 100.2 }, { x: 40.3, y: 120.8 }],
+  ];
+  for (let i = 0; i < expansions.length; i++) {
+    current = appendStrokeToSketch(
+      current,
+      expansions[i]!,
+      { id: `st-exp-${i}`, color: "#DC2626", strokeWidth: 2.5 },
+      [artboard, current],
+    );
+  }
+
+  const afterRect = resolveSketchWorldRect(current, [artboard, current]);
+  const afterWorld = dequantizeSketchPoints(current.strokes[0]!.points).map((p) => ({
+    x: afterRect.x + p.x,
+    y: afterRect.y + p.y,
+  }));
+
+  for (let i = 0; i < beforeWorld.length; i++) {
+    assert.ok(
+      Math.abs(afterWorld[i]!.x - beforeWorld[i]!.x) < 0.001,
+      `x drifted: ${beforeWorld[i]!.x} -> ${afterWorld[i]!.x}`,
+    );
+    assert.ok(
+      Math.abs(afterWorld[i]!.y - beforeWorld[i]!.y) < 0.001,
+      `y drifted: ${beforeWorld[i]!.y} -> ${afterWorld[i]!.y}`,
+    );
+  }
+});
+
+// ─── 11. Invalid targets rejected/cleared ───────────────────────────────────
+
+proofCase("11. Invalid sketch targets (sketch, note, arrow, self-id) are rejected/cleared", () => {
+  const artboard = makeArtboard("ab-valid", 100, 100);
+  const note: NoteItem = {
+    id: "note-1",
+    kind: "note",
+    x: 400,
+    y: 400,
+    width: 200,
+    height: 120,
+    zIndex: 2,
+    locked: false,
+    text: "Sticky",
+    color: "#FEF3C7",
+  };
+  const otherSketch = createSketchItemFromStroke({
+    id: "sk-other",
+    strokeId: "so1",
+    points: [{ x: 10, y: 10 }, { x: 50, y: 50 }],
+    color: "#1A1A1A",
+    strokeWidth: 2.5,
+  });
+
+  assert.equal(isValidSketchTarget(artboard), true);
+  assert.equal(isValidSketchTarget(note), false);
+  assert.equal(isValidSketchTarget(otherSketch), false);
+
+  // createSketchItemFromStroke ignores invalid targets (sketch or note)
+  const overOtherSketch = createSketchItemFromStroke({
+    id: "sk-child",
+    strokeId: "sc1",
+    points: [{ x: 20, y: 20 }, { x: 60, y: 60 }],
+    color: "#DC2626",
+    strokeWidth: 2.5,
+    targetItemId: otherSketch.id,
+    existingItems: [artboard, note, otherSketch],
+  });
+  assert.equal(overOtherSketch.targetItemId, null);
+
+  const overNote = createSketchItemFromStroke({
+    id: "sk-over-note",
+    strokeId: "sn1",
+    points: [{ x: 420, y: 420 }, { x: 460, y: 460 }],
+    color: "#DC2626",
+    strokeWidth: 2.5,
+    targetItemId: note.id,
+    existingItems: [artboard, note, otherSketch],
+  });
+  assert.equal(overNote.targetItemId, null);
+
+  // sanitizeSketchItem clears self-targeting (targetItemId === id)
+  const selfTarget = sanitizeSketchItem({ ...otherSketch, targetItemId: otherSketch.id });
+  assert.equal(selfTarget.targetItemId, null);
+
+  // resolveSketchWorldRect ignores invalid targets even if manually injected
+  const rogueAttached: SketchItem = { ...overOtherSketch, targetItemId: note.id };
+  const resolved = resolveSketchWorldRect(rogueAttached, [artboard, note, otherSketch, rogueAttached]);
+  assert.equal(resolved.attached, false);
+  assert.equal(resolved.x, rogueAttached.x);
+
+  // UPDATE_SKETCH refuses attaching to another sketch or note or self
+  let state = createInitialReducerState(makeCanvas([artboard, note, otherSketch, overOtherSketch]));
+  state = canvasReducer(state, {
+    type: "UPDATE_SKETCH",
+    sketchId: overOtherSketch.id,
+    patch: { targetItemId: otherSketch.id },
+  });
+  assert.equal(
+    (state.items.find((i) => i.id === overOtherSketch.id) as SketchItem).targetItemId,
+    null,
+    "UPDATE_SKETCH must not attach to another sketch",
+  );
+  state = canvasReducer(state, {
+    type: "UPDATE_SKETCH",
+    sketchId: overOtherSketch.id,
+    patch: { targetItemId: note.id },
+  });
+  assert.equal(
+    (state.items.find((i) => i.id === overOtherSketch.id) as SketchItem).targetItemId,
+    null,
+    "UPDATE_SKETCH must not attach to a note",
+  );
+  state = canvasReducer(state, {
+    type: "UPDATE_SKETCH",
+    sketchId: overOtherSketch.id,
+    patch: { targetItemId: artboard.id },
+  });
+  assert.equal(
+    (state.items.find((i) => i.id === overOtherSketch.id) as SketchItem).targetItemId,
+    artboard.id,
+    "UPDATE_SKETCH allows attaching to a valid artboard",
+  );
+});
+
+// ─── 12. ADD_ITEM & UPDATE_ITEM sanitize sketches and enforce caps ──────────
+
+proofCase("12. ADD_ITEM and UPDATE_ITEM sanitize rogue pathD, oversized ids, and enforce byte budget", () => {
+  const longId = `sk-${"a".repeat(250)}`;
+  const longTargetId = `ab-${"b".repeat(250)}`;
+  const rawRogueSketch = {
+    id: longId,
+    kind: "sketch",
+    x: 10,
+    y: 20,
+    width: 100,
+    height: 100,
+    zIndex: 1,
+    locked: false,
+    name: "Rogue",
+    targetItemId: longTargetId,
+    strokes: [
+      {
+        id: "s-rogue",
+        points: [0, 0, 20, 20],
+        color: "not-a-hex",
+        strokeWidth: 99,
+        pathD: "M 0 0 L 999 999",
+      },
+    ],
+  } as unknown as SketchItem;
+
+  let state = createInitialReducerState(makeCanvas([]));
+  state = canvasReducer(state, { type: "ADD_ITEM", item: rawRogueSketch });
+  const added = state.items[0] as SketchItem;
+  assert.equal(added.id.length, 120, "id capped to 120 chars");
+  assert.equal(added.targetItemId!.length, 120, "targetItemId capped to 120 chars");
+  assert.equal("pathD" in added.strokes[0]!, false, "ADD_ITEM strips rogue pathD");
+  assert.equal(added.strokes[0]!.color, "#1A1A1A", "ADD_ITEM sanitizes invalid color");
+  assert.equal(added.strokes[0]!.strokeWidth, 24, "ADD_ITEM clamps strokeWidth");
+
+  // UPDATE_ITEM injecting rogue pathD and self-target is sanitized
+  state = canvasReducer(state, {
+    type: "UPDATE_ITEM",
+    itemId: added.id,
+    changes: {
+      targetItemId: added.id,
+      strokes: [
+        {
+          id: "s-updated",
+          points: [4, 4, 16, 16],
+          color: "#4B57DB",
+          strokeWidth: 3,
+          pathD: "M 1 2 L 3 4",
+        } as unknown as SketchStroke,
+      ],
+    } as Partial<SketchItem>,
+  });
+  const updated = state.items[0] as SketchItem;
+  assert.equal(updated.targetItemId, null, "UPDATE_ITEM clears self-target");
+  assert.equal("pathD" in updated.strokes[0]!, false, "UPDATE_ITEM strips rogue pathD");
 });
 
 // ─── Runner ──────────────────────────────────────────────────────────────────

@@ -24,8 +24,12 @@ import { isValidRemoteCanvasState, normalizeRemoteCanvasState } from "./canvas-c
 import { getNodeTree, withUpdatedTree } from "./canvas-item-conversion";
 import { findDesignNodeById, type DesignNode } from "./design-node";
 import {
+  detachSketchFromTarget,
   enforceCanvasSketchByteBudget,
+  fitSketchBoundsToStrokes,
+  isValidSketchTarget,
   sanitizeSketchItem,
+  shiftSketchStrokePoints,
   type SketchStroke,
 } from "./sketch-path";
 import {
@@ -395,18 +399,17 @@ const SKETCH_META_KEYS = [
   "visible",
   "locked",
   "targetItemId",
-  "x",
-  "y",
-  "width",
-  "height",
   "zIndex",
 ] as const;
 
 /**
  * True three-way merge for a `SketchItem` modified concurrently by designer and agent.
- * Merges top-level metadata via `mergeValue` and diffs `strokes` by `stroke.id` against
- * `base.strokes` so local erasures stay erased and independent additions from both sides
- * are preserved.
+ *
+ * Rebases stroke points into a common `base`-origin quantized space before 3-way diffing
+ * by `stroke.id` so untouched strokes shifted by leftward/upward expansion compare equal
+ * (never resurrecting local erasures or producing false conflicts). After merging strokes,
+ * fits tight enclosing bounds with exact half-pixel origin snapping and rebases all
+ * surviving strokes into the merged origin.
  */
 export function mergeSketchItems(
   base: SketchItem,
@@ -429,9 +432,77 @@ export function mergeSketchItems(
     }
   }
 
+  const baseTarget = base.targetItemId ?? null;
+  const localTarget = local.targetItemId ?? null;
+  const remoteTarget = remote.targetItemId ?? null;
+  const sameTargetFrame = baseTarget === localTarget && baseTarget === remoteTarget;
+  const winningTarget = (mergedMeta.targetItemId as string | null | undefined) ?? null;
+
+  let localShiftX = 0;
+  let localShiftY = 0;
+  let remoteShiftX = 0;
+  let remoteShiftY = 0;
+  let anchorOrigin = { x: base.x, y: base.y };
+  let fallbackBounds = {
+    x: base.x,
+    y: base.y,
+    width: Math.max(base.width, local.width, remote.width),
+    height: Math.max(base.height, local.height, remote.height),
+  };
+
+  if (sameTargetFrame) {
+    localShiftX = Math.round((local.x - base.x) * 2);
+    localShiftY = Math.round((local.y - base.y) * 2);
+    remoteShiftX = Math.round((remote.x - base.x) * 2);
+    remoteShiftY = Math.round((remote.y - base.y) * 2);
+  } else {
+    // Rebase only sides that stayed in base's coordinate frame before 3-way diffing.
+    if (localTarget === baseTarget) {
+      localShiftX = Math.round((local.x - base.x) * 2);
+      localShiftY = Math.round((local.y - base.y) * 2);
+    }
+    if (remoteTarget === baseTarget) {
+      remoteShiftX = Math.round((remote.x - base.x) * 2);
+      remoteShiftY = Math.round((remote.y - base.y) * 2);
+    }
+
+    let mergedX: number;
+    let mergedY: number;
+    if (localTarget === winningTarget && remoteTarget !== winningTarget) {
+      mergedX = local.x;
+      mergedY = local.y;
+    } else if (remoteTarget === winningTarget && localTarget !== winningTarget) {
+      mergedX = remote.x;
+      mergedY = remote.y;
+    } else {
+      mergedX = mergeValue(base.x, local.x, remote.x, 0, counters) as number;
+      mergedY = mergeValue(base.y, local.y, remote.y, 0, counters) as number;
+    }
+    const mergedWidth = mergeValue(base.width, local.width, remote.width, 0, counters) as number;
+    const mergedHeight = mergeValue(base.height, local.height, remote.height, 0, counters) as number;
+
+    anchorOrigin =
+      baseTarget === winningTarget ? { x: base.x, y: base.y } : { x: mergedX, y: mergedY };
+    fallbackBounds = {
+      x: mergedX,
+      y: mergedY,
+      width: mergedWidth,
+      height: mergedHeight,
+    };
+  }
+
+  const shiftedLocalStrokes =
+    localShiftX === 0 && localShiftY === 0
+      ? local.strokes
+      : local.strokes.map((stroke) => shiftSketchStrokePoints(stroke, localShiftX, localShiftY));
+  const shiftedRemoteStrokes =
+    remoteShiftX === 0 && remoteShiftY === 0
+      ? remote.strokes
+      : remote.strokes.map((stroke) => shiftSketchStrokePoints(stroke, remoteShiftX, remoteShiftY));
+
   const baseById = new Map(base.strokes.map((stroke) => [stroke.id, stroke]));
-  const localById = new Map(local.strokes.map((stroke) => [stroke.id, stroke]));
-  const remoteById = new Map(remote.strokes.map((stroke) => [stroke.id, stroke]));
+  const localById = new Map(shiftedLocalStrokes.map((stroke) => [stroke.id, stroke]));
+  const remoteById = new Map(shiftedRemoteStrokes.map((stroke) => [stroke.id, stroke]));
 
   const orderedIds: string[] = [];
   const seen = new Set<string>();
@@ -441,22 +512,22 @@ export function mergeSketchItems(
       orderedIds.push(id);
     }
   };
-  for (const stroke of remote.strokes) addId(stroke.id);
-  for (const stroke of local.strokes) addId(stroke.id);
+  for (const stroke of shiftedRemoteStrokes) addId(stroke.id);
+  for (const stroke of shiftedLocalStrokes) addId(stroke.id);
 
-  const mergedStrokes: SketchStroke[] = [];
+  const mergedStrokesInAnchor: SketchStroke[] = [];
   for (const id of orderedIds) {
     const baseStroke = baseById.get(id);
     const localStroke = localById.get(id);
     const remoteStroke = remoteById.get(id);
 
     if (localStroke && !remoteStroke && !baseStroke) {
-      mergedStrokes.push(localStroke);
+      mergedStrokesInAnchor.push(localStroke);
       counters.localKept += 1;
       continue;
     }
     if (remoteStroke && !localStroke && !baseStroke) {
-      mergedStrokes.push(remoteStroke);
+      mergedStrokesInAnchor.push(remoteStroke);
       continue;
     }
     if (baseStroke && !localStroke && remoteStroke) {
@@ -465,7 +536,7 @@ export function mergeSketchItems(
         counters.localKept += 1;
       } else {
         // Deleted in local but modified in remote -> remote wins.
-        mergedStrokes.push(remoteStroke);
+        mergedStrokesInAnchor.push(remoteStroke);
         counters.conflicts += 1;
       }
       continue;
@@ -481,27 +552,37 @@ export function mergeSketchItems(
       if (!equal(localStroke, remoteStroke)) {
         counters.conflicts += 1;
       }
-      mergedStrokes.push(remoteStroke);
+      mergedStrokesInAnchor.push(remoteStroke);
       continue;
     }
     if (!localStroke || !remoteStroke || !baseStroke) continue;
 
     if (equal(localStroke, baseStroke)) {
-      mergedStrokes.push(remoteStroke);
+      mergedStrokesInAnchor.push(remoteStroke);
     } else if (equal(remoteStroke, baseStroke)) {
-      mergedStrokes.push(localStroke);
+      mergedStrokesInAnchor.push(localStroke);
       counters.localKept += 1;
     } else if (equal(localStroke, remoteStroke)) {
-      mergedStrokes.push(remoteStroke);
+      mergedStrokesInAnchor.push(remoteStroke);
     } else {
-      mergedStrokes.push(remoteStroke);
+      mergedStrokesInAnchor.push(remoteStroke);
       counters.conflicts += 1;
     }
   }
 
+  const fitted = fitSketchBoundsToStrokes(
+    mergedStrokesInAnchor,
+    anchorOrigin,
+    fallbackBounds,
+  );
+
   return sanitizeSketchItem({
     ...(mergedMeta as unknown as SketchItem),
-    strokes: mergedStrokes,
+    x: fitted.x,
+    y: fitted.y,
+    width: fitted.width,
+    height: fitted.height,
+    strokes: fitted.strokes,
   });
 }
 
@@ -627,7 +708,23 @@ export function mergeCanvasItems(args: {
   for (const item of args.local) {
     if (!R.has(item.id) && taken.has(item.id)) items.push(taken.get(item.id)!);
   }
-  return { items: enforceCanvasSketchByteBudget(items), conflicts, localChangesKept };
+
+  // Detach any surviving SketchItem whose targetItemId was deleted in the merged result so it
+  // preserves its exact world coordinates instead of jumping to (0, 0).
+  const survivingIds = new Set(items.map((item) => item.id));
+  const resolvedItems = items.map((item) => {
+    if (item.kind !== "sketch" || !item.targetItemId || survivingIds.has(item.targetItemId)) {
+      return item;
+    }
+    const deletedTarget =
+      L.get(item.targetItemId) ?? B.get(item.targetItemId) ?? R.get(item.targetItemId);
+    if (deletedTarget && isValidSketchTarget(deletedTarget)) {
+      return detachSketchFromTarget(item, deletedTarget);
+    }
+    return { ...item, targetItemId: null };
+  });
+
+  return { items: enforceCanvasSketchByteBudget(resolvedItems), conflicts, localChangesKept };
 }
 
 /** The sentence the toast shows after a merge that had conflicts. Empty when there were none. */

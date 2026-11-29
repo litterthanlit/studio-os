@@ -164,7 +164,7 @@ export function EditorTransportBar({
         aria-label="Direction (K)"
         title="Toggle Direction & Taste Prompt (K)"
         onClick={onTogglePrompt}
-        className={cn(dockCellClass(promptOpen), "gap-2 px-2.5 text-[12.5px] font-medium")}
+        className={cn(dockCellClass(promptOpen), "gap-2 pl-2.5 pr-3 text-[12.5px] font-medium")}
       >
         <DockIcon icon={IconPrompt} />
         <span>Direction</span>
@@ -183,9 +183,6 @@ export function EditorTransportBar({
             {dockBadgeCount}
           </span>
         )}
-        <kbd className="rounded-[2px] border border-[var(--border-subtle)] bg-[var(--dock-bg)] px-1.5 py-[2px] font-mono text-[10.5px] leading-none text-[var(--text-secondary)]">
-          K
-        </kbd>
       </button>
     </div>
   );

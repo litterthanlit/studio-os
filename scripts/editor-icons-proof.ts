@@ -123,7 +123,7 @@ const INK_FLOOR: Record<string, number> = {
   IconPanelLeft: 52.00,
   IconPanelRight: 52.00,
   IconPlus: 18.00,
-  IconPrompt: 43.86,
+  IconPrompt: 23.89,
   IconRadius: 16.06,
   IconRadiusCorners: 24.56,
   IconRatioLock: 29.04,

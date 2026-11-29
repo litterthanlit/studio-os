@@ -203,13 +203,15 @@ export function IconHandPalm({ size = 14, strokeWidth = 1.1, className }: Editor
   );
 }
 
-/** Direction prompt: a box holding a `>` caret and two stacked slats, short over long, after the Studio OS mark */
+/**
+ * Direction prompt ("D1"): a `>` caret, a typed slat level with its apex, and the Studio OS mark's full-width base
+ * slat below. The tall caret keeps the pair from reading as `>-` at 11-13px.
+ */
 export function IconPrompt({ size = 14, strokeWidth = 1.1, className }: EditorIconProps) {
   return (
     <svg {...createSvgProps(size, strokeWidth, className)}>
-      <rect x="2" y="3" width="10" height="8" rx="0.8" />
-      <path d="M4.5 5.5 6 7 4.5 8.5" />
-      <path d="M7.5 5.5h2M7.5 8.5h3" />
+      <path d="M2.5 2 6 5.5 2.5 9" />
+      <path d="M8 5.5h4M2 12h10" />
     </svg>
   );
 }

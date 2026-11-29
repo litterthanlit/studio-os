@@ -127,7 +127,7 @@ function createLoadingArtboards(currentItems: CanvasItem[]) {
 // <=920px collapse (left panel 40px, inspector display:none) are handled.
 
 const CHROME_GAP = 12;
-const TOP_CHROME_INSET = 48; // MiniRail: top-3 h-9
+const TOP_CHROME_INSET = 56; // MiniRail: top-3 (12px) + h-11 (44px)
 const BOTTOM_CHROME_INSET = 60; // EditorTransportBar: bottom-3 (12px) + h-12 (48px)
 
 type VisibleCanvasRect = { x: number; y: number; width: number; height: number };
@@ -1730,10 +1730,10 @@ export function UnifiedCanvasView({
         aria-label="Direction & Taste Prompt"
         aria-hidden={!promptDrawerOpen}
         className={cn(
-          "absolute bottom-[68px] left-1/2 z-30 flex max-h-[min(68vh,560px)] w-[520px] max-w-[calc(100%-24px)] -translate-x-1/2 flex-col overflow-hidden rounded-[6px] border border-[var(--border-subtle)] bg-[var(--topbar-bg)] transition-colors focus-within:border-[var(--accent)]",
+          "absolute bottom-[68px] left-1/2 z-30 flex max-h-[min(68vh,560px)] w-[520px] max-w-[calc(100%-24px)] -translate-x-1/2 flex-col overflow-hidden rounded-[10px] border border-[var(--dock-border)] bg-[var(--dock-bg)] transition-colors focus-within:border-[var(--accent)]",
           !promptDrawerOpen && "hidden"
         )}
-        style={{ boxShadow: "var(--island-shadow)" }}
+        style={{ boxShadow: "var(--dock-shadow)" }}
         onKeyDown={handlePromptDrawerKeyDown}
       >
         <div className="min-h-0 flex-1 overflow-y-auto">

@@ -404,32 +404,32 @@ body:has(.editor-shell)::after {
   --button-secondary-bg: transparent;
   --button-secondary-text: #ACB5FF;
   --button-secondary-border: rgba(75, 87, 219, 0.45);
-  --topbar-bg: #18181C;
-  --sidebar-bg: #18181C;
-  --inspector-bg: #18181C;
-  --card-bg: #18181C;
-  --surface: #18181C;
-  --surface-hover: #2B2B34;
-  --border-subtle: rgba(255, 255, 255, 0.08);
-  --sidebar-border: rgba(255, 255, 255, 0.08);
-  --inspector-border: rgba(255, 255, 255, 0.08);
-  --border-primary: rgba(255, 255, 255, 0.08);
+  --topbar-bg: #24242A;
+  --sidebar-bg: #1F1F25;
+  --inspector-bg: #1F1F25;
+  --card-bg: #1F1F25;
+  --surface: #1F1F25;
+  --surface-hover: #30303A;
+  --border-subtle: rgba(255, 255, 255, 0.095);
+  --sidebar-border: rgba(255, 255, 255, 0.095);
+  --inspector-border: rgba(255, 255, 255, 0.095);
+  --border-primary: rgba(255, 255, 255, 0.095);
   --border-secondary: rgba(255, 255, 255, 0.13);
   --border-hover: rgba(255, 255, 255, 0.16);
   --border-active: #4B57DB;
   --border-control: rgba(255, 255, 255, 0.12);
-  --inspector-surface: #1E1E24;
-  --inspector-surface-hover: #2B2B34;
-  --inspector-control-bg: #222229;
-  --inspector-control-border: rgba(255, 255, 255, 0.10);
+  --inspector-surface: #25252D;
+  --inspector-surface-hover: #30303A;
+  --inspector-control-bg: #292931;
+  --inspector-control-border: rgba(255, 255, 255, 0.11);
   --inspector-control-text: #F0F0F2;
   --inspector-shadow: none;
   --text-primary: #F0F0F2;
-  --text-secondary: #A0A0AC;
-  --text-tertiary: #858592;
-  --text-muted: #858592;
+  --text-secondary: #B4B4C0;
+  --text-tertiary: #9393A0;
+  --text-muted: #9393A0;
   --text-placeholder: #5E5E6A;
-  --section-label: #858592;
+  --section-label: #9393A0;
   --bg-primary: #121215;
   --bg-secondary: #18181C;
   --bg-tertiary: #1E1E24;
@@ -438,15 +438,15 @@ body:has(.editor-shell)::after {
   --canvas-workspace-dot: rgba(255, 255, 255, 0.055);
   --moodboard-bg: rgba(255, 255, 255, 0.02);
   --moodboard-border: rgba(255, 255, 255, 0.08);
-  --seg-active-bg: #2E2E37;
-  --island-shadow: 0 12px 32px rgba(0, 0, 0, 0.48), 0 1px 2px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.06);
-  --pill-shadow: 0 6px 20px rgba(0, 0, 0, 0.42), 0 1px 2px rgba(0, 0, 0, 0.30), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --seg-active-bg: #383844;
+  --island-shadow: 0 14px 36px rgba(0, 0, 0, 0.50), 0 2px 6px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  --pill-shadow: 0 14px 34px rgba(0, 0, 0, 0.52), 0 2px 6px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.09);
   --dock-bg: #24242A;
   --dock-border: rgba(255, 255, 255, 0.10);
   --dock-well-bg: rgba(255, 255, 255, 0.055);
   --dock-well-hover: rgba(255, 255, 255, 0.095);
   --dock-shadow: 0 14px 34px rgba(0, 0, 0, 0.52), 0 2px 6px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.09);
-  --float-shadow: 0 12px 32px rgba(0, 0, 0, 0.48), 0 1px 2px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --float-shadow: 0 14px 36px rgba(0, 0, 0, 0.50), 0 2px 6px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.08);
   --artboard-shadow: 0 0 0 1px rgba(255, 255, 255, 0.09), 0 24px 64px rgba(0, 0, 0, 0.58);
 }
 
@@ -470,9 +470,9 @@ body:has(.editor-shell)::after {
   --card-bg: #FFFFFF;
   --surface: #FAFAFA;
   --surface-hover: #EAEAE4;
-  --border-subtle: rgba(20, 20, 20, 0.08);
-  --sidebar-border: rgba(20, 20, 20, 0.08);
-  --inspector-border: rgba(20, 20, 20, 0.08);
+  --border-subtle: rgba(20, 20, 20, 0.09);
+  --sidebar-border: rgba(20, 20, 20, 0.09);
+  --inspector-border: rgba(20, 20, 20, 0.09);
   --border-primary: rgba(20, 20, 20, 0.08);
   --border-secondary: rgba(20, 20, 20, 0.14);
   --border-hover: rgba(20, 20, 20, 0.18);
@@ -499,14 +499,14 @@ body:has(.editor-shell)::after {
   --moodboard-bg: rgba(255, 255, 255, 0.55);
   --moodboard-border: rgba(20, 20, 20, 0.09);
   --seg-active-bg: #FFFFFF;
-  --island-shadow: 0 8px 28px rgba(0, 0, 0, 0.06), 0 1px 2px rgba(0, 0, 0, 0.04);
-  --pill-shadow: 0 4px 16px rgba(0, 0, 0, 0.06), 0 1px 2px rgba(0, 0, 0, 0.04);
+  --island-shadow: 0 10px 28px rgba(0, 0, 0, 0.08), 0 1px 3px rgba(0, 0, 0, 0.04), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --pill-shadow: 0 10px 28px rgba(0, 0, 0, 0.09), 0 2px 5px rgba(0, 0, 0, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.9);
   --dock-bg: #FFFFFF;
   --dock-border: rgba(20, 20, 20, 0.09);
   --dock-well-bg: #F3F3EF;
   --dock-well-hover: #EAEAE4;
   --dock-shadow: 0 10px 28px rgba(0, 0, 0, 0.09), 0 2px 5px rgba(0, 0, 0, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.9);
-  --float-shadow: 0 8px 28px rgba(0, 0, 0, 0.06), 0 1px 2px rgba(0, 0, 0, 0.04);
+  --float-shadow: 0 10px 28px rgba(0, 0, 0, 0.08), 0 1px 3px rgba(0, 0, 0, 0.04), inset 0 1px 0 rgba(255, 255, 255, 0.9);
   --artboard-shadow: 0 0 0 1px rgba(0, 0, 0, 0.06), 0 20px 50px rgba(0, 0, 0, 0.08);
 }
 
@@ -550,7 +550,7 @@ body:has(.editor-shell)::after {
     select
   ) {
   height: 28px;
-  border-radius: 4px;
+  border-radius: 6px;
   border-color: var(--inspector-control-border);
   background-color: var(--inspector-control-bg);
   color: var(--inspector-control-text);
@@ -558,7 +558,7 @@ body:has(.editor-shell)::after {
 }
 
 :where(.editor-shell .editor-inspector) :where(textarea) {
-  border-radius: 4px;
+  border-radius: 6px;
   border-color: var(--inspector-control-border);
   background-color: var(--inspector-control-bg);
   color: var(--inspector-control-text);

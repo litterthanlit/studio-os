@@ -166,8 +166,8 @@ function InspectorSelectionSummary({
   return (
     <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--inspector-border)] bg-[var(--inspector-bg)] px-3 py-2.5">
       <div className="flex min-w-0 flex-1 items-center gap-2">
-        <div className="flex size-6 shrink-0 items-center justify-center rounded-[4px] bg-[var(--accent-subtle)] text-[var(--accent-text,var(--accent))]">
-          <Icon size={12.5} strokeWidth={1.1} />
+        <div className="flex size-7 shrink-0 items-center justify-center rounded-[6px] bg-[var(--accent-subtle)] text-[var(--accent-text,var(--accent))]">
+          <Icon size={14} strokeWidth={1.15} />
         </div>
         <div className="min-w-0 flex-1">
           {isEditing && onRename ? (
@@ -1048,7 +1048,7 @@ export function InspectorPanelV3({
     <aside
       ref={containerRef}
       {...STUDIO_INSPECTOR_ROOT_PROPS}
-      className="editor-inspector absolute top-[62px] right-3 z-20 flex max-h-[calc(100%-74px)] flex-col overflow-hidden rounded-[6px] border border-[var(--inspector-border)] bg-[var(--inspector-bg)]"
+      className="editor-inspector absolute top-[68px] right-3 z-20 flex max-h-[calc(100%-80px)] flex-col overflow-hidden rounded-[10px] border border-[var(--dock-border)] bg-[var(--inspector-bg)]"
       style={{ width: panelWidth, boxShadow: "var(--island-shadow)" }}
     >
       {/* Left-edge resize handle */}

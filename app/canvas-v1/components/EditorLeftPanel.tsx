@@ -274,7 +274,7 @@ export function EditorLeftPanel({
 
   return (
     <aside
-      className="editor-left-panel absolute top-[62px] left-3 bottom-3 z-20 flex flex-col overflow-hidden rounded-[6px] border border-[var(--border-subtle)] bg-[var(--sidebar-bg)]"
+      className="editor-left-panel absolute top-[68px] left-3 bottom-3 z-20 flex flex-col overflow-hidden rounded-[10px] border border-[var(--dock-border)] bg-[var(--sidebar-bg)]"
       style={{ width: panelWidth, boxShadow: "var(--island-shadow)" }}
     >
       <input
@@ -286,10 +286,10 @@ export function EditorLeftPanel({
         onChange={(e) => void handleFilesSelected(e.target.files)}
       />
 
-      {/* Single crisp header row: pill tabs (Layers | Sources) + Add (when on Sources) */}
-      <div className="flex h-10 shrink-0 items-center justify-between gap-1 border-b border-[var(--border-subtle)] px-2">
+      {/* Single crisp header row: recessed segmented tabs (Layers | Sources) + Add (when on Sources) */}
+      <div className="flex h-11 shrink-0 items-center justify-between gap-1 border-b border-[var(--border-subtle)] px-2">
         <div
-          className="flex min-w-0 items-center gap-1"
+          className="flex min-w-0 items-center gap-[2px] rounded-[6px] bg-[var(--inspector-control-bg)] p-[2px]"
           role="tablist"
           aria-label="Left sidebar"
         >
@@ -310,8 +310,8 @@ export function EditorLeftPanel({
                 className={cn(
                   "flex h-7 cursor-pointer items-center gap-1 rounded-[4px] px-2.5 text-[12px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/40",
                   isActive
-                    ? "bg-[var(--inspector-control-bg)] text-[var(--text-primary)]"
-                    : "bg-transparent text-[var(--text-muted)] hover:text-[var(--text-secondary)]"
+                    ? "bg-[var(--seg-active-bg)] text-[var(--text-primary)] shadow-[0_1px_2px_rgba(0,0,0,0.16)]"
+                    : "bg-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                 )}
               >
                 <span>{tab.label}</span>

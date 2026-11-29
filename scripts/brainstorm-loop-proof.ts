@@ -1,0 +1,841 @@
+/**
+ * Proof gate: Phase 3A — Extended AgentDirection Brainstorm Model,
+ * `&direction=` Deep-Link, True 3-Way Message Merge, Reducer Actions,
+ * Atomic `present_visual_options`, and MCP Tool Dispatch.
+ *
+ * Run: npm run proof:brainstorm-loop
+ */
+import assert from "node:assert/strict";
+import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { buildAgentDesignBrief } from "../lib/agent/agent-design-brief";
+import {
+  applyCanvasAgentOperations,
+  buildCanvasSummary,
+  getCanvasDirections,
+} from "../lib/agent/canvas-agent-ops";
+import { buildCanvasUrl, parseCanvasDeepLink } from "../lib/agent/canvas-url";
+import { defaultDesignTokens } from "../lib/agent/default-design-tokens";
+import {
+  registerStudioOsMcpTools,
+  STUDIO_OS_MCP_INSTRUCTIONS,
+} from "../lib/agent/mcp-tool-registry";
+import {
+  findActiveBrainstormOptionForItem,
+  formatAgentDirectionBrief,
+  isOpenAgentDirection,
+  MAX_BRAINSTORM_OPTIONS,
+  MAX_DIRECTION_ARTIFACTS,
+  MAX_DIRECTION_LINKED_IDS,
+  MAX_DIRECTION_MESSAGES,
+  MAX_DIRECTION_QUESTION_CHARS,
+  MAX_DIRECTION_QUESTIONS,
+  MAX_DIRECTION_UNDERSTANDING_CHARS,
+  MAX_OPTION_SUMMARY_CHARS,
+  MAX_OPTION_TITLE_CHARS,
+  sanitizeAgentDirections,
+  sanitizeBrainstormOption,
+  sanitizeDirectionMessage,
+} from "../lib/canvas/agent-direction";
+import { hashCanvasPersistState } from "../lib/canvas/canvas-content-hash";
+import { applyCanvasDocumentWrite } from "../lib/canvas/canvas-document";
+import { mergeAgentDirections } from "../lib/canvas/canvas-merge";
+import { canvasReducer, createInitialReducerState } from "../lib/canvas/canvas-reducer";
+import type { DesignNode } from "../lib/canvas/design-node";
+import { resolveSketchWorldRect } from "../lib/canvas/sketch-path";
+import {
+  createEmptyCanvas,
+  type AgentDirection,
+  type CodeItem,
+  type DirectionMessage,
+  type SketchItem,
+} from "../lib/canvas/unified-canvas-state";
+
+function makeValidTree(idPrefix: string, headline: string): DesignNode {
+  return {
+    id: `${idPrefix}-root`,
+    type: "frame",
+    name: "Page",
+    style: {
+      display: "flex",
+      flexDirection: "column",
+      width: 1440,
+      background: "#FAFAF8",
+      padding: { top: 64, right: 64, bottom: 64, left: 64 },
+      gap: 24,
+    },
+    children: [
+      {
+        id: `${idPrefix}-hero`,
+        type: "frame",
+        name: "Hero",
+        style: { display: "flex", flexDirection: "column", gap: 12 },
+        children: [
+          {
+            id: `${idPrefix}-title`,
+            type: "text",
+            name: "Headline",
+            content: { text: headline },
+            style: { fontSize: 48, fontWeight: 600, foreground: "#1A1A1A" },
+          },
+        ],
+      },
+    ],
+  };
+}
+
+function testSanitizerCapsAndLegacyCompat() {
+  // 1. Legacy direction preserves exact backwards-compatible fields
+  const legacy = sanitizeAgentDirections([
+    {
+      id: "legacy-1",
+      prompt: "  Tighten footer spacing  ",
+      status: "pending",
+      createdAt: "2026-11-29T01:00:00.000Z",
+      updatedAt: "2026-11-29T01:00:00.000Z",
+    },
+  ]);
+  assert.equal(legacy?.length, 1);
+  assert.equal(legacy?.[0]?.kind, undefined);
+  assert.equal(legacy?.[0]?.messages, undefined);
+  assert.equal(legacy?.[0]?.sketchItemIds, undefined);
+  assert.equal(legacy?.[0]?.pickedOptionId, undefined);
+
+  // 2. Open status semantics include options_ready and picked
+  for (const status of ["pending", "in_progress", "options_ready", "picked"] as const) {
+    assert.equal(
+      isOpenAgentDirection({
+        id: "d",
+        prompt: "p",
+        status,
+        createdAt: "2026-11-29T00:00:00.000Z",
+        updatedAt: "2026-11-29T00:00:00.000Z",
+      }),
+      true,
+      `${status} should be open`,
+    );
+  }
+  for (const status of ["done", "dismissed"] as const) {
+    assert.equal(
+      isOpenAgentDirection({
+        id: "d",
+        prompt: "p",
+        status,
+        createdAt: "2026-11-29T00:00:00.000Z",
+        updatedAt: "2026-11-29T00:00:00.000Z",
+      }),
+      false,
+      `${status} should be closed`,
+    );
+  }
+
+  // 3. Option & message caps and deduplication
+  assert.equal(sanitizeBrainstormOption({ id: "", label: "A", title: "T", summary: "S" }), null);
+  const longOption = sanitizeBrainstormOption({
+    id: "opt-1",
+    label: "Option A",
+    title: "X".repeat(MAX_OPTION_TITLE_CHARS + 50),
+    summary: "Y".repeat(MAX_OPTION_SUMMARY_CHARS + 50),
+    tradeoffs: "Z".repeat(MAX_OPTION_SUMMARY_CHARS + 50),
+    targetOutput: "code-preview",
+    artifactItemId: "code-1",
+  });
+  assert.ok(longOption);
+  assert.equal(longOption.title.length, MAX_OPTION_TITLE_CHARS);
+  assert.equal(longOption.summary.length, MAX_OPTION_SUMMARY_CHARS);
+  assert.equal(longOption.tradeoffs?.length, MAX_OPTION_SUMMARY_CHARS);
+
+  const overstuffedMsg = sanitizeDirectionMessage({
+    id: "m-1",
+    role: "agent",
+    text: "Comparing directions",
+    understanding: "U".repeat(MAX_DIRECTION_UNDERSTANDING_CHARS + 200),
+    questions: [
+      "Q1",
+      "Q1", // duplicate dropped
+      "Q2".repeat(MAX_DIRECTION_QUESTION_CHARS),
+      "Q3",
+      "Q4-exceeds-cap",
+    ],
+    options: Array.from({ length: MAX_BRAINSTORM_OPTIONS + 3 }, (_, i) => ({
+      id: `opt-${i}`,
+      label: `Option ${i + 1}`,
+      title: `Title ${i + 1}`,
+      summary: `Summary ${i + 1}`,
+      artifactItemId: `item-${i}`,
+    })),
+    artifacts: Array.from({ length: MAX_DIRECTION_ARTIFACTS + 3 }, (_, i) => ({
+      itemId: `art-${i}`,
+      kind: "code",
+      label: `Artifact ${i}`,
+    })),
+    createdAt: "2026-11-29T05:00:00.000Z",
+  });
+  assert.ok(overstuffedMsg);
+  assert.equal(overstuffedMsg.understanding?.length, MAX_DIRECTION_UNDERSTANDING_CHARS);
+  assert.equal(overstuffedMsg.questions?.length, MAX_DIRECTION_QUESTIONS);
+  assert.equal(overstuffedMsg.questions?.[1]?.length, MAX_DIRECTION_QUESTION_CHARS);
+  assert.equal(overstuffedMsg.options?.length, MAX_BRAINSTORM_OPTIONS);
+  assert.equal(overstuffedMsg.artifacts?.length, MAX_DIRECTION_ARTIFACTS);
+
+  // 4. Max 40 most-recent messages & max 16 linked IDs
+  const manyMessages = Array.from({ length: MAX_DIRECTION_MESSAGES + 12 }, (_, i) => ({
+    id: `msg-${i}`,
+    role: i % 2 === 0 ? "user" : "agent",
+    text: `Turn ${i}`,
+    createdAt: new Date(Date.parse("2026-11-29T00:00:00.000Z") + i * 1000).toISOString(),
+  }));
+  const sanitized = sanitizeAgentDirections([
+    {
+      id: "bs-1",
+      kind: "brainstorm",
+      prompt: "Explore onboarding cards",
+      status: "options_ready",
+      sketchItemIds: Array.from({ length: MAX_DIRECTION_LINKED_IDS + 5 }, (_, i) => `sk-${i}`),
+      referenceItemIds: ["ref-1", "ref-1", "ref-2"],
+      pickedOptionId: null,
+      messages: manyMessages,
+      createdAt: "2026-11-29T00:00:00.000Z",
+      updatedAt: "2026-11-29T01:00:00.000Z",
+    },
+  ]);
+  assert.equal(sanitized?.length, 1);
+  const bs = sanitized![0]!;
+  assert.equal(bs.kind, "brainstorm");
+  assert.equal(bs.sketchItemIds?.length, MAX_DIRECTION_LINKED_IDS);
+  assert.deepEqual(bs.referenceItemIds, ["ref-1", "ref-2"]);
+  assert.equal(bs.messages?.length, MAX_DIRECTION_MESSAGES);
+  assert.equal(bs.messages?.[0]?.id, "msg-12", "keeps the 40 most recent messages");
+  assert.equal(bs.messages?.at(-1)?.id, `msg-${MAX_DIRECTION_MESSAGES + 11}`);
+
+  // 5. findActiveBrainstormOptionForItem finds latest round match and respects picked state
+  const dirWithRounds: AgentDirection = {
+    id: "bs-active",
+    kind: "brainstorm",
+    prompt: "Explore hero layout",
+    status: "picked",
+    pickedOptionId: "opt-r2-b",
+    sketchItemIds: ["sketch-1"],
+    referenceItemIds: ["ref-1"],
+    createdAt: "2026-11-29T01:00:00.000Z",
+    updatedAt: "2026-11-29T02:00:00.000Z",
+    messages: [
+      {
+        id: "r1",
+        role: "agent",
+        text: "Round 1",
+        options: [
+          { id: "opt-r1-a", label: "Option A", title: "Old A", summary: "Old", artifactItemId: "old-item" },
+        ],
+        createdAt: "2026-11-29T01:05:00.000Z",
+      },
+      {
+        id: "r2",
+        role: "agent",
+        text: "Round 2",
+        options: [
+          { id: "opt-r2-a", label: "Option A", title: "Editorial Split", summary: "Clean", artifactItemId: "item-a" },
+          { id: "opt-r2-b", label: "Option B", title: "Quiet Centered", summary: "Calm", artifactItemId: "item-b" },
+        ],
+        createdAt: "2026-11-29T01:30:00.000Z",
+      },
+    ],
+  };
+  assert.equal(findActiveBrainstormOptionForItem([dirWithRounds], "old-item"), null, "ignores superseded option rounds");
+  const foundB = findActiveBrainstormOptionForItem([dirWithRounds], "item-b");
+  assert.ok(foundB);
+  assert.equal(foundB.option.id, "opt-r2-b");
+  assert.equal(foundB.isPicked, true);
+  const foundA = findActiveBrainstormOptionForItem([dirWithRounds], "item-a");
+  assert.ok(foundA);
+  assert.equal(foundA.isPicked, false);
+
+  // 6. formatAgentDirectionBrief includes brainstorm metadata and MCP workflow hints
+  const brief = formatAgentDirectionBrief({ direction: dirWithRounds, projectId: "proj-1" });
+  assert.ok(brief.includes("Studio OS Brainstorm"));
+  assert.ok(brief.includes("sketch-1"));
+  assert.ok(brief.includes("ref-1"));
+  assert.ok(brief.includes("opt-r2-b"));
+  assert.ok(brief.includes("get_render(sketchId)"));
+  assert.ok(brief.includes("present_visual_options"));
+  assert.ok(brief.includes("update_direction"));
+
+  console.log("  ✓ sanitizer caps, legacy compat, findActiveBrainstormOptionForItem, and brainstorm brief");
+}
+
+function testThreeWayMessageMerge() {
+  const mBase: DirectionMessage = {
+    id: "m-1",
+    role: "agent",
+    text: "Initial options",
+    options: [
+      { id: "opt-a", label: "Option A", title: "Split Hero", summary: "Asymmetric", artifactItemId: "item-a" },
+      { id: "opt-b", label: "Option B", title: "Stacked Hero", summary: "Editorial", artifactItemId: "item-b" },
+    ],
+    createdAt: "2026-11-29T01:00:00.000Z",
+  };
+  const baseDir: AgentDirection = {
+    id: "bs-merge",
+    kind: "brainstorm",
+    prompt: "Brainstorm hero",
+    status: "options_ready",
+    sketchItemIds: ["sk-1"],
+    referenceItemIds: ["ref-1"],
+    pickedOptionId: null,
+    messages: [mBase],
+    createdAt: "2026-11-29T01:00:00.000Z",
+    updatedAt: "2026-11-29T01:00:00.000Z",
+  };
+
+  // Local: user picks Option A and adds a user message + attaches sketch sk-2
+  const mLocalPick: DirectionMessage = {
+    id: "m-local-pick",
+    role: "user",
+    text: "Picked Option A — Split Hero",
+    createdAt: "2026-11-29T01:02:00.000Z",
+  };
+  const localDir: AgentDirection = {
+    ...baseDir,
+    status: "picked",
+    pickedOptionId: "opt-a",
+    sketchItemIds: ["sk-1", "sk-2"],
+    messages: [mBase, mLocalPick],
+    updatedAt: "2026-11-29T01:02:00.000Z",
+  };
+
+  // Remote: agent posts a clarifying follow-up later (newer updatedAt) without touching pickedOptionId
+  const mRemoteFollowup: DirectionMessage = {
+    id: "m-remote-note",
+    role: "agent",
+    text: "Option A uses the 64px editorial grid from ref-1",
+    createdAt: "2026-11-29T01:03:00.000Z",
+  };
+  const remoteDir: AgentDirection = {
+    ...baseDir,
+    status: "options_ready",
+    pickedOptionId: null,
+    referenceItemIds: ["ref-1", "ref-2"],
+    messages: [mBase, mRemoteFollowup],
+    updatedAt: "2026-11-29T01:03:00.000Z",
+  };
+
+  const merged = mergeAgentDirections({
+    base: [baseDir],
+    local: [localDir],
+    remote: [remoteDir],
+  });
+  assert.equal(merged.directions?.length, 1);
+  const out = merged.directions![0]!;
+  assert.deepEqual(
+    out.messages?.map((m) => m.id),
+    ["m-1", "m-local-pick", "m-remote-note"],
+    "both local user reply and remote agent reply survive in chronological order",
+  );
+  assert.equal(out.pickedOptionId, "opt-a", "local pick survives when remote did not touch pickedOptionId");
+  assert.equal(out.status, "picked", "local status transition survives when remote status stayed at base");
+  assert.deepEqual(new Set(out.sketchItemIds), new Set(["sk-1", "sk-2"]));
+  assert.deepEqual(new Set(out.referenceItemIds), new Set(["ref-1", "ref-2"]));
+  assert.ok(merged.localKept >= 1);
+
+  console.log("  ✓ true 3-way message merge preserves concurrent replies, linked IDs, and local pick");
+}
+
+function testDirectionDeepLink() {
+  const dirOnly = buildCanvasUrl("https://studio-os.io/", {
+    projectId: "acme-studio",
+    directionId: "dir-brainstorm-42",
+  });
+  assert.equal(
+    dirOnly,
+    "https://studio-os.io/canvas?project=acme-studio&direction=dir-brainstorm-42",
+  );
+  assert.deepEqual(parseCanvasDeepLink(dirOnly), {
+    itemId: null,
+    nodeId: null,
+    directionId: "dir-brainstorm-42",
+  });
+
+  const combined = buildCanvasUrl("https://studio-os.io", {
+    projectId: "acme-studio",
+    itemId: "artboard-1",
+    nodeId: "hero-title",
+    directionId: "dir-brainstorm-42",
+  });
+  assert.equal(
+    combined,
+    "https://studio-os.io/canvas?project=acme-studio&item=artboard-1&node=hero-title&direction=dir-brainstorm-42",
+  );
+  assert.deepEqual(parseCanvasDeepLink(combined), {
+    itemId: "artboard-1",
+    nodeId: "hero-title",
+    directionId: "dir-brainstorm-42",
+  });
+
+  // Invalid or overlong direction ids are dropped safely
+  assert.equal(
+    buildCanvasUrl("https://studio-os.io", {
+      projectId: "acme",
+      directionId: "bad <script>",
+    }),
+    "https://studio-os.io/canvas?project=acme",
+  );
+  assert.deepEqual(parseCanvasDeepLink("?project=acme&direction=bad%20id"), {
+    itemId: null,
+    nodeId: null,
+    directionId: null,
+  });
+  assert.deepEqual(parseCanvasDeepLink(`?direction=${"d".repeat(121)}`), {
+    itemId: null,
+    nodeId: null,
+    directionId: null,
+  });
+
+  console.log("  ✓ &direction= deep-link round-trip (with/without item, rejects invalid ids)");
+}
+
+function testReducerActionsAndSketchDetach() {
+  const codeA: CodeItem = {
+    id: "code-opt-a",
+    kind: "code",
+    name: "Option A · Split",
+    language: "html",
+    content: "<div>Option A</div>",
+    viewMode: "preview",
+    x: 120,
+    y: 120,
+    width: 640,
+    height: 460,
+    zIndex: 1,
+    locked: false,
+  };
+  const codeB: CodeItem = {
+    id: "code-opt-b",
+    kind: "code",
+    name: "Option B · Editorial",
+    language: "html",
+    content: "<div>Option B</div>",
+    viewMode: "preview",
+    x: 832,
+    y: 120,
+    width: 640,
+    height: 460,
+    zIndex: 2,
+    locked: false,
+  };
+  // Redline sketch attached to Option B (relative coords 30, 40 -> world 862, 160)
+  const redlineOnB: SketchItem = {
+    id: "sketch-on-b",
+    kind: "sketch",
+    name: "Sketch 1",
+    targetItemId: codeB.id,
+    x: 30,
+    y: 40,
+    width: 120,
+    height: 80,
+    zIndex: 3,
+    locked: false,
+    visible: true,
+    strokes: [
+      {
+        id: "st-1",
+        color: "#DC2626",
+        strokeWidth: 3,
+        style: "pen",
+        points: [0, 0, 200, 120],
+      },
+    ],
+  };
+
+  const initialWorldRect = resolveSketchWorldRect(redlineOnB, [codeA, codeB, redlineOnB]);
+  assert.equal(initialWorldRect.x, 862);
+  assert.equal(initialWorldRect.y, 160);
+
+  let state = createInitialReducerState({
+    ...createEmptyCanvas(),
+    items: [codeA, codeB, redlineOnB],
+    selection: {
+      selectedItemIds: [codeB.id],
+      activeItemId: codeB.id,
+      selectedNodeId: null,
+      selectedNodeIds: [],
+    },
+    agentDirections: [
+      {
+        id: "dir-bs-1",
+        kind: "brainstorm",
+        prompt: "Compare hero cards",
+        status: "options_ready",
+        pickedOptionId: null,
+        createdAt: "2026-11-29T01:00:00.000Z",
+        updatedAt: "2026-11-29T01:00:00.000Z",
+        messages: [
+          {
+            id: "m-opts",
+            role: "agent",
+            text: "Two options ready",
+            options: [
+              { id: "opt-a", label: "Option A", title: "Split", summary: "Left/right", artifactItemId: codeA.id },
+              { id: "opt-b", label: "Option B", title: "Editorial", summary: "Centered", artifactItemId: codeB.id },
+            ],
+            createdAt: "2026-11-29T01:00:00.000Z",
+          },
+        ],
+      },
+    ],
+  });
+
+  // 1. APPEND_DIRECTION_MESSAGE + idempotency
+  const userMsg: DirectionMessage = {
+    id: "m-user-1",
+    role: "user",
+    text: "Make Option A slightly tighter",
+    createdAt: "2026-11-29T01:05:00.000Z",
+  };
+  state = canvasReducer(state, {
+    type: "APPEND_DIRECTION_MESSAGE",
+    directionId: "dir-bs-1",
+    message: userMsg,
+    sketchItemIds: [redlineOnB.id],
+  });
+  assert.equal(state.agentDirections?.[0]?.messages?.length, 2);
+  assert.deepEqual(state.agentDirections?.[0]?.sketchItemIds, [redlineOnB.id]);
+
+  const afterDup = canvasReducer(state, {
+    type: "APPEND_DIRECTION_MESSAGE",
+    directionId: "dir-bs-1",
+    message: userMsg,
+  });
+  assert.equal(afterDup, state, "APPEND_DIRECTION_MESSAGE is idempotent on duplicate message.id");
+
+  // 2. PICK_BRAINSTORM_OPTION rejects unknown optionId and commits valid pick
+  const badPick = canvasReducer(state, {
+    type: "PICK_BRAINSTORM_OPTION",
+    directionId: "dir-bs-1",
+    optionId: "does-not-exist",
+  });
+  assert.equal(badPick, state);
+
+  state = canvasReducer(state, {
+    type: "PICK_BRAINSTORM_OPTION",
+    directionId: "dir-bs-1",
+    optionId: "opt-a",
+    messageId: "m-pick-a",
+    note: "Ship this direction",
+  });
+  const pickedDir = state.agentDirections![0]!;
+  assert.equal(pickedDir.status, "picked");
+  assert.equal(pickedDir.pickedOptionId, "opt-a");
+  assert.equal(pickedDir.messages?.at(-1)?.role, "user");
+  assert.ok(pickedDir.messages?.at(-1)?.text.includes("Picked Option A — Split"));
+  assert.ok(pickedDir.messages?.at(-1)?.text.includes("Ship this direction"));
+
+  // 3. CLEANUP_UNPICKED_OPTIONS removes Option B, keeps Option A, detaches redline sketch cleanly, cleans selection
+  state = canvasReducer(state, {
+    type: "CLEANUP_UNPICKED_OPTIONS",
+    directionId: "dir-bs-1",
+  });
+  const itemIds = state.items.map((item) => item.id);
+  assert.ok(itemIds.includes(codeA.id), "picked option artifact is kept");
+  assert.ok(!itemIds.includes(codeB.id), "unpicked option artifact is removed");
+  assert.ok(itemIds.includes(redlineOnB.id), "sketch over removed option survives");
+  const detached = state.items.find((item): item is SketchItem => item.id === redlineOnB.id)!;
+  assert.equal(detached.targetItemId, null, "sketch over removed option detaches to free-floating");
+  assert.equal(detached.x, 862, "detached sketch preserves world X");
+  assert.equal(detached.y, 160, "detached sketch preserves world Y");
+  assert.deepEqual(state.selection.selectedItemIds, []);
+  assert.equal(state.selection.activeItemId, null);
+
+  console.log("  ✓ reducer APPEND_DIRECTION_MESSAGE, PICK_BRAINSTORM_OPTION, CLEANUP_UNPICKED_OPTIONS + sketch detach");
+}
+
+function testPresentVisualOptionsAndUpdateReply() {
+  // Seed canvas with an existing freehand sketch so we also test anchor placement beside sketch
+  const sketch: SketchItem = {
+    id: "sketch-wireframe",
+    kind: "sketch",
+    name: "Sketch 1",
+    x: 100,
+    y: 200,
+    width: 400,
+    height: 300,
+    zIndex: 1,
+    locked: false,
+    visible: true,
+    strokes: [
+      { id: "s1", color: "#1A1A1A", strokeWidth: 2, style: "pen", points: [0, 0, 800, 600] },
+    ],
+  };
+  const baseCanvas = { ...createEmptyCanvas(), items: [sketch] };
+
+  // 1. Atomic failure: 1 invalid option rejects entire batch with ZERO partial items created
+  const invalidBatch = applyCanvasAgentOperations(baseCanvas, [
+    {
+      type: "present_visual_options",
+      prompt: "Explore dashboard cards",
+      options: [
+        {
+          title: "Valid Preview",
+          summary: "Clean live preview",
+          code: { language: "html", content: "<div>Card A</div>" },
+        },
+        {
+          title: "Broken Tree",
+          summary: "Invalid tree payload",
+          tree: { notAValidTree: true },
+        },
+      ],
+    },
+  ]);
+  assert.equal(invalidBatch.applied.length, 0);
+  assert.ok(invalidBatch.errors[0]?.includes("invalid tree"));
+  assert.equal(invalidBatch.state.items.length, 1, "invalid batch leaves zero partial items on canvas");
+  assert.equal(invalidBatch.state.agentDirections, undefined, "invalid batch creates no direction");
+
+  // 2. Valid mixed batch: 2 live CodeItem previews + 1 DesignNode ArtboardItem
+  const validWrite = applyCanvasDocumentWrite(baseCanvas, [
+    {
+      type: "present_visual_options",
+      prompt: "Explore pricing card layouts from sketch",
+      understanding: "Designer sketched a 3-tier layout with one highlighted middle tier.",
+      summary: "Three directions balancing editorial calm vs conversion clarity.",
+      questions: ["Should annual billing toggle be default?", "Keep single accent CTA?"],
+      actorLabel: "Claude Code",
+      sketchItemIds: [sketch.id],
+      options: [
+        {
+          id: "opt-a",
+          label: "Option A",
+          title: "Interactive Split",
+          summary: "Live toggle between monthly and annual pricing",
+          tradeoffs: "Best interactive feel, slightly higher density",
+          code: {
+            language: "html",
+            content: "<section><h1>Pricing A</h1></section>",
+            width: 640,
+            height: 460,
+          },
+        },
+        {
+          id: "opt-b",
+          label: "Option B",
+          title: "Minimal Cards",
+          summary: "Quiet 3-column grid with hairline rules",
+          code: {
+            language: "tsx",
+            content: "export default function PricingB() { return <div />; }",
+          },
+        },
+        {
+          id: "opt-c",
+          label: "Option C",
+          title: "Editable Artboard",
+          summary: "Native DesignNode desktop artboard ready for direct editing",
+          breakpoint: "desktop",
+          tree: makeValidTree("optc", "Transparent Pricing"),
+        },
+      ],
+    },
+  ]);
+
+  assert.equal(validWrite.errors.length, 0, validWrite.errors.join("; "));
+  assert.ok(validWrite.presentVisualOptionsResult);
+  const res = validWrite.presentVisualOptionsResult;
+  assert.equal(res.status, "options_ready");
+  assert.equal(res.optionItems.length, 3);
+  assert.equal(res.optionItems[0]?.kind, "code");
+  assert.equal(res.optionItems[1]?.kind, "code");
+  assert.equal(res.optionItems[2]?.kind, "artboard");
+
+  // Verify zero horizontal overlap and exact 72px OPTION_GAP, placed to the right of sketch (100+400+120=620)
+  assert.equal(res.optionItems[0]!.x, 620);
+  assert.equal(res.optionItems[0]!.y, 200);
+  assert.equal(res.optionItems[1]!.x, 620 + 640 + 72);
+  assert.equal(res.optionItems[2]!.x, 620 + 640 + 72 + 640 + 72);
+  assert.equal(res.optionItems[2]!.width, 1440);
+
+  // Verify CodeItems have viewMode: "preview"
+  const itemA = validWrite.state.items.find((i) => i.id === res.optionItems[0]!.itemId) as CodeItem;
+  assert.equal(itemA.kind, "code");
+  assert.equal(itemA.viewMode, "preview");
+
+  // Verify direction created and linked properly
+  const dir = validWrite.state.agentDirections?.find((d) => d.id === res.directionId);
+  assert.ok(dir);
+  assert.equal(dir.kind, "brainstorm");
+  assert.equal(dir.status, "options_ready");
+  assert.equal(dir.pickedOptionId, null);
+  assert.deepEqual(dir.sketchItemIds, [sketch.id]);
+  assert.equal(dir.messages?.length, 1);
+  assert.equal(dir.messages?.[0]?.options?.length, 3);
+  assert.equal(dir.messages?.[0]?.options?.[2]?.artifactItemId, res.optionItems[2]!.itemId);
+
+  // Verify summary & brief carry brainstorm metadata
+  const summary = buildCanvasSummary(validWrite.state);
+  assert.equal(summary.pendingDirectionCount, 1);
+  assert.equal(summary.pendingDirections[0]?.kind, "brainstorm");
+  assert.equal(summary.pendingDirections[0]?.messageCount, 1);
+  assert.ok(summary.pendingDirections[0]?.latestMessage?.text.includes("Three directions"));
+  const brief = buildAgentDesignBrief({
+    designTokens: defaultDesignTokens(),
+    pendingDirections: summary.pendingDirections,
+  });
+  assert.equal(brief.pendingDirections[0]?.kind, "brainstorm");
+
+  const brainstormOnly = getCanvasDirections(validWrite.state, { kind: "brainstorm" });
+  assert.equal(brainstormOnly.directions.length, 1);
+  assert.equal(brainstormOnly.counts.optionsReady, 1);
+  assert.equal(getCanvasDirections(validWrite.state, { kind: "direction" }).directions.length, 0);
+
+  // 3. Updating an existing direction with a second round via directionId
+  const round2 = applyCanvasAgentOperations(validWrite.state, [
+    {
+      type: "present_visual_options",
+      directionId: res.directionId,
+      summary: "Refined single mobile option",
+      options: [
+        {
+          title: "Mobile Compact",
+          summary: "390px mobile artboard",
+          breakpoint: "mobile",
+          tree: makeValidTree("mob", "Mobile Pricing"),
+        },
+      ],
+    },
+  ]);
+  assert.equal(round2.errors.length, 0, round2.errors.join("; "));
+  assert.equal(round2.presentVisualOptionsResult?.directionId, res.directionId);
+  assert.equal(round2.presentVisualOptionsResult?.optionItems[0]?.width, 390);
+  const updatedDir = round2.state.agentDirections?.find((d) => d.id === res.directionId);
+  assert.ok(updatedDir);
+  assert.equal(updatedDir.messages?.length, 2);
+
+  // 4. update_direction reply appending + idempotency on repeated reply.id
+  const replyOp = {
+    type: "update_direction" as const,
+    directionId: res.directionId,
+    status: "in_progress" as const,
+    actorLabel: "Claude Code",
+    reply: {
+      id: "reply-fixed-1",
+      text: "Refining spacing tokens on Option A",
+      understanding: "Keeping 64px top padding",
+      questions: ["Keep hairline border?"],
+      artifacts: [{ itemId: itemA.id, kind: "code" as const, label: "Option A · Interactive Split" }],
+    },
+  };
+  const withReply = applyCanvasAgentOperations(round2.state, [replyOp]);
+  assert.equal(withReply.errors.length, 0, withReply.errors.join("; "));
+  const dirAfterReply = withReply.state.agentDirections?.find((d) => d.id === res.directionId);
+  assert.ok(dirAfterReply);
+  assert.equal(dirAfterReply.messages?.length, 3);
+  assert.equal(dirAfterReply.messages?.[2]?.id, "reply-fixed-1");
+  assert.equal(dirAfterReply.messages?.[2]?.questions?.[0], "Keep hairline border?");
+
+  const fixedTimestampState = {
+    ...withReply.state,
+    agentDirections: withReply.state.agentDirections?.map((d) => ({
+      ...d,
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    })),
+  };
+  const repeatedReply = applyCanvasAgentOperations(fixedTimestampState, [replyOp]);
+  assert.equal(repeatedReply.errors.length, 0);
+  assert.equal(repeatedReply.applied.length, 1);
+  assert.equal(
+    repeatedReply.state.agentDirections?.find((d) => d.id === res.directionId)?.messages?.length,
+    3,
+    "repeated reply.id does not duplicate message",
+  );
+  assert.equal(
+    hashCanvasPersistState(repeatedReply.state),
+    hashCanvasPersistState(fixedTimestampState),
+    "exact reply retry preserves canvas persist hash",
+  );
+
+  console.log("  ✓ present_visual_options atomic op, zero-overlap placement, and update_direction reply idempotency");
+}
+
+async function testMcpRegistryAndDispatch() {
+  type Handler = (args: Record<string, unknown>, extra: Record<string, unknown>) => Promise<unknown>;
+  const handlers = new Map<string, Handler>();
+  const fakeServer = {
+    registerTool: (name: string, _config: unknown, handler: Handler) => {
+      handlers.set(name, handler);
+    },
+  } as unknown as McpServer;
+
+  const calls: Array<{ path: string; body: Record<string, unknown> }> = [];
+  registerStudioOsMcpTools(fakeServer, () => ({
+    apiBase: "https://studio-os.io",
+    headers: { Authorization: "Bearer test" },
+    defaultProjectId: "proj-brainstorm",
+    dispatch: async (path, init) => {
+      const body = JSON.parse(init.body ?? "{}") as Record<string, unknown>;
+      calls.push({ path, body });
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          revision: 5,
+          directionId: "dir-99",
+          status: "options_ready",
+          optionItems: [],
+          canvasUrl: "https://studio-os.io/canvas?project=proj-brainstorm&direction=dir-99",
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    },
+  }));
+
+  assert.equal(handlers.size, 34, "MCP registry registers all 34 tools");
+  assert.ok(handlers.has("present_visual_options"), "MCP registry exposes present_visual_options");
+  assert.ok(STUDIO_OS_MCP_INSTRUCTIONS.includes("present_visual_options"));
+  assert.ok(STUDIO_OS_MCP_INSTRUCTIONS.includes("canvasUrl"));
+
+  // Dispatch present_visual_options
+  const pvoRes = (await handlers.get("present_visual_options")!(
+    {
+      prompt: "Explore hero options",
+      options: [
+        { title: "Option 1", summary: "Calm layout", code: { language: "html", content: "<div>1</div>" } },
+      ],
+    },
+    {},
+  )) as { isError?: boolean; content: Array<{ text: string }> };
+  assert.notEqual(pvoRes.isError, true);
+  assert.equal(calls[0]?.path, "/api/agent/canvas");
+  assert.equal(calls[0]?.body.action, "present_visual_options");
+  assert.equal(calls[0]?.body.projectId, "proj-brainstorm");
+
+  // Dispatch update_direction with reply + options_ready
+  const updRes = (await handlers.get("update_direction")!(
+    {
+      directionId: "dir-99",
+      status: "options_ready",
+      reply: { text: "Updated option A", questions: ["Prefer serif or sans?"] },
+    },
+    {},
+  )) as { isError?: boolean };
+  assert.notEqual(updRes.isError, true);
+  assert.equal(calls[1]?.path, "/api/agent/canvas");
+  assert.equal(calls[1]?.body.action, "write");
+  const ops = calls[1]?.body.operations as Array<Record<string, unknown>>;
+  assert.equal(ops[0]?.type, "update_direction");
+  assert.equal(ops[0]?.status, "options_ready");
+  assert.deepEqual(ops[0]?.reply, { text: "Updated option A", questions: ["Prefer serif or sans?"] });
+
+  console.log("  ✓ MCP registry exposes 34 tools and dispatches present_visual_options + update_direction");
+}
+
+async function main() {
+  testSanitizerCapsAndLegacyCompat();
+  testThreeWayMessageMerge();
+  testDirectionDeepLink();
+  testReducerActionsAndSketchDetach();
+  testPresentVisualOptionsAndUpdateReply();
+  await testMcpRegistryAndDispatch();
+  console.log("proof:brainstorm-loop passed (6/6)");
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

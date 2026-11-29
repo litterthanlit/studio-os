@@ -49,10 +49,21 @@ export type AgentDesignBriefDirection = {
   prompt: string;
   status: string;
   createdAt: string;
+  kind?: "direction" | "brainstorm";
   targetItemId?: string | null;
   targetNodeId?: string | null;
   targetName?: string | null;
   commentIds?: string[];
+  sketchItemIds?: string[];
+  referenceItemIds?: string[];
+  pickedOptionId?: string | null;
+  messageCount?: number;
+  latestMessage?: {
+    id: string;
+    role: string;
+    text: string;
+    createdAt: string;
+  } | null;
   agentNote?: string | null;
 };
 

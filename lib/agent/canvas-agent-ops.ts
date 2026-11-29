@@ -12,9 +12,18 @@ import {
 import { getNodeTree, withUpdatedTree } from "@/lib/canvas/canvas-item-conversion";
 import {
   isOpenAgentDirection,
+  isValidAgentDirectionKind,
   isValidAgentDirectionStatus,
   MAX_AGENT_DIRECTION_LABEL_CHARS,
   MAX_AGENT_DIRECTION_NOTE_CHARS,
+  MAX_AGENT_DIRECTION_PROMPT_CHARS,
+  MAX_BRAINSTORM_OPTIONS,
+  MAX_DIRECTION_LINKED_IDS,
+  MAX_DIRECTION_MESSAGES,
+  MAX_OPTION_SUMMARY_CHARS,
+  MAX_OPTION_TITLE_CHARS,
+  sanitizeAgentDirections,
+  sanitizeDirectionMessage,
 } from "@/lib/canvas/agent-direction";
 import {
   clampCodeContent,
@@ -23,12 +32,16 @@ import {
   isCodeItem,
   normalizeCodeLanguage,
   sanitizePreviewUrl,
+  type AgentDirection,
+  type AgentDirectionKind,
   type AgentDirectionStatus,
   type ArtboardItem,
+  type BrainstormOption,
   type Breakpoint,
   type CanvasItem,
   type CodeItem,
   type CodeViewMode,
+  type DirectionArtifactRef,
   type FrameItem,
   type NoteItem,
   type ReferenceItem,
@@ -61,6 +74,40 @@ export type AgentStylePatch = {
     ? AgentPaddingPatch
     : DesignNodeStyle[K] | null;
 } & Record<string, unknown>;
+
+export type PresentVisualOptionInput = {
+  id?: string;
+  label?: string;
+  title: string;
+  summary: string;
+  tradeoffs?: string;
+  targetOutput?: "designnode" | "code-preview" | "both";
+  tree?: unknown;
+  breakpoint?: Breakpoint;
+  code?: {
+    language?: string;
+    content: string;
+    width?: number;
+    height?: number;
+    previewUrl?: string;
+  };
+};
+
+export type PresentVisualOptionsResult = {
+  directionId: string;
+  status: "options_ready";
+  optionItems: Array<{
+    optionId: string;
+    label: string;
+    title: string;
+    itemId: string;
+    kind: "artboard" | "code";
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  }>;
+};
 
 export type CanvasAgentOperation =
   | {
@@ -166,6 +213,26 @@ export type CanvasAgentOperation =
       agentNote?: string | null;
       actorLabel?: string | null;
       resolveComments?: boolean;
+      reply?: {
+        id?: string;
+        text: string;
+        understanding?: string | null;
+        questions?: string[];
+        artifacts?: DirectionArtifactRef[];
+      };
+    }
+  | {
+      type: "present_visual_options";
+      directionId?: string;
+      prompt?: string;
+      title?: string;
+      understanding?: string;
+      summary?: string;
+      questions?: string[];
+      actorLabel?: string;
+      sketchItemIds?: string[];
+      referenceItemIds?: string[];
+      options: PresentVisualOptionInput[];
     };
 
 function uid(prefix: string): string {
@@ -544,7 +611,7 @@ export function extractWriteFocusTarget(
   operations: CanvasAgentOperation[],
   applied: string[],
   insertedNodeIds?: string[],
-): { itemId?: string | null; nodeId?: string | null } {
+): { itemId?: string | null; nodeId?: string | null; directionId?: string | null } {
   if (operations.length !== 1 || applied.length !== 1) return {};
   const op = operations[0];
   if (op.type === "patch_node" || op.type === "move_node") {
@@ -562,7 +629,16 @@ export function extractWriteFocusTarget(
   if (op.type === "move_item" || op.type === "rename_item" || op.type === "patch_code") {
     return { itemId: op.itemId };
   }
+  if (op.type === "update_direction") {
+    return { directionId: op.directionId };
+  }
   const appliedEntry = applied[0] ?? "";
+  if (op.type === "present_visual_options" && appliedEntry.startsWith("present_visual_options:")) {
+    const rest = appliedEntry.slice("present_visual_options:".length);
+    const lastColon = rest.lastIndexOf(":");
+    const directionId = lastColon > 0 ? rest.slice(0, lastColon) : rest;
+    return directionId ? { directionId } : {};
+  }
   if (op.type === "insert_node" && appliedEntry.startsWith("insert_node:")) {
     const prefix = `insert_node:${op.itemId}:`;
     const fallbackId = appliedEntry.startsWith(prefix)
@@ -651,19 +727,43 @@ export function buildCanvasSummary(state: UnifiedCanvasState) {
 
   const pendingDirections = (state.agentDirections ?? [])
     .filter(isOpenAgentDirection)
-    .map((direction) => ({
-      id: direction.id,
-      prompt: direction.prompt,
-      status: direction.status,
-      createdAt: direction.createdAt,
-      ...(direction.targetItemId ? { targetItemId: direction.targetItemId } : {}),
-      ...(direction.targetNodeId ? { targetNodeId: direction.targetNodeId } : {}),
-      ...(direction.targetName ? { targetName: direction.targetName } : {}),
-      ...(direction.commentIds && direction.commentIds.length > 0
-        ? { commentIds: direction.commentIds }
-        : {}),
-      ...(direction.agentNote ? { agentNote: direction.agentNote } : {}),
-    }));
+    .map((direction) => {
+      const lastMsg = direction.messages?.[direction.messages.length - 1];
+      return {
+        id: direction.id,
+        prompt: direction.prompt,
+        status: direction.status,
+        createdAt: direction.createdAt,
+        ...(direction.kind ? { kind: direction.kind } : {}),
+        ...(direction.targetItemId ? { targetItemId: direction.targetItemId } : {}),
+        ...(direction.targetNodeId ? { targetNodeId: direction.targetNodeId } : {}),
+        ...(direction.targetName ? { targetName: direction.targetName } : {}),
+        ...(direction.commentIds && direction.commentIds.length > 0
+          ? { commentIds: direction.commentIds }
+          : {}),
+        ...(direction.sketchItemIds && direction.sketchItemIds.length > 0
+          ? { sketchItemIds: direction.sketchItemIds }
+          : {}),
+        ...(direction.referenceItemIds && direction.referenceItemIds.length > 0
+          ? { referenceItemIds: direction.referenceItemIds }
+          : {}),
+        ...(direction.pickedOptionId ? { pickedOptionId: direction.pickedOptionId } : {}),
+        ...(direction.messages && direction.messages.length > 0
+          ? {
+              messageCount: direction.messages.length,
+              latestMessage: lastMsg
+                ? {
+                    id: lastMsg.id,
+                    role: lastMsg.role,
+                    text: (lastMsg.text || lastMsg.understanding || "").slice(0, 240),
+                    createdAt: lastMsg.createdAt,
+                  }
+                : null,
+            }
+          : {}),
+        ...(direction.agentNote ? { agentNote: direction.agentNote } : {}),
+      };
+    });
 
   const sketches = state.items
     .filter((item): item is SketchItem => item.kind === "sketch")
@@ -713,10 +813,12 @@ export function buildCanvasSummary(state: UnifiedCanvasState) {
 
 export function getCanvasDirections(
   state: UnifiedCanvasState,
-  options?: { status?: AgentDirectionStatus | "open" | "all" },
+  options?: { status?: AgentDirectionStatus | "open" | "all"; kind?: AgentDirectionKind },
 ) {
   const allDirections = state.agentDirections ?? [];
   const filterStatus = options?.status ?? "open";
+  const filterKind =
+    options?.kind && isValidAgentDirectionKind(options.kind) ? options.kind : undefined;
   const commentById = new Map(
     state.items
       .filter((item): item is NoteItem => item.kind === "note" && item.variant === "comment")
@@ -726,6 +828,8 @@ export function getCanvasDirections(
   const counts = {
     pending: 0,
     inProgress: 0,
+    optionsReady: 0,
+    picked: 0,
     done: 0,
     dismissed: 0,
     open: 0,
@@ -739,6 +843,12 @@ export function getCanvasDirections(
     } else if (d.status === "in_progress") {
       counts.inProgress += 1;
       counts.open += 1;
+    } else if (d.status === "options_ready") {
+      counts.optionsReady += 1;
+      counts.open += 1;
+    } else if (d.status === "picked") {
+      counts.picked += 1;
+      counts.open += 1;
     } else if (d.status === "done") {
       counts.done += 1;
     } else if (d.status === "dismissed") {
@@ -747,6 +857,10 @@ export function getCanvasDirections(
   }
 
   const filtered = allDirections.filter((d) => {
+    if (filterKind) {
+      const effectiveKind: AgentDirectionKind = d.kind ?? "direction";
+      if (effectiveKind !== filterKind) return false;
+    }
     if (filterStatus === "all") return true;
     if (filterStatus === "open") return isOpenAgentDirection(d);
     return d.status === filterStatus;
@@ -776,6 +890,7 @@ export function getCanvasDirections(
 
   return {
     filter: filterStatus,
+    ...(filterKind ? { kind: filterKind } : {}),
     counts,
     directions,
   };
@@ -817,12 +932,14 @@ export function applyCanvasAgentOperations(
   warnings: string[];
   insertedNodeId?: string;
   insertedNodeIds: string[];
+  presentVisualOptionsResult?: PresentVisualOptionsResult;
 } {
   const state = inputState ? structuredClone(inputState) : createEmptyCanvas();
   const applied: string[] = [];
   const errors: string[] = [];
   const warnings: string[] = [];
   const insertedNodeIds: string[] = [];
+  let presentVisualOptionsResult: PresentVisualOptionsResult | undefined;
 
   for (const operation of operations) {
     if (operation.type === "add_artboard") {
@@ -1517,11 +1634,11 @@ export function applyCanvasAgentOperations(
       }
       if (!isValidAgentDirectionStatus(operation.status)) {
         errors.push(
-          'update_direction: status must be "pending", "in_progress", "done", or "dismissed"',
+          'update_direction: status must be "pending", "in_progress", "options_ready", "picked", "done", or "dismissed"',
         );
         continue;
       }
-      const { agentNote, actorLabel, resolveComments } = operation;
+      const { agentNote, actorLabel, resolveComments, reply } = operation;
       if (
         agentNote != null &&
         (typeof agentNote !== "string" || agentNote.trim().length > MAX_AGENT_DIRECTION_NOTE_CHARS)
@@ -1540,6 +1657,36 @@ export function applyCanvasAgentOperations(
         errors.push("update_direction: resolveComments must be a boolean");
         continue;
       }
+      if (reply !== undefined) {
+        if (!reply || typeof reply !== "object" || Array.isArray(reply)) {
+          errors.push("update_direction: reply must be an object");
+          continue;
+        }
+        if (typeof reply.text !== "string" || reply.text.trim().length === 0) {
+          errors.push("update_direction: reply.text must be a non-empty string");
+          continue;
+        }
+        if (reply.id !== undefined && (typeof reply.id !== "string" || reply.id.trim().length === 0)) {
+          errors.push("update_direction: reply.id must be a non-empty string when provided");
+          continue;
+        }
+        if (
+          reply.understanding !== undefined &&
+          reply.understanding !== null &&
+          typeof reply.understanding !== "string"
+        ) {
+          errors.push("update_direction: reply.understanding must be a string or null");
+          continue;
+        }
+        if (reply.questions !== undefined && !Array.isArray(reply.questions)) {
+          errors.push("update_direction: reply.questions must be an array");
+          continue;
+        }
+        if (reply.artifacts !== undefined && !Array.isArray(reply.artifacts)) {
+          errors.push("update_direction: reply.artifacts must be an array");
+          continue;
+        }
+      }
       const list = state.agentDirections ?? [];
       const dirIdx = list.findIndex((entry) => entry.id === directionId);
       if (dirIdx < 0) {
@@ -1550,11 +1697,38 @@ export function applyCanvasAgentOperations(
       const existing = list[dirIdx]!;
       const nextNote = agentNote === undefined ? existing.agentNote : agentNote?.trim() || null;
       const nextActor = actorLabel === undefined ? existing.actorLabel : actorLabel?.trim() || null;
+
+      let nextMessages = existing.messages;
+      let appendedReply = false;
+      if (reply !== undefined) {
+        const replyId = reply.id?.trim() || uid("dmsg");
+        const alreadyPresent = (existing.messages ?? []).some((msg) => msg.id === replyId);
+        if (!alreadyPresent) {
+          const sanitizedReply = sanitizeDirectionMessage({
+            id: replyId,
+            role: "agent",
+            authorLabel: nextActor ?? existing.actorLabel ?? null,
+            text: reply.text,
+            ...(reply.understanding !== undefined ? { understanding: reply.understanding } : {}),
+            ...(reply.questions !== undefined ? { questions: reply.questions } : {}),
+            ...(reply.artifacts !== undefined ? { artifacts: reply.artifacts } : {}),
+            createdAt: new Date().toISOString(),
+          });
+          if (!sanitizedReply) {
+            errors.push("update_direction: reply payload failed sanitization");
+            continue;
+          }
+          nextMessages = [...(existing.messages ?? []), sanitizedReply].slice(-MAX_DIRECTION_MESSAGES);
+          appendedReply = true;
+        }
+      }
+
       // The direction timestamp participates in the canvas hash.
       if (
         operation.status !== existing.status ||
         (nextNote ?? null) !== (existing.agentNote ?? null) ||
-        (nextActor ?? null) !== (existing.actorLabel ?? null)
+        (nextActor ?? null) !== (existing.actorLabel ?? null) ||
+        appendedReply
       ) {
         list[dirIdx] = {
           ...existing,
@@ -1562,6 +1736,7 @@ export function applyCanvasAgentOperations(
           updatedAt: new Date().toISOString(),
           ...(nextNote !== undefined ? { agentNote: nextNote } : {}),
           ...(nextActor !== undefined ? { actorLabel: nextActor } : {}),
+          ...(nextMessages && nextMessages.length > 0 ? { messages: nextMessages } : {}),
         };
       }
 
@@ -1578,6 +1753,444 @@ export function applyCanvasAgentOperations(
       continue;
     }
 
+    if (operation.type === "present_visual_options") {
+      // Validate everything upfront before mutating state so invalid payloads leave zero partial items.
+      if (!Array.isArray(operation.options) || operation.options.length < 1 || operation.options.length > MAX_BRAINSTORM_OPTIONS) {
+        errors.push(`present_visual_options: options must be an array of 1 to ${MAX_BRAINSTORM_OPTIONS} items`);
+        continue;
+      }
+
+      const rawDirectionId = typeof operation.directionId === "string" ? operation.directionId.trim() : "";
+      const existingList = state.agentDirections ?? [];
+      let existingDirIdx = -1;
+      let existingDir: AgentDirection | undefined;
+      if (rawDirectionId) {
+        existingDirIdx = existingList.findIndex((entry) => entry.id === rawDirectionId);
+        if (existingDirIdx < 0) {
+          errors.push(`present_visual_options: direction ${rawDirectionId} not found`);
+          continue;
+        }
+        existingDir = existingList[existingDirIdx];
+      } else {
+        const promptCandidate =
+          (typeof operation.prompt === "string" ? operation.prompt.trim() : "") ||
+          (typeof operation.title === "string" ? operation.title.trim() : "");
+        if (!promptCandidate) {
+          errors.push("present_visual_options: directionId or prompt/title is required");
+          continue;
+        }
+      }
+
+      if (
+        operation.actorLabel !== undefined &&
+        (typeof operation.actorLabel !== "string" || operation.actorLabel.trim().length > MAX_AGENT_DIRECTION_LABEL_CHARS)
+      ) {
+        errors.push(`present_visual_options: actorLabel must be at most ${MAX_AGENT_DIRECTION_LABEL_CHARS} characters`);
+        continue;
+      }
+      if (operation.questions !== undefined && !Array.isArray(operation.questions)) {
+        errors.push("present_visual_options: questions must be an array");
+        continue;
+      }
+      if (operation.sketchItemIds !== undefined && !Array.isArray(operation.sketchItemIds)) {
+        errors.push("present_visual_options: sketchItemIds must be an array");
+        continue;
+      }
+      if (operation.referenceItemIds !== undefined && !Array.isArray(operation.referenceItemIds)) {
+        errors.push("present_visual_options: referenceItemIds must be an array");
+        continue;
+      }
+
+      type PreparedOption =
+        | {
+            kind: "artboard";
+            optionId: string;
+            label: string;
+            title: string;
+            summary: string;
+            tradeoffs?: string;
+            targetOutput: NonNullable<BrainstormOption["targetOutput"]>;
+            breakpoint: Breakpoint;
+            width: number;
+            height: number;
+            tree: DesignNode;
+          }
+        | {
+            kind: "code";
+            optionId: string;
+            label: string;
+            title: string;
+            summary: string;
+            tradeoffs?: string;
+            targetOutput: NonNullable<BrainstormOption["targetOutput"]>;
+            language: string;
+            content: string;
+            previewUrl?: string;
+            width: number;
+            height: number;
+          };
+
+      const prepared: PreparedOption[] = [];
+      const batchWarnings: string[] = [];
+      const seenOptionIds = new Set<string>();
+      let validationError: string | null = null;
+
+      for (let i = 0; i < operation.options.length; i += 1) {
+        const rawOpt = operation.options[i];
+        if (!rawOpt || typeof rawOpt !== "object" || Array.isArray(rawOpt)) {
+          validationError = `present_visual_options: option[${i}] must be an object`;
+          break;
+        }
+        const title =
+          typeof rawOpt.title === "string"
+            ? rawOpt.title.trim().slice(0, MAX_OPTION_TITLE_CHARS)
+            : "";
+        const summary =
+          typeof rawOpt.summary === "string"
+            ? rawOpt.summary.trim().slice(0, MAX_OPTION_SUMMARY_CHARS)
+            : "";
+        if (!title || !summary) {
+          validationError = `present_visual_options: option[${i}] requires non-empty title and summary`;
+          break;
+        }
+
+        const defaultLetter = String.fromCharCode(65 + i);
+        const label =
+          typeof rawOpt.label === "string" && rawOpt.label.trim()
+            ? rawOpt.label.trim().slice(0, MAX_AGENT_DIRECTION_LABEL_CHARS)
+            : `Option ${defaultLetter}`;
+        const optionId =
+          typeof rawOpt.id === "string" && rawOpt.id.trim()
+            ? rawOpt.id.trim().slice(0, MAX_AGENT_DIRECTION_LABEL_CHARS)
+            : uid(`opt-${defaultLetter.toLowerCase()}`);
+        if (seenOptionIds.has(optionId)) {
+          validationError = `present_visual_options: duplicate option id "${optionId}"`;
+          break;
+        }
+        seenOptionIds.add(optionId);
+
+        const tradeoffs =
+          typeof rawOpt.tradeoffs === "string" && rawOpt.tradeoffs.trim()
+            ? rawOpt.tradeoffs.trim().slice(0, MAX_OPTION_SUMMARY_CHARS)
+            : undefined;
+        const explicitTargetOutput =
+          rawOpt.targetOutput === "designnode" ||
+          rawOpt.targetOutput === "code-preview" ||
+          rawOpt.targetOutput === "both"
+            ? rawOpt.targetOutput
+            : undefined;
+
+        const hasTree = rawOpt.tree !== undefined;
+        const hasCode = rawOpt.code !== undefined;
+        if (!hasTree && !hasCode) {
+          validationError = `present_visual_options: option[${i}] ("${title}") requires either tree or code`;
+          break;
+        }
+
+        if (hasTree) {
+          if (
+            rawOpt.breakpoint !== undefined &&
+            rawOpt.breakpoint !== "desktop" &&
+            rawOpt.breakpoint !== "mobile"
+          ) {
+            validationError = `present_visual_options: option[${i}] breakpoint must be "desktop" or "mobile"`;
+            break;
+          }
+          const validated = validateAndNormalizeDesignTree(rawOpt.tree);
+          if (!validated.ok) {
+            validationError = `present_visual_options: option[${i}] invalid tree: ${validated.reason}`;
+            break;
+          }
+          if (validated.warnings.length > 0) {
+            batchWarnings.push(...validated.warnings);
+          }
+          const breakpoint: Breakpoint = rawOpt.breakpoint === "mobile" ? "mobile" : "desktop";
+          const width = breakpoint === "mobile" ? 390 : 1440;
+          const height = 900;
+          prepared.push({
+            kind: "artboard",
+            optionId,
+            label,
+            title,
+            summary,
+            ...(tradeoffs ? { tradeoffs } : {}),
+            targetOutput: explicitTargetOutput ?? "designnode",
+            breakpoint,
+            width,
+            height,
+            tree: sanitizeTreeStyles(validated.tree),
+          });
+        } else {
+          const code = rawOpt.code;
+          if (!code || typeof code !== "object" || Array.isArray(code)) {
+            validationError = `present_visual_options: option[${i}].code must be an object`;
+            break;
+          }
+          const rawContent = typeof code.content === "string" ? code.content : "";
+          const rawPreviewUrl = typeof code.previewUrl === "string" ? code.previewUrl.trim() : "";
+          let cleanPreviewUrl: string | undefined;
+          if (rawPreviewUrl) {
+            cleanPreviewUrl = sanitizePreviewUrl(rawPreviewUrl);
+            if (!cleanPreviewUrl) {
+              validationError = `present_visual_options: option[${i}].code.previewUrl must be https:// or http://localhost`;
+              break;
+            }
+          }
+          if (!rawContent.trim() && !cleanPreviewUrl) {
+            validationError = `present_visual_options: option[${i}].code requires non-empty content or a valid previewUrl`;
+            break;
+          }
+          if (code.width !== undefined && !Number.isFinite(code.width)) {
+            validationError = `present_visual_options: option[${i}].code.width must be a finite number`;
+            break;
+          }
+          if (code.height !== undefined && !Number.isFinite(code.height)) {
+            validationError = `present_visual_options: option[${i}].code.height must be a finite number`;
+            break;
+          }
+          const width = Math.max(280, Math.min(1600, Math.round(code.width ?? 640)));
+          const height = Math.max(220, Math.min(1200, Math.round(code.height ?? 460)));
+          prepared.push({
+            kind: "code",
+            optionId,
+            label,
+            title,
+            summary,
+            ...(tradeoffs ? { tradeoffs } : {}),
+            targetOutput: explicitTargetOutput ?? "code-preview",
+            language: normalizeCodeLanguage(code.language ?? "html"),
+            content: clampCodeContent(rawContent),
+            ...(cleanPreviewUrl ? { previewUrl: cleanPreviewUrl } : {}),
+            width,
+            height,
+          });
+        }
+      }
+
+      if (validationError) {
+        errors.push(validationError);
+        continue;
+      }
+
+      // Compute clean side-by-side row anchor with zero overlap.
+      const OPTION_GAP = 72;
+      const totalRowWidth =
+        prepared.reduce((sum, opt) => sum + opt.width, 0) +
+        OPTION_GAP * Math.max(0, prepared.length - 1);
+      const maxRowHeight = prepared.reduce((max, opt) => Math.max(max, opt.height), 0);
+
+      const mergedSketchIds = Array.from(
+        new Set([
+          ...(existingDir?.sketchItemIds ?? []),
+          ...(operation.sketchItemIds ?? [])
+            .filter((id): id is string => typeof id === "string" && id.trim().length > 0)
+            .map((id) => id.trim()),
+        ]),
+      ).slice(0, MAX_DIRECTION_LINKED_IDS);
+
+      const mergedRefIds = Array.from(
+        new Set([
+          ...(existingDir?.referenceItemIds ?? []),
+          ...(operation.referenceItemIds ?? [])
+            .filter((id): id is string => typeof id === "string" && id.trim().length > 0)
+            .map((id) => id.trim()),
+        ]),
+      ).slice(0, MAX_DIRECTION_LINKED_IDS);
+
+      const anchorSketch = mergedSketchIds[0]
+        ? state.items.find(
+            (item): item is SketchItem => item.kind === "sketch" && item.id === mergedSketchIds[0],
+          )
+        : undefined;
+
+      let startX = 120;
+      let startY = 120;
+      if (anchorSketch) {
+        const sketchRect = resolveSketchWorldRect(anchorSketch, state.items);
+        startX = Math.round(sketchRect.x + sketchRect.width + 120);
+        startY = Math.round(sketchRect.y);
+        const overlapsExisting = state.items.some((item) => {
+          if (item.kind === "sketch") return false;
+          return (
+            startX < item.x + item.width &&
+            startX + totalRowWidth > item.x &&
+            startY < item.y + item.height &&
+            startY + maxRowHeight > item.y
+          );
+        });
+        if (overlapsExisting) {
+          const maxNonSketchRight = state.items.reduce(
+            (max, item) => (item.kind === "sketch" ? max : Math.max(max, item.x + item.width)),
+            startX - 120,
+          );
+          startX = Math.round(maxNonSketchRight + 120);
+        }
+      } else if (state.items.length > 0) {
+        let maxRight = 0;
+        for (const item of state.items) {
+          const right =
+            item.kind === "sketch"
+              ? (() => {
+                  const rect = resolveSketchWorldRect(item, state.items);
+                  return rect.x + rect.width;
+                })()
+              : item.x + item.width;
+          if (right > maxRight) maxRight = right;
+        }
+        startX = Math.round(maxRight + 120);
+        startY = 120;
+      }
+
+      // Commit all validated option items atomically.
+      if (batchWarnings.length > 0) {
+        warnings.push(...batchWarnings);
+      }
+      let maxZ = state.items.reduce((max, item) => Math.max(max, item.zIndex), 0);
+      let cursorX = startX;
+      const optionItems: PresentVisualOptionsResult["optionItems"] = [];
+      const brainstormOptions: BrainstormOption[] = [];
+      const artifactRefs: DirectionArtifactRef[] = [];
+
+      for (const opt of prepared) {
+        const itemNameLabel = `${opt.label} · ${opt.title}`;
+        maxZ += 1;
+        let createdItemId: string;
+        if (opt.kind === "artboard") {
+          createdItemId = uid("artboard");
+          const artboard: ArtboardItem = {
+            id: createdItemId,
+            kind: "artboard",
+            x: cursorX,
+            y: startY,
+            width: opt.width,
+            height: opt.height,
+            zIndex: maxZ,
+            locked: false,
+            siteId: uid("site"),
+            breakpoint: opt.breakpoint,
+            name: itemNameLabel,
+            pageTree: opt.tree,
+          };
+          state.items.push(artboard);
+        } else {
+          const codeItem = createCodeItem({
+            name: itemNameLabel,
+            language: opt.language,
+            content: opt.content,
+            x: cursorX,
+            y: startY,
+            width: opt.width,
+            height: opt.height,
+            zIndex: maxZ,
+            viewMode: "preview",
+            previewUrl: opt.previewUrl,
+          });
+          createdItemId = codeItem.id;
+          state.items.push(codeItem);
+        }
+
+        optionItems.push({
+          optionId: opt.optionId,
+          label: opt.label,
+          title: opt.title,
+          itemId: createdItemId,
+          kind: opt.kind,
+          x: cursorX,
+          y: startY,
+          width: opt.width,
+          height: opt.height,
+        });
+        brainstormOptions.push({
+          id: opt.optionId,
+          label: opt.label,
+          title: opt.title,
+          summary: opt.summary,
+          ...(opt.tradeoffs ? { tradeoffs: opt.tradeoffs } : {}),
+          targetOutput: opt.targetOutput,
+          artifactItemId: createdItemId,
+        });
+        artifactRefs.push({
+          itemId: createdItemId,
+          kind: opt.kind,
+          label: itemNameLabel,
+        });
+
+        cursorX += opt.width + OPTION_GAP;
+      }
+
+      const nowIso = new Date().toISOString();
+      const actor =
+        typeof operation.actorLabel === "string" && operation.actorLabel.trim()
+          ? operation.actorLabel.trim().slice(0, MAX_AGENT_DIRECTION_LABEL_CHARS)
+          : existingDir?.actorLabel ?? null;
+      const summaryText =
+        (typeof operation.summary === "string" && operation.summary.trim()) ||
+        `Presented ${brainstormOptions.length} visual option${brainstormOptions.length === 1 ? "" : "s"} on the canvas.`;
+      const understandingText =
+        typeof operation.understanding === "string" && operation.understanding.trim()
+          ? operation.understanding.trim()
+          : null;
+
+      const agentMessage = sanitizeDirectionMessage({
+        id: uid("dmsg"),
+        role: "agent",
+        authorLabel: actor,
+        text: summaryText,
+        ...(understandingText ? { understanding: understandingText } : {}),
+        ...(operation.questions && operation.questions.length > 0 ? { questions: operation.questions } : {}),
+        options: brainstormOptions,
+        artifacts: artifactRefs,
+        createdAt: nowIso,
+      });
+
+      const resolvedDirectionId = existingDir ? existingDir.id : uid("dir");
+      if (existingDir && existingDirIdx >= 0) {
+        const nextMessages = agentMessage
+          ? [...(existingDir.messages ?? []), agentMessage].slice(-MAX_DIRECTION_MESSAGES)
+          : existingDir.messages;
+        existingList[existingDirIdx] = {
+          ...existingDir,
+          kind: "brainstorm",
+          status: "options_ready",
+          pickedOptionId: null,
+          updatedAt: nowIso,
+          ...(actor !== null ? { actorLabel: actor } : {}),
+          ...(mergedSketchIds.length > 0 ? { sketchItemIds: mergedSketchIds } : {}),
+          ...(mergedRefIds.length > 0 ? { referenceItemIds: mergedRefIds } : {}),
+          ...(nextMessages && nextMessages.length > 0 ? { messages: nextMessages } : {}),
+        };
+        state.agentDirections = sanitizeAgentDirections(existingList);
+      } else {
+        const promptText = (
+          (typeof operation.prompt === "string" && operation.prompt.trim()) ||
+          (typeof operation.title === "string" && operation.title.trim()) ||
+          "Visual brainstorm"
+        ).slice(0, MAX_AGENT_DIRECTION_PROMPT_CHARS);
+        const newDirection: AgentDirection = {
+          id: resolvedDirectionId,
+          prompt: promptText,
+          kind: "brainstorm",
+          status: "options_ready",
+          pickedOptionId: null,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+          ...(actor !== null ? { actorLabel: actor } : {}),
+          ...(mergedSketchIds.length > 0 ? { sketchItemIds: mergedSketchIds } : {}),
+          ...(mergedRefIds.length > 0 ? { referenceItemIds: mergedRefIds } : {}),
+          ...(agentMessage ? { messages: [agentMessage] } : {}),
+        };
+        state.agentDirections = sanitizeAgentDirections([newDirection, ...existingList]);
+      }
+
+      presentVisualOptionsResult = {
+        directionId: resolvedDirectionId,
+        status: "options_ready",
+        optionItems,
+      };
+      applied.push(`present_visual_options:${resolvedDirectionId}:${optionItems.length}`);
+      continue;
+    }
+
     errors.push(`unknown operation: ${(operation as { type?: string }).type ?? "missing type"}`);
   }
 
@@ -1589,6 +2202,7 @@ export function applyCanvasAgentOperations(
     warnings,
     ...(insertedNodeIds.length === 1 ? { insertedNodeId: insertedNodeIds[0] } : {}),
     insertedNodeIds,
+    ...(presentVisualOptionsResult ? { presentVisualOptionsResult } : {}),
   };
 }
 

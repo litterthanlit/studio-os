@@ -967,6 +967,7 @@ function testSurgicalNodeOperations() {
   assert.deepEqual(parseCanvasDeepLink(colonUrl), {
     itemId: desktopArtboard.id,
     nodeId: "status:success",
+    directionId: null,
   });
 
   // 7. Standalone TextItem patch_node padding shorthand normalization & CSS injection rejection
@@ -1077,10 +1078,10 @@ function testSurgicalNodeOperations() {
     boundProjectId: null,
     fetchImpl: fetch,
   }));
-  for (const tool of ["patch_node", "insert_node", "delete_node", "move_node", "get_directions", "update_direction"]) {
+  for (const tool of ["patch_node", "insert_node", "delete_node", "move_node", "get_directions", "update_direction", "present_visual_options"]) {
     assert.ok(registered.has(tool), `MCP registry exposes ${tool}`);
   }
-  assert.equal(registered.size, 33, "MCP registry registers all 33 tools");
+  assert.equal(registered.size, 34, "MCP registry registers all 34 tools");
 
   const antigravityReadme = readRepoFile("extensions/antigravity/README.md");
   for (const toolName of registered) {

@@ -43,9 +43,21 @@ import { isBuiltinMasterId } from "./component-builtins";
 import type {
   ComponentMaster, ComponentInstanceRef, NodeOverride,
 } from "./design-node";
-import { canQueueAgentDirection, isOpenAgentDirection, trimAgentDirectionHistory } from "./agent-direction";
+import {
+  canQueueAgentDirection,
+  getLatestBrainstormOptions,
+  isOpenAgentDirection,
+  isValidAgentDirectionStatus,
+  MAX_DIRECTION_LINKED_IDS,
+  MAX_DIRECTION_MESSAGES,
+  sanitizeAgentDirections,
+  sanitizeDirectionMessage,
+  trimAgentDirectionHistory,
+} from "./agent-direction";
 import type {
   AgentDirection,
+  AgentDirectionStatus,
+  DirectionMessage,
   UnifiedCanvasState,
   CanvasItem,
   ArtboardItem,
@@ -285,15 +297,34 @@ export type CanvasAction =
   // Responsive editing
   | { type: "SET_ACTIVE_BREAKPOINT"; breakpoint: Breakpoint }
 
-  // Agent direction queue (MCP handoff)
+  // Agent direction queue (MCP handoff & visual brainstorm)
   | { type: "ADD_AGENT_DIRECTION"; direction: AgentDirection; clearPrompt?: boolean }
   | {
       type: "UPDATE_AGENT_DIRECTION";
       directionId: string;
-      changes: Partial<Pick<AgentDirection, "status" | "agentNote" | "actorLabel" | "prompt">>;
+      changes: Partial<Pick<AgentDirection, "status" | "agentNote" | "actorLabel" | "prompt" | "pickedOptionId">>;
     }
   | { type: "REMOVE_AGENT_DIRECTION"; directionId: string }
   | { type: "CLEAR_RESOLVED_AGENT_DIRECTIONS" }
+  | {
+      type: "APPEND_DIRECTION_MESSAGE";
+      directionId: string;
+      message: DirectionMessage;
+      status?: AgentDirectionStatus;
+      sketchItemIds?: string[];
+      referenceItemIds?: string[];
+    }
+  | {
+      type: "PICK_BRAINSTORM_OPTION";
+      directionId: string;
+      optionId: string;
+      messageId?: string;
+      note?: string;
+    }
+  | {
+      type: "CLEANUP_UNPICKED_OPTIONS";
+      directionId: string;
+    }
 
   // Freehand sketch & redline layers (Plan 035)
   | {
@@ -1018,6 +1049,7 @@ const AI_PREVIEW_SAFE_ACTIONS = new Set([
   "SET_PROMPT", "SET_SITE_TYPE", "TOGGLE_PROMPT_PANEL", "SET_SPLIT_RATIO",
   "SET_PROMPT_STATUS", "ADD_PROMPT_HISTORY", "REPLACE_SITE", "RESTORE_SITE",
   "ADD_AGENT_DIRECTION", "UPDATE_AGENT_DIRECTION", "REMOVE_AGENT_DIRECTION", "CLEAR_RESOLVED_AGENT_DIRECTIONS",
+  "APPEND_DIRECTION_MESSAGE", "PICK_BRAINSTORM_OPTION",
 ]);
 
 export function canvasReducer(
@@ -4024,6 +4056,161 @@ export function canvasReducer(
       return {
         ...rest,
         ...(next.length > 0 ? { agentDirections: next } : {}),
+        updatedAt: now(),
+      };
+    }
+
+    case "APPEND_DIRECTION_MESSAGE": {
+      const existing = state.agentDirections ?? [];
+      const target = existing.find((entry) => entry.id === action.directionId);
+      if (!target) return state;
+
+      const sanitizedMsg = sanitizeDirectionMessage(action.message);
+      if (!sanitizedMsg) return state;
+
+      const existingMessages = target.messages ?? [];
+      const alreadyExists = existingMessages.some((msg) => msg.id === sanitizedMsg.id);
+      const nextMessages = alreadyExists
+        ? existingMessages
+        : [...existingMessages, sanitizedMsg].slice(-MAX_DIRECTION_MESSAGES);
+
+      const mergeIdLists = (current: string[] | undefined, incoming: string[] | undefined) => {
+        if (!incoming || incoming.length === 0) return current;
+        const merged = Array.from(
+          new Set([
+            ...(current ?? []),
+            ...incoming.map((id) => id.trim()).filter(Boolean),
+          ]),
+        ).slice(0, MAX_DIRECTION_LINKED_IDS);
+        return merged.length > 0 ? merged : current;
+      };
+
+      const nextSketchIds = mergeIdLists(target.sketchItemIds, action.sketchItemIds);
+      const nextRefIds = mergeIdLists(target.referenceItemIds, action.referenceItemIds);
+      const nextStatus =
+        action.status !== undefined && isValidAgentDirectionStatus(action.status)
+          ? action.status
+          : target.status;
+
+      const unchanged =
+        alreadyExists &&
+        nextStatus === target.status &&
+        stableSerialize(nextSketchIds ?? []) === stableSerialize(target.sketchItemIds ?? []) &&
+        stableSerialize(nextRefIds ?? []) === stableSerialize(target.referenceItemIds ?? []);
+      if (unchanged) return state;
+
+      const timestamp = now();
+      const updatedList = existing.map((entry) =>
+        entry.id === action.directionId
+          ? {
+              ...entry,
+              status: nextStatus,
+              messages: nextMessages,
+              ...(nextSketchIds && nextSketchIds.length > 0 ? { sketchItemIds: nextSketchIds } : {}),
+              ...(nextRefIds && nextRefIds.length > 0 ? { referenceItemIds: nextRefIds } : {}),
+              updatedAt: timestamp,
+            }
+          : entry,
+      );
+      const sanitizedList = sanitizeAgentDirections(updatedList);
+      return {
+        ...state,
+        ...(sanitizedList ? { agentDirections: sanitizedList } : {}),
+        updatedAt: timestamp,
+      };
+    }
+
+    case "PICK_BRAINSTORM_OPTION": {
+      const existing = state.agentDirections ?? [];
+      const target = existing.find((entry) => entry.id === action.directionId);
+      if (!target) return state;
+
+      const messages = target.messages ?? [];
+      let pickedOption: NonNullable<DirectionMessage["options"]>[number] | undefined;
+      for (let i = messages.length - 1; i >= 0; i -= 1) {
+        const match = messages[i]?.options?.find((opt) => opt.id === action.optionId);
+        if (match) {
+          pickedOption = match;
+          break;
+        }
+      }
+      if (!pickedOption) return state;
+
+      const timestamp = now();
+      const trimmedNote = action.note?.trim();
+      const confirmText = trimmedNote
+        ? `Picked ${pickedOption.label} — ${pickedOption.title}. ${trimmedNote}`
+        : `Picked ${pickedOption.label} — ${pickedOption.title}`;
+      const confirmMsgId = action.messageId?.trim() || uid("dmsg");
+      const alreadyLogged = messages.some((msg) => msg.id === confirmMsgId);
+      const confirmMsg = sanitizeDirectionMessage({
+        id: confirmMsgId,
+        role: "user",
+        text: confirmText,
+        createdAt: timestamp,
+      });
+      const nextMessages =
+        alreadyLogged || !confirmMsg
+          ? messages
+          : [...messages, confirmMsg].slice(-MAX_DIRECTION_MESSAGES);
+
+      const updatedList = existing.map((entry) =>
+        entry.id === action.directionId
+          ? {
+              ...entry,
+              status: "picked" as const,
+              pickedOptionId: pickedOption.id,
+              messages: nextMessages,
+              updatedAt: timestamp,
+            }
+          : entry,
+      );
+      const sanitizedList = sanitizeAgentDirections(updatedList);
+      return {
+        ...state,
+        ...(sanitizedList ? { agentDirections: sanitizedList } : {}),
+        updatedAt: timestamp,
+      };
+    }
+
+    case "CLEANUP_UNPICKED_OPTIONS": {
+      const existing = state.agentDirections ?? [];
+      const target = existing.find((entry) => entry.id === action.directionId);
+      if (!target || !target.pickedOptionId) return state;
+
+      const latestOptions = getLatestBrainstormOptions(target);
+      if (latestOptions.length === 0) return state;
+      const pickedOpt = latestOptions.find((opt) => opt.id === target.pickedOptionId);
+      if (!pickedOpt) return state;
+
+      const keptItemId = pickedOpt.artifactItemId ?? null;
+      const removeSet = new Set<string>();
+      for (const opt of latestOptions) {
+        if (opt.id === pickedOpt.id) continue;
+        if (opt.artifactItemId && opt.artifactItemId !== keptItemId) {
+          removeSet.add(opt.artifactItemId);
+        }
+      }
+      if (removeSet.size === 0) return state;
+
+      const removed = state.items.filter((item) => removeSet.has(item.id));
+      if (removed.length === 0) return state;
+
+      const remaining = state.items.filter((item) => !removeSet.has(item.id));
+      const nextItems = detachSketchesTargetingRemovedItems(remaining, removed);
+      const clearNodes =
+        state.selection.activeItemId !== null && removeSet.has(state.selection.activeItemId);
+
+      return {
+        ...state,
+        items: nextItems,
+        selection: {
+          ...state.selection,
+          selectedItemIds: state.selection.selectedItemIds.filter((id) => !removeSet.has(id)),
+          activeItemId: clearNodes ? null : state.selection.activeItemId,
+          selectedNodeId: clearNodes ? null : state.selection.selectedNodeId,
+          selectedNodeIds: clearNodes ? [] : state.selection.selectedNodeIds,
+        },
         updatedAt: now(),
       };
     }

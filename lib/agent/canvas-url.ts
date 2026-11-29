@@ -20,10 +20,10 @@ function normalizeOrigin(origin: string): string {
 
 /**
  * Build a canvas deep-link URL:
- *   `${origin}/canvas?project=${encodeURIComponent(projectId)}[&item=...[&node=...]]`
+ *   `${origin}/canvas?project=${encodeURIComponent(projectId)}[&item=...[&node=...]][&direction=...]`
  *
  * Values that do not look like safe canvas ids are dropped, and `nodeId` is only
- * included when a valid `itemId` is also provided.
+ * included when a valid `itemId` is also provided. `directionId` is included independently.
  */
 export function buildCanvasUrl(
   origin: string,
@@ -31,6 +31,7 @@ export function buildCanvasUrl(
     projectId: string;
     itemId?: string | null;
     nodeId?: string | null;
+    directionId?: string | null;
   },
 ): string {
   const base = normalizeOrigin(origin);
@@ -41,16 +42,20 @@ export function buildCanvasUrl(
       url += `&node=${encodeURIComponent(params.nodeId)}`;
     }
   }
+  if (isValidCanvasId(params.directionId)) {
+    url += `&direction=${encodeURIComponent(params.directionId)}`;
+  }
   return url;
 }
 
 /**
- * Parse `item` and `node` deep-link parameters from a query string, URL, or URLSearchParams.
+ * Parse `item`, `node`, and `direction` deep-link parameters from a query string, URL, or URLSearchParams.
  * Drops unsafe or malformed values; `nodeId` is only returned when `itemId` is valid.
+ * `directionId` is parsed independently even when `item` is absent.
  */
 export function parseCanvasDeepLink(
   search: string | URLSearchParams,
-): { itemId: string | null; nodeId: string | null } {
+): { itemId: string | null; nodeId: string | null; directionId: string | null } {
   let params: URLSearchParams;
   if (search instanceof URLSearchParams) {
     params = search;
@@ -60,7 +65,7 @@ export function parseCanvasDeepLink(
       try {
         params = new URL(trimmed).searchParams;
       } catch {
-        return { itemId: null, nodeId: null };
+        return { itemId: null, nodeId: null, directionId: null };
       }
     } else {
       const queryIndex = trimmed.indexOf("?");
@@ -69,15 +74,19 @@ export function parseCanvasDeepLink(
     }
   }
 
+  const rawDirection = params.get("direction");
+  const directionId = isValidCanvasId(rawDirection) ? rawDirection : null;
+
   const rawItem = params.get("item");
   if (!isValidCanvasId(rawItem)) {
-    return { itemId: null, nodeId: null };
+    return { itemId: null, nodeId: null, directionId };
   }
 
   const rawNode = params.get("node");
   return {
     itemId: rawItem,
     nodeId: isValidCanvasId(rawNode) ? rawNode : null,
+    directionId,
   };
 }
 
@@ -117,11 +126,13 @@ export async function buildAgentCanvasUrl(args: {
   projectId: string;
   itemId?: string | null;
   nodeId?: string | null;
+  directionId?: string | null;
 }): Promise<string> {
   const slug = await resolveProjectSlug(args.auth, args.projectId);
   return buildCanvasUrl(args.origin, {
     projectId: slug ?? args.projectId,
     itemId: args.itemId,
     nodeId: args.nodeId,
+    directionId: args.directionId,
   });
 }

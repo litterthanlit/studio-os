@@ -37,7 +37,8 @@ Organize every call around returned records. Treat extra fields as opaque; do no
    - Call `get_design_brief` to read taste rules and design tokens, and call `get_references` when the project has references so you see the actual reference images, roles, and annotations.
    - Call `get_canvas` for a compact summary and keep `revision` for later writes or change checks.
    - When the user says "this" or "the selected one", call `get_selection` first; use `select_on_canvas` to highlight a node or artboard live without bumping the canvas revision.
-4. **Author or patch surgically on the canvas.**
+4. **Brainstorm visually or author/patch surgically on the canvas.**
+   - When brainstorming or exploring directions, inspect taste, references, and any freehand sketches first (`get_design_brief`, `get_references`, `get_render` with `sketchId`), then call `present_visual_options` to place 2–4 taste-calibrated visual options side-by-side on the canvas and immediately open/share the returned `canvasUrl` (`&direction=...`) so the designer can compare, pick, or sketch over.
    - To create an IR v7 screen directly, use `submit_design` (or convert clean rule-compliant HTML via `import_html`).
    - For small edits, read the target with `get_node` and update with `patch_node` (`style` supports `null` to clear keys, `breakpoint: "mobile"` for mobile overrides, `unsetStyleKeys`, and `hidden` per-breakpoint visibility).
    - For structural subtree edits without re-uploading the whole artboard, use `insert_node`, `delete_node`, and `move_node`.
@@ -58,4 +59,4 @@ Organize every call around returned records. Treat extra fields as opaque; do no
 - Default to compact `get_canvas`; full `canvasState` is opt-in.
 - Always share `canvasUrl` with the designer when returned by a tool.
 - Never treat a queued generation run as finished; always poll `get_run`.
-- Registered MCP tools (do not create local stubs): `list_projects`, `get_canvas`, `get_node`, `get_directions`, `update_direction`, `get_canvas_changes`, `get_screen_design`, `get_render`, `get_design_brief`, `get_references`, `submit_design`, `critique_design`, `generate_screen`, `generate_screen_set`, `get_run`, `review_implementation`, `write_canvas`, `patch_node`, `insert_node`, `delete_node`, `move_node`, `move_item`, `get_selection`, `select_on_canvas`, `add_code_item`, `patch_code`, `get_code`, `delete_item`, `get_design_contract`, `request_design`, `submit_screenshot_for_review`, `import_html`, `check_taste`.
+- Registered MCP tools (do not create local stubs): `list_projects`, `get_canvas`, `get_node`, `get_directions`, `update_direction`, `present_visual_options`, `get_canvas_changes`, `get_screen_design`, `get_render`, `get_design_brief`, `get_references`, `submit_design`, `critique_design`, `generate_screen`, `generate_screen_set`, `get_run`, `review_implementation`, `write_canvas`, `patch_node`, `insert_node`, `delete_node`, `move_node`, `move_item`, `get_selection`, `select_on_canvas`, `add_code_item`, `patch_code`, `get_code`, `delete_item`, `get_design_contract`, `request_design`, `submit_screenshot_for_review`, `import_html`, `check_taste`.

@@ -79,7 +79,45 @@ export type MasterEditSession = {
   returnTo: MasterEditReturnTarget | null;
 };
 
-export type AgentDirectionStatus = "pending" | "in_progress" | "done" | "dismissed";
+export type AgentDirectionKind = "direction" | "brainstorm";
+
+export type AgentDirectionStatus =
+  | "pending"
+  | "in_progress"
+  | "options_ready"
+  | "picked"
+  | "done"
+  | "dismissed";
+
+export type DirectionMessageRole = "user" | "agent" | "assistant";
+
+export type BrainstormOption = {
+  id: string;
+  label: string;
+  title: string;
+  summary: string;
+  tradeoffs?: string;
+  targetOutput?: "designnode" | "code-preview" | "both";
+  artifactItemId?: string | null;
+};
+
+export type DirectionArtifactRef = {
+  itemId: string;
+  kind: "artboard" | "frame" | "code" | "sketch" | "reference";
+  label: string;
+};
+
+export type DirectionMessage = {
+  id: string;
+  role: DirectionMessageRole;
+  authorLabel?: string | null;
+  text: string;
+  understanding?: string | null;
+  questions?: string[];
+  options?: BrainstormOption[];
+  artifacts?: DirectionArtifactRef[];
+  createdAt: string;
+};
 
 export type AgentDirection = {
   id: string;
@@ -87,10 +125,15 @@ export type AgentDirection = {
   status: AgentDirectionStatus;
   createdAt: string;
   updatedAt: string;
+  kind?: AgentDirectionKind;
   targetItemId?: string | null;
   targetNodeId?: string | null;
   targetName?: string | null;
   commentIds?: string[];
+  sketchItemIds?: string[];
+  referenceItemIds?: string[];
+  pickedOptionId?: string | null;
+  messages?: DirectionMessage[];
   agentNote?: string | null;
   actorLabel?: string | null;
 };

@@ -1,21 +1,70 @@
-import type { AgentDirection, AgentDirectionStatus } from "./unified-canvas-state";
+import type {
+  AgentDirection,
+  AgentDirectionKind,
+  AgentDirectionStatus,
+  BrainstormOption,
+  DirectionArtifactRef,
+  DirectionMessage,
+  DirectionMessageRole,
+} from "./unified-canvas-state";
 
 const VALID_DIRECTION_STATUSES = new Set<AgentDirectionStatus>([
   "pending",
   "in_progress",
+  "options_ready",
+  "picked",
   "done",
   "dismissed",
+]);
+
+const VALID_DIRECTION_KINDS = new Set<AgentDirectionKind>([
+  "direction",
+  "brainstorm",
+]);
+
+const VALID_MESSAGE_ROLES = new Set<DirectionMessageRole>([
+  "user",
+  "agent",
+  "assistant",
+]);
+
+const VALID_TARGET_OUTPUTS = new Set<NonNullable<BrainstormOption["targetOutput"]>>([
+  "designnode",
+  "code-preview",
+  "both",
+]);
+
+const VALID_ARTIFACT_KINDS = new Set<DirectionArtifactRef["kind"]>([
+  "artboard",
+  "frame",
+  "code",
+  "sketch",
+  "reference",
 ]);
 
 export const MAX_AGENT_DIRECTIONS = 50;
 export const MAX_AGENT_DIRECTION_PROMPT_CHARS = 4000;
 export const MAX_AGENT_DIRECTION_NOTE_CHARS = 2000;
 export const MAX_AGENT_DIRECTION_LABEL_CHARS = 120;
+export const MAX_DIRECTION_MESSAGES = 40;
+export const MAX_BRAINSTORM_OPTIONS = 4;
+export const MAX_DIRECTION_QUESTIONS = 3;
+export const MAX_DIRECTION_ARTIFACTS = 8;
+export const MAX_DIRECTION_LINKED_IDS = 16;
+export const MAX_DIRECTION_UNDERSTANDING_CHARS = 1000;
+export const MAX_DIRECTION_QUESTION_CHARS = 280;
+export const MAX_OPTION_TITLE_CHARS = 120;
+export const MAX_OPTION_SUMMARY_CHARS = 600;
 
 const UNKNOWN_DIRECTION_TIMESTAMP = "1970-01-01T00:00:00.000Z";
 
 export function isOpenAgentDirection(direction: AgentDirection): boolean {
-  return direction.status === "pending" || direction.status === "in_progress";
+  return (
+    direction.status === "pending" ||
+    direction.status === "in_progress" ||
+    direction.status === "options_ready" ||
+    direction.status === "picked"
+  );
 }
 
 export function canQueueAgentDirection(directions?: readonly AgentDirection[]): boolean {
@@ -38,10 +87,192 @@ export function isValidAgentDirectionStatus(value: unknown): value is AgentDirec
   return typeof value === "string" && VALID_DIRECTION_STATUSES.has(value as AgentDirectionStatus);
 }
 
+export function isValidAgentDirectionKind(value: unknown): value is AgentDirectionKind {
+  return typeof value === "string" && VALID_DIRECTION_KINDS.has(value as AgentDirectionKind);
+}
+
+export function isValidDirectionMessageRole(value: unknown): value is DirectionMessageRole {
+  return typeof value === "string" && VALID_MESSAGE_ROLES.has(value as DirectionMessageRole);
+}
+
+export function isValidDirectionArtifactKind(value: unknown): value is DirectionArtifactRef["kind"] {
+  return typeof value === "string" && VALID_ARTIFACT_KINDS.has(value as DirectionArtifactRef["kind"]);
+}
+
 function readDirectionTimestamp(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
   const trimmed = value.trim();
   return Number.isFinite(Date.parse(trimmed)) ? trimmed : undefined;
+}
+
+function sanitizeLinkedIdList(value: unknown, maxCount = MAX_DIRECTION_LINKED_IDS): string[] | undefined {
+  if (!Array.isArray(value) || value.length === 0) return undefined;
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of value) {
+    if (typeof item !== "string") continue;
+    const trimmed = item.trim().slice(0, MAX_AGENT_DIRECTION_LABEL_CHARS);
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    out.push(trimmed);
+    if (out.length >= maxCount) break;
+  }
+  return out.length > 0 ? out : undefined;
+}
+
+export function sanitizeBrainstormOption(raw: unknown): BrainstormOption | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const entry = raw as Record<string, unknown>;
+  const id = typeof entry.id === "string" ? entry.id.trim().slice(0, MAX_AGENT_DIRECTION_LABEL_CHARS) : "";
+  const label = typeof entry.label === "string" ? entry.label.trim().slice(0, MAX_AGENT_DIRECTION_LABEL_CHARS) : "";
+  const title = typeof entry.title === "string" ? entry.title.trim().slice(0, MAX_OPTION_TITLE_CHARS) : "";
+  const summary = typeof entry.summary === "string" ? entry.summary.trim().slice(0, MAX_OPTION_SUMMARY_CHARS) : "";
+  if (!id || !label || !title || !summary) return null;
+
+  const tradeoffs =
+    typeof entry.tradeoffs === "string" && entry.tradeoffs.trim()
+      ? entry.tradeoffs.trim().slice(0, MAX_OPTION_SUMMARY_CHARS)
+      : undefined;
+  const targetOutput =
+    typeof entry.targetOutput === "string" &&
+    VALID_TARGET_OUTPUTS.has(entry.targetOutput as NonNullable<BrainstormOption["targetOutput"]>)
+      ? (entry.targetOutput as NonNullable<BrainstormOption["targetOutput"]>)
+      : undefined;
+  const artifactItemId =
+    typeof entry.artifactItemId === "string" && entry.artifactItemId.trim()
+      ? entry.artifactItemId.trim().slice(0, MAX_AGENT_DIRECTION_LABEL_CHARS)
+      : entry.artifactItemId === null
+        ? null
+        : undefined;
+
+  return {
+    id,
+    label,
+    title,
+    summary,
+    ...(tradeoffs !== undefined ? { tradeoffs } : {}),
+    ...(targetOutput !== undefined ? { targetOutput } : {}),
+    ...(artifactItemId !== undefined ? { artifactItemId } : {}),
+  };
+}
+
+export function sanitizeDirectionArtifactRef(raw: unknown): DirectionArtifactRef | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const entry = raw as Record<string, unknown>;
+  const itemId =
+    typeof entry.itemId === "string" ? entry.itemId.trim().slice(0, MAX_AGENT_DIRECTION_LABEL_CHARS) : "";
+  const label =
+    typeof entry.label === "string" ? entry.label.trim().slice(0, MAX_AGENT_DIRECTION_LABEL_CHARS) : "";
+  if (!itemId || !label || !isValidDirectionArtifactKind(entry.kind)) return null;
+  return {
+    itemId,
+    kind: entry.kind,
+    label,
+  };
+}
+
+export function sanitizeDirectionMessage(raw: unknown): DirectionMessage | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const entry = raw as Record<string, unknown>;
+  const id = typeof entry.id === "string" ? entry.id.trim().slice(0, MAX_AGENT_DIRECTION_LABEL_CHARS) : "";
+  if (!id || !isValidDirectionMessageRole(entry.role)) return null;
+
+  const text =
+    typeof entry.text === "string"
+      ? entry.text.trim().slice(0, MAX_AGENT_DIRECTION_PROMPT_CHARS)
+      : "";
+  const authorLabel =
+    typeof entry.authorLabel === "string" && entry.authorLabel.trim()
+      ? entry.authorLabel.trim().slice(0, MAX_AGENT_DIRECTION_LABEL_CHARS)
+      : entry.authorLabel === null
+        ? null
+        : undefined;
+  const understanding =
+    typeof entry.understanding === "string" && entry.understanding.trim()
+      ? entry.understanding.trim().slice(0, MAX_DIRECTION_UNDERSTANDING_CHARS)
+      : entry.understanding === null
+        ? null
+        : undefined;
+
+  let questions: string[] | undefined;
+  if (Array.isArray(entry.questions) && entry.questions.length > 0) {
+    const seenQ = new Set<string>();
+    const outQ: string[] = [];
+    for (const q of entry.questions) {
+      if (typeof q !== "string") continue;
+      const trimmed = q.trim().slice(0, MAX_DIRECTION_QUESTION_CHARS);
+      if (!trimmed || seenQ.has(trimmed)) continue;
+      seenQ.add(trimmed);
+      outQ.push(trimmed);
+      if (outQ.length >= MAX_DIRECTION_QUESTIONS) break;
+    }
+    if (outQ.length > 0) questions = outQ;
+  }
+
+  let options: BrainstormOption[] | undefined;
+  if (Array.isArray(entry.options) && entry.options.length > 0) {
+    const seenOpt = new Set<string>();
+    const outOpt: BrainstormOption[] = [];
+    for (const rawOpt of entry.options) {
+      const opt = sanitizeBrainstormOption(rawOpt);
+      if (!opt || seenOpt.has(opt.id)) continue;
+      seenOpt.add(opt.id);
+      outOpt.push(opt);
+      if (outOpt.length >= MAX_BRAINSTORM_OPTIONS) break;
+    }
+    if (outOpt.length > 0) options = outOpt;
+  }
+
+  let artifacts: DirectionArtifactRef[] | undefined;
+  if (Array.isArray(entry.artifacts) && entry.artifacts.length > 0) {
+    const seenArt = new Set<string>();
+    const outArt: DirectionArtifactRef[] = [];
+    for (const rawArt of entry.artifacts) {
+      const art = sanitizeDirectionArtifactRef(rawArt);
+      if (!art) continue;
+      const key = `${art.itemId}:${art.kind}`;
+      if (seenArt.has(key)) continue;
+      seenArt.add(key);
+      outArt.push(art);
+      if (outArt.length >= MAX_DIRECTION_ARTIFACTS) break;
+    }
+    if (outArt.length > 0) artifacts = outArt;
+  }
+
+  // Drop completely empty messages that carry no text or structured payload.
+  if (!text && !understanding && !questions && !options && !artifacts) {
+    return null;
+  }
+
+  const createdAt = readDirectionTimestamp(entry.createdAt) ?? UNKNOWN_DIRECTION_TIMESTAMP;
+
+  return {
+    id,
+    role: entry.role,
+    text,
+    createdAt,
+    ...(authorLabel !== undefined ? { authorLabel } : {}),
+    ...(understanding !== undefined ? { understanding } : {}),
+    ...(questions ? { questions } : {}),
+    ...(options ? { options } : {}),
+    ...(artifacts ? { artifacts } : {}),
+  };
+}
+
+function sanitizeDirectionMessages(value: unknown): DirectionMessage[] | undefined {
+  if (!Array.isArray(value) || value.length === 0) return undefined;
+  const seen = new Set<string>();
+  const sanitized: DirectionMessage[] = [];
+  for (const raw of value) {
+    const msg = sanitizeDirectionMessage(raw);
+    if (!msg || seen.has(msg.id)) continue;
+    seen.add(msg.id);
+    sanitized.push(msg);
+  }
+  if (sanitized.length === 0) return undefined;
+  return sanitized.length > MAX_DIRECTION_MESSAGES
+    ? sanitized.slice(-MAX_DIRECTION_MESSAGES)
+    : sanitized;
 }
 
 /**
@@ -67,6 +298,9 @@ export function sanitizeAgentDirections(value: unknown): AgentDirection[] | unde
     const status: AgentDirectionStatus = isValidAgentDirectionStatus(entry.status)
       ? entry.status
       : "pending";
+    const kind: AgentDirectionKind | undefined = isValidAgentDirectionKind(entry.kind)
+      ? entry.kind
+      : undefined;
     const savedUpdatedAt = readDirectionTimestamp(entry.updatedAt);
     const createdAt = readDirectionTimestamp(entry.createdAt) ?? savedUpdatedAt ?? UNKNOWN_DIRECTION_TIMESTAMP;
     const updatedAt = savedUpdatedAt ?? createdAt;
@@ -90,10 +324,23 @@ export function sanitizeAgentDirections(value: unknown): AgentDirection[] | unde
           ? null
           : undefined;
     const commentIds = Array.isArray(entry.commentIds)
-      ? entry.commentIds
-          .filter((cid): cid is string => typeof cid === "string" && cid.trim().length > 0)
-          .map((cid) => cid.trim())
+      ? Array.from(
+          new Set(
+            entry.commentIds
+              .filter((cid): cid is string => typeof cid === "string" && cid.trim().length > 0)
+              .map((cid) => cid.trim()),
+          ),
+        )
       : undefined;
+    const sketchItemIds = sanitizeLinkedIdList(entry.sketchItemIds, MAX_DIRECTION_LINKED_IDS);
+    const referenceItemIds = sanitizeLinkedIdList(entry.referenceItemIds, MAX_DIRECTION_LINKED_IDS);
+    const pickedOptionId =
+      typeof entry.pickedOptionId === "string" && entry.pickedOptionId.trim()
+        ? entry.pickedOptionId.trim().slice(0, MAX_AGENT_DIRECTION_LABEL_CHARS)
+        : entry.pickedOptionId === null
+          ? null
+          : undefined;
+    const messages = sanitizeDirectionMessages(entry.messages);
     const agentNote =
       typeof entry.agentNote === "string" && entry.agentNote.trim()
         ? entry.agentNote.trim().slice(0, MAX_AGENT_DIRECTION_NOTE_CHARS)
@@ -113,16 +360,72 @@ export function sanitizeAgentDirections(value: unknown): AgentDirection[] | unde
       status,
       createdAt,
       updatedAt,
+      ...(kind !== undefined ? { kind } : {}),
       ...(targetItemId !== undefined ? { targetItemId } : {}),
       ...(targetNodeId !== undefined ? { targetNodeId } : {}),
       ...(targetName !== undefined ? { targetName } : {}),
       ...(commentIds && commentIds.length > 0 ? { commentIds } : {}),
+      ...(sketchItemIds && sketchItemIds.length > 0 ? { sketchItemIds } : {}),
+      ...(referenceItemIds && referenceItemIds.length > 0 ? { referenceItemIds } : {}),
+      ...(pickedOptionId !== undefined ? { pickedOptionId } : {}),
+      ...(messages && messages.length > 0 ? { messages } : {}),
       ...(agentNote !== undefined ? { agentNote } : {}),
       ...(actorLabel !== undefined ? { actorLabel } : {}),
     });
   }
 
   return sanitized.length > 0 ? trimAgentDirectionHistory(sanitized) : undefined;
+}
+
+/** Return the options from the most recent message in `direction` that carries options. */
+export function getLatestBrainstormOptions(direction: AgentDirection): BrainstormOption[] {
+  const messages = direction.messages;
+  if (!messages || messages.length === 0) return [];
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const opts = messages[i]?.options;
+    if (opts && opts.length > 0) return opts;
+  }
+  return [];
+}
+
+/**
+ * Find the most recent open/picked brainstorm direction whose latest option round
+ * links `artifactItemId === itemId`. Used by canvas option badges and quick actions.
+ */
+export function findActiveBrainstormOptionForItem(
+  directions: readonly AgentDirection[] | undefined,
+  itemId: string,
+): { direction: AgentDirection; option: BrainstormOption; isPicked: boolean } | null {
+  if (!directions || directions.length === 0 || !itemId) return null;
+
+  const candidates = directions
+    .map((direction, index) => ({
+      direction,
+      index,
+      updatedAtMs: Number.isFinite(Date.parse(direction.updatedAt))
+        ? Date.parse(direction.updatedAt)
+        : 0,
+    }))
+    .filter(({ direction }) => {
+      if (!isOpenAgentDirection(direction)) return false;
+      if (direction.kind === "direction") return false;
+      return getLatestBrainstormOptions(direction).length > 0;
+    })
+    .sort((a, b) => b.updatedAtMs - a.updatedAtMs || a.index - b.index);
+
+  for (const { direction } of candidates) {
+    const latestOptions = getLatestBrainstormOptions(direction);
+    const match = latestOptions.find((option) => option.artifactItemId === itemId);
+    if (match) {
+      return {
+        direction,
+        option: match,
+        isPicked: direction.pickedOptionId === match.id,
+      };
+    }
+  }
+
+  return null;
 }
 
 /**
@@ -141,8 +444,11 @@ export function formatAgentDirectionBrief(args: {
   }>;
 }): string {
   const { direction, projectId, comments = [] } = args;
+  const isBrainstorm = direction.kind === "brainstorm";
+  const hasSketches = (direction.sketchItemIds?.length ?? 0) > 0;
+
   const lines: string[] = [
-    "### Studio OS Direction",
+    isBrainstorm ? "### Studio OS Brainstorm" : "### Studio OS Direction",
     "",
     direction.prompt.trim(),
     "",
@@ -150,6 +456,9 @@ export function formatAgentDirectionBrief(args: {
     `- **Status:** \`${direction.status}\``,
   ];
 
+  if (direction.kind) {
+    lines.push(`- **Kind:** \`${direction.kind}\``);
+  }
   if (projectId) {
     lines.push(`- **Project ID:** \`${projectId}\``);
   }
@@ -162,6 +471,26 @@ export function formatAgentDirectionBrief(args: {
     if (targetParts.length > 0) {
       lines.push(`- **Target:** ${targetParts.join(" · ")}`);
     }
+  }
+  if (direction.sketchItemIds && direction.sketchItemIds.length > 0) {
+    lines.push(
+      `- **Sketches:** ${direction.sketchItemIds.map((id) => `\`${id}\``).join(", ")}`,
+    );
+  }
+  if (direction.referenceItemIds && direction.referenceItemIds.length > 0) {
+    lines.push(
+      `- **References:** ${direction.referenceItemIds.map((id) => `\`${id}\``).join(", ")}`,
+    );
+  }
+  if (direction.pickedOptionId) {
+    const pickedOpt = (direction.messages ?? [])
+      .flatMap((m) => m.options ?? [])
+      .find((opt) => opt.id === direction.pickedOptionId);
+    lines.push(
+      pickedOpt
+        ? `- **Picked Option:** ${pickedOpt.label} — ${pickedOpt.title} (\`${direction.pickedOptionId}\`)`
+        : `- **Picked Option:** \`${direction.pickedOptionId}\``,
+    );
   }
 
   if (comments.length > 0) {
@@ -176,10 +505,35 @@ export function formatAgentDirectionBrief(args: {
     }
   }
 
-  lines.push(
-    "",
-    "_Use Studio OS MCP `get_directions` to fetch full context, and `update_direction` (`in_progress` → `done`) with `agentNote` when complete._",
-  );
+  if (direction.messages && direction.messages.length > 0) {
+    const recent = direction.messages.slice(-6);
+    lines.push("", "**Recent Thread Messages:**");
+    for (const msg of recent) {
+      const who = msg.authorLabel?.trim() || msg.role;
+      const summaryText = msg.text.trim() || msg.understanding?.trim() || "(structured update)";
+      const extras: string[] = [];
+      if (msg.options && msg.options.length > 0) {
+        extras.push(`${msg.options.length} option${msg.options.length === 1 ? "" : "s"}`);
+      }
+      if (msg.questions && msg.questions.length > 0) {
+        extras.push(`${msg.questions.length} question${msg.questions.length === 1 ? "" : "s"}`);
+      }
+      const suffix = extras.length > 0 ? ` _(${extras.join(", ")})_` : "";
+      lines.push(`- **${who}:** ${summaryText}${suffix}`);
+    }
+  }
+
+  if (isBrainstorm || hasSketches) {
+    lines.push(
+      "",
+      "_Use Studio OS MCP `get_design_brief`, `get_references`, and `get_render(sketchId)` to see full taste + sketch context, call `present_visual_options` to place 2–4 taste-calibrated visual options side-by-side on the canvas (and share/open the returned `canvasUrl`), and call `update_direction` (`in_progress` → `options_ready` / `done`) with `reply` or `agentNote`._",
+    );
+  } else {
+    lines.push(
+      "",
+      "_Use Studio OS MCP `get_directions` to fetch full context, and `update_direction` (`in_progress` → `done`) with `agentNote` when complete._",
+    );
+  }
 
   return lines.join("\n");
 }

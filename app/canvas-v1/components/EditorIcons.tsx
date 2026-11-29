@@ -152,13 +152,13 @@ export function IconInputField({ size = 14, strokeWidth = 1.1, className }: Edit
   );
 }
 
-/** Pen-tool nib with a slit and a node dot */
+/** Pen-tool nib filling the live area, with a slit and a node dot */
 export function IconVectorPen({ size = 14, strokeWidth = 1.1, className }: EditorIconProps) {
   return (
     <svg {...createSvgProps(size, strokeWidth, className)}>
-      <path d="M7 2.5l3.2 4a.8.8 0 0 1 .06.9L9 10.5H5L3.74 7.4a.8.8 0 0 1 .06-.9Z" />
-      <path d="M7 2.5v3.3" />
-      <circle cx="7" cy="6.9" r="1" fill="currentColor" stroke="none" />
+      <path d="M7 2l3.7 5.08a1 1 0 0 1 .14.91L9.5 12h-5L3.16 7.99a1 1 0 0 1 .14-.91Z" />
+      <path d="M7 2v4" />
+      <circle cx="7" cy="7.5" r="1.1" fill="currentColor" stroke="none" />
     </svg>
   );
 }
@@ -203,12 +203,13 @@ export function IconHandPalm({ size = 14, strokeWidth = 1.1, className }: Editor
   );
 }
 
-/** Prompt */
+/** Direction prompt: a box holding a `>` caret and two stacked slats, short over long, after the Studio OS mark */
 export function IconPrompt({ size = 14, strokeWidth = 1.1, className }: EditorIconProps) {
   return (
     <svg {...createSvgProps(size, strokeWidth, className)}>
       <rect x="2" y="3" width="10" height="8" rx="0.8" />
-      <path d="M4.5 5.5l1.15 1.15a0.5 0.5 0 0 1 0 0.7L4.5 8.5M7.5 8.5h2" />
+      <path d="M4.5 5.5 6 7 4.5 8.5" />
+      <path d="M7.5 5.5h2M7.5 8.5h3" />
     </svg>
   );
 }
@@ -681,7 +682,7 @@ export function IconSearch({ size = 14, strokeWidth = 1.1, className }: EditorIc
 export function IconRuler({ size = 14, strokeWidth = 1.1, className }: EditorIconProps) {
   return (
     <svg {...createSvgProps(size, strokeWidth, className)}>
-      <path d="M2.5 4.5v5M11.5 4.5v5M3.5 7h7M5 5.5 3.5 7 5 8.5M9 5.5 10.5 7 9 8.5" />
+      <path d="M2.5 3.5v7M11.5 3.5v7M4 7h6M6 5 4 7l2 2M8 5l2 2-2 2" />
     </svg>
   );
 }
@@ -695,11 +696,11 @@ export function IconCommentBubble({ size = 14, strokeWidth = 1.1, className }: E
   );
 }
 
-/** Inspect */
+/** Dev / Inspect mode: a pair of code brackets `< >` */
 export function IconInspectCode({ size = 14, strokeWidth = 1.1, className }: EditorIconProps) {
   return (
     <svg {...createSvgProps(size, strokeWidth, className)}>
-      <path d="M4.8 4 2.51 6.45a.8.8 0 0 0 0 1.1L4.8 10M9.2 4l2.29 2.45a.8.8 0 0 1 0 1.1L9.2 10" />
+      <path d="M5 3.5 2.45 6.48a.8.8 0 0 0 0 1.04L5 10.5M9 3.5l2.55 2.98a.8.8 0 0 1 0 1.04L9 10.5" />
     </svg>
   );
 }

@@ -22,7 +22,7 @@ export const STUDIO_OS_MCP_INSTRUCTIONS = [
   "Studio OS is a shared web-native design canvas for co-editing with the designer.",
   "Follow this workflow:",
   "1. Project discovery: omit projectId when your token is already bound to a project; otherwise call list_projects first.",
-  "2. Read taste, constraints, and visual references first: call get_design_brief (or check_taste with targetsOnly: true) and, when the project has references, call get_references so you see the actual reference pixels, weights, roles, and designer annotations before designing.",
+  "2. Read taste, constraints, and visual references first: call get_design_brief (or check_taste with targetsOnly: true) and, when the project has references, call get_references so you see the actual reference pixels, weights, roles, and designer annotations before designing. Also check get_directions (or pendingDirections in get_canvas / get_design_brief) for designer instructions queued from the canvas Direction (K) drawer, and call update_direction (in_progress -> done with agentNote and optional resolveComments: true) as you work.",
   "3. Author or update designs: submit complete IR v7 DesignNode screens with submit_design, or make surgical co-edits with patch_node (supports breakpoint: \"mobile\", null style clears, and hidden), insert_node, delete_node, move_node, or write_canvas.",
   "4. Run critique_design for deterministic checks. Pass the design author's actual model or provider in authorModel to request a visual critique from a different model family. Inspect visually with get_render and verify taste rules with check_taste (re-checking with previousIssueIds until clean).",
   "5. Code handoff and co-editing: export React + Tailwind TSX via get_screen_design(format: \"tsx\", nodeIds: true), and pull designer canvas edits back into code with get_selection and get_canvas_changes.",
@@ -1011,6 +1011,61 @@ export function registerStudioOsMcpTools(
         callStudioApi(context, "/api/agent/visual-review", {
           ...args,
           projectId: resolveProjectId(context, args.projectId),
+        }),
+      ),
+  );
+
+  server.registerTool(
+    "get_directions",
+    {
+      description:
+        "Read designer instructions queued in the Studio OS Direction (K) drawer, including active selection target and linked canvas comment threads. Defaults to open (pending and in_progress) directions.",
+      inputSchema: {
+        projectId: z.string().optional(),
+        status: z.enum(["open", "all", "pending", "in_progress", "done", "dismissed"]).optional(),
+      },
+    },
+    async (args, extra) =>
+      withContext(extra, (context) =>
+        callStudioApi(context, "/api/agent/canvas", {
+          action: "get_directions",
+          projectId: resolveProjectId(context, args.projectId),
+          ...(args.status ? { status: args.status } : {}),
+        }),
+      ),
+  );
+
+  server.registerTool(
+    "update_direction",
+    {
+      description:
+        "Update the status (in_progress, done, dismissed, or pending) and optional response note of a queued designer direction from the Direction (K) drawer. Set resolveComments: true when marking done to also resolve linked pinned comments.",
+      inputSchema: {
+        projectId: z.string().optional(),
+        directionId: z.string(),
+        status: z.enum(["pending", "in_progress", "done", "dismissed"]),
+        agentNote: z.string().nullable().optional(),
+        actorLabel: z.string().nullable().optional(),
+        resolveComments: z.boolean().optional(),
+        expectedRevision: z.number().int().nonnegative().optional(),
+      },
+    },
+    async (args, extra) =>
+      withContext(extra, (context) =>
+        callStudioApi(context, "/api/agent/canvas", {
+          action: "write",
+          projectId: resolveProjectId(context, args.projectId),
+          ...(args.expectedRevision !== undefined ? { expectedRevision: args.expectedRevision } : {}),
+          operations: [
+            {
+              type: "update_direction",
+              directionId: args.directionId,
+              status: args.status,
+              ...(args.agentNote !== undefined ? { agentNote: args.agentNote } : {}),
+              ...(args.actorLabel !== undefined ? { actorLabel: args.actorLabel } : {}),
+              ...(args.resolveComments !== undefined ? { resolveComments: args.resolveComments } : {}),
+            },
+          ],
         }),
       ),
   );

@@ -10,6 +10,7 @@ import {
   buildCanvasSummary,
   extractWriteFocusTarget,
   getCanvasCode,
+  getCanvasDirections,
   getCanvasNode,
   resolveInsertedNodeIds,
   type CanvasAgentOperation,
@@ -58,10 +59,11 @@ export async function POST(req: NextRequest) {
   }
 
   const guarded = await readGuardedJson<{
-    action: "get" | "get_node" | "get_code" | "write" | "changes";
+    action: "get" | "get_node" | "get_code" | "get_directions" | "write" | "changes";
     projectId: string;
     itemId?: string;
     nodeId?: string;
+    status?: "open" | "all" | "pending" | "in_progress" | "done" | "dismissed";
     operations?: CanvasAgentOperation[];
     expectedRevision?: number;
     includeSummary?: boolean;
@@ -85,6 +87,7 @@ export async function POST(req: NextRequest) {
     projectId,
     itemId,
     nodeId,
+    status,
     operations,
     expectedRevision,
     includeSummary,
@@ -343,5 +346,30 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  return NextResponse.json({ error: "action must be get, get_node, get_code, write, or changes" }, { status: 400 });
+  if (action === "get_directions") {
+    try {
+      const doc = await agentLoadCanvas(convexAuth, auth.projectId!);
+      const canvasState = doc?.state
+        ? normalizeRemoteCanvasState(doc.state)
+        : normalizeRemoteCanvasState(null);
+      const summary = buildCanvasSummary(canvasState);
+      const directionsResult = getCanvasDirections(canvasState, { status });
+      await rememberRevision(convexAuth, auth.projectId!, doc?.revision).catch(() => undefined);
+      return NextResponse.json({
+        projectId,
+        revision: doc?.revision ?? null,
+        ...directionsResult,
+        selection: summary.selection,
+        openComments: summary.comments,
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Failed to load canvas directions";
+      return NextResponse.json({ error: message }, { status: 502 });
+    }
+  }
+
+  return NextResponse.json(
+    { error: "action must be get, get_node, get_code, get_directions, write, or changes" },
+    { status: 400 },
+  );
 }

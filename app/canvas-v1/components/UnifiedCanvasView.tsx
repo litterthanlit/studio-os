@@ -42,6 +42,7 @@ import { InspectorPanelV3 } from "./InspectorPanelV3";
 import { EditorLeftPanel, type EditorLeftTabId } from "./EditorLeftPanel";
 import { EditorTransportBar } from "./EditorTransportBar";
 import { PromptComposerV2 } from "./PromptComposerV2";
+import { isOpenAgentDirection } from "@/lib/canvas/agent-direction";
 import { useEditorTheme } from "../hooks/useEditorTheme";
 import { EditorShortcutsModal } from "./EditorShortcutsModal";
 import { IconPrompt } from "./EditorIcons";
@@ -480,6 +481,10 @@ export function UnifiedCanvasView({
   const unresolvedCommentCount = React.useMemo(
     () => commentItems.filter((c) => !c.resolved && c.text.trim().length > 0).length,
     [commentItems],
+  );
+  const pendingDirectionCount = React.useMemo(
+    () => (state.agentDirections ?? []).filter(isOpenAgentDirection).length,
+    [state.agentDirections],
   );
 
   // Keyboard shortcuts
@@ -1900,6 +1905,7 @@ export function UnifiedCanvasView({
         promptOpen={promptDrawerOpen}
         onTogglePrompt={togglePromptDrawer}
         unresolvedCommentCount={unresolvedCommentCount}
+        pendingDirectionCount={pendingDirectionCount}
       />
 
       {/* Master edit mode overlay (Track 3) */}

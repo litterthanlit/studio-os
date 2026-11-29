@@ -1077,10 +1077,10 @@ function testSurgicalNodeOperations() {
     boundProjectId: null,
     fetchImpl: fetch,
   }));
-  for (const tool of ["patch_node", "insert_node", "delete_node", "move_node"]) {
+  for (const tool of ["patch_node", "insert_node", "delete_node", "move_node", "get_directions", "update_direction"]) {
     assert.ok(registered.has(tool), `MCP registry exposes ${tool}`);
   }
-  assert.equal(registered.size, 31, "MCP registry registers all 31 tools");
+  assert.equal(registered.size, 33, "MCP registry registers all 33 tools");
 
   const antigravityReadme = readRepoFile("extensions/antigravity/README.md");
   for (const toolName of registered) {

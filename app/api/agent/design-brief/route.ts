@@ -94,6 +94,7 @@ export async function POST(req: NextRequest) {
       layeredTaste: effectiveState.layeredTaste,
       references: summary.references,
       existingScreens: summary.artboards,
+      pendingDirections: summary.pendingDirections,
       fidelityMode: resolvedFidelityMode,
       appScreen: appScreen === true,
     });

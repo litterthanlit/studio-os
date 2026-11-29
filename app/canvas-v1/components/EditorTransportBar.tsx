@@ -53,6 +53,7 @@ type EditorTransportBarProps = {
   promptOpen: boolean;
   onTogglePrompt: () => void;
   unresolvedCommentCount?: number;
+  pendingDirectionCount?: number;
 };
 
 export function EditorTransportBar({
@@ -63,7 +64,19 @@ export function EditorTransportBar({
   promptOpen,
   onTogglePrompt,
   unresolvedCommentCount = 0,
+  pendingDirectionCount = 0,
 }: EditorTransportBarProps) {
+  const dockBadgeCount = pendingDirectionCount > 0 ? pendingDirectionCount : unresolvedCommentCount;
+  const dockBadgeTitle = [
+    pendingDirectionCount > 0
+      ? `${pendingDirectionCount} queued agent direction${pendingDirectionCount === 1 ? "" : "s"}`
+      : null,
+    unresolvedCommentCount > 0
+      ? `${unresolvedCommentCount} open canvas comment${unresolvedCommentCount === 1 ? "" : "s"}`
+      : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
   return (
     <div
       className="absolute bottom-3 left-1/2 z-30 flex h-[50px] -translate-x-1/2 items-center rounded-[12px] border border-[var(--dock-border)] bg-[var(--dock-bg)] p-1.5"
@@ -134,17 +147,20 @@ export function EditorTransportBar({
         >
           <IconPrompt size={18} strokeWidth={1.05} className="shrink-0" />
           <span>Direction</span>
-          {unresolvedCommentCount > 0 && (
+          {dockBadgeCount > 0 && (
             <span
+              data-testid="direction-dock-badge"
               className={cn(
                 "rounded-full px-1.5 py-[1px] font-mono text-[10px] leading-none tabular-nums",
                 promptOpen
                   ? "bg-white/20 text-white"
-                  : "bg-[var(--accent-subtle)] text-[var(--accent-text)]"
+                  : pendingDirectionCount > 0
+                    ? "bg-[var(--accent)] text-white"
+                    : "bg-[var(--accent-subtle)] text-[var(--accent-text)]"
               )}
-              title={`${unresolvedCommentCount} open canvas comment${unresolvedCommentCount === 1 ? "" : "s"}`}
+              title={dockBadgeTitle}
             >
-              {unresolvedCommentCount}
+              {dockBadgeCount}
             </span>
           )}
           <kbd

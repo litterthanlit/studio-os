@@ -1,3 +1,6 @@
+import {
+  sanitizeAgentDirections,
+} from "./agent-direction";
 import type { UnifiedCanvasState } from "./unified-canvas-state";
 
 export const CANVAS_V3_SYNC_PREFIX = "studio-os:canvas-v3-sync:";
@@ -64,9 +67,13 @@ export function stripCanvasForPersistence(state: UnifiedCanvasState): UnifiedCan
     return item;
   });
 
+  const persistedDirections = sanitizeAgentDirections(state.agentDirections);
+  const { agentDirections: _ignoredDirections, ...rest } = state;
+
   return {
-    ...state,
+    ...rest,
     items: strippedItems,
+    ...(persistedDirections ? { agentDirections: persistedDirections } : {}),
     prompt: {
       ...state.prompt,
       isGenerating: false,

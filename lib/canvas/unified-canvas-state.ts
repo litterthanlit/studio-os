@@ -71,6 +71,24 @@ export type MasterEditSession = {
   returnTo: MasterEditReturnTarget | null;
 };
 
+export type AgentDirectionStatus = "pending" | "in_progress" | "done" | "dismissed";
+
+export type AgentDirection = {
+  id: string;
+  prompt: string;
+  status: AgentDirectionStatus;
+  createdAt: string;
+  updatedAt: string;
+  targetItemId?: string | null;
+  targetNodeId?: string | null;
+  targetName?: string | null;
+  commentIds?: string[];
+  agentNote?: string | null;
+  actorLabel?: string | null;
+};
+
+export const MAX_AGENT_DIRECTIONS = 50;
+
 export type UnifiedCanvasState = {
   schemaVersion: 4;
   viewport: { pan: { x: number; y: number }; zoom: number };
@@ -95,6 +113,8 @@ export type UnifiedCanvasState = {
     /** Live Build (1.9): top-level sections that have streamed in for the running generation. Transient — NOT persisted. */
     liveSections?: DesignNode[];
   };
+  /** Queued designer instructions for connected MCP agents (synced via Convex). */
+  agentDirections?: AgentDirection[];
   aiPreview: AIPreviewSession | null;
   masterEditSession: MasterEditSession | null;  // Track 3 — isolated master editing
   exportArtifact: ExportArtifact | null;

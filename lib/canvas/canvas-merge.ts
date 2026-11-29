@@ -22,7 +22,13 @@ import { hashCanvasPersistState, stableSerialize } from "./canvas-content-hash";
 import { isValidRemoteCanvasState, normalizeRemoteCanvasState } from "./canvas-convex-sync";
 import { getNodeTree, withUpdatedTree } from "./canvas-item-conversion";
 import { findDesignNodeById, type DesignNode } from "./design-node";
-import { createEmptyCanvas, type CanvasItem, type UnifiedCanvasState } from "./unified-canvas-state";
+import {
+  createEmptyCanvas,
+  MAX_AGENT_DIRECTIONS,
+  type AgentDirection,
+  type CanvasItem,
+  type UnifiedCanvasState,
+} from "./unified-canvas-state";
 
 export type CanvasMergeConflict = {
   itemId: string;
@@ -611,6 +617,108 @@ export type GestureHold = ReturnType<typeof createGestureHold>;
 
 // ─── Full canvas state merge ─────────────────────────────────────────────────
 
+function parseDirectionUpdatedAt(direction: AgentDirection): number {
+  const parsed = Date.parse(direction.updatedAt);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+/**
+ * Three-way merge of queued `agentDirections` by `id`.
+ * Keeps locally queued directions when an agent writes to the canvas remotely,
+ * adopts remote agent status/note updates when the designer also made local edits,
+ * and respects deletions on either side when untouched on the other.
+ */
+export function mergeAgentDirections(args: {
+  base?: AgentDirection[];
+  local?: AgentDirection[];
+  remote?: AgentDirection[];
+}): { directions: AgentDirection[] | undefined; localKept: number } {
+  const baseList = args.base ?? [];
+  const localList = args.local ?? [];
+  const remoteList = args.remote ?? [];
+
+  const baseById = new Map(baseList.map((entry) => [entry.id, entry]));
+  const localById = new Map(localList.map((entry) => [entry.id, entry]));
+  const remoteById = new Map(remoteList.map((entry) => [entry.id, entry]));
+
+  // Order: brand-new local additions first, then remote list order, then remaining local-only entries.
+  const orderedIds: string[] = [];
+  const seen = new Set<string>();
+  const addOrder = (id: string) => {
+    if (!seen.has(id)) {
+      seen.add(id);
+      orderedIds.push(id);
+    }
+  };
+
+  for (const entry of localList) {
+    if (!baseById.has(entry.id) && !remoteById.has(entry.id)) addOrder(entry.id);
+  }
+  for (const entry of remoteList) addOrder(entry.id);
+  for (const entry of localList) addOrder(entry.id);
+
+  const merged: AgentDirection[] = [];
+  let localKept = 0;
+
+  for (const id of orderedIds) {
+    const b = baseById.get(id);
+    const l = localById.get(id);
+    const r = remoteById.get(id);
+
+    if (l && !r && !b) {
+      merged.push(l);
+      localKept += 1;
+      continue;
+    }
+    if (r && !l && !b) {
+      merged.push(r);
+      continue;
+    }
+    if (b && !l && r) {
+      // Deleted locally: omit if remote didn't change it; keep remote if remote updated it.
+      if (equal(b, r)) continue;
+      merged.push(r);
+      continue;
+    }
+    if (b && l && !r) {
+      // Deleted remotely: omit if local didn't change it; keep local if local updated it.
+      if (equal(b, l)) continue;
+      merged.push(l);
+      localKept += 1;
+      continue;
+    }
+    if (!l || !r) continue;
+
+    if (equal(b, r) && !equal(b, l)) {
+      merged.push(l);
+      localKept += 1;
+      continue;
+    }
+    if (equal(b, l) && !equal(b, r)) {
+      merged.push(r);
+      continue;
+    }
+    if (equal(l, r)) {
+      merged.push(r);
+      continue;
+    }
+
+    // Both sides modified the same direction: pick the newer timestamp (tie-break to remote).
+    if (parseDirectionUpdatedAt(l) > parseDirectionUpdatedAt(r)) {
+      merged.push(l);
+      localKept += 1;
+    } else {
+      merged.push(r);
+    }
+  }
+
+  const capped = merged.slice(0, MAX_AGENT_DIRECTIONS);
+  return {
+    directions: capped.length > 0 ? capped : undefined,
+    localKept,
+  };
+}
+
 export function mergeCanvasStates(args: {
   base: UnifiedCanvasState;
   local: UnifiedCanvasState;
@@ -622,6 +730,12 @@ export function mergeCanvasStates(args: {
     base: base.items,
     local: local.items,
     remote: remote.items,
+  });
+
+  const { directions: mergedDirections, localKept: directionLocalKept } = mergeAgentDirections({
+    base: base.agentDirections,
+    local: local.agentDirections,
+    remote: remote.agentDirections,
   });
 
   const pick = <T>(baseValue: T, localValue: T, remoteValue: T): T =>
@@ -651,7 +765,13 @@ export function mergeCanvasStates(args: {
     selection,
   };
 
-  return { state, conflicts, localChangesKept };
+  if (mergedDirections) {
+    state.agentDirections = mergedDirections;
+  } else {
+    delete state.agentDirections;
+  }
+
+  return { state, conflicts, localChangesKept: localChangesKept + directionLocalKept };
 }
 
 // ─── Provider decisions (pure, so the proof can test them) ──────────────────

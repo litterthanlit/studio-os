@@ -680,11 +680,11 @@ export function IconSearch({ size = 14, strokeWidth = 1.1, className }: EditorIc
   );
 }
 
-/** Measure: two end stops with a bold double-headed arrow between them (│←→│), for the Ruler & Measure tool */
+/** Measure: two end stops with a wide, bold double-headed arrow between them (│←→│), for the Ruler & Measure tool */
 export function IconRuler({ size = 14, strokeWidth = 1.1, className }: EditorIconProps) {
   return (
     <svg {...createSvgProps(size, strokeWidth, className)}>
-      <path d="M2 3.5v7M12 3.5v7M3.5 7h7M5.5 5 3.5 7l2 2M8.5 5l2 2-2 2" />
+      <path d="M1.5 3v8M12.5 3v8M3 7h8M5.5 4.5 3 7l2.5 2.5M8.5 4.5 11 7 8.5 9.5" />
     </svg>
   );
 }

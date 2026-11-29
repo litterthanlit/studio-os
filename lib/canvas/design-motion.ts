@@ -267,7 +267,10 @@ export function motionToCss(motion: MotionValue, scopeKey: string): MotionCssRes
   const hash = fnv1aBase36(`${scopeKey}|${safe.preset}|${distancePx}`);
   const keyframeName = `sos-m-${slug}-${hash}`;
   const keyframesCss = `@keyframes ${keyframeName} { ${buildKeyframesBody(safe.preset, distancePx)} }`;
-  const animationCss = `${keyframeName} ${durationMs}ms ${easingCss} ${delayMs}ms ${iterations} both`;
+  // Use `backwards` (not `both`/`forwards`) so `0%` applies during `delayMs` while releasing
+  // the CSS Animation cascade layer at completion — otherwise `forwards` locks `transform`/
+  // `opacity` and silently blocks author `:hover` transitions.
+  const animationCss = `${keyframeName} ${durationMs}ms ${easingCss} ${delayMs}ms ${iterations} backwards`;
 
   return {
     keyframeName,

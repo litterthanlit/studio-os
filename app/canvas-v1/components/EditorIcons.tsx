@@ -204,14 +204,14 @@ export function IconHandPalm({ size = 14, strokeWidth = 1.1, className }: Editor
 }
 
 /**
- * Direction prompt ("D1"): a `>` caret, a typed slat level with its apex, and the Studio OS mark's full-width base
- * slat below. The tall caret keeps the pair from reading as `>-` at 11-13px.
+ * Direction prompt: a `>` caret, a typed slat aligned near its lower arm (`>_`),
+ * and the Studio OS mark's full-width base slat below.
  */
 export function IconPrompt({ size = 14, strokeWidth = 1.1, className }: EditorIconProps) {
   return (
     <svg {...createSvgProps(size, strokeWidth, className)}>
-      <path d="M2.5 2 6 5.5 2.5 9" />
-      <path d="M8 5.5h4M2 12h10" />
+      <path d="M2 3 6 5.5 2 8" />
+      <path d="M6.5 7.5h5.5M2 11h10" />
     </svg>
   );
 }

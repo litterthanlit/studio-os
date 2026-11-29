@@ -74,6 +74,7 @@ export function GapHandle({
         onPointerDown={onDragStart}
         onPointerMove={onDragMove}
         onPointerUp={onDragEnd}
+        onPointerCancel={onDragEnd}
       />
 
       {/* Visual handle dot */}

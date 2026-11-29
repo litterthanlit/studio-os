@@ -7,6 +7,11 @@ import { GapHandle } from "./GapHandle";
 import { PaddingHandle } from "./PaddingHandle";
 import { MeasurementLabel } from "./MeasurementLabel";
 import {
+  formatGap,
+  parseGap,
+  type GapPair,
+} from "@/lib/canvas/alignment-grid";
+import {
   calculateGapRects,
   constrainValue,
   type GapRect,
@@ -98,9 +103,11 @@ export function LayoutHandlesOverlay({
   // strictly BEFORE the first mutation.
   const gapDragRef = React.useRef<{
     gapIndex: number;
+    axis: "row" | "column";
     startClientX: number;
     startClientY: number;
     startValue: number;
+    initialGapPair: GapPair;
     initialGap: number | string | undefined;
     historyPushed: boolean;
     lastEmittedValue: number | null;
@@ -126,8 +133,9 @@ export function LayoutHandlesOverlay({
     selectedNode.type !== "frame" ||
     isVectorFrame;
 
-  const selectedGap =
-    typeof selectedNode?.style.gap === "number" ? selectedNode.style.gap : 0;
+  const activeDirection = selectedNode?.style.flexDirection === "column" ? "column" : "row";
+  const parsedGap = parseGap(selectedNode?.style.gap);
+  const selectedGap = activeDirection === "column" ? parsedGap.row : parsedGap.column;
   // Enable gap handles only for 1D flex containers (never 2D display: "grid").
   const isLayoutContainer =
     !isNonContainerLeaf &&
@@ -182,22 +190,27 @@ export function LayoutHandlesOverlay({
       // inside a CSS transform:scale(zoom) subtree — convert to container-local CSS px.
       const ox = (parentRect.left - containerRect.left) / z;
       const oy = (parentRect.top - containerRect.top) / z;
+      const activeDragGapIndex = gapDragRef.current?.gapIndex ?? null;
       const transformed = rects
         .map((r) => ({
           ...r,
           x: ox + r.x / z,
           y: oy + r.y / z,
-          width: r.width / z,
-          height: r.height / z,
+          width: Math.max(0, r.width / z),
+          height: Math.max(0, r.height / z),
           centerX: ox + r.centerX / z,
           centerY: oy + r.centerY / z,
         }))
-        // Skip zero/tiny or wrapped/overlapping gaps so phantom dots never land on children
-        .filter((r) =>
-          direction === "row"
+        // Skip zero/tiny or wrapped/overlapping gaps at rest, but keep the active dragged
+        // gap handle mounted all the way to 0px so pointer capture never drops mid-gesture.
+        .filter((r) => {
+          if (activeDragGapIndex !== null && r.index === activeDragGapIndex) {
+            return true;
+          }
+          return direction === "row"
             ? r.width >= 4 && r.height > 0
-            : r.height >= 4 && r.width > 0,
-        );
+            : r.height >= 4 && r.width > 0;
+        });
       setGapRects(transformed);
     };
 
@@ -208,7 +221,7 @@ export function LayoutHandlesOverlay({
     observer.observe(parentEl);
 
     return () => observer.disconnect();
-  }, [selectedNodeId, selectedNode, isLayoutContainer, containerRef, tree, zoom]);
+  }, [selectedNodeId, selectedNode, isLayoutContainer, containerRef, tree, zoom, dragState.isDragging]);
 
   // Measure padding when selection changes
   React.useEffect(() => {
@@ -279,19 +292,24 @@ export function LayoutHandlesOverlay({
   const handleGapDragStart = React.useCallback(
     (gapIndex: number, pointerEvent: React.PointerEvent) => {
       if (pointerEvent.button !== 0) return;
-      const gapRect = gapRects[gapIndex];
+      const gapRect = gapRects.find((g) => g.index === gapIndex);
       if (!gapRect || !selectedNode || isVectorFrame) return;
 
       pointerEvent.stopPropagation();
       pointerEvent.preventDefault();
 
-      const startValue = typeof selectedNode.style.gap === "number" ? selectedNode.style.gap : 0;
+      const axis: "row" | "column" =
+        selectedNode.style.flexDirection === "column" ? "row" : "column";
+      const initialGapPair = parseGap(selectedNode.style.gap);
+      const startValue = axis === "row" ? initialGapPair.row : initialGapPair.column;
 
       gapDragRef.current = {
         gapIndex,
+        axis,
         startClientX: pointerEvent.clientX,
         startClientY: pointerEvent.clientY,
         startValue,
+        initialGapPair,
         initialGap: selectedNode.style.gap,
         historyPushed: false,
         lastEmittedValue: null,
@@ -327,9 +345,8 @@ export function LayoutHandlesOverlay({
         return;
       }
 
-      const direction = selectedNode.style.flexDirection === "column" ? "column" : "row";
       const z = zoom > 0 ? zoom : 1;
-      const deltaPixels = direction === "row" ? dxScreen / z : dyScreen / z;
+      const deltaPixels = session.axis === "column" ? dxScreen / z : dyScreen / z;
 
       const increment = e.shiftKey ? 10 : 1;
       const newValue = constrainValue(
@@ -355,7 +372,11 @@ export function LayoutHandlesOverlay({
 
       if (session.lastEmittedValue !== newValue) {
         session.lastEmittedValue = newValue;
-        onUpdateNodeStyle(selectedNodeId, { gap: newValue });
+        const nextGap = formatGap({
+          ...session.initialGapPair,
+          [session.axis]: newValue,
+        });
+        onUpdateNodeStyle(selectedNodeId, { gap: nextGap });
       }
 
       setDragState((prev) => ({
@@ -587,18 +608,18 @@ export function LayoutHandlesOverlay({
     >
       {/* Gap handles */}
       {showGapHandles &&
-        gapRects.map((gapRect, index) => (
+        gapRects.map((gapRect) => (
           <GapHandle
-            key={`gap-${index}`}
+            key={`gap-${gapRect.index}`}
             gapRect={gapRect}
             currentValue={selectedGap}
             direction={direction}
             zoom={zoom}
-            isHovered={hoveredGapIndex === index}
-            isDragging={dragState.isDragging && dragState.gapIndex === index}
+            isHovered={hoveredGapIndex === gapRect.index}
+            isDragging={dragState.isDragging && dragState.gapIndex === gapRect.index}
             dragValue={dragState.currentValue}
-            onHover={(hovered) => setHoveredGapIndex(hovered ? index : null)}
-            onDragStart={(e) => handleGapDragStart(index, e)}
+            onHover={(hovered) => setHoveredGapIndex(hovered ? gapRect.index : null)}
+            onDragStart={(e) => handleGapDragStart(gapRect.index, e)}
             onDragMove={handleGapDragMove}
             onDragEnd={handleGapDragEnd}
           />

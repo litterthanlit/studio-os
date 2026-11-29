@@ -280,12 +280,15 @@ export function useCanvasKeyboard({
   }, []);
 
   useEffect(() => {
-    const getActiveItem = (): CanvasItem | null =>
-      state.selection.activeItemId
-        ? state.items.find(
-            (item) => item.id === state.selection.activeItemId
-          ) ?? null
-        : null;
+    const getActiveItem = (): CanvasItem | null => {
+      if (state.selection.activeItemId) {
+        return state.items.find((item) => item.id === state.selection.activeItemId) ?? null;
+      }
+      if (state.selection.selectedItemIds.length === 1) {
+        return state.items.find((item) => item.id === state.selection.selectedItemIds[0]) ?? null;
+      }
+      return null;
+    };
 
     const getSelectedNodeMetadata = () => {
       const activeItem = getActiveItem();
@@ -315,15 +318,54 @@ export function useCanvasKeyboard({
       };
     };
 
+    const resolveStyleTargets = (): Array<{
+      item: CanvasItem;
+      node: DesignNode;
+    }> => {
+      const activeItem = getActiveItem();
+      const activeTree = activeItem ? getNodeTree(activeItem) : null;
+
+      if (activeItem && activeTree && state.selection.selectedNodeIds.length > 1) {
+        return state.selection.selectedNodeIds
+          .map((id) => findDesignNodeById(activeTree, id))
+          .filter((node): node is DesignNode => Boolean(node))
+          .map((node) => ({ item: activeItem, node }));
+      }
+
+      if (activeItem && activeTree && state.selection.selectedNodeId) {
+        const found = findDesignNodeById(activeTree, state.selection.selectedNodeId);
+        return found ? [{ item: activeItem, node: found }] : [];
+      }
+
+      if (state.selection.selectedItemIds.length > 0) {
+        const out: Array<{ item: CanvasItem; node: DesignNode }> = [];
+        for (const itemId of state.selection.selectedItemIds) {
+          const item = state.items.find((it) => it.id === itemId);
+          const tree = item ? getNodeTree(item) : null;
+          if (item && tree) out.push({ item, node: tree });
+        }
+        if (out.length > 0) return out;
+      }
+
+      if (activeItem && activeTree) {
+        return [{ item: activeItem, node: activeTree }];
+      }
+
+      return [];
+    };
+
     const copySelectedNodeStyle = () => {
       const metadata = getSelectedNodeMetadata();
-      if (!metadata) return;
+      const fallbackTarget = metadata ? null : resolveStyleTargets()[0] ?? null;
+      const sourceItem = metadata?.activeItem ?? fallbackTarget?.item ?? null;
+      const sourceNode = (metadata?.node as DesignNode | undefined) ?? fallbackTarget?.node ?? null;
+      if (!sourceItem || !sourceNode) return;
 
       const breakpoint = artboardBreakpoint(
-        metadata.activeItem.kind === "artboard" ? metadata.activeItem : null,
+        sourceItem.kind === "artboard" ? sourceItem : null,
         state.activeBreakpoint
       );
-      const effectiveStyle = resolveEffectiveStyle(metadata.node as DesignNode, breakpoint);
+      const effectiveStyle = resolveEffectiveStyle(sourceNode, breakpoint);
       const nextClipboard = extractCopyableDesignStyle(effectiveStyle);
 
       copiedStyleClipboard = Object.keys(nextClipboard).length > 0 ? nextClipboard : null;
@@ -331,20 +373,11 @@ export function useCanvasKeyboard({
 
     const pasteSelectedNodeStyle = () => {
       if (!copiedStyleClipboard) return;
-      const activeItem = getActiveItem();
-      const activeTree = activeItem ? getNodeTree(activeItem) : null;
-      if (!activeItem || !activeTree) return;
-
-      const targetIds =
-        state.selection.selectedNodeIds.length > 1
-          ? state.selection.selectedNodeIds.filter((id) => Boolean(findDesignNodeById(activeTree, id)))
-          : state.selection.selectedNodeId && findDesignNodeById(activeTree, state.selection.selectedNodeId)
-            ? [state.selection.selectedNodeId]
-            : [];
-      if (targetIds.length === 0) return;
+      const targets = resolveStyleTargets();
+      if (targets.length === 0) return;
 
       dispatch({ type: "PUSH_HISTORY", description: "Pasted style" });
-      for (const nodeId of targetIds) {
+      for (const { item, node } of targets) {
         const stylePatch = deepCloneStyleValue(copiedStyleClipboard);
         if ("gradient" in copiedStyleClipboard && copiedStyleClipboard.gradient === undefined) {
           stylePatch.gradient = undefined;
@@ -357,8 +390,8 @@ export function useCanvasKeyboard({
         }
         dispatch({
           type: "UPDATE_NODE_STYLE",
-          itemId: activeItem.id,
-          nodeId,
+          itemId: item.id,
+          nodeId: node.id,
           style: stylePatch,
         });
       }
@@ -1195,23 +1228,14 @@ export function useCanvasKeyboard({
             return;
           }
           if (e.key === "I" || e.key === "i") {
-            const activeItem = getActiveItem();
-            const activeTree = activeItem ? getNodeTree(activeItem) : null;
-            if (!activeItem || !activeTree) return;
-            const targetNodes =
-              state.selection.selectedNodeIds.length > 1
-                ? state.selection.selectedNodeIds
-                    .map((id) => findDesignNodeById(activeTree, id))
-                    .filter((n): n is DesignNode => Boolean(n))
-                : state.selection.selectedNodeId
-                  ? [findDesignNodeById(activeTree, state.selection.selectedNodeId)].filter(
-                      (n): n is DesignNode => Boolean(n)
-                    )
-                  : [];
-            if (targetNodes.length === 0) return;
+            const resolvedTargets = resolveStyleTargets();
+            if (resolvedTargets.length === 0) return;
             e.preventDefault();
-            const targetItemId = activeItem.id;
-            const targets = targetNodes.map((n) => ({ id: n.id, type: n.type }));
+            const targets = resolvedTargets.map(({ item, node }) => ({
+              itemId: item.id,
+              id: node.id,
+              type: node.type,
+            }));
             eyedropperAbortRef.current?.abort();
             const controller = new AbortController();
             eyedropperAbortRef.current = controller;
@@ -1230,7 +1254,7 @@ export function useCanvasKeyboard({
                       : { background: hex, gradient: undefined };
                 dispatch({
                   type: "UPDATE_NODE_STYLE",
-                  itemId: targetItemId,
+                  itemId: target.itemId,
                   nodeId: target.id,
                   style: stylePatch,
                 });

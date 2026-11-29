@@ -1348,56 +1348,79 @@ export function DesignNodeInspector({
   const setBorderIndividualMode = (on: boolean) =>
     setBorderSidesChosen(on ? borderSidesModeKey : null);
 
-  function activeBorderWidthFallback(): number {
-    const sides = effectiveStyle.borderSides;
+  function activeBorderWidthFallback(style: DesignNodeStyle = effectiveStyle): number {
+    const sides = style.borderSides;
     if (sides) {
       const active = [sides.top ?? 0, sides.right ?? 0, sides.bottom ?? 0, sides.left ?? 0].filter((n) => n > 0);
       if (active.length > 0) return Math.max(...active);
     }
-    return effectiveStyle.borderWidth && effectiveStyle.borderWidth > 0 ? effectiveStyle.borderWidth : 1;
+    return style.borderWidth && style.borderWidth > 0 ? style.borderWidth : 1;
   }
 
   function handleToggleBorderSides() {
     if (borderIndividualMode) {
-      const nextWidth = activeBorderWidthFallback();
-      applyImmediate({ borderWidth: nextWidth, borderSides: undefined }, "Uniform border width");
+      applyDerived(
+        (own) => ({ borderWidth: activeBorderWidthFallback(own), borderSides: undefined }),
+        "Uniform border width"
+      );
       setBorderIndividualMode(false);
     } else {
-      const w = effectiveStyle.borderWidth ?? 1;
-      applyImmediate({ borderSides: { top: w, right: w, bottom: w, left: w } }, "Individual border sides");
+      applyDerived((own) => {
+        const w = own.borderWidth ?? 1;
+        return { borderSides: { top: w, right: w, bottom: w, left: w } };
+      }, "Individual border sides");
       setBorderIndividualMode(true);
     }
   }
 
   function updateBorderSide(side: keyof BorderSides, width: number) {
     const clamped = Math.max(0, Math.min(64, Math.round(width)));
-    const current = effectiveStyle.borderSides ?? {
-      top: effectiveStyle.borderWidth ?? 1,
-      right: effectiveStyle.borderWidth ?? 1,
-      bottom: effectiveStyle.borderWidth ?? 1,
-      left: effectiveStyle.borderWidth ?? 1,
-    };
-    updateStyle({
-      borderSides: {
-        top: current.top ?? 0,
-        right: current.right ?? 0,
-        bottom: current.bottom ?? 0,
-        left: current.left ?? 0,
-        [side]: clamped,
+    applyDerived(
+      (own) => {
+        const hasSides = Boolean(
+          own.borderSides &&
+            (own.borderSides.top != null ||
+              own.borderSides.right != null ||
+              own.borderSides.bottom != null ||
+              own.borderSides.left != null)
+        );
+        const fallback = own.borderWidth ?? 1;
+        const current = hasSides
+          ? own.borderSides!
+          : { top: fallback, right: fallback, bottom: fallback, left: fallback };
+        return {
+          borderSides: {
+            top: current.top ?? 0,
+            right: current.right ?? 0,
+            bottom: current.bottom ?? 0,
+            left: current.left ?? 0,
+            [side]: clamped,
+          },
+        };
       },
-    });
+      isMultiSelect ? `Styled ${nodes.length} nodes` : `Styled ${primaryNode.type}`,
+      true
+    );
   }
 
   function applyBorderSidesPreset(preset: "bottom" | "top" | "all") {
-    const w = activeBorderWidthFallback();
     if (preset === "all") {
-      applyImmediate({ borderWidth: w, borderSides: undefined }, "Uniform border width");
+      applyDerived(
+        (own) => ({ borderWidth: activeBorderWidthFallback(own), borderSides: undefined }),
+        "Uniform border width"
+      );
       setBorderIndividualMode(false);
     } else if (preset === "bottom") {
-      applyImmediate({ borderSides: { top: 0, right: 0, bottom: w, left: 0 } }, "Bottom border");
+      applyDerived((own) => {
+        const w = activeBorderWidthFallback(own);
+        return { borderSides: { top: 0, right: 0, bottom: w, left: 0 } };
+      }, "Bottom border");
       setBorderIndividualMode(true);
     } else {
-      applyImmediate({ borderSides: { top: w, right: 0, bottom: 0, left: 0 } }, "Top border");
+      applyDerived((own) => {
+        const w = activeBorderWidthFallback(own);
+        return { borderSides: { top: w, right: 0, bottom: 0, left: 0 } };
+      }, "Top border");
       setBorderIndividualMode(true);
     }
   }

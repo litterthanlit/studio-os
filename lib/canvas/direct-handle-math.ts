@@ -184,11 +184,11 @@ export function dragDeltaToCornerRadius(
 /**
  * Maps a CSS linear-gradient angle (`0°` = bottom→top, `90°` = left→right,
  * `180°` = top→bottom) into `start` (`0%`) and `end` (`100%`) coordinates
- * inside the element's `(0..width, 0..height)` box.
+ * along the exact CSS Images 3 gradient line `|w*sin(θ)| + |h*cos(θ)|`
+ * centered at `(w/2, h/2)`.
  *
- * Uses the standard CSS gradient line length `|w*sin(θ)| + |h*cos(θ)|`
- * centered at `(w/2, h/2)`, scaled along the exact direction vector when
- * needed so both endpoints stay inside the box without distorting the angle.
+ * Keeping the true CSS gradient line (without clamping endpoints to the box)
+ * ensures diagonal stop handles sit directly over their rendered CSS colors.
  */
 export function linearGradientEndpoints(
   angleDeg: number,
@@ -209,24 +209,18 @@ export function linearGradientEndpoints(
   const ux = Math.sin(rad);
   const uy = -Math.cos(rad);
 
-  // Standard CSS gradient line length
+  // Exact CSS Images 3 gradient line length centered at (cx, cy).
   const cssLineLen = Math.abs(safeW * Math.sin(rad)) + Math.abs(safeH * Math.cos(rad));
-  const rawHalfLen = cssLineLen / 2;
-
-  // Ray-box clamp from center so start/end stay inside [0..safeW, 0..safeH]
-  // while preserving the exact CSS gradient angle.
-  const maxHalfX = Math.abs(ux) > 1e-6 ? cx / Math.abs(ux) : Infinity;
-  const maxHalfY = Math.abs(uy) > 1e-6 ? cy / Math.abs(uy) : Infinity;
-  const halfLen = Math.min(rawHalfLen, maxHalfX, maxHalfY);
+  const halfLen = cssLineLen / 2;
 
   return {
     start: {
-      x: normalizeZero(clamp(cx - ux * halfLen, 0, safeW)),
-      y: normalizeZero(clamp(cy - uy * halfLen, 0, safeH)),
+      x: normalizeZero(cx - ux * halfLen),
+      y: normalizeZero(cy - uy * halfLen),
     },
     end: {
-      x: normalizeZero(clamp(cx + ux * halfLen, 0, safeW)),
-      y: normalizeZero(clamp(cy + uy * halfLen, 0, safeH)),
+      x: normalizeZero(cx + ux * halfLen),
+      y: normalizeZero(cy + uy * halfLen),
     },
   };
 }

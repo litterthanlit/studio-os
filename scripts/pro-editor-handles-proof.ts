@@ -23,12 +23,14 @@ import { renderToStaticMarkup } from "react-dom/server";
 
 import type { DesignNode, DesignNodeStyle } from "../lib/canvas/design-node";
 import { overridePatch, resolveEffectiveStyle } from "../lib/canvas/breakpoint-override";
+import { formatGap, parseGap } from "../lib/canvas/alignment-grid";
+import { applyNodeStylePatch } from "../lib/canvas/canvas-reducer";
 import { designStyleToCSS } from "../lib/canvas/design-style-to-css";
 import { buttonReset, inputShellStyle, withoutBorder } from "../lib/canvas/node-content-style";
 import { designNodeToHTML } from "../lib/canvas/design-node-to-html";
 import { designNodeToTSX } from "../lib/canvas/design-node-to-tsx";
 import { validateAndNormalizeDesignTree } from "../lib/canvas/design-tree-validator";
-import { parseCssColorToHex } from "../lib/canvas/eyedropper";
+import { parseCssColorToHex, sampleCssGradientAtPoint } from "../lib/canvas/eyedropper";
 import {
   conicAngleFromCenter,
   cornerHandlePosition,
@@ -687,6 +689,155 @@ function main() {
     assert.ok(!/backdrop-blur/.test(src), `${label} has zero backdrop-blur`);
   }
   results.push("5. DirectManipulationHandles SSR markup (linear/radial/conic), zIndex: 12/25 layering, ComposeDocumentViewV6 mounts & hygiene");
+
+  // ── 6. PR #111 Codex review regressions (all 7 P2 fixes) ──────────────────
+  // 6a. Finding #2: Mobile solid fill over desktop gradient stores an empty-stops sentinel that survives JSON reload
+  const desktopGradNode: DesignNode = {
+    id: "hero-grad",
+    type: "frame",
+    name: "Hero Gradient",
+    style: {
+      width: 320,
+      height: 180,
+      gradient: {
+        type: "linear",
+        angle: 90,
+        stops: [
+          { color: "#FF0000", position: 0 },
+          { color: "#0000FF", position: 100 },
+        ],
+      },
+    },
+    children: [],
+  };
+  const patchedMobileNode = applyNodeStylePatch(
+    desktopGradNode,
+    { background: "#22C55E", gradient: undefined },
+    "mobile",
+  );
+  assert.deepEqual(
+    patchedMobileNode.responsiveOverrides?.mobile?.gradient,
+    { type: "linear", stops: [] },
+    "mobile solid fill stores empty-stops gradient clear sentinel over desktop gradient",
+  );
+  const reloadedMobileTree = validateAndNormalizeDesignTree(
+    JSON.parse(JSON.stringify({
+      id: "root-mob-grad",
+      type: "frame",
+      name: "Root",
+      style: { width: "fill" },
+      children: [patchedMobileNode],
+    })) as DesignNode,
+  );
+  assert.equal(reloadedMobileTree.ok, true, "reloaded mobile gradient-clear tree validates cleanly");
+  const reloadedMobileChild = reloadedMobileTree.tree.children![0]!;
+  assert.deepEqual(
+    reloadedMobileChild.responsiveOverrides?.mobile?.gradient,
+    { type: "linear", stops: [] },
+    "empty-stops mobile gradient clear survives JSON save + validator reload",
+  );
+  const resolvedMobileCss = designStyleToCSS(resolveEffectiveStyle(reloadedMobileChild, "mobile"));
+  assert.equal(resolvedMobileCss.backgroundColor, "#22C55E", "mobile effective CSS renders solid backgroundColor");
+  assert.equal(resolvedMobileCss.background, undefined, "mobile effective CSS clears desktop gradient shorthand");
+  const mobHtml = designNodeToHTML(reloadedMobileTree.tree);
+  assert.ok(mobHtml.includes("background: revert !important"), "HTML export reverts desktop gradient on mobile");
+  const mobTsx = designNodeToTSX(reloadedMobileTree.tree);
+  assert.ok(mobTsx.includes("![background-image:none]"), "TSX export clears desktop gradient on mobile");
+
+  // 6b. Finding #5: Eyedropper fallback samples painted CSS gradients and never samples through unsampleable images
+  const gradRect = { left: 100, top: 50, width: 200, height: 100 };
+  const linearSampleLeft = sampleCssGradientAtPoint(
+    "linear-gradient(90deg, rgb(255, 0, 0) 0%, rgb(0, 0, 255) 100%)",
+    gradRect,
+    102,
+    100,
+  );
+  const linearSampleRight = sampleCssGradientAtPoint(
+    "linear-gradient(90deg, rgb(255, 0, 0) 0%, rgb(0, 0, 255) 100%)",
+    gradRect,
+    298,
+    100,
+  );
+  assert.ok(linearSampleLeft?.hex?.startsWith("#F"), `linear gradient left end samples red (${linearSampleLeft?.hex})`);
+  assert.ok(linearSampleRight?.hex?.endsWith("FA") || linearSampleRight?.hex?.endsWith("FC") || linearSampleRight?.hex?.endsWith("FF") || linearSampleRight?.hex?.endsWith("FD") || linearSampleRight?.hex?.endsWith("FB"), `linear gradient right end samples blue (${linearSampleRight?.hex})`);
+  const oklchSampleMid = sampleCssGradientAtPoint(
+    "linear-gradient(90deg in oklch shorter hue, rgb(255, 0, 0) 0%, rgb(0, 0, 255) 100%)",
+    gradRect,
+    200,
+    100,
+  );
+  assert.equal(oklchSampleMid?.hex, "#BA00C2", "eyedropper samples OKLCh gradient midpoint accurately");
+  const radialSampleCenter = sampleCssGradientAtPoint(
+    "radial-gradient(circle at 50% 50%, rgb(255, 0, 0) 0%, rgb(0, 0, 255) 100%)",
+    gradRect,
+    200,
+    100,
+  );
+  assert.equal(radialSampleCenter?.hex, "#FF0000", "eyedropper samples radial gradient center accurately");
+  const conicSampleTop = sampleCssGradientAtPoint(
+    "conic-gradient(from 0deg at 50% 50%, rgb(255, 0, 0) 0%, rgb(0, 255, 0) 50%, rgb(0, 0, 255) 100%)",
+    gradRect,
+    200,
+    60,
+  );
+  assert.equal(conicSampleTop?.hex, "#FF0000", "eyedropper samples conic gradient top angle accurately");
+  assert.equal(
+    sampleCssGradientAtPoint('url("https://example.com/photo.jpg")', gradRect, 200, 100),
+    null,
+    "unsampleable url() background-image returns null so caller stops instead of sampling page background",
+  );
+
+  // 6c. Finding #7: Diagonal linear gradient handles follow the exact unclamped CSS gradient line
+  const diag45 = linearGradientEndpoints(45, 400, 100);
+  const diagLen = Math.hypot(diag45.end.x - diag45.start.x, diag45.end.y - diag45.start.y);
+  const expectedCssLen = Math.abs(400 * Math.sin(Math.PI / 4)) + Math.abs(100 * Math.cos(Math.PI / 4));
+  assert.ok(
+    Math.abs(diagLen - expectedCssLen) < 1e-6,
+    `45° on 400x100 uses exact CSS gradient line length (${diagLen.toFixed(3)} vs ${expectedCssLen.toFixed(3)})`,
+  );
+  const stop35Pt = {
+    x: diag45.start.x + (diag45.end.x - diag45.start.x) * 0.35,
+    y: diag45.start.y + (diag45.end.y - diag45.start.y) * 0.35,
+  };
+  assert.equal(
+    pointToLinearStopPosition(stop35Pt, diag45.start, diag45.end),
+    35,
+    "35% handle on 400x100 45° diagonal maps back to exact 35% (not drifted 44%)",
+  );
+
+  // 6d. Finding #4: Split row/column gap preserves orthogonal axis
+  const splitGap = parseGap("12 32");
+  assert.deepEqual(splitGap, { row: 12, column: 32 }, "parseGap parses split row/column gap");
+  assert.equal(
+    formatGap({ ...splitGap, column: splitGap.column + 4 }),
+    "12 36",
+    "column gap scrub (+4px) preserves 12px row gap",
+  );
+
+  // 6e. Findings #1, #3, #4, #6 structural verification
+  const inspectorSrc = read("app/canvas-v1/components/inspector/DesignNodeInspector.tsx");
+  const keyboardSrc = read("app/canvas-v1/hooks/useCanvasKeyboard.ts");
+  const eyedropperSrc = read("lib/canvas/eyedropper.ts");
+  assert.ok(
+    /function updateBorderSide[\s\S]*?applyDerived\(/m.test(inspectorSrc),
+    "DesignNodeInspector.updateBorderSide derives borderSides per node in multi-select",
+  );
+  assert.ok(
+    layoutHandlesSrc.includes("activeDragGapIndex") &&
+      layoutHandlesSrc.includes("key={`gap-${gapRect.index}`}") &&
+      layoutHandlesSrc.includes("formatGap("),
+    "LayoutHandlesOverlay retains active dragged gap handle below 4px and formats split gap axes",
+  );
+  assert.ok(
+    keyboardSrc.includes("resolveStyleTargets") &&
+      /if \(e\.key === "I" \|\| e\.key === "i"\)[\s\S]*?resolveStyleTargets\(\)/.test(keyboardSrc),
+    "useCanvasKeyboard Shift+I uses resolveStyleTargets to support standalone frames and text",
+  );
+  assert.ok(
+    eyedropperSrc.includes("sampleCssGradientAtPoint") && eyedropperSrc.includes("computed.backgroundImage"),
+    "eyedropper fallback samples computed.backgroundImage before backgroundColor",
+  );
+  results.push("6. PR #111 review regressions (multi-select borders, mobile gradient clear, 0px & split-axis gap drag, gradient eyedropper, standalone Shift+I, diagonal CSS gradient line)");
 
   for (const line of results) console.log(`PASS  ${line}`);
   console.log(`pro-editor-handles proof: ${results.length}/${results.length} checks passed`);

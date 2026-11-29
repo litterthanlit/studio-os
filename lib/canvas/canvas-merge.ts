@@ -1035,8 +1035,9 @@ function mergeConcurrentDirectionEdits(
   if (mergedCommentIds && mergedCommentIds.length > 0) merged.commentIds = mergedCommentIds;
   else delete merged.commentIds;
 
-  // Preserve local pickedOptionId if local changed it from base and remote did not touch it
-  // (unless remote started a brand-new option round and explicitly reset pickedOptionId).
+  // If remote started a brand-new option round (a new message carrying options),
+  // take remote's pickedOptionId and keep options_ready status regardless of clock skew
+  // so we never carry a Round 1 pick onto Round 2 or emit { status: "picked", pickedOptionId: null }.
   const baseMsgIds = new Set((base?.messages ?? []).map((m) => m.id));
   const remoteAddedOptionRound = (remote.messages ?? []).some(
     (m) => !baseMsgIds.has(m.id) && Array.isArray(m.options) && m.options.length > 0,
@@ -1045,7 +1046,13 @@ function mergeConcurrentDirectionEdits(
   const localPicked = local.pickedOptionId ?? null;
   const remotePicked = remote.pickedOptionId ?? null;
 
-  if (localPicked !== basePicked && remotePicked === basePicked && !remoteAddedOptionRound) {
+  if (remoteAddedOptionRound) {
+    if (remote.pickedOptionId === undefined) delete merged.pickedOptionId;
+    else merged.pickedOptionId = remote.pickedOptionId;
+    if (remote.status === "options_ready" && merged.status === "picked") {
+      merged.status = remote.status;
+    }
+  } else if (localPicked !== basePicked && remotePicked === basePicked) {
     if (local.pickedOptionId === undefined) delete merged.pickedOptionId;
     else merged.pickedOptionId = local.pickedOptionId;
   } else if (remotePicked !== basePicked && localPicked === basePicked) {

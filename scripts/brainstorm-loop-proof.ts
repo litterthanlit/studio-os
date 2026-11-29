@@ -23,6 +23,7 @@ import {
   findActiveBrainstormOptionForItem,
   formatAgentDirectionBrief,
   isOpenAgentDirection,
+  MAX_AGENT_DIRECTIONS,
   MAX_BRAINSTORM_OPTIONS,
   MAX_DIRECTION_ARTIFACTS,
   MAX_DIRECTION_LINKED_IDS,
@@ -259,6 +260,38 @@ function testSanitizerCapsAndLegacyCompat() {
   assert.ok(brief.includes("present_visual_options"));
   assert.ok(brief.includes("update_direction"));
 
+  // Round 2 option ID reuse: formatAgentDirectionBrief resolves newest round's label/title
+  const reusedIdDir: AgentDirection = {
+    ...dirWithRounds,
+    pickedOptionId: "opt-a",
+    messages: [
+      {
+        id: "r1",
+        role: "agent",
+        text: "Round 1",
+        options: [
+          { id: "opt-a", label: "Round 1 A", title: "Stale Hero", summary: "Old", artifactItemId: "old-a" },
+        ],
+        createdAt: "2026-11-29T01:05:00.000Z",
+      },
+      {
+        id: "r2",
+        role: "agent",
+        text: "Round 2",
+        options: [
+          { id: "opt-a", label: "Round 2 A", title: "Fresh Editorial", summary: "New", artifactItemId: "new-a" },
+        ],
+        createdAt: "2026-11-29T01:30:00.000Z",
+      },
+    ],
+  };
+  const reusedBrief = formatAgentDirectionBrief({ direction: reusedIdDir });
+  assert.ok(
+    reusedBrief.includes("Round 2 A — Fresh Editorial (`opt-a`)"),
+    "formatAgentDirectionBrief scans newest-first so Round 2 is not shadowed by Round 1",
+  );
+  assert.ok(!reusedBrief.includes("Stale Hero"));
+
   console.log("  ✓ sanitizer caps, legacy compat, findActiveBrainstormOptionForItem, and brainstorm brief");
 }
 
@@ -336,7 +369,60 @@ function testThreeWayMessageMerge() {
   assert.deepEqual(new Set(out.referenceItemIds), new Set(["ref-1", "ref-2"]));
   assert.ok(merged.localKept >= 1);
 
-  console.log("  ✓ true 3-way message merge preserves concurrent replies, linked IDs, and local pick");
+  // Round 2 presented remotely while local picked Round 1: must stay options_ready + pickedOptionId: null
+  // under BOTH remote.updatedAt >= local.updatedAt AND local.updatedAt > remote.updatedAt (clock skew).
+  const mRound2: DirectionMessage = {
+    id: "m-round-2",
+    role: "agent",
+    text: "Round 2 options",
+    options: [
+      { id: "opt-r2-a", label: "Option A", title: "Refined Split", summary: "v2", artifactItemId: "item-r2-a" },
+    ],
+    createdAt: "2026-11-29T01:04:00.000Z",
+  };
+  for (const [label, localTs, remoteTs] of [
+    ["remote fresher", "2026-11-29T01:02:00.000Z", "2026-11-29T01:04:00.000Z"],
+    ["local clock skew fresher", "2026-11-29T01:09:00.000Z", "2026-11-29T01:04:00.000Z"],
+  ] as const) {
+    const localPickR1: AgentDirection = {
+      ...baseDir,
+      status: "picked",
+      pickedOptionId: "opt-a",
+      messages: [mBase, mLocalPick],
+      updatedAt: localTs,
+    };
+    const remoteRound2: AgentDirection = {
+      ...baseDir,
+      status: "options_ready",
+      pickedOptionId: null,
+      messages: [mBase, mRound2],
+      updatedAt: remoteTs,
+    };
+    const r2Merged = mergeAgentDirections({
+      base: [baseDir],
+      local: [localPickR1],
+      remote: [remoteRound2],
+    });
+    const r2Out = r2Merged.directions?.[0];
+    assert.ok(r2Out, `${label}: merged direction exists`);
+    assert.equal(
+      r2Out.status,
+      "options_ready",
+      `${label}: remote Round 2 keeps status options_ready (never picked with null pickedOptionId)`,
+    );
+    assert.equal(
+      r2Out.pickedOptionId,
+      null,
+      `${label}: remote Round 2 clears stale Round 1 pick`,
+    );
+    assert.deepEqual(
+      r2Out.messages?.map((m) => m.id),
+      ["m-1", "m-local-pick", "m-round-2"],
+      `${label}: preserves both messages in chronological order`,
+    );
+  }
+
+  console.log("  ✓ true 3-way message merge preserves concurrent replies, linked IDs, local pick, and Round 2 precedence");
 }
 
 function testDirectionDeepLink() {
@@ -528,6 +614,22 @@ function testReducerActionsAndSketchDetach() {
   assert.ok(pickedDir.messages?.at(-1)?.text.includes("Picked Option A — Split"));
   assert.ok(pickedDir.messages?.at(-1)?.text.includes("Ship this direction"));
 
+  // Repeated click on the same option (without note, or with already-logged messageId) is a strict no-op
+  const repeatPickPlain = canvasReducer(state, {
+    type: "PICK_BRAINSTORM_OPTION",
+    directionId: "dir-bs-1",
+    optionId: "opt-a",
+  });
+  assert.equal(repeatPickPlain, state, "repeated PICK_BRAINSTORM_OPTION without new note returns identical state reference");
+  const repeatPickSameId = canvasReducer(state, {
+    type: "PICK_BRAINSTORM_OPTION",
+    directionId: "dir-bs-1",
+    optionId: "opt-a",
+    messageId: "m-pick-a",
+    note: "Ship this direction",
+  });
+  assert.equal(repeatPickSameId, state, "repeated PICK_BRAINSTORM_OPTION with same messageId returns identical state reference");
+
   // 3. CLEANUP_UNPICKED_OPTIONS removes Option B, keeps Option A, detaches redline sketch cleanly, cleans selection
   state = canvasReducer(state, {
     type: "CLEANUP_UNPICKED_OPTIONS",
@@ -589,6 +691,61 @@ function testPresentVisualOptionsAndUpdateReply() {
   assert.ok(invalidBatch.errors[0]?.includes("invalid tree"));
   assert.equal(invalidBatch.state.items.length, 1, "invalid batch leaves zero partial items on canvas");
   assert.equal(invalidBatch.state.agentDirections, undefined, "invalid batch creates no direction");
+
+  // 1b. Capacity guard: when 50 open directions already exist, creating a new brainstorm or
+  //     reopening a closed one fails upfront with ZERO items added to state.items.
+  const fullOpenDirs: AgentDirection[] = Array.from({ length: MAX_AGENT_DIRECTIONS }, (_, i) => ({
+    id: `open-dir-${i}`,
+    prompt: `Open task ${i}`,
+    status: "pending",
+    createdAt: "2026-11-29T01:00:00.000Z",
+    updatedAt: "2026-11-29T01:00:00.000Z",
+  }));
+  const closedDir: AgentDirection = {
+    id: "closed-dir-1",
+    prompt: "Completed brainstorm",
+    kind: "brainstorm",
+    status: "done",
+    createdAt: "2026-11-29T00:30:00.000Z",
+    updatedAt: "2026-11-29T00:40:00.000Z",
+  };
+  const fullCanvas = {
+    ...baseCanvas,
+    agentDirections: [...fullOpenDirs, closedDir],
+  };
+  const rejectedNewAtCap = applyCanvasAgentOperations(fullCanvas, [
+    {
+      type: "present_visual_options",
+      prompt: "Overflow brainstorm",
+      options: [
+        {
+          title: "Overflow A",
+          summary: "Should not be placed",
+          code: { language: "html", content: "<div>Overflow</div>" },
+        },
+      ],
+    },
+  ]);
+  assert.equal(rejectedNewAtCap.applied.length, 0);
+  assert.match(rejectedNewAtCap.errors[0] ?? "", /maximum open directions \(50\) reached/);
+  assert.equal(rejectedNewAtCap.state.items.length, 1, "cap rejection adds zero canvas items");
+
+  const rejectedReopenAtCap = applyCanvasAgentOperations(fullCanvas, [
+    {
+      type: "present_visual_options",
+      directionId: closedDir.id,
+      options: [
+        {
+          title: "Reopen A",
+          summary: "Should not reopen closed direction at cap",
+          code: { language: "html", content: "<div>Reopen</div>" },
+        },
+      ],
+    },
+  ]);
+  assert.equal(rejectedReopenAtCap.applied.length, 0);
+  assert.match(rejectedReopenAtCap.errors[0] ?? "", /maximum open directions \(50\) reached/);
+  assert.equal(rejectedReopenAtCap.state.items.length, 1, "reopen cap rejection adds zero canvas items");
 
   // 2. Valid mixed batch: 2 live CodeItem previews + 1 DesignNode ArtboardItem
   const validWrite = applyCanvasDocumentWrite(baseCanvas, [

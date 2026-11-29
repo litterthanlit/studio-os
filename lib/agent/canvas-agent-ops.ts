@@ -11,9 +11,11 @@ import {
 } from "@/lib/canvas/design-tree-validator";
 import { getNodeTree, withUpdatedTree } from "@/lib/canvas/canvas-item-conversion";
 import {
+  canQueueAgentDirection,
   isOpenAgentDirection,
   isValidAgentDirectionKind,
   isValidAgentDirectionStatus,
+  MAX_AGENT_DIRECTIONS,
   MAX_AGENT_DIRECTION_LABEL_CHARS,
   MAX_AGENT_DIRECTION_NOTE_CHARS,
   MAX_AGENT_DIRECTION_PROMPT_CHARS,
@@ -1771,12 +1773,24 @@ export function applyCanvasAgentOperations(
           continue;
         }
         existingDir = existingList[existingDirIdx];
+        if (existingDir && !isOpenAgentDirection(existingDir) && !canQueueAgentDirection(existingList)) {
+          errors.push(
+            `present_visual_options: maximum open directions (${MAX_AGENT_DIRECTIONS}) reached; resolve or dismiss an existing direction first`,
+          );
+          continue;
+        }
       } else {
         const promptCandidate =
           (typeof operation.prompt === "string" ? operation.prompt.trim() : "") ||
           (typeof operation.title === "string" ? operation.title.trim() : "");
         if (!promptCandidate) {
           errors.push("present_visual_options: directionId or prompt/title is required");
+          continue;
+        }
+        if (!canQueueAgentDirection(existingList)) {
+          errors.push(
+            `present_visual_options: maximum open directions (${MAX_AGENT_DIRECTIONS}) reached; resolve or dismiss an existing direction first`,
+          );
           continue;
         }
       }

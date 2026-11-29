@@ -4136,13 +4136,24 @@ export function canvasReducer(
       }
       if (!pickedOption) return state;
 
-      const timestamp = now();
       const trimmedNote = action.note?.trim();
+      const explicitMessageId = action.messageId?.trim();
+      const alreadyLogged = Boolean(
+        explicitMessageId && messages.some((msg) => msg.id === explicitMessageId),
+      );
+      if (
+        target.status === "picked" &&
+        target.pickedOptionId === pickedOption.id &&
+        (!trimmedNote || alreadyLogged)
+      ) {
+        return state;
+      }
+
+      const timestamp = now();
       const confirmText = trimmedNote
         ? `Picked ${pickedOption.label} — ${pickedOption.title}. ${trimmedNote}`
         : `Picked ${pickedOption.label} — ${pickedOption.title}`;
-      const confirmMsgId = action.messageId?.trim() || uid("dmsg");
-      const alreadyLogged = messages.some((msg) => msg.id === confirmMsgId);
+      const confirmMsgId = explicitMessageId || uid("dmsg");
       const confirmMsg = sanitizeDirectionMessage({
         id: confirmMsgId,
         role: "user",

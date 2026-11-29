@@ -483,9 +483,15 @@ export function formatAgentDirectionBrief(args: {
     );
   }
   if (direction.pickedOptionId) {
-    const pickedOpt = (direction.messages ?? [])
-      .flatMap((m) => m.options ?? [])
-      .find((opt) => opt.id === direction.pickedOptionId);
+    let pickedOpt: BrainstormOption | undefined;
+    const msgs = direction.messages ?? [];
+    for (let i = msgs.length - 1; i >= 0; i -= 1) {
+      const match = msgs[i]?.options?.find((opt) => opt.id === direction.pickedOptionId);
+      if (match) {
+        pickedOpt = match;
+        break;
+      }
+    }
     lines.push(
       pickedOpt
         ? `- **Picked Option:** ${pickedOpt.label} — ${pickedOpt.title} (\`${direction.pickedOptionId}\`)`

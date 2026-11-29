@@ -4,9 +4,10 @@
 import type { DesignNode } from "./design-node";
 import {
   collectTreeMotionCss,
-  sanitizeMotionValue,
-  sanitizeTransitionValue,
-  treeHasMotion,
+  exportMotionScope,
+  nodeHasMotion,
+  scopedMotionExportId,
+  withoutMotionStyleProperties,
 } from "./design-motion";
 import { designStyleToCSS } from "./design-style-to-css";
 import { MOBILE_MEDIA_MAX_WIDTH } from "./compose";
@@ -237,23 +238,8 @@ function srcsetUrl(src: string): string {
 type RenderContext = {
   responsive: ResponsiveRules;
   nodeIdAttributes: boolean;
-  hasMotionTree: boolean;
+  motionScope?: string;
 };
-
-function nodeHasMotion(node: DesignNode): boolean {
-  return Boolean(
-    sanitizeMotionValue(node.style?.motion) ||
-      sanitizeTransitionValue(node.style?.transition) ||
-      sanitizeMotionValue(node.responsiveOverrides?.mobile?.motion) ||
-      sanitizeTransitionValue(node.responsiveOverrides?.mobile?.transition),
-  );
-}
-
-function motionAttrId(nodeId: string): string {
-  if (/^[a-zA-Z0-9_-]+$/.test(nodeId)) return nodeId;
-  const slug = nodeId.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 24) || "node";
-  return `${slug}-${exportToken(nodeId)}`;
-}
 
 const SYMBOL_FALLBACK_STACK = SYMBOL_FALLBACK_FAMILIES.map((f) => `"${f}"`).join(", ");
 
@@ -301,17 +287,18 @@ function renderNode(
   const idAttrs = ctx.nodeIdAttributes
     ? ` data-node-id="${escapeHtml(node.id)}" data-node-type="${escapeHtml(node.type)}"`
     : "";
-  const motionAttrs =
-    ctx.hasMotionTree && nodeHasMotion(node)
-      ? ` data-motion-id="${escapeHtml(motionAttrId(node.id))}"`
-      : "";
+  const motionId = ctx.motionScope && nodeHasMotion(node) ? scopedMotionExportId(ctx.motionScope, node.id) : "";
+  const motionAttrs = motionId ? ` data-motion-id="${motionId}"` : "";
   /** Attributes of the node's own element: class (if any), node id, motion id, style. */
   const applyRootHidden = (s: CSSProperties, hidden: boolean): CSSProperties =>
     hidden ? { ...s, display: "none" } : s;
   const own = (desktop: CSSProperties, mobileStyle: CSSProperties) => {
     const d = isExportRoot ? applyRootHidden(desktop, Boolean(node.hidden?.desktop)) : desktop;
     const m = isExportRoot ? applyRootHidden(mobileStyle, Boolean(mobile.hidden?.mobile)) : mobileStyle;
-    const { classAttr, styleAttr } = attrs(d, m);
+    const { classAttr, styleAttr } = attrs(
+      motionId ? withoutMotionStyleProperties(d, node) : d,
+      motionId ? withoutMotionStyleProperties(m, node) : m,
+    );
     return `${classAttr}${idAttrs}${motionAttrs}${styleAttr}`;
   };
   /** Attributes of an inner element: class (if any) and style. */
@@ -644,14 +631,14 @@ export function designNodeToHTML(
   options?: DesignNodeToHTMLOptions,
 ): string {
   // The passed node is always the export root
-  const hasMotion = treeHasMotion(node);
+  const motionScope = exportMotionScope(node);
   const mobileTree = resolveBreakpointTree(node, "mobile");
   const renderWith = (token: string) => {
     const responsive = createResponsiveRules(token);
     const body = renderNode(node, mobileTree, 0, true, {
       responsive,
       nodeIdAttributes: options?.nodeIdAttributes ?? false,
-      hasMotionTree: hasMotion,
+      motionScope,
     });
     return { responsive, body };
   };
@@ -663,10 +650,10 @@ export function designNodeToHTML(
     : draft;
   let html = body;
 
-  const motionCss = hasMotion
+  const motionCss = motionScope
     ? collectTreeMotionCss(node, {
-        scopePrefix: `sos-${exportToken(`${String(node.id ?? "")}\n${body}`)}`,
-        selectorForNode: (nodeId) => `[data-motion-id="${motionAttrId(nodeId)}"]`,
+        scopePrefix: `sos-${motionScope}`,
+        selectorForNode: (nodeId) => `[data-motion-id="${scopedMotionExportId(motionScope, nodeId)}"]`,
       }).css
     : "";
 

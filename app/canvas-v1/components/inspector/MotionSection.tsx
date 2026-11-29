@@ -60,8 +60,8 @@ const TRIGGER_OPTIONS = [
 export type MotionSectionProps = {
   itemId: string;
   primaryNodeId: string;
-  motion: MotionValue | undefined;
-  transition: TransitionValue | undefined;
+  motion: DesignNodeStyle["motion"];
+  transition: DesignNodeStyle["transition"];
   isMultiSelect?: boolean;
   isMixedMotion?: boolean;
   hasMotionOverride?: boolean;
@@ -72,7 +72,11 @@ export type MotionSectionProps = {
   motionDisabled?: boolean;
   transitionDisabled?: boolean;
   onApplyImmediate: (patch: Partial<DesignNodeStyle>, description: string) => void;
-  onUpdateStyle: (patch: Partial<DesignNodeStyle>) => void;
+  onApplyDerived: (
+    derive: (style: DesignNodeStyle) => Partial<DesignNodeStyle>,
+    description: string,
+    burst?: boolean,
+  ) => void;
   onFlushHistory: () => void;
 };
 
@@ -91,7 +95,7 @@ export function MotionSection({
   motionDisabled = false,
   transitionDisabled = false,
   onApplyImmediate,
-  onUpdateStyle,
+  onApplyDerived,
   onFlushHistory,
 }: MotionSectionProps) {
   const safeMotion = React.useMemo(() => sanitizeMotionValue(motion), [motion]);
@@ -139,112 +143,55 @@ export function MotionSection({
       const meta = MOTION_PRESETS.find((p) => p.id === nextPreset);
       if (!meta) return;
 
-      const prevIsLoop = safeMotion ? isLoopMotionPreset(safeMotion.preset) : false;
-      const nextIsLoop = meta.category === "loop";
-      const nextTrigger: MotionTrigger = nextIsLoop
-        ? "loop"
-        : safeMotion?.trigger === "hover"
-          ? "hover"
-          : "mount";
-
-      const nextDuration =
-        safeMotion && prevIsLoop === nextIsLoop
-          ? (safeMotion.durationMs ?? meta.defaultDurationMs)
-          : meta.defaultDurationMs;
-
-      const nextEasing: MotionEasing =
-        nextPreset === "spin"
-          ? "linear"
-          : safeMotion?.easing ?? (nextIsLoop ? "ease-in-out" : "ease-out");
-
-      const nextMotion = sanitizeMotionValue({
-        preset: nextPreset,
-        trigger: nextTrigger,
-        durationMs: nextDuration,
-        delayMs: safeMotion?.delayMs ?? 0,
-        easing: nextEasing,
-        ...(meta.defaultDistancePx != null
-          ? {
-              distancePx:
-                safeMotion?.distancePx != null && prevIsLoop === nextIsLoop
-                  ? safeMotion.distancePx
-                  : meta.defaultDistancePx,
-            }
-          : {}),
-        ...(nextTrigger === "loop" ? { iterations: "infinite" as const } : {}),
-      });
-
-      if (nextMotion) {
-        onApplyImmediate({ motion: nextMotion }, `Changed motion preset to ${meta.label}`);
-      }
+      onApplyDerived((style) => {
+        const previous = sanitizeMotionValue(style.motion);
+        if (previous?.preset === nextPreset) return {};
+        const nextIsLoop = meta.category === "loop";
+        const sameCategory = previous && isLoopMotionPreset(previous.preset) === nextIsLoop;
+        const trigger = nextIsLoop ? "loop" : previous?.trigger === "hover" ? "hover" : "mount";
+        return {
+          motion: {
+            preset: nextPreset,
+            trigger,
+            durationMs: (sameCategory ? previous.durationMs : undefined) ?? meta.defaultDurationMs,
+            delayMs: previous?.delayMs ?? 0,
+            easing: nextPreset === "spin" ? "linear" : previous?.easing ?? (nextIsLoop ? "ease-in-out" : "ease-out"),
+            ...(meta.defaultDistancePx != null ? {
+              distancePx: (sameCategory ? previous.distancePx : undefined) ?? meta.defaultDistancePx,
+            } : {}),
+          },
+        };
+      }, `Changed motion preset to ${meta.label}`);
     },
-    [onApplyImmediate, safeMotion],
-  );
-
-  const handleTriggerChange = React.useCallback(
-    (nextTrigger: MotionTrigger) => {
-      if (!safeMotion) return;
-      const nextMotion = sanitizeMotionValue({
-        ...safeMotion,
-        trigger: nextTrigger,
-        iterations: nextTrigger === "loop" ? "infinite" : 1,
-      });
-      if (nextMotion) {
-        onApplyImmediate({ motion: nextMotion }, `Changed motion trigger to ${nextTrigger}`);
-        if (nextTrigger !== "hover") {
-          dispatchMotionReplay(itemId, primaryNodeId);
-        }
-      }
-    },
-    [itemId, onApplyImmediate, primaryNodeId, safeMotion],
+    [onApplyDerived, onApplyImmediate],
   );
 
   const patchMotion = React.useCallback(
     (patch: Partial<MotionValue>, immediate = false, description = "Updated motion") => {
-      if (!safeMotion) return;
-      const next = sanitizeMotionValue({ ...safeMotion, ...patch });
-      if (!next) return;
-      if (immediate) {
-        onApplyImmediate({ motion: next }, description);
-      } else {
-        onUpdateStyle({ motion: next });
-      }
+      onApplyDerived((style) => {
+        const previous = sanitizeMotionValue(style.motion);
+        if (!previous) return {};
+        const next = sanitizeMotionValue({ ...previous, ...patch });
+        return JSON.stringify(previous) === JSON.stringify(next) ? {} : { motion: next };
+      }, description, !immediate);
     },
-    [onApplyImmediate, onUpdateStyle, safeMotion],
+    [onApplyDerived],
   );
 
+  function handleTriggerChange(trigger: MotionTrigger) {
+    patchMotion({ trigger, iterations: trigger === "loop" ? "infinite" : 1 }, true, `Changed motion trigger to ${trigger}`);
+    if (trigger !== "hover") handleReplay();
+  }
+
   const patchTransition = React.useCallback(
-    (patch: Partial<TransitionValue>, immediate = false, description = "Updated hover transition") => {
-      const merged: TransitionValue = {
-        property: safeTransition?.property ?? "all",
-        durationMs: safeTransition?.durationMs ?? 200,
-        easing: safeTransition?.easing ?? "ease-out",
-        ...safeTransition,
-        ...patch,
-      };
-      // Remove keys explicitly cleared to undefined
-      (Object.keys(merged) as Array<keyof TransitionValue>).forEach((k) => {
-        if (merged[k] === undefined) {
-          delete merged[k];
-        }
-      });
-
-      const hasHoverEffect =
-        merged.hoverScale !== undefined ||
-        merged.hoverTranslateY !== undefined ||
-        merged.hoverOpacity !== undefined;
-
-      const hasExplicitDuration = patch.durationMs !== undefined || safeTransition?.durationMs !== undefined;
-      const sanitized =
-        hasHoverEffect || hasExplicitDuration ? sanitizeTransitionValue(merged) : undefined;
-
-      if (immediate) {
-        onApplyImmediate({ transition: sanitized }, description);
-      } else {
-        onUpdateStyle({ transition: sanitized });
-      }
+    (patch: Partial<TransitionValue>) => {
+      onApplyDerived((style) => {
+        const previous = sanitizeTransitionValue(style.transition);
+        const next = sanitizeTransitionValue({ ...previous, ...patch });
+        return JSON.stringify(previous) === JSON.stringify(next) ? {} : { transition: next };
+      }, "Updated hover transition", true);
     },
-    [onApplyImmediate, onUpdateStyle, safeTransition],
+    [onApplyDerived],
   );
 
   const allDisabled = motionDisabled && transitionDisabled;
@@ -271,16 +218,16 @@ export function MotionSection({
           ) : (
             <>
               {overrideDot}
-              <button
+              {safeMotion && effectiveTrigger !== "hover" && <button
                 type="button"
                 aria-label="Replay motion"
-                title="Replay entrance animation on canvas"
+                title="Replay selected animation on canvas"
                 onClick={handleReplay}
                 className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] px-1.5 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent-text)] outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-light)]"
               >
                 <RotateCcw size={11} strokeWidth={1.6} aria-hidden />
                 <span>Replay</span>
-              </button>
+              </button>}
               <InspectorIconButton
                 label="Clear motion"
                 disabled={allDisabled}

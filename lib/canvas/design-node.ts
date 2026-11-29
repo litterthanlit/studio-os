@@ -322,8 +322,10 @@ export type DesignNodeStyle = {
   clipPath?: ClipPathValue;
 
   // ── Motion & Transitions ──
-  motion?: MotionValue;
-  transition?: TransitionValue;
+  /** A null override disables the inherited preset. */
+  motion?: MotionValue | null;
+  /** A null override disables the inherited transition. */
+  transition?: TransitionValue | null;
 };
 
 // ── Helpers ──

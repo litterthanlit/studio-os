@@ -6,6 +6,8 @@ This repo has no external project-memory service. Continuity for the next coding
 
 ## Last updated
 
+2026-11-29 — PR #108 review fixes. Motion follows the editor breakpoint and preserves authored styles. Mobile clears survive reload, inspector Replay targets the selected node, and the HTML and React exports isolate each design’s motion rules.
+
 2026-11-29 — Track B Native Motion on DesignNode (`feat/track-b-native-motion`):
 - **Core Motion Contract, Sanitizer, Validator & MCP Ops (`lib/canvas/design-node.ts`, `lib/canvas/design-motion.ts`, `lib/canvas/design-tree-validator.ts`, `lib/agent/canvas-agent-ops.ts`, `lib/agent/agent-design-brief.ts`):** Added `MotionValue` (7 entrance + 3 loop presets, `mount`/`hover`/`loop` triggers, `spring` and standard easings) and `TransitionValue` (hover scale/lift/opacity + property transitions) on `DesignNodeStyle` and responsive overrides; built pure isomorphic sanitization, clamping, deterministic `@keyframes`, `:hover`, and `prefers-reduced-motion: reduce` CSS generation in `design-motion.ts`; wired validation/cloning, MCP `patch_node` set/clear (desktop + mobile), and `schemaGuide.effectsAndVisuals` docs.
 - **Motion Inspector, Live V6 Canvas Renderer & Replay Controls (`app/canvas-v1/components/inspector/MotionSection.tsx`, `DesignNodeInspector.tsx`, `ComposeDocumentViewV6.tsx`, `CanvasArtboard.tsx`, `CanvasFrame.tsx`):** Added collapsible `MotionSection` with preset/trigger/timing/easing and hover-transition controls, inline Replay/Clear, history-backed edits, multi-select mixed detection, and breakpoint override dots; wired scoped `<style>` injection (`treeHasMotion`-gated) with replay-keyed keyframes, drag/resize pausing, and counter-scaled `Replay` buttons in `CanvasArtboard` and `CanvasFrame`.
@@ -140,6 +142,8 @@ This repo has no external project-memory service. Continuity for the next coding
 - **Still open:** section regeneration (`/api/canvas/generate-component`) returned 500 once, not investigated; headless Chromium cannot start on Vercel (`libnss3.so`), so the visual-refine pass never runs; a run killed at 300 s stays `running`; Restyle reuses whatever text is in the prompt box.
 
 ## Resume point
+
+PR #108 contains native DesignNode motion and its review fixes. `npm run proof:native-motion` covers animation and transition styles, mobile clear and reset, and HTML and TSX export.
 
 PR #107 contains the Direction handoff and its review fixes. `npm run proof:direction-handoff` covers queue persistence, merge behavior, and agent updates.
 

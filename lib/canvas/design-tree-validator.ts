@@ -268,6 +268,17 @@ function normalizePaddingValue(
   return undefined;
 }
 
+/** Null carries an intentional clear on overrides and survives JSON persistence. */
+function sanitizeMotionFields(style: { motion?: unknown; transition?: unknown }, isOverride = false): void {
+  const fields = { motion: sanitizeMotionValue, transition: sanitizeTransitionValue } as const;
+  for (const key of ["motion", "transition"] as const) {
+    if (!(key in style) || (isOverride && style[key] === null)) continue;
+    const value = fields[key](style[key]);
+    if (value === undefined) delete style[key];
+    else style[key] = value;
+  }
+}
+
 /**
  * Validates and normalizes a single style object in-place (mutates the copy).
  * Used for both base styles and responsive override styles.
@@ -539,24 +550,7 @@ function normalizeStyle(
     }
   }
 
-  if ("motion" in style) {
-    const cleanMotion = sanitizeMotionValue(style.motion);
-    if (cleanMotion) {
-      style.motion = cleanMotion;
-    } else {
-      delete style.motion;
-    }
-  }
-
-  if ("transition" in style) {
-    const cleanTransition = sanitizeTransitionValue(style.transition);
-    if (cleanTransition) {
-      style.transition = cleanTransition;
-    } else {
-      delete style.transition;
-    }
-  }
-
+  sanitizeMotionFields(style, options?.isOverride);
   return style;
 }
 
@@ -827,7 +821,10 @@ export function validateAndNormalizeDesignSectionTree(
   return { ok: true, tree: section, warnings: wrappedResult.warnings };
 }
 
-export function sanitizeUserStyle(style: Partial<DesignNodeStyle>): Partial<DesignNodeStyle> {
+export function sanitizeUserStyle(
+  style: Partial<DesignNodeStyle>,
+  options?: { isOverride?: boolean },
+): Partial<DesignNodeStyle> {
   const sanitized = { ...style };
   for (const [key, value] of Object.entries(sanitized)) {
     if (key === "padding" || key === "motion" || key === "transition") continue;
@@ -844,22 +841,7 @@ export function sanitizeUserStyle(style: Partial<DesignNodeStyle>): Partial<Desi
       delete sanitized.padding;
     }
   }
-  if ("motion" in sanitized) {
-    const cleanMotion = sanitizeMotionValue(sanitized.motion);
-    if (cleanMotion) {
-      sanitized.motion = cleanMotion;
-    } else {
-      delete sanitized.motion;
-    }
-  }
-  if ("transition" in sanitized) {
-    const cleanTransition = sanitizeTransitionValue(sanitized.transition);
-    if (cleanTransition) {
-      sanitized.transition = cleanTransition;
-    } else {
-      delete sanitized.transition;
-    }
-  }
+  sanitizeMotionFields(sanitized, options?.isOverride);
   return sanitized;
 }
 
@@ -872,7 +854,7 @@ export function sanitizeTreeStyles<T extends { type?: unknown; content?: unknown
   if (next.responsiveOverrides?.mobile && typeof next.responsiveOverrides.mobile === "object") {
     next.responsiveOverrides = {
       ...next.responsiveOverrides,
-      mobile: sanitizeUserStyle(next.responsiveOverrides.mobile as Partial<DesignNodeStyle>),
+      mobile: sanitizeUserStyle(next.responsiveOverrides.mobile as Partial<DesignNodeStyle>, { isOverride: true }),
     };
   }
   if (next.type === "svg" && next.content && typeof next.content === "object") {

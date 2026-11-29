@@ -3708,7 +3708,7 @@ export function DesignNodeInspector({
         motionDisabled={isForbiddenField("motion")}
         transitionDisabled={isForbiddenField("transition")}
         onApplyImmediate={applyImmediate}
-        onUpdateStyle={updateStyle}
+        onApplyDerived={applyDerived}
         onFlushHistory={() => history.flush()}
       />
 

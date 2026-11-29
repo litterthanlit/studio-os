@@ -1,6 +1,5 @@
 import type { DesignNode, DesignNodeContent, DesignNodeStyle } from "@/lib/canvas/design-node";
 import { findDesignNodeById } from "@/lib/canvas/design-node";
-import { sanitizeMotionValue, sanitizeTransitionValue } from "@/lib/canvas/design-motion";
 import { overridePatch } from "@/lib/canvas/breakpoint-override";
 import { BREAKPOINT_WIDTHS, isDesignNodeTree } from "@/lib/canvas/compose";
 import { exceedsMaxTreeDepth } from "@/lib/canvas/tree-depth";
@@ -284,23 +283,6 @@ function applyAgentStylePatchToNode(
   const sanitizedNonNull = sanitizeUserStyle(
     nonNullEntries as Partial<DesignNodeStyle>,
   ) as Record<string, unknown>;
-
-  if (Object.prototype.hasOwnProperty.call(nonNullEntries, "motion")) {
-    const cleanMotion = sanitizeMotionValue(nonNullEntries.motion);
-    if (cleanMotion) {
-      sanitizedNonNull.motion = cleanMotion;
-    } else {
-      delete sanitizedNonNull.motion;
-    }
-  }
-  if (Object.prototype.hasOwnProperty.call(nonNullEntries, "transition")) {
-    const cleanTransition = sanitizeTransitionValue(nonNullEntries.transition);
-    if (cleanTransition) {
-      sanitizedNonNull.transition = cleanTransition;
-    } else {
-      delete sanitizedNonNull.transition;
-    }
-  }
 
   if (breakpoint === "desktop") {
     const nextStyle: Record<string, unknown> = {

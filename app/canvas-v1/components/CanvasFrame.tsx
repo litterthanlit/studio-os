@@ -7,13 +7,12 @@ import { useCanvasDispatch, useCanvasSelector } from "@/lib/canvas/canvas-store"
 import { canvasItemToDesignNode } from "@/lib/canvas/canvas-item-conversion";
 import {
   ComposeDocumentViewV6,
-  MOTION_REPLAY_EVENT,
+  dispatchMotionReplay,
   exitAnyActiveTextEditingV6,
-  type MotionReplayEventDetail,
+  treeHasReplayableMotion,
 } from "./ComposeDocumentViewV6";
 import { SelectionOutlineOverlay } from "./SelectionOutlineOverlay";
 import { findDesignNodeById, type DesignNode, type DesignNodeStyle } from "@/lib/canvas/design-node";
-import { treeHasMotion } from "@/lib/canvas/design-motion";
 import { splitCompositeId } from "@/lib/canvas/component-resolver";
 import { resolveBreakpointTree } from "@/lib/canvas/responsive-tree";
 
@@ -57,18 +56,10 @@ export const CanvasFrame = React.memo(function CanvasFrame({
   const invZoom = 1 / Math.max(zoom, 0.25);
   const effectiveSelectedNodeId = selectedNodeId ?? (isSelected && isActive ? tree.id : null);
 
-  const [motionReplayKey, setMotionReplayKey] = React.useState(0);
-  const hasMotion = React.useMemo(() => treeHasMotion(tree), [tree]);
-
-  React.useEffect(() => {
-    const handler = (event: Event) => {
-      const detail = (event as CustomEvent<MotionReplayEventDetail>).detail;
-      if (!detail || (detail.itemId && detail.itemId !== item.id)) return;
-      setMotionReplayKey((k) => k + 1);
-    };
-    window.addEventListener(MOTION_REPLAY_EVENT, handler as EventListener);
-    return () => window.removeEventListener(MOTION_REPLAY_EVENT, handler as EventListener);
-  }, [item.id]);
+  const hasReplayableMotion = React.useMemo(
+    () => treeHasReplayableMotion(rawTree, activeBreakpoint, components),
+    [rawTree, activeBreakpoint, components],
+  );
 
   const handleNodeSelect = React.useCallback(
     (nodeId: string | null) => {
@@ -338,8 +329,7 @@ export const CanvasFrame = React.memo(function CanvasFrame({
         )}
       </div>
 
-      {/* Motion replay pill — counter-scaled top-right of label row when frame tree has motion */}
-      {hasMotion && (
+      {hasReplayableMotion && (
         <div
           style={replayStyle}
           onPointerDown={(e) => e.stopPropagation()}
@@ -349,8 +339,8 @@ export const CanvasFrame = React.memo(function CanvasFrame({
             type="button"
             data-motion-replay-btn="true"
             aria-label="Replay motion"
-            title="Replay entrance animations"
-            onClick={() => setMotionReplayKey((k) => k + 1)}
+            title="Replay animations"
+            onClick={() => dispatchMotionReplay(item.id)}
             className="inline-flex h-[18px] cursor-pointer items-center gap-1 rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--card-bg)] px-1.5 font-sans text-[10px] font-medium leading-none text-[var(--text-secondary)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent-text)] outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-light)]"
           >
             <RotateCcw size={10} strokeWidth={1.75} aria-hidden />
@@ -394,7 +384,7 @@ export const CanvasFrame = React.memo(function CanvasFrame({
           onInsertSection={handleInsertSection}
           canvasTool={activeTool}
           onDrawComplete={onDrawComplete}
-          motionReplayKey={motionReplayKey}
+          isItemDragging={isDragging}
           hideRootSelectionChrome
           itemId={item.id}
           zoom={zoom}

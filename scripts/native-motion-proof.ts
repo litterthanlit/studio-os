@@ -26,6 +26,8 @@ import { fileURLToPath } from "node:url";
 import { buildAgentDesignBrief } from "../lib/agent/agent-design-brief";
 import { applyCanvasAgentOperations } from "../lib/agent/canvas-agent-ops";
 import { defaultDesignTokens } from "../lib/agent/default-design-tokens";
+import { resolveEffectiveStyle } from "../lib/canvas/breakpoint-override";
+import { applyNodeStylePatch } from "../lib/canvas/canvas-reducer";
 import {
   MOTION_EASINGS,
   MOTION_PRESETS,
@@ -214,7 +216,7 @@ function testCssGenerationAndCollection() {
   assert.deepEqual(m1, m2, "motionToCss must be deterministic");
   assert.match(m1.keyframeName, /^sos-m-fadeup-[a-z0-9]+$/);
   assert.ok(m1.keyframesCss.includes(`@keyframes ${m1.keyframeName}`));
-  assert.ok(m1.keyframesCss.includes("translate3d(0, 20px, 0)"));
+  assert.ok(m1.keyframesCss.includes("translate: 0px 20px"));
   assert.ok(m1.animationCss.includes("480ms"));
   assert.ok(m1.animationCss.includes("cubic-bezier(0.22, 1, 0.36, 1)"));
   assert.ok(m1.animationCss.includes("80ms"));
@@ -224,6 +226,9 @@ function testCssGenerationAndCollection() {
   const loopM = motionToCss({ preset: "float" }, "scope:badge");
   assert.equal(loopM.trigger, "loop");
   assert.ok(loopM.animationCss.includes("infinite"));
+  for (const trigger of ["mount", "hover"] as const) {
+    assert.match(motionToCss({ preset: "float", trigger }, "scope:badge").animationCss, / 1 backwards$/);
+  }
 
   // transitionToCss
   const t = transitionToCss({
@@ -238,7 +243,8 @@ function testCssGenerationAndCollection() {
   assert.ok(t.transitionCss.includes("border-color 240ms"));
   assert.ok(t.transitionCss.includes("color 240ms"));
   assert.deepEqual(t.hoverDecls, [
-    "transform: translateY(-4px) scale(1.04)",
+    "translate: 0 -4px",
+    "scale: 1.04",
     "opacity: 0.92",
   ]);
 
@@ -298,18 +304,68 @@ function testCssGenerationAndCollection() {
   assert.ok(collected.css.includes("@keyframes sos-m-fadeup-"));
   assert.ok(collected.css.includes("@keyframes sos-m-fadein-"));
   assert.ok(collected.css.includes("@keyframes sos-m-pulse-"));
-  assert.ok(collected.css.includes('[data-motion-id="hero-title"] { animation:'));
+  assert.match(collected.css, /\[data-motion-id="hero-title"\] \{ [^}]*animation:/);
   assert.ok(collected.css.includes('[data-motion-id="cta-btn"]:hover {'));
-  assert.ok(collected.css.includes("transform: translateY(-2px) scale(1.03)"));
+  assert.ok(collected.css.includes("translate: 0 -2px; scale: 1.03"));
   assert.ok(collected.css.includes("opacity: 0.95"));
   assert.ok(collected.css.includes("@media (max-width: 767px)"));
   assert.ok(collected.css.includes("@media (prefers-reduced-motion: reduce)"));
   assert.ok(collected.css.includes("animation: none !important;"));
   assert.ok(collected.css.includes("transition: none !important;"));
   assert.ok(!collected.css.includes("static-copy"));
-  assert.ok(collected.nodeAnimations["hero-title"]);
-  assert.equal(collected.nodeAnimations["cta-btn"], undefined, "hover-triggered motion should not be in mount nodeAnimations");
-  assert.ok(collected.nodeTransitions["cta-btn"]);
+  assert.match(collected.css, /\[data-motion-id="cta-btn"\] \{ [^}]*transition:/);
+  assert.doesNotMatch(collected.css, /\[data-motion-id="cta-btn"\] \{ [^}]*animation:/);
+
+  const responsive: DesignNode = {
+    id: "responsive",
+    type: "button",
+    name: "Responsive",
+    style: {
+      opacity: 0.8,
+      blur: 4,
+      transform: { rotate: 25 },
+      motion: { preset: "blurIn", trigger: "hover" },
+      transition: { hoverTranslateY: -6, hoverScale: 1.2, hoverOpacity: 0.4 },
+    },
+    responsiveOverrides: {
+      mobile: {
+        opacity: 0.6,
+        blur: 8,
+        motion: { preset: "float", trigger: "mount" },
+        transition: { hoverOpacity: 0.3 },
+      },
+    },
+  };
+  const exported = collectTreeMotionCss(responsive).css;
+  assert.match(exported, /filter: var\(--sos-motion-base-blur, blur\(0px\)\) blur\(10px\)/);
+  assert.match(exported, /--sos-motion-base-opacity: 0\.8;[^}]*--sos-motion-base-blur: blur\(4px\)/);
+  const responsiveExport = exported.slice(exported.indexOf("@media (max-width"));
+  assert.match(responsiveExport, /--sos-motion-base-opacity: 0\.6; --sos-motion-base-blur: blur\(8px\)/);
+  assert.match(responsiveExport, /:hover \{ animation: sos-m-float-[^;]*; translate: none; scale: none; opacity: 0\.3;/);
+
+  const liveMobile = collectTreeMotionCss(responsive, { breakpoint: "mobile" }).css;
+  assert.ok(liveMobile.includes("sos-m-float"));
+  assert.ok(!liveMobile.includes("sos-m-blurin"));
+  assert.ok(!liveMobile.includes("max-width"));
+
+  const cleared = {
+    ...responsive,
+    responsiveOverrides: { mobile: { motion: null, transition: null } },
+  };
+  const mobileClearCss = collectTreeMotionCss(cleared).css.split("@media (max-width: 767px)")[1];
+  assert.match(mobileClearCss, /transition: none/);
+  assert.match(mobileClearCss, /:hover \{ animation: none; translate: none; scale: none; opacity: var\(--sos-motion-base-opacity, 1\)/);
+  assert.equal(collectTreeMotionCss(cleared, { breakpoint: "mobile" }).css, "");
+
+  const desktop = collectTreeMotionCss(tree, { breakpoint: "desktop" });
+  const replayed = collectTreeMotionCss(tree, {
+    breakpoint: "desktop",
+    replayKeyForNode: (id) => id === "hero-title" ? "1" : "",
+  });
+  const heroAnimation = /\[data-motion-id="hero-title"\] \{ [^}]*animation: (sos-m-[\w-]+)/;
+  const ctaAnimation = /\[data-motion-id="cta-btn"\]:hover \{ [^}]*animation: (sos-m-[\w-]+)/;
+  assert.notEqual(replayed.css.match(heroAnimation)?.[1], desktop.css.match(heroAnimation)?.[1]);
+  assert.equal(replayed.css.match(ctaAnimation)?.[1], desktop.css.match(ctaAnimation)?.[1]);
 }
 
 function testValidatorAndClonePreservation() {
@@ -432,6 +488,20 @@ function testValidatorAndClonePreservation() {
     hero.responsiveOverrides?.mobile?.motion,
     "cloned mobile motion must be a distinct object",
   );
+
+  const cleared = applyNodeStylePatch(hero, { motion: undefined, transition: undefined }, "mobile");
+  const roundTrip = validateAndNormalizeDesignTree({
+    ...sanitized,
+    children: [JSON.parse(JSON.stringify(cleared))],
+  });
+  assert.ok(roundTrip.ok);
+  const clearedHero = findDesignNodeById(sanitizeTreeStyles(roundTrip.tree), hero.id);
+  assert.ok(clearedHero);
+  assert.deepEqual(clearedHero.responsiveOverrides?.mobile, { motion: null, transition: null });
+  assert.equal(resolveEffectiveStyle(clearedHero, "mobile").motion, null);
+  assert.equal(resolveEffectiveStyle(clearedHero, "mobile").transition, null);
+  assert.deepEqual(clearedHero.style.motion, hero.style.motion);
+  assert.deepEqual(clearedHero.style.transition, hero.style.transition);
 }
 
 function testAgentPatchNodeOperations() {
@@ -524,7 +594,46 @@ function testAgentPatchNodeOperations() {
     hoverOpacity: 0.85,
   });
 
-  // 3. Clear desktop motion via null and transition via unsetStyleKeys; clear mobile via null & unsetStyleKeys
+  // A mobile clear suppresses desktop values while unsetStyleKeys restores inheritance.
+  const mobileCleared = applyCanvasAgentOperations(patched.state, [
+    {
+      type: "patch_node",
+      itemId: artboard.id,
+      nodeId: "agent-cta",
+      breakpoint: "mobile",
+      style: { motion: null, transition: null },
+    },
+  ]);
+  assert.deepEqual(mobileCleared.errors, []);
+  const mobileClearedBoard = mobileCleared.state.items.find((i) => i.id === artboard.id);
+  assert.ok(mobileClearedBoard);
+  const mobileClearedTree = getNodeTree(mobileClearedBoard);
+  assert.ok(mobileClearedTree);
+  const ctaAfterMobileClear = findDesignNodeById(mobileClearedTree, "agent-cta");
+  assert.ok(ctaAfterMobileClear);
+  assert.deepEqual(ctaAfterMobileClear.responsiveOverrides?.mobile, { motion: null, transition: null });
+  assert.deepEqual(ctaAfterMobileClear.style, ctaAfterSet.style);
+
+  const mobileReset = applyCanvasAgentOperations(mobileCleared.state, [
+    {
+      type: "patch_node",
+      itemId: artboard.id,
+      nodeId: "agent-cta",
+      breakpoint: "mobile",
+      unsetStyleKeys: ["motion", "transition"],
+    },
+  ]);
+  assert.deepEqual(mobileReset.errors, []);
+  const mobileResetBoard = mobileReset.state.items.find((i) => i.id === artboard.id);
+  assert.ok(mobileResetBoard);
+  const mobileResetTree = getNodeTree(mobileResetBoard);
+  assert.ok(mobileResetTree);
+  const ctaAfterMobileReset = findDesignNodeById(mobileResetTree, "agent-cta");
+  assert.ok(ctaAfterMobileReset);
+  assert.equal(ctaAfterMobileReset.responsiveOverrides?.mobile, undefined);
+  assert.deepEqual(resolveEffectiveStyle(ctaAfterMobileReset, "mobile"), ctaAfterSet.style);
+
+  // Clearing a mobile-only value drops the override rather than storing a sentinel.
   const cleared = applyCanvasAgentOperations(patched.state, [
     {
       type: "patch_node",
@@ -709,14 +818,14 @@ function testHtmlAndTsxExports() {
   assert.ok(motionHtml.includes("animation: sos-m-fadeup-"), "HTML emits animation rule");
   assert.ok(motionHtml.includes("cubic-bezier(0.22, 1, 0.36, 1)"), "HTML emits spring easing");
   assert.ok(motionHtml.includes("transition: all 200ms cubic-bezier(0.22, 1, 0.36, 1)"), "HTML emits transition rule");
-  assert.ok(motionHtml.includes('[data-motion-id="hero-cta"]:hover'), "HTML emits :hover rule");
-  assert.ok(motionHtml.includes("transform: translateY(-3px) scale(1.04)"), "HTML emits hover transform");
+  assert.ok(/\[data-motion-id="[a-z0-9]+-hero-cta"\]:hover/.test(motionHtml), "HTML emits :hover rule");
+  assert.ok(motionHtml.includes("translate: 0 -3px; scale: 1.04"), "HTML emits hover transform");
   assert.ok(motionHtml.includes("opacity: 0.94"), "HTML emits hover opacity");
   assert.ok(motionHtml.includes("@media (prefers-reduced-motion: reduce)"), "HTML emits prefers-reduced-motion");
-  assert.ok(motionHtml.includes('data-motion-id="hero-heading"'), "HTML tags motion node with data-motion-id");
-  assert.ok(motionHtml.includes('data-motion-id="hero-cta"'), "HTML tags transition node with data-motion-id");
-  assert.equal(motionHtml.includes('data-motion-id="motion-root"'), false, "non-motion root must not get data-motion-id");
-  assert.equal(motionHtml.includes('data-motion-id="unchanged-note"'), false, "non-motion child must not get data-motion-id");
+  assert.ok(/data-motion-id="[a-z0-9]+-hero-heading"/.test(motionHtml), "HTML tags motion node with data-motion-id");
+  assert.ok(/data-motion-id="[a-z0-9]+-hero-cta"/.test(motionHtml), "HTML tags transition node with data-motion-id");
+  assert.equal(/data-motion-id="[^"]*-motion-root"/.test(motionHtml), false, "non-motion root must not get data-motion-id");
+  assert.equal(/data-motion-id="[^"]*-unchanged-note"/.test(motionHtml), false, "non-motion child must not get data-motion-id");
   // Determinism
   assert.equal(designNodeToHTML(motionTree, { outputMode: "fragment" }), motionHtml, "HTML motion export is deterministic");
 
@@ -733,14 +842,43 @@ function testHtmlAndTsxExports() {
   assert.ok(motionTsx.includes("@keyframes sos-m-fadeup-"), "TSX emits fadeUp @keyframes");
   assert.ok(motionTsx.includes("animation: sos-m-fadeup-"), "TSX emits animation rule");
   assert.ok(motionTsx.includes("transition: all 200ms cubic-bezier(0.22, 1, 0.36, 1)"), "TSX emits transition rule");
-  assert.ok(motionTsx.includes(".sos-node-hero-cta:hover"), "TSX emits scoped :hover rule");
-  assert.ok(motionTsx.includes("transform: translateY(-3px) scale(1.04)"), "TSX emits hover lift & scale");
+  assert.ok(/\.sos-node-[a-z0-9]+-hero-cta:hover/.test(motionTsx), "TSX emits scoped :hover rule");
+  assert.ok(motionTsx.includes("translate: 0 -3px; scale: 1.04"), "TSX emits hover lift & scale");
   assert.ok(motionTsx.includes("@media (prefers-reduced-motion: reduce)"), "TSX emits prefers-reduced-motion");
-  assert.ok(motionTsx.includes("sos-motion sos-node-hero-heading"), "TSX attaches scoped classes to motion node");
-  assert.ok(motionTsx.includes("sos-motion sos-node-hero-cta transition-all"), "TSX attaches scoped + Tailwind transition class");
-  assert.equal(motionTsx.includes("sos-node-unchanged-note"), false, "non-motion child must not get sos-node class");
-  assert.equal(motionTsx.includes("sos-node-motion-root"), false, "non-motion root must not get sos-node class");
+  assert.ok(/sos-motion sos-node-[a-z0-9]+-hero-heading/.test(motionTsx), "TSX attaches scoped classes to motion node");
+  assert.ok(/sos-motion sos-node-[a-z0-9]+-hero-cta transition-all/.test(motionTsx), "TSX attaches scoped + Tailwind transition class");
+  assert.equal(/sos-node-[a-z0-9]+-unchanged-note/.test(motionTsx), false, "non-motion child must not get sos-node class");
+  assert.equal(/sos-node-[a-z0-9]+-motion-root/.test(motionTsx), false, "non-motion root must not get sos-node class");
   assert.equal(designNodeToTSX(motionTree, { componentName: "MotionLanding" }), motionTsx, "TSX motion export is deterministic");
+
+  const otherMotion = structuredClone(motionTree);
+  otherMotion.children![0].style.motion!.durationMs = 900;
+  const secondHtml = designNodeToHTML(otherMotion);
+  const secondTsx = designNodeToTSX(otherMotion, { componentName: "MotionLanding" });
+  assert.notEqual(
+    secondHtml.match(/data-motion-id="([a-z0-9]+)-hero-heading"/)?.[1],
+    motionHtml.match(/data-motion-id="([a-z0-9]+)-hero-heading"/)?.[1],
+    "independent HTML exports with the same node IDs need distinct motion selectors",
+  );
+  assert.notEqual(
+    secondTsx.match(/sos-node-([a-z0-9]+)-hero-heading/)?.[1],
+    motionTsx.match(/sos-node-([a-z0-9]+)-hero-heading/)?.[1],
+    "independent TSX exports with the same node IDs and component name need distinct motion selectors",
+  );
+
+  const disabledToggle: DesignNode = {
+    id: "disabled-toggle",
+    type: "input",
+    name: "Disabled toggle",
+    content: { inputType: "toggle", inputState: "disabled" },
+    style: { opacity: 0.8, motion: { preset: "fadeIn" }, transition: { hoverOpacity: 0.4 } },
+  };
+  const toggleHtml = designNodeToHTML(disabledToggle);
+  assert.match(toggleHtml, /--sos-motion-base-opacity: 0\.5;/);
+  assert.doesNotMatch(toggleHtml.split("</style>")[1], /opacity:/);
+  const toggleTsx = designNodeToTSX(disabledToggle);
+  assert.match(toggleTsx, /--sos-motion-base-opacity: 0\.5;/);
+  assert.doesNotMatch(toggleTsx.split("</style>")[1], /\bopacity-(?:50|80)\b/);
 
   // TSX with motion compiles cleanly under strict TypeScript
   compileTsxStrict(motionTsx);

@@ -1,9 +1,12 @@
 // lib/canvas/design-motion.ts
 // Pure, isomorphic motion & transition sanitization and CSS generation for DesignNode trees.
-// Zero DOM, React, or Node imports.
+// No runtime DOM, React, or Node dependencies.
 
+import type { CSSProperties } from "react";
 import type {
+  Breakpoint,
   DesignNode,
+  DesignNodeStyle,
   MotionEasing,
   MotionPreset,
   MotionTrigger,
@@ -11,6 +14,9 @@ import type {
   TransitionProperty,
   TransitionValue,
 } from "./design-node";
+import { resolveEffectiveStyle } from "./breakpoint-override";
+import { blurEffectsToCss, normalizeLegacyEffects } from "./design-effects";
+import { inputShellStyle, inputTypeOf, toggleTrackStyle } from "./node-content-style";
 
 export type MotionPresetMeta = {
   id: MotionPreset;
@@ -47,12 +53,12 @@ export type TransitionCssResult = {
 export type CollectTreeMotionCssOptions = {
   scopePrefix?: string;
   selectorForNode?: (nodeId: string) => string;
+  breakpoint?: Breakpoint;
+  replayKeyForNode?: (nodeId: string) => string;
 };
 
 export type CollectTreeMotionCssResult = {
   css: string;
-  nodeAnimations: Record<string, string>;
-  nodeTransitions: Record<string, string>;
 };
 
 export const MOTION_PRESETS: readonly MotionPresetMeta[] = [
@@ -95,7 +101,7 @@ const MOTION_EASING_MAP = new Map<MotionEasing, string>(
 
 const TRANSITION_PROPERTY_LIST_MAP: Record<TransitionProperty, readonly string[]> = {
   all: ["all"],
-  transform: ["transform"],
+  transform: ["transform", "translate", "rotate", "scale"],
   opacity: ["opacity"],
   colors: ["background-color", "border-color", "color"],
   shadow: ["box-shadow"],
@@ -126,11 +132,8 @@ function fnv1aBase36(input: string): string {
   return (hash >>> 0).toString(36).padStart(6, "0");
 }
 
-function escapeCssAttrValue(value: string): string {
-  return value
-    .replace(/\\/g, "\\\\")
-    .replace(/"/g, '\\"')
-    .replace(/[<>\r\n\f]/g, "");
+export function escapeCssAttributeValue(value: string): string {
+  return value.replace(/[^a-zA-Z0-9_-]/gu, (char) => `\\${char.codePointAt(0)!.toString(16)} `);
 }
 
 function sanitizeCssSelector(selector: string): string {
@@ -225,28 +228,35 @@ export function motionEasingToCss(easing?: MotionEasing): string {
   return MOTION_EASING_MAP.get(easing) ?? "ease-out";
 }
 
+// Individual transform properties compose with the node's authored transform.
+const BASE_OPACITY = "var(--sos-motion-base-opacity, 1)";
+const BASE_BLUR = "var(--sos-motion-base-blur, blur(0px))";
+
 function buildKeyframesBody(preset: MotionPreset, distancePx: number): string {
+  function move(x: number, y: number): string {
+    return `0% { opacity: 0; translate: ${x}px ${y}px; } 100% { opacity: ${BASE_OPACITY}; translate: none; }`;
+  }
   switch (preset) {
     case "fadeIn":
-      return "0% { opacity: 0; } 100% { opacity: 1; }";
+      return `0% { opacity: 0; } 100% { opacity: ${BASE_OPACITY}; }`;
     case "fadeUp":
-      return `0% { opacity: 0; transform: translate3d(0, ${distancePx}px, 0); } 100% { opacity: 1; transform: translate3d(0, 0, 0); }`;
+      return move(0, distancePx);
     case "fadeDown":
-      return `0% { opacity: 0; transform: translate3d(0, -${distancePx}px, 0); } 100% { opacity: 1; transform: translate3d(0, 0, 0); }`;
+      return move(0, -distancePx);
     case "slideLeft":
-      return `0% { opacity: 0; transform: translate3d(${distancePx}px, 0, 0); } 100% { opacity: 1; transform: translate3d(0, 0, 0); }`;
+      return move(distancePx, 0);
     case "slideRight":
-      return `0% { opacity: 0; transform: translate3d(-${distancePx}px, 0, 0); } 100% { opacity: 1; transform: translate3d(0, 0, 0); }`;
+      return move(-distancePx, 0);
     case "scaleIn":
-      return "0% { opacity: 0; transform: scale(0.92); } 100% { opacity: 1; transform: scale(1); }";
+      return `0% { opacity: 0; scale: 0.92; } 100% { opacity: ${BASE_OPACITY}; scale: none; }`;
     case "blurIn":
-      return "0% { opacity: 0; filter: blur(10px); transform: scale(0.98); } 100% { opacity: 1; filter: blur(0); transform: scale(1); }";
+      return `0% { opacity: 0; filter: ${BASE_BLUR} blur(10px); scale: 0.98; } 100% { opacity: ${BASE_OPACITY}; filter: ${BASE_BLUR} blur(0px); scale: none; }`;
     case "float":
-      return `0%, 100% { transform: translate3d(0, 0, 0); } 50% { transform: translate3d(0, -${distancePx}px, 0); }`;
+      return `0%, 100% { translate: none; } 50% { translate: 0 -${distancePx}px; }`;
     case "pulse":
-      return "0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.72; transform: scale(0.97); }";
+      return `0%, 100% { opacity: ${BASE_OPACITY}; scale: none; } 50% { opacity: calc(${BASE_OPACITY} * 0.72); scale: 0.97; }`;
     case "spin":
-      return "0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); }";
+      return "0% { rotate: 0deg; } 100% { rotate: 360deg; }";
   }
 }
 
@@ -261,7 +271,7 @@ export function motionToCss(motion: MotionValue, scopeKey: string): MotionCssRes
     safe.preset === "spin" ? "linear" : loopPreset ? "ease-in-out" : "ease-out";
   const easingCss = motionEasingToCss(safe.easing ?? defaultEasing);
   const distancePx = safe.distancePx ?? meta.defaultDistancePx ?? 18;
-  const iterations = safe.iterations ?? (trigger === "loop" || loopPreset ? "infinite" : 1);
+  const iterations = safe.iterations ?? (trigger === "loop" ? "infinite" : 1);
 
   const slug = safe.preset.toLowerCase();
   const hash = fnv1aBase36(`${scopeKey}|${safe.preset}|${distancePx}`);
@@ -293,15 +303,11 @@ export function transitionToCss(transition: TransitionValue): TransitionCssResul
   const transitionCss = props.map((prop) => `${prop} ${durationMs}ms ${easingCss}`).join(", ");
 
   const hoverDecls: string[] = [];
-  const transforms: string[] = [];
   if (typeof safe.hoverTranslateY === "number" && safe.hoverTranslateY !== 0) {
-    transforms.push(`translateY(${safe.hoverTranslateY}px)`);
+    hoverDecls.push(`translate: 0 ${safe.hoverTranslateY}px`);
   }
   if (typeof safe.hoverScale === "number" && safe.hoverScale !== 1) {
-    transforms.push(`scale(${safe.hoverScale})`);
-  }
-  if (transforms.length > 0) {
-    hoverDecls.push(`transform: ${transforms.join(" ")}`);
+    hoverDecls.push(`scale: ${safe.hoverScale}`);
   }
   if (typeof safe.hoverOpacity === "number") {
     hoverDecls.push(`opacity: ${safe.hoverOpacity}`);
@@ -310,25 +316,89 @@ export function transitionToCss(transition: TransitionValue): TransitionCssResul
   return { transitionCss, hoverDecls };
 }
 
-function styleHasMotion(style?: { motion?: unknown; transition?: unknown } | null): boolean {
-  if (!style) return false;
-  return Boolean(sanitizeMotionValue(style.motion) || sanitizeTransitionValue(style.transition));
+function motionStyles(node: DesignNode, breakpoint?: Breakpoint): DesignNodeStyle[] {
+  if (breakpoint) return [resolveEffectiveStyle(node, breakpoint)];
+  const mobile = resolveEffectiveStyle(node, "mobile");
+  return mobile === node.style ? [node.style] : [node.style, mobile];
 }
 
-export function treeHasMotion(root: DesignNode): boolean {
-  if (
-    styleHasMotion(root.style) ||
-    styleHasMotion(root.responsiveOverrides?.mobile) ||
-    styleHasMotion(root.responsiveOverrides?.desktop)
-  ) {
-    return true;
+export function nodeHasMotion(node: DesignNode, breakpoint?: Breakpoint): boolean {
+  return motionStyles(node, breakpoint).some(
+    (style) => sanitizeMotionValue(style.motion) || sanitizeTransitionValue(style.transition),
+  );
+}
+
+export function treeHasMotion(root: DesignNode, breakpoint?: Breakpoint): boolean {
+  return nodeHasMotion(root, breakpoint) || Boolean(root.children?.some((child) => treeHasMotion(child, breakpoint)));
+}
+
+function controlledProperties(node: DesignNode, breakpoint?: Breakpoint) {
+  let opacity = false;
+  let filter = false;
+  for (const style of motionStyles(node, breakpoint)) {
+    const preset = sanitizeMotionValue(style.motion)?.preset;
+    opacity ||= Boolean(preset && preset !== "float" && preset !== "spin") ||
+      sanitizeTransitionValue(style.transition)?.hoverOpacity !== undefined;
+    filter ||= preset === "blurIn";
   }
-  if (root.children) {
-    for (const child of root.children) {
-      if (treeHasMotion(child)) return true;
+  return { opacity, filter };
+}
+
+/** These properties move into the motion stylesheet when an animation or hover effect owns them. */
+export function withoutMotionStyleProperties(
+  css: CSSProperties,
+  node: DesignNode,
+  breakpoint?: Breakpoint,
+): CSSProperties {
+  if (css.opacity === undefined && css.filter === undefined) return css;
+  const { opacity, filter } = controlledProperties(node, breakpoint);
+  if ((!opacity || css.opacity === undefined) && (!filter || css.filter === undefined)) return css;
+  const next = { ...css };
+  if (opacity) delete next.opacity;
+  if (filter) delete next.filter;
+  return next;
+}
+
+type Declarations = Record<string, string>;
+
+const clearedDeclaration: Declarations = {
+  animation: "none",
+  transition: "none",
+  translate: "none",
+  scale: "none",
+  opacity: BASE_OPACITY,
+};
+
+function changedDeclarations(
+  desktop: Declarations,
+  mobile: Declarations,
+  mobileBase?: Declarations,
+): Declarations {
+  const diff: Declarations = {};
+  for (const key of new Set([...Object.keys(desktop), ...Object.keys(mobile)])) {
+    if (desktop[key] !== mobile[key]) {
+      diff[key] = mobile[key] ?? mobileBase?.[key] ?? clearedDeclaration[key];
     }
   }
-  return false;
+  return diff;
+}
+
+function authoredOpacity(node: DesignNode, style: DesignNodeStyle): string {
+  let opacity: CSSProperties["opacity"] = style.opacity;
+  if (node.type === "input") {
+    const inputStyle = inputTypeOf(node) === "toggle" ? toggleTrackStyle : inputShellStyle;
+    opacity = inputStyle({ opacity }, node).opacity;
+  }
+  return typeof opacity === "number" && Number.isFinite(opacity) ? String(clamp(opacity, 0, 1)) : "1";
+}
+
+function authoredBlur(style: DesignNodeStyle): string | undefined {
+  const effects = normalizeLegacyEffects(style);
+  const blur = effects?.length
+    ? blurEffectsToCss(effects).filter
+    : `blur(${style.blur}px)`;
+  // Persisted input reaches the stylesheet as a CSS value, so accept only a numeric radius.
+  return blur && /^blur\(\d+(?:\.\d+)?(?:e[+-]?\d+)?px\)$/i.test(blur) ? blur : undefined;
 }
 
 export function collectTreeMotionCss(
@@ -337,128 +407,118 @@ export function collectTreeMotionCss(
 ): CollectTreeMotionCssResult {
   const scopePrefix = options?.scopePrefix ?? "sos";
   const selectorForNode =
-    options?.selectorForNode ?? ((nodeId: string) => `[data-motion-id="${escapeCssAttrValue(nodeId)}"]`);
+    options?.selectorForNode ?? ((nodeId: string) => `[data-motion-id="${escapeCssAttributeValue(nodeId)}"]`);
 
   const keyframes = new Map<string, string>();
   const rules: string[] = [];
   const mobileRules: string[] = [];
   const targetedSelectors = new Set<string>();
-  const nodeAnimations: Record<string, string> = {};
-  const nodeTransitions: Record<string, string> = {};
+
+  function buildRules(
+    node: DesignNode,
+    style: DesignNodeStyle,
+    controlled: ReturnType<typeof controlledProperties>,
+    scopeKey: string,
+  ): { base: Declarations; hover: Declarations } {
+    const base: Declarations = {};
+    const hover: Declarations = {};
+
+    if (controlled.opacity) {
+      base["--sos-motion-base-opacity"] = authoredOpacity(node, style);
+      base.opacity = BASE_OPACITY;
+    }
+
+    if (controlled.filter) {
+      const filter = authoredBlur(style);
+      base["--sos-motion-base-blur"] = filter ?? "blur(0px)";
+      base.filter = filter ?? "none";
+    }
+
+    const motion = sanitizeMotionValue(style.motion);
+    if (motion) {
+      const m = motionToCss(motion, scopeKey);
+      keyframes.set(m.keyframeName, m.keyframesCss);
+      (m.trigger === "hover" ? hover : base).animation = m.animationCss;
+    }
+
+    const transition = sanitizeTransitionValue(style.transition);
+    if (transition) {
+      const t = transitionToCss(transition);
+      base.transition = t.transitionCss;
+      for (const declaration of t.hoverDecls) {
+        const [key, value] = declaration.split(": ");
+        hover[key] = value;
+      }
+    }
+
+    return { base, hover };
+  }
+
+  function addRule(target: string[], selector: string, declarations: Declarations): void {
+    const values = Object.entries(declarations).map(([key, value]) => `${key}: ${value}`);
+    if (values.length) target.push(`${selector} { ${values.join("; ")}; }`);
+  }
 
   function visit(node: DesignNode): void {
-    const motion = sanitizeMotionValue(node.style?.motion);
-    const transition = sanitizeTransitionValue(node.style?.transition);
-    const mobileMotion = sanitizeMotionValue(node.responsiveOverrides?.mobile?.motion);
-    const mobileTransition = sanitizeTransitionValue(node.responsiveOverrides?.mobile?.transition);
-
-    if (motion || transition || mobileMotion || mobileTransition) {
+    const breakpoint = options?.breakpoint;
+    if (nodeHasMotion(node, breakpoint)) {
       const selector = sanitizeCssSelector(selectorForNode(node.id));
       if (selector) {
         targetedSelectors.add(selector);
+        const scopeKey = `${scopePrefix}:${node.id}:${options?.replayKeyForNode?.(node.id) ?? ""}`;
+        const controlled = controlledProperties(node, breakpoint);
+        const active = buildRules(node, resolveEffectiveStyle(node, breakpoint ?? "desktop"), controlled, scopeKey);
+        addRule(rules, selector, active.base);
+        addRule(rules, `${selector}:hover`, active.hover);
 
-        const baseDecls: string[] = [];
-        const hoverDecls: string[] = [];
-
-        if (motion) {
-          const m = motionToCss(motion, `${scopePrefix}:${node.id}`);
-          keyframes.set(m.keyframeName, m.keyframesCss);
-          if (m.trigger === "hover") {
-            hoverDecls.push(`animation: ${m.animationCss}`);
-          } else {
-            nodeAnimations[node.id] = m.animationCss;
-            baseDecls.push(`animation: ${m.animationCss}`);
-          }
-        }
-
-        if (transition) {
-          const t = transitionToCss(transition);
-          if (t.transitionCss) {
-            nodeTransitions[node.id] = t.transitionCss;
-            baseDecls.push(`transition: ${t.transitionCss}`);
-          }
-          if (t.hoverDecls.length > 0) {
-            hoverDecls.push(...t.hoverDecls);
-          }
-        }
-
-        if (baseDecls.length > 0) {
-          rules.push(`${selector} { ${baseDecls.join("; ")}; }`);
-        }
-        if (hoverDecls.length > 0) {
-          rules.push(`${selector}:hover { ${hoverDecls.join("; ")}; }`);
-        }
-
-        const mobileBaseDecls: string[] = [];
-        const mobileHoverDecls: string[] = [];
-
-        if (mobileMotion) {
-          const mm = motionToCss(mobileMotion, `${scopePrefix}:m:${node.id}`);
-          keyframes.set(mm.keyframeName, mm.keyframesCss);
-          if (mm.trigger === "hover") {
-            mobileHoverDecls.push(`animation: ${mm.animationCss}`);
-          } else {
-            mobileBaseDecls.push(`animation: ${mm.animationCss}`);
-          }
-        }
-
-        if (mobileTransition) {
-          const mt = transitionToCss(mobileTransition);
-          if (mt.transitionCss) {
-            mobileBaseDecls.push(`transition: ${mt.transitionCss}`);
-          }
-          if (mt.hoverDecls.length > 0) {
-            mobileHoverDecls.push(...mt.hoverDecls);
-          }
-        }
-
-        if (mobileBaseDecls.length > 0) {
-          mobileRules.push(`${selector} { ${mobileBaseDecls.join("; ")}; }`);
-        }
-        if (mobileHoverDecls.length > 0) {
-          mobileRules.push(`${selector}:hover { ${mobileHoverDecls.join("; ")}; }`);
+        if (!breakpoint && node.responsiveOverrides?.mobile) {
+          const mobile = buildRules(node, resolveEffectiveStyle(node, "mobile"), controlled, scopeKey);
+          addRule(mobileRules, selector, changedDeclarations(active.base, mobile.base));
+          addRule(mobileRules, `${selector}:hover`, changedDeclarations(active.hover, mobile.hover, mobile.base));
         }
       }
     }
 
-    if (node.children) {
-      for (const child of node.children) {
-        visit(child);
-      }
-    }
+    node.children?.forEach(visit);
   }
 
   visit(root);
 
-  if (keyframes.size === 0 && rules.length === 0 && mobileRules.length === 0) {
-    return { css: "", nodeAnimations: {}, nodeTransitions: {} };
+  if (targetedSelectors.size === 0) {
+    return { css: "" };
   }
 
-  const blocks: string[] = [];
-  if (keyframes.size > 0) {
-    blocks.push(Array.from(keyframes.values()).join("\n"));
-  }
-  if (rules.length > 0) {
-    blocks.push(rules.join("\n"));
-  }
+  const blocks: string[] = [...keyframes.values(), ...rules];
   if (mobileRules.length > 0) {
-    blocks.push(
-      `@media (max-width: ${MOBILE_MEDIA_MAX_WIDTH_PX}px) {\n  ${mobileRules.join("\n  ")}\n}`,
-    );
+    blocks.push(`@media (max-width: ${MOBILE_MEDIA_MAX_WIDTH_PX}px) {
+  ${mobileRules.join("\n  ")}
+}`);
   }
 
-  const reducedSelectors = new Set<string>([".sos-motion", ".sos-motion:hover"]);
-  for (const selector of targetedSelectors) {
-    reducedSelectors.add(selector);
-    reducedSelectors.add(`${selector}:hover`);
-  }
+  const reducedSelectors = Array.from(targetedSelectors).flatMap((selector) => [selector, `${selector}:hover`]);
   blocks.push(
-    `@media (prefers-reduced-motion: reduce) {\n  ${Array.from(reducedSelectors).join(", ")} {\n    animation: none !important;\n    transition: none !important;\n  }\n}`,
+    `@media (prefers-reduced-motion: reduce) {
+  ${reducedSelectors.join(", ")} {
+    animation: none !important;
+    transition: none !important;
+    translate: none !important;
+    scale: none !important;
+  }
+}`,
   );
 
-  return {
-    css: blocks.join("\n"),
-    nodeAnimations,
-    nodeTransitions,
-  };
+  return { css: blocks.join("\n") };
+}
+
+/** Scope standalone exports by their CSS, including settings on trees that reuse node IDs. */
+export function exportMotionScope(root: DesignNode): string | undefined {
+  const { css } = collectTreeMotionCss(root);
+  return css ? fnv1aBase36(css) : undefined;
+}
+
+/** Match the same DesignNode across stylesheet and markup without writing raw IDs into CSS. */
+export function scopedMotionExportId(scope: string, nodeId: string): string {
+  if (/^[a-zA-Z0-9_-]+$/.test(nodeId)) return `${scope}-${nodeId}`;
+  const slug = nodeId.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 24) || "node";
+  return `${scope}-${slug}-${fnv1aBase36(nodeId)}`;
 }

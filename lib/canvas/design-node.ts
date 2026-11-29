@@ -76,9 +76,9 @@ export type GradientStop = {
 };
 
 export type GradientValue = {
-  type: "linear" | "radial";
-  angle?: number;                          // linear only, degrees
-  position?: { x: number; y: number };     // radial only, center %. defaults 50/50
+  type: "linear" | "radial" | "conic";
+  angle?: number;                          // linear & conic, degrees
+  position?: { x: number; y: number };     // radial & conic, center %. defaults 50/50
   stops: GradientStop[];
   interpolation?: "srgb" | "oklch";        // default "srgb"
 };

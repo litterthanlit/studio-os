@@ -411,7 +411,7 @@ function normalizeStyle(
 
   if (style.gradient) {
     const g = style.gradient as Record<string, unknown>;
-    if (g.type !== "linear" && g.type !== "radial") {
+    if (g.type !== "linear" && g.type !== "radial" && g.type !== "conic") {
       delete style.gradient;
     } else if (options?.isOverride && Array.isArray(g.stops) && g.stops.length === 0) {
       style.gradient = { type: g.type, stops: [] };
@@ -420,18 +420,29 @@ function normalizeStyle(
     } else {
       g.stops = (g.stops as Array<Record<string, unknown>>).map((stop) => ({
         color: typeof stop.color === "string" ? stop.color : "#000000",
-        position: Math.max(0, Math.min(100, typeof stop.position === "number" ? stop.position : 0)),
+        position: Math.max(
+          0,
+          Math.min(100, typeof stop.position === "number" && Number.isFinite(stop.position) ? stop.position : 0)
+        ),
       }));
       if (g.interpolation && g.interpolation !== "srgb" && g.interpolation !== "oklch") {
         g.interpolation = "srgb";
       }
-      if (g.type === "linear" && typeof g.angle === "number") {
-        g.angle = ((g.angle % 360) + 360) % 360;
+      if ((g.type === "linear" || g.type === "conic") && typeof g.angle === "number") {
+        if (Number.isFinite(g.angle)) {
+          g.angle = ((g.angle % 360) + 360) % 360;
+        } else {
+          delete g.angle;
+        }
+      } else if (g.angle !== undefined && (typeof g.angle !== "number" || !Number.isFinite(g.angle))) {
+        delete g.angle;
       }
-      if (g.type === "radial" && g.position && typeof g.position === "object") {
+      if ((g.type === "radial" || g.type === "conic") && g.position && typeof g.position === "object") {
         const pos = g.position as Record<string, unknown>;
-        pos.x = Math.max(0, Math.min(100, typeof pos.x === "number" ? pos.x : 50));
-        pos.y = Math.max(0, Math.min(100, typeof pos.y === "number" ? pos.y : 50));
+        pos.x = Math.max(0, Math.min(100, typeof pos.x === "number" && Number.isFinite(pos.x) ? pos.x : 50));
+        pos.y = Math.max(0, Math.min(100, typeof pos.y === "number" && Number.isFinite(pos.y) ? pos.y : 50));
+      } else if (g.position !== undefined && (typeof g.position !== "object" || g.position === null)) {
+        delete g.position;
       }
     }
   }

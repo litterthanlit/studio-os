@@ -6,6 +6,10 @@ This repo has no external project-memory service. Continuity for the next coding
 
 ## Last updated
 
+2026-11-29 — Unified Solid | Gradient Color Picker & Conic Gradients (`feat/color-picker-gradients`):
+- **Gradient Utilities, Conic Support & Export Parity (`lib/canvas/gradient-utils.ts`, `lib/canvas/design-node.ts`, `lib/canvas/design-style-to-css.ts`, `lib/canvas/design-tree-validator.ts`):** Widened `GradientValue.type` to `"linear" | "radial" | "conic"`, unified canvas/HTML/TSX CSS serialization through `gradientToCss` (including `in oklch shorter hue`, wrapped `angle`, and clamped `position` X/Y `%`), and added `gradientRampCss`, `interpolateStopColorAt`, `flipGradientStops`, `rotateGradientAngle`, `formatGradientSummary`, `createDefaultGradientFromColor`, and 6 `GRADIENT_PRESETS`.
+- **Unified Paint Picker & Inspector Wiring (`app/canvas-v1/components/ColorPickerPopover.tsx`, `InspectorLayerRow.tsx`, `GradientEditor.tsx`, `DesignNodeInspector.tsx`, `scripts/color-picker-gradients-proof.ts`):** Added `Solid | Gradient` mode tabs directly inside `ColorPickerPopover` with `Linear | Radial | Conic`, `sRGB | OKLCh`, Flip & `+90°` actions, interactive click-to-add and draggable stop ramp, Angle & X/Y geometry controls, unified HSV/Hue/Opacity/Hex/Swatches driving the selected stop (zero nested popovers), and 1-click gradient presets; made gradient swatches and labels in `InspectorLayerRow` clickable to open the unified picker on the Gradient tab with burst undo coalescing; added `npm run proof:color-picker-gradients` (6/6).
+
 2026-11-29 — PR #107 review fixes. Direction-only changes now trigger canvas saves, and concurrent additions retain all open work. Agent updates validate request fields and can be retried without creating extra revisions. The drawer preserves the draft at capacity, attaches the selected canvas item, and keeps built-in AI actions in Engine mode.
 
 2026-11-29 — Direction (K) ↔ Connected MCP Agent Handoff (`feat/direction-mcp-handoff`):
@@ -135,6 +139,8 @@ This repo has no external project-memory service. Continuity for the next coding
 - **Still open:** section regeneration (`/api/canvas/generate-component`) returned 500 once, not investigated; headless Chromium cannot start on Vercel (`libnss3.so`), so the visual-refine pass never runs; a run killed at 300 s stays `running`; Restyle reuses whatever text is in the prompt box.
 
 ## Resume point
+
+Branch `feat/color-picker-gradients` adds unified Solid | Gradient editing (Linear, Radial, Conic, sRGB/OKLCh, interactive draggable stop ramp, presets) directly inside `ColorPickerPopover` (`npm run proof:color-picker-gradients` 6/6, `npm run verify` clean).
 
 PR #107 contains the Direction handoff and its review fixes. `npm run proof:direction-handoff` covers queue persistence, merge behavior, and agent updates.
 

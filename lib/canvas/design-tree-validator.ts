@@ -3,6 +3,7 @@
 // Structural validation, ID deduplication, grid constraint enforcement.
 
 import type { DesignInputState, DesignInputType, DesignNode, DesignNodeStyle, EffectEntry } from "./design-node";
+import { sanitizeMotionValue, sanitizeTransitionValue } from "./design-motion";
 import { normalizeIconName, resolveIconName } from "./icon-registry";
 import { parseSafeSvgMarkup, sanitizeSvgElements, sanitizeSvgViewBox } from "./safe-svg";
 
@@ -538,6 +539,24 @@ function normalizeStyle(
     }
   }
 
+  if ("motion" in style) {
+    const cleanMotion = sanitizeMotionValue(style.motion);
+    if (cleanMotion) {
+      style.motion = cleanMotion;
+    } else {
+      delete style.motion;
+    }
+  }
+
+  if ("transition" in style) {
+    const cleanTransition = sanitizeTransitionValue(style.transition);
+    if (cleanTransition) {
+      style.transition = cleanTransition;
+    } else {
+      delete style.transition;
+    }
+  }
+
   return style;
 }
 
@@ -811,7 +830,7 @@ export function validateAndNormalizeDesignSectionTree(
 export function sanitizeUserStyle(style: Partial<DesignNodeStyle>): Partial<DesignNodeStyle> {
   const sanitized = { ...style };
   for (const [key, value] of Object.entries(sanitized)) {
-    if (key === "padding") continue;
+    if (key === "padding" || key === "motion" || key === "transition") continue;
     if (typeof value === "string" && /(?:url\(|expression\(|javascript:)/i.test(value)) {
       console.warn(`[VALIDATOR] Sanitized XSS attempt in ${key}`);
       delete (sanitized as Record<string, unknown>)[key];
@@ -823,6 +842,22 @@ export function sanitizeUserStyle(style: Partial<DesignNodeStyle>): Partial<Desi
       sanitized.padding = normalizedPadding;
     } else {
       delete sanitized.padding;
+    }
+  }
+  if ("motion" in sanitized) {
+    const cleanMotion = sanitizeMotionValue(sanitized.motion);
+    if (cleanMotion) {
+      sanitized.motion = cleanMotion;
+    } else {
+      delete sanitized.motion;
+    }
+  }
+  if ("transition" in sanitized) {
+    const cleanTransition = sanitizeTransitionValue(sanitized.transition);
+    if (cleanTransition) {
+      sanitized.transition = cleanTransition;
+    } else {
+      delete sanitized.transition;
     }
   }
   return sanitized;

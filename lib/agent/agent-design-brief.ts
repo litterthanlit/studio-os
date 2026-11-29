@@ -75,7 +75,8 @@ export type AgentDesignBrief = {
   tokens: DesignSystemTokens;
   references: AgentDesignBriefReference[];
   existingScreens: AgentDesignBriefScreen[];
-  pendingDirections?: AgentDesignBriefDirection[];
+  pendingDirections: AgentDesignBriefDirection[];
+  pendingDirectionCount: number;
   schemaGuide: {
     version: "ir-v7";
     rootRule: string;
@@ -240,7 +241,8 @@ export function buildAgentDesignBrief(input: BuildAgentDesignBriefInput): AgentD
     tokens: resolvedTokens,
     references,
     existingScreens,
-    ...(pendingDirections.length > 0 ? { pendingDirections } : {}),
+    pendingDirections,
+    pendingDirectionCount: pendingDirections.length,
     schemaGuide: {
       version: "ir-v7",
       rootRule:

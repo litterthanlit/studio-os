@@ -4,9 +4,7 @@
  * Verifies:
  * 1. Reducer lifecycle (`ADD_AGENT_DIRECTION`, `UPDATE_AGENT_DIRECTION`, `REMOVE_AGENT_DIRECTION`,
  *    `CLEAR_RESOLVED_AGENT_DIRECTIONS`, and `MAX_AGENT_DIRECTIONS` cap).
- * 2. Persistence (`stripCanvasForPersistence`, `normalizeRemoteCanvasState`) and content hash
- *    invalidation (`hashCanvasPersistState`) when directions are added or updated while leaving
- *    legacy states without `agentDirections` untouched.
+ * 2. Persistence and client save fingerprint changes when a direction alone is added or updated.
  * 3. Three-way merge (`mergeCanvasStates`) preserving locally queued directions when an agent
  *    edits an artboard remotely, and adopting remote agent status + `agentNote` updates.
  * 4. Agent summary + brief exposure (`buildCanvasSummary`, `buildAgentDesignBrief`),
@@ -26,14 +24,18 @@ import {
   applyCanvasAgentOperations,
   buildCanvasSummary,
   getCanvasDirections,
+  type CanvasAgentOperation,
 } from "../lib/agent/canvas-agent-ops";
 import { registerStudioOsMcpTools } from "../lib/agent/mcp-tool-registry";
 import {
+  canQueueAgentDirection,
   formatAgentDirectionBrief,
   isOpenAgentDirection,
 } from "../lib/canvas/agent-direction";
 import { hashCanvasPersistState } from "../lib/canvas/canvas-content-hash";
+import { computeMemoizedPersistInputs } from "../lib/canvas/canvas-context";
 import { normalizeRemoteCanvasState, stripCanvasForPersistence } from "../lib/canvas/canvas-convex-sync";
+import { prepareCanvasDocumentSave } from "../lib/canvas/canvas-document";
 import { mergeCanvasStates } from "../lib/canvas/canvas-merge";
 import { canvasReducer, createInitialReducerState } from "../lib/canvas/canvas-reducer";
 import { defaultDesignTokens } from "../lib/agent/default-design-tokens";
@@ -96,23 +98,60 @@ function testReducerLifecycle() {
     });
   }
   assert.equal(state.agentDirections?.length, MAX_AGENT_DIRECTIONS);
+  assert.equal(canQueueAgentDirection(state.agentDirections), false);
+  assert.equal(state.agentDirections?.at(-1)?.id, "dir-cap-0", "a full queue keeps its oldest open direction");
+  assert.equal(state.agentDirections?.[0]?.id, `dir-cap-${MAX_AGENT_DIRECTIONS - 1}`);
+
+  const nextDirection = makeDirection({ id: "dir-cap-next" });
+  state = canvasReducer(state, { type: "SET_PROMPT", value: nextDirection.prompt });
+  const queueDraft = {
+    type: "ADD_AGENT_DIRECTION",
+    direction: nextDirection,
+    clearPrompt: true,
+  } as const;
+  state = canvasReducer(state, queueDraft);
+  assert.equal(state.prompt.value, nextDirection.prompt, "a full queue keeps the unsent draft");
+
+  const newestId = `dir-cap-${MAX_AGENT_DIRECTIONS - 1}`;
+  state = canvasReducer(state, {
+    type: "UPDATE_AGENT_DIRECTION",
+    directionId: newestId,
+    changes: { status: "done" },
+  });
+  assert.equal(canQueueAgentDirection(state.agentDirections), true);
+  state = canvasReducer(state, queueDraft);
+  assert.equal(state.prompt.value, "", "a successfully queued direction clears the draft");
+  assert.equal(state.agentDirections?.length, MAX_AGENT_DIRECTIONS);
+  assert.equal(state.agentDirections?.[0]?.id, nextDirection.id);
+  assert.equal(state.agentDirections?.at(-1)?.id, "dir-cap-0");
+  assert.ok(
+    !state.agentDirections?.some((direction) => direction.id === newestId),
+    "a new direction evicts resolved history first",
+  );
 }
 
 function testPersistenceAndHash() {
   const base = createEmptyCanvas();
-  const baseHash = hashCanvasPersistState(base);
+  const baseHash = hashCanvasPersistState(computeMemoizedPersistInputs(base));
+  assert.equal(baseHash, prepareCanvasDocumentSave(base).contentHash);
+  assert.equal(baseHash, hashCanvasPersistState(computeMemoizedPersistInputs({ ...base, agentDirections: [] })));
 
   const d1 = makeDirection({ id: "dir-hash-1" });
   const withDirection = { ...base, agentDirections: [d1] };
-  const addedHash = hashCanvasPersistState(withDirection);
-  assert.notEqual(addedHash, baseHash, "adding a direction must bump persist hash");
+  const addedHash = hashCanvasPersistState(computeMemoizedPersistInputs(withDirection));
+  assert.notEqual(addedHash, baseHash, "adding a direction alone changes the client save fingerprint");
 
   const updatedDirection = {
     ...base,
-    agentDirections: [{ ...d1, status: "in_progress" as const, agentNote: "Working on it" }],
+    agentDirections: [{ ...d1, status: "in_progress" as const, agentNote: "  Working on it  " }],
   };
-  const updatedHash = hashCanvasPersistState(updatedDirection);
-  assert.notEqual(updatedHash, addedHash, "updating direction status/note must bump persist hash");
+  const updatedHash = hashCanvasPersistState(computeMemoizedPersistInputs(updatedDirection));
+  assert.notEqual(updatedHash, addedHash, "updating a direction alone changes the client save fingerprint");
+  assert.equal(
+    updatedHash,
+    prepareCanvasDocumentSave(updatedDirection).contentHash,
+    "the client hashes the same normalized directions it saves",
+  );
 
   const stripped = stripCanvasForPersistence(updatedDirection);
   assert.equal(stripped.agentDirections?.[0]?.status, "in_progress");
@@ -167,6 +206,49 @@ function testThreeWayMerge() {
   assert.equal(merged.state.agentDirections?.[1]?.status, "done");
   assert.equal(merged.state.agentDirections?.[1]?.agentNote, "Set radius to 8px");
   assert.ok(merged.localChangesKept >= 1, "local queued direction counts as local change kept");
+
+  const doneLocally = makeDirection({
+    ...dBase,
+    status: "done",
+    updatedAt: "2026-11-29T02:06:00.000Z",
+  });
+  const workingRemotely = makeDirection({
+    ...dBase,
+    status: "in_progress",
+    agentNote: "Found the radius token",
+    actorLabel: "Cursor",
+    updatedAt: "2026-11-29T02:05:00.000Z",
+  });
+  const concurrentEdits = mergeCanvasStates({
+    base,
+    local: { ...base, agentDirections: [doneLocally] },
+    remote: { ...base, agentDirections: [workingRemotely] },
+  });
+  assert.deepEqual(concurrentEdits.state.agentDirections, [{
+    ...doneLocally,
+    agentNote: workingRemotely.agentNote,
+    actorLabel: workingRemotely.actorLabel,
+  }], "a later designer completion preserves an independently written agent note");
+
+  const nearlyFull = {
+    ...base,
+    agentDirections: Array.from({ length: MAX_AGENT_DIRECTIONS - 1 }, (_, i) =>
+      makeDirection({ id: `dir-existing-${i}` }),
+    ),
+  };
+  const dRemoteNew = makeDirection({ id: "dir-remote-new" });
+  const concurrent = mergeCanvasStates({
+    base: nearlyFull,
+    local: { ...nearlyFull, agentDirections: [dLocalNew, ...nearlyFull.agentDirections] },
+    remote: { ...nearlyFull, agentDirections: [dRemoteNew, ...nearlyFull.agentDirections] },
+  });
+  const savedConcurrent = normalizeRemoteCanvasState(stripCanvasForPersistence(concurrent.state));
+  assert.deepEqual(
+    new Set(savedConcurrent.agentDirections?.map((direction) => direction.id)),
+    new Set([dLocalNew, dRemoteNew, ...nearlyFull.agentDirections].map((direction) => direction.id)),
+    "concurrent additions and all existing open directions survive the merge and save",
+  );
+  assert.equal(canQueueAgentDirection(savedConcurrent.agentDirections), false);
 }
 
 function testAgentOpsBriefAndComments() {
@@ -209,8 +291,9 @@ function testAgentOpsBriefAndComments() {
     designTokens: defaultDesignTokens(),
     pendingDirections: summary.pendingDirections,
   });
-  assert.equal(brief.pendingDirections?.length, 1);
-  assert.equal(brief.pendingDirections?.[0]?.prompt, dPending.prompt);
+  assert.equal(brief.pendingDirectionCount, 1);
+  assert.equal(brief.pendingDirections[0]?.prompt, dPending.prompt);
+  assert.equal(buildAgentDesignBrief({ designTokens: defaultDesignTokens() }).pendingDirectionCount, 0);
 
   const briefText = formatAgentDirectionBrief({
     direction: dPending,
@@ -241,21 +324,56 @@ function testAgentOpsBriefAndComments() {
   assert.equal(isOpenAgentDirection(step1.state.agentDirections![0]!), true);
 
   // Agent marks done + resolves linked comment pins
-  const step2 = applyCanvasAgentOperations(step1.state, [
-    {
-      type: "update_direction",
-      directionId: "dir-cta",
-      status: "done",
-      agentNote: "Switched CTA text to #FFFFFF on #4B57DB",
-      resolveComments: true,
-    },
-  ]);
+  const markDone = {
+    type: "update_direction",
+    directionId: "dir-cta",
+    status: "done",
+    agentNote: "Switched CTA text to #FFFFFF on #4B57DB",
+    resolveComments: true,
+  } satisfies CanvasAgentOperation;
+  const step2 = applyCanvasAgentOperations(step1.state, [markDone]);
   assert.equal(step2.errors.length, 0);
   assert.equal(step2.state.agentDirections?.[0]?.status, "done");
   assert.equal(isOpenAgentDirection(step2.state.agentDirections![0]!), false);
   const resolvedComment = step2.state.items.find((i) => i.id === "comment-1") as NoteItem;
   assert.equal(resolvedComment.resolved, true, "resolveComments marks linked pin resolved");
   assert.equal(buildCanvasSummary(step2.state).pendingDirectionCount, 0);
+
+  const savedDone = {
+    ...step2.state,
+    agentDirections: step2.state.agentDirections?.map((direction) => ({
+      ...direction,
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    })),
+  };
+  const repeated = applyCanvasAgentOperations(savedDone, [markDone]);
+  assert.equal(repeated.errors.length, 0);
+  assert.equal(repeated.applied.length, 1, "repeated requests still report success");
+  assert.equal(
+    hashCanvasPersistState(repeated.state),
+    hashCanvasPersistState(savedDone),
+    "an exact retry does not change the saved canvas",
+  );
+
+  const reopened = { ...savedDone, items: [{ ...resolvedComment, resolved: false }] };
+  const resolvedAgain = applyCanvasAgentOperations(reopened, [markDone]);
+  assert.equal(
+    hashCanvasPersistState(resolvedAgain.state),
+    hashCanvasPersistState(savedDone),
+    "a retry resolves a reopened comment without rewriting the direction",
+  );
+
+  const cleared = applyCanvasAgentOperations(savedDone, [{ ...markDone, agentNote: null, actorLabel: null }]);
+  assert.equal(cleared.state.agentDirections?.[0]?.agentNote, null);
+  assert.equal(cleared.state.agentDirections?.[0]?.actorLabel, null);
+
+  // The JSON route can receive values outside the TypeScript operation type.
+  for (const field of ["agentNote", "actorLabel", "resolveComments"]) {
+    const invalid = { ...markDone, [field]: 42 } as CanvasAgentOperation;
+    const rejected = applyCanvasAgentOperations(step1.state, [invalid]);
+    assert.equal(rejected.applied.length, 0);
+    assert.match(rejected.errors[0] ?? "", new RegExp(field));
+  }
 
   // Missing direction produces explicit error
   const bad = applyCanvasAgentOperations(step2.state, [

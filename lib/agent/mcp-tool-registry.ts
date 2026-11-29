@@ -1,6 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { AuthInfo } from "@modelcontextprotocol/sdk/server/auth/types.js";
 import { z } from "zod";
+import { MAX_AGENT_DIRECTION_LABEL_CHARS, MAX_AGENT_DIRECTION_NOTE_CHARS } from "@/lib/canvas/agent-direction";
 import { authoringSubsetText } from "@/lib/import/authoring-subset";
 import { canonicalOriginFromRequest } from "@/lib/security/origin";
 
@@ -1044,8 +1045,8 @@ export function registerStudioOsMcpTools(
         projectId: z.string().optional(),
         directionId: z.string(),
         status: z.enum(["pending", "in_progress", "done", "dismissed"]),
-        agentNote: z.string().nullable().optional(),
-        actorLabel: z.string().nullable().optional(),
+        agentNote: z.string().trim().max(MAX_AGENT_DIRECTION_NOTE_CHARS).nullable().optional(),
+        actorLabel: z.string().trim().max(MAX_AGENT_DIRECTION_LABEL_CHARS).nullable().optional(),
         resolveComments: z.boolean().optional(),
         expectedRevision: z.number().int().nonnegative().optional(),
       },

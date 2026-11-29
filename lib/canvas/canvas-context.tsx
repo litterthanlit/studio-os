@@ -41,6 +41,7 @@ import {
   saveUnifiedCanvas,
   createEmptyCanvas,
 } from "./unified-canvas-state";
+import { sanitizeAgentDirections } from "./agent-direction";
 import { hydrateSampleProjectCanvas } from "./sample-project";
 import { hydrateStarterCanvas } from "./starter-canvas";
 import { migrateToSingleArtboard } from "./migrate-responsive";
@@ -109,7 +110,7 @@ export const CanvasContext = createContext<CanvasContextValue | null>(null);
 
 export type MemoizedPersistInputs = Pick<
   UnifiedCanvasState,
-  "schemaVersion" | "items" | "components" | "exportArtifact" | "activeBreakpoint"
+  "schemaVersion" | "items" | "components" | "exportArtifact" | "activeBreakpoint" | "agentDirections"
 > & {
   prompt: Pick<UnifiedCanvasState["prompt"], "value" | "siteType" | "history">;
 };
@@ -127,6 +128,7 @@ export function computeMemoizedPersistInputs(
     components: state.components,
     exportArtifact: state.exportArtifact,
     activeBreakpoint: state.activeBreakpoint,
+    agentDirections: sanitizeAgentDirections(state.agentDirections),
     prompt: {
       value: state.prompt.value,
       siteType: state.prompt.siteType,
@@ -475,6 +477,7 @@ export function CanvasProvider({
           components: reducerState.components,
           exportArtifact: reducerState.exportArtifact,
           activeBreakpoint: reducerState.activeBreakpoint,
+          agentDirections: reducerState.agentDirections,
           prompt: {
             value: reducerState.prompt.value,
             siteType: reducerState.prompt.siteType,
@@ -488,6 +491,7 @@ export function CanvasProvider({
       reducerState.components,
       reducerState.exportArtifact,
       reducerState.activeBreakpoint,
+      reducerState.agentDirections,
       reducerState.prompt.value,
       reducerState.prompt.siteType,
       reducerState.prompt.history,

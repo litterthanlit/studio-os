@@ -12,8 +12,10 @@ import * as React from "react";
 import { Check, ChevronDown, Copy, Loader2, RefreshCw, X } from "lucide-react";
 import { useCanvas } from "@/lib/canvas/canvas-context";
 import {
+  canQueueAgentDirection,
   formatAgentDirectionBrief,
   isOpenAgentDirection,
+  MAX_AGENT_DIRECTION_PROMPT_CHARS,
 } from "@/lib/canvas/agent-direction";
 import { BREAKPOINT_WIDTHS } from "@/lib/canvas/compose";
 import type { DesignNode } from "@/lib/canvas/design-node";
@@ -204,6 +206,7 @@ function withGenerationBaselines(artboards: ArtboardItem[]): ArtboardItem[] {
 
 function relativeTime(iso: string): string {
   const diff = Date.now() - new Date(iso).getTime();
+  if (!Number.isFinite(diff)) return "Unknown time";
   const mins = Math.floor(diff / 60000);
   if (mins < 1) return "just now";
   if (mins < 60) return `${mins}min ago`;
@@ -307,6 +310,8 @@ type PromptComposerV2Props = {
   projectId: string;
   varySignal: number;
   retryRef: React.MutableRefObject<(() => void) | null>;
+  directionTarget: "engine" | "agent";
+  onDirectionTargetChange: (target: "engine" | "agent") => void;
   /** Compact floating Direction drawer mode (auto-height, collapsible Intent details). */
   compactFloating?: boolean;
   /** Optional close callback; renders the compact Esc pill in the header when provided. */
@@ -321,6 +326,8 @@ export function PromptComposerV2({
   projectId,
   varySignal = 0,
   retryRef,
+  directionTarget,
+  onDirectionTargetChange,
   compactFloating = false,
   onClose,
   open = true,
@@ -339,21 +346,15 @@ export function PromptComposerV2({
     [agentDirections],
   );
 
-  const userSelectedTargetRef = React.useRef(false);
-  const [directionTarget, setDirectionTarget] = React.useState<"engine" | "agent">(() =>
-    agentPresence || openAgentDirections.length > 0 ? "agent" : "engine",
-  );
-  const [copiedDirectionId, setCopiedDirectionId] = React.useState<string | null>(null);
+  const [copyFeedback, setCopyFeedback] = React.useState<
+    { directionId: string; manualBrief?: string } | null
+  >(null);
 
   React.useEffect(() => {
-    if (
-      !userSelectedTargetRef.current &&
-      (agentPresence || openAgentDirections.length > 0) &&
-      !prompt.value.trim()
-    ) {
-      setDirectionTarget("agent");
-    }
-  }, [agentPresence, openAgentDirections.length, prompt.value]);
+    if (!copyFeedback || copyFeedback.manualBrief) return;
+    const timeout = window.setTimeout(() => setCopyFeedback(null), 1600);
+    return () => window.clearTimeout(timeout);
+  }, [copyFeedback]);
 
   const [error, setError] = React.useState<string | null>(null);
   const [intentOpen, setIntentOpen] = React.useState(false);
@@ -1075,25 +1076,37 @@ export function PromptComposerV2({
   }, [prompt.value, open, adjustTextareaHeight]);
 
   const targetNodeLabel = selectedSection?.name ?? selectedNode?.name ?? null;
-  const activeCanvasItem = React.useMemo(
-    () => (selection.activeItemId ? items.find((i) => i.id === selection.activeItemId) ?? null : null),
-    [items, selection.activeItemId],
+  const selectedItemId = selection.activeItemId ??
+    (selection.selectedItemIds.length === 1 ? selection.selectedItemIds[0] : null);
+  const targetItem = React.useMemo(
+    () => selectedItemId ? items.find((item) => item.id === selectedItemId) : undefined,
+    [items, selectedItemId],
   );
-  const activeItemName = React.useMemo(() => {
-    if (!activeCanvasItem) return null;
-    if (
-      activeCanvasItem.kind === "artboard" ||
-      activeCanvasItem.kind === "frame" ||
-      activeCanvasItem.kind === "text" ||
-      activeCanvasItem.kind === "code"
-    ) {
-      return activeCanvasItem.name;
-    }
-    if (activeCanvasItem.kind === "reference") return activeCanvasItem.title ?? null;
-    return null;
-  }, [activeCanvasItem]);
-  const resolvedTargetName = selectedSection?.name ?? selectedNode?.name ?? activeItemName ?? null;
+  const targetNode = targetItem?.id === selection.activeItemId
+    ? selectedSection ?? (selectedNode?.id === selection.selectedNodeId ? selectedNode : null)
+    : null;
+  let targetItemName: string | null = null;
+  if (targetItem) {
+    if ("name" in targetItem) targetItemName = targetItem.name;
+    else if (targetItem.kind === "reference") targetItemName = targetItem.title || "Reference";
+    else if (targetItem.kind === "note") targetItemName = targetItem.variant === "comment" ? "Comment" : "Note";
+    else if (targetItem.kind === "arrow") targetItemName = "Arrow";
+  }
+  const targetItemId = targetItem?.id;
+  const targetNodeId = targetNode?.id;
+  const resolvedTargetName = targetNode?.name || targetItemName;
   const isAgentMode = directionTarget === "agent";
+  const directionPrompt = prompt.value.trim();
+  const queueIssue = !canQueueAgentDirection(agentDirections)
+    ? "The queue is full. Finish or remove an open direction to send another."
+    : directionPrompt.length > MAX_AGENT_DIRECTION_PROMPT_CHARS
+      ? `Directions can be up to ${MAX_AGENT_DIRECTION_PROMPT_CHARS.toLocaleString()} characters. Shorten this draft to send it.`
+      : null;
+  const queueFeedback = isAgentMode && queueIssue ? (
+    <p role="status" className="mt-1.5 text-[11px] text-[var(--destructive)]">
+      {queueIssue}
+    </p>
+  ) : null;
 
   const promptPlaceholder = isAgentMode
     ? resolvedTargetName
@@ -1106,27 +1119,25 @@ export function PromptComposerV2({
         : "Describe a change for this screen or the whole page...";
 
   const handleQueueAgentDirection = React.useCallback(() => {
-    const trimmed = prompt.value.trim();
-    if (!trimmed) return;
+    if (!directionPrompt || queueIssue) return;
     const nowIso = new Date().toISOString();
     const direction: AgentDirection = {
       id: uid("dir"),
-      prompt: trimmed,
+      prompt: directionPrompt,
       status: "pending",
       createdAt: nowIso,
       updatedAt: nowIso,
-      ...(selection.activeItemId ? { targetItemId: selection.activeItemId } : {}),
-      ...(selection.selectedNodeId ? { targetNodeId: selection.selectedNodeId } : {}),
+      ...(targetItemId ? { targetItemId } : {}),
+      ...(targetNodeId ? { targetNodeId } : {}),
       ...(resolvedTargetName ? { targetName: resolvedTargetName } : {}),
       ...(unresolvedComments.length > 0 ? { commentIds: unresolvedComments.map((c) => c.id) } : {}),
     };
-    dispatch({ type: "PUSH_HISTORY", description: "Queue agent direction" });
-    dispatch({ type: "ADD_AGENT_DIRECTION", direction });
-    dispatch({ type: "SET_PROMPT", value: "" });
+    dispatch({ type: "ADD_AGENT_DIRECTION", direction, clearPrompt: true });
   }, [
-    prompt.value,
-    selection.activeItemId,
-    selection.selectedNodeId,
+    directionPrompt,
+    queueIssue,
+    targetItemId,
+    targetNodeId,
     resolvedTargetName,
     unresolvedComments,
     dispatch,
@@ -1141,23 +1152,17 @@ export function PromptComposerV2({
       );
       const linkedComments = (direction.commentIds ?? [])
         .map((cid) => commentMap.get(cid))
-        .filter((c): c is NoteItem => Boolean(c))
-        .map((c) => ({ id: c.id, text: c.text, ...(c.author ? { author: c.author } : {}) }));
+        .filter((c): c is NoteItem => Boolean(c));
       const brief = formatAgentDirectionBrief({
         direction,
         projectId: convexProjectId ?? (projectId || undefined),
         comments: linkedComments,
       });
       try {
-        if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-          await navigator.clipboard.writeText(brief);
-        }
-        setCopiedDirectionId(direction.id);
-        setTimeout(() => {
-          setCopiedDirectionId((current) => (current === direction.id ? null : current));
-        }, 1600);
+        await navigator.clipboard.writeText(brief);
+        setCopyFeedback({ directionId: direction.id });
       } catch {
-        // Ignore clipboard errors in non-secure contexts
+        setCopyFeedback({ directionId: direction.id, manualBrief: brief });
       }
     },
     [items, convexProjectId, projectId],
@@ -1184,10 +1189,11 @@ export function PromptComposerV2({
         dispatch({ type: "SET_PROMPT", value: e.target.value });
       }}
       onKeyDown={(e) => {
+        if (e.nativeEvent.isComposing || e.keyCode === 229) return;
         if (e.key === "Enter" && (!e.shiftKey || e.metaKey || e.ctrlKey)) {
           e.preventDefault();
           if (isAgentMode) {
-            if (prompt.value.trim()) handleQueueAgentDirection();
+            handleQueueAgentDirection();
           } else if (!isGenerating && prompt.value.trim()) {
             void handleGenerate();
           }
@@ -1216,10 +1222,7 @@ export function PromptComposerV2({
       <button
         type="button"
         aria-pressed={!isAgentMode}
-        onClick={() => {
-          userSelectedTargetRef.current = true;
-          setDirectionTarget("engine");
-        }}
+        onClick={() => onDirectionTargetChange("engine")}
         className={`flex h-[22px] cursor-pointer items-center rounded-[4px] px-2 text-[11px] font-medium transition-colors ${
           !isAgentMode
             ? "bg-[var(--card-bg)] text-[var(--text-primary)] shadow-xs"
@@ -1231,10 +1234,7 @@ export function PromptComposerV2({
       <button
         type="button"
         aria-pressed={isAgentMode}
-        onClick={() => {
-          userSelectedTargetRef.current = true;
-          setDirectionTarget("agent");
-        }}
+        onClick={() => onDirectionTargetChange("agent")}
         className={`flex h-[22px] cursor-pointer items-center gap-1.5 rounded-[4px] px-2 text-[11px] font-medium transition-colors ${
           isAgentMode
             ? "bg-[var(--card-bg)] text-[var(--text-primary)] shadow-xs"
@@ -1261,7 +1261,7 @@ export function PromptComposerV2({
     <button
       type="button"
       onClick={handleQueueAgentDirection}
-      disabled={!prompt.value.trim()}
+      disabled={!directionPrompt || Boolean(queueIssue)}
       className="flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-[4px] bg-[var(--accent)] px-2.5 text-[11px] font-medium text-white transition-colors hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:opacity-40"
     >
       <span>Send to agent</span>
@@ -1298,7 +1298,8 @@ export function PromptComposerV2({
         <div className="mt-2 max-h-[190px] space-y-1.5 overflow-y-auto pr-0.5">
           {agentDirections.map((direction) => {
             const isOpenDir = isOpenAgentDirection(direction);
-            const isCopied = copiedDirectionId === direction.id;
+            const manualBrief = copyFeedback?.directionId === direction.id ? copyFeedback.manualBrief : undefined;
+            const isCopied = copyFeedback?.directionId === direction.id && !manualBrief;
             const statusLabel =
               direction.status === "pending"
                 ? "Queued"
@@ -1353,7 +1354,7 @@ export function PromptComposerV2({
                       className="flex h-[20px] cursor-pointer items-center gap-1 rounded-[4px] border border-[var(--border-subtle)] bg-[var(--card-bg)] px-1.5 font-mono text-[9.5px] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-secondary)] hover:text-[var(--text-primary)]"
                     >
                       {isCopied ? <Check size={10} strokeWidth={1.8} /> : <Copy size={10} strokeWidth={1.6} />}
-                      <span>{isCopied ? "Copied" : "Copy brief"}</span>
+                      <span aria-live="polite">{isCopied ? "Copied" : "Copy brief"}</span>
                     </button>
                     {isOpenDir && (
                       <button
@@ -1385,7 +1386,21 @@ export function PromptComposerV2({
                   </div>
                 </div>
 
-                <p className="mt-1.5 text-[12px] leading-[1.4] text-[var(--text-primary)]">
+                {manualBrief && (
+                  <label className="mt-2 block text-[11px] text-[var(--text-secondary)]">
+                    <span role="status">Clipboard unavailable. Select and copy the brief below.</span>
+                    <textarea
+                      className="mt-1 w-full resize-y rounded-[4px] border border-[var(--border-subtle)] bg-[var(--card-bg)] p-1.5 font-mono text-[10px]"
+                      data-focus-within-input
+                      onFocus={(e) => e.currentTarget.select()}
+                      readOnly
+                      rows={4}
+                      value={manualBrief}
+                    />
+                  </label>
+                )}
+
+                <p className="mt-1.5 whitespace-pre-wrap break-words text-[12px] leading-[1.4] text-[var(--text-primary)]">
                   {direction.prompt}
                 </p>
 
@@ -1460,7 +1475,7 @@ export function PromptComposerV2({
       }
     >
       {/* Taste Feedback Dialog */}
-      {open && showTasteFeedback && state.pendingTasteEdits && state.pendingTasteEdits.length > 0 && (
+      {open && !isAgentMode && showTasteFeedback && state.pendingTasteEdits && state.pendingTasteEdits.length > 0 && (
         <TasteFeedbackDialog
           edits={state.pendingTasteEdits}
           onApplyAll={() => {
@@ -1590,6 +1605,8 @@ export function PromptComposerV2({
               </div>
             )}
 
+            {queueFeedback}
+
             {error && !isAgentMode && (
               <div className="mt-1.5 text-[11px] text-[var(--destructive)]">{error}</div>
             )}
@@ -1634,11 +1651,7 @@ export function PromptComposerV2({
           <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-t border-[var(--border-subtle)] px-2.5">
             {isAgentMode ? (
               <div className="flex min-w-0 items-center gap-1.5 font-mono text-[10px] text-[var(--text-muted)]">
-                <span>
-                  {agentPresence
-                    ? "Live MCP sync ready"
-                    : "Synced to canvas · copy brief or read via MCP"}
-                </span>
+                <span>{designServerBacked ? "Read via MCP or copy brief" : "Copy brief to share from this device"}</span>
               </div>
             ) : (
               <div className="flex min-w-0 items-center gap-1.5">
@@ -1808,6 +1821,8 @@ export function PromptComposerV2({
                 </button>
               )}
             </div>
+
+            {queueFeedback}
 
             {error && !isAgentMode && (
               <div className="mt-1.5 text-[11px] text-[var(--destructive)]">{error}</div>

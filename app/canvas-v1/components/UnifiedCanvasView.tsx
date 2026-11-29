@@ -247,6 +247,18 @@ export function UnifiedCanvasView({
   const [leftPanelTab, setLeftPanelTab] = React.useState<EditorLeftTabId>("layers");
   const [promptDrawerOpen, setPromptDrawerOpen] = React.useState(false);
   const [promptVarySignal, setPromptVarySignal] = React.useState(0);
+  const pendingDirectionCount = React.useMemo(
+    () => (state.agentDirections ?? []).filter(isOpenAgentDirection).length,
+    [state.agentDirections],
+  );
+  const hasAgentContext = Boolean(agentPresence) || pendingDirectionCount > 0;
+  const hasEngineWork = Boolean(state.prompt.value.trim()) || Boolean(state.prompt.isGenerating);
+  const [directionMode, setDirectionMode] = React.useState<"auto" | "engine" | "agent">("auto");
+  if (directionMode === "auto" && hasAgentContext && !hasEngineWork) {
+    setDirectionMode("agent");
+  }
+  const directionTarget = directionMode === "agent" ? "agent" : "engine";
+
   const [showInspector, setShowInspector] = React.useState(true);
   const [agentMenuOpen, setAgentMenuOpen] = React.useState(false);
   const [exportMenu, setExportMenu] = React.useState<{ trigger?: HTMLButtonElement } | null>(null);
@@ -358,6 +370,11 @@ export function UnifiedCanvasView({
     setTimeout(() => promptTextareaRef.current?.focus(), 0);
   }, []);
 
+  const openEngineDirection = React.useCallback(() => {
+    setDirectionMode("engine");
+    openPromptDrawer();
+  }, [openPromptDrawer]);
+
   const togglePromptDrawer = React.useCallback(() => {
     // Read the committed value instead of using an updater: the focus side effect
     // must not live inside a state updater (StrictMode runs updaters twice).
@@ -393,11 +410,13 @@ export function UnifiedCanvasView({
   }, []);
 
   const handleRetryGeneration = React.useCallback(() => {
+    setDirectionMode("engine");
     setPromptDrawerOpen(true);
     promptRetryRef.current?.();
   }, []);
 
   const focusPromptWithPrefill = React.useCallback((prefill: string) => {
+    setDirectionMode("engine");
     setPromptDrawerOpen(true);
     dispatch({ type: "SET_PROMPT", value: prefill });
     setTimeout(() => {
@@ -410,6 +429,7 @@ export function UnifiedCanvasView({
   }, [dispatch]);
 
   const bumpPromptVary = React.useCallback(() => {
+    setDirectionMode("engine");
     setPromptVarySignal((v) => v + 1);
   }, []);
 
@@ -482,11 +502,6 @@ export function UnifiedCanvasView({
     () => commentItems.filter((c) => !c.resolved && c.text.trim().length > 0).length,
     [commentItems],
   );
-  const pendingDirectionCount = React.useMemo(
-    () => (state.agentDirections ?? []).filter(isOpenAgentDirection).length,
-    [state.agentDirections],
-  );
-
   // Keyboard shortcuts
   useCanvasKeyboard({
     state,
@@ -1848,7 +1863,7 @@ export function UnifiedCanvasView({
             setAgentMenuOpen(false);
             setExportMenu({ trigger });
           }}
-          onOpenGenerate={openPromptDrawer}
+          onOpenGenerate={openEngineDirection}
           onBumpPromptVary={bumpPromptVary}
         />
       )}
@@ -1889,6 +1904,8 @@ export function UnifiedCanvasView({
             projectId={projectId}
             varySignal={promptVarySignal}
             retryRef={promptRetryRef}
+            directionTarget={directionTarget}
+            onDirectionTargetChange={setDirectionMode}
             compactFloating
             open={promptDrawerOpen}
             onClose={() => setPromptDrawerOpen(false)}

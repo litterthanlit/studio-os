@@ -13,6 +13,8 @@ import { getNodeTree, withUpdatedTree } from "@/lib/canvas/canvas-item-conversio
 import {
   isOpenAgentDirection,
   isValidAgentDirectionStatus,
+  MAX_AGENT_DIRECTION_LABEL_CHARS,
+  MAX_AGENT_DIRECTION_NOTE_CHARS,
 } from "@/lib/canvas/agent-direction";
 import {
   clampCodeContent,
@@ -1489,6 +1491,25 @@ export function applyCanvasAgentOperations(
         );
         continue;
       }
+      const { agentNote, actorLabel, resolveComments } = operation;
+      if (
+        agentNote != null &&
+        (typeof agentNote !== "string" || agentNote.trim().length > MAX_AGENT_DIRECTION_NOTE_CHARS)
+      ) {
+        errors.push(`update_direction: agentNote must be null or at most ${MAX_AGENT_DIRECTION_NOTE_CHARS} characters`);
+        continue;
+      }
+      if (
+        actorLabel != null &&
+        (typeof actorLabel !== "string" || actorLabel.trim().length > MAX_AGENT_DIRECTION_LABEL_CHARS)
+      ) {
+        errors.push(`update_direction: actorLabel must be null or at most ${MAX_AGENT_DIRECTION_LABEL_CHARS} characters`);
+        continue;
+      }
+      if (resolveComments !== undefined && typeof resolveComments !== "boolean") {
+        errors.push("update_direction: resolveComments must be a boolean");
+        continue;
+      }
       const list = state.agentDirections ?? [];
       const dirIdx = list.findIndex((entry) => entry.id === directionId);
       if (dirIdx < 0) {
@@ -1497,28 +1518,27 @@ export function applyCanvasAgentOperations(
       }
 
       const existing = list[dirIdx]!;
-      const nextNote =
-        operation.agentNote === undefined
-          ? existing.agentNote
-          : operation.agentNote?.trim() || null;
-      const nextActor =
-        operation.actorLabel === undefined
-          ? existing.actorLabel
-          : operation.actorLabel?.trim() || null;
+      const nextNote = agentNote === undefined ? existing.agentNote : agentNote?.trim() || null;
+      const nextActor = actorLabel === undefined ? existing.actorLabel : actorLabel?.trim() || null;
+      // The direction timestamp participates in the canvas hash.
+      if (
+        operation.status !== existing.status ||
+        (nextNote ?? null) !== (existing.agentNote ?? null) ||
+        (nextActor ?? null) !== (existing.actorLabel ?? null)
+      ) {
+        list[dirIdx] = {
+          ...existing,
+          status: operation.status,
+          updatedAt: new Date().toISOString(),
+          ...(nextNote !== undefined ? { agentNote: nextNote } : {}),
+          ...(nextActor !== undefined ? { actorLabel: nextActor } : {}),
+        };
+      }
 
-      list[dirIdx] = {
-        ...existing,
-        status: operation.status,
-        updatedAt: new Date().toISOString(),
-        ...(nextNote !== undefined ? { agentNote: nextNote } : {}),
-        ...(nextActor !== undefined ? { actorLabel: nextActor } : {}),
-      };
-      state.agentDirections = list;
-
-      if (operation.resolveComments === true && existing.commentIds?.length) {
+      if (resolveComments && existing.commentIds?.length) {
         const commentSet = new Set(existing.commentIds);
         state.items = state.items.map((entry) =>
-          entry.kind === "note" && entry.variant === "comment" && commentSet.has(entry.id)
+          entry.kind === "note" && entry.variant === "comment" && !entry.resolved && commentSet.has(entry.id)
             ? { ...entry, resolved: true }
             : entry,
         );

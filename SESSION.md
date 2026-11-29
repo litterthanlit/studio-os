@@ -6,6 +6,8 @@ This repo has no external project-memory service. Continuity for the next coding
 
 ## Last updated
 
+2026-11-29 — PR #107 review fixes. Direction-only changes now trigger canvas saves, and concurrent additions retain all open work. Agent updates validate request fields and can be retried without creating extra revisions. The drawer preserves the draft at capacity, attaches the selected canvas item, and keeps built-in AI actions in Engine mode.
+
 2026-11-29 — Direction (K) ↔ Connected MCP Agent Handoff (`feat/direction-mcp-handoff`):
 - **Persisted Agent Direction Queue (`lib/canvas/unified-canvas-state.ts`, `lib/canvas/agent-direction.ts`, `lib/canvas/canvas-persistence.ts`, `lib/canvas/canvas-convex-sync.ts`, `lib/canvas/canvas-content-hash.ts`, `lib/canvas/canvas-merge.ts`, `lib/canvas/canvas-reducer.ts`):** Added `AgentDirection` (`pending` | `in_progress` | `done` | `dismissed`, target item/node metadata, linked open comment IDs, `agentNote`, `actorLabel`) to `UnifiedCanvasState`, persisted cleanly via existing Convex `canvasDocuments` state, hashed in `meaningfulCanvasPersistPayload`, 3-way merged by `id` + timestamp in `mergeAgentDirections`, and driven via `ADD_AGENT_DIRECTION`, `UPDATE_AGENT_DIRECTION`, `REMOVE_AGENT_DIRECTION`, and `CLEAR_RESOLVED_AGENT_DIRECTIONS`.
 - **MCP Handoff Tools & API (`lib/agent/canvas-agent-ops.ts`, `app/api/agent/canvas/route.ts`, `lib/agent/agent-design-brief.ts`, `app/api/agent/design-brief/route.ts`, `lib/agent/mcp-tool-registry.ts`, extension docs):** Exposed `pendingDirections` / `pendingDirectionCount` in `buildCanvasSummary` and `get_design_brief`, added `get_directions` and `update_direction` (now 33 MCP tools, with `resolveComments: true` resolving linked canvas pins when marked `done`), and documented them across `extensions/`.
@@ -133,6 +135,8 @@ This repo has no external project-memory service. Continuity for the next coding
 - **Still open:** section regeneration (`/api/canvas/generate-component`) returned 500 once, not investigated; headless Chromium cannot start on Vercel (`libnss3.so`), so the visual-refine pass never runs; a run killed at 300 s stays `running`; Restyle reuses whatever text is in the prompt box.
 
 ## Resume point
+
+PR #107 contains the Direction handoff and its review fixes. `npm run proof:direction-handoff` covers queue persistence, merge behavior, and agent updates.
 
 PRs #93 through #96 are merged on `main`, including the Cursor install link and Antigravity setup. PR #97 includes the Tier 2 canvas polish and review fixes for nudging, undo grouping, and spacing guides. After merge, run end-to-end `litt.md` dogfooding and submit `extensions/antigravity` to the Antigravity Partner Marketplace to enable `antigravity://plugin/studio-os` install links.
 

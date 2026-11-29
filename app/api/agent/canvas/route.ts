@@ -22,6 +22,7 @@ import {
   agentSaveCanvas,
   rememberRevision,
 } from "@/lib/agent/convex-agent-client";
+import { isValidAgentDirectionStatus } from "@/lib/canvas/agent-direction";
 import type { DesignSystemTokens } from "@/lib/canvas/generate-system";
 import { normalizeRemoteCanvasState } from "@/lib/canvas/canvas-convex-sync";
 import { describeDesignChanges, diffCanvasDesign } from "@/lib/canvas/design-changes";
@@ -46,6 +47,7 @@ const SURGICAL_WRITE_OPS = new Set([
  * Read: { action: "get", projectId }
  * Node: { action: "get_node", projectId, itemId, nodeId }
  * Code: { action: "get_code", projectId, itemId }
+ * Directions: { action: "get_directions", projectId, status? }
  * Write: { action: "write", projectId, operations, expectedRevision?, includeSummary? }
  * Changes: { action: "changes", projectId, sinceRevision }
  *
@@ -63,7 +65,7 @@ export async function POST(req: NextRequest) {
     projectId: string;
     itemId?: string;
     nodeId?: string;
-    status?: "open" | "all" | "pending" | "in_progress" | "done" | "dismissed";
+    status?: unknown;
     operations?: CanvasAgentOperation[];
     expectedRevision?: number;
     includeSummary?: boolean;
@@ -347,6 +349,12 @@ export async function POST(req: NextRequest) {
   }
 
   if (action === "get_directions") {
+    if (status !== undefined && status !== "open" && status !== "all" && !isValidAgentDirectionStatus(status)) {
+      return NextResponse.json(
+        { error: 'status must be "open", "all", "pending", "in_progress", "done", or "dismissed"' },
+        { status: 400 },
+      );
+    }
     try {
       const doc = await agentLoadCanvas(convexAuth, auth.projectId!);
       const canvasState = doc?.state

@@ -43,7 +43,7 @@ import { isBuiltinMasterId } from "./component-builtins";
 import type {
   ComponentMaster, ComponentInstanceRef, NodeOverride,
 } from "./design-node";
-import { isOpenAgentDirection } from "./agent-direction";
+import { canQueueAgentDirection, isOpenAgentDirection, trimAgentDirectionHistory } from "./agent-direction";
 import type {
   AgentDirection,
   UnifiedCanvasState,
@@ -57,7 +57,7 @@ import type {
   MasterEditReturnTarget,
   VariantPreviewVariant,
 } from "./unified-canvas-state";
-import { createCodeItem, MAX_AGENT_DIRECTIONS } from "./unified-canvas-state";
+import { createCodeItem } from "./unified-canvas-state";
 import { stableSerialize } from "./canvas-content-hash";
 import { keepLocalViewState } from "./canvas-merge";
 import {
@@ -273,7 +273,7 @@ export type CanvasAction =
   | { type: "SET_ACTIVE_BREAKPOINT"; breakpoint: Breakpoint }
 
   // Agent direction queue (MCP handoff)
-  | { type: "ADD_AGENT_DIRECTION"; direction: AgentDirection }
+  | { type: "ADD_AGENT_DIRECTION"; direction: AgentDirection; clearPrompt?: boolean }
   | {
       type: "UPDATE_AGENT_DIRECTION";
       directionId: string;
@@ -963,6 +963,7 @@ const AI_PREVIEW_SAFE_ACTIONS = new Set([
   "SET_VIEWPORT", "LOAD_STATE", "APPLY_REMOTE_STATE", "UNDO", "REDO", "PUSH_HISTORY",
   "SET_PROMPT", "SET_SITE_TYPE", "TOGGLE_PROMPT_PANEL", "SET_SPLIT_RATIO",
   "SET_PROMPT_STATUS", "ADD_PROMPT_HISTORY", "REPLACE_SITE", "RESTORE_SITE",
+  "ADD_AGENT_DIRECTION", "UPDATE_AGENT_DIRECTION", "REMOVE_AGENT_DIRECTION", "CLEAR_RESOLVED_AGENT_DIRECTIONS",
 ]);
 
 export function canvasReducer(
@@ -3827,10 +3828,11 @@ export function canvasReducer(
     case "ADD_AGENT_DIRECTION": {
       const existing = state.agentDirections ?? [];
       const deduped = existing.filter((entry) => entry.id !== action.direction.id);
-      const next = [action.direction, ...deduped].slice(0, MAX_AGENT_DIRECTIONS);
+      if (deduped.length === existing.length && !canQueueAgentDirection(existing)) return state;
       return {
         ...state,
-        agentDirections: next,
+        agentDirections: trimAgentDirectionHistory([action.direction, ...deduped]),
+        prompt: action.clearPrompt ? { ...state.prompt, value: "" } : state.prompt,
         updatedAt: now(),
       };
     }
@@ -3851,7 +3853,7 @@ export function canvasReducer(
       );
       return {
         ...state,
-        agentDirections: updated,
+        agentDirections: trimAgentDirectionHistory(updated),
         updatedAt: timestamp,
       };
     }

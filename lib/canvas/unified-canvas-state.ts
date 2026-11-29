@@ -41,6 +41,9 @@ import {
   stripCanvasForPersistence,
   touchLocalCanvasSyncMetadata,
 } from "./canvas-persistence";
+import { sanitizeAgentDirections } from "./agent-direction";
+
+export { MAX_AGENT_DIRECTIONS } from "./agent-direction";
 
 // ─── Core Types ──────────────────────────────────────────────────────────────
 
@@ -86,8 +89,6 @@ export type AgentDirection = {
   agentNote?: string | null;
   actorLabel?: string | null;
 };
-
-export const MAX_AGENT_DIRECTIONS = 50;
 
 export type UnifiedCanvasState = {
   schemaVersion: 4;
@@ -1072,10 +1073,13 @@ export function loadSavedUnifiedCanvas(projectId: string): UnifiedCanvasState | 
       if (parsed && (parsed.schemaVersion === 3 || parsed.schemaVersion === 4) && Array.isArray(parsed.items)) {
         const loadedState = parsed as UnifiedCanvasState;
         loadedState.components ??= [];
+        const { agentDirections, ...loadedWithoutDirections } = loadedState;
+        const normalizedDirections = sanitizeAgentDirections(agentDirections);
         return {
-          ...loadedState,
+          ...loadedWithoutDirections,
           schemaVersion: 4,
           activeBreakpoint: loadedState.activeBreakpoint ?? "desktop",
+          ...(normalizedDirections ? { agentDirections: normalizedDirections } : {}),
           selection: {
             ...loadedState.selection,
             selectedNodeIds: loadedState.selection.selectedNodeIds ?? [],

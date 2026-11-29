@@ -6,6 +6,13 @@ This repo has no external project-memory service. Continuity for the next coding
 
 ## Last updated
 
+2026-11-29 — PR #109 review fixes. Vector editing preserves imported artwork when it cannot round-trip through the Pen. Resized strokes retain their appearance, Pen and Arc keep separate drafts, and Shape Builder limits expensive calculations.
+
+2026-11-29 — Geometric Vector Pen, Construction Guides, Shape Builder & Round-Trip Vector Editing (`feat/geometric-vector-pen`):
+- **Pure Geometry Engine & Shape Builder (`lib/canvas/vector-types.ts`, `lib/canvas/vector-geometry.ts`, `lib/canvas/vector-shape-builder.ts`, `lib/canvas/pen-path.ts`, `lib/canvas/design-node.ts`, `lib/canvas/design-tree-validator.ts`):** Added dependency-free `VectorDocumentData` (paths with optional `holes` for `evenodd` compound shapes, non-printing `ConstructionGuide` circles/lines/axes/rects/polygons, optional `VectorSymmetry`) persisted on `DesignNodeContent.vectorData` and sanitized in `design-tree-validator.ts`. Built exact analytical intersection solvers (line-line, line-circle, circle-circle), circle tangent & perpendicular snapping, 9-tier `snapPointWithGuides`, Catmull-Rom `fitAutoCurveHandles`, 3-point circular `arcThroughThreePoints`, non-overlapping `expandCornerFillets`, direct `bendBezierSegment`, `mirrorVectorPath`, deterministic planar half-edge `buildShapeArrangement` + `mergeShapeBuilderFaces`, and uniform `xMidYMid meet` resize-aware round-trip extraction (`extractVectorDocumentFromFrame`, legacy SVG `M/L/C/Z` fallback, `sanitizeVectorColor`). Non-printing guides never emit into `svgElements`, HTML, or TSX exports.
+- **Contextual Floating Mode Bar & Round-Trip Vector Edit Overlay (`app/canvas-v1/components/PenModeBar.tsx`, `CanvasPenOverlay.tsx`, `CanvasFrame.tsx`, `UnifiedCanvasView.tsx`):** Added floating `PenModeBar` above the bottom dock (`Pen 1`, `Curve 2`, `Arc 3`, `Construct 4` with `Circle`/`Line`/`Rect`/`Polygon`/`Axis`, `Build 5`, `Edit A`, `Snap`, `Grid`, `Mirror`, `Done`) with contextual polygon side stepper and corner-fillet `Corner R` scrubber; upgraded `CanvasPenOverlay` with all 6 drafting modes, Shape Builder unite/Alt-subtract sweeping, live symmetry previews, drafting HUD, internal session undo/redo, shortcut isolation, commit-before-tool-switch, and double-click round-trip editing of existing vector `FrameItem`s.
+- **Direct Vector Inspector & Proof Gate (`app/canvas-v1/components/inspector/VectorInspectorSection.tsx`, `DesignNodeInspector.tsx`, `InspectorPanelV3.tsx`, `scripts/vector-pen-proof.ts`):** Added `VectorInspectorSection` (`Edit vector path`, Fill & Stroke paint rows with burst undo coalescing and strict color sanitization, Stroke Width, Cap, Join, uniform Corner Radius, Construction Guides counter/clear, ViewBox) surfaced immediately when selecting either a vector `FrameItem` root or a nested `svg` node, plus `IconVectorPen` + `VECTOR` header metadata in `InspectorPanelV3` and offline proof gate `npm run proof:vector-pen` (6/6).
+
 2026-11-29 — PR #108 review fixes. Motion follows the editor breakpoint and preserves authored styles. Mobile clears survive reload, inspector Replay targets the selected node, and the HTML and React exports isolate each design’s motion rules.
 
 2026-11-29 — Track B Native Motion on DesignNode (`feat/track-b-native-motion`):
@@ -143,7 +150,9 @@ This repo has no external project-memory service. Continuity for the next coding
 
 ## Resume point
 
-PR #108 contains native DesignNode motion and its review fixes. `npm run proof:native-motion` covers animation and transition styles, mobile clear and reset, and HTML and TSX export.
+PR #109 includes the latest `main` with native motion and adds geometric construction vector drawing, Shape Builder, round-trip vector editing, and direct Vector Inspector styling. `npm run proof:vector-pen` covers geometry, SVG export, and the review regressions.
+
+PR #108 merged native DesignNode motion and its review fixes into `main`. `npm run proof:native-motion` covers animation and transition styles, mobile clear and reset, and HTML and TSX export.
 
 PR #107 contains the Direction handoff and its review fixes. `npm run proof:direction-handoff` covers queue persistence, merge behavior, and agent updates.
 

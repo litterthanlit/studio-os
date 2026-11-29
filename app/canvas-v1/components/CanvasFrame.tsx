@@ -15,12 +15,15 @@ import { SelectionOutlineOverlay } from "./SelectionOutlineOverlay";
 import { findDesignNodeById, type DesignNode, type DesignNodeStyle } from "@/lib/canvas/design-node";
 import { splitCompositeId } from "@/lib/canvas/component-resolver";
 import { resolveBreakpointTree } from "@/lib/canvas/responsive-tree";
+import { isEditableVectorFrame } from "@/lib/canvas/pen-path";
 
 type CanvasFrameProps = {
   item: FrameItem;
   zoom: number;
   activeTool?: string;
   isDragging?: boolean;
+  isEditingVector?: boolean;
+  onEditVector?: (itemId: string) => void;
   onPointerDown?: (e: React.PointerEvent, itemId: string, itemX: number, itemY: number) => void;
   onDrawComplete?: () => void;
 };
@@ -32,6 +35,8 @@ export const CanvasFrame = React.memo(function CanvasFrame({
   zoom,
   activeTool = "select",
   isDragging,
+  isEditingVector = false,
+  onEditVector,
   onPointerDown,
   onDrawComplete,
 }: CanvasFrameProps) {
@@ -162,10 +167,11 @@ export const CanvasFrame = React.memo(function CanvasFrame({
       top: item.y,
       width: item.width,
       zIndex: item.zIndex,
-      opacity: isDragging ? 0.6 : 1,
+      opacity: isEditingVector ? 0 : isDragging ? 0.6 : 1,
+      pointerEvents: isEditingVector ? "none" : undefined,
       cursor: isDragging ? "grabbing" : undefined,
     }),
-    [item.x, item.y, item.width, item.zIndex, isDragging]
+    [item.x, item.y, item.width, item.zIndex, isDragging, isEditingVector]
   );
 
   const hasFill =
@@ -283,6 +289,16 @@ export const CanvasFrame = React.memo(function CanvasFrame({
     [dispatch, item.id]
   );
 
+  const handleBodyDoubleClick = React.useCallback(
+    (e: React.MouseEvent) => {
+      if (activeTool !== "select" || !onEditVector) return;
+      if (!isEditableVectorFrame(item)) return;
+      e.stopPropagation();
+      onEditVector(item.id);
+    },
+    [activeTool, item, onEditVector]
+  );
+
   return (
     <div
       data-canvas-item-id={item.id}
@@ -354,6 +370,7 @@ export const CanvasFrame = React.memo(function CanvasFrame({
         className="relative"
         style={bodyStyle}
         onClick={handleBodyClick}
+        onDoubleClick={handleBodyDoubleClick}
       >
         {(isSelected || isActive || isEmptyTransparent || hasSurface) && (
           <SelectionOutlineOverlay

@@ -14,7 +14,7 @@ function createSvgProps(size: number, strokeWidth: number, className?: string) {
     fill: "none",
     stroke: "currentColor",
     strokeWidth,
-    strokeLinecap: "square" as const,
+    strokeLinecap: "butt" as const,
     strokeLinejoin: "round" as const,
     className,
     "aria-hidden": true as const,
@@ -53,7 +53,7 @@ export function IconPlus({ size = 14, strokeWidth = 1.1, className }: EditorIcon
 /** Four-corner viewfinder frame with centered side gaps */
 export function IconArtboardFrame({ size = 14, strokeWidth = 1.1, className }: EditorIconProps) {
   return (
-    <svg {...createSvgProps(size, strokeWidth, className)} strokeLinecap="butt">
+    <svg {...createSvgProps(size, strokeWidth, className)}>
       <path d="M2 5.9V2.8A0.8 0.8 0 0 1 2.8 2H5.9" />
       <path d="M8.1 2H11.2A0.8 0.8 0 0 1 12 2.8V5.9" />
       <path d="M12 8.1V11.2A0.8 0.8 0 0 1 11.2 12H8.1" />
@@ -103,11 +103,11 @@ export function IconFrameBox({ size = 14, strokeWidth = 1.1, className }: Editor
   );
 }
 
-/** Serif `T` with a foot */
+/** Text */
 export function IconTextSerif({ size = 14, strokeWidth = 1.1, className }: EditorIconProps) {
   return (
     <svg {...createSvgProps(size, strokeWidth, className)}>
-      <path d="M3 3.5v-1h8v1M7 2.5v9M5.5 11.5h3" />
+      <path d="M2.5 4.2V2.8A0.8 0.8 0 0 1 3.3 2h7.4a0.8 0.8 0 0 1 0.8 0.8v1.4M7 2v10M5.2 12h3.6" />
     </svg>
   );
 }
@@ -152,14 +152,14 @@ export function IconInputField({ size = 14, strokeWidth = 1.1, className }: Edit
   );
 }
 
-/** Pen-tool nib built from straight segments, with a slit, a node dot and a base bar (`svg` / `icon`) */
+/** Pen nib */
 export function IconVectorPen({ size = 14, strokeWidth = 1.1, className }: EditorIconProps) {
   return (
     <svg {...createSvgProps(size, strokeWidth, className)}>
-      <path d="M7 1.5 10.5 6.5 9 10H5L3.5 6.5Z" />
-      <line x1="7" y1="1.5" x2="7" y2="5.5" />
-      <circle cx="7" cy="6.5" r="0.9" fill="currentColor" stroke="none" />
-      <line x1="5" y1="12.5" x2="9" y2="12.5" />
+      <path d="M7 2l3.47 4.38a0.8 0.8 0 0 1 0.07 0.89L9.23 9.59a0.8 0.8 0 0 1-0.7 0.41H5.47a0.8 0.8 0 0 1-0.7-0.41L3.46 7.27a0.8 0.8 0 0 1 0.07-0.89Z" />
+      <path d="M7 2v3.7" />
+      <circle cx="7" cy="6.6" r="0.85" fill="currentColor" stroke="none" />
+      <path d="M4.8 12h4.4" />
     </svg>
   );
 }
@@ -187,29 +187,29 @@ export function IconMobileDevice({ size = 14, strokeWidth = 1.1, className }: Ed
 export function IconCursorArrow({ size = 14, strokeWidth = 1.1, className }: EditorIconProps) {
   return (
     <svg {...createSvgProps(size, strokeWidth, className)}>
-      <path d="M2.5 2l3.8 10 1.4-4 4-1.4L2.5 2Z" />
+      <path d="M2.5 2 5.8 12l1.8-4.4 4.4-1.4L2.5 2Z" />
     </svg>
   );
 }
 
-/** Pan hand: open palm with four round-tipped fingers and an angled thumb */
+/** Pan hand */
 export function IconHandPalm({ size = 14, strokeWidth = 1.1, className }: EditorIconProps) {
   return (
-    <svg {...createSvgProps(size, strokeWidth, className)} strokeLinecap="round" strokeLinejoin="round">
-      <path d="M4.6 7.8V3.4a0.95 0.95 0 0 1 1.9 0V6.5" />
-      <path d="M6.5 3.4V2.3a0.95 0.95 0 0 1 1.9 0V6.5" />
-      <path d="M8.4 3.1a0.95 0.95 0 0 1 1.9 0V6.9" />
-      <path d="M10.3 4.8a0.9 0.9 0 0 1 1.8 0V8.4a3.8 3.8 0 0 1-3.8 3.8H6.9a3.1 3.1 0 0 1-2.55-1.34L2.25 7.9a0.92 0.92 0 0 1 1.48-1.08L4.6 7.8" />
+    <svg {...createSvgProps(size, strokeWidth, className)}>
+      <path d="M4.4 10V4.6a0.8 0.8 0 0 1 0.8-0.8h0.3a0.8 0.8 0 0 1 0.8 0.8V7" />
+      <path d="M6.3 4.6V2.8A0.8 0.8 0 0 1 7.1 2h0.3a0.8 0.8 0 0 1 0.8 0.8V7" />
+      <path d="M8.2 3.3A0.8 0.8 0 0 1 9 2.5h0.3a0.8 0.8 0 0 1 0.8 0.8V7" />
+      <path d="M10.1 5a0.8 0.8 0 0 1 0.8-0.8h0.3a0.8 0.8 0 0 1 0.8 0.8v4.67a0.8 0.8 0 0 1-0.23 0.56l-1.54 1.54a0.8 0.8 0 0 1-0.56 0.23H4.05a0.8 0.8 0 0 1-0.56-0.23L2.5 10.78a0.8 0.8 0 0 1 0-1.14l0.2-0.2a0.8 0.8 0 0 1 1.14 0L4.4 10" />
     </svg>
   );
 }
 
-/** Prompt for Direction: a box holding a `>` caret and an underscore cursor */
+/** Prompt */
 export function IconPrompt({ size = 14, strokeWidth = 1.1, className }: EditorIconProps) {
   return (
     <svg {...createSvgProps(size, strokeWidth, className)}>
-      <rect x="1.5" y="2.5" width="11" height="9" />
-      <path d="M4 5.5 5.5 7 4 8.5M7 8.5h3" />
+      <rect x="2" y="3" width="10" height="8" rx="0.8" />
+      <path d="M4.5 5.5l1.15 1.15a0.5 0.5 0 0 1 0 0.7L4.5 8.5M7.5 8.5h2" />
     </svg>
   );
 }
@@ -255,7 +255,7 @@ export function IconSunMinimal({ size = 14, strokeWidth = 1.1, className }: Edit
   return (
     <svg {...createSvgProps(size, strokeWidth, className)}>
       <circle cx="7" cy="7" r="2.5" />
-      <path d="M7 1.5v1M7 11.5v1M1.5 7h1M11.5 7h1M3.1 3.1l.7.7M10.2 10.2l.7.7M10.9 3.1l-.7.7M3.8 10.2l-.7.7" />
+      <path d="M7 1v2M7 11v2M1 7h2M11 7h2M2.7 2.7l1.2 1.2M10.1 10.1l1.2 1.2M11.3 2.7l-1.2 1.2M3.9 10.1l-1.2 1.2" />
     </svg>
   );
 }
@@ -288,12 +288,13 @@ export function IconExport({ size = 14, strokeWidth = 1.1, className }: EditorIc
   );
 }
 
-/** Help: question mark in a circle */
+/** Help: question mark in a circle; the dot is a filled circle because a zero-length butt-capped segment draws nothing */
 export function IconHelp({ size = 14, strokeWidth = 1.1, className }: EditorIconProps) {
   return (
     <svg {...createSvgProps(size, strokeWidth, className)}>
       <circle cx="7" cy="7" r="5.5" />
-      <path d="M5.25 5.75a1.75 1.75 0 0 1 3.5 0c0 1.25-1.75 1.5-1.75 2.25M7 10h.01" />
+      <path d="M5.25 5.75a1.75 1.75 0 0 1 3.5 0c0 1.25-1.75 1.5-1.75 2.25" />
+      <circle cx="7" cy="10" r="0.6" fill="currentColor" stroke="none" />
     </svg>
   );
 }
@@ -677,30 +678,32 @@ export function IconSearch({ size = 14, strokeWidth = 1.1, className }: EditorIc
   );
 }
 
-/** Precision ruler with graduation ticks */
+/** Ruler */
 export function IconRuler({ size = 14, strokeWidth = 1.1, className }: EditorIconProps) {
   return (
-    <svg {...createSvgProps(size, strokeWidth, className)} strokeLinecap="round" strokeLinejoin="round">
-      <path d="M2.2 9.4 9.4 2.2a1 1 0 0 1 1.4 0l1 1a1 1 0 0 1 0 1.4l-7.2 7.2a1 1 0 0 1-1.4 0l-1-1a1 1 0 0 1 0-1.4Z" />
-      <path d="M7.6 4.1 8.8 5.3M5.8 5.9 7 7.1M4 7.7 5.2 8.9" />
+    <svg {...createSvgProps(size, strokeWidth, className)}>
+      <g transform="rotate(-45 7 7)">
+        <rect x="1.4" y="5.4" width="11.2" height="3.2" rx="0.8" />
+        <path d="M4.6 5.4v1.3M7 5.4v1.9M9.4 5.4v1.3" />
+      </g>
     </svg>
   );
 }
 
-/** Pinned canvas comment bubble */
+/** Comment */
 export function IconCommentBubble({ size = 14, strokeWidth = 1.1, className }: EditorIconProps) {
   return (
-    <svg {...createSvgProps(size, strokeWidth, className)} strokeLinecap="round" strokeLinejoin="round">
-      <path d="M7 2a4.75 4.75 0 0 1 4.75 4.75c0 2.62-2.13 4.75-4.75 4.75H2.5v-4.75A4.75 4.75 0 0 1 7 2Z" />
+    <svg {...createSvgProps(size, strokeWidth, className)}>
+      <path d="M2 3.3a0.8 0.8 0 0 1 0.8-0.8h8.4a0.8 0.8 0 0 1 0.8 0.8V9a0.8 0.8 0 0 1-0.8 0.8H7L4 12V9.8H2.8A0.8 0.8 0 0 1 2 9Z" />
     </svg>
   );
 }
 
-/** Dev / Inspect mode `</>` glyph */
+/** Inspect */
 export function IconInspectCode({ size = 14, strokeWidth = 1.1, className }: EditorIconProps) {
   return (
-    <svg {...createSvgProps(size, strokeWidth, className)} strokeLinecap="round" strokeLinejoin="round">
-      <path d="M4.5 4.2 1.8 7l2.7 2.8M9.5 4.2 12.2 7 9.5 9.8M8 3.2 6 10.8" />
+    <svg {...createSvgProps(size, strokeWidth, className)}>
+      <path d="M4.8 4 2.51 6.45a0.8 0.8 0 0 0 0 1.1L4.8 10M9.2 4l2.29 2.45a0.8 0.8 0 0 1 0 1.1L9.2 10M8 3 6 11" />
     </svg>
   );
 }

@@ -155,11 +155,13 @@ Two sources, nothing else:
 - **Bespoke set** in `app/canvas-v1/components/EditorIcons.tsx` for editor tools, element types, panels, theme and Settings (`IconSettings`, also used in the dashboard sidebars). Its style (tight corners, one stroke weight) follows the logo mark (`public/studio-os-mark.svg`); its metaphors do not.
 - **Lucide** for everything else: generic utility glyphs (chevrons, close, copy, trash, alignment). Sidebar: 18px `strokeWidth={1}`. Elsewhere: 16px `strokeWidth={1.5}`.
 
+`IconArtboardFrame` (the corner-bracket frame) is the reference glyph: every other icon is drawn to match its line ends, corners, live area and weight. Do not change it; `proof:editor-icons` pins its path.
+
 Rules for the bespoke set, enforced by `npm run proof:editor-icons`:
-1. `viewBox="0 0 14 14"`, `stroke="currentColor"`, no hard-coded colors. Default 14px, stroke 1.1; callers pass 1.1 too, with no per-call bumps.
-2. Square line caps and round joins (set in `createSvgProps`): line ends are flat like the logo's slats, while corners and arrow tips get a slight softening so the set isn't knife-edged. Stroked rects have no `rx`; filled rects use `rx="0.3"`. With square caps, end an arrow's shaft inside its arrowhead.
+1. `viewBox="0 0 14 14"`, `stroke="currentColor"`, no hard-coded colors. Default 14px, stroke 1.1; callers pass 1.1 too, with no per-call bumps. The bottom dock renders every icon through `DockIcon` (18px, stroke 1.15); never pass `size` or `strokeWidth` there.
+2. Butt line caps and round joins, set once in `createSvgProps`; no icon overrides `strokeLinecap` or `strokeLinejoin`. Where a stroke turns a corner, use the Frame's 0.8 radius (stroked rects take `rx="0.8"`, or none); filled rects use `rx="0.3"`. Keep the live area at 2–12 like the Frame. Butt caps draw nothing for a zero-length segment, so draw dots as small filled circles.
 3. Coordinates sit on 0.5 increments where the shape allows, so lines stay crisp at 11–14px.
-4. Use the metaphor designers already know from Figma, Framer and Paper: `#` for frame, a prompt box (`>_`) for Direction, a hand for pan, a gear for settings. Brand comes from the drawing style, never from inventing a new symbol. No pills.
+4. Use the metaphor designers already know from Figma, Framer and Paper: corner brackets for frame, a prompt box (`>_`) for Direction, a hand for pan, a gear for settings. Brand comes from the drawing style, never from inventing a new symbol. No pills.
 5. Check new glyphs at 11, 13 and 14px in the real editor before merging.
 
 ### Rules

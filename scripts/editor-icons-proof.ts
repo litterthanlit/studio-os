@@ -4,9 +4,17 @@
  * Parses app/canvas-v1/components/EditorIcons.tsx with the TypeScript compiler API and checks:
  * 1. createSvgProps uses viewBox "0 0 14 14" and stroke "currentColor".
  * 2. No hard-coded colours: fill and stroke are only currentColor or none, and no colour literal appears in any attribute.
- * 3. Stroked <rect>s have no rx (or rx 0).
+ * 3. Stroked <rect>s have rx absent, 0, or 0.8. The old rule ("stroked rects have no rx") came from the square-cap,
+ *    sharp-corner set. IconArtboardFrame, which the user drew and which is now the reference, turns its corners on a
+ *    0.8 radius, so 0.8 is the house corner radius. The nine dock glyphs must use it on any stroked rect.
  * 4. Filled <rect>s (fill="currentColor") have rx 0.3 (none today; the rule guards future additions).
  * 5. Icon signature defaults are size = 14 and strokeWidth = 1.1.
+ * 6. createSvgProps sets strokeLinecap "butt" and strokeLinejoin "round" (the Frame's flat ends and soft turns;
+ *    the old default was square caps), and no element inside an icon overrides strokeLinecap or strokeLinejoin,
+ *    so the set cannot split into two families again.
+ * 7. IconArtboardFrame keeps the user's drawing: its path data is pinned.
+ * 8. EditorTransportBar.tsx passes no literal size= or strokeWidth= to an icon; dock icons get one size and one
+ *    stroke from a shared constant.
  *
  * The 0.5 coordinate grid is deliberately not checked (some curves need finer values).
  *
@@ -16,6 +24,27 @@ import { readFileSync } from "node:fs";
 import ts from "typescript";
 
 const ICONS_FILE = "app/canvas-v1/components/EditorIcons.tsx";
+const DOCK_FILE = "app/canvas-v1/components/EditorTransportBar.tsx";
+const HOUSE_RADIUS = 0.8;
+const DOCK_GLYPHS = new Set([
+  "IconCursorArrow",
+  "IconHandPalm",
+  "IconArtboardFrame",
+  "IconTextSerif",
+  "IconVectorPen",
+  "IconRuler",
+  "IconCommentBubble",
+  "IconInspectCode",
+  "IconPrompt",
+]);
+/** The user's Frame glyph, the reference for the set. Do not edit these to make the proof pass. */
+const FRAME_PATHS = [
+  "M2 5.9V2.8A0.8 0.8 0 0 1 2.8 2H5.9",
+  "M8.1 2H11.2A0.8 0.8 0 0 1 12 2.8V5.9",
+  "M12 8.1V11.2A0.8 0.8 0 0 1 11.2 12H8.1",
+  "M5.9 12H2.8A0.8 0.8 0 0 1 2 11.2V8.1",
+];
+const STROKE_STYLE_ATTRS = new Set(["strokeLinecap", "strokeLinejoin"]);
 const failures: string[] = [];
 const fail = (message: string) => failures.push(message);
 
@@ -56,6 +85,7 @@ function checkIcons(file: ts.SourceFile) {
   let sawCreateSvgProps = false;
   let iconCount = 0;
   let rectCount = 0;
+  const framePaths: string[] = [];
 
   const visit = (node: ts.Node) => {
     // 1. createSvgProps viewBox and default stroke
@@ -74,6 +104,11 @@ function checkIcons(file: ts.SourceFile) {
       const stroke = literalText(props.get("stroke"));
       if (stroke !== "currentColor") fail(`createSvgProps: attribute "stroke" is ${JSON.stringify(stroke)}, expected "currentColor"`);
       for (const attr of ["fill", "stroke"]) checkPaint("createSvgProps", "default", attr, literalText(props.get(attr)));
+      // 6. shared cap and join
+      const cap = literalText(stripAsConst(props.get("strokeLinecap")));
+      if (cap !== "butt") fail(`createSvgProps: strokeLinecap is ${JSON.stringify(cap)}, expected "butt" (the Frame's flat line ends)`);
+      const join = literalText(stripAsConst(props.get("strokeLinejoin")));
+      if (join !== "round") fail(`createSvgProps: strokeLinejoin is ${JSON.stringify(join)}, expected "round"`);
     }
 
     // 5. default size / strokeWidth in exported icon signatures
@@ -106,7 +141,13 @@ function checkIcons(file: ts.SourceFile) {
       for (const [name, attr] of attrs) {
         const value = attr.initializer ? literalText(attr.initializer) : undefined;
         checkPaint(icon, `<${tag}>`, name, value);
+        // 6. no per-icon cap or join override
+        if (STROKE_STYLE_ATTRS.has(name)) {
+          fail(`${icon}: <${tag}> overrides "${name}"${value ? ` to "${value}"` : ""}; caps and joins come only from createSvgProps`);
+        }
       }
+      // 7. collect the Frame's path data
+      if (icon === "IconArtboardFrame" && tag === "path") framePaths.push(literalText(attrs.get("d")?.initializer) ?? "(dynamic)");
       if (tag === "rect") {
         rectCount++;
         const fill = literalText(attrs.get("fill")?.initializer);
@@ -116,8 +157,10 @@ function checkIcons(file: ts.SourceFile) {
           fail(`${icon}: <rect> attribute "rx" is not a static literal`);
         } else if (fill === "currentColor") {
           if (rx === undefined || Number(rx) !== 0.3) fail(`${icon}: filled <rect> attribute "rx" is ${rx ?? "missing"}, expected 0.3`);
-        } else if (rx !== undefined && Number(rx) !== 0) {
-          fail(`${icon}: stroked <rect> attribute "rx" is ${rx}, expected absent or 0`);
+        } else if (DOCK_GLYPHS.has(icon)) {
+          if (rx === undefined || Number(rx) !== HOUSE_RADIUS) fail(`${icon}: stroked <rect> attribute "rx" is ${rx ?? "missing"}, expected ${HOUSE_RADIUS} (the Frame's corner radius)`);
+        } else if (rx !== undefined && Number(rx) !== 0 && Number(rx) !== HOUSE_RADIUS) {
+          fail(`${icon}: stroked <rect> attribute "rx" is ${rx}, expected absent, 0 or ${HOUSE_RADIUS}`);
         }
       }
     }
@@ -126,11 +169,51 @@ function checkIcons(file: ts.SourceFile) {
   visit(file);
 
   if (!sawCreateSvgProps) fail("createSvgProps not found in EditorIcons.tsx");
+  if (JSON.stringify(framePaths) !== JSON.stringify(FRAME_PATHS)) {
+    fail(`IconArtboardFrame: path data changed; it is the reference glyph and stays as drawn.\n      got ${JSON.stringify(framePaths)}`);
+  }
   if (iconCount === 0) fail("no Icon* functions found in EditorIcons.tsx");
   return { iconCount, rectCount };
 }
 
+/** `"butt" as const` → the string literal. */
+function stripAsConst(node: ts.Expression | undefined): ts.Expression | undefined {
+  while (node && (ts.isAsExpression(node) || ts.isParenthesizedExpression(node))) node = node.expression;
+  return node;
+}
+
+/** 8. Dock icons take size and stroke from one shared constant, never per-call literals. */
+function checkDock(file: ts.SourceFile) {
+  let iconElements = 0;
+  const visit = (node: ts.Node) => {
+    if (ts.isJsxSelfClosingElement(node) || ts.isJsxOpeningElement(node)) {
+      const tag = node.tagName.getText(file);
+      for (const a of node.attributes.properties) {
+        if (!ts.isJsxAttribute(a)) continue;
+        const name = a.name.getText(file);
+        if (name !== "size" && name !== "strokeWidth") continue;
+        iconElements++;
+        const init = a.initializer;
+        const expr = init && ts.isJsxExpression(init) ? stripAsConst(init.expression) : init;
+        const literal =
+          !expr ||
+          ts.isStringLiteralLike(expr) ||
+          ts.isNumericLiteral(expr) ||
+          (ts.isPrefixUnaryExpression(expr) && ts.isNumericLiteral(expr.operand));
+        if (literal) {
+          const { line } = file.getLineAndCharacterOfPosition(a.getStart(file));
+          fail(`${DOCK_FILE}:${line + 1}: <${tag}> passes literal ${a.getText(file)}; use the shared dock icon size and stroke`);
+        }
+      }
+    }
+    node.forEachChild(visit);
+  };
+  visit(file);
+  if (iconElements === 0) fail(`${DOCK_FILE}: no icon size/strokeWidth found; expected one shared DockIcon wrapper`);
+}
+
 const { iconCount, rectCount } = checkIcons(parse(ICONS_FILE));
+checkDock(parse(DOCK_FILE));
 
 if (failures.length > 0) {
   console.error(`editor-icons proof FAILED (${failures.length}):`);

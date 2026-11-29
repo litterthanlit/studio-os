@@ -7,7 +7,8 @@
  * 2. `buildCanvasSummary` exposes open unresolved `variant: "comment"` pins and excludes
  *    resolved or empty comments.
  * 3. `EditorTransportBar` renders all dock tools (`Select`, `Hand`, `Frame`, `Text`, `Pen`,
- *    `Ruler`, `Comment`, `Inspect`, `Direction`) with `size={21}` primary tool icons.
+ *    `Ruler`, `Comment`, `Inspect`, `Direction`), every icon through the shared `DockIcon` (one size,
+ *    one stroke; the literal-size ban itself lives in proof:editor-icons).
  * 4. `InspectorDrawerSection` makes empty section titles clickable when `onEmptyClick` is
  *    provided while preserving `data-section-empty="true"` and sibling action buttons.
  *
@@ -133,8 +134,14 @@ function main() {
     join(root, "app/canvas-v1/components/EditorTransportBar.tsx"),
     "utf8",
   );
-  assert.ok(barSrc.includes("<Icon size={21}"), "Dock tool icons upgraded to 21px");
-  console.log("[PASS] 3-dock-tools: All 7 primary tools + Inspect + Direction K verified at 21px icon scale");
+  // The dock used to pin 21px here. Icons now share one size and stroke via DockIcon (18px).
+  assert.ok(barSrc.includes("const DOCK_ICON_SIZE = 18;"), "Dock icons share one 18px size");
+  const dockSvgs = dockHtml.match(/<svg [^>]*>/g) ?? [];
+  assert.equal(dockSvgs.length, 9, "Dock renders nine icons");
+  assert.equal(new Set(dockSvgs.map((tag) => /width="([^"]+)"/.exec(tag)?.[1])).size, 1, "Every dock icon renders at one size");
+  assert.equal(new Set(dockSvgs.map((tag) => /stroke-width="([^"]+)"/.exec(tag)?.[1])).size, 1, "Every dock icon renders at one stroke");
+  assert.ok(dockHtml.includes('data-testid="direction-dock-badge"'), "Direction badge renders");
+  console.log("[PASS] 3-dock-tools: All 7 primary tools + Inspect + Direction K at one shared icon size and stroke");
 
   // 4. Clickable empty section titles in InspectorDrawerSection
   const emptySectionHtml = renderToStaticMarkup(

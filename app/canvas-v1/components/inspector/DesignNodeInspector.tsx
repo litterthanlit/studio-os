@@ -1759,6 +1759,8 @@ export function DesignNodeInspector({
       <InspectorDrawerSection
         title="Text fill"
         empty={!textPaint.present}
+        onEmptyClick={() => applyImmediate({ foreground: inheritedForeground() }, "Added text fill")}
+        emptyDisabled={isForbiddenField("foreground")}
         actions={
           !textPaint.present ? (
             <>
@@ -1810,6 +1812,8 @@ export function DesignNodeInspector({
         <InspectorDrawerSection
           title={title}
           empty={list.length === 0 && !mixedNote}
+          onEmptyClick={() => addEffect(shadow ? "dropShadow" : "layerBlur")}
+          emptyDisabled={forbidden}
           actions={
             <InspectorIconButton
               label={shadow ? "Add shadow" : "Add effect"}
@@ -3203,6 +3207,8 @@ export function DesignNodeInspector({
           <InspectorDrawerSection
             title="Fill"
             empty={!hasFill && primaryNode.type !== "frame"}
+            onEmptyClick={() => applyImmediate({ background: DEFAULT_FILL }, "Added fill")}
+            emptyDisabled={isForbiddenField("background")}
             actions={
               !hasFill ? (
                 <>
@@ -3269,8 +3275,15 @@ export function DesignNodeInspector({
               {/* Image fill (frame only): coverImage keeps its editor, reached from the Fill section */}
               {primaryNode.type === "frame" && (
                 !effectiveStyle.coverImage ? (
-                  <div className="flex h-6 items-center justify-between">
-                    <InspectorSubLabel>Image</InspectorSubLabel>
+                  <div className="flex h-7 items-center justify-between rounded-[6px] px-1.5 -mx-1.5 transition-colors hover:bg-[var(--inspector-surface)]">
+                    <button
+                      type="button"
+                      disabled={isForbiddenField("coverImage")}
+                      onClick={() => applyImmediate({ coverImage: "https://", coverSize: "cover" }, "Added cover image")}
+                      className="flex h-7 min-w-0 flex-1 cursor-pointer items-center text-left text-[11px] text-[var(--text-muted)] hover:text-[var(--text-primary)] outline-none disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      Image
+                    </button>
                     <InspectorIconButton
                       label="Add image fill"
                       disabled={isForbiddenField("coverImage")}
@@ -3463,6 +3476,8 @@ export function DesignNodeInspector({
           <InspectorDrawerSection
             title="Border"
             empty={!hasBorder}
+            onEmptyClick={() => applyImmediate({ borderColor: DEFAULT_BORDER, borderWidth: 1 }, "Added border")}
+            emptyDisabled={isForbiddenField("borderColor")}
             actions={
               !hasBorder ? (
                 <>
@@ -3557,6 +3572,8 @@ export function DesignNodeInspector({
           <InspectorDrawerSection
             title="Transform"
             empty={!showTransformBody}
+            onEmptyClick={() => setTransformExpanded(true)}
+            emptyDisabled={isForbiddenField("transform")}
             actions={
               !showTransformBody ? (
                 <InspectorIconButton

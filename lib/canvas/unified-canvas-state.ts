@@ -157,10 +157,25 @@ export type ArtboardItem = BaseCanvasItem & {
   generationBaseline?: GenerationBaseline;
 };
 
+export type CommentReply = {
+  id: string;
+  author: string;
+  text: string;
+  createdAt: number;
+};
+
 export type NoteItem = BaseCanvasItem & {
   kind: "note";
   text: string;
   color: string;
+  /** "sticky" (default legacy yellow card) or "comment" (numbered canvas pin thread). */
+  variant?: "sticky" | "comment";
+  author?: string;
+  createdAt?: number;
+  resolved?: boolean;
+  replies?: CommentReply[];
+  targetItemId?: string;
+  targetNodeId?: string;
 };
 
 export type ArrowItem = BaseCanvasItem & {

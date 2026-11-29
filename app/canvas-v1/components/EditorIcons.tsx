@@ -676,3 +676,31 @@ export function IconSearch({ size = 14, strokeWidth = 1.1, className }: EditorIc
     </svg>
   );
 }
+
+/** Precision ruler with graduation ticks */
+export function IconRuler({ size = 14, strokeWidth = 1.1, className }: EditorIconProps) {
+  return (
+    <svg {...createSvgProps(size, strokeWidth, className)} strokeLinecap="round" strokeLinejoin="round">
+      <path d="M2.2 9.4 9.4 2.2a1 1 0 0 1 1.4 0l1 1a1 1 0 0 1 0 1.4l-7.2 7.2a1 1 0 0 1-1.4 0l-1-1a1 1 0 0 1 0-1.4Z" />
+      <path d="M7.6 4.1 8.8 5.3M5.8 5.9 7 7.1M4 7.7 5.2 8.9" />
+    </svg>
+  );
+}
+
+/** Pinned canvas comment bubble */
+export function IconCommentBubble({ size = 14, strokeWidth = 1.1, className }: EditorIconProps) {
+  return (
+    <svg {...createSvgProps(size, strokeWidth, className)} strokeLinecap="round" strokeLinejoin="round">
+      <path d="M7 2a4.75 4.75 0 0 1 4.75 4.75c0 2.62-2.13 4.75-4.75 4.75H2.5v-4.75A4.75 4.75 0 0 1 7 2Z" />
+    </svg>
+  );
+}
+
+/** Dev / Inspect mode `</>` glyph */
+export function IconInspectCode({ size = 14, strokeWidth = 1.1, className }: EditorIconProps) {
+  return (
+    <svg {...createSvgProps(size, strokeWidth, className)} strokeLinecap="round" strokeLinejoin="round">
+      <path d="M4.5 4.2 1.8 7l2.7 2.8M9.5 4.2 12.2 7 9.5 9.8M8 3.2 6 10.8" />
+    </svg>
+  );
+}

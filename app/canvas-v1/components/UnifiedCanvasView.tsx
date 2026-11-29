@@ -19,7 +19,7 @@ import {
   getArtboardStartX,
   getMoodboardBounds,
 } from "@/lib/canvas/unified-canvas-state";
-import type { CanvasItem, ReferenceItem, ArtboardItem, FrameItem, TextItem } from "@/lib/canvas/unified-canvas-state";
+import type { CanvasItem, ReferenceItem, ArtboardItem, FrameItem, NoteItem, TextItem } from "@/lib/canvas/unified-canvas-state";
 import { useDrag } from "../hooks/useDrag";
 import { useResize } from "../hooks/useResize";
 import { useCanvasGestures } from "../hooks/useCanvasGestures";
@@ -30,10 +30,14 @@ import type { TextPlaceCommitPayload } from "../hooks/useTextPlace";
 import { CanvasReference } from "./CanvasReference";
 import { CanvasArtboard } from "./CanvasArtboard";
 import { CanvasNote } from "./CanvasNote";
+import { CanvasCommentPin } from "./CanvasCommentPin";
 import { CanvasCode } from "./CanvasCode";
 import { CanvasArrow } from "./CanvasArrow";
 import { CanvasFrame } from "./CanvasFrame";
 import { CanvasText } from "./CanvasText";
+import { CanvasPenOverlay } from "./CanvasPenOverlay";
+import { CanvasRulersOverlay, type CanvasGuide } from "./CanvasRulersOverlay";
+import { CanvasInspectOverlay } from "./CanvasInspectOverlay";
 import { InspectorPanelV3 } from "./InspectorPanelV3";
 import { EditorLeftPanel, type EditorLeftTabId } from "./EditorLeftPanel";
 import { EditorTransportBar } from "./EditorTransportBar";
@@ -128,7 +132,7 @@ function createLoadingArtboards(currentItems: CanvasItem[]) {
 
 const CHROME_GAP = 12;
 const TOP_CHROME_INSET = 56; // MiniRail: top-3 (12px) + h-11 (44px)
-const BOTTOM_CHROME_INSET = 60; // EditorTransportBar: bottom-3 (12px) + h-12 (48px)
+const BOTTOM_CHROME_INSET = 62; // EditorTransportBar: bottom-3 (12px) + h-[50px] (50px)
 
 type VisibleCanvasRect = { x: number; y: number; width: number; height: number };
 
@@ -247,8 +251,34 @@ export function UnifiedCanvasView({
   const [exportMenu, setExportMenu] = React.useState<{ trigger?: HTMLButtonElement } | null>(null);
   const [showComponentGallery, setShowComponentGallery] = React.useState(false);
   const [activeTool, setActiveTool] = React.useState("select");
+  const [inspectMode, setInspectMode] = React.useState(false);
+  const [showRulers, setShowRulers] = React.useState(false);
+  const [guides, setGuides] = React.useState<CanvasGuide[]>([]);
+  const [openCommentId, setOpenCommentId] = React.useState<string | null>(null);
+  const [cursorCanvas, setCursorCanvas] = React.useState<{ x: number; y: number } | null>(null);
   const [sectionLibraryInsertIndex, setSectionLibraryInsertIndex] =
     React.useState<number | null>(null);
+
+  // Load persisted canvas guides for project
+  React.useEffect(() => {
+    try {
+      const raw = localStorage.getItem(`studio-os:canvas-guides:${projectId}`);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) setGuides(parsed);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, [projectId]);
+
+  React.useEffect(() => {
+    try {
+      localStorage.setItem(`studio-os:canvas-guides:${projectId}`, JSON.stringify(guides));
+    } catch {
+      // ignore storage errors
+    }
+  }, [projectId, guides]);
   const [viewportChrome, setViewportChrome] = React.useState({
     width: null as number | null,
     rightInset: 0,
@@ -438,6 +468,20 @@ export function UnifiedCanvasView({
   // Cross-context clipboard for canvas ↔ artboard transfers
   const [clipboard, setClipboard] = React.useState<ClipboardEntry | null>(null);
 
+  // Turn on edge rulers automatically when selecting the Ruler tool
+  React.useEffect(() => {
+    if (activeTool === "ruler") setShowRulers(true);
+  }, [activeTool]);
+
+  const commentItems = React.useMemo(
+    () => items.filter((i): i is NoteItem => i.kind === "note" && i.variant === "comment"),
+    [items],
+  );
+  const unresolvedCommentCount = React.useMemo(
+    () => commentItems.filter((c) => !c.resolved && c.text.trim().length > 0).length,
+    [commentItems],
+  );
+
   // Keyboard shortcuts
   useCanvasKeyboard({
     state,
@@ -446,6 +490,8 @@ export function UnifiedCanvasView({
     onToggleInspector: () => setShowInspector((v) => !v),
     onFocusPrompt: openPromptDrawer,
     onSetActiveTool: handleToolChange,
+    onToggleRulers: () => setShowRulers((v) => !v),
+    onToggleInspect: () => setInspectMode((v) => !v),
     zoomIn: zoomInStable,
     zoomOut: zoomOutStable,
     zoomTo100: zoomTo100Stable,
@@ -1271,6 +1317,7 @@ export function UnifiedCanvasView({
       if (activeTool === "hand") return;
       if ((e.target as HTMLElement).dataset.canvasSurface) {
         exitAnyActiveTextEditing();
+        setOpenCommentId(null);
         dispatch({ type: "DESELECT_ALL" });
       }
     },
@@ -1279,12 +1326,13 @@ export function UnifiedCanvasView({
 
   // ── Render ─────────────────────────────────────────────────────────
   const moodboardBounds = getMoodboardBounds(items);
+  const autoMeasureHover = altHeld || activeTool === "ruler" || inspectMode;
   const selectedItemForAlt =
-    altHeld && state.selection.selectedItemIds.length > 0
+    autoMeasureHover && state.selection.selectedItemIds.length > 0
       ? items.find((i) => i.id === state.selection.selectedItemIds[0]) ?? null
       : null;
   const hoveredItemForAlt =
-    altHeld && hoveredItemId
+    autoMeasureHover && hoveredItemId
       ? items.find((i) => i.id === hoveredItemId) ?? null
       : null;
 
@@ -1303,10 +1351,50 @@ export function UnifiedCanvasView({
         ref={containerRef}
         className={cn(
           "editor-canvas-surface editor-shell-canvas relative h-full min-h-0 w-full min-w-0 flex-1 overflow-hidden bg-canvas-workspace",
+          activeTool === "comment" && "cursor-crosshair",
           isDragOver && "ring-1 ring-inset ring-[rgba(75,87,219,0.45)] ring-dashed"
         )}
         style={{
           backgroundColor: "var(--canvas-color, var(--canvas-workspace))",
+        }}
+        onClickCapture={(e) => {
+          if (activeTool !== "comment") return;
+          const targetEl = e.target as HTMLElement;
+          if (targetEl.closest('[data-comment-pin], [role="toolbar"], header, aside, [role="dialog"]')) {
+            return;
+          }
+          e.preventDefault();
+          e.stopPropagation();
+          const pt = screenToCanvas(e.clientX, e.clientY);
+          const itemEl = targetEl.closest<HTMLElement>("[data-canvas-item-id]");
+          const targetItemId = itemEl?.getAttribute("data-canvas-item-id") ?? undefined;
+          const nodeEl = targetEl.closest<HTMLElement>("[data-node-id]");
+          const targetNodeId = nodeEl?.getAttribute("data-node-id") ?? undefined;
+          const topZ = items.reduce((max, item) => Math.max(max, item.zIndex), 0);
+          const newCommentId = `note-${Math.random().toString(36).slice(2, 10)}`;
+          const pinItem: NoteItem = {
+            id: newCommentId,
+            kind: "note",
+            x: Math.round(pt.x),
+            y: Math.round(pt.y),
+            width: 28,
+            height: 28,
+            zIndex: topZ + 1,
+            locked: false,
+            text: "",
+            color: "#4B57DB",
+            variant: "comment",
+            author: "Designer",
+            createdAt: Date.now(),
+            replies: [],
+            ...(targetItemId ? { targetItemId } : {}),
+            ...(targetNodeId ? { targetNodeId } : {}),
+          };
+          dispatch({ type: "PUSH_HISTORY", description: "Added comment pin" });
+          dispatch({ type: "ADD_ITEM", item: pinItem });
+          dispatch({ type: "SELECT_ITEM", itemId: newCommentId });
+          setOpenCommentId(newCommentId);
+          setActiveTool("select");
         }}
         onClick={handleCanvasClick}
         onMouseDown={handleDragSelectDown}
@@ -1316,7 +1404,10 @@ export function UnifiedCanvasView({
           handlePointerDown(e);
         }}
         onPointerMoveCapture={(e) => {
-          if (!altHeldRef.current) return;
+          if (showRulers) {
+            setCursorCanvas(screenToCanvas(e.clientX, e.clientY));
+          }
+          if (!altHeldRef.current && activeTool !== "ruler" && !inspectMode) return;
           const nextHoveredId =
             (e.target as HTMLElement)
               .closest("[data-canvas-item-id]")
@@ -1328,7 +1419,8 @@ export function UnifiedCanvasView({
           canvasTextPlace.handlePointerMove(e);
         }}
         onPointerLeave={() => {
-          if (altHeldRef.current) {
+          setCursorCanvas(null);
+          if (altHeldRef.current || activeTool === "ruler" || inspectMode) {
             setHoveredItemId(null);
           }
         }}
@@ -1451,15 +1543,30 @@ export function UnifiedCanvasView({
                   onDrawComplete={handleNestedDrawComplete}
                 />
               );
-            case "note":
+            case "note": {
+              const note = item as NoteItem;
+              if (note.variant === "comment") {
+                const idx = commentItems.findIndex((c) => c.id === note.id);
+                return (
+                  <CanvasCommentPin
+                    key={note.id}
+                    item={note}
+                    indexNumber={idx >= 0 ? idx + 1 : 1}
+                    isOpen={openCommentId === note.id}
+                    onOpenChange={(open) => setOpenCommentId(open ? note.id : null)}
+                    onPointerDown={handleItemPointerDown}
+                  />
+                );
+              }
               return (
                 <CanvasNote
-                  key={item.id}
-                  item={item}
+                  key={note.id}
+                  item={note}
                   isDragging={draggingId === item.id}
                   onPointerDown={handleItemPointerDown}
                 />
               );
+            }
             case "code":
               return (
                 <CanvasCode
@@ -1626,8 +1733,8 @@ export function UnifiedCanvasView({
           </div>
         )}
 
-        {/* Alt/Option-hover spacing guides */}
-        {altHeld &&
+        {/* Alt/Option-hover, Ruler, or Inspect distance spacing guides */}
+        {autoMeasureHover &&
           selectedItemForAlt &&
           hoveredItemForAlt &&
           hoveredItemForAlt.id !== selectedItemForAlt.id &&
@@ -1642,6 +1749,38 @@ export function UnifiedCanvasView({
             />
           )}
       </div>
+
+      {/* Edge pixel rulers, draggable guides, and freeform measure tool */}
+      <CanvasRulersOverlay
+        viewport={viewport}
+        containerRef={containerRef}
+        showRulers={showRulers}
+        measureMode={activeTool === "ruler"}
+        guides={guides}
+        onGuidesChange={setGuides}
+        cursorCanvas={cursorCanvas}
+        screenToCanvas={screenToCanvas}
+      />
+
+      {/* Vector Bezier Pen drawing overlay */}
+      {activeTool === "pen" && (
+        <CanvasPenOverlay
+          viewport={viewport}
+          screenToCanvas={screenToCanvas}
+          existingItems={items}
+          dispatch={dispatch}
+          onDone={() => setActiveTool("select")}
+        />
+      )}
+
+      {/* Inspect / Dev Mode live hover overlay */}
+      {inspectMode && (
+        <CanvasInspectOverlay
+          containerRef={containerRef}
+          items={items}
+          zoom={viewport.zoom}
+        />
+      )}
 
       <AgentSelectionOverlay
         agentPresence={agentPresence}
@@ -1694,10 +1833,12 @@ export function UnifiedCanvasView({
         />
       )}
 
-      {/* Floating Right Island (Design Inspector) */}
+      {/* Floating Right Island (Design Inspector / Inspect Dev Panel) */}
       {showInspector && (
         <InspectorPanelV3
           projectId={projectId}
+          inspectMode={inspectMode}
+          onExitInspect={() => setInspectMode(false)}
           onOpenExport={(trigger) => {
             setAgentMenuOpen(false);
             setExportMenu({ trigger });
@@ -1730,7 +1871,7 @@ export function UnifiedCanvasView({
         aria-label="Direction & Taste Prompt"
         aria-hidden={!promptDrawerOpen}
         className={cn(
-          "absolute bottom-[68px] left-1/2 z-30 flex max-h-[min(68vh,560px)] w-[520px] max-w-[calc(100%-24px)] -translate-x-1/2 flex-col overflow-hidden rounded-[10px] border border-[var(--dock-border)] bg-[var(--dock-bg)] transition-colors focus-within:border-[var(--accent)]",
+          "absolute bottom-[70px] left-1/2 z-30 flex max-h-[min(68vh,560px)] w-[520px] max-w-[calc(100%-24px)] -translate-x-1/2 flex-col overflow-hidden rounded-[10px] border border-[var(--dock-border)] bg-[var(--dock-bg)] transition-colors focus-within:border-[var(--accent)]",
           !promptDrawerOpen && "hidden"
         )}
         style={{ boxShadow: "var(--dock-shadow)" }}
@@ -1754,8 +1895,11 @@ export function UnifiedCanvasView({
       <EditorTransportBar
         activeTool={activeTool}
         onToolChange={handleToolChange}
+        inspectMode={inspectMode}
+        onToggleInspect={() => setInspectMode((v) => !v)}
         promptOpen={promptDrawerOpen}
         onTogglePrompt={togglePromptDrawer}
+        unresolvedCommentCount={unresolvedCommentCount}
       />
 
       {/* Master edit mode overlay (Track 3) */}

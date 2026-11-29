@@ -33,6 +33,7 @@ import type { TasteProfile } from "@/types/taste-profile";
 import { findDesignNodeById } from "@/lib/canvas/design-node";
 import type { DesignNode } from "@/lib/canvas/design-node";
 import { DesignNodeInspector } from "./inspector/DesignNodeInspector";
+import { InspectDevPanel } from "./inspector/InspectDevPanel";
 import { STARTER_CANVAS_PROJECT_ID } from "@/lib/canvas/starter-canvas";
 import { useStudioProjects } from "@/hooks/use-studio-projects";
 import { getProjectById, PROJECTS_UPDATED_EVENT } from "@/lib/project-store";
@@ -679,6 +680,8 @@ function formatNodeType(type: string): string {
 
 type InspectorPanelV3Props = {
   projectId?: string;
+  inspectMode?: boolean;
+  onExitInspect?: () => void;
   onOpenExport?: (trigger: HTMLButtonElement) => void;
   onOpenGenerate?: () => void;
   /** Bumps PromptComposerV2 vary signal in the Direction drawer (AI preview vary). */
@@ -687,6 +690,8 @@ type InspectorPanelV3Props = {
 
 export function InspectorPanelV3({
   projectId,
+  inspectMode = false,
+  onExitInspect,
   onOpenGenerate,
   onBumpPromptVary,
 }: InspectorPanelV3Props) {
@@ -969,7 +974,23 @@ export function InspectorPanelV3({
 
   let inspectorContent: React.ReactNode;
 
-  if (selectedDesignNodes.length > 0 && activeArtboard) {
+  if (inspectMode) {
+    const inspectNode = selectedDesignNodes[0] ?? null;
+    const inspectEffectiveStyle = inspectNode
+      ? resolveEffectiveStyle(inspectNode, artboardBreakpoint)
+      : null;
+    inspectorContent = (
+      <InspectDevPanel
+        node={inspectNode}
+        effectiveStyle={inspectEffectiveStyle}
+        canvasItem={singleSelected}
+        measuredSize={
+          singleSelected ? { width: singleSelected.width, height: singleSelected.height } : null
+        }
+        onExit={() => onExitInspect?.()}
+      />
+    );
+  } else if (selectedDesignNodes.length > 0 && activeArtboard) {
     inspectorContent = (
       <>
         {selection.selectedNodeIds.length > 1 && <MultiSelectActionBar />}

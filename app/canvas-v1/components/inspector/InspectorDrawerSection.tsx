@@ -19,6 +19,8 @@ export function InspectorDrawerSection({
   title,
   defaultOpen = true,
   empty = false,
+  onEmptyClick,
+  emptyDisabled = false,
   actions,
   children,
   className,
@@ -27,6 +29,10 @@ export function InspectorDrawerSection({
   defaultOpen?: boolean;
   /** Collapsed to its header row: nothing to disclose yet. */
   empty?: boolean;
+  /** Click handler when clicking the title of an empty section (matches the + button action). */
+  onEmptyClick?: () => void;
+  /** Disables clicking the empty section header title when controlled/forbidden. */
+  emptyDisabled?: boolean;
   /** Header buttons (e.g. a `+` that reveals more fields). */
   actions?: React.ReactNode;
   children?: React.ReactNode;
@@ -40,10 +46,28 @@ export function InspectorDrawerSection({
       <div
         data-inspector-section={title}
         data-section-empty="true"
-        className={cn("border-b border-[var(--inspector-border)] bg-[var(--inspector-bg)]", className)}
+        className={cn("border-b border-[var(--inspector-divider,var(--inspector-border))] bg-[var(--inspector-bg)]", className)}
       >
-        <div className="flex min-h-9 items-center gap-0.5 pl-4 pr-3">
-          <h3 className="min-w-0 flex-1 text-[12px] font-medium tracking-normal text-[var(--text-secondary)]">{title}</h3>
+        <div
+          className={cn(
+            "flex min-h-9 items-center gap-0.5 pl-4 pr-3 transition-colors",
+            onEmptyClick && !emptyDisabled && "hover:bg-[var(--inspector-surface)]"
+          )}
+        >
+          {onEmptyClick ? (
+            <h3 className="flex min-w-0 flex-1">
+              <button
+                type="button"
+                disabled={emptyDisabled}
+                onClick={onEmptyClick}
+                className="flex min-h-9 min-w-0 flex-1 cursor-pointer items-center rounded-[2px] text-left text-[12px] font-medium tracking-normal text-[var(--text-secondary)] hover:text-[var(--text-primary)] outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent-light)] disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {title}
+              </button>
+            </h3>
+          ) : (
+            <h3 className="min-w-0 flex-1 text-[12px] font-medium tracking-normal text-[var(--text-secondary)]">{title}</h3>
+          )}
           {actions != null && <div className="flex items-center gap-0.5">{actions}</div>}
         </div>
       </div>
@@ -54,7 +78,7 @@ export function InspectorDrawerSection({
     <div
       data-inspector-section={title}
       className={cn(
-        "border-b border-[var(--inspector-border)] bg-[var(--inspector-bg)]",
+        "border-b border-[var(--inspector-divider,var(--inspector-border))] bg-[var(--inspector-bg)]",
         className
       )}
     >

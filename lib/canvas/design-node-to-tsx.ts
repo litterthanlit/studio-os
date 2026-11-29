@@ -3,6 +3,12 @@
 
 import type { CSSProperties } from "react";
 import type { DesignNode, DesignNodeStyle } from "./design-node";
+import {
+  collectTreeMotionCss,
+  sanitizeMotionValue,
+  sanitizeTransitionValue,
+  treeHasMotion,
+} from "./design-motion";
 import { resolveEffectiveStyle } from "./breakpoint-override";
 import { designStyleToCSS } from "./design-style-to-css";
 import { MOBILE_MEDIA_MAX_WIDTH } from "./compose";
@@ -770,6 +776,49 @@ function isObjectFitToken(token: string): boolean {
   );
 }
 
+function motionHash(input: string): string {
+  let hash = 0x811c9dc5;
+  for (const ch of input) {
+    hash ^= ch.codePointAt(0)!;
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(36);
+}
+
+function motionNodeClass(nodeId: string): string {
+  if (/^[a-zA-Z0-9_-]+$/.test(nodeId)) return `sos-node-${nodeId}`;
+  const slug = nodeId.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 24) || "node";
+  return `sos-node-${slug}-${motionHash(nodeId)}`;
+}
+
+const TRANSITION_TAILWIND_CLASS: Record<string, string> = {
+  all: "transition-all",
+  transform: "transition-transform",
+  opacity: "transition-opacity",
+  colors: "transition-colors",
+  shadow: "transition-shadow",
+};
+
+function motionClassesForNode(node: DesignNode, hasMotionTree: boolean): string[] {
+  if (!hasMotionTree) return [];
+  const desktopMotion = sanitizeMotionValue(node.style?.motion);
+  const desktopTransition = sanitizeTransitionValue(node.style?.transition);
+  const mobileMotion = sanitizeMotionValue(node.responsiveOverrides?.mobile?.motion);
+  const mobileTransition = sanitizeTransitionValue(node.responsiveOverrides?.mobile?.transition);
+  if (!desktopMotion && !desktopTransition && !mobileMotion && !mobileTransition) {
+    return [];
+  }
+  const classes = ["sos-motion", motionNodeClass(node.id)];
+  if (desktopTransition) {
+    classes.push(TRANSITION_TAILWIND_CLASS[desktopTransition.property ?? "all"] ?? "transition-all");
+  }
+  return classes;
+}
+
+function escapeTemplateLiteral(value: string): string {
+  return value.replace(/\\/g, "\\\\").replace(/`/g, "\\`").replace(/\$\{/g, "\\${");
+}
+
 function renderNode(
   node: DesignNode,
   depth: number,
@@ -777,15 +826,18 @@ function renderNode(
   usedIcons: Set<string>,
   nodeIdAttributes: boolean,
   overCover = false,
+  hasMotionTree = false,
 ): string {
   if (!isExportRoot && Boolean(node.hidden?.desktop) && Boolean(node.hidden?.mobile)) {
     return "";
   }
   const pad = indent(depth);
   const { className, styleAttr, inline: nodeInline } = styleFromNode(node.style);
+  const motionClasses = motionClassesForNode(node, hasMotionTree);
   const rawTokens = [
     ...(className ? className.split(" ") : []),
     ...responsiveClassesForNode(node),
+    ...motionClasses,
   ].filter(Boolean);
   const coveredTokens = withOverCoverTokens(rawTokens, node, overCover);
   const mergedTokens = applyNodeHiddenClasses(coveredTokens, node);
@@ -872,7 +924,7 @@ function renderNode(
       }
 
       for (const child of node.children ?? []) {
-        const rendered = renderNode(child, depth + 1, false, usedIcons, nodeIdAttributes, hasAnyCover);
+        const rendered = renderNode(child, depth + 1, false, usedIcons, nodeIdAttributes, hasAnyCover, hasMotionTree);
         if (rendered) lines.push(rendered);
       }
 
@@ -997,6 +1049,7 @@ function renderNode(
             ...(dividerBox.className ? dividerBox.className.split(" ") : []),
             ...responsiveClassesForNode(dividerBoxNode, hrInline),
             ...(mobileRuleArb ? [`${mp}![border-top:${mobileRuleArb}]`] : []),
+            ...motionClasses,
           ].filter(Boolean),
           dividerBoxNode,
           overCover,
@@ -1032,6 +1085,7 @@ function renderNode(
               "transition-colors",
               ...track.classes,
               ...responsiveClassesForNode(node, track.inline),
+              ...motionClasses.filter((cls) => cls !== "transition-colors"),
             ].filter(Boolean),
             node,
             overCover,
@@ -1069,6 +1123,7 @@ function renderNode(
                   : { ...node, style: { ...node.style, borderColor: undefined } },
               ),
               ...stateClass.split(" ").filter(Boolean),
+              ...motionClasses,
             ],
             node,
             overCover,
@@ -1136,13 +1191,45 @@ export function designNodeToTSX(
 ): string {
   const componentName = options?.componentName ?? "StudioExport";
   const nodeIdAttributes = Boolean(options?.nodeIdAttributes);
+  const hasMotion = treeHasMotion(node);
+  const motionCss = hasMotion
+    ? collectTreeMotionCss(node, {
+        scopePrefix: `sos-${motionHash(`${componentName}:${String(node.id ?? "")}`)}`,
+        selectorForNode: (nodeId) => `.${motionNodeClass(nodeId)}`,
+      }).css
+    : "";
+  const hasActiveMotion = Boolean(motionCss);
   const usedIcons = new Set<string>();
-  const renderedBody = renderNode(node, 2, true, usedIcons, nodeIdAttributes);
-  const body = renderedBody.trim() ? renderedBody : `${indent(2)}null`;
+  const renderedBody = renderNode(
+    node,
+    hasActiveMotion ? 3 : 2,
+    true,
+    usedIcons,
+    nodeIdAttributes,
+    false,
+    hasActiveMotion,
+  );
+  const body = renderedBody.trim() ? renderedBody : `${indent(hasActiveMotion ? 3 : 2)}null`;
   const iconImport =
     usedIcons.size > 0
       ? `import { ${[...usedIcons].sort().join(", ")} } from "lucide-react";\n\n`
       : "";
+
+  if (hasActiveMotion) {
+    const safeCss = escapeTemplateLiteral(motionCss);
+    return `/** Generated by Studio OS — React + Tailwind export */
+${iconImport}export function ${componentName}() {
+  return (
+    <>
+      <style>{\`
+${safeCss}
+      \`}</style>
+${body}
+    </>
+  );
+}
+`;
+  }
 
   return `/** Generated by Studio OS — React + Tailwind export */
 ${iconImport}export function ${componentName}() {

@@ -19,6 +19,8 @@
  * Run: npm run proof:canvas-snapshot
  */
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { buildAgentDesignBrief } from "../lib/agent/agent-design-brief";
 import { buildCanvasSummary } from "../lib/agent/canvas-agent-ops";
@@ -44,8 +46,11 @@ import {
 } from "../lib/canvas/unified-canvas-state";
 import {
   DEFAULT_SKETCH_PAD,
+  MAX_ITEM_OVERLAY_STAGE_HEIGHT,
+  buildCanvasComposite,
   buildCanvasCompositeDocument,
   buildSpatialEyesContext,
+  computeItemOverlayStageBounds,
   computeRenderStageBounds,
   findVisibleSketchesForItem,
   resolveItemWorldRect,
@@ -444,6 +449,7 @@ function testStageBoundsAndSketchDiscovery() {
   assert.ok(bySketchIds.has(f.attachedSketch.id), "should include requested sketch");
   assert.ok(bySketchIds.has(f.nearbyRef.id), "should include nearby reference overlapping padded stage");
   assert.ok(bySketchIds.has(f.openComment.id), "should include open comment");
+  assert.ok(!bySketchIds.has(f.resolvedComment.id), "should exclude resolved comment from sketchId stage");
   assert.ok(bySketchIds.has(f.stickyNote.id), "should include nearby sticky note");
   assert.ok(!bySketchIds.has(f.hiddenSketch.id), "should exclude unrelated hidden sketch");
   assert.ok(!bySketchIds.has(f.farPrimaryRef.id), "should exclude faraway reference");
@@ -469,6 +475,15 @@ function testStageBoundsAndSketchDiscovery() {
   assert.ok(!regionIds.has(f.farPrimaryRef.id), "region excludes faraway ref");
   assert.ok(!regionIds.has(f.hiddenSketch.id), "region excludes hidden sketch");
 
+  // Region directly covering resolvedComment must still exclude it (and include openComment)
+  const commentRegion = computeRenderStageBounds(f.items, {
+    region: { x: 150, y: 140, width: 350, height: 220 },
+  });
+  assert.ok(commentRegion, "comment region must resolve");
+  const commentRegionIds = new Set(commentRegion.intersectingItems.map((i) => i.id));
+  assert.ok(commentRegionIds.has(f.openComment.id), "comment region includes open comment");
+  assert.ok(!commentRegionIds.has(f.resolvedComment.id), "comment region excludes resolved comment");
+
   // Invalid region returns null
   assert.equal(
     computeRenderStageBounds(f.items, { region: { x: 0, y: 0, width: -10, height: 100 } }),
@@ -483,7 +498,64 @@ function testStageBoundsAndSketchDiscovery() {
   assert.ok(visibleHeroIds.includes(f.overlappingFreeSketch.id), "includes overlapping free visible sketch");
   assert.ok(!visibleHeroIds.includes(f.hiddenSketch.id), "excludes hidden sketch");
 
-  console.log("  ✓ computeRenderStageBounds & findVisibleSketchesForItem");
+  // 4. Tall artboard (height: 4800) + custom narrow width (390) bounds helper
+  const tallArtboard: ArtboardItem = {
+    ...f.artboard,
+    id: "art-tall",
+    x: 100,
+    y: 200,
+    width: 1440,
+    height: 4800,
+  };
+  const topSketch = createSketchItemFromStroke({
+    id: "sketch-tall-top",
+    targetItemId: tallArtboard.id,
+    points: [
+      { x: 130, y: 240 },
+      { x: 340, y: 290 },
+    ],
+    color: "#DC2626",
+    strokeWidth: 3,
+    style: "pen",
+    existingItems: [tallArtboard],
+  });
+  const tallItems: CanvasItem[] = [tallArtboard, topSketch];
+  const narrowTallBounds = computeItemOverlayStageBounds(tallItems, tallArtboard, [topSketch], {
+    renderWidth: 390,
+    maxStageHeight: MAX_ITEM_OVERLAY_STAGE_HEIGHT,
+  });
+  assert.ok(
+    narrowTallBounds.y <= tallArtboard.y,
+    `tall artboard stage y (${narrowTallBounds.y}) must stay pinned <= target.y (${tallArtboard.y})`,
+  );
+  assert.equal(
+    narrowTallBounds.width,
+    390,
+    `narrow width override must tight-fit 390px, got ${narrowTallBounds.width}`,
+  );
+  assert.equal(
+    narrowTallBounds.height,
+    4800,
+    `tall artboard height (4800) must not be prematurely clipped to 4000, got ${narrowTallBounds.height}`,
+  );
+
+  // Verify route wiring for clipSelector and computeItemOverlayStageBounds
+  const renderRouteSrc = readFileSync(
+    path.join(process.cwd(), "app/api/agent/render/route.ts"),
+    "utf8",
+  );
+  assert.match(
+    renderRouteSrc,
+    /clipSelector:\s*'\[data-canvas-stage="true"\]'/,
+    "spatial render must pass clipSelector for tight small-region clipping",
+  );
+  assert.match(
+    renderRouteSrc,
+    /computeItemOverlayStageBounds\(/,
+    "standard item mode with sketches must use computeItemOverlayStageBounds",
+  );
+
+  console.log("  ✓ computeRenderStageBounds, computeItemOverlayStageBounds & findVisibleSketchesForItem");
 }
 
 function testCompositeDocumentSecurityAndRendering() {
@@ -555,6 +627,44 @@ function testCompositeDocumentSecurityAndRendering() {
   assert.ok(html.includes("[Ref: Swiss Editorial Ref]"), "reference label tag");
   assert.ok(html.includes("[Code: Interactive Header"), "code card label tag");
 
+  // Default buildCanvasComposite hides visible:false sketches unless explicitly passed in stageItems
+  const defaultComposite = buildCanvasComposite({
+    items: f.items,
+    components: [],
+    bounds,
+  });
+  assert.ok(
+    !defaultComposite.html.includes(`data-canvas-item-id="${f.hiddenSketch.id}"`),
+    "default buildCanvasComposite must exclude hidden sketches",
+  );
+  const explicitHiddenComposite = buildCanvasComposite({
+    items: f.items,
+    stageItems: [f.artboard, f.hiddenSketch],
+    components: [],
+    bounds,
+  });
+  assert.ok(
+    explicitHiddenComposite.html.includes(`data-canvas-item-id="${f.hiddenSketch.id}"`),
+    "explicit stageItems must allow rendering a requested hidden sketch",
+  );
+
+  // Guard malformed reference region with non-string role
+  const malformedRef: ReferenceItem = {
+    ...f.nearbyRef,
+    id: "ref-malformed-role",
+    regions: [
+      { bbox: [0.1, 0.1, 0.4, 0.4], role: undefined as unknown as "layout" },
+    ],
+  };
+  const malformedHtml = buildCanvasCompositeDocument({
+    items: [malformedRef],
+    bounds: { x: 1300, y: 100, width: 400, height: 300 },
+  });
+  assert.ok(
+    malformedHtml.includes('data-xray-region-role=""'),
+    "non-string region.role must degrade safely to empty string",
+  );
+
   console.log("  ✓ buildCanvasCompositeDocument (CSP, XSS escaping, static CodeItem, grouped highlighter, z-order, X-ray)");
 }
 
@@ -590,6 +700,21 @@ function testSpatialEyesContext() {
     sketchEntry.bounds,
     resolveItemWorldRect(f.attachedSketch, f.items),
     "sketch bounds must be resolved world rect",
+  );
+  assert.ok(
+    !ctx.includedItems.some((i) => i.id === f.resolvedComment.id),
+    "resolved comment must not appear in spatialContext.includedItems",
+  );
+
+  // Default buildSpatialEyesContext filter (without explicit includedItems) also excludes resolved comments
+  const defaultCtx = buildSpatialEyesContext({
+    items: f.items,
+    bounds: stage.bounds,
+    effectiveDesignState,
+  });
+  assert.ok(
+    !defaultCtx.includedItems.some((i) => i.id === f.resolvedComment.id),
+    "default buildSpatialEyesContext must exclude resolved comments from includedItems",
   );
 
   // openComments: only unresolved comments

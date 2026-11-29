@@ -51,6 +51,8 @@ export type CanvasRenderRegion = {
 
 export const MAX_STAGE_WIDTH = 2560;
 export const MAX_STAGE_HEIGHT = 4000;
+/** Matches server render route MAX_SOURCE_HEIGHT for tall artboards rendered with sketch overlays. */
+export const MAX_ITEM_OVERLAY_STAGE_HEIGHT = 6000;
 export const MIN_REGION_SIZE = 32;
 export const DEFAULT_SKETCH_PAD = 48;
 
@@ -140,6 +142,10 @@ export type BuildCanvasCompositeArgs = {
 
 function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
+}
+
+function isResolvedComment(item: CanvasItem): boolean {
+  return item.kind === "note" && item.variant === "comment" && item.resolved === true;
 }
 
 function isFiniteRect(rect: CanvasRenderRegion | null | undefined): rect is CanvasRenderRegion {
@@ -233,6 +239,77 @@ function clampStageBoundsAroundFocus(
 }
 
 /**
+ * Compute stage bounds for rendering a single artboard/frame together with its
+ * visible overlapping sketches at an explicit `renderWidth`:
+ * - Starts from `{ x: targetRect.x, y: targetRect.y, width: renderWidth, height: Math.max(1, targetRect.height) }`
+ *   so narrow overrides (e.g. `width: 390` on a desktop artboard) stay tight-fitted.
+ * - Unions sketches intersecting the capped expansion window (`MAX_ITEM_SKETCH_EXPANSION`) without
+ *   pulling distant sketches into bounds.
+ * - Pins `x <= targetRect.x` and `y <= targetRect.y` (never recenters `y` below the artboard top)
+ *   and allows tall artboards up to `maxStageHeight` (default `MAX_ITEM_OVERLAY_STAGE_HEIGHT = 6000`).
+ */
+export function computeItemOverlayStageBounds(
+  items: readonly CanvasItem[],
+  targetItem: CanvasItem,
+  sketches: readonly SketchItem[],
+  opts: {
+    renderWidth: number;
+    maxStageHeight?: number;
+  },
+): CanvasRenderRegion {
+  const targetRect = resolveItemWorldRect(targetItem, items);
+  const effectiveWidth = clamp(
+    Math.round(Number.isFinite(opts.renderWidth) && opts.renderWidth > 0 ? opts.renderWidth : targetRect.width),
+    MIN_REGION_SIZE,
+    MAX_STAGE_WIDTH,
+  );
+  const effectiveTarget: CanvasRenderRegion = {
+    x: targetRect.x,
+    y: targetRect.y,
+    width: effectiveWidth,
+    height: Math.max(1, targetRect.height),
+  };
+
+  let minX = effectiveTarget.x;
+  let minY = effectiveTarget.y;
+  let maxX = effectiveTarget.x + effectiveTarget.width;
+  let maxY = effectiveTarget.y + effectiveTarget.height;
+
+  const capMinX = effectiveTarget.x - MAX_ITEM_SKETCH_EXPANSION;
+  const capMinY = effectiveTarget.y - MAX_ITEM_SKETCH_EXPANSION;
+  const capMaxX = effectiveTarget.x + effectiveTarget.width + MAX_ITEM_SKETCH_EXPANSION;
+  const capMaxY = effectiveTarget.y + effectiveTarget.height + MAX_ITEM_SKETCH_EXPANSION;
+  const expansionWindow: CanvasRenderRegion = {
+    x: capMinX,
+    y: capMinY,
+    width: capMaxX - capMinX,
+    height: capMaxY - capMinY,
+  };
+
+  for (const sketch of sketches) {
+    const sr = resolveItemWorldRect(sketch, items);
+    if (!rectsIntersect(sr, expansionWindow)) continue;
+    minX = Math.min(minX, Math.max(capMinX, sr.x));
+    minY = Math.min(minY, Math.max(capMinY, sr.y));
+    maxX = Math.max(maxX, Math.min(capMaxX, sr.x + sr.width));
+    maxY = Math.max(maxY, Math.min(capMaxY, sr.y + sr.height));
+  }
+
+  const maxStageHeight =
+    typeof opts.maxStageHeight === "number" && Number.isFinite(opts.maxStageHeight) && opts.maxStageHeight >= MIN_REGION_SIZE
+      ? Math.round(opts.maxStageHeight)
+      : MAX_ITEM_OVERLAY_STAGE_HEIGHT;
+
+  // Pin origin at or above/left of effectiveTarget (never shift y downward on tall artboards).
+  const x = Math.floor(minX);
+  const y = Math.floor(minY);
+  const width = clamp(Math.ceil(maxX) - x, MIN_REGION_SIZE, MAX_STAGE_WIDTH);
+  const height = clamp(Math.ceil(maxY) - y, MIN_REGION_SIZE, maxStageHeight);
+
+  return { x, y, width, height };
+}
+
+/**
  * Find all visible `SketchItem`s (`visible !== false`) that either target `targetItemId`
  * directly OR whose resolved world rect intersects that item's world rect.
  */
@@ -301,6 +378,7 @@ export function computeRenderStageBounds(
     const bounds = clampStageBoundsAroundFocus(padded, sketchRect);
 
     const intersectingItems = items.filter((item) => {
+      if (isResolvedComment(item)) return false;
       if (item.kind === "sketch") {
         if (item.id === sketch.id) return true;
         if (item.visible === false) return false;
@@ -325,6 +403,7 @@ export function computeRenderStageBounds(
     };
 
     const intersectingItems = items.filter((item) => {
+      if (isResolvedComment(item)) return false;
       if (item.kind === "sketch" && item.visible === false) return false;
       return rectsIntersect(resolveItemWorldRect(item, items), bounds);
     });
@@ -363,9 +442,16 @@ export function computeRenderStageBounds(
     const capMinY = targetRect.y - MAX_ITEM_SKETCH_EXPANSION;
     const capMaxX = targetRect.x + targetRect.width + MAX_ITEM_SKETCH_EXPANSION;
     const capMaxY = targetRect.y + targetRect.height + MAX_ITEM_SKETCH_EXPANSION;
+    const expansionWindow: CanvasRenderRegion = {
+      x: capMinX,
+      y: capMinY,
+      width: capMaxX - capMinX,
+      height: capMaxY - capMinY,
+    };
 
     for (const sketch of visibleSketches) {
       const sr = resolveItemWorldRect(sketch, items);
+      if (!rectsIntersect(sr, expansionWindow)) continue;
       minX = Math.min(minX, Math.max(capMinX, sr.x));
       minY = Math.min(minY, Math.max(capMinY, sr.y));
       maxX = Math.max(maxX, Math.min(capMaxX, sr.x + sr.width));
@@ -391,10 +477,9 @@ export function computeRenderStageBounds(
     }
     for (const item of items) {
       if (includedById.has(item.id)) continue;
+      if (isResolvedComment(item)) continue;
       if (item.kind === "note" && item.targetItemId === target.id) {
-        if (!(item.variant === "comment" && item.resolved)) {
-          includedById.set(item.id, item);
-        }
+        includedById.set(item.id, item);
       } else if (item.kind === "arrow" && rectsIntersect(resolveItemWorldRect(item, items), bounds)) {
         includedById.set(item.id, item);
       }
@@ -517,7 +602,7 @@ function renderReferenceHtml(
 
   const regionsHtml = (item.regions ?? [])
     .map((region, idx) => {
-      if (!Array.isArray(region.bbox) || region.bbox.length !== 4) return "";
+      if (!region || !Array.isArray(region.bbox) || region.bbox.length !== 4) return "";
       const [rx, ry, rw, rh] = region.bbox;
       if (![rx, ry, rw, rh].every((n) => Number.isFinite(n))) return "";
       if (rw <= 0 || rh <= 0) return "";
@@ -526,8 +611,9 @@ function renderReferenceHtml(
       const nw = clamp(rw, 0, 1 - nx);
       const nh = clamp(rh, 0, 1 - ny);
       if (nw <= 0 || nh <= 0) return "";
-      return `<div data-xray-region-index="${idx}" data-xray-region-role="${escapeHtml(region.role)}" style="position:absolute;left:${(nx * 100).toFixed(2)}%;top:${(ny * 100).toFixed(2)}%;width:${(nw * 100).toFixed(2)}%;height:${(nh * 100).toFixed(2)}%;border:2px dashed #4B57DB;background:rgba(75,87,219,0.1);box-sizing:border-box;pointer-events:none;">
-        <span style="position:absolute;top:2px;left:2px;background:#4B57DB;color:#FFFFFF;font-family:'IBM Plex Mono',ui-monospace,monospace;font-size:10px;font-weight:600;line-height:1.25;padding:1px 5px;border-radius:2px;text-transform:uppercase;letter-spacing:0.4px;">${escapeHtml(region.role)}</span>
+      const roleLabel = typeof region.role === "string" ? region.role : "";
+      return `<div data-xray-region-index="${idx}" data-xray-region-role="${escapeHtml(roleLabel)}" style="position:absolute;left:${(nx * 100).toFixed(2)}%;top:${(ny * 100).toFixed(2)}%;width:${(nw * 100).toFixed(2)}%;height:${(nh * 100).toFixed(2)}%;border:2px dashed #4B57DB;background:rgba(75,87,219,0.1);box-sizing:border-box;pointer-events:none;">
+        <span style="position:absolute;top:2px;left:2px;background:#4B57DB;color:#FFFFFF;font-family:'IBM Plex Mono',ui-monospace,monospace;font-size:10px;font-weight:600;line-height:1.25;padding:1px 5px;border-radius:2px;text-transform:uppercase;letter-spacing:0.4px;">${escapeHtml(roleLabel)}</span>
       </div>`;
     })
     .filter(Boolean)
@@ -732,7 +818,9 @@ export function buildCanvasComposite(args: BuildCanvasCompositeArgs): {
   fontFamilies: string[];
 } {
   const allItems = args.items;
-  const stageItems = args.stageItems ?? allItems;
+  const stageItems =
+    args.stageItems ??
+    allItems.filter((item) => !(item.kind === "sketch" && item.visible === false));
   const components = args.components ?? [];
   const bounds = args.bounds;
   const annotateLabels = args.annotateLabels !== false;
@@ -985,12 +1073,13 @@ export function buildSpatialEyesContext(args: {
 }): SpatialEyesContext {
   const { items, bounds } = args;
 
-  const rawIncluded =
+  const rawIncluded = (
     args.includedItems ??
     items.filter((item) => {
       if (item.kind === "sketch" && item.visible === false) return false;
       return rectsIntersect(resolveItemWorldRect(item, items), bounds);
-    });
+    })
+  ).filter((item) => !isResolvedComment(item));
 
   const includedItemIds = new Set(rawIncluded.map((item) => item.id));
 

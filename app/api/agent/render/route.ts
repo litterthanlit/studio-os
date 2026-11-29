@@ -23,10 +23,10 @@ import {
   type ReferenceItem,
 } from "@/lib/canvas/unified-canvas-state";
 import {
-  MAX_STAGE_HEIGHT,
   MIN_REGION_SIZE,
   buildCanvasComposite,
   buildSpatialEyesContext,
+  computeItemOverlayStageBounds,
   computeRenderStageBounds,
   findVisibleSketchesForItem,
   resolveItemWorldRect,
@@ -452,6 +452,7 @@ export async function POST(req: NextRequest) {
       const rendered = await renderDocument({
         html: composite.html,
         fontFamilies: composite.fontFamilies,
+        clipSelector: '[data-canvas-stage="true"]',
         viewport: {
           width: clamp(Math.round(stage.bounds.width), MIN_VIEWPORT_WIDTH, MAX_VIEWPORT_WIDTH),
           height: Math.max(200, Math.round(stage.bounds.height)),
@@ -551,20 +552,15 @@ export async function POST(req: NextRequest) {
       const sanitizedTree = sanitizeTreeStyles(resolvedTree);
       rendered = await renderDesignTree(sanitizedTree, { width: renderWidth });
     } else {
-      const stage = computeRenderStageBounds(canvasState.items, {
-        itemId: target.item.id,
-        pad: 0,
-      });
-      const baseBounds = stage?.bounds ?? itemStageBounds;
-      const targetOffsetX = Math.max(0, target.item.x - baseBounds.x);
-      const adjustedBounds: CanvasRenderRegion = {
-        ...baseBounds,
-        width: clamp(
-          Math.max(baseBounds.width, Math.ceil(targetOffsetX + renderWidth)),
-          MIN_REGION_SIZE,
-          MAX_VIEWPORT_WIDTH,
-        ),
-      };
+      const adjustedBounds = computeItemOverlayStageBounds(
+        canvasState.items,
+        target.item,
+        overlappingSketches,
+        {
+          renderWidth,
+          maxStageHeight: MAX_SOURCE_HEIGHT,
+        },
+      );
       itemStageBounds = adjustedBounds;
 
       const composite = buildCanvasComposite({
@@ -584,7 +580,7 @@ export async function POST(req: NextRequest) {
         fontFamilies: composite.fontFamilies,
         viewport: {
           width: clamp(Math.round(adjustedBounds.width), MIN_VIEWPORT_WIDTH, MAX_VIEWPORT_WIDTH),
-          height: clamp(Math.round(adjustedBounds.height), 200, MAX_STAGE_HEIGHT),
+          height: clamp(Math.round(adjustedBounds.height), 200, MAX_SOURCE_HEIGHT),
           deviceScaleFactor: 1,
         },
       });

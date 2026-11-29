@@ -184,6 +184,8 @@ type KeyboardOptions = {
   onToggleInspector: () => void;
   onFocusPrompt: () => void;
   onSetActiveTool?: (tool: string) => void;
+  onToggleRulers?: () => void;
+  onToggleInspect?: () => void;
   zoomIn?: () => void;
   zoomOut?: () => void;
   zoomTo100?: () => void;
@@ -200,6 +202,8 @@ export function useCanvasKeyboard({
   onToggleInspector,
   onFocusPrompt,
   onSetActiveTool,
+  onToggleRulers,
+  onToggleInspect,
   zoomIn,
   zoomOut,
   zoomTo100,
@@ -1096,14 +1100,41 @@ export function useCanvasKeyboard({
           }
         }
 
-        // V/H/F/T/K — Tool palette shortcuts
-        if (onSetActiveTool) {
+        // Shift+R (toggle edge rulers), Shift+D (Inspect / Dev Mode), Shift+C (add code item)
+        if (!isMeta && !e.altKey && e.shiftKey) {
+          if (e.key === "R" || e.key === "r") {
+            if (onToggleRulers) {
+              e.preventDefault();
+              onToggleRulers();
+              return;
+            }
+          }
+          if (e.key === "D" || e.key === "d") {
+            if (onToggleInspect) {
+              e.preventDefault();
+              onToggleInspect();
+              return;
+            }
+          }
+          if (e.key === "C" || e.key === "c") {
+            e.preventDefault();
+            dispatch({ type: "PUSH_HISTORY", description: "Add code" });
+            dispatch({ type: "ADD_CODE" });
+            return;
+          }
+        }
+
+        // V/H/F/T/P/R/C/K — Tool palette shortcuts
+        if (onSetActiveTool && !isMeta && !e.altKey && !e.shiftKey) {
           const toolMap: Record<string, string> = {
             v: "select", V: "select",
             h: "hand", H: "hand",
-            k: "prompt", K: "prompt",
             f: "frame", F: "frame",
             t: "text", T: "text",
+            p: "pen", P: "pen",
+            r: "ruler", R: "ruler",
+            c: "comment", C: "comment",
+            k: "prompt", K: "prompt",
           };
           const tool = toolMap[e.key];
           if (tool) {
@@ -1113,16 +1144,16 @@ export function useCanvasKeyboard({
           }
         }
 
-        // C — Add a code/spec item (not a draw tool)
-        if (!isMeta && (e.key === "c" || e.key === "C")) {
+        // C (without onSetActiveTool, e.g. standalone keyboard harness) — Add code/spec item
+        if (!isMeta && !e.shiftKey && !e.altKey && (e.key === "c" || e.key === "C")) {
           e.preventDefault();
           dispatch({ type: "PUSH_HISTORY", description: "Add code" });
           dispatch({ type: "ADD_CODE" });
           return;
         }
 
-        // P — Focus prompt (opens inspector if hidden, expands prompt section, focuses textarea)
-        if (e.key === "p" || e.key === "P") {
+        // P (without onSetActiveTool) — Focus prompt
+        if (!isMeta && !e.shiftKey && !e.altKey && (e.key === "p" || e.key === "P")) {
           e.preventDefault();
           onFocusPrompt();
           return;
@@ -1146,5 +1177,5 @@ export function useCanvasKeyboard({
 
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [state, dispatch, onToggleLayers, onToggleInspector, onFocusPrompt, onSetActiveTool, zoomIn, zoomOut, zoomTo100, zoomToFit, zoomToSelection, clipboardState, setClipboard]);
+  }, [state, dispatch, onToggleLayers, onToggleInspector, onFocusPrompt, onSetActiveTool, onToggleRulers, onToggleInspect, zoomIn, zoomOut, zoomTo100, zoomToFit, zoomToSelection, clipboardState, setClipboard]);
 }

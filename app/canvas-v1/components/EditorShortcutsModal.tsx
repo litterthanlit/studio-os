@@ -5,7 +5,9 @@ import { X } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 const ROWS: { keys: string; action: string }[] = [
-  { keys: "V / H / F / T / K", action: "Select / Hand / Frame / Text / Prompt tools" },
+  { keys: "V / H / F / T", action: "Select / Hand / Frame / Text tools" },
+  { keys: "P / R / C", action: "Pen (Bezier) / Ruler & Measure / Comment pin tools" },
+  { keys: "⇧ R / ⇧ D / K", action: "Toggle Edge Rulers / Inspect Dev Mode / Direction drawer" },
   { keys: "Space + drag", action: "Pan canvas" },
   { keys: "⌘ + / ⌘ - / ⌘ 0", action: "Zoom in / Zoom out / Zoom to 100%" },
   { keys: "⇧ 1 / ⌘ 1", action: "Fit to view / Zoom to selection" },
@@ -24,7 +26,7 @@ const ROWS: { keys: string; action: string }[] = [
   { keys: "⌘ G / ⌘ ⇧ G", action: "Group / Ungroup" },
   { keys: "⌘ A", action: "Select all (canvas) / all text in edit mode" },
   { keys: "L / I", action: "Toggle Layers / Inspector" },
-  { keys: "C", action: "Add a code/spec item on the canvas" },
+  { keys: "⇧ C", action: "Add a code/live preview item on the canvas" },
   { keys: "Layers tree", action: "Drag a row to reparent (top / middle / bottom zones)" },
   { keys: "Selection", action: "Resize handles; flex frames show gap & padding handles" },
   { keys: "Inspector", action: "Design · CSS · Export — Copy HTML on Export tab" },

@@ -40,6 +40,7 @@ import {
 } from "@/lib/canvas/unified-canvas-state";
 import type {
   CanvasItem,
+  NoteItem,
   ReferenceItem,
   ArtboardItem,
   PromptRun,
@@ -507,6 +508,15 @@ export function PromptComposerV2({
   const [lastBrief, setLastBrief] = React.useState<IntentCardBrief | null>(null);
   const [briefAnswers, setBriefAnswers] = React.useState<Record<string, string>>({});
 
+  const unresolvedComments = React.useMemo(
+    () =>
+      items.filter(
+        (i): i is NoteItem =>
+          i.kind === "note" && i.variant === "comment" && !i.resolved && i.text.trim().length > 0
+      ),
+    [items]
+  );
+
   // ── Generation pipeline ────────────────────────────────────────────
 
   const handleGenerate = React.useCallback(async (promptOverride?: string) => {
@@ -649,9 +659,19 @@ export function PromptComposerV2({
       const engineProjectId = convexProjectId ?? projectId ?? "local";
       // The page being replaced: its site id carries over and its accepted preferences apply.
       const replaced = regenerationTarget(items);
+      const commentContext =
+        unresolvedComments.length > 0
+          ? `\n\nCanvas comments:\n${unresolvedComments
+              .map(
+                (c, idx) =>
+                  `- #${idx + 1} (${Math.round(c.x)}, ${Math.round(c.y)}): ${c.text.trim()}`
+              )
+              .join("\n")}`
+          : "";
+      const promptWithComments = `${effectivePrompt}${commentContext}`;
       const started = await startEngineRun({
         projectId: engineProjectId,
-        prompt: effectivePrompt,
+        prompt: promptWithComments,
         siteType: prompt.siteType,
         siteName: effectivePrompt.slice(0, 50),
         fidelityMode,
@@ -1384,7 +1404,17 @@ export function PromptComposerV2({
             </div>
 
             <div className="mt-2 flex items-center justify-between gap-2">
-              {quickChips ?? <div />}
+              <div className="flex min-w-0 items-center gap-2">
+                {quickChips}
+                {unresolvedComments.length > 0 && (
+                  <span
+                    className="inline-flex shrink-0 items-center gap-1 rounded-[5px] bg-[var(--accent-subtle)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--accent-text)]"
+                    title="Unresolved canvas comments are included in the Direction prompt"
+                  >
+                    {unresolvedComments.length} comment{unresolvedComments.length === 1 ? "" : "s"}
+                  </span>
+                )}
+              </div>
 
               <button
                 type="button"

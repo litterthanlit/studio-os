@@ -798,7 +798,7 @@ export function InspectorSliderField({
           onBlur={handleNumberBlur}
           onKeyDown={handleNumberKeyDown}
           className={cn(
-            "w-[52px] h-7 text-center border border-[var(--inspector-control-border)] rounded-[4px] bg-[var(--inspector-control-bg)] px-1.5 font-mono tabular-nums text-[12px] text-[var(--inspector-control-text)] outline-none transition-colors focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]/20 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none shrink-0",
+            "w-[52px] h-7 text-center border border-[var(--inspector-control-border)] rounded-[6px] bg-[var(--inspector-control-bg)] px-1.5 font-mono tabular-nums text-[12px] text-[var(--inspector-control-text)] outline-none transition-colors focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]/20 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none shrink-0",
             isFocused ? "cursor-text" : "cursor-ew-resize"
           )}
         />
@@ -838,7 +838,7 @@ export function InspectorSegmentedControl<T extends string = string>({
       role="group"
       aria-label={ariaLabel}
       className={cn(
-        "grid w-full h-7 items-center rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] p-[2px] gap-[2px]",
+        "grid w-full h-7 items-center rounded-[6px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] p-[2px] gap-[2px]",
         className
       )}
       style={{ gridTemplateColumns: `repeat(${options.length}, minmax(0, 1fr))` }}
@@ -853,7 +853,7 @@ export function InspectorSegmentedControl<T extends string = string>({
             aria-pressed={active}
             onClick={() => onChange(opt.value)}
             className={cn(
-              "h-[22px] min-w-0 rounded-[3px] px-1.5 text-[11px] font-medium flex items-center justify-center truncate cursor-pointer transition-colors",
+              "h-[22px] min-w-0 rounded-[4px] px-1.5 text-[11px] font-medium flex items-center justify-center truncate cursor-pointer transition-colors",
               active
                 ? "bg-[var(--seg-active-bg,var(--inspector-surface-hover))] text-[var(--text-primary)] shadow-[var(--shadow-xs)]"
                 : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]",

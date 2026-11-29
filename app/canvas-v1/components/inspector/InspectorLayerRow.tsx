@@ -155,7 +155,7 @@ export function InspectorLayerRow({
       aria-disabled={disabled || undefined}
       title={disabled ? FORBIDDEN_FIELD_TITLE : undefined}
       className={cn(
-        "relative flex h-[26px] min-w-0 items-center gap-1.5 rounded-[2px] border border-transparent bg-[var(--inspector-control-bg)] pl-[5px] pr-[6px] transition-colors",
+        "relative flex h-7 min-w-0 items-center gap-1.5 rounded-[6px] border border-transparent bg-[var(--inspector-control-bg)] pl-[6px] pr-[6px] transition-colors",
         "hover:border-[var(--inspector-control-border)] focus-within:border-[var(--accent-light)] focus-within:ring-2 focus-within:ring-[var(--accent-light)]/40 focus-within:hover:border-[var(--accent-light)]",
         disabled && "cursor-not-allowed opacity-50 hover:border-transparent"
       )}
@@ -168,7 +168,7 @@ export function InspectorLayerRow({
         <span
           data-field-leading
           aria-hidden
-          className="h-[14px] w-[14px] shrink-0 rounded-[2px] border border-[var(--inspector-control-border)]"
+          className="h-[14px] w-[14px] shrink-0 rounded-[4px] border border-[var(--inspector-control-border)]"
           style={{ backgroundImage: gradient.css }}
         />
       ) : (
@@ -181,7 +181,7 @@ export function InspectorLayerRow({
           disabled={disabled || mixed}
           onClick={() => setOpen((v) => !v)}
           className={cn(
-            "relative h-[14px] w-[14px] shrink-0 cursor-pointer overflow-hidden rounded-[2px] border border-[var(--inspector-control-border)] disabled:cursor-not-allowed",
+            "relative h-[14px] w-[14px] shrink-0 cursor-pointer overflow-hidden rounded-[4px] border border-[var(--inspector-control-border)] disabled:cursor-not-allowed",
             (empty || mixed) && "border-dashed"
           )}
           style={mixed ? { backgroundImage: CHECKER, backgroundSize: "6px 6px" } : undefined}

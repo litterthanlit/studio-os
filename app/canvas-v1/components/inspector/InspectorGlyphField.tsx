@@ -504,7 +504,7 @@ export function InspectorIconButton({
         onClick();
       }}
       className={cn(
-        "flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-[4px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-light)] disabled:cursor-not-allowed disabled:opacity-50",
+        "flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-[6px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-light)] disabled:cursor-not-allowed disabled:opacity-50",
         pressed
           ? "bg-[var(--accent-subtle)] text-[var(--accent-text)]"
           : "text-[var(--text-secondary)] hover:bg-[var(--inspector-surface-hover)] hover:text-[var(--text-primary)]",

@@ -593,6 +593,31 @@ export function buildCanvasSummary(state: UnifiedCanvasState) {
     ...(item.previewUrl ? { previewUrl: item.previewUrl } : {}),
   }));
 
+  const comments = state.items
+    .filter(
+      (item): item is NoteItem =>
+        item.kind === "note" &&
+        item.variant === "comment" &&
+        !item.resolved &&
+        item.text.trim().length > 0,
+    )
+    .map((comment) => ({
+      id: comment.id,
+      text: comment.text.trim(),
+      x: comment.x,
+      y: comment.y,
+      ...(comment.author ? { author: comment.author } : {}),
+      ...(comment.targetItemId ? { targetItemId: comment.targetItemId } : {}),
+      ...(comment.replies && comment.replies.length > 0
+        ? {
+            replies: comment.replies.map((r) => ({
+              author: r.author,
+              text: r.text,
+            })),
+          }
+        : {}),
+    }));
+
   const items = state.items.map((item) => ({
     id: item.id,
     kind: item.kind,
@@ -610,6 +635,8 @@ export function buildCanvasSummary(state: UnifiedCanvasState) {
     references,
     codeItems,
     codeCount: codeItems.length,
+    comments,
+    openCommentCount: comments.length,
     selection: {
       activeItemId: state.selection.activeItemId,
       selectedNodeId: state.selection.selectedNodeId,

@@ -34,6 +34,7 @@
     "proof:code-on-canvas": "npx tsx scripts/code-on-canvas-proof.ts",
     "proof:live-canvas-preview": "npx tsx scripts/live-canvas-preview-proof.ts",
     "proof:canvas-tools": "npx tsx scripts/canvas-tools-proof.ts",
+    "proof:vector-pen": "npx tsx scripts/vector-pen-proof.ts",
     "proof:direction-handoff": "npx tsx scripts/direction-handoff-proof.ts",
     "proof:agent-presence": "npx tsx scripts/agent-presence-proof.ts",
     "proof:session-continuity": "npx tsx scripts/session-continuity-proof.ts",

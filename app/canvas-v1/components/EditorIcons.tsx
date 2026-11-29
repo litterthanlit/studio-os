@@ -50,11 +50,14 @@ export function IconPlus({ size = 14, strokeWidth = 1.1, className }: EditorIcon
   );
 }
 
-/** `#` frame glyph: a large middle square with short overhangs past each crossing */
+/** Four-corner viewfinder frame with centered side gaps */
 export function IconArtboardFrame({ size = 14, strokeWidth = 1.1, className }: EditorIconProps) {
   return (
-    <svg {...createSvgProps(size, strokeWidth, className)}>
-      <path d="M3.5 2v10M10.5 2v10M2 3.5h10M2 10.5h10" />
+    <svg {...createSvgProps(size, strokeWidth, className)} strokeLinecap="butt">
+      <path d="M2 5.9V2.8A0.8 0.8 0 0 1 2.8 2H5.9" />
+      <path d="M8.1 2H11.2A0.8 0.8 0 0 1 12 2.8V5.9" />
+      <path d="M12 8.1V11.2A0.8 0.8 0 0 1 11.2 12H8.1" />
+      <path d="M5.9 12H2.8A0.8 0.8 0 0 1 2 11.2V8.1" />
     </svg>
   );
 }
@@ -189,11 +192,14 @@ export function IconCursorArrow({ size = 14, strokeWidth = 1.1, className }: Edi
   );
 }
 
-/** Pan hand: one outline with four round-tipped fingers of varied length and a thumb angled out */
+/** Pan hand: open palm with four round-tipped fingers and an angled thumb */
 export function IconHandPalm({ size = 14, strokeWidth = 1.1, className }: EditorIconProps) {
   return (
-    <svg {...createSvgProps(size, strokeWidth, className)}>
-      <path d="M4.5 8.5V4a1 1 0 0 1 2 0V7V2.5a1 1 0 0 1 2 0V7V3a1 1 0 0 1 2 0V7V4.5a1 1 0 0 1 2 0V9a3.5 3.5 0 0 1-3.5 3.5H6.75a3 3 0 0 1-2.16-.92L1.7 9a1 1 0 0 1 1.45-1.35Z" />
+    <svg {...createSvgProps(size, strokeWidth, className)} strokeLinecap="round" strokeLinejoin="round">
+      <path d="M4.6 7.8V3.4a0.95 0.95 0 0 1 1.9 0V6.5" />
+      <path d="M6.5 3.4V2.3a0.95 0.95 0 0 1 1.9 0V6.5" />
+      <path d="M8.4 3.1a0.95 0.95 0 0 1 1.9 0V6.9" />
+      <path d="M10.3 4.8a0.9 0.9 0 0 1 1.8 0V8.4a3.8 3.8 0 0 1-3.8 3.8H6.9a3.1 3.1 0 0 1-2.55-1.34L2.25 7.9a0.92 0.92 0 0 1 1.48-1.08L4.6 7.8" />
     </svg>
   );
 }

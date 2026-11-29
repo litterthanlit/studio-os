@@ -111,7 +111,7 @@ export function InspectorTextInput({
       type="text"
       {...props}
       className={cn(
-        "w-full h-7 border border-[var(--inspector-control-border)] rounded-[4px] bg-[var(--inspector-control-bg)] px-[7px] py-0 font-mono tabular-nums text-[12px] text-[var(--inspector-control-text)] placeholder:text-[var(--text-placeholder)] outline-none transition-colors focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]/20",
+        "w-full h-7 border border-[var(--inspector-control-border)] rounded-[6px] bg-[var(--inspector-control-bg)] px-[7px] py-0 font-mono tabular-nums text-[12px] text-[var(--inspector-control-text)] placeholder:text-[var(--text-placeholder)] outline-none transition-colors focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]/20",
         className
       )}
     />
@@ -350,7 +350,7 @@ export function InspectorNumberInput({
         onKeyDown={handleKeyDown}
         onChange={handleChange}
         className={cn(
-          "w-full h-7 text-left border border-[var(--inspector-control-border)] rounded-[4px] bg-[var(--inspector-control-bg)] px-[7px] py-0 font-mono tabular-nums text-[12px] text-[var(--inspector-control-text)] placeholder:text-[var(--text-placeholder)] outline-none transition-colors focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]/20 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none",
+          "w-full h-7 text-left border border-[var(--inspector-control-border)] rounded-[6px] bg-[var(--inspector-control-bg)] px-[7px] py-0 font-mono tabular-nums text-[12px] text-[var(--inspector-control-text)] placeholder:text-[var(--text-placeholder)] outline-none transition-colors focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]/20 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none",
           unit && "pr-6",
           focused ? "cursor-text" : "cursor-ew-resize",
           isMixed && "placeholder:text-[var(--text-muted)]",
@@ -378,7 +378,7 @@ export function InspectorSelect({
       <select
         {...props}
         className={cn(
-          "w-full h-7 appearance-none border border-[var(--inspector-control-border)] rounded-[4px] bg-[var(--inspector-control-bg)] px-[7px] py-0 pr-6 font-mono text-[12px] text-[var(--inspector-control-text)] outline-none transition-colors cursor-pointer focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]/20",
+          "w-full h-7 appearance-none border border-[var(--inspector-control-border)] rounded-[6px] bg-[var(--inspector-control-bg)] px-[7px] py-0 pr-6 font-mono text-[12px] text-[var(--inspector-control-text)] outline-none transition-colors cursor-pointer focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]/20",
           className
         )}
       >

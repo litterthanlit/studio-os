@@ -2290,9 +2290,10 @@ export function DesignNodeInspector({
     : null;
   const isVectorFrameRoot = Boolean(
     !isMultiSelect &&
-      editableVectorFrame &&
-      primaryNode.id === editableVectorFrame.id &&
-      primaryNode.children?.[0]?.type === "svg"
+      parentCanvasItem?.kind === "frame" &&
+      primaryNode.id === parentCanvasItem.id &&
+      primaryNode.children?.length === 1 &&
+      primaryNode.children[0]?.type === "svg"
   );
   const vectorTargetSvgNode: DesignNode | null = !isMultiSelect
     ? primaryNode.type === "svg"
@@ -2583,6 +2584,7 @@ export function DesignNodeInspector({
       </InspectorSectionCluster>
     ) : vectorTargetSvgNode ? (
       <VectorInspectorSection
+        key={vectorTargetSvgNode.id}
         svgNode={vectorTargetSvgNode}
         vectorFrame={editableVectorFrame}
         documentColors={documentColors}

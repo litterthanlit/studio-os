@@ -31,6 +31,7 @@ import {
   isEditableVectorFrame,
   sanitizeVectorColor,
   vectorDocumentToFrameItem,
+  vectorDocumentToSvgElements,
 } from "../lib/canvas/pen-path";
 import { sanitizeSvgElements } from "../lib/canvas/safe-svg";
 import type { FrameItem } from "../lib/canvas/unified-canvas-state";
@@ -50,6 +51,7 @@ import {
 } from "../lib/canvas/vector-geometry";
 import {
   buildShapeArrangement,
+  createShapeBuilderPathHitTest,
   hitTestArrangementFace,
   mergeShapeBuilderFaces,
 } from "../lib/canvas/vector-shape-builder";
@@ -186,6 +188,17 @@ function main() {
         `missing expected guide intersection (${exp.x}, ${exp.y})`,
       );
     }
+
+    const crossingPaths: VectorPath[] = [
+      { id: "horizontal", anchors: [{ x: -20, y: 0 }, { x: 20, y: 0 }], closed: false, style: DEFAULT_VECTOR_STYLE },
+      { id: "vertical", anchors: [{ x: 0, y: -20 }, { x: 0, y: 20 }], closed: false, style: DEFAULT_VECTOR_STYLE },
+    ];
+    const constructionHits = computeGuideIntersections(
+      [{ id: "offset-guide", kind: "line", x1: 5, y1: -20, x2: 5, y2: 20 }],
+      crossingPaths,
+    );
+    assert.equal(constructionHits.length, 1, "ordinary path crossings are not construction intersections");
+    assertPointNear(constructionHits[0]!, { x: 5, y: 0 }, 1e-4, "guide intersects the drawn path");
     for (let i = 0; i < allIntersections.length; i += 1) {
       for (let j = i + 1; j < allIntersections.length; j += 1) {
         assert.ok(
@@ -333,6 +346,16 @@ function main() {
       }
     }
 
+    const offset = 100_000_000;
+    const distantArc = arcThroughThreePoints(
+      { x: offset, y: offset },
+      { x: offset + 1, y: offset - 1 },
+      { x: offset + 2, y: offset },
+    );
+    assert.ok(distantArc, "a small arc far from the canvas origin must resolve");
+    assertPointNear({ x: distantArc.cx, y: distantArc.cy }, { x: offset + 1, y: offset }, 1e-6, "translated arc center");
+    assertNear(distantArc.r, 1, 1e-6, "translated arc radius");
+
     const square20: PenAnchor[] = [
       { x: 0, y: 0, mode: "corner", cornerRadius: 20 },
       { x: 100, y: 0, mode: "corner", cornerRadius: 20 },
@@ -377,6 +400,19 @@ function main() {
       0.5,
     );
     assertPointNear(bentMid, { x: 50, y: 40 }, 0.5, "bent Bezier passes through drag target at t=0.5");
+
+    const singleHandle: PenAnchor = { x: 0, y: 0, handleOut: { x: 40, y: 20 } };
+    const singleHandleEnd = { x: 110, y: 45 };
+    const nearStart = 0.08;
+    const dragTarget = { x: 10, y: 25 };
+    const bentNearStart = bendBezierSegment(singleHandle, singleHandleEnd, nearStart, dragTarget);
+    assert.ok(bentNearStart.nextA.handleOut && bentNearStart.nextB.handleIn);
+    assertPointNear(
+      evalCubicBezier(bentNearStart.nextA, bentNearStart.nextA.handleOut, bentNearStart.nextB.handleIn, bentNearStart.nextB, nearStart),
+      dragTarget,
+      1e-6,
+      "one-sided cubic bend follows the actual drag point near an endpoint",
+    );
 
     console.log(
       "[PASS] 3-curves-arcs-fillets-bend: Auto-curves, 3-point semicircle arc, clamped fillets, and segment bending verified",
@@ -447,6 +483,41 @@ function main() {
     assert.equal(mergedRing[0]!.holes?.length, 1, "merged outer ring preserves interior hole");
     assert.equal(mergedRing[0]!.style.fillRule, "evenodd", "merged ring forces fillRule='evenodd'");
 
+    const ringContains = createShapeBuilderPathHitTest(mergedRing[0]!);
+    assert.equal(ringContains({ x: 145, y: 100 }), true, "subtraction locates the painted ring");
+    assert.equal(ringContains({ x: 100, y: 100 }), false, "subtraction excludes the hole");
+
+    const axes: ConstructionGuide[] = [
+      { id: "horizontal", kind: "axis", origin: { x: 0, y: 0 }, angleDeg: 0 },
+      { id: "vertical", kind: "axis", origin: { x: 0, y: 0 }, angleDeg: 90 },
+      { id: "diagonal", kind: "axis", origin: { x: 0, y: 10 }, angleDeg: -45 },
+    ];
+    const axisTriangle = buildShapeArrangement(axes, []);
+    assert.equal(axisTriangle.faces.length, 1, "an enclosed region needs no finite guide");
+    assertNear(axisTriangle.faces[0]!.area, 50, 1e-6, "triangle formed by infinite construction lines");
+    const mixedGuides = buildShapeArrangement([
+      ...axes,
+      { id: "distant", kind: "rect", x: 100, y: 100, width: 10, height: 10 },
+    ], []);
+    assert.equal(mixedGuides.faces.length, 2, "a distant finite guide does not clip the axis triangle");
+
+    const distant = 100_000_000;
+    const tiny = buildShapeArrangement([{ id: "tiny", kind: "rect", x: distant, y: distant, width: 1, height: 1 }], []);
+    const tinyFace = hitTestArrangementFace(tiny, { x: distant + 0.5, y: distant + 0.5 });
+    assert.ok(tinyFace, "small regions remain selectable far from the origin");
+    assertNear(tinyFace.area, 1, 1e-6, "translated region area");
+
+    const denseGuides: ConstructionGuide[] = Array.from({ length: 120 }, (_, index) => ({
+      id: `dense-${index}`,
+      kind: "circle",
+      cx: 0,
+      cy: 0,
+      r: 60,
+    }));
+    const overBudget = buildShapeArrangement(denseGuides, []);
+    assert.equal(overBudget.tooComplex, true, "dense arrangements stop at a calculation limit");
+    assert.deepEqual(overBudget.faces, [], "no partial regions remain available for editing");
+
     console.log(
       "[PASS] 4-shape-builder: Overlapping circles, hit-testing, 3-face union, and concentric ring holes verified",
     );
@@ -474,6 +545,7 @@ function main() {
             fillOpacity: 0.2,
             stroke: "#111827",
             strokeWidth: 2,
+            strokeDasharray: "3 5",
           },
         },
       ],
@@ -489,6 +561,7 @@ function main() {
     };
 
     const frame = vectorDocumentToFrameItem(doc, []);
+    assert.ok(frame, "a valid document produces a frame");
     sharedVectorFrame = frame;
     assert.equal(isEditableVectorFrame(frame), true, "vectorDocumentToFrameItem creates editable vector frame");
 
@@ -576,6 +649,8 @@ function main() {
       height: frame.height * 2,
     };
     const resizedDoc = extractVectorDocumentFromFrame(resizedFrame);
+    assert.equal(resizedDoc.paths[0]!.style.strokeWidth, 4, "resizing scales stroke width");
+    assert.equal(resizedDoc.paths[0]!.style.strokeDasharray, "6 10", "resizing scales stroke dashes");
     const expectedResizedAnchor0: PenPoint = {
       x: resizedFrame.x + (20 - frame.x) * 2,
       y: resizedFrame.y + (40 - frame.y) * 2,
@@ -749,6 +824,55 @@ function main() {
       0.05,
       "legacy cubic handleIn extracted in canvas space",
     );
+
+    const unsupportedLegacy = structuredClone(legacyFrame);
+    const unsupportedAttrs = unsupportedLegacy.children[0]!.content!.svgElements![0]!.attrs;
+    unsupportedAttrs.d = "M 10 10 L 30 10 Q 40 50 80 30 L 10 80 Z";
+    assert.equal(isEditableVectorFrame(unsupportedLegacy), false, "quadratic outlines are not partially parsed");
+    unsupportedAttrs.d = "M 10 10 L 30 10 Z 50 60";
+    assert.equal(isEditableVectorFrame(unsupportedLegacy), false, "numbers after closepath do not restart the command");
+    unsupportedAttrs.d = legacyFrame.children[0]!.content!.svgElements![0]!.attrs.d!;
+    unsupportedAttrs.opacity = 0.5;
+    assert.equal(isEditableVectorFrame(unsupportedLegacy), false, "paint opacity must survive round-trip conversion");
+
+    const staleNative = structuredClone(frame);
+    const staleContent = staleNative.children[0]!.content!;
+    staleContent.svgElements![0]!.attrs.stroke = "#123456";
+    assert.equal(isEditableVectorFrame(staleNative), false, "external SVG edits cannot overwrite native guides on reopening");
+    assert.equal(staleContent.vectorData?.guides.length, 2, "checking a stale vector preserves its guides");
+
+    const tooLong = structuredClone(doc);
+    tooLong.symmetry = undefined;
+    tooLong.paths[0]!.anchors = Array.from({ length: 300 }, (_, index) => ({
+      x: index * 1000,
+      y: index % 2 * 1000,
+      handleIn: { x: index * 1000 - 300, y: 2000 },
+      handleOut: { x: index * 1000 + 300, y: 3000 },
+    }));
+    assert.equal(vectorDocumentToFrameItem(tooLong, []), null, "an SVG too large to serialize cannot become an invisible frame");
+
+    const tooManyBytes: VectorDocumentData = {
+      version: 1,
+      guides: [],
+      symmetry: { enabled: true, origin: { x: 400_000_000, y: 0 }, axisAngleDeg: 90 },
+      paths: Array.from({ length: 40 }, (_, pathIndex) => ({
+        id: `large-${pathIndex}`,
+        closed: false,
+        style: DEFAULT_VECTOR_STYLE,
+        anchors: Array.from({ length: 102 }, (_, index) => {
+          const x = 780_000_000 - index * 123.456789 - pathIndex * 432.123456;
+          const y = 780_000_000 - index * 351.123456 - pathIndex * 915.123459;
+          return {
+            x, y,
+            handleIn: { x: x - 19.55172, y: y + 59.7831 },
+            handleOut: { x: x + 39.1637, y: y - 26.1432 },
+          };
+        }),
+      })),
+    };
+    tooManyBytes.paths[0]!.anchors[0] = { x: 0, y: 0 };
+    assert.equal(vectorDocumentToSvgElements(tooManyBytes).length, 80, "each mirrored outline fits the SVG limits");
+    assert.equal(vectorDocumentToFrameItem(tooManyBytes, []), null, "a vector alone cannot exceed the Convex canvas document byte limit");
 
     console.log(
       "[PASS] 5-roundtrip-export-purity: Frame conversion, guide isolation, HTML/TSX purity, validator, uniform/non-uniform resize, color sanitizer, and legacy fallback verified",

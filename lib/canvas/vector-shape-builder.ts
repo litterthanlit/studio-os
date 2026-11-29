@@ -20,6 +20,7 @@ import {
   expandCornerFillets,
   fitAutoCurveHandles,
   guideToSegments,
+  intersectLineLine,
 } from "./vector-geometry";
 
 export type ShapeBuilderFace = {
@@ -34,9 +35,12 @@ export type ShapeBuilderFace = {
 
 export type ShapeBuilderArrangement = {
   faces: ShapeBuilderFace[];
-  bounds: { minX: number; minY: number; maxX: number; maxY: number } | null;
+  bounds: Bounds | null;
+  tooComplex?: true;
 };
 
+type Bounds = { minX: number; minY: number; maxX: number; maxY: number };
+type WorkBudget = { remaining: number };
 type RawSegment = {
   a: PenPoint;
   b: PenPoint;
@@ -44,7 +48,61 @@ type RawSegment = {
 
 const EPS = 1e-6;
 const WELD_EPS = 0.05;
-const MIN_FACE_AREA = 4;
+const MIN_FACE_AREA = WELD_EPS ** 2;
+const DEFAULT_CURVE_STEPS = 48;
+const MAX_ARRANGEMENT_SEGMENTS = 24_000;
+const MAX_ARRANGEMENT_SPLITS = 40_000;
+const MAX_ARRANGEMENT_WORK = 600_000;
+
+function getBounds(points: readonly PenPoint[]): Bounds {
+  const bounds = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
+  for (const { x, y } of points) {
+    bounds.minX = Math.min(bounds.minX, x);
+    bounds.minY = Math.min(bounds.minY, y);
+    bounds.maxX = Math.max(bounds.maxX, x);
+    bounds.maxY = Math.max(bounds.maxY, y);
+  }
+  return bounds;
+}
+
+function visitOverlappingBounds(
+  bounds: readonly Bounds[],
+  budget: WorkBudget,
+  visit: (a: number, b: number) => boolean | void,
+): boolean {
+  const extent = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
+  let width = 0;
+  let height = 0;
+  for (const box of bounds) {
+    extent.minX = Math.min(extent.minX, box.minX);
+    extent.minY = Math.min(extent.minY, box.minY);
+    extent.maxX = Math.max(extent.maxX, box.maxX);
+    extent.maxY = Math.max(extent.maxY, box.maxY);
+    width += box.maxX - box.minX;
+    height += box.maxY - box.minY;
+  }
+  // Sweep along the axis with the least overlap. Otherwise a long vertical series
+  // could still compare every pair even when none of its segments intersect.
+  const sweepX = width / Math.max(EPS, extent.maxX - extent.minX) <=
+    height / Math.max(EPS, extent.maxY - extent.minY);
+  const [start, end, otherStart, otherEnd] = sweepX
+    ? (["minX", "maxX", "minY", "maxY"] as const)
+    : (["minY", "maxY", "minX", "maxX"] as const);
+  const order = bounds.map((_, index) => index).sort((a, b) => bounds[a]![start] - bounds[b]![start]);
+  for (let i = 0; i < order.length; i += 1) {
+    const index = order[i]!;
+    const a = bounds[index]!;
+    for (let j = i + 1; j < order.length; j += 1) {
+      const otherIndex = order[j]!;
+      const b = bounds[otherIndex]!;
+      if (b[start] > a[end] + WELD_EPS) break;
+      if (--budget.remaining < 0) return false;
+      if (b[otherStart] > a[otherEnd] + WELD_EPS || a[otherStart] > b[otherEnd] + WELD_EPS) continue;
+      if (visit(index, otherIndex) === false) return false;
+    }
+  }
+  return true;
+}
 
 // ─── Formatting & Polygon Primitives ─────────────────────────────────────────
 
@@ -81,11 +139,12 @@ function faceToPathD(polygon: readonly PenPoint[], holes?: readonly PenPoint[][]
 function signedPolygonArea(pts: readonly PenPoint[]): number {
   const n = pts.length;
   if (n < 3) return 0;
+  const origin = pts[0]!;
   let sum = 0;
   for (let i = 0; i < n; i += 1) {
     const a = pts[i]!;
     const b = pts[(i + 1) % n]!;
-    sum += a.x * b.y - b.x * a.y;
+    sum += (a.x - origin.x) * (b.y - origin.y) - (b.x - origin.x) * (a.y - origin.y);
   }
   return sum * 0.5;
 }
@@ -118,16 +177,21 @@ function pointInFace(pt: PenPoint, polygon: readonly PenPoint[], holes?: readonl
 function computePolygonCentroid(pts: readonly PenPoint[]): PenPoint {
   const n = pts.length;
   if (n === 0) return { x: 0, y: 0 };
+  const origin = pts[0]!;
   let areaSum = 0;
   let cx = 0;
   let cy = 0;
   for (let i = 0; i < n; i += 1) {
     const a = pts[i]!;
     const b = pts[(i + 1) % n]!;
-    const cross = a.x * b.y - b.x * a.y;
+    const ax = a.x - origin.x;
+    const ay = a.y - origin.y;
+    const bx = b.x - origin.x;
+    const by = b.y - origin.y;
+    const cross = ax * by - bx * ay;
     areaSum += cross;
-    cx += (a.x + b.x) * cross;
-    cy += (a.y + b.y) * cross;
+    cx += (ax + bx) * cross;
+    cy += (ay + by) * cross;
   }
   if (Math.abs(areaSum) < 1e-6) {
     let sx = 0;
@@ -139,81 +203,56 @@ function computePolygonCentroid(pts: readonly PenPoint[]): PenPoint {
     return { x: sx / n, y: sy / n };
   }
   const inv = 1 / (3 * areaSum);
-  return { x: cx * inv, y: cy * inv };
+  return { x: origin.x + cx * inv, y: origin.y + cy * inv };
 }
 
-/**
- * Computes a point guaranteed to lie strictly inside `polygon` (and outside any `holes`).
- * Uses the geometric centroid when valid, falling back to the midpoint of the widest
- * interior horizontal scanline chord (handles concave shapes, crescents, and rings).
- */
+/** Returns a verified interior point for concave and hollow regions. */
 function computeInteriorCentroid(
   polygon: readonly PenPoint[],
   holes?: readonly PenPoint[][],
-): PenPoint {
+  budget?: WorkBudget,
+): PenPoint | null {
   const raw = computePolygonCentroid(polygon);
-  if (pointInFace(raw, polygon, holes)) {
-    return raw;
-  }
-
-  let minY = Infinity;
-  let maxY = -Infinity;
-  const ySet: number[] = [];
-  for (const p of polygon) {
-    if (p.y < minY) minY = p.y;
-    if (p.y > maxY) maxY = p.y;
-    ySet.push(p.y);
-  }
-  if (holes) {
-    for (const h of holes) {
-      for (const p of h) ySet.push(p.y);
-    }
-  }
-  ySet.sort((a, b) => a - b);
-
-  const scanYs: number[] = [];
-  for (let i = 0; i < ySet.length - 1; i += 1) {
-    if (ySet[i + 1]! - ySet[i]! > 0.5) {
-      scanYs.push((ySet[i]! + ySet[i + 1]!) * 0.5);
-    }
-  }
-  for (let k = 1; k <= 9; k += 1) {
-    scanYs.push(minY + ((maxY - minY) * k) / 10);
-  }
+  if (pointInFace(raw, polygon, holes)) return raw;
 
   const rings: Array<readonly PenPoint[]> = [polygon, ...(holes ?? [])];
-  let bestPt = raw;
-  let bestSpan = -1;
-
-  for (const sy of scanYs) {
+  const ys = [...new Set(rings.flatMap((ring) => ring.map(({ y }) => y)))].sort((a, b) => a - b);
+  const intervals = ys.slice(1).map((high, i) => ({
+    y: (ys[i]! + high) / 2,
+    size: high - ys[i]!,
+  }));
+  // Any interval with an interior chord supplies a valid point. Try larger intervals
+  // first to avoid near-boundary points and stop as soon as one chord is verified.
+  intervals.sort((a, b) => b.size - a.size);
+  for (const { y } of intervals) {
     const xs: number[] = [];
     for (const ring of rings) {
-      const m = ring.length;
-      for (let i = 0; i < m; i += 1) {
+      if (budget) {
+        budget.remaining -= ring.length;
+        if (budget.remaining < 0) return null;
+      }
+      for (let i = 0; i < ring.length; i += 1) {
         const a = ring[i]!;
-        const b = ring[(i + 1) % m]!;
-        if ((a.y <= sy && b.y > sy) || (b.y <= sy && a.y > sy)) {
-          const t = (sy - a.y) / (b.y - a.y);
-          xs.push(a.x + t * (b.x - a.x));
+        const b = ring[(i + 1) % ring.length]!;
+        if (a.y > y !== b.y > y) {
+          xs.push(a.x + ((y - a.y) / (b.y - a.y)) * (b.x - a.x));
         }
       }
     }
     xs.sort((a, b) => a - b);
+    let best: PenPoint | null = null;
+    let bestSpan = EPS;
     for (let i = 0; i + 1 < xs.length; i += 2) {
-      const x0 = xs[i]!;
-      const x1 = xs[i + 1]!;
-      const span = x1 - x0;
-      if (span > bestSpan) {
-        const candidate = { x: (x0 + x1) * 0.5, y: sy };
-        if (pointInFace(candidate, polygon, holes)) {
-          bestSpan = span;
-          bestPt = candidate;
-        }
-      }
+      const left = xs[i]!;
+      const right = xs[i + 1]!;
+      const span = right - left;
+      if (span <= bestSpan) continue;
+      best = { x: (left + right) / 2, y };
+      bestSpan = span;
     }
+    if (best && pointInFace(best, polygon, holes)) return best;
   }
-
-  return bestPt;
+  return null;
 }
 
 // ─── Spatial Vertex Welder ───────────────────────────────────────────────────
@@ -314,13 +353,63 @@ function samePointLocal(a: PenPoint, b: PenPoint): boolean {
   return Math.abs(a.x - b.x) < 0.01 && Math.abs(a.y - b.y) < 0.01;
 }
 
+function visitAnchorLoopSegments(
+  anchors: readonly PenAnchor[],
+  closed: boolean,
+  bezierSteps: number,
+  visit: (a: PenPoint, b: PenPoint) => boolean | void,
+): boolean {
+  if (anchors.length < 2) return true;
+  const expanded = expandCornerFillets(anchors, closed);
+  const segCount = closed ? expanded.length : expanded.length - 1;
+  for (let i = 0; i < segCount; i += 1) {
+    const a = expanded[i]!;
+    const b = expanded[(i + 1) % expanded.length]!;
+    const hasOut = Boolean(a.handleOut && !samePointLocal(a.handleOut, a));
+    const hasIn = Boolean(b.handleIn && !samePointLocal(b.handleIn, b));
+    if (!hasOut && !hasIn) {
+      if (visit(a, b) === false) return false;
+    } else {
+      const c1 = hasOut ? a.handleOut! : a;
+      const c2 = hasIn ? b.handleIn! : b;
+      let prev: PenPoint = a;
+      for (let step = 1; step <= bezierSteps; step += 1) {
+        const next = evalCubicBezier(a, c1, c2, b, step / bezierSteps);
+        if (visit(prev, next) === false) return false;
+        prev = next;
+      }
+    }
+  }
+  return true;
+}
+
+/** Uses the arrangement's curve sampling when assigning faces to an existing shape. */
+export function createShapeBuilderPathHitTest(path: VectorPath): (point: PenPoint) => boolean {
+  if (!path.closed) return () => false;
+  function toPolygon(anchors: readonly PenAnchor[]): PenPoint[] {
+    const points: PenPoint[] = [];
+    visitAnchorLoopSegments(anchors, true, DEFAULT_CURVE_STEPS / 2, (a, b) => {
+      if (distance(a, b) >= 1e-3) points.push(a);
+    });
+    return points;
+  }
+  const outer = toPolygon(path.anchors);
+  const holes = path.holes?.map(toPolygon);
+  const bounds = getBounds(outer);
+  return (point) =>
+    point.x >= bounds.minX && point.x <= bounds.maxX &&
+    point.y >= bounds.minY && point.y <= bounds.maxY &&
+    pointInFace(point, outer, holes);
+}
+
 function extractArrangementSegments(
   guides: readonly ConstructionGuide[],
   paths: readonly VectorPath[],
   curveSteps: number,
-): { segments: RawSegment[]; bounds: { minX: number; minY: number; maxX: number; maxY: number } | null } {
+): { segments: RawSegment[]; bounds: Bounds | null; tooComplex?: true } {
   const finiteSegments: RawSegment[] = [];
-  const infiniteLines: Array<{ a: PenPoint; b: PenPoint }> = [];
+  const infiniteLines: RawSegment[] = [];
+  let tooComplex = false;
 
   let minX = Infinity;
   let minY = Infinity;
@@ -329,23 +418,30 @@ function extractArrangementSegments(
 
   const includePt = (p: PenPoint) => {
     if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) return;
-    if (p.x < minX) minX = p.x;
-    if (p.y < minY) minY = p.y;
-    if (p.x > maxX) maxX = p.x;
-    if (p.y > maxY) maxY = p.y;
+    minX = Math.min(minX, p.x);
+    minY = Math.min(minY, p.y);
+    maxX = Math.max(maxX, p.x);
+    maxY = Math.max(maxY, p.y);
   };
 
   const pushSegment = (a: PenPoint, b: PenPoint) => {
-    if (distance(a, b) < 1e-3) return;
+    const length = distance(a, b);
+    if (!Number.isFinite(length) || length < 1e-3) return true;
+    if (finiteSegments.length >= MAX_ARRANGEMENT_SEGMENTS) {
+      tooComplex = true;
+      return false;
+    }
     includePt(a);
     includePt(b);
     finiteSegments.push({ a, b });
+    return true;
   };
 
   const circleSteps = Math.max(16, Math.round(curveSteps));
   const bezierSteps = Math.max(10, Math.round(curveSteps / 2));
 
   for (const guide of guides) {
+    if (tooComplex) break;
     if (guide.kind === "circle") {
       if (!Number.isFinite(guide.r) || guide.r <= 0) continue;
       const step = (Math.PI * 2) / circleSteps;
@@ -356,59 +452,43 @@ function extractArrangementSegments(
           x: guide.cx + Math.cos(angle) * guide.r,
           y: guide.cy + Math.sin(angle) * guide.r,
         };
-        pushSegment(prev, next);
+        if (!pushSegment(prev, next)) break;
         prev = next;
       }
     } else {
-      const segs = guideToSegments(guide);
-      for (const seg of segs) {
-        if (seg.infinite) {
-          infiniteLines.push({ a: seg.a, b: seg.b });
-        } else {
-          pushSegment(seg.a, seg.b);
-        }
+      for (const seg of guideToSegments(guide)) {
+        if (seg.infinite) infiniteLines.push({ a: seg.a, b: seg.b });
+        else if (!pushSegment(seg.a, seg.b)) break;
       }
     }
   }
-
-  const addAnchorLoop = (anchors: readonly PenAnchor[], closed: boolean) => {
-    if (anchors.length < 2) return;
-    const expanded = expandCornerFillets(anchors, closed);
-    const segCount = closed ? expanded.length : expanded.length - 1;
-    for (let i = 0; i < segCount; i += 1) {
-      const a = expanded[i]!;
-      const b = expanded[(i + 1) % expanded.length]!;
-      const hasOut = Boolean(a.handleOut && !samePointLocal(a.handleOut, a));
-      const hasIn = Boolean(b.handleIn && !samePointLocal(b.handleIn, b));
-      if (!hasOut && !hasIn) {
-        pushSegment(a, b);
-      } else {
-        const c1 = hasOut ? a.handleOut! : a;
-        const c2 = hasIn ? b.handleIn! : b;
-        let prev: PenPoint = a;
-        for (let s = 1; s <= bezierSteps; s += 1) {
-          const next = evalCubicBezier(a, c1, c2, b, s / bezierSteps);
-          pushSegment(prev, next);
-          prev = next;
-        }
-      }
-    }
-  };
 
   for (const path of paths) {
-    addAnchorLoop(path.anchors, path.closed);
-    if (path.holes) {
-      for (const hole of path.holes) {
-        addAnchorLoop(hole, true);
+    if (tooComplex || !visitAnchorLoopSegments(path.anchors, path.closed, bezierSteps, pushSegment)) break;
+    for (const hole of path.holes ?? []) {
+      if (!visitAnchorLoopSegments(hole, true, bezierSteps, pushSegment)) break;
+    }
+  }
+
+  if (!tooComplex && infiniteLines.length >= 3) {
+    // Infinite construction lines can enclose a region beyond every finite edge.
+    // Their crossings must fit in the clipping box even in a mixed drawing.
+    if (infiniteLines.length ** 2 > MAX_ARRANGEMENT_WORK) {
+      return { segments: [], bounds: null, tooComplex: true };
+    }
+    for (let i = 0; i < infiniteLines.length; i += 1) {
+      const a = infiniteLines[i]!;
+      for (let j = i + 1; j < infiniteLines.length; j += 1) {
+        const b = infiniteLines[j]!;
+        const point = intersectLineLine(a.a, a.b, b.a, b.b, true, true);
+        if (point) includePt(point);
       }
     }
   }
 
-  if (!Number.isFinite(minX)) {
-    return { segments: [], bounds: null };
-  }
-
+  if (!Number.isFinite(minX)) return { segments: [], bounds: null };
   const bounds = { minX, minY, maxX, maxY };
+  if (tooComplex) return { segments: [], bounds, tooComplex: true };
   const span = Math.max(maxX - minX, maxY - minY, 100);
   const pad = span * 0.2;
   const clipBox = {
@@ -420,9 +500,11 @@ function extractArrangementSegments(
 
   for (const inf of infiniteLines) {
     const clipped = clipInfiniteLineToBox(inf.a, inf.b, clipBox);
-    if (clipped) {
-      finiteSegments.push(clipped);
+    if (!clipped) continue;
+    if (finiteSegments.length >= MAX_ARRANGEMENT_SEGMENTS) {
+      return { segments: [], bounds, tooComplex: true };
     }
+    finiteSegments.push(clipped);
   }
 
   return { segments: finiteSegments, bounds };
@@ -433,89 +515,65 @@ function extractArrangementSegments(
 export function buildShapeArrangement(
   guides: readonly ConstructionGuide[],
   paths: readonly VectorPath[],
-  curveSteps = 48,
+  curveSteps = DEFAULT_CURVE_STEPS,
 ): ShapeBuilderArrangement {
-  const { segments, bounds } = extractArrangementSegments(guides, paths, curveSteps);
-  if (segments.length < 3 || !bounds) {
-    return { faces: [], bounds };
-  }
+  const { segments, bounds, tooComplex } = extractArrangementSegments(guides, paths, curveSteps);
+  const unavailable = (): ShapeBuilderArrangement => ({ faces: [], bounds, tooComplex: true });
+  if (tooComplex) return unavailable();
+  if (segments.length < 3 || !bounds) return { faces: [], bounds };
 
-  const segCount = segments.length;
-  const splitParams: number[][] = Array.from({ length: segCount }, () => [0, 1]);
+  const budget = { remaining: MAX_ARRANGEMENT_WORK };
+  const splitParams: number[][] = segments.map(() => [0, 1]);
+  let remainingSplits = MAX_ARRANGEMENT_SPLITS;
+  const addSplit = (index: number, t: number): boolean => {
+    if (t <= 1e-6 || t >= 1 - 1e-6) return true;
+    if (--remainingSplits < 0) return false;
+    splitParams[index]!.push(t);
+    return true;
+  };
 
-  // Precompute segment AABBs for fast pairwise culling
-  const segMinX = new Float64Array(segCount);
-  const segMinY = new Float64Array(segCount);
-  const segMaxX = new Float64Array(segCount);
-  const segMaxY = new Float64Array(segCount);
-  for (let i = 0; i < segCount; i += 1) {
-    const s = segments[i]!;
-    segMinX[i] = Math.min(s.a.x, s.b.x) - 0.1;
-    segMinY[i] = Math.min(s.a.y, s.b.y) - 0.1;
-    segMaxX[i] = Math.max(s.a.x, s.b.x) + 0.1;
-    segMaxY[i] = Math.max(s.a.y, s.b.y) + 0.1;
-  }
-
-  // Pairwise segment intersections (proper + collinear overlap)
-  for (let i = 0; i < segCount; i += 1) {
-    const s1 = segments[i]!;
-    const d1x = s1.b.x - s1.a.x;
-    const d1y = s1.b.y - s1.a.y;
-    const len1Sq = d1x * d1x + d1y * d1y;
-    if (len1Sq < 1e-9) continue;
-
-    for (let j = i + 1; j < segCount; j += 1) {
-      if (
-        segMaxX[i]! < segMinX[j]! ||
-        segMaxX[j]! < segMinX[i]! ||
-        segMaxY[i]! < segMinY[j]! ||
-        segMaxY[j]! < segMinY[i]!
-      ) {
-        continue;
-      }
-
+  const completed = visitOverlappingBounds(
+    segments.map(({ a, b }) => getBounds([a, b])),
+    budget,
+    (i, j) => {
+      const s1 = segments[i]!;
       const s2 = segments[j]!;
+      const d1x = s1.b.x - s1.a.x;
+      const d1y = s1.b.y - s1.a.y;
       const d2x = s2.b.x - s2.a.x;
       const d2y = s2.b.y - s2.a.y;
-      const denom = d1x * d2y - d1y * d2x;
       const rx = s2.a.x - s1.a.x;
       const ry = s2.a.y - s1.a.y;
+      const denom = d1x * d2y - d1y * d2x;
 
       if (Math.abs(denom) > 1e-9) {
         const t = (rx * d2y - ry * d2x) / denom;
         const u = (rx * d1y - ry * d1x) / denom;
         if (t >= -1e-5 && t <= 1 + 1e-5 && u >= -1e-5 && u <= 1 + 1e-5) {
-          splitParams[i]!.push(Math.max(0, Math.min(1, t)));
-          splitParams[j]!.push(Math.max(0, Math.min(1, u)));
+          return addSplit(i, t) && addSplit(j, u);
         }
-      } else {
-        // Collinear check: distance from s2.a to line s1
-        const len1 = Math.sqrt(len1Sq);
-        const perpDist = Math.abs(rx * d1y - ry * d1x) / len1;
-        if (perpDist <= WELD_EPS) {
-          const tA = (rx * d1x + ry * d1y) / len1Sq;
-          const tB = ((s2.b.x - s1.a.x) * d1x + (s2.b.y - s1.a.y) * d1y) / len1Sq;
-          if (tA > 1e-5 && tA < 1 - 1e-5) splitParams[i]!.push(tA);
-          if (tB > 1e-5 && tB < 1 - 1e-5) splitParams[i]!.push(tB);
-
-          const len2Sq = d2x * d2x + d2y * d2y;
-          if (len2Sq > 1e-9) {
-            const uA = ((s1.a.x - s2.a.x) * d2x + (s1.a.y - s2.a.y) * d2y) / len2Sq;
-            const uB = ((s1.b.x - s2.a.x) * d2x + (s1.b.y - s2.a.y) * d2y) / len2Sq;
-            if (uA > 1e-5 && uA < 1 - 1e-5) splitParams[j]!.push(uA);
-            if (uB > 1e-5 && uB < 1 - 1e-5) splitParams[j]!.push(uB);
-          }
-        }
+        return;
       }
-    }
-  }
+
+      // Collinear overlap can introduce a split on either edge without a crossing.
+      const len1Sq = d1x * d1x + d1y * d1y;
+      const len2Sq = d2x * d2x + d2y * d2y;
+      if (Math.abs(rx * d1y - ry * d1x) > WELD_EPS * Math.sqrt(len1Sq)) return;
+      const tA = (rx * d1x + ry * d1y) / len1Sq;
+      const tB = ((s2.b.x - s1.a.x) * d1x + (s2.b.y - s1.a.y) * d1y) / len1Sq;
+      const uA = (-rx * d2x - ry * d2y) / len2Sq;
+      const uB = ((s1.b.x - s2.a.x) * d2x + (s1.b.y - s2.a.y) * d2y) / len2Sq;
+      return addSplit(i, tA) && addSplit(i, tB) && addSplit(j, uA) && addSplit(j, uB);
+    },
+  );
+  if (!completed) return unavailable();
 
   // Split segments, weld vertices, and deduplicate undirected edges
   const welder = new VertexWelder(WELD_EPS);
   const edgeKeys = new Set<string>();
   const undirectedEdges: Array<[number, number]> = [];
 
-  for (let i = 0; i < segCount; i += 1) {
+  for (let i = 0; i < segments.length; i += 1) {
     const s = segments[i]!;
     const params = splitParams[i]!;
     params.sort((a, b) => a - b);
@@ -653,25 +711,37 @@ export function buildShapeArrangement(
   // Detect disjoint nested containment (e.g. concentric circles / rings) so atomic regions
   // punch out immediate interior faces as holes rather than overlapping them.
   rawFaces.sort((a, b) => a.area - b.area);
-  const rawCentroids = rawFaces.map((f) => computeInteriorCentroid(f.polygon));
+  const rawBounds = rawFaces.map(({ polygon }) => getBounds(polygon));
+  const rawCentroids: PenPoint[] = [];
+  const parentByFace = new Map<number, number>();
   const holeLists: PenPoint[][][] = rawFaces.map(() => []);
   const netAreas = rawFaces.map((f) => f.area);
+  for (const { polygon } of rawFaces) {
+    const point = computeInteriorCentroid(polygon, undefined, budget);
+    if (!point) return unavailable();
+    rawCentroids.push(point);
+  }
 
-  for (let i = 0; i < rawFaces.length; i += 1) {
-    const inner = rawFaces[i]!;
-    const innerProbe = rawCentroids[i]!;
-    // Find smallest enclosing face j > i (sorted by area ascending)
-    for (let j = i + 1; j < rawFaces.length; j += 1) {
-      const outer = rawFaces[j]!;
-      if (outer.area <= inner.area + 1) continue;
-      if (pointInPolygon(innerProbe, outer.polygon)) {
-        // Store hole in CCW orientation (reversed from CW inner polygon) so edge cancellation
-        // works seamlessly when uniting ring + center!
-        holeLists[j]!.push([...inner.polygon].reverse());
-        netAreas[j] = Math.max(0, netAreas[j]! - inner.area);
-        break;
-      }
-    }
+  const nested = visitOverlappingBounds(rawBounds, budget, (i, j) => {
+    const inner = Math.min(i, j);
+    const outer = Math.max(i, j);
+    const currentParent = parentByFace.get(inner) ?? Infinity;
+    if (outer >= currentParent || rawFaces[outer]!.area <= rawFaces[inner]!.area + EPS) return;
+
+    const a = rawBounds[inner]!;
+    const b = rawBounds[outer]!;
+    if (a.minX < b.minX || a.maxX > b.maxX || a.minY < b.minY || a.maxY > b.maxY) return;
+    const polygon = rawFaces[outer]!.polygon;
+    budget.remaining -= polygon.length;
+    if (budget.remaining < 0) return false;
+    if (pointInPolygon(rawCentroids[inner]!, polygon)) parentByFace.set(inner, outer);
+  });
+  if (!nested) return unavailable();
+
+  for (const [inner, parent] of parentByFace) {
+    const face = rawFaces[inner]!;
+    holeLists[parent]!.push([...face.polygon].reverse());
+    netAreas[parent] = Math.max(0, netAreas[parent]! - face.area);
   }
 
   const faces: ShapeBuilderFace[] = [];
@@ -680,7 +750,8 @@ export function buildShapeArrangement(
     if (netArea <= MIN_FACE_AREA) continue;
     const polygon = rawFaces[i]!.polygon;
     const holes = holeLists[i]!.length > 0 ? holeLists[i]! : undefined;
-    const centroid = computeInteriorCentroid(polygon, holes);
+    const centroid = holes ? computeInteriorCentroid(polygon, holes, budget) : rawCentroids[i]!;
+    if (!centroid) return unavailable();
     faces.push({
       id: `face-${faces.length}`,
       polygon,
@@ -961,6 +1032,7 @@ export function mergeShapeBuilderFaces(
   const holesByOuter: PenPoint[][][] = outerLoops.map(() => []);
   for (const hole of holeLoops) {
     const probe = computeInteriorCentroid(hole.pts);
+    if (!probe) return [];
     for (let i = 0; i < outerLoops.length; i += 1) {
       if (outerLoops[i]!.area > Math.abs(hole.area) && pointInPolygon(probe, outerLoops[i]!.pts)) {
         holesByOuter[i]!.push(hole.pts);

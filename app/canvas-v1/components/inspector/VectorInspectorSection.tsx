@@ -17,6 +17,8 @@ import type {
 import {
   DEFAULT_VECTOR_STYLE,
   extractVectorDocumentFromFrame,
+  readStoredVectorDocument,
+  readVectorSvg,
   sanitizeVectorColor,
   updateVectorFrameItem,
   vectorDocumentToSvgElements,
@@ -107,16 +109,13 @@ function isFilletableCorner(
   );
 }
 
-function readEffectiveVectorStyle(svgNode: DesignNode): VectorStyle {
-  const firstPathStyle = svgNode.content?.vectorData?.paths?.[0]?.style;
-  if (firstPathStyle) {
-    return {
-      ...DEFAULT_VECTOR_STYLE,
-      ...firstPathStyle,
-    };
-  }
+function readEffectiveVectorStyle(
+  firstPathStyle: VectorStyle | undefined,
+  elements: SvgPrimitiveElement[],
+): VectorStyle {
+  if (firstPathStyle) return { ...DEFAULT_VECTOR_STYLE, ...firstPathStyle };
 
-  const firstAttrs = svgNode.content?.svgElements?.[0]?.attrs;
+  const firstAttrs = elements[0]?.attrs;
   if (firstAttrs) {
     const rawFill =
       typeof firstAttrs.fill === "string" ? firstAttrs.fill : undefined;
@@ -143,26 +142,21 @@ function readEffectiveVectorStyle(svgNode: DesignNode): VectorStyle {
         ? Number(firstAttrs["stroke-opacity"])
         : undefined;
 
-    const hasFill = rawFill !== undefined;
-    const hasStroke = rawStroke !== undefined;
-
     return {
       ...DEFAULT_VECTOR_STYLE,
       fill: rawFill ?? "none",
-      stroke:
-        rawStroke ??
-        (hasFill && !hasStroke ? "none" : DEFAULT_VECTOR_STYLE.stroke),
+      stroke: rawStroke ?? "currentColor",
       strokeWidth: Number.isFinite(rawStrokeWidth)
         ? Math.max(0, Math.min(32, rawStrokeWidth))
-        : DEFAULT_VECTOR_STYLE.strokeWidth,
+        : 1,
       strokeLinecap:
         rawCap === "butt" || rawCap === "round" || rawCap === "square"
           ? rawCap
-          : DEFAULT_VECTOR_STYLE.strokeLinecap,
+          : "butt",
       strokeLinejoin:
         rawJoin === "miter" || rawJoin === "round" || rawJoin === "bevel"
           ? rawJoin
-          : DEFAULT_VECTOR_STYLE.strokeLinejoin,
+          : "miter",
       ...(rawFillOpacity !== undefined && Number.isFinite(rawFillOpacity)
         ? { fillOpacity: Math.max(0, Math.min(1, rawFillOpacity)) }
         : {}),
@@ -244,6 +238,7 @@ function ViewBoxCommitInput({
 }) {
   const [draft, setDraft] = React.useState(value);
   const [syncedValue, setSyncedValue] = React.useState(value);
+  const skipBlurCommit = React.useRef(false);
 
   if (syncedValue !== value) {
     setSyncedValue(value);
@@ -263,13 +258,20 @@ function ViewBoxCommitInput({
       aria-label="ViewBox"
       value={draft}
       onChange={(e) => setDraft(e.target.value)}
-      onBlur={(e) => commit(e.target.value)}
+      onBlur={(e) => {
+        if (skipBlurCommit.current) {
+          skipBlurCommit.current = false;
+          return;
+        }
+        commit(e.currentTarget.value);
+      }}
       onKeyDown={(e) => {
-        if (e.key === "Enter") {
-          commit(e.currentTarget.value);
-          e.currentTarget.blur();
-        } else if (e.key === "Escape") {
-          setDraft(value);
+        if (e.key === "Enter" || e.key === "Escape") {
+          e.preventDefault();
+          if (e.key === "Escape") {
+            skipBlurCommit.current = true;
+            setDraft(value);
+          }
           e.currentTarget.blur();
         }
       }}
@@ -286,10 +288,16 @@ export function VectorInspectorSection({
   onFlushHistory,
   onEditVector,
 }: VectorInspectorSectionProps) {
-  const vectorData = svgNode.content?.vectorData;
-  const effectiveStyle = React.useMemo(
-    () => readEffectiveVectorStyle(svgNode),
-    [svgNode],
+  const [saveError, setSaveError] = React.useState(false);
+  const { elements, viewBox } = React.useMemo(() => readVectorSvg(svgNode.content), [svgNode.content]);
+  const vectorData = React.useMemo(() => readStoredVectorDocument(svgNode.content), [svgNode.content]);
+  const canvasDocument = React.useMemo(
+    () => vectorData && vectorFrame ? extractVectorDocumentFromFrame(vectorFrame) : undefined,
+    [vectorData, vectorFrame],
+  );
+  const effectiveStyle = readEffectiveVectorStyle(
+    (canvasDocument ?? vectorData)?.paths[0]?.style,
+    elements,
   );
 
   const hasFill = !isEmptyPaint(effectiveStyle.fill);
@@ -304,35 +312,43 @@ export function VectorInspectorSection({
   );
 
   const cornerState = React.useMemo(
-    () => inspectSharpCorners(vectorData),
-    [vectorData],
+    () => inspectSharpCorners(canvasDocument ?? vectorData),
+    [canvasDocument, vectorData],
   );
   const guideCount = vectorData?.guides?.length ?? 0;
-  const shapeCount = svgNode.content?.svgElements?.length ?? 0;
-  const viewBox = svgNode.content?.svgViewBox ?? "0 0 24 24";
-
-  const fillRevertRef = React.useRef<{
-    fill: string;
-    fillOpacity?: number;
-  } | null>(null);
-  const strokeRevertRef = React.useRef<{
-    stroke: string;
-    strokeOpacity?: number;
-  } | null>(null);
+  const shapeCount = elements.length;
+  const paintRevertRef = React.useRef<Pick<DesignNodeContent, "vectorData" | "svgElements"> | null>(null);
+  const beginPaintDraft = () => {
+    paintRevertRef.current = {
+      vectorData: svgNode.content?.vectorData,
+      svgElements: svgNode.content?.svgElements,
+    };
+  };
+  const commitPaintDraft = () => {
+    paintRevertRef.current = null;
+    onFlushHistory?.();
+  };
+  const revertPaintDraft = () => {
+    if (paintRevertRef.current) {
+      onUpdateSvgContent(paintRevertRef.current, "Restored vector paint", true);
+    }
+    commitPaintDraft();
+  };
 
   const applyStylePatch = React.useCallback(
     (stylePatch: Partial<VectorStyle>, label: string, burst = false) => {
+      setSaveError(false);
       if (vectorData && vectorData.paths.length > 0) {
         // When stroke width changes on a top-level vector frame, recompute tight bounds so thick strokes never clip.
         if (
-          stylePatch.strokeWidth !== undefined &&
+          (stylePatch.strokeWidth !== undefined || stylePatch.strokeLinecap !== undefined || stylePatch.strokeLinejoin !== undefined) &&
+          canvasDocument &&
           vectorFrame &&
           onUpdateVectorFrame
         ) {
-          const canvasDoc = extractVectorDocumentFromFrame(vectorFrame);
           const updatedCanvasDoc: VectorDocumentData = {
-            ...canvasDoc,
-            paths: canvasDoc.paths.map((p) => ({
+            ...canvasDocument,
+            paths: canvasDocument.paths.map((p) => ({
               ...p,
               style: {
                 ...p.style,
@@ -344,7 +360,8 @@ export function VectorInspectorSection({
             vectorFrame,
             updatedCanvasDoc,
           );
-          onUpdateVectorFrame(framePatch, label, burst);
+          if (framePatch) onUpdateVectorFrame(framePatch, label, burst);
+          else setSaveError(true);
           return;
         }
 
@@ -362,13 +379,13 @@ export function VectorInspectorSection({
           x: 0,
           y: 0,
         });
-        onUpdateSvgContent({ vectorData: nextDoc, svgElements }, label, burst);
+        if (svgElements.length) onUpdateSvgContent({ vectorData: nextDoc, svgElements }, label, burst);
+        else setSaveError(true);
         return;
       }
 
       // Legacy or AI-generated SVG node without vectorData: mutate presentation attributes directly.
-      const existingElements = svgNode.content?.svgElements ?? [];
-      const nextRawElements: SvgPrimitiveElement[] = existingElements.map(
+      const nextRawElements: SvgPrimitiveElement[] = elements.map(
         (el) => {
           const nextAttrs: Record<string, string | number> = { ...el.attrs };
           if (stylePatch.fill !== undefined) {
@@ -412,7 +429,8 @@ export function VectorInspectorSection({
     [
       onUpdateSvgContent,
       onUpdateVectorFrame,
-      svgNode.content?.svgElements,
+      canvasDocument,
+      elements,
       vectorData,
       vectorFrame,
     ],
@@ -420,7 +438,9 @@ export function VectorInspectorSection({
 
   const applyUniformCornerRadius = React.useCallback(
     (radius: number, burst = false) => {
-      if (!vectorData || vectorData.paths.length === 0) return;
+      const doc = canvasDocument ?? vectorData;
+      if (!doc || doc.paths.length === 0) return;
+      setSaveError(false);
       const clamped = Math.max(0, Math.min(120, Math.round(radius * 10) / 10));
       if (!cornerState.mixed && Math.abs(clamped - cornerState.value) < 0.05) {
         return;
@@ -441,8 +461,8 @@ export function VectorInspectorSection({
         });
 
       const nextDoc: VectorDocumentData = {
-        ...vectorData,
-        paths: vectorData.paths.map((path) => ({
+        ...doc,
+        paths: doc.paths.map((path) => ({
           ...path,
           anchors: updateLoop(path.anchors, path.closed),
           ...(path.holes
@@ -453,14 +473,17 @@ export function VectorInspectorSection({
         })),
       };
 
-      const svgElements = vectorDocumentToSvgElements(nextDoc, { x: 0, y: 0 });
-      onUpdateSvgContent(
-        { vectorData: nextDoc, svgElements },
-        "Changed corner radius",
-        burst,
-      );
+      if (canvasDocument && vectorFrame && onUpdateVectorFrame) {
+        const changes = updateVectorFrameItem(vectorFrame, nextDoc);
+        if (changes) onUpdateVectorFrame(changes, "Changed corner radius", burst);
+        else setSaveError(true);
+        return;
+      }
+      const svgElements = vectorDocumentToSvgElements(nextDoc);
+      if (svgElements.length) onUpdateSvgContent({ vectorData: nextDoc, svgElements }, "Changed corner radius", burst);
+      else setSaveError(true);
     },
-    [cornerState.mixed, cornerState.value, onUpdateSvgContent, vectorData],
+    [canvasDocument, cornerState.mixed, cornerState.value, onUpdateSvgContent, onUpdateVectorFrame, vectorData, vectorFrame],
   );
 
   const clearConstructionGuides = React.useCallback(() => {
@@ -550,6 +573,7 @@ export function VectorInspectorSection({
     <InspectorSectionCluster isFirst ariaLabel="Vector">
       <InspectorDrawerSection title="Vector">
         <div className="flex flex-col gap-2 px-4 pb-3">
+          {saveError && <p role="status" className="text-[11px] text-[var(--text-secondary)]">This change exceeds the vector size limit.</p>}
           {onEditVector && (
             <button
               type="button"
@@ -569,25 +593,9 @@ export function VectorInspectorSection({
                 color={fillLayerColor}
                 documentColors={documentColors}
                 onChange={handleFillColorChange}
-                onHexStart={() => {
-                  fillRevertRef.current = {
-                    fill: effectiveStyle.fill,
-                    fillOpacity: effectiveStyle.fillOpacity,
-                  };
-                }}
-                onHexRevert={() => {
-                  if (!fillRevertRef.current) return;
-                  applyStylePatch(
-                    fillRevertRef.current,
-                    "Changed vector fill",
-                    true,
-                  );
-                  onFlushHistory?.();
-                }}
-                onCommit={() => {
-                  fillRevertRef.current = null;
-                  onFlushHistory?.();
-                }}
+                onHexStart={beginPaintDraft}
+                onHexRevert={revertPaintDraft}
+                onCommit={commitPaintDraft}
                 onRemove={handleRemoveFill}
               />
             ) : (
@@ -613,25 +621,9 @@ export function VectorInspectorSection({
                 color={strokeLayerColor}
                 documentColors={documentColors}
                 onChange={handleStrokeColorChange}
-                onHexStart={() => {
-                  strokeRevertRef.current = {
-                    stroke: effectiveStyle.stroke,
-                    strokeOpacity: effectiveStyle.strokeOpacity,
-                  };
-                }}
-                onHexRevert={() => {
-                  if (!strokeRevertRef.current) return;
-                  applyStylePatch(
-                    strokeRevertRef.current,
-                    "Changed vector stroke",
-                    true,
-                  );
-                  onFlushHistory?.();
-                }}
-                onCommit={() => {
-                  strokeRevertRef.current = null;
-                  onFlushHistory?.();
-                }}
+                onHexStart={beginPaintDraft}
+                onHexRevert={revertPaintDraft}
+                onCommit={commitPaintDraft}
                 onRemove={handleRemoveStroke}
               />
             ) : (

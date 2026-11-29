@@ -8,6 +8,7 @@ import {
   buildBezierPathD,
   buildVectorPathD,
   extractVectorDocumentFromFrame,
+  isEditableVectorFrame,
   updateVectorFrameItem,
   vectorDocumentToFrameItem,
 } from "@/lib/canvas/pen-path";
@@ -26,8 +27,6 @@ import {
   bendBezierSegment,
   computeGuideIntersections,
   distance,
-  evalCubicBezier,
-  expandCornerFillets,
   findNearestSegment,
   fitAutoCurveHandles,
   guideToSegments,
@@ -41,9 +40,9 @@ import {
 } from "@/lib/canvas/vector-geometry";
 import {
   buildShapeArrangement,
+  createShapeBuilderPathHitTest,
   hitTestArrangementFace,
   mergeShapeBuilderFaces,
-  pointInPolygon,
   type ShapeBuilderArrangement,
 } from "@/lib/canvas/vector-shape-builder";
 import {
@@ -52,13 +51,16 @@ import {
   type PenSubMode,
   type SelectedAnchorInfo,
 } from "./PenModeBar";
+import { resolveKeyboardTarget, shouldCanvasHandleKey } from "../hooks/canvas-keyboard-scope";
+import { isModalDialogOpen } from "../hooks/useCanvasKeyboard";
 
 type CanvasPenOverlayProps = {
   viewport: { pan: { x: number; y: number }; zoom: number };
   screenToCanvas: (screenX: number, screenY: number) => PenPoint;
   existingItems: CanvasItem[];
   editingFrame?: FrameItem | null;
-  commitRef?: React.MutableRefObject<(() => void) | null>;
+  commitRef?: React.MutableRefObject<(() => boolean) | null>;
+  spaceHeldRef: React.RefObject<boolean>;
   dispatch: React.Dispatch<CanvasAction>;
   onDone: () => void;
 };
@@ -73,6 +75,14 @@ type VectorSessionSnapshot = {
   guides: ConstructionGuide[];
   symmetry: VectorSymmetry | undefined;
   activeAnchors: PenAnchor[];
+};
+
+type PointerSession = {
+  pointerId: number;
+  snapshot: VectorSessionSnapshot;
+  undo: VectorSessionSnapshot[];
+  redo: VectorSessionSnapshot[];
+  hasEdits: boolean;
 };
 
 type ConstructDraftState = {
@@ -196,12 +206,6 @@ function cloneSnapshot(s: VectorSessionSnapshot): VectorSessionSnapshot {
       : undefined,
     activeAnchors: s.activeAnchors.map(cloneAnchor),
   };
-}
-
-function isEditableTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  const tag = target.tagName;
-  return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable;
 }
 
 function buildConstructGuide(
@@ -415,43 +419,6 @@ function snapArcBulgeShift(
   };
 }
 
-function sampleLoopToPolygon(anchors: readonly PenAnchor[], closed: boolean): PenPoint[] {
-  if (anchors.length < 2) return [];
-  const expanded = expandCornerFillets(anchors, closed);
-  const pts: PenPoint[] = [];
-  const segCount = closed ? expanded.length : expanded.length - 1;
-  for (let i = 0; i < segCount; i += 1) {
-    const a = expanded[i]!;
-    const b = expanded[(i + 1) % expanded.length]!;
-    const hasOut = hasHandle(a, "handleOut");
-    const hasIn = hasHandle(b, "handleIn");
-    if (!hasOut && !hasIn) {
-      pts.push({ x: a.x, y: a.y });
-    } else {
-      const c1 = hasOut ? a.handleOut! : a;
-      const c2 = hasIn ? b.handleIn! : b;
-      const steps = 16;
-      for (let s = 0; s < steps; s += 1) {
-        pts.push(evalCubicBezier(a, c1, c2, b, s / steps));
-      }
-    }
-  }
-  return pts;
-}
-
-function pointInsideVectorPath(pt: PenPoint, path: VectorPath): boolean {
-  if (!path.closed || path.anchors.length < 3) return false;
-  const outer = sampleLoopToPolygon(path.anchors, true);
-  if (!pointInPolygon(pt, outer)) return false;
-  if (path.holes) {
-    for (const hole of path.holes) {
-      const hPoly = sampleLoopToPolygon(hole, true);
-      if (pointInPolygon(pt, hPoly)) return false;
-    }
-  }
-  return true;
-}
-
 function getExtendedLineEndpoints(
   origin: PenPoint,
   angleDeg: number,
@@ -484,12 +451,13 @@ export function CanvasPenOverlay({
   existingItems,
   editingFrame = null,
   commitRef,
+  spaceHeldRef,
   dispatch,
   onDone,
 }: CanvasPenOverlayProps) {
-  const initialDoc = React.useMemo<VectorDocumentData | null>(
+  const [initialFrame] = React.useState(() => editingFrame);
+  const [initialDoc] = React.useState<VectorDocumentData | null>(
     () => (editingFrame ? extractVectorDocumentFromFrame(editingFrame) : null),
-    [editingFrame],
   );
 
   const [mode, setMode] = React.useState<PenSubMode>(() =>
@@ -537,15 +505,16 @@ export function CanvasPenOverlay({
   const [altHeld, setAltHeld] = React.useState<boolean>(false);
   const [activeFilletReadout, setActiveFilletReadout] = React.useState<number | null>(null);
   const [activeDragKind, setActiveDragKind] = React.useState<ActiveDrag["kind"] | null>(null);
+  const [commitError, setCommitError] = React.useState<string | null>(null);
 
   const overlayRef = React.useRef<HTMLDivElement>(null);
   const dragRef = React.useRef<ActiveDrag | null>(null);
-  const spaceHeldRef = React.useRef<boolean>(false);
+  const pointerSessionRef = React.useRef<PointerSession | null>(null);
   const undoStackRef = React.useRef<VectorSessionSnapshot[]>([]);
   const redoStackRef = React.useRef<VectorSessionSnapshot[]>([]);
   const hasEditsRef = React.useRef<boolean>(false);
   const lastFilletUndoTsRef = React.useRef<number>(0);
-  const suppressNextDblClickRef = React.useRef<boolean>(false);
+  const suppressNextDblClickRef = React.useRef(false);
 
   const setActiveDrag = React.useCallback((next: ActiveDrag | null) => {
     dragRef.current = next;
@@ -610,6 +579,31 @@ export function CanvasPenOverlay({
   const snapRadius = 10 * invZoom;
   const closeRadius = 11 * invZoom;
 
+  const cancelPointerDrag = React.useCallback(() => {
+    const session = pointerSessionRef.current;
+    if (!session) return;
+    pointerSessionRef.current = null;
+    const { pointerId, snapshot } = session;
+    if (overlayRef.current?.hasPointerCapture(pointerId)) {
+      overlayRef.current.releasePointerCapture(pointerId);
+    }
+    setPaths(snapshot.paths);
+    setGuides(snapshot.guides);
+    setSymmetry(snapshot.symmetry);
+    setActiveAnchors(snapshot.activeAnchors);
+    undoStackRef.current = session.undo;
+    redoStackRef.current = session.redo;
+    hasEditsRef.current = session.hasEdits;
+    suppressNextDblClickRef.current = false;
+    setActiveDrag(null);
+    setActiveFilletReadout(null);
+    setConstructDraft(null);
+    setSweepFaceIds([]);
+    setSweepSubtract(false);
+    setHoveredFaceId(null);
+    setSnapResult(null);
+  }, [setActiveDrag]);
+
   const baseStyle = React.useMemo<VectorStyle>(() => {
     if (paths.length > 0) {
       return { ...paths[paths.length - 1]!.style };
@@ -644,6 +638,7 @@ export function CanvasPenOverlay({
       }
       redoStackRef.current = [];
       hasEditsRef.current = true;
+      setCommitError(null);
     },
     [],
   );
@@ -651,6 +646,7 @@ export function CanvasPenOverlay({
   const handleUndo = React.useCallback(() => {
     const prev = undoStackRef.current.pop();
     if (!prev) return;
+    setCommitError(null);
     const cur = stateRef.current;
     redoStackRef.current.push(
       cloneSnapshot({
@@ -673,6 +669,7 @@ export function CanvasPenOverlay({
   const handleRedo = React.useCallback(() => {
     const next = redoStackRef.current.pop();
     if (!next) return;
+    setCommitError(null);
     const cur = stateRef.current;
     undoStackRef.current.push(
       cloneSnapshot({
@@ -732,8 +729,8 @@ export function CanvasPenOverlay({
   );
 
   // Commit entire vector document to canvas state
-  const commitDocument = React.useCallback(
-    (options?: { cancelIfUnchanged?: boolean }) => {
+  const commitDocument = React.useCallback((): boolean => {
+      if (dragRef.current) return false;
       const cur = stateRef.current;
       let finalPaths = cur.paths;
       if (cur.activeAnchors.length >= 2) {
@@ -761,57 +758,94 @@ export function CanvasPenOverlay({
       };
 
       if (editingFrame) {
-        if (options?.cancelIfUnchanged && !hasEditsRef.current) {
+        if (!hasEditsRef.current || JSON.stringify(doc) === JSON.stringify(initialDoc)) {
           onDone();
-          return;
+          return true;
         }
+        if (editingFrame.locked || !isEditableVectorFrame(editingFrame)) {
+          setCommitError("This vector can no longer be edited. Discard the draft to exit.");
+          return false;
+        }
+        if (editingFrame !== initialFrame && (
+          JSON.stringify(extractVectorDocumentFromFrame(editingFrame)) !== JSON.stringify(initialDoc) ||
+          JSON.stringify(editingFrame.children[0]?.content?.svgElements) !==
+            JSON.stringify(initialFrame?.children[0]?.content?.svgElements)
+        )) {
+          setCommitError("This vector changed during editing. Discard the draft and reopen it to edit the latest version.");
+          return false;
+        }
+
         if (validPaths.length === 0) {
+          dispatch({ type: "PUSH_HISTORY", description: "Deleted vector" });
+          dispatch({ type: "REMOVE_ITEM", itemId: editingFrame.id });
           onDone();
-          return;
+          return true;
         }
         const changes = updateVectorFrameItem(editingFrame, doc);
+        if (!changes) {
+          setCommitError("This vector exceeds the save limits. Remove some paths, points, or guides and try again.");
+          return false;
+        }
         dispatch({ type: "PUSH_HISTORY", description: "Edited vector" });
         dispatch({ type: "UPDATE_ITEM", itemId: editingFrame.id, changes });
         dispatch({ type: "SELECT_ITEM", itemId: editingFrame.id });
         onDone();
-        return;
+        return true;
       }
 
       if (validPaths.length === 0) {
+        if (doc.guides.length > 0) {
+          setCommitError("Draw a path or build a region to save these guides.");
+          return false;
+        }
         onDone();
-        return;
+        return true;
       }
 
       const item = vectorDocumentToFrameItem(doc, existingItems);
+      if (!item) {
+        setCommitError("This vector exceeds the save limits. Remove some paths, points, or guides and try again.");
+        return false;
+      }
       dispatch({ type: "PUSH_HISTORY", description: "Drew vector" });
       dispatch({ type: "ADD_ITEM", item });
       dispatch({ type: "SELECT_ITEM", itemId: item.id });
       onDone();
-    },
-    [dispatch, editingFrame, existingItems, makePathStyle, onDone],
-  );
+      return true;
+    }, [dispatch, editingFrame, existingItems, initialDoc, initialFrame, makePathStyle, onDone]);
 
   React.useLayoutEffect(() => {
     if (!commitRef) return;
-    commitRef.current = () => commitDocument({ cancelIfUnchanged: true });
+    commitRef.current = commitDocument;
     return () => {
       commitRef.current = null;
     };
   }, [commitDocument, commitRef]);
 
-  // Switch sub-modes cleanly (preserving active draft when switching between pen/curve/arc, flushing when switching to build/edit)
+  const finishOpenDraft = React.useCallback(() => {
+    const cur = stateRef.current;
+    if (!editingFrame && cur.paths.length === 0 && cur.guides.length === 0) {
+      commitDocument();
+    } else {
+      pushUndoSnapshot();
+      flushActiveDraft(false);
+    }
+  }, [commitDocument, editingFrame, flushActiveDraft, pushUndoSnapshot]);
+
+  // Pen and Curve can share a draft. Finish it before starting an independent Arc or other mode.
   const handleModeChange = React.useCallback(
     (nextMode: PenSubMode) => {
       const cur = stateRef.current;
-      if (nextMode === cur.mode) return;
-      if (
-        (nextMode === "build" || nextMode === "edit" || nextMode === "construct") &&
-        cur.activeAnchors.length >= 2
-      ) {
-        pushUndoSnapshot();
-        flushActiveDraft(false);
-      } else if (nextMode !== "pen" && nextMode !== "curve" && nextMode !== "arc") {
-        setActiveAnchors([]);
+      if (nextMode === cur.mode || dragRef.current) return;
+      const keepsDraft = (cur.mode === "pen" || cur.mode === "curve") &&
+        (nextMode === "pen" || nextMode === "curve");
+      if (!keepsDraft) {
+        if (cur.activeAnchors.length >= 2) {
+          pushUndoSnapshot();
+          flushActiveDraft(false);
+        } else {
+          setActiveAnchors([]);
+        }
       }
       setArcStart(null);
       setArcEnd(null);
@@ -1013,16 +1047,30 @@ export function CanvasPenOverlay({
   // Global keyboard shortcuts (capture phase while overlay is mounted)
   React.useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.isComposing || isModalDialogOpen(document) || !shouldCanvasHandleKey(e)) {
+        return;
+      }
       if (e.key === "Shift") setShiftHeld(true);
       if (e.key === "Alt") setAltHeld(true);
-      if (e.code === "Space") {
-        spaceHeldRef.current = true;
-      }
-
-      if (isEditableTarget(e.target)) return;
 
       const isMod = e.metaKey || e.ctrlKey;
       const key = e.key;
+      if (!isMod && (key === "Enter" || e.code === "Space") &&
+        resolveKeyboardTarget(e.target)?.closest("[data-pen-mode-bar] button")) {
+        e.stopPropagation();
+        return;
+      }
+      // Keep native focus traversal while preventing the canvas selection shortcut.
+      if (key === "Tab") {
+        e.stopPropagation();
+        return;
+      }
+      if (dragRef.current && (isMod || key === "Enter" || key === "Escape" || key === "Backspace" || key === "Delete")) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (key === "Escape") cancelPointerDrag();
+        return;
+      }
 
       // Internal session Undo / Redo
       if (isMod && key.toLowerCase() === "z") {
@@ -1107,13 +1155,7 @@ export function CanvasPenOverlay({
         e.stopPropagation();
         const cur = stateRef.current;
         if (cur.activeAnchors.length >= 2) {
-          // Fast 1-path ergonomics: when no other paths or guides exist yet, Enter finishes & commits immediately
-          if (!editingFrame && cur.paths.length === 0 && cur.guides.length === 0) {
-            commitDocument();
-          } else {
-            pushUndoSnapshot();
-            flushActiveDraft(false);
-          }
+          finishOpenDraft();
           return;
         }
         commitDocument();
@@ -1149,6 +1191,10 @@ export function CanvasPenOverlay({
       if (key === "Escape") {
         e.preventDefault();
         e.stopPropagation();
+        if (commitError) {
+          onDone();
+          return;
+        }
         const cur = stateRef.current;
         if (cur.arcStart || cur.arcEnd) {
           setArcStart(null);
@@ -1169,7 +1215,7 @@ export function CanvasPenOverlay({
           setSelectedGuideId(null);
           return;
         }
-        commitDocument({ cancelIfUnchanged: true });
+        commitDocument();
         return;
       }
 
@@ -1202,15 +1248,15 @@ export function CanvasPenOverlay({
         return;
       }
 
-      // Block canvas-mutating & tool-switching shortcuts from leaking behind the vector overlay
+      // Tool shortcuts use the same commit-before-switch handler as the dock.
+      // Block other canvas mutations while a vector draft owns the canvas.
       const lower = key.toLowerCase();
       if (
         (!isMod &&
           !e.altKey &&
           !e.shiftKey &&
-          ["v", "h", "f", "t", "p", "r", "c", "k", "x"].includes(lower)) ||
+          ["k", "x"].includes(lower)) ||
         (!isMod && !e.altKey && e.shiftKey && ["c", "d"].includes(lower)) ||
-        key === "Tab" ||
         key === "ArrowUp" ||
         key === "ArrowDown" ||
         key === "ArrowLeft" ||
@@ -1226,13 +1272,13 @@ export function CanvasPenOverlay({
     const onKeyUp = (e: KeyboardEvent) => {
       if (e.key === "Shift") setShiftHeld(false);
       if (e.key === "Alt") setAltHeld(false);
-      if (e.code === "Space") spaceHeldRef.current = false;
     };
 
     const onBlur = () => {
       setShiftHeld(false);
       setAltHeld(false);
       spaceHeldRef.current = false;
+      cancelPointerDrag();
     };
 
     window.addEventListener("keydown", onKeyDown, true);
@@ -1244,14 +1290,18 @@ export function CanvasPenOverlay({
       window.removeEventListener("blur", onBlur);
     };
   }, [
+    cancelPointerDrag,
     commitDocument,
-    editingFrame,
+    commitError,
+    finishOpenDraft,
     flushActiveDraft,
     handleDeleteSelection,
     handleModeChange,
     handleRedo,
     handleUndo,
+    onDone,
     pushUndoSnapshot,
+    spaceHeldRef,
   ]);
 
   // Compute smart snap for a given canvas point
@@ -1274,6 +1324,7 @@ export function CanvasPenOverlay({
       return snapPointWithGuides(rawPt, {
         guides: cur.guides,
         paths: overrides?.pathsOverride ?? cur.paths,
+        guideIntersections: overrides?.pathsOverride ? undefined : guideIntersections,
         activeAnchors: effActive,
         fromAnchor: overrides && "fromAnchor" in overrides ? overrides.fromAnchor : defaultFrom,
         prevAnchor: overrides && "prevAnchor" in overrides ? overrides.prevAnchor : defaultPrev,
@@ -1286,7 +1337,7 @@ export function CanvasPenOverlay({
           overrides?.allowClose !== undefined ? overrides.allowClose : effActive.length >= 3,
       });
     },
-    [closeRadius, snapRadius],
+    [closeRadius, guideIntersections, snapRadius],
   );
 
   // Effective arc start (auto-chains from activeAnchors last point if present)
@@ -1313,10 +1364,24 @@ export function CanvasPenOverlay({
     });
   };
 
+  const capturePointer = (e: React.PointerEvent<HTMLDivElement>) => {
+    const { paths, guides, symmetry, activeAnchors } = stateRef.current;
+    pointerSessionRef.current = {
+      pointerId: e.pointerId,
+      snapshot: { paths, guides, symmetry, activeAnchors },
+      undo: [...undoStackRef.current],
+      redo: [...redoStackRef.current],
+      hasEdits: hasEditsRef.current,
+    };
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0 || spaceHeldRef.current) return;
+    if (e.button !== 0 || !e.isPrimary || spaceHeldRef.current || pointerSessionRef.current) return;
+    if (e.detail < 2) suppressNextDblClickRef.current = false;
     e.preventDefault();
     e.stopPropagation();
+    e.currentTarget.focus({ preventScroll: true });
     updateCursorScreen(e);
 
     const rawPt = screenToCanvas(e.clientX, e.clientY);
@@ -1328,7 +1393,7 @@ export function CanvasPenOverlay({
       if (!arrangement) return;
       const hit = hitTestArrangementFace(arrangement, rawPt);
       if (!hit) return;
-      e.currentTarget.setPointerCapture(e.pointerId);
+      capturePointer(e);
       setActiveDrag({ kind: "build-sweep", subtract: e.altKey, faceIds: [hit.id] });
       setSweepSubtract(e.altKey);
       setSweepFaceIds([hit.id]);
@@ -1343,7 +1408,7 @@ export function CanvasPenOverlay({
         allowClose: false,
       });
       setSnapResult(snapped);
-      e.currentTarget.setPointerCapture(e.pointerId);
+      capturePointer(e);
       setActiveDrag({
         kind: "construct",
         primitive: cur.constructKind,
@@ -1458,7 +1523,7 @@ export function CanvasPenOverlay({
         if (selPath) {
           const widget = computeFilletWidget(selPath, cur.selectedAnchor.anchorIndex, invZoom);
           if (widget && distance(rawPt, widget.handlePos) <= 9 * invZoom) {
-            e.currentTarget.setPointerCapture(e.pointerId);
+            capturePointer(e);
             setActiveDrag({
               kind: "edit-fillet",
               pathId: selPath.id,
@@ -1490,7 +1555,7 @@ export function CanvasPenOverlay({
                   (cur.selectedAnchor.anchorIndex === path.anchors.length - 1 && i === 0))));
           if (!showHandlesForAnchor) continue;
           if (a.handleOut && distance(rawPt, a.handleOut) <= handleHitRadius) {
-            e.currentTarget.setPointerCapture(e.pointerId);
+            capturePointer(e);
             setSelectedAnchor({ pathId: path.id, anchorIndex: i });
             setSelectedGuideId(null);
             setActiveDrag({
@@ -1503,7 +1568,7 @@ export function CanvasPenOverlay({
             return;
           }
           if (a.handleIn && distance(rawPt, a.handleIn) <= handleHitRadius) {
-            e.currentTarget.setPointerCapture(e.pointerId);
+            capturePointer(e);
             setSelectedAnchor({ pathId: path.id, anchorIndex: i });
             setSelectedGuideId(null);
             setActiveDrag({
@@ -1531,7 +1596,7 @@ export function CanvasPenOverlay({
               toggleAnchorSmoothAt(path.id, i);
               return;
             }
-            e.currentTarget.setPointerCapture(e.pointerId);
+            capturePointer(e);
             setActiveDrag({
               kind: "edit-anchor",
               pathId: path.id,
@@ -1552,7 +1617,7 @@ export function CanvasPenOverlay({
         if (hit) {
           const a = path.anchors[hit.segmentIndex]!;
           const b = path.anchors[(hit.segmentIndex + 1) % path.anchors.length]!;
-          e.currentTarget.setPointerCapture(e.pointerId);
+          capturePointer(e);
           setSelectedAnchor({ pathId: path.id, anchorIndex: hit.segmentIndex });
           setSelectedGuideId(null);
           setActiveDrag({
@@ -1573,7 +1638,7 @@ export function CanvasPenOverlay({
       for (let gIdx = cur.guides.length - 1; gIdx >= 0; gIdx -= 1) {
         const guide = cur.guides[gIdx]!;
         if (hitTestGuide(rawPt, guide, guideHitRadius)) {
-          e.currentTarget.setPointerCapture(e.pointerId);
+          capturePointer(e);
           setSelectedGuideId(guide.id);
           setSelectedAnchor(null);
           setActiveDrag({
@@ -1631,7 +1696,7 @@ export function CanvasPenOverlay({
             });
             return;
           }
-          e.currentTarget.setPointerCapture(e.pointerId);
+          capturePointer(e);
           setActiveDrag({ kind: "curve-anchor", anchorIndex: i, snapshotPushed: false });
           return;
         }
@@ -1668,7 +1733,7 @@ export function CanvasPenOverlay({
           if (hit) {
             const a = path.anchors[hit.segmentIndex]!;
             const b = path.anchors[(hit.segmentIndex + 1) % path.anchors.length]!;
-            e.currentTarget.setPointerCapture(e.pointerId);
+            capturePointer(e);
             setActiveDrag({
               kind: "bend-segment",
               pathId: path.id,
@@ -1721,17 +1786,18 @@ export function CanvasPenOverlay({
     // Place new anchor + begin handle drag
     const snapped = computeSnap(rawPt, e.shiftKey);
     setSnapResult(snapped);
+    capturePointer(e);
     pushUndoSnapshot();
     const newIndex = cur.activeAnchors.length;
     setActiveAnchors((prev) => [
       ...prev,
       { x: snapped.point.x, y: snapped.point.y, mode: "corner" },
     ]);
-    e.currentTarget.setPointerCapture(e.pointerId);
     setActiveDrag({ kind: "pen-handle", anchorIndex: newIndex });
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!e.isPrimary || (pointerSessionRef.current && pointerSessionRef.current.pointerId !== e.pointerId)) return;
     updateCursorScreen(e);
     const rawPt = screenToCanvas(e.clientX, e.clientY);
     setCursorPt(rawPt);
@@ -2075,7 +2141,8 @@ export function CanvasPenOverlay({
 
   const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
     const drag = dragRef.current;
-    if (!drag) return;
+    if (!drag || pointerSessionRef.current?.pointerId !== e.pointerId) return;
+    pointerSessionRef.current = null;
     if (e.currentTarget.hasPointerCapture(e.pointerId)) {
       e.currentTarget.releasePointerCapture(e.pointerId);
     }
@@ -2144,20 +2211,23 @@ export function CanvasPenOverlay({
             nextPaths.push(path);
             continue;
           }
-          const pathFaces = arrangement.faces.filter((f) =>
-            pointInsideVectorPath(f.centroid, path),
-          );
+          const containsPoint = createShapeBuilderPathHitTest(path);
+          const pathFaces = arrangement.faces.filter((face) => containsPoint(face.centroid));
           const touchesSubtracted = pathFaces.some((f) => sweptSet.has(f.id));
           if (!touchesSubtracted) {
             nextPaths.push(path);
             continue;
           }
-          didChange = true;
           const remainingFaces = pathFaces.filter((f) => !sweptSet.has(f.id));
           if (remainingFaces.length > 0) {
             const carved = mergeShapeBuilderFaces(remainingFaces, path.style);
+            if (carved.length === 0) {
+              nextPaths.push(path);
+              continue;
+            }
             nextPaths.push(...carved);
           }
+          didChange = true;
         }
         if (didChange) {
           pushUndoSnapshot();
@@ -2165,6 +2235,10 @@ export function CanvasPenOverlay({
         }
       }
     }
+  };
+
+  const handlePointerCancel = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (pointerSessionRef.current?.pointerId === e.pointerId) cancelPointerDrag();
   };
 
   const handleDoubleClick = (e: React.MouseEvent<HTMLDivElement>) => {
@@ -2401,6 +2475,7 @@ export function CanvasPenOverlay({
       return "Move to set bulge & click to commit · Shift snaps 90° / 180°";
     }
     if (mode === "build") {
+      if (arrangement?.tooComplex) return "Too many intersecting shapes. Simplify the drawing to build regions.";
       if (!arrangement || arrangement.faces.length === 0) {
         return "Add overlapping construction guides (4) or paths first to build regions";
       }
@@ -2581,11 +2656,14 @@ export function CanvasPenOverlay({
       <div
         ref={overlayRef}
         data-pen-overlay="true"
+        tabIndex={-1}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerCancel}
+        onLostPointerCapture={handlePointerCancel}
         onDoubleClick={handleDoubleClick}
-        className={`absolute inset-0 z-20 ${overlayCursorClass} select-none`}
+        className={`absolute inset-0 z-20 ${overlayCursorClass} select-none outline-none`}
       >
         <svg className="pointer-events-none h-full w-full overflow-visible">
           <g transform={`translate(${viewport.pan.x}, ${viewport.pan.y}) scale(${viewport.zoom})`}>
@@ -3155,6 +3233,7 @@ export function CanvasPenOverlay({
         canDone={canDone}
         onDone={() => commitDocument()}
         statusHint={dynamicHint}
+        error={commitError}
       />
     </>
   );

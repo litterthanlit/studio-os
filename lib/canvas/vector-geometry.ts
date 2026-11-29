@@ -23,6 +23,7 @@ const DEG_TO_RAD = Math.PI / 180;
 const RAD_TO_DEG = 180 / Math.PI;
 const EPS = 1e-6;
 const MAX_INTERSECTION_POINTS = 500;
+const MAX_PATH_SNAP_CHECKS = 500_000;
 
 export type GuideSegment = {
   a: PenPoint;
@@ -54,6 +55,7 @@ export type SnapVisualGuide =
 export type SnapOptions = {
   guides: readonly ConstructionGuide[];
   paths: readonly VectorPath[];
+  guideIntersections?: readonly PenPoint[];
   activeAnchors?: readonly PenAnchor[];
   fromAnchor?: PenPoint | null;
   prevAnchor?: PenPoint | null;
@@ -333,6 +335,7 @@ export function computeGuideIntersections(
   guides: readonly ConstructionGuide[],
   paths?: readonly VectorPath[],
 ): PenPoint[] {
+  if (guides.length === 0) return [];
   const circles: Array<{ center: PenPoint; r: number }> = [];
   const segments: GuideSegment[] = [];
 
@@ -343,12 +346,6 @@ export function computeGuideIntersections(
       }
     } else {
       segments.push(...guideToSegments(guide));
-    }
-  }
-
-  if (paths) {
-    for (const path of paths) {
-      segments.push(...pathToApproximationSegments(path, 12));
     }
   }
 
@@ -390,21 +387,46 @@ export function computeGuideIntersections(
     }
   }
 
-  // Segment-segment intersections (skip pairs belonging to the exact same guide/path)
+  function addSegmentIntersection(a: GuideSegment, b: GuideSegment) {
+    if (!a.infinite && !b.infinite && (
+      Math.max(a.a.x, a.b.x) < Math.min(b.a.x, b.b.x) - EPS ||
+      Math.max(b.a.x, b.b.x) < Math.min(a.a.x, a.b.x) - EPS ||
+      Math.max(a.a.y, a.b.y) < Math.min(b.a.y, b.b.y) - EPS ||
+      Math.max(b.a.y, b.b.y) < Math.min(a.a.y, a.b.y) - EPS
+    )) return;
+    const hit = intersectLineLine(a.a, a.b, b.a, b.b, a.infinite, b.infinite);
+    if (hit) addPoint(hit);
+  }
+
+  // Guide edges intersect other guides and paths, but path-only crossings are not construction snaps.
   for (let i = 0; i < segments.length && results.length < MAX_INTERSECTION_POINTS; i += 1) {
     const sA = segments[i]!;
     for (let j = i + 1; j < segments.length && results.length < MAX_INTERSECTION_POINTS; j += 1) {
       const sB = segments[j]!;
       if (sA.guideId && sA.guideId === sB.guideId) continue;
-      const hit = intersectLineLine(
-        sA.a,
-        sA.b,
-        sB.a,
-        sB.b,
-        Boolean(sA.infinite),
-        Boolean(sB.infinite),
-      );
-      if (hit) addPoint(hit);
+      addSegmentIntersection(sA, sB);
+    }
+  }
+
+  // Snapping remains responsive for documents with many sampled Bezier edges.
+  let pathChecks = 0;
+  for (const path of paths ?? []) {
+    if (results.length >= MAX_INTERSECTION_POINTS) break;
+    for (const edge of pathToApproximationSegments(path)) {
+      for (const guide of segments) {
+        if (++pathChecks > MAX_PATH_SNAP_CHECKS || results.length >= MAX_INTERSECTION_POINTS) return results;
+        addSegmentIntersection(guide, edge);
+      }
+      for (const { center, r } of circles) {
+        if (++pathChecks > MAX_PATH_SNAP_CHECKS || results.length >= MAX_INTERSECTION_POINTS) return results;
+        if (
+          Math.min(edge.a.x, edge.b.x) > center.x + r + EPS ||
+          Math.max(edge.a.x, edge.b.x) < center.x - r - EPS ||
+          Math.min(edge.a.y, edge.b.y) > center.y + r + EPS ||
+          Math.max(edge.a.y, edge.b.y) < center.y - r - EPS
+        ) continue;
+        for (const hit of intersectLineCircle(edge.a, edge.b, center, r)) addPoint(hit);
+      }
     }
   }
 
@@ -575,7 +597,7 @@ export function snapPointWithGuides(rawPt: PenPoint, options: SnapOptions): Snap
 
   // Priority 2: Exact guide-guide & guide-path intersections
   if (guides.length > 0) {
-    const intersections = computeGuideIntersections(guides, paths);
+    const intersections = options.guideIntersections ?? computeGuideIntersections(guides, paths);
     let bestInt: PenPoint | null = null;
     let bestDist = snapRadius;
     for (const pt of intersections) {
@@ -1167,27 +1189,24 @@ export function arcThroughThreePoints(
   sweepDeg: number;
   anchors: PenAnchor[];
 } | null {
-  const ax = start.x;
-  const ay = start.y;
-  const bx = through.x;
-  const by = through.y;
-  const cx = end.x;
-  const cy = end.y;
-
-  const denom = 2 * (ax * (by - cy) + bx * (cy - ay) + cx * (ay - by));
+  // Solve in coordinates relative to the start so small arcs far from the canvas origin
+  // are not computed by subtracting nearly equal squared world coordinates.
+  const bx = through.x - start.x;
+  const by = through.y - start.y;
+  const cx = end.x - start.x;
+  const cy = end.y - start.y;
+  const denom = 2 * (bx * cy - by * cx);
   if (Math.abs(denom) < EPS) return null;
 
-  const a2 = ax * ax + ay * ay;
   const b2 = bx * bx + by * by;
   const c2 = cx * cx + cy * cy;
-
-  const ux = (a2 * (by - cy) + b2 * (cy - ay) + c2 * (ay - by)) / denom;
-  const uy = (a2 * (cx - bx) + b2 * (ax - cx) + c2 * (bx - ax)) / denom;
-  const r = Math.hypot(ax - ux, ay - uy);
+  const ux = (b2 * cy - c2 * by) / denom;
+  const uy = (bx * c2 - cx * b2) / denom;
+  const r = Math.hypot(ux, uy);
   if (!Number.isFinite(r) || r < 1e-3 || r > 1e6) return null;
 
   const twoPi = Math.PI * 2;
-  const aStart = Math.atan2(ay - uy, ax - ux);
+  const aStart = Math.atan2(-uy, -ux);
   const aThrough = Math.atan2(by - uy, bx - ux);
   const aEnd = Math.atan2(cy - uy, cx - ux);
 
@@ -1195,7 +1214,8 @@ export function arcThroughThreePoints(
   const ccwEnd = (((aEnd - aStart) % twoPi) + twoPi) % twoPi;
 
   const endAngle = ccwThrough < ccwEnd ? aStart + ccwEnd : aStart - (twoPi - ccwEnd);
-  const anchors = circularArcToCubicBeziers(ux, uy, r, aStart, endAngle);
+  const center = { x: start.x + ux, y: start.y + uy };
+  const anchors = circularArcToCubicBeziers(center.x, center.y, r, aStart, endAngle);
   if (anchors.length >= 2) {
     anchors[0]!.x = start.x;
     anchors[0]!.y = start.y;
@@ -1205,8 +1225,8 @@ export function arcThroughThreePoints(
   }
 
   return {
-    cx: ux,
-    cy: uy,
+    cx: center.x,
+    cy: center.y,
     r,
     startAngle: aStart,
     endAngle,
@@ -1448,9 +1468,15 @@ export function bendBezierSegment(
   t: number,
   targetPt: PenPoint,
 ): { nextA: PenAnchor; nextB: PenAnchor } {
-  const tc = Math.max(0.15, Math.min(0.85, t));
-  const c1 = hasHandle(a, "handleOut") ? { ...a.handleOut! } : lerpPoint(a, b, 1 / 3);
-  const c2 = hasHandle(b, "handleIn") ? { ...b.handleIn! } : lerpPoint(a, b, 2 / 3);
+  if (t <= EPS || t >= 1 - EPS) return { nextA: { ...a }, nextB: { ...b } };
+  const tc = t;
+  const outHandle = hasHandle(a, "handleOut") ? a.handleOut : undefined;
+  const inHandle = hasHandle(b, "handleIn") ? b.handleIn : undefined;
+  // A straight segment is hit-tested linearly. An existing cubic with a handle on
+  // only one endpoint uses the opposite anchor itself as its missing control point.
+  const straight = !outHandle && !inHandle;
+  const c1 = outHandle ?? (straight ? lerpPoint(a, b, 1 / 3) : a);
+  const c2 = inHandle ?? (straight ? lerpPoint(a, b, 2 / 3) : b);
 
   const current = evalCubicBezier(a, c1, c2, b, tc);
   const dx = targetPt.x - current.x;

@@ -56,6 +56,7 @@ export type PenModeBarProps = {
   canDone: boolean;
   onDone: () => void;
   statusHint?: string;
+  error?: string | null;
 };
 
 type ModeButtonDef = {
@@ -163,34 +164,36 @@ export function PenModeBar({
   canDone,
   onDone,
   statusHint,
+  error,
 }: PenModeBarProps) {
-  const scrubRef = React.useRef<{ startX: number; startRadius: number } | null>(null);
+  const scrubRef = React.useRef<{ pointerId: number; startX: number; startRadius: number } | null>(null);
 
   const handleScrubPointerDown = (e: React.PointerEvent<HTMLSpanElement>) => {
-    if (!selectedAnchorInfo) return;
+    if (!selectedAnchorInfo?.canFillet || e.button !== 0 || !e.isPrimary || scrubRef.current) return;
     e.preventDefault();
     e.stopPropagation();
     e.currentTarget.setPointerCapture(e.pointerId);
     scrubRef.current = {
+      pointerId: e.pointerId,
       startX: e.clientX,
       startRadius: selectedAnchorInfo.cornerRadius,
     };
   };
 
   const handleScrubPointerMove = (e: React.PointerEvent<HTMLSpanElement>) => {
-    if (!scrubRef.current) return;
+    if (scrubRef.current?.pointerId !== e.pointerId) return;
     e.stopPropagation();
     const dx = e.clientX - scrubRef.current.startX;
     onCornerRadiusChange(clampRadius(scrubRef.current.startRadius + dx * 0.5));
   };
 
   const handleScrubPointerUp = (e: React.PointerEvent<HTMLSpanElement>) => {
-    if (!scrubRef.current) return;
+    if (scrubRef.current?.pointerId !== e.pointerId) return;
     e.stopPropagation();
+    scrubRef.current = null;
     if (e.currentTarget.hasPointerCapture(e.pointerId)) {
       e.currentTarget.releasePointerCapture(e.pointerId);
     }
-    scrubRef.current = null;
   };
 
   const stopAll = (e: React.SyntheticEvent) => {
@@ -319,6 +322,12 @@ export function PenModeBar({
         </button>
       </div>
 
+      {error && (
+        <p role="alert" className="border-t border-[var(--dock-border)] px-2 py-1 text-[10.5px] text-[var(--text-primary)]">
+          {error}
+        </p>
+      )}
+
       {/* Contextual secondary micro-strip */}
       <div className="flex min-h-[28px] items-center justify-between gap-2 border-t border-[var(--dock-border)] px-2 py-1">
         {mode === "construct" ? (
@@ -398,6 +407,8 @@ export function PenModeBar({
                     onPointerDown={handleScrubPointerDown}
                     onPointerMove={handleScrubPointerMove}
                     onPointerUp={handleScrubPointerUp}
+                    onPointerCancel={handleScrubPointerUp}
+                    onLostPointerCapture={handleScrubPointerUp}
                     title="Drag horizontally to scrub corner fillet radius"
                     className="cursor-ew-resize text-[10.5px] font-medium text-[var(--text-secondary)]"
                   >

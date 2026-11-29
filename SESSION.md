@@ -6,6 +6,8 @@ This repo has no external project-memory service. Continuity for the next coding
 
 ## Last updated
 
+2026-11-29 — PR #109 review fixes. Vector editing preserves imported artwork when it cannot round-trip through the Pen. Resized strokes retain their appearance, Pen and Arc keep separate drafts, and Shape Builder limits expensive calculations.
+
 2026-11-29 — Geometric Vector Pen, Construction Guides, Shape Builder & Round-Trip Vector Editing (`feat/geometric-vector-pen`):
 - **Pure Geometry Engine & Shape Builder (`lib/canvas/vector-types.ts`, `lib/canvas/vector-geometry.ts`, `lib/canvas/vector-shape-builder.ts`, `lib/canvas/pen-path.ts`, `lib/canvas/design-node.ts`, `lib/canvas/design-tree-validator.ts`):** Added dependency-free `VectorDocumentData` (paths with optional `holes` for `evenodd` compound shapes, non-printing `ConstructionGuide` circles/lines/axes/rects/polygons, optional `VectorSymmetry`) persisted on `DesignNodeContent.vectorData` and sanitized in `design-tree-validator.ts`. Built exact analytical intersection solvers (line-line, line-circle, circle-circle), circle tangent & perpendicular snapping, 9-tier `snapPointWithGuides`, Catmull-Rom `fitAutoCurveHandles`, 3-point circular `arcThroughThreePoints`, non-overlapping `expandCornerFillets`, direct `bendBezierSegment`, `mirrorVectorPath`, deterministic planar half-edge `buildShapeArrangement` + `mergeShapeBuilderFaces`, and uniform `xMidYMid meet` resize-aware round-trip extraction (`extractVectorDocumentFromFrame`, legacy SVG `M/L/C/Z` fallback, `sanitizeVectorColor`). Non-printing guides never emit into `svgElements`, HTML, or TSX exports.
 - **Contextual Floating Mode Bar & Round-Trip Vector Edit Overlay (`app/canvas-v1/components/PenModeBar.tsx`, `CanvasPenOverlay.tsx`, `CanvasFrame.tsx`, `UnifiedCanvasView.tsx`):** Added floating `PenModeBar` above the bottom dock (`Pen 1`, `Curve 2`, `Arc 3`, `Construct 4` with `Circle`/`Line`/`Rect`/`Polygon`/`Axis`, `Build 5`, `Edit A`, `Snap`, `Grid`, `Mirror`, `Done`) with contextual polygon side stepper and corner-fillet `Corner R` scrubber; upgraded `CanvasPenOverlay` with all 6 drafting modes, Shape Builder unite/Alt-subtract sweeping, live symmetry previews, drafting HUD, internal session undo/redo, shortcut isolation, commit-before-tool-switch, and double-click round-trip editing of existing vector `FrameItem`s.
@@ -141,7 +143,7 @@ This repo has no external project-memory service. Continuity for the next coding
 
 ## Resume point
 
-Branch `feat/geometric-vector-pen` adds geometric construction vector drawing, Shape Builder, round-trip vector edit mode, and direct Vector Inspector styling (`npm run proof:vector-pen` 6/6, `npm run verify` clean).
+PR #109 adds geometric construction vector drawing, Shape Builder, round-trip vector editing, and direct Vector Inspector styling. `npm run proof:vector-pen` covers geometry, SVG export, and the review regressions.
 
 PR #107 contains the Direction handoff and its review fixes. `npm run proof:direction-handoff` covers queue persistence, merge behavior, and agent updates.
 

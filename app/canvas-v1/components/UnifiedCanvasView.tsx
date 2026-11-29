@@ -36,6 +36,7 @@ import { CanvasArrow } from "./CanvasArrow";
 import { CanvasFrame } from "./CanvasFrame";
 import { CanvasText } from "./CanvasText";
 import { CanvasPenOverlay } from "./CanvasPenOverlay";
+import { isEditableVectorFrame } from "@/lib/canvas/pen-path";
 import { CanvasRulersOverlay, type CanvasGuide } from "./CanvasRulersOverlay";
 import { CanvasInspectOverlay } from "./CanvasInspectOverlay";
 import { InspectorPanelV3 } from "./InspectorPanelV3";
@@ -391,12 +392,16 @@ export function UnifiedCanvasView({
     }
   }, [promptDrawerOpen, openPromptDrawer]);
 
-  const penCommitRef = React.useRef<(() => void) | null>(null);
+  const penCommitRef = React.useRef<(() => boolean) | null>(null);
 
   const handleEditVector = React.useCallback((itemId: string) => {
+    if (itemId === editingVectorItemId) return;
+    const item = items.find((candidate) => candidate.id === itemId);
+    if (!isEditableVectorFrame(item) || penCommitRef.current?.() === false) return;
+    dispatch({ type: "SELECT_ITEM", itemId });
     setEditingVectorItemId(itemId);
     setActiveTool("select");
-  }, []);
+  }, [dispatch, editingVectorItemId, items]);
 
   const handleToolChange = React.useCallback(
     (tool: string) => {
@@ -404,17 +409,9 @@ export function UnifiedCanvasView({
         togglePromptDrawer();
         return;
       }
-      if (editingVectorItemId !== null) {
-        if (tool === "pen") return;
-        penCommitRef.current?.();
-        setEditingVectorItemId(null);
-        setActiveTool(tool);
-        return;
-      }
-      if (activeTool === "pen") {
-        if (tool === "pen") return;
-        penCommitRef.current?.();
-      }
+      if (tool === "pen" && (activeTool === "pen" || editingVectorItemId !== null)) return;
+      if (penCommitRef.current?.() === false) return;
+      setEditingVectorItemId(null);
       setActiveTool(tool);
     },
     [activeTool, editingVectorItemId, togglePromptDrawer]
@@ -1817,6 +1814,7 @@ export function UnifiedCanvasView({
           existingItems={items}
           editingFrame={editingVectorFrame}
           commitRef={penCommitRef}
+          spaceHeldRef={spaceHeldRef}
           dispatch={dispatch}
           onDone={() => {
             setEditingVectorItemId(null);

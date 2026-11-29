@@ -4,8 +4,14 @@
  * `FrameItem` + `svg` `DesignNode` items with full round-trip fidelity.
  */
 
-import type { DesignNode, SvgPrimitiveElement } from "./design-node";
-import { sanitizeSvgElements, sanitizeSvgViewBox } from "./safe-svg";
+import type { DesignNode, DesignNodeContent, SvgPrimitiveElement } from "./design-node";
+import {
+  MAX_PATH_DATA_LENGTH,
+  MAX_SVG_ELEMENTS,
+  parseSafeSvgMarkup,
+  sanitizeSvgElements,
+  sanitizeSvgViewBox,
+} from "./safe-svg";
 import type { CanvasItem, FrameItem } from "./unified-canvas-state";
 import {
   expandCornerFillets,
@@ -46,10 +52,13 @@ export const DEFAULT_VECTOR_STYLE: VectorStyle = {
   fillRule: "evenodd",
 };
 
-const MAX_VECTOR_PATHS = 120;
+const MAX_VECTOR_PATHS = MAX_SVG_ELEMENTS;
+const MAX_VECTOR_ANCHORS = 4096;
+const MAX_VECTOR_COORDINATE = 1e9;
 const MAX_VECTOR_ANCHORS_PER_PATH = 500;
 const MAX_VECTOR_HOLES_PER_PATH = 32;
 const MAX_VECTOR_GUIDES = 120;
+const CANVAS_DOCUMENT_BYTE_LIMIT = 1024 * 1024;
 
 const VALID_ANCHOR_MODES = new Set<PenAnchorMode>(["corner", "smooth", "symmetric", "auto"]);
 const VALID_LINECAP = new Set<VectorStyle["strokeLinecap"]>(["butt", "round", "square"]);
@@ -73,6 +82,10 @@ function samePoint(a: PenPoint, b: PenPoint, tol = 0.01): boolean {
 
 function isFiniteNum(v: unknown): v is number {
   return typeof v === "number" && Number.isFinite(v);
+}
+
+function isVectorCoordinate(value: unknown): value is number {
+  return isFiniteNum(value) && Math.abs(value) <= MAX_VECTOR_COORDINATE;
 }
 
 /**
@@ -219,7 +232,7 @@ export function computeVectorDocumentBounds(
   let minY = Infinity;
   let maxX = -Infinity;
   let maxY = -Infinity;
-  let maxStrokeWidth = 0;
+  let strokeOutset = 0;
 
   const includePt = (pt: PenPoint) => {
     if (!Number.isFinite(pt.x) || !Number.isFinite(pt.y)) return;
@@ -266,7 +279,11 @@ export function computeVectorDocumentBounds(
       }
     }
     if (path.style.stroke && path.style.stroke !== "none" && path.style.stroke !== "transparent") {
-      maxStrokeWidth = Math.max(maxStrokeWidth, Math.max(0, path.style.strokeWidth));
+      const width = Math.max(0, path.style.strokeWidth);
+      // Default SVG miter limit is 4 times the half-width measured from the centerline.
+      const joinOutset = path.style.strokeLinejoin === "miter" && path.anchors.length > 2 ? 2 * width : width / 2;
+      const capOutset = !path.closed && path.style.strokeLinecap === "square" ? Math.SQRT1_2 * width : width / 2;
+      strokeOutset = Math.max(strokeOutset, joinOutset, capOutset);
     }
   }
 
@@ -296,7 +313,7 @@ export function computeVectorDocumentBounds(
     return { x: 0, y: 0, width: 24, height: 24 };
   }
 
-  const effPad = pad + maxStrokeWidth * 0.5;
+  const effPad = pad + strokeOutset;
   const rawW = maxX - minX + effPad * 2;
   const rawH = maxY - minY + effPad * 2;
   const width = Math.max(24, Math.round(rawW));
@@ -315,13 +332,16 @@ export function vectorDocumentToSvgElements(
   doc: VectorDocumentData,
   offset: PenPoint = { x: 0, y: 0 },
 ): SvgPrimitiveElement[] {
-  const renderPaths = getRenderablePaths(doc);
+  const cleanDoc = sanitizeVectorDocumentData(doc);
+  if (!cleanDoc) return [];
+  const renderPaths = getRenderablePaths(cleanDoc);
+  if (renderPaths.length > MAX_SVG_ELEMENTS) return [];
   const rawElements: SvgPrimitiveElement[] = [];
 
   for (const path of renderPaths) {
-    if (path.anchors.length < 2) continue;
+    if (path.anchors.length < 2) return [];
     const d = buildVectorPathD(path, offset);
-    if (!d) continue;
+    if (!d || d.length > MAX_PATH_DATA_LENGTH) return [];
 
     const attrs: Record<string, string | number> = {
       d,
@@ -348,7 +368,11 @@ export function vectorDocumentToSvgElements(
     rawElements.push({ tag: "path", attrs });
   }
 
-  return sanitizeSvgElements(rawElements);
+  const sanitized = sanitizeSvgElements(rawElements);
+  return sanitized.length === rawElements.length &&
+    sanitized.every((element, index) => element.attrs.d === rawElements[index]!.attrs.d)
+    ? sanitized
+    : [];
 }
 
 // ─── Document Space Transforms ───────────────────────────────────────────────
@@ -462,6 +486,14 @@ function scaleGuide(guide: ConstructionGuide, sx: number, sy: number): Construct
   }
 }
 
+function scaleVectorStyle(style: VectorStyle, scale: number): VectorStyle {
+  const dasharray = style.strokeDasharray;
+  const scaledDashes = dasharray && dasharray !== "none"
+    ? dasharray.trim().split(/[\s,]+/).map((value) => fmt(Number(value) * scale)).join(" ")
+    : dasharray;
+  return { ...style, strokeWidth: style.strokeWidth * scale, strokeDasharray: scaledDashes };
+}
+
 function scaleVectorDocument(
   doc: VectorDocumentData,
   sx: number,
@@ -475,7 +507,7 @@ function scaleVectorDocument(
       ...(path.holes
         ? { holes: path.holes.map((hole) => hole.map((a) => scaleAnchor(a, sx, sy))) }
         : {}),
-      style: { ...path.style },
+      style: scaleVectorStyle(path.style, Math.min(Math.abs(sx), Math.abs(sy))),
     })),
     guides: doc.guides.map((g) => scaleGuide(g, sx, sy)),
     ...(doc.symmetry
@@ -587,10 +619,10 @@ export function vectorDocumentToFrameItem(
   doc: VectorDocumentData,
   existingItems: readonly CanvasItem[],
   nameOverride?: string,
-): FrameItem {
-  const bounds = computeVectorDocumentBounds(doc);
-  const localDoc = translateVectorDocument(doc, -bounds.x, -bounds.y);
-  const svgElements = vectorDocumentToSvgElements(localDoc, { x: 0, y: 0 });
+): FrameItem | null {
+  const compiled = compileVectorFrame(doc);
+  if (!compiled) return null;
+  const { bounds, content } = compiled;
   const topZ = existingItems.reduce((max, item) => Math.max(max, item.zIndex), 0);
 
   const svgNode: DesignNode = {
@@ -601,11 +633,7 @@ export function vectorDocumentToFrameItem(
       width: "fill",
       height: "fill",
     },
-    content: {
-      svgViewBox: `0 0 ${bounds.width} ${bounds.height}`,
-      svgElements,
-      vectorData: localDoc,
-    },
+    content,
   };
 
   return {
@@ -633,10 +661,10 @@ export function vectorDocumentToFrameItem(
 export function updateVectorFrameItem(
   existingFrame: FrameItem,
   doc: VectorDocumentData,
-): Partial<FrameItem> {
-  const bounds = computeVectorDocumentBounds(doc);
-  const localDoc = translateVectorDocument(doc, -bounds.x, -bounds.y);
-  const svgElements = vectorDocumentToSvgElements(localDoc, { x: 0, y: 0 });
+): Partial<FrameItem> | null {
+  const compiled = compileVectorFrame(doc);
+  if (!compiled) return null;
+  const { bounds, content } = compiled;
   const existingSvg = existingFrame.children[0];
 
   const updatedSvgNode: DesignNode = existingSvg && existingSvg.type === "svg"
@@ -644,9 +672,7 @@ export function updateVectorFrameItem(
         ...existingSvg,
         content: {
           ...existingSvg.content,
-          svgViewBox: `0 0 ${bounds.width} ${bounds.height}`,
-          svgElements,
-          vectorData: localDoc,
+          ...content,
         },
       }
     : {
@@ -654,11 +680,7 @@ export function updateVectorFrameItem(
         type: "svg",
         name: existingFrame.name || "Vector",
         style: { width: "fill", height: "fill" },
-        content: {
-          svgViewBox: `0 0 ${bounds.width} ${bounds.height}`,
-          svgElements,
-          vectorData: localDoc,
-        },
+        content,
       };
 
   return {
@@ -670,23 +692,43 @@ export function updateVectorFrameItem(
   };
 }
 
+function compileVectorFrame(doc: VectorDocumentData) {
+  const clean = sanitizeVectorDocumentData(doc);
+  if (!clean) return null;
+  const bounds = computeVectorDocumentBounds(clean);
+  if (!Object.values(bounds).every(isVectorCoordinate)) return null;
+  const localDoc = sanitizeVectorDocumentData(translateVectorDocument(clean, -bounds.x, -bounds.y));
+  if (!localDoc) return null;
+  const svgElements = vectorDocumentToSvgElements(localDoc);
+  if (svgElements.length === 0) return null;
+  const content = {
+    svgViewBox: `0 0 ${bounds.width} ${bounds.height}`,
+    svgElements,
+    vectorData: localDoc,
+  };
+  // Canvas document state is itself stored as JSON text. Reject content that
+  // exceeds the entire Convex document limit even without its frame and canvas.
+  const storedSize = new TextEncoder().encode(JSON.stringify(JSON.stringify(content))).byteLength;
+  return storedSize < CANVAS_DOCUMENT_BYTE_LIMIT ? { bounds, content } : null;
+}
+
 /**
  * Type guard identifying a Studio OS `FrameItem` backed by a single editable `svg` node.
  */
 export function isEditableVectorFrame(item: CanvasItem | null | undefined): item is FrameItem {
-  return Boolean(
-    item &&
-      item.kind === "frame" &&
-      item.children.length === 1 &&
-      item.children[0]?.type === "svg",
-  );
+  if (!item || item.kind !== "frame" || item.locked || item.children.length !== 1 ||
+      ![item.x, item.y, item.width, item.height].every(isVectorCoordinate) || item.width <= 0 || item.height <= 0) return false;
+  const svg = item.children[0];
+  if (svg?.type !== "svg" || item.componentRef || svg.componentRef) return false;
+  return readEditableVectorDocument(svg.content) !== undefined;
 }
 
 // ─── Legacy SVG Path Parser & Extraction ─────────────────────────────────────
 
 function parseSvgPathSubpaths(d: string): Array<{ anchors: PenAnchor[]; closed: boolean }> {
+  if (d.length > MAX_PATH_DATA_LENGTH || /(?:^\s*,|,\s*(?:,|[A-Za-z]|$)|[A-Za-z]\s*,)/.test(d)) return [];
   const tokens = d.match(/[MmLlHhVvCcSsZz]|[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?/g);
-  if (!tokens || tokens.length === 0) return [];
+  if (!tokens || !/^[Mm]$/.test(tokens[0]!) || tokens.join("") !== d.replace(/[\s,]/g, "")) return [];
 
   const subpaths: Array<{ anchors: PenAnchor[]; closed: boolean }> = [];
   let anchors: PenAnchor[] = [];
@@ -720,19 +762,21 @@ function parseSvgPathSubpaths(d: string): Array<{ anchors: PenAnchor[]; closed: 
     let cmd = tokens[idx]!;
     if (isCmd(cmd)) {
       idx += 1;
-    } else if (lastCmd) {
+    } else if (lastCmd && !/^[Zz]$/.test(lastCmd)) {
       // SVG implicit repeated commands (after M/m, repeated pairs become L/l)
       cmd = lastCmd === "M" ? "L" : lastCmd === "m" ? "l" : lastCmd;
     } else {
-      break;
+      return [];
     }
+
+    if (anchors.length === 0 && !/^[Mm]$/.test(cmd)) return [];
 
     switch (cmd) {
       case "M":
       case "m": {
         const x = readNum();
         const y = readNum();
-        if (x === null || y === null) break;
+        if (x === null || y === null) return [];
         if (anchors.length > 0) flushSubpath();
         curX = cmd === "m" ? curX + x : x;
         curY = cmd === "m" ? curY + y : y;
@@ -746,7 +790,7 @@ function parseSvgPathSubpaths(d: string): Array<{ anchors: PenAnchor[]; closed: 
       case "l": {
         const x = readNum();
         const y = readNum();
-        if (x === null || y === null) break;
+        if (x === null || y === null) return [];
         curX = cmd === "l" ? curX + x : x;
         curY = cmd === "l" ? curY + y : y;
         anchors.push({ x: curX, y: curY });
@@ -756,7 +800,7 @@ function parseSvgPathSubpaths(d: string): Array<{ anchors: PenAnchor[]; closed: 
       case "H":
       case "h": {
         const x = readNum();
-        if (x === null) break;
+        if (x === null) return [];
         curX = cmd === "h" ? curX + x : x;
         anchors.push({ x: curX, y: curY });
         lastCtrl2 = null;
@@ -765,7 +809,7 @@ function parseSvgPathSubpaths(d: string): Array<{ anchors: PenAnchor[]; closed: 
       case "V":
       case "v": {
         const y = readNum();
-        if (y === null) break;
+        if (y === null) return [];
         curY = cmd === "v" ? curY + y : y;
         anchors.push({ x: curX, y: curY });
         lastCtrl2 = null;
@@ -787,7 +831,7 @@ function parseSvgPathSubpaths(d: string): Array<{ anchors: PenAnchor[]; closed: 
           x === null ||
           y === null
         ) {
-          break;
+          return [];
         }
         const isRel = cmd === "c";
         const c1: PenPoint = { x: isRel ? curX + x1 : x1, y: isRel ? curY + y1 : y1 };
@@ -806,7 +850,7 @@ function parseSvgPathSubpaths(d: string): Array<{ anchors: PenAnchor[]; closed: 
         const y2 = readNum();
         const x = readNum();
         const y = readNum();
-        if (x2 === null || y2 === null || x === null || y === null) break;
+        if (x2 === null || y2 === null || x === null || y === null) return [];
         const isRel = cmd === "s";
         const c1: PenPoint =
           lastCtrl2 && /^[CcSs]$/.test(lastCmd)
@@ -827,7 +871,7 @@ function parseSvgPathSubpaths(d: string): Array<{ anchors: PenAnchor[]; closed: 
         if (anchors.length >= 2) {
           const first = anchors[0]!;
           const last = anchors[anchors.length - 1]!;
-          if (samePoint(first, last, 0.05)) {
+          if (first.x === last.x && first.y === last.y) {
             if (last.handleIn && !first.handleIn) {
               first.handleIn = last.handleIn;
             }
@@ -864,32 +908,36 @@ export function parseSimpleSvgPathD(
   const subpaths = parseSvgPathSubpaths(d);
   if (subpaths.length === 0) return null;
   const first = subpaths[0]!;
-  return first.anchors.length >= 2 ? first : null;
+  return subpaths.length === 1 ? first : null;
 }
 
-function parseStyleFromSvgAttrs(attrs: Record<string, string | number>): VectorStyle {
-  const strokeWidthRaw = Number(attrs["stroke-width"]);
+function parseStyleFromSvgAttrs(attrs: Record<string, string | number>): VectorStyle | null {
+  const strokeWidthRaw = Number(attrs["stroke-width"] ?? 1);
+  const opacity = Number(attrs.opacity ?? 1);
+  if (!isFiniteNum(strokeWidthRaw) || strokeWidthRaw < 0 || opacity !== 1) return null;
   const fillOpacityRaw = attrs["fill-opacity"] !== undefined ? Number(attrs["fill-opacity"]) : undefined;
   const strokeOpacityRaw = attrs["stroke-opacity"] !== undefined ? Number(attrs["stroke-opacity"]) : undefined;
+  if (fillOpacityRaw !== undefined && !isFiniteNum(fillOpacityRaw)) return null;
+  if (strokeOpacityRaw !== undefined && !isFiniteNum(strokeOpacityRaw)) return null;
   const linecap =
     typeof attrs["stroke-linecap"] === "string" &&
     VALID_LINECAP.has(attrs["stroke-linecap"] as VectorStyle["strokeLinecap"])
       ? (attrs["stroke-linecap"] as VectorStyle["strokeLinecap"])
-      : DEFAULT_VECTOR_STYLE.strokeLinecap;
+      : "butt";
   const linejoin =
     typeof attrs["stroke-linejoin"] === "string" &&
     VALID_LINEJOIN.has(attrs["stroke-linejoin"] as VectorStyle["strokeLinejoin"])
       ? (attrs["stroke-linejoin"] as VectorStyle["strokeLinejoin"])
-      : DEFAULT_VECTOR_STYLE.strokeLinejoin;
+      : "miter";
   const fillRule =
     typeof attrs["fill-rule"] === "string" &&
     VALID_FILLRULE.has(attrs["fill-rule"] as NonNullable<VectorStyle["fillRule"]>)
       ? (attrs["fill-rule"] as NonNullable<VectorStyle["fillRule"]>)
-      : DEFAULT_VECTOR_STYLE.fillRule;
+      : "nonzero";
 
   return {
-    stroke: sanitizeVectorColorWithFallback(attrs.stroke, DEFAULT_VECTOR_STYLE.stroke),
-    strokeWidth: Number.isFinite(strokeWidthRaw) && strokeWidthRaw >= 0 ? strokeWidthRaw : DEFAULT_VECTOR_STYLE.strokeWidth,
+    stroke: sanitizeVectorColorWithFallback(attrs.stroke, "currentColor"),
+    strokeWidth: strokeWidthRaw,
     strokeLinecap: linecap,
     strokeLinejoin: linejoin,
     ...(typeof attrs["stroke-dasharray"] === "string" && DASHARRAY_RE.test(attrs["stroke-dasharray"])
@@ -908,16 +956,16 @@ function parseStyleFromSvgAttrs(attrs: Record<string, string | number>): VectorS
 
 function svgPrimitiveToVectorPath(el: SvgPrimitiveElement, index: number): VectorPath | null {
   const style = parseStyleFromSvgAttrs(el.attrs);
+  if (!style) return null;
   const id = `legacy-path-${index}`;
 
   if (el.tag === "path" && typeof el.attrs.d === "string") {
     const subpaths = parseSvgPathSubpaths(el.attrs.d);
     if (subpaths.length === 0) return null;
     const outer = subpaths[0]!;
-    const holes = subpaths
-      .slice(1)
-      .filter((s) => s.anchors.length >= 2)
-      .map((s) => s.anchors);
+    const innerLoops = subpaths.slice(1);
+    if (innerLoops.some((subpath) => !subpath.closed)) return null;
+    const holes = innerLoops.map((subpath) => subpath.anchors);
     return {
       id,
       anchors: outer.anchors,
@@ -933,15 +981,15 @@ function svgPrimitiveToVectorPath(el: SvgPrimitiveElement, index: number): Vecto
     const w = Number(el.attrs.width ?? 0);
     const h = Number(el.attrs.height ?? 0);
     const rx = Number(el.attrs.rx ?? 0);
-    if (!Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) return null;
-    const cornerRadius = Number.isFinite(rx) && rx > 0 ? rx : undefined;
+    const ry = Number(el.attrs.ry ?? 0);
+    if (![x, y, w, h].every(isVectorCoordinate) || w <= 0 || h <= 0 || rx !== 0 || ry !== 0) return null;
     return {
       id,
       anchors: [
-        { x, y, mode: "corner", ...(cornerRadius ? { cornerRadius } : {}) },
-        { x: x + w, y, mode: "corner", ...(cornerRadius ? { cornerRadius } : {}) },
-        { x: x + w, y: y + h, mode: "corner", ...(cornerRadius ? { cornerRadius } : {}) },
-        { x, y: y + h, mode: "corner", ...(cornerRadius ? { cornerRadius } : {}) },
+        { x, y, mode: "corner" },
+        { x: x + w, y, mode: "corner" },
+        { x: x + w, y: y + h, mode: "corner" },
+        { x, y: y + h, mode: "corner" },
       ],
       closed: true,
       style,
@@ -965,32 +1013,12 @@ function svgPrimitiveToVectorPath(el: SvgPrimitiveElement, index: number): Vecto
     };
   }
 
-  if (el.tag === "circle") {
-    const cx = Number(el.attrs.cx ?? 0);
-    const cy = Number(el.attrs.cy ?? 0);
-    const r = Number(el.attrs.r ?? 0);
-    if (![cx, cy, r].every(Number.isFinite) || r <= 0) return null;
-    const k = 0.5522847498 * r;
-    return {
-      id,
-      anchors: [
-        { x: cx, y: cy - r, handleIn: { x: cx - k, y: cy - r }, handleOut: { x: cx + k, y: cy - r }, mode: "symmetric" },
-        { x: cx + r, y: cy, handleIn: { x: cx + r, y: cy - k }, handleOut: { x: cx + r, y: cy + k }, mode: "symmetric" },
-        { x: cx, y: cy + r, handleIn: { x: cx + k, y: cy + r }, handleOut: { x: cx - k, y: cy + r }, mode: "symmetric" },
-        { x: cx - r, y: cy, handleIn: { x: cx - r, y: cy + k }, handleOut: { x: cx - r, y: cy - k }, mode: "symmetric" },
-      ],
-      closed: true,
-      style,
-    };
-  }
-
   if ((el.tag === "polygon" || el.tag === "polyline") && typeof el.attrs.points === "string") {
     const nums = el.attrs.points
       .trim()
       .split(/[\s,]+/)
-      .map(Number)
-      .filter(Number.isFinite);
-    if (nums.length < 4) return null;
+      .map(Number);
+    if (nums.length < 4 || nums.length % 2 !== 0 || !nums.every(isVectorCoordinate)) return null;
     const anchors: PenAnchor[] = [];
     for (let i = 0; i + 1 < nums.length; i += 2) {
       anchors.push({ x: nums[i]!, y: nums[i + 1]!, mode: "corner" });
@@ -1006,55 +1034,67 @@ function svgPrimitiveToVectorPath(el: SvgPrimitiveElement, index: number): Vecto
   return null;
 }
 
-/**
- * Extracts a canvas-space `VectorDocumentData` from an editable vector `FrameItem`.
- * Automatically adjusts for frame position (`frame.x, frame.y`) and any post-creation
- * resizing relative to `svgViewBox`. Falls back to parsing `svgElements` when legacy
- * frames lack `vectorData`.
- */
-export function extractVectorDocumentFromFrame(frame: FrameItem): VectorDocumentData {
-  const svgNode = frame.children[0];
-  const content = svgNode?.type === "svg" ? svgNode.content : undefined;
+/** Resolve SVG content using the same viewBox and fallback rules as the renderers. */
+export function readVectorSvg(content: DesignNodeContent | undefined): {
+  viewBox: string;
+  elements: SvgPrimitiveElement[];
+} {
+  const elements = sanitizeSvgElements(content?.svgElements);
+  if (elements.length === 0 && content?.svgMarkup) {
+    const parsed = parseSafeSvgMarkup(content.svgMarkup);
+    return {
+      viewBox: sanitizeSvgViewBox(content.svgViewBox, parsed.viewBox),
+      elements: parsed.elements,
+    };
+  }
+  return { viewBox: sanitizeSvgViewBox(content?.svgViewBox), elements };
+}
 
-  const safeVb = sanitizeSvgViewBox(
-    content?.svgViewBox,
-    `0 0 ${Math.max(1, frame.width)} ${Math.max(1, frame.height)}`,
-  );
-  const [vx, vy, vw, vh] = safeVb.split(" ").map(Number) as [number, number, number, number];
-  // Match <svg preserveAspectRatio="xMidYMid meet"> uniform scaling & centering
-  const scale =
-    vw > 0 && vh > 0 && frame.width > 0 && frame.height > 0
-      ? Math.min(frame.width / vw, frame.height / vh)
-      : 1;
+/** The stored anchor model is usable only while it still describes the displayed SVG. */
+export function readStoredVectorDocument(content: DesignNodeContent | undefined): VectorDocumentData | undefined {
+  const doc = sanitizeVectorDocumentData(content?.vectorData);
+  if (!doc || doc.paths.length === 0) return undefined;
+  const { elements } = readVectorSvg(content);
+  const generated = vectorDocumentToSvgElements(doc);
+  if (generated.length === 0 || generated.length !== elements.length) return undefined;
+  return generated.every((element, index) => {
+    const actual = elements[index]!;
+    const attrs = Object.entries(element.attrs);
+    return element.tag === actual.tag && attrs.length === Object.keys(actual.attrs).length &&
+      attrs.every(([key, value]) => value === actual.attrs[key]);
+  }) ? doc : undefined;
+}
+
+function readEditableVectorDocument(content: DesignNodeContent | undefined): VectorDocumentData | undefined {
+  // An SVG and its native metadata can diverge through imports or external edits.
+  // Keep the metadata in that case, since it may contain guides and symmetry.
+  if (content?.vectorData !== undefined) return readStoredVectorDocument(content);
+  const { elements } = readVectorSvg(content);
+  if (elements.length === 0) return undefined;
+  const paths: VectorPath[] = [];
+  for (const element of elements) {
+    const path = svgPrimitiveToVectorPath(element, paths.length);
+    if (!path) return undefined;
+    paths.push(path);
+  }
+  const doc: VectorDocumentData = { version: 1, paths, guides: [] };
+  return vectorDocumentToSvgElements(doc).length === elements.length ? doc : undefined;
+}
+
+/** Extract the displayed vector in canvas coordinates, including the SVG viewport's scale. */
+export function extractVectorDocumentFromFrame(frame: FrameItem): VectorDocumentData {
+  const content = frame.children[0]?.type === "svg" ? frame.children[0].content : undefined;
+  const doc = readEditableVectorDocument(content);
+  if (!doc) return { version: 1, paths: [], guides: [] };
+
+  const { viewBox } = readVectorSvg(content);
+  const [vx, vy, vw, vh] = viewBox.split(" ").map(Number) as [number, number, number, number];
+  const scale = Math.min(frame.width / vw, frame.height / vh);
   const padX = (frame.width - vw * scale) * 0.5;
   const padY = (frame.height - vh * scale) * 0.5;
-  const needsScale = Math.abs(scale - 1) > 1e-4;
-
-  const toCanvasSpace = (localDoc: VectorDocumentData): VectorDocumentData => {
-    let doc = vx !== 0 || vy !== 0 ? translateVectorDocument(localDoc, -vx, -vy) : localDoc;
-    if (needsScale) {
-      doc = scaleVectorDocument(doc, scale, scale);
-    }
-    return translateVectorDocument(doc, frame.x + padX, frame.y + padY);
-  };
-
-  const sanitizedStored = sanitizeVectorDocumentData(content?.vectorData);
-  if (sanitizedStored) {
-    return toCanvasSpace(sanitizedStored);
-  }
-
-  const elements = sanitizeSvgElements(content?.svgElements);
-  const paths: VectorPath[] = [];
-  for (let i = 0; i < elements.length; i += 1) {
-    const parsed = svgPrimitiveToVectorPath(elements[i]!, i);
-    if (parsed) paths.push(parsed);
-  }
-
-  return toCanvasSpace({
-    version: 1,
-    paths,
-    guides: [],
-  });
+  let local = vx !== 0 || vy !== 0 ? translateVectorDocument(doc, -vx, -vy) : doc;
+  if (scale !== 1) local = scaleVectorDocument(local, scale, scale);
+  return translateVectorDocument(local, frame.x + padX, frame.y + padY);
 }
 
 // ─── Strict Defensive Sanitizer ──────────────────────────────────────────────
@@ -1062,23 +1102,24 @@ export function extractVectorDocumentFromFrame(frame: FrameItem): VectorDocument
 function sanitizePoint(raw: unknown): PenPoint | null {
   if (!raw || typeof raw !== "object") return null;
   const rec = raw as Record<string, unknown>;
-  if (!isFiniteNum(rec.x) || !isFiniteNum(rec.y)) return null;
+  if (!isVectorCoordinate(rec.x) || !isVectorCoordinate(rec.y)) return null;
   return { x: rec.x, y: rec.y };
 }
 
 function sanitizeAnchor(raw: unknown): PenAnchor | null {
   if (!raw || typeof raw !== "object") return null;
   const rec = raw as Record<string, unknown>;
-  if (!isFiniteNum(rec.x) || !isFiniteNum(rec.y)) return null;
+  if (!isVectorCoordinate(rec.x) || !isVectorCoordinate(rec.y)) return null;
 
   const out: PenAnchor = { x: rec.x, y: rec.y };
   const handleIn = sanitizePoint(rec.handleIn);
+  if (rec.handleIn !== undefined && !handleIn) return null;
   if (handleIn) out.handleIn = handleIn;
   const handleOut = sanitizePoint(rec.handleOut);
+  if (rec.handleOut !== undefined && !handleOut) return null;
   if (handleOut) out.handleOut = handleOut;
-  if (isFiniteNum(rec.cornerRadius) && rec.cornerRadius > 0) {
-    out.cornerRadius = Math.min(10000, rec.cornerRadius);
-  }
+  if (rec.cornerRadius !== undefined && !isVectorCoordinate(rec.cornerRadius)) return null;
+  if (isFiniteNum(rec.cornerRadius) && rec.cornerRadius > 0) out.cornerRadius = rec.cornerRadius;
   if (typeof rec.mode === "string" && VALID_ANCHOR_MODES.has(rec.mode as PenAnchorMode)) {
     out.mode = rec.mode as PenAnchorMode;
   }
@@ -1091,7 +1132,7 @@ function sanitizeVectorStyle(raw: unknown): VectorStyle {
   }
   const rec = raw as Record<string, unknown>;
   const strokeWidth = isFiniteNum(rec.strokeWidth)
-    ? Math.max(0, Math.min(200, rec.strokeWidth))
+    ? Math.max(0, Math.min(MAX_VECTOR_COORDINATE, rec.strokeWidth))
     : DEFAULT_VECTOR_STYLE.strokeWidth;
   const strokeLinecap =
     typeof rec.strokeLinecap === "string" &&
@@ -1141,16 +1182,16 @@ function sanitizeGuide(raw: unknown, index: number): ConstructionGuide | null {
 
   switch (rec.kind) {
     case "circle":
-      if (!isFiniteNum(rec.cx) || !isFiniteNum(rec.cy) || !isFiniteNum(rec.r) || rec.r <= 0) {
+      if (!isVectorCoordinate(rec.cx) || !isVectorCoordinate(rec.cy) || !isVectorCoordinate(rec.r) || rec.r <= 0) {
         return null;
       }
       return { id, kind: "circle", cx: rec.cx, cy: rec.cy, r: rec.r };
     case "line":
       if (
-        !isFiniteNum(rec.x1) ||
-        !isFiniteNum(rec.y1) ||
-        !isFiniteNum(rec.x2) ||
-        !isFiniteNum(rec.y2)
+        !isVectorCoordinate(rec.x1) ||
+        !isVectorCoordinate(rec.y1) ||
+        !isVectorCoordinate(rec.x2) ||
+        !isVectorCoordinate(rec.y2)
       ) {
         return null;
       }
@@ -1165,15 +1206,15 @@ function sanitizeGuide(raw: unknown, index: number): ConstructionGuide | null {
       };
     case "axis": {
       const origin = sanitizePoint(rec.origin);
-      if (!origin || !isFiniteNum(rec.angleDeg)) return null;
+      if (!origin || !isVectorCoordinate(rec.angleDeg)) return null;
       return { id, kind: "axis", origin, angleDeg: rec.angleDeg };
     }
     case "rect":
       if (
-        !isFiniteNum(rec.x) ||
-        !isFiniteNum(rec.y) ||
-        !isFiniteNum(rec.width) ||
-        !isFiniteNum(rec.height) ||
+        !isVectorCoordinate(rec.x) ||
+        !isVectorCoordinate(rec.y) ||
+        !isVectorCoordinate(rec.width) ||
+        !isVectorCoordinate(rec.height) ||
         rec.width <= 0 ||
         rec.height <= 0
       ) {
@@ -1182,9 +1223,9 @@ function sanitizeGuide(raw: unknown, index: number): ConstructionGuide | null {
       return { id, kind: "rect", x: rec.x, y: rec.y, width: rec.width, height: rec.height };
     case "polygon":
       if (
-        !isFiniteNum(rec.cx) ||
-        !isFiniteNum(rec.cy) ||
-        !isFiniteNum(rec.r) ||
+        !isVectorCoordinate(rec.cx) ||
+        !isVectorCoordinate(rec.cy) ||
+        !isVectorCoordinate(rec.r) ||
         !isFiniteNum(rec.sides) ||
         rec.r <= 0
       ) {
@@ -1197,7 +1238,7 @@ function sanitizeGuide(raw: unknown, index: number): ConstructionGuide | null {
         cy: rec.cy,
         r: rec.r,
         sides: Math.max(3, Math.min(64, Math.round(rec.sides))),
-        ...(isFiniteNum(rec.rotationDeg) ? { rotationDeg: rec.rotationDeg } : {}),
+        ...(isVectorCoordinate(rec.rotationDeg) ? { rotationDeg: rec.rotationDeg } : {}),
       };
     default:
       return null;
@@ -1213,69 +1254,76 @@ export function sanitizeVectorDocumentData(raw: unknown): VectorDocumentData | u
   const rec = raw as Record<string, unknown>;
   if (rec.version !== 1 || !Array.isArray(rec.paths)) return undefined;
 
-  const paths: VectorPath[] = [];
-  for (let i = 0; i < rec.paths.length && paths.length < MAX_VECTOR_PATHS; i += 1) {
-    const rawPath = rec.paths[i];
-    if (!rawPath || typeof rawPath !== "object") continue;
-    const pRec = rawPath as Record<string, unknown>;
-    if (!Array.isArray(pRec.anchors)) continue;
-
+  if (rec.paths.length > MAX_VECTOR_PATHS) return undefined;
+  let anchorCount = 0;
+  const sanitizeLoop = (items: unknown): PenAnchor[] | undefined => {
+    if (!Array.isArray(items) || items.length < 2 || items.length > MAX_VECTOR_ANCHORS_PER_PATH) return undefined;
+    anchorCount += items.length;
+    if (anchorCount > MAX_VECTOR_ANCHORS) return undefined;
     const anchors: PenAnchor[] = [];
-    for (let j = 0; j < pRec.anchors.length && anchors.length < MAX_VECTOR_ANCHORS_PER_PATH; j += 1) {
-      const cleanAnchor = sanitizeAnchor(pRec.anchors[j]);
-      if (cleanAnchor) anchors.push(cleanAnchor);
+    for (const item of items) {
+      const anchor = sanitizeAnchor(item);
+      if (!anchor) return undefined;
+      anchors.push(anchor);
     }
-    if (anchors.length < 2) continue;
+    return anchors;
+  };
 
-    let holes: PenAnchor[][] | undefined;
+  const paths: VectorPath[] = [];
+  const pathIds = new Set<string>();
+  for (const rawPath of rec.paths) {
+    if (!rawPath || typeof rawPath !== "object") return undefined;
+    const pRec = rawPath as Record<string, unknown>;
+    const anchors = sanitizeLoop(pRec.anchors);
+    if (!anchors) return undefined;
+
+    const holes: PenAnchor[][] = [];
+    if (pRec.holes !== undefined && !Array.isArray(pRec.holes)) return undefined;
     if (Array.isArray(pRec.holes)) {
-      const cleanHoles: PenAnchor[][] = [];
-      for (let h = 0; h < pRec.holes.length && cleanHoles.length < MAX_VECTOR_HOLES_PER_PATH; h += 1) {
-        const rawHole = pRec.holes[h];
-        if (!Array.isArray(rawHole)) continue;
-        const cleanHole: PenAnchor[] = [];
-        for (let k = 0; k < rawHole.length && cleanHole.length < MAX_VECTOR_ANCHORS_PER_PATH; k += 1) {
-          const cleanAnchor = sanitizeAnchor(rawHole[k]);
-          if (cleanAnchor) cleanHole.push(cleanAnchor);
-        }
-        if (cleanHole.length >= 2) cleanHoles.push(cleanHole);
+      if (pRec.holes.length > MAX_VECTOR_HOLES_PER_PATH) return undefined;
+      for (const rawHole of pRec.holes) {
+        const hole = sanitizeLoop(rawHole);
+        if (!hole) return undefined;
+        holes.push(hole);
       }
-      if (cleanHoles.length > 0) holes = cleanHoles;
     }
 
     const id =
       typeof pRec.id === "string" && pRec.id.trim().length > 0
         ? pRec.id.trim().slice(0, 80)
         : `path-${paths.length}`;
+    if (pathIds.has(id)) return undefined;
+    pathIds.add(id);
 
     paths.push({
       id,
       anchors,
       closed: Boolean(pRec.closed),
-      ...(holes ? { holes } : {}),
+      ...(holes.length ? { holes } : {}),
       style: sanitizeVectorStyle(pRec.style),
     });
   }
 
   const guides: ConstructionGuide[] = [];
+  const guideIds = new Set<string>();
+  if (rec.guides !== undefined && !Array.isArray(rec.guides)) return undefined;
   if (Array.isArray(rec.guides)) {
-    for (let i = 0; i < rec.guides.length && guides.length < MAX_VECTOR_GUIDES; i += 1) {
-      const cleanGuide = sanitizeGuide(rec.guides[i], guides.length);
-      if (cleanGuide) guides.push(cleanGuide);
+    if (rec.guides.length > MAX_VECTOR_GUIDES) return undefined;
+    for (const rawGuide of rec.guides) {
+      const guide = sanitizeGuide(rawGuide, guides.length);
+      if (!guide || guideIds.has(guide.id)) return undefined;
+      guideIds.add(guide.id);
+      guides.push(guide);
     }
   }
 
   let symmetry: VectorSymmetry | undefined;
-  if (rec.symmetry && typeof rec.symmetry === "object") {
+  if (rec.symmetry !== undefined) {
+    if (!rec.symmetry || typeof rec.symmetry !== "object") return undefined;
     const sRec = rec.symmetry as Record<string, unknown>;
     const origin = sanitizePoint(sRec.origin);
-    if (origin && isFiniteNum(sRec.axisAngleDeg)) {
-      symmetry = {
-        enabled: Boolean(sRec.enabled),
-        origin,
-        axisAngleDeg: sRec.axisAngleDeg,
-      };
-    }
+    if (!origin || !isVectorCoordinate(sRec.axisAngleDeg)) return undefined;
+    symmetry = { enabled: Boolean(sRec.enabled), origin, axisAngleDeg: sRec.axisAngleDeg };
   }
 
   return {

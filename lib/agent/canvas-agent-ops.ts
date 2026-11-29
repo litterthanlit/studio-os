@@ -11,12 +11,19 @@ import {
 } from "@/lib/canvas/design-tree-validator";
 import { getNodeTree, withUpdatedTree } from "@/lib/canvas/canvas-item-conversion";
 import {
+  isOpenAgentDirection,
+  isValidAgentDirectionStatus,
+  MAX_AGENT_DIRECTION_LABEL_CHARS,
+  MAX_AGENT_DIRECTION_NOTE_CHARS,
+} from "@/lib/canvas/agent-direction";
+import {
   clampCodeContent,
   createCodeItem,
   createEmptyCanvas,
   isCodeItem,
   normalizeCodeLanguage,
   sanitizePreviewUrl,
+  type AgentDirectionStatus,
   type ArtboardItem,
   type Breakpoint,
   type CanvasItem,
@@ -149,6 +156,14 @@ export type CanvasAgentOperation =
       type: "rename_item";
       itemId: string;
       name: string;
+    }
+  | {
+      type: "update_direction";
+      directionId: string;
+      status: AgentDirectionStatus;
+      agentNote?: string | null;
+      actorLabel?: string | null;
+      resolveComments?: boolean;
     };
 
 function uid(prefix: string): string {
@@ -626,6 +641,22 @@ export function buildCanvasSummary(state: UnifiedCanvasState) {
     y: item.y,
   }));
 
+  const pendingDirections = (state.agentDirections ?? [])
+    .filter(isOpenAgentDirection)
+    .map((direction) => ({
+      id: direction.id,
+      prompt: direction.prompt,
+      status: direction.status,
+      createdAt: direction.createdAt,
+      ...(direction.targetItemId ? { targetItemId: direction.targetItemId } : {}),
+      ...(direction.targetNodeId ? { targetNodeId: direction.targetNodeId } : {}),
+      ...(direction.targetName ? { targetName: direction.targetName } : {}),
+      ...(direction.commentIds && direction.commentIds.length > 0
+        ? { commentIds: direction.commentIds }
+        : {}),
+      ...(direction.agentNote ? { agentNote: direction.agentNote } : {}),
+    }));
+
   return {
     artboardCount: artboards.length,
     referenceCount: references.length,
@@ -637,6 +668,8 @@ export function buildCanvasSummary(state: UnifiedCanvasState) {
     codeCount: codeItems.length,
     comments,
     openCommentCount: comments.length,
+    pendingDirections,
+    pendingDirectionCount: pendingDirections.length,
     selection: {
       activeItemId: state.selection.activeItemId,
       selectedNodeId: state.selection.selectedNodeId,
@@ -645,6 +678,76 @@ export function buildCanvasSummary(state: UnifiedCanvasState) {
     },
     activeBreakpoint: state.activeBreakpoint,
     updatedAt: state.updatedAt,
+  };
+}
+
+export function getCanvasDirections(
+  state: UnifiedCanvasState,
+  options?: { status?: AgentDirectionStatus | "open" | "all" },
+) {
+  const allDirections = state.agentDirections ?? [];
+  const filterStatus = options?.status ?? "open";
+  const commentById = new Map(
+    state.items
+      .filter((item): item is NoteItem => item.kind === "note" && item.variant === "comment")
+      .map((item) => [item.id, item]),
+  );
+
+  const counts = {
+    pending: 0,
+    inProgress: 0,
+    done: 0,
+    dismissed: 0,
+    open: 0,
+    total: allDirections.length,
+  };
+
+  for (const d of allDirections) {
+    if (d.status === "pending") {
+      counts.pending += 1;
+      counts.open += 1;
+    } else if (d.status === "in_progress") {
+      counts.inProgress += 1;
+      counts.open += 1;
+    } else if (d.status === "done") {
+      counts.done += 1;
+    } else if (d.status === "dismissed") {
+      counts.dismissed += 1;
+    }
+  }
+
+  const filtered = allDirections.filter((d) => {
+    if (filterStatus === "all") return true;
+    if (filterStatus === "open") return isOpenAgentDirection(d);
+    return d.status === filterStatus;
+  });
+
+  const directions = filtered.map((d) => {
+    const linkedComments = (d.commentIds ?? [])
+      .map((cid) => commentById.get(cid))
+      .filter((c): c is NoteItem => Boolean(c))
+      .map((c) => ({
+        id: c.id,
+        text: c.text.trim(),
+        resolved: Boolean(c.resolved),
+        ...(c.author ? { author: c.author } : {}),
+        ...(c.targetItemId ? { targetItemId: c.targetItemId } : {}),
+        ...(c.targetNodeId ? { targetNodeId: c.targetNodeId } : {}),
+        ...(c.replies && c.replies.length > 0
+          ? { replies: c.replies.map((r) => ({ author: r.author, text: r.text })) }
+          : {}),
+      }));
+
+    return {
+      ...d,
+      comments: linkedComments,
+    };
+  });
+
+  return {
+    filter: filterStatus,
+    counts,
+    directions,
   };
 }
 
@@ -1373,6 +1476,75 @@ export function applyCanvasAgentOperations(
         continue;
       }
       errors.push(`rename_item: cannot rename ${item.kind} items`);
+      continue;
+    }
+
+    if (operation.type === "update_direction") {
+      const directionId = typeof operation.directionId === "string" ? operation.directionId.trim() : "";
+      if (!directionId) {
+        errors.push("update_direction: directionId is required");
+        continue;
+      }
+      if (!isValidAgentDirectionStatus(operation.status)) {
+        errors.push(
+          'update_direction: status must be "pending", "in_progress", "done", or "dismissed"',
+        );
+        continue;
+      }
+      const { agentNote, actorLabel, resolveComments } = operation;
+      if (
+        agentNote != null &&
+        (typeof agentNote !== "string" || agentNote.trim().length > MAX_AGENT_DIRECTION_NOTE_CHARS)
+      ) {
+        errors.push(`update_direction: agentNote must be null or at most ${MAX_AGENT_DIRECTION_NOTE_CHARS} characters`);
+        continue;
+      }
+      if (
+        actorLabel != null &&
+        (typeof actorLabel !== "string" || actorLabel.trim().length > MAX_AGENT_DIRECTION_LABEL_CHARS)
+      ) {
+        errors.push(`update_direction: actorLabel must be null or at most ${MAX_AGENT_DIRECTION_LABEL_CHARS} characters`);
+        continue;
+      }
+      if (resolveComments !== undefined && typeof resolveComments !== "boolean") {
+        errors.push("update_direction: resolveComments must be a boolean");
+        continue;
+      }
+      const list = state.agentDirections ?? [];
+      const dirIdx = list.findIndex((entry) => entry.id === directionId);
+      if (dirIdx < 0) {
+        errors.push(`update_direction: direction ${directionId} not found`);
+        continue;
+      }
+
+      const existing = list[dirIdx]!;
+      const nextNote = agentNote === undefined ? existing.agentNote : agentNote?.trim() || null;
+      const nextActor = actorLabel === undefined ? existing.actorLabel : actorLabel?.trim() || null;
+      // The direction timestamp participates in the canvas hash.
+      if (
+        operation.status !== existing.status ||
+        (nextNote ?? null) !== (existing.agentNote ?? null) ||
+        (nextActor ?? null) !== (existing.actorLabel ?? null)
+      ) {
+        list[dirIdx] = {
+          ...existing,
+          status: operation.status,
+          updatedAt: new Date().toISOString(),
+          ...(nextNote !== undefined ? { agentNote: nextNote } : {}),
+          ...(nextActor !== undefined ? { actorLabel: nextActor } : {}),
+        };
+      }
+
+      if (resolveComments && existing.commentIds?.length) {
+        const commentSet = new Set(existing.commentIds);
+        state.items = state.items.map((entry) =>
+          entry.kind === "note" && entry.variant === "comment" && !entry.resolved && commentSet.has(entry.id)
+            ? { ...entry, resolved: true }
+            : entry,
+        );
+      }
+
+      applied.push(`update_direction:${directionId}:${operation.status}`);
       continue;
     }
 

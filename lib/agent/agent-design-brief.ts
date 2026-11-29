@@ -44,6 +44,18 @@ export type AgentDesignBriefDirective = {
   value: string | number | string[];
 };
 
+export type AgentDesignBriefDirection = {
+  id: string;
+  prompt: string;
+  status: string;
+  createdAt: string;
+  targetItemId?: string | null;
+  targetNodeId?: string | null;
+  targetName?: string | null;
+  commentIds?: string[];
+  agentNote?: string | null;
+};
+
 export type AgentDesignBrief = {
   tasteSummary: {
     hasTasteProfile: boolean;
@@ -63,6 +75,8 @@ export type AgentDesignBrief = {
   tokens: DesignSystemTokens;
   references: AgentDesignBriefReference[];
   existingScreens: AgentDesignBriefScreen[];
+  pendingDirections: AgentDesignBriefDirection[];
+  pendingDirectionCount: number;
   schemaGuide: {
     version: "ir-v7";
     rootRule: string;
@@ -87,6 +101,7 @@ export type BuildAgentDesignBriefInput = {
   layeredTaste?: LayeredTaste | null;
   references?: AgentDesignBriefReference[];
   existingScreens?: AgentDesignBriefScreen[];
+  pendingDirections?: AgentDesignBriefDirection[];
   fidelityMode?: FidelityMode;
   appScreen?: boolean;
 };
@@ -217,6 +232,8 @@ export function buildAgentDesignBrief(input: BuildAgentDesignBriefInput): AgentD
   const availableIcons = listIconNames();
   const sampleIcons = SAMPLE_ICONS.filter((name) => availableIcons.includes(name));
 
+  const pendingDirections = input.pendingDirections ?? [];
+
   return {
     tasteSummary,
     directives: compactDirectives(compiled),
@@ -224,6 +241,8 @@ export function buildAgentDesignBrief(input: BuildAgentDesignBriefInput): AgentD
     tokens: resolvedTokens,
     references,
     existingScreens,
+    pendingDirections,
+    pendingDirectionCount: pendingDirections.length,
     schemaGuide: {
       version: "ir-v7",
       rootRule:

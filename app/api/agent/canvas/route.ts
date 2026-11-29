@@ -10,6 +10,7 @@ import {
   buildCanvasSummary,
   extractWriteFocusTarget,
   getCanvasCode,
+  getCanvasDirections,
   getCanvasNode,
   resolveInsertedNodeIds,
   type CanvasAgentOperation,
@@ -21,6 +22,7 @@ import {
   agentSaveCanvas,
   rememberRevision,
 } from "@/lib/agent/convex-agent-client";
+import { isValidAgentDirectionStatus } from "@/lib/canvas/agent-direction";
 import type { DesignSystemTokens } from "@/lib/canvas/generate-system";
 import { normalizeRemoteCanvasState } from "@/lib/canvas/canvas-convex-sync";
 import { describeDesignChanges, diffCanvasDesign } from "@/lib/canvas/design-changes";
@@ -45,6 +47,7 @@ const SURGICAL_WRITE_OPS = new Set([
  * Read: { action: "get", projectId }
  * Node: { action: "get_node", projectId, itemId, nodeId }
  * Code: { action: "get_code", projectId, itemId }
+ * Directions: { action: "get_directions", projectId, status? }
  * Write: { action: "write", projectId, operations, expectedRevision?, includeSummary? }
  * Changes: { action: "changes", projectId, sinceRevision }
  *
@@ -58,10 +61,11 @@ export async function POST(req: NextRequest) {
   }
 
   const guarded = await readGuardedJson<{
-    action: "get" | "get_node" | "get_code" | "write" | "changes";
+    action: "get" | "get_node" | "get_code" | "get_directions" | "write" | "changes";
     projectId: string;
     itemId?: string;
     nodeId?: string;
+    status?: unknown;
     operations?: CanvasAgentOperation[];
     expectedRevision?: number;
     includeSummary?: boolean;
@@ -85,6 +89,7 @@ export async function POST(req: NextRequest) {
     projectId,
     itemId,
     nodeId,
+    status,
     operations,
     expectedRevision,
     includeSummary,
@@ -343,5 +348,36 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  return NextResponse.json({ error: "action must be get, get_node, get_code, write, or changes" }, { status: 400 });
+  if (action === "get_directions") {
+    if (status !== undefined && status !== "open" && status !== "all" && !isValidAgentDirectionStatus(status)) {
+      return NextResponse.json(
+        { error: 'status must be "open", "all", "pending", "in_progress", "done", or "dismissed"' },
+        { status: 400 },
+      );
+    }
+    try {
+      const doc = await agentLoadCanvas(convexAuth, auth.projectId!);
+      const canvasState = doc?.state
+        ? normalizeRemoteCanvasState(doc.state)
+        : normalizeRemoteCanvasState(null);
+      const summary = buildCanvasSummary(canvasState);
+      const directionsResult = getCanvasDirections(canvasState, { status });
+      await rememberRevision(convexAuth, auth.projectId!, doc?.revision).catch(() => undefined);
+      return NextResponse.json({
+        projectId,
+        revision: doc?.revision ?? null,
+        ...directionsResult,
+        selection: summary.selection,
+        openComments: summary.comments,
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Failed to load canvas directions";
+      return NextResponse.json({ error: message }, { status: 502 });
+    }
+  }
+
+  return NextResponse.json(
+    { error: "action must be get, get_node, get_code, get_directions, write, or changes" },
+    { status: 400 },
+  );
 }

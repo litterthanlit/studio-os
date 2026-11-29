@@ -39,6 +39,9 @@ export function meaningfulCanvasPersistPayload(state: unknown): unknown {
     components: record.components ?? [],
     exportArtifact: record.exportArtifact ?? null,
     activeBreakpoint: record.activeBreakpoint ?? null,
+    ...(Array.isArray(record.agentDirections) && record.agentDirections.length > 0
+      ? { agentDirections: record.agentDirections }
+      : {}),
     prompt: {
       value: prompt.value ?? "",
       siteType: prompt.siteType ?? null,

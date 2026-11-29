@@ -43,7 +43,9 @@ import { isBuiltinMasterId } from "./component-builtins";
 import type {
   ComponentMaster, ComponentInstanceRef, NodeOverride,
 } from "./design-node";
+import { canQueueAgentDirection, isOpenAgentDirection, trimAgentDirectionHistory } from "./agent-direction";
 import type {
+  AgentDirection,
   UnifiedCanvasState,
   CanvasItem,
   ArtboardItem,
@@ -268,7 +270,17 @@ export type CanvasAction =
   | { type: "PICK_VARIANT"; variantIndex: number }
 
   // Responsive editing
-  | { type: "SET_ACTIVE_BREAKPOINT"; breakpoint: Breakpoint };
+  | { type: "SET_ACTIVE_BREAKPOINT"; breakpoint: Breakpoint }
+
+  // Agent direction queue (MCP handoff)
+  | { type: "ADD_AGENT_DIRECTION"; direction: AgentDirection; clearPrompt?: boolean }
+  | {
+      type: "UPDATE_AGENT_DIRECTION";
+      directionId: string;
+      changes: Partial<Pick<AgentDirection, "status" | "agentNote" | "actorLabel" | "prompt">>;
+    }
+  | { type: "REMOVE_AGENT_DIRECTION"; directionId: string }
+  | { type: "CLEAR_RESOLVED_AGENT_DIRECTIONS" };
 
 // ─── Reducer State (extends UnifiedCanvasState with in-memory history) ───────
 
@@ -951,6 +963,7 @@ const AI_PREVIEW_SAFE_ACTIONS = new Set([
   "SET_VIEWPORT", "LOAD_STATE", "APPLY_REMOTE_STATE", "UNDO", "REDO", "PUSH_HISTORY",
   "SET_PROMPT", "SET_SITE_TYPE", "TOGGLE_PROMPT_PANEL", "SET_SPLIT_RATIO",
   "SET_PROMPT_STATUS", "ADD_PROMPT_HISTORY", "REPLACE_SITE", "RESTORE_SITE",
+  "ADD_AGENT_DIRECTION", "UPDATE_AGENT_DIRECTION", "REMOVE_AGENT_DIRECTION", "CLEAR_RESOLVED_AGENT_DIRECTIONS",
 ]);
 
 export function canvasReducer(
@@ -3806,6 +3819,65 @@ export function canvasReducer(
       return {
         ...state,
         activeBreakpoint: action.breakpoint,
+        updatedAt: now(),
+      };
+    }
+
+    // ── Agent Direction Queue (MCP Handoff) ─────────────────────────────────
+
+    case "ADD_AGENT_DIRECTION": {
+      const existing = state.agentDirections ?? [];
+      const deduped = existing.filter((entry) => entry.id !== action.direction.id);
+      if (deduped.length === existing.length && !canQueueAgentDirection(existing)) return state;
+      return {
+        ...state,
+        agentDirections: trimAgentDirectionHistory([action.direction, ...deduped]),
+        prompt: action.clearPrompt ? { ...state.prompt, value: "" } : state.prompt,
+        updatedAt: now(),
+      };
+    }
+
+    case "UPDATE_AGENT_DIRECTION": {
+      const existing = state.agentDirections ?? [];
+      const idx = existing.findIndex((entry) => entry.id === action.directionId);
+      if (idx === -1) return state;
+      const timestamp = now();
+      const updated = existing.map((entry) =>
+        entry.id === action.directionId
+          ? {
+              ...entry,
+              ...action.changes,
+              updatedAt: timestamp,
+            }
+          : entry
+      );
+      return {
+        ...state,
+        agentDirections: trimAgentDirectionHistory(updated),
+        updatedAt: timestamp,
+      };
+    }
+
+    case "REMOVE_AGENT_DIRECTION": {
+      const existing = state.agentDirections ?? [];
+      const next = existing.filter((entry) => entry.id !== action.directionId);
+      if (next.length === existing.length) return state;
+      const { agentDirections: _prev, ...rest } = state;
+      return {
+        ...rest,
+        ...(next.length > 0 ? { agentDirections: next } : {}),
+        updatedAt: now(),
+      };
+    }
+
+    case "CLEAR_RESOLVED_AGENT_DIRECTIONS": {
+      const existing = state.agentDirections ?? [];
+      const next = existing.filter((entry) => isOpenAgentDirection(entry));
+      if (next.length === existing.length) return state;
+      const { agentDirections: _prev, ...rest } = state;
+      return {
+        ...rest,
+        ...(next.length > 0 ? { agentDirections: next } : {}),
         updatedAt: now(),
       };
     }

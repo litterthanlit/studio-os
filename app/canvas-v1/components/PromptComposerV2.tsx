@@ -9,8 +9,14 @@
  */
 
 import * as React from "react";
-import { ChevronDown, Loader2, RefreshCw, X } from "lucide-react";
+import { Check, ChevronDown, Copy, Loader2, RefreshCw, X } from "lucide-react";
 import { useCanvas } from "@/lib/canvas/canvas-context";
+import {
+  canQueueAgentDirection,
+  formatAgentDirectionBrief,
+  isOpenAgentDirection,
+  MAX_AGENT_DIRECTION_PROMPT_CHARS,
+} from "@/lib/canvas/agent-direction";
 import { BREAKPOINT_WIDTHS } from "@/lib/canvas/compose";
 import type { DesignNode } from "@/lib/canvas/design-node";
 import { SITE_TYPE_OPTIONS } from "@/lib/canvas/templates";
@@ -39,6 +45,7 @@ import {
   getGenerationStageLabel,
 } from "@/lib/canvas/unified-canvas-state";
 import type {
+  AgentDirection,
   CanvasItem,
   NoteItem,
   ReferenceItem,
@@ -199,6 +206,7 @@ function withGenerationBaselines(artboards: ArtboardItem[]): ArtboardItem[] {
 
 function relativeTime(iso: string): string {
   const diff = Date.now() - new Date(iso).getTime();
+  if (!Number.isFinite(diff)) return "Unknown time";
   const mins = Math.floor(diff / 60000);
   if (mins < 1) return "just now";
   if (mins < 60) return `${mins}min ago`;
@@ -302,6 +310,8 @@ type PromptComposerV2Props = {
   projectId: string;
   varySignal: number;
   retryRef: React.MutableRefObject<(() => void) | null>;
+  directionTarget: "engine" | "agent";
+  onDirectionTargetChange: (target: "engine" | "agent") => void;
   /** Compact floating Direction drawer mode (auto-height, collapsible Intent details). */
   compactFloating?: boolean;
   /** Optional close callback; renders the compact Esc pill in the header when provided. */
@@ -316,14 +326,35 @@ export function PromptComposerV2({
   projectId,
   varySignal = 0,
   retryRef,
+  directionTarget,
+  onDirectionTargetChange,
   compactFloating = false,
   onClose,
   open = true,
 }: PromptComposerV2Props) {
-  const { state, dispatch } = useCanvas();
+  const { state, dispatch, agentPresence } = useCanvas();
   const { prompt, items, selection } = state;
   const agentSteps = prompt.agentSteps ?? [];
   const isGenerating = prompt.isGenerating ?? false;
+  const agentDirections = React.useMemo(() => state.agentDirections ?? [], [state.agentDirections]);
+  const openAgentDirections = React.useMemo(
+    () => agentDirections.filter(isOpenAgentDirection),
+    [agentDirections],
+  );
+  const resolvedAgentDirections = React.useMemo(
+    () => agentDirections.filter((d) => !isOpenAgentDirection(d)),
+    [agentDirections],
+  );
+
+  const [copyFeedback, setCopyFeedback] = React.useState<
+    { directionId: string; manualBrief?: string } | null
+  >(null);
+
+  React.useEffect(() => {
+    if (!copyFeedback || copyFeedback.manualBrief) return;
+    const timeout = window.setTimeout(() => setCopyFeedback(null), 1600);
+    return () => window.clearTimeout(timeout);
+  }, [copyFeedback]);
 
   const [error, setError] = React.useState<string | null>(null);
   const [intentOpen, setIntentOpen] = React.useState(false);
@@ -1045,15 +1076,101 @@ export function PromptComposerV2({
   }, [prompt.value, open, adjustTextareaHeight]);
 
   const targetNodeLabel = selectedSection?.name ?? selectedNode?.name ?? null;
-  const promptPlaceholder = selectedSection
-    ? `Describe a change for ${selectedSection.name}...`
-    : targetNodeLabel
-      ? `Describe a change for ${targetNodeLabel} or the whole page...`
-      : "Describe a change for this screen or the whole page...";
+  const selectedItemId = selection.activeItemId ??
+    (selection.selectedItemIds.length === 1 ? selection.selectedItemIds[0] : null);
+  const targetItem = React.useMemo(
+    () => selectedItemId ? items.find((item) => item.id === selectedItemId) : undefined,
+    [items, selectedItemId],
+  );
+  const targetNode = targetItem?.id === selection.activeItemId
+    ? selectedSection ?? (selectedNode?.id === selection.selectedNodeId ? selectedNode : null)
+    : null;
+  let targetItemName: string | null = null;
+  if (targetItem) {
+    if ("name" in targetItem) targetItemName = targetItem.name;
+    else if (targetItem.kind === "reference") targetItemName = targetItem.title || "Reference";
+    else if (targetItem.kind === "note") targetItemName = targetItem.variant === "comment" ? "Comment" : "Note";
+    else if (targetItem.kind === "arrow") targetItemName = "Arrow";
+  }
+  const targetItemId = targetItem?.id;
+  const targetNodeId = targetNode?.id;
+  const resolvedTargetName = targetNode?.name || targetItemName;
+  const isAgentMode = directionTarget === "agent";
+  const directionPrompt = prompt.value.trim();
+  const queueIssue = !canQueueAgentDirection(agentDirections)
+    ? "The queue is full. Finish or remove an open direction to send another."
+    : directionPrompt.length > MAX_AGENT_DIRECTION_PROMPT_CHARS
+      ? `Directions can be up to ${MAX_AGENT_DIRECTION_PROMPT_CHARS.toLocaleString()} characters. Shorten this draft to send it.`
+      : null;
+  const queueFeedback = isAgentMode && queueIssue ? (
+    <p role="status" className="mt-1.5 text-[11px] text-[var(--destructive)]">
+      {queueIssue}
+    </p>
+  ) : null;
+
+  const promptPlaceholder = isAgentMode
+    ? resolvedTargetName
+      ? `Queue direction for ${resolvedTargetName} for your connected agent...`
+      : "Queue a direction for your connected MCP agent..."
+    : selectedSection
+      ? `Describe a change for ${selectedSection.name}...`
+      : targetNodeLabel
+        ? `Describe a change for ${targetNodeLabel} or the whole page...`
+        : "Describe a change for this screen or the whole page...";
+
+  const handleQueueAgentDirection = React.useCallback(() => {
+    if (!directionPrompt || queueIssue) return;
+    const nowIso = new Date().toISOString();
+    const direction: AgentDirection = {
+      id: uid("dir"),
+      prompt: directionPrompt,
+      status: "pending",
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      ...(targetItemId ? { targetItemId } : {}),
+      ...(targetNodeId ? { targetNodeId } : {}),
+      ...(resolvedTargetName ? { targetName: resolvedTargetName } : {}),
+      ...(unresolvedComments.length > 0 ? { commentIds: unresolvedComments.map((c) => c.id) } : {}),
+    };
+    dispatch({ type: "ADD_AGENT_DIRECTION", direction, clearPrompt: true });
+  }, [
+    directionPrompt,
+    queueIssue,
+    targetItemId,
+    targetNodeId,
+    resolvedTargetName,
+    unresolvedComments,
+    dispatch,
+  ]);
+
+  const handleCopyDirectionBrief = React.useCallback(
+    async (direction: AgentDirection) => {
+      const commentMap = new Map(
+        items
+          .filter((i): i is NoteItem => i.kind === "note" && i.variant === "comment")
+          .map((c) => [c.id, c]),
+      );
+      const linkedComments = (direction.commentIds ?? [])
+        .map((cid) => commentMap.get(cid))
+        .filter((c): c is NoteItem => Boolean(c));
+      const brief = formatAgentDirectionBrief({
+        direction,
+        projectId: convexProjectId ?? (projectId || undefined),
+        comments: linkedComments,
+      });
+      try {
+        await navigator.clipboard.writeText(brief);
+        setCopyFeedback({ directionId: direction.id });
+      } catch {
+        setCopyFeedback({ directionId: direction.id, manualBrief: brief });
+      }
+    },
+    [items, convexProjectId, projectId],
+  );
 
   const previewRefs = referenceItems.slice(0, 4);
   const hasTasteOrRefs = Boolean(tasteProfile) || referenceItems.length > 0;
-  const showQuickChips = hasArtboards && !prompt.value.trim() && !selectedSection;
+  const showQuickChips = hasArtboards && !prompt.value.trim() && !selectedSection && !isAgentMode;
   const isEmptyFloatingDirection =
     compactFloating &&
     referenceItems.length === 0 &&
@@ -1072,9 +1189,12 @@ export function PromptComposerV2({
         dispatch({ type: "SET_PROMPT", value: e.target.value });
       }}
       onKeyDown={(e) => {
+        if (e.nativeEvent.isComposing || e.keyCode === 229) return;
         if (e.key === "Enter" && (!e.shiftKey || e.metaKey || e.ctrlKey)) {
           e.preventDefault();
-          if (!isGenerating && prompt.value.trim()) {
+          if (isAgentMode) {
+            handleQueueAgentDirection();
+          } else if (!isGenerating && prompt.value.trim()) {
             void handleGenerate();
           }
         } else if (e.key === "Escape" && onClose) {
@@ -1084,7 +1204,7 @@ export function PromptComposerV2({
       }}
       placeholder={promptPlaceholder}
       rows={2}
-      disabled={isGenerating}
+      disabled={!isAgentMode && isGenerating}
       className={
         compactFloating
           ? "min-h-[44px] flex-1 resize-none bg-transparent text-[12.5px] leading-[1.5] text-[var(--text-primary)] placeholder:text-[var(--text-placeholder)] outline-none disabled:cursor-wait disabled:opacity-60"
@@ -1092,6 +1212,215 @@ export function PromptComposerV2({
       }
     />
   );
+
+  const directionTargetToggle = (
+    <div
+      role="group"
+      aria-label="Direction target"
+      className="inline-flex shrink-0 items-center rounded-[6px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] p-0.5"
+    >
+      <button
+        type="button"
+        aria-pressed={!isAgentMode}
+        onClick={() => onDirectionTargetChange("engine")}
+        className={`flex h-[22px] cursor-pointer items-center rounded-[4px] px-2 text-[11px] font-medium transition-colors ${
+          !isAgentMode
+            ? "bg-[var(--card-bg)] text-[var(--text-primary)] shadow-xs"
+            : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+        }`}
+      >
+        Engine
+      </button>
+      <button
+        type="button"
+        aria-pressed={isAgentMode}
+        onClick={() => onDirectionTargetChange("agent")}
+        className={`flex h-[22px] cursor-pointer items-center gap-1.5 rounded-[4px] px-2 text-[11px] font-medium transition-colors ${
+          isAgentMode
+            ? "bg-[var(--card-bg)] text-[var(--text-primary)] shadow-xs"
+            : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+        }`}
+      >
+        <span
+          className={`h-1.5 w-1.5 rounded-full ${
+            agentPresence ? "bg-emerald-500" : "bg-[var(--text-muted)]/50"
+          }`}
+          aria-hidden="true"
+        />
+        <span>Agent</span>
+        {openAgentDirections.length > 0 && (
+          <span className="rounded-full bg-[var(--accent-subtle)] px-1.5 py-[1px] font-mono text-[9.5px] leading-none tabular-nums text-[var(--accent-text)]">
+            {openAgentDirections.length}
+          </span>
+        )}
+      </button>
+    </div>
+  );
+
+  const agentPrimaryAction = (
+    <button
+      type="button"
+      onClick={handleQueueAgentDirection}
+      disabled={!directionPrompt || Boolean(queueIssue)}
+      className="flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-[4px] bg-[var(--accent)] px-2.5 text-[11px] font-medium text-white transition-colors hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:opacity-40"
+    >
+      <span>Send to agent</span>
+      <span className="font-mono text-[9.5px] opacity-80">⌘↵</span>
+    </button>
+  );
+
+  const agentQueuePanel = isAgentMode ? (
+    <div className="border-t border-[var(--border-subtle)] bg-[var(--sidebar-bg)] px-3 py-2">
+      <div className="flex items-center justify-between gap-2">
+        <span className="font-mono text-[9.5px] uppercase tracking-[0.08em] text-[var(--text-muted)]">
+          Agent queue · {openAgentDirections.length} open
+        </span>
+        {resolvedAgentDirections.length > 0 && (
+          <button
+            type="button"
+            onClick={() => dispatch({ type: "CLEAR_RESOLVED_AGENT_DIRECTIONS" })}
+            className="cursor-pointer font-mono text-[10px] text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)]"
+          >
+            Clear done
+          </button>
+        )}
+      </div>
+
+      {agentDirections.length === 0 ? (
+        <p className="mt-1.5 text-[11px] leading-snug text-[var(--text-muted)]">
+          Queue instructions here for your connected MCP agent (
+          <code className="font-mono text-[10px] text-[var(--text-secondary)]">get_directions</code>
+          {" · "}
+          <code className="font-mono text-[10px] text-[var(--text-secondary)]">update_direction</code>
+          ).
+        </p>
+      ) : (
+        <div className="mt-2 max-h-[190px] space-y-1.5 overflow-y-auto pr-0.5">
+          {agentDirections.map((direction) => {
+            const isOpenDir = isOpenAgentDirection(direction);
+            const manualBrief = copyFeedback?.directionId === direction.id ? copyFeedback.manualBrief : undefined;
+            const isCopied = copyFeedback?.directionId === direction.id && !manualBrief;
+            const statusLabel =
+              direction.status === "pending"
+                ? "Queued"
+                : direction.status === "in_progress"
+                  ? "Working"
+                  : direction.status === "done"
+                    ? "Done"
+                    : "Dismissed";
+            const statusClass =
+              direction.status === "done"
+                ? "bg-emerald-500/12 text-emerald-500"
+                : direction.status === "dismissed"
+                  ? "bg-[var(--surface-hover)] text-[var(--text-muted)]"
+                  : "bg-[var(--accent-subtle)] text-[var(--accent-text)]";
+
+            return (
+              <div
+                key={direction.id}
+                data-testid={`agent-direction-${direction.id}`}
+                className="rounded-[6px] border border-[var(--border-subtle)] bg-[var(--inspector-control-bg)] px-2.5 py-2"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                    <span
+                      className={`inline-flex items-center gap-1 rounded-[4px] px-1.5 py-[2px] font-mono text-[9.5px] leading-none ${statusClass}`}
+                    >
+                      {direction.status === "in_progress" && (
+                        <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-current" />
+                      )}
+                      {statusLabel}
+                    </span>
+                    {direction.targetName && (
+                      <span className="max-w-[170px] truncate font-mono text-[10px] text-[var(--text-secondary)]">
+                        {direction.targetName}
+                      </span>
+                    )}
+                    {direction.commentIds && direction.commentIds.length > 0 && (
+                      <span className="font-mono text-[9.5px] text-[var(--text-muted)]">
+                        {direction.commentIds.length} comment{direction.commentIds.length === 1 ? "" : "s"}
+                      </span>
+                    )}
+                    <span className="font-mono text-[9.5px] text-[var(--text-muted)]">
+                      {relativeTime(direction.updatedAt)}
+                    </span>
+                  </div>
+
+                  <div className="flex shrink-0 items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyDirectionBrief(direction)}
+                      title="Copy Markdown brief for agent chat"
+                      className="flex h-[20px] cursor-pointer items-center gap-1 rounded-[4px] border border-[var(--border-subtle)] bg-[var(--card-bg)] px-1.5 font-mono text-[9.5px] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-secondary)] hover:text-[var(--text-primary)]"
+                    >
+                      {isCopied ? <Check size={10} strokeWidth={1.8} /> : <Copy size={10} strokeWidth={1.6} />}
+                      <span aria-live="polite">{isCopied ? "Copied" : "Copy brief"}</span>
+                    </button>
+                    {isOpenDir && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          dispatch({
+                            type: "UPDATE_AGENT_DIRECTION",
+                            directionId: direction.id,
+                            changes: { status: "done" },
+                          })
+                        }
+                        title="Mark direction done"
+                        className="flex h-[20px] cursor-pointer items-center rounded-[4px] border border-[var(--border-subtle)] bg-[var(--card-bg)] px-1.5 font-mono text-[9.5px] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-secondary)] hover:text-[var(--text-primary)]"
+                      >
+                        Done
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      aria-label="Remove direction"
+                      title="Remove direction"
+                      onClick={() =>
+                        dispatch({ type: "REMOVE_AGENT_DIRECTION", directionId: direction.id })
+                      }
+                      className="flex size-[20px] cursor-pointer items-center justify-center rounded-[4px] text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+                    >
+                      <X size={11} strokeWidth={1.6} />
+                    </button>
+                  </div>
+                </div>
+
+                {manualBrief && (
+                  <label className="mt-2 block text-[11px] text-[var(--text-secondary)]">
+                    <span role="status">Clipboard unavailable. Select and copy the brief below.</span>
+                    <textarea
+                      className="mt-1 w-full resize-y rounded-[4px] border border-[var(--border-subtle)] bg-[var(--card-bg)] p-1.5 font-mono text-[10px]"
+                      data-focus-within-input
+                      onFocus={(e) => e.currentTarget.select()}
+                      readOnly
+                      rows={4}
+                      value={manualBrief}
+                    />
+                  </label>
+                )}
+
+                <p className="mt-1.5 whitespace-pre-wrap break-words text-[12px] leading-[1.4] text-[var(--text-primary)]">
+                  {direction.prompt}
+                </p>
+
+                {direction.agentNote && (
+                  <div className="mt-1.5 border-l-2 border-[var(--accent)] pl-2 text-[11px] leading-snug text-[var(--text-secondary)]">
+                    {direction.actorLabel ? (
+                      <span className="mr-1 font-mono text-[9.5px] uppercase text-[var(--accent-text)]">
+                        {direction.actorLabel}:
+                      </span>
+                    ) : null}
+                    {direction.agentNote}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  ) : null;
 
   const quickChips = showQuickChips ? (
     <div className="flex min-w-0 flex-wrap items-center gap-1.5">
@@ -1146,7 +1475,7 @@ export function PromptComposerV2({
       }
     >
       {/* Taste Feedback Dialog */}
-      {open && showTasteFeedback && state.pendingTasteEdits && state.pendingTasteEdits.length > 0 && (
+      {open && !isAgentMode && showTasteFeedback && state.pendingTasteEdits && state.pendingTasteEdits.length > 0 && (
         <TasteFeedbackDialog
           edits={state.pendingTasteEdits}
           onApplyAll={() => {
@@ -1171,7 +1500,8 @@ export function PromptComposerV2({
       {!compactFloating && (
         <div className="flex h-8 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--inspector-surface)] px-2.5">
           <div className="flex min-w-0 items-center gap-2">
-            {previewRefs.length > 0 && (
+            {directionTargetToggle}
+            {!isAgentMode && previewRefs.length > 0 && (
               <div className="flex shrink-0 -space-x-1">
                 {previewRefs.map((ref) =>
                   ref.imageUrl ? (
@@ -1192,21 +1522,23 @@ export function PromptComposerV2({
               </div>
             )}
             <span className="truncate font-mono text-[10px] tabular-nums text-[var(--text-secondary)]">
-              {contextStatus}
+              {isAgentMode ? (agentPresence ? "Agent connected" : "MCP queue") : contextStatus}
             </span>
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5">
-            <select
-              aria-label="Fidelity mode"
-              value={fidelityMode}
-              onChange={(e) => handleFidelityChange(e.target.value as FidelityMode)}
-              className="h-[22px] cursor-pointer rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] px-1.5 font-mono text-[10px] text-[var(--text-secondary)] outline-none transition-colors focus:border-[var(--accent)]"
-            >
-              <option value="balanced">Balanced</option>
-              <option value="close">Close</option>
-              <option value="push">Push</option>
-            </select>
+            {!isAgentMode && (
+              <select
+                aria-label="Fidelity mode"
+                value={fidelityMode}
+                onChange={(e) => handleFidelityChange(e.target.value as FidelityMode)}
+                className="h-[22px] cursor-pointer rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] px-1.5 font-mono text-[10px] text-[var(--text-secondary)] outline-none transition-colors focus:border-[var(--accent)]"
+              >
+                <option value="balanced">Balanced</option>
+                <option value="close">Close</option>
+                <option value="push">Push</option>
+              </select>
+            )}
             {onClose && (
               <button
                 type="button"
@@ -1224,30 +1556,62 @@ export function PromptComposerV2({
 
       {compactFloating ? (
         <>
-          {/* Prompt-first primary area */}
-          <div className="shrink-0 px-3 py-2.5">
-            <div className="flex items-start gap-2">
-              {promptTextarea}
+          {/* Compact header bar: Engine | Agent target switch + status + close */}
+          <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-3">
+            {directionTargetToggle}
+
+            <div className="flex min-w-0 items-center gap-2">
+              <span className="truncate font-mono text-[10px] text-[var(--text-muted)]">
+                {isAgentMode
+                  ? agentPresence
+                    ? "Agent connected"
+                    : "MCP queue"
+                  : contextStatus}
+              </span>
               {onClose && (
                 <button
                   type="button"
                   onClick={onClose}
                   title="Close Direction (Esc)"
                   aria-label="Close Direction"
-                  className="mt-0.5 flex size-[22px] shrink-0 cursor-pointer items-center justify-center rounded-[4px] text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+                  className="flex size-[22px] shrink-0 cursor-pointer items-center justify-center rounded-[4px] text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
                 >
                   <X size={13} strokeWidth={1.6} />
                 </button>
               )}
             </div>
+          </div>
+
+          {/* Prompt-first primary area */}
+          <div className="shrink-0 px-3 py-2.5">
+            <div className="flex items-start gap-2">
+              {promptTextarea}
+            </div>
 
             {quickChips && <div className="mt-2">{quickChips}</div>}
 
-            {error && (
+            {isAgentMode && (resolvedTargetName || unresolvedComments.length > 0) && (
+              <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                {resolvedTargetName && (
+                  <span className="inline-flex max-w-[240px] items-center truncate rounded-[4px] border border-[var(--border-subtle)] bg-[var(--inspector-control-bg)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-secondary)]">
+                    Target · {resolvedTargetName}
+                  </span>
+                )}
+                {unresolvedComments.length > 0 && (
+                  <span className="inline-flex items-center rounded-[4px] bg-[var(--accent-subtle)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--accent-text)]">
+                    {unresolvedComments.length} open comment{unresolvedComments.length === 1 ? "" : "s"} attached
+                  </span>
+                )}
+              </div>
+            )}
+
+            {queueFeedback}
+
+            {error && !isAgentMode && (
               <div className="mt-1.5 text-[11px] text-[var(--destructive)]">{error}</div>
             )}
 
-            {isGenerating && (
+            {isGenerating && !isAgentMode && (
               <div className="mt-1.5 flex items-center gap-1.5 font-mono text-[10px] text-[var(--text-muted)]">
                 <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--accent)]" />
                 <span className="truncate">
@@ -1257,8 +1621,8 @@ export function PromptComposerV2({
             )}
           </div>
 
-          {/* Optional contextual banner ONLY when selectedSection is active */}
-          {selectedSection && (
+          {/* Optional contextual banner ONLY when selectedSection is active in Engine mode */}
+          {!isAgentMode && selectedSection && (
             <div className="flex shrink-0 flex-wrap items-center justify-between gap-1.5 border-t border-[var(--border-subtle)] bg-[var(--accent-subtle)] px-3 py-1.5">
               <div className="flex min-w-0 items-center gap-1.5 font-mono text-[10px] text-[var(--accent-text)]">
                 <RefreshCw size={11} strokeWidth={1.6} className="shrink-0" />
@@ -1285,87 +1649,99 @@ export function PromptComposerV2({
 
           {/* Single unified compact bottom toolbar */}
           <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-t border-[var(--border-subtle)] px-2.5">
-            <div className="flex min-w-0 items-center gap-1.5">
-              {referenceItems.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setIntentOpen((prev) => !prev)}
-                  aria-expanded={intentOpen}
-                  title="Toggle reference & taste details"
-                  className="flex h-6 shrink-0 cursor-pointer items-center gap-1.5 rounded-[4px] border border-[var(--border-subtle)] bg-[var(--inspector-control-bg)] px-1.5 text-[10.5px] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-secondary)] hover:text-[var(--text-primary)]"
-                >
-                  <span className="flex shrink-0 -space-x-1">
-                    {previewRefs.map((ref) =>
-                      ref.imageUrl ? (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img
-                          key={ref.id}
-                          src={ref.imageUrl}
-                          alt=""
-                          className="h-4 w-4 rounded-[2px] border border-[var(--card-bg)] object-cover"
-                        />
-                      ) : (
-                        <span
-                          key={ref.id}
-                          className="h-4 w-4 rounded-[2px] border border-[var(--border-subtle)] bg-[var(--card-bg)]"
-                        />
-                      )
+            {isAgentMode ? (
+              <div className="flex min-w-0 items-center gap-1.5 font-mono text-[10px] text-[var(--text-muted)]">
+                <span>{designServerBacked ? "Read via MCP or copy brief" : "Copy brief to share from this device"}</span>
+              </div>
+            ) : (
+              <div className="flex min-w-0 items-center gap-1.5">
+                {referenceItems.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setIntentOpen((prev) => !prev)}
+                    aria-expanded={intentOpen}
+                    title="Toggle reference & taste details"
+                    className="flex h-6 shrink-0 cursor-pointer items-center gap-1.5 rounded-[4px] border border-[var(--border-subtle)] bg-[var(--inspector-control-bg)] px-1.5 text-[10.5px] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-secondary)] hover:text-[var(--text-primary)]"
+                  >
+                    <span className="flex shrink-0 -space-x-1">
+                      {previewRefs.map((ref) =>
+                        ref.imageUrl ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            key={ref.id}
+                            src={ref.imageUrl}
+                            alt=""
+                            className="h-4 w-4 rounded-[2px] border border-[var(--card-bg)] object-cover"
+                          />
+                        ) : (
+                          <span
+                            key={ref.id}
+                            className="h-4 w-4 rounded-[2px] border border-[var(--border-subtle)] bg-[var(--card-bg)]"
+                          />
+                        )
+                      )}
+                    </span>
+                    <span className="font-mono text-[10px] tabular-nums">
+                      {referenceItems.length} {referenceItems.length === 1 ? "ref" : "refs"}
+                    </span>
+                  </button>
+                )}
+
+                {hasTasteOrRefs && (
+                  <select
+                    aria-label="Fidelity mode"
+                    title="Reference fidelity"
+                    value={fidelityMode}
+                    onChange={(e) => handleFidelityChange(e.target.value as FidelityMode)}
+                    className="h-6 cursor-pointer rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] px-1.5 font-mono text-[10px] text-[var(--text-secondary)] outline-none transition-colors focus:border-[var(--accent)]"
+                  >
+                    <option value="balanced">Balanced</option>
+                    <option value="close">Close</option>
+                    <option value="push">Push</option>
+                  </select>
+                )}
+
+                {!isEmptyFloatingDirection && (
+                  <button
+                    type="button"
+                    aria-expanded={intentOpen}
+                    onClick={() => setIntentOpen((prev) => !prev)}
+                    className="flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-[4px] px-1.5 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+                  >
+                    {intentCard?.question && (
+                      <span className="h-1.5 w-1.5 rounded-full bg-[var(--accent)]" aria-hidden="true" />
                     )}
-                  </span>
-                  <span className="font-mono text-[10px] tabular-nums">
-                    {referenceItems.length} {referenceItems.length === 1 ? "ref" : "refs"}
-                  </span>
-                </button>
-              )}
+                    <span>{tasteProfile ? "Taste" : "Options"}</span>
+                    <ChevronDown
+                      size={12}
+                      strokeWidth={1.6}
+                      aria-hidden="true"
+                      className={`text-[var(--text-muted)] transition-transform ${intentOpen ? "rotate-180" : ""}`}
+                    />
+                  </button>
+                )}
+              </div>
+            )}
 
-              {hasTasteOrRefs && (
-                <select
-                  aria-label="Fidelity mode"
-                  title="Reference fidelity"
-                  value={fidelityMode}
-                  onChange={(e) => handleFidelityChange(e.target.value as FidelityMode)}
-                  className="h-6 cursor-pointer rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] px-1.5 font-mono text-[10px] text-[var(--text-secondary)] outline-none transition-colors focus:border-[var(--accent)]"
-                >
-                  <option value="balanced">Balanced</option>
-                  <option value="close">Close</option>
-                  <option value="push">Push</option>
-                </select>
-              )}
-
-              {!isEmptyFloatingDirection && (
-                <button
-                  type="button"
-                  aria-expanded={intentOpen}
-                  onClick={() => setIntentOpen((prev) => !prev)}
-                  className="flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-[4px] px-1.5 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
-                >
-                  {intentCard?.question && (
-                    <span className="h-1.5 w-1.5 rounded-full bg-[var(--accent)]" aria-hidden="true" />
-                  )}
-                  <span>{tasteProfile ? "Taste" : "Options"}</span>
-                  <ChevronDown
-                    size={12}
-                    strokeWidth={1.6}
-                    aria-hidden="true"
-                    className={`text-[var(--text-muted)] transition-transform ${intentOpen ? "rotate-180" : ""}`}
-                  />
-                </button>
-              )}
-            </div>
-
-            <RunButtonWithHint
-              onClick={() => {
-                void handleGenerate();
-              }}
-              disabled={isGenerating || !prompt.value.trim()}
-              isGenerating={isGenerating}
-            />
+            {isAgentMode ? (
+              agentPrimaryAction
+            ) : (
+              <RunButtonWithHint
+                onClick={() => {
+                  void handleGenerate();
+                }}
+                disabled={isGenerating || !prompt.value.trim()}
+                isGenerating={isGenerating}
+              />
+            )}
           </div>
+
+          {agentQueuePanel}
         </>
       ) : (
         <>
-          {/* Section regeneration bar (when a root-level section is selected) */}
-          {selectedSection && (
+          {/* Section regeneration bar (when a root-level section is selected in Engine mode) */}
+          {!isAgentMode && selectedSection && (
             <div className="flex shrink-0 flex-wrap items-center justify-between gap-1.5 border-b border-[var(--border-subtle)] bg-[var(--accent-subtle)] px-2.5 py-1.5">
               <div className="flex min-w-0 items-center gap-1.5 font-mono text-[10px] text-[var(--accent-text)]">
                 <RefreshCw size={11} strokeWidth={1.6} className="shrink-0" />
@@ -1394,18 +1770,27 @@ export function PromptComposerV2({
           <div className="shrink-0 p-2.5">
             <div className="flex items-end gap-2 rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] p-2 transition-colors focus-within:border-[var(--accent)]">
               {promptTextarea}
-              <RunButtonWithHint
-                onClick={() => {
-                  void handleGenerate();
-                }}
-                disabled={isGenerating || !prompt.value.trim()}
-                isGenerating={isGenerating}
-              />
+              {isAgentMode ? (
+                agentPrimaryAction
+              ) : (
+                <RunButtonWithHint
+                  onClick={() => {
+                    void handleGenerate();
+                  }}
+                  disabled={isGenerating || !prompt.value.trim()}
+                  isGenerating={isGenerating}
+                />
+              )}
             </div>
 
             <div className="mt-2 flex items-center justify-between gap-2">
               <div className="flex min-w-0 items-center gap-2">
                 {quickChips}
+                {isAgentMode && resolvedTargetName && (
+                  <span className="inline-flex max-w-[160px] items-center truncate rounded-[4px] border border-[var(--border-subtle)] bg-[var(--inspector-control-bg)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-secondary)]">
+                    Target · {resolvedTargetName}
+                  </span>
+                )}
                 {unresolvedComments.length > 0 && (
                   <span
                     className="inline-flex shrink-0 items-center gap-1 rounded-[5px] bg-[var(--accent-subtle)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--accent-text)]"
@@ -1416,30 +1801,34 @@ export function PromptComposerV2({
                 )}
               </div>
 
-              <button
-                type="button"
-                aria-expanded={intentOpen}
-                onClick={() => setIntentOpen((prev) => !prev)}
-                className="flex shrink-0 cursor-pointer items-center gap-1 text-[11px] font-medium text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)]"
-              >
-                {intentCard?.question && (
-                  <span className="h-1.5 w-1.5 rounded-full bg-[var(--accent)]" aria-hidden="true" />
-                )}
-                <span>{tasteProfile ? "Taste" : "Options"}</span>
-                <ChevronDown
-                  size={12}
-                  strokeWidth={1.6}
-                  aria-hidden="true"
-                  className={`transition-transform ${intentOpen ? "rotate-180" : ""}`}
-                />
-              </button>
+              {!isAgentMode && (
+                <button
+                  type="button"
+                  aria-expanded={intentOpen}
+                  onClick={() => setIntentOpen((prev) => !prev)}
+                  className="flex shrink-0 cursor-pointer items-center gap-1 text-[11px] font-medium text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)]"
+                >
+                  {intentCard?.question && (
+                    <span className="h-1.5 w-1.5 rounded-full bg-[var(--accent)]" aria-hidden="true" />
+                  )}
+                  <span>{tasteProfile ? "Taste" : "Options"}</span>
+                  <ChevronDown
+                    size={12}
+                    strokeWidth={1.6}
+                    aria-hidden="true"
+                    className={`transition-transform ${intentOpen ? "rotate-180" : ""}`}
+                  />
+                </button>
+              )}
             </div>
 
-            {error && (
+            {queueFeedback}
+
+            {error && !isAgentMode && (
               <div className="mt-1.5 text-[11px] text-[var(--destructive)]">{error}</div>
             )}
 
-            {isGenerating && (
+            {isGenerating && !isAgentMode && (
               <div className="mt-1.5 flex items-center gap-1.5 font-mono text-[10px] text-[var(--text-muted)]">
                 <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--accent)]" />
                 <span className="truncate">
@@ -1448,11 +1837,13 @@ export function PromptComposerV2({
               </div>
             )}
           </div>
+
+          {agentQueuePanel}
         </>
       )}
 
-      {/* Collapsible Taste / Options Drawer */}
-      {intentOpen && (
+      {/* Collapsible Taste / Options Drawer (Engine mode) */}
+      {!isAgentMode && intentOpen && (
         <div
           className={
             compactFloating

@@ -41,6 +41,9 @@ import {
   stripCanvasForPersistence,
   touchLocalCanvasSyncMetadata,
 } from "./canvas-persistence";
+import { sanitizeAgentDirections } from "./agent-direction";
+
+export { MAX_AGENT_DIRECTIONS } from "./agent-direction";
 
 // ─── Core Types ──────────────────────────────────────────────────────────────
 
@@ -71,6 +74,22 @@ export type MasterEditSession = {
   returnTo: MasterEditReturnTarget | null;
 };
 
+export type AgentDirectionStatus = "pending" | "in_progress" | "done" | "dismissed";
+
+export type AgentDirection = {
+  id: string;
+  prompt: string;
+  status: AgentDirectionStatus;
+  createdAt: string;
+  updatedAt: string;
+  targetItemId?: string | null;
+  targetNodeId?: string | null;
+  targetName?: string | null;
+  commentIds?: string[];
+  agentNote?: string | null;
+  actorLabel?: string | null;
+};
+
 export type UnifiedCanvasState = {
   schemaVersion: 4;
   viewport: { pan: { x: number; y: number }; zoom: number };
@@ -95,6 +114,8 @@ export type UnifiedCanvasState = {
     /** Live Build (1.9): top-level sections that have streamed in for the running generation. Transient — NOT persisted. */
     liveSections?: DesignNode[];
   };
+  /** Queued designer instructions for connected MCP agents (synced via Convex). */
+  agentDirections?: AgentDirection[];
   aiPreview: AIPreviewSession | null;
   masterEditSession: MasterEditSession | null;  // Track 3 — isolated master editing
   exportArtifact: ExportArtifact | null;
@@ -1052,10 +1073,13 @@ export function loadSavedUnifiedCanvas(projectId: string): UnifiedCanvasState | 
       if (parsed && (parsed.schemaVersion === 3 || parsed.schemaVersion === 4) && Array.isArray(parsed.items)) {
         const loadedState = parsed as UnifiedCanvasState;
         loadedState.components ??= [];
+        const { agentDirections, ...loadedWithoutDirections } = loadedState;
+        const normalizedDirections = sanitizeAgentDirections(agentDirections);
         return {
-          ...loadedState,
+          ...loadedWithoutDirections,
           schemaVersion: 4,
           activeBreakpoint: loadedState.activeBreakpoint ?? "desktop",
+          ...(normalizedDirections ? { agentDirections: normalizedDirections } : {}),
           selection: {
             ...loadedState.selection,
             selectedNodeIds: loadedState.selection.selectedNodeIds ?? [],

@@ -58,6 +58,21 @@ function main() {
     "linear gradient sorts unsorted stops by position"
   );
 
+  const linearOklchGrad: GradientValue = {
+    type: "linear",
+    angle: 135,
+    interpolation: "oklch",
+    stops: [
+      { color: "#312E81", position: 0 },
+      { color: "#7C3AED", position: 100 },
+    ],
+  };
+  assert.equal(
+    gradientToCss(linearOklchGrad),
+    "linear-gradient(135deg in oklch shorter hue, #312E81 0%, #7C3AED 100%)",
+    "linear OKLCh gradient uses valid CSS Images 4 syntax without a comma between angle and interpolation"
+  );
+
   const radialGrad: GradientValue = {
     type: "radial",
     position: { x: 25, y: 75 },
@@ -69,8 +84,8 @@ function main() {
   };
   assert.equal(
     gradientToCss(radialGrad),
-    "radial-gradient(in oklch shorter hue, circle at 25% 75%, #6366F1 0%, #1E1B4B 100%)",
-    "radial gradient includes custom center X/Y and OKLCh interpolation"
+    "radial-gradient(circle at 25% 75% in oklch shorter hue, #6366F1 0%, #1E1B4B 100%)",
+    "radial gradient includes custom center X/Y and valid CSS Images 4 OKLCh interpolation"
   );
 
   const conicGrad: GradientValue = {
@@ -105,8 +120,13 @@ function main() {
 
   assert.equal(
     gradientRampCss(linearGrad.stops, "oklch"),
-    "linear-gradient(in oklch shorter hue, 90deg, #000000 0%, #FFFFFF 100%)",
-    "gradientRampCss always emits left-to-right 90deg sorted ramp"
+    "linear-gradient(90deg in oklch shorter hue, #000000 0%, #FFFFFF 100%)",
+    "gradientRampCss emits valid CSS Images 4 left-to-right 90deg OKLCh ramp"
+  );
+  assert.equal(
+    gradientRampCss(linearGrad.stops, "srgb"),
+    "linear-gradient(90deg, #000000 0%, #FFFFFF 100%)",
+    "gradientRampCss emits left-to-right 90deg sRGB ramp"
   );
   assert.equal(formatGradientSummary(conicGrad), "Conic 45°", "summary formats conic angle");
   assert.equal(formatGradientSummary(radialGrad), "Radial", "summary formats radial");
@@ -250,13 +270,21 @@ function main() {
   // ── 5. designNodeToHTML + designNodeToTSX export linear, radial, conic ────
   const html = designNodeToHTML(validated);
   assert.ok(html.includes("linear-gradient(135deg"), "HTML export emits linear-gradient");
-  assert.ok(html.includes("radial-gradient(in oklch shorter hue, circle at 25% 75%"), "HTML export emits radial-gradient");
-  assert.ok(html.includes("conic-gradient(from 45deg at 100% 0% in oklch shorter hue"), "HTML export emits conic-gradient");
+  assert.ok(html.includes("radial-gradient(circle at 25% 75% in oklch shorter hue,"), "HTML export emits valid CSS Images 4 radial-gradient");
+  assert.ok(html.includes("conic-gradient(from 45deg at 100% 0% in oklch shorter hue,"), "HTML export emits valid CSS Images 4 conic-gradient");
 
   const tsx = designNodeToTSX(validated);
   assert.ok(tsx.includes("linear-gradient(135deg"), "TSX export emits linear-gradient");
-  assert.ok(tsx.includes("radial-gradient(in oklch shorter hue, circle at 25% 75%"), "TSX export emits radial-gradient");
-  assert.ok(tsx.includes("conic-gradient(from 45deg at 100% 0% in oklch shorter hue"), "TSX export emits conic-gradient");
+  assert.ok(tsx.includes("radial-gradient(circle at 25% 75% in oklch shorter hue,"), "TSX export emits valid CSS Images 4 radial-gradient");
+  assert.ok(tsx.includes("conic-gradient(from 45deg at 100% 0% in oklch shorter hue,"), "TSX export emits valid CSS Images 4 conic-gradient");
+
+  for (const preset of GRADIENT_PRESETS) {
+    const css = gradientToCss(preset.gradient);
+    assert.ok(
+      !/in oklch shorter hue,\s*(?:\d|circle|from)/.test(css),
+      `preset "${preset.name}" must not place a comma between in oklch shorter hue and geometry: ${css}`
+    );
+  }
   results.push("5. designNodeToHTML and designNodeToTSX emit linear, radial, and conic gradients");
 
   // ── 6. Component markup & design-system hygiene checks ────────────────────

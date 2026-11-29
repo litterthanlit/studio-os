@@ -94,25 +94,24 @@ export function gradientToCss(g: GradientValue): string {
   if (!g || !Array.isArray(g.stops) || g.stops.length < 2) return "";
 
   const stops = formatStopsList(g.stops);
-  const interp = g.interpolation === "oklch" ? "in oklch shorter hue, " : "";
+  const interp = g.interpolation === "oklch" ? " in oklch shorter hue" : "";
 
   if (g.type === "linear") {
     const angle = typeof g.angle === "number" && Number.isFinite(g.angle) ? g.angle : 180;
-    return `linear-gradient(${interp}${angle}deg, ${stops})`;
+    return `linear-gradient(${angle}deg${interp}, ${stops})`;
   }
 
   if (g.type === "radial") {
     const cx = typeof g.position?.x === "number" && Number.isFinite(g.position.x) ? clamp(g.position.x, 0, 100) : 50;
     const cy = typeof g.position?.y === "number" && Number.isFinite(g.position.y) ? clamp(g.position.y, 0, 100) : 50;
-    return `radial-gradient(${interp}circle at ${cx}% ${cy}%, ${stops})`;
+    return `radial-gradient(circle at ${cx}% ${cy}%${interp}, ${stops})`;
   }
 
   if (g.type === "conic") {
     const angle = typeof g.angle === "number" && Number.isFinite(g.angle) ? g.angle : 0;
     const cx = typeof g.position?.x === "number" && Number.isFinite(g.position.x) ? clamp(g.position.x, 0, 100) : 50;
     const cy = typeof g.position?.y === "number" && Number.isFinite(g.position.y) ? clamp(g.position.y, 0, 100) : 50;
-    const conicInterp = g.interpolation === "oklch" ? " in oklch shorter hue" : "";
-    return `conic-gradient(from ${angle}deg at ${cx}% ${cy}%${conicInterp}, ${stops})`;
+    return `conic-gradient(from ${angle}deg at ${cx}% ${cy}%${interp}, ${stops})`;
   }
 
   return "";
@@ -133,8 +132,8 @@ export function gradientRampCss(
           { color: "#000000", position: 0 },
           { color: "#FFFFFF", position: 100 },
         ];
-  const interp = interpolation === "oklch" ? "in oklch shorter hue, " : "";
-  return `linear-gradient(${interp}90deg, ${formatStopsList(safeStops)})`;
+  const interp = interpolation === "oklch" ? " in oklch shorter hue" : "";
+  return `linear-gradient(90deg${interp}, ${formatStopsList(safeStops)})`;
 }
 
 /**

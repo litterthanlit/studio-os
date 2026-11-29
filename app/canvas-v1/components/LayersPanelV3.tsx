@@ -11,7 +11,7 @@ import * as React from "react";
 import {
   ChevronRight, Layout, Type,
   AlignLeft, RectangleHorizontal, Grid3X3, Star, MessageSquare,
-  CreditCard, Layers, StickyNote, Diamond, X, Code,
+  CreditCard, Layers, StickyNote, Diamond, X, Code, Eye, EyeOff,
 } from "lucide-react";
 import {
   IconArtboardFrame,
@@ -23,6 +23,7 @@ import {
   IconImageHorizon,
   IconInputField,
   IconMobileDevice,
+  IconSketchBrush,
   IconStackH,
   IconStackV,
   IconTextSerif,
@@ -36,8 +37,9 @@ import type { PageNode } from "@/lib/canvas/compose";
 import type { DesignNode } from "@/lib/canvas/design-node";
 import { findDesignNodeParent, findDesignNodeById } from "@/lib/canvas/design-node";
 import { DesignNodeContextMenu } from "./DesignNodeContextMenu";
-import type { ArtboardItem, ReferenceItem, NoteItem, FrameItem, TextItem, CodeItem } from "@/lib/canvas/unified-canvas-state";
+import type { ArtboardItem, ReferenceItem, NoteItem, FrameItem, TextItem, CodeItem, SketchItem } from "@/lib/canvas/unified-canvas-state";
 import { createMoodboardReferenceItem } from "@/lib/canvas/unified-canvas-state";
+import { isValidSketchTarget } from "@/lib/canvas/sketch-path";
 import { toPng } from "html-to-image";
 import { canvasItemToDesignNode } from "@/lib/canvas/canvas-item-conversion";
 import { useLayersDragReorder, type DropTarget } from "@/app/canvas-v1/hooks/useLayersDragReorder";
@@ -872,6 +874,7 @@ export function LayersPanelV3({
   const references = items.filter((i): i is ReferenceItem => i.kind === "reference");
   const notes = items.filter((i): i is NoteItem => i.kind === "note");
   const codeItems = items.filter((i): i is CodeItem => i.kind === "code");
+  const sketchItems = items.filter((i): i is SketchItem => i.kind === "sketch");
   const canvasDesignItems = items.filter(
     (i): i is FrameItem | TextItem => i.kind === "frame" || i.kind === "text"
   );
@@ -1620,6 +1623,102 @@ export function LayersPanelV3({
               >
                 + Add code
               </button>
+            </Group>
+          )}
+
+          {/* Sketches group — hidden when empty */}
+          {sketchItems.length > 0 && (
+            <Group label="Sketches" count={sketchItems.length} defaultOpen>
+              {sketchItems.map((sketch) => {
+                const sketchSelected = selection.selectedItemIds.includes(sketch.id);
+                const isVisible = sketch.visible !== false;
+                const target = sketch.targetItemId
+                  ? items.find(
+                      (candidate) =>
+                        candidate.id === sketch.targetItemId &&
+                        candidate.id !== sketch.id &&
+                        isValidSketchTarget(candidate),
+                    )
+                  : undefined;
+                const targetName = target
+                  ? "name" in target && target.name?.trim()
+                    ? target.name.trim()
+                    : target.kind === "reference" && target.title?.trim()
+                      ? target.title.trim()
+                      : target.kind
+                  : null;
+                return (
+                  <div
+                    key={sketch.id}
+                    role="treeitem"
+                    aria-selected={sketchSelected}
+                    aria-level={1}
+                    data-layer-id={sketch.id}
+                    className={cn(
+                      "group flex min-h-7 w-full select-none items-center gap-1 rounded-[4px] px-1.5 py-1 text-left text-[12px] transition-colors duration-100",
+                      sketchSelected ? LAYER_ROW_SELECTED : LAYER_ROW_DEFAULT,
+                      !isVisible && "opacity-55",
+                    )}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => handleSelectItem(sketch.id)}
+                      className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left"
+                    >
+                      <IconSketchBrush
+                        size={13}
+                        strokeWidth={1.1}
+                        className={cn(
+                          "shrink-0",
+                          sketchSelected ? "text-[var(--accent-text)]" : "text-[var(--text-muted)]",
+                        )}
+                      />
+                      <span className="min-w-0 flex-1">
+                        <span
+                          className={cn(
+                            "block truncate text-[12px] leading-tight",
+                            sketchSelected && "font-medium text-[var(--accent-text)]",
+                          )}
+                        >
+                          {sketch.name}
+                        </span>
+                        {targetName && (
+                          <span className="block truncate font-mono text-[9.5px] leading-tight text-[var(--text-muted)]">
+                            on {targetName}
+                          </span>
+                        )}
+                      </span>
+                    </button>
+                    <span className="shrink-0 font-mono text-[10px] tabular-nums text-[var(--text-muted)]">
+                      {sketch.strokes.length}
+                    </span>
+                    <button
+                      type="button"
+                      aria-label={isVisible ? `Hide ${sketch.name}` : `Show ${sketch.name}`}
+                      title={isVisible ? "Hide sketch" : "Show sketch"}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        dispatch({
+                          type: "PUSH_HISTORY",
+                          description: isVisible ? "Hid sketch" : "Showed sketch",
+                        });
+                        dispatch({
+                          type: "UPDATE_SKETCH",
+                          sketchId: sketch.id,
+                          patch: { visible: !isVisible },
+                        });
+                      }}
+                      className="flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-[3px] text-[var(--text-muted)] transition-colors hover:bg-[var(--inspector-surface-hover)] hover:text-[var(--text-primary)]"
+                    >
+                      {isVisible ? (
+                        <Eye size={12} strokeWidth={1.5} />
+                      ) : (
+                        <EyeOff size={12} strokeWidth={1.5} />
+                      )}
+                    </button>
+                  </div>
+                );
+              })}
             </Group>
           )}
         </div>

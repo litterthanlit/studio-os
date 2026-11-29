@@ -180,10 +180,12 @@ export type ClipboardEntry = {
 type KeyboardOptions = {
   state: UnifiedCanvasState;
   dispatch: React.Dispatch<CanvasAction>;
+  activeTool?: string;
   onToggleLayers: () => void;
   onToggleInspector: () => void;
   onFocusPrompt: () => void;
   onSetActiveTool?: (tool: string) => void;
+  onToggleSketchEraser?: () => void;
   onToggleRulers?: () => void;
   onToggleInspect?: () => void;
   zoomIn?: () => void;
@@ -198,10 +200,12 @@ type KeyboardOptions = {
 export function useCanvasKeyboard({
   state,
   dispatch,
+  activeTool,
   onToggleLayers,
   onToggleInspector,
   onFocusPrompt,
   onSetActiveTool,
+  onToggleSketchEraser,
   onToggleRulers,
   onToggleInspect,
   zoomIn,
@@ -727,9 +731,7 @@ export function useCanvasKeyboard({
         } else if (state.selection.selectedItemIds.length > 0) {
           e.preventDefault();
           dispatch({ type: "PUSH_HISTORY", description: "Deleted items" });
-          for (const itemId of state.selection.selectedItemIds) {
-            dispatch({ type: "REMOVE_ITEM", itemId });
-          }
+          dispatch({ type: "REMOVE_ITEMS", itemIds: state.selection.selectedItemIds });
         }
         return;
       }
@@ -1021,14 +1023,12 @@ export function useCanvasKeyboard({
             if (unlockedItems.length > 0) {
               e.preventDefault();
               pushNudgeHistory();
-              for (const item of unlockedItems) {
-                dispatch({
-                  type: "MOVE_ITEM",
-                  itemId: item.id,
-                  x: item.x + dx,
-                  y: item.y + dy,
-                });
-              }
+              dispatch({
+                type: "MOVE_ITEMS",
+                itemIds: unlockedItems.map((item) => item.id),
+                dx,
+                dy,
+              });
             }
             return;
           }
@@ -1124,7 +1124,21 @@ export function useCanvasKeyboard({
           }
         }
 
-        // V/H/F/T/P/R/C/K — Tool palette shortcuts
+        // E — Toggle Eraser strictly while Sketch tool is active (never stolen globally)
+        if (
+          activeTool === "sketch" &&
+          onToggleSketchEraser &&
+          !isMeta &&
+          !e.altKey &&
+          !e.shiftKey &&
+          (e.key === "e" || e.key === "E")
+        ) {
+          e.preventDefault();
+          onToggleSketchEraser();
+          return;
+        }
+
+        // V/H/F/T/P/B/R/C/K — Tool palette shortcuts
         if (onSetActiveTool && !isMeta && !e.altKey && !e.shiftKey) {
           const toolMap: Record<string, string> = {
             v: "select", V: "select",
@@ -1132,6 +1146,7 @@ export function useCanvasKeyboard({
             f: "frame", F: "frame",
             t: "text", T: "text",
             p: "pen", P: "pen",
+            b: "sketch", B: "sketch",
             r: "ruler", R: "ruler",
             c: "comment", C: "comment",
             k: "prompt", K: "prompt",
@@ -1177,5 +1192,5 @@ export function useCanvasKeyboard({
 
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [state, dispatch, onToggleLayers, onToggleInspector, onFocusPrompt, onSetActiveTool, onToggleRulers, onToggleInspect, zoomIn, zoomOut, zoomTo100, zoomToFit, zoomToSelection, clipboardState, setClipboard]);
+  }, [state, dispatch, activeTool, onToggleLayers, onToggleInspector, onFocusPrompt, onSetActiveTool, onToggleSketchEraser, onToggleRulers, onToggleInspect, zoomIn, zoomOut, zoomTo100, zoomToFit, zoomToSelection, clipboardState, setClipboard]);
 }

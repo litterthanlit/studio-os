@@ -8,6 +8,7 @@
  * Run: npm run proof:sketch-canvas
  */
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { hashCanvasPersistState } from "../lib/canvas/canvas-content-hash";
 import { normalizeRemoteCanvasState } from "../lib/canvas/canvas-convex-sync";
 import { mergeCanvasStates, mergeSketchItems, type MergeCounters } from "../lib/canvas/canvas-merge";
@@ -994,6 +995,67 @@ proofCase("12. ADD_ITEM and UPDATE_ITEM sanitize rogue pathD, oversized ids, and
   const updated = state.items[0] as SketchItem;
   assert.equal(updated.targetItemId, null, "UPDATE_ITEM clears self-target");
   assert.equal("pathD" in updated.strokes[0]!, false, "UPDATE_ITEM strips rogue pathD");
+});
+
+// ─── 13. Phase 1B UI structural checks ───────────────────────────────────────
+
+proofCase("13. Phase 1B UI contracts: grouped highlighter <g>, dock Sketch (B), Sketch-only E eraser", () => {
+  const canvasSketchSrc = readFileSync("app/canvas-v1/components/CanvasSketch.tsx", "utf8");
+  const canvasSketchCode = canvasSketchSrc.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+  const highlighterGroupMatches = canvasSketchCode.match(/<g\s+opacity=\{SKETCH_HIGHLIGHTER_OPACITY\}>/g) ?? [];
+  assert.equal(
+    highlighterGroupMatches.length,
+    1,
+    "CanvasSketch.tsx must group all highlighter strokes inside a single <g opacity={SKETCH_HIGHLIGHTER_OPACITY}>",
+  );
+  assert.ok(
+    canvasSketchCode.indexOf("<g opacity={SKETCH_HIGHLIGHTER_OPACITY}>") <
+      canvasSketchCode.indexOf("{inkStrokes.map("),
+    "CanvasSketch.tsx must render highlighter group before ink strokes",
+  );
+
+  const transportBarSrc = readFileSync("app/canvas-v1/components/EditorTransportBar.tsx", "utf8");
+  assert.match(
+    transportBarSrc,
+    /id:\s*"sketch"[\s\S]*?shortcut:\s*"B"[\s\S]*?icon:\s*IconSketchBrush/,
+    'EditorTransportBar.tsx must register "sketch" (B) with IconSketchBrush',
+  );
+  const penIdx = transportBarSrc.indexOf('id: "pen"');
+  const sketchIdx = transportBarSrc.indexOf('id: "sketch"');
+  const rulerIdx = transportBarSrc.indexOf('id: "ruler"');
+  assert.ok(
+    penIdx !== -1 && sketchIdx > penIdx && sketchIdx < rulerIdx,
+    'EditorTransportBar.tsx must place "sketch" right after "pen"',
+  );
+
+  const keyboardSrc = readFileSync("app/canvas-v1/hooks/useCanvasKeyboard.ts", "utf8");
+  assert.match(
+    keyboardSrc,
+    /b:\s*"sketch",\s*B:\s*"sketch"/,
+    'useCanvasKeyboard.ts must map bare B to "sketch"',
+  );
+  assert.match(
+    keyboardSrc,
+    /activeTool\s*===\s*"sketch"[\s\S]*?onToggleSketchEraser[\s\S]*?\(e\.key\s*===\s*"e"\s*\|\|\s*e\.key\s*===\s*"E"\)/,
+    'useCanvasKeyboard.ts must strictly scope E eraser toggle to activeTool === "sketch"',
+  );
+  assert.ok(
+    keyboardSrc.includes('type: "MOVE_ITEMS"') && keyboardSrc.includes('type: "REMOVE_ITEMS"'),
+    "useCanvasKeyboard.ts must dispatch MOVE_ITEMS and REMOVE_ITEMS for multi-item operations",
+  );
+
+  // Design system hygiene across new Sketch UI files: no rounded-xl/rounded-lg or backdrop-blur
+  const uiFiles = [
+    "app/canvas-v1/components/CanvasSketch.tsx",
+    "app/canvas-v1/components/CanvasSketchOverlay.tsx",
+    "app/canvas-v1/components/SketchSubBar.tsx",
+    "app/canvas-v1/components/inspector/SketchItemInspector.tsx",
+  ];
+  for (const file of uiFiles) {
+    const src = readFileSync(file, "utf8");
+    assert.equal(/\brounded-(?:xl|lg)\b/.test(src), false, `${file} must not use rounded-xl or rounded-lg`);
+    assert.equal(/\bbackdrop-blur/.test(src), false, `${file} must not use backdrop-blur`);
+  }
 });
 
 // ─── Runner ──────────────────────────────────────────────────────────────────

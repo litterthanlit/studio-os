@@ -18,6 +18,7 @@ import {
   IconImageHorizon,
   IconInputField,
   IconPrompt,
+  IconSketchBrush,
   IconStackH,
   IconStackV,
   IconTextSerif,
@@ -50,6 +51,7 @@ import { BreakpointBadge } from "./inspector/BreakpointBadge";
 import { InspectorSkeleton } from "./inspector/InspectorSkeleton";
 import { MultiSelectActionBar } from "./MultiSelectActionBar";
 import { CodeItemInspector } from "./inspector/CodeItemInspector";
+import { SketchItemInspector } from "./inspector/SketchItemInspector";
 import type {
   CanvasItem,
   ReferenceItem,
@@ -101,6 +103,8 @@ function getSelectionSummaryIcon(
       return StickyNote;
     case "code":
       return Code;
+    case "sketch":
+      return IconSketchBrush;
     case "artboard":
       return IconArtboardFrame;
     default:
@@ -686,6 +690,7 @@ type InspectorPanelV3Props = {
   onOpenGenerate?: () => void;
   /** Bumps PromptComposerV2 vary signal in the Direction drawer (AI preview vary). */
   onBumpPromptVary?: () => void;
+  onContinueSketching?: (sketchId: string) => void;
 };
 
 export function InspectorPanelV3({
@@ -694,6 +699,7 @@ export function InspectorPanelV3({
   onExitInspect,
   onOpenGenerate,
   onBumpPromptVary,
+  onContinueSketching,
 }: InspectorPanelV3Props) {
   const { state, dispatch } = useCanvas();
   const { selection, items, prompt } = state;
@@ -922,16 +928,25 @@ export function InspectorPanelV3({
                 changes: { title: nextName } as Partial<ReferenceItem>,
               });
             }
-          : "name" in singleSelected
+          : singleSelected.kind === "sketch"
             ? (nextName: string) => {
-                dispatch({ type: "PUSH_HISTORY", description: "Renamed item" });
+                dispatch({ type: "PUSH_HISTORY", description: "Renamed sketch" });
                 dispatch({
-                  type: "UPDATE_ITEM",
-                  itemId: singleSelected.id,
-                  changes: { name: nextName } as Partial<CanvasItem>,
+                  type: "UPDATE_SKETCH",
+                  sketchId: singleSelected.id,
+                  patch: { name: nextName },
                 });
               }
-            : undefined;
+            : "name" in singleSelected
+              ? (nextName: string) => {
+                  dispatch({ type: "PUSH_HISTORY", description: "Renamed item" });
+                  dispatch({
+                    type: "UPDATE_ITEM",
+                    itemId: singleSelected.id,
+                    changes: { name: nextName } as Partial<CanvasItem>,
+                  });
+                }
+              : undefined;
       return {
         title:
           "name" in singleSelected && singleSelected.name
@@ -939,7 +954,10 @@ export function InspectorPanelV3({
             : singleSelected.kind === "reference" && singleSelected.title
               ? singleSelected.title
               : formatNodeType(singleSelected.kind),
-        meta: `${kindLabel} · ${Math.round(singleSelected.width)} × ${Math.round(singleSelected.height)}`,
+        meta:
+          singleSelected.kind === "sketch"
+            ? `${kindLabel} · ${singleSelected.strokes.length} ${singleSelected.strokes.length === 1 ? "STROKE" : "STROKES"}`
+            : `${kindLabel} · ${Math.round(singleSelected.width)} × ${Math.round(singleSelected.height)}`,
         icon: getSelectionSummaryIcon(singleSelected.kind),
         canRefine:
           !isBlankCanvasFrame &&
@@ -1019,6 +1037,14 @@ export function InspectorPanelV3({
     inspectorContent = <ReferenceInspector key={singleSelected.id} item={singleSelected} />;
   } else if (singleSelected?.kind === "code") {
     inspectorContent = <CodeItemInspector item={singleSelected} />;
+  } else if (singleSelected?.kind === "sketch") {
+    inspectorContent = (
+      <SketchItemInspector
+        key={singleSelected.id}
+        item={singleSelected}
+        onContinueSketching={onContinueSketching}
+      />
+    );
   } else if (singleSelected?.kind === "artboard") {
     inspectorContent = (
       <ArtboardInspector item={singleSelected} />

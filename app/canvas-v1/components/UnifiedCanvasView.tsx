@@ -19,7 +19,12 @@ import {
   getArtboardStartX,
   getMoodboardBounds,
 } from "@/lib/canvas/unified-canvas-state";
-import type { CanvasItem, ReferenceItem, ArtboardItem, FrameItem, NoteItem, TextItem } from "@/lib/canvas/unified-canvas-state";
+import type { CanvasItem, ReferenceItem, ArtboardItem, FrameItem, NoteItem, TextItem, SketchItem } from "@/lib/canvas/unified-canvas-state";
+import {
+  SKETCH_INK_SWATCHES,
+  resolveSketchWorldRect,
+  type SketchToolStyle,
+} from "@/lib/canvas/sketch-path";
 import { useDrag } from "../hooks/useDrag";
 import { useResize } from "../hooks/useResize";
 import { useCanvasGestures } from "../hooks/useCanvasGestures";
@@ -35,7 +40,10 @@ import { CanvasCode } from "./CanvasCode";
 import { CanvasArrow } from "./CanvasArrow";
 import { CanvasFrame } from "./CanvasFrame";
 import { CanvasText } from "./CanvasText";
+import { CanvasSketch } from "./CanvasSketch";
 import { CanvasPenOverlay } from "./CanvasPenOverlay";
+import { CanvasSketchOverlay } from "./CanvasSketchOverlay";
+import { SketchSubBar, type SketchSwatchId } from "./SketchSubBar";
 import { CanvasRulersOverlay, type CanvasGuide } from "./CanvasRulersOverlay";
 import { CanvasInspectOverlay } from "./CanvasInspectOverlay";
 import { InspectorPanelV3 } from "./InspectorPanelV3";
@@ -197,6 +205,17 @@ function getVisibleCanvasCenter(container: HTMLElement): { x: number; y: number 
   return { x: view.x + view.width / 2, y: view.y + view.height / 2 };
 }
 
+function getItemWorldRect(
+  item: CanvasItem,
+  allItems: readonly CanvasItem[],
+): { x: number; y: number; width: number; height: number } {
+  if (item.kind === "sketch") {
+    const resolved = resolveSketchWorldRect(item, allItems);
+    return { x: resolved.x, y: resolved.y, width: resolved.width, height: resolved.height };
+  }
+  return { x: item.x, y: item.y, width: item.width, height: item.height };
+}
+
 const LAYERS_DEFAULT_OPEN_QUERY = "(min-width: 1200px)";
 
 function subscribeLayersDefaultQuery(onChange: () => void): () => void {
@@ -264,6 +283,10 @@ export function UnifiedCanvasView({
   const [exportMenu, setExportMenu] = React.useState<{ trigger?: HTMLButtonElement } | null>(null);
   const [showComponentGallery, setShowComponentGallery] = React.useState(false);
   const [activeTool, setActiveTool] = React.useState("select");
+  const [sketchStyle, setSketchStyle] = React.useState<SketchToolStyle>("pen");
+  const [sketchSwatchId, setSketchSwatchId] = React.useState<SketchSwatchId>("ink");
+  const [sketchEraser, setSketchEraser] = React.useState(false);
+  const [activeSessionSketchId, setActiveSessionSketchId] = React.useState<string | null>(null);
   const [inspectMode, setInspectMode] = React.useState(false);
   const [showRulers, setShowRulers] = React.useState(false);
   const [guides, setGuides] = React.useState<CanvasGuide[]>([]);
@@ -391,6 +414,10 @@ export function UnifiedCanvasView({
         togglePromptDrawer();
         return;
       }
+      if (tool !== "sketch") {
+        setActiveSessionSketchId(null);
+        setSketchEraser(false);
+      }
       setActiveTool(tool);
     },
     [togglePromptDrawer]
@@ -494,6 +521,40 @@ export function UnifiedCanvasView({
     if (activeTool === "ruler") setShowRulers(true);
   }, [activeTool]);
 
+  const activeSketchSwatch =
+    SKETCH_INK_SWATCHES.find((s) => s.id === sketchSwatchId) ?? SKETCH_INK_SWATCHES[0];
+  const sketchColor =
+    effectiveTheme === "dark" ? activeSketchSwatch.darkColor : activeSketchSwatch.color;
+
+  const exitSketchMode = React.useCallback(() => {
+    setActiveSessionSketchId(null);
+    setSketchEraser(false);
+    setActiveTool("select");
+  }, []);
+
+  const handleContinueSketching = React.useCallback((sketchId: string) => {
+    setSketchEraser(false);
+    setActiveSessionSketchId(sketchId);
+    setActiveTool("sketch");
+  }, []);
+
+  const handleOpenDirectionFromSketch = React.useCallback(() => {
+    const sketches = items.filter((i): i is SketchItem => i.kind === "sketch");
+    const targetSketch =
+      (activeSessionSketchId
+        ? sketches.find((s) => s.id === activeSessionSketchId)
+        : undefined) ??
+      sketches.reduce<SketchItem | undefined>(
+        (best, s) => (!best || s.zIndex >= best.zIndex ? s : best),
+        undefined,
+      );
+    if (targetSketch) {
+      dispatch({ type: "SELECT_ITEM", itemId: targetSketch.id });
+    }
+    exitSketchMode();
+    openPromptDrawer();
+  }, [activeSessionSketchId, dispatch, exitSketchMode, items, openPromptDrawer]);
+
   const commentItems = React.useMemo(
     () => items.filter((i): i is NoteItem => i.kind === "note" && i.variant === "comment"),
     [items],
@@ -506,10 +567,12 @@ export function UnifiedCanvasView({
   useCanvasKeyboard({
     state,
     dispatch,
+    activeTool,
     onToggleLayers: () => setShowLayers((v) => !v),
     onToggleInspector: () => setShowInspector((v) => !v),
     onFocusPrompt: openPromptDrawer,
     onSetActiveTool: handleToolChange,
+    onToggleSketchEraser: () => setSketchEraser((v) => !v),
     onToggleRulers: () => setShowRulers((v) => !v),
     onToggleInspect: () => setInspectMode((v) => !v),
     zoomIn: zoomInStable,
@@ -553,22 +616,47 @@ export function UnifiedCanvasView({
     itemsRef.current = items;
   }, [items]);
 
+  // Multi-select drag tracking (dispatches MOVE_ITEMS so attached sketches never double-move)
+  const dragMultiIdsRef = React.useRef<string[] | null>(null);
+  const lastDragPosRef = React.useRef<{ x: number; y: number } | null>(null);
+
   // Auto-extract colors/fonts/tags from references
   const { isAnalyzing } = useReferenceExtractor(items, dispatch);
 
   const dragHandlers = useDrag({
     zoom: viewport.zoom,
-    onDragStart: (itemId) => {
+    onDragStart: (itemId, startPos) => {
       setDraggingId(itemId);
       setDropTargetArtboardId(null);
       // FIX: Push history BEFORE the drag starts so undo restores the pre-drag position.
       // Previously this was in onDragEnd which captured the already-moved state.
       dispatch({ type: "PUSH_HISTORY", description: "Moved item" });
-      if (!state.selection.selectedItemIds.includes(itemId)) {
-        dispatch({ type: "SELECT_ITEM", itemId });
+      if (
+        state.selection.selectedItemIds.includes(itemId) &&
+        state.selection.selectedItemIds.length > 1
+      ) {
+        dragMultiIdsRef.current = [...state.selection.selectedItemIds];
+        lastDragPosRef.current = startPos;
+      } else {
+        dragMultiIdsRef.current = null;
+        lastDragPosRef.current = null;
+        if (!state.selection.selectedItemIds.includes(itemId)) {
+          dispatch({ type: "SELECT_ITEM", itemId });
+        }
       }
     },
     onDragMove: (itemId, newPos) => {
+      if (dragMultiIdsRef.current && lastDragPosRef.current) {
+        const dx = newPos.x - lastDragPosRef.current.x;
+        const dy = newPos.y - lastDragPosRef.current.y;
+        lastDragPosRef.current = newPos;
+        if (dx !== 0 || dy !== 0) {
+          dispatch({ type: "MOVE_ITEMS", itemIds: dragMultiIdsRef.current, dx, dy });
+        }
+        setDropTargetArtboardId(null);
+        return;
+      }
+
       dispatch({ type: "MOVE_ITEM", itemId, x: newPos.x, y: newPos.y });
 
       // Detect artboard or frame overlap for frame/text items
@@ -600,10 +688,25 @@ export function UnifiedCanvasView({
       }
     },
     onDragCancel: () => {
+      dragMultiIdsRef.current = null;
+      lastDragPosRef.current = null;
       setDropTargetArtboardId(null);
       setDraggingId(null);
     },
     onDragEnd: (itemId, finalPos) => {
+      if (dragMultiIdsRef.current && lastDragPosRef.current) {
+        const dx = finalPos.x - lastDragPosRef.current.x;
+        const dy = finalPos.y - lastDragPosRef.current.y;
+        if (dx !== 0 || dy !== 0) {
+          dispatch({ type: "MOVE_ITEMS", itemIds: dragMultiIdsRef.current, dx, dy });
+        }
+        dragMultiIdsRef.current = null;
+        lastDragPosRef.current = null;
+        setDropTargetArtboardId(null);
+        setDraggingId(null);
+        return;
+      }
+
       const dropTarget = dropTargetArtboardIdRef.current;
 
       if (dropTarget) {
@@ -898,17 +1001,19 @@ export function UnifiedCanvasView({
   // ── Zoom-to-fit: center all artboards in viewport ──────────────────
 
   const zoomToFit = React.useCallback(() => {
-    const primary = items.filter((i) => i.kind === "artboard" || i.kind === "frame" || i.kind === "text");
-    const targets = primary.length > 0 ? primary : items;
+    const visibleItems = items.filter((i) => i.kind !== "sketch" || i.visible !== false);
+    const primary = visibleItems.filter((i) => i.kind === "artboard" || i.kind === "frame" || i.kind === "text");
+    const targets = primary.length > 0 ? primary : visibleItems;
     if (targets.length === 0) return;
 
     const PADDING = 136;
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
     for (const item of targets) {
-      minX = Math.min(minX, item.x);
-      minY = Math.min(minY, item.y);
-      maxX = Math.max(maxX, item.x + item.width);
-      maxY = Math.max(maxY, item.y + item.height);
+      const rect = getItemWorldRect(item, items);
+      minX = Math.min(minX, rect.x);
+      minY = Math.min(minY, rect.y);
+      maxX = Math.max(maxX, rect.x + rect.width);
+      maxY = Math.max(maxY, rect.y + rect.height);
     }
 
     const container = containerRef.current;
@@ -938,7 +1043,12 @@ export function UnifiedCanvasView({
         const PADDING = 124;
         const container = containerRef.current;
         if (!container) return;
-        const { pan, zoom } = fitBoxInVisibleRect(container, item, PADDING, 2.5);
+        const { pan, zoom } = fitBoxInVisibleRect(
+          container,
+          getItemWorldRect(item, items),
+          PADDING,
+          2.5,
+        );
         triggerDiscreteZoom();
         dispatch({ type: "SET_VIEWPORT", pan, zoom });
         return;
@@ -1158,11 +1268,13 @@ export function UnifiedCanvasView({
 
       // Find all items whose bounds intersect with the selection rectangle
       const intersecting = items.filter((item) => {
+        if (item.kind === "sketch" && item.visible === false) return false;
+        const rect = getItemWorldRect(item, items);
         return (
-          selBox.x < item.x + item.width &&
-          selBox.x + selBox.w > item.x &&
-          selBox.y < item.y + item.height &&
-          selBox.y + selBox.h > item.y
+          selBox.x < rect.x + rect.width &&
+          selBox.x + selBox.w > rect.x &&
+          selBox.y < rect.y + rect.height &&
+          selBox.y + selBox.h > rect.y
         );
       });
 
@@ -1458,6 +1570,7 @@ export function UnifiedCanvasView({
       {items.length === 0 &&
         activeTool !== "frame" &&
         activeTool !== "text" &&
+        activeTool !== "sketch" &&
         !canvasFrameDraw.drawRect &&
         !canvasTextPlace.drawRect && (
         <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-6">
@@ -1629,6 +1742,17 @@ export function UnifiedCanvasView({
                   onPointerDown={handleItemPointerDown}
                 />
               );
+            case "sketch":
+              return (
+                <CanvasSketch
+                  key={item.id}
+                  item={item}
+                  allItems={items}
+                  activeTool={activeTool}
+                  isDragging={draggingId === item.id}
+                  onPointerDown={handleItemPointerDown}
+                />
+              );
             default:
               return null;
           }
@@ -1764,6 +1888,7 @@ export function UnifiedCanvasView({
             <AltSpacingOverlay
               source={selectedItemForAlt}
               target={hoveredItemForAlt}
+              items={items}
               zoom={viewport.zoom}
               worldRef={canvasWorldRef}
             />
@@ -1790,6 +1915,23 @@ export function UnifiedCanvasView({
           existingItems={items}
           dispatch={dispatch}
           onDone={() => setActiveTool("select")}
+        />
+      )}
+
+      {/* Freehand Sketch & Redline overlay */}
+      {activeTool === "sketch" && (
+        <CanvasSketchOverlay
+          viewport={viewport}
+          screenToCanvas={screenToCanvas}
+          items={items}
+          style={sketchStyle}
+          color={sketchColor}
+          isEraser={sketchEraser}
+          activeSessionSketchId={activeSessionSketchId}
+          onSessionSketchIdChange={setActiveSessionSketchId}
+          spaceHeldRef={spaceHeldRef}
+          dispatch={dispatch}
+          onDone={exitSketchMode}
         />
       )}
 
@@ -1865,6 +2007,7 @@ export function UnifiedCanvasView({
           }}
           onOpenGenerate={openEngineDirection}
           onBumpPromptVary={bumpPromptVary}
+          onContinueSketching={handleContinueSketching}
         />
       )}
 
@@ -1912,6 +2055,27 @@ export function UnifiedCanvasView({
           />
         </div>
       </div>
+
+      {/* Floating Sketch sub-bar above bottom dock */}
+      {activeTool === "sketch" && !promptDrawerOpen && (
+        <SketchSubBar
+          style={sketchStyle}
+          onStyleChange={(nextStyle) => {
+            setSketchStyle(nextStyle);
+            setSketchEraser(false);
+          }}
+          swatchId={sketchSwatchId}
+          onSwatchChange={(nextSwatchId) => {
+            setSketchSwatchId(nextSwatchId);
+            setSketchEraser(false);
+          }}
+          isDarkTheme={effectiveTheme === "dark"}
+          isEraser={sketchEraser}
+          onToggleEraser={() => setSketchEraser((v) => !v)}
+          hasSketches={Boolean(activeSessionSketchId) || items.some((i) => i.kind === "sketch")}
+          onOpenDirection={handleOpenDirectionFromSketch}
+        />
+      )}
 
       {/* Bottom floating tool dock */}
       <EditorTransportBar

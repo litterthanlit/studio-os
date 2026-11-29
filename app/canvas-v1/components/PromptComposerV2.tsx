@@ -1087,7 +1087,8 @@ export function PromptComposerV2({
     : null;
   let targetItemName: string | null = null;
   if (targetItem) {
-    if ("name" in targetItem) targetItemName = targetItem.name;
+    if (targetItem.kind === "sketch") targetItemName = targetItem.name || "Sketch";
+    else if ("name" in targetItem) targetItemName = targetItem.name;
     else if (targetItem.kind === "reference") targetItemName = targetItem.title || "Reference";
     else if (targetItem.kind === "note") targetItemName = targetItem.variant === "comment" ? "Comment" : "Note";
     else if (targetItem.kind === "arrow") targetItemName = "Arrow";

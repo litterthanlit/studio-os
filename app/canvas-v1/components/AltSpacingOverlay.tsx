@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import type { CanvasItem } from "@/lib/canvas/unified-canvas-state";
+import { resolveSketchWorldRect } from "@/lib/canvas/sketch-path";
 
 type Rect = {
   x: number;
@@ -13,6 +14,7 @@ type Rect = {
 export type AltSpacingOverlayProps = {
   source: CanvasItem;
   target: CanvasItem;
+  items?: readonly CanvasItem[];
   zoom: number;
   worldRef: React.RefObject<HTMLDivElement | null>;
 };
@@ -20,7 +22,15 @@ export type AltSpacingOverlayProps = {
 const GUIDE_COLOR = "#E11D48";
 const EXTENSION_COLOR = "rgba(225, 29, 72, 0.55)";
 
-function readSpacingBounds(item: CanvasItem, artboardBody: HTMLElement | null | undefined): Rect {
+function readSpacingBounds(
+  item: CanvasItem,
+  artboardBody: HTMLElement | null | undefined,
+  allItems?: readonly CanvasItem[],
+): Rect {
+  if (item.kind === "sketch" && allItems) {
+    const resolved = resolveSketchWorldRect(item, allItems);
+    return { x: resolved.x, y: resolved.y, width: resolved.width, height: resolved.height };
+  }
   if (!artboardBody) return item;
   // The artboard body is positioned relative to its item wrapper. Layout metrics stay in
   // canvas units during zoom transitions and exclude the header from the measurement.
@@ -36,7 +46,13 @@ function readSpacingBounds(item: CanvasItem, artboardBody: HTMLElement | null | 
  * Figma-style red edge-to-edge distance guides rendered when holding Alt/Option
  * and hovering another canvas item relative to the primary selection.
  */
-export function AltSpacingOverlay({ source: sourceItem, target: targetItem, zoom, worldRef }: AltSpacingOverlayProps) {
+export function AltSpacingOverlay({
+  source: sourceItem,
+  target: targetItem,
+  items,
+  zoom,
+  worldRef,
+}: AltSpacingOverlayProps) {
   const [bounds, setBounds] = React.useState<{ source: Rect; target: Rect } | null>(null);
 
   React.useLayoutEffect(() => {
@@ -48,8 +64,8 @@ export function AltSpacingOverlay({ source: sourceItem, target: targetItem, zoom
     const sourceBody = getArtboardBody(sourceItem);
     const targetBody = getArtboardBody(targetItem);
     const measure = () => setBounds({
-      source: readSpacingBounds(sourceItem, sourceBody),
-      target: readSpacingBounds(targetItem, targetBody),
+      source: readSpacingBounds(sourceItem, sourceBody, items),
+      target: readSpacingBounds(targetItem, targetBody, items),
     });
     measure();
 
@@ -62,9 +78,12 @@ export function AltSpacingOverlay({ source: sourceItem, target: targetItem, zoom
       }
     }
     return () => observer.disconnect();
-  }, [sourceItem, targetItem, worldRef]);
+  }, [sourceItem, targetItem, items, worldRef]);
 
-  const { source, target } = bounds ?? { source: sourceItem, target: targetItem };
+  const { source, target } = bounds ?? {
+    source: readSpacingBounds(sourceItem, null, items),
+    target: readSpacingBounds(targetItem, null, items),
+  };
   const invZoom = 1 / Math.max(zoom, 0.25);
   const tickLength = 6 * invZoom;
   const tickHalf = tickLength / 2;

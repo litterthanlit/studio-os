@@ -24,9 +24,15 @@ import { isValidRemoteCanvasState, normalizeRemoteCanvasState } from "./canvas-c
 import { getNodeTree, withUpdatedTree } from "./canvas-item-conversion";
 import { findDesignNodeById, type DesignNode } from "./design-node";
 import {
+  enforceCanvasSketchByteBudget,
+  sanitizeSketchItem,
+  type SketchStroke,
+} from "./sketch-path";
+import {
   createEmptyCanvas,
   type AgentDirection,
   type CanvasItem,
+  type SketchItem,
   type UnifiedCanvasState,
 } from "./unified-canvas-state";
 
@@ -383,6 +389,122 @@ function sameValue(a: unknown, b: unknown): boolean {
   return stableSerialize(a) === stableSerialize(b);
 }
 
+const SKETCH_META_KEYS = [
+  "name",
+  "label",
+  "visible",
+  "locked",
+  "targetItemId",
+  "x",
+  "y",
+  "width",
+  "height",
+  "zIndex",
+] as const;
+
+/**
+ * True three-way merge for a `SketchItem` modified concurrently by designer and agent.
+ * Merges top-level metadata via `mergeValue` and diffs `strokes` by `stroke.id` against
+ * `base.strokes` so local erasures stay erased and independent additions from both sides
+ * are preserved.
+ */
+export function mergeSketchItems(
+  base: SketchItem,
+  local: SketchItem,
+  remote: SketchItem,
+  counters: MergeCounters,
+): SketchItem {
+  const b = base as unknown as Fields;
+  const l = local as unknown as Fields;
+  const r = remote as unknown as Fields;
+
+  const mergedMeta: Fields = {
+    id: remote.id,
+    kind: "sketch",
+  };
+  for (const key of SKETCH_META_KEYS) {
+    const value = mergeValue(b[key], l[key], r[key], 0, counters);
+    if (value !== undefined) {
+      mergedMeta[key] = value;
+    }
+  }
+
+  const baseById = new Map(base.strokes.map((stroke) => [stroke.id, stroke]));
+  const localById = new Map(local.strokes.map((stroke) => [stroke.id, stroke]));
+  const remoteById = new Map(remote.strokes.map((stroke) => [stroke.id, stroke]));
+
+  const orderedIds: string[] = [];
+  const seen = new Set<string>();
+  const addId = (id: string) => {
+    if (!seen.has(id)) {
+      seen.add(id);
+      orderedIds.push(id);
+    }
+  };
+  for (const stroke of remote.strokes) addId(stroke.id);
+  for (const stroke of local.strokes) addId(stroke.id);
+
+  const mergedStrokes: SketchStroke[] = [];
+  for (const id of orderedIds) {
+    const baseStroke = baseById.get(id);
+    const localStroke = localById.get(id);
+    const remoteStroke = remoteById.get(id);
+
+    if (localStroke && !remoteStroke && !baseStroke) {
+      mergedStrokes.push(localStroke);
+      counters.localKept += 1;
+      continue;
+    }
+    if (remoteStroke && !localStroke && !baseStroke) {
+      mergedStrokes.push(remoteStroke);
+      continue;
+    }
+    if (baseStroke && !localStroke && remoteStroke) {
+      if (equal(remoteStroke, baseStroke)) {
+        // Deleted in local and untouched in remote -> keep deleted.
+        counters.localKept += 1;
+      } else {
+        // Deleted in local but modified in remote -> remote wins.
+        mergedStrokes.push(remoteStroke);
+        counters.conflicts += 1;
+      }
+      continue;
+    }
+    if (baseStroke && localStroke && !remoteStroke) {
+      if (!equal(localStroke, baseStroke)) {
+        // Deleted in remote while modified in local -> remote wins, report conflict.
+        counters.conflicts += 1;
+      }
+      continue;
+    }
+    if (localStroke && remoteStroke && !baseStroke) {
+      if (!equal(localStroke, remoteStroke)) {
+        counters.conflicts += 1;
+      }
+      mergedStrokes.push(remoteStroke);
+      continue;
+    }
+    if (!localStroke || !remoteStroke || !baseStroke) continue;
+
+    if (equal(localStroke, baseStroke)) {
+      mergedStrokes.push(remoteStroke);
+    } else if (equal(remoteStroke, baseStroke)) {
+      mergedStrokes.push(localStroke);
+      counters.localKept += 1;
+    } else if (equal(localStroke, remoteStroke)) {
+      mergedStrokes.push(remoteStroke);
+    } else {
+      mergedStrokes.push(remoteStroke);
+      counters.conflicts += 1;
+    }
+  }
+
+  return sanitizeSketchItem({
+    ...(mergedMeta as unknown as SketchItem),
+    strokes: mergedStrokes,
+  });
+}
+
 /**
  * Merge two versions of one item that both changed since `base`. Fields of the item are merged
  * one by one. The design tree is merged node by node. Returns null when that is not possible
@@ -394,6 +516,11 @@ export function mergeItemContents(
   remote: CanvasItem,
 ): { item: CanvasItem; conflicts: number } | null {
   if (base.kind !== local.kind || local.kind !== remote.kind) return null;
+  if (base.kind === "sketch" && local.kind === "sketch" && remote.kind === "sketch") {
+    const counters: MergeCounters = { conflicts: 0, localKept: 0 };
+    const merged = mergeSketchItems(base, local, remote, counters);
+    return { item: merged, conflicts: counters.conflicts };
+  }
   const counters: MergeCounters = { conflicts: 0, localKept: 0 };
   const treeKeys = TREE_OWNED_KEYS[remote.kind] ?? [];
   const b = base as unknown as Fields;
@@ -500,7 +627,7 @@ export function mergeCanvasItems(args: {
   for (const item of args.local) {
     if (!R.has(item.id) && taken.has(item.id)) items.push(taken.get(item.id)!);
   }
-  return { items, conflicts, localChangesKept };
+  return { items: enforceCanvasSketchByteBudget(items), conflicts, localChangesKept };
 }
 
 /** The sentence the toast shows after a merge that had conflicts. Empty when there were none. */

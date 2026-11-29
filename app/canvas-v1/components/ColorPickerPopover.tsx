@@ -4,6 +4,16 @@ import * as React from "react";
 import { createPortal } from "react-dom";
 import { STUDIO_INSPECTOR_ROOT_PROPS, STUDIO_INSPECTOR_SELECTOR } from "../hooks/canvas-keyboard-scope";
 import { AnimatePresence, motion } from "framer-motion";
+import { ArrowLeftRight, Plus, RotateCw, X } from "lucide-react";
+import type { GradientStop, GradientValue } from "@/lib/canvas/design-node";
+import {
+  flipGradientStops,
+  GRADIENT_PRESETS,
+  gradientRampCss,
+  gradientToCss,
+  interpolateStopColorAt,
+  rotateGradientAngle,
+} from "@/lib/canvas/gradient-utils";
 import { formatPaint, parsePaint } from "./inspector/layer-paint";
 
 // ─── Constants ───────────────────────────────────────────────────────────────
@@ -23,11 +33,19 @@ const DEFAULT_COLORS = [
   "#8B5CF6",
 ];
 
-const POPOVER_WIDTH = 240;
+const POPOVER_WIDTH = 248;
 const VIEWPORT_PADDING = 8;
-const GRADIENT_WIDTH = 216;
-const GRADIENT_HEIGHT = 160;
+const GRADIENT_WIDTH = 224;
+const GRADIENT_HEIGHT = 144;
 const SLIDER_HEIGHT = 14;
+const CHECKER_BG =
+  "repeating-conic-gradient(var(--inspector-border, #d4d4d4) 0% 25%, transparent 0% 50%)";
+
+const GRADIENT_TYPES: Array<{ value: GradientValue["type"]; label: string }> = [
+  { value: "linear", label: "Linear" },
+  { value: "radial", label: "Radial" },
+  { value: "conic", label: "Conic" },
+];
 
 // ─── Color Math ──────────────────────────────────────────────────────────────
 
@@ -162,7 +180,13 @@ function hsvToRgb(h: number, s: number, v: number): [number, number, number] {
   ];
 }
 
-// ─── Gradient Drawing ────────────────────────────────────────────────────────
+function normalizeColorKey(raw: string): string {
+  const parsed = parsePaint(raw);
+  if (parsed) return formatPaint(parsed.hex, parsed.alpha);
+  return raw.trim().toLowerCase();
+}
+
+// ─── Canvas Drawing ──────────────────────────────────────────────────────────
 
 function drawSaturationBrightness(
   canvas: HTMLCanvasElement,
@@ -172,17 +196,14 @@ function drawSaturationBrightness(
   if (!ctx) return;
   const { width, height } = canvas;
 
-  // Base hue color
   const hueColor = hsvToHex(hue, 1, 1);
 
-  // White → hue (left to right)
   const gH = ctx.createLinearGradient(0, 0, width, 0);
   gH.addColorStop(0, "#FFFFFF");
   gH.addColorStop(1, hueColor);
   ctx.fillStyle = gH;
   ctx.fillRect(0, 0, width, height);
 
-  // Transparent → black (top to bottom)
   const gV = ctx.createLinearGradient(0, 0, 0, height);
   gV.addColorStop(0, "rgba(0,0,0,0)");
   gV.addColorStop(1, "#000000");
@@ -209,7 +230,6 @@ function drawOpacityStrip(
   if (!ctx) return;
   const { width, height } = canvas;
 
-  // Checkerboard pattern
   const checkSize = 4;
   for (let y = 0; y < height; y += checkSize) {
     for (let x = 0; x < width; x += checkSize) {
@@ -220,7 +240,6 @@ function drawOpacityStrip(
     }
   }
 
-  // Gradient from transparent → current color
   const parsed = hexToHsv(hex);
   const [r, g, b] = parsed
     ? hsvToRgb(parsed.h, parsed.s, parsed.v)
@@ -235,11 +254,20 @@ function drawOpacityStrip(
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
-type ColorPickerPopoverProps = {
+export type ColorPickerGradientSupport = {
+  mode: "solid" | "gradient";
+  gradient: GradientValue | null;
+  onModeChange: (mode: "solid" | "gradient") => void;
+  onGradientChange: (gradient: GradientValue) => void;
+  solidDisabledReason?: string;
+};
+
+export type ColorPickerPopoverProps = {
   open: boolean;
   value: string;
   anchorEl: HTMLElement | null;
   documentColors?: string[];
+  gradientSupport?: ColorPickerGradientSupport;
   onSelect: (color: string) => void;
   onClose: () => void;
 };
@@ -251,6 +279,7 @@ export function ColorPickerPopover({
   value,
   anchorEl,
   documentColors = [],
+  gradientSupport,
   onSelect,
   onClose,
 }: ColorPickerPopoverProps) {
@@ -258,6 +287,7 @@ export function ColorPickerPopover({
   const gradientRef = React.useRef<HTMLCanvasElement>(null);
   const hueRef = React.useRef<HTMLCanvasElement>(null);
   const opacityRef = React.useRef<HTMLCanvasElement>(null);
+  const rampRef = React.useRef<HTMLDivElement>(null);
 
   const [mounted, setMounted] = React.useState(false);
   const [position, setPosition] = React.useState<{
@@ -265,32 +295,102 @@ export function ColorPickerPopover({
     left: number;
   } | null>(null);
 
-  const [color, setColor] = React.useState(() => readPickerColor(value));
+  const isGradientMode = Boolean(
+    gradientSupport &&
+      gradientSupport.mode === "gradient" &&
+      gradientSupport.gradient &&
+      gradientSupport.gradient.stops.length >= 2
+  );
+  const activeGradient = isGradientMode ? gradientSupport!.gradient! : null;
+  const activeStops = React.useMemo(
+    () => (activeGradient ? activeGradient.stops : []),
+    [activeGradient]
+  );
+
+  const [selectedStopIndex, setSelectedStopIndex] = React.useState(0);
+  const clampedStopIndex =
+    activeStops.length > 0 ? Math.min(selectedStopIndex, activeStops.length - 1) : 0;
+  const selectedStop = activeStops[clampedStopIndex] ?? null;
+  const effectiveValue = isGradientMode ? (selectedStop?.color ?? "#000000") : value;
+
+  const [color, setColor] = React.useState(() => readPickerColor(effectiveValue));
   const colorRef = React.useRef(color);
-  const lastOutputRef = React.useRef(value);
+  const lastOutputRef = React.useRef(effectiveValue);
+  const lastPropValueRef = React.useRef(effectiveValue);
   const { h: hue, s: sat, v: bri, opacity } = color;
   const [opacityDraft, setOpacityDraft] = React.useState<string | null>(null);
   const [hexDraft, setHexDraft] = React.useState<string | null>(null);
+
   const onSelectRef = React.useRef(onSelect);
-  onSelectRef.current = onSelect;
+  const gradientSupportRef = React.useRef(gradientSupport);
+  const activeGradientRef = React.useRef(activeGradient);
+  const isGradientModeRef = React.useRef(isGradientMode);
+  const clampedStopIndexRef = React.useRef(clampedStopIndex);
+
+  React.useLayoutEffect(() => {
+    onSelectRef.current = onSelect;
+    gradientSupportRef.current = gradientSupport;
+    activeGradientRef.current = activeGradient;
+    isGradientModeRef.current = isGradientMode;
+    clampedStopIndexRef.current = clampedStopIndex;
+  });
 
   const updateColor = React.useCallback((next: PickerColor) => {
     colorRef.current = next;
     setColor(next);
   }, []);
 
+  const syncControlsToValue = React.useCallback(
+    (nextValue: string) => {
+      updateColor(readPickerColor(nextValue));
+      lastOutputRef.current = nextValue;
+      lastPropValueRef.current = nextValue;
+      setHexDraft(null);
+      setOpacityDraft(null);
+    },
+    [updateColor]
+  );
+
   const currentHex = React.useMemo(() => hsvToHex(hue, sat, bri), [hue, sat, bri]);
-  const selectColor = React.useCallback((patch: Partial<PickerColor>, explicit = false) => {
-    const previous = colorRef.current;
-    const next = { ...previous, ...patch };
-    updateColor(next);
-    const before = formatPaint(hsvToHex(previous.h, previous.s, previous.v), previous.opacity / 100);
-    const after = formatPaint(hsvToHex(next.h, next.s, next.v), next.opacity / 100);
-    if (after !== lastOutputRef.current && (explicit || before !== after)) {
-      lastOutputRef.current = after;
-      onSelectRef.current(after);
-    }
-  }, [updateColor]);
+
+  const emitGradient = React.useCallback((nextGradient: GradientValue) => {
+    activeGradientRef.current = nextGradient;
+    gradientSupportRef.current?.onGradientChange(nextGradient);
+  }, []);
+
+  const selectColor = React.useCallback(
+    (patch: Partial<PickerColor>, explicit = false) => {
+      const previous = colorRef.current;
+      const next = { ...previous, ...patch };
+      updateColor(next);
+      const before = formatPaint(
+        hsvToHex(previous.h, previous.s, previous.v),
+        previous.opacity / 100
+      );
+      const after = formatPaint(
+        hsvToHex(next.h, next.s, next.v),
+        next.opacity / 100
+      );
+      if (after !== lastOutputRef.current && (explicit || before !== after)) {
+        lastOutputRef.current = after;
+        if (
+          isGradientModeRef.current &&
+          activeGradientRef.current &&
+          gradientSupportRef.current
+        ) {
+          const grad = activeGradientRef.current;
+          const idx = Math.min(clampedStopIndexRef.current, grad.stops.length - 1);
+          const nextStops = grad.stops.map((stop, i) =>
+            i === idx ? { ...stop, color: after } : stop
+          );
+          emitGradient({ ...grad, stops: nextStops });
+        } else {
+          onSelectRef.current(after);
+        }
+      }
+    },
+    [emitGradient, updateColor]
+  );
 
   // ── Mount ──────────────────────────────────────────────────────────────
   React.useEffect(() => {
@@ -298,35 +398,63 @@ export function ColorPickerPopover({
   }, []);
 
   // Opening only loads the controls. Swatches, fields and sliders emit intentional changes.
+  // External prop updates (e.g. Undo/Redo while open) resync controls when the incoming value
+  // differs from both the previously observed prop and our last emitted paint.
   const wasOpenRef = React.useRef(false);
+  const lastSyncKeyRef = React.useRef<string>("");
 
   React.useEffect(() => {
+    const syncKey = `${isGradientMode ? "gradient" : "solid"}:${clampedStopIndex}`;
     if (open && !wasOpenRef.current) {
-      updateColor(readPickerColor(value));
-      lastOutputRef.current = value;
-      setHexDraft(null);
-      setOpacityDraft(null);
+      setSelectedStopIndex(0);
+      const initialVal = isGradientMode ? (activeStops[0]?.color ?? "#000000") : value;
+      syncControlsToValue(initialVal);
+      lastSyncKeyRef.current = `${isGradientMode ? "gradient" : "solid"}:0`;
+    } else if (open) {
+      if (selectedStopIndex !== clampedStopIndex) {
+        setSelectedStopIndex(clampedStopIndex);
+      }
+      if (lastSyncKeyRef.current !== syncKey) {
+        syncControlsToValue(effectiveValue);
+        lastSyncKeyRef.current = syncKey;
+      } else if (effectiveValue !== lastPropValueRef.current) {
+        lastPropValueRef.current = effectiveValue;
+        const incomingKey = normalizeColorKey(effectiveValue);
+        const emittedKey = normalizeColorKey(lastOutputRef.current);
+        if (incomingKey !== emittedKey) {
+          syncControlsToValue(effectiveValue);
+        }
+      }
     }
     wasOpenRef.current = open;
-  }, [open, updateColor, value]);
+  }, [
+    activeStops,
+    clampedStopIndex,
+    effectiveValue,
+    isGradientMode,
+    open,
+    selectedStopIndex,
+    syncControlsToValue,
+    value,
+  ]);
 
-  // ── Draw gradient canvas ───────────────────────────────────────────────
+  // ── Draw saturation/brightness canvas ──────────────────────────────────
   React.useEffect(() => {
     if (!gradientRef.current || !open) return;
     drawSaturationBrightness(gradientRef.current, hue);
-  }, [hue, open]);
+  }, [hue, isGradientMode, open]);
 
   // ── Draw hue strip ────────────────────────────────────────────────────
   React.useEffect(() => {
     if (!hueRef.current || !open) return;
     drawHueStrip(hueRef.current);
-  }, [open]);
+  }, [isGradientMode, open]);
 
   // ── Draw opacity strip ─────────────────────────────────────────────────
   React.useEffect(() => {
     if (!opacityRef.current || !open) return;
     drawOpacityStrip(opacityRef.current, currentHex);
-  }, [currentHex, open]);
+  }, [currentHex, isGradientMode, open]);
 
   // ── Document colors ────────────────────────────────────────────────────
   const documentSwatches = React.useMemo(
@@ -339,40 +467,46 @@ export function ColorPickerPopover({
     if (!open || !anchorEl) return;
 
     const anchorRect = anchorEl.getBoundingClientRect();
+    const maxHeight = Math.max(160, window.innerHeight - VIEWPORT_PADDING * 2);
     const popoverWidth = popoverRef.current?.offsetWidth ?? POPOVER_WIDTH;
-    const popoverHeight = popoverRef.current?.offsetHeight ?? 400;
+    const rawHeight = popoverRef.current?.offsetHeight ?? (isGradientMode ? 480 : 400);
+    const popoverHeight = Math.min(rawHeight, maxHeight);
 
     let left = anchorRect.left;
-    left = Math.min(
-      Math.max(VIEWPORT_PADDING, left),
-      window.innerWidth - popoverWidth - VIEWPORT_PADDING
+    left = Math.max(
+      VIEWPORT_PADDING,
+      Math.min(left, window.innerWidth - popoverWidth - VIEWPORT_PADDING)
     );
 
     let top = anchorRect.bottom + 8;
     if (top + popoverHeight > window.innerHeight - VIEWPORT_PADDING) {
       top = anchorRect.top - popoverHeight - 8;
     }
-    top = Math.min(
-      Math.max(VIEWPORT_PADDING, top),
-      window.innerHeight - popoverHeight - VIEWPORT_PADDING
+    top = Math.max(
+      VIEWPORT_PADDING,
+      Math.min(top, window.innerHeight - popoverHeight - VIEWPORT_PADDING)
     );
 
     setPosition({ top, left });
-  }, [anchorEl, open]);
+  }, [anchorEl, isGradientMode, open]);
 
   React.useLayoutEffect(() => {
     if (!open) return;
     updatePosition();
-  }, [open, updatePosition, documentSwatches.length]);
+  }, [open, updatePosition, documentSwatches.length, isGradientMode, activeGradient?.type, activeStops.length]);
 
   React.useEffect(() => {
     if (!open) return;
-    const handler = () => updatePosition();
-    window.addEventListener("resize", handler);
-    window.addEventListener("scroll", handler, true);
+    const handleResize = () => updatePosition();
+    const handleScroll = (event: Event) => {
+      if (event.target === popoverRef.current) return;
+      updatePosition();
+    };
+    window.addEventListener("resize", handleResize);
+    window.addEventListener("scroll", handleScroll, true);
     return () => {
-      window.removeEventListener("resize", handler);
-      window.removeEventListener("scroll", handler, true);
+      window.removeEventListener("resize", handleResize);
+      window.removeEventListener("scroll", handleScroll, true);
     };
   }, [open, updatePosition]);
 
@@ -404,41 +538,201 @@ export function ColorPickerPopover({
     return () => document.removeEventListener("keydown", handleKeyDown);
   }, [anchorEl, onClose, open]);
 
+  // ── Pointer dragging for HSV, Hue, Opacity, and Gradient Stop Ramp ─────
   const dragTargetRef = React.useRef<"gradient" | "hue" | "opacity" | null>(null);
-  const pickAt = React.useCallback((clientX: number, clientY: number) => {
-    const target = dragTargetRef.current;
-    if (!target) return;
-    const canvas = target === "gradient" ? gradientRef.current : target === "hue" ? hueRef.current : opacityRef.current;
-    if (!canvas) return;
-    const rect = canvas.getBoundingClientRect();
-    const x = Math.max(0, Math.min((clientX - rect.left) / rect.width, 1));
-    if (target === "gradient") {
-      const y = Math.max(0, Math.min((clientY - rect.top) / rect.height, 1));
-      setHexDraft(null);
-      selectColor({ s: x, v: 1 - y });
-    } else if (target === "hue") {
-      setHexDraft(null);
-      selectColor({ h: Math.round(x * 360) });
-    } else {
-      setOpacityDraft(null);
-      selectColor({ opacity: Math.round(x * 100) });
-    }
-  }, [selectColor]);
+  const draggingStopRef = React.useRef<number | null>(null);
+
+  const pickAt = React.useCallback(
+    (clientX: number, clientY: number) => {
+      if (draggingStopRef.current !== null) {
+        const ramp = rampRef.current;
+        const grad = activeGradientRef.current;
+        const idx = draggingStopRef.current;
+        if (!ramp || !grad || idx < 0 || idx >= grad.stops.length) return;
+        const rect = ramp.getBoundingClientRect();
+        if (rect.width <= 0) return;
+        const pct = Math.round(
+          Math.max(0, Math.min(100, ((clientX - rect.left) / rect.width) * 100))
+        );
+        if (grad.stops[idx].position === pct) return;
+        const nextStops = grad.stops.map((stop, i) =>
+          i === idx ? { ...stop, position: pct } : stop
+        );
+        emitGradient({ ...grad, stops: nextStops });
+        return;
+      }
+
+      const target = dragTargetRef.current;
+      if (!target) return;
+      const canvas =
+        target === "gradient"
+          ? gradientRef.current
+          : target === "hue"
+            ? hueRef.current
+            : opacityRef.current;
+      if (!canvas) return;
+      const rect = canvas.getBoundingClientRect();
+      const x = Math.max(0, Math.min((clientX - rect.left) / rect.width, 1));
+      if (target === "gradient") {
+        const y = Math.max(0, Math.min((clientY - rect.top) / rect.height, 1));
+        setHexDraft(null);
+        selectColor({ s: x, v: 1 - y });
+      } else if (target === "hue") {
+        setHexDraft(null);
+        selectColor({ h: Math.round(x * 360) });
+      } else {
+        setOpacityDraft(null);
+        selectColor({ opacity: Math.round(x * 100) });
+      }
+    },
+    [emitGradient, selectColor]
+  );
 
   React.useEffect(() => {
     if (!open) return;
     const onMove = (event: MouseEvent) => pickAt(event.clientX, event.clientY);
     const onUp = () => {
       dragTargetRef.current = null;
+      draggingStopRef.current = null;
     };
     window.addEventListener("mousemove", onMove);
     window.addEventListener("mouseup", onUp);
     return () => {
       dragTargetRef.current = null;
+      draggingStopRef.current = null;
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
     };
   }, [open, pickAt]);
+
+  // ── Gradient Stop & Geometry Helpers ───────────────────────────────────
+  function updateGradientField(patch: Partial<GradientValue>) {
+    if (!activeGradient) return;
+    emitGradient({ ...activeGradient, ...patch });
+  }
+
+  function handleSelectStop(index: number) {
+    if (!activeGradient || index < 0 || index >= activeGradient.stops.length) return;
+    setSelectedStopIndex(index);
+    const stopColor = activeGradient.stops[index].color;
+    syncControlsToValue(stopColor);
+    lastSyncKeyRef.current = `gradient:${index}`;
+  }
+
+  function handleRampMouseDown(event: React.MouseEvent<HTMLDivElement>) {
+    if (!activeGradient || !rampRef.current) return;
+    const rect = rampRef.current.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    const pct = Math.round(
+      Math.max(0, Math.min(100, ((event.clientX - rect.left) / rect.width) * 100))
+    );
+    if (activeGradient.stops.length >= 8) {
+      let nearestIdx = 0;
+      let nearestDist = Infinity;
+      activeGradient.stops.forEach((s, idx) => {
+        const d = Math.abs(s.position - pct);
+        if (d < nearestDist) {
+          nearestDist = d;
+          nearestIdx = idx;
+        }
+      });
+      handleSelectStop(nearestIdx);
+      draggingStopRef.current = nearestIdx;
+      return;
+    }
+
+    const colorAtPct = interpolateStopColorAt(
+      activeGradient.stops,
+      pct,
+      activeGradient.interpolation
+    );
+    const newStop: GradientStop = { color: colorAtPct, position: pct };
+    const insertIdx = activeGradient.stops.findIndex((s) => s.position > pct);
+    const nextIdx = insertIdx === -1 ? activeGradient.stops.length : insertIdx;
+    const nextStops = [
+      ...activeGradient.stops.slice(0, nextIdx),
+      newStop,
+      ...activeGradient.stops.slice(nextIdx),
+    ];
+    emitGradient({ ...activeGradient, stops: nextStops });
+    setSelectedStopIndex(nextIdx);
+    syncControlsToValue(colorAtPct);
+    lastSyncKeyRef.current = `gradient:${nextIdx}`;
+    draggingStopRef.current = nextIdx;
+  }
+
+  function handleAddStop() {
+    if (!activeGradient || activeGradient.stops.length >= 8) return;
+    const stops = activeGradient.stops;
+    const current = stops[clampedStopIndex];
+    const neighbor =
+      clampedStopIndex < stops.length - 1
+        ? stops[clampedStopIndex + 1]
+        : stops[clampedStopIndex - 1];
+    const midPos = Math.round(((current?.position ?? 0) + (neighbor?.position ?? 100)) / 2);
+    const colorAtMid = interpolateStopColorAt(stops, midPos, activeGradient.interpolation);
+    const insertIdx = stops.findIndex((s) => s.position > midPos);
+    const nextIdx = insertIdx === -1 ? stops.length : insertIdx;
+    const nextStops = [
+      ...stops.slice(0, nextIdx),
+      { color: colorAtMid, position: midPos },
+      ...stops.slice(nextIdx),
+    ];
+    emitGradient({ ...activeGradient, stops: nextStops });
+    setSelectedStopIndex(nextIdx);
+    syncControlsToValue(colorAtMid);
+    lastSyncKeyRef.current = `gradient:${nextIdx}`;
+  }
+
+  function handleRemoveStop(index: number) {
+    if (!activeGradient || activeGradient.stops.length <= 2) return;
+    const nextStops = activeGradient.stops.filter((_, i) => i !== index);
+    const nextIdx = Math.max(0, Math.min(index, nextStops.length - 1));
+    emitGradient({ ...activeGradient, stops: nextStops });
+    setSelectedStopIndex(nextIdx);
+    syncControlsToValue(nextStops[nextIdx].color);
+    lastSyncKeyRef.current = `gradient:${nextIdx}`;
+  }
+
+  function handleFlipStops() {
+    if (!activeGradient) return;
+    const flipped = flipGradientStops(activeGradient);
+    const mirroredIdx = Math.max(0, flipped.stops.length - 1 - clampedStopIndex);
+    emitGradient(flipped);
+    setSelectedStopIndex(mirroredIdx);
+    syncControlsToValue(flipped.stops[mirroredIdx]?.color ?? "#000000");
+    lastSyncKeyRef.current = `gradient:${mirroredIdx}`;
+  }
+
+  function handleRotate90() {
+    if (!activeGradient || activeGradient.type === "radial") return;
+    emitGradient(rotateGradientAngle(activeGradient, 90));
+  }
+
+  function applyGradientPreset(preset: GradientValue) {
+    const cloned: GradientValue = {
+      ...preset,
+      position: preset.position ? { ...preset.position } : undefined,
+      stops: preset.stops.map((s) => ({ ...s })),
+    };
+    emitGradient(cloned);
+    setSelectedStopIndex(0);
+    syncControlsToValue(cloned.stops[0]?.color ?? "#000000");
+    lastSyncKeyRef.current = "gradient:0";
+  }
+
+  function updateStopPosition(index: number, rawPos: number) {
+    if (!activeGradient || index < 0 || index >= activeGradient.stops.length) return;
+    const pos = Math.round(Math.max(0, Math.min(100, Number.isFinite(rawPos) ? rawPos : 0)));
+    const nextStops = activeGradient.stops.map((stop, i) =>
+      i === index ? { ...stop, position: pos } : stop
+    );
+    emitGradient({ ...activeGradient, stops: nextStops });
+  }
+
+  function updateSelectedStopPosition(rawPos: number) {
+    updateStopPosition(clampedStopIndex, rawPos);
+  }
 
   // ── Hex input handler ──────────────────────────────────────────────────
   function onHexInputChange(raw: string) {
@@ -455,8 +749,8 @@ export function ColorPickerPopover({
   }
 
   // ── Apply a swatch color ───────────────────────────────────────────────
-  function applySwatchColor(color: string) {
-    const normalized = normalizeHexColor(color);
+  function applySwatchColor(nextColor: string) {
+    const normalized = normalizeHexColor(nextColor);
     if (!normalized) return;
     const hsv = hexToHsv(normalized);
     if (hsv) {
@@ -478,31 +772,378 @@ export function ColorPickerPopover({
     ? STUDIO_INSPECTOR_ROOT_PROPS
     : undefined;
 
+  const rampBackground = activeGradient
+    ? gradientRampCss(activeStops, activeGradient.interpolation)
+    : "";
+
   return createPortal(
     <AnimatePresence>
       {open && anchorEl ? (
         <motion.div
           ref={popoverRef}
           {...inspectorScopeProps}
-          initial={{ opacity: 0, scale: 0.95 }}
+          initial={{ opacity: 0, scale: 0.96 }}
           animate={{ opacity: 1, scale: 1 }}
-          exit={{ opacity: 0, scale: 0.95 }}
-          transition={{ duration: 0.16, ease: "easeOut" }}
+          exit={{ opacity: 0, scale: 0.96 }}
+          transition={{ duration: 0.14, ease: "easeOut" }}
           style={{
             position: "fixed",
             top: position?.top ?? VIEWPORT_PADDING,
             left: position?.left ?? VIEWPORT_PADDING,
             width: POPOVER_WIDTH,
+            maxHeight: `calc(100vh - ${VIEWPORT_PADDING * 2}px)`,
             boxShadow: "var(--float-shadow, var(--shadow-lg))",
           }}
-          className="z-[100] rounded-[6px] border border-[var(--border-control,var(--border))] bg-[var(--card-bg)] p-3 text-[var(--text-primary)]"
+          className="z-[100] overflow-y-auto overflow-x-hidden rounded-[6px] border border-[var(--inspector-control-border,var(--border))] bg-[var(--card-bg)] p-3 text-[var(--text-primary)]"
           onMouseDown={(e) => e.stopPropagation()}
         >
+          {/* ── 0. Paint Mode Tabs (Solid | Gradient) ────────────────── */}
+          {gradientSupport && (
+            <div
+              role="tablist"
+              aria-label="Paint mode"
+              className="mb-2.5 flex h-[26px] items-center gap-[2px] rounded-[4px] border border-[var(--inspector-control-border,var(--border))] bg-[var(--inspector-control-bg,var(--bg-input))] p-[2px]"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={gradientSupport.mode === "solid"}
+                disabled={Boolean(gradientSupport.solidDisabledReason)}
+                title={gradientSupport.solidDisabledReason}
+                onClick={() => gradientSupport.onModeChange("solid")}
+                className={`h-[20px] flex-1 cursor-pointer rounded-[2px] text-[11px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${
+                  gradientSupport.mode === "solid"
+                    ? "bg-[var(--seg-active-bg)] text-[var(--text-primary)] shadow-[var(--shadow-xs)]"
+                    : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                }`}
+              >
+                Solid
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={gradientSupport.mode === "gradient"}
+                onClick={() => gradientSupport.onModeChange("gradient")}
+                className={`h-[20px] flex-1 cursor-pointer rounded-[2px] text-[11px] font-medium transition-colors ${
+                  gradientSupport.mode === "gradient"
+                    ? "bg-[var(--seg-active-bg)] text-[var(--text-primary)] shadow-[var(--shadow-xs)]"
+                    : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                }`}
+              >
+                Gradient
+              </button>
+            </div>
+          )}
+
+          {/* ── 0b. Gradient Controls (Type, Space, Ramp, Geometry, Stops) ─ */}
+          {isGradientMode && activeGradient && (
+            <div className="mb-2.5 flex flex-col gap-2">
+              {/* Type + Color Space + Quick Actions */}
+              <div className="flex items-center gap-1">
+                <div className="flex h-[24px] flex-1 items-center gap-[2px] rounded-[4px] border border-[var(--inspector-control-border,var(--border))] bg-[var(--inspector-control-bg,var(--bg-input))] p-[2px]">
+                  {GRADIENT_TYPES.map((t) => (
+                    <button
+                      key={t.value}
+                      type="button"
+                      onClick={() => {
+                        const patch: Partial<GradientValue> = { type: t.value };
+                        if (t.value === "linear" && activeGradient.angle == null) {
+                          patch.angle = 180;
+                        } else if (t.value === "conic") {
+                          if (activeGradient.angle == null) patch.angle = 0;
+                          if (!activeGradient.position) patch.position = { x: 50, y: 50 };
+                        } else if (t.value === "radial" && !activeGradient.position) {
+                          patch.position = { x: 50, y: 50 };
+                        }
+                        updateGradientField(patch);
+                      }}
+                      className={`h-[18px] flex-1 cursor-pointer rounded-[2px] px-1 text-[10px] font-medium transition-colors ${
+                        activeGradient.type === t.value
+                          ? "bg-[var(--seg-active-bg)] text-[var(--text-primary)] shadow-[var(--shadow-xs)]"
+                          : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                      }`}
+                    >
+                      {t.label}
+                    </button>
+                  ))}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateGradientField({
+                      interpolation:
+                        activeGradient.interpolation === "oklch" ? "srgb" : "oklch",
+                    })
+                  }
+                  aria-label="Toggle color interpolation space"
+                  title={`Color space: ${activeGradient.interpolation === "oklch" ? "OKLCh" : "sRGB"} (click to toggle)`}
+                  className={`flex h-[24px] shrink-0 cursor-pointer items-center justify-center rounded-[4px] border px-1.5 font-mono text-[9px] font-medium tracking-tight transition-colors ${
+                    activeGradient.interpolation === "oklch"
+                      ? "border-[var(--accent)] bg-[var(--seg-active-bg)] text-[var(--text-primary)]"
+                      : "border-[var(--inspector-control-border,var(--border))] bg-[var(--inspector-control-bg,var(--bg-input))] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                  }`}
+                >
+                  {activeGradient.interpolation === "oklch" ? "OKLCh" : "sRGB"}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleFlipStops}
+                  aria-label="Flip gradient stops"
+                  title="Flip stops"
+                  className="flex h-[24px] w-[24px] shrink-0 cursor-pointer items-center justify-center rounded-[4px] border border-[var(--inspector-control-border,var(--border))] bg-[var(--inspector-control-bg,var(--bg-input))] text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)]"
+                >
+                  <ArrowLeftRight className="h-3 w-3" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleRotate90}
+                  disabled={activeGradient.type === "radial"}
+                  aria-label="Rotate gradient 90 degrees"
+                  title={
+                    activeGradient.type === "radial"
+                      ? "Rotation applies to linear and conic gradients"
+                      : "Rotate +90°"
+                  }
+                  className="flex h-[24px] w-[24px] shrink-0 cursor-pointer items-center justify-center rounded-[4px] border border-[var(--inspector-control-border,var(--border))] bg-[var(--inspector-control-bg,var(--bg-input))] text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  <RotateCw className="h-3 w-3" />
+                </button>
+              </div>
+
+              {/* Interactive Draggable Gradient Stop Ramp */}
+              <div className="px-[6px] py-[2px] select-none">
+                <div
+                  ref={rampRef}
+                  data-gradient-ramp
+                  onMouseDown={handleRampMouseDown}
+                  title="Click track to add stop; drag handles to reposition"
+                  className="relative h-5 w-full cursor-copy rounded-[4px] border border-[var(--inspector-control-border,var(--border))]"
+                  style={{
+                    backgroundImage: CHECKER_BG,
+                    backgroundSize: "8px 8px",
+                  }}
+                >
+                  <div
+                    aria-hidden
+                    className="pointer-events-none absolute inset-0 rounded-[3px]"
+                    style={{ backgroundImage: rampBackground }}
+                  />
+                  {activeStops.map((stop, idx) => {
+                    const isSelected = idx === clampedStopIndex;
+                    return (
+                      <button
+                        key={idx}
+                        type="button"
+                        aria-label={`Gradient stop ${idx + 1}`}
+                        aria-pressed={isSelected}
+                        onClick={() => handleSelectStop(idx)}
+                        onMouseDown={(event) => {
+                          event.stopPropagation();
+                          handleSelectStop(idx);
+                          draggingStopRef.current = idx;
+                        }}
+                        onKeyDown={(event) => {
+                          if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+                            event.preventDefault();
+                            const step = event.shiftKey ? 10 : 1;
+                            const delta = event.key === "ArrowLeft" ? -step : step;
+                            if (idx !== clampedStopIndex) {
+                              handleSelectStop(idx);
+                            }
+                            updateStopPosition(idx, stop.position + delta);
+                          } else if (
+                            (event.key === "Backspace" || event.key === "Delete") &&
+                            activeStops.length > 2
+                          ) {
+                            event.preventDefault();
+                            handleRemoveStop(idx);
+                          }
+                        }}
+                        style={{
+                          left: `${Math.max(0, Math.min(100, stop.position))}%`,
+                          zIndex: isSelected ? 20 : 10 + idx,
+                          boxShadow: isSelected
+                            ? "0 0 0 2px var(--accent, #4B57DB), 0 1px 4px rgba(0,0,0,0.45)"
+                            : "0 0 0 1px rgba(0,0,0,0.45), 0 1px 2px rgba(0,0,0,0.25)",
+                        }}
+                        className={`absolute top-1/2 h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 cursor-grab overflow-hidden rounded-full border-2 border-white active:cursor-grabbing ${
+                          isSelected ? "scale-110" : "hover:scale-105"
+                        }`}
+                      >
+                        <span
+                          aria-hidden
+                          className="absolute inset-0"
+                          style={{ backgroundImage: CHECKER_BG, backgroundSize: "4px 4px" }}
+                        />
+                        <span
+                          aria-hidden
+                          className="absolute inset-0"
+                          style={{ backgroundColor: stop.color }}
+                        />
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Geometry Row (Angle / X / Y) */}
+              <div className="flex items-center gap-1.5">
+                {(activeGradient.type === "linear" || activeGradient.type === "conic") && (
+                  <label className="flex h-[24px] flex-1 items-center gap-1 rounded-[4px] border border-[var(--inspector-control-border,var(--border))] bg-[var(--inspector-control-bg,var(--bg-input))] px-1.5 transition-colors focus-within:border-[var(--accent)]">
+                    <span className="select-none font-mono text-[10px] text-[var(--text-muted)]">
+                      {activeGradient.type === "conic" ? "A" : "Angle"}
+                    </span>
+                    <input
+                      type="number"
+                      aria-label="Gradient angle"
+                      value={activeGradient.angle ?? (activeGradient.type === "conic" ? 0 : 180)}
+                      onChange={(event) => {
+                        const raw = Number(event.target.value);
+                        if (!Number.isFinite(raw)) return;
+                        updateGradientField({ angle: ((raw % 360) + 360) % 360 });
+                      }}
+                      className="w-full min-w-0 bg-transparent text-right font-mono text-[11px] tabular-nums text-[var(--inspector-control-text,var(--text-primary))] outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
+                    />
+                    <span className="select-none font-mono text-[10px] text-[var(--text-muted)]">
+                      °
+                    </span>
+                  </label>
+                )}
+
+                {(activeGradient.type === "radial" || activeGradient.type === "conic") && (
+                  <>
+                    <label className="flex h-[24px] flex-1 items-center gap-1 rounded-[4px] border border-[var(--inspector-control-border,var(--border))] bg-[var(--inspector-control-bg,var(--bg-input))] px-1.5 transition-colors focus-within:border-[var(--accent)]">
+                      <span className="select-none font-mono text-[10px] text-[var(--text-muted)]">
+                        X
+                      </span>
+                      <input
+                        type="number"
+                        aria-label="Gradient center X"
+                        min={0}
+                        max={100}
+                        value={activeGradient.position?.x ?? 50}
+                        onChange={(event) => {
+                          const x = Math.max(0, Math.min(100, Number(event.target.value) || 0));
+                          updateGradientField({
+                            position: { x, y: activeGradient.position?.y ?? 50 },
+                          });
+                        }}
+                        className="w-full min-w-0 bg-transparent text-right font-mono text-[11px] tabular-nums text-[var(--inspector-control-text,var(--text-primary))] outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
+                      />
+                      <span className="select-none font-mono text-[10px] text-[var(--text-muted)]">
+                        %
+                      </span>
+                    </label>
+                    <label className="flex h-[24px] flex-1 items-center gap-1 rounded-[4px] border border-[var(--inspector-control-border,var(--border))] bg-[var(--inspector-control-bg,var(--bg-input))] px-1.5 transition-colors focus-within:border-[var(--accent)]">
+                      <span className="select-none font-mono text-[10px] text-[var(--text-muted)]">
+                        Y
+                      </span>
+                      <input
+                        type="number"
+                        aria-label="Gradient center Y"
+                        min={0}
+                        max={100}
+                        value={activeGradient.position?.y ?? 50}
+                        onChange={(event) => {
+                          const y = Math.max(0, Math.min(100, Number(event.target.value) || 0));
+                          updateGradientField({
+                            position: { x: activeGradient.position?.x ?? 50, y },
+                          });
+                        }}
+                        className="w-full min-w-0 bg-transparent text-right font-mono text-[11px] tabular-nums text-[var(--inspector-control-text,var(--text-primary))] outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
+                      />
+                      <span className="select-none font-mono text-[10px] text-[var(--text-muted)]">
+                        %
+                      </span>
+                    </label>
+                  </>
+                )}
+              </div>
+
+              {/* Selected Stop Bar (Stop Chips + Position % + Add/Remove) */}
+              <div className="flex items-center gap-1">
+                <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto py-0.5">
+                  {activeStops.map((stop, idx) => {
+                    const isSelected = idx === clampedStopIndex;
+                    return (
+                      <button
+                        key={idx}
+                        type="button"
+                        onClick={() => handleSelectStop(idx)}
+                        aria-label={`Select stop ${idx + 1}`}
+                        title={`Stop ${idx + 1} (${stop.position}%)`}
+                        className={`relative h-4 w-4 shrink-0 cursor-pointer overflow-hidden rounded-[3px] border transition-transform ${
+                          isSelected
+                            ? "border-[var(--accent)] ring-1 ring-[var(--accent)]"
+                            : "border-[var(--inspector-control-border,var(--border))] opacity-80 hover:opacity-100"
+                        }`}
+                      >
+                        <span
+                          aria-hidden
+                          className="absolute inset-0"
+                          style={{ backgroundImage: CHECKER_BG, backgroundSize: "4px 4px" }}
+                        />
+                        <span
+                          aria-hidden
+                          className="absolute inset-0"
+                          style={{ backgroundColor: stop.color }}
+                        />
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <label className="flex h-[24px] w-[56px] shrink-0 items-center gap-0.5 rounded-[4px] border border-[var(--inspector-control-border,var(--border))] bg-[var(--inspector-control-bg,var(--bg-input))] px-1.5 transition-colors focus-within:border-[var(--accent)]">
+                  <input
+                    type="number"
+                    aria-label="Selected stop position"
+                    min={0}
+                    max={100}
+                    value={selectedStop?.position ?? 0}
+                    onChange={(event) =>
+                      updateSelectedStopPosition(Number(event.target.value))
+                    }
+                    className="w-full min-w-0 bg-transparent text-right font-mono text-[11px] tabular-nums text-[var(--inspector-control-text,var(--text-primary))] outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
+                  />
+                  <span className="select-none font-mono text-[10px] text-[var(--text-muted)]">
+                    %
+                  </span>
+                </label>
+
+                <button
+                  type="button"
+                  onClick={handleAddStop}
+                  disabled={activeStops.length >= 8}
+                  aria-label="Add gradient stop"
+                  title={activeStops.length >= 8 ? "Maximum 8 stops" : "Add stop"}
+                  className="flex h-[24px] w-[24px] shrink-0 cursor-pointer items-center justify-center rounded-[4px] border border-[var(--inspector-control-border,var(--border))] bg-[var(--inspector-control-bg,var(--bg-input))] text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  <Plus className="h-3 w-3" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleRemoveStop(clampedStopIndex)}
+                  disabled={activeStops.length <= 2}
+                  aria-label="Remove selected gradient stop"
+                  title={activeStops.length <= 2 ? "Minimum 2 stops required" : "Remove stop"}
+                  className="flex h-[24px] w-[24px] shrink-0 cursor-pointer items-center justify-center rounded-[4px] border border-[var(--inspector-control-border,var(--border))] bg-[var(--inspector-control-bg,var(--bg-input))] text-[var(--text-muted)] transition-colors hover:text-[var(--destructive)] disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </div>
+
+              <div className="h-px bg-[var(--inspector-border,var(--border-subtle))]" />
+            </div>
+          )}
+
           {/* ── 1. Saturation x Brightness Gradient ─────────────────── */}
           <div
-            className="relative select-none"
+            className="relative w-full select-none"
             style={{
-              width: GRADIENT_WIDTH,
               height: GRADIENT_HEIGHT,
             }}
           >
@@ -520,8 +1161,8 @@ export function ColorPickerPopover({
             <div
               className="pointer-events-none absolute h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white"
               style={{
-                left: sat * GRADIENT_WIDTH,
-                top: (1 - bri) * GRADIENT_HEIGHT,
+                left: `${sat * 100}%`,
+                top: `${(1 - bri) * 100}%`,
                 boxShadow:
                   "0 0 0 1px rgba(0,0,0,0.6), 0 2px 6px rgba(0,0,0,0.4)",
               }}
@@ -625,7 +1266,32 @@ export function ColorPickerPopover({
             </div>
           </div>
 
-          {/* ── 5. Document Colors ──────────────────────────────────── */}
+          {/* ── 5a. Gradient Presets (Gradient Mode only) ────────────── */}
+          {isGradientMode && (
+            <>
+              <div className="my-2 h-px bg-[var(--inspector-border,var(--border-subtle))]" />
+              <div>
+                <span className="mb-1.5 block font-mono text-[9px] uppercase tracking-[0.18em] text-[var(--text-muted)]">
+                  Gradient Presets
+                </span>
+                <div className="grid grid-cols-6 gap-1.5">
+                  {GRADIENT_PRESETS.map((preset) => (
+                    <button
+                      key={preset.name}
+                      type="button"
+                      title={preset.name}
+                      aria-label={`Apply ${preset.name} gradient`}
+                      onClick={() => applyGradientPreset(preset.gradient)}
+                      className="h-5 w-full cursor-pointer rounded-[4px] border border-[var(--inspector-control-border,var(--border))] transition-shadow hover:ring-2 hover:ring-[var(--accent)]/40"
+                      style={{ backgroundImage: gradientToCss(preset.gradient) }}
+                    />
+                  ))}
+                </div>
+              </div>
+            </>
+          )}
+
+          {/* ── 5b. Document Colors ──────────────────────────────────── */}
           {documentSwatches.length > 0 && (
             <>
               <div className="my-2 h-px bg-[var(--inspector-border,var(--border-subtle))]" />
@@ -634,14 +1300,14 @@ export function ColorPickerPopover({
                   Document Colors
                 </span>
                 <div className="flex flex-wrap gap-1.5">
-                  {documentSwatches.map((color) => (
+                  {documentSwatches.map((swatchColor) => (
                     <button
-                      key={color}
+                      key={swatchColor}
                       type="button"
                       className="h-5 w-5 cursor-pointer rounded-full border border-[var(--inspector-control-border,var(--border))] transition-shadow hover:ring-2 hover:ring-[var(--accent)]/40"
-                      style={{ backgroundColor: color }}
-                      onClick={() => applySwatchColor(color)}
-                      aria-label={`Select ${color}`}
+                      style={{ backgroundColor: swatchColor }}
+                      onClick={() => applySwatchColor(swatchColor)}
+                      aria-label={`Select ${swatchColor}`}
                     />
                   ))}
                 </div>
@@ -656,14 +1322,14 @@ export function ColorPickerPopover({
               Defaults
             </span>
             <div className="grid grid-cols-6 gap-1.5">
-              {DEFAULT_COLORS.map((color) => (
+              {DEFAULT_COLORS.map((swatchColor) => (
                 <button
-                  key={color}
+                  key={swatchColor}
                   type="button"
                   className="h-5 w-5 cursor-pointer rounded-[2px] border border-[var(--inspector-control-border,var(--border))] transition-shadow hover:ring-2 hover:ring-[var(--accent)]/40"
-                  style={{ backgroundColor: color }}
-                  onClick={() => applySwatchColor(color)}
-                  aria-label={`Select ${color}`}
+                  style={{ backgroundColor: swatchColor }}
+                  onClick={() => applySwatchColor(swatchColor)}
+                  aria-label={`Select ${swatchColor}`}
                 />
               ))}
             </div>

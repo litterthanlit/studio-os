@@ -124,7 +124,8 @@
     "proof:editor-b1": "npx tsx scripts/editor-b1-proof.ts",
     "proof:mcp-surgical-connect": "npx tsx scripts/mcp-surgical-connect-proof.ts",
     "proof:shell-b3": "npx tsx scripts/shell-b3-proof.ts",
-    "proof:native-motion": "npx tsx scripts/native-motion-proof.ts"
+    "proof:native-motion": "npx tsx scripts/native-motion-proof.ts",
+    "proof:color-picker-gradients": "npx tsx scripts/color-picker-gradients-proof.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.78.0",

@@ -6,6 +6,13 @@ This repo has no external project-memory service. Continuity for the next coding
 
 ## Last updated
 
+2026-11-29 — PR #111 review fixes. Merged updated `feat/color-picker-gradients` (PR #110) into `feat/pro-editor-direct-handles`. Per-side border edits now derive patches per node in multi-select; mobile solid fills persist an empty-stops gradient clear sentinel across JSON reloads; gap scrubbing keeps the active handle mounted down to 0px and preserves the orthogonal row/column gap axis; the eyedropper fallback samples CSS gradients and refuses to sample through unsampleable background images; `Shift+I` and Copy/Paste Style target standalone top-level frames and text; and diagonal linear gradient handles follow the exact unclamped CSS gradient line.
+
+2026-11-29 — Pro-Editor Direct Manipulation Handles, Eyedropper, V6 Copy/Paste Style & Per-Side Borders (`feat/pro-editor-direct-handles`, stacked on PR #110):
+- **On-Canvas Direct Manipulation Handles (`lib/canvas/direct-handle-math.ts`, `app/canvas-v1/components/DirectManipulationHandles.tsx`, `LayoutHandlesOverlay.tsx`, `GapHandle.tsx`, `PaddingHandle.tsx`, `ComposeDocumentViewV6.tsx`):** Added zoom-compensated inset Corner Radius drag handles (`Alt` single-corner canonical `"TL TR BR BL"` formatting + uniform drag, rotation-aware, live `R` pill), on-canvas Gradient Vector handles (`zIndex: 12` above resize edges — Linear angle + stop sliding with `Shift` 15° snap, Radial center, Conic center + angle arm), and wired audited 1D-flex `LayoutHandlesOverlay` (`zIndex: 25`, compact centered hit targets that never block child selection or resize edges, capture-phase Escape cancel, single `PUSH_HISTORY` before first mutation).
+- **Per-Side Borders (`lib/canvas/design-node.ts`, `breakpoint-override.ts`, `design-style-to-css.ts`, `node-content-style.ts`, `design-node-to-html.ts`, `design-node-to-tsx.ts`, `design-tree-validator.ts`, `DesignNodeInspector.tsx`):** Added `BorderSides` (`top`/`right`/`bottom`/`left`, clamped `0..64px`) across live canvas, HTML, Tailwind TSX, mobile overrides (`{}` when replacing desktop per-side with uniform `borderWidth`, all-zero on `Remove Border`), `input`/`button`/`divider` parity, and compact `All | Sides` toggle + `T/R/B/L` inputs & `Bottom`/`Top`/`All` presets in the Border inspector.
+- **Eyedropper & V6 Copy/Paste Style (`lib/canvas/eyedropper.ts`, `ColorPickerPopover.tsx`, `useCanvasKeyboard.ts`, `scripts/pro-editor-handles-proof.ts`):** Added native `EyeDropper` + DOM/canvas pixel-sampling fallback (`AbortSignal` cancellation, dark-mode `.editor-shell` mount, right-click `contextmenu` suppression) inside `ColorPickerPopover` (for both solid colors and selected gradient stops) and on-canvas via `⇧I` (keeping `I` as Toggle Inspector); upgraded `⌥⌘C`/`⌥⌘V` (`extractCopyableDesignStyle`) to deep-cloned full V6 `DesignNodeStyle` with complementary fill/border clears and multi-select paste; added `npm run proof:pro-editor-handles` (5/5).
+
 2026-11-29 — PR #110 review fixes. Merged latest `main` into `feat/color-picker-gradients`. ColorPickerPopover resyncs its controls on external Undo/Redo updates while open, targets and selects the focused gradient stop on arrow keys, caps height to the viewport with internal scrolling on short viewports, and inserts gradient stops using CSS-matching premultiplied sRGB and OKLCh shorter-hue interpolation.
 
 2026-11-29 — Unified Solid | Gradient Color Picker & Conic Gradients (`feat/color-picker-gradients`):
@@ -155,6 +162,8 @@ This repo has no external project-memory service. Continuity for the next coding
 - **Still open:** section regeneration (`/api/canvas/generate-component`) returned 500 once, not investigated; headless Chromium cannot start on Vercel (`libnss3.so`), so the visual-refine pass never runs; a run killed at 300 s stays `running`; Restyle reuses whatever text is in the prompt box.
 
 ## Resume point
+
+Branch `feat/pro-editor-direct-handles` (PR #111, stacked on PR #110 `feat/color-picker-gradients`) adds on-canvas Corner Radius, Gradient Vector, and Stack Padding/Gap handles, Per-Side Borders across CSS/HTML/TSX/mobile, Eyedropper (`ColorPickerPopover` + `⇧I`), and V6 Copy/Paste Style (`npm run proof:pro-editor-handles`, `npm run verify`).
 
 Branch `feat/color-picker-gradients` (PR #110) adds unified Solid | Gradient editing (Linear, Radial, Conic, sRGB/OKLCh, interactive draggable stop ramp, presets) directly inside `ColorPickerPopover` (`npm run proof:color-picker-gradients`, `npm run verify`).
 

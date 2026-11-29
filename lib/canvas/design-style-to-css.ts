@@ -116,7 +116,28 @@ export function designStyleToCSS(style: DesignNodeStyle): CSSProperties {
   }
   if (style.foreground) css.color = style.foreground;
   if (style.borderColor) css.borderColor = style.borderColor;
-  if (style.borderWidth != null) {
+  const bs = style.borderSides;
+  const hasBorderSides =
+    bs != null &&
+    (typeof bs.top === "number" ||
+      typeof bs.right === "number" ||
+      typeof bs.bottom === "number" ||
+      typeof bs.left === "number");
+  if (hasBorderSides) {
+    const top = typeof bs.top === "number" && Number.isFinite(bs.top) ? bs.top : 0;
+    const right = typeof bs.right === "number" && Number.isFinite(bs.right) ? bs.right : 0;
+    const bottom = typeof bs.bottom === "number" && Number.isFinite(bs.bottom) ? bs.bottom : 0;
+    const left = typeof bs.left === "number" && Number.isFinite(bs.left) ? bs.left : 0;
+    if (top === 0 && right === 0 && bottom === 0 && left === 0) {
+      css.borderWidth = 0;
+    } else {
+      css.borderStyle = "solid";
+      css.borderTopWidth = top;
+      css.borderRightWidth = right;
+      css.borderBottomWidth = bottom;
+      css.borderLeftWidth = left;
+    }
+  } else if (style.borderWidth != null) {
     css.borderWidth = style.borderWidth;
     css.borderStyle = "solid";
   }
@@ -124,7 +145,7 @@ export function designStyleToCSS(style: DesignNodeStyle): CSSProperties {
     if (typeof style.borderRadius === "string") {
       const parts = String(style.borderRadius).trim().split(/\s+/);
       if (parts.length === 4) {
-        css.borderRadius = parts.map((v) => v.includes("%") ? v : `${v}px`).join(" ");
+        css.borderRadius = parts.map((v) => (/(%|px)$/i.test(v) ? v : `${v}px`)).join(" ");
       } else {
         css.borderRadius = style.borderRadius;
       }

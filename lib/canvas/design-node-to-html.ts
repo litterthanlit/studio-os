@@ -53,7 +53,8 @@ const PX_PROPERTIES = new Set([
   "margin-top", "margin-right", "margin-bottom", "margin-left",
   "gap", "row-gap", "column-gap",
   "font-size", "letter-spacing",
-  "border-width", "border-radius",
+  "border-width", "border-top-width", "border-right-width", "border-bottom-width", "border-left-width",
+  "border-radius",
   "outline-width", "outline-offset",
 ]);
 

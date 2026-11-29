@@ -4,8 +4,9 @@ import * as React from "react";
 import { createPortal } from "react-dom";
 import { STUDIO_INSPECTOR_ROOT_PROPS, STUDIO_INSPECTOR_SELECTOR } from "../hooks/canvas-keyboard-scope";
 import { AnimatePresence, motion } from "framer-motion";
-import { ArrowLeftRight, Plus, RotateCw, X } from "lucide-react";
+import { ArrowLeftRight, Pipette, Plus, RotateCw, X } from "lucide-react";
 import type { GradientStop, GradientValue } from "@/lib/canvas/design-node";
+import { pickColorWithEyeDropper } from "@/lib/canvas/eyedropper";
 import {
   flipGradientStops,
   GRADIENT_PRESETS,
@@ -392,9 +393,25 @@ export function ColorPickerPopover({
     [emitGradient, updateColor]
   );
 
-  // ── Mount ──────────────────────────────────────────────────────────────
+  // ── Mount & Eyedropper cancellation ────────────────────────────────────
+  const eyedropperAbortRef = React.useRef<AbortController | null>(null);
+
   React.useEffect(() => {
     setMounted(true);
+  }, []);
+
+  React.useEffect(() => {
+    if (!open) {
+      eyedropperAbortRef.current?.abort();
+      eyedropperAbortRef.current = null;
+    }
+  }, [open]);
+
+  React.useEffect(() => {
+    return () => {
+      eyedropperAbortRef.current?.abort();
+      eyedropperAbortRef.current = null;
+    };
   }, []);
 
   // Opening only loads the controls. Swatches, fields and sliders emit intentional changes.
@@ -517,6 +534,7 @@ export function ColorPickerPopover({
       const target = event.target as Node;
       if (popoverRef.current?.contains(target)) return;
       if (anchorEl?.contains(target)) return;
+      if (target instanceof Element && target.closest("[data-eyedropper-overlay]")) return;
       onClose();
     };
     document.addEventListener("mousedown", handlePointerDown);
@@ -1215,9 +1233,28 @@ export function ColorPickerPopover({
             />
           </div>
 
-          {/* ── 4. Hex Input + Opacity Display ──────────────────────── */}
+          {/* ── 4. Eyedropper + Hex Input + Opacity Display ─────────── */}
           <div className="mt-2.5 flex items-center gap-1.5">
-            <div className="flex h-[26px] flex-1 items-center gap-1 rounded-[4px] border border-[var(--inspector-control-border,var(--border))] bg-[var(--inspector-control-bg,var(--bg-input))] px-2 transition-colors focus-within:border-[var(--accent)]">
+            <button
+              type="button"
+              aria-label="Pick color from canvas"
+              title="Eyedropper"
+              onClick={async () => {
+                eyedropperAbortRef.current?.abort();
+                const controller = new AbortController();
+                eyedropperAbortRef.current = controller;
+                const picked = await pickColorWithEyeDropper({ signal: controller.signal });
+                if (eyedropperAbortRef.current === controller) {
+                  eyedropperAbortRef.current = null;
+                }
+                if (!picked || controller.signal.aborted) return;
+                applySwatchColor(picked);
+              }}
+              className="flex h-[26px] w-[26px] shrink-0 cursor-pointer items-center justify-center rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+            >
+              <Pipette size={13} strokeWidth={1.6} />
+            </button>
+            <div className="flex h-[26px] min-w-0 flex-1 items-center gap-1 rounded-[4px] border border-[var(--inspector-control-border,var(--border))] bg-[var(--inspector-control-bg,var(--bg-input))] px-2 transition-colors focus-within:border-[var(--accent)]">
               <span className="select-none font-mono text-[10px] text-[var(--text-muted)]">HEX</span>
               <span className="font-mono text-[11px] text-[var(--text-muted)]">#</span>
               <input
@@ -1238,10 +1275,10 @@ export function ColorPickerPopover({
                 onBlur={() => setHexDraft(null)}
                 maxLength={6}
                 spellCheck={false}
-                className="w-full bg-transparent text-[11px] font-mono tabular-nums text-[var(--inspector-control-text,var(--text-primary))] outline-none placeholder:text-[var(--text-placeholder)]"
+                className="w-full min-w-0 bg-transparent text-[11px] font-mono tabular-nums text-[var(--inspector-control-text,var(--text-primary))] outline-none placeholder:text-[var(--text-placeholder)]"
               />
             </div>
-            <div className="flex h-[26px] w-[62px] items-center gap-0.5 rounded-[4px] border border-[var(--inspector-control-border,var(--border))] bg-[var(--inspector-control-bg,var(--bg-input))] px-2 transition-colors focus-within:border-[var(--accent)]">
+            <div className="flex h-[26px] w-[58px] shrink-0 items-center gap-0.5 rounded-[4px] border border-[var(--inspector-control-border,var(--border))] bg-[var(--inspector-control-bg,var(--bg-input))] px-2 transition-colors focus-within:border-[var(--accent)]">
               <input
                 type="text"
                 inputMode="numeric"

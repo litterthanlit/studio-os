@@ -1,7 +1,6 @@
 "use client";
 
 import * as React from "react";
-import { MeasurementLabel } from "./MeasurementLabel";
 import type { PaddingHandlePosition } from "@/app/canvas-v1/lib/layout-handle-math";
 
 export type PaddingHandleProps = {
@@ -18,44 +17,41 @@ export type PaddingHandleProps = {
 
 export function PaddingHandle({
   position,
-  zoom,
   isHovered,
   isDragging,
-  dragValue,
   onHover,
   onDragStart,
   onDragMove,
   onDragEnd,
 }: PaddingHandleProps) {
   const { side, x, y, currentValue } = position;
-  
-  // Handle dimensions
+
+  // Handle orientation
   const isVertical = side === "left" || side === "right";
-  const width = isVertical ? 6 : 20;
-  const height = isVertical ? 20 : 6;
-  
+
   // Visual state
-  const handleWidth = isDragging ? (isVertical ? 8 : 24) : isHovered ? (isVertical ? 8 : 24) : (isVertical ? 6 : 20);
-  const handleHeight = isDragging ? (isVertical ? 24 : 8) : isHovered ? (isVertical ? 24 : 8) : (isVertical ? 20 : 6);
+  const handleWidth = isDragging ? (isVertical ? 6 : 18) : isHovered ? (isVertical ? 6 : 18) : (isVertical ? 4 : 14);
+  const handleHeight = isDragging ? (isVertical ? 18 : 6) : isHovered ? (isVertical ? 18 : 6) : (isVertical ? 14 : 4);
   const color = isHovered || isDragging ? "#4B57DB" : "#A0A0A0";
   const opacity = isDragging ? 1 : isHovered ? 1 : 0.4;
-  
+
   // Cursor based on side
   const cursor = isVertical ? "ew-resize" : "ns-resize";
-  
+
   // Dashed preview line extends into frame
   const showPreview = isHovered || isDragging;
-  
+
   return (
     <>
-      {/* Hit area - extended for easier targeting */}
+      {/* Compact 16×16 centered hit target so edge resize stays unobstructed */}
       <div
+        data-padding-handle={side}
         style={{
           position: "absolute",
-          left: x - (isVertical ? 16 : width / 2 + 8),
-          top: y - (isVertical ? height / 2 + 8 : 16),
-          width: isVertical ? 32 : width + 16,
-          height: isVertical ? height + 16 : 32,
+          left: x - 8,
+          top: y - 8,
+          width: 16,
+          height: 16,
           cursor,
           zIndex: 25,
           pointerEvents: "auto",

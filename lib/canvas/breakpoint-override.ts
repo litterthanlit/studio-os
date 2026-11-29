@@ -31,6 +31,7 @@ export const OVERRIDE_CLEARED_VALUE: { [K in keyof DesignNodeStyle]?: DesignNode
   opacity: 1,
   borderRadius: 0,
   borderWidth: 0,
+  borderSides: { top: 0, right: 0, bottom: 0, left: 0 },
   letterSpacing: 0,
   blur: 0,
   effects: [],
@@ -47,6 +48,7 @@ export const OVERRIDE_CLEARED_VALUE: { [K in keyof DesignNodeStyle]?: DesignNode
   // The model's zIndex is a number: 0 is the closest to "auto" (same paint order in flow).
   zIndex: 0,
   background: "",
+  gradient: { type: "linear", stops: [] },
   foreground: "",
   borderColor: "",
   fontFamily: "",
@@ -57,12 +59,32 @@ export const OVERRIDE_CLEARED_VALUE: { [K in keyof DesignNodeStyle]?: DesignNode
   gridTemplateRows: "",
 };
 
-/** No value: undefined, null, or an empty paint string ("", "transparent", "none"). */
+/** No value: undefined, null, empty paint string ("", "transparent", "none"), or cleared empty-stops gradient sentinel. */
 export function isUnsetStyleValue(value: unknown): boolean {
   if (value === undefined || value === null) return true;
-  if (typeof value !== "string") return false;
-  const v = value.trim().toLowerCase();
-  return v === "" || v === "transparent" || v === "none";
+  if (typeof value === "string") {
+    const v = value.trim().toLowerCase();
+    return v === "" || v === "transparent" || v === "none";
+  }
+  if (
+    typeof value === "object" &&
+    "stops" in value &&
+    Array.isArray((value as { stops?: unknown }).stops) &&
+    (value as { stops: unknown[] }).stops.length < 2
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function cloneClearedValue(value: unknown): unknown {
+  if (value === null || typeof value !== "object") return value;
+  if (Array.isArray(value)) return [...value];
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+    out[k] = cloneClearedValue(v);
+  }
+  return out;
 }
 
 /**
@@ -83,7 +105,18 @@ export function overridePatch(
     // A non-empty effects list replaces the legacy shadow/blur, so they can simply go
     // (a neutral blur 0 would still write `filter: blur(0px)`).
     else if ((key === "blur" || key === "shadow") && Array.isArray(patch.effects) && patch.effects.length > 0) drop.push(key);
-    else if (key in OVERRIDE_CLEARED_VALUE) set[key] = OVERRIDE_CLEARED_VALUE[key];
+    // Switching from desktop per-side borders to a uniform positive borderWidth clears
+    // borderSides with an empty object (preserved for overrides by design-tree-validator)
+    // instead of all-zero sides which would zero out the new uniform width.
+    else if (
+      key === "borderSides" &&
+      typeof patch.borderWidth === "number" &&
+      Number.isFinite(patch.borderWidth) &&
+      patch.borderWidth > 0
+    ) {
+      set[key] = {};
+    }
+    else if (key in OVERRIDE_CLEARED_VALUE) set[key] = cloneClearedValue(OVERRIDE_CLEARED_VALUE[key]);
     else drop.push(key);
   }
   return { set: set as Partial<DesignNodeStyle>, drop };

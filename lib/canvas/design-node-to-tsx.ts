@@ -153,12 +153,19 @@ function desktopInlineConflicts(
   }
   if (
     targetKey === "borderWidth" ||
+    targetKey === "borderTopWidth" ||
+    targetKey === "borderRightWidth" ||
+    targetKey === "borderBottomWidth" ||
+    targetKey === "borderLeftWidth" ||
     targetKey === "borderStyle" ||
     targetKey === "borderColor" ||
     targetKey === "borderTop" ||
     targetKey === "border"
   ) {
-    return hasInlineValue(desktopInline, "border");
+    return (
+      hasInlineValue(desktopInline, "border") ||
+      hasInlineValue(desktopInline, "borderWidth")
+    );
   }
   return false;
 }
@@ -302,11 +309,44 @@ function cssToTailwindAndInline(
     delete inline.borderColor;
   }
 
-  if (inline.borderStyle === "solid" && typeof inline.borderWidth === "number") {
+  const hasPerSideBorder =
+    typeof inline.borderTopWidth === "number" ||
+    typeof inline.borderRightWidth === "number" ||
+    typeof inline.borderBottomWidth === "number" ||
+    typeof inline.borderLeftWidth === "number";
+
+  if (hasPerSideBorder) {
+    if (inline.borderStyle === "solid") {
+      emit("borderStyle", `${responsivePrefix}border-solid`);
+      delete inline.borderStyle;
+    }
+    const sidePrefixes = [
+      ["borderTopWidth", "border-t"],
+      ["borderRightWidth", "border-r"],
+      ["borderBottomWidth", "border-b"],
+      ["borderLeftWidth", "border-l"],
+    ] as const;
+    for (const [key, prefix] of sidePrefixes) {
+      const w = inline[key];
+      if (typeof w === "number") {
+        const cls =
+          w === 0
+            ? `${responsivePrefix}${prefix}-0`
+            : w === 1
+              ? `${responsivePrefix}${prefix}`
+              : `${responsivePrefix}${prefix}-[${w}px]`;
+        emit(key, cls);
+        delete inline[key];
+      }
+    }
+  } else if (inline.borderStyle === "solid" && typeof inline.borderWidth === "number") {
     if (inline.borderWidth === 1) emit("borderWidth", `${responsivePrefix}border`);
     else emit("borderWidth", `${responsivePrefix}border-[${inline.borderWidth}px]`);
     delete inline.borderWidth;
     delete inline.borderStyle;
+  } else if (typeof inline.borderWidth === "number" && inline.borderWidth === 0) {
+    emit("borderWidth", `${responsivePrefix}border-0`);
+    delete inline.borderWidth;
   }
 
   if (typeof inline.borderRadius === "number") {
@@ -402,6 +442,10 @@ function serializeJsxStyle(css: CSSProperties, variables?: Record<string, string
         "marginLeft",
         "fontSize",
         "borderWidth",
+        "borderTopWidth",
+        "borderRightWidth",
+        "borderBottomWidth",
+        "borderLeftWidth",
         "borderRadius",
         "gap",
         "rowGap",
@@ -457,6 +501,10 @@ const INLINE_PX_PROPS = new Set([
   "marginLeft",
   "fontSize",
   "borderWidth",
+  "borderTopWidth",
+  "borderRightWidth",
+  "borderBottomWidth",
+  "borderLeftWidth",
   "borderRadius",
   "gap",
   "rowGap",
@@ -528,8 +576,30 @@ function responsiveClassesForNode(
       (diffCss as Record<string, unknown>)[key] = mobileVal;
     }
   }
-  if (diffCss.borderWidth !== undefined && mergedMobileCss.borderStyle !== undefined) {
+  const borderSideKeys = [
+    "borderTopWidth",
+    "borderRightWidth",
+    "borderBottomWidth",
+    "borderLeftWidth",
+  ] as const;
+  const diffHasPerSideBorder = borderSideKeys.some((side) => diffCss[side] !== undefined);
+  if (
+    (diffCss.borderWidth !== undefined || diffHasPerSideBorder) &&
+    mergedMobileCss.borderStyle !== undefined
+  ) {
     diffCss.borderStyle = mergedMobileCss.borderStyle;
+  }
+  if (borderSideKeys.some((side) => desktopCss[side] !== undefined && mergedMobileCss[side] === undefined)) {
+    const fallbackWidth = typeof mergedMobileCss.borderWidth === "number" ? mergedMobileCss.borderWidth : 0;
+    for (const side of borderSideKeys) {
+      if (desktopCss[side] !== undefined && mergedMobileCss[side] === undefined) {
+        diffCss[side] = fallbackWidth;
+      }
+    }
+    delete diffCss.borderWidth;
+    if (fallbackWidth > 0 && mergedMobileCss.borderStyle !== undefined) {
+      diffCss.borderStyle = mergedMobileCss.borderStyle;
+    }
   }
   if (
     desktopCss.background !== undefined &&
@@ -998,7 +1068,7 @@ function renderNode(
     case "divider": {
       const dividerBoxNode: DesignNode = {
         ...node,
-        style: { ...node.style, borderWidth: undefined, borderColor: undefined },
+        style: { ...node.style, borderWidth: undefined, borderSides: undefined, borderColor: undefined },
         ...(node.responsiveOverrides?.mobile
           ? {
               responsiveOverrides: {
@@ -1006,6 +1076,7 @@ function renderNode(
                 mobile: {
                   ...node.responsiveOverrides.mobile,
                   borderWidth: undefined,
+                  borderSides: undefined,
                   borderColor: undefined,
                 },
               },
@@ -1128,9 +1199,18 @@ function renderNode(
         : coveredTokens;
       const placeholder = node.content?.placeholder ?? node.content?.text ?? "";
       const value = node.content?.value;
+      const inputBorderSides = node.style.borderSides;
+      const hasExplicitInputBorder =
+        node.style.borderWidth != null ||
+        (inputBorderSides != null &&
+          (typeof inputBorderSides.top === "number" ||
+            typeof inputBorderSides.right === "number" ||
+            typeof inputBorderSides.bottom === "number" ||
+            typeof inputBorderSides.left === "number"));
+      const defaultInputBorder = hasExplicitInputBorder ? [] : ["border"];
       if (iType === "select") {
         const selectClass = applyNodeHiddenClasses(
-          ["rounded-md", "border", "px-3", "py-2", "text-sm", ...baseShellTokens],
+          ["rounded-md", ...defaultInputBorder, "px-3", "py-2", "text-sm", ...baseShellTokens],
           node,
         ).join(" ");
         return `${pad}<select${idAttr} defaultValue=${jsxAttrValue(value ?? "")}${disabledAttr}${attrs(selectClass, styleAttr)}><option value="">{${escapeJsxString(value || placeholder || "Select...")}}</option></select>`;
@@ -1138,7 +1218,7 @@ function renderNode(
       if (iType === "search") {
         usedIcons.add("Search");
         const wrapClass = applyNodeHiddenClasses(
-          ["flex", "items-center", "gap-2", "rounded-md", "border", "px-3", "py-2", "text-sm", ...baseShellTokens],
+          ["flex", "items-center", "gap-2", "rounded-md", ...defaultInputBorder, "px-3", "py-2", "text-sm", ...baseShellTokens],
           node,
         ).join(" ");
         return [
@@ -1149,7 +1229,7 @@ function renderNode(
         ].join("\n");
       }
       const inputClass = applyNodeHiddenClasses(
-        ["rounded-md", "border", "px-3", "py-2", "text-sm", ...baseShellTokens],
+        ["rounded-md", ...defaultInputBorder, "px-3", "py-2", "text-sm", ...baseShellTokens],
         node,
       ).join(" ");
       return `${pad}<input${idAttr} type=${jsxAttrValue(iType)} placeholder=${jsxAttrValue(placeholder)}${value ? ` defaultValue=${jsxAttrValue(value)}` : ""}${disabledAttr}${attrs(inputClass, styleAttr)} />`;

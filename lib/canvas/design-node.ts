@@ -105,6 +105,13 @@ export type TransformValue = {
   };
 };
 
+export type BorderSides = {
+  top?: number;
+  right?: number;
+  bottom?: number;
+  left?: number;
+};
+
 // === Motion & Transition Types (Track B) ===
 
 export type MotionPreset =
@@ -159,7 +166,7 @@ export type TransitionValue = {
 
 export type AllowedStyleOverride = Pick<DesignNodeStyle,
   | "background" | "gradient" | "foreground" | "muted" | "accent"
-  | "borderColor" | "borderWidth" | "borderRadius"
+  | "borderColor" | "borderWidth" | "borderSides" | "borderRadius"
   | "opacity" | "shadow" | "blur" | "effects"
   | "fontFamily" | "fontSize" | "fontWeight" | "lineHeight"
   | "letterSpacing" | "fontStyle" | "textDecoration" | "textAlign"
@@ -173,7 +180,7 @@ export type AllowedStyleOverride = Pick<DesignNodeStyle,
 
 export const ALLOWED_STYLE_FIELDS = new Set<string>([
   "background", "gradient", "foreground", "muted", "accent",
-  "borderColor", "borderWidth", "borderRadius",
+  "borderColor", "borderWidth", "borderSides", "borderRadius",
   "opacity", "shadow", "blur", "effects",
   "fontFamily", "fontSize", "fontWeight", "lineHeight",
   "letterSpacing", "fontStyle", "textDecoration", "textAlign",
@@ -309,6 +316,7 @@ export type DesignNodeStyle = {
   accent?: string;
   borderColor?: string;
   borderWidth?: number;
+  borderSides?: BorderSides;
   borderRadius?: number | string;
   opacity?: number;
   shadow?: string;           // Raw CSS box-shadow value
@@ -399,6 +407,7 @@ export function cloneDesignNodeWithIdMap(
       style: {
         ...n.style,
         padding: n.style.padding ? { ...n.style.padding } : undefined,
+        borderSides: n.style.borderSides ? { ...n.style.borderSides } : undefined,
         ...(n.style.motion ? { motion: { ...n.style.motion } } : {}),
         ...(n.style.transition ? { transition: { ...n.style.transition } } : {}),
       },
@@ -411,6 +420,8 @@ export function cloneDesignNodeWithIdMap(
               style
                 ? {
                     ...style,
+                    ...(style.padding ? { padding: { ...style.padding } } : {}),
+                    ...(style.borderSides ? { borderSides: { ...style.borderSides } } : {}),
                     ...(style.motion ? { motion: { ...style.motion } } : {}),
                     ...(style.transition ? { transition: { ...style.transition } } : {}),
                   }

@@ -75,9 +75,10 @@ import { GradientEditor } from "./GradientEditor";
 import { createDefaultGradientFromColor, formatGradientSummary, gradientToCss } from "@/lib/canvas/gradient-utils";
 import { MotionSection } from "./MotionSection";
 import { InspectorSegmented } from "./InspectorSegmented";
+import { Scan, Square } from "lucide-react";
 import { getFontsByCategory } from "@/lib/canvas/font-library";
 import type { ArtboardItem, FrameItem } from "@/lib/canvas/unified-canvas-state";
-import type { DesignNode, DesignNodeContent, DesignNodeStyle, Breakpoint, EffectEntry, EffectType, ShadowEffect, TransformValue, ClipPathValue } from "@/lib/canvas/design-node";
+import type { BorderSides, DesignNode, DesignNodeContent, DesignNodeStyle, Breakpoint, EffectEntry, EffectType, ShadowEffect, TransformValue, ClipPathValue } from "@/lib/canvas/design-node";
 import { findDesignNodeParent, findDesignNodeById, ALLOWED_STYLE_FIELDS } from "@/lib/canvas/design-node";
 import type { NodeOverride } from "@/lib/canvas/design-node";
 import { findMaster, getInstanceBaseTree, splitCompositeId, filterAllowedOverrides } from "@/lib/canvas/component-resolver";
@@ -407,6 +408,13 @@ const RADIUS_CORNERS = [
   { key: "BR", label: "Bottom right radius" },
   { key: "BL", label: "Bottom left radius" },
 ] as const;
+
+const BORDER_SIDES_FIELDS = [
+  { side: "top" as const, leading: "T", label: "Top border width" },
+  { side: "right" as const, leading: "R", label: "Right border width" },
+  { side: "bottom" as const, leading: "B", label: "Bottom border width" },
+  { side: "left" as const, leading: "L", label: "Left border width" },
+];
 
 /** The rendered element of a node inside one canvas item (desktop and mobile share node ids). */
 function findRenderedNode(itemId: string, nodeId: string): Element | null {
@@ -1323,10 +1331,107 @@ export function DesignNodeInspector({
   const fillRemoveBlocked = clearBlockedReason(FILL_CLEARS);
   const solidBlocked = anyGradient ? clearBlockedReason(GRADIENT_CLEARS) : undefined;
 
-  // Border width lives behind a disclosure on the border row; open while it differs from 1px.
+  const rawBorderSides = effectiveStyle.borderSides;
+  const hasBorderSides = Boolean(
+    rawBorderSides &&
+      (rawBorderSides.top != null ||
+        rawBorderSides.right != null ||
+        rawBorderSides.bottom != null ||
+        rawBorderSides.left != null)
+  );
+  const hasAnyBorderSidesInSelection = nodes.some(
+    (n) => n.style.borderSides != null || ownStyle(n).borderSides != null
+  );
+  const [borderSidesChosen, setBorderSidesChosen] = React.useState<string | null>(null);
+  const borderSidesModeKey = `${artboard.id}/${nodeIds.join(",")}/${breakpoint}`;
+  const borderIndividualMode = hasBorderSides || borderSidesChosen === borderSidesModeKey;
+  const setBorderIndividualMode = (on: boolean) =>
+    setBorderSidesChosen(on ? borderSidesModeKey : null);
+
+  function activeBorderWidthFallback(style: DesignNodeStyle = effectiveStyle): number {
+    const sides = style.borderSides;
+    if (sides) {
+      const active = [sides.top ?? 0, sides.right ?? 0, sides.bottom ?? 0, sides.left ?? 0].filter((n) => n > 0);
+      if (active.length > 0) return Math.max(...active);
+    }
+    return style.borderWidth && style.borderWidth > 0 ? style.borderWidth : 1;
+  }
+
+  function handleToggleBorderSides() {
+    if (borderIndividualMode) {
+      applyDerived(
+        (own) => ({ borderWidth: activeBorderWidthFallback(own), borderSides: undefined }),
+        "Uniform border width"
+      );
+      setBorderIndividualMode(false);
+    } else {
+      applyDerived((own) => {
+        const w = own.borderWidth ?? 1;
+        return { borderSides: { top: w, right: w, bottom: w, left: w } };
+      }, "Individual border sides");
+      setBorderIndividualMode(true);
+    }
+  }
+
+  function updateBorderSide(side: keyof BorderSides, width: number) {
+    const clamped = Math.max(0, Math.min(64, Math.round(width)));
+    applyDerived(
+      (own) => {
+        const hasSides = Boolean(
+          own.borderSides &&
+            (own.borderSides.top != null ||
+              own.borderSides.right != null ||
+              own.borderSides.bottom != null ||
+              own.borderSides.left != null)
+        );
+        const fallback = own.borderWidth ?? 1;
+        const current = hasSides
+          ? own.borderSides!
+          : { top: fallback, right: fallback, bottom: fallback, left: fallback };
+        return {
+          borderSides: {
+            top: current.top ?? 0,
+            right: current.right ?? 0,
+            bottom: current.bottom ?? 0,
+            left: current.left ?? 0,
+            [side]: clamped,
+          },
+        };
+      },
+      isMultiSelect ? `Styled ${nodes.length} nodes` : `Styled ${primaryNode.type}`,
+      true
+    );
+  }
+
+  function applyBorderSidesPreset(preset: "bottom" | "top" | "all") {
+    if (preset === "all") {
+      applyDerived(
+        (own) => ({ borderWidth: activeBorderWidthFallback(own), borderSides: undefined }),
+        "Uniform border width"
+      );
+      setBorderIndividualMode(false);
+    } else if (preset === "bottom") {
+      applyDerived((own) => {
+        const w = activeBorderWidthFallback(own);
+        return { borderSides: { top: 0, right: 0, bottom: w, left: 0 } };
+      }, "Bottom border");
+      setBorderIndividualMode(true);
+    } else {
+      applyDerived((own) => {
+        const w = activeBorderWidthFallback(own);
+        return { borderSides: { top: w, right: 0, bottom: 0, left: 0 } };
+      }, "Top border");
+      setBorderIndividualMode(true);
+    }
+  }
+
+  // Border width lives behind a disclosure on the border row; open while it differs from 1px or uses per-side widths.
   const [borderExtras, setBorderExtras] = React.useState<{ key: string; open: boolean } | null>(null);
   const borderWidthSet =
-    (effectiveStyle.borderWidth != null && effectiveStyle.borderWidth !== 1) || hasOverride("borderWidth");
+    (effectiveStyle.borderWidth != null && effectiveStyle.borderWidth !== 1) ||
+    hasOverride("borderWidth") ||
+    hasBorderSides ||
+    hasOverride("borderSides");
   const borderExtrasOpen = borderExtras?.key === selectionKey ? borderExtras.open : borderWidthSet;
   const borderExtrasId = React.useId();
 
@@ -3541,16 +3646,30 @@ export function DesignNodeInspector({
           <InspectorDrawerSection
             title="Border"
             empty={!hasBorder}
-            onEmptyClick={() => applyImmediate({ borderColor: DEFAULT_BORDER, borderWidth: 1 }, "Added border")}
+            onEmptyClick={() =>
+              applyImmediate(
+                hasAnyBorderSidesInSelection
+                  ? { borderColor: DEFAULT_BORDER, borderWidth: 1, borderSides: undefined }
+                  : { borderColor: DEFAULT_BORDER, borderWidth: 1 },
+                "Added border"
+              )
+            }
             emptyDisabled={isForbiddenField("borderColor")}
             actions={
               !hasBorder ? (
                 <>
-                  {slotOverrideDot("Border", ["borderColor", "borderWidth"])}
+                  {slotOverrideDot("Border", ["borderColor", "borderWidth", "borderSides"])}
                   <InspectorIconButton
                     label="Add border"
                     disabled={isForbiddenField("borderColor")}
-                    onClick={() => applyImmediate({ borderColor: DEFAULT_BORDER, borderWidth: 1 }, "Added border")}
+                    onClick={() =>
+                      applyImmediate(
+                        hasAnyBorderSidesInSelection
+                          ? { borderColor: DEFAULT_BORDER, borderWidth: 1, borderSides: undefined }
+                          : { borderColor: DEFAULT_BORDER, borderWidth: 1 },
+                        "Added border"
+                      )
+                    }
                   >
                     <IconPlus />
                   </InspectorIconButton>
@@ -3575,7 +3694,14 @@ export function DesignNodeInspector({
                 onOpacityChange={(a) => setPaintOpacity("borderColor", a, "border")}
                 onCommit={commitPaint}
                 taste={tasteOf("borderColor")}
-                onRemove={() => clearSlot(BORDER_CLEARS, "Removed border")}
+                onRemove={() =>
+                  clearSlot(
+                    hasAnyBorderSidesInSelection
+                      ? [...BORDER_CLEARS, { key: "borderSides" }]
+                      : BORDER_CLEARS,
+                    "Removed border"
+                  )
+                }
                 extra={
                   <InspectorIconButton
                     label="Border width"
@@ -3589,36 +3715,127 @@ export function DesignNodeInspector({
               />
               {tasteHint("borderColor")}
               {borderExtrasOpen && (
-                <div id={borderExtrasId} className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_24px] gap-1.5" data-border-extras>
-                  <InspectorGlyphNumberField
-                    leading={<IconDividerLine />}
-                    label="Border width"
-                    unit="px"
-                    value={
-                      isMultiSelect
-                        ? (comparisons?.borderWidth?.sharedValue as number | "") ?? ""
-                        : effectiveStyle.borderWidth ?? 1
-                    }
-                    mixed={isMultiSelect && comparisons?.borderWidth?.status === "mixed"}
-                    placeholder="1"
-                    min={0}
-                    max={20}
-                    hasOverride={hasOverride("borderWidth")}
-                    onResetOverride={() => resetOverride("borderWidth")}
-                    disabled={isForbiddenField("borderWidth")}
-                    onChange={(e) => {
-                      const n = e.target.value.trim() === "" ? NaN : Number(e.target.value);
-                      updateStyle({ borderWidth: Number.isFinite(n) ? n : undefined });
-                    }}
-                    onBlur={() => history.flush()}
-                  />
-                  {/* The model stores no border style; the renderer always draws solid. */}
-                  <span
-                    className="flex h-7 items-center px-1.5 text-[12px] text-[var(--text-muted)]"
-                    title="Borders render solid; the design model has no border style"
-                  >
-                    Solid
-                  </span>
+                <div id={borderExtrasId} className="flex flex-col gap-1.5" data-border-extras>
+                  <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_24px] items-center gap-1.5">
+                    <InspectorGlyphNumberField
+                      leading={<IconDividerLine />}
+                      label="Border width"
+                      unit="px"
+                      value={
+                        borderIndividualMode
+                          ? ""
+                          : isMultiSelect
+                            ? (comparisons?.borderWidth?.sharedValue as number | "") ?? ""
+                            : effectiveStyle.borderWidth ?? 1
+                      }
+                      mixed={!borderIndividualMode && isMultiSelect && comparisons?.borderWidth?.status === "mixed"}
+                      placeholder={borderIndividualMode ? "Sides" : "1"}
+                      min={0}
+                      max={64}
+                      hasOverride={hasOverride("borderWidth")}
+                      onResetOverride={() => resetOverride("borderWidth")}
+                      disabled={isForbiddenField("borderWidth") || borderIndividualMode}
+                      disabledReason={borderIndividualMode ? "Edit each side below" : undefined}
+                      onChange={(e) => {
+                        const n = e.target.value.trim() === "" ? NaN : Number(e.target.value);
+                        updateStyle({ borderWidth: Number.isFinite(n) ? n : undefined });
+                      }}
+                      onBlur={() => history.flush()}
+                    />
+                    {/* The model stores no border style; the renderer always draws solid. */}
+                    <span
+                      className="flex h-7 items-center px-1.5 text-[12px] text-[var(--text-muted)]"
+                      title="Borders render solid; the design model has no border style"
+                    >
+                      Solid
+                    </span>
+                    <InspectorIconButton
+                      label="Toggle individual border sides"
+                      pressed={borderIndividualMode}
+                      disabled={isForbiddenField("borderSides")}
+                      onClick={handleToggleBorderSides}
+                    >
+                      {borderIndividualMode ? <Scan size={13} strokeWidth={1.6} /> : <Square size={13} strokeWidth={1.6} />}
+                    </InspectorIconButton>
+                  </div>
+
+                  {borderIndividualMode && (
+                    <>
+                      <div className="grid grid-cols-4 gap-1.5" role="group" aria-label="Individual border sides">
+                        {BORDER_SIDES_FIELDS.map(({ side, leading, label }) => (
+                          <InspectorGlyphNumberField
+                            key={side}
+                            leading={leading}
+                            label={label}
+                            value={rawBorderSides?.[side] ?? 0}
+                            placeholder="0"
+                            min={0}
+                            max={64}
+                            hasOverride={hasOverride("borderSides")}
+                            onResetOverride={() => resetOverride("borderSides")}
+                            disabled={isForbiddenField("borderSides")}
+                            onChange={(e) => {
+                              const n = e.target.value.trim() === "" ? 0 : Number(e.target.value);
+                              if (Number.isFinite(n)) updateBorderSide(side, n);
+                            }}
+                            onBlur={() => history.flush()}
+                          />
+                        ))}
+                      </div>
+                      <div className="flex items-center gap-1" role="group" aria-label="Border side presets">
+                        {(
+                          [
+                            {
+                              id: "bottom" as const,
+                              text: "Bottom",
+                              ariaLabel: "Bottom border preset",
+                              active: Boolean(
+                                rawBorderSides &&
+                                  (rawBorderSides.bottom ?? 0) > 0 &&
+                                  (rawBorderSides.top ?? 0) === 0 &&
+                                  (rawBorderSides.right ?? 0) === 0 &&
+                                  (rawBorderSides.left ?? 0) === 0
+                              ),
+                            },
+                            {
+                              id: "top" as const,
+                              text: "Top",
+                              ariaLabel: "Top border preset",
+                              active: Boolean(
+                                rawBorderSides &&
+                                  (rawBorderSides.top ?? 0) > 0 &&
+                                  (rawBorderSides.bottom ?? 0) === 0 &&
+                                  (rawBorderSides.right ?? 0) === 0 &&
+                                  (rawBorderSides.left ?? 0) === 0
+                              ),
+                            },
+                            {
+                              id: "all" as const,
+                              text: "All",
+                              ariaLabel: "All border sides preset",
+                              active: false,
+                            },
+                          ] as const
+                        ).map((preset) => (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            aria-label={preset.ariaLabel}
+                            disabled={isForbiddenField("borderSides")}
+                            onClick={() => applyBorderSidesPreset(preset.id)}
+                            className={cn(
+                              "h-6 flex-1 cursor-pointer rounded-[4px] border px-1.5 text-[11px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50",
+                              preset.active
+                                ? "border-[var(--accent)] bg-[var(--accent-subtle)] text-[var(--accent-text)]"
+                                : "border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] text-[var(--text-secondary)] hover:bg-[var(--inspector-surface-hover)] hover:text-[var(--text-primary)]"
+                            )}
+                          >
+                            {preset.text}
+                          </button>
+                        ))}
+                      </div>
+                    </>
+                  )}
                 </div>
               )}
             </div>

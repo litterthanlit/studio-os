@@ -114,8 +114,15 @@ export function buttonLabel(node: DesignNode): string {
  * gets a border or font only when the design sets one, on the canvas and in exports alike.
  */
 export function buttonReset(node: DesignNode): CSSProperties {
+  const bs = node.style.borderSides;
+  const hasBorderSides =
+    bs != null &&
+    (typeof bs.top === "number" ||
+      typeof bs.right === "number" ||
+      typeof bs.bottom === "number" ||
+      typeof bs.left === "number");
   return {
-    ...(node.style.borderWidth == null ? { border: "none" } : {}),
+    ...(node.style.borderWidth == null && !hasBorderSides ? { border: "none" } : {}),
     ...(node.style.fontFamily ? {} : { fontFamily: "inherit" }),
     ...(node.style.fontSize == null ? { fontSize: "inherit" } : {}),
   };
@@ -136,6 +143,10 @@ export function withoutBorder(style: CSSProperties): CSSProperties {
   const rest = { ...style };
   delete rest.border;
   delete rest.borderWidth;
+  delete rest.borderTopWidth;
+  delete rest.borderRightWidth;
+  delete rest.borderBottomWidth;
+  delete rest.borderLeftWidth;
   delete rest.borderColor;
   delete rest.borderStyle;
   return rest;
@@ -276,6 +287,11 @@ export function inputShellStyle(css: CSSProperties, node: DesignNode): CSSProper
       : state === "focus"
         ? (css.boxShadow ?? "0 0 0 2px rgba(75,87,219,0.2)")
         : css.boxShadow;
+  const hasPerSideBorder =
+    css.borderTopWidth !== undefined ||
+    css.borderRightWidth !== undefined ||
+    css.borderBottomWidth !== undefined ||
+    css.borderLeftWidth !== undefined;
 
   return {
     ...css,
@@ -289,7 +305,7 @@ export function inputShellStyle(css: CSSProperties, node: DesignNode): CSSProper
     paddingLeft: css.paddingLeft ?? 12,
     paddingRight: css.paddingRight ?? 12,
     background: css.background ?? "#FFFFFF",
-    borderWidth: css.borderWidth ?? 1,
+    ...(hasPerSideBorder ? {} : { borderWidth: css.borderWidth ?? 1 }),
     borderStyle: css.borderStyle ?? "solid",
     borderColor,
     borderRadius: css.borderRadius ?? 6,

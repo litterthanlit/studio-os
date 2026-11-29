@@ -158,7 +158,7 @@ export function IconVectorPen({ size = 14, strokeWidth = 1.1, className }: Edito
     <svg {...createSvgProps(size, strokeWidth, className)}>
       <path d="M7 2l3.7 5.08a1 1 0 0 1 .14.91L9.5 12h-5L3.16 7.99a1 1 0 0 1 .14-.91Z" />
       <path d="M7 2v4" />
-      <circle cx="7" cy="7.5" r="1.1" fill="currentColor" stroke="none" />
+      <circle cx="7" cy="7.5" r="0.9" fill="currentColor" stroke="none" />
     </svg>
   );
 }
@@ -682,7 +682,7 @@ export function IconSearch({ size = 14, strokeWidth = 1.1, className }: EditorIc
 export function IconRuler({ size = 14, strokeWidth = 1.1, className }: EditorIconProps) {
   return (
     <svg {...createSvgProps(size, strokeWidth, className)}>
-      <path d="M2.5 3.5v7M11.5 3.5v7M4 7h6M6 5 4 7l2 2M8 5l2 2-2 2" />
+      <path d="M2 3v8M12 3v8M4.5 7h5M6 5.5 4.5 7 6 8.5M8 5.5 9.5 7 8 8.5" />
     </svg>
   );
 }

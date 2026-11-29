@@ -133,7 +133,7 @@ function createLoadingArtboards(currentItems: CanvasItem[]) {
 
 const CHROME_GAP = 12;
 const TOP_CHROME_INSET = 56; // MiniRail: top-3 (12px) + h-11 (44px)
-const BOTTOM_CHROME_INSET = 62; // EditorTransportBar: bottom-3 (12px) + h-[50px] (50px)
+const BOTTOM_CHROME_INSET = 56; // EditorTransportBar: bottom-3 (12px) + h-11 (44px)
 
 type VisibleCanvasRect = { x: number; y: number; width: number; height: number };
 

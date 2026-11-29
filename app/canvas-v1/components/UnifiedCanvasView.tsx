@@ -533,10 +533,21 @@ export function UnifiedCanvasView({
   }, []);
 
   const handleContinueSketching = React.useCallback((sketchId: string) => {
+    const existing = items.find(
+      (item): item is SketchItem => item.kind === "sketch" && item.id === sketchId,
+    );
+    if (existing && existing.visible === false) {
+      dispatch({ type: "PUSH_HISTORY", description: "Show sketch" });
+      dispatch({
+        type: "UPDATE_SKETCH",
+        sketchId,
+        patch: { visible: true },
+      });
+    }
     setSketchEraser(false);
     setActiveSessionSketchId(sketchId);
     setActiveTool("sketch");
-  }, []);
+  }, [dispatch, items]);
 
   const handleOpenDirectionFromSketch = React.useCallback(() => {
     const sketches = items.filter((i): i is SketchItem => i.kind === "sketch");
@@ -1927,6 +1938,7 @@ export function UnifiedCanvasView({
           style={sketchStyle}
           color={sketchColor}
           isEraser={sketchEraser}
+          promptOpen={promptDrawerOpen}
           activeSessionSketchId={activeSessionSketchId}
           onSessionSketchIdChange={setActiveSessionSketchId}
           spaceHeldRef={spaceHeldRef}
@@ -2072,7 +2084,7 @@ export function UnifiedCanvasView({
           isDarkTheme={effectiveTheme === "dark"}
           isEraser={sketchEraser}
           onToggleEraser={() => setSketchEraser((v) => !v)}
-          hasSketches={Boolean(activeSessionSketchId) || items.some((i) => i.kind === "sketch")}
+          hasSketches={items.some((i) => i.kind === "sketch")}
           onOpenDirection={handleOpenDirectionFromSketch}
         />
       )}

@@ -7,6 +7,7 @@ import type { CanvasItem, SketchItem } from "@/lib/canvas/unified-canvas-state";
 import {
   SKETCH_HIGHLIGHTER_OPACITY,
   buildSmoothSketchPathD,
+  isValidSketchTarget,
   resolveSketchWorldRect,
   type SketchStroke,
 } from "@/lib/canvas/sketch-path";
@@ -24,6 +25,8 @@ type DerivedStroke = {
   stroke: SketchStroke;
   d: string;
 };
+
+const HOVER_LEAVE_GRACE_MS = 180;
 
 /**
  * Renders a freehand `SketchItem` on the unified canvas at its resolved world rect.
@@ -48,6 +51,32 @@ export const CanvasSketch = React.memo(function CanvasSketch({
   const isSelected = useCanvasSelector((s) => s.selection.selectedItemIds.includes(item.id));
   const [isHovered, setIsHovered] = React.useState(false);
   const zoom = useCanvasSelector((s) => (isSelected || isHovered ? s.viewport.zoom : 1));
+  const hoverLeaveTimerRef = React.useRef<number | null>(null);
+
+  const clearHoverLeaveTimer = React.useCallback(() => {
+    if (hoverLeaveTimerRef.current !== null) {
+      window.clearTimeout(hoverLeaveTimerRef.current);
+      hoverLeaveTimerRef.current = null;
+    }
+  }, []);
+
+  React.useEffect(() => {
+    return () => clearHoverLeaveTimer();
+  }, [clearHoverLeaveTimer]);
+
+  const handleHoverEnter = React.useCallback(() => {
+    if (activeTool === "sketch") return;
+    clearHoverLeaveTimer();
+    setIsHovered(true);
+  }, [activeTool, clearHoverLeaveTimer]);
+
+  const handleHoverLeave = React.useCallback(() => {
+    clearHoverLeaveTimer();
+    hoverLeaveTimerRef.current = window.setTimeout(() => {
+      hoverLeaveTimerRef.current = null;
+      setIsHovered(false);
+    }, HOVER_LEAVE_GRACE_MS);
+  }, [clearHoverLeaveTimer]);
 
   const { highlighterStrokes, inkStrokes } = React.useMemo(() => {
     const highlighters: DerivedStroke[] = [];
@@ -64,11 +93,27 @@ export const CanvasSketch = React.memo(function CanvasSketch({
     return { highlighterStrokes: highlighters, inkStrokes: inks };
   }, [item.strokes]);
 
+  const targetItem = React.useMemo(
+    () =>
+      item.targetItemId
+        ? allItems.find(
+            (candidate) =>
+              candidate.id === item.targetItemId &&
+              candidate.id !== item.id &&
+              isValidSketchTarget(candidate),
+          ) ?? null
+        : null,
+    [allItems, item.id, item.targetItemId],
+  );
+
   if (item.visible === false) {
     return null;
   }
 
   const worldRect = resolveSketchWorldRect(item, allItems);
+  const effectiveZIndex = targetItem
+    ? Math.max(item.zIndex, targetItem.zIndex + 1)
+    : item.zIndex;
   const inSketchMode = activeTool === "sketch";
   const showChrome = !inSketchMode && (isSelected || isHovered);
   const invZoom = 1 / Math.max(zoom, 0.25);
@@ -118,14 +163,10 @@ export const CanvasSketch = React.memo(function CanvasSketch({
         top: worldRect.y,
         width: worldRect.width,
         height: worldRect.height,
-        zIndex: item.zIndex,
+        zIndex: effectiveZIndex,
         pointerEvents: "none",
         opacity: isDragging ? 0.92 : 1,
       }}
-      onPointerEnter={() => {
-        if (!inSketchMode) setIsHovered(true);
-      }}
-      onPointerLeave={() => setIsHovered(false)}
     >
       {isSelected && !inSketchMode && (
         <SelectionOutlineOverlay color="#4B57DB" zoom={zoom} offsetPx={2} />
@@ -144,6 +185,8 @@ export const CanvasSketch = React.memo(function CanvasSketch({
             pointerEvents: "auto",
             zIndex: 30,
           }}
+          onPointerEnter={handleHoverEnter}
+          onPointerLeave={handleHoverLeave}
           onPointerDown={handleStartDrag}
           onClick={handleSelectClick}
         >
@@ -231,6 +274,8 @@ export const CanvasSketch = React.memo(function CanvasSketch({
               strokeLinecap="round"
               strokeLinejoin="round"
               style={{ pointerEvents: "stroke", cursor: isDragging ? "grabbing" : "grab" }}
+              onPointerEnter={handleHoverEnter}
+              onPointerLeave={handleHoverLeave}
               onPointerDown={handleStartDrag}
               onClick={handleSelectClick}
             />

@@ -15,6 +15,8 @@ import {
   type SketchPoint,
   type SketchToolStyle,
 } from "@/lib/canvas/sketch-path";
+import { isModalDialogOpen } from "../hooks/useCanvasKeyboard";
+import { shouldCanvasHandleKey } from "../hooks/canvas-keyboard-scope";
 
 export type CanvasSketchOverlayProps = {
   viewport: { pan: { x: number; y: number }; zoom: number };
@@ -23,6 +25,7 @@ export type CanvasSketchOverlayProps = {
   style: SketchToolStyle;
   color: string;
   isEraser: boolean;
+  promptOpen?: boolean;
   activeSessionSketchId: string | null;
   onSessionSketchIdChange: (sketchId: string | null) => void;
   spaceHeldRef?: React.RefObject<boolean>;
@@ -83,6 +86,7 @@ export function CanvasSketchOverlay({
   style,
   color,
   isEraser,
+  promptOpen = false,
   activeSessionSketchId,
   onSessionSketchIdChange,
   spaceHeldRef,
@@ -93,7 +97,9 @@ export function CanvasSketchOverlay({
   const [eraserCursor, setEraserCursor] = React.useState<SketchPoint | null>(null);
 
   const itemsRef = React.useRef(items);
-  itemsRef.current = items;
+  React.useEffect(() => {
+    itemsRef.current = items;
+  }, [items]);
 
   const drawRef = React.useRef<{
     active: boolean;
@@ -110,10 +116,18 @@ export function CanvasSketchOverlay({
     erasedKeys: Set<string>;
   } | null>(null);
 
-  // Escape exits Sketch mode cleanly (cancelling any in-progress stroke).
+  // Escape exits Sketch mode cleanly (cancelling any in-progress stroke),
+  // without stealing Escape from open Direction drawer, modals, or focused inputs when idle.
   React.useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
+      const midGesture = Boolean(drawRef.current?.active || eraseRef.current?.active);
+      if (
+        !midGesture &&
+        (promptOpen || isModalDialogOpen(document) || !shouldCanvasHandleKey(e))
+      ) {
+        return;
+      }
       e.preventDefault();
       e.stopPropagation();
       drawRef.current = null;
@@ -123,7 +137,7 @@ export function CanvasSketchOverlay({
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [onDone]);
+  }, [onDone, promptOpen]);
 
   const eraseAtPoint = React.useCallback(
     (pt: SketchPoint) => {

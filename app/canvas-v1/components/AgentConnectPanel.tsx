@@ -13,7 +13,6 @@ import {
   CODEX_CONFIG_PATH,
   CURSOR_CONNECT_TOKEN_NAME,
   CURSOR_MCP_CONFIG_PATH,
-  GEMINI_CLI_CONFIG_PATH,
   buildAntigravityCliAddCommand,
   buildAntigravityMcpConfig,
   buildAntigravityOAuthAddCommand,
@@ -29,17 +28,16 @@ import {
   buildCursorOAuthAddCommand,
   buildCursorOAuthDeepLink,
   buildCursorOAuthMcpConfig,
-  buildGeminiCliAddCommand,
-  buildGeminiCliMcpConfig,
   formatJsonSnippet,
 } from "@/lib/agent/mcp-config-snippets";
+import { AgentClientLogo } from "./AgentClientLogos";
 
 type AgentConnectPanelProps = {
   projectId?: string;
   agentActive?: boolean;
 };
 
-type AgentClientTab = "claude" | "cursor" | "antigravity" | "codex" | "gemini";
+type AgentClientTab = "claude" | "cursor" | "antigravity" | "codex";
 
 type ClientMeta = {
   id: AgentClientTab;
@@ -94,16 +92,6 @@ const AGENT_CLIENTS: ClientMeta[] = [
     signInLabel: "Sign in to connect Codex",
     configPath: CODEX_CONFIG_PATH,
     configLabel: CODEX_CONFIG_PATH,
-    supportsOAuth: false,
-  },
-  {
-    id: "gemini",
-    label: "Gemini CLI",
-    tokenName: "Gemini CLI",
-    connectLabel: "Connect Gemini CLI",
-    signInLabel: "Sign in to connect Gemini CLI",
-    configPath: GEMINI_CLI_CONFIG_PATH,
-    configLabel: GEMINI_CLI_CONFIG_PATH,
     supportsOAuth: false,
   },
 ];
@@ -187,8 +175,6 @@ function buildClientTokenCommand(
       return buildAntigravityTokenAddCommand(mcpUrl, token);
     case "codex":
       return buildCodexAddCommand(mcpUrl, token);
-    case "gemini":
-      return buildGeminiCliAddCommand(mcpUrl, token);
   }
 }
 
@@ -206,8 +192,6 @@ function buildClientTokenSnippet(
       return formatJsonSnippet(buildAntigravityMcpConfig(mcpUrl, token));
     case "codex":
       return buildCodexMcpConfig(mcpUrl, token);
-    case "gemini":
-      return formatJsonSnippet(buildGeminiCliMcpConfig(mcpUrl, token));
   }
 }
 
@@ -235,8 +219,6 @@ function getTokenStepText(clientId: AgentClientTab, clipboardFailed: boolean): s
       return "Run in terminal, then reopen Antigravity.";
     case "codex":
       return "Run in terminal, then restart Codex.";
-    case "gemini":
-      return "Run in terminal, then restart Gemini CLI.";
   }
 }
 
@@ -544,7 +526,7 @@ export function AgentConnectPanel({
       <div
         role="radiogroup"
         aria-label="Coding agent"
-        className="flex flex-col gap-[2px] rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] p-[2px]"
+        className="flex flex-col gap-[2px] rounded-[6px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] p-[2px]"
       >
         {AGENT_CLIENTS.map((client, index) => {
           const active = client.id === activeClient.id;
@@ -561,13 +543,23 @@ export function AgentConnectPanel({
               onClick={() => selectClient(client.id)}
               onKeyDown={(e) => handleRadioKeyDown(e, index)}
               className={cn(
-                "flex h-[26px] w-full cursor-pointer items-center justify-between rounded-[3px] px-2 text-[11px] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]",
+                "flex h-7 w-full cursor-pointer items-center justify-between rounded-[4px] px-2 text-[11px] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]",
                 active
                   ? "bg-[var(--seg-active-bg)] font-medium text-[var(--text-primary)] shadow-xs"
                   : "text-[var(--text-secondary)] hover:bg-[var(--inspector-surface-hover)] hover:text-[var(--text-primary)]",
               )}
             >
-              <span className="truncate">{client.label}</span>
+              <span className="flex min-w-0 items-center gap-2">
+                <AgentClientLogo
+                  clientId={client.id}
+                  size={15}
+                  className={cn(
+                    "shrink-0",
+                    active ? "text-[var(--text-primary)]" : "text-[var(--text-secondary)]",
+                  )}
+                />
+                <span className="truncate">{client.label}</span>
+              </span>
               {active && (
                 <Check
                   size={11}

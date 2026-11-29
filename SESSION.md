@@ -6,6 +6,9 @@ This repo has no external project-memory service. Continuity for the next coding
 
 ## Last updated
 
+2026-11-29 — Agent Logos in Connect Agent & Settings, Gemini CLI Removed (`feat/connect-agent-logos-remove-gemini-cli`):
+- **Agent Brand Marks (`app/canvas-v1/components/AgentClientLogos.tsx`, `AgentConnectPanel.tsx`, `app/(dashboard)/settings/AgentConnectionsSection.tsx`):** Added crisp monochrome SVG brand marks (`Claude Code`, `Cursor`, `Antigravity`, `Codex`) beside each coding agent option in `AgentConnectPanel` and setup headings in `AgentConnectionsSection`, and removed Gemini CLI from both Connect UI surfaces while keeping `lib/agent/mcp-config-snippets.ts` and backend/CLI helpers intact for existing proofs.
+
 2026-11-29 — Expanded Dock Tools (Inspect, Pen, Ruler, Comment), Larger Dock Icons & Right-Panel Polish (`feat/canvas-tools-and-inspector-polish`):
 - **Bigger Dock Icons & Full Creative/Technical Dock (`EditorIcons.tsx`, `EditorTransportBar.tsx`, `UnifiedCanvasView.tsx`):** Added `IconRuler`, `IconCommentBubble`, and `IconInspectCode` (`14×14` viewBox, `proof:editor-icons` compliant); scaled `EditorTransportBar` to `h-[50px]` with `size-[38px]` buttons, `size={21}` / `strokeWidth={1.0}` tool glyphs (`Select V`, `Hand H`, `Frame F`, `Text T`, `Pen P`, `Ruler R`, `Comment C`), and right-side `[Inspect ⇧D | Direction K]` compartment (`BOTTOM_CHROME_INSET = 62`, drawer `bottom-[70px]`).
 - **Inspect / Dev Mode (`CanvasInspectOverlay.tsx`, `InspectDevPanel.tsx`, `InspectorPanelV3.tsx`):** Hovering any canvas item or nested `DesignNode` in Inspect mode shows live pixel specs, tokens, and automatic hover spacing guides; the right rail swaps cleanly into `Inspect · Dev Mode` with box-model diagram, copyable style tokens, computed CSS, and JSX/TSX (`designNodeToTSX`).

@@ -133,6 +133,7 @@ export type AgentDirection = {
   sketchItemIds?: string[];
   referenceItemIds?: string[];
   pickedOptionId?: string | null;
+  pickedOptionMessageId?: string | null;
   messages?: DirectionMessage[];
   agentNote?: string | null;
   actorLabel?: string | null;

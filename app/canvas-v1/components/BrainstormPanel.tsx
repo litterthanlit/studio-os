@@ -16,9 +16,9 @@ import { useCanvas } from "@/lib/canvas/canvas-context";
 import {
   canQueueAgentDirection,
   formatAgentDirectionBrief,
-  getLatestBrainstormOptions,
   isOpenAgentDirection,
   MAX_AGENT_DIRECTION_PROMPT_CHARS,
+  resolvePickedBrainstormOption,
 } from "@/lib/canvas/agent-direction";
 import {
   SKETCH_HIGHLIGHTER_OPACITY,
@@ -286,27 +286,24 @@ export function BrainstormPanel({
     [canvasSketches, effectiveAttachedSketchIds],
   );
 
+  const pickedRound = React.useMemo(
+    () => (activeDirection ? resolvePickedBrainstormOption(activeDirection) : null),
+    [activeDirection],
+  );
+
   const hasUnpickedArtifacts = React.useMemo(() => {
-    if (
-      !activeDirection ||
-      activeDirection.status !== "picked" ||
-      !activeDirection.pickedOptionId
-    ) {
+    if (!activeDirection || activeDirection.status !== "picked" || !pickedRound) {
       return false;
     }
-    const latestOptions = getLatestBrainstormOptions(activeDirection);
-    const pickedOpt = latestOptions.find(
-      (opt) => opt.id === activeDirection.pickedOptionId,
-    );
-    if (!pickedOpt) return false;
-    return latestOptions.some(
+    const { option: pickedOpt, options: roundOptions } = pickedRound;
+    return roundOptions.some(
       (opt) =>
         opt.id !== pickedOpt.id &&
         Boolean(opt.artifactItemId) &&
         opt.artifactItemId !== pickedOpt.artifactItemId &&
         itemIdsSet.has(opt.artifactItemId!),
     );
-  }, [activeDirection, itemIdsSet]);
+  }, [activeDirection, itemIdsSet, pickedRound]);
 
   const messageCount = activeDirection?.messages?.length ?? 0;
   React.useEffect(() => {
@@ -435,11 +432,12 @@ export function BrainstormPanel({
   }, []);
 
   const handlePickOption = React.useCallback(
-    (directionId: string, optionId: string) => {
+    (directionId: string, optionId: string, optionMessageId?: string) => {
       dispatch({
         type: "PICK_BRAINSTORM_OPTION",
         directionId,
         optionId,
+        ...(optionMessageId ? { optionMessageId } : {}),
       });
     },
     [dispatch],
@@ -765,16 +763,20 @@ export function BrainstormPanel({
                   {msg.options && msg.options.length > 0 && (
                     <div className="mt-2 space-y-1.5">
                       {msg.options.map((opt) => {
-                        const isPicked =
-                          activeDirection.pickedOptionId === opt.id;
+                        const isPicked = Boolean(
+                          pickedRound &&
+                            pickedRound.messageId === msg.id &&
+                            pickedRound.option.id === opt.id,
+                        );
                         const hasCanvasItem = Boolean(
                           opt.artifactItemId &&
                             itemIdsSet.has(opt.artifactItemId),
                         );
                         return (
                           <div
-                            key={opt.id}
+                            key={`${msg.id}:${opt.id}`}
                             data-brainstorm-drawer-option={opt.id}
+                            data-brainstorm-drawer-message={msg.id}
                             className={cn(
                               "rounded-[4px] border px-2.5 py-2 transition-colors",
                               isPicked
@@ -827,7 +829,7 @@ export function BrainstormPanel({
                                 type="button"
                                 aria-pressed={isPicked}
                                 onClick={() =>
-                                  handlePickOption(activeDirection.id, opt.id)
+                                  handlePickOption(activeDirection.id, opt.id, msg.id)
                                 }
                                 className={cn(
                                   "inline-flex h-5 cursor-pointer items-center gap-1 rounded-[4px] px-2 text-[10.5px] font-medium transition-colors",

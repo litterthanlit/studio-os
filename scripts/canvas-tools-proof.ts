@@ -123,6 +123,7 @@ function main() {
     "Frame (F)",
     "Text (T)",
     "Pen (P)",
+    "Sketch (B)",
     "Ruler (R)",
     "Comment (C)",
     "Inspect (⇧D)",
@@ -137,7 +138,7 @@ function main() {
   // The dock used to pin 21px here. Icons now share one size and stroke via DockIcon (18px).
   assert.ok(barSrc.includes("const DOCK_ICON_SIZE = 18;"), "Dock icons share one 18px size");
   const dockSvgs = dockHtml.match(/<svg [^>]*>/g) ?? [];
-  assert.equal(dockSvgs.length, 9, "Dock renders nine icons");
+  assert.equal(dockSvgs.length, 10, "Dock renders ten icons");
   assert.equal(new Set(dockSvgs.map((tag) => /width="([^"]+)"/.exec(tag)?.[1])).size, 1, "Every dock icon renders at one size");
   assert.equal(new Set(dockSvgs.map((tag) => /stroke-width="([^"]+)"/.exec(tag)?.[1])).size, 1, "Every dock icon renders at one stroke");
   assert.ok(dockHtml.includes('data-testid="direction-dock-badge"'), "Direction badge renders");
@@ -155,7 +156,7 @@ function main() {
     openDockHtml.includes('class="text-[var(--text-primary)]">Direction</span>'),
     "Open Direction label uses high-contrast --text-primary while keeping accent on the glyph",
   );
-  console.log("[PASS] 3-dock-tools: All 7 primary tools + Inspect + Direction K at one shared icon size and stroke");
+  console.log("[PASS] 3-dock-tools: All 8 primary tools + Inspect + Direction K at one shared icon size and stroke");
 
   // 4. Clickable empty section titles in InspectorDrawerSection
   const emptySectionHtml = renderToStaticMarkup(

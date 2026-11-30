@@ -14,6 +14,8 @@
  *   capped at `MAX_CANVAS_SKETCH_BYTES` (128 KB).
  */
 
+import type { Breakpoint } from "./compose";
+import { artboardDisplayDimensions } from "./responsive-tree";
 import type { BaseCanvasItem, CanvasItem, SketchItem } from "./unified-canvas-state";
 
 // ─── Constants ───────────────────────────────────────────────────────────────
@@ -736,6 +738,59 @@ export function detachSketchFromTarget(
     y: target.y + sketch.y,
     targetItemId: null,
   };
+}
+
+/**
+ * When any target item is removed from the canvas (editor or agent), convert
+ * surviving attached `SketchItem`s targeting it into free-floating sketches
+ * preserving their exact world `(x, y)`.
+ */
+export function detachSketchesTargetingRemovedItems(
+  remainingItems: CanvasItem[],
+  removedItems: readonly CanvasItem[],
+): CanvasItem[] {
+  if (removedItems.length === 0) return remainingItems;
+  const removedById = new Map(removedItems.map((item) => [item.id, item]));
+  let changed = false;
+  const next = remainingItems.map((item) => {
+    if (item.kind !== "sketch" || !item.targetItemId) return item;
+    const removedTarget = removedById.get(item.targetItemId);
+    if (!removedTarget) return item;
+    changed = true;
+    return detachSketchFromTarget(item, removedTarget);
+  });
+  return changed ? next : remainingItems;
+}
+
+/**
+ * Find the topmost valid sketch target containing `pt` in canvas coordinates.
+ * For `artboard` items, uses rendered breakpoint dimensions (`artboardDisplayDimensions`)
+ * so strokes on blank canvas beside a narrowed Mobile-view artboard stay free-floating.
+ */
+export function findTopmostSketchTarget(
+  pt: SketchPoint,
+  items: readonly CanvasItem[],
+  editorBreakpoint: Breakpoint = "desktop",
+): CanvasItem | null {
+  let best: CanvasItem | null = null;
+  for (const item of items) {
+    if (!isValidSketchTarget(item)) continue;
+    const dims =
+      item.kind === "artboard"
+        ? artboardDisplayDimensions(item, editorBreakpoint)
+        : { width: item.width, height: item.height };
+    if (
+      pt.x >= item.x &&
+      pt.x <= item.x + dims.width &&
+      pt.y >= item.y &&
+      pt.y <= item.y + dims.height
+    ) {
+      if (!best || item.zIndex >= best.zIndex) {
+        best = item;
+      }
+    }
+  }
+  return best;
 }
 
 /**

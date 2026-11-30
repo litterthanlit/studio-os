@@ -59,7 +59,8 @@ import {
 import { useEditorTheme } from "../hooks/useEditorTheme";
 import { EditorShortcutsModal } from "./EditorShortcutsModal";
 import { IconPrompt } from "./EditorIcons";
-import { BREAKPOINT_WIDTHS, findNodeById, isDesignNodeTree, type PageNode } from "@/lib/canvas/compose";
+import { BREAKPOINT_WIDTHS, findNodeById, isDesignNodeTree, type Breakpoint, type PageNode } from "@/lib/canvas/compose";
+import { artboardDisplayDimensions } from "@/lib/canvas/responsive-tree";
 import { exitAnyActiveTextEditing } from "./ComposeDocumentView";
 import { useReferenceExtractor } from "../hooks/useReferenceExtractor";
 import { isModalDialogOpen, useCanvasKeyboard, type ClipboardEntry } from "../hooks/useCanvasKeyboard";
@@ -214,10 +215,15 @@ function getVisibleCanvasCenter(container: HTMLElement): { x: number; y: number 
 function getItemWorldRect(
   item: CanvasItem,
   allItems: readonly CanvasItem[],
+  activeBreakpoint?: Breakpoint,
 ): { x: number; y: number; width: number; height: number } {
   if (item.kind === "sketch") {
     const resolved = resolveSketchWorldRect(item, allItems);
     return { x: resolved.x, y: resolved.y, width: resolved.width, height: resolved.height };
+  }
+  if (item.kind === "artboard") {
+    const dims = artboardDisplayDimensions(item, activeBreakpoint);
+    return { x: item.x, y: item.y, width: dims.width, height: dims.height };
   }
   return { x: item.x, y: item.y, width: item.width, height: item.height };
 }
@@ -627,19 +633,6 @@ export function UnifiedCanvasView({
     setActiveSessionSketchId(sketchId);
     setActiveTool("sketch");
   }, [dispatch, items]);
-
-  const handleSketchOver = React.useCallback(
-    (_itemId: string, directionId?: string) => {
-      if (directionId) {
-        setActiveBrainstormDirectionId(directionId);
-      }
-      setPromptDrawerOpen(false);
-      setSketchEraser(false);
-      setActiveSessionSketchId(null);
-      setActiveTool("sketch");
-    },
-    [],
-  );
 
   const handleOpenBrainstormFromSketch = React.useCallback(
     (explicitSketchId?: string) => {
@@ -1131,7 +1124,7 @@ export function UnifiedCanvasView({
     const PADDING = 136;
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
     for (const item of targets) {
-      const rect = getItemWorldRect(item, items);
+      const rect = getItemWorldRect(item, items, state.activeBreakpoint);
       minX = Math.min(minX, rect.x);
       minY = Math.min(minY, rect.y);
       maxX = Math.max(maxX, rect.x + rect.width);
@@ -1150,7 +1143,7 @@ export function UnifiedCanvasView({
 
     triggerDiscreteZoom();
     dispatch({ type: "SET_VIEWPORT", pan, zoom });
-  }, [items, containerRef, dispatch, triggerDiscreteZoom]);
+  }, [items, state.activeBreakpoint, containerRef, dispatch, triggerDiscreteZoom]);
 
   // ── Zoom-to-selection: zoom to selected item or selected node ────────
 
@@ -1167,7 +1160,7 @@ export function UnifiedCanvasView({
         if (!container) return;
         const { pan, zoom } = fitBoxInVisibleRect(
           container,
-          getItemWorldRect(item, items),
+          getItemWorldRect(item, items, state.activeBreakpoint),
           PADDING,
           2.5,
         );
@@ -1201,7 +1194,7 @@ export function UnifiedCanvasView({
 
     // Nothing selected — fall back to zoom-to-fit
     zoomToFit();
-  }, [state.selection, items, containerRef, viewport, dispatch, triggerDiscreteZoom, zoomToFit]);
+  }, [state.selection, state.activeBreakpoint, items, containerRef, viewport, dispatch, triggerDiscreteZoom, zoomToFit]);
 
   // Wire stable refs so keyboard shortcuts can call the real implementations
   React.useEffect(() => {
@@ -1344,7 +1337,7 @@ export function UnifiedCanvasView({
       let maxX = -Infinity;
       let maxY = -Infinity;
       for (const target of targets) {
-        const rect = getItemWorldRect(target, currentItems);
+        const rect = getItemWorldRect(target, currentItems, state.activeBreakpoint);
         minX = Math.min(minX, rect.x);
         minY = Math.min(minY, rect.y);
         maxX = Math.max(maxX, rect.x + rect.width);
@@ -1364,7 +1357,23 @@ export function UnifiedCanvasView({
       }
       return true;
     },
-    [containerRef, dispatch, triggerDiscreteZoom],
+    [containerRef, dispatch, state.activeBreakpoint, triggerDiscreteZoom],
+  );
+
+  const handleSketchOver = React.useCallback(
+    (itemId: string, directionId?: string) => {
+      if (directionId) {
+        setActiveBrainstormDirectionId(directionId);
+      }
+      setPromptDrawerOpen(false);
+      setSketchEraser(false);
+      setActiveSessionSketchId(null);
+      if (itemId) {
+        focusCanvasItems([itemId]);
+      }
+      setActiveTool("sketch");
+    },
+    [focusCanvasItems],
   );
 
   const userBusyRef = React.useRef(false);
@@ -1585,7 +1594,7 @@ export function UnifiedCanvasView({
       // Find all items whose bounds intersect with the selection rectangle
       const intersecting = items.filter((item) => {
         if (item.kind === "sketch" && item.visible === false) return false;
-        const rect = getItemWorldRect(item, items);
+        const rect = getItemWorldRect(item, items, state.activeBreakpoint);
         return (
           selBox.x < rect.x + rect.width &&
           selBox.x + selBox.w > rect.x &&
@@ -1608,7 +1617,7 @@ export function UnifiedCanvasView({
       window.removeEventListener("mousemove", handleMouseMove);
       window.removeEventListener("mouseup", handleMouseUp);
     };
-  }, [dragSelection, screenToCanvas, items, dispatch, suppressNextCanvasClick]);
+  }, [dragSelection, screenToCanvas, items, state.activeBreakpoint, dispatch, suppressNextCanvasClick]);
 
   // ── File drop support ──────────────────────────────────────────────
 
@@ -2253,6 +2262,7 @@ export function UnifiedCanvasView({
           viewport={viewport}
           screenToCanvas={screenToCanvas}
           items={items}
+          activeBreakpoint={state.activeBreakpoint}
           style={sketchStyle}
           color={sketchColor}
           isEraser={sketchEraser}

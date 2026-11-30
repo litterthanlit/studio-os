@@ -18,6 +18,8 @@ import {
   createInitialReducerState,
   responsiveSyncArtboardIds,
 } from "../lib/canvas/canvas-reducer";
+import { applyCanvasAgentOperations } from "../lib/agent/canvas-agent-ops";
+import { BREAKPOINT_WIDTHS } from "../lib/canvas/compose";
 import {
   MAX_CANVAS_SKETCH_BYTES,
   MAX_SKETCH_POINTS,
@@ -34,6 +36,7 @@ import {
   dequantizeSketchPoints,
   detachSketchFromTarget,
   enforceCanvasSketchByteBudget,
+  findTopmostSketchTarget,
   hitTestSketchStroke,
   isValidSketchTarget,
   measureSketchItemsBytes,
@@ -1056,6 +1059,68 @@ proofCase("13. Phase 1B UI contracts: grouped highlighter <g>, dock Sketch (B), 
     assert.equal(/\brounded-(?:xl|lg)\b/.test(src), false, `${file} must not use rounded-xl or rounded-lg`);
     assert.equal(/\bbackdrop-blur/.test(src), false, `${file} must not use backdrop-blur`);
   }
+});
+
+// ─── 14. Agent delete_item detach & Mobile-view hit-testing (PR #113) ───────
+
+proofCase("14. Agent delete_item detaches redlines to world coords & Mobile view hit-test respects mobile width", () => {
+  // Agent delete_item must detach target-relative redlines preserving world (x, y)
+  const target = makeArtboard("ab-agent-del", 1200, 900);
+  const redline: SketchItem = {
+    id: "sk-agent-del",
+    kind: "sketch",
+    x: 28,
+    y: 28,
+    width: 120,
+    height: 80,
+    zIndex: 5,
+    locked: false,
+    name: "Redline 1",
+    targetItemId: target.id,
+    visible: true,
+    strokes: [
+      { id: "s1", points: [0, 0, 40, 40], color: "#DC2626", strokeWidth: 2.5, style: "pen" },
+    ],
+  };
+
+  const beforeState = makeCanvas([target, redline]);
+  const res = applyCanvasAgentOperations(beforeState, [
+    { type: "delete_item", itemId: target.id },
+  ]);
+  assert.deepEqual(res.errors, []);
+  const surviving = res.state.items.find((i): i is SketchItem => i.id === redline.id);
+  assert.ok(surviving, "redline sketch survives agent delete_item");
+  assert.equal(surviving.targetItemId, null, "redline detaches from deleted target");
+  assert.equal(surviving.x, 1228, "detached redline preserves world X (1200 + 28)");
+  assert.equal(surviving.y, 928, "detached redline preserves world Y (900 + 28)");
+
+  // Mobile-view hit-testing must use rendered mobile width instead of desktop item.width
+  const desktopBoard = makeArtboard("ab-mobile-hit", 100, 100, "desktop");
+  assert.equal(desktopBoard.width, BREAKPOINT_WIDTHS.desktop);
+  const insideMobilePt = { x: 100 + BREAKPOINT_WIDTHS.mobile - 20, y: 200 };
+  const beyondMobilePt = { x: 100 + BREAKPOINT_WIDTHS.mobile + 90, y: 200 };
+
+  assert.equal(
+    findTopmostSketchTarget(insideMobilePt, [desktopBoard], "mobile")?.id,
+    desktopBoard.id,
+    "point inside visible Mobile artboard attaches",
+  );
+  assert.equal(
+    findTopmostSketchTarget(beyondMobilePt, [desktopBoard], "mobile"),
+    null,
+    "point 90px past visible Mobile artboard stays free-floating",
+  );
+  assert.equal(
+    findTopmostSketchTarget(beyondMobilePt, [desktopBoard], "desktop")?.id,
+    desktopBoard.id,
+    "same point attaches in Desktop view where artboard is 1440px wide",
+  );
+
+  const unifiedCanvasSrc = readFileSync("app/canvas-v1/components/UnifiedCanvasView.tsx", "utf8");
+  assert.ok(
+    unifiedCanvasSrc.includes("activeBreakpoint={state.activeBreakpoint}"),
+    "UnifiedCanvasView passes activeBreakpoint to CanvasSketchOverlay",
+  );
 });
 
 // ─── Runner ──────────────────────────────────────────────────────────────────

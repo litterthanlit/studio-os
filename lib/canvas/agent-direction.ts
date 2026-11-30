@@ -340,6 +340,12 @@ export function sanitizeAgentDirections(value: unknown): AgentDirection[] | unde
         : entry.pickedOptionId === null
           ? null
           : undefined;
+    const pickedOptionMessageId =
+      typeof entry.pickedOptionMessageId === "string" && entry.pickedOptionMessageId.trim()
+        ? entry.pickedOptionMessageId.trim().slice(0, MAX_AGENT_DIRECTION_LABEL_CHARS)
+        : entry.pickedOptionMessageId === null
+          ? null
+          : undefined;
     const messages = sanitizeDirectionMessages(entry.messages);
     const agentNote =
       typeof entry.agentNote === "string" && entry.agentNote.trim()
@@ -368,6 +374,7 @@ export function sanitizeAgentDirections(value: unknown): AgentDirection[] | unde
       ...(sketchItemIds && sketchItemIds.length > 0 ? { sketchItemIds } : {}),
       ...(referenceItemIds && referenceItemIds.length > 0 ? { referenceItemIds } : {}),
       ...(pickedOptionId !== undefined ? { pickedOptionId } : {}),
+      ...(pickedOptionMessageId !== undefined ? { pickedOptionMessageId } : {}),
       ...(messages && messages.length > 0 ? { messages } : {}),
       ...(agentNote !== undefined ? { agentNote } : {}),
       ...(actorLabel !== undefined ? { actorLabel } : {}),
@@ -377,25 +384,76 @@ export function sanitizeAgentDirections(value: unknown): AgentDirection[] | unde
   return sanitized.length > 0 ? trimAgentDirectionHistory(sanitized) : undefined;
 }
 
+/** Return the most recent message in `direction` that carries brainstorm options. */
+export function getLatestBrainstormRound(
+  direction: AgentDirection,
+): { messageId: string; options: BrainstormOption[] } | null {
+  const messages = direction.messages;
+  if (!messages || messages.length === 0) return null;
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const msg = messages[i];
+    if (msg?.options && msg.options.length > 0) {
+      return { messageId: msg.id, options: msg.options };
+    }
+  }
+  return null;
+}
+
 /** Return the options from the most recent message in `direction` that carries options. */
 export function getLatestBrainstormOptions(direction: AgentDirection): BrainstormOption[] {
-  const messages = direction.messages;
-  if (!messages || messages.length === 0) return [];
-  for (let i = messages.length - 1; i >= 0; i -= 1) {
-    const opts = messages[i]?.options;
-    if (opts && opts.length > 0) return opts;
-  }
-  return [];
+  return getLatestBrainstormRound(direction)?.options ?? [];
 }
 
 /**
- * Find the most recent open/picked brainstorm direction whose latest option round
+ * Resolve the currently picked brainstorm option along with its owning round message.
+ * When `pickedOptionMessageId` is recorded, matches strictly within that round so
+ * reused option IDs across rounds never collide; legacy state without
+ * `pickedOptionMessageId` falls back to newest-first matching.
+ */
+export function resolvePickedBrainstormOption(
+  direction: AgentDirection,
+): { messageId: string; option: BrainstormOption; options: BrainstormOption[] } | null {
+  const pickedOptionId = direction.pickedOptionId;
+  if (!pickedOptionId) return null;
+  const messages = direction.messages;
+  if (!messages || messages.length === 0) return null;
+
+  const pinnedMessageId = direction.pickedOptionMessageId?.trim();
+  if (pinnedMessageId) {
+    const msg = messages.find((entry) => entry.id === pinnedMessageId);
+    const opts = msg?.options;
+    if (!msg || !opts || opts.length === 0) return null;
+    const match = opts.find((opt) => opt.id === pickedOptionId);
+    return match ? { messageId: msg.id, option: match, options: opts } : null;
+  }
+
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const msg = messages[i];
+    const opts = msg?.options;
+    if (!msg || !opts || opts.length === 0) continue;
+    const match = opts.find((opt) => opt.id === pickedOptionId);
+    if (match) {
+      return { messageId: msg.id, option: match, options: opts };
+    }
+  }
+  return null;
+}
+
+/**
+ * Find the most recent open/picked brainstorm direction whose active option round
+ * (latest round, or the explicitly picked round when an earlier round was picked)
  * links `artifactItemId === itemId`. Used by canvas option badges and quick actions.
  */
 export function findActiveBrainstormOptionForItem(
   directions: readonly AgentDirection[] | undefined,
   itemId: string,
-): { direction: AgentDirection; option: BrainstormOption; isPicked: boolean } | null {
+): {
+  direction: AgentDirection;
+  option: BrainstormOption;
+  messageId: string;
+  isPicked: boolean;
+  isInPickedRound: boolean;
+} | null {
   if (!directions || directions.length === 0 || !itemId) return null;
 
   const candidates = directions
@@ -414,14 +472,34 @@ export function findActiveBrainstormOptionForItem(
     .sort((a, b) => b.updatedAtMs - a.updatedAtMs || a.index - b.index);
 
   for (const { direction } of candidates) {
-    const latestOptions = getLatestBrainstormOptions(direction);
-    const match = latestOptions.find((option) => option.artifactItemId === itemId);
-    if (match) {
-      return {
-        direction,
-        option: match,
-        isPicked: direction.pickedOptionId === match.id,
-      };
+    const latestRound = getLatestBrainstormRound(direction);
+    const picked = resolvePickedBrainstormOption(direction);
+
+    if (latestRound) {
+      const match = latestRound.options.find((option) => option.artifactItemId === itemId);
+      if (match) {
+        const matchesPickedRound = Boolean(picked && picked.messageId === latestRound.messageId);
+        return {
+          direction,
+          option: match,
+          messageId: latestRound.messageId,
+          isPicked: Boolean(matchesPickedRound && picked?.option.id === match.id),
+          isInPickedRound: Boolean(direction.status === "picked" && matchesPickedRound),
+        };
+      }
+    }
+
+    if (picked && picked.messageId !== latestRound?.messageId) {
+      const match = picked.options.find((option) => option.artifactItemId === itemId);
+      if (match) {
+        return {
+          direction,
+          option: match,
+          messageId: picked.messageId,
+          isPicked: picked.option.id === match.id,
+          isInPickedRound: direction.status === "picked",
+        };
+      }
     }
   }
 
@@ -483,15 +561,7 @@ export function formatAgentDirectionBrief(args: {
     );
   }
   if (direction.pickedOptionId) {
-    let pickedOpt: BrainstormOption | undefined;
-    const msgs = direction.messages ?? [];
-    for (let i = msgs.length - 1; i >= 0; i -= 1) {
-      const match = msgs[i]?.options?.find((opt) => opt.id === direction.pickedOptionId);
-      if (match) {
-        pickedOpt = match;
-        break;
-      }
-    }
+    const pickedOpt = resolvePickedBrainstormOption(direction)?.option;
     lines.push(
       pickedOpt
         ? `- **Picked Option:** ${pickedOpt.label} — ${pickedOpt.title} (\`${direction.pickedOptionId}\`)`

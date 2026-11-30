@@ -475,6 +475,7 @@ export const CanvasArtboard = React.memo(function CanvasArtboard({
           itemId={item.id}
           direction={brainstormMatch.direction}
           option={brainstormMatch.option}
+          optionMessageId={brainstormMatch.messageId}
           isPicked={brainstormMatch.isPicked}
           offsetY={badgeOffsetY}
           onSketchOver={onSketchOver}

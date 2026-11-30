@@ -1139,7 +1139,127 @@ function testPhase3bEyesTokensAndUiContracts() {
   assert.ok(canvasArtboardSrc.includes("BrainstormOptionBadge"), "CanvasArtboard mounts BrainstormOptionBadge");
   assert.ok(canvasArtboardSrc.includes("opacity-55"), "CanvasArtboard dims unpicked options in picked round");
 
+  // PR #113 Finding #1 & #4 UI contracts
+  assert.ok(
+    panelSrc.includes("handlePickOption(activeDirection.id, opt.id, msg.id)"),
+    "BrainstormPanel passes round msg.id when picking an option card",
+  );
+  assert.ok(
+    panelSrc.includes("pickedRound.messageId === msg.id"),
+    "BrainstormPanel scopes isPicked state to the owning round message",
+  );
+  const unifiedCanvasSrc = readFileSync(
+    path.join(root, "app/canvas-v1/components/UnifiedCanvasView.tsx"),
+    "utf8",
+  );
+  assert.match(
+    unifiedCanvasSrc,
+    /const handleSketchOver = React\.useCallback\(\s*\(itemId: string[\s\S]*?focusCanvasItems\(\[itemId\]\)/,
+    "handleSketchOver focuses the chosen option item before entering Sketch mode",
+  );
+
   console.log("  ✓ Phase 3B Eyes token injection, CSS sanitization, ?direction= forwarding, and UI contracts");
+}
+
+function testMultiRoundReusedOptionIdDisambiguation() {
+  const makeOptionCode = (id: string, x: number): CodeItem => ({
+    id,
+    kind: "code",
+    name: id,
+    x,
+    y: 120,
+    width: 420,
+    height: 300,
+    zIndex: 2,
+    locked: false,
+    content: `<div>${id}</div>`,
+    language: "html",
+    viewMode: "preview",
+  });
+
+  const r1a = makeOptionCode("item-r1-a", 100);
+  const r1b = makeOptionCode("item-r1-b", 560);
+  const r2a = makeOptionCode("item-r2-a", 1020);
+  const r2b = makeOptionCode("item-r2-b", 1480);
+
+  const direction: AgentDirection = {
+    id: "dir-reuse",
+    kind: "brainstorm",
+    prompt: "Explore pricing card",
+    status: "options_ready",
+    pickedOptionId: null,
+    pickedOptionMessageId: null,
+    createdAt: "2026-11-29T01:00:00.000Z",
+    updatedAt: "2026-11-29T02:00:00.000Z",
+    messages: [
+      {
+        id: "msg-r1",
+        role: "agent",
+        text: "Round 1",
+        options: [
+          { id: "opt-a", label: "Option A", title: "Round 1 Split", summary: "R1 A", artifactItemId: r1a.id },
+          { id: "opt-b", label: "Option B", title: "Round 1 Grid", summary: "R1 B", artifactItemId: r1b.id },
+        ],
+        createdAt: "2026-11-29T01:05:00.000Z",
+      },
+      {
+        id: "msg-r2",
+        role: "agent",
+        text: "Round 2",
+        options: [
+          { id: "opt-a", label: "Option A", title: "Round 2 Editorial", summary: "R2 A", artifactItemId: r2a.id },
+          { id: "opt-b", label: "Option B", title: "Round 2 Minimal", summary: "R2 B", artifactItemId: r2b.id },
+        ],
+        createdAt: "2026-11-29T01:30:00.000Z",
+      },
+    ],
+  };
+
+  let state = createInitialReducerState({
+    ...createEmptyCanvas(),
+    items: [r1a, r1b, r2a, r2b],
+    agentDirections: [direction],
+  });
+
+  // Picking Round 1's opt-a must record Round 1, NOT Round 2's opt-a
+  state = canvasReducer(state, {
+    type: "PICK_BRAINSTORM_OPTION",
+    directionId: direction.id,
+    optionId: "opt-a",
+    optionMessageId: "msg-r1",
+  });
+  const pickedDir = state.agentDirections![0]!;
+  assert.equal(pickedDir.status, "picked");
+  assert.equal(pickedDir.pickedOptionId, "opt-a");
+  assert.equal(pickedDir.pickedOptionMessageId, "msg-r1");
+  assert.ok(
+    pickedDir.messages?.at(-1)?.text.includes("Picked Option A — Round 1 Split"),
+    "logs Round 1 title rather than Round 2 title",
+  );
+
+  // Badges and brief must match Round 1, never falsely marking Round 2's opt-a as picked
+  const matchR1A = findActiveBrainstormOptionForItem([pickedDir], r1a.id);
+  const matchR2A = findActiveBrainstormOptionForItem([pickedDir], r2a.id);
+  assert.equal(matchR1A?.isPicked, true, "Round 1 picked item reports isPicked: true");
+  assert.equal(matchR1A?.messageId, "msg-r1");
+  assert.equal(matchR2A?.isPicked, false, "Round 2 option reusing opt-a must NOT report isPicked: true");
+  assert.equal(matchR2A?.isInPickedRound, false, "Round 2 is not the picked round");
+  const brief = formatAgentDirectionBrief({ direction: pickedDir });
+  assert.ok(brief.includes("Round 1 Split"), "handoff brief names the Round 1 option");
+  assert.equal(brief.includes("Round 2 Editorial"), false, "handoff brief does not confuse Round 2 title");
+
+  // Keep only picked must remove ONLY Round 1's unpicked option (r1b) and leave Round 2 untouched
+  state = canvasReducer(state, {
+    type: "CLEANUP_UNPICKED_OPTIONS",
+    directionId: direction.id,
+  });
+  const remainingIds = state.items.map((item) => item.id);
+  assert.ok(remainingIds.includes(r1a.id), "keeps picked Round 1 Option A");
+  assert.equal(remainingIds.includes(r1b.id), false, "removes unpicked Round 1 Option B");
+  assert.ok(remainingIds.includes(r2a.id), "leaves Round 2 Option A untouched");
+  assert.ok(remainingIds.includes(r2b.id), "leaves Round 2 Option B untouched");
+
+  console.log("  ✓ multi-round reused option ID disambiguation (pick, badges, brief, cleanup)");
 }
 
 async function main() {
@@ -1147,10 +1267,11 @@ async function main() {
   testThreeWayMessageMerge();
   testDirectionDeepLink();
   testReducerActionsAndSketchDetach();
+  testMultiRoundReusedOptionIdDisambiguation();
   testPresentVisualOptionsAndUpdateReply();
   await testMcpRegistryAndDispatch();
   testPhase3bEyesTokensAndUiContracts();
-  console.log("proof:brainstorm-loop passed (7/7)");
+  console.log("proof:brainstorm-loop passed (8/8)");
 }
 
 main().catch((err) => {

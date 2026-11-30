@@ -212,6 +212,7 @@ export const CanvasCode = React.memo(function CanvasCode({
           itemId={item.id}
           direction={brainstormMatch.direction}
           option={brainstormMatch.option}
+          optionMessageId={brainstormMatch.messageId}
           isPicked={brainstormMatch.isPicked}
           offsetY={8}
           onSketchOver={onSketchOver}

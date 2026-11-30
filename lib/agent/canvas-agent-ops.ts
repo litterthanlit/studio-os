@@ -50,7 +50,10 @@ import {
   type SketchItem,
   type UnifiedCanvasState,
 } from "@/lib/canvas/unified-canvas-state";
-import { resolveSketchWorldRect } from "@/lib/canvas/sketch-path";
+import {
+  detachSketchesTargetingRemovedItems,
+  resolveSketchWorldRect,
+} from "@/lib/canvas/sketch-path";
 import { stripCanvasForPersistence } from "@/lib/canvas/canvas-convex-sync";
 
 /**
@@ -750,6 +753,9 @@ export function buildCanvasSummary(state: UnifiedCanvasState) {
           ? { referenceItemIds: direction.referenceItemIds }
           : {}),
         ...(direction.pickedOptionId ? { pickedOptionId: direction.pickedOptionId } : {}),
+        ...(direction.pickedOptionMessageId
+          ? { pickedOptionMessageId: direction.pickedOptionMessageId }
+          : {}),
         ...(direction.messages && direction.messages.length > 0
           ? {
               messageCount: direction.messages.length,
@@ -1575,12 +1581,13 @@ export function applyCanvasAgentOperations(
     }
 
     if (operation.type === "delete_item") {
-      const exists = state.items.some((item) => item.id === operation.itemId);
-      if (!exists) {
+      const removed = state.items.find((item) => item.id === operation.itemId);
+      if (!removed) {
         errors.push(`delete_item: item ${operation.itemId} not found`);
         continue;
       }
-      state.items = state.items.filter((item) => item.id !== operation.itemId);
+      const remaining = state.items.filter((item) => item.id !== operation.itemId);
+      state.items = detachSketchesTargetingRemovedItems(remaining, [removed]);
       if (state.selection.activeItemId === operation.itemId) {
         state.selection = {
           selectedItemIds: [],
@@ -2167,6 +2174,7 @@ export function applyCanvasAgentOperations(
           kind: "brainstorm",
           status: "options_ready",
           pickedOptionId: null,
+          pickedOptionMessageId: null,
           updatedAt: nowIso,
           ...(actor !== null ? { actorLabel: actor } : {}),
           ...(mergedSketchIds.length > 0 ? { sketchItemIds: mergedSketchIds } : {}),
@@ -2186,6 +2194,7 @@ export function applyCanvasAgentOperations(
           kind: "brainstorm",
           status: "options_ready",
           pickedOptionId: null,
+          pickedOptionMessageId: null,
           createdAt: nowIso,
           updatedAt: nowIso,
           ...(actor !== null ? { actorLabel: actor } : {}),

@@ -969,6 +969,7 @@ const DIRECTION_SPECIAL_MERGE_KEYS = new Set<keyof AgentDirection>([
   "referenceItemIds",
   "commentIds",
   "pickedOptionId",
+  "pickedOptionMessageId",
 ]);
 
 function mergeConcurrentDirectionEdits(
@@ -1036,31 +1037,35 @@ function mergeConcurrentDirectionEdits(
   else delete merged.commentIds;
 
   // If remote started a brand-new option round (a new message carrying options),
-  // take remote's pickedOptionId and keep options_ready status regardless of clock skew
+  // take remote's pick fields and keep options_ready status regardless of clock skew
   // so we never carry a Round 1 pick onto Round 2 or emit { status: "picked", pickedOptionId: null }.
   const baseMsgIds = new Set((base?.messages ?? []).map((m) => m.id));
   const remoteAddedOptionRound = (remote.messages ?? []).some(
     (m) => !baseMsgIds.has(m.id) && Array.isArray(m.options) && m.options.length > 0,
   );
-  const basePicked = base?.pickedOptionId ?? null;
-  const localPicked = local.pickedOptionId ?? null;
-  const remotePicked = remote.pickedOptionId ?? null;
+  const pickSignature = (dir?: AgentDirection) =>
+    `${dir?.pickedOptionMessageId ?? ""}::${dir?.pickedOptionId ?? ""}`;
+  const basePicked = pickSignature(base);
+  const localPicked = pickSignature(local);
+  const remotePicked = pickSignature(remote);
+  const copyPickFields = (source: AgentDirection) => {
+    if (source.pickedOptionId === undefined) delete merged.pickedOptionId;
+    else merged.pickedOptionId = source.pickedOptionId;
+    if (source.pickedOptionMessageId === undefined) delete merged.pickedOptionMessageId;
+    else merged.pickedOptionMessageId = source.pickedOptionMessageId;
+  };
 
   if (remoteAddedOptionRound) {
-    if (remote.pickedOptionId === undefined) delete merged.pickedOptionId;
-    else merged.pickedOptionId = remote.pickedOptionId;
+    copyPickFields(remote);
     if (remote.status === "options_ready" && merged.status === "picked") {
       merged.status = remote.status;
     }
   } else if (localPicked !== basePicked && remotePicked === basePicked) {
-    if (local.pickedOptionId === undefined) delete merged.pickedOptionId;
-    else merged.pickedOptionId = local.pickedOptionId;
+    copyPickFields(local);
   } else if (remotePicked !== basePicked && localPicked === basePicked) {
-    if (remote.pickedOptionId === undefined) delete merged.pickedOptionId;
-    else merged.pickedOptionId = remote.pickedOptionId;
+    copyPickFields(remote);
   } else {
-    if (preferred.pickedOptionId === undefined) delete merged.pickedOptionId;
-    else merged.pickedOptionId = preferred.pickedOptionId;
+    copyPickFields(preferred);
   }
 
   return merged;

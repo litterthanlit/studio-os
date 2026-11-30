@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import type { Breakpoint } from "@/lib/canvas/compose";
 import type { CanvasAction } from "@/lib/canvas/canvas-reducer";
 import type { CanvasItem, SketchItem } from "@/lib/canvas/unified-canvas-state";
 import {
@@ -8,8 +9,8 @@ import {
   SKETCH_HIGHLIGHTER_OPACITY,
   SKETCH_STROKE_WIDTHS,
   buildSmoothSketchPathD,
+  findTopmostSketchTarget,
   hitTestSketchStroke,
-  isValidSketchTarget,
   quantizeSketchPoints,
   simplifySketchPoints,
   type SketchPoint,
@@ -22,6 +23,7 @@ export type CanvasSketchOverlayProps = {
   viewport: { pan: { x: number; y: number }; zoom: number };
   screenToCanvas: (screenX: number, screenY: number) => SketchPoint;
   items: readonly CanvasItem[];
+  activeBreakpoint?: Breakpoint;
   style: SketchToolStyle;
   color: string;
   isEraser: boolean;
@@ -46,27 +48,6 @@ function nextSketchId(prefix: string, existingIds?: ReadonlySet<string>): string
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
-function findTopmostSketchTarget(
-  pt: SketchPoint,
-  items: readonly CanvasItem[],
-): CanvasItem | null {
-  let best: CanvasItem | null = null;
-  for (const item of items) {
-    if (!isValidSketchTarget(item)) continue;
-    if (
-      pt.x >= item.x &&
-      pt.x <= item.x + item.width &&
-      pt.y >= item.y &&
-      pt.y <= item.y + item.height
-    ) {
-      if (!best || item.zIndex >= best.zIndex) {
-        best = item;
-      }
-    }
-  }
-  return best;
-}
-
 /**
  * Interactive freehand Sketch & Redline overlay mounted on the canvas viewport
  * when `activeTool === "sketch"`.
@@ -83,6 +64,7 @@ export function CanvasSketchOverlay({
   viewport,
   screenToCanvas,
   items,
+  activeBreakpoint = "desktop",
   style,
   color,
   isEraser,
@@ -100,6 +82,11 @@ export function CanvasSketchOverlay({
   React.useEffect(() => {
     itemsRef.current = items;
   }, [items]);
+
+  const activeBreakpointRef = React.useRef(activeBreakpoint);
+  React.useEffect(() => {
+    activeBreakpointRef.current = activeBreakpoint;
+  }, [activeBreakpoint]);
 
   const drawRef = React.useRef<{
     active: boolean;
@@ -209,7 +196,7 @@ export function CanvasSketchOverlay({
     }
 
     const currentItems = itemsRef.current;
-    const hitTarget = findTopmostSketchTarget(pt, currentItems);
+    const hitTarget = findTopmostSketchTarget(pt, currentItems, activeBreakpointRef.current);
     const targetItemId = hitTarget?.id ?? null;
 
     // Predictable session grouping: reuse activeSessionSketchId only when it still

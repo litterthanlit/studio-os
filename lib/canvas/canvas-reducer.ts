@@ -45,11 +45,11 @@ import type {
 } from "./design-node";
 import {
   canQueueAgentDirection,
-  getLatestBrainstormOptions,
   isOpenAgentDirection,
   isValidAgentDirectionStatus,
   MAX_DIRECTION_LINKED_IDS,
   MAX_DIRECTION_MESSAGES,
+  resolvePickedBrainstormOption,
   sanitizeAgentDirections,
   sanitizeDirectionMessage,
   trimAgentDirectionHistory,
@@ -76,6 +76,7 @@ import {
   appendStrokeToSketch,
   createSketchItemFromStroke,
   detachSketchFromTarget,
+  detachSketchesTargetingRemovedItems,
   enforceCanvasSketchByteBudget,
   isValidSketchTarget,
   resolveSketchWorldRect,
@@ -302,7 +303,12 @@ export type CanvasAction =
   | {
       type: "UPDATE_AGENT_DIRECTION";
       directionId: string;
-      changes: Partial<Pick<AgentDirection, "status" | "agentNote" | "actorLabel" | "prompt" | "pickedOptionId">>;
+      changes: Partial<
+        Pick<
+          AgentDirection,
+          "status" | "agentNote" | "actorLabel" | "prompt" | "pickedOptionId" | "pickedOptionMessageId"
+        >
+      >;
     }
   | { type: "REMOVE_AGENT_DIRECTION"; directionId: string }
   | { type: "CLEAR_RESOLVED_AGENT_DIRECTIONS" }
@@ -318,6 +324,9 @@ export type CanvasAction =
       type: "PICK_BRAINSTORM_OPTION";
       directionId: string;
       optionId: string;
+      /** Owning round message ID containing `optionId`, disambiguating reused IDs across rounds. */
+      optionMessageId?: string;
+      /** Optional idempotency ID for the appended user confirmation message. */
       messageId?: string;
       note?: string;
     }
@@ -1017,27 +1026,6 @@ function updateItemTree(
     }),
     updatedAt: now(),
   };
-}
-
-/**
- * When any target item is removed from the canvas, convert any surviving attached
- * `SketchItem`s targeting it into free-floating sketches preserving their world `(x, y)`.
- */
-function detachSketchesTargetingRemovedItems(
-  remainingItems: CanvasItem[],
-  removedItems: readonly CanvasItem[],
-): CanvasItem[] {
-  if (removedItems.length === 0) return remainingItems;
-  const removedById = new Map(removedItems.map((item) => [item.id, item]));
-  let changed = false;
-  const next = remainingItems.map((item) => {
-    if (item.kind !== "sketch" || !item.targetItemId) return item;
-    const removedTarget = removedById.get(item.targetItemId);
-    if (!removedTarget) return item;
-    changed = true;
-    return detachSketchFromTarget(item, removedTarget);
-  });
-  return changed ? next : remainingItems;
 }
 
 // ─── Reducer ─────────────────────────────────────────────────────────────────
@@ -4126,24 +4114,40 @@ export function canvasReducer(
       if (!target) return state;
 
       const messages = target.messages ?? [];
+      const explicitOptionMessageId = action.optionMessageId?.trim();
       let pickedOption: NonNullable<DirectionMessage["options"]>[number] | undefined;
-      for (let i = messages.length - 1; i >= 0; i -= 1) {
-        const match = messages[i]?.options?.find((opt) => opt.id === action.optionId);
-        if (match) {
+      let pickedOptionMessageId: string | undefined;
+
+      if (explicitOptionMessageId) {
+        const roundMessage = messages.find((msg) => msg.id === explicitOptionMessageId);
+        const match = roundMessage?.options?.find((opt) => opt.id === action.optionId);
+        if (roundMessage && match) {
           pickedOption = match;
-          break;
+          pickedOptionMessageId = roundMessage.id;
+        }
+      } else {
+        for (let i = messages.length - 1; i >= 0; i -= 1) {
+          const msg = messages[i];
+          const match = msg?.options?.find((opt) => opt.id === action.optionId);
+          if (msg && match) {
+            pickedOption = match;
+            pickedOptionMessageId = msg.id;
+            break;
+          }
         }
       }
-      if (!pickedOption) return state;
+      if (!pickedOption || !pickedOptionMessageId) return state;
 
       const trimmedNote = action.note?.trim();
       const explicitMessageId = action.messageId?.trim();
       const alreadyLogged = Boolean(
         explicitMessageId && messages.some((msg) => msg.id === explicitMessageId),
       );
+      const currentResolvedPick = resolvePickedBrainstormOption(target);
       if (
         target.status === "picked" &&
-        target.pickedOptionId === pickedOption.id &&
+        currentResolvedPick?.option.id === pickedOption.id &&
+        currentResolvedPick?.messageId === pickedOptionMessageId &&
         (!trimmedNote || alreadyLogged)
       ) {
         return state;
@@ -4171,6 +4175,7 @@ export function canvasReducer(
               ...entry,
               status: "picked" as const,
               pickedOptionId: pickedOption.id,
+              pickedOptionMessageId,
               messages: nextMessages,
               updatedAt: timestamp,
             }
@@ -4189,14 +4194,13 @@ export function canvasReducer(
       const target = existing.find((entry) => entry.id === action.directionId);
       if (!target || !target.pickedOptionId) return state;
 
-      const latestOptions = getLatestBrainstormOptions(target);
-      if (latestOptions.length === 0) return state;
-      const pickedOpt = latestOptions.find((opt) => opt.id === target.pickedOptionId);
-      if (!pickedOpt) return state;
+      const resolvedPick = resolvePickedBrainstormOption(target);
+      if (!resolvedPick) return state;
+      const { option: pickedOpt, options: roundOptions } = resolvedPick;
 
       const keptItemId = pickedOpt.artifactItemId ?? null;
       const removeSet = new Set<string>();
-      for (const opt of latestOptions) {
+      for (const opt of roundOptions) {
         if (opt.id === pickedOpt.id) continue;
         if (opt.artifactItemId && opt.artifactItemId !== keptItemId) {
           removeSet.add(opt.artifactItemId);

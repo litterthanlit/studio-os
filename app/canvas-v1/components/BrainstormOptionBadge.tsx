@@ -11,6 +11,7 @@ import { IconSketchBrush } from "./EditorIcons";
 export type ActiveBrainstormOptionMatch = {
   direction: AgentDirection;
   option: BrainstormOption;
+  messageId: string;
   isPicked: boolean;
   /** True when another option in this round was picked, dimming this unpicked sibling. */
   isUnpickedInPickedRound: boolean;
@@ -28,9 +29,11 @@ export function useBrainstormOptionForItem(
     const match = findActiveBrainstormOptionForItem(agentDirections, itemId);
     if (!match) return null;
     return {
-      ...match,
-      isUnpickedInPickedRound:
-        match.direction.status === "picked" && !match.isPicked,
+      direction: match.direction,
+      option: match.option,
+      messageId: match.messageId,
+      isPicked: match.isPicked,
+      isUnpickedInPickedRound: match.isInPickedRound && !match.isPicked,
     };
   }, [agentDirections, itemId]);
 }
@@ -39,6 +42,7 @@ export type BrainstormOptionBadgeProps = {
   itemId: string;
   direction: AgentDirection;
   option: BrainstormOption;
+  optionMessageId?: string;
   isPicked: boolean;
   /** Screen-px gap between the badge bottom and the container top edge. */
   offsetY?: number;
@@ -53,6 +57,7 @@ export const BrainstormOptionBadge = React.memo(function BrainstormOptionBadge({
   itemId,
   direction,
   option,
+  optionMessageId,
   isPicked,
   offsetY = 8,
   onSketchOver,
@@ -75,9 +80,10 @@ export const BrainstormOptionBadge = React.memo(function BrainstormOptionBadge({
         type: "PICK_BRAINSTORM_OPTION",
         directionId: direction.id,
         optionId: option.id,
+        ...(optionMessageId ? { optionMessageId } : {}),
       });
     },
-    [direction.id, dispatch, option.id],
+    [direction.id, dispatch, option.id, optionMessageId],
   );
 
   const handleSketchOver = React.useCallback(

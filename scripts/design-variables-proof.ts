@@ -43,10 +43,12 @@
  */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { compile as compileTailwind } from "tailwindcss";
 
 import { defaultDesignTokens } from "../lib/agent/default-design-tokens";
 import { resolveEffectiveStyle } from "../lib/canvas/breakpoint-override";
@@ -54,11 +56,14 @@ import {
   hashCanvasPersistState,
   meaningfulCanvasPersistPayload,
 } from "../lib/canvas/canvas-content-hash";
+import { computeMemoizedPersistInputs } from "../lib/canvas/canvas-context";
+import { prepareCanvasDocumentSave } from "../lib/canvas/canvas-document";
 import { mergeCanvasStates } from "../lib/canvas/canvas-merge";
 import {
   canvasReducer,
   createInitialReducerState,
 } from "../lib/canvas/canvas-reducer";
+import { decideConvexSaveAfterStateChange } from "../lib/canvas/canvas-save-policy";
 import type { DesignNode, DesignNodeStyle } from "../lib/canvas/design-node";
 import { designNodeToHTML } from "../lib/canvas/design-node-to-html";
 import { designNodeToTSX } from "../lib/canvas/design-node-to-tsx";
@@ -91,12 +96,13 @@ import { TokenBindPopover } from "../app/canvas-v1/components/inspector/TokenBin
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const read = (rel: string) => readFileSync(join(root, rel), "utf8");
+const requireFromHere = createRequire(import.meta.url);
 
 function clone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
 }
 
-function main() {
+async function main() {
   const results: string[] = [];
 
   // ── 1. Variable Store, Modes & Taste Sync ──────────────────────────────────
@@ -648,8 +654,18 @@ function main() {
   };
 
   const boundHtml = designNodeToHTML(boundExportTree, { variableStore: defaultStore });
-  assert.ok(boundHtml.includes(":root {"), "HTML export injects :root block for bound tree");
-  assert.ok(boundHtml.includes('[data-theme="dark"] {'), 'HTML export injects [data-theme="dark"] block for bound tree');
+  const boundScopeMatch = boundHtml.match(/data-vars="([^"]+)"/);
+  assert.ok(boundScopeMatch, "HTML fragment export stamps data-vars scope attribute on root");
+  const boundScope = boundScopeMatch[1]!;
+  assert.ok(!boundHtml.includes(":root {"), "HTML fragment export does not emit global :root block");
+  assert.ok(
+    boundHtml.includes(`[data-vars="${boundScope}"] {`),
+    "HTML fragment export scopes active mode block to fragment root",
+  );
+  assert.ok(
+    boundHtml.includes(`[data-vars="${boundScope}"][data-theme="dark"], [data-theme="dark"] [data-vars="${boundScope}"] {`),
+    "HTML fragment export scopes secondary Dark mode block to fragment root",
+  );
   assert.ok(
     boundHtml.includes("var(--color-accent, #4B57DB)"),
     "HTML export emits var(--color-accent, #4B57DB)",
@@ -659,18 +675,48 @@ function main() {
     "HTML export emits var(--radius-md, 10px)",
   );
 
+  const boundHtmlDoc = designNodeToHTML(boundExportTree, {
+    outputMode: "document",
+    variableStore: defaultStore,
+  });
+  assert.ok(boundHtmlDoc.includes(":root {"), "HTML document export emits :root block for bound tree");
+  assert.ok(
+    boundHtmlDoc.includes('[data-theme="dark"] {'),
+    'HTML document export emits [data-theme="dark"] block for bound tree',
+  );
+  assert.ok(!boundHtmlDoc.includes("data-vars="), "HTML document export does not emit data-vars attribute");
+
   const unboundHtml = designNodeToHTML(unboundExportTree, { variableStore: defaultStore });
   assert.ok(!unboundHtml.includes(":root {"), "HTML export emits zero :root variable blocks for unbound tree");
+  assert.ok(!unboundHtml.includes("data-vars="), "HTML export emits zero data-vars attributes for unbound tree");
   assert.ok(!unboundHtml.includes('[data-theme="dark"]'), "HTML export emits zero dark theme blocks for unbound tree");
   assert.ok(!unboundHtml.includes("var(--"), "HTML export emits zero var(--) refs for unbound tree");
 
   const boundTsx = designNodeToTSX(boundExportTree, { variableStore: defaultStore });
-  assert.ok(boundTsx.includes("bg-[var(--color-accent)]"), "TSX export emits bg-[var(--color-accent)]");
-  assert.ok(boundTsx.includes("text-[var(--color-text)]"), "TSX export emits text-[var(--color-text)]");
-  assert.ok(boundTsx.includes("border-[var(--color-border)]"), "TSX export emits border-[var(--color-border)]");
-  assert.ok(boundTsx.includes("rounded-[var(--radius-md)]"), "TSX export emits rounded-[var(--radius-md)]");
-  assert.ok(boundTsx.includes("gap-[var(--space-md)]"), "TSX export emits gap-[var(--space-md)]");
-  assert.ok(boundTsx.includes("p-[var(--space-lg)]"), "TSX export emits p-[var(--space-lg)]");
+  assert.ok(
+    boundTsx.includes("bg-[var(--color-accent,#4B57DB)]"),
+    "TSX export emits bg-[var(--color-accent,#4B57DB)]",
+  );
+  assert.ok(
+    boundTsx.includes("text-[var(--color-text,#111111)]"),
+    "TSX export emits text-[var(--color-text,#111111)]",
+  );
+  assert.ok(
+    boundTsx.includes("border-[var(--color-border,#E5E5E0)]"),
+    "TSX export emits border-[var(--color-border,#E5E5E0)]",
+  );
+  assert.ok(
+    boundTsx.includes("rounded-[var(--radius-md,10px)]"),
+    "TSX export emits rounded-[var(--radius-md,10px)]",
+  );
+  assert.ok(
+    boundTsx.includes("gap-[var(--space-md,16px)]"),
+    "TSX export emits gap-[var(--space-md,16px)]",
+  );
+  assert.ok(
+    boundTsx.includes("p-[var(--space-lg,24px)]"),
+    "TSX export emits p-[var(--space-lg,24px)]",
+  );
 
   const tsxBoundWithoutStore = designNodeToTSX(boundExportTree);
   const tsxUnboundWithoutStore = designNodeToTSX({
@@ -930,12 +976,12 @@ function main() {
 
   const rgbaTsx = designNodeToTSX(rgbaAndDividerTree, { variableStore: rgbaStore });
   assert.ok(
-    rgbaTsx.includes("bg-[var(--color-accent)]"),
-    "TSX export with rgba(...) token fallback emits clean bg-[var(--color-accent)]",
+    rgbaTsx.includes("bg-[var(--color-accent,rgba(75,87,219,0.5))]"),
+    "TSX export with rgba(...) token fallback emits bg-[var(--color-accent,rgba(75,87,219,0.5))]",
   );
   assert.ok(
     !rgbaTsx.includes("bg-[var(--color-accent,_rgba"),
-    "TSX export does not emit malformed fallback class for rgba(...) tokens",
+    "TSX export does not emit malformed space-underscore fallback class for rgba(...) tokens",
   );
   const hrMatch = rgbaTsx.match(/<hr[^>]*>/);
   assert.ok(hrMatch, "TSX export renders <hr> for divider");
@@ -944,8 +990,8 @@ function main() {
     "TSX divider emits ZERO conflicting border-[var(--...)] class on <hr>",
   );
   assert.ok(
-    hrMatch[0].includes('borderTop: "1px solid var(--color-border)"'),
-    "TSX divider preserves var(--color-border) in borderTop inline style",
+    hrMatch[0].includes('borderTop: "1px solid var(--color-border, #E5E5E0)"'),
+    "TSX divider preserves var(--color-border, #E5E5E0) in borderTop inline style",
   );
   const inputMatch = rgbaTsx.match(/<input[^>]*>/);
   assert.ok(inputMatch, "TSX export renders <input>");
@@ -954,7 +1000,7 @@ function main() {
     "TSX error input strips conflicting bound border-[var(--...)] class",
   );
   assert.ok(
-    inputMatch[0].includes("p-[var(--space-md)]") &&
+    inputMatch[0].includes("p-[var(--space-md,16px)]") &&
       !inputMatch[0].includes("px-3") &&
       !inputMatch[0].includes("py-2"),
     "TSX input omits default px-3 py-2 when padding token is bound",
@@ -1123,10 +1169,192 @@ function main() {
 
   results.push("7. Review Fix-Up Regression Gates (Undo/Redo+Rebase, CSS injection, rgba/divider/input parity, mobile tokenBindings merge+reset)");
 
+  // ── 8. PR #114 Review Findings Regression Gates ─────────────────────────────
+
+  // 8a. [P1] Editor autosave fingerprint includes variables (token edits & Light/Dark switch)
+  const autosaveBaseState = {
+    ...createEmptyCanvas(),
+    variables: clone(defaultStore),
+  };
+  const autosaveBaseHash = hashCanvasPersistState(computeMemoizedPersistInputs(autosaveBaseState));
+  assert.equal(
+    autosaveBaseHash,
+    prepareCanvasDocumentSave(autosaveBaseState).contentHash,
+    "computeMemoizedPersistInputs hash matches prepareCanvasDocumentSave.contentHash",
+  );
+  const emptyVarsState = createEmptyCanvas();
+  assert.equal(
+    hashCanvasPersistState(computeMemoizedPersistInputs(emptyVarsState)),
+    prepareCanvasDocumentSave(emptyVarsState).contentHash,
+    "computeMemoizedPersistInputs hash matches prepareCanvasDocumentSave.contentHash when variables is undefined",
+  );
+
+  const tokenEditedReducer = canvasReducer(createInitialReducerState(autosaveBaseState), {
+    type: "UPSERT_DESIGN_VARIABLE",
+    variable: {
+      ...defaultStore.variables.find((v) => v.id === "color-accent")!,
+      values: { light: "#0EA5E9", dark: "#38BDF8" },
+    },
+  });
+  const tokenEditedHash = hashCanvasPersistState(computeMemoizedPersistInputs(tokenEditedReducer));
+  assert.notEqual(
+    tokenEditedHash,
+    autosaveBaseHash,
+    "editing a token value changes computeMemoizedPersistInputs persistHash",
+  );
+  assert.equal(
+    decideConvexSaveAfterStateChange({
+      source: "local",
+      persistHash: tokenEditedHash,
+      lastSavedHash: autosaveBaseHash,
+    }).schedule,
+    true,
+    "token-only edit schedules Convex autosave",
+  );
+
+  const modeSwitchedReducer = canvasReducer(createInitialReducerState(autosaveBaseState), {
+    type: "SET_ACTIVE_VARIABLE_MODE",
+    modeId: "dark",
+  });
+  const modeSwitchedHash = hashCanvasPersistState(computeMemoizedPersistInputs(modeSwitchedReducer));
+  assert.notEqual(
+    modeSwitchedHash,
+    autosaveBaseHash,
+    "switching Light/Dark mode changes computeMemoizedPersistInputs persistHash",
+  );
+  assert.equal(
+    decideConvexSaveAfterStateChange({
+      source: "local",
+      persistHash: modeSwitchedHash,
+      lastSavedHash: autosaveBaseHash,
+    }).schedule,
+    true,
+    "Light/Dark mode switch schedules Convex autosave",
+  );
+
+  const canvasContextSrc = read("lib/canvas/canvas-context.tsx");
+  assert.match(
+    canvasContextSrc,
+    /computeMemoizedPersistInputs\(\{[\s\S]*?variables:\s*reducerState\.variables,[\s\S]*?\}\)/,
+    "canvas-context.tsx passes reducerState.variables into computeMemoizedPersistInputs",
+  );
+  assert.match(
+    canvasContextSrc,
+    /reducerState\.agentDirections,\s*reducerState\.variables,/,
+    "canvas-context.tsx includes reducerState.variables in persistHash useMemo deps",
+  );
+
+  // 8b. [P2] Agent screen-design route passes variableStore to HTML and TSX exporters
+  const screenDesignRouteSrc = read("app/api/agent/screen-design/route.ts");
+  assert.match(
+    screenDesignRouteSrc,
+    /designNodeToHTML\(resolvedTree,[\s\S]*?variableStore:\s*canvasState\.variables\s*\?\?\s*null/,
+    "screen-design route passes variableStore to designNodeToHTML",
+  );
+  assert.match(
+    screenDesignRouteSrc,
+    /designNodeToTSX\([\s\S]*?resolvedTree,[\s\S]*?variableStore:\s*canvasState\.variables\s*\?\?\s*null/,
+    "screen-design route passes variableStore to designNodeToTSX",
+  );
+
+  const darkBoundFrame: DesignNode = {
+    id: "bg-frame",
+    type: "frame",
+    name: "Hero",
+    style: {
+      background: "#FAFAF8",
+      foreground: "#111111",
+      tokenBindings: {
+        background: "color-background",
+        foreground: "color-text",
+      },
+    },
+    children: [],
+  };
+  const darkAgentHtml = designNodeToHTML(darkBoundFrame, { variableStore: darkActiveStore });
+  assert.ok(
+    darkAgentHtml.includes("var(--color-background, #111114)") &&
+      darkAgentHtml.includes("--color-background: #111114;"),
+    "Dark-mode HTML export emits Dark #111114 fallback and variable declaration for light-fill Background-bound frame",
+  );
+  const darkAgentTsx = designNodeToTSX(darkBoundFrame, { variableStore: darkActiveStore });
+  assert.ok(
+    darkAgentTsx.includes("bg-[var(--color-background,#111114)]"),
+    "Dark-mode TSX export emits Dark #111114 fallback for light-fill Background-bound frame",
+  );
+
+  // 8c. [P2] Copied TSX preserves CSS variable fallbacks and compiles in Tailwind without tokens.css
+  const spaceSeparatedColorStore = clone(defaultStore);
+  spaceSeparatedColorStore.variables.find((v) => v.id === "color-background")!.values.light =
+    "rgb(245 245 240 / 0.95)";
+  const spaceColorTsx = designNodeToTSX(darkBoundFrame, { variableStore: spaceSeparatedColorStore });
+  assert.ok(
+    spaceColorTsx.includes("bg-[var(--color-background,rgb(245_245_240/0.95))]"),
+    "TSX export normalizes space-separated rgb(... / ...) fallback cleanly for Tailwind",
+  );
+
+  const darkTsxClassMatch = darkAgentTsx.match(/className="([^"]+)"/);
+  assert.ok(darkTsxClassMatch, "Dark-mode TSX export emits className attribute");
+  const tailwindCompiler = await compileTailwind('@import "tailwindcss";', {
+    loadStylesheet: async () => {
+      const tailwindCssPath = requireFromHere.resolve("tailwindcss/index.css");
+      return {
+        path: tailwindCssPath,
+        base: dirname(tailwindCssPath),
+        content: readFileSync(tailwindCssPath, "utf8"),
+      };
+    },
+  });
+  const compiledDarkCss = tailwindCompiler.build(darkTsxClassMatch[1]!.split(/\s+/));
+  assert.ok(
+    compiledDarkCss.includes("background-color: var(--color-background,#111114)"),
+    "Tailwind compiles bg-[var(--color-background,#111114)] with fallback intact when tokens.css is absent",
+  );
+
+  // 8d. [P2] Copied HTML fragments scope tokens to each fragment root (Light + Dark side-by-side)
+  const lightFrag = designNodeToHTML(darkBoundFrame, {
+    outputMode: "fragment",
+    variableStore: defaultStore,
+  });
+  const darkFrag = designNodeToHTML(darkBoundFrame, {
+    outputMode: "fragment",
+    variableStore: darkActiveStore,
+  });
+  const lightFragRepeat = designNodeToHTML(darkBoundFrame, {
+    outputMode: "fragment",
+    variableStore: defaultStore,
+  });
+  assert.equal(lightFrag, lightFragRepeat, "Scoped HTML fragment export is deterministic");
+
+  const lightScope = lightFrag.match(/data-vars="([^"]+)"/)?.[1];
+  const darkScope = darkFrag.match(/data-vars="([^"]+)"/)?.[1];
+  assert.ok(lightScope && darkScope, "Both Light and Dark HTML fragments emit data-vars root scope");
+  assert.notEqual(
+    lightScope,
+    darkScope,
+    "Light and Dark HTML fragments of the same tree use distinct data-vars scope tokens",
+  );
+  assert.ok(!lightFrag.includes(":root {") && !darkFrag.includes(":root {"), "Fragments emit zero global :root rules");
+  assert.ok(
+    lightFrag.includes(`[data-vars="${lightScope}"] {`) &&
+      lightFrag.includes("--color-background: #FAFAF8;"),
+    "Light fragment scopes #FAFAF8 to its own data-vars token",
+  );
+  assert.ok(
+    darkFrag.includes(`[data-vars="${darkScope}"] {`) &&
+      darkFrag.includes("--color-background: #111114;"),
+    "Dark fragment scopes #111114 to its own data-vars token",
+  );
+
+  results.push("8. PR #114 Review Regression Gates (Autosave variables hash, Agent exports, TSX var fallbacks + Tailwind compile, Scoped HTML fragments)");
+
   for (const line of results) {
     console.log(`PASS  ${line}`);
   }
   console.log(`\nLive Design Variables proof passed (${results.length}/${results.length}).`);
 }
 
-main();
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

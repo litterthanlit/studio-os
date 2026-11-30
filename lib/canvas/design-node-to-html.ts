@@ -245,6 +245,7 @@ type RenderContext = {
   nodeIdAttributes: boolean;
   motionScope?: string;
   variableStore?: DesignVariableStore | null;
+  variableScope?: string;
 };
 
 const SYMBOL_FALLBACK_STACK = SYMBOL_FALLBACK_FAMILIES.map((f) => `"${f}"`).join(", ");
@@ -294,9 +295,11 @@ function renderNode(
   const idAttrs = ctx.nodeIdAttributes
     ? ` data-node-id="${escapeHtml(node.id)}" data-node-type="${escapeHtml(node.type)}"`
     : "";
+  const varScopeAttr =
+    isExportRoot && ctx.variableScope ? ` data-vars="${escapeHtml(ctx.variableScope)}"` : "";
   const motionId = ctx.motionScope && nodeHasMotion(node) ? scopedMotionExportId(ctx.motionScope, node.id) : "";
   const motionAttrs = motionId ? ` data-motion-id="${motionId}"` : "";
-  /** Attributes of the node's own element: class (if any), node id, motion id, style. */
+  /** Attributes of the node's own element: class (if any), node id, variable scope, motion id, style. */
   const applyRootHidden = (s: CSSProperties, hidden: boolean): CSSProperties =>
     hidden ? { ...s, display: "none" } : s;
   const own = (desktop: CSSProperties, mobileStyle: CSSProperties) => {
@@ -306,7 +309,7 @@ function renderNode(
       motionId ? withoutMotionStyleProperties(d, node) : d,
       motionId ? withoutMotionStyleProperties(m, node) : m,
     );
-    return `${classAttr}${idAttrs}${motionAttrs}${styleAttr}`;
+    return `${classAttr}${idAttrs}${varScopeAttr}${motionAttrs}${styleAttr}`;
   };
   /** Attributes of an inner element: class (if any) and style. */
   const plain = (desktop: CSSProperties, mobileStyle: CSSProperties) => {
@@ -648,25 +651,45 @@ export function designNodeToHTML(
   options?: DesignNodeToHTMLOptions,
 ): string {
   // The passed node is always the export root
+  const outputMode = options?.outputMode ?? "fragment";
   const motionScope = exportMotionScope(node);
   const mobileTree = resolveBreakpointTree(node, "mobile");
   const variableStore = options?.variableStore;
-  const renderWith = (token: string) => {
+  const rawVariableCss =
+    variableStore && treeUsesTokenBindings(node)
+      ? buildVariableCssBlocks(variableStore).trim()
+      : "";
+  const hasScopedFragmentVars = outputMode === "fragment" && Boolean(rawVariableCss);
+
+  const renderWith = (token: string, variableScope?: string) => {
     const responsive = createResponsiveRules(token);
     const body = renderNode(node, mobileTree, 0, true, {
       responsive,
       nodeIdAttributes: options?.nodeIdAttributes ?? false,
       motionScope,
       variableStore,
+      variableScope,
     });
     return { responsive, body };
   };
-  // Render once without a token, hash the root id, rules and markup, then render again with
-  // class names that carry that hash. Rendering is pure, so both passes match apart from names.
+  // Render once without a token, hash the root id, variables (if any), rules and markup, then
+  // render again with class / data-vars tokens that carry that hash.
   const draft = renderWith("");
-  const { responsive, body } = draft.responsive.rules.length > 0
-    ? renderWith(exportToken(`${String(node.id ?? "")}\n${draft.responsive.rules.join("\n")}\n${draft.body}`))
-    : draft;
+  const needsToken = draft.responsive.rules.length > 0 || hasScopedFragmentVars;
+  let token = "";
+  let variableScope: string | undefined;
+  let responsive = draft.responsive;
+  let body = draft.body;
+  if (needsToken) {
+    const hashInput = rawVariableCss
+      ? `${String(node.id ?? "")}\n${rawVariableCss}\n${draft.responsive.rules.join("\n")}\n${draft.body}`
+      : `${String(node.id ?? "")}\n${draft.responsive.rules.join("\n")}\n${draft.body}`;
+    token = exportToken(hashInput);
+    variableScope = hasScopedFragmentVars ? token : undefined;
+    const finalRender = renderWith(draft.responsive.rules.length > 0 ? token : "", variableScope);
+    responsive = finalRender.responsive;
+    body = finalRender.body;
+  }
   let html = body;
 
   const motionCss = motionScope
@@ -677,9 +700,11 @@ export function designNodeToHTML(
     : "";
 
   const variableCss =
-    variableStore && treeUsesTokenBindings(node)
-      ? buildVariableCssBlocks(variableStore).trim()
-      : "";
+    hasScopedFragmentVars && variableStore && variableScope
+      ? buildVariableCssBlocks(variableStore, {
+          rootSelector: `[data-vars="${variableScope}"]`,
+        }).trim()
+      : rawVariableCss;
 
   // Prepend variable CSS blocks, mobile responsive rules, and/or native motion CSS inside a single <style> block
   const styleParts: string[] = [];
@@ -712,7 +737,6 @@ export function designNodeToHTML(
     html = `<style>\n${styleParts.join("\n")}\n</style>\n${html}`;
   }
 
-  const outputMode = options?.outputMode ?? "fragment";
   if (outputMode === "document") {
     return wrapHtmlDocument(
       html,

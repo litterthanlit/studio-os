@@ -15,7 +15,9 @@ import { resolveEffectiveStyle } from "./breakpoint-override";
 import { designStyleToCSS } from "./design-style-to-css";
 import {
   findVariableById,
+  formatVariableCssRef,
   isSafeCssVarName,
+  resolveVariableValue,
   type BindableStyleKey,
   type DesignVariableStore,
   type TokenBindings,
@@ -187,8 +189,21 @@ function extractCssVarRef(value: unknown): string | null {
   }
   if (depth !== 0) return null;
   const inner = trimmed.slice(4, -1);
-  const match = inner.match(/^\s*(--[a-z0-9][a-z0-9-]{0,62})\s*(?:,|$)/i);
-  return match ? `var(${match[1]})` : null;
+  const match = inner.match(/^\s*(--[a-z0-9][a-z0-9-]{0,62})\s*(?:,([\s\S]*))?$/i);
+  if (!match) return null;
+  const varName = match[1]!;
+  const rawFallback = match[2]?.trim();
+  if (!rawFallback) return `var(${varName})`;
+  if (/(?:[\[\]{};\\"'<>\r\n]|\/\*|url\(|expression\(|javascript:|data:)/i.test(rawFallback)) {
+    return `var(${varName})`;
+  }
+  const normalizedFallback = rawFallback
+    .replace(/\s*,\s*/g, ",")
+    .replace(/\(\s+/g, "(")
+    .replace(/\s+\)/g, ")")
+    .replace(/\s*\/\s*/g, "/")
+    .replace(/\s+/g, "_");
+  return normalizedFallback ? `var(${varName},${normalizedFallback})` : `var(${varName})`;
 }
 
 function omitTokenBinding(
@@ -1116,10 +1131,15 @@ function renderNode(
       const desktopBoundBorderVar = variableStore
         ? findVariableById(variableStore, node.style.tokenBindings?.borderColor)
         : undefined;
-      const desktopBorderColor =
+      const desktopBoundBorderRef =
         desktopBoundBorderVar && isSafeCssVarName(desktopBoundBorderVar.cssVar)
-          ? `var(${desktopBoundBorderVar.cssVar.trim()})`
-          : node.style.borderColor || "rgba(0,0,0,0.1)";
+          ? formatVariableCssRef(
+              desktopBoundBorderVar,
+              resolveVariableValue(variableStore, desktopBoundBorderVar.id) ?? node.style.borderColor,
+            )
+          : "";
+      const desktopBorderColor =
+        desktopBoundBorderRef || node.style.borderColor || "rgba(0,0,0,0.1)";
       const desktopRule = `${desktopBorderWidth}px solid ${desktopBorderColor}`;
       const hrInline: CSSProperties = {
         ...dividerBox.inline,
@@ -1137,10 +1157,16 @@ function renderNode(
       const mobileBoundBorderVar = variableStore
         ? findVariableById(variableStore, mobileDividerStyle.tokenBindings?.borderColor)
         : undefined;
-      const mobileBorderColor =
+      const mobileBoundBorderRef =
         mobileBoundBorderVar && isSafeCssVarName(mobileBoundBorderVar.cssVar)
-          ? `var(${mobileBoundBorderVar.cssVar.trim()})`
-          : mobileDividerStyle.borderColor || "rgba(0,0,0,0.1)";
+          ? formatVariableCssRef(
+              mobileBoundBorderVar,
+              resolveVariableValue(variableStore, mobileBoundBorderVar.id) ??
+                mobileDividerStyle.borderColor,
+            )
+          : "";
+      const mobileBorderColor =
+        mobileBoundBorderRef || mobileDividerStyle.borderColor || "rgba(0,0,0,0.1)";
       const mobileRule = `${mobileBorderWidth}px solid ${mobileBorderColor}`;
       const mobileRuleArb =
         mobileRule !== desktopRule ? inlineValueForArbitraryClass("borderTop", mobileRule) : null;

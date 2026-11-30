@@ -517,15 +517,27 @@ export function formatVariableCssRef(
   return fallbackStr ? `var(${cssVar}, ${fallbackStr})` : `var(${cssVar})`;
 }
 
+export type BuildVariableCssBlocksOptions = {
+  /** Optional selector for the active mode block (defaults to `:root`). */
+  rootSelector?: string;
+};
+
 /**
- * Builds `:root { ... }` for the active mode (falling back to `"light"` or first mode)
+ * Builds `:root { ... }` (or `options.rootSelector`) for the active mode (falling back to `"light"` or first mode)
  * and `[data-theme="dark"]` / `[data-theme="light"]` / `[data-mode="<id>"]` blocks for secondary modes.
  */
-export function buildVariableCssBlocks(store: DesignVariableStore): string {
+export function buildVariableCssBlocks(
+  store: DesignVariableStore,
+  options?: BuildVariableCssBlocksOptions,
+): string {
   const clean = sanitizeDesignVariableStore(store);
   if (!clean || clean.modes.length === 0 || clean.variables.length === 0) {
     return "";
   }
+
+  const rawRoot = options?.rootSelector?.trim();
+  const activeSelector =
+    rawRoot && !/[{};<>\r\n]/.test(rawRoot) && !rawRoot.includes("/*") ? rawRoot : ":root";
 
   const rootMode =
     clean.modes.find((m) => m.id === clean.activeModeId) ??
@@ -545,15 +557,19 @@ export function buildVariableCssBlocks(store: DesignVariableStore): string {
   };
 
   const blocks: string[] = [];
-  const rootBlock = formatBlock(":root", rootMode.id);
+  const rootBlock = formatBlock(activeSelector, rootMode.id);
   if (rootBlock) blocks.push(rootBlock);
 
   for (const mode of clean.modes) {
     if (mode.id === rootMode.id) continue;
-    const selector =
+    const modeAttr =
       mode.id === "dark" || mode.id === "light"
         ? `[data-theme="${mode.id}"]`
         : `[data-mode="${mode.id}"]`;
+    const selector =
+      activeSelector === ":root"
+        ? modeAttr
+        : `${activeSelector}${modeAttr}, ${modeAttr} ${activeSelector}`;
     const block = formatBlock(selector, mode.id);
     if (block) blocks.push(block);
   }

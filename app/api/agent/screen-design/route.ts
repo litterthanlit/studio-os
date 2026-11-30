@@ -79,7 +79,10 @@ export async function POST(req: NextRequest) {
 
     if (format === "html") {
       const resolvedTree = resolveTree(tree, canvasState.components ?? []);
-      const html = designNodeToHTML(resolvedTree, nodeIds ? { nodeIdAttributes: true } : undefined);
+      const html = designNodeToHTML(resolvedTree, {
+        ...(nodeIds ? { nodeIdAttributes: true } : {}),
+        variableStore: canvasState.variables ?? null,
+      });
       return NextResponse.json({
         projectId,
         artboardId,
@@ -103,10 +106,11 @@ export async function POST(req: NextRequest) {
       const safeName = /^[A-Z]/.test(componentName)
         ? componentName
         : `Studio${componentName}`;
-      const tsx = designNodeToTSX(
-        resolvedTree,
-        nodeIds ? { componentName: safeName, nodeIdAttributes: true } : { componentName: safeName },
-      );
+      const tsx = designNodeToTSX(resolvedTree, {
+        componentName: safeName,
+        ...(nodeIds ? { nodeIdAttributes: true } : {}),
+        variableStore: canvasState.variables ?? null,
+      });
       return NextResponse.json({
         projectId,
         artboardId,

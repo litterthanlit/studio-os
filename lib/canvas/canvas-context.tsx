@@ -42,6 +42,7 @@ import {
   createEmptyCanvas,
 } from "./unified-canvas-state";
 import { sanitizeAgentDirections } from "./agent-direction";
+import { sanitizeDesignVariableStore } from "./design-variables";
 import { hydrateSampleProjectCanvas } from "./sample-project";
 import { hydrateStarterCanvas } from "./starter-canvas";
 import { migrateToSingleArtboard } from "./migrate-responsive";
@@ -112,7 +113,13 @@ export const CanvasContext = createContext<CanvasContextValue | null>(null);
 
 export type MemoizedPersistInputs = Pick<
   UnifiedCanvasState,
-  "schemaVersion" | "items" | "components" | "exportArtifact" | "activeBreakpoint" | "agentDirections"
+  | "schemaVersion"
+  | "items"
+  | "components"
+  | "exportArtifact"
+  | "activeBreakpoint"
+  | "agentDirections"
+  | "variables"
 > & {
   prompt: Pick<UnifiedCanvasState["prompt"], "value" | "siteType" | "history">;
 };
@@ -124,6 +131,7 @@ export type MemoizedPersistInputs = Pick<
 export function computeMemoizedPersistInputs(
   state: MemoizedPersistInputs,
 ): MemoizedPersistInputs {
+  const variables = sanitizeDesignVariableStore(state.variables);
   return {
     schemaVersion: state.schemaVersion,
     items: state.items,
@@ -131,6 +139,7 @@ export function computeMemoizedPersistInputs(
     exportArtifact: state.exportArtifact,
     activeBreakpoint: state.activeBreakpoint,
     agentDirections: sanitizeAgentDirections(state.agentDirections),
+    ...(variables ? { variables } : {}),
     prompt: {
       value: state.prompt.value,
       siteType: state.prompt.siteType,
@@ -482,6 +491,7 @@ export function CanvasProvider({
           exportArtifact: reducerState.exportArtifact,
           activeBreakpoint: reducerState.activeBreakpoint,
           agentDirections: reducerState.agentDirections,
+          variables: reducerState.variables,
           prompt: {
             value: reducerState.prompt.value,
             siteType: reducerState.prompt.siteType,
@@ -496,6 +506,7 @@ export function CanvasProvider({
       reducerState.exportArtifact,
       reducerState.activeBreakpoint,
       reducerState.agentDirections,
+      reducerState.variables,
       reducerState.prompt.value,
       reducerState.prompt.siteType,
       reducerState.prompt.history,

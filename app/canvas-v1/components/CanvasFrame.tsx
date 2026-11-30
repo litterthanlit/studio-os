@@ -12,7 +12,7 @@ import {
   treeHasReplayableMotion,
 } from "./ComposeDocumentViewV6";
 import { SelectionOutlineOverlay } from "./SelectionOutlineOverlay";
-import { findDesignNodeById, type DesignNode, type DesignNodeStyle } from "@/lib/canvas/design-node";
+import { findDesignNodeById, type DesignNode, type DesignNodeStyle, type TextSpan } from "@/lib/canvas/design-node";
 import { splitCompositeId } from "@/lib/canvas/component-resolver";
 import { resolveBreakpointTree } from "@/lib/canvas/responsive-tree";
 import { isEditableVectorFrame } from "@/lib/canvas/pen-path";
@@ -109,6 +109,41 @@ export const CanvasFrame = React.memo(function CanvasFrame({
     [dispatch, item.id, rawTree]
   );
 
+  const handleUpdateRichText = React.useCallback(
+    (nodeId: string, text: string, richText: TextSpan[] | undefined) => {
+      if (nodeId.includes("::")) {
+        const [instanceId, masterNodeId] = splitCompositeId(nodeId);
+        dispatch({
+          type: "UPDATE_INSTANCE_OVERRIDE",
+          itemId: item.id,
+          instanceId,
+          masterNodeId,
+          override: {
+            content: {
+              text,
+              richText: richText && richText.length > 0 ? richText : [],
+            },
+          },
+        });
+        return;
+      }
+      const existingContent = findDesignNodeById(rawTree, nodeId)?.content ?? {};
+      const nextContent = { ...existingContent, text };
+      if (richText && richText.length > 0) {
+        nextContent.richText = richText;
+      } else {
+        delete nextContent.richText;
+      }
+      dispatch({
+        type: "UPDATE_NODE",
+        itemId: item.id,
+        nodeId,
+        changes: { content: nextContent },
+      });
+    },
+    [dispatch, item.id, rawTree]
+  );
+
   const handleUpdateNodeStyle = React.useCallback(
     (nodeId: string, style: Record<string, unknown>) => {
       dispatch({
@@ -136,11 +171,26 @@ export const CanvasFrame = React.memo(function CanvasFrame({
   );
 
   const handlePushHistory = React.useCallback(
-    (desc: string) => {
-      dispatch({ type: "PUSH_HISTORY", description: desc });
+    (desc: string, coalesceKey?: symbol) => {
+      dispatch({
+        type: "PUSH_HISTORY",
+        description: desc,
+        ...(coalesceKey ? { coalesceKey } : {}),
+      });
     },
     [dispatch]
   );
+
+  const handleRevertHistorySession = React.useCallback(
+    (coalesceKey: symbol) => {
+      dispatch({ type: "REVERT_HISTORY_SESSION", coalesceKey });
+    },
+    [dispatch]
+  );
+
+  const handleDropNoopHistory = React.useCallback(() => {
+    dispatch({ type: "DROP_NOOP_HISTORY" });
+  }, [dispatch]);
 
   const handleInsertSection = React.useCallback(
     (index: number, section: DesignNode, parentNodeId?: string | null) => {
@@ -396,8 +446,11 @@ export const CanvasFrame = React.memo(function CanvasFrame({
           onToggleNodeSelection={handleToggleNodeSelection}
           onSetSelectedNodes={handleSetSelectedNodes}
           onUpdateContent={handleUpdateContent}
+          onUpdateRichText={handleUpdateRichText}
           onUpdateNodeStyle={handleUpdateNodeStyle}
           onPushHistory={handlePushHistory}
+          onRevertHistorySession={handleRevertHistorySession}
+          onDropNoopHistory={handleDropNoopHistory}
           onDiscardTextEdit={handleDiscardTextEdit}
           onInsertSection={handleInsertSection}
           canvasTool={activeTool}

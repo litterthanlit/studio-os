@@ -14,9 +14,15 @@ import {
   findNodeById,
   findNodePath,
   findParentNode,
-  type PageNodeStyle,
 } from "@/lib/canvas/compose";
-import { findDesignNodeById, findDesignNodeParent, cloneDesignNode, type DesignNode, type DesignNodeStyle } from "@/lib/canvas/design-node";
+import {
+  findDesignNodeById,
+  findDesignNodeParent,
+  cloneDesignNode,
+  type DesignNode,
+  type DesignNodeStyle,
+  type GradientValue,
+} from "@/lib/canvas/design-node";
 import { resolveTree } from "@/lib/canvas/component-resolver";
 import { artboardBreakpoint } from "@/lib/canvas/responsive-tree";
 import {
@@ -148,9 +154,11 @@ export function planMultiSelectReorder(
   return { parentNodeId, moves };
 }
 
-const STYLE_COPY_KEYS: Array<keyof PageNodeStyle> = [
+const STYLE_COPY_KEYS: Array<keyof DesignNodeStyle> = [
   "background",
+  "gradient",
   "foreground",
+  "textGradient",
   "muted",
   "accent",
   "borderColor",
@@ -161,13 +169,58 @@ const STYLE_COPY_KEYS: Array<keyof PageNodeStyle> = [
   "letterSpacing",
   "fontStyle",
   "textDecoration",
+  "textTransform",
+  "fontVariantNumeric",
   "borderRadius",
   "opacity",
   "blur",
   "shadow",
 ];
 
-let copiedStyleClipboard: Partial<PageNodeStyle> | null = null;
+function cloneGradientValue(gradient: GradientValue): GradientValue {
+  return {
+    ...gradient,
+    ...(gradient.position ? { position: { ...gradient.position } } : {}),
+    stops: gradient.stops.map((stop) => ({ ...stop })),
+  };
+}
+
+/**
+ * Extracts copyable V6 DesignNodeStyle properties for Cmd+Option+C / Cmd+Option+V.
+ * Deep-clones `textGradient` / `gradient` and includes complementary clearing so pasting
+ * a solid `foreground` over gradient text clears `textGradient` (and vice versa for fills).
+ */
+export function extractCopyableDesignStyle(
+  style: Partial<DesignNodeStyle> | undefined
+): Partial<DesignNodeStyle> | null {
+  if (!style) return null;
+  const nextClipboard: Partial<DesignNodeStyle> = {};
+  const record = nextClipboard as Record<string, unknown>;
+
+  for (const key of STYLE_COPY_KEYS) {
+    const value = style[key];
+    if (value === undefined) continue;
+    if ((key === "textGradient" || key === "gradient") && value && typeof value === "object") {
+      const g = value as GradientValue;
+      if (Array.isArray(g.stops) && g.stops.length >= 2) {
+        record[key] = cloneGradientValue(g);
+      }
+    } else {
+      record[key] = value;
+    }
+  }
+
+  if (nextClipboard.foreground !== undefined && nextClipboard.textGradient === undefined) {
+    nextClipboard.textGradient = undefined;
+  }
+  if (nextClipboard.background !== undefined && nextClipboard.gradient === undefined) {
+    nextClipboard.gradient = undefined;
+  }
+
+  return Object.keys(nextClipboard).length > 0 ? nextClipboard : null;
+}
+
+let copiedStyleClipboard: Partial<DesignNodeStyle> | null = null;
 
 export type ClipboardEntry = {
   node: DesignNode;
@@ -267,32 +320,31 @@ export function useCanvasKeyboard({
       const metadata = getSelectedNodeMetadata();
       if (!metadata) return;
 
-      const nextClipboard: Partial<PageNodeStyle> = {};
-      for (const key of STYLE_COPY_KEYS) {
-        const value = metadata.node.style?.[key];
-        if (value !== undefined) {
-          (
-            nextClipboard as Record<
-              keyof PageNodeStyle,
-              PageNodeStyle[keyof PageNodeStyle]
-            >
-          )[key] = value as PageNodeStyle[keyof PageNodeStyle];
-        }
-      }
-
-      copiedStyleClipboard = Object.keys(nextClipboard).length > 0 ? nextClipboard : null;
+      copiedStyleClipboard = extractCopyableDesignStyle(
+        metadata.node.style as Partial<DesignNodeStyle> | undefined
+      );
     };
 
     const pasteSelectedNodeStyle = () => {
       const metadata = getSelectedNodeMetadata();
       if (!metadata || !copiedStyleClipboard) return;
 
+      const styleToPaste: Partial<DesignNodeStyle> = {
+        ...copiedStyleClipboard,
+        ...(copiedStyleClipboard.textGradient
+          ? { textGradient: cloneGradientValue(copiedStyleClipboard.textGradient) }
+          : {}),
+        ...(copiedStyleClipboard.gradient
+          ? { gradient: cloneGradientValue(copiedStyleClipboard.gradient) }
+          : {}),
+      };
+
       dispatch({ type: "PUSH_HISTORY", description: "Pasted style" });
       dispatch({
         type: "UPDATE_NODE_STYLE",
         itemId: metadata.activeItem.id,
         nodeId: metadata.node.id,
-        style: copiedStyleClipboard,
+        style: styleToPaste,
       });
     };
 

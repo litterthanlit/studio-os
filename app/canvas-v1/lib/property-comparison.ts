@@ -170,7 +170,10 @@ const COMMON_STYLE_PROPERTIES: StylePropertyKey[] = [
   "letterSpacing",
   "fontStyle",
   "textDecoration",
+  "textTransform",
+  "fontVariantNumeric",
   "textAlign",
+  "textGradient",
 
   // Visual
   "background",
@@ -308,7 +311,10 @@ export function compareTypographyProperties(
   | "letterSpacing"
   | "fontStyle"
   | "textDecoration"
+  | "textTransform"
+  | "fontVariantNumeric"
   | "textAlign"
+  | "textGradient"
 > {
   return {
     fontFamily: compareProperty(nodes, (n) => resolveEffectiveStyle(n, breakpoint).fontFamily),
@@ -318,7 +324,10 @@ export function compareTypographyProperties(
     letterSpacing: compareProperty(nodes, (n) => resolveEffectiveStyle(n, breakpoint).letterSpacing),
     fontStyle: compareProperty(nodes, (n) => resolveEffectiveStyle(n, breakpoint).fontStyle),
     textDecoration: compareProperty(nodes, (n) => resolveEffectiveStyle(n, breakpoint).textDecoration),
+    textTransform: compareProperty(nodes, (n) => resolveEffectiveStyle(n, breakpoint).textTransform),
+    fontVariantNumeric: compareProperty(nodes, (n) => resolveEffectiveStyle(n, breakpoint).fontVariantNumeric),
     textAlign: compareProperty(nodes, (n) => resolveEffectiveStyle(n, breakpoint).textAlign),
+    textGradient: compareProperty(nodes, (n) => resolveEffectiveStyle(n, breakpoint).textGradient),
   };
 }
 

@@ -46,6 +46,7 @@ import {
 } from "./node-content-style";
 import { resolveIcon } from "./icon-registry";
 import { parseSafeSvgMarkup, sanitizeSvgElements, sanitizeSvgViewBox, svgToHtml } from "./safe-svg";
+import { getEffectiveRichText, richTextToHtml, textGradientToCss } from "./rich-text";
 import { safeImageSrc, safeLinkHref } from "../security/safe-url";
 
 // ── Style serialization ────────────────────────────────────────────────────
@@ -258,7 +259,8 @@ function nodeUsesUnicodeSymbols(node: DesignNode): boolean {
       (textUsesUnicodeSymbols(c.text) ||
         textUsesUnicodeSymbols(c.label) ||
         textUsesUnicodeSymbols(c.kicker) ||
-        textUsesUnicodeSymbols(c.subtext)),
+        textUsesUnicodeSymbols(c.subtext) ||
+        getEffectiveRichText(c)?.some((s) => textUsesUnicodeSymbols(s.text))),
   );
 }
 
@@ -424,8 +426,21 @@ function renderNode(
         lines.push(`${indent(depth + 1)}<span style="${styleAttrValue(TEXT_KICKER_STYLE)}">${escapeHtml(node.content.kicker)}</span>`);
       }
 
-      if (typeof node.content?.text === "string") {
-        lines.push(`${indent(depth + 1)}<span${plain(textBlockStyle(node), textBlockStyle(mobile))}>${escapeHtml(node.content.text)}</span>`);
+      const richSpans = getEffectiveRichText(node.content);
+      const useRichText = Boolean(richSpans);
+      const hasBody = typeof node.content?.text === "string" || useRichText;
+      if (hasBody) {
+        const blockAttrs = plain(textBlockStyle(node), textBlockStyle(mobile));
+        const innerHtml = useRichText
+          ? richTextToHtml(richSpans!, escapeHtml, { disableLinks: Boolean(href) })
+          : escapeHtml(node.content!.text);
+        const desktopTextGrad = textGradientToCss(node.style.textGradient) as CSSProperties | null;
+        const mobileTextGrad = textGradientToCss(mobile.style.textGradient) as CSSProperties | null;
+        const bodyHtml =
+          desktopTextGrad || mobileTextGrad
+            ? `<span${plain(desktopTextGrad ?? {}, mobileTextGrad ?? {})}>${innerHtml}</span>`
+            : innerHtml;
+        lines.push(`${indent(depth + 1)}<span${blockAttrs}>${bodyHtml}</span>`);
       }
 
       if (node.content?.subtext) {

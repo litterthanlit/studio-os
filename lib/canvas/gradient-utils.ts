@@ -73,6 +73,49 @@ function formatColorRgba(r: number, g: number, b: number, a: number): string {
   return `rgba(${cr}, ${cg}, ${cb}, ${ca})`;
 }
 
+const MAX_GRADIENT_COLOR_LEN = 128;
+const GRADIENT_CONTROL_CHAR_RE = /[\u0000-\u001F\u007F]/;
+const UNSAFE_GRADIENT_COLOR_RE =
+  /(?:["'`;{}<>\\]|\/\*|\*\/|url\s*\(|expression\s*\(|javascript:|data:)/i;
+const SAFE_HEX_COLOR_RE = /^#(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
+const SAFE_FUNC_COLOR_RE =
+  /^(?:rgba?|hsla?|oklch|oklab|lch|lab)\(\s*[0-9a-zA-Z.%+\-\s,/]+\s*\)$/i;
+const SAFE_NAMED_COLOR_RE = /^[a-zA-Z]{3,24}$/;
+
+function hasBalancedParens(value: string): boolean {
+  let depth = 0;
+  for (let i = 0; i < value.length; i++) {
+    const ch = value[i];
+    if (ch === "(") {
+      depth++;
+    } else if (ch === ")") {
+      depth--;
+      if (depth < 0) return false;
+    }
+  }
+  return depth === 0;
+}
+
+/**
+ * Strict CSS color allowlist for gradient stops.
+ * Permits hex, rgb/rgba, hsl/hsla, oklch/oklab/lch/lab, and CSS named colors (including `transparent`).
+ * Rejects control chars, quotes, `;`, `{`, `}`, `<`, `>`, `\`, `/*`, `url(`, `expression(`,
+ * `javascript:`, `data:`, and unbalanced parentheses.
+ */
+export function isSafeGradientColor(raw: string): boolean {
+  if (typeof raw !== "string") return false;
+  if (GRADIENT_CONTROL_CHAR_RE.test(raw)) return false;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > MAX_GRADIENT_COLOR_LEN) return false;
+  if (UNSAFE_GRADIENT_COLOR_RE.test(trimmed)) return false;
+  if (!hasBalancedParens(trimmed)) return false;
+  return (
+    SAFE_HEX_COLOR_RE.test(trimmed) ||
+    SAFE_FUNC_COLOR_RE.test(trimmed) ||
+    SAFE_NAMED_COLOR_RE.test(trimmed)
+  );
+}
+
 function sortStopsByPosition(stops: readonly GradientStop[]): GradientStop[] {
   return [...stops].sort((a, b) => a.position - b.position);
 }
@@ -81,7 +124,8 @@ function formatStopsList(stops: readonly GradientStop[]): string {
   return sortStopsByPosition(stops)
     .map((stop) => {
       const pos = Math.round(clamp(Number.isFinite(stop.position) ? stop.position : 0, 0, 100) * 100) / 100;
-      return `${stop.color} ${pos}%`;
+      const safeColor = isSafeGradientColor(stop.color) ? stop.color.trim() : "#000000";
+      return `${safeColor} ${pos}%`;
     })
     .join(", ");
 }

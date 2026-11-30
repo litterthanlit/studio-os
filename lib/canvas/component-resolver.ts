@@ -7,6 +7,7 @@ import {
   cloneDesignNodeWithIdMap,
 } from "./design-node";
 import { getBuiltinMaster } from "./component-builtins";
+import { hasRichFormatting, spansToPlainText } from "./rich-text";
 
 // --- ID helpers ---
 
@@ -107,7 +108,24 @@ export function resolveInstance(
       target.style = { ...target.style, ...override.style };
     }
     if (override.content) {
-      target.content = { ...(target.content ?? {}), ...override.content };
+      const mergedContent = { ...(target.content ?? {}), ...override.content };
+      if (
+        "richText" in override.content &&
+        (override.content.richText === undefined ||
+          override.content.richText === null ||
+          (Array.isArray(override.content.richText) &&
+            !hasRichFormatting(override.content.richText)))
+      ) {
+        delete mergedContent.richText;
+      } else if (
+        typeof override.content.text === "string" &&
+        !("richText" in override.content) &&
+        mergedContent.richText &&
+        spansToPlainText(mergedContent.richText) !== override.content.text
+      ) {
+        delete mergedContent.richText;
+      }
+      target.content = mergedContent;
     }
     if (override.hidden) {
       target.hidden = { ...target.hidden, ...override.hidden };

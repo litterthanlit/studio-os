@@ -69,6 +69,24 @@ import { useCanvasReparentAltDrag } from "@/app/canvas-v1/hooks/useCanvasReparen
 import { useNestedSelection } from "../hooks/useNestedSelection";
 import { shouldCanvasHandleKey } from "../hooks/canvas-keyboard-scope";
 import { NestedHoverPreview } from "./NestedHoverPreview";
+import { InlineRichTextToolbar } from "./InlineRichTextToolbar";
+import {
+  applyMarkToRange,
+  clearMarksInRange,
+  getActiveMarksInRange,
+  getEffectiveRichText,
+  hasRichFormatting,
+  plainTextToSpans,
+  reconcileTextEditWithSpans,
+  sanitizeSpanHref,
+  spansToPlainText,
+  spanToInlineCss,
+  textGradientToCss,
+  toggleBooleanMarkInRange,
+  type ActiveMarksSummary,
+  type TextSpan,
+  type TextSpanMarkKey,
+} from "@/lib/canvas/rich-text";
 import {
   CANVAS_SEL_CARET,
   CANVAS_SEL_DRAG_DIM,
@@ -176,8 +194,11 @@ type ComposeDocumentViewV6Props = {
   /** Set the full multi-select set (rubber-band marquee). First ID = primary. */
   onSetSelectedNodes?: (nodeIds: string[]) => void;
   onUpdateContent?: (nodeId: string, key: string, value: string) => void;
+  onUpdateRichText?: (nodeId: string, text: string, richText: TextSpan[] | undefined) => void;
   onUpdateNodeStyle?: (nodeId: string, style: Partial<DesignNodeStyle>) => void;
-  onPushHistory?: (description: string) => void;
+  onPushHistory?: (description: string, coalesceKey?: symbol) => void;
+  onRevertHistorySession?: (coalesceKey: symbol) => void;
+  onDropNoopHistory?: () => void;
   /**
    * Escape on unchanged placeholder text — remove the text layer (canvas) or delete the node (artboard).
    */
@@ -216,8 +237,12 @@ const LEGACY_TEXT_PLACEHOLDER = "Type something";
 
 function textEditableSurfaceStyle(node: DesignNode, isEditing: boolean): React.CSSProperties {
   const base = textBlockStyle(node);
+  const gradTextCss = isEditing
+    ? (textGradientToCss(node.style.textGradient) as React.CSSProperties | null)
+    : null;
   return {
     ...base,
+    ...(gradTextCss ?? {}),
     minWidth: isEditing ? 16 : "0.6ch",
     outline: "none",
     ...(isEditing
@@ -401,68 +426,717 @@ function formatDesignNodeLabel(node: DesignNode): string {
   return t.charAt(0).toUpperCase() + t.slice(1);
 }
 
+// ── Rich Text Span Rendering & Selection Helpers ───────────────────
+
+const EMPTY_ACTIVE_MARKS: ActiveMarksSummary = {
+  bold: false,
+  italic: false,
+  underline: false,
+  strikethrough: false,
+  code: false,
+  color: null,
+  href: null,
+  hasAnyMark: false,
+};
+
+function renderRichTextSpans(
+  spans: readonly TextSpan[],
+  disableLinks = false,
+): React.ReactNode {
+  return spans.map((span, i) => {
+    const safeHref = disableLinks ? undefined : sanitizeSpanHref(span.href);
+    const inlineCss = spanToInlineCss(span) as React.CSSProperties;
+    const hasInlineStyle = Object.keys(inlineCss).length > 0;
+
+    if (safeHref) {
+      if (span.code) {
+        return (
+          <a
+            key={i}
+            href={safeHref}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={(e) => e.preventDefault()}
+          >
+            <code style={inlineCss}>{span.text}</code>
+          </a>
+        );
+      }
+      return (
+        <a
+          key={i}
+          href={safeHref}
+          target="_blank"
+          rel="noopener noreferrer"
+          style={hasInlineStyle ? inlineCss : undefined}
+          onClick={(e) => e.preventDefault()}
+        >
+          {span.text}
+        </a>
+      );
+    }
+
+    if (span.code) {
+      return (
+        <code key={i} style={inlineCss}>
+          {span.text}
+        </code>
+      );
+    }
+
+    if (hasInlineStyle) {
+      return (
+        <span key={i} style={inlineCss}>
+          {span.text}
+        </span>
+      );
+    }
+
+    return <React.Fragment key={i}>{span.text}</React.Fragment>;
+  });
+}
+
+function applyInlineCssToElement(el: HTMLElement, css: Record<string, string | number>): void {
+  for (const [key, value] of Object.entries(css)) {
+    if (value === undefined || value === null || value === "") continue;
+    const prop = key.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`);
+    el.style.setProperty(prop, String(value));
+  }
+}
+
+function isCaretPadBr(node: Node): boolean {
+  return (
+    node.nodeType === Node.ELEMENT_NODE &&
+    (node as HTMLElement).tagName === "BR" &&
+    (node as HTMLElement).getAttribute("data-caret-pad") === "true"
+  );
+}
+
+function isRealBr(node: Node): boolean {
+  return (
+    node.nodeType === Node.ELEMENT_NODE &&
+    (node as HTMLElement).tagName === "BR" &&
+    (node as HTMLElement).getAttribute("data-caret-pad") !== "true"
+  );
+}
+
+/**
+ * Reads plain text from a contentEditable root while mapping real `<br>` nodes to `"\n"`
+ * and ignoring internal `<br data-caret-pad="true">` elements used to keep a trailing blank line focusable.
+ */
+function readEditablePlainText(root: HTMLElement): string {
+  let out = "";
+  const walk = (node: Node): void => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      out += node.nodeValue ?? "";
+      return;
+    }
+    if (isRealBr(node)) {
+      out += "\n";
+      return;
+    }
+    if (isCaretPadBr(node)) {
+      return;
+    }
+    const children = node.childNodes;
+    for (let i = 0; i < children.length; i++) {
+      walk(children[i]!);
+    }
+  };
+  walk(root);
+  return out;
+}
+
+function syncTrailingCaretPad(root: HTMLElement, plainText: string): void {
+  const existingPads = root.querySelectorAll("br[data-caret-pad='true']");
+  const needsPad = plainText.endsWith("\n");
+  if (!needsPad) {
+    existingPads.forEach((pad) => pad.remove());
+    return;
+  }
+  if (existingPads.length === 1 && root.lastChild === existingPads[0]) {
+    return;
+  }
+  existingPads.forEach((pad) => pad.remove());
+  const padBr = root.ownerDocument.createElement("br");
+  padBr.setAttribute("data-caret-pad", "true");
+  root.appendChild(padBr);
+}
+
+function syncSpansToElement(
+  el: HTMLElement,
+  spans: readonly TextSpan[],
+  disableLinks = false,
+): void {
+  const doc = el.ownerDocument;
+  while (el.firstChild) {
+    el.removeChild(el.firstChild);
+  }
+  for (const span of spans) {
+    if (!span.text) continue;
+    const safeHref = disableLinks ? undefined : sanitizeSpanHref(span.href);
+    const css = spanToInlineCss(span);
+    const hasCss = Object.keys(css).length > 0;
+
+    if (safeHref) {
+      const a = doc.createElement("a");
+      a.setAttribute("href", safeHref);
+      a.setAttribute("target", "_blank");
+      a.setAttribute("rel", "noopener noreferrer");
+      if (span.code) {
+        const code = doc.createElement("code");
+        applyInlineCssToElement(code, css);
+        code.appendChild(doc.createTextNode(span.text));
+        a.appendChild(code);
+      } else {
+        if (hasCss) applyInlineCssToElement(a, css);
+        a.appendChild(doc.createTextNode(span.text));
+      }
+      el.appendChild(a);
+    } else if (span.code) {
+      const code = doc.createElement("code");
+      applyInlineCssToElement(code, css);
+      code.appendChild(doc.createTextNode(span.text));
+      el.appendChild(code);
+    } else if (hasCss) {
+      const spanEl = doc.createElement("span");
+      applyInlineCssToElement(spanEl, css);
+      spanEl.appendChild(doc.createTextNode(span.text));
+      el.appendChild(spanEl);
+    } else {
+      el.appendChild(doc.createTextNode(span.text));
+    }
+  }
+
+  if (spansToPlainText(spans).endsWith("\n")) {
+    const padBr = doc.createElement("br");
+    padBr.setAttribute("data-caret-pad", "true");
+    el.appendChild(padBr);
+  }
+}
+
+type SelectionOffsets = {
+  start: number;
+  end: number;
+  rect: { top: number; left: number; width: number; height: number; bottom: number };
+};
+
+function getOffsetWithinRoot(
+  root: HTMLElement,
+  targetNode: Node,
+  targetOffset: number,
+): number | null {
+  if (!root.contains(targetNode)) return null;
+
+  let total = 0;
+  let found = false;
+
+  const countSubtree = (node: Node): void => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      total += node.nodeValue?.length ?? 0;
+      return;
+    }
+    if (isRealBr(node)) {
+      total += 1;
+      return;
+    }
+    if (isCaretPadBr(node)) {
+      return;
+    }
+    const children = node.childNodes;
+    for (let i = 0; i < children.length; i++) {
+      countSubtree(children[i]!);
+    }
+  };
+
+  const walk = (node: Node): void => {
+    if (found) return;
+
+    if (node === targetNode) {
+      if (node.nodeType === Node.TEXT_NODE) {
+        const textLen = node.nodeValue?.length ?? 0;
+        total += Math.max(0, Math.min(targetOffset, textLen));
+        found = true;
+        return;
+      }
+      const children = node.childNodes;
+      const limit = Math.max(0, Math.min(targetOffset, children.length));
+      for (let i = 0; i < limit; i++) {
+        countSubtree(children[i]!);
+      }
+      found = true;
+      return;
+    }
+
+    if (node.nodeType === Node.TEXT_NODE) {
+      total += node.nodeValue?.length ?? 0;
+      return;
+    }
+    if (isRealBr(node)) {
+      total += 1;
+      return;
+    }
+    if (isCaretPadBr(node)) {
+      return;
+    }
+
+    const children = node.childNodes;
+    for (let i = 0; i < children.length; i++) {
+      walk(children[i]!);
+      if (found) return;
+    }
+  };
+
+  walk(root);
+  return found ? total : null;
+}
+
+function getSelectionOffsets(root: HTMLElement): SelectionOffsets | null {
+  if (typeof window === "undefined" || typeof window.getSelection !== "function") return null;
+  const sel = window.getSelection();
+  if (!sel || sel.rangeCount === 0) return null;
+  const range = sel.getRangeAt(0);
+  if (!root.contains(range.startContainer) || !root.contains(range.endContainer)) {
+    return null;
+  }
+  const rawStart = getOffsetWithinRoot(root, range.startContainer, range.startOffset);
+  const rawEnd = getOffsetWithinRoot(root, range.endContainer, range.endOffset);
+  if (rawStart === null || rawEnd === null) return null;
+  const start = Math.min(rawStart, rawEnd);
+  const end = Math.max(rawStart, rawEnd);
+
+  let rect = range.getBoundingClientRect();
+  if (rect.width === 0 && rect.height === 0) {
+    const rects = range.getClientRects();
+    if (rects.length > 0) {
+      rect = rects[0]!;
+    } else {
+      rect = root.getBoundingClientRect();
+    }
+  }
+
+  return {
+    start,
+    end,
+    rect: {
+      top: rect.top,
+      left: rect.left,
+      width: rect.width,
+      height: rect.height,
+      bottom: rect.bottom,
+    },
+  };
+}
+
+type EditableUnit =
+  | { kind: "text"; node: Text; start: number; end: number }
+  | { kind: "br"; node: HTMLElement; start: number; end: number };
+
+function collectEditableUnits(root: HTMLElement): EditableUnit[] {
+  const units: EditableUnit[] = [];
+  let offset = 0;
+
+  const walk = (node: Node): void => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      const len = node.nodeValue?.length ?? 0;
+      units.push({ kind: "text", node: node as Text, start: offset, end: offset + len });
+      offset += len;
+      return;
+    }
+    if (isRealBr(node)) {
+      units.push({ kind: "br", node: node as HTMLElement, start: offset, end: offset + 1 });
+      offset += 1;
+      return;
+    }
+    if (isCaretPadBr(node)) {
+      return;
+    }
+    const children = node.childNodes;
+    for (let i = 0; i < children.length; i++) {
+      walk(children[i]!);
+    }
+  };
+
+  walk(root);
+  return units;
+}
+
+function resolveEditableDomPoint(
+  root: HTMLElement,
+  units: readonly EditableUnit[],
+  target: number,
+  preferNextAtBoundary: boolean,
+): { node: Node; offset: number } {
+  for (const unit of units) {
+    const match = preferNextAtBoundary ? target < unit.end : target <= unit.end;
+    if (!match) continue;
+
+    if (unit.kind === "text") {
+      const len = unit.node.nodeValue?.length ?? 0;
+      return {
+        node: unit.node,
+        offset: Math.max(0, Math.min(len, target - unit.start)),
+      };
+    }
+
+    const parent = unit.node.parentNode ?? root;
+    const idx = Array.prototype.indexOf.call(parent.childNodes, unit.node);
+    const safeIdx = idx >= 0 ? idx : 0;
+    return {
+      node: parent,
+      offset: target <= unit.start ? safeIdx : safeIdx + 1,
+    };
+  }
+
+  const last = units[units.length - 1];
+  if (last) {
+    if (last.kind === "text") {
+      return { node: last.node, offset: last.node.nodeValue?.length ?? 0 };
+    }
+    const parent = last.node.parentNode ?? root;
+    const idx = Array.prototype.indexOf.call(parent.childNodes, last.node);
+    return { node: parent, offset: idx >= 0 ? idx + 1 : parent.childNodes.length };
+  }
+
+  return { node: root, offset: 0 };
+}
+
+function restoreSelectionOffsets(root: HTMLElement, start: number, end: number): void {
+  if (typeof window === "undefined" || typeof document === "undefined") return;
+  if (typeof window.getSelection !== "function") {
+    return;
+  }
+  const sel = window.getSelection();
+  if (!sel) return;
+
+  const units = collectEditableUnits(root);
+  const totalLen = units.length > 0 ? units[units.length - 1]!.end : 0;
+  const clampedStart = Math.max(0, Math.min(totalLen, Math.min(start, end)));
+  const clampedEnd = Math.max(0, Math.min(totalLen, Math.max(start, end)));
+  const isRange = clampedStart < clampedEnd;
+
+  const range = document.createRange();
+  if (units.length === 0) {
+    range.setStart(root, 0);
+    range.setEnd(root, 0);
+  } else {
+    const startPoint = resolveEditableDomPoint(root, units, clampedStart, isRange);
+    const endPoint = resolveEditableDomPoint(root, units, clampedEnd, false);
+    range.setStart(startPoint.node, startPoint.offset);
+    range.setEnd(endPoint.node, endPoint.offset);
+  }
+
+  sel.removeAllRanges();
+  sel.addRange(range);
+}
+
 // ── Text Content Renderer ──────────────────────────────────────────
 
-function TextContent({ node, isEditing, onStartEdit, onCommitEdit, onDiscardEdit }: {
+function TextContent({
+  node,
+  isEditing,
+  onStartEdit,
+  onCommitEdit,
+  onLiveRichText,
+  onDiscardEdit,
+}: {
   node: DesignNode;
   isEditing: boolean;
   onStartEdit: () => void;
-  onCommitEdit: (newText: string) => void;
+  onCommitEdit: (newText: string, richText?: TextSpan[], isRevert?: boolean) => void;
+  onLiveRichText?: (newText: string, richText?: TextSpan[]) => void;
   /** When Esc or blur with no typed text — parent removes the layer/node. */
   onDiscardEdit?: () => void;
 }) {
   const textRef = React.useRef<HTMLDivElement>(null);
   const originalTextRef = React.useRef<string>("");
+  const originalSpansRef = React.useRef<TextSpan[] | undefined>(undefined);
+  const draftSpansRef = React.useRef<TextSpan[]>([]);
   const discardedRef = React.useRef(false);
+  const committedRef = React.useRef(false);
+  const subPopoverOpenRef = React.useRef(false);
+  const outsideDismissRef = React.useRef(false);
+  const selectionRangeRef = React.useRef<{ start: number; end: number } | null>(null);
+  const pendingEditRangeRef = React.useRef<{ replaceStart: number; replaceEnd: number } | null>(null);
   const onCommitEditRef = React.useRef(onCommitEdit);
+  const onLiveRichTextRef = React.useRef(onLiveRichText);
   const onDiscardEditRef = React.useRef(onDiscardEdit);
   onCommitEditRef.current = onCommitEdit;
+  onLiveRichTextRef.current = onLiveRichText;
   onDiscardEditRef.current = onDiscardEdit;
+
   const content = node.content;
+  const effectiveRichText = getEffectiveRichText(content);
+  const hasRich = Boolean(effectiveRichText);
+  const disableInnerLinks = Boolean(content?.href);
+  const disableInnerLinksRef = React.useRef(disableInnerLinks);
+  disableInnerLinksRef.current = disableInnerLinks;
+  const currentPlainText =
+    typeof content?.text === "string"
+      ? content.text
+      : effectiveRichText
+        ? spansToPlainText(effectiveRichText)
+        : "";
+  const contentTextRef = React.useRef(currentPlainText);
+  const contentRichTextRef = React.useRef<TextSpan[] | undefined>(effectiveRichText);
+  contentTextRef.current = currentPlainText;
+  contentRichTextRef.current = effectiveRichText;
+
+  const [selectionState, setSelectionState] = React.useState<SelectionOffsets | null>(null);
+  const [marksRevision, setMarksRevision] = React.useState(0);
+
   const clickCountRef = React.useRef(0);
   const clickTimeoutRef = React.useRef<NodeJS.Timeout | null>(null);
+
+  const applySpanTransform = React.useCallback(
+    (transform: (spans: TextSpan[], start: number, end: number) => TextSpan[]) => {
+      const el = textRef.current;
+      if (!el) return;
+      const liveSel = getSelectionOffsets(el);
+      const activeRange =
+        liveSel && liveSel.end > liveSel.start ? liveSel : selectionRangeRef.current;
+      if (!activeRange || activeRange.end <= activeRange.start) return;
+
+      const { start, end } = activeRange;
+      const base = reconcileTextEditWithSpans(
+        draftSpansRef.current,
+        readEditablePlainText(el),
+        liveSel ? { caretAfter: liveSel.end } : undefined,
+      );
+      const nextSpans = transform(base, start, end);
+      draftSpansRef.current = nextSpans;
+      syncSpansToElement(el, nextSpans, disableInnerLinksRef.current);
+
+      const nextPlain = spansToPlainText(nextSpans);
+      const nextRich = hasRichFormatting(nextSpans) ? nextSpans : undefined;
+      onLiveRichTextRef.current?.(nextPlain, nextRich);
+
+      selectionRangeRef.current = { start, end };
+      setMarksRevision((v) => v + 1);
+
+      if (!subPopoverOpenRef.current) {
+        el.focus();
+        restoreSelectionOffsets(el, start, end);
+        requestAnimationFrame(() => {
+          if (!textRef.current || subPopoverOpenRef.current) return;
+          restoreSelectionOffsets(textRef.current, start, end);
+          const refreshed = getSelectionOffsets(textRef.current);
+          if (refreshed && refreshed.end > refreshed.start) {
+            setSelectionState(refreshed);
+          }
+        });
+      }
+    },
+    [],
+  );
+
+  const applySpanTransformRef = React.useRef(applySpanTransform);
+  applySpanTransformRef.current = applySpanTransform;
+
+  const handleSubPopoverOpenChange = React.useCallback((open: boolean) => {
+    const wasOpen = subPopoverOpenRef.current;
+    subPopoverOpenRef.current = open;
+    if (open) {
+      outsideDismissRef.current = false;
+      return;
+    }
+    if (wasOpen && !outsideDismissRef.current && textRef.current && !committedRef.current) {
+      const el = textRef.current;
+      const savedRange = selectionRangeRef.current;
+      el.focus();
+      if (savedRange) {
+        restoreSelectionOffsets(el, savedRange.start, savedRange.end);
+      }
+      requestAnimationFrame(() => {
+        if (!textRef.current || committedRef.current || subPopoverOpenRef.current) return;
+        if (savedRange) {
+          restoreSelectionOffsets(textRef.current, savedRange.start, savedRange.end);
+        }
+        const refreshed = getSelectionOffsets(textRef.current);
+        if (refreshed && refreshed.end > refreshed.start) {
+          setSelectionState(refreshed);
+        }
+      });
+    }
+    outsideDismissRef.current = false;
+  }, []);
 
   // Enter edit mode (U-08: depend ONLY on `isEditing` so unrelated renders
   // never re-initialize contentEditable or collapse cursor/selection mid-edit).
   React.useEffect(() => {
-    if (!isEditing || !textRef.current) return;
+    if (!isEditing || !textRef.current) {
+      setSelectionState(null);
+      selectionRangeRef.current = null;
+      subPopoverOpenRef.current = false;
+      return;
+    }
     const el = textRef.current;
     discardedRef.current = false;
-    originalTextRef.current = el.textContent || "";
+    committedRef.current = false;
+    subPopoverOpenRef.current = false;
+    outsideDismissRef.current = false;
+    pendingEditRangeRef.current = null;
+    originalTextRef.current = contentTextRef.current;
+    originalSpansRef.current = contentRichTextRef.current;
+    const initialSpans = contentRichTextRef.current
+      ? contentRichTextRef.current.map((s) => ({ ...s }))
+      : plainTextToSpans(contentTextRef.current);
+    draftSpansRef.current = initialSpans;
+    syncSpansToElement(el, initialSpans, disableInnerLinksRef.current);
+
     el.contentEditable = "true";
     el.setAttribute("data-v6-text-editing", "true");
     el.style.caretColor = CANVAS_SEL_CARET;
     el.style.outline = "none";
     el.focus();
 
-    // Place cursor at end
-    const range = document.createRange();
-    const sel = window.getSelection();
-    range.selectNodeContents(el);
-    range.collapse(false);
-    sel?.removeAllRanges();
-    sel?.addRange(range);
+    // Place cursor at end (before any trailing caret-pad <br>)
+    const initialLen = spansToPlainText(initialSpans).length;
+    restoreSelectionOffsets(el, initialLen, initialLen);
 
-    const commit = () => {
-      if (discardedRef.current) return;
-      const newText = el.textContent || "";
+    const commit = (
+      overrideText?: string,
+      overrideSpans?: TextSpan[] | undefined,
+      isRevert?: boolean,
+    ) => {
+      if (discardedRef.current || committedRef.current) return;
+      committedRef.current = true;
+      setSelectionState(null);
+      selectionRangeRef.current = null;
+      subPopoverOpenRef.current = false;
       el.contentEditable = "false";
       el.removeAttribute("data-v6-text-editing");
-      onCommitEditRef.current(newText);
+      if (overrideText !== undefined) {
+        onCommitEditRef.current(overrideText, overrideSpans, isRevert);
+        return;
+      }
+      const newText = readEditablePlainText(el);
+      const selAfter = getSelectionOffsets(el);
+      const finalSpans = reconcileTextEditWithSpans(
+        draftSpansRef.current,
+        newText,
+        selAfter ? { caretAfter: selAfter.end } : undefined,
+      );
+      draftSpansRef.current = finalSpans;
+      onCommitEditRef.current(newText, hasRichFormatting(finalSpans) ? finalSpans : undefined);
     };
 
     const shouldDiscardEmptyNewText = () => {
       const origTrim = (originalTextRef.current || "").trim();
-      const newTrim = (el.textContent || "").trim();
+      const newTrim = readEditablePlainText(el).trim();
       const startedEmpty =
         origTrim === "" || origTrim === LEGACY_TEXT_PLACEHOLDER;
       return Boolean(onDiscardEditRef.current) && startedEmpty && newTrim === "";
     };
 
-    const handleBlur = () => {
-      if (discardedRef.current) return;
+    const handleBeforeInput = (e: Event) => {
+      const inputEvent = e as InputEvent;
+      if (inputEvent.isComposing) {
+        pendingEditRangeRef.current = null;
+        return;
+      }
+      const targetRanges =
+        typeof inputEvent.getTargetRanges === "function" ? inputEvent.getTargetRanges() : [];
+      if (targetRanges.length > 0) {
+        const range = targetRanges[0]!;
+        const rawStart = getOffsetWithinRoot(el, range.startContainer, range.startOffset);
+        const rawEnd = getOffsetWithinRoot(el, range.endContainer, range.endOffset);
+        if (rawStart !== null && rawEnd !== null) {
+          pendingEditRangeRef.current = {
+            replaceStart: Math.min(rawStart, rawEnd),
+            replaceEnd: Math.max(rawStart, rawEnd),
+          };
+          return;
+        }
+      }
+      const selBefore = getSelectionOffsets(el);
+      if (selBefore && selBefore.end > selBefore.start) {
+        pendingEditRangeRef.current = {
+          replaceStart: selBefore.start,
+          replaceEnd: selBefore.end,
+        };
+      } else {
+        pendingEditRangeRef.current = null;
+      }
+    };
+
+    const handleInput = () => {
+      const plain = readEditablePlainText(el);
+      syncTrailingCaretPad(el, plain);
+      const pending = pendingEditRangeRef.current;
+      pendingEditRangeRef.current = null;
+      const selAfter = getSelectionOffsets(el);
+      draftSpansRef.current = reconcileTextEditWithSpans(draftSpansRef.current, plain, {
+        ...(pending ?? {}),
+        ...(selAfter ? { caretAfter: selAfter.end } : {}),
+      });
+    };
+
+    const handlePaste = (e: ClipboardEvent) => {
+      const plain = e.clipboardData?.getData("text/plain");
+      if (typeof plain !== "string") return;
+      e.preventDefault();
+      const activeSel = window.getSelection();
+      if (!activeSel || activeSel.rangeCount === 0) return;
+      const beforeSel = getSelectionOffsets(el);
+      const pasteRange = activeSel.getRangeAt(0);
+      pasteRange.deleteContents();
+      const textNode = document.createTextNode(plain);
+      pasteRange.insertNode(textNode);
+      pasteRange.setStartAfter(textNode);
+      pasteRange.collapse(true);
+      activeSel.removeAllRanges();
+      activeSel.addRange(pasteRange);
+      const fullPlain = readEditablePlainText(el);
+      syncTrailingCaretPad(el, fullPlain);
+      draftSpansRef.current = reconcileTextEditWithSpans(draftSpansRef.current, fullPlain, {
+        ...(beforeSel ? { replaceStart: beforeSel.start, replaceEnd: beforeSel.end } : {}),
+        caretAfter: (beforeSel?.start ?? 0) + plain.length,
+      });
+    };
+
+    const handleSelectionChange = () => {
+      if (discardedRef.current || committedRef.current) return;
+      if (subPopoverOpenRef.current) return;
+      const offsets = getSelectionOffsets(el);
+      if (offsets && offsets.end > offsets.start) {
+        selectionRangeRef.current = { start: offsets.start, end: offsets.end };
+        setSelectionState(offsets);
+      } else {
+        selectionRangeRef.current = null;
+        setSelectionState(null);
+      }
+    };
+
+    const handleDocumentMouseDown = (e: MouseEvent) => {
+      if (!subPopoverOpenRef.current) return;
+      const target = e.target as HTMLElement | null;
+      if (!target) return;
+      if (target.closest("[data-inline-rich-text-toolbar='true']")) return;
+      outsideDismissRef.current = true;
+      subPopoverOpenRef.current = false;
+      if (el.contains(target)) {
+        return;
+      }
       if (shouldDiscardEmptyNewText() && onDiscardEditRef.current) {
         discardedRef.current = true;
+        committedRef.current = true;
+        setSelectionState(null);
+        el.contentEditable = "false";
+        el.removeAttribute("data-v6-text-editing");
+        onDiscardEditRef.current();
+        return;
+      }
+      commit();
+    };
+
+    const handleBlur = () => {
+      if (discardedRef.current || committedRef.current) return;
+      if (subPopoverOpenRef.current) return;
+      if (shouldDiscardEmptyNewText() && onDiscardEditRef.current) {
+        discardedRef.current = true;
+        committedRef.current = true;
+        setSelectionState(null);
         el.contentEditable = "false";
         el.removeAttribute("data-v6-text-editing");
         el.removeEventListener("keydown", handleKeyDown);
@@ -476,11 +1150,39 @@ function TextContent({ node, isEditing, onStartEdit, onCommitEdit, onDiscardEdit
     const handleKeyDown = (e: KeyboardEvent) => {
       // U-08: Do not commit or cancel while IME composition (CJK/accents) is active.
       if (e.isComposing || e.keyCode === 229) return;
+      if (e.key === "Enter" && e.shiftKey) {
+        e.preventDefault();
+        e.stopPropagation();
+        const currentPlain = readEditablePlainText(el);
+        const selOffsets = getSelectionOffsets(el);
+        const baseSpans = reconcileTextEditWithSpans(
+          draftSpansRef.current,
+          currentPlain,
+          selOffsets ? { caretAfter: selOffsets.end } : undefined,
+        );
+        const start = selOffsets ? selOffsets.start : currentPlain.length;
+        const end = selOffsets ? selOffsets.end : currentPlain.length;
+        const nextPlain = currentPlain.slice(0, start) + "\n" + currentPlain.slice(end);
+        const nextSpans = reconcileTextEditWithSpans(baseSpans, nextPlain, {
+          replaceStart: start,
+          replaceEnd: end,
+          caretAfter: start + 1,
+        });
+        draftSpansRef.current = nextSpans;
+        syncSpansToElement(el, nextSpans, disableInnerLinksRef.current);
+        const nextCaret = start + 1;
+        selectionRangeRef.current = null;
+        setSelectionState(null);
+        restoreSelectionOffsets(el, nextCaret, nextCaret);
+        return;
+      }
       if (e.key === "Enter" && !e.shiftKey) {
         e.preventDefault();
         e.stopPropagation();
         if (shouldDiscardEmptyNewText() && onDiscardEditRef.current) {
           discardedRef.current = true;
+          committedRef.current = true;
+          setSelectionState(null);
           el.contentEditable = "false";
           el.removeAttribute("data-v6-text-editing");
           el.removeEventListener("keydown", handleKeyDown);
@@ -489,12 +1191,15 @@ function TextContent({ node, isEditing, onStartEdit, onCommitEdit, onDiscardEdit
           return;
         }
         commit();
+        return;
       }
       if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();
         if (shouldDiscardEmptyNewText() && onDiscardEditRef.current) {
           discardedRef.current = true;
+          committedRef.current = true;
+          setSelectionState(null);
           el.contentEditable = "false";
           el.removeAttribute("data-v6-text-editing");
           el.removeEventListener("keydown", handleKeyDown);
@@ -502,38 +1207,77 @@ function TextContent({ node, isEditing, onStartEdit, onCommitEdit, onDiscardEdit
           onDiscardEditRef.current();
           return;
         }
-        el.textContent = originalTextRef.current;
-        commit();
+        const revertedSpans = originalSpansRef.current
+          ? originalSpansRef.current.map((s) => ({ ...s }))
+          : plainTextToSpans(originalTextRef.current);
+        draftSpansRef.current = revertedSpans;
+        syncSpansToElement(el, revertedSpans, disableInnerLinksRef.current);
+        commit(originalTextRef.current, originalSpansRef.current, true);
+        return;
       }
-      // Cmd+A in edit mode selects all text (not the layer)
-      if (e.key === "a" && (e.metaKey || e.ctrlKey)) {
-        e.preventDefault();
-        e.stopPropagation();
-        const range = document.createRange();
-        range.selectNodeContents(el);
-        const sel = window.getSelection();
-        sel?.removeAllRanges();
-        sel?.addRange(range);
+      const mod = e.metaKey || e.ctrlKey;
+      if (mod && !e.altKey) {
+        const lower = e.key.toLowerCase();
+        // Cmd+A in edit mode selects all text (not the layer)
+        if (lower === "a" && !e.shiftKey) {
+          e.preventDefault();
+          e.stopPropagation();
+          const allRange = document.createRange();
+          allRange.selectNodeContents(el);
+          const activeSel = window.getSelection();
+          activeSel?.removeAllRanges();
+          activeSel?.addRange(allRange);
+          return;
+        }
+        let shortcutMark: TextSpanMarkKey | null = null;
+        if (lower === "b" && !e.shiftKey) shortcutMark = "bold";
+        else if (lower === "i" && !e.shiftKey) shortcutMark = "italic";
+        else if (lower === "u" && !e.shiftKey) shortcutMark = "underline";
+        else if (lower === "x" && e.shiftKey) shortcutMark = "strikethrough";
+        else if (lower === "e" && !e.shiftKey) shortcutMark = "code";
+        if (shortcutMark) {
+          e.preventDefault();
+          e.stopPropagation();
+          const key = shortcutMark;
+          applySpanTransformRef.current((spans, start, end) =>
+            toggleBooleanMarkInRange(spans, start, end, key),
+          );
+          return;
+        }
       }
     };
 
     el.addEventListener("keydown", handleKeyDown);
     el.addEventListener("blur", handleBlur);
+    el.addEventListener("beforeinput", handleBeforeInput);
+    el.addEventListener("input", handleInput);
+    el.addEventListener("paste", handlePaste);
+    document.addEventListener("selectionchange", handleSelectionChange);
+    document.addEventListener("mousedown", handleDocumentMouseDown, true);
 
     return () => {
       el.removeEventListener("keydown", handleKeyDown);
       el.removeEventListener("blur", handleBlur);
+      el.removeEventListener("beforeinput", handleBeforeInput);
+      el.removeEventListener("input", handleInput);
+      el.removeEventListener("paste", handlePaste);
+      document.removeEventListener("selectionchange", handleSelectionChange);
+      document.removeEventListener("mousedown", handleDocumentMouseDown, true);
       el.contentEditable = "false";
       el.removeAttribute("data-v6-text-editing");
+      setSelectionState(null);
+      selectionRangeRef.current = null;
+      pendingEditRangeRef.current = null;
+      subPopoverOpenRef.current = false;
     };
   }, [isEditing]);
 
   // Triple-click handler
   const handleClick = React.useCallback((e: React.MouseEvent) => {
     if (isEditing) return;
-    
+
     clickCountRef.current += 1;
-    
+
     if (clickCountRef.current === 3) {
       // Triple-click: select all text
       e.stopPropagation();
@@ -569,16 +1313,61 @@ function TextContent({ node, isEditing, onStartEdit, onCommitEdit, onDiscardEdit
     };
   }, []);
 
+  const handleToggleMark = React.useCallback(
+    (key: TextSpanMarkKey) => {
+      applySpanTransform((spans, start, end) =>
+        toggleBooleanMarkInRange(spans, start, end, key),
+      );
+    },
+    [applySpanTransform],
+  );
+
+  const handleSetColor = React.useCallback(
+    (color: string | undefined) => {
+      applySpanTransform((spans, start, end) =>
+        applyMarkToRange(spans, start, end, { color }),
+      );
+    },
+    [applySpanTransform],
+  );
+
+  const handleSetHref = React.useCallback(
+    (href: string | undefined) => {
+      if (disableInnerLinksRef.current) return;
+      applySpanTransform((spans, start, end) =>
+        applyMarkToRange(spans, start, end, { href }),
+      );
+    },
+    [applySpanTransform],
+  );
+
+  const handleClearFormatting = React.useCallback(() => {
+    applySpanTransform((spans, start, end) => clearMarksInRange(spans, start, end));
+  }, [applySpanTransform]);
+
   if (!content) return null;
 
-  // Single text field (incl. empty string) — do not use `content.text &&` or "" skips this branch
-  const hasOnlyText =
-    typeof content.text === "string" && !content.kicker && !content.subtext;
+  const hasTextBody = typeof content.text === "string" || hasRich;
+  const gradTextCss = textGradientToCss(node.style.textGradient) as React.CSSProperties | null;
 
-  // Double-click to edit text inline
-  if (hasOnlyText) {
-    return (
+  const activeMarks: ActiveMarksSummary =
+    isEditing && selectionState && selectionState.end > selectionState.start
+      ? getActiveMarksInRange(
+          draftSpansRef.current,
+          selectionState.start,
+          selectionState.end,
+        )
+      : EMPTY_ACTIVE_MARKS;
+  void marksRevision;
+
+  const renderedViewContent = effectiveRichText
+    ? renderRichTextSpans(effectiveRichText, disableInnerLinks)
+    : (content.text ?? "");
+
+  const editableSurface = (
+    <>
       <div
+        key={isEditing ? "edit" : "view"}
         ref={textRef}
         data-text-edit-target="true"
         style={textEditableSurfaceStyle(node, isEditing)}
@@ -591,9 +1380,34 @@ function TextContent({ node, isEditing, onStartEdit, onCommitEdit, onDiscardEdit
         }}
         suppressContentEditableWarning
       >
-        {content.text}
+        {isEditing ? null : gradTextCss ? (
+          <span style={gradTextCss}>{renderedViewContent}</span>
+        ) : (
+          renderedViewContent
+        )}
       </div>
-    );
+      {isEditing && (
+        <InlineRichTextToolbar
+          open={Boolean(selectionState && selectionState.end > selectionState.start)}
+          anchorRect={selectionState?.rect ?? null}
+          activeMarks={activeMarks}
+          onToggleMark={handleToggleMark}
+          onSetColor={handleSetColor}
+          onSetHref={handleSetHref}
+          onClearFormatting={handleClearFormatting}
+          disableLinks={disableInnerLinks}
+          onSubPopoverOpenChange={handleSubPopoverOpenChange}
+        />
+      )}
+    </>
+  );
+
+  // Single text field (incl. empty string) — do not use `content.text &&` or "" skips this branch
+  const hasOnlyText = hasTextBody && !content.kicker && !content.subtext;
+
+  // Double-click to edit text inline
+  if (hasOnlyText) {
+    return editableSurface;
   }
 
   // Multi-field text content (kicker + text + subtext)
@@ -604,23 +1418,7 @@ function TextContent({ node, isEditing, onStartEdit, onCommitEdit, onDiscardEdit
           {content.kicker}
         </span>
       )}
-      {typeof content.text === "string" && (
-        <div
-          ref={textRef}
-          data-text-edit-target="true"
-          onClick={handleClick}
-          onDoubleClick={(e) => {
-            e.stopPropagation();
-            // Already editing — let native double-click-to-select-word work
-            if (isEditing) return;
-            onStartEdit();
-          }}
-          suppressContentEditableWarning
-          style={textEditableSurfaceStyle(node, isEditing)}
-        >
-          {content.text}
-        </div>
-      )}
+      {hasTextBody && editableSurface}
       {content.subtext && (
         <span style={TEXT_SUBTEXT_STYLE}>
           {content.subtext}
@@ -639,7 +1437,7 @@ function EditableButtonLabel({
 }: {
   node: DesignNode;
   isEditing: boolean;
-  onCommitEdit: (newLabel: string) => void;
+  onCommitEdit: (newLabel: string, isRevert?: boolean) => void;
 }): React.ReactElement {
   const spanRef = React.useRef<HTMLSpanElement>(null);
   const originalTextRef = React.useRef<string>("");
@@ -665,13 +1463,13 @@ function EditableButtonLabel({
     sel?.removeAllRanges();
     sel?.addRange(range);
 
-    const commit = (textOverride?: string) => {
+    const commit = (textOverride?: string, isRevert?: boolean) => {
       if (committedRef.current) return;
       committedRef.current = true;
       const newText = textOverride !== undefined ? textOverride : (el.textContent || "");
       el.contentEditable = "false";
       el.removeAttribute("data-v6-text-editing");
-      onCommitEditRef.current(newText);
+      onCommitEditRef.current(newText, isRevert);
     };
 
     const handleBlur = () => commit();
@@ -685,7 +1483,7 @@ function EditableButtonLabel({
         e.preventDefault();
         e.stopPropagation();
         el.textContent = originalTextRef.current;
-        commit(originalTextRef.current);
+        commit(originalTextRef.current, true);
       } else if (e.key === "a" && (e.metaKey || e.ctrlKey)) {
         e.preventDefault();
         e.stopPropagation();
@@ -756,7 +1554,7 @@ function BreakoutBadge() {
 
 // ── Main Render Function ───────────────────────────────────────────
 
-function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, variableStore = null, selectedNodeId, selectedNodeIds, editingNodeId, interactive, onSelect, onToggleSelect, onStartEdit, onCommitEdit, onDiscardTextEdit, onContextMenu, rootNodeId, hideRootSelectionChrome = false, onInsertSection, onOpenGallery, liveHits }: {
+function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, variableStore = null, selectedNodeId, selectedNodeIds, editingNodeId, interactive, onSelect, onToggleSelect, onStartEdit, onCommitEdit, onLiveRichText, onDiscardTextEdit, onContextMenu, rootNodeId, hideRootSelectionChrome = false, onInsertSection, onOpenGallery, liveHits }: {
   node: DesignNode;
   breakpoint?: Breakpoint;
   zoom?: number;
@@ -770,7 +1568,8 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, variableStor
   /** Shift+Click toggle handler for multi-select. */
   onToggleSelect?: (nodeId: string) => void;
   onStartEdit: (nodeId: string) => void;
-  onCommitEdit: (nodeId: string, newText: string) => void;
+  onCommitEdit: (nodeId: string, newText: string, richText?: TextSpan[], isRevert?: boolean) => void;
+  onLiveRichText?: (nodeId: string, newText: string, richText?: TextSpan[]) => void;
   onDiscardTextEdit?: (nodeId: string) => void;
   onContextMenu?: (node: DesignNode, event: React.MouseEvent) => void;
   /** ID of the root node — used to detect root frame for insertion bars */
@@ -836,6 +1635,7 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, variableStor
             onToggleSelect={onToggleSelect}
             onStartEdit={onStartEdit}
             onCommitEdit={onCommitEdit}
+            onLiveRichText={onLiveRichText}
             onDiscardTextEdit={onDiscardTextEdit}
             onContextMenu={onContextMenu}
             onOpenGallery={onOpenGallery}
@@ -904,6 +1704,7 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, variableStor
                     onToggleSelect={onToggleSelect}
                     onStartEdit={onStartEdit}
                     onCommitEdit={onCommitEdit}
+                    onLiveRichText={onLiveRichText}
                     onDiscardTextEdit={onDiscardTextEdit}
                     onContextMenu={onContextMenu}
                     onOpenGallery={onOpenGallery}
@@ -977,7 +1778,12 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, variableStor
             node={node}
             isEditing={isEditing}
             onStartEdit={() => onStartEdit(node.id)}
-            onCommitEdit={(newText) => onCommitEdit(node.id, newText)}
+            onCommitEdit={(newText, richText, isRevert) => onCommitEdit(node.id, newText, richText, isRevert)}
+            onLiveRichText={
+              onLiveRichText
+                ? (newText, richText) => onLiveRichText(node.id, newText, richText)
+                : undefined
+            }
             onDiscardEdit={
               onDiscardTextEdit ? () => onDiscardTextEdit(node.id) : undefined
             }
@@ -1072,7 +1878,7 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, variableStor
             <EditableButtonLabel
               node={node}
               isEditing={isEditing}
-              onCommitEdit={(newLabel) => onCommitEdit(node.id, newLabel)}
+              onCommitEdit={(newLabel, isRevert) => onCommitEdit(node.id, newLabel, undefined, isRevert)}
             />
           ) : (
             buttonLabel(node) || "Button"
@@ -1530,8 +2336,11 @@ export function ComposeDocumentViewV6({
   onToggleNodeSelection,
   onSetSelectedNodes,
   onUpdateContent,
+  onUpdateRichText,
   onUpdateNodeStyle,
   onPushHistory,
+  onRevertHistorySession,
+  onDropNoopHistory,
   onDiscardTextEdit,
   interactive = false,
   itemId = null,
@@ -1548,6 +2357,8 @@ export function ComposeDocumentViewV6({
 }: ComposeDocumentViewV6Props) {
   const [editingNodeId, setEditingNodeId] = React.useState<string | null>(null);
   const historyPushedRef = React.useRef(false);
+  const liveMutatedInSessionRef = React.useRef(false);
+  const sessionHistoryKeyRef = React.useRef<symbol | null>(null);
   const pendingAutoEditNodeIdRef = React.useRef<string | null>(null);
   const containerRef = React.useRef<HTMLDivElement>(null);
   const motionScopeId = React.useId();
@@ -2358,6 +3169,7 @@ export function ComposeDocumentViewV6({
     ) {
       pendingAutoEditNodeIdRef.current = null;
       historyPushedRef.current = false;
+      liveMutatedInSessionRef.current = false;
       setEditingNodeId(pendingId);
       return;
     }
@@ -2425,12 +3237,17 @@ export function ComposeDocumentViewV6({
       if (selectedNodeId !== nodeId) {
         onSelectNode?.(nodeId);
       }
+      const sessionKey = Symbol("inline-text-edit");
+      sessionHistoryKeyRef.current = sessionKey;
+      liveMutatedInSessionRef.current = false;
       // Defer history push for brand-new empty text so Esc/empty blur leaves undo clean.
       const targetNode = findDesignNodeById(resolvedTree, nodeId);
       const isEmptyNewText =
-        targetNode?.type === "text" && (targetNode.content?.text ?? "").trim() === "";
+        targetNode?.type === "text" &&
+        (targetNode.content?.text ?? "").trim() === "" &&
+        !hasRichFormatting(targetNode.content?.richText);
       if (!historyPushedRef.current && !isEmptyNewText) {
-        onPushHistory?.("Edit text");
+        onPushHistory?.("Edit text", sessionKey);
         historyPushedRef.current = true;
       }
       setEditingNodeId(nodeId);
@@ -2438,27 +3255,99 @@ export function ComposeDocumentViewV6({
     [interactive, onPushHistory, selectedNodeId, onSelectNode, resolvedTree]
   );
 
+  const handleLiveRichText = React.useCallback(
+    (nodeId: string, newText: string, richText?: TextSpan[]) => {
+      if (!sessionHistoryKeyRef.current) {
+        sessionHistoryKeyRef.current = Symbol("inline-text-edit");
+      }
+      if (!historyPushedRef.current) {
+        onPushHistory?.("Edit text", sessionHistoryKeyRef.current);
+        historyPushedRef.current = true;
+      }
+      liveMutatedInSessionRef.current = true;
+      if (onUpdateRichText) {
+        onUpdateRichText(nodeId, newText, richText);
+      } else {
+        onUpdateContent?.(nodeId, "text", newText);
+      }
+    },
+    [onUpdateRichText, onUpdateContent, onPushHistory]
+  );
+
   const handleCommitEdit = React.useCallback(
-    (nodeId: string, newText: string) => {
+    (nodeId: string, newText: string, richText?: TextSpan[], isRevert?: boolean) => {
       setEditingNodeId(null);
+      const sessionKey = sessionHistoryKeyRef.current;
+      const wasLiveMutated = liveMutatedInSessionRef.current;
+      const wasHistoryPushed = historyPushedRef.current;
+      sessionHistoryKeyRef.current = null;
+      historyPushedRef.current = false;
+      liveMutatedInSessionRef.current = false;
+
+      if (isRevert) {
+        if (wasHistoryPushed && sessionKey && onRevertHistorySession) {
+          onRevertHistorySession(sessionKey);
+          return;
+        }
+        if (wasLiveMutated) {
+          const editedNode = findDesignNodeById(resolvedTree, nodeId);
+          if (editedNode?.type === "button") {
+            onUpdateContent?.(nodeId, "label", newText);
+          } else if (onUpdateRichText) {
+            onUpdateRichText(nodeId, newText, richText);
+          } else {
+            onUpdateContent?.(nodeId, "text", newText);
+          }
+        }
+        if (wasHistoryPushed) {
+          onDropNoopHistory?.();
+        }
+        return;
+      }
+
       const editedNode = findDesignNodeById(resolvedTree, nodeId);
-      const prevText = editedNode?.type === "button"
+      const isButton = editedNode?.type === "button";
+      const prevText = isButton
         ? (editedNode.content?.label ?? editedNode.content?.text ?? "")
         : (editedNode?.content?.text ?? "");
-      if (!historyPushedRef.current && newText !== prevText) {
-        onPushHistory?.("Edit text");
+      const prevRichJson = JSON.stringify(editedNode?.content?.richText ?? null);
+      const nextRichJson = JSON.stringify(richText ?? null);
+      const changed = newText !== prevText || prevRichJson !== nextRichJson;
+
+      if (changed && !wasHistoryPushed) {
+        onPushHistory?.("Edit text", sessionKey ?? undefined);
       }
-      historyPushedRef.current = false;
-      const field = editedNode?.type === "button" ? "label" : "text";
-      onUpdateContent?.(nodeId, field, newText);
+
+      if (changed) {
+        if (isButton) {
+          onUpdateContent?.(nodeId, "label", newText);
+          return;
+        }
+        if (onUpdateRichText) {
+          onUpdateRichText(nodeId, newText, richText);
+        } else {
+          onUpdateContent?.(nodeId, "text", newText);
+        }
+      } else if (wasHistoryPushed) {
+        onDropNoopHistory?.();
+      }
     },
-    [onUpdateContent, onPushHistory, resolvedTree]
+    [
+      onUpdateRichText,
+      onUpdateContent,
+      onPushHistory,
+      onRevertHistorySession,
+      onDropNoopHistory,
+      resolvedTree,
+    ]
   );
 
   const handleDiscardTextEditInner = React.useCallback(
     (nodeId: string) => {
       setEditingNodeId(null);
+      sessionHistoryKeyRef.current = null;
       historyPushedRef.current = false;
+      liveMutatedInSessionRef.current = false;
       onDiscardTextEdit?.(nodeId);
     },
     [onDiscardTextEdit]
@@ -2468,7 +3357,9 @@ export function ComposeDocumentViewV6({
     if (!editingNodeId) return;
     if (!findDesignNodeById(resolvedTree, editingNodeId)) {
       setEditingNodeId(null);
+      sessionHistoryKeyRef.current = null;
       historyPushedRef.current = false;
+      liveMutatedInSessionRef.current = false;
     }
   }, [resolvedTree, editingNodeId]);
 
@@ -2667,6 +3558,7 @@ export function ComposeDocumentViewV6({
           onToggleSelect={onToggleNodeSelection ? handleToggleSelect : undefined}
           onStartEdit={handleStartEdit}
           onCommitEdit={handleCommitEdit}
+          onLiveRichText={handleLiveRichText}
           onDiscardTextEdit={handleDiscardTextEditInner}
           onContextMenu={onContextMenu}
           rootNodeId={tree.id}

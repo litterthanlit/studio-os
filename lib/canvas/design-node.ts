@@ -2,10 +2,13 @@
 // V6/V7 node model — universal layout, media, UI, and vector primitives with expanded CSS properties.
 // Replaces the 16-type PageNode system for richer editorial and app-UI composition.
 
+import type { TextSpan } from "./rich-text";
 import type { VectorDocumentData } from "./vector-types";
 import type { BindableStyleKey, TokenBindings } from "./design-variables";
 
 export type { BindableStyleKey, TokenBindings };
+
+export type { TextSpan } from "./rich-text";
 
 export type DesignNodeType =
   | "frame"
@@ -161,11 +164,11 @@ export type TransitionValue = {
 // === Component System Types (Track 3) ===
 
 export type AllowedStyleOverride = Pick<DesignNodeStyle,
-  | "background" | "gradient" | "foreground" | "muted" | "accent"
+  | "background" | "gradient" | "foreground" | "textGradient" | "muted" | "accent"
   | "borderColor" | "borderWidth" | "borderRadius"
   | "opacity" | "shadow" | "blur" | "effects"
   | "fontFamily" | "fontSize" | "fontWeight" | "lineHeight"
-  | "letterSpacing" | "fontStyle" | "textDecoration" | "textAlign"
+  | "letterSpacing" | "fontStyle" | "textDecoration" | "textTransform" | "fontVariantNumeric" | "textAlign"
   | "padding"
   | "coverImage" | "coverSize" | "coverPosition"
   | "transform" | "transformOrigin"
@@ -176,11 +179,11 @@ export type AllowedStyleOverride = Pick<DesignNodeStyle,
 >;
 
 export const ALLOWED_STYLE_FIELDS = new Set<string>([
-  "background", "gradient", "foreground", "muted", "accent",
+  "background", "gradient", "foreground", "textGradient", "muted", "accent",
   "borderColor", "borderWidth", "borderRadius",
   "opacity", "shadow", "blur", "effects",
   "fontFamily", "fontSize", "fontWeight", "lineHeight",
-  "letterSpacing", "fontStyle", "textDecoration", "textAlign",
+  "letterSpacing", "fontStyle", "textDecoration", "textTransform", "fontVariantNumeric", "textAlign",
   "padding",
   "coverImage", "coverSize", "coverPosition",
   "transform", "transformOrigin",
@@ -228,6 +231,7 @@ export type ComponentMaster = {
 
 export type DesignNodeContent = {
   text?: string;
+  richText?: TextSpan[];
   subtext?: string;
   kicker?: string;
   label?: string;
@@ -300,12 +304,15 @@ export type DesignNodeStyle = {
   lineHeight?: number;
   letterSpacing?: number;
   fontStyle?: "normal" | "italic";
-  textDecoration?: "none" | "underline";
+  textDecoration?: "none" | "underline" | "line-through";
+  textTransform?: "none" | "uppercase" | "lowercase" | "capitalize";
+  fontVariantNumeric?: "normal" | "tabular-nums";
   textAlign?: "left" | "center" | "right" | "justify";
 
   // ── Visual ──
   background?: string;
   gradient?: GradientValue;
+  textGradient?: GradientValue;
   coverImage?: string;       // Raw URL — rendered as positioned <img>, NOT CSS background-image
   coverSize?: "cover" | "contain";
   coverPosition?: string;
@@ -388,6 +395,14 @@ export function cloneDesignNode(node: DesignNode): DesignNode {
   };
 }
 
+function cloneGradientValue(gradient: GradientValue): GradientValue {
+  return {
+    ...gradient,
+    ...(gradient.position ? { position: { ...gradient.position } } : {}),
+    stops: gradient.stops.map((stop) => ({ ...stop })),
+  };
+}
+
 /**
  * Deep-clone a DesignNode tree, remapping every node ID using the provided function.
  * Returns the cloned tree and a mapping from original IDs to new IDs.
@@ -407,11 +422,20 @@ export function cloneDesignNodeWithIdMap(
       style: {
         ...n.style,
         padding: n.style.padding ? { ...n.style.padding } : undefined,
+        ...(n.style.gradient ? { gradient: cloneGradientValue(n.style.gradient) } : {}),
+        ...(n.style.textGradient ? { textGradient: cloneGradientValue(n.style.textGradient) } : {}),
         ...(n.style.motion ? { motion: { ...n.style.motion } } : {}),
         ...(n.style.transition ? { transition: { ...n.style.transition } } : {}),
         ...(n.style.tokenBindings ? { tokenBindings: { ...n.style.tokenBindings } } : {}),
       },
-      content: n.content ? { ...n.content } : undefined,
+      content: n.content
+        ? {
+            ...n.content,
+            ...(n.content.richText
+              ? { richText: n.content.richText.map((span) => ({ ...span })) }
+              : {}),
+          }
+        : undefined,
       children: n.children?.map(cloneNode),
       responsiveOverrides: n.responsiveOverrides
         ? Object.fromEntries(
@@ -420,6 +444,10 @@ export function cloneDesignNodeWithIdMap(
               style
                 ? {
                     ...style,
+                    ...(style.gradient ? { gradient: cloneGradientValue(style.gradient) } : {}),
+                    ...(style.textGradient
+                      ? { textGradient: cloneGradientValue(style.textGradient) }
+                      : {}),
                     ...(style.motion ? { motion: { ...style.motion } } : {}),
                     ...(style.transition ? { transition: { ...style.transition } } : {}),
                     ...(style.tokenBindings ? { tokenBindings: { ...style.tokenBindings } } : {}),

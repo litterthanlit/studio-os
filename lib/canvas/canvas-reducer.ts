@@ -38,6 +38,7 @@ import {
   isResolvedInstanceSubtreeRoot,
 } from "./component-override-utils";
 import { cloneDesignNodeWithIdMap } from "./design-node";
+import { spansToPlainText } from "./rich-text";
 import { buildGenerationBaseline } from "./taste-edit-tracker";
 import { screenIdForArtboard, type DesignSignal } from "@/lib/taste/preferences";
 
@@ -215,6 +216,7 @@ export type CanvasAction =
    * Anything else leaves history alone.
    */
   | { type: "DROP_NOOP_HISTORY" }
+  | { type: "REVERT_HISTORY_SESSION"; coalesceKey: symbol }
 
   // Prompt
   | { type: "SET_PROMPT"; value: string }
@@ -1736,10 +1738,16 @@ export function canvasReducer(
           }
           const tree = getNodeTree(item);
           if (!tree) return item;
-          const nextTree = updateNodeInTree(tree, action.nodeId, (node) => ({
-            ...node,
-            content: { ...node.content, ...sitePatch },
-          }));
+          const nextTree = updateNodeInTree(tree, action.nodeId, (node) => {
+            const nextContent: Record<string, unknown> = { ...node.content, ...sitePatch };
+            if ("richText" in sitePatch && (!sitePatch.richText || sitePatch.richText.length === 0)) {
+              delete nextContent.richText;
+            }
+            return {
+              ...node,
+              content: nextContent as typeof node.content,
+            };
+          });
           return nextTree === tree ? item : withUpdatedTree(item, nextTree);
         }),
       };
@@ -1811,12 +1819,17 @@ export function canvasReducer(
         if (item.id !== action.itemId || item.kind !== "artboard") return item;
         const nextPageTree = updateNodeInTree(item.pageTree, action.nodeId, (node) => {
           if (!isTextNodeType(node.type)) return node;
+          const nextContent: Record<string, unknown> = {
+            ...node.content,
+            text: action.text,
+          };
+          const existingRich = (node.content as DesignNodeContent | undefined)?.richText;
+          if (existingRich && spansToPlainText(existingRich) !== action.text) {
+            delete nextContent.richText;
+          }
           return {
             ...node,
-            content: {
-              ...node.content,
-              text: action.text,
-            },
+            content: nextContent as typeof node.content,
           };
         });
         if (nextPageTree === item.pageTree) return item;
@@ -2962,6 +2975,30 @@ export function canvasReducer(
         ...state,
         history: { ...state.history, entries: entries.slice(0, cursor), cursor: cursor - 1 },
       };
+    }
+
+    case "REVERT_HISTORY_SESSION": {
+      const { entries, cursor } = state.history;
+      if (cursor < 0 || cursor !== entries.length - 1) return state;
+      const entry = entries[cursor];
+      if (!entry || entry.coalesceKey !== action.coalesceKey) return state;
+      const nextState: CanvasReducerState = {
+        ...state,
+        items: entry.stateBefore,
+        components: entry.componentsBefore ?? state.components,
+        history: {
+          ...state.history,
+          entries: entries.slice(0, cursor),
+          cursor: cursor - 1,
+        },
+        updatedAt: now(),
+      };
+      if (entry.variablesBefore !== undefined) {
+        nextState.variables = entry.variablesBefore;
+      } else {
+        delete nextState.variables;
+      }
+      return nextState;
     }
 
     case "PUSH_HISTORY": {

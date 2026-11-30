@@ -7,7 +7,7 @@ import { canvasItemToDesignNode } from "@/lib/canvas/canvas-item-conversion";
 import { ComposeDocumentViewV6 } from "./ComposeDocumentViewV6";
 import { SelectionOutlineOverlay } from "./SelectionOutlineOverlay";
 import { ENTER_TEXT_EDIT_MODE_EVENT } from "@/app/canvas-v1/hooks/useCanvasKeyboard";
-import { findDesignNodeById, type DesignNodeStyle } from "@/lib/canvas/design-node";
+import { findDesignNodeById, type DesignNodeStyle, type TextSpan } from "@/lib/canvas/design-node";
 import { resolveBreakpointTree } from "@/lib/canvas/responsive-tree";
 import { variablesToCssVars } from "@/lib/canvas/design-variables";
 
@@ -84,6 +84,25 @@ export const CanvasText = React.memo(function CanvasText({ item, zoom, isDraggin
     [dispatch, item.id, tree]
   );
 
+  const handleUpdateRichText = React.useCallback(
+    (nodeId: string, text: string, richText: TextSpan[] | undefined) => {
+      const existingContent = findDesignNodeById(tree, nodeId)?.content ?? {};
+      const nextContent = { ...existingContent, text };
+      if (richText && richText.length > 0) {
+        nextContent.richText = richText;
+      } else {
+        delete nextContent.richText;
+      }
+      dispatch({
+        type: "UPDATE_NODE",
+        itemId: item.id,
+        nodeId,
+        changes: { content: nextContent },
+      });
+    },
+    [dispatch, item.id, tree]
+  );
+
   const handleUpdateNodeStyle = React.useCallback(
     (nodeId: string, style: Record<string, unknown>) => {
       dispatch({
@@ -111,11 +130,26 @@ export const CanvasText = React.memo(function CanvasText({ item, zoom, isDraggin
   );
 
   const handlePushHistory = React.useCallback(
-    (desc: string) => {
-      dispatch({ type: "PUSH_HISTORY", description: desc });
+    (desc: string, coalesceKey?: symbol) => {
+      dispatch({
+        type: "PUSH_HISTORY",
+        description: desc,
+        ...(coalesceKey ? { coalesceKey } : {}),
+      });
     },
     [dispatch]
   );
+
+  const handleRevertHistorySession = React.useCallback(
+    (coalesceKey: symbol) => {
+      dispatch({ type: "REVERT_HISTORY_SESSION", coalesceKey });
+    },
+    [dispatch]
+  );
+
+  const handleDropNoopHistory = React.useCallback(() => {
+    dispatch({ type: "DROP_NOOP_HISTORY" });
+  }, [dispatch]);
 
   const handleDiscardTextEdit = React.useCallback(() => {
     dispatch({ type: "REMOVE_ITEM", itemId: item.id });
@@ -178,8 +212,11 @@ export const CanvasText = React.memo(function CanvasText({ item, zoom, isDraggin
         onToggleNodeSelection={handleToggleNodeSelection}
         onSetSelectedNodes={handleSetSelectedNodes}
         onUpdateContent={handleUpdateContent}
+        onUpdateRichText={handleUpdateRichText}
         onUpdateNodeStyle={handleUpdateNodeStyle}
         onPushHistory={handlePushHistory}
+        onRevertHistorySession={handleRevertHistorySession}
+        onDropNoopHistory={handleDropNoopHistory}
         onDiscardTextEdit={handleDiscardTextEdit}
         hideRootSelectionChrome
         canvasTool="select"

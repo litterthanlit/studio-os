@@ -95,6 +95,9 @@ export const OVERRIDE_CLEARED_VALUE: { [K in keyof DesignNodeStyle]?: DesignNode
   gridTemplate: "",
   gridTemplateRows: "",
   tokenBindings: {},
+  textTransform: "none",
+  fontVariantNumeric: "normal",
+  textGradient: { type: "linear", stops: [] },
 };
 
 /** No value: undefined, null, or an empty paint string ("", "transparent", "none"). */

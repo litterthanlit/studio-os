@@ -6,6 +6,12 @@ This repo has no external project-memory service. Continuity for the next coding
 
 ## Last updated
 
+2026-11-29 — PR #112 review fixes. Merged latest `main` into `claude/relaxed-volta-ugm8w9`. The open Direction dock button keeps the accent on the glyph and uses high-contrast `--text-primary` on the label, and `editor-icons-proof.ts` rejects stray numbers after `Z` and accurately samples smooth quadratic `T` curves.
+
+2026-11-29 — Friendlier Dock Icons & `>_` Direction Glyph (`claude/relaxed-volta-ugm8w9`, PR #112):
+- **Unified Frame-Language Dock Glyphs (`app/canvas-v1/components/EditorIcons.tsx`, `CLAUDE.md`):** Standardized `createSvgProps` on `butt` caps and `round` joins around `IconArtboardFrame` (`0.8` corners, `2–12` live area), restoring `IconHandPalm` as the single pinned round-cap exception, lengthening ~25 editor icons to preserve optical ink at 13px, and aligning `IconPrompt` to an open `>` caret with a baseline-aligned typed slat over the full-width Studio OS base slat.
+- **Calm `44px` Floating Dock (`app/canvas-v1/components/EditorTransportBar.tsx`, `UnifiedCanvasView.tsx`):** Rendered all dock glyphs via `DockIcon` (`18px`, `1.15` stroke) inside `36px` cells grouped `Navigate | Create | Annotate | Direction`, switched active state to `--accent-light` tint (`BOTTOM_CHROME_INSET = 56`), dropped the `K` cap badge inside the Direction button, and updated `proof:editor-icons` (`INK_FLOOR` + Frame/Hand pins) and `proof:canvas-tools`.
+
 2026-11-29 — PR #110 review fixes. Merged latest `main` into `feat/color-picker-gradients`. ColorPickerPopover resyncs its controls on external Undo/Redo updates while open, targets and selects the focused gradient stop on arrow keys, caps height to the viewport with internal scrolling on short viewports, and inserts gradient stops using CSS-matching premultiplied sRGB and OKLCh shorter-hue interpolation.
 
 2026-11-29 — Unified Solid | Gradient Color Picker & Conic Gradients (`feat/color-picker-gradients`):

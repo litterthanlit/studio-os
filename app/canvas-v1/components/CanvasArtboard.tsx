@@ -17,7 +17,7 @@ import {
 import { BREAKPOINT_WIDTHS, findNodeById, isDesignNodeTree } from "@/lib/canvas/compose";
 import type { ArtboardItem, GenerationResult } from "@/lib/canvas/unified-canvas-state";
 import { responsiveSyncArtboardIds } from "@/lib/canvas/canvas-reducer";
-import { findDesignNodeById, type DesignNode } from "@/lib/canvas/design-node";
+import { findDesignNodeById, type DesignNode, type TextSpan } from "@/lib/canvas/design-node";
 import { splitCompositeId } from "@/lib/canvas/component-resolver";
 import { getGenerationStage } from "@/lib/canvas/unified-canvas-state";
 import type { DesignSystemTokens } from "@/lib/canvas/generate-system";
@@ -293,6 +293,45 @@ export const CanvasArtboard = React.memo(function CanvasArtboard({
           },
         },
         siteContentPatch: patch,
+      });
+    },
+    [dispatch, item.id, item.pageTree]
+  );
+
+  const handleNodeRichTextUpdate = React.useCallback(
+    (nodeId: string, text: string, richText: TextSpan[] | undefined) => {
+      const contentPatch = { text, richText };
+      if (nodeId.includes("::")) {
+        const [instanceId, masterNodeId] = splitCompositeId(nodeId);
+        dispatch({
+          type: "UPDATE_INSTANCE_OVERRIDE",
+          itemId: item.id,
+          instanceId,
+          masterNodeId,
+          override: { content: contentPatch },
+        });
+        return;
+      }
+
+      const existingNode = isDesignNodeTree(item.pageTree)
+        ? findDesignNodeById(item.pageTree as DesignNode, nodeId)
+        : findNodeById(item.pageTree, nodeId);
+      const existingContent = (existingNode?.content ?? {}) as Record<string, unknown>;
+      const nextContent: Record<string, unknown> = { ...existingContent, text };
+      if (richText && richText.length > 0) {
+        nextContent.richText = richText;
+      } else {
+        delete nextContent.richText;
+      }
+
+      dispatch({
+        type: "UPDATE_NODE",
+        itemId: item.id,
+        nodeId,
+        changes: {
+          content: nextContent,
+        },
+        siteContentPatch: contentPatch,
       });
     },
     [dispatch, item.id, item.pageTree]
@@ -599,6 +638,7 @@ export const CanvasArtboard = React.memo(function CanvasArtboard({
                   onToggleNodeSelection={variantPreview ? NOOP : handleToggleNodeSelection}
                   onSetSelectedNodes={variantPreview ? NOOP : handleSetSelectedNodes}
                   onUpdateContent={variantPreview ? NOOP : handleNodeContentUpdate}
+                  onUpdateRichText={variantPreview ? NOOP : handleNodeRichTextUpdate}
                   onUpdateNodeStyle={variantPreview ? NOOP : handleNodeStyleUpdate}
                   onPushHistory={handlePushHistory}
                   onDiscardTextEdit={variantPreview ? undefined : handleDiscardTextEdit}

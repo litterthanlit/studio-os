@@ -55,6 +55,9 @@ export const OVERRIDE_CLEARED_VALUE: { [K in keyof DesignNodeStyle]?: DesignNode
   scrimColor: "",
   gridTemplate: "",
   gridTemplateRows: "",
+  textTransform: "none",
+  fontVariantNumeric: "normal",
+  textGradient: { type: "linear", stops: [] },
 };
 
 /** No value: undefined, null, or an empty paint string ("", "transparent", "none"). */

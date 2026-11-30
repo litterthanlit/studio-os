@@ -106,6 +106,8 @@ export function designStyleToCSS(style: DesignNodeStyle): CSSProperties {
   if (style.letterSpacing != null) css.letterSpacing = `${style.letterSpacing}em`;
   if (style.fontStyle) css.fontStyle = style.fontStyle;
   if (style.textDecoration) css.textDecoration = style.textDecoration;
+  if (style.textTransform) css.textTransform = style.textTransform;
+  if (style.fontVariantNumeric) css.fontVariantNumeric = style.fontVariantNumeric;
   if (style.textAlign) css.textAlign = style.textAlign;
 
   // ── Visual ──

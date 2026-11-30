@@ -7,7 +7,7 @@ import { canvasItemToDesignNode } from "@/lib/canvas/canvas-item-conversion";
 import { ComposeDocumentViewV6 } from "./ComposeDocumentViewV6";
 import { SelectionOutlineOverlay } from "./SelectionOutlineOverlay";
 import { ENTER_TEXT_EDIT_MODE_EVENT } from "@/app/canvas-v1/hooks/useCanvasKeyboard";
-import { findDesignNodeById, type DesignNodeStyle } from "@/lib/canvas/design-node";
+import { findDesignNodeById, type DesignNodeStyle, type TextSpan } from "@/lib/canvas/design-node";
 import { resolveBreakpointTree } from "@/lib/canvas/responsive-tree";
 
 type CanvasTextProps = {
@@ -76,6 +76,25 @@ export const CanvasText = React.memo(function CanvasText({ item, zoom, isDraggin
         itemId: item.id,
         nodeId,
         changes: { content: { ...existingContent, [key]: value } },
+      });
+    },
+    [dispatch, item.id, tree]
+  );
+
+  const handleUpdateRichText = React.useCallback(
+    (nodeId: string, text: string, richText: TextSpan[] | undefined) => {
+      const existingContent = findDesignNodeById(tree, nodeId)?.content ?? {};
+      const nextContent = { ...existingContent, text };
+      if (richText && richText.length > 0) {
+        nextContent.richText = richText;
+      } else {
+        delete nextContent.richText;
+      }
+      dispatch({
+        type: "UPDATE_NODE",
+        itemId: item.id,
+        nodeId,
+        changes: { content: nextContent },
       });
     },
     [dispatch, item.id, tree]
@@ -173,6 +192,7 @@ export const CanvasText = React.memo(function CanvasText({ item, zoom, isDraggin
         onToggleNodeSelection={handleToggleNodeSelection}
         onSetSelectedNodes={handleSetSelectedNodes}
         onUpdateContent={handleUpdateContent}
+        onUpdateRichText={handleUpdateRichText}
         onUpdateNodeStyle={handleUpdateNodeStyle}
         onPushHistory={handlePushHistory}
         onDiscardTextEdit={handleDiscardTextEdit}

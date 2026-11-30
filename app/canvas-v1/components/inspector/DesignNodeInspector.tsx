@@ -128,7 +128,9 @@ function collectSelectionColors(
   for (const n of nodes) {
     const s = resolveEffectiveStyle(n, breakpoint);
     if (s.background && !s.gradient) pushHex(s.background, "fill");
-    if (s.foreground) pushHex(s.foreground, "text");
+    if (s.foreground && !(s.textGradient && s.textGradient.stops.length >= 2)) {
+      pushHex(s.foreground, "text");
+    }
     if (s.borderColor) pushHex(s.borderColor, "border");
   }
   return out;
@@ -716,7 +718,10 @@ export function DesignNodeInspector({
       letterSpacing: typographyComparisons.letterSpacing,
       fontStyle: typographyComparisons.fontStyle,
       textDecoration: typographyComparisons.textDecoration,
+      textTransform: typographyComparisons.textTransform,
+      fontVariantNumeric: typographyComparisons.fontVariantNumeric,
       textAlign: typographyComparisons.textAlign,
+      textGradient: typographyComparisons.textGradient,
       // Visual/Fill
       background: visualComparisons.background,
       foreground: visualComparisons.foreground,
@@ -1319,6 +1324,18 @@ export function DesignNodeInspector({
       ? undefined
       : effectiveStyle.gradient;
   const hasFill = fillPaint.present || anyGradient;
+  const supportsTextGradient = nodes.every((node) => node.type === "text");
+  const hasAnyStoredTextGradient = nodes.some(
+    (node) => (ownStyle(node).textGradient?.stops.length ?? 0) >= 2
+  );
+  const anyTextGradient = supportsTextGradient && hasAnyStoredTextGradient;
+  const mixedTextFillKind =
+    anyTextGradient && nodes.some((node) => (ownStyle(node).textGradient?.stops.length ?? 0) < 2);
+  const textFillGradient =
+    !supportsTextGradient || mixedTextFillKind || (effectiveStyle.textGradient?.stops.length ?? 0) < 2
+      ? undefined
+      : effectiveStyle.textGradient;
+  const hasTextFill = textPaint.present || anyTextGradient;
   const hasBorder = borderPaint.present;
   const fillRemoveBlocked = clearBlockedReason(FILL_CLEARS);
   const solidBlocked = anyGradient ? clearBlockedReason(GRADIENT_CLEARS) : undefined;
@@ -1340,6 +1357,32 @@ export function DesignNodeInspector({
         gradient: createDefaultGradientFromColor(own.background),
       }),
       "Switched to gradient fill"
+    );
+  }
+
+  function setTextFillKind(kind: string) {
+    if (kind === "solid") {
+      applyDerived(
+        (own) => {
+          if ((own.textGradient?.stops.length ?? 0) < 2) return {};
+          return isEmptyPaint(own.foreground)
+            ? { textGradient: undefined, foreground: inheritedForeground() }
+            : { textGradient: undefined };
+        },
+        "Switched to solid text fill"
+      );
+      return;
+    }
+    applyDerived(
+      (own) =>
+        (own.textGradient?.stops.length ?? 0) >= 2
+          ? {}
+          : {
+              textGradient: createDefaultGradientFromColor(
+                isEmptyPaint(own.foreground) ? "#4B57DB" : own.foreground
+              ),
+            },
+      "Switched to gradient text fill"
     );
   }
 
@@ -1745,19 +1788,19 @@ export function DesignNodeInspector({
   }
 
   const hideEmptyRootTextFill =
-    isCanvasRoot && primaryNode.type === "frame" && !textPaint.present;
+    isCanvasRoot && primaryNode.type === "frame" && !hasTextFill;
 
   const textFillSection = showStylesTextColorRow && !hideEmptyRootTextFill ? (
     <InspectorSectionCluster ariaLabel="Text fill">
       <InspectorDrawerSection
         title="Text fill"
-        empty={!textPaint.present}
+        empty={!hasTextFill}
         onEmptyClick={() => applyImmediate({ foreground: inheritedForeground() }, "Added text fill")}
         emptyDisabled={isForbiddenField("foreground")}
         actions={
-          !textPaint.present ? (
+          !hasTextFill ? (
             <>
-              {slotOverrideDot("Text fill", ["foreground"])}
+              {slotOverrideDot("Text fill", ["foreground", "textGradient"])}
               <InspectorIconButton
                 label="Add text fill"
                 disabled={isForbiddenField("foreground")}
@@ -1776,8 +1819,13 @@ export function DesignNodeInspector({
             color={textPaint.value}
             mixed={textPaint.mixed}
             documentColors={documentColors}
-            hasOverride={hasOverride("foreground")}
-            onResetOverride={() => resetOverride("foreground")}
+            hasOverride={hasOverride("foreground") || hasOverride("textGradient")}
+            onResetOverride={() => {
+              const keys = (["foreground", "textGradient"] as Array<keyof DesignNodeStyle>).filter((k) =>
+                hasOverride(k)
+              );
+              if (keys.length > 0) resetSlot(keys, "Text fill");
+            }}
             disabled={isForbiddenField("foreground")}
             onChange={(c) => updateStyle({ foreground: c })}
             onHexChange={(hex) => setPaintHex("foreground", hex, "text fill")}
@@ -1785,10 +1833,53 @@ export function DesignNodeInspector({
             onHexRevert={revertPaintHex}
             onOpacityChange={(a) => setPaintOpacity("foreground", a, "text fill")}
             onCommit={commitPaint}
-            onRemove={() => clearSlot(TEXT_FILL_CLEARS, "Removed text fill")}
+            onRemove={() =>
+              clearSlot(
+                hasAnyStoredTextGradient ? [...TEXT_FILL_CLEARS, { key: "textGradient" }] : TEXT_FILL_CLEARS,
+                "Removed text fill"
+              )
+            }
             taste={tasteOf("foreground")}
+            kindMenu={
+              supportsTextGradient
+                ? {
+                    value: mixedTextFillKind ? "mixed" : textFillGradient ? "gradient" : "solid",
+                    options: mixedTextFillKind
+                      ? [{ value: "mixed", label: "Mixed", disabled: true }, ...FILL_KINDS]
+                      : FILL_KINDS,
+                    onChange: setTextFillKind,
+                    ariaLabel: "Text fill type",
+                  }
+                : undefined
+            }
+            gradient={
+              textFillGradient
+                ? {
+                    css: gradientToCss(textFillGradient),
+                    text: formatGradientSummary(textFillGradient),
+                  }
+                : undefined
+            }
+            gradientSupport={
+              supportsTextGradient && !mixedTextFillKind
+                ? {
+                    mode: textFillGradient ? "gradient" : "solid",
+                    gradient: textFillGradient ?? null,
+                    onModeChange: setTextFillKind,
+                    onGradientChange: (textGradient) => updateStyle({ textGradient }),
+                  }
+                : undefined
+            }
           />
-          {tasteHint("foreground")}
+          {!textFillGradient && tasteHint("foreground")}
+          {textFillGradient && (
+            <GradientEditor
+              value={textFillGradient}
+              documentColors={documentColors}
+              onChange={(textGradient) => updateStyle({ textGradient })}
+              onCommit={commitPaint}
+            />
+          )}
         </div>
       </InspectorDrawerSection>
     </InspectorSectionCluster>
@@ -2244,10 +2335,14 @@ export function DesignNodeInspector({
           onChange={(v) => applyImmediate({ textAlign: v }, "Changed text align")}
         />
 
-        <div className="grid grid-cols-2 gap-1.5">
+        <div className="grid grid-cols-[1fr_1.45fr] gap-1.5">
           <InspectorIconSegmented
             ariaLabel="Font style"
-            value={effectiveStyle.fontStyle || "normal"}
+            value={
+              isMultiSelect && comparisons?.fontStyle?.status === "mixed"
+                ? undefined
+                : effectiveStyle.fontStyle || "normal"
+            }
             hasOverride={hasOverride("fontStyle")}
             onResetOverride={() => resetOverride("fontStyle")}
             options={[
@@ -2258,14 +2353,54 @@ export function DesignNodeInspector({
           />
           <InspectorIconSegmented
             ariaLabel="Text decoration"
-            value={effectiveStyle.textDecoration || "none"}
+            value={
+              isMultiSelect && comparisons?.textDecoration?.status === "mixed"
+                ? undefined
+                : effectiveStyle.textDecoration || "none"
+            }
             hasOverride={hasOverride("textDecoration")}
             onResetOverride={() => resetOverride("textDecoration")}
             options={[
               { value: "none", icon: <span className="text-[11px]">None</span>, label: "No decoration" },
               { value: "underline", icon: <span className="text-[11px] underline">Under</span>, label: "Underline" },
+              { value: "line-through", icon: <span className="text-[11px] line-through">Strike</span>, label: "Strikethrough" },
             ]}
             onChange={(v) => applyImmediate({ textDecoration: v }, "Changed decoration")}
+          />
+        </div>
+
+        <div className="grid grid-cols-[1.45fr_1fr] gap-1.5">
+          <InspectorIconSegmented
+            ariaLabel="Text transform"
+            value={
+              isMultiSelect && comparisons?.textTransform?.status === "mixed"
+                ? undefined
+                : effectiveStyle.textTransform || "none"
+            }
+            hasOverride={hasOverride("textTransform")}
+            onResetOverride={() => resetOverride("textTransform")}
+            options={[
+              { value: "none", icon: <span className="text-[10.5px]">Aa</span>, label: "Normal case" },
+              { value: "uppercase", icon: <span className="text-[10.5px] font-medium">AA</span>, label: "Uppercase" },
+              { value: "capitalize", icon: <span className="text-[10.5px]">Title</span>, label: "Capitalize" },
+              { value: "lowercase", icon: <span className="text-[10.5px]">aa</span>, label: "Lowercase" },
+            ]}
+            onChange={(v) => applyImmediate({ textTransform: v }, "Changed text transform")}
+          />
+          <InspectorIconSegmented
+            ariaLabel="Numeric figures"
+            value={
+              isMultiSelect && comparisons?.fontVariantNumeric?.status === "mixed"
+                ? undefined
+                : effectiveStyle.fontVariantNumeric || "normal"
+            }
+            hasOverride={hasOverride("fontVariantNumeric")}
+            onResetOverride={() => resetOverride("fontVariantNumeric")}
+            options={[
+              { value: "normal", icon: <span className="text-[10.5px]">Prop</span>, label: "Proportional figures" },
+              { value: "tabular-nums", icon: <span className="font-mono text-[10.5px] tabular-nums">01</span>, label: "Tabular figures" },
+            ]}
+            onChange={(v) => applyImmediate({ fontVariantNumeric: v }, "Changed numeric figures")}
           />
         </div>
       </div>

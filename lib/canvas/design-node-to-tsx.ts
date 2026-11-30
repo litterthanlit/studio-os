@@ -32,6 +32,13 @@ import {
   sanitizeSvgViewBox,
   svgElementsToJsxLines,
 } from "./safe-svg";
+import { gradientToCss } from "./gradient-utils";
+import {
+  hasRichFormatting,
+  isSafeSpanColor,
+  sanitizeSpanHref,
+  type TextSpan,
+} from "./rich-text";
 
 const MOBILE_MAX = MOBILE_MEDIA_MAX_WIDTH;
 
@@ -286,6 +293,16 @@ function cssToTailwindAndInline(
   if (inline.textAlign === "left") take("textAlign", "text-left");
   else if (inline.textAlign === "center") take("textAlign", "text-center");
   else if (inline.textAlign === "right") take("textAlign", "text-right");
+
+  if (inline.textTransform === "uppercase") take("textTransform", "uppercase");
+  else if (inline.textTransform === "lowercase") take("textTransform", "lowercase");
+  else if (inline.textTransform === "capitalize") take("textTransform", "capitalize");
+  else if (inline.textTransform === "none") take("textTransform", "normal-case");
+
+  if (inline.fontVariantNumeric === "tabular-nums") take("fontVariantNumeric", "tabular-nums");
+  else if (inline.fontVariantNumeric === "normal") take("fontVariantNumeric", "normal-nums");
+
+  if (inline.textDecoration === "line-through") take("textDecoration", "line-through");
 
   if (typeof inline.color === "string") {
     emit("color", colorClass("text", inline.color, responsivePrefix));
@@ -811,6 +828,121 @@ function escapeTemplateLiteral(value: string): string {
   return value.replace(/\\/g, "\\\\").replace(/`/g, "\\`").replace(/\$\{/g, "\\${");
 }
 
+function renderRichTextJsxParts(
+  spans: readonly TextSpan[],
+  disableLinks: boolean,
+): string[] {
+  const parts: string[] = [];
+  for (const span of spans) {
+    if (!span || typeof span.text !== "string" || span.text.length === 0) continue;
+    const textExpr = `{${escapeJsxString(span.text)}}`;
+    const safeHref = disableLinks ? undefined : sanitizeSpanHref(span.href);
+    const classes: string[] = [];
+    const inline: CSSProperties = {};
+
+    if (span.bold) classes.push("font-bold");
+    if (span.italic) classes.push("italic");
+    if (span.underline && span.strikethrough) {
+      inline.textDecoration = "underline line-through";
+    } else if (span.underline) {
+      classes.push("underline");
+    } else if (span.strikethrough) {
+      classes.push("line-through");
+    }
+    if (span.code) {
+      classes.push(
+        "font-mono",
+        "text-[0.9em]",
+        "bg-[rgba(128,128,128,0.14)]",
+        "px-[5px]",
+        "py-[1px]",
+        "rounded-[4px]",
+      );
+    }
+    if (typeof span.color === "string" && isSafeSpanColor(span.color)) {
+      const safeColor = span.color.trim();
+      inline.color = safeColor;
+      inline.WebkitTextFillColor = safeColor;
+    }
+
+    const attrStr = attrs(classes.join(" "), serializeJsxStyle(inline));
+    if (span.code) {
+      const codeEl = `<code${attrStr}>${textExpr}</code>`;
+      parts.push(
+        safeHref
+          ? `<a href=${jsxAttrValue(safeHref)} rel="noopener noreferrer">${codeEl}</a>`
+          : codeEl,
+      );
+    } else if (safeHref) {
+      parts.push(
+        `<a href=${jsxAttrValue(safeHref)} rel="noopener noreferrer"${attrStr}>${textExpr}</a>`,
+      );
+    } else if (attrStr) {
+      parts.push(`<span${attrStr}>${textExpr}</span>`);
+    } else {
+      parts.push(textExpr);
+    }
+  }
+  return parts;
+}
+
+function buildTextGradientSpanAttrs(desktopCss: string, mobileCss: string): string {
+  const mp = mobileResponsivePrefix();
+  if (desktopCss && desktopCss === mobileCss) {
+    return attrs(
+      "bg-clip-text text-transparent",
+      serializeJsxStyle({
+        backgroundImage: desktopCss,
+        WebkitBackgroundClip: "text",
+        WebkitTextFillColor: "transparent",
+      }),
+    );
+  }
+  if (desktopCss && !mobileCss) {
+    return attrs(
+      [
+        "bg-clip-text",
+        "text-transparent",
+        `${mp}![background-image:none]`,
+        `${mp}![background-clip:border-box]`,
+        `${mp}![-webkit-background-clip:border-box]`,
+        `${mp}![color:inherit]`,
+        `${mp}![-webkit-text-fill-color:inherit]`,
+      ].join(" "),
+      serializeJsxStyle({
+        backgroundImage: desktopCss,
+        WebkitBackgroundClip: "text",
+        WebkitTextFillColor: "transparent",
+      }),
+    );
+  }
+  if (!desktopCss && mobileCss) {
+    return attrs(
+      [
+        `${mp}bg-clip-text`,
+        `${mp}text-transparent`,
+        `${mp}[background-image:var(--text-grad-mobile)]`,
+        `${mp}[-webkit-background-clip:text]`,
+        `${mp}[-webkit-text-fill-color:transparent]`,
+      ].join(" "),
+      serializeJsxStyle({}, { "--text-grad-mobile": mobileCss }),
+    );
+  }
+  return attrs(
+    ["bg-clip-text", "text-transparent", `${mp}![background-image:var(--text-grad-mobile)]`].join(
+      " ",
+    ),
+    serializeJsxStyle(
+      {
+        backgroundImage: desktopCss,
+        WebkitBackgroundClip: "text",
+        WebkitTextFillColor: "transparent",
+      },
+      { "--text-grad-mobile": mobileCss },
+    ),
+  );
+}
+
 function renderNode(
   node: DesignNode,
   depth: number,
@@ -930,8 +1062,18 @@ function renderNode(
       const href = safeLinkHref(node.content?.href);
       const tag = href ? "a" : "p";
       const hrefAttr = href ? ` href=${jsxAttrValue(href)}` : "";
+      const richSpans = node.content?.richText;
+      const useRichText = hasRichFormatting(richSpans);
+      const hasMultiLineText =
+        (typeof node.content?.text === "string" && node.content.text.includes("\n")) ||
+        Boolean(richSpans?.some((s) => typeof s?.text === "string" && s.text.includes("\n")));
+      const textTokens =
+        hasMultiLineText && !mergedTokens.includes("whitespace-pre-wrap")
+          ? [...mergedTokens, "whitespace-pre-wrap"]
+          : mergedTokens;
+      const textClass = textTokens.join(" ");
       const lines: string[] = [];
-      lines.push(`${pad}<${tag}${idAttr}${hrefAttr}${attrs(mergedClass, styleAttr)}>`);
+      lines.push(`${pad}<${tag}${idAttr}${hrefAttr}${attrs(textClass, styleAttr)}>`);
 
       if (node.content?.kicker) {
         lines.push(
@@ -941,8 +1083,38 @@ function renderNode(
         lines.push(`${indent(depth + 1)}</span>`);
       }
 
-      if (node.content?.text) {
-        lines.push(`${indent(depth + 1)}{${escapeJsxString(node.content.text)}}`);
+      const desktopTextGradCss =
+        node.style.textGradient && node.style.textGradient.stops.length >= 2
+          ? gradientToCss(node.style.textGradient)
+          : "";
+      const mobileTextStyle = resolveEffectiveStyle(node, "mobile");
+      const mobileTextGradCss =
+        mobileTextStyle.textGradient && mobileTextStyle.textGradient.stops.length >= 2
+          ? gradientToCss(mobileTextStyle.textGradient)
+          : "";
+      const hasTextGradient = Boolean(desktopTextGradCss || mobileTextGradCss);
+
+      if (useRichText || node.content?.text) {
+        const innerParts = useRichText
+          ? renderRichTextJsxParts(richSpans!, Boolean(href))
+          : [`{${escapeJsxString(node.content!.text!)}}`];
+
+        if (hasTextGradient) {
+          const gradAttrs = buildTextGradientSpanAttrs(desktopTextGradCss, mobileTextGradCss);
+          if (innerParts.length === 1) {
+            lines.push(`${indent(depth + 1)}<span${gradAttrs}>${innerParts[0]}</span>`);
+          } else {
+            lines.push(`${indent(depth + 1)}<span${gradAttrs}>`);
+            for (const part of innerParts) {
+              lines.push(`${indent(depth + 2)}${part}`);
+            }
+            lines.push(`${indent(depth + 1)}</span>`);
+          }
+        } else {
+          for (const part of innerParts) {
+            lines.push(`${indent(depth + 1)}${part}`);
+          }
+        }
       }
 
       if (node.content?.subtext) {

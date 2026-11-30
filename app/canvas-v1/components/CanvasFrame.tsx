@@ -12,7 +12,7 @@ import {
   treeHasReplayableMotion,
 } from "./ComposeDocumentViewV6";
 import { SelectionOutlineOverlay } from "./SelectionOutlineOverlay";
-import { findDesignNodeById, type DesignNode, type DesignNodeStyle } from "@/lib/canvas/design-node";
+import { findDesignNodeById, type DesignNode, type DesignNodeStyle, type TextSpan } from "@/lib/canvas/design-node";
 import { splitCompositeId } from "@/lib/canvas/component-resolver";
 import { resolveBreakpointTree } from "@/lib/canvas/responsive-tree";
 import { isEditableVectorFrame } from "@/lib/canvas/pen-path";
@@ -103,6 +103,36 @@ export const CanvasFrame = React.memo(function CanvasFrame({
         itemId: item.id,
         nodeId,
         changes: { content: { ...existingContent, ...patch } },
+      });
+    },
+    [dispatch, item.id, rawTree]
+  );
+
+  const handleUpdateRichText = React.useCallback(
+    (nodeId: string, text: string, richText: TextSpan[] | undefined) => {
+      if (nodeId.includes("::")) {
+        const [instanceId, masterNodeId] = splitCompositeId(nodeId);
+        dispatch({
+          type: "UPDATE_INSTANCE_OVERRIDE",
+          itemId: item.id,
+          instanceId,
+          masterNodeId,
+          override: { content: { text, richText } },
+        });
+        return;
+      }
+      const existingContent = findDesignNodeById(rawTree, nodeId)?.content ?? {};
+      const nextContent = { ...existingContent, text };
+      if (richText && richText.length > 0) {
+        nextContent.richText = richText;
+      } else {
+        delete nextContent.richText;
+      }
+      dispatch({
+        type: "UPDATE_NODE",
+        itemId: item.id,
+        nodeId,
+        changes: { content: nextContent },
       });
     },
     [dispatch, item.id, rawTree]
@@ -395,6 +425,7 @@ export const CanvasFrame = React.memo(function CanvasFrame({
           onToggleNodeSelection={handleToggleNodeSelection}
           onSetSelectedNodes={handleSetSelectedNodes}
           onUpdateContent={handleUpdateContent}
+          onUpdateRichText={handleUpdateRichText}
           onUpdateNodeStyle={handleUpdateNodeStyle}
           onPushHistory={handlePushHistory}
           onDiscardTextEdit={handleDiscardTextEdit}

@@ -6,6 +6,8 @@ import type { DesignInputState, DesignInputType, DesignNode, DesignNodeStyle, Ef
 import { sanitizeMotionValue, sanitizeTransitionValue } from "./design-motion";
 import { normalizeIconName, resolveIconName } from "./icon-registry";
 import { sanitizeVectorDocumentData } from "./pen-path";
+import { isSafeGradientColor } from "./gradient-utils";
+import { hasRichFormatting, sanitizeTextSpans, spansToPlainText } from "./rich-text";
 import { parseSafeSvgMarkup, sanitizeSvgElements, sanitizeSvgViewBox } from "./safe-svg";
 
 const VALID_TYPES: Set<string> = new Set([
@@ -280,6 +282,72 @@ function sanitizeMotionFields(style: { motion?: unknown; transition?: unknown },
   }
 }
 
+function sanitizeGradientField(
+  raw: unknown,
+  isOverride = false,
+): Record<string, unknown> | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const src = raw as Record<string, unknown>;
+  if (src.type !== "linear" && src.type !== "radial" && src.type !== "conic") {
+    return undefined;
+  }
+  if (isOverride && Array.isArray(src.stops) && src.stops.length === 0) {
+    return { type: src.type, stops: [] };
+  }
+  if (!Array.isArray(src.stops) || src.stops.length < 2) {
+    return undefined;
+  }
+
+  const stops = (src.stops as Array<Record<string, unknown>>).map((stop) => ({
+    color:
+      typeof stop?.color === "string" && isSafeGradientColor(stop.color)
+        ? stop.color.trim()
+        : "#000000",
+    position: Math.max(
+      0,
+      Math.min(
+        100,
+        typeof stop?.position === "number" && Number.isFinite(stop.position)
+          ? stop.position
+          : 0,
+      ),
+    ),
+  }));
+
+  const g: Record<string, unknown> = {
+    type: src.type,
+    stops,
+  };
+
+  if (src.interpolation === "srgb" || src.interpolation === "oklch") {
+    g.interpolation = src.interpolation;
+  } else if (src.interpolation !== undefined) {
+    g.interpolation = "srgb";
+  }
+
+  if (typeof src.angle === "number" && Number.isFinite(src.angle)) {
+    g.angle =
+      src.type === "linear" || src.type === "conic"
+        ? ((src.angle % 360) + 360) % 360
+        : src.angle;
+  }
+
+  if (
+    (src.type === "radial" || src.type === "conic") &&
+    src.position &&
+    typeof src.position === "object" &&
+    !Array.isArray(src.position)
+  ) {
+    const pos = src.position as Record<string, unknown>;
+    g.position = {
+      x: Math.max(0, Math.min(100, typeof pos.x === "number" && Number.isFinite(pos.x) ? pos.x : 50)),
+      y: Math.max(0, Math.min(100, typeof pos.y === "number" && Number.isFinite(pos.y) ? pos.y : 50)),
+    };
+  }
+
+  return g;
+}
+
 /**
  * Validates and normalizes a single style object in-place (mutates the copy).
  * Used for both base styles and responsive override styles.
@@ -414,6 +482,27 @@ function normalizeStyle(
     delete style.display;
   }
 
+  if (style.textTransform !== undefined) {
+    const validTransforms = new Set(["none", "uppercase", "lowercase", "capitalize"]);
+    if (typeof style.textTransform !== "string" || !validTransforms.has(style.textTransform)) {
+      delete style.textTransform;
+    }
+  }
+
+  if (style.fontVariantNumeric !== undefined) {
+    const validNumeric = new Set(["normal", "tabular-nums"]);
+    if (typeof style.fontVariantNumeric !== "string" || !validNumeric.has(style.fontVariantNumeric)) {
+      delete style.fontVariantNumeric;
+    }
+  }
+
+  if (style.textDecoration !== undefined) {
+    const validDecorations = new Set(["none", "underline", "line-through"]);
+    if (typeof style.textDecoration !== "string" || !validDecorations.has(style.textDecoration)) {
+      delete style.textDecoration;
+    }
+  }
+
   const effects = sanitizeEffects(style.effects);
   if (effects) style.effects = effects;
   else if (options?.isOverride && Array.isArray(rawStyle.effects) && rawStyle.effects.length === 0) {
@@ -422,42 +511,16 @@ function normalizeStyle(
     delete style.effects;
   }
 
-  if (style.gradient) {
-    const g = style.gradient as Record<string, unknown>;
-    if (g.type !== "linear" && g.type !== "radial" && g.type !== "conic") {
-      delete style.gradient;
-    } else if (options?.isOverride && Array.isArray(g.stops) && g.stops.length === 0) {
-      style.gradient = { type: g.type, stops: [] };
-    } else if (!Array.isArray(g.stops) || (g.stops as unknown[]).length < 2) {
-      delete style.gradient;
-    } else {
-      g.stops = (g.stops as Array<Record<string, unknown>>).map((stop) => ({
-        color: typeof stop.color === "string" ? stop.color : "#000000",
-        position: Math.max(
-          0,
-          Math.min(100, typeof stop.position === "number" && Number.isFinite(stop.position) ? stop.position : 0)
-        ),
-      }));
-      if (g.interpolation && g.interpolation !== "srgb" && g.interpolation !== "oklch") {
-        g.interpolation = "srgb";
-      }
-      if ((g.type === "linear" || g.type === "conic") && typeof g.angle === "number") {
-        if (Number.isFinite(g.angle)) {
-          g.angle = ((g.angle % 360) + 360) % 360;
-        } else {
-          delete g.angle;
-        }
-      } else if (g.angle !== undefined && (typeof g.angle !== "number" || !Number.isFinite(g.angle))) {
-        delete g.angle;
-      }
-      if ((g.type === "radial" || g.type === "conic") && g.position && typeof g.position === "object") {
-        const pos = g.position as Record<string, unknown>;
-        pos.x = Math.max(0, Math.min(100, typeof pos.x === "number" && Number.isFinite(pos.x) ? pos.x : 50));
-        pos.y = Math.max(0, Math.min(100, typeof pos.y === "number" && Number.isFinite(pos.y) ? pos.y : 50));
-      } else if (g.position !== undefined && (typeof g.position !== "object" || g.position === null)) {
-        delete g.position;
-      }
-    }
+  if ("gradient" in style && style.gradient !== undefined) {
+    const cleanGradient = sanitizeGradientField(style.gradient, options?.isOverride);
+    if (cleanGradient) style.gradient = cleanGradient;
+    else delete style.gradient;
+  }
+
+  if ("textGradient" in style && style.textGradient !== undefined) {
+    const cleanTextGradient = sanitizeGradientField(style.textGradient, options?.isOverride);
+    if (cleanTextGradient) style.textGradient = cleanTextGradient;
+    else delete style.textGradient;
   }
 
   if (style.transform && typeof style.transform === "object" && !Array.isArray(style.transform)) {
@@ -715,8 +778,37 @@ export function validateAndNormalizeDesignTree(
       }
     }
 
-    // Normalize primitive-specific content (IR v7: icon, input, svg)
-    if (n.type === "icon") {
+    // Normalize primitive-specific content (text richText; IR v7: icon, input, svg)
+    if (n.type === "text") {
+      if (n.content && typeof n.content === "object" && "richText" in (n.content as Record<string, unknown>)) {
+        const rawContent = { ...(n.content as Record<string, unknown>) };
+        const sanitizedSpans = sanitizeTextSpans(rawContent.richText);
+        if (sanitizedSpans && hasRichFormatting(sanitizedSpans)) {
+          rawContent.richText = sanitizedSpans;
+          if (typeof rawContent.text !== "string" || rawContent.text.length === 0) {
+            rawContent.text = spansToPlainText(sanitizedSpans);
+          }
+        } else {
+          if (
+            (typeof rawContent.text !== "string" || rawContent.text.length === 0) &&
+            Array.isArray(rawContent.richText)
+          ) {
+            const plainSpans = (rawContent.richText as unknown[]).filter(
+              (item): item is { text: string } =>
+                Boolean(item) &&
+                typeof item === "object" &&
+                typeof (item as Record<string, unknown>).text === "string",
+            );
+            const plainFallback = spansToPlainText(plainSpans);
+            if (plainFallback.length > 0) {
+              rawContent.text = plainFallback.slice(0, 16_000);
+            }
+          }
+          delete rawContent.richText;
+        }
+        n.content = rawContent;
+      }
+    } else if (n.type === "icon") {
       const rawContent = n.content && typeof n.content === "object" ? { ...(n.content as Record<string, unknown>) } : {};
       const rawName = typeof rawContent.iconName === "string" ? rawContent.iconName : typeof rawContent.icon === "string" ? rawContent.icon : undefined;
       const trimmedName = rawName?.trim();
@@ -847,7 +939,7 @@ export function sanitizeUserStyle(
 ): Partial<DesignNodeStyle> {
   const sanitized = { ...style };
   for (const [key, value] of Object.entries(sanitized)) {
-    if (key === "padding" || key === "motion" || key === "transition") continue;
+    if (key === "padding" || key === "motion" || key === "transition" || key === "gradient" || key === "textGradient") continue;
     if (typeof value === "string" && /(?:url\(|expression\(|javascript:)/i.test(value)) {
       console.warn(`[VALIDATOR] Sanitized XSS attempt in ${key}`);
       delete (sanitized as Record<string, unknown>)[key];
@@ -861,11 +953,27 @@ export function sanitizeUserStyle(
       delete sanitized.padding;
     }
   }
+  if ("gradient" in sanitized && sanitized.gradient !== undefined) {
+    const cleanGradient = sanitizeGradientField(sanitized.gradient, options?.isOverride);
+    if (cleanGradient) {
+      (sanitized as Record<string, unknown>).gradient = cleanGradient;
+    } else {
+      delete sanitized.gradient;
+    }
+  }
+  if ("textGradient" in sanitized && sanitized.textGradient !== undefined) {
+    const cleanTextGradient = sanitizeGradientField(sanitized.textGradient, options?.isOverride);
+    if (cleanTextGradient) {
+      (sanitized as Record<string, unknown>).textGradient = cleanTextGradient;
+    } else {
+      delete sanitized.textGradient;
+    }
+  }
   sanitizeMotionFields(sanitized, options?.isOverride);
   return sanitized;
 }
 
-/** `sanitizeUserStyle` applied to every node's style and mobile overrides, plus safe SVG sanitization. Returns a new tree. */
+/** `sanitizeUserStyle` applied to every node's style and mobile overrides, plus safe SVG/richText sanitization. Returns a new tree. */
 export function sanitizeTreeStyles<T extends { type?: unknown; content?: unknown; style?: unknown; responsiveOverrides?: { mobile?: unknown }; children?: T[] }>(node: T): T {
   const next: T = { ...node };
   if (next.style && typeof next.style === "object") {
@@ -876,6 +984,21 @@ export function sanitizeTreeStyles<T extends { type?: unknown; content?: unknown
       ...next.responsiveOverrides,
       mobile: sanitizeUserStyle(next.responsiveOverrides.mobile as Partial<DesignNodeStyle>, { isOverride: true }),
     };
+  }
+  if (
+    next.type === "text" &&
+    next.content &&
+    typeof next.content === "object" &&
+    "richText" in (next.content as Record<string, unknown>)
+  ) {
+    const rawContent = { ...(next.content as Record<string, unknown>) };
+    const sanitizedSpans = sanitizeTextSpans(rawContent.richText);
+    if (sanitizedSpans && hasRichFormatting(sanitizedSpans)) {
+      rawContent.richText = sanitizedSpans;
+    } else {
+      delete rawContent.richText;
+    }
+    next.content = rawContent;
   }
   if (next.type === "svg" && next.content && typeof next.content === "object") {
     const rawContent = { ...(next.content as Record<string, unknown>) };

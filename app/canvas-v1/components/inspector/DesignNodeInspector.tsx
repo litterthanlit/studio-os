@@ -72,11 +72,12 @@ import {
 import type { TasteProfile } from "@/types/taste-profile";
 import { InspectorDrawerSection } from "./InspectorDrawerSection";
 import { GradientEditor } from "./GradientEditor";
+import { createDefaultGradientFromColor, formatGradientSummary, gradientToCss } from "@/lib/canvas/gradient-utils";
 import { MotionSection } from "./MotionSection";
 import { InspectorSegmented } from "./InspectorSegmented";
 import { getFontsByCategory } from "@/lib/canvas/font-library";
 import type { ArtboardItem, FrameItem } from "@/lib/canvas/unified-canvas-state";
-import type { DesignNode, DesignNodeContent, DesignNodeStyle, Breakpoint, EffectEntry, EffectType, ShadowEffect, GradientValue, TransformValue, ClipPathValue } from "@/lib/canvas/design-node";
+import type { DesignNode, DesignNodeContent, DesignNodeStyle, Breakpoint, EffectEntry, EffectType, ShadowEffect, TransformValue, ClipPathValue } from "@/lib/canvas/design-node";
 import { findDesignNodeParent, findDesignNodeById, ALLOWED_STYLE_FIELDS } from "@/lib/canvas/design-node";
 import type { NodeOverride } from "@/lib/canvas/design-node";
 import { findMaster, getInstanceBaseTree, splitCompositeId, filterAllowedOverrides } from "@/lib/canvas/component-resolver";
@@ -377,11 +378,6 @@ const CLIP_CLEARS: SlotClear[] = [{ key: "clipPath", blockable: true }];
 
 function isShadowEffect(effect: EffectEntry): effect is ShadowEffect {
   return effect.type === "dropShadow" || effect.type === "innerShadow";
-}
-
-function gradientPreviewCss(g: GradientValue): string {
-  const stops = g.stops.map((stop) => `${stop.color} ${stop.position}%`).join(", ");
-  return g.type === "radial" ? `radial-gradient(circle, ${stops})` : `linear-gradient(${g.angle ?? 180}deg, ${stops})`;
 }
 
 const SIZING_OPTIONS: Array<InspectorUnitOption<SizingMode>> = [
@@ -1341,14 +1337,7 @@ export function DesignNodeInspector({
     }
     applyDerived(
       (own) => own.gradient ? {} : ({
-        gradient: {
-          type: "linear" as const,
-          angle: 180,
-          stops: [
-            { color: own.background || "#000000", position: 0 },
-            { color: "#ffffff", position: 100 },
-          ],
-        },
+        gradient: createDefaultGradientFromColor(own.background),
       }),
       "Switched to gradient fill"
     );
@@ -3320,16 +3309,32 @@ export function DesignNodeInspector({
                   gradient={
                     fillGradient
                       ? {
-                          css: gradientPreviewCss(fillGradient),
-                          text: fillGradient.type === "radial" ? "Radial gradient" : `Linear ${fillGradient.angle ?? 180}°`,
+                          css: gradientToCss(fillGradient),
+                          text: formatGradientSummary(fillGradient),
                         }
                       : undefined
+                  }
+                  gradientSupport={
+                    mixedFillKind
+                      ? undefined
+                      : {
+                          mode: fillGradient ? "gradient" : "solid",
+                          gradient: fillGradient ?? null,
+                          onModeChange: setFillKind,
+                          onGradientChange: (gradient) => updateStyle({ gradient }),
+                          solidDisabledReason: fillGradient ? solidBlocked : undefined,
+                        }
                   }
                 />
               )}
               {hasFill && !fillGradient && tasteHint("background")}
               {fillGradient && (
-                <GradientEditor value={fillGradient} onChange={(gradient) => updateStyle({ gradient })} />
+                <GradientEditor
+                  value={fillGradient}
+                  documentColors={documentColors}
+                  onChange={(gradient) => updateStyle({ gradient })}
+                  onCommit={() => history.flush()}
+                />
               )}
 
               {/* Image fill (frame only): coverImage keeps its editor, reached from the Fill section */}

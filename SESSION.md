@@ -10,6 +10,12 @@ This repo has no external project-memory service. Continuity for the next coding
 - **Unified Frame-Language Dock Glyphs (`app/canvas-v1/components/EditorIcons.tsx`, `CLAUDE.md`):** Standardized `createSvgProps` on `butt` caps and `round` joins around `IconArtboardFrame` (`0.8` corners, `2–12` live area), restoring `IconHandPalm` as the single pinned round-cap exception, lengthening ~25 editor icons to preserve optical ink at 13px, and aligning `IconPrompt` to an open `>` caret with a baseline-aligned typed slat over the full-width Studio OS base slat.
 - **Calm `44px` Floating Dock (`app/canvas-v1/components/EditorTransportBar.tsx`, `UnifiedCanvasView.tsx`):** Rendered all dock glyphs via `DockIcon` (`18px`, `1.15` stroke) inside `36px` cells grouped `Navigate | Create | Annotate | Direction`, switched active state to `--accent-light` tint (`BOTTOM_CHROME_INSET = 56`), dropped the `K` cap badge inside the Direction button, and updated `proof:editor-icons` (`INK_FLOOR` + Frame/Hand pins) and `proof:canvas-tools`.
 
+2026-11-29 — PR #110 review fixes. Merged latest `main` into `feat/color-picker-gradients`. ColorPickerPopover resyncs its controls on external Undo/Redo updates while open, targets and selects the focused gradient stop on arrow keys, caps height to the viewport with internal scrolling on short viewports, and inserts gradient stops using CSS-matching premultiplied sRGB and OKLCh shorter-hue interpolation.
+
+2026-11-29 — Unified Solid | Gradient Color Picker & Conic Gradients (`feat/color-picker-gradients`):
+- **Gradient Utilities, Conic Support & Export Parity (`lib/canvas/gradient-utils.ts`, `lib/canvas/design-node.ts`, `lib/canvas/design-style-to-css.ts`, `lib/canvas/design-tree-validator.ts`):** Widened `GradientValue.type` to `"linear" | "radial" | "conic"`, unified canvas/HTML/TSX CSS serialization through `gradientToCss` (including `in oklch shorter hue`, wrapped `angle`, and clamped `position` X/Y `%`), and added `gradientRampCss`, `interpolateStopColorAt`, `flipGradientStops`, `rotateGradientAngle`, `formatGradientSummary`, `createDefaultGradientFromColor`, and 6 `GRADIENT_PRESETS`.
+- **Unified Paint Picker & Inspector Wiring (`app/canvas-v1/components/ColorPickerPopover.tsx`, `InspectorLayerRow.tsx`, `GradientEditor.tsx`, `DesignNodeInspector.tsx`, `scripts/color-picker-gradients-proof.ts`):** Added `Solid | Gradient` mode tabs directly inside `ColorPickerPopover` with `Linear | Radial | Conic`, `sRGB | OKLCh`, Flip & `+90°` actions, interactive click-to-add and draggable stop ramp, Angle & X/Y geometry controls, unified HSV/Hue/Opacity/Hex/Swatches driving the selected stop (zero nested popovers), and 1-click gradient presets; made gradient swatches and labels in `InspectorLayerRow` clickable to open the unified picker on the Gradient tab with burst undo coalescing; added `npm run proof:color-picker-gradients` (6/6).
+
 2026-11-29 — PR #109 review fixes. Vector editing preserves imported artwork when it cannot round-trip through the Pen. Resized strokes retain their appearance, Pen and Arc keep separate drafts, and Shape Builder limits expensive calculations.
 
 2026-11-29 — Geometric Vector Pen, Construction Guides, Shape Builder & Round-Trip Vector Editing (`feat/geometric-vector-pen`):
@@ -154,7 +160,9 @@ This repo has no external project-memory service. Continuity for the next coding
 
 ## Resume point
 
-PR #109 includes the latest `main` with native motion and adds geometric construction vector drawing, Shape Builder, round-trip vector editing, and direct Vector Inspector styling. `npm run proof:vector-pen` covers geometry, SVG export, and the review regressions.
+Branch `feat/color-picker-gradients` (PR #110) adds unified Solid | Gradient editing (Linear, Radial, Conic, sRGB/OKLCh, interactive draggable stop ramp, presets) directly inside `ColorPickerPopover` (`npm run proof:color-picker-gradients`, `npm run verify`).
+
+PR #109 merged geometric construction vector drawing, Shape Builder, round-trip vector editing, and direct Vector Inspector styling into `main`. `npm run proof:vector-pen` covers geometry, SVG export, and the review regressions.
 
 PR #108 merged native DesignNode motion and its review fixes into `main`. `npm run proof:native-motion` covers animation and transition styles, mobile clear and reset, and HTML and TSX export.
 

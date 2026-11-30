@@ -9,6 +9,7 @@
 import type { UnifiedCanvasState } from "./unified-canvas-state";
 import { createEmptyCanvas } from "./unified-canvas-state";
 import { sanitizeAgentDirections } from "./agent-direction";
+import { sanitizeDesignVariableStore } from "./design-variables";
 import { enforceCanvasSketchByteBudget } from "./sketch-path";
 import type { CanvasSyncMetadata } from "./canvas-persistence";
 import { isConvexConfigured } from "@/lib/convex/is-configured";
@@ -58,8 +59,13 @@ export function normalizeRemoteCanvasState(value: unknown): UnifiedCanvasState {
   loadedState.components ??= [];
   const empty = createEmptyCanvas();
   const normalizedDirections = sanitizeAgentDirections(loadedState.agentDirections);
+  const normalizedVariables = sanitizeDesignVariableStore(loadedState.variables);
   const normalizedItems = enforceCanvasSketchByteBudget(loadedState.items);
-  const { agentDirections: _rawDirections, ...loadedWithoutDirections } = loadedState;
+  const {
+    agentDirections: _rawDirections,
+    variables: _rawVariables,
+    ...loadedWithoutDirections
+  } = loadedState;
 
   return {
     ...empty,
@@ -68,6 +74,7 @@ export function normalizeRemoteCanvasState(value: unknown): UnifiedCanvasState {
     schemaVersion: 4,
     activeBreakpoint: loadedState.activeBreakpoint ?? "desktop",
     ...(normalizedDirections ? { agentDirections: normalizedDirections } : {}),
+    ...(normalizedVariables ? { variables: normalizedVariables } : {}),
     selection: {
       ...empty.selection,
       ...loadedState.selection,

@@ -43,6 +43,10 @@ import {
 } from "./canvas-persistence";
 import { sanitizeAgentDirections } from "./agent-direction";
 import {
+  sanitizeDesignVariableStore,
+  type DesignVariableStore,
+} from "./design-variables";
+import {
   enforceCanvasSketchByteBudget,
   type SketchStroke,
 } from "./sketch-path";
@@ -165,6 +169,8 @@ export type UnifiedCanvasState = {
   };
   /** Queued designer instructions for connected MCP agents (synced via Convex). */
   agentDirections?: AgentDirection[];
+  /** Project-scoped live design variables and theme modes (synced via Convex). */
+  variables?: DesignVariableStore;
   aiPreview: AIPreviewSession | null;
   masterEditSession: MasterEditSession | null;  // Track 3 — isolated master editing
   exportArtifact: ExportArtifact | null;
@@ -918,7 +924,13 @@ export function migrateToV3(projectId: string): UnifiedCanvasState {
       if (parsed && (parsed.schemaVersion === 3 || parsed.schemaVersion === 4) && Array.isArray(parsed.items)) {
         const migrated = parsed as UnifiedCanvasState;
         migrated.activeBreakpoint ??= "desktop";
-        return { ...migrated, schemaVersion: 4 };
+        const { variables, ...migratedWithoutVariables } = migrated;
+        const normalizedVariables = sanitizeDesignVariableStore(variables);
+        return {
+          ...migratedWithoutVariables,
+          ...(normalizedVariables ? { variables: normalizedVariables } : {}),
+          schemaVersion: 4,
+        };
       }
     }
   } catch {
@@ -1138,8 +1150,9 @@ export function loadSavedUnifiedCanvas(projectId: string): UnifiedCanvasState | 
       if (parsed && (parsed.schemaVersion === 3 || parsed.schemaVersion === 4) && Array.isArray(parsed.items)) {
         const loadedState = parsed as UnifiedCanvasState;
         loadedState.components ??= [];
-        const { agentDirections, ...loadedWithoutDirections } = loadedState;
+        const { agentDirections, variables, ...loadedWithoutDirections } = loadedState;
         const normalizedDirections = sanitizeAgentDirections(agentDirections);
+        const normalizedVariables = sanitizeDesignVariableStore(variables);
         const normalizedItems = enforceCanvasSketchByteBudget(loadedState.items);
         return {
           ...loadedWithoutDirections,
@@ -1147,6 +1160,7 @@ export function loadSavedUnifiedCanvas(projectId: string): UnifiedCanvasState | 
           schemaVersion: 4,
           activeBreakpoint: loadedState.activeBreakpoint ?? "desktop",
           ...(normalizedDirections ? { agentDirections: normalizedDirections } : {}),
+          ...(normalizedVariables ? { variables: normalizedVariables } : {}),
           selection: {
             ...loadedState.selection,
             selectedNodeIds: loadedState.selection.selectedNodeIds ?? [],

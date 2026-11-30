@@ -3,6 +3,9 @@
 // Replaces the 16-type PageNode system for richer editorial and app-UI composition.
 
 import type { VectorDocumentData } from "./vector-types";
+import type { BindableStyleKey, TokenBindings } from "./design-variables";
+
+export type { BindableStyleKey, TokenBindings };
 
 export type DesignNodeType =
   | "frame"
@@ -169,6 +172,7 @@ export type AllowedStyleOverride = Pick<DesignNodeStyle,
   | "blendMode"
   | "clipPath"
   | "motion" | "transition"
+  | "tokenBindings"
 >;
 
 export const ALLOWED_STYLE_FIELDS = new Set<string>([
@@ -183,6 +187,7 @@ export const ALLOWED_STYLE_FIELDS = new Set<string>([
   "blendMode",
   "clipPath",
   "motion", "transition",
+  "tokenBindings",
 ]);
 
 export type NodeOverride = {
@@ -329,6 +334,9 @@ export type DesignNodeStyle = {
   motion?: MotionValue | null;
   /** A null override disables the inherited transition. */
   transition?: TransitionValue | null;
+
+  // ── Live Design Variable Bindings ──
+  tokenBindings?: TokenBindings;
 };
 
 // ── Helpers ──
@@ -401,6 +409,7 @@ export function cloneDesignNodeWithIdMap(
         padding: n.style.padding ? { ...n.style.padding } : undefined,
         ...(n.style.motion ? { motion: { ...n.style.motion } } : {}),
         ...(n.style.transition ? { transition: { ...n.style.transition } } : {}),
+        ...(n.style.tokenBindings ? { tokenBindings: { ...n.style.tokenBindings } } : {}),
       },
       content: n.content ? { ...n.content } : undefined,
       children: n.children?.map(cloneNode),
@@ -413,6 +422,7 @@ export function cloneDesignNodeWithIdMap(
                     ...style,
                     ...(style.motion ? { motion: { ...style.motion } } : {}),
                     ...(style.transition ? { transition: { ...style.transition } } : {}),
+                    ...(style.tokenBindings ? { tokenBindings: { ...style.tokenBindings } } : {}),
                   }
                 : style,
             ])

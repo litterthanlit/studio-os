@@ -10,6 +10,11 @@ import {
   withoutMotionStyleProperties,
 } from "./design-motion";
 import { designStyleToCSS } from "./design-style-to-css";
+import {
+  buildVariableCssBlocks,
+  treeUsesTokenBindings,
+  type DesignVariableStore,
+} from "./design-variables";
 import { MOBILE_MEDIA_MAX_WIDTH } from "./compose";
 import { resolveBreakpointTree } from "./responsive-tree";
 import {
@@ -239,6 +244,7 @@ type RenderContext = {
   responsive: ResponsiveRules;
   nodeIdAttributes: boolean;
   motionScope?: string;
+  variableStore?: DesignVariableStore | null;
 };
 
 const SYMBOL_FALLBACK_STACK = SYMBOL_FALLBACK_FAMILIES.map((f) => `"${f}"`).join(", ");
@@ -274,14 +280,15 @@ function renderNode(
   ctx: RenderContext,
 ): string {
   const pad = indent(depth);
+  const styleOpts = ctx.variableStore ? { variableStore: ctx.variableStore } : undefined;
   // Same box model as the canvas: padding and borders sit inside the designed width.
   const css: CSSProperties = withSymbolFontFallback(
-    { ...designStyleToCSS(node.style), boxSizing: "border-box" },
+    { ...designStyleToCSS(node.style, styleOpts), boxSizing: "border-box" },
     node,
   );
   const attrs = ctx.responsive.attrs;
   const mobileCss: CSSProperties = withSymbolFontFallback(
-    { ...designStyleToCSS(mobile.style), boxSizing: "border-box" },
+    { ...designStyleToCSS(mobile.style, styleOpts), boxSizing: "border-box" },
     mobile,
   );
   const idAttrs = ctx.nodeIdAttributes
@@ -478,7 +485,15 @@ function renderNode(
     }
 
     case "divider": {
-      return `${pad}<div${own(withoutBorder(css), withoutBorder(mobileCss))}><hr${plain(dividerRuleStyle(node), dividerRuleStyle(mobile))} /></div>`;
+      const desktopRule = dividerRuleStyle(
+        node,
+        typeof css.borderColor === "string" ? css.borderColor : undefined,
+      );
+      const mobileRule = dividerRuleStyle(
+        mobile,
+        typeof mobileCss.borderColor === "string" ? mobileCss.borderColor : undefined,
+      );
+      return `${pad}<div${own(withoutBorder(css), withoutBorder(mobileCss))}><hr${plain(desktopRule, mobileRule)} /></div>`;
     }
 
     case "icon": {
@@ -590,6 +605,8 @@ export type DesignNodeToHTMLOptions = {
   outputMode?: "fragment" | "document";
   /** Emit `data-node-id` on every node element so a renderer can measure per-node boxes. */
   nodeIdAttributes?: boolean;
+  /** Live design variable store for resolving tokenBindings and emitting CSS mode blocks. */
+  variableStore?: DesignVariableStore | null;
 };
 
 /** @deprecated Use DesignNodeToHTMLOptions */
@@ -633,12 +650,14 @@ export function designNodeToHTML(
   // The passed node is always the export root
   const motionScope = exportMotionScope(node);
   const mobileTree = resolveBreakpointTree(node, "mobile");
+  const variableStore = options?.variableStore;
   const renderWith = (token: string) => {
     const responsive = createResponsiveRules(token);
     const body = renderNode(node, mobileTree, 0, true, {
       responsive,
       nodeIdAttributes: options?.nodeIdAttributes ?? false,
       motionScope,
+      variableStore,
     });
     return { responsive, body };
   };
@@ -657,8 +676,21 @@ export function designNodeToHTML(
       }).css
     : "";
 
-  // Prepend mobile responsive rules and/or native motion CSS inside a single <style> block
+  const variableCss =
+    variableStore && treeUsesTokenBindings(node)
+      ? buildVariableCssBlocks(variableStore).trim()
+      : "";
+
+  // Prepend variable CSS blocks, mobile responsive rules, and/or native motion CSS inside a single <style> block
   const styleParts: string[] = [];
+  if (variableCss) {
+    styleParts.push(
+      variableCss
+        .split("\n")
+        .map((line) => (line ? `  ${line}` : ""))
+        .join("\n"),
+    );
+  }
   if (responsive.rules.length > 0) {
     styleParts.push(
       [

@@ -735,6 +735,8 @@ export function CanvasProvider({
             remoteItems: remoteState.items,
             baseComponents: base.components,
             remoteComponents: remoteState.components,
+            baseVariables: base.variables,
+            remoteVariables: remoteState.variables,
           }
         : undefined,
     });

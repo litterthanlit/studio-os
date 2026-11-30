@@ -254,6 +254,13 @@ function drawOpacityStrip(
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
+export type ColorPickerTokenOption = {
+  id: string;
+  name: string;
+  cssVar: string;
+  resolvedValue: string;
+};
+
 export type ColorPickerGradientSupport = {
   mode: "solid" | "gradient";
   gradient: GradientValue | null;
@@ -268,6 +275,9 @@ export type ColorPickerPopoverProps = {
   anchorEl: HTMLElement | null;
   documentColors?: string[];
   gradientSupport?: ColorPickerGradientSupport;
+  colorTokens?: ColorPickerTokenOption[];
+  boundTokenId?: string | null;
+  onBindToken?: (tokenId: string | null) => void;
   onSelect: (color: string) => void;
   onClose: () => void;
 };
@@ -280,6 +290,9 @@ export function ColorPickerPopover({
   anchorEl,
   documentColors = [],
   gradientSupport,
+  colorTokens,
+  boundTokenId = null,
+  onBindToken,
   onSelect,
   onClose,
 }: ColorPickerPopoverProps) {
@@ -326,6 +339,8 @@ export function ColorPickerPopover({
   const activeGradientRef = React.useRef(activeGradient);
   const isGradientModeRef = React.useRef(isGradientMode);
   const clampedStopIndexRef = React.useRef(clampedStopIndex);
+  const boundTokenIdRef = React.useRef(boundTokenId);
+  const onBindTokenRef = React.useRef(onBindToken);
 
   React.useLayoutEffect(() => {
     onSelectRef.current = onSelect;
@@ -333,6 +348,8 @@ export function ColorPickerPopover({
     activeGradientRef.current = activeGradient;
     isGradientModeRef.current = isGradientMode;
     clampedStopIndexRef.current = clampedStopIndex;
+    boundTokenIdRef.current = boundTokenId;
+    onBindTokenRef.current = onBindToken;
   });
 
   const updateColor = React.useCallback((next: PickerColor) => {
@@ -371,6 +388,15 @@ export function ColorPickerPopover({
         hsvToHex(next.h, next.s, next.v),
         next.opacity / 100
       );
+      if (
+        !isGradientModeRef.current &&
+        boundTokenIdRef.current &&
+        onBindTokenRef.current &&
+        (explicit || before !== after)
+      ) {
+        boundTokenIdRef.current = null;
+        onBindTokenRef.current(null);
+      }
       if (after !== lastOutputRef.current && (explicit || before !== after)) {
         lastOutputRef.current = after;
         if (
@@ -490,10 +516,20 @@ export function ColorPickerPopover({
     setPosition({ top, left });
   }, [anchorEl, isGradientMode, open]);
 
+  const colorTokenCount = colorTokens?.length ?? 0;
+
   React.useLayoutEffect(() => {
     if (!open) return;
     updatePosition();
-  }, [open, updatePosition, documentSwatches.length, isGradientMode, activeGradient?.type, activeStops.length]);
+  }, [
+    open,
+    updatePosition,
+    documentSwatches.length,
+    colorTokenCount,
+    isGradientMode,
+    activeGradient?.type,
+    activeStops.length,
+  ]);
 
   React.useEffect(() => {
     if (!open) return;
@@ -1310,6 +1346,63 @@ export function ColorPickerPopover({
                       aria-label={`Select ${swatchColor}`}
                     />
                   ))}
+                </div>
+              </div>
+            </>
+          )}
+
+          {/* ── 5c. Design Tokens (Solid Mode only) ─────────────────── */}
+          {!isGradientMode && colorTokens && colorTokens.length > 0 && onBindToken && (
+            <>
+              <div className="my-2 h-px bg-[var(--inspector-border,var(--border-subtle))]" />
+              <div data-color-picker-tokens>
+                <div className="mb-1.5 flex items-center justify-between gap-2">
+                  <span className="font-mono text-[9px] uppercase tracking-[0.18em] text-[var(--text-muted)]">
+                    Tokens
+                  </span>
+                  {boundTokenId && (
+                    <button
+                      type="button"
+                      onClick={() => onBindToken(null)}
+                      className="cursor-pointer font-mono text-[9px] uppercase tracking-[0.12em] text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)] outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-light)]"
+                    >
+                      Detach
+                    </button>
+                  )}
+                </div>
+                <div className="flex flex-wrap gap-1">
+                  {colorTokens.map((token) => {
+                    const isActive = token.id === boundTokenId;
+                    return (
+                      <button
+                        key={token.id}
+                        type="button"
+                        data-color-token={token.id}
+                        aria-pressed={isActive}
+                        title={`${token.name} (${token.cssVar}: ${token.resolvedValue})`}
+                        onClick={() => {
+                          if (isActive) {
+                            onBindToken(null);
+                          } else {
+                            onBindToken(token.id);
+                            syncControlsToValue(token.resolvedValue);
+                          }
+                        }}
+                        className={`flex h-6 max-w-full cursor-pointer items-center gap-1.5 rounded-[4px] border px-1.5 text-[11px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-light)] ${
+                          isActive
+                            ? "border-[var(--accent)] bg-[var(--accent-subtle)] text-[var(--accent-text)]"
+                            : "border-[var(--inspector-control-border,var(--border))] bg-[var(--inspector-control-bg,var(--bg-input))] text-[var(--inspector-control-text,var(--text-primary))] hover:border-[var(--accent)]/60"
+                        }`}
+                      >
+                        <span
+                          aria-hidden
+                          className="h-[10px] w-[10px] shrink-0 rounded-[2px] border border-[var(--inspector-control-border,var(--border))]"
+                          style={{ backgroundColor: token.resolvedValue }}
+                        />
+                        <span className="truncate">{token.name}</span>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
             </>

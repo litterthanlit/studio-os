@@ -9,6 +9,7 @@ import { SelectionOutlineOverlay } from "./SelectionOutlineOverlay";
 import { ENTER_TEXT_EDIT_MODE_EVENT } from "@/app/canvas-v1/hooks/useCanvasKeyboard";
 import { findDesignNodeById, type DesignNodeStyle } from "@/lib/canvas/design-node";
 import { resolveBreakpointTree } from "@/lib/canvas/responsive-tree";
+import { variablesToCssVars } from "@/lib/canvas/design-variables";
 
 type CanvasTextProps = {
   item: TextItem;
@@ -26,6 +27,8 @@ export const CanvasText = React.memo(function CanvasText({ item, zoom, isDraggin
   const breakpoint = useCanvasSelector((s) => s.activeBreakpoint ?? "desktop");
   const components = useCanvasSelector((s) => s.components);
   const masterEditDirty = useCanvasSelector((s) => Boolean(s.masterEditSession?.dirty));
+  const variableStore = useCanvasSelector((s) => s.variables ?? null);
+  const cssVars = React.useMemo(() => variablesToCssVars(variableStore), [variableStore]);
   // Node selection only matters to the active item; other items select constants and skip it.
   const selectedNodeId = useCanvasSelector((s) => (isActive ? s.selection.selectedNodeId : null));
   const selectedNodeIds = useCanvasSelector((s) =>
@@ -119,18 +122,20 @@ export const CanvasText = React.memo(function CanvasText({ item, zoom, isDraggin
   }, [dispatch, item.id]);
 
   const wrapperStyle = React.useMemo<React.CSSProperties>(
-    () => ({
-      left: item.x,
-      top: item.y,
-      width: typeof width === "number" ? width : "max-content",
-      minWidth: typeof width === "number" ? undefined : 16,
-      height: computedHeight,
-      minHeight: computedHeight ? undefined : 20,
-      zIndex: item.zIndex,
-      opacity: isDragging ? 0.6 : 1,
-      cursor: isDragging ? "grabbing" : "text",
-    }),
-    [item.x, item.y, width, computedHeight, item.zIndex, isDragging]
+    () =>
+      ({
+        ...cssVars,
+        left: item.x,
+        top: item.y,
+        width: typeof width === "number" ? width : "max-content",
+        minWidth: typeof width === "number" ? undefined : 16,
+        height: computedHeight,
+        minHeight: computedHeight ? undefined : 20,
+        zIndex: item.zIndex,
+        opacity: isDragging ? 0.6 : 1,
+        cursor: isDragging ? "grabbing" : "text",
+      }) as React.CSSProperties,
+    [cssVars, item.x, item.y, width, computedHeight, item.zIndex, isDragging]
   );
 
   const handleWrapperPointerDown = React.useCallback(
@@ -180,6 +185,7 @@ export const CanvasText = React.memo(function CanvasText({ item, zoom, isDraggin
         canvasTool="select"
         itemId={item.id}
         isItemDragging={isDragging}
+        variableStore={variableStore}
         zoom={zoom}
         interactive
       />

@@ -43,6 +43,7 @@ function isArtboard(item: CanvasItem): item is ArtboardItem {
 export function ExportPopover({ projectId, open }: ExportPopoverProps) {
   const { state } = useCanvas();
   const { selection, components } = state;
+  const variableStore = state.variables ?? null;
   const items = open ? state.items : EMPTY_ITEMS;
   const { tasteProfile, designTokens } = useProjectDesignState(open ? projectId : undefined);
 
@@ -311,40 +312,41 @@ export function ExportPopover({ projectId, open }: ExportPopoverProps) {
     if (!exportRoot) return;
     setErrorMessage(null);
     try {
-      const tsx = designNodeToTSX(exportRoot, { componentName: safeName });
+      const tsx = designNodeToTSX(exportRoot, { componentName: safeName, variableStore });
       await navigator.clipboard.writeText(tsx);
       setCopiedFeedback(tsxCopyKey, "Copied TSX to clipboard");
     } catch {
       setErrorMessage("Clipboard unavailable — use HTTPS or Download ZIP.");
     }
-  }, [exportRoot, safeName, setCopiedFeedback, setErrorMessage, tsxCopyKey]);
+  }, [exportRoot, safeName, variableStore, setCopiedFeedback, setErrorMessage, tsxCopyKey]);
 
   const handleCopyHtml = React.useCallback(async () => {
     if (!exportRoot) return;
     setErrorMessage(null);
     try {
-      const html = designNodeToHTML(exportRoot, { outputMode: "fragment" });
+      const html = designNodeToHTML(exportRoot, { outputMode: "fragment", variableStore });
       await navigator.clipboard.writeText(html);
       setCopiedFeedback(htmlCopyKey, "Copied HTML to clipboard");
     } catch {
       setErrorMessage("Clipboard unavailable — use HTTPS or Download ZIP.");
     }
-  }, [exportRoot, htmlCopyKey, setCopiedFeedback, setErrorMessage]);
+  }, [exportRoot, htmlCopyKey, variableStore, setCopiedFeedback, setErrorMessage]);
 
   const handleDownloadZip = React.useCallback(async () => {
     if (!exportRoot) return;
     setErrorMessage(null);
     setZipLoading(true);
     try {
-      const htmlForZip = designNodeToHTML(exportRoot, { outputMode: "document" });
-      const tsx = designNodeToTSX(exportRoot, { componentName: safeName });
+      const htmlForZip = designNodeToHTML(exportRoot, { outputMode: "document", variableStore });
+      const tsx = designNodeToTSX(exportRoot, { componentName: safeName, variableStore });
       const blob = await buildExportZipBlob({
         html: htmlForZip,
         tsx,
-        tokensCss: buildTokensCss({ tokens: designTokens, tasteProfile }),
+        tokensCss: buildTokensCss({ tokens: designTokens, tasteProfile, variableStore }),
         tailwindTokensJs: buildTailwindTokensJs({
           tokens: designTokens,
           tasteProfile,
+          variableStore,
         }),
         componentFileName: "Component.tsx",
       });
@@ -359,12 +361,12 @@ export function ExportPopover({ projectId, open }: ExportPopoverProps) {
     } finally {
       setZipLoading(false);
     }
-  }, [exportRoot, safeName, designTokens, tasteProfile, setErrorMessage]);
+  }, [exportRoot, safeName, designTokens, tasteProfile, variableStore, setErrorMessage]);
 
   const handlePublish = React.useCallback(async () => {
     if (publishLoading) return;
     const publishHtml = exportRoot
-      ? designNodeToHTML(exportRoot, { outputMode: "document" })
+      ? designNodeToHTML(exportRoot, { outputMode: "document", variableStore })
       : "";
     if (!publishHtml) return;
     if (!convexReady) {
@@ -415,7 +417,7 @@ export function ExportPopover({ projectId, open }: ExportPopoverProps) {
     } finally {
       setPublishLoading(false);
     }
-  }, [convexReady, exportRoot, publishExport, publishLoading, setCopiedFeedback, setErrorMessage]);
+  }, [convexReady, exportRoot, publishExport, publishLoading, variableStore, setCopiedFeedback, setErrorMessage]);
 
   const handleUnpublish = React.useCallback(
     async (publicId: string) => {

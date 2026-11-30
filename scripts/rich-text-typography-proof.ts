@@ -37,12 +37,14 @@ import {
   reactProps,
 } from "./lib/fake-inspector-dom";
 
-import type { DesignNode, GradientValue } from "../lib/canvas/design-node";
+import type { ComponentMaster, DesignNode, GradientValue } from "../lib/canvas/design-node";
+import { findDesignNodeById } from "../lib/canvas/design-node";
 import { gradientToCss, isSafeGradientColor } from "../lib/canvas/gradient-utils";
 import {
   applyMarkToRange,
   clearMarksInRange,
   getActiveMarksInRange,
+  getEffectiveRichText,
   isSafeSpanColor,
   normalizeSpans,
   reconcileTextEditWithSpans,
@@ -53,6 +55,13 @@ import {
   toggleBooleanMarkInRange,
   type TextSpan,
 } from "../lib/canvas/rich-text";
+import { applyCanvasAgentOperations } from "../lib/agent/canvas-agent-ops";
+import { bakeInstance, resolveInstance } from "../lib/canvas/component-resolver";
+import {
+  canvasReducer,
+  createInitialReducerState,
+} from "../lib/canvas/canvas-reducer";
+import { createEmptyCanvas, type ArtboardItem } from "../lib/canvas/unified-canvas-state";
 import { designStyleToCSS } from "../lib/canvas/design-style-to-css";
 import { validateAndNormalizeDesignTree } from "../lib/canvas/design-tree-validator";
 import { designNodeToHTML } from "../lib/canvas/design-node-to-html";
@@ -1116,6 +1125,377 @@ async function main() {
 
   results.push(
     "5. UI surface & design-system hygiene (ComposeDocumentViewV6 markup, mounted InlineRichTextToolbar, DesignNodeInspector controls, zero rounded-lg/xl/backdrop-blur)"
+  );
+
+  // ── 6. PR #115 Review Findings Regression Gates ─────────────────────────────
+
+  // 6a. [P2] patch_node plain-text update clears stale richText & never gets shadowed
+  const richArtboardTree: DesignNode = {
+    id: "rt-root",
+    type: "frame",
+    name: "Root",
+    style: { width: "fill", display: "flex", flexDirection: "column" },
+    children: [
+      {
+        id: "rt-section",
+        type: "frame",
+        name: "Hero",
+        style: { width: "fill", display: "flex", flexDirection: "column" },
+        children: [
+          {
+            id: "rt-heading",
+            type: "text",
+            name: "Heading",
+            content: {
+              text: "Formatted copy",
+              richText: [{ text: "Formatted ", bold: true }, { text: "copy" }],
+            },
+            style: { foreground: "#111111" },
+          },
+        ],
+      },
+    ],
+  };
+  const baseCanvas = {
+    ...createEmptyCanvas(),
+    items: [
+      {
+        kind: "artboard",
+        id: "ab-rt",
+        siteId: "site-rt",
+        breakpoint: "desktop",
+        name: "Page",
+        x: 0,
+        y: 0,
+        width: 1440,
+        height: 900,
+        zIndex: 1,
+        locked: false,
+        pageTree: richArtboardTree,
+      } satisfies ArtboardItem,
+    ],
+  };
+
+  const patchedResult = applyCanvasAgentOperations(baseCanvas, [
+    {
+      type: "patch_node",
+      itemId: "ab-rt",
+      nodeId: "rt-heading",
+      content: { text: "Updated copy" },
+    },
+  ]);
+  assert.equal(patchedResult.errors.length, 0, "patch_node plain-text update succeeds with zero errors");
+  const patchedArtboard = patchedResult.state.items[0] as ArtboardItem;
+  const patchedHeading = findDesignNodeById(patchedArtboard.pageTree as DesignNode, "rt-heading")!;
+  assert.equal(patchedHeading.content?.text, "Updated copy", "patch_node updates content.text");
+  assert.equal(patchedHeading.content?.richText, undefined, "patch_node clears stale richText when text changes");
+
+  const patchedHtml = designNodeToHTML(patchedArtboard.pageTree as DesignNode);
+  const patchedTsx = designNodeToTSX(patchedArtboard.pageTree as DesignNode);
+  assert.ok(
+    patchedHtml.includes("Updated copy") && !patchedHtml.includes("Formatted copy"),
+    "HTML export after patch_node renders Updated copy and not Formatted copy",
+  );
+  assert.ok(
+    patchedTsx.includes("Updated copy") && !patchedTsx.includes("Formatted copy"),
+    "TSX export after patch_node renders Updated copy and not Formatted copy",
+  );
+
+  // Defense-in-depth: mismatched content.text vs stale content.richText never shadows plain text
+  const staleMismatchedNode: DesignNode = {
+    id: "stale-node",
+    type: "text",
+    name: "Stale",
+    content: {
+      text: "New Copy",
+      richText: [{ text: "Old Copy", bold: true }],
+    },
+    style: {},
+  };
+  assert.equal(
+    getEffectiveRichText(staleMismatchedNode.content),
+    undefined,
+    "getEffectiveRichText ignores stale richText when spansToPlainText !== content.text",
+  );
+  const staleHtml = designNodeToHTML(staleMismatchedNode);
+  const staleTsx = designNodeToTSX(staleMismatchedNode);
+  assert.ok(staleHtml.includes("New Copy") && !staleHtml.includes("Old Copy"), "HTML export ignores stale richText");
+  assert.ok(staleTsx.includes("New Copy") && !staleTsx.includes("Old Copy"), "TSX export ignores stale richText");
+
+  const desktopAndMobileCanvas = {
+    ...baseCanvas,
+    items: [
+      baseCanvas.items[0]!,
+      {
+        ...(baseCanvas.items[0] as ArtboardItem),
+        id: "ab-rt-mobile",
+        breakpoint: "mobile" as const,
+      },
+    ],
+  };
+  const siteTextUpdated = canvasReducer(createInitialReducerState(desktopAndMobileCanvas), {
+    type: "UPDATE_NODE",
+    itemId: "ab-rt",
+    nodeId: "rt-heading",
+    changes: { content: { text: "Site synced copy" } },
+    siteContentPatch: { text: "Site synced copy", richText: undefined },
+  });
+  const siteUpdatedMobileHeading = findDesignNodeById(
+    (siteTextUpdated.items[1] as ArtboardItem).pageTree as DesignNode,
+    "rt-heading",
+  )!;
+  assert.equal(siteUpdatedMobileHeading.content?.text, "Site synced copy");
+  assert.equal(
+    siteUpdatedMobileHeading.content?.richText,
+    undefined,
+    "UPDATE_NODE siteContentPatch clears stale richText on paired artboard",
+  );
+
+  // 6b. [P2] Clearing formatting on a component instance survives JSON serialization/reload
+  const richMaster: ComponentMaster = {
+    id: "comp-rich",
+    name: "RichCard",
+    category: "Card",
+    source: "user",
+    version: 1,
+    createdAt: "2026-11-30T00:00:00Z",
+    updatedAt: "2026-11-30T00:00:00Z",
+    tree: {
+      id: "m-root",
+      type: "frame",
+      name: "Card",
+      style: {},
+      children: [
+        {
+          id: "m-text",
+          type: "text",
+          name: "Title",
+          content: {
+            text: "Hello World",
+            richText: [{ text: "Hello ", bold: true }, { text: "World" }],
+          },
+          style: {},
+        },
+      ],
+    },
+  };
+  const instanceRoot: DesignNode = {
+    id: "inst-1",
+    type: "frame",
+    name: "Card Instance",
+    style: {},
+    componentRef: {
+      masterId: "comp-rich",
+      masterVersion: 1,
+      overrides: {},
+    },
+  };
+  const instanceCanvas = createInitialReducerState({
+    ...createEmptyCanvas(),
+    components: [richMaster],
+    items: [
+      {
+        kind: "artboard",
+        id: "ab-inst",
+        siteId: "site-inst",
+        breakpoint: "desktop",
+        name: "Page",
+        x: 0,
+        y: 0,
+        width: 1440,
+        height: 900,
+        zIndex: 1,
+        locked: false,
+        pageTree: {
+          id: "page-root",
+          type: "frame",
+          name: "Page",
+          style: {},
+          children: [instanceRoot],
+        },
+      } satisfies ArtboardItem,
+    ],
+  });
+
+  const clearedInstState = canvasReducer(instanceCanvas, {
+    type: "UPDATE_INSTANCE_OVERRIDE",
+    itemId: "ab-inst",
+    instanceId: "inst-1",
+    masterNodeId: "m-text",
+    override: { content: { text: "Hello World", richText: [] } },
+  });
+  const persistedInst = JSON.parse(
+    JSON.stringify(
+      findDesignNodeById(
+        (clearedInstState.items[0] as ArtboardItem).pageTree as DesignNode,
+        "inst-1",
+      )!,
+    ),
+  ) as DesignNode;
+  const resolvedAfterReload = resolveInstance(persistedInst, richMaster);
+  const resolvedTitle = findDesignNodeById(resolvedAfterReload, "inst-1::m-text")!;
+  assert.equal(resolvedTitle.content?.text, "Hello World", "reloaded instance keeps plain text");
+  assert.equal(
+    resolvedTitle.content?.richText,
+    undefined,
+    "clearing formatting on component instance survives JSON reload without master formatting returning",
+  );
+  const bakedAfterReload = bakeInstance(persistedInst, richMaster);
+  const bakedTitle = bakedAfterReload.children![0]!;
+  assert.equal(bakedTitle.content?.richText, undefined, "bakeInstance also omits cleared richText");
+
+  const artboardSrc = read("app/canvas-v1/components/CanvasArtboard.tsx");
+  const frameSrc = read("app/canvas-v1/components/CanvasFrame.tsx");
+  assert.ok(
+    artboardSrc.includes("richText: richText && richText.length > 0 ? richText : []"),
+    "CanvasArtboard writes [] tombstone when clearing instance richText",
+  );
+  assert.ok(
+    frameSrc.includes("richText: richText && richText.length > 0 ? richText : []"),
+    "CanvasFrame writes [] tombstone when clearing instance richText",
+  );
+
+  // 6c. [P2] Undo does not restore formatting canceled with Escape
+  const plainCanvas = createInitialReducerState({
+    ...createEmptyCanvas(),
+    items: [
+      {
+        kind: "artboard",
+        id: "ab-hist",
+        siteId: "site-hist",
+        breakpoint: "desktop",
+        name: "Page",
+        x: 0,
+        y: 0,
+        width: 1440,
+        height: 900,
+        zIndex: 1,
+        locked: false,
+        pageTree: {
+          id: "h-root",
+          type: "frame",
+          name: "Root",
+          style: {},
+          children: [
+            {
+              id: "h-text",
+              type: "text",
+              name: "Title",
+              content: { text: "Hello" },
+              style: {},
+            },
+          ],
+        },
+      } satisfies ArtboardItem,
+    ],
+  });
+  let histState = canvasReducer(plainCanvas, { type: "PUSH_HISTORY", description: "Prior edit" });
+  histState = canvasReducer(histState, {
+    type: "UPDATE_NODE",
+    itemId: "ab-hist",
+    nodeId: "h-text",
+    changes: { content: { text: "Hello" }, name: "TitleBeforeSession" },
+  });
+  const priorHistoryCount = histState.history.entries.length;
+  const sessionKey = Symbol("inline-text-edit");
+
+  // Start edit + apply Bold + apply Italic (coalesced into 1 session entry)
+  histState = canvasReducer(histState, {
+    type: "PUSH_HISTORY",
+    description: "Edit text",
+    coalesceKey: sessionKey,
+  });
+  histState = canvasReducer(histState, {
+    type: "PUSH_HISTORY",
+    description: "Edit text",
+    coalesceKey: sessionKey,
+  });
+  histState = canvasReducer(histState, {
+    type: "UPDATE_NODE",
+    itemId: "ab-hist",
+    nodeId: "h-text",
+    changes: { content: { text: "Hello", richText: [{ text: "Hello", bold: true }] } },
+  });
+  histState = canvasReducer(histState, {
+    type: "PUSH_HISTORY",
+    description: "Edit text",
+    coalesceKey: sessionKey,
+  });
+  histState = canvasReducer(histState, {
+    type: "UPDATE_NODE",
+    itemId: "ab-hist",
+    nodeId: "h-text",
+    changes: { content: { text: "Hello", richText: [{ text: "Hello", bold: true, italic: true }] } },
+  });
+  assert.equal(
+    histState.history.entries.length,
+    priorHistoryCount + 1,
+    "edit session pushes at most one coalesced history entry",
+  );
+
+  // Press Escape → REVERT_HISTORY_SESSION drops session and restores pre-session state
+  histState = canvasReducer(histState, {
+    type: "REVERT_HISTORY_SESSION",
+    coalesceKey: sessionKey,
+  });
+  const revertedNode = findDesignNodeById(
+    (histState.items[0] as ArtboardItem).pageTree as DesignNode,
+    "h-text",
+  )!;
+  assert.equal(revertedNode.content?.richText, undefined, "Escape drops Bold+Italic formatting");
+  assert.equal(histState.history.entries.length, priorHistoryCount, "Escape pops session entry from history");
+  assert.equal(histState.history.cursor, priorHistoryCount - 1, "Escape restores history cursor");
+
+  // Now Undo → undoes prior edit, NEVER restores canceled Bold or Italic
+  histState = canvasReducer(histState, { type: "UNDO" });
+  const afterUndoNode = findDesignNodeById(
+    (histState.items[0] as ArtboardItem).pageTree as DesignNode,
+    "h-text",
+  )!;
+  assert.equal(afterUndoNode.name, "Title", "Undo steps back to prior edit");
+  assert.equal(afterUndoNode.content?.richText, undefined, "Undo never restores Escape-canceled formatting");
+  assert.ok(!composeV6Src.includes('"Format text"'), "ComposeDocumentViewV6 never pushes extra Format text history entries");
+  assert.ok(composeV6Src.includes("onRevertHistorySession"), "ComposeDocumentViewV6 wires onRevertHistorySession for Escape");
+
+  // 6d. [P2] Deleting repeated characters preserves formatting of the remaining character
+  const repeatedSpans: TextSpan[] = [{ text: "A", bold: true }, { text: "A" }];
+  assert.deepEqual(
+    reconcileTextEditWithSpans(repeatedSpans, "A", { replaceStart: 0, replaceEnd: 1, caretAfter: 0 }),
+    [{ text: "A" }],
+    "deleting first bold 'A' (targetRange) leaves remaining 'A' plain",
+  );
+  assert.deepEqual(
+    reconcileTextEditWithSpans(repeatedSpans, "A", { caretAfter: 0 }),
+    [{ text: "A" }],
+    "deleting first bold 'A' (caretAfter=0) leaves remaining 'A' plain",
+  );
+  assert.deepEqual(
+    reconcileTextEditWithSpans(repeatedSpans, "A", { replaceStart: 1, replaceEnd: 2, caretAfter: 1 }),
+    [{ text: "A", bold: true }],
+    "deleting second plain 'A' (targetRange) leaves remaining 'A' bold",
+  );
+  assert.deepEqual(
+    reconcileTextEditWithSpans(repeatedSpans, "A", { caretAfter: 1 }),
+    [{ text: "A", bold: true }],
+    "deleting second plain 'A' (caretAfter=1) leaves remaining 'A' bold",
+  );
+  assert.deepEqual(
+    reconcileTextEditWithSpans(repeatedSpans, "AAA", { caretAfter: 1 }),
+    [{ text: "AA", bold: true }, { text: "A" }],
+    "inserting 'A' at start of bold 'A' + plain 'A' inherits bold",
+  );
+  assert.deepEqual(
+    reconcileTextEditWithSpans(repeatedSpans, "AAA", { caretAfter: 3 }),
+    [{ text: "A", bold: true }, { text: "AA" }],
+    "inserting 'A' at end of bold 'A' + plain 'A' stays plain",
+  );
+  assert.ok(
+    composeV6Src.includes("beforeinput") && composeV6Src.includes("caretAfter"),
+    "ComposeDocumentViewV6 captures beforeinput range and caretAfter for span reconciliation",
+  );
+
+  results.push(
+    "6. PR #115 Review Regression Gates (patch_node/stale richText, instance clear tombstone, Escape undo isolation, repeated-char edit reconciliation)"
   );
 
   for (const line of results) console.log(`PASS  ${line}`);

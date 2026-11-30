@@ -41,7 +41,7 @@ import {
 } from "./node-content-style";
 import { resolveIcon } from "./icon-registry";
 import { parseSafeSvgMarkup, sanitizeSvgElements, sanitizeSvgViewBox, svgToHtml } from "./safe-svg";
-import { hasRichFormatting, richTextToHtml, textGradientToCss } from "./rich-text";
+import { getEffectiveRichText, richTextToHtml, textGradientToCss } from "./rich-text";
 import { safeImageSrc, safeLinkHref } from "../security/safe-url";
 
 // ── Style serialization ────────────────────────────────────────────────────
@@ -253,7 +253,7 @@ function nodeUsesUnicodeSymbols(node: DesignNode): boolean {
         textUsesUnicodeSymbols(c.label) ||
         textUsesUnicodeSymbols(c.kicker) ||
         textUsesUnicodeSymbols(c.subtext) ||
-        c.richText?.some((s) => textUsesUnicodeSymbols(s.text))),
+        getEffectiveRichText(c)?.some((s) => textUsesUnicodeSymbols(s.text))),
   );
 }
 
@@ -416,8 +416,8 @@ function renderNode(
         lines.push(`${indent(depth + 1)}<span style="${styleAttrValue(TEXT_KICKER_STYLE)}">${escapeHtml(node.content.kicker)}</span>`);
       }
 
-      const richSpans = node.content?.richText;
-      const useRichText = hasRichFormatting(richSpans);
+      const richSpans = getEffectiveRichText(node.content);
+      const useRichText = Boolean(richSpans);
       const hasBody = typeof node.content?.text === "string" || useRichText;
       if (hasBody) {
         const blockAttrs = plain(textBlockStyle(node), textBlockStyle(mobile));

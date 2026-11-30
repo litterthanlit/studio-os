@@ -127,11 +127,26 @@ export const CanvasText = React.memo(function CanvasText({ item, zoom, isDraggin
   );
 
   const handlePushHistory = React.useCallback(
-    (desc: string) => {
-      dispatch({ type: "PUSH_HISTORY", description: desc });
+    (desc: string, coalesceKey?: symbol) => {
+      dispatch({
+        type: "PUSH_HISTORY",
+        description: desc,
+        ...(coalesceKey ? { coalesceKey } : {}),
+      });
     },
     [dispatch]
   );
+
+  const handleRevertHistorySession = React.useCallback(
+    (coalesceKey: symbol) => {
+      dispatch({ type: "REVERT_HISTORY_SESSION", coalesceKey });
+    },
+    [dispatch]
+  );
+
+  const handleDropNoopHistory = React.useCallback(() => {
+    dispatch({ type: "DROP_NOOP_HISTORY" });
+  }, [dispatch]);
 
   const handleDiscardTextEdit = React.useCallback(() => {
     dispatch({ type: "REMOVE_ITEM", itemId: item.id });
@@ -195,6 +210,8 @@ export const CanvasText = React.memo(function CanvasText({ item, zoom, isDraggin
         onUpdateRichText={handleUpdateRichText}
         onUpdateNodeStyle={handleUpdateNodeStyle}
         onPushHistory={handlePushHistory}
+        onRevertHistorySession={handleRevertHistorySession}
+        onDropNoopHistory={handleDropNoopHistory}
         onDiscardTextEdit={handleDiscardTextEdit}
         hideRootSelectionChrome
         canvasTool="select"

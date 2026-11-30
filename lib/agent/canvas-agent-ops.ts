@@ -1,5 +1,6 @@
 import type { DesignNode, DesignNodeContent, DesignNodeStyle } from "@/lib/canvas/design-node";
 import { findDesignNodeById } from "@/lib/canvas/design-node";
+import { hasRichFormatting, sanitizeTextSpans, spansToPlainText } from "@/lib/canvas/rich-text";
 import { overridePatch } from "@/lib/canvas/breakpoint-override";
 import { BREAKPOINT_WIDTHS, isDesignNodeTree } from "@/lib/canvas/compose";
 import { exceedsMaxTreeDepth } from "@/lib/canvas/tree-depth";
@@ -1218,12 +1219,39 @@ export function applyCanvasAgentOperations(
       }
 
       const nextTree = updateDesignNodeInTree(tree, target.id, (current) => {
+        let nextContent: DesignNode["content"] | undefined = current.content;
+        if (hasContent) {
+          const merged: Record<string, unknown> = {
+            ...(current.content ?? {}),
+            ...operation.content,
+          };
+          const opContent = operation.content as Record<string, unknown>;
+          if (current.type === "text") {
+            if ("text" in opContent && !("richText" in opContent)) {
+              if (
+                typeof opContent.text === "string" &&
+                current.content?.richText &&
+                spansToPlainText(current.content.richText) !== opContent.text
+              ) {
+                delete merged.richText;
+              }
+            } else if ("richText" in opContent && !("text" in opContent)) {
+              const sanitized = sanitizeTextSpans(opContent.richText);
+              if (sanitized && hasRichFormatting(sanitized)) {
+                merged.richText = sanitized;
+                merged.text = spansToPlainText(sanitized);
+              } else {
+                delete merged.richText;
+              }
+            }
+          }
+          nextContent = merged as DesignNode["content"];
+        }
+
         let updated: DesignNode = {
           ...current,
           ...(name ? { name } : {}),
-          ...(hasContent
-            ? { content: { ...current.content, ...operation.content } }
-            : {}),
+          ...(hasContent ? { content: nextContent } : {}),
         };
         if (hasStyle || hasUnsetKeys) {
           updated = applyAgentStylePatchToNode(

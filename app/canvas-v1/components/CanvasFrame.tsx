@@ -117,7 +117,12 @@ export const CanvasFrame = React.memo(function CanvasFrame({
           itemId: item.id,
           instanceId,
           masterNodeId,
-          override: { content: { text, richText } },
+          override: {
+            content: {
+              text,
+              richText: richText && richText.length > 0 ? richText : [],
+            },
+          },
         });
         return;
       }
@@ -165,11 +170,26 @@ export const CanvasFrame = React.memo(function CanvasFrame({
   );
 
   const handlePushHistory = React.useCallback(
-    (desc: string) => {
-      dispatch({ type: "PUSH_HISTORY", description: desc });
+    (desc: string, coalesceKey?: symbol) => {
+      dispatch({
+        type: "PUSH_HISTORY",
+        description: desc,
+        ...(coalesceKey ? { coalesceKey } : {}),
+      });
     },
     [dispatch]
   );
+
+  const handleRevertHistorySession = React.useCallback(
+    (coalesceKey: symbol) => {
+      dispatch({ type: "REVERT_HISTORY_SESSION", coalesceKey });
+    },
+    [dispatch]
+  );
+
+  const handleDropNoopHistory = React.useCallback(() => {
+    dispatch({ type: "DROP_NOOP_HISTORY" });
+  }, [dispatch]);
 
   const handleInsertSection = React.useCallback(
     (index: number, section: DesignNode, parentNodeId?: string | null) => {
@@ -428,6 +448,8 @@ export const CanvasFrame = React.memo(function CanvasFrame({
           onUpdateRichText={handleUpdateRichText}
           onUpdateNodeStyle={handleUpdateNodeStyle}
           onPushHistory={handlePushHistory}
+          onRevertHistorySession={handleRevertHistorySession}
+          onDropNoopHistory={handleDropNoopHistory}
           onDiscardTextEdit={handleDiscardTextEdit}
           onInsertSection={handleInsertSection}
           canvasTool={activeTool}

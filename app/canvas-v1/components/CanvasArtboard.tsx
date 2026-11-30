@@ -221,11 +221,26 @@ export const CanvasArtboard = React.memo(function CanvasArtboard({
   );
 
   const handlePushHistory = React.useCallback(
-    (desc: string) => {
-      dispatch({ type: "PUSH_HISTORY", description: desc });
+    (desc: string, coalesceKey?: symbol) => {
+      dispatch({
+        type: "PUSH_HISTORY",
+        description: desc,
+        ...(coalesceKey ? { coalesceKey } : {}),
+      });
     },
     [dispatch]
   );
+
+  const handleRevertHistorySession = React.useCallback(
+    (coalesceKey: symbol) => {
+      dispatch({ type: "REVERT_HISTORY_SESSION", coalesceKey });
+    },
+    [dispatch]
+  );
+
+  const handleDropNoopHistory = React.useCallback(() => {
+    dispatch({ type: "DROP_NOOP_HISTORY" });
+  }, [dispatch]);
 
   const handleDiscardTextEdit = React.useCallback(
     (nodeId: string) => {
@@ -308,7 +323,12 @@ export const CanvasArtboard = React.memo(function CanvasArtboard({
           itemId: item.id,
           instanceId,
           masterNodeId,
-          override: { content: contentPatch },
+          override: {
+            content: {
+              text,
+              richText: richText && richText.length > 0 ? richText : [],
+            },
+          },
         });
         return;
       }
@@ -641,6 +661,8 @@ export const CanvasArtboard = React.memo(function CanvasArtboard({
                   onUpdateRichText={variantPreview ? NOOP : handleNodeRichTextUpdate}
                   onUpdateNodeStyle={variantPreview ? NOOP : handleNodeStyleUpdate}
                   onPushHistory={handlePushHistory}
+                  onRevertHistorySession={variantPreview ? undefined : handleRevertHistorySession}
+                  onDropNoopHistory={variantPreview ? undefined : handleDropNoopHistory}
                   onDiscardTextEdit={variantPreview ? undefined : handleDiscardTextEdit}
                   itemId={item.id}
                   zoom={zoom}

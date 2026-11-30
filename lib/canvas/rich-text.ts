@@ -171,6 +171,21 @@ export function hasRichFormatting(spans: readonly TextSpan[] | undefined): boole
 }
 
 /**
+ * Returns `content.richText` only when it carries active formatting marks AND matches
+ * `content.text` (when `content.text` is defined). Prevents stale `richText` spans from
+ * shadowing a newer plain-text `content.text` edit across canvas and exporters.
+ */
+export function getEffectiveRichText(
+  content?: { text?: string; richText?: readonly TextSpan[] } | null,
+): TextSpan[] | undefined {
+  if (!content?.richText || !hasRichFormatting(content.richText)) return undefined;
+  if (typeof content.text === "string" && spansToPlainText(content.richText) !== content.text) {
+    return undefined;
+  }
+  return content.richText as TextSpan[];
+}
+
+/**
  * Validates and sanitizes an unknown richText payload.
  * Caps at 128 spans and 16,000 total characters, drops invalid spans/marks, merges adjacent
  * identical spans, and returns `undefined` if empty or plain-only (no formatting marks).
@@ -501,6 +516,14 @@ function marksAtOffset(spans: readonly TextSpan[], index: number): TextSpanMarks
   return {};
 }
 
+export type RichTextEditHint = {
+  /** Caret offset in `newPlainText` immediately after the edit. */
+  caretAfter?: number;
+  /** Exact replaced range `[replaceStart, replaceEnd)` in `oldPlain` before the edit, when known. */
+  replaceStart?: number;
+  replaceEnd?: number;
+};
+
 /**
  * Reconciles a plain-text edit (e.g., contentEditable input or paste) against existing styled
  * spans by preserving maximal common prefix and suffix spans verbatim and inheriting marks
@@ -509,6 +532,7 @@ function marksAtOffset(spans: readonly TextSpan[], index: number): TextSpanMarks
 export function reconcileTextEditWithSpans(
   oldSpans: readonly TextSpan[],
   newPlainText: string,
+  hint?: RichTextEditHint,
 ): TextSpan[] {
   const oldPlain = spansToPlainText(oldSpans);
   if (newPlainText === oldPlain) return normalizeSpans(oldSpans);
@@ -517,21 +541,67 @@ export function reconcileTextEditWithSpans(
 
   const minLen = Math.min(oldPlain.length, newPlainText.length);
   let p = 0;
-  while (p < minLen && oldPlain.charCodeAt(p) === newPlainText.charCodeAt(p)) {
-    p++;
-  }
+  let oldEditEnd = oldPlain.length;
+  let newEditEnd = newPlainText.length;
+  let resolvedFromHint = false;
 
-  let s = 0;
-  while (
-    s < minLen - p &&
-    oldPlain.charCodeAt(oldPlain.length - 1 - s) ===
-      newPlainText.charCodeAt(newPlainText.length - 1 - s)
+  if (
+    typeof hint?.replaceStart === "number" &&
+    typeof hint?.replaceEnd === "number" &&
+    Number.isFinite(hint.replaceStart) &&
+    Number.isFinite(hint.replaceEnd)
   ) {
-    s++;
+    const rs = Math.floor(hint.replaceStart);
+    const re = Math.floor(hint.replaceEnd);
+    if (rs >= 0 && rs <= re && re <= oldPlain.length) {
+      const suffixLen = oldPlain.length - re;
+      const candidateNewEnd = newPlainText.length - suffixLen;
+      if (
+        candidateNewEnd >= rs &&
+        oldPlain.slice(0, rs) === newPlainText.slice(0, rs) &&
+        oldPlain.slice(re) === newPlainText.slice(candidateNewEnd)
+      ) {
+        p = rs;
+        oldEditEnd = re;
+        newEditEnd = candidateNewEnd;
+        resolvedFromHint = true;
+      }
+    }
   }
 
-  const oldEditEnd = oldPlain.length - s;
-  const newEditEnd = newPlainText.length - s;
+  if (!resolvedFromHint) {
+    let maxP = 0;
+    while (maxP < minLen && oldPlain.charCodeAt(maxP) === newPlainText.charCodeAt(maxP)) {
+      maxP++;
+    }
+
+    let maxS = 0;
+    while (
+      maxS < minLen &&
+      oldPlain.charCodeAt(oldPlain.length - 1 - maxS) ===
+        newPlainText.charCodeAt(newPlainText.length - 1 - maxS)
+    ) {
+      maxS++;
+    }
+
+    if (typeof hint?.caretAfter === "number" && Number.isFinite(hint.caretAfter)) {
+      const preserved = Math.min(minLen, maxP + maxS);
+      const minValidS = Math.max(0, preserved - maxP);
+      const maxValidS = Math.min(maxS, preserved);
+      const clampedCaret = Math.max(0, Math.min(newPlainText.length, Math.floor(hint.caretAfter)));
+      const desiredS = newPlainText.length - clampedCaret;
+      const s = Math.max(minValidS, Math.min(maxValidS, desiredS));
+      p = preserved - s;
+      oldEditEnd = oldPlain.length - s;
+      newEditEnd = newPlainText.length - s;
+    } else {
+      p = maxP;
+      const s = Math.min(maxS, minLen - p);
+      oldEditEnd = oldPlain.length - s;
+      newEditEnd = newPlainText.length - s;
+    }
+  }
+
   const inserted = newPlainText.slice(p, newEditEnd);
 
   const prefixSpans = sliceSpans(oldSpans, 0, p);

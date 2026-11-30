@@ -34,7 +34,7 @@ import {
 } from "./safe-svg";
 import { gradientToCss } from "./gradient-utils";
 import {
-  hasRichFormatting,
+  getEffectiveRichText,
   isSafeSpanColor,
   sanitizeSpanHref,
   type TextSpan,
@@ -1062,8 +1062,8 @@ function renderNode(
       const href = safeLinkHref(node.content?.href);
       const tag = href ? "a" : "p";
       const hrefAttr = href ? ` href=${jsxAttrValue(href)}` : "";
-      const richSpans = node.content?.richText;
-      const useRichText = hasRichFormatting(richSpans);
+      const richSpans = getEffectiveRichText(node.content);
+      const useRichText = Boolean(richSpans);
       const hasMultiLineText =
         (typeof node.content?.text === "string" && node.content.text.includes("\n")) ||
         Boolean(richSpans?.some((s) => typeof s?.text === "string" && s.text.includes("\n")));

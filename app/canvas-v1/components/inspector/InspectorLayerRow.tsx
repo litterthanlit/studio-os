@@ -20,7 +20,7 @@
 
 import * as React from "react";
 import { cn } from "@/lib/utils";
-import { ColorPickerPopover } from "../ColorPickerPopover";
+import { ColorPickerPopover, type ColorPickerGradientSupport } from "../ColorPickerPopover";
 import { IconMinus } from "../EditorIcons";
 import { InspectorNumberInput } from "./InspectorField";
 import {
@@ -85,6 +85,7 @@ export function InspectorLayerRow({
   removeDisabledReason,
   kindMenu,
   gradient,
+  gradientSupport,
   extra,
   taste,
 }: {
@@ -114,6 +115,8 @@ export function InspectorLayerRow({
   /** Solid / Gradient, shown as a chevron right after the swatch. */
   kindMenu?: InspectorUnitMenu;
   gradient?: { css: string; text: string };
+  /** Unified Solid | Gradient picker support passed through to ColorPickerPopover. */
+  gradientSupport?: ColorPickerGradientSupport;
   /** Buttons between the field and the minus (the border width disclosure). */
   extra?: React.ReactNode;
   /** Palette token or taste mark for the colour (lib/taste/inspector-taste.ts). */
@@ -164,54 +167,60 @@ export function InspectorLayerRow({
         <OverrideResetDot label={label} onReset={onResetOverride} className="absolute -left-[3px] top-1/2 h-4 w-[9px] -translate-y-1/2" />
       )}
 
-      {gradient ? (
-        <span
-          data-field-leading
-          aria-hidden
-          className="h-[14px] w-[14px] shrink-0 rounded-[4px] border border-[var(--inspector-control-border)]"
-          style={{ backgroundImage: gradient.css }}
-        />
-      ) : (
-        <button
-          ref={setSwatchEl}
-          type="button"
-          data-field-leading
-          aria-label={`Pick ${label} colour`}
-          title={`Pick ${label} colour`}
-          disabled={disabled || mixed}
-          onClick={() => setOpen((v) => !v)}
-          className={cn(
-            "relative h-[14px] w-[14px] shrink-0 cursor-pointer overflow-hidden rounded-[4px] border border-[var(--inspector-control-border)] disabled:cursor-not-allowed",
-            (empty || mixed) && "border-dashed"
-          )}
-          style={mixed ? { backgroundImage: CHECKER, backgroundSize: "6px 6px" } : undefined}
-        >
-          {!mixed && !empty && (
-            <>
-              {/* checker under the colour so a translucent paint reads as translucent */}
-              <span aria-hidden className="absolute inset-0" style={{ backgroundImage: CHECKER, backgroundSize: "6px 6px" }} />
-              <span aria-hidden className="absolute inset-0" style={{ backgroundColor: color }} />
-            </>
-          )}
-        </button>
-      )}
+      <button
+        ref={setSwatchEl}
+        type="button"
+        data-field-leading
+        aria-label={`Pick ${label} colour`}
+        title={`Pick ${label} colour`}
+        disabled={disabled || (!gradient && mixed) || (Boolean(gradient) && !gradientSupport)}
+        onClick={() => setOpen((v) => !v)}
+        className={cn(
+          "relative h-[14px] w-[14px] shrink-0 cursor-pointer overflow-hidden rounded-[4px] border border-[var(--inspector-control-border)] disabled:cursor-not-allowed",
+          !gradient && (empty || mixed) && "border-dashed"
+        )}
+        style={!gradient && mixed ? { backgroundImage: CHECKER, backgroundSize: "6px 6px" } : undefined}
+      >
+        {gradient ? (
+          <>
+            <span aria-hidden className="absolute inset-0" style={{ backgroundImage: CHECKER, backgroundSize: "6px 6px" }} />
+            <span aria-hidden className="absolute inset-0" style={{ backgroundImage: gradient.css }} />
+          </>
+        ) : !mixed && !empty ? (
+          <>
+            {/* checker under the colour so a translucent paint reads as translucent */}
+            <span aria-hidden className="absolute inset-0" style={{ backgroundImage: CHECKER, backgroundSize: "6px 6px" }} />
+            <span aria-hidden className="absolute inset-0" style={{ backgroundColor: color }} />
+          </>
+        ) : null}
+      </button>
       {kindMenu && <UnitMenu menu={kindMenu} disabled={disabled} />}
-      {!gradient && (
-        <ColorPickerPopover
-          open={open}
-          value={color ?? ""}
-          anchorEl={swatchEl}
-          documentColors={documentColors}
-          onSelect={(c) => onChange(c)}
-          onClose={() => {
-            setOpen(false);
-            onCommit();
-          }}
-        />
-      )}
+      <ColorPickerPopover
+        open={open}
+        value={color ?? ""}
+        anchorEl={swatchEl}
+        documentColors={documentColors}
+        gradientSupport={gradientSupport}
+        onSelect={(c) => onChange(c)}
+        onClose={() => {
+          setOpen(false);
+          onCommit();
+        }}
+      />
 
       {gradient ? (
-        <span className="min-w-0 flex-1 truncate text-[12px] text-[var(--inspector-control-text)]">{gradient.text}</span>
+        gradientSupport && !disabled ? (
+          <button
+            type="button"
+            onClick={() => setOpen((v) => !v)}
+            aria-label={`Edit ${label} gradient`}
+            className="min-w-0 flex-1 cursor-pointer truncate text-left text-[12px] text-[var(--inspector-control-text)] hover:text-[var(--text-primary)] outline-none"
+          >
+            {gradient.text}
+          </button>
+        ) : (
+          <span className="min-w-0 flex-1 truncate text-[12px] text-[var(--inspector-control-text)]">{gradient.text}</span>
+        )
       ) : (
         <>
           <input

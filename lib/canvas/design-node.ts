@@ -2,6 +2,8 @@
 // V6/V7 node model — universal layout, media, UI, and vector primitives with expanded CSS properties.
 // Replaces the 16-type PageNode system for richer editorial and app-UI composition.
 
+import type { VectorDocumentData } from "./vector-types";
+
 export type DesignNodeType =
   | "frame"
   | "text"
@@ -76,9 +78,9 @@ export type GradientStop = {
 };
 
 export type GradientValue = {
-  type: "linear" | "radial";
-  angle?: number;                          // linear only, degrees
-  position?: { x: number; y: number };     // radial only, center %. defaults 50/50
+  type: "linear" | "radial" | "conic";
+  angle?: number;                          // linear & conic, degrees
+  position?: { x: number; y: number };     // radial & conic, center %. defaults 50/50
   stops: GradientStop[];
   interpolation?: "srgb" | "oklch";        // default "srgb"
 };
@@ -239,6 +241,7 @@ export type DesignNodeContent = {
   svgViewBox?: string;
   svgElements?: SvgPrimitiveElement[];
   svgMarkup?: string;
+  vectorData?: VectorDocumentData;
   // Transitional — preserved from PageNode for migration, not the final model
   price?: string;
   badge?: string;

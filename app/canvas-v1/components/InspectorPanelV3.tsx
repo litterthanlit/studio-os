@@ -60,6 +60,7 @@ import type {
   TextItem,
 } from "@/lib/canvas/unified-canvas-state";
 import { canvasItemToDesignNode } from "@/lib/canvas/canvas-item-conversion";
+import { isEditableVectorFrame } from "@/lib/canvas/pen-path";
 import { STUDIO_INSPECTOR_ROOT_PROPS } from "../hooks/canvas-keyboard-scope";
 import type { PageNode } from "@/lib/canvas/compose";
 
@@ -76,8 +77,12 @@ type SummaryIcon = React.ComponentType<{
 
 function getSelectionSummaryIcon(
   kind?: string,
-  style?: Pick<DesignNode["style"], "display" | "flexDirection">
+  style?: Pick<DesignNode["style"], "display" | "flexDirection">,
+  item?: CanvasItem | null
 ): SummaryIcon {
+  if (isEditableVectorFrame(item)) {
+    return IconVectorPen;
+  }
   switch (kind) {
     case "frame":
       if (style?.display === "grid") return IconGrid4;
@@ -692,6 +697,7 @@ type InspectorPanelV3Props = {
   onBumpPromptVary?: () => void;
   onContinueSketching?: (sketchId: string) => void;
   onOpenBrainstorm?: (sketchId: string) => void;
+  onEditVector?: (itemId: string) => void;
 };
 
 export function InspectorPanelV3({
@@ -702,6 +708,7 @@ export function InspectorPanelV3({
   onBumpPromptVary,
   onContinueSketching,
   onOpenBrainstorm,
+  onEditVector,
 }: InspectorPanelV3Props) {
   const { state, dispatch } = useCanvas();
   const { selection, items, prompt } = state;
@@ -859,8 +866,14 @@ export function InspectorPanelV3({
       const node = selectedDesignNodes[0];
       const effectiveNodeStyle = resolveEffectiveStyle(node, artboardBreakpoint);
       const nodeTitle = node.name || formatNodeType(node.type);
-      const kindMeta =
-        node.type === "frame"
+      const isSelectedVectorFrame = Boolean(
+        singleSelected &&
+          node.id === singleSelected.id &&
+          isEditableVectorFrame(singleSelected)
+      );
+      const kindMeta = isSelectedVectorFrame
+        ? "VECTOR"
+        : node.type === "frame"
           ? effectiveNodeStyle.display === "grid"
             ? "GRID"
             : effectiveNodeStyle.display === "flex" || Boolean(effectiveNodeStyle.flexDirection)
@@ -891,7 +904,11 @@ export function InspectorPanelV3({
       return {
         title: nodeTitle,
         meta: `${kindMeta} · ${artboardBreakpoint.toUpperCase()}`,
-        icon: getSelectionSummaryIcon(node.type, effectiveNodeStyle),
+        icon: getSelectionSummaryIcon(
+          node.type,
+          effectiveNodeStyle,
+          isSelectedVectorFrame ? singleSelected : undefined
+        ),
         canRefine: !isBlankCanvasFrame && node.type !== "text" && singleSelected?.kind !== "text",
         onRename,
       };
@@ -919,7 +936,9 @@ export function InspectorPanelV3({
     }
 
     if (singleSelected) {
-      const kindLabel = formatNodeType(singleSelected.kind).toUpperCase();
+      const kindLabel = isEditableVectorFrame(singleSelected)
+        ? "VECTOR"
+        : formatNodeType(singleSelected.kind).toUpperCase();
       const onRename =
         singleSelected.kind === "reference"
           ? (nextName: string) => {
@@ -960,7 +979,7 @@ export function InspectorPanelV3({
           singleSelected.kind === "sketch"
             ? `${kindLabel} · ${singleSelected.strokes.length} ${singleSelected.strokes.length === 1 ? "STROKE" : "STROKES"}`
             : `${kindLabel} · ${Math.round(singleSelected.width)} × ${Math.round(singleSelected.height)}`,
-        icon: getSelectionSummaryIcon(singleSelected.kind),
+        icon: getSelectionSummaryIcon(singleSelected.kind, undefined, singleSelected),
         canRefine:
           !isBlankCanvasFrame &&
           (singleSelected.kind === "artboard" ||
@@ -1024,6 +1043,7 @@ export function InspectorPanelV3({
             singleSelected ? { x: singleSelected.x, y: singleSelected.y } : undefined
           }
           onMoveCanvasItem={isCanvasRootItem ? handleMoveCanvasItem : undefined}
+          onEditVector={onEditVector}
         />
       </>
     );

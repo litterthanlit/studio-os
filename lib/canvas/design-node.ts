@@ -4,6 +4,9 @@
 
 import type { TextSpan } from "./rich-text";
 import type { VectorDocumentData } from "./vector-types";
+import type { BindableStyleKey, TokenBindings } from "./design-variables";
+
+export type { BindableStyleKey, TokenBindings };
 
 export type { TextSpan } from "./rich-text";
 
@@ -172,6 +175,7 @@ export type AllowedStyleOverride = Pick<DesignNodeStyle,
   | "blendMode"
   | "clipPath"
   | "motion" | "transition"
+  | "tokenBindings"
 >;
 
 export const ALLOWED_STYLE_FIELDS = new Set<string>([
@@ -186,6 +190,7 @@ export const ALLOWED_STYLE_FIELDS = new Set<string>([
   "blendMode",
   "clipPath",
   "motion", "transition",
+  "tokenBindings",
 ]);
 
 export type NodeOverride = {
@@ -336,6 +341,9 @@ export type DesignNodeStyle = {
   motion?: MotionValue | null;
   /** A null override disables the inherited transition. */
   transition?: TransitionValue | null;
+
+  // ── Live Design Variable Bindings ──
+  tokenBindings?: TokenBindings;
 };
 
 // ── Helpers ──
@@ -418,6 +426,7 @@ export function cloneDesignNodeWithIdMap(
         ...(n.style.textGradient ? { textGradient: cloneGradientValue(n.style.textGradient) } : {}),
         ...(n.style.motion ? { motion: { ...n.style.motion } } : {}),
         ...(n.style.transition ? { transition: { ...n.style.transition } } : {}),
+        ...(n.style.tokenBindings ? { tokenBindings: { ...n.style.tokenBindings } } : {}),
       },
       content: n.content
         ? {
@@ -441,6 +450,7 @@ export function cloneDesignNodeWithIdMap(
                       : {}),
                     ...(style.motion ? { motion: { ...style.motion } } : {}),
                     ...(style.transition ? { transition: { ...style.transition } } : {}),
+                    ...(style.tokenBindings ? { tokenBindings: { ...style.tokenBindings } } : {}),
                   }
                 : style,
             ])

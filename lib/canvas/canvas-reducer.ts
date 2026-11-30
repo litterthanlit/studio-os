@@ -10,6 +10,17 @@ import { overridePatch } from "./breakpoint-override";
 import { BREAKPOINT_WIDTHS, type PageNode, type Breakpoint } from "./compose";
 import type { DesignNode, DesignNodeContent, DesignNodeStyle } from "./design-node";
 import {
+  BINDABLE_STYLE_KEYS,
+  createDefaultVariableStore,
+  sanitizeDesignVariableStore,
+  type BindableStyleKey,
+  type DesignVariable,
+  type DesignVariableStore,
+  type TokenBindings,
+} from "./design-variables";
+
+const BINDABLE_STYLE_KEY_SET = new Set<string>(BINDABLE_STYLE_KEYS);
+import {
   findDesignNodeById,
   findDesignNodeParent,
   walkDesignTree,
@@ -355,7 +366,13 @@ export type CanvasAction =
       sketchId: string;
       patch: Partial<Pick<SketchItem, "name" | "label" | "visible" | "locked" | "targetItemId">>;
     }
-  | { type: "CLEAR_SKETCH"; sketchId: string };
+  | { type: "CLEAR_SKETCH"; sketchId: string }
+
+  // Live design variables
+  | { type: "SET_VARIABLE_STORE"; store: DesignVariableStore }
+  | { type: "SET_ACTIVE_VARIABLE_MODE"; modeId: string }
+  | { type: "UPSERT_DESIGN_VARIABLE"; variable: DesignVariable }
+  | { type: "DELETE_DESIGN_VARIABLE"; variableId: string };
 
 // ─── Reducer State (extends UnifiedCanvasState with in-memory history) ───────
 
@@ -464,9 +481,25 @@ function withoutUndefined<V extends object>(value: V): V {
 export function applyNodeStylePatch<T extends TreeNode>(node: T, patch: Partial<DesignNodeStyle>, breakpoint: Breakpoint): T {
   const current = node as unknown as StylableNode;
   const paddingPatch = patch.padding;
+  const hasTokenBindingsPatch = "tokenBindings" in patch;
   if (breakpoint === "desktop") {
     const style: Partial<DesignNodeStyle> = { ...current.style, ...patch };
     if (paddingPatch) style.padding = { ...current.style?.padding, ...paddingPatch };
+    if (hasTokenBindingsPatch) {
+      const rawBindings = patch.tokenBindings;
+      if (!rawBindings || typeof rawBindings !== "object") {
+        delete style.tokenBindings;
+      } else {
+        const cleaned: TokenBindings = {};
+        for (const [rawKey, rawVal] of Object.entries(rawBindings)) {
+          if (BINDABLE_STYLE_KEY_SET.has(rawKey) && typeof rawVal === "string" && rawVal.length > 0) {
+            cleaned[rawKey as BindableStyleKey] = rawVal;
+          }
+        }
+        if (Object.keys(cleaned).length > 0) style.tokenBindings = cleaned;
+        else delete style.tokenBindings;
+      }
+    }
     return { ...node, style } as T;
   }
   const existing = current.responsiveOverrides?.[breakpoint];
@@ -475,6 +508,44 @@ export function applyNodeStylePatch<T extends TreeNode>(node: T, patch: Partial<
   const override = { ...existing, ...set };
   for (const key of drop) delete override[key];
   if (paddingPatch) override.padding = withoutUndefined({ ...(existing?.padding ?? current.style?.padding), ...paddingPatch });
+  if (hasTokenBindingsPatch) {
+    const baseBindings = current.style?.tokenBindings;
+    const rawBindings = patch.tokenBindings;
+    if (rawBindings === undefined) {
+      const tombstones: TokenBindings = {};
+      for (const [k, v] of Object.entries(baseBindings ?? {})) {
+        if (BINDABLE_STYLE_KEY_SET.has(k) && typeof v === "string" && v.length > 0) {
+          tombstones[k as BindableStyleKey] = "";
+        }
+      }
+      if (Object.keys(tombstones).length > 0) override.tokenBindings = tombstones;
+      else delete override.tokenBindings;
+    } else if (rawBindings && typeof rawBindings === "object") {
+      const entries = Object.entries(rawBindings);
+      if (entries.length === 0) {
+        const hasBase = Object.values(baseBindings ?? {}).some((v) => typeof v === "string" && v.length > 0);
+        if (hasBase) override.tokenBindings = {};
+        else delete override.tokenBindings;
+      } else {
+        const nextBindings: TokenBindings = { ...(existing?.tokenBindings ?? {}) };
+        for (const [rawKey, rawVal] of entries) {
+          if (!BINDABLE_STYLE_KEY_SET.has(rawKey)) continue;
+          const k = rawKey as BindableStyleKey;
+          if (typeof rawVal === "string" && rawVal.length > 0) {
+            nextBindings[k] = rawVal;
+          } else if (baseBindings?.[k]) {
+            nextBindings[k] = "";
+          } else {
+            delete nextBindings[k];
+          }
+        }
+        if (Object.keys(nextBindings).length > 0) override.tokenBindings = nextBindings;
+        else delete override.tokenBindings;
+      }
+    } else {
+      delete override.tokenBindings;
+    }
+  }
   return withBreakpointOverride(node, breakpoint, override);
 }
 
@@ -910,10 +981,26 @@ function replaceNodeInTree(tree: DesignNode, targetId: string, replacement: Desi
   return { ...tree, children: newChildren };
 }
 
+function pushStateHistory(
+  state: CanvasReducerState,
+  description: string,
+  coalesceKey?: symbol,
+): HistoryStack {
+  return pushHistory(
+    state.history,
+    description,
+    state.items,
+    state.selection,
+    state.components,
+    coalesceKey,
+    state.variables,
+  );
+}
+
 function pushHistoryHelper(state: CanvasReducerState, description: string): CanvasReducerState {
   return {
     ...state,
-    history: pushHistory(state.history, description, state.items, state.selection, state.components),
+    history: pushStateHistory(state, description),
   };
 }
 
@@ -1504,13 +1591,7 @@ export function canvasReducer(
 
       const historyAfterReparent = skipHistory
         ? state.history
-        : pushHistory(
-            state.history,
-            `Moved ${sourceItem.name} into ${target.name}`,
-            state.items,
-            state.selection,
-            state.components
-          );
+        : pushStateHistory(state, `Moved ${sourceItem.name} into ${target.name}`);
 
       const node = canvasItemToDesignNode(sourceItem as FrameItem | TextItem);
 
@@ -1709,13 +1790,7 @@ export function canvasReducer(
         return result;
       };
 
-      const historyAfterBatch = action.historyPushed ? state.history : pushHistory(
-        state.history,
-        `Styled ${nodeIds.length} element${nodeIds.length === 1 ? "" : "s"}`,
-        state.items,
-        state.selection,
-        state.components
-      );
+      const historyAfterBatch = action.historyPushed ? state.history : pushStateHistory(state, `Styled ${nodeIds.length} element${nodeIds.length === 1 ? "" : "s"}`);
 
       // Artboards: update only the active artboard (one artboard per site)
       const targetItem = state.items.find((i) => i.id === action.itemId);
@@ -1824,13 +1899,7 @@ export function canvasReducer(
 
       const historyAfterPush = action.skipHistory
         ? state.history
-        : pushHistory(
-            state.history,
-            "Reordered element",
-            state.items,
-            state.selection,
-            state.components
-          );
+        : pushStateHistory(state, "Reordered element");
 
       return {
         ...state,
@@ -1865,13 +1934,7 @@ export function canvasReducer(
         return state;
       }
 
-      const historyAfterReparent = pushHistory(
-        state.history,
-        "Moved element to new container",
-        state.items,
-        state.selection,
-        state.components
-      );
+      const historyAfterReparent = pushStateHistory(state, "Moved element to new container");
 
       const targetItem = state.items.find((i) => i.id === itemId);
 
@@ -1977,13 +2040,7 @@ export function canvasReducer(
       const tryInsert = (pageTree: TreeNode): TreeNode | null =>
         insertSectionInTree(pageTree, parentKey, action.index, action.section);
 
-      const historyAfterInsert = pushHistory(
-        state.history,
-        `Added ${action.section.name} section`,
-        state.items,
-        state.selection,
-        state.components
-      );
+      const historyAfterInsert = pushStateHistory(state, `Added ${action.section.name} section`);
 
       const selectionAfterInsert = {
         ...state.selection,
@@ -2047,13 +2104,7 @@ export function canvasReducer(
           action.nodes as TreeNode[]
         );
 
-      const historyAfterPaste = pushHistory(
-        state.history,
-        action.nodes.length === 1 ? "Pasted layer" : `Pasted ${action.nodes.length} layers`,
-        state.items,
-        state.selection,
-        state.components
-      );
+      const historyAfterPaste = pushStateHistory(state, action.nodes.length === 1 ? "Pasted layer" : `Pasted ${action.nodes.length} layers`);
 
       const pastedIds = action.nodes.map((n) => n.id);
       const selectionAfterPaste = {
@@ -2216,13 +2267,7 @@ export function canvasReducer(
         return mutated ? ({ ...node, children: next } as TreeNode) : node;
       };
 
-      const historyAfterDup = pushHistory(
-        state.history,
-        "Duplicated section",
-        state.items,
-        state.selection,
-        state.components
-      );
+      const historyAfterDup = pushStateHistory(state, "Duplicated section");
 
       const cloneIds = Array.from(cloneBySourceId.values()).map((c) => {
         const cloneDesign = c.clone as DesignNode;
@@ -2289,13 +2334,7 @@ export function canvasReducer(
         return { ...pageTree, children: filtered };
       };
 
-      const historyAfterDel = pushHistory(
-        state.history,
-        "Removed section",
-        state.items,
-        state.selection,
-        state.components
-      );
+      const historyAfterDel = pushStateHistory(state, "Removed section");
 
       const selectionAfterDel = {
         ...state.selection,
@@ -2357,10 +2396,27 @@ export function canvasReducer(
       const dropOverride = <T extends TreeNode>(node: T): T => {
         const current = node as unknown as StylableNode;
         const overridesForBp = current.responsiveOverrides?.[bp];
-        if (!overridesForBp || !(property in overridesForBp)) return node;
+        if (!overridesForBp) return node;
+
+        const hasProp = property in overridesForBp;
+        const hasBindingOverride =
+          BINDABLE_STYLE_KEY_SET.has(property) &&
+          overridesForBp.tokenBindings !== undefined &&
+          property in overridesForBp.tokenBindings;
+
+        if (!hasProp && !hasBindingOverride) return node;
 
         const updated = { ...overridesForBp };
-        delete updated[property];
+        if (hasProp) delete updated[property];
+        if (hasBindingOverride && updated.tokenBindings) {
+          const nextBindings = { ...updated.tokenBindings };
+          delete nextBindings[property as BindableStyleKey];
+          if (Object.keys(nextBindings).length > 0) {
+            updated.tokenBindings = nextBindings;
+          } else {
+            delete updated.tokenBindings;
+          }
+        }
         return withBreakpointOverride(node, bp, updated);
       };
 
@@ -2387,13 +2443,9 @@ export function canvasReducer(
       const changed = nextItems.some((item, i) => item !== state.items[i]);
       if (!changed) return state;
 
-      const historyAfterReset = action.skipHistory ? state.history : pushHistory(
-        state.history,
-        "Reset responsive override",
-        state.items,
-        state.selection,
-        state.components
-      );
+      const historyAfterReset = action.skipHistory
+        ? state.history
+        : pushStateHistory(state, "Reset responsive override");
 
       return {
         ...state,
@@ -2444,13 +2496,7 @@ export function canvasReducer(
       const changed = nextItems.some((item, i) => item !== state.items[i]);
       if (!changed) return state;
 
-      const historyAfterToggle = pushHistory(
-        state.history,
-        "Toggle element visibility",
-        state.items,
-        state.selection,
-        state.components
-      );
+      const historyAfterToggle = pushStateHistory(state, "Toggle element visibility");
 
       return {
         ...state,
@@ -2648,13 +2694,7 @@ export function canvasReducer(
       const positions = computeAlignment(normalized, tree, action.direction);
       if (positions.size === 0) return state;
 
-      const historyAfterAlign = pushHistory(
-        state.history,
-        `Aligned nodes ${action.direction}`,
-        state.items,
-        state.selection,
-        state.components
-      );
+      const historyAfterAlign = pushStateHistory(state, `Aligned nodes ${action.direction}`);
 
       const applyPositions = (pageTree: TreeNode): TreeNode => {
         let result = pageTree;
@@ -2693,13 +2733,7 @@ export function canvasReducer(
       const distPositions = computeDistribution(distNormalized, distTree, action.axis);
       if (distPositions.size === 0) return state;
 
-      const historyAfterDist = pushHistory(
-        state.history,
-        `Distributed nodes ${action.axis}`,
-        state.items,
-        state.selection,
-        state.components
-      );
+      const historyAfterDist = pushStateHistory(state, `Distributed nodes ${action.axis}`);
 
       const applyDistPositions = (pageTree: TreeNode): TreeNode => {
         let result = pageTree;
@@ -2833,13 +2867,7 @@ export function canvasReducer(
       const sourceGroupedTree = applyGroup(groupArtboard.pageTree, true);
       if (!sourceGroupedTree) return state;
 
-      const historyAfterGroup = pushHistory(
-        state.history,
-        "Grouped nodes",
-        state.items,
-        state.selection,
-        state.components
-      );
+      const historyAfterGroup = pushStateHistory(state, "Grouped nodes");
 
       return {
         ...state,
@@ -2906,13 +2934,7 @@ export function canvasReducer(
         });
       };
 
-      const historyAfterUngroup = pushHistory(
-        state.history,
-        "Ungrouped nodes",
-        state.items,
-        state.selection,
-        state.components
-      );
+      const historyAfterUngroup = pushStateHistory(state, "Ungrouped nodes");
 
       return {
         ...state,
@@ -2946,7 +2968,8 @@ export function canvasReducer(
       const entry = entries[cursor];
       const same =
         stableSerialize(entry.stateBefore) === stableSerialize(state.items) &&
-        stableSerialize(entry.componentsBefore ?? []) === stableSerialize(state.components ?? []);
+        stableSerialize(entry.componentsBefore ?? []) === stableSerialize(state.components ?? []) &&
+        stableSerialize(entry.variablesBefore) === stableSerialize(state.variables);
       if (!same) return state;
       return {
         ...state,
@@ -2959,7 +2982,7 @@ export function canvasReducer(
       if (cursor < 0 || cursor !== entries.length - 1) return state;
       const entry = entries[cursor];
       if (!entry || entry.coalesceKey !== action.coalesceKey) return state;
-      return {
+      const nextState: CanvasReducerState = {
         ...state,
         items: entry.stateBefore,
         components: entry.componentsBefore ?? state.components,
@@ -2970,17 +2993,16 @@ export function canvasReducer(
         },
         updatedAt: now(),
       };
+      if (entry.variablesBefore !== undefined) {
+        nextState.variables = entry.variablesBefore;
+      } else {
+        delete nextState.variables;
+      }
+      return nextState;
     }
 
     case "PUSH_HISTORY": {
-      const history = pushHistory(
-        state.history,
-        action.description,
-        state.items,
-        state.selection,
-        state.components,
-        action.coalesceKey
-      );
+      const history = pushStateHistory(state, action.description, action.coalesceKey);
       return history === state.history ? state : { ...state, history };
     }
 
@@ -2999,7 +3021,13 @@ export function canvasReducer(
           updatedAt: now(),
         };
       }
-      const result = undo(state.history, state.items, state.selection, state.components);
+      const result = undo(
+        state.history,
+        state.items,
+        state.selection,
+        state.components,
+        state.variables,
+      );
       if (!result) return state;
 
       // Master edit mode boundary check — cannot undo past session start
@@ -3008,7 +3036,7 @@ export function canvasReducer(
         if (result.stack.cursor < boundary) return state;
       }
 
-      return {
+      const nextState: CanvasReducerState = {
         ...state,
         items: result.items,
         selection: {
@@ -3019,12 +3047,24 @@ export function canvasReducer(
         components: result.components,
         updatedAt: now(),
       };
+      if (result.restoredVariables !== undefined) {
+        nextState.variables = result.restoredVariables;
+      } else {
+        delete nextState.variables;
+      }
+      return nextState;
     }
 
     case "REDO": {
-      const result = redo(state.history, state.items, state.selection, state.components);
+      const result = redo(
+        state.history,
+        state.items,
+        state.selection,
+        state.components,
+        state.variables,
+      );
       if (!result) return state;
-      return {
+      const nextState: CanvasReducerState = {
         ...state,
         items: result.items,
         selection: {
@@ -3035,6 +3075,12 @@ export function canvasReducer(
         components: result.components,
         updatedAt: now(),
       };
+      if (result.restoredVariables !== undefined) {
+        nextState.variables = result.restoredVariables;
+      } else {
+        delete nextState.variables;
+      }
+      return nextState;
     }
 
     // ── Prompt ────────────────────────────────────────────────────────────
@@ -3100,13 +3146,7 @@ export function canvasReducer(
 
     case "REPLACE_SITE": {
       // Push history before replacing
-      const historyAfterPush = pushHistory(
-        state.history,
-        "Generated site",
-        state.items,
-        state.selection,
-        state.components
-      );
+      const historyAfterPush = pushStateHistory(state, "Generated site");
 
       // Remove all existing artboard items, keep everything else (detaching redlines on removed artboards)
       const removedArtboards = state.items.filter((item) => item.kind === "artboard");
@@ -3134,13 +3174,7 @@ export function canvasReducer(
     }
 
     case "RESTORE_SITE": {
-      const historyAfterPush = pushHistory(
-        state.history,
-        "Restored site",
-        state.items,
-        state.selection,
-        state.components
-      );
+      const historyAfterPush = pushStateHistory(state, "Restored site");
 
       const removedArtboards = state.items.filter((item) => item.kind === "artboard");
       const nonArtboards = detachSketchesTargetingRemovedItems(
@@ -3473,13 +3507,7 @@ export function canvasReducer(
         return { ...item, pageTree: tree };
       });
 
-      const historyAfterBatch = pushHistory(
-        state.history,
-        `Styled ${instanceIds.length} instance element${instanceIds.length === 1 ? "" : "s"}`,
-        state.items,
-        state.selection,
-        state.components
-      );
+      const historyAfterBatch = pushStateHistory(state, `Styled ${instanceIds.length} instance element${instanceIds.length === 1 ? "" : "s"}`);
 
       return {
         ...state,
@@ -4421,6 +4449,64 @@ export function canvasReducer(
           activeItemId: clearNodes ? null : state.selection.activeItemId,
           selectedNodeId: clearNodes ? null : state.selection.selectedNodeId,
           selectedNodeIds: clearNodes ? [] : state.selection.selectedNodeIds,
+        },
+        updatedAt: now(),
+      };
+    }
+
+    // ── Live Design Variables ───────────────────────────────────────────────
+
+    case "SET_VARIABLE_STORE": {
+      const sanitized = sanitizeDesignVariableStore(action.store);
+      if (!sanitized) return state;
+      return {
+        ...state,
+        variables: sanitized,
+        updatedAt: now(),
+      };
+    }
+
+    case "SET_ACTIVE_VARIABLE_MODE": {
+      if (!state.variables) return state;
+      const modeExists = state.variables.modes.some((m) => m.id === action.modeId);
+      if (!modeExists || state.variables.activeModeId === action.modeId) return state;
+      return {
+        ...state,
+        variables: {
+          ...state.variables,
+          activeModeId: action.modeId,
+        },
+        updatedAt: now(),
+      };
+    }
+
+    case "UPSERT_DESIGN_VARIABLE": {
+      const baseStore = state.variables ?? createDefaultVariableStore();
+      const exists = baseStore.variables.some((v) => v.id === action.variable.id);
+      const nextVariables = exists
+        ? baseStore.variables.map((v) => (v.id === action.variable.id ? action.variable : v))
+        : [...baseStore.variables, action.variable];
+      const sanitized = sanitizeDesignVariableStore({
+        ...baseStore,
+        variables: nextVariables,
+      });
+      if (!sanitized) return state;
+      return {
+        ...state,
+        variables: sanitized,
+        updatedAt: now(),
+      };
+    }
+
+    case "DELETE_DESIGN_VARIABLE": {
+      if (!state.variables) return state;
+      const nextVariables = state.variables.variables.filter((v) => v.id !== action.variableId);
+      if (nextVariables.length === state.variables.variables.length) return state;
+      return {
+        ...state,
+        variables: {
+          ...state.variables,
+          variables: nextVariables,
         },
         updatedAt: now(),
       };

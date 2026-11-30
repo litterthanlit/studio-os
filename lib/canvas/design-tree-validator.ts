@@ -9,6 +9,7 @@ import { sanitizeVectorDocumentData } from "./pen-path";
 import { isSafeGradientColor } from "./gradient-utils";
 import { hasRichFormatting, sanitizeTextSpans, spansToPlainText } from "./rich-text";
 import { parseSafeSvgMarkup, sanitizeSvgElements, sanitizeSvgViewBox } from "./safe-svg";
+import { sanitizeTokenBindings } from "./design-variables";
 
 const VALID_TYPES: Set<string> = new Set([
   "frame",
@@ -622,6 +623,25 @@ function normalizeStyle(
           }));
         }
       }
+    }
+  }
+
+  if ("tokenBindings" in style) {
+    const cleanBindings = sanitizeTokenBindings(style.tokenBindings, {
+      isOverride: options?.isOverride,
+    });
+    if (cleanBindings) {
+      style.tokenBindings = cleanBindings;
+    } else if (
+      options?.isOverride &&
+      rawStyle.tokenBindings &&
+      typeof rawStyle.tokenBindings === "object" &&
+      !Array.isArray(rawStyle.tokenBindings) &&
+      Object.keys(rawStyle.tokenBindings as Record<string, unknown>).length === 0
+    ) {
+      style.tokenBindings = {};
+    } else {
+      delete style.tokenBindings;
     }
   }
 

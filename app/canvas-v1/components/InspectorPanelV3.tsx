@@ -1038,6 +1038,7 @@ export function InspectorPanelV3({
           nodes={selectedDesignNodes}
           documentColors={documentColors}
           tasteProfile={projectTasteProfile}
+          designTokens={projectTokens}
           isCanvasRootItem={isCanvasRootItem}
           canvasPosition={
             singleSelected ? { x: singleSelected.x, y: singleSelected.y } : undefined

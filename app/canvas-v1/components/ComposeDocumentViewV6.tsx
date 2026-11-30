@@ -11,6 +11,7 @@ import { getParent } from "@/lib/canvas/nested-selection";
 import { resolveTree, computeComponentsResolveEpoch } from "@/lib/canvas/component-resolver";
 import type { Breakpoint } from "@/lib/canvas/compose";
 import { designStyleToCSS } from "@/lib/canvas/design-style-to-css";
+import { variablesToCssVars, type DesignVariableStore } from "@/lib/canvas/design-variables";
 import {
   collectTreeMotionCss,
   escapeCssAttributeValue,
@@ -227,6 +228,8 @@ type ComposeDocumentViewV6Props = {
   onDrawComplete?: () => void;
   /** Pause native motion while the containing canvas item is being dragged. */
   isItemDragging?: boolean;
+  /** Live design variables store for CSS custom property injection & token bindings. */
+  variableStore?: DesignVariableStore | null;
 };
 
 /** Legacy ADD_TEXT placeholder — Esc still discards if unchanged from this string. */
@@ -1551,10 +1554,11 @@ function BreakoutBadge() {
 
 // ── Main Render Function ───────────────────────────────────────────
 
-function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, selectedNodeId, selectedNodeIds, editingNodeId, interactive, onSelect, onToggleSelect, onStartEdit, onCommitEdit, onLiveRichText, onDiscardTextEdit, onContextMenu, rootNodeId, hideRootSelectionChrome = false, onInsertSection, onOpenGallery, liveHits }: {
+function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, variableStore = null, selectedNodeId, selectedNodeIds, editingNodeId, interactive, onSelect, onToggleSelect, onStartEdit, onCommitEdit, onLiveRichText, onDiscardTextEdit, onContextMenu, rootNodeId, hideRootSelectionChrome = false, onInsertSection, onOpenGallery, liveHits }: {
   node: DesignNode;
   breakpoint?: Breakpoint;
   zoom?: number;
+  variableStore?: DesignVariableStore | null;
   selectedNodeId: string | null;
   /** All selected node IDs for multi-select outline rendering. */
   selectedNodeIds: string[];
@@ -1580,7 +1584,11 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, selectedNode
 }): React.ReactElement | null {
   const [isHovered, setIsHovered] = React.useState(false);
   if (node.hidden?.[breakpoint]) return null;
-  const cssStyle = withoutMotionStyleProperties(designStyleToCSS(node.style), node, breakpoint);
+  const cssStyle = withoutMotionStyleProperties(
+    designStyleToCSS(node.style, variableStore ? { variableStore } : undefined),
+    node,
+    breakpoint,
+  );
   const selLevel = interactive ? getSelectionLevel(node.id, selectedNodeId, selectedNodeIds) : "none";
   const isRootNode = rootNodeId != null && node.id === rootNodeId;
   const suppressRootOutline = isRootNode && hideRootSelectionChrome;
@@ -1618,6 +1626,7 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, selectedNode
             node={child}
             breakpoint={breakpoint}
             zoom={zoom}
+            variableStore={variableStore}
             selectedNodeId={selectedNodeId}
             selectedNodeIds={selectedNodeIds}
             editingNodeId={editingNodeId}
@@ -1686,6 +1695,7 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, selectedNode
                     node={child}
                     breakpoint={breakpoint}
                     zoom={zoom}
+                    variableStore={variableStore}
                     selectedNodeId={selectedNodeId}
                     selectedNodeIds={selectedNodeIds}
                     editingNodeId={editingNodeId}
@@ -1888,7 +1898,13 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, selectedNode
         wrapperStyle.position = "relative";
       }
 
-      const hrStyle: React.CSSProperties = { ...dividerRuleStyle(node), pointerEvents: "none" };
+      const hrStyle: React.CSSProperties = {
+        ...dividerRuleStyle(
+          node,
+          typeof cssStyle.borderColor === "string" ? cssStyle.borderColor : undefined,
+        ),
+        pointerEvents: "none",
+      };
 
       return (
         <div
@@ -2337,6 +2353,7 @@ export function ComposeDocumentViewV6({
   hideRootSelectionChrome = false,
   onDrawComplete,
   isItemDragging = false,
+  variableStore = null,
 }: ComposeDocumentViewV6Props) {
   const [editingNodeId, setEditingNodeId] = React.useState<string | null>(null);
   const historyPushedRef = React.useRef(false);
@@ -2346,6 +2363,7 @@ export function ComposeDocumentViewV6({
   const containerRef = React.useRef<HTMLDivElement>(null);
   const motionScopeId = React.useId();
   const [replay, setReplay] = React.useState(() => ({ all: 0, nodes: new Map<string, number>() }));
+  const cssVars = React.useMemo(() => variablesToCssVars(variableStore), [variableStore]);
 
   const componentsEpoch = computeComponentsResolveEpoch(components);
   const instanceTree = React.useMemo(
@@ -3440,7 +3458,7 @@ export function ComposeDocumentViewV6({
 
   return (
     <div
-      style={{ position: "relative", width: "100%" }}
+      style={{ ...cssVars, position: "relative", width: "100%" } as React.CSSProperties}
       data-motion-scope={motionCss ? motionScopeId : undefined}
       data-motion-paused={motionCss && (isItemDragging || isDragging || isResizing) ? "true" : undefined}
     >
@@ -3531,6 +3549,7 @@ export function ComposeDocumentViewV6({
           node={resolvedTree}
           breakpoint={breakpoint}
           zoom={zoom}
+          variableStore={variableStore}
           selectedNodeId={selectedNodeId}
           selectedNodeIds={selectedNodeIds}
           editingNodeId={editingNodeId}

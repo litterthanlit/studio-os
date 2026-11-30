@@ -1,15 +1,54 @@
 import type { Breakpoint, DesignNode, DesignNodeStyle } from "./design-node";
+import type { BindableStyleKey, TokenBindings } from "./design-variables";
+
+/**
+ * Merges breakpoint override `tokenBindings` per-key over desktop `tokenBindings`.
+ * - Non-empty string values override that key.
+ * - `""` (tombstone) detaches a desktop binding on that key without touching sibling keys.
+ * - Empty `{}` (legacy clear-all) clears all desktop bindings.
+ */
+export function mergeTokenBindings(
+  base: TokenBindings | undefined,
+  override: TokenBindings | undefined,
+): TokenBindings | undefined {
+  if (override === undefined) return base;
+  const overrideEntries = Object.entries(override);
+  if (overrideEntries.length === 0) return undefined;
+  const merged: TokenBindings = { ...(base ?? {}) };
+  for (const [key, value] of overrideEntries) {
+    if (value === "") {
+      delete merged[key as BindableStyleKey];
+    } else if (typeof value === "string" && value.length > 0) {
+      merged[key as BindableStyleKey] = value;
+    }
+  }
+  return Object.keys(merged).length > 0 ? merged : undefined;
+}
 
 /**
  * Resolves a node's effective style at `breakpoint` by merging `responsiveOverrides[breakpoint]`
- * over desktop `node.style`. Shared by the inspector, selection summary, and TSX export.
+ * over desktop `node.style`, deep-merging `tokenBindings` per key.
+ * Shared by the inspector, selection summary, canvas tree resolution, and TSX/HTML exports.
  */
 export function resolveEffectiveStyle(
   node: DesignNode,
   breakpoint: Breakpoint = "desktop"
 ): DesignNodeStyle {
   if (breakpoint !== "desktop" && node.responsiveOverrides?.[breakpoint]) {
-    return { ...node.style, ...node.responsiveOverrides[breakpoint] };
+    const override = node.responsiveOverrides[breakpoint]!;
+    const merged: DesignNodeStyle = { ...node.style, ...override };
+    if (node.style.tokenBindings !== undefined || override.tokenBindings !== undefined) {
+      const mergedBindings = mergeTokenBindings(
+        node.style.tokenBindings,
+        override.tokenBindings,
+      );
+      if (mergedBindings) {
+        merged.tokenBindings = mergedBindings;
+      } else {
+        delete merged.tokenBindings;
+      }
+    }
+    return merged;
   }
   return node.style;
 }
@@ -55,6 +94,7 @@ export const OVERRIDE_CLEARED_VALUE: { [K in keyof DesignNodeStyle]?: DesignNode
   scrimColor: "",
   gridTemplate: "",
   gridTemplateRows: "",
+  tokenBindings: {},
   textTransform: "none",
   fontVariantNumeric: "normal",
   textGradient: { type: "linear", stops: [] },
@@ -66,6 +106,13 @@ export function isUnsetStyleValue(value: unknown): boolean {
   if (typeof value !== "string") return false;
   const v = value.trim().toLowerCase();
   return v === "" || v === "transparent" || v === "none";
+}
+
+function hasNonEmptyTokenBindings(value: unknown): boolean {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  return Object.values(value as Record<string, unknown>).some(
+    (entry) => typeof entry === "string" && entry.length > 0,
+  );
 }
 
 /**
@@ -81,6 +128,34 @@ export function overridePatch(
   const drop: Array<keyof DesignNodeStyle> = [];
   for (const [rawKey, value] of Object.entries(patch)) {
     const key = rawKey as keyof DesignNodeStyle;
+    if (key === "tokenBindings") {
+      const baseBindings = base?.tokenBindings;
+      const baseHasBindings = hasNonEmptyTokenBindings(baseBindings);
+      if (value === undefined) {
+        if (baseHasBindings) set.tokenBindings = {};
+        else drop.push(key);
+      } else if (value && typeof value === "object" && !Array.isArray(value)) {
+        const cleaned: TokenBindings = {};
+        for (const [bindKey, entry] of Object.entries(value as Record<string, unknown>)) {
+          if (typeof entry !== "string") continue;
+          if (entry.length > 0) {
+            cleaned[bindKey as BindableStyleKey] = entry;
+          } else if (entry === "" && baseBindings?.[bindKey as BindableStyleKey]) {
+            cleaned[bindKey as BindableStyleKey] = "";
+          }
+        }
+        if (Object.keys(cleaned).length > 0) {
+          set.tokenBindings = cleaned;
+        } else if (Object.keys(value as Record<string, unknown>).length === 0 && baseHasBindings) {
+          set.tokenBindings = {};
+        } else {
+          drop.push(key);
+        }
+      } else {
+        drop.push(key);
+      }
+      continue;
+    }
     if (value !== undefined) set[key] = value;
     else if (isUnsetStyleValue(base?.[key])) drop.push(key);
     // A non-empty effects list replaces the legacy shadow/blur, so they can simply go

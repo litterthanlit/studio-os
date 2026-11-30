@@ -68,6 +68,7 @@ import {
 } from "./InspectorGlyphField";
 import { GridTemplatePicker } from "./GridTemplatePicker";
 import { TasteScalePicks, type FieldTaste } from "./InspectorTaste";
+import { TokenBindPopover, type NumericTokenOption } from "./TokenBindPopover";
 import type { SpacingScale, TasteField } from "@/lib/taste/inspector-taste";
 
 /** The taste layer for this section (single selection with a taste profile only). */
@@ -110,6 +111,11 @@ export type LayoutSectionProps = {
   isForbiddenField: (field: string) => boolean;
   showFlexChildControls?: boolean;
   taste?: LayoutTaste;
+  spacingTokens?: NumericTokenOption[];
+  boundGapTokenId?: string | null;
+  boundPaddingTokenId?: string | null;
+  onBindGapToken?: (tokenId: string | null) => void;
+  onBindPaddingToken?: (tokenId: string | null) => void;
 };
 
 const SECTION_BODY = "flex flex-col gap-2 px-4 pb-3";
@@ -591,13 +597,37 @@ export function LayoutSection({
   isForbiddenField,
   showFlexChildControls = true,
   taste,
+  spacingTokens,
+  boundGapTokenId = null,
+  boundPaddingTokenId = null,
+  onBindGapToken,
+  onBindPaddingToken,
 }: LayoutSectionProps) {
   const mode = layoutModeOf(style);
   const isGrid = mode === "grid";
   const display = styleToDisplay(style);
   const columns = describeColumns(style.gridTemplate);
-  const gap = parseGap(style.gap);
-  const padding = style.padding;
+  const boundGapToken = React.useMemo(
+    () => (boundGapTokenId ? (spacingTokens?.find((t) => t.id === boundGapTokenId) ?? null) : null),
+    [boundGapTokenId, spacingTokens]
+  );
+  const boundPaddingToken = React.useMemo(
+    () => (boundPaddingTokenId ? (spacingTokens?.find((t) => t.id === boundPaddingTokenId) ?? null) : null),
+    [boundPaddingTokenId, spacingTokens]
+  );
+  const gap =
+    boundGapToken !== null
+      ? { row: boundGapToken.resolvedValue, column: boundGapToken.resolvedValue }
+      : parseGap(style.gap);
+  const padding =
+    boundPaddingToken !== null
+      ? {
+          top: boundPaddingToken.resolvedValue,
+          right: boundPaddingToken.resolvedValue,
+          bottom: boundPaddingToken.resolvedValue,
+          left: boundPaddingToken.resolvedValue,
+        }
+      : style.padding;
 
   // The link is UI state for one selection: a new selection starts from whether its sides match.
   const [link, setLink] = React.useState(() => ({ key: selectionKey, linked: sidesEqual(padding) }));
@@ -614,11 +644,22 @@ export function LayoutSection({
   };
 
   function writeGap(next: Partial<typeof gap>) {
-    applyDerived((own) => ({ gap: formatGap({ ...parseGap(own.gap), ...next }) }), "Changed gap", true);
+    applyDerived(
+      (own) => ({
+        gap: formatGap({
+          ...(boundGapToken !== null
+            ? { row: boundGapToken.resolvedValue, column: boundGapToken.resolvedValue }
+            : parseGap(own.gap)),
+          ...next,
+        }),
+      }),
+      "Changed gap",
+      true
+    );
   }
 
   const hasPaddingValue = Boolean(
-    padding && (padding.top || padding.right || padding.bottom || padding.left)
+    boundPaddingTokenId || (padding && (padding.top || padding.right || padding.bottom || padding.left))
   );
   const [paddingOpenState, setPaddingOpenState] = React.useState<{ key: string; open: boolean }>({
     key: "",
@@ -630,6 +671,7 @@ export function LayoutSection({
     hasOverride("padding") ||
     (paddingOpenState.key === selectionKey && paddingOpenState.open);
 
+  const hasSpacingTokens = Boolean(spacingTokens && spacingTokens.length > 0);
   const linkButton = showPadding ? (
     <InspectorIconButton
       label={linked ? "Edit each padding side" : "Same padding on all sides"}
@@ -640,6 +682,22 @@ export function LayoutSection({
       <IconPaddingSides />
     </InspectorIconButton>
   ) : null;
+
+  const sectionActions =
+    showPadding && !showLayout && hasSpacingTokens && onBindPaddingToken ? (
+      <div className="flex items-center gap-[2px]">
+        <TokenBindPopover
+          label="Padding"
+          tokens={spacingTokens!}
+          boundTokenId={boundPaddingTokenId}
+          disabled={isForbiddenField("padding")}
+          onBind={onBindPaddingToken}
+        />
+        {linkButton}
+      </div>
+    ) : (
+      linkButton
+    );
 
   if (!showLayout && showPadding && !paddingOpen) {
     return (
@@ -666,7 +724,7 @@ export function LayoutSection({
   // (app/canvas-v1/hooks/canvas-keyboard-scope.ts).
   return (
     <div data-layout-section>
-    <InspectorDrawerSection title={showLayout ? "Layout" : "Padding"} actions={linkButton}>
+    <InspectorDrawerSection title={showLayout ? "Layout" : "Padding"} actions={sectionActions}>
       <div className={SECTION_BODY}>
         {showLayout && (
           <>
@@ -756,19 +814,32 @@ export function LayoutSection({
               </div>
 
               <div className="flex min-w-0 flex-col gap-1.5">
-                <InspectorGlyphNumberField
-                  leading={<IconGapColumn />}
-                  label="Column gap"
-                  value={gap.column}
-                  placeholder="0"
-                  min={0}
-                  disabled={isForbiddenField("gap")}
-                  hasOverride={hasOverride("gap")}
-                  onResetOverride={() => resetOverride("gap")}
-                  taste={taste?.field("gapColumn")}
-                  onChange={(e) => writeGap({ column: numberOrUndefined(e.target.value) ?? 0 })}
-                  onBlur={historyFlush}
-                />
+                <div className="flex items-center gap-1">
+                  <div className="min-w-0 flex-1">
+                    <InspectorGlyphNumberField
+                      leading={<IconGapColumn />}
+                      label="Column gap"
+                      value={gap.column}
+                      placeholder="0"
+                      min={0}
+                      disabled={isForbiddenField("gap")}
+                      hasOverride={hasOverride("gap")}
+                      onResetOverride={() => resetOverride("gap")}
+                      taste={taste?.field("gapColumn")}
+                      onChange={(e) => writeGap({ column: numberOrUndefined(e.target.value) ?? 0 })}
+                      onBlur={historyFlush}
+                    />
+                  </div>
+                  {hasSpacingTokens && onBindGapToken && (
+                    <TokenBindPopover
+                      label="Gap"
+                      tokens={spacingTokens!}
+                      boundTokenId={boundGapTokenId}
+                      disabled={isForbiddenField("gap")}
+                      onBind={onBindGapToken}
+                    />
+                  )}
+                </div>
                 <InspectorGlyphNumberField
                   leading={<IconGapRow />}
                   label="Row gap"
@@ -861,11 +932,22 @@ export function LayoutSection({
         {showPadding && (
           <div className="flex flex-col gap-1.5" role="group" aria-label="Padding" data-layout-padding={linked ? "linked" : "sides"}>
             {(showLayout || taste?.spacingScale) && (
-              <span className="-mb-0.5 block text-[11px] text-[var(--text-muted)]">
-                {taste?.spacingScale
-                  ? `${showLayout ? "Padding · taste scale" : "Taste scale"}${verticalPicks ? " · top & bottom" : ""}`
-                  : "Padding"}
-              </span>
+              <div className="-mb-0.5 flex items-center justify-between gap-1">
+                <span className="block text-[11px] text-[var(--text-muted)]">
+                  {taste?.spacingScale
+                    ? `${showLayout ? "Padding · taste scale" : "Taste scale"}${verticalPicks ? " · top & bottom" : ""}`
+                    : "Padding"}
+                </span>
+                {showLayout && hasSpacingTokens && onBindPaddingToken && (
+                  <TokenBindPopover
+                    label="Padding"
+                    tokens={spacingTokens!}
+                    boundTokenId={boundPaddingTokenId}
+                    disabled={isForbiddenField("padding")}
+                    onBind={onBindPaddingToken}
+                  />
+                )}
+              </div>
             )}
             {taste?.spacingScale && (
               <TasteScalePicks

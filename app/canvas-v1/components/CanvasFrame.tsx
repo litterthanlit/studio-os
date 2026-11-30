@@ -46,6 +46,7 @@ export const CanvasFrame = React.memo(function CanvasFrame({
   const activeBreakpoint = useCanvasSelector((s) => s.activeBreakpoint ?? "desktop");
   const components = useCanvasSelector((s) => s.components);
   const masterEditDirty = useCanvasSelector((s) => Boolean(s.masterEditSession?.dirty));
+  const variableStore = useCanvasSelector((s) => s.variables ?? null);
   // Node selection only matters to the active item; other items select constants and skip it.
   const selectedNodeId = useCanvasSelector((s) => (isActive ? s.selection.selectedNodeId : null));
   const selectedNodeIds = useCanvasSelector((s) =>
@@ -455,6 +456,7 @@ export const CanvasFrame = React.memo(function CanvasFrame({
           canvasTool={activeTool}
           onDrawComplete={onDrawComplete}
           isItemDragging={isDragging}
+          variableStore={variableStore}
           hideRootSelectionChrome
           itemId={item.id}
           zoom={zoom}

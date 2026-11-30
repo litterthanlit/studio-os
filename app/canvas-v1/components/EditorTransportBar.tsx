@@ -167,7 +167,7 @@ export function EditorTransportBar({
         className={cn(dockCellClass(promptOpen), "gap-2 pl-2.5 pr-3 text-[12.5px] font-medium")}
       >
         <DockIcon icon={IconPrompt} />
-        <span>Direction</span>
+        <span className={promptOpen ? "text-[var(--text-primary)]" : undefined}>Direction</span>
         {dockBadgeCount > 0 && (
           <span
             data-testid="direction-dock-badge"

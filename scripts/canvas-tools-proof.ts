@@ -141,6 +141,20 @@ function main() {
   assert.equal(new Set(dockSvgs.map((tag) => /width="([^"]+)"/.exec(tag)?.[1])).size, 1, "Every dock icon renders at one size");
   assert.equal(new Set(dockSvgs.map((tag) => /stroke-width="([^"]+)"/.exec(tag)?.[1])).size, 1, "Every dock icon renders at one stroke");
   assert.ok(dockHtml.includes('data-testid="direction-dock-badge"'), "Direction badge renders");
+  const openDockHtml = renderToStaticMarkup(
+    React.createElement(EditorTransportBar, {
+      activeTool: "select",
+      onToolChange: () => {},
+      inspectMode: false,
+      onToggleInspect: () => {},
+      promptOpen: true,
+      onTogglePrompt: () => {},
+    }),
+  );
+  assert.ok(
+    openDockHtml.includes('class="text-[var(--text-primary)]">Direction</span>'),
+    "Open Direction label uses high-contrast --text-primary while keeping accent on the glyph",
+  );
   console.log("[PASS] 3-dock-tools: All 7 primary tools + Inspect + Direction K at one shared icon size and stroke");
 
   // 4. Clickable empty section titles in InspectorDrawerSection

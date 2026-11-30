@@ -369,21 +369,34 @@ function parsePath(d: string): { subpaths: Subpath[]; zeroSegments: string[] } |
   let cmd = "";
   let cur: Pt = { x: 0, y: 0 };
   let start: Pt = { x: 0, y: 0 };
-  let ctrl: Pt | null = null;
+  let cubicCtrl: Pt | null = null;
+  let quadCtrl: Pt | null = null;
   const subpaths: Subpath[] = [];
   const zeroSegments: string[] = [];
   let sub: Subpath | null = null;
   const num = () => Number(tokens[i++]);
   while (i < tokens.length) {
-    if (/[a-zA-Z]/.test(tokens[i])) cmd = tokens[i++];
+    const startIdx = i;
+    if (/[a-zA-Z]/.test(tokens[i])) {
+      cmd = tokens[i++];
+    } else if (cmd === "" || cmd.toUpperCase() === "Z") {
+      // Stray number before any command or immediately after close-path Z/z.
+      return null;
+    }
     const up = cmd.toUpperCase();
     if (!(up in PARAMS)) return null;
+    const paramCount = PARAMS[up];
+    if (i + paramCount > tokens.length) return null;
+    for (let k = 0; k < paramCount; k++) {
+      if (/[a-zA-Z]/.test(tokens[i + k])) return null;
+    }
     const rel = cmd !== up;
     const ox = rel ? cur.x : 0;
     const oy = rel ? cur.y : 0;
     const pt = (): Pt => ({ x: num() + ox, y: num() + oy });
     let next: Pt = cur;
-    let nextCtrl: Pt | null = null;
+    let nextCubicCtrl: Pt | null = null;
+    let nextQuadCtrl: Pt | null = null;
     let drawn: Pt[] = [];
     switch (up) {
       case "M":
@@ -394,7 +407,6 @@ function parsePath(d: string): { subpaths: Subpath[]; zeroSegments: string[] } |
         cmd = rel ? "l" : "L";
         break;
       case "L":
-      case "T":
         next = pt();
         drawn = [next];
         break;
@@ -408,7 +420,12 @@ function parsePath(d: string): { subpaths: Subpath[]; zeroSegments: string[] } |
         break;
       case "C":
       case "S": {
-        const c1 = up === "C" ? pt() : ctrl ? { x: 2 * cur.x - ctrl.x, y: 2 * cur.y - ctrl.y } : cur;
+        const c1: Pt =
+          up === "C"
+            ? pt()
+            : cubicCtrl
+              ? { x: 2 * cur.x - cubicCtrl.x, y: 2 * cur.y - cubicCtrl.y }
+              : cur;
         const c2 = pt();
         next = pt();
         const p0 = cur;
@@ -420,11 +437,17 @@ function parsePath(d: string): { subpaths: Subpath[]; zeroSegments: string[] } |
             y: u * u * u * p0.y + 3 * u * u * t * c1.y + 3 * u * t * t * c2.y + t * t * t * p3.y,
           };
         });
-        nextCtrl = c2;
+        nextCubicCtrl = c2;
         break;
       }
-      case "Q": {
-        const c = pt();
+      case "Q":
+      case "T": {
+        const c: Pt =
+          up === "Q"
+            ? pt()
+            : quadCtrl
+              ? { x: 2 * cur.x - quadCtrl.x, y: 2 * cur.y - quadCtrl.y }
+              : cur;
         next = pt();
         const p0 = cur;
         const p2 = next;
@@ -432,6 +455,7 @@ function parsePath(d: string): { subpaths: Subpath[]; zeroSegments: string[] } |
           x: (1 - t) ** 2 * p0.x + 2 * (1 - t) * t * c.x + t * t * p2.x,
           y: (1 - t) ** 2 * p0.y + 2 * (1 - t) * t * c.y + t * t * p2.y,
         }));
+        nextQuadCtrl = c;
         break;
       }
       case "A": {
@@ -448,8 +472,10 @@ function parsePath(d: string): { subpaths: Subpath[]; zeroSegments: string[] } |
         if (sub) sub.closed = true;
         if (dist(cur, start) > 0) drawn = [start];
         next = start;
+        cmd = "";
         break;
     }
+    if (i === startIdx) return null;
     if ([next.x, next.y].some(Number.isNaN)) return null;
     if (up !== "M" && up !== "Z") {
       const f = (v: number) => +v.toFixed(2);
@@ -465,7 +491,8 @@ function parsePath(d: string): { subpaths: Subpath[]; zeroSegments: string[] } |
       if (!sub) return null;
       sub.pts.push(...drawn);
     }
-    ctrl = nextCtrl;
+    cubicCtrl = nextCubicCtrl;
+    quadCtrl = nextQuadCtrl;
     cur = next;
   }
   return { subpaths, zeroSegments };
@@ -638,6 +665,23 @@ if (process.argv.includes("--print-ink")) {
   console.log(`{\n${rows.join("\n")}\n}`);
   process.exit(0);
 }
+function selfCheckPathParser() {
+  if (parsePath("M 2 2 L 10 10 Z 5") !== null) {
+    fail("parsePath self-check: stray number after Z must be rejected");
+  }
+  if (parsePath("M 2 2 L 10 10 z 5") !== null) {
+    fail("parsePath self-check: stray number after z must be rejected");
+  }
+  const smoothQuad = parsePath("M 2 10 Q 5 37 8 10 T 14 10");
+  const smoothQuadBox = smoothQuad?.subpaths[0] ? boxOf(smoothQuad.subpaths[0].pts) : null;
+  if (!smoothQuadBox || smoothQuadBox.y0 > -3.4) {
+    fail(
+      `parsePath self-check: smooth quadratic T curve must reflect prior Q control point (got y0=${smoothQuadBox?.y0?.toFixed(2) ?? "null"}, expected <= -3.4)`
+    );
+  }
+}
+
+selfCheckPathParser();
 checkInk(inkByIcon);
 checkDock(parse(DOCK_FILE));
 

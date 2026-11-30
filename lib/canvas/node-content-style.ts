@@ -122,10 +122,10 @@ export function buttonReset(node: DesignNode): CSSProperties {
 }
 
 /** A divider draws one rule; its border props style the rule, not a box around it. */
-export function dividerRuleStyle(node: DesignNode): CSSProperties {
+export function dividerRuleStyle(node: DesignNode, resolvedBorderColor?: string): CSSProperties {
   return {
     border: "none",
-    borderTop: `${node.style.borderWidth ?? 1}px solid ${node.style.borderColor || "rgba(0,0,0,0.1)"}`,
+    borderTop: `${node.style.borderWidth ?? 1}px solid ${resolvedBorderColor || node.style.borderColor || "rgba(0,0,0,0.1)"}`,
     width: "100%",
     margin: 0,
   };
@@ -229,8 +229,16 @@ export function toggleTrackStyle(css: CSSProperties, node: DesignNode): CSSPrope
   const state = inputStateOf(node);
   const width = typeof node.style.width === "number" && node.style.width >= 28 ? node.style.width : 40;
   const height = typeof node.style.height === "number" && node.style.height >= 16 ? node.style.height : 22;
+  const restCss = { ...css };
+  const cssBackgroundColor = restCss.backgroundColor;
+  delete restCss.backgroundColor;
+  delete restCss.padding;
+  const uncheckedBackground =
+    (typeof cssBackgroundColor === "string" && cssBackgroundColor) ||
+    node.style.background ||
+    "#D4D4D8";
   return {
-    ...css,
+    ...restCss,
     display: "inline-flex",
     alignItems: "center",
     justifyContent: checked ? "flex-end" : "flex-start",
@@ -241,7 +249,7 @@ export function toggleTrackStyle(css: CSSProperties, node: DesignNode): CSSPrope
     paddingBottom: 2,
     paddingLeft: 2,
     borderRadius: 9999,
-    background: checked ? (node.style.accent || "#4B57DB") : (node.style.background || "#D4D4D8"),
+    background: checked ? (node.style.accent || "#4B57DB") : uncheckedBackground,
     boxSizing: "border-box",
     flexShrink: css.flexShrink ?? 0,
     ...(state === "disabled" ? { opacity: 0.5 } : {}),
@@ -284,11 +292,17 @@ export function inputShellStyle(css: CSSProperties, node: DesignNode): CSSProper
     alignItems: "center",
     gap: css.gap ?? 8,
     minHeight: css.minHeight ?? (css.height == null ? 40 : undefined),
-    paddingTop: css.paddingTop ?? 8,
-    paddingBottom: css.paddingBottom ?? 8,
-    paddingLeft: css.paddingLeft ?? 12,
-    paddingRight: css.paddingRight ?? 12,
-    background: css.background ?? "#FFFFFF",
+    ...(css.padding === undefined
+      ? {
+          paddingTop: css.paddingTop ?? 8,
+          paddingBottom: css.paddingBottom ?? 8,
+          paddingLeft: css.paddingLeft ?? 12,
+          paddingRight: css.paddingRight ?? 12,
+        }
+      : {}),
+    ...(css.background === undefined
+      ? { backgroundColor: css.backgroundColor ?? "#FFFFFF" }
+      : {}),
     borderWidth: css.borderWidth ?? 1,
     borderStyle: css.borderStyle ?? "solid",
     borderColor,

@@ -22,6 +22,8 @@ import {
   InspectorTextInput,
 } from "./InspectorField";
 import { InspectorLayerRow, OverrideResetDot } from "./InspectorLayerRow";
+import type { ColorPickerTokenOption } from "../ColorPickerPopover";
+import { TokenBindPopover, type NumericTokenOption } from "./TokenBindPopover";
 import { formatPaint, isEmptyPaint, parsePaint, withAlpha } from "./layer-paint";
 import { LayoutSection } from "./LayoutSection";
 import { changedOnly } from "@/lib/canvas/alignment-grid";
@@ -70,6 +72,14 @@ import {
   type TasteField,
 } from "@/lib/taste/inspector-taste";
 import type { TasteProfile } from "@/types/taste-profile";
+import type { DesignSystemTokens } from "@/lib/canvas/generate-system";
+import {
+  createDefaultVariableStore,
+  findVariableById,
+  resolveVariableValue,
+  type BindableStyleKey,
+  type TokenBindings,
+} from "@/lib/canvas/design-variables";
 import { InspectorDrawerSection } from "./InspectorDrawerSection";
 import { GradientEditor } from "./GradientEditor";
 import { createDefaultGradientFromColor, formatGradientSummary, gradientToCss } from "@/lib/canvas/gradient-utils";
@@ -597,6 +607,89 @@ export function classifyMultiSelect(nodes: DesignNode[]) {
   return { showSize, showLayout, showSpacing, showTypography, showFill, showAppearance };
 }
 
+// ── Token binding helpers ───────────────────────────────────────────────────
+
+const BINDABLE_STYLE_KEY_SET: ReadonlySet<string> = new Set<BindableStyleKey>([
+  "background",
+  "foreground",
+  "borderColor",
+  "borderRadius",
+  "gap",
+  "padding",
+]);
+
+function removeTokenBindingsKeys(
+  existing: TokenBindings | undefined,
+  keysToRemove: BindableStyleKey[],
+): { changed: boolean; next: TokenBindings | undefined } {
+  if (!existing) return { changed: false, next: undefined };
+  let changed = false;
+  const next: TokenBindings = { ...existing };
+  for (const key of keysToRemove) {
+    if (key in next && next[key] !== undefined) {
+      delete next[key];
+      changed = true;
+    }
+  }
+  if (!changed) return { changed: false, next: existing };
+  return {
+    changed: true,
+    next: Object.keys(next).length > 0 ? next : undefined,
+  };
+}
+
+function withAutoDetachedBindings(
+  patch: Partial<DesignNodeStyle>,
+  currentStyle: DesignNodeStyle,
+  isOverrideMode = false,
+): Partial<DesignNodeStyle> {
+  if ("tokenBindings" in patch || !currentStyle.tokenBindings) return patch;
+
+  const keysToClear: BindableStyleKey[] = [];
+  for (const rawKey of Object.keys(patch)) {
+    if (BINDABLE_STYLE_KEY_SET.has(rawKey)) {
+      const k = rawKey as BindableStyleKey;
+      if (currentStyle.tokenBindings[k]) {
+        keysToClear.push(k);
+      }
+    }
+  }
+  if (
+    "gradient" in patch &&
+    patch.gradient &&
+    currentStyle.tokenBindings.background &&
+    !keysToClear.includes("background")
+  ) {
+    keysToClear.push("background");
+  }
+  if (keysToClear.length === 0) return patch;
+
+  if (isOverrideMode) {
+    const tombstones: TokenBindings = {};
+    for (const key of keysToClear) tombstones[key] = "";
+    return { ...patch, tokenBindings: tombstones };
+  }
+
+  const { next } = removeTokenBindingsKeys(currentStyle.tokenBindings, keysToClear);
+  return { ...patch, tokenBindings: next };
+}
+
+function patchTouchesBoundKey(
+  patch: Partial<DesignNodeStyle>,
+  currentStyle: DesignNodeStyle,
+): boolean {
+  if ("tokenBindings" in patch || !currentStyle.tokenBindings) return false;
+  for (const rawKey of Object.keys(patch)) {
+    if (BINDABLE_STYLE_KEY_SET.has(rawKey) && currentStyle.tokenBindings[rawKey as BindableStyleKey]) {
+      return true;
+    }
+  }
+  if ("gradient" in patch && patch.gradient && currentStyle.tokenBindings.background) {
+    return true;
+  }
+  return false;
+}
+
 // ── DesignNodeInspector ─────────────────────────────────────────────────────
 
 type DesignNodeInspectorProps = {
@@ -605,6 +698,8 @@ type DesignNodeInspectorProps = {
   documentColors: string[];
   /** The project's taste profile: marks, tokens, off-taste hints and the spacing scale. */
   tasteProfile?: TasteProfile | null;
+  /** Optional project design tokens used to seed default live variables. */
+  designTokens?: DesignSystemTokens | null;
   isCanvasRootItem?: boolean;
   canvasPosition?: { x: number; y: number };
   onMoveCanvasItem?: (x: number, y: number) => void;
@@ -616,6 +711,7 @@ export function DesignNodeInspector({
   nodes,
   documentColors,
   tasteProfile,
+  designTokens,
   isCanvasRootItem = false,
   canvasPosition,
   onMoveCanvasItem,
@@ -648,10 +744,10 @@ export function DesignNodeInspector({
   const isNonDesktop = breakpoint !== "desktop";
   const overrides = primaryNode.responsiveOverrides?.[breakpoint];
 
-  /** What renders at this breakpoint: the override merges over the base shallowly. */
+  /** What renders at this breakpoint: the override merges over the base (with per-key tokenBindings merge). */
   const layoutStyle = React.useMemo<DesignNodeStyle>(
-    () => (isNonDesktop && overrides ? { ...style, ...overrides } : style),
-    [isNonDesktop, overrides, style]
+    () => resolveEffectiveStyle(primaryNode, breakpoint),
+    [primaryNode, breakpoint]
   );
   /**
    * The style every value field reads (Layout, Appearance, Typography, the fill rows, effects), so
@@ -817,10 +913,21 @@ export function DesignNodeInspector({
     if (isMultiSelect) return false;
     // Component override check for instance children
     if (isInstanceChild && instanceContext?.overrides?.style) {
-      return (instanceContext.overrides.style as Record<string, unknown>)[property] !== undefined;
+      const instStyle = instanceContext.overrides.style as Partial<DesignNodeStyle>;
+      if ((instStyle as Record<string, unknown>)[property] !== undefined) return true;
+      return (
+        BINDABLE_STYLE_KEY_SET.has(property) &&
+        instStyle.tokenBindings !== undefined &&
+        property in instStyle.tokenBindings
+      );
     }
     if (!isNonDesktop || !overrides) return false;
-    return (overrides as Record<string, unknown>)[property] !== undefined;
+    if ((overrides as Record<string, unknown>)[property] !== undefined) return true;
+    return (
+      BINDABLE_STYLE_KEY_SET.has(property) &&
+      overrides.tokenBindings !== undefined &&
+      property in overrides.tokenBindings
+    );
   }
 
   function resetOverride(property: keyof DesignNodeStyle) {
@@ -932,24 +1039,69 @@ export function DesignNodeInspector({
     return filtered && Object.keys(filtered).length > 0 ? (filtered as Partial<DesignNodeStyle>) : null;
   }
 
+  /** A node's style as it renders at this breakpoint (the override merges over the base). */
+  const ownStyle = (node: DesignNode): DesignNodeStyle => resolveEffectiveStyle(node, breakpoint);
+
+  const isBreakpointOverride = isNonDesktop && !isInstanceChild;
+
   function updateStyle(patch: Partial<DesignNodeStyle>) {
-    const allowed = allowedPatch(patch);
-    if (!allowed || !writeChanges(allowed)) return;
-    const description = isInstanceChild
-      ? "Styled instance override"
-      : isMultiSelect
-        ? `Styled ${nodes.length} nodes`
+    const baseAllowed = allowedPatch(patch);
+    if (!baseAllowed) return;
+
+    if (!isMultiSelect) {
+      const nextPatch = withAutoDetachedBindings(baseAllowed, effectiveStyle, isBreakpointOverride);
+      if (!writeChanges(nextPatch)) return;
+      const description = isInstanceChild
+        ? "Styled instance override"
         : `Styled ${primaryNode.type}`;
-    history.begin(description);
-    writeStyle(allowed);
+      history.begin(description);
+      writeStyle(nextPatch);
+      return;
+    }
+
+    if (!nodes.some((node) => patchTouchesBoundKey(baseAllowed, ownStyle(node)))) {
+      if (!writeChanges(baseAllowed)) return;
+      history.begin(`Styled ${nodes.length} nodes`);
+      writeStyle(baseAllowed);
+      return;
+    }
+
+    const writes = nodes
+      .map((node) => ({ node, patch: withAutoDetachedBindings(baseAllowed, ownStyle(node), isBreakpointOverride) }))
+      .filter((w) => writeChanges(w.patch, w.node));
+    if (writes.length === 0) return;
+    history.begin(`Styled ${nodes.length} nodes`);
+    for (const { node, patch: nodePatch } of writes) writeNodeStyle(node, nodePatch);
   }
 
   function applyImmediate(patch: Partial<DesignNodeStyle>, description: string) {
-    const allowed = allowedPatch(patch);
-    if (!allowed || !writeChanges(allowed)) return;
+    const baseAllowed = allowedPatch(patch);
+    if (!baseAllowed) return;
+
+    if (!isMultiSelect) {
+      const nextPatch = withAutoDetachedBindings(baseAllowed, effectiveStyle, isBreakpointOverride);
+      if (!writeChanges(nextPatch)) return;
+      history.flush();
+      dispatch({ type: "PUSH_HISTORY", description });
+      writeStyle(nextPatch);
+      return;
+    }
+
+    if (!nodes.some((node) => patchTouchesBoundKey(baseAllowed, ownStyle(node)))) {
+      if (!writeChanges(baseAllowed)) return;
+      history.flush();
+      dispatch({ type: "PUSH_HISTORY", description });
+      writeStyle(baseAllowed);
+      return;
+    }
+
+    const writes = nodes
+      .map((node) => ({ node, patch: withAutoDetachedBindings(baseAllowed, ownStyle(node), isBreakpointOverride) }))
+      .filter((w) => writeChanges(w.patch, w.node));
+    if (writes.length === 0) return;
     history.flush();
     dispatch({ type: "PUSH_HISTORY", description });
-    writeStyle(allowed);
+    for (const { node, patch: nodePatch } of writes) writeNodeStyle(node, nodePatch);
   }
 
   // ── Taste layer (single selection with a profile): see lib/taste/inspector-taste.ts ──
@@ -1007,8 +1159,19 @@ export function DesignNodeInspector({
    * and nothing is written or pushed to history when no key is left.
    */
   function applyDerived(make: (style: DesignNodeStyle) => Partial<DesignNodeStyle>, description: string, burst = false) {
+    const keepBoundChanges = (raw: Partial<DesignNodeStyle>, own: DesignNodeStyle): Partial<DesignNodeStyle> => {
+      const diff = changedOnly(raw, own);
+      if (!own.tokenBindings) return diff;
+      const out: Partial<DesignNodeStyle> = { ...diff };
+      for (const rawKey of Object.keys(raw)) {
+        if (BINDABLE_STYLE_KEY_SET.has(rawKey) && own.tokenBindings[rawKey as BindableStyleKey]) {
+          (out as Record<string, unknown>)[rawKey] = (raw as Record<string, unknown>)[rawKey];
+        }
+      }
+      return out;
+    };
     if (!isMultiSelect) {
-      const patch = changedOnly(make(layoutStyle), layoutStyle);
+      const patch = keepBoundChanges(make(layoutStyle), layoutStyle);
       if (Object.keys(patch).length === 0) return;
       if (burst) updateStyle(patch);
       else applyImmediate(patch, description);
@@ -1016,8 +1179,9 @@ export function DesignNodeInspector({
     }
     const writes = nodes
       .map((node) => {
-        const own = isNonDesktop ? { ...node.style, ...node.responsiveOverrides?.[breakpoint] } : node.style;
-        return { node, patch: changedOnly(make(own), own) };
+        const own = resolveEffectiveStyle(node, breakpoint);
+        const derived = keepBoundChanges(make(own), own);
+        return { node, patch: withAutoDetachedBindings(derived, own, isBreakpointOverride) };
       })
       .filter((w) => writeChanges(w.patch, w.node));
     if (writes.length === 0) return;
@@ -1165,16 +1329,26 @@ export function DesignNodeInspector({
     const description = isMultiSelect
       ? `Styled ${nodes.length} nodes padding`
       : `Styled ${primaryNode.type} padding`;
+    const basePatch = buildPaddingStylePatch(patch);
     history.begin(description);
 
-    batchUpdate.updateStyle(buildPaddingStylePatch(patch));
+    if (!isMultiSelect) {
+      batchUpdate.updateStyle(withAutoDetachedBindings(basePatch, effectiveStyle, isBreakpointOverride));
+      return;
+    }
+
+    if (!nodes.some((node) => Boolean(ownStyle(node).tokenBindings?.padding))) {
+      batchUpdate.updateStyle(basePatch);
+      return;
+    }
+
+    for (const node of nodes) {
+      writeNodeStyle(node, withAutoDetachedBindings(basePatch, ownStyle(node), isBreakpointOverride));
+    }
   }
 
   // ── Paint layers: fill, text fill, border (one colour string each; see layer-paint.ts) ──
   const selectionKey = `${artboard.id}/${nodeIds.join(",")}`;
-  /** A node's style as it renders at this breakpoint (the override merges over the base). */
-  const ownStyle = (node: DesignNode): DesignNodeStyle =>
-    isNonDesktop ? { ...node.style, ...node.responsiveOverrides?.[breakpoint] } : node.style;
 
   /** The slot across the selection: shared value ("" when mixed), mixed, any node has one. */
   function paintOf(key: PaintKey) {
@@ -1309,6 +1483,82 @@ export function DesignNodeInspector({
     return DEFAULT_TEXT_FILL;
   }
 
+  // ── Live design variables (token binding & detach) ──────────────────────
+  const variableStore = React.useMemo(
+    () => canvasState.variables ?? createDefaultVariableStore(designTokens, tasteProfile),
+    [canvasState.variables, designTokens, tasteProfile]
+  );
+
+  const colorTokens = React.useMemo<ColorPickerTokenOption[]>(() => {
+    const out: ColorPickerTokenOption[] = [];
+    for (const v of variableStore.variables) {
+      if (v.scope !== "color") continue;
+      const val = resolveVariableValue(variableStore, v.id, variableStore.activeModeId);
+      if (typeof val !== "string" || !val) continue;
+      out.push({ id: v.id, name: v.name, cssVar: v.cssVar, resolvedValue: val });
+    }
+    return out;
+  }, [variableStore]);
+
+  const radiusTokens = React.useMemo<NumericTokenOption[]>(() => {
+    const out: NumericTokenOption[] = [];
+    for (const v of variableStore.variables) {
+      if (v.scope !== "radius") continue;
+      const val = resolveVariableValue(variableStore, v.id, variableStore.activeModeId);
+      if (typeof val !== "number" || !Number.isFinite(val)) continue;
+      out.push({ id: v.id, name: v.name, cssVar: v.cssVar, resolvedValue: val });
+    }
+    return out;
+  }, [variableStore]);
+
+  const spacingTokens = React.useMemo<NumericTokenOption[]>(() => {
+    const out: NumericTokenOption[] = [];
+    for (const v of variableStore.variables) {
+      if (v.scope !== "spacing") continue;
+      const val = resolveVariableValue(variableStore, v.id, variableStore.activeModeId);
+      if (typeof val !== "number" || !Number.isFinite(val)) continue;
+      out.push({ id: v.id, name: v.name, cssVar: v.cssVar, resolvedValue: val });
+    }
+    return out;
+  }, [variableStore]);
+
+  const boundFillToken = React.useMemo(() => {
+    if (isMultiSelect) return null;
+    const id = effectiveStyle.tokenBindings?.background;
+    return id ? (colorTokens.find((t) => t.id === id) ?? null) : null;
+  }, [colorTokens, effectiveStyle.tokenBindings?.background, isMultiSelect]);
+
+  const boundTextToken = React.useMemo(() => {
+    if (isMultiSelect) return null;
+    const id = effectiveStyle.tokenBindings?.foreground;
+    return id ? (colorTokens.find((t) => t.id === id) ?? null) : null;
+  }, [colorTokens, effectiveStyle.tokenBindings?.foreground, isMultiSelect]);
+
+  const boundBorderToken = React.useMemo(() => {
+    if (isMultiSelect) return null;
+    const id = effectiveStyle.tokenBindings?.borderColor;
+    return id ? (colorTokens.find((t) => t.id === id) ?? null) : null;
+  }, [colorTokens, effectiveStyle.tokenBindings?.borderColor, isMultiSelect]);
+
+  const boundRadiusToken = React.useMemo(() => {
+    if (isMultiSelect) return null;
+    const id = effectiveStyle.tokenBindings?.borderRadius;
+    return id ? (radiusTokens.find((t) => t.id === id) ?? null) : null;
+  }, [effectiveStyle.tokenBindings?.borderRadius, isMultiSelect, radiusTokens]);
+  const boundRadiusTokenId = boundRadiusToken?.id ?? null;
+
+  const boundGapTokenId = React.useMemo(() => {
+    if (isMultiSelect) return null;
+    const id = effectiveStyle.tokenBindings?.gap;
+    return id && spacingTokens.some((t) => t.id === id) ? id : null;
+  }, [effectiveStyle.tokenBindings?.gap, isMultiSelect, spacingTokens]);
+
+  const boundPaddingTokenId = React.useMemo(() => {
+    if (isMultiSelect) return null;
+    const id = effectiveStyle.tokenBindings?.padding;
+    return id && spacingTokens.some((t) => t.id === id) ? id : null;
+  }, [effectiveStyle.tokenBindings?.padding, isMultiSelect, spacingTokens]);
+
   const fillPaint = paintOf("background");
   const textPaint = paintOf("foreground");
   const borderPaint = paintOf("borderColor");
@@ -1318,10 +1568,108 @@ export function DesignNodeInspector({
     mixedFillKind || (effectiveStyle.gradient?.stops.length ?? 0) < 2
       ? undefined
       : effectiveStyle.gradient;
-  const hasFill = fillPaint.present || anyGradient;
-  const hasBorder = borderPaint.present;
+  const hasFill = fillPaint.present || anyGradient || Boolean(boundFillToken);
+  const hasTextFill = textPaint.present || Boolean(boundTextToken);
+  const hasBorder = borderPaint.present || Boolean(boundBorderToken);
   const fillRemoveBlocked = clearBlockedReason(FILL_CLEARS);
   const solidBlocked = anyGradient ? clearBlockedReason(GRADIENT_CLEARS) : undefined;
+
+  function bindStyleToken(
+    key: BindableStyleKey,
+    tokenId: string | null,
+    options?: { burst?: boolean }
+  ) {
+    if (isMultiSelect || isForbiddenField(key)) return;
+
+    if (tokenId === null) {
+      const existingTokenId = effectiveStyle.tokenBindings?.[key];
+      const { changed, next } = removeTokenBindingsKeys(effectiveStyle.tokenBindings, [key]);
+      if (!changed) return;
+
+      const activeVal = existingTokenId
+        ? resolveVariableValue(variableStore, existingTokenId, variableStore.activeModeId)
+        : undefined;
+      const detachPatch: Partial<DesignNodeStyle> = {
+        tokenBindings: isBreakpointOverride ? { [key]: "" } : next,
+      };
+      if (activeVal !== undefined) {
+        if (
+          (key === "background" || key === "foreground" || key === "borderColor") &&
+          typeof activeVal === "string"
+        ) {
+          detachPatch[key] = activeVal;
+        } else if ((key === "borderRadius" || key === "gap") && typeof activeVal === "number") {
+          detachPatch[key] = activeVal;
+        } else if (key === "padding" && typeof activeVal === "number") {
+          detachPatch.padding = { top: activeVal, right: activeVal, bottom: activeVal, left: activeVal };
+        }
+      }
+
+      if (options?.burst) {
+        updateStyle(detachPatch);
+      } else {
+        applyImmediate(detachPatch, `Detached ${key} token`);
+      }
+      return;
+    }
+
+    const variable = findVariableById(variableStore, tokenId);
+    if (!variable) return;
+    const resolvedVal = resolveVariableValue(variableStore, tokenId, variableStore.activeModeId);
+    if (resolvedVal === undefined) return;
+
+    const nextBindings: TokenBindings = isBreakpointOverride
+      ? { [key]: tokenId }
+      : {
+          ...effectiveStyle.tokenBindings,
+          [key]: tokenId,
+        };
+
+    let bindPatch: Partial<DesignNodeStyle>;
+    if (key === "background") {
+      bindPatch = {
+        background: String(resolvedVal),
+        ...(effectiveStyle.gradient && !solidBlocked ? { gradient: undefined } : {}),
+        tokenBindings: nextBindings,
+      };
+    } else if (key === "foreground" || key === "borderColor") {
+      bindPatch = {
+        [key]: String(resolvedVal),
+        tokenBindings: nextBindings,
+      };
+    } else if (key === "borderRadius") {
+      const num = Number(resolvedVal);
+      if (!Number.isFinite(num)) return;
+      bindPatch = {
+        borderRadius: num,
+        tokenBindings: nextBindings,
+      };
+      setRadiusIndividualMode(false);
+    } else if (key === "gap") {
+      const num = Number(resolvedVal);
+      if (!Number.isFinite(num)) return;
+      bindPatch = {
+        gap: num,
+        tokenBindings: nextBindings,
+      };
+    } else {
+      const num = Number(resolvedVal);
+      if (!Number.isFinite(num)) return;
+      bindPatch = {
+        padding: { top: num, right: num, bottom: num, left: num },
+        tokenBindings: nextBindings,
+      };
+    }
+
+    const allowed = allowedPatch(bindPatch);
+    if (!allowed || !writeChanges(allowed)) return;
+    history.flush();
+    dispatch({ type: "PUSH_HISTORY", description: `Bound ${key} token` });
+    if (!canvasState.variables) {
+      dispatch({ type: "SET_VARIABLE_STORE", store: variableStore });
+    }
+    writeStyle(allowed);
+  }
 
   // Border width lives behind a disclosure on the border row; open while it differs from 1px.
   const [borderExtras, setBorderExtras] = React.useState<{ key: string; open: boolean } | null>(null);
@@ -1336,9 +1684,20 @@ export function DesignNodeInspector({
       return;
     }
     applyDerived(
-      (own) => own.gradient ? {} : ({
-        gradient: createDefaultGradientFromColor(own.background),
-      }),
+      (own) => {
+        if (own.gradient) return {};
+        const boundBgId = own.tokenBindings?.background;
+        const resolvedBoundBg = boundBgId
+          ? resolveVariableValue(variableStore, boundBgId, variableStore.activeModeId)
+          : undefined;
+        const seedColor =
+          typeof resolvedBoundBg === "string" && resolvedBoundBg
+            ? resolvedBoundBg
+            : own.background;
+        return {
+          gradient: createDefaultGradientFromColor(seedColor),
+        };
+      },
       "Switched to gradient fill"
     );
   }
@@ -1745,17 +2104,17 @@ export function DesignNodeInspector({
   }
 
   const hideEmptyRootTextFill =
-    isCanvasRoot && primaryNode.type === "frame" && !textPaint.present;
+    isCanvasRoot && primaryNode.type === "frame" && !hasTextFill;
 
   const textFillSection = showStylesTextColorRow && !hideEmptyRootTextFill ? (
     <InspectorSectionCluster ariaLabel="Text fill">
       <InspectorDrawerSection
         title="Text fill"
-        empty={!textPaint.present}
+        empty={!hasTextFill}
         onEmptyClick={() => applyImmediate({ foreground: inheritedForeground() }, "Added text fill")}
         emptyDisabled={isForbiddenField("foreground")}
         actions={
-          !textPaint.present ? (
+          !hasTextFill ? (
             <>
               {slotOverrideDot("Text fill", ["foreground"])}
               <InspectorIconButton
@@ -1776,6 +2135,13 @@ export function DesignNodeInspector({
             color={textPaint.value}
             mixed={textPaint.mixed}
             documentColors={documentColors}
+            colorTokens={isMultiSelect ? undefined : colorTokens}
+            boundToken={boundTextToken}
+            onBindToken={
+              isMultiSelect
+                ? undefined
+                : (id, opts) => bindStyleToken("foreground", id, { burst: id === null && !opts?.immediate })
+            }
             hasOverride={hasOverride("foreground")}
             onResetOverride={() => resetOverride("foreground")}
             disabled={isForbiddenField("foreground")}
@@ -3042,6 +3408,11 @@ export function DesignNodeInspector({
                     paddingHint: tasteHint(["paddingTop", "paddingBottom"]),
                   }
             }
+            spacingTokens={isMultiSelect ? undefined : spacingTokens}
+            boundGapTokenId={boundGapTokenId}
+            boundPaddingTokenId={boundPaddingTokenId}
+            onBindGapToken={isMultiSelect ? undefined : (id) => bindStyleToken("gap", id)}
+            onBindPaddingToken={isMultiSelect ? undefined : (id) => bindStyleToken("padding", id)}
           />
         </InspectorSectionCluster>
       )}
@@ -3076,7 +3447,7 @@ export function DesignNodeInspector({
           }
         >
           <div className={SECTION_BODY}>
-            <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_24px] items-center gap-1.5">
+            <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-center gap-1.5">
               <InspectorGlyphNumberField
                 leading={<IconOpacity />}
                 label="Opacity"
@@ -3114,9 +3485,11 @@ export function DesignNodeInspector({
                         ? ""
                         : isMultiSelect
                           ? (comparisons?.borderRadius?.sharedValue as number | "") ?? ""
-                          : radiusCorners.isFour
-                            ? radiusCorners.values[0] || ""
-                            : effectiveStyle.borderRadius ?? ""
+                          : boundRadiusToken !== null
+                            ? boundRadiusToken.resolvedValue
+                            : radiusCorners.isFour
+                              ? radiusCorners.values[0] || ""
+                              : effectiveStyle.borderRadius ?? ""
                     }
                     mixed={isMultiSelect && comparisons?.borderRadius?.status === "mixed"}
                     placeholder={radiusIndividualMode ? "Mixed" : "0"}
@@ -3130,13 +3503,24 @@ export function DesignNodeInspector({
                     onChange={(e) => updateStyle({ borderRadius: Number(e.target.value) || undefined })}
                     onBlur={() => history.flush()}
                   />
-                  <InspectorIconButton
-                    label={radiusIndividualMode ? "Same radius on all corners" : "Radius per corner"}
-                    pressed={radiusIndividualMode}
-                    onClick={() => handleRadiusModeChange(radiusIndividualMode ? "uniform" : "individual")}
-                  >
-                    <IconRadiusCorners />
-                  </InspectorIconButton>
+                  <div className="flex items-center gap-[2px]">
+                    {!isMultiSelect && radiusTokens.length > 0 && (
+                      <TokenBindPopover
+                        label="Radius"
+                        tokens={radiusTokens}
+                        boundTokenId={boundRadiusTokenId}
+                        disabled={isForbiddenField("borderRadius")}
+                        onBind={(id) => bindStyleToken("borderRadius", id)}
+                      />
+                    )}
+                    <InspectorIconButton
+                      label={radiusIndividualMode ? "Same radius on all corners" : "Radius per corner"}
+                      pressed={radiusIndividualMode}
+                      onClick={() => handleRadiusModeChange(radiusIndividualMode ? "uniform" : "individual")}
+                    >
+                      <IconRadiusCorners />
+                    </InspectorIconButton>
+                  </div>
                 </>
               )}
             </div>
@@ -3281,6 +3665,13 @@ export function DesignNodeInspector({
                   color={fillPaint.value}
                   mixed={fillPaint.mixed}
                   documentColors={documentColors}
+                  colorTokens={isMultiSelect ? undefined : colorTokens}
+                  boundToken={boundFillToken}
+                  onBindToken={
+                    isMultiSelect
+                      ? undefined
+                      : (id, opts) => bindStyleToken("background", id, { burst: id === null && !opts?.immediate })
+                  }
                   hasOverride={hasOverride("background") || hasOverride("gradient")}
                   onResetOverride={() => {
                     if (hasOverride("background")) resetOverride("background");
@@ -3522,6 +3913,9 @@ export function DesignNodeInspector({
                 label="Line"
                 color={borderPaint.value || DEFAULT_DIVIDER_LINE}
                 documentColors={documentColors}
+                colorTokens={colorTokens}
+                boundToken={boundBorderToken}
+                onBindToken={(id, opts) => bindStyleToken("borderColor", id, { burst: id === null && !opts?.immediate })}
                 hasOverride={hasOverride("borderColor")}
                 onResetOverride={() => resetOverride("borderColor")}
                 disabled={isForbiddenField("borderColor")}
@@ -3565,6 +3959,13 @@ export function DesignNodeInspector({
                 color={borderPaint.value}
                 mixed={borderPaint.mixed}
                 documentColors={documentColors}
+                colorTokens={isMultiSelect ? undefined : colorTokens}
+                boundToken={boundBorderToken}
+                onBindToken={
+                  isMultiSelect
+                    ? undefined
+                    : (id, opts) => bindStyleToken("borderColor", id, { burst: id === null && !opts?.immediate })
+                }
                 hasOverride={hasOverride("borderColor")}
                 onResetOverride={() => resetOverride("borderColor")}
                 disabled={isForbiddenField("borderColor")}

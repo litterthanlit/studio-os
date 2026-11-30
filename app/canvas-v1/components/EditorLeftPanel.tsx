@@ -14,8 +14,9 @@ import { useCanvasImageUploader } from "@/lib/canvas/use-canvas-asset-upload";
 import { withAssetIdentity } from "@/lib/canvas/use-data-url-asset-migration";
 import { IconPlus } from "./EditorIcons";
 import { LayersPanelV3 } from "./LayersPanelV3";
+import { VariablesPanel } from "./VariablesPanel";
 
-export type EditorLeftTabId = "layers" | "sources";
+export type EditorLeftTabId = "layers" | "sources" | "tokens";
 
 type EditorLeftPanelProps = {
   projectId: string;
@@ -286,10 +287,10 @@ export function EditorLeftPanel({
         onChange={(e) => void handleFilesSelected(e.target.files)}
       />
 
-      {/* Single crisp header row: recessed segmented tabs (Layers | Sources) + Add (when on Sources) */}
+      {/* Single crisp header row: recessed segmented tabs (Layers | Sources | Tokens) + Add (when on Sources) */}
       <div className="flex h-11 shrink-0 items-center justify-between gap-1 border-b border-[var(--border-subtle)] px-2">
         <div
-          className="flex min-w-0 items-center gap-[2px] rounded-[6px] bg-[var(--inspector-control-bg)] p-[2px]"
+          className="flex min-w-0 flex-1 items-center gap-[2px] rounded-[6px] bg-[var(--inspector-control-bg)] p-[2px]"
           role="tablist"
           aria-label="Left sidebar"
         >
@@ -297,6 +298,7 @@ export function EditorLeftPanel({
             [
               { id: "layers" as const, label: "Layers", count: null },
               { id: "sources" as const, label: "Sources", count: refCount > 0 ? refCount : null },
+              { id: "tokens" as const, label: "Tokens", count: null },
             ] as const
           ).map((tab) => {
             const isActive = activeTab === tab.id;
@@ -308,15 +310,15 @@ export function EditorLeftPanel({
                 aria-selected={isActive}
                 onClick={() => onTabChange(tab.id)}
                 className={cn(
-                  "flex h-7 cursor-pointer items-center gap-1 rounded-[4px] px-2.5 text-[12px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/40",
+                  "flex h-7 min-w-0 flex-1 cursor-pointer items-center justify-center gap-1 rounded-[4px] px-1.5 text-[11.5px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/40",
                   isActive
                     ? "bg-[var(--seg-active-bg)] text-[var(--text-primary)] shadow-[0_1px_2px_rgba(0,0,0,0.16)]"
                     : "bg-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                 )}
               >
-                <span>{tab.label}</span>
+                <span className="truncate">{tab.label}</span>
                 {tab.count !== null && (
-                  <span className="font-mono text-[10.5px] tabular-nums opacity-80">
+                  <span className="shrink-0 font-mono text-[10px] tabular-nums opacity-80">
                     {tab.count}
                   </span>
                 )}
@@ -331,7 +333,7 @@ export function EditorLeftPanel({
             onClick={triggerUpload}
             disabled={!imageUploader || isUploading}
             title="Add reference images"
-            className="flex h-7 shrink-0 cursor-pointer items-center gap-0.5 rounded-[4px] px-2 text-[11px] font-medium text-[var(--accent-text)] transition-colors hover:bg-[var(--inspector-control-bg)] disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50"
+            className="flex h-7 shrink-0 cursor-pointer items-center gap-0.5 rounded-[4px] px-1.5 text-[11px] font-medium text-[var(--accent-text)] transition-colors hover:bg-[var(--inspector-control-bg)] disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50"
           >
             <IconPlus size={12} strokeWidth={1.1} />
             <span>{isUploading ? "Adding…" : "Add"}</span>
@@ -359,6 +361,8 @@ export function EditorLeftPanel({
             canUpload={Boolean(imageUploader)}
           />
         )}
+
+        {activeTab === "tokens" && <VariablesPanel projectId={projectId} />}
       </div>
 
       {/* Right-edge resize handle */}

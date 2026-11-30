@@ -13,6 +13,13 @@ import {
 } from "./design-motion";
 import { resolveEffectiveStyle } from "./breakpoint-override";
 import { designStyleToCSS } from "./design-style-to-css";
+import {
+  findVariableById,
+  isSafeCssVarName,
+  type BindableStyleKey,
+  type DesignVariableStore,
+  type TokenBindings,
+} from "./design-variables";
 import { MOBILE_MEDIA_MAX_WIDTH } from "./compose";
 import { resolveIcon } from "./icon-registry";
 import { resolveBreakpointTree } from "./responsive-tree";
@@ -163,6 +170,37 @@ function desktopInlineConflicts(
   return false;
 }
 
+function extractCssVarRef(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  if (!/^var\(/i.test(trimmed) || !trimmed.endsWith(")")) return null;
+  let depth = 0;
+  for (let i = 3; i < trimmed.length; i += 1) {
+    const ch = trimmed[i];
+    if (ch === "(") {
+      depth += 1;
+    } else if (ch === ")") {
+      depth -= 1;
+      if (depth < 0) return null;
+      if (depth === 0 && i !== trimmed.length - 1) return null;
+    }
+  }
+  if (depth !== 0) return null;
+  const inner = trimmed.slice(4, -1);
+  const match = inner.match(/^\s*(--[a-z0-9][a-z0-9-]{0,62})\s*(?:,|$)/i);
+  return match ? `var(${match[1]})` : null;
+}
+
+function omitTokenBinding(
+  bindings: TokenBindings | undefined,
+  key: BindableStyleKey,
+): TokenBindings | undefined {
+  if (!bindings || !(key in bindings)) return bindings;
+  const next: TokenBindings = { ...bindings };
+  delete next[key];
+  return Object.keys(next).length > 0 ? next : undefined;
+}
+
 function cssToTailwindAndInline(
   css: CSSProperties,
   responsivePrefix = "",
@@ -233,6 +271,12 @@ function cssToTailwindAndInline(
   if (typeof inline.gap === "number") {
     emit("gap", spacingClass("gap", inline.gap, responsivePrefix));
     delete inline.gap;
+  } else {
+    const gapVar = extractCssVarRef(inline.gap);
+    if (gapVar) {
+      emit("gap", `${responsivePrefix}gap-[${gapVar}]`);
+      delete inline.gap;
+    }
   }
   if (typeof inline.rowGap === "number") {
     emit("rowGap", spacingClass("gap-y", inline.rowGap, responsivePrefix));
@@ -243,6 +287,11 @@ function cssToTailwindAndInline(
     delete inline.columnGap;
   }
 
+  const paddingVar = extractCssVarRef(inline.padding);
+  if (paddingVar) {
+    emit("padding", `${responsivePrefix}p-[${paddingVar}]`);
+    delete inline.padding;
+  }
   for (const side of ["Top", "Right", "Bottom", "Left"] as const) {
     const key = `padding${side}` as keyof CSSProperties;
     const value = inline[key];
@@ -288,17 +337,35 @@ function cssToTailwindAndInline(
   else if (inline.textAlign === "right") take("textAlign", "text-right");
 
   if (typeof inline.color === "string") {
-    emit("color", colorClass("text", inline.color, responsivePrefix));
+    const colorVar = extractCssVarRef(inline.color);
+    emit(
+      "color",
+      colorVar
+        ? `${responsivePrefix}text-[${colorVar}]`
+        : colorClass("text", inline.color, responsivePrefix),
+    );
     delete inline.color;
   }
 
   if (typeof inline.backgroundColor === "string" && !inline.background) {
-    emit("backgroundColor", colorClass("bg", inline.backgroundColor, responsivePrefix));
+    const bgVar = extractCssVarRef(inline.backgroundColor);
+    emit(
+      "backgroundColor",
+      bgVar
+        ? `${responsivePrefix}bg-[${bgVar}]`
+        : colorClass("bg", inline.backgroundColor, responsivePrefix),
+    );
     delete inline.backgroundColor;
   }
 
   if (typeof inline.borderColor === "string") {
-    emit("borderColor", colorClass("border", inline.borderColor, responsivePrefix));
+    const borderVar = extractCssVarRef(inline.borderColor);
+    emit(
+      "borderColor",
+      borderVar
+        ? `${responsivePrefix}border-[${borderVar}]`
+        : colorClass("border", inline.borderColor, responsivePrefix),
+    );
     delete inline.borderColor;
   }
 
@@ -318,6 +385,12 @@ function cssToTailwindAndInline(
           : `${responsivePrefix}rounded-[${inline.borderRadius}px]`;
     emit("borderRadius", radiusClass);
     delete inline.borderRadius;
+  } else {
+    const radiusVar = extractCssVarRef(inline.borderRadius);
+    if (radiusVar) {
+      emit("borderRadius", `${responsivePrefix}rounded-[${radiusVar}]`);
+      delete inline.borderRadius;
+    }
   }
 
   if (typeof inline.opacity === "number") {
@@ -505,17 +578,18 @@ function responsiveClassesForNode(
   node: DesignNode,
   extraDesktopInline?: CSSProperties,
   hasMotion = false,
+  variableStore?: DesignVariableStore | null,
 ): string[] {
   const mobile = node.responsiveOverrides?.mobile;
   if (!mobile || Object.keys(mobile).length === 0) return [];
   const mp = mobileResponsivePrefix();
-  const desktopCss = exportNodeStyle(node, hasMotion);
+  const desktopCss = exportNodeStyle(node, hasMotion, undefined, variableStore);
   const desktopConverted = cssToTailwindAndInline(desktopCss);
   const desktopInline: CSSProperties = extraDesktopInline
     ? { ...desktopConverted.inline, ...extraDesktopInline }
     : desktopConverted.inline;
 
-  const mergedMobileCss = exportNodeStyle(node, hasMotion, "mobile");
+  const mergedMobileCss = exportNodeStyle(node, hasMotion, "mobile", variableStore);
   const diffCss: CSSProperties = {};
   for (const [key, mobileVal] of Object.entries(mergedMobileCss)) {
     const mobileSerialized = serializeComparableCssValue(key, mobileVal);
@@ -539,7 +613,11 @@ function responsiveClassesForNode(
     diffCss.backgroundColor = mergedMobileCss.backgroundColor;
   }
   for (const side of ["paddingTop", "paddingRight", "paddingBottom", "paddingLeft"] as const) {
-    if (desktopCss[side] !== undefined && mergedMobileCss[side] === undefined) {
+    if (
+      desktopCss[side] !== undefined &&
+      mergedMobileCss[side] === undefined &&
+      mergedMobileCss.padding === undefined
+    ) {
       diffCss[side] = 0;
     }
   }
@@ -793,8 +871,16 @@ const TRANSITION_TAILWIND_CLASS: Record<string, string> = {
   shadow: "transition-shadow",
 };
 
-function exportNodeStyle(node: DesignNode, hasMotion: boolean, breakpoint?: "mobile"): CSSProperties {
-  const css = designStyleToCSS(resolveEffectiveStyle(node, breakpoint));
+function exportNodeStyle(
+  node: DesignNode,
+  hasMotion: boolean,
+  breakpoint?: "mobile",
+  variableStore?: DesignVariableStore | null,
+): CSSProperties {
+  const css = designStyleToCSS(
+    resolveEffectiveStyle(node, breakpoint),
+    variableStore ? { variableStore } : undefined,
+  );
   return hasMotion ? withoutMotionStyleProperties(css, node) : css;
 }
 
@@ -819,18 +905,19 @@ function renderNode(
   nodeIdAttributes: boolean,
   overCover = false,
   motionScope?: string,
+  variableStore?: DesignVariableStore | null,
 ): string {
   if (!isExportRoot && Boolean(node.hidden?.desktop) && Boolean(node.hidden?.mobile)) {
     return "";
   }
   const pad = indent(depth);
   const hasMotion = Boolean(motionScope && nodeHasMotion(node));
-  const css = exportNodeStyle(node, hasMotion);
+  const css = exportNodeStyle(node, hasMotion, undefined, variableStore);
   const { className, styleAttr, inline: nodeInline } = styleFromNode(css);
   const motionClasses = motionScope && hasMotion ? motionClassesForNode(node, motionScope) : [];
   const rawTokens = [
     ...(className ? className.split(" ") : []),
-    ...responsiveClassesForNode(node, undefined, hasMotion),
+    ...responsiveClassesForNode(node, undefined, hasMotion, variableStore),
     ...motionClasses,
   ].filter(Boolean);
   const coveredTokens = withOverCoverTokens(rawTokens, node, overCover);
@@ -918,7 +1005,7 @@ function renderNode(
       }
 
       for (const child of node.children ?? []) {
-        const rendered = renderNode(child, depth + 1, false, usedIcons, nodeIdAttributes, hasAnyCover, motionScope);
+        const rendered = renderNode(child, depth + 1, false, usedIcons, nodeIdAttributes, hasAnyCover, motionScope, variableStore);
         if (rendered) lines.push(rendered);
       }
 
@@ -998,7 +1085,12 @@ function renderNode(
     case "divider": {
       const dividerBoxNode: DesignNode = {
         ...node,
-        style: { ...node.style, borderWidth: undefined, borderColor: undefined },
+        style: {
+          ...node.style,
+          borderWidth: undefined,
+          borderColor: undefined,
+          tokenBindings: omitTokenBinding(node.style.tokenBindings, "borderColor"),
+        },
         ...(node.responsiveOverrides?.mobile
           ? {
               responsiveOverrides: {
@@ -1007,17 +1099,27 @@ function renderNode(
                   ...node.responsiveOverrides.mobile,
                   borderWidth: undefined,
                   borderColor: undefined,
+                  tokenBindings: omitTokenBinding(
+                    node.responsiveOverrides.mobile.tokenBindings,
+                    "borderColor",
+                  ),
                 },
               },
             }
           : {}),
       };
-      const dividerBox = styleFromNode(exportNodeStyle(dividerBoxNode, hasMotion));
+      const dividerBox = styleFromNode(exportNodeStyle(dividerBoxNode, hasMotion, undefined, variableStore));
       const desktopBorderWidth =
         typeof node.style.borderWidth === "number" && Number.isFinite(node.style.borderWidth)
           ? node.style.borderWidth
           : 1;
-      const desktopBorderColor = node.style.borderColor || "rgba(0,0,0,0.1)";
+      const desktopBoundBorderVar = variableStore
+        ? findVariableById(variableStore, node.style.tokenBindings?.borderColor)
+        : undefined;
+      const desktopBorderColor =
+        desktopBoundBorderVar && isSafeCssVarName(desktopBoundBorderVar.cssVar)
+          ? `var(${desktopBoundBorderVar.cssVar.trim()})`
+          : node.style.borderColor || "rgba(0,0,0,0.1)";
       const desktopRule = `${desktopBorderWidth}px solid ${desktopBorderColor}`;
       const hrInline: CSSProperties = {
         ...dividerBox.inline,
@@ -1032,7 +1134,13 @@ function renderNode(
         Number.isFinite(mobileDividerStyle.borderWidth)
           ? mobileDividerStyle.borderWidth
           : 1;
-      const mobileBorderColor = mobileDividerStyle.borderColor || "rgba(0,0,0,0.1)";
+      const mobileBoundBorderVar = variableStore
+        ? findVariableById(variableStore, mobileDividerStyle.tokenBindings?.borderColor)
+        : undefined;
+      const mobileBorderColor =
+        mobileBoundBorderVar && isSafeCssVarName(mobileBoundBorderVar.cssVar)
+          ? `var(${mobileBoundBorderVar.cssVar.trim()})`
+          : mobileDividerStyle.borderColor || "rgba(0,0,0,0.1)";
       const mobileRule = `${mobileBorderWidth}px solid ${mobileBorderColor}`;
       const mobileRuleArb =
         mobileRule !== desktopRule ? inlineValueForArbitraryClass("borderTop", mobileRule) : null;
@@ -1041,7 +1149,7 @@ function renderNode(
         withOverCoverTokens(
           [
             ...(dividerBox.className ? dividerBox.className.split(" ") : []),
-            ...responsiveClassesForNode(dividerBoxNode, hrInline, hasMotion),
+            ...responsiveClassesForNode(dividerBoxNode, hrInline, hasMotion, variableStore),
             ...(mobileRuleArb ? [`${mp}![border-top:${mobileRuleArb}]`] : []),
             ...motionClasses,
           ].filter(Boolean),
@@ -1079,7 +1187,7 @@ function renderNode(
             [
               "transition-colors",
               ...track.classes,
-              ...responsiveClassesForNode(node, track.inline, hasMotion),
+              ...responsiveClassesForNode(node, track.inline, hasMotion, variableStore),
               ...motionClasses.filter((cls) => cls !== "transition-colors"),
             ].filter(Boolean),
             node,
@@ -1101,23 +1209,43 @@ function renderNode(
           : state === "focus"
             ? `${colorClass("border", node.style.accent || "#4B57DB")} ring-2 ring-[rgba(75,87,219,0.2)]`
             : "";
+      const inputNoBorderNode: DesignNode = node.responsiveOverrides?.mobile
+        ? {
+            ...node,
+            style: {
+              ...node.style,
+              borderColor: undefined,
+              tokenBindings: omitTokenBinding(node.style.tokenBindings, "borderColor"),
+            },
+            responsiveOverrides: {
+              ...node.responsiveOverrides,
+              mobile: {
+                ...node.responsiveOverrides.mobile,
+                borderColor: undefined,
+                tokenBindings: omitTokenBinding(
+                  node.responsiveOverrides.mobile.tokenBindings,
+                  "borderColor",
+                ),
+              },
+            },
+          }
+        : {
+            ...node,
+            style: {
+              ...node.style,
+              borderColor: undefined,
+              tokenBindings: omitTokenBinding(node.style.tokenBindings, "borderColor"),
+            },
+          };
       const baseShellTokens = stateClass
         ? withOverCoverTokens(
             [
               ...styleFromNode({ ...css, borderColor: undefined }).className.split(" ").filter(Boolean),
               ...responsiveClassesForNode(
-                node.responsiveOverrides?.mobile
-                  ? {
-                      ...node,
-                      style: { ...node.style, borderColor: undefined },
-                      responsiveOverrides: {
-                        ...node.responsiveOverrides,
-                        mobile: { ...node.responsiveOverrides.mobile, borderColor: undefined },
-                      },
-                    }
-                  : { ...node, style: { ...node.style, borderColor: undefined } },
+                inputNoBorderNode,
                 undefined,
                 hasMotion,
+                variableStore,
               ),
               ...stateClass.split(" ").filter(Boolean),
               ...motionClasses,
@@ -1126,11 +1254,12 @@ function renderNode(
             overCover,
           )
         : coveredTokens;
+      const defaultPaddingClasses = extractCssVarRef(css.padding) ? [] : ["px-3", "py-2"];
       const placeholder = node.content?.placeholder ?? node.content?.text ?? "";
       const value = node.content?.value;
       if (iType === "select") {
         const selectClass = applyNodeHiddenClasses(
-          ["rounded-md", "border", "px-3", "py-2", "text-sm", ...baseShellTokens],
+          ["rounded-md", "border", ...defaultPaddingClasses, "text-sm", ...baseShellTokens],
           node,
         ).join(" ");
         return `${pad}<select${idAttr} defaultValue=${jsxAttrValue(value ?? "")}${disabledAttr}${attrs(selectClass, styleAttr)}><option value="">{${escapeJsxString(value || placeholder || "Select...")}}</option></select>`;
@@ -1138,7 +1267,7 @@ function renderNode(
       if (iType === "search") {
         usedIcons.add("Search");
         const wrapClass = applyNodeHiddenClasses(
-          ["flex", "items-center", "gap-2", "rounded-md", "border", "px-3", "py-2", "text-sm", ...baseShellTokens],
+          ["flex", "items-center", "gap-2", "rounded-md", "border", ...defaultPaddingClasses, "text-sm", ...baseShellTokens],
           node,
         ).join(" ");
         return [
@@ -1149,7 +1278,7 @@ function renderNode(
         ].join("\n");
       }
       const inputClass = applyNodeHiddenClasses(
-        ["rounded-md", "border", "px-3", "py-2", "text-sm", ...baseShellTokens],
+        ["rounded-md", "border", ...defaultPaddingClasses, "text-sm", ...baseShellTokens],
         node,
       ).join(" ");
       return `${pad}<input${idAttr} type=${jsxAttrValue(iType)} placeholder=${jsxAttrValue(placeholder)}${value ? ` defaultValue=${jsxAttrValue(value)}` : ""}${disabledAttr}${attrs(inputClass, styleAttr)} />`;
@@ -1180,6 +1309,8 @@ export type DesignNodeToTSXOptions = {
   componentName?: string;
   /** Emit `data-node-id` on every node element so canvas changes can be matched back to exported TSX. */
   nodeIdAttributes?: boolean;
+  /** Live design variable store for emitting Tailwind CSS variable utility classes. */
+  variableStore?: DesignVariableStore | null;
 };
 
 export function designNodeToTSX(
@@ -1188,6 +1319,7 @@ export function designNodeToTSX(
 ): string {
   const componentName = options?.componentName ?? "StudioExport";
   const nodeIdAttributes = Boolean(options?.nodeIdAttributes);
+  const variableStore = options?.variableStore;
   const motionScope = exportMotionScope(node);
   const motionCss = motionScope
     ? collectTreeMotionCss(node, {
@@ -1205,6 +1337,7 @@ export function designNodeToTSX(
     nodeIdAttributes,
     false,
     motionScope,
+    variableStore,
   );
   const body = renderedBody.trim() ? renderedBody : `${indent(hasActiveMotion ? 3 : 2)}null`;
   const iconImport =

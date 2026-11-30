@@ -28,6 +28,12 @@ import { isValidRemoteCanvasState, normalizeRemoteCanvasState } from "./canvas-c
 import { getNodeTree, withUpdatedTree } from "./canvas-item-conversion";
 import { findDesignNodeById, type DesignNode } from "./design-node";
 import {
+  sanitizeDesignVariableStore,
+  type DesignVariable,
+  type DesignVariableMode,
+  type DesignVariableStore,
+} from "./design-variables";
+import {
   detachSketchFromTarget,
   enforceCanvasSketchByteBudget,
   fitSketchBoundsToStrokes,
@@ -1165,6 +1171,193 @@ export function mergeAgentDirections(args: {
   };
 }
 
+/**
+ * Three-way merge of project-scoped `DesignVariableStore` (modes, activeModeId, and variables by id).
+ * Preserves concurrent user + agent variable additions, per-mode value updates, and clean deletions.
+ */
+export function mergeDesignVariables(
+  base: DesignVariableStore | undefined,
+  local: DesignVariableStore | undefined,
+  remote: DesignVariableStore | undefined,
+): { variables: DesignVariableStore | undefined; localKept: number } {
+  if (!local && !remote) return { variables: undefined, localKept: 0 };
+  if (equal(local, base)) return { variables: remote, localKept: 0 };
+  if (equal(remote, base)) return { variables: local, localKept: 1 };
+  if (equal(local, remote)) return { variables: remote, localKept: 0 };
+
+  if (!local && remote) {
+    return { variables: remote, localKept: 0 };
+  }
+  if (local && !remote) {
+    return { variables: local, localKept: 1 };
+  }
+
+  // Both local and remote exist and differ from base.
+  const localStore = local!;
+  const remoteStore = remote!;
+  let localKept = 0;
+
+  // 1. Merge modes by id
+  const baseModes = new Map((base?.modes ?? []).map((m) => [m.id, m]));
+  const localModes = new Map(localStore.modes.map((m) => [m.id, m]));
+  const remoteModes = new Map(remoteStore.modes.map((m) => [m.id, m]));
+  const orderedModeIds: string[] = [];
+  const seenModeIds = new Set<string>();
+  for (const m of remoteStore.modes) {
+    if (!seenModeIds.has(m.id)) {
+      seenModeIds.add(m.id);
+      orderedModeIds.push(m.id);
+    }
+  }
+  for (const m of localStore.modes) {
+    if (!seenModeIds.has(m.id)) {
+      seenModeIds.add(m.id);
+      orderedModeIds.push(m.id);
+    }
+  }
+
+  const mergedModes: DesignVariableMode[] = [];
+  for (const id of orderedModeIds) {
+    const b = baseModes.get(id);
+    const l = localModes.get(id);
+    const r = remoteModes.get(id);
+
+    if (l && !r && !b) {
+      mergedModes.push(l);
+      localKept += 1;
+    } else if (r && !l && !b) {
+      mergedModes.push(r);
+    } else if (b && !l && r) {
+      if (equal(b, r)) {
+        localKept += 1;
+      } else {
+        mergedModes.push(r);
+      }
+    } else if (b && l && !r) {
+      if (!equal(b, l)) {
+        mergedModes.push(l);
+        localKept += 1;
+      }
+    } else if (l && r) {
+      if (b && equal(r, b) && !equal(l, b)) {
+        mergedModes.push(l);
+        localKept += 1;
+      } else {
+        mergedModes.push(r);
+      }
+    }
+  }
+
+  const finalModes = mergedModes.length > 0 ? mergedModes : remoteStore.modes;
+  const finalModeIdSet = new Set(finalModes.map((m) => m.id));
+
+  // 2. Merge activeModeId
+  let activeModeId = remoteStore.activeModeId;
+  if (
+    localStore.activeModeId !== base?.activeModeId &&
+    remoteStore.activeModeId === base?.activeModeId &&
+    finalModeIdSet.has(localStore.activeModeId)
+  ) {
+    activeModeId = localStore.activeModeId;
+    localKept += 1;
+  } else if (!finalModeIdSet.has(activeModeId)) {
+    activeModeId = finalModes[0]?.id ?? "light";
+  }
+
+  // 3. Merge variables by id
+  const baseVars = new Map((base?.variables ?? []).map((v) => [v.id, v]));
+  const localVars = new Map(localStore.variables.map((v) => [v.id, v]));
+  const remoteVars = new Map(remoteStore.variables.map((v) => [v.id, v]));
+  const orderedVarIds: string[] = [];
+  const seenVarIds = new Set<string>();
+  for (const v of remoteStore.variables) {
+    if (!seenVarIds.has(v.id)) {
+      seenVarIds.add(v.id);
+      orderedVarIds.push(v.id);
+    }
+  }
+  for (const v of localStore.variables) {
+    if (!seenVarIds.has(v.id)) {
+      seenVarIds.add(v.id);
+      orderedVarIds.push(v.id);
+    }
+  }
+
+  const mergedVariables: DesignVariable[] = [];
+  for (const id of orderedVarIds) {
+    const b = baseVars.get(id);
+    const l = localVars.get(id);
+    const r = remoteVars.get(id);
+
+    if (l && !r && !b) {
+      mergedVariables.push(l);
+      localKept += 1;
+      continue;
+    }
+    if (r && !l && !b) {
+      mergedVariables.push(r);
+      continue;
+    }
+    if (b && !l && r) {
+      if (equal(b, r)) {
+        localKept += 1;
+      } else {
+        mergedVariables.push(r);
+      }
+      continue;
+    }
+    if (b && l && !r) {
+      if (!equal(b, l)) {
+        mergedVariables.push(l);
+        localKept += 1;
+      }
+      continue;
+    }
+    if (!l || !r) continue;
+
+    if (b && equal(l, b)) {
+      mergedVariables.push(r);
+      continue;
+    }
+    if (b && equal(r, b)) {
+      mergedVariables.push(l);
+      localKept += 1;
+      continue;
+    }
+    if (equal(l, r)) {
+      mergedVariables.push(r);
+      continue;
+    }
+
+    // Both modified the same variable: merge metadata and per-mode values cleanly
+    const counters: MergeCounters = { conflicts: 0, localKept: 0 };
+    const name = mergeValue(b?.name, l.name, r.name, 0, counters) as string;
+    const cssVar = mergeValue(b?.cssVar, l.cssVar, r.cssVar, 0, counters) as string;
+    const type = mergeValue(b?.type, l.type, r.type, 0, counters) as DesignVariable["type"];
+    const scope = mergeValue(b?.scope, l.scope, r.scope, 0, counters) as DesignVariable["scope"];
+    const values = mergeValue(
+      b?.values,
+      l.values,
+      r.values,
+      1,
+      counters,
+    ) as Record<string, string | number>;
+    if (counters.localKept > 0) localKept += 1;
+    mergedVariables.push({ id, name, cssVar, type, scope, values });
+  }
+
+  const sanitized = sanitizeDesignVariableStore({
+    modes: finalModes,
+    activeModeId,
+    variables: mergedVariables,
+  });
+
+  return {
+    variables: sanitized ?? remoteStore,
+    localKept,
+  };
+}
+
 export function mergeCanvasStates(args: {
   base: UnifiedCanvasState;
   local: UnifiedCanvasState;
@@ -1183,6 +1376,12 @@ export function mergeCanvasStates(args: {
     local: local.agentDirections,
     remote: remote.agentDirections,
   });
+
+  const { variables: mergedVariables, localKept: variablesLocalKept } = mergeDesignVariables(
+    base.variables,
+    local.variables,
+    remote.variables,
+  );
 
   const pick = <T>(baseValue: T, localValue: T, remoteValue: T): T =>
     !sameValue(localValue, baseValue) && sameValue(remoteValue, baseValue)
@@ -1217,7 +1416,17 @@ export function mergeCanvasStates(args: {
     delete state.agentDirections;
   }
 
-  return { state, conflicts, localChangesKept: localChangesKept + directionLocalKept };
+  if (mergedVariables) {
+    state.variables = mergedVariables;
+  } else {
+    delete state.variables;
+  }
+
+  return {
+    state,
+    conflicts,
+    localChangesKept: localChangesKept + directionLocalKept + variablesLocalKept,
+  };
 }
 
 // ─── Provider decisions (pure, so the proof can test them) ──────────────────

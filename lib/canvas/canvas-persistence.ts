@@ -1,6 +1,7 @@
 import {
   sanitizeAgentDirections,
 } from "./agent-direction";
+import { sanitizeDesignVariableStore } from "./design-variables";
 import { enforceCanvasSketchByteBudget } from "./sketch-path";
 import type { UnifiedCanvasState } from "./unified-canvas-state";
 
@@ -71,12 +72,14 @@ export function stripCanvasForPersistence(state: UnifiedCanvasState): UnifiedCan
   );
 
   const persistedDirections = sanitizeAgentDirections(state.agentDirections);
-  const { agentDirections: _ignoredDirections, ...rest } = state;
+  const persistedVariables = sanitizeDesignVariableStore(state.variables);
+  const { agentDirections: _ignoredDirections, variables: _ignoredVariables, ...rest } = state;
 
   return {
     ...rest,
     items: strippedItems,
     ...(persistedDirections ? { agentDirections: persistedDirections } : {}),
+    ...(persistedVariables ? { variables: persistedVariables } : {}),
     prompt: {
       ...state.prompt,
       isGenerating: false,

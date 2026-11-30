@@ -27,6 +27,8 @@ import {
 } from "@/lib/canvas/export-options";
 import { runExportPreflight } from "@/lib/canvas/export-preflight";
 import { buildExportZipBlob } from "@/lib/canvas/build-export-zip";
+import { CanvasContext } from "@/lib/canvas/canvas-context";
+import type { DesignVariableStore } from "@/lib/canvas/design-variables";
 import { OnboardingHint } from "../OnboardingHint";
 
 type ExportTabProps = {
@@ -37,6 +39,7 @@ type ExportTabProps = {
   selectedNodeId: string | null;
   designTokens?: DesignSystemTokens | null;
   tasteProfile?: TasteProfile | null;
+  variableStore?: DesignVariableStore | null;
 };
 
 export function ExportTab({
@@ -46,7 +49,10 @@ export function ExportTab({
   selectedNodeId,
   designTokens = null,
   tasteProfile = null,
+  variableStore,
 }: ExportTabProps) {
+  const canvasCtx = React.useContext(CanvasContext);
+  const resolvedVariableStore = variableStore ?? canvasCtx?.state.variables ?? null;
   const [opts, setOpts] = React.useState<ExportOptions>(() => ({
     ...DEFAULT_EXPORT_OPTIONS,
     breakpointSource: artboard?.breakpoint === "mobile" ? "active" : DEFAULT_EXPORT_OPTIONS.breakpointSource,
@@ -205,9 +211,12 @@ export function ExportTab({
   const htmlString = React.useMemo(
     () =>
       exportRoot && opts.format === "html"
-        ? designNodeToHTML(exportRoot, { outputMode: opts.outputMode })
+        ? designNodeToHTML(exportRoot, {
+            outputMode: opts.outputMode,
+            variableStore: resolvedVariableStore,
+          })
         : "",
-    [exportRoot, opts.outputMode, opts.format],
+    [exportRoot, opts.outputMode, opts.format, resolvedVariableStore],
   );
 
   const tsxString = React.useMemo(() => {
@@ -217,8 +226,11 @@ export function ExportTab({
     const safeName = /^[A-Z]/.test(componentName)
       ? componentName
       : `Studio${componentName}`;
-    return designNodeToTSX(exportRoot, { componentName: safeName });
-  }, [exportRoot, opts.format, sourceArtboard?.name]);
+    return designNodeToTSX(exportRoot, {
+      componentName: safeName,
+      variableStore: resolvedVariableStore,
+    });
+  }, [exportRoot, opts.format, sourceArtboard?.name, resolvedVariableStore]);
 
   const exportPreview = opts.format === "react-tailwind" ? tsxString : htmlString;
   const hasExportContent = Boolean(exportPreview);
@@ -258,16 +270,24 @@ export function ExportTab({
     setZipLoading(true);
     try {
       // index.html opens standalone, so it is always a full document (font links included).
-      const htmlForZip = designNodeToHTML(exportRoot, { outputMode: "document" });
+      const htmlForZip = designNodeToHTML(exportRoot, {
+        outputMode: "document",
+        variableStore: resolvedVariableStore,
+      });
       const zipContents =
         opts.format === "react-tailwind" && tsxString
           ? {
               html: htmlForZip,
               tsx: tsxString,
-              tokensCss: buildTokensCss({ tokens: designTokens, tasteProfile }),
+              tokensCss: buildTokensCss({
+                tokens: designTokens,
+                tasteProfile,
+                variableStore: resolvedVariableStore,
+              }),
               tailwindTokensJs: buildTailwindTokensJs({
                 tokens: designTokens,
                 tasteProfile,
+                variableStore: resolvedVariableStore,
               }),
               componentFileName: "Component.tsx",
             }
@@ -288,12 +308,16 @@ export function ExportTab({
     opts.format,
     designTokens,
     tasteProfile,
+    resolvedVariableStore,
   ]);
 
   const handlePublish = React.useCallback(async () => {
     // Published pages are served standalone, so always publish a full document (font links included).
     const publishHtml = exportRoot
-      ? designNodeToHTML(exportRoot, { outputMode: "document" })
+      ? designNodeToHTML(exportRoot, {
+          outputMode: "document",
+          variableStore: resolvedVariableStore,
+        })
       : "";
     if (!publishHtml) return;
     setPublishLoading(true);
@@ -322,7 +346,7 @@ export function ExportTab({
     } finally {
       setPublishLoading(false);
     }
-  }, [exportRoot, publishExport]);
+  }, [exportRoot, publishExport, resolvedVariableStore]);
 
   const handleUnpublish = React.useCallback(
     async (publicId: string) => {

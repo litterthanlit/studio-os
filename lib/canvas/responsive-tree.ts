@@ -1,4 +1,5 @@
 import { BREAKPOINT_WIDTHS, type Breakpoint } from "./compose";
+import { resolveEffectiveStyle } from "./breakpoint-override";
 import type { DesignNode } from "./design-node";
 
 /**
@@ -54,7 +55,7 @@ export function resolveBreakpointTree(tree: DesignNode, breakpoint: Breakpoint):
     if (!overrides && !hiddenChanged && !childrenChanged) return node;
     return {
       ...node,
-      ...(overrides ? { style: { ...node.style, ...overrides } } : {}),
+      ...(overrides ? { style: resolveEffectiveStyle(node, breakpoint) } : {}),
       ...(hiddenChanged ? { hidden: resolvedHidden } : {}),
       ...(childrenChanged ? { children } : {}),
     };

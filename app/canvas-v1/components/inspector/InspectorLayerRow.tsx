@@ -19,8 +19,13 @@
  */
 
 import * as React from "react";
+import { X } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { ColorPickerPopover, type ColorPickerGradientSupport } from "../ColorPickerPopover";
+import {
+  ColorPickerPopover,
+  type ColorPickerGradientSupport,
+  type ColorPickerTokenOption,
+} from "../ColorPickerPopover";
 import { IconMinus } from "../EditorIcons";
 import { InspectorNumberInput } from "./InspectorField";
 import {
@@ -72,6 +77,9 @@ export function InspectorLayerRow({
   color,
   mixed,
   documentColors,
+  colorTokens,
+  boundToken,
+  onBindToken,
   onChange,
   onHexChange,
   onHexStart,
@@ -95,6 +103,12 @@ export function InspectorLayerRow({
   color: string;
   mixed?: boolean;
   documentColors?: string[];
+  /** Project color variables available to bind in the colour picker. */
+  colorTokens?: ColorPickerTokenOption[];
+  /** Currently bound color token for this slot (null/undefined when unbound). */
+  boundToken?: ColorPickerTokenOption | null;
+  /** Bind a token by id, or pass null to detach. */
+  onBindToken?: (tokenId: string | null, options?: { immediate?: boolean }) => void;
   /** Live write from the picker, and from the hex when no onHexChange is given. */
   onChange: (color: string) => void;
   /** A typed six-digit hex ("AABBCC"); the caller keeps each node's own alpha. */
@@ -123,11 +137,13 @@ export function InspectorLayerRow({
   taste?: FieldTaste;
 }) {
   const tasteUid = React.useId();
-  const tasteId = taste && !mixed && !gradient ? `taste-${tasteUid}` : undefined;
+  const activeBoundToken = !gradient && !mixed ? (boundToken ?? null) : null;
+  const tasteId = taste && !mixed && !gradient && !activeBoundToken ? `taste-${tasteUid}` : undefined;
   const parsed = mixed ? null : parsePaint(color);
-  const empty = !color;
+  const empty = !color && !activeBoundToken;
   const shownHex = mixed ? "" : parsed ? parsed.hex : color;
   const shownPct = parsed ? String(Math.round(parsed.alpha * 100)) : "";
+  const swatchColor = activeBoundToken ? activeBoundToken.resolvedValue : color;
 
   const [draft, setDraft] = React.useState<string | null>(null);
   /** The value from before focus, and whether this focus wrote anything. */
@@ -190,17 +206,20 @@ export function InspectorLayerRow({
           <>
             {/* checker under the colour so a translucent paint reads as translucent */}
             <span aria-hidden className="absolute inset-0" style={{ backgroundImage: CHECKER, backgroundSize: "6px 6px" }} />
-            <span aria-hidden className="absolute inset-0" style={{ backgroundColor: color }} />
+            <span aria-hidden className="absolute inset-0" style={{ backgroundColor: swatchColor }} />
           </>
         ) : null}
       </button>
       {kindMenu && <UnitMenu menu={kindMenu} disabled={disabled} />}
       <ColorPickerPopover
         open={open}
-        value={color ?? ""}
+        value={activeBoundToken ? activeBoundToken.resolvedValue : (color ?? "")}
         anchorEl={swatchEl}
         documentColors={documentColors}
         gradientSupport={gradientSupport}
+        colorTokens={colorTokens}
+        boundTokenId={activeBoundToken?.id ?? null}
+        onBindToken={onBindToken ? (id) => onBindToken(id) : undefined}
         onSelect={(c) => onChange(c)}
         onClose={() => {
           setOpen(false);
@@ -221,6 +240,37 @@ export function InspectorLayerRow({
         ) : (
           <span className="min-w-0 flex-1 truncate text-[12px] text-[var(--inspector-control-text)]">{gradient.text}</span>
         )
+      ) : activeBoundToken ? (
+        <>
+          <div className="flex min-w-0 flex-1 items-center">
+            <button
+              type="button"
+              data-bound-token={activeBoundToken.id}
+              disabled={disabled}
+              onClick={() => setOpen((v) => !v)}
+              title={`${activeBoundToken.cssVar} (${activeBoundToken.resolvedValue}) — click to change`}
+              aria-label={`${label} token: ${activeBoundToken.name}`}
+              className="min-w-0 max-w-full cursor-pointer truncate rounded-[4px] bg-[var(--accent-subtle)] px-1.5 py-0.5 text-left text-[11.5px] font-medium text-[var(--accent-text)] transition-colors hover:brightness-95 outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-light)] disabled:cursor-not-allowed"
+            >
+              {activeBoundToken.name}
+            </button>
+          </div>
+          {onBindToken && !disabled && (
+            <button
+              type="button"
+              aria-label={`Detach ${label} token`}
+              title="Detach token"
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                onBindToken(null, { immediate: true });
+              }}
+              className="flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-[4px] text-[var(--text-muted)] transition-colors hover:bg-[var(--inspector-surface-hover)] hover:text-[var(--text-primary)] outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-light)]"
+            >
+              <X className="h-3 w-3" />
+            </button>
+          )}
+        </>
       ) : (
         <>
           <input

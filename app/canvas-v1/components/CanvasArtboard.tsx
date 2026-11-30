@@ -114,6 +114,7 @@ export const CanvasArtboard = React.memo(function CanvasArtboard({
   const invZoom = 1 / Math.max(zoom, 0.25);
   const components = useCanvasSelector((s) => s.components);
   const masterEditDirty = useCanvasSelector((s) => Boolean(s.masterEditSession?.dirty));
+  const variableStore = useCanvasSelector((s) => s.variables ?? null);
   // Node selection only matters to the active artboard outside variant preview; the others
   // select constants and skip node-selection changes.
   const editsNodes = isActiveArtboard && !variantPreview;
@@ -609,6 +610,7 @@ export const CanvasArtboard = React.memo(function CanvasArtboard({
                   onOpenGallery={variantPreview ? undefined : onOpenComponentGallery}
                   onDrawComplete={variantPreview ? undefined : onDrawComplete}
                   isItemDragging={isDragging}
+                  variableStore={variableStore}
                   interactive={!variantPreview}
                 />
               ) : tokens ? (

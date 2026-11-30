@@ -18,15 +18,30 @@
  * mutate their inputs.
  */
 
-import { trimAgentDirectionHistory } from "./agent-direction";
+import {
+  MAX_DIRECTION_LINKED_IDS,
+  MAX_DIRECTION_MESSAGES,
+  trimAgentDirectionHistory,
+} from "./agent-direction";
 import { hashCanvasPersistState, stableSerialize } from "./canvas-content-hash";
 import { isValidRemoteCanvasState, normalizeRemoteCanvasState } from "./canvas-convex-sync";
 import { getNodeTree, withUpdatedTree } from "./canvas-item-conversion";
 import { findDesignNodeById, type DesignNode } from "./design-node";
 import {
+  detachSketchFromTarget,
+  enforceCanvasSketchByteBudget,
+  fitSketchBoundsToStrokes,
+  isValidSketchTarget,
+  sanitizeSketchItem,
+  shiftSketchStrokePoints,
+  type SketchStroke,
+} from "./sketch-path";
+import {
   createEmptyCanvas,
   type AgentDirection,
   type CanvasItem,
+  type DirectionMessage,
+  type SketchItem,
   type UnifiedCanvasState,
 } from "./unified-canvas-state";
 
@@ -383,6 +398,199 @@ function sameValue(a: unknown, b: unknown): boolean {
   return stableSerialize(a) === stableSerialize(b);
 }
 
+const SKETCH_META_KEYS = [
+  "name",
+  "label",
+  "visible",
+  "locked",
+  "targetItemId",
+  "zIndex",
+] as const;
+
+/**
+ * True three-way merge for a `SketchItem` modified concurrently by designer and agent.
+ *
+ * Rebases stroke points into a common `base`-origin quantized space before 3-way diffing
+ * by `stroke.id` so untouched strokes shifted by leftward/upward expansion compare equal
+ * (never resurrecting local erasures or producing false conflicts). After merging strokes,
+ * fits tight enclosing bounds with exact half-pixel origin snapping and rebases all
+ * surviving strokes into the merged origin.
+ */
+export function mergeSketchItems(
+  base: SketchItem,
+  local: SketchItem,
+  remote: SketchItem,
+  counters: MergeCounters,
+): SketchItem {
+  const b = base as unknown as Fields;
+  const l = local as unknown as Fields;
+  const r = remote as unknown as Fields;
+
+  const mergedMeta: Fields = {
+    id: remote.id,
+    kind: "sketch",
+  };
+  for (const key of SKETCH_META_KEYS) {
+    const value = mergeValue(b[key], l[key], r[key], 0, counters);
+    if (value !== undefined) {
+      mergedMeta[key] = value;
+    }
+  }
+
+  const baseTarget = base.targetItemId ?? null;
+  const localTarget = local.targetItemId ?? null;
+  const remoteTarget = remote.targetItemId ?? null;
+  const sameTargetFrame = baseTarget === localTarget && baseTarget === remoteTarget;
+  const winningTarget = (mergedMeta.targetItemId as string | null | undefined) ?? null;
+
+  let localShiftX = 0;
+  let localShiftY = 0;
+  let remoteShiftX = 0;
+  let remoteShiftY = 0;
+  let anchorOrigin = { x: base.x, y: base.y };
+  let fallbackBounds = {
+    x: base.x,
+    y: base.y,
+    width: Math.max(base.width, local.width, remote.width),
+    height: Math.max(base.height, local.height, remote.height),
+  };
+
+  if (sameTargetFrame) {
+    localShiftX = Math.round((local.x - base.x) * 2);
+    localShiftY = Math.round((local.y - base.y) * 2);
+    remoteShiftX = Math.round((remote.x - base.x) * 2);
+    remoteShiftY = Math.round((remote.y - base.y) * 2);
+  } else {
+    // Rebase only sides that stayed in base's coordinate frame before 3-way diffing.
+    if (localTarget === baseTarget) {
+      localShiftX = Math.round((local.x - base.x) * 2);
+      localShiftY = Math.round((local.y - base.y) * 2);
+    }
+    if (remoteTarget === baseTarget) {
+      remoteShiftX = Math.round((remote.x - base.x) * 2);
+      remoteShiftY = Math.round((remote.y - base.y) * 2);
+    }
+
+    let mergedX: number;
+    let mergedY: number;
+    if (localTarget === winningTarget && remoteTarget !== winningTarget) {
+      mergedX = local.x;
+      mergedY = local.y;
+    } else if (remoteTarget === winningTarget && localTarget !== winningTarget) {
+      mergedX = remote.x;
+      mergedY = remote.y;
+    } else {
+      mergedX = mergeValue(base.x, local.x, remote.x, 0, counters) as number;
+      mergedY = mergeValue(base.y, local.y, remote.y, 0, counters) as number;
+    }
+    const mergedWidth = mergeValue(base.width, local.width, remote.width, 0, counters) as number;
+    const mergedHeight = mergeValue(base.height, local.height, remote.height, 0, counters) as number;
+
+    anchorOrigin =
+      baseTarget === winningTarget ? { x: base.x, y: base.y } : { x: mergedX, y: mergedY };
+    fallbackBounds = {
+      x: mergedX,
+      y: mergedY,
+      width: mergedWidth,
+      height: mergedHeight,
+    };
+  }
+
+  const shiftedLocalStrokes =
+    localShiftX === 0 && localShiftY === 0
+      ? local.strokes
+      : local.strokes.map((stroke) => shiftSketchStrokePoints(stroke, localShiftX, localShiftY));
+  const shiftedRemoteStrokes =
+    remoteShiftX === 0 && remoteShiftY === 0
+      ? remote.strokes
+      : remote.strokes.map((stroke) => shiftSketchStrokePoints(stroke, remoteShiftX, remoteShiftY));
+
+  const baseById = new Map(base.strokes.map((stroke) => [stroke.id, stroke]));
+  const localById = new Map(shiftedLocalStrokes.map((stroke) => [stroke.id, stroke]));
+  const remoteById = new Map(shiftedRemoteStrokes.map((stroke) => [stroke.id, stroke]));
+
+  const orderedIds: string[] = [];
+  const seen = new Set<string>();
+  const addId = (id: string) => {
+    if (!seen.has(id)) {
+      seen.add(id);
+      orderedIds.push(id);
+    }
+  };
+  for (const stroke of shiftedRemoteStrokes) addId(stroke.id);
+  for (const stroke of shiftedLocalStrokes) addId(stroke.id);
+
+  const mergedStrokesInAnchor: SketchStroke[] = [];
+  for (const id of orderedIds) {
+    const baseStroke = baseById.get(id);
+    const localStroke = localById.get(id);
+    const remoteStroke = remoteById.get(id);
+
+    if (localStroke && !remoteStroke && !baseStroke) {
+      mergedStrokesInAnchor.push(localStroke);
+      counters.localKept += 1;
+      continue;
+    }
+    if (remoteStroke && !localStroke && !baseStroke) {
+      mergedStrokesInAnchor.push(remoteStroke);
+      continue;
+    }
+    if (baseStroke && !localStroke && remoteStroke) {
+      if (equal(remoteStroke, baseStroke)) {
+        // Deleted in local and untouched in remote -> keep deleted.
+        counters.localKept += 1;
+      } else {
+        // Deleted in local but modified in remote -> remote wins.
+        mergedStrokesInAnchor.push(remoteStroke);
+        counters.conflicts += 1;
+      }
+      continue;
+    }
+    if (baseStroke && localStroke && !remoteStroke) {
+      if (!equal(localStroke, baseStroke)) {
+        // Deleted in remote while modified in local -> remote wins, report conflict.
+        counters.conflicts += 1;
+      }
+      continue;
+    }
+    if (localStroke && remoteStroke && !baseStroke) {
+      if (!equal(localStroke, remoteStroke)) {
+        counters.conflicts += 1;
+      }
+      mergedStrokesInAnchor.push(remoteStroke);
+      continue;
+    }
+    if (!localStroke || !remoteStroke || !baseStroke) continue;
+
+    if (equal(localStroke, baseStroke)) {
+      mergedStrokesInAnchor.push(remoteStroke);
+    } else if (equal(remoteStroke, baseStroke)) {
+      mergedStrokesInAnchor.push(localStroke);
+      counters.localKept += 1;
+    } else if (equal(localStroke, remoteStroke)) {
+      mergedStrokesInAnchor.push(remoteStroke);
+    } else {
+      mergedStrokesInAnchor.push(remoteStroke);
+      counters.conflicts += 1;
+    }
+  }
+
+  const fitted = fitSketchBoundsToStrokes(
+    mergedStrokesInAnchor,
+    anchorOrigin,
+    fallbackBounds,
+  );
+
+  return sanitizeSketchItem({
+    ...(mergedMeta as unknown as SketchItem),
+    x: fitted.x,
+    y: fitted.y,
+    width: fitted.width,
+    height: fitted.height,
+    strokes: fitted.strokes,
+  });
+}
+
 /**
  * Merge two versions of one item that both changed since `base`. Fields of the item are merged
  * one by one. The design tree is merged node by node. Returns null when that is not possible
@@ -394,6 +602,11 @@ export function mergeItemContents(
   remote: CanvasItem,
 ): { item: CanvasItem; conflicts: number } | null {
   if (base.kind !== local.kind || local.kind !== remote.kind) return null;
+  if (base.kind === "sketch" && local.kind === "sketch" && remote.kind === "sketch") {
+    const counters: MergeCounters = { conflicts: 0, localKept: 0 };
+    const merged = mergeSketchItems(base, local, remote, counters);
+    return { item: merged, conflicts: counters.conflicts };
+  }
   const counters: MergeCounters = { conflicts: 0, localKept: 0 };
   const treeKeys = TREE_OWNED_KEYS[remote.kind] ?? [];
   const b = base as unknown as Fields;
@@ -500,7 +713,23 @@ export function mergeCanvasItems(args: {
   for (const item of args.local) {
     if (!R.has(item.id) && taken.has(item.id)) items.push(taken.get(item.id)!);
   }
-  return { items, conflicts, localChangesKept };
+
+  // Detach any surviving SketchItem whose targetItemId was deleted in the merged result so it
+  // preserves its exact world coordinates instead of jumping to (0, 0).
+  const survivingIds = new Set(items.map((item) => item.id));
+  const resolvedItems = items.map((item) => {
+    if (item.kind !== "sketch" || !item.targetItemId || survivingIds.has(item.targetItemId)) {
+      return item;
+    }
+    const deletedTarget =
+      L.get(item.targetItemId) ?? B.get(item.targetItemId) ?? R.get(item.targetItemId);
+    if (deletedTarget && isValidSketchTarget(deletedTarget)) {
+      return detachSketchFromTarget(item, deletedTarget);
+    }
+    return { ...item, targetItemId: null };
+  });
+
+  return { items: enforceCanvasSketchByteBudget(resolvedItems), conflicts, localChangesKept };
 }
 
 /** The sentence the toast shows after a merge that had conflicts. Empty when there were none. */
@@ -617,10 +846,131 @@ export type GestureHold = ReturnType<typeof createGestureHold>;
 
 // ─── Full canvas state merge ─────────────────────────────────────────────────
 
-function parseDirectionUpdatedAt(direction: AgentDirection): number {
-  const parsed = Date.parse(direction.updatedAt);
+function parseDirectionTimestamp(iso: string | undefined): number {
+  if (!iso) return 0;
+  const parsed = Date.parse(iso);
   return Number.isFinite(parsed) ? parsed : 0;
 }
+
+function parseDirectionUpdatedAt(direction: AgentDirection): number {
+  return parseDirectionTimestamp(direction.updatedAt);
+}
+
+function mergeDirectionMessages(
+  baseList: readonly DirectionMessage[] | undefined,
+  localList: readonly DirectionMessage[] | undefined,
+  remoteList: readonly DirectionMessage[] | undefined,
+  preferLocal: boolean,
+): DirectionMessage[] | undefined {
+  const bArr = baseList ?? [];
+  const lArr = localList ?? [];
+  const rArr = remoteList ?? [];
+  if (lArr.length === 0 && rArr.length === 0) return undefined;
+
+  const baseById = new Map(bArr.map((msg) => [msg.id, msg]));
+  const localById = new Map(lArr.map((msg) => [msg.id, msg]));
+  const remoteById = new Map(rArr.map((msg) => [msg.id, msg]));
+
+  const orderIndex = new Map<string, number>();
+  const registerOrder = (id: string) => {
+    if (!orderIndex.has(id)) orderIndex.set(id, orderIndex.size);
+  };
+  for (const msg of bArr) registerOrder(msg.id);
+  for (const msg of rArr) registerOrder(msg.id);
+  for (const msg of lArr) registerOrder(msg.id);
+
+  const surviving: DirectionMessage[] = [];
+  for (const id of orderIndex.keys()) {
+    const b = baseById.get(id);
+    const l = localById.get(id);
+    const r = remoteById.get(id);
+
+    if (l && !r && !b) {
+      surviving.push(l);
+      continue;
+    }
+    if (r && !l && !b) {
+      surviving.push(r);
+      continue;
+    }
+    if (b && !l && r) {
+      if (!equal(r, b)) surviving.push(r);
+      continue;
+    }
+    if (b && l && !r) {
+      if (!equal(l, b)) surviving.push(l);
+      continue;
+    }
+    if (!l || !r) continue;
+
+    if (b && equal(l, b)) {
+      surviving.push(r);
+    } else if (b && equal(r, b)) {
+      surviving.push(l);
+    } else if (equal(l, r)) {
+      surviving.push(r);
+    } else {
+      surviving.push(preferLocal ? l : r);
+    }
+  }
+
+  if (surviving.length === 0) return undefined;
+
+  surviving.sort((a, b) => {
+    const diff = parseDirectionTimestamp(a.createdAt) - parseDirectionTimestamp(b.createdAt);
+    if (diff !== 0) return diff;
+    return (orderIndex.get(a.id) ?? 0) - (orderIndex.get(b.id) ?? 0);
+  });
+
+  return surviving.length > MAX_DIRECTION_MESSAGES
+    ? surviving.slice(-MAX_DIRECTION_MESSAGES)
+    : surviving;
+}
+
+function mergeDirectionIdList(
+  baseList: readonly string[] | undefined,
+  localList: readonly string[] | undefined,
+  remoteList: readonly string[] | undefined,
+  maxCount?: number,
+): string[] | undefined {
+  const bArr = baseList ?? [];
+  const lArr = localList ?? [];
+  const rArr = remoteList ?? [];
+  if (lArr.length === 0 && rArr.length === 0) return undefined;
+  if (equal(lArr, bArr)) return rArr.length > 0 ? [...rArr] : undefined;
+  if (equal(rArr, bArr)) return lArr.length > 0 ? [...lArr] : undefined;
+
+  const baseSet = new Set(bArr);
+  const localSet = new Set(lArr);
+  const remoteSet = new Set(rArr);
+
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const maybeAdd = (id: string) => {
+    if (seen.has(id)) return;
+    const inBase = baseSet.has(id);
+    const inLocal = localSet.has(id);
+    const inRemote = remoteSet.has(id);
+    if ((inLocal && inRemote) || (inLocal && !inBase) || (inRemote && !inBase)) {
+      seen.add(id);
+      out.push(id);
+    }
+  };
+  for (const id of rArr) maybeAdd(id);
+  for (const id of lArr) maybeAdd(id);
+
+  const capped = maxCount !== undefined && out.length > maxCount ? out.slice(0, maxCount) : out;
+  return capped.length > 0 ? capped : undefined;
+}
+
+const DIRECTION_SPECIAL_MERGE_KEYS = new Set<keyof AgentDirection>([
+  "messages",
+  "sketchItemIds",
+  "referenceItemIds",
+  "commentIds",
+  "pickedOptionId",
+  "pickedOptionMessageId",
+]);
 
 function mergeConcurrentDirectionEdits(
   base: AgentDirection | undefined,
@@ -633,6 +983,7 @@ function mergeConcurrentDirectionEdits(
   const merged = { ...preferred };
 
   const applyField = <Key extends keyof AgentDirection>(key: Key) => {
+    if (DIRECTION_SPECIAL_MERGE_KEYS.has(key)) return;
     const before = base?.[key];
     const value = preferred[key];
     if (value !== before && !(Array.isArray(value) && equal(value, before))) return;
@@ -644,6 +995,79 @@ function mergeConcurrentDirectionEdits(
   for (const key of Object.keys({ ...local, ...remote }) as Array<keyof AgentDirection>) {
     applyField(key);
   }
+
+  // True 3-way merge of brainstorm/direction messages by message.id.
+  const mergedMessages = mergeDirectionMessages(
+    base?.messages,
+    local.messages,
+    remote.messages,
+    preferLocal,
+  );
+  if (mergedMessages && mergedMessages.length > 0) {
+    merged.messages = mergedMessages;
+  } else {
+    delete merged.messages;
+  }
+
+  // 3-way union merge of linked ID arrays.
+  const mergedSketchIds = mergeDirectionIdList(
+    base?.sketchItemIds,
+    local.sketchItemIds,
+    remote.sketchItemIds,
+    MAX_DIRECTION_LINKED_IDS,
+  );
+  if (mergedSketchIds && mergedSketchIds.length > 0) merged.sketchItemIds = mergedSketchIds;
+  else delete merged.sketchItemIds;
+
+  const mergedRefIds = mergeDirectionIdList(
+    base?.referenceItemIds,
+    local.referenceItemIds,
+    remote.referenceItemIds,
+    MAX_DIRECTION_LINKED_IDS,
+  );
+  if (mergedRefIds && mergedRefIds.length > 0) merged.referenceItemIds = mergedRefIds;
+  else delete merged.referenceItemIds;
+
+  const mergedCommentIds = mergeDirectionIdList(
+    base?.commentIds,
+    local.commentIds,
+    remote.commentIds,
+  );
+  if (mergedCommentIds && mergedCommentIds.length > 0) merged.commentIds = mergedCommentIds;
+  else delete merged.commentIds;
+
+  // If remote started a brand-new option round (a new message carrying options),
+  // take remote's pick fields and keep options_ready status regardless of clock skew
+  // so we never carry a Round 1 pick onto Round 2 or emit { status: "picked", pickedOptionId: null }.
+  const baseMsgIds = new Set((base?.messages ?? []).map((m) => m.id));
+  const remoteAddedOptionRound = (remote.messages ?? []).some(
+    (m) => !baseMsgIds.has(m.id) && Array.isArray(m.options) && m.options.length > 0,
+  );
+  const pickSignature = (dir?: AgentDirection) =>
+    `${dir?.pickedOptionMessageId ?? ""}::${dir?.pickedOptionId ?? ""}`;
+  const basePicked = pickSignature(base);
+  const localPicked = pickSignature(local);
+  const remotePicked = pickSignature(remote);
+  const copyPickFields = (source: AgentDirection) => {
+    if (source.pickedOptionId === undefined) delete merged.pickedOptionId;
+    else merged.pickedOptionId = source.pickedOptionId;
+    if (source.pickedOptionMessageId === undefined) delete merged.pickedOptionMessageId;
+    else merged.pickedOptionMessageId = source.pickedOptionMessageId;
+  };
+
+  if (remoteAddedOptionRound) {
+    copyPickFields(remote);
+    if (remote.status === "options_ready" && merged.status === "picked") {
+      merged.status = remote.status;
+    }
+  } else if (localPicked !== basePicked && remotePicked === basePicked) {
+    copyPickFields(local);
+  } else if (remotePicked !== basePicked && localPicked === basePicked) {
+    copyPickFields(remote);
+  } else {
+    copyPickFields(preferred);
+  }
+
   return merged;
 }
 

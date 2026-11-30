@@ -14,6 +14,7 @@ import {
   getCanvasNode,
   resolveInsertedNodeIds,
   type CanvasAgentOperation,
+  type PresentVisualOptionInput,
 } from "@/lib/agent/canvas-agent-ops";
 import {
   agentLoadCanvas,
@@ -22,7 +23,10 @@ import {
   agentSaveCanvas,
   rememberRevision,
 } from "@/lib/agent/convex-agent-client";
-import { isValidAgentDirectionStatus } from "@/lib/canvas/agent-direction";
+import {
+  isValidAgentDirectionKind,
+  isValidAgentDirectionStatus,
+} from "@/lib/canvas/agent-direction";
 import type { DesignSystemTokens } from "@/lib/canvas/generate-system";
 import { normalizeRemoteCanvasState } from "@/lib/canvas/canvas-convex-sync";
 import { describeDesignChanges, diffCanvasDesign } from "@/lib/canvas/design-changes";
@@ -47,7 +51,8 @@ const SURGICAL_WRITE_OPS = new Set([
  * Read: { action: "get", projectId }
  * Node: { action: "get_node", projectId, itemId, nodeId }
  * Code: { action: "get_code", projectId, itemId }
- * Directions: { action: "get_directions", projectId, status? }
+ * Directions: { action: "get_directions", projectId, status?, kind? }
+ * Present visual options: { action: "present_visual_options", projectId, directionId?, prompt?, title?, understanding?, summary?, questions?, actorLabel?, sketchItemIds?, referenceItemIds?, options, expectedRevision? }
  * Write: { action: "write", projectId, operations, expectedRevision?, includeSummary? }
  * Changes: { action: "changes", projectId, sinceRevision }
  *
@@ -61,17 +66,28 @@ export async function POST(req: NextRequest) {
   }
 
   const guarded = await readGuardedJson<{
-    action: "get" | "get_node" | "get_code" | "get_directions" | "write" | "changes";
+    action: "get" | "get_node" | "get_code" | "get_directions" | "present_visual_options" | "write" | "changes";
     projectId: string;
     itemId?: string;
     nodeId?: string;
     status?: unknown;
+    kind?: unknown;
     operations?: CanvasAgentOperation[];
     expectedRevision?: number;
     includeSummary?: boolean;
     sinceRevision?: number;
     tasteProfile?: TasteProfile | null;
     designTokens?: DesignSystemTokens | null;
+    directionId?: string;
+    prompt?: string;
+    title?: string;
+    understanding?: string;
+    summary?: string;
+    questions?: string[];
+    actorLabel?: string;
+    sketchItemIds?: string[];
+    referenceItemIds?: string[];
+    options?: PresentVisualOptionInput[];
   }>(req, {
     requireAuth: false,
     maxBytes: API_LIMITS.aiRequestBytes,
@@ -90,12 +106,23 @@ export async function POST(req: NextRequest) {
     itemId,
     nodeId,
     status,
+    kind,
     operations,
     expectedRevision,
     includeSummary,
     sinceRevision,
     tasteProfile,
     designTokens,
+    directionId,
+    prompt,
+    title,
+    understanding,
+    summary,
+    questions,
+    actorLabel,
+    sketchItemIds,
+    referenceItemIds,
+    options,
   } = guarded.body;
 
   if (!projectId) {
@@ -294,11 +321,87 @@ export async function POST(req: NextRequest) {
           projectId: projectSlug ?? projectId,
           itemId: focus.itemId,
           nodeId: focus.nodeId,
+          directionId: focus.directionId,
         }),
+        ...(write.presentVisualOptionsResult
+          ? { presentVisualOptions: write.presentVisualOptionsResult }
+          : {}),
         ...(isSurgicalOnly ? {} : { summary: buildCanvasSummary(write.state) }),
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : "Failed to write canvas";
+      const status = message.includes("CANVAS_REVISION_CONFLICT") ? 409 : 502;
+      return NextResponse.json({ error: message }, { status });
+    }
+  }
+
+  if (action === "present_visual_options") {
+    if (!Array.isArray(options) || options.length === 0) {
+      return NextResponse.json(
+        { error: "options array (1 to 4 visual options) is required" },
+        { status: 400 },
+      );
+    }
+
+    const op: CanvasAgentOperation = {
+      type: "present_visual_options",
+      ...(directionId !== undefined ? { directionId } : {}),
+      ...(prompt !== undefined ? { prompt } : {}),
+      ...(title !== undefined ? { title } : {}),
+      ...(understanding !== undefined ? { understanding } : {}),
+      ...(summary !== undefined ? { summary } : {}),
+      ...(questions !== undefined ? { questions } : {}),
+      ...(actorLabel !== undefined ? { actorLabel } : {}),
+      ...(sketchItemIds !== undefined ? { sketchItemIds } : {}),
+      ...(referenceItemIds !== undefined ? { referenceItemIds } : {}),
+      options,
+    };
+
+    try {
+      const [write, projectSlug] = await Promise.all([
+        writeCanvasWithRebase({
+          load: () => agentLoadCanvas(convexAuth, auth.projectId!),
+          save: (payload) => agentSaveCanvas(convexAuth, { projectId: auth.projectId!, ...payload }),
+          buildOperations: () => [op],
+          pinnedRevision: typeof expectedRevision === "number" ? expectedRevision : undefined,
+        }),
+        resolveProjectSlug(convexAuth, auth.projectId!),
+      ]);
+
+      if (write.applied.length === 0 || !write.save || !write.presentVisualOptionsResult) {
+        return NextResponse.json(
+          {
+            error: write.errors[0] ?? "Failed to present visual options",
+            details: write.errors,
+          },
+          { status: 400 },
+        );
+      }
+
+      if (write.save.unchanged) {
+        await rememberRevision(convexAuth, auth.projectId!, write.save.revision).catch(() => undefined);
+      }
+
+      const result = write.presentVisualOptionsResult;
+      const canvasUrl = buildCanvasUrl(origin, {
+        projectId: projectSlug ?? projectId,
+        directionId: result.directionId,
+      });
+
+      return NextResponse.json({
+        ok: true,
+        projectId,
+        revision: write.save.revision,
+        unchanged: write.save.unchanged,
+        rebased: write.rebased,
+        warnings: write.warnings,
+        directionId: result.directionId,
+        status: result.status,
+        optionItems: result.optionItems,
+        canvasUrl,
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Failed to present visual options";
       const status = message.includes("CANVAS_REVISION_CONFLICT") ? 409 : 502;
       return NextResponse.json({ error: message }, { status });
     }
@@ -351,7 +454,16 @@ export async function POST(req: NextRequest) {
   if (action === "get_directions") {
     if (status !== undefined && status !== "open" && status !== "all" && !isValidAgentDirectionStatus(status)) {
       return NextResponse.json(
-        { error: 'status must be "open", "all", "pending", "in_progress", "done", or "dismissed"' },
+        {
+          error:
+            'status must be "open", "all", "pending", "in_progress", "options_ready", "picked", "done", or "dismissed"',
+        },
+        { status: 400 },
+      );
+    }
+    if (kind !== undefined && !isValidAgentDirectionKind(kind)) {
+      return NextResponse.json(
+        { error: 'kind must be "direction" or "brainstorm"' },
         { status: 400 },
       );
     }
@@ -360,15 +472,15 @@ export async function POST(req: NextRequest) {
       const canvasState = doc?.state
         ? normalizeRemoteCanvasState(doc.state)
         : normalizeRemoteCanvasState(null);
-      const summary = buildCanvasSummary(canvasState);
-      const directionsResult = getCanvasDirections(canvasState, { status });
+      const canvasSummary = buildCanvasSummary(canvasState);
+      const directionsResult = getCanvasDirections(canvasState, { status, kind });
       await rememberRevision(convexAuth, auth.projectId!, doc?.revision).catch(() => undefined);
       return NextResponse.json({
         projectId,
         revision: doc?.revision ?? null,
         ...directionsResult,
-        selection: summary.selection,
-        openComments: summary.comments,
+        selection: canvasSummary.selection,
+        openComments: canvasSummary.comments,
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : "Failed to load canvas directions";
@@ -377,7 +489,10 @@ export async function POST(req: NextRequest) {
   }
 
   return NextResponse.json(
-    { error: "action must be get, get_node, get_code, get_directions, write, or changes" },
+    {
+      error:
+        "action must be get, get_node, get_code, get_directions, present_visual_options, write, or changes",
+    },
     { status: 400 },
   );
 }

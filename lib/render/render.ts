@@ -15,12 +15,12 @@ import type { FontCheck, RenderResult, RenderViewport, RenderedNode } from "./ty
 export type { FontCheck, NodeBox, RenderResult, RenderViewport, RenderedNode } from "./types";
 
 /** Body fallback font for text nodes without an explicit fontFamily. */
-const BASE_FONT_FAMILY = "Geist";
+export const BASE_FONT_FAMILY = "Geist";
 const DEFAULT_VIEWPORT: RenderViewport = { width: BREAKPOINT_WIDTHS.desktop, height: 720, deviceScaleFactor: 1 };
 const CACHE_LIMIT = 24;
 
 /** Animations, transitions and the caret off, so two renders of one tree match pixel for pixel. */
-const DETERMINISM_CSS = `*, *::before, *::after {
+export const DETERMINISM_CSS = `*, *::before, *::after {
   animation: none !important;
   transition: none !important;
   caret-color: transparent !important;

@@ -64,7 +64,7 @@ npx tsx packages/connect/src/cli.ts doctor
 
 1. `get_design_brief`, `get_references`, & `get_canvas` — read taste targets, tokens, reference images/roles, and compact canvas summary.
 2. `get_selection` & `select_on_canvas` — inspect or highlight live selection on the canvas.
-3. `submit_design`, `import_html`, `patch_node` (desktop & mobile), `insert_node`, `delete_node`, `move_node`, & `write_canvas` — author IR v7 screens or edit nodes surgically.
+3. `present_visual_options`, `submit_design`, `import_html`, `patch_node` (desktop & mobile), `insert_node`, `delete_node`, `move_node`, & `write_canvas` — brainstorm visual options side-by-side, author IR v7 screens, or edit nodes surgically.
 4. `critique_design`, `get_render`, & `check_taste` — run deterministic + cross-family visual critique, inspect renders, and check taste compliance.
 5. `get_canvas_changes` & `get_screen_design` — pull designer edits back into application code.
 

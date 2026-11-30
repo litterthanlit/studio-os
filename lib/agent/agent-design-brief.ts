@@ -49,11 +49,37 @@ export type AgentDesignBriefDirection = {
   prompt: string;
   status: string;
   createdAt: string;
+  kind?: "direction" | "brainstorm";
   targetItemId?: string | null;
   targetNodeId?: string | null;
   targetName?: string | null;
   commentIds?: string[];
+  sketchItemIds?: string[];
+  referenceItemIds?: string[];
+  pickedOptionId?: string | null;
+  messageCount?: number;
+  latestMessage?: {
+    id: string;
+    role: string;
+    text: string;
+    createdAt: string;
+  } | null;
   agentNote?: string | null;
+};
+
+export type AgentDesignBriefSketch = {
+  id: string;
+  name: string;
+  strokeCount: number;
+  targetItemId: string | null;
+  label: string | null;
+  visible: boolean;
+  worldBounds: {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  };
 };
 
 export type AgentDesignBrief = {
@@ -75,6 +101,8 @@ export type AgentDesignBrief = {
   tokens: DesignSystemTokens;
   references: AgentDesignBriefReference[];
   existingScreens: AgentDesignBriefScreen[];
+  sketches: AgentDesignBriefSketch[];
+  sketchCount: number;
   pendingDirections: AgentDesignBriefDirection[];
   pendingDirectionCount: number;
   schemaGuide: {
@@ -101,6 +129,7 @@ export type BuildAgentDesignBriefInput = {
   layeredTaste?: LayeredTaste | null;
   references?: AgentDesignBriefReference[];
   existingScreens?: AgentDesignBriefScreen[];
+  sketches?: AgentDesignBriefSketch[];
   pendingDirections?: AgentDesignBriefDirection[];
   fidelityMode?: FidelityMode;
   appScreen?: boolean;
@@ -232,6 +261,16 @@ export function buildAgentDesignBrief(input: BuildAgentDesignBriefInput): AgentD
   const availableIcons = listIconNames();
   const sampleIcons = SAMPLE_ICONS.filter((name) => availableIcons.includes(name));
 
+  const sketches = (input.sketches ?? []).map((sketch) => ({
+    id: sketch.id,
+    name: sketch.name,
+    strokeCount: sketch.strokeCount,
+    targetItemId: sketch.targetItemId ?? null,
+    label: sketch.label ?? null,
+    visible: sketch.visible !== false,
+    worldBounds: sketch.worldBounds,
+  }));
+
   const pendingDirections = input.pendingDirections ?? [];
 
   return {
@@ -241,6 +280,8 @@ export function buildAgentDesignBrief(input: BuildAgentDesignBriefInput): AgentD
     tokens: resolvedTokens,
     references,
     existingScreens,
+    sketches,
+    sketchCount: sketches.length,
     pendingDirections,
     pendingDirectionCount: pendingDirections.length,
     schemaGuide: {

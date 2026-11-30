@@ -125,7 +125,10 @@
     "proof:mcp-surgical-connect": "npx tsx scripts/mcp-surgical-connect-proof.ts",
     "proof:shell-b3": "npx tsx scripts/shell-b3-proof.ts",
     "proof:native-motion": "npx tsx scripts/native-motion-proof.ts",
-    "proof:color-picker-gradients": "npx tsx scripts/color-picker-gradients-proof.ts"
+    "proof:color-picker-gradients": "npx tsx scripts/color-picker-gradients-proof.ts",
+    "proof:sketch-canvas": "npx tsx scripts/sketch-canvas-proof.ts",
+    "proof:canvas-snapshot": "npx tsx scripts/canvas-snapshot-proof.ts",
+    "proof:brainstorm-loop": "npx tsx scripts/brainstorm-loop-proof.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.78.0",

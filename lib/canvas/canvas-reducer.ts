@@ -43,21 +43,45 @@ import { isBuiltinMasterId } from "./component-builtins";
 import type {
   ComponentMaster, ComponentInstanceRef, NodeOverride,
 } from "./design-node";
-import { canQueueAgentDirection, isOpenAgentDirection, trimAgentDirectionHistory } from "./agent-direction";
+import {
+  canQueueAgentDirection,
+  isOpenAgentDirection,
+  isValidAgentDirectionStatus,
+  MAX_DIRECTION_LINKED_IDS,
+  MAX_DIRECTION_MESSAGES,
+  resolvePickedBrainstormOption,
+  sanitizeAgentDirections,
+  sanitizeDirectionMessage,
+  trimAgentDirectionHistory,
+} from "./agent-direction";
 import type {
   AgentDirection,
+  AgentDirectionStatus,
+  DirectionMessage,
   UnifiedCanvasState,
   CanvasItem,
   ArtboardItem,
   FrameItem,
   TextItem,
   CodeItem,
+  SketchItem,
+  SketchToolStyle,
   PromptRun,
   MasterEditSession,
   MasterEditReturnTarget,
   VariantPreviewVariant,
 } from "./unified-canvas-state";
 import { createCodeItem } from "./unified-canvas-state";
+import {
+  appendStrokeToSketch,
+  createSketchItemFromStroke,
+  detachSketchFromTarget,
+  detachSketchesTargetingRemovedItems,
+  enforceCanvasSketchByteBudget,
+  isValidSketchTarget,
+  resolveSketchWorldRect,
+  sanitizeSketchItem,
+} from "./sketch-path";
 import { stableSerialize } from "./canvas-content-hash";
 import { keepLocalViewState } from "./canvas-merge";
 import {
@@ -91,9 +115,11 @@ export type CanvasAction =
   // Items
   | { type: "ADD_ITEM"; item: CanvasItem }
   | { type: "REMOVE_ITEM"; itemId: string }
+  | { type: "REMOVE_ITEMS"; itemIds: string[] }
   | { type: "DUPLICATE_ITEM"; itemId: string }
   | { type: "UPDATE_ITEM"; itemId: string; changes: Partial<CanvasItem> }
   | { type: "MOVE_ITEM"; itemId: string; x: number; y: number }
+  | { type: "MOVE_ITEMS"; itemIds: string[]; dx: number; dy: number }
   | { type: "REORDER_ITEM"; itemId: string; newZIndex: number }
 
   // Artboard node editing
@@ -272,15 +298,62 @@ export type CanvasAction =
   // Responsive editing
   | { type: "SET_ACTIVE_BREAKPOINT"; breakpoint: Breakpoint }
 
-  // Agent direction queue (MCP handoff)
+  // Agent direction queue (MCP handoff & visual brainstorm)
   | { type: "ADD_AGENT_DIRECTION"; direction: AgentDirection; clearPrompt?: boolean }
   | {
       type: "UPDATE_AGENT_DIRECTION";
       directionId: string;
-      changes: Partial<Pick<AgentDirection, "status" | "agentNote" | "actorLabel" | "prompt">>;
+      changes: Partial<
+        Pick<
+          AgentDirection,
+          "status" | "agentNote" | "actorLabel" | "prompt" | "pickedOptionId" | "pickedOptionMessageId"
+        >
+      >;
     }
   | { type: "REMOVE_AGENT_DIRECTION"; directionId: string }
-  | { type: "CLEAR_RESOLVED_AGENT_DIRECTIONS" };
+  | { type: "CLEAR_RESOLVED_AGENT_DIRECTIONS" }
+  | {
+      type: "APPEND_DIRECTION_MESSAGE";
+      directionId: string;
+      message: DirectionMessage;
+      status?: AgentDirectionStatus;
+      sketchItemIds?: string[];
+      referenceItemIds?: string[];
+    }
+  | {
+      type: "PICK_BRAINSTORM_OPTION";
+      directionId: string;
+      optionId: string;
+      /** Owning round message ID containing `optionId`, disambiguating reused IDs across rounds. */
+      optionMessageId?: string;
+      /** Optional idempotency ID for the appended user confirmation message. */
+      messageId?: string;
+      note?: string;
+    }
+  | {
+      type: "CLEANUP_UNPICKED_OPTIONS";
+      directionId: string;
+    }
+
+  // Freehand sketch & redline layers (Plan 035)
+  | {
+      type: "ADD_SKETCH_STROKE";
+      sketchId?: string | null;
+      targetItemId?: string | null;
+      strokeId?: string;
+      points: Array<{ x: number; y: number }>;
+      color: string;
+      strokeWidth: number;
+      style?: SketchToolStyle;
+      name?: string;
+    }
+  | { type: "ERASE_SKETCH_STROKE"; sketchId: string; strokeId: string }
+  | {
+      type: "UPDATE_SKETCH";
+      sketchId: string;
+      patch: Partial<Pick<SketchItem, "name" | "label" | "visible" | "locked" | "targetItemId">>;
+    }
+  | { type: "CLEAR_SKETCH"; sketchId: string };
 
 // ─── Reducer State (extends UnifiedCanvasState with in-memory history) ───────
 
@@ -964,6 +1037,7 @@ const AI_PREVIEW_SAFE_ACTIONS = new Set([
   "SET_PROMPT", "SET_SITE_TYPE", "TOGGLE_PROMPT_PANEL", "SET_SPLIT_RATIO",
   "SET_PROMPT_STATUS", "ADD_PROMPT_HISTORY", "REPLACE_SITE", "RESTORE_SITE",
   "ADD_AGENT_DIRECTION", "UPDATE_AGENT_DIRECTION", "REMOVE_AGENT_DIRECTION", "CLEAR_RESOLVED_AGENT_DIRECTIONS",
+  "APPEND_DIRECTION_MESSAGE", "PICK_BRAINSTORM_OPTION",
 ]);
 
 export function canvasReducer(
@@ -1020,6 +1094,20 @@ export function canvasReducer(
     // ── Items ──────────────────────────────────────────────────────────────
 
     case "ADD_ITEM": {
+      if (action.item.kind === "sketch") {
+        let sanitized = sanitizeSketchItem(action.item);
+        if (sanitized.targetItemId) {
+          const target = state.items.find((item) => item.id === sanitized.targetItemId);
+          if (target && !isValidSketchTarget(target)) {
+            sanitized = { ...sanitized, targetItemId: null };
+          }
+        }
+        return {
+          ...state,
+          items: enforceCanvasSketchByteBudget([...state.items, sanitized]),
+          updatedAt: now(),
+        };
+      }
       return {
         ...state,
         items: [...state.items, action.item],
@@ -1028,15 +1116,40 @@ export function canvasReducer(
     }
 
     case "REMOVE_ITEM": {
+      const removed = state.items.find((item) => item.id === action.itemId);
+      if (!removed) return state;
       const clearNodes = state.selection.activeItemId === action.itemId;
+      const remaining = state.items.filter((item) => item.id !== action.itemId);
       return {
         ...state,
-        items: state.items.filter((item) => item.id !== action.itemId),
+        items: detachSketchesTargetingRemovedItems(remaining, [removed]),
         selection: {
           ...state.selection,
           selectedItemIds: state.selection.selectedItemIds.filter(
             (id) => id !== action.itemId
           ),
+          activeItemId: clearNodes ? null : state.selection.activeItemId,
+          selectedNodeId: clearNodes ? null : state.selection.selectedNodeId,
+          selectedNodeIds: clearNodes ? [] : state.selection.selectedNodeIds,
+        },
+        updatedAt: now(),
+      };
+    }
+
+    case "REMOVE_ITEMS": {
+      const removeSet = new Set(action.itemIds);
+      if (removeSet.size === 0) return state;
+      const removed = state.items.filter((item) => removeSet.has(item.id));
+      if (removed.length === 0) return state;
+      const remaining = state.items.filter((item) => !removeSet.has(item.id));
+      const clearNodes =
+        state.selection.activeItemId !== null && removeSet.has(state.selection.activeItemId);
+      return {
+        ...state,
+        items: detachSketchesTargetingRemovedItems(remaining, removed),
+        selection: {
+          ...state.selection,
+          selectedItemIds: state.selection.selectedItemIds.filter((id) => !removeSet.has(id)),
           activeItemId: clearNodes ? null : state.selection.activeItemId,
           selectedNodeId: clearNodes ? null : state.selection.selectedNodeId,
           selectedNodeIds: clearNodes ? [] : state.selection.selectedNodeIds,
@@ -1080,12 +1193,17 @@ export function canvasReducer(
         ...(original.kind === "artboard" ? { siteId: uid("site") } : {}),
       } as CanvasItem;
 
+      const nextItems =
+        duplicate.kind === "sketch"
+          ? enforceCanvasSketchByteBudget([...state.items, duplicate])
+          : [...state.items, duplicate];
+
       return {
         ...state,
-        items: [...state.items, duplicate],
+        items: nextItems,
         selection: {
           ...state.selection,
-          selectedItemIds: [duplicate.id],
+          selectedItemIds: nextItems.some((i) => i.id === duplicate.id) ? [duplicate.id] : [],
           activeItemId: null,
           selectedNodeId: null,
           selectedNodeIds: [],
@@ -1095,13 +1213,26 @@ export function canvasReducer(
     }
 
     case "UPDATE_ITEM": {
+      let touchedSketch = false;
+      const mapped = state.items.map((item) => {
+        if (item.id !== action.itemId) return item;
+        const merged = { ...item, ...action.changes, id: item.id, kind: item.kind } as CanvasItem;
+        if (merged.kind === "sketch") {
+          touchedSketch = true;
+          let sanitized = sanitizeSketchItem(merged);
+          if (sanitized.targetItemId) {
+            const target = state.items.find((t) => t.id === sanitized.targetItemId);
+            if (target && !isValidSketchTarget(target)) {
+              sanitized = { ...sanitized, targetItemId: null };
+            }
+          }
+          return sanitized;
+        }
+        return merged;
+      });
       return {
         ...state,
-        items: state.items.map((item) =>
-          item.id === action.itemId
-            ? ({ ...item, ...action.changes, id: item.id, kind: item.kind } as CanvasItem)
-            : item
-        ),
+        items: touchedSketch ? enforceCanvasSketchByteBudget(mapped) : mapped,
         updatedAt: now(),
       };
     }
@@ -1114,6 +1245,29 @@ export function canvasReducer(
             ? { ...item, x: action.x, y: action.y }
             : item
         ),
+        updatedAt: now(),
+      };
+    }
+
+    case "MOVE_ITEMS": {
+      if (action.itemIds.length === 0 || (action.dx === 0 && action.dy === 0)) return state;
+      const requested = new Set(action.itemIds);
+      const movedIds = new Set(
+        state.items
+          .filter((item) => requested.has(item.id) && !item.locked)
+          .map((item) => item.id),
+      );
+      if (movedIds.size === 0) return state;
+      return {
+        ...state,
+        items: state.items.map((item) => {
+          if (!movedIds.has(item.id)) return item;
+          // Do not double-move an attached sketch when its target item is also moving in this batch.
+          if (item.kind === "sketch" && item.targetItemId && movedIds.has(item.targetItemId)) {
+            return item;
+          }
+          return { ...item, x: item.x + action.dx, y: item.y + action.dy };
+        }),
         updatedAt: now(),
       };
     }
@@ -1321,9 +1475,10 @@ export function canvasReducer(
 
       return {
         ...state,
-        items: state.items
-          .filter((i) => i.id !== itemId)
-          .concat(newArtboard),
+        items: detachSketchesTargetingRemovedItems(
+          state.items.filter((i) => i.id !== itemId),
+          [frameItem],
+        ).concat(newArtboard),
         selection: {
           ...state.selection,
           selectedItemIds: [newArtboard.id],
@@ -1409,9 +1564,12 @@ export function canvasReducer(
 
       return {
         ...state,
-        items: state.items
-          .filter((i) => i.id !== itemId)
-          .map((i) => (i.id === artboardId ? withUpdatedTree(i, updatedTree) : i)),
+        items: detachSketchesTargetingRemovedItems(
+          state.items
+            .filter((i) => i.id !== itemId)
+            .map((i) => (i.id === artboardId ? withUpdatedTree(i, updatedTree) : i)),
+          [sourceItem],
+        ),
         selection: {
           ...state.selection,
           selectedItemIds: [target.id],
@@ -2919,8 +3077,12 @@ export function canvasReducer(
         state.components
       );
 
-      // Remove all existing artboard items, keep everything else
-      const nonArtboards = state.items.filter((item) => item.kind !== "artboard");
+      // Remove all existing artboard items, keep everything else (detaching redlines on removed artboards)
+      const removedArtboards = state.items.filter((item) => item.kind === "artboard");
+      const nonArtboards = detachSketchesTargetingRemovedItems(
+        state.items.filter((item) => item.kind !== "artboard"),
+        removedArtboards,
+      );
 
       return {
         ...state,
@@ -2949,7 +3111,11 @@ export function canvasReducer(
         state.components
       );
 
-      const nonArtboards = state.items.filter((item) => item.kind !== "artboard");
+      const removedArtboards = state.items.filter((item) => item.kind === "artboard");
+      const nonArtboards = detachSketchesTargetingRemovedItems(
+        state.items.filter((item) => item.kind !== "artboard"),
+        removedArtboards,
+      );
 
       return {
         ...state,
@@ -3878,6 +4044,353 @@ export function canvasReducer(
       return {
         ...rest,
         ...(next.length > 0 ? { agentDirections: next } : {}),
+        updatedAt: now(),
+      };
+    }
+
+    case "APPEND_DIRECTION_MESSAGE": {
+      const existing = state.agentDirections ?? [];
+      const target = existing.find((entry) => entry.id === action.directionId);
+      if (!target) return state;
+
+      const sanitizedMsg = sanitizeDirectionMessage(action.message);
+      if (!sanitizedMsg) return state;
+
+      const existingMessages = target.messages ?? [];
+      const alreadyExists = existingMessages.some((msg) => msg.id === sanitizedMsg.id);
+      const nextMessages = alreadyExists
+        ? existingMessages
+        : [...existingMessages, sanitizedMsg].slice(-MAX_DIRECTION_MESSAGES);
+
+      const mergeIdLists = (current: string[] | undefined, incoming: string[] | undefined) => {
+        if (!incoming || incoming.length === 0) return current;
+        const merged = Array.from(
+          new Set([
+            ...(current ?? []),
+            ...incoming.map((id) => id.trim()).filter(Boolean),
+          ]),
+        ).slice(0, MAX_DIRECTION_LINKED_IDS);
+        return merged.length > 0 ? merged : current;
+      };
+
+      const nextSketchIds = mergeIdLists(target.sketchItemIds, action.sketchItemIds);
+      const nextRefIds = mergeIdLists(target.referenceItemIds, action.referenceItemIds);
+      const nextStatus =
+        action.status !== undefined && isValidAgentDirectionStatus(action.status)
+          ? action.status
+          : target.status;
+
+      const unchanged =
+        alreadyExists &&
+        nextStatus === target.status &&
+        stableSerialize(nextSketchIds ?? []) === stableSerialize(target.sketchItemIds ?? []) &&
+        stableSerialize(nextRefIds ?? []) === stableSerialize(target.referenceItemIds ?? []);
+      if (unchanged) return state;
+
+      const timestamp = now();
+      const updatedList = existing.map((entry) =>
+        entry.id === action.directionId
+          ? {
+              ...entry,
+              status: nextStatus,
+              messages: nextMessages,
+              ...(nextSketchIds && nextSketchIds.length > 0 ? { sketchItemIds: nextSketchIds } : {}),
+              ...(nextRefIds && nextRefIds.length > 0 ? { referenceItemIds: nextRefIds } : {}),
+              updatedAt: timestamp,
+            }
+          : entry,
+      );
+      const sanitizedList = sanitizeAgentDirections(updatedList);
+      return {
+        ...state,
+        ...(sanitizedList ? { agentDirections: sanitizedList } : {}),
+        updatedAt: timestamp,
+      };
+    }
+
+    case "PICK_BRAINSTORM_OPTION": {
+      const existing = state.agentDirections ?? [];
+      const target = existing.find((entry) => entry.id === action.directionId);
+      if (!target) return state;
+
+      const messages = target.messages ?? [];
+      const explicitOptionMessageId = action.optionMessageId?.trim();
+      let pickedOption: NonNullable<DirectionMessage["options"]>[number] | undefined;
+      let pickedOptionMessageId: string | undefined;
+
+      if (explicitOptionMessageId) {
+        const roundMessage = messages.find((msg) => msg.id === explicitOptionMessageId);
+        const match = roundMessage?.options?.find((opt) => opt.id === action.optionId);
+        if (roundMessage && match) {
+          pickedOption = match;
+          pickedOptionMessageId = roundMessage.id;
+        }
+      } else {
+        for (let i = messages.length - 1; i >= 0; i -= 1) {
+          const msg = messages[i];
+          const match = msg?.options?.find((opt) => opt.id === action.optionId);
+          if (msg && match) {
+            pickedOption = match;
+            pickedOptionMessageId = msg.id;
+            break;
+          }
+        }
+      }
+      if (!pickedOption || !pickedOptionMessageId) return state;
+
+      const trimmedNote = action.note?.trim();
+      const explicitMessageId = action.messageId?.trim();
+      const alreadyLogged = Boolean(
+        explicitMessageId && messages.some((msg) => msg.id === explicitMessageId),
+      );
+      const currentResolvedPick = resolvePickedBrainstormOption(target);
+      if (
+        target.status === "picked" &&
+        currentResolvedPick?.option.id === pickedOption.id &&
+        currentResolvedPick?.messageId === pickedOptionMessageId &&
+        (!trimmedNote || alreadyLogged)
+      ) {
+        return state;
+      }
+
+      const timestamp = now();
+      const confirmText = trimmedNote
+        ? `Picked ${pickedOption.label} — ${pickedOption.title}. ${trimmedNote}`
+        : `Picked ${pickedOption.label} — ${pickedOption.title}`;
+      const confirmMsgId = explicitMessageId || uid("dmsg");
+      const confirmMsg = sanitizeDirectionMessage({
+        id: confirmMsgId,
+        role: "user",
+        text: confirmText,
+        createdAt: timestamp,
+      });
+      const nextMessages =
+        alreadyLogged || !confirmMsg
+          ? messages
+          : [...messages, confirmMsg].slice(-MAX_DIRECTION_MESSAGES);
+
+      const updatedList = existing.map((entry) =>
+        entry.id === action.directionId
+          ? {
+              ...entry,
+              status: "picked" as const,
+              pickedOptionId: pickedOption.id,
+              pickedOptionMessageId,
+              messages: nextMessages,
+              updatedAt: timestamp,
+            }
+          : entry,
+      );
+      const sanitizedList = sanitizeAgentDirections(updatedList);
+      return {
+        ...state,
+        ...(sanitizedList ? { agentDirections: sanitizedList } : {}),
+        updatedAt: timestamp,
+      };
+    }
+
+    case "CLEANUP_UNPICKED_OPTIONS": {
+      const existing = state.agentDirections ?? [];
+      const target = existing.find((entry) => entry.id === action.directionId);
+      if (!target || !target.pickedOptionId) return state;
+
+      const resolvedPick = resolvePickedBrainstormOption(target);
+      if (!resolvedPick) return state;
+      const { option: pickedOpt, options: roundOptions } = resolvedPick;
+
+      const keptItemId = pickedOpt.artifactItemId ?? null;
+      const removeSet = new Set<string>();
+      for (const opt of roundOptions) {
+        if (opt.id === pickedOpt.id) continue;
+        if (opt.artifactItemId && opt.artifactItemId !== keptItemId) {
+          removeSet.add(opt.artifactItemId);
+        }
+      }
+      if (removeSet.size === 0) return state;
+
+      const removed = state.items.filter((item) => removeSet.has(item.id));
+      if (removed.length === 0) return state;
+
+      const remaining = state.items.filter((item) => !removeSet.has(item.id));
+      const nextItems = detachSketchesTargetingRemovedItems(remaining, removed);
+      const clearNodes =
+        state.selection.activeItemId !== null && removeSet.has(state.selection.activeItemId);
+
+      return {
+        ...state,
+        items: nextItems,
+        selection: {
+          ...state.selection,
+          selectedItemIds: state.selection.selectedItemIds.filter((id) => !removeSet.has(id)),
+          activeItemId: clearNodes ? null : state.selection.activeItemId,
+          selectedNodeId: clearNodes ? null : state.selection.selectedNodeId,
+          selectedNodeIds: clearNodes ? [] : state.selection.selectedNodeIds,
+        },
+        updatedAt: now(),
+      };
+    }
+
+    // ── Freehand Sketch & Redline Layers (Plan 035) ─────────────────────────
+
+    case "ADD_SKETCH_STROKE": {
+      const normalizedTargetId = action.targetItemId ?? null;
+      const existingSketch = action.sketchId
+        ? state.items.find(
+            (item): item is SketchItem => item.kind === "sketch" && item.id === action.sketchId,
+          )
+        : undefined;
+
+      let nextItems: CanvasItem[];
+      if (existingSketch && (existingSketch.targetItemId ?? null) === normalizedTargetId) {
+        const updated = appendStrokeToSketch(
+          existingSketch,
+          action.points,
+          {
+            id: action.strokeId,
+            color: action.color,
+            strokeWidth: action.strokeWidth,
+            style: action.style,
+            createdAt: Date.now(),
+          },
+          state.items,
+        );
+        if (updated === existingSketch) return state;
+        nextItems = enforceCanvasSketchByteBudget(
+          state.items.map((item) => (item.id === existingSketch.id ? updated : item)),
+        );
+      } else {
+        const idTaken = Boolean(
+          action.sketchId && state.items.some((item) => item.id === action.sketchId),
+        );
+        const created = createSketchItemFromStroke({
+          id: !idTaken && action.sketchId ? action.sketchId : undefined,
+          strokeId: action.strokeId,
+          points: action.points,
+          color: action.color,
+          strokeWidth: action.strokeWidth,
+          style: action.style,
+          targetItemId: normalizedTargetId,
+          name: action.name,
+          createdAt: Date.now(),
+          existingItems: state.items,
+        });
+        if (created.strokes.length === 0) return state;
+        nextItems = enforceCanvasSketchByteBudget([...state.items, created]);
+      }
+
+      return {
+        ...state,
+        items: nextItems,
+        updatedAt: now(),
+      };
+    }
+
+    case "ERASE_SKETCH_STROKE": {
+      const existing = state.items.find(
+        (item): item is SketchItem => item.kind === "sketch" && item.id === action.sketchId,
+      );
+      if (!existing) return state;
+
+      const nextStrokes = existing.strokes.filter((stroke) => stroke.id !== action.strokeId);
+      if (nextStrokes.length === existing.strokes.length) return state;
+
+      if (nextStrokes.length === 0) {
+        const clearNodes = state.selection.activeItemId === action.sketchId;
+        return {
+          ...state,
+          items: state.items.filter((item) => item.id !== action.sketchId),
+          selection: {
+            ...state.selection,
+            selectedItemIds: state.selection.selectedItemIds.filter(
+              (id) => id !== action.sketchId,
+            ),
+            activeItemId: clearNodes ? null : state.selection.activeItemId,
+            selectedNodeId: clearNodes ? null : state.selection.selectedNodeId,
+            selectedNodeIds: clearNodes ? [] : state.selection.selectedNodeIds,
+          },
+          updatedAt: now(),
+        };
+      }
+
+      return {
+        ...state,
+        items: state.items.map((item) =>
+          item.id === action.sketchId ? { ...existing, strokes: nextStrokes } : item,
+        ),
+        updatedAt: now(),
+      };
+    }
+
+    case "UPDATE_SKETCH": {
+      const existing = state.items.find(
+        (item): item is SketchItem => item.kind === "sketch" && item.id === action.sketchId,
+      );
+      if (!existing) return state;
+
+      let next: SketchItem = existing;
+      if ("targetItemId" in action.patch) {
+        const nextTargetId = action.patch.targetItemId ?? null;
+        if (nextTargetId === null) {
+          if (next.targetItemId) {
+            const currentTarget = state.items.find(
+              (item) => item.id === next.targetItemId && isValidSketchTarget(item),
+            );
+            next = currentTarget
+              ? detachSketchFromTarget(next, currentTarget)
+              : { ...next, targetItemId: null };
+          }
+        } else if (nextTargetId !== next.targetItemId) {
+          const newTarget = state.items.find(
+            (item) =>
+              item.id === nextTargetId &&
+              item.id !== next.id &&
+              isValidSketchTarget(item),
+          );
+          if (newTarget) {
+            const world = resolveSketchWorldRect(next, state.items);
+            next = {
+              ...next,
+              x: world.x - newTarget.x,
+              y: world.y - newTarget.y,
+              targetItemId: newTarget.id,
+            };
+          }
+        }
+      }
+
+      const { targetItemId: _handledTarget, ...restPatch } = action.patch;
+      void _handledTarget;
+      const updated = sanitizeSketchItem({
+        ...next,
+        ...restPatch,
+      });
+
+      return {
+        ...state,
+        items: state.items.map((item) => (item.id === action.sketchId ? updated : item)),
+        updatedAt: now(),
+      };
+    }
+
+    case "CLEAR_SKETCH": {
+      const exists = state.items.some(
+        (item) => item.kind === "sketch" && item.id === action.sketchId,
+      );
+      if (!exists) return state;
+
+      const clearNodes = state.selection.activeItemId === action.sketchId;
+      return {
+        ...state,
+        items: state.items.filter((item) => item.id !== action.sketchId),
+        selection: {
+          ...state.selection,
+          selectedItemIds: state.selection.selectedItemIds.filter(
+            (id) => id !== action.sketchId,
+          ),
+          activeItemId: clearNodes ? null : state.selection.activeItemId,
+          selectedNodeId: clearNodes ? null : state.selection.selectedNodeId,
+          selectedNodeIds: clearNodes ? [] : state.selection.selectedNodeIds,
+        },
         updatedAt: now(),
       };
     }

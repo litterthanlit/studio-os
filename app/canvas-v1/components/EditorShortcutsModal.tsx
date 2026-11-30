@@ -6,7 +6,8 @@ import { cn } from "@/lib/utils";
 
 const ROWS: { keys: string; action: string }[] = [
   { keys: "V / H / F / T", action: "Select / Hand / Frame / Text tools" },
-  { keys: "P / R / C", action: "Pen (Bezier) / Ruler & Measure / Comment pin tools" },
+  { keys: "P / B / R / C", action: "Pen (Bezier) / Sketch & Redline / Ruler & Measure / Comment pin tools" },
+  { keys: "E (in Sketch)", action: "Toggle Eraser in Sketch mode" },
   { keys: "⇧ R / ⇧ D / K", action: "Toggle Edge Rulers / Inspect Dev Mode / Direction drawer" },
   { keys: "Space + drag", action: "Pan canvas" },
   { keys: "⌘ + / ⌘ - / ⌘ 0", action: "Zoom in / Zoom out / Zoom to 100%" },

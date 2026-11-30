@@ -1,4 +1,4 @@
-import type { Breakpoint } from "./compose";
+import { BREAKPOINT_WIDTHS, type Breakpoint } from "./compose";
 import type { DesignNode } from "./design-node";
 
 /**
@@ -8,6 +8,25 @@ import type { DesignNode } from "./design-node";
  */
 export function artboardBreakpoint(item: { breakpoint?: string } | null | undefined, editorBreakpoint: Breakpoint | undefined): Breakpoint {
   return item?.breakpoint === "mobile" ? "mobile" : (editorBreakpoint ?? "desktop");
+}
+
+/**
+ * Rendered canvas dimensions for an artboard at the editor's active breakpoint.
+ * Matches `CanvasArtboard` so hit-testing, focus framing, and inspector readouts agree.
+ */
+export function artboardDisplayDimensions(
+  item: { breakpoint?: string; width: number; height: number },
+  editorBreakpoint: Breakpoint | undefined,
+): { width: number; height: number } {
+  const activeBreakpoint = artboardBreakpoint(item, editorBreakpoint);
+  const width =
+    (item.breakpoint ?? "desktop") === activeBreakpoint &&
+    item.width > 0 &&
+    (activeBreakpoint === "desktop" || item.width !== BREAKPOINT_WIDTHS.desktop)
+      ? Math.round(item.width)
+      : BREAKPOINT_WIDTHS[activeBreakpoint];
+  const height = Math.round(item.height || (activeBreakpoint === "mobile" ? 812 : 900));
+  return { width, height };
 }
 
 /**

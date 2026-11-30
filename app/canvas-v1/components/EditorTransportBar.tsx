@@ -14,6 +14,7 @@ import {
   IconInspectCode,
   IconPrompt,
   IconRuler,
+  IconSketchBrush,
   IconTextSerif,
   IconVectorPen,
   type EditorIconProps,
@@ -63,6 +64,13 @@ const TOOL_GROUPS: CanvasToolDef[][] = [
     { id: "frame", label: "Frame", shortcut: "F", icon: IconArtboardFrame },
     { id: "text", label: "Text", shortcut: "T", icon: IconTextSerif },
     { id: "pen", label: "Pen", shortcut: "P", icon: IconVectorPen },
+    {
+      id: "sketch",
+      label: "Sketch",
+      shortcut: "B",
+      title: "Sketch & Redline (B · E eraser)",
+      icon: IconSketchBrush,
+    },
   ],
   [
     {

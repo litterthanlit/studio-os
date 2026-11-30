@@ -42,8 +42,13 @@ import {
   touchLocalCanvasSyncMetadata,
 } from "./canvas-persistence";
 import { sanitizeAgentDirections } from "./agent-direction";
+import {
+  enforceCanvasSketchByteBudget,
+  type SketchStroke,
+} from "./sketch-path";
 
 export { MAX_AGENT_DIRECTIONS } from "./agent-direction";
+export type { SketchStroke, SketchToolStyle } from "./sketch-path";
 
 // ─── Core Types ──────────────────────────────────────────────────────────────
 
@@ -74,7 +79,45 @@ export type MasterEditSession = {
   returnTo: MasterEditReturnTarget | null;
 };
 
-export type AgentDirectionStatus = "pending" | "in_progress" | "done" | "dismissed";
+export type AgentDirectionKind = "direction" | "brainstorm";
+
+export type AgentDirectionStatus =
+  | "pending"
+  | "in_progress"
+  | "options_ready"
+  | "picked"
+  | "done"
+  | "dismissed";
+
+export type DirectionMessageRole = "user" | "agent" | "assistant";
+
+export type BrainstormOption = {
+  id: string;
+  label: string;
+  title: string;
+  summary: string;
+  tradeoffs?: string;
+  targetOutput?: "designnode" | "code-preview" | "both";
+  artifactItemId?: string | null;
+};
+
+export type DirectionArtifactRef = {
+  itemId: string;
+  kind: "artboard" | "frame" | "code" | "sketch" | "reference";
+  label: string;
+};
+
+export type DirectionMessage = {
+  id: string;
+  role: DirectionMessageRole;
+  authorLabel?: string | null;
+  text: string;
+  understanding?: string | null;
+  questions?: string[];
+  options?: BrainstormOption[];
+  artifacts?: DirectionArtifactRef[];
+  createdAt: string;
+};
 
 export type AgentDirection = {
   id: string;
@@ -82,10 +125,16 @@ export type AgentDirection = {
   status: AgentDirectionStatus;
   createdAt: string;
   updatedAt: string;
+  kind?: AgentDirectionKind;
   targetItemId?: string | null;
   targetNodeId?: string | null;
   targetName?: string | null;
   commentIds?: string[];
+  sketchItemIds?: string[];
+  referenceItemIds?: string[];
+  pickedOptionId?: string | null;
+  pickedOptionMessageId?: string | null;
+  messages?: DirectionMessage[];
   agentNote?: string | null;
   actorLabel?: string | null;
 };
@@ -131,7 +180,7 @@ export type UnifiedCanvasState = {
 
 export type BaseCanvasItem = {
   id: string;
-  kind: "reference" | "artboard" | "note" | "arrow" | "frame" | "text" | "code";
+  kind: "reference" | "artboard" | "note" | "arrow" | "frame" | "text" | "code" | "sketch";
   x: number;
   y: number;
   width: number;
@@ -236,6 +285,17 @@ export type CodeItem = BaseCanvasItem & {
   previewUrl?: string;
 };
 
+/** Freehand thinking/redline layer on canvas. Never enters DesignNode trees or exports. */
+export type SketchItem = BaseCanvasItem & {
+  kind: "sketch";
+  name: string;
+  strokes: SketchStroke[];
+  /** When set, x and y are stored relative to the target item's (x, y). */
+  targetItemId?: string | null;
+  label?: string;
+  visible?: boolean;
+};
+
 export type CanvasItem =
   | ReferenceItem
   | ArtboardItem
@@ -243,7 +303,12 @@ export type CanvasItem =
   | ArrowItem
   | FrameItem
   | TextItem
-  | CodeItem;
+  | CodeItem
+  | SketchItem;
+
+export function isSketchItem(item: CanvasItem): item is SketchItem {
+  return item.kind === "sketch";
+}
 
 export const CODE_ITEM_DEFAULT_X = 340;
 export const CODE_ITEM_DEFAULT_Y = 120;
@@ -1075,8 +1140,10 @@ export function loadSavedUnifiedCanvas(projectId: string): UnifiedCanvasState | 
         loadedState.components ??= [];
         const { agentDirections, ...loadedWithoutDirections } = loadedState;
         const normalizedDirections = sanitizeAgentDirections(agentDirections);
+        const normalizedItems = enforceCanvasSketchByteBudget(loadedState.items);
         return {
           ...loadedWithoutDirections,
+          items: normalizedItems,
           schemaVersion: 4,
           activeBreakpoint: loadedState.activeBreakpoint ?? "desktop",
           ...(normalizedDirections ? { agentDirections: normalizedDirections } : {}),

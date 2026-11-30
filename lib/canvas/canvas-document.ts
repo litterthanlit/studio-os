@@ -13,6 +13,7 @@
 import {
   applyCanvasAgentOperations,
   type CanvasAgentOperation,
+  type PresentVisualOptionsResult,
 } from "@/lib/agent/canvas-agent-ops";
 import { hashCanvasPersistState } from "@/lib/canvas/canvas-content-hash";
 import { stripCanvasForPersistence } from "@/lib/canvas/canvas-persistence";
@@ -32,6 +33,7 @@ export type CanvasDocumentWriteResult = CanvasDocumentSavePayload & {
   warnings: string[];
   insertedNodeId?: string;
   insertedNodeIds: string[];
+  presentVisualOptionsResult?: PresentVisualOptionsResult;
 };
 
 /**
@@ -68,5 +70,8 @@ export function applyCanvasDocumentWrite(
     warnings: result.warnings,
     ...(result.insertedNodeId !== undefined ? { insertedNodeId: result.insertedNodeId } : {}),
     insertedNodeIds: result.insertedNodeIds,
+    ...(result.presentVisualOptionsResult !== undefined
+      ? { presentVisualOptionsResult: result.presentVisualOptionsResult }
+      : {}),
   };
 }

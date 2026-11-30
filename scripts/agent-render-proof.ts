@@ -77,32 +77,32 @@ function testCanvasUrlHelpers() {
   // 4. parseCanvasDeepLink handles query string, full URL, and URLSearchParams
   assert.deepEqual(
     parseCanvasDeepLink("?project=acme-studio&item=artboard-1&node=hero-heading"),
-    { itemId: "artboard-1", nodeId: "hero-heading" },
+    { itemId: "artboard-1", nodeId: "hero-heading", directionId: null },
     "parseCanvasDeepLink query string",
   );
   assert.deepEqual(
     parseCanvasDeepLink(fullUrl),
-    { itemId: "artboard-1", nodeId: "hero-heading" },
+    { itemId: "artboard-1", nodeId: "hero-heading", directionId: null },
     "parseCanvasDeepLink full URL round-trip",
   );
   assert.deepEqual(
     parseCanvasDeepLink(new URLSearchParams({ item: "artboard-2" })),
-    { itemId: "artboard-2", nodeId: null },
+    { itemId: "artboard-2", nodeId: null, directionId: null },
     "parseCanvasDeepLink URLSearchParams item only",
   );
   assert.deepEqual(
     parseCanvasDeepLink("?node=hero-heading"),
-    { itemId: null, nodeId: null },
+    { itemId: null, nodeId: null, directionId: null },
     "parseCanvasDeepLink drops node when item missing",
   );
   assert.deepEqual(
     parseCanvasDeepLink("?item=bad+id&node=hero"),
-    { itemId: null, nodeId: null },
+    { itemId: null, nodeId: null, directionId: null },
     "parseCanvasDeepLink drops invalid item",
   );
   assert.deepEqual(
     parseCanvasDeepLink(`?item=art-1&node=${"a".repeat(121)}`),
-    { itemId: "art-1", nodeId: null },
+    { itemId: "art-1", nodeId: null, directionId: null },
     "parseCanvasDeepLink drops overlong node",
   );
 

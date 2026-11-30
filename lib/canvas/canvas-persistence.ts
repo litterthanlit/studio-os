@@ -1,6 +1,7 @@
 import {
   sanitizeAgentDirections,
 } from "./agent-direction";
+import { enforceCanvasSketchByteBudget } from "./sketch-path";
 import type { UnifiedCanvasState } from "./unified-canvas-state";
 
 export const CANVAS_V3_SYNC_PREFIX = "studio-os:canvas-v3-sync:";
@@ -60,12 +61,14 @@ export function touchLocalCanvasSyncMetadata(projectId: string): void {
  * Shared serializer used by `prepareCanvasDocumentSave` (UI + agent writes).
  */
 export function stripCanvasForPersistence(state: UnifiedCanvasState): UnifiedCanvasState {
-  const strippedItems = state.items.map((item) => {
-    if (item.kind === "artboard" && item.compiledCode) {
-      return { ...item, compiledCode: null };
-    }
-    return item;
-  });
+  const strippedItems = enforceCanvasSketchByteBudget(
+    state.items.map((item) => {
+      if (item.kind === "artboard" && item.compiledCode) {
+        return { ...item, compiledCode: null };
+      }
+      return item;
+    }),
+  );
 
   const persistedDirections = sanitizeAgentDirections(state.agentDirections);
   const { agentDirections: _ignoredDirections, ...rest } = state;

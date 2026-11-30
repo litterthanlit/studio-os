@@ -706,3 +706,15 @@ export function IconInspectCode({ size = 14, strokeWidth = 1.1, className }: Edi
     </svg>
   );
 }
+
+/** Freehand sketch & redline marker nib with subtle stroke trail */
+export function IconSketchBrush({ size = 14, strokeWidth = 1.1, className }: EditorIconProps) {
+  return (
+    <svg {...createSvgProps(size, strokeWidth, className)}>
+      <path d="M2.5 10.5 4 7.5 9.5 2 12 4.5 6.5 10Z" />
+      <path d="M8 3.5 10.5 6" />
+      <path d="M2.5 12Q5 11 7.5 12T12 11.5" />
+    </svg>
+  );
+}
+

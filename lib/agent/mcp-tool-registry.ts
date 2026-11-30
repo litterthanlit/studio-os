@@ -1,7 +1,19 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { AuthInfo } from "@modelcontextprotocol/sdk/server/auth/types.js";
 import { z } from "zod";
-import { MAX_AGENT_DIRECTION_LABEL_CHARS, MAX_AGENT_DIRECTION_NOTE_CHARS } from "@/lib/canvas/agent-direction";
+import {
+  MAX_AGENT_DIRECTION_LABEL_CHARS,
+  MAX_AGENT_DIRECTION_NOTE_CHARS,
+  MAX_AGENT_DIRECTION_PROMPT_CHARS,
+  MAX_BRAINSTORM_OPTIONS,
+  MAX_DIRECTION_ARTIFACTS,
+  MAX_DIRECTION_LINKED_IDS,
+  MAX_DIRECTION_QUESTION_CHARS,
+  MAX_DIRECTION_QUESTIONS,
+  MAX_DIRECTION_UNDERSTANDING_CHARS,
+  MAX_OPTION_SUMMARY_CHARS,
+  MAX_OPTION_TITLE_CHARS,
+} from "@/lib/canvas/agent-direction";
 import { authoringSubsetText } from "@/lib/import/authoring-subset";
 import { canonicalOriginFromRequest } from "@/lib/security/origin";
 
@@ -23,10 +35,11 @@ export const STUDIO_OS_MCP_INSTRUCTIONS = [
   "Studio OS is a shared web-native design canvas for co-editing with the designer.",
   "Follow this workflow:",
   "1. Project discovery: omit projectId when your token is already bound to a project; otherwise call list_projects first.",
-  "2. Read taste, constraints, and visual references first: call get_design_brief (or check_taste with targetsOnly: true) and, when the project has references, call get_references so you see the actual reference pixels, weights, roles, and designer annotations before designing. Also check get_directions (or pendingDirections in get_canvas / get_design_brief) for designer instructions queued from the canvas Direction (K) drawer, and call update_direction (in_progress -> done with agentNote and optional resolveComments: true) as you work.",
-  "3. Author or update designs: submit complete IR v7 DesignNode screens with submit_design, or make surgical co-edits with patch_node (supports breakpoint: \"mobile\", null style clears, and hidden), insert_node, delete_node, move_node, or write_canvas.",
-  "4. Run critique_design for deterministic checks. Pass the design author's actual model or provider in authorModel to request a visual critique from a different model family. Inspect visually with get_render and verify taste rules with check_taste (re-checking with previousIssueIds until clean).",
-  "5. Code handoff and co-editing: export React + Tailwind TSX via get_screen_design(format: \"tsx\", nodeIds: true), and pull designer canvas edits back into code with get_selection and get_canvas_changes.",
+  "2. Read taste, constraints, and visual references first: call get_design_brief (or check_taste with targetsOnly: true) and, when the project has references, call get_references so you see the actual reference pixels, weights, roles, and designer annotations before designing. Also check get_directions (or pendingDirections in get_canvas / get_design_brief) for designer instructions and brainstorm threads queued from the canvas Direction (K) drawer, and call update_direction (in_progress -> options_ready / done with reply or agentNote and optional resolveComments: true) as you work.",
+  "3. Visual brainstorming: when brainstorming or exploring directions with the user, read taste & references first (get_design_brief, get_references, and get_render with sketchId for any freehand sketches), then call present_visual_options to place 2-4 taste-calibrated visual options side-by-side on the canvas. Immediately open (using an open / browser tool when available) and print the returned canvasUrl (&direction=...) so the designer can visually compare, pick, or sketch over.",
+  "4. Author or update designs: submit complete IR v7 DesignNode screens with submit_design, or make surgical co-edits with patch_node (supports breakpoint: \"mobile\", null style clears, and hidden), insert_node, delete_node, move_node, or write_canvas.",
+  "5. Run critique_design for deterministic checks. Pass the design author's actual model or provider in authorModel to request a visual critique from a different model family. Inspect visually with get_render (automatically overlays visible redline sketches on artboards, and accepts sketchId or region to inspect freehand sketches, redlined references, and spatial Eyes context) and verify taste rules with check_taste (re-checking with previousIssueIds until clean).",
+  "6. Code handoff and co-editing: export React + Tailwind TSX via get_screen_design(format: \"tsx\", nodeIds: true), and pull designer canvas edits back into code with get_selection and get_canvas_changes.",
 ].join("\n");
 
 type JsonRecord = Record<string, unknown>;
@@ -196,13 +209,24 @@ export function registerStudioOsMcpTools(
     "get_render",
     {
       description:
-        "Render an artboard or frame (or one node inside it) as a PNG image so you can visually inspect your work. Omit artboardId/itemId to render the first artboard on the canvas. Pass nodeId to crop to one section or element. Also returns a canvasUrl deep link the designer can open.",
+        "Render an artboard, frame, sketch, or arbitrary canvas region as a PNG image so you can visually inspect your work and designer redlines. Automatically overlays visible redline sketches on artboards (set includeSketches: false to hide them). Pass sketchId or region to inspect freehand sketches, redlined references/previews, and spatial Eyes context (references, comments, taste summary). Omit artboardId/itemId/sketchId/region to render the first artboard on the canvas. Pass nodeId to crop to one section or element. Also returns a canvasUrl deep link the designer can open.",
       inputSchema: {
         projectId: z.string().optional(),
         artboardId: z.string().optional(),
         itemId: z.string().optional(),
         nodeId: z.string().optional(),
         width: z.number().int().min(320).max(2560).optional(),
+        sketchId: z.string().optional(),
+        region: z
+          .object({
+            x: z.number(),
+            y: z.number(),
+            width: z.number(),
+            height: z.number(),
+          })
+          .optional(),
+        includeSketches: z.boolean().optional(),
+        includeEyesContext: z.boolean().optional(),
       },
     },
     async (args, extra) => {
@@ -218,6 +242,10 @@ export function registerStudioOsMcpTools(
           itemId: args.itemId,
           nodeId: args.nodeId,
           width: args.width,
+          sketchId: args.sketchId,
+          region: args.region,
+          includeSketches: args.includeSketches,
+          includeEyesContext: args.includeEyesContext,
         });
         const { imageBase64, ...meta } = result;
         return {
@@ -753,7 +781,7 @@ export function registerStudioOsMcpTools(
     "get_design_brief",
     {
       description:
-        "Load the project's compiled design brief before authoring a screen: taste summary, HARD/SOFT/AVOID directives, measurable taste targets, design tokens, reference and artboard summaries, and the IR v7 DesignNode authoring guide.",
+        "Load the project's compiled design brief before authoring a screen: taste summary, HARD/SOFT/AVOID directives, measurable taste targets, design tokens, reference, artboard, and sketch summaries, and the IR v7 DesignNode authoring guide.",
       inputSchema: {
         projectId: z.string().optional(),
         fidelityMode: z.enum(["close", "balanced", "push"]).optional(),
@@ -1020,10 +1048,13 @@ export function registerStudioOsMcpTools(
     "get_directions",
     {
       description:
-        "Read designer instructions queued in the Studio OS Direction (K) drawer, including active selection target and linked canvas comment threads. Defaults to open (pending and in_progress) directions.",
+        "Read designer instructions and visual brainstorm threads queued in the Studio OS Direction (K) drawer, including active selection target, linked sketches/references, multi-turn thread messages, picked options, and linked canvas comment threads. Defaults to open (pending, in_progress, options_ready, picked) directions.",
       inputSchema: {
         projectId: z.string().optional(),
-        status: z.enum(["open", "all", "pending", "in_progress", "done", "dismissed"]).optional(),
+        status: z
+          .enum(["open", "all", "pending", "in_progress", "options_ready", "picked", "done", "dismissed"])
+          .optional(),
+        kind: z.enum(["direction", "brainstorm"]).optional(),
       },
     },
     async (args, extra) =>
@@ -1032,6 +1063,7 @@ export function registerStudioOsMcpTools(
           action: "get_directions",
           projectId: resolveProjectId(context, args.projectId),
           ...(args.status ? { status: args.status } : {}),
+          ...(args.kind ? { kind: args.kind } : {}),
         }),
       ),
   );
@@ -1040,14 +1072,35 @@ export function registerStudioOsMcpTools(
     "update_direction",
     {
       description:
-        "Update the status (in_progress, done, dismissed, or pending) and optional response note of a queued designer direction from the Direction (K) drawer. Set resolveComments: true when marking done to also resolve linked pinned comments.",
+        "Update the status (pending, in_progress, options_ready, picked, done, or dismissed), optional response note, and/or append a structured agent reply message on a queued designer direction or brainstorm thread from the Direction (K) drawer. Set resolveComments: true when marking done to also resolve linked pinned comments.",
       inputSchema: {
         projectId: z.string().optional(),
         directionId: z.string(),
-        status: z.enum(["pending", "in_progress", "done", "dismissed"]),
+        status: z.enum(["pending", "in_progress", "options_ready", "picked", "done", "dismissed"]),
         agentNote: z.string().trim().max(MAX_AGENT_DIRECTION_NOTE_CHARS).nullable().optional(),
         actorLabel: z.string().trim().max(MAX_AGENT_DIRECTION_LABEL_CHARS).nullable().optional(),
         resolveComments: z.boolean().optional(),
+        reply: z
+          .object({
+            id: z.string().trim().max(MAX_AGENT_DIRECTION_LABEL_CHARS).optional(),
+            text: z.string().trim().min(1).max(MAX_AGENT_DIRECTION_PROMPT_CHARS),
+            understanding: z.string().trim().max(MAX_DIRECTION_UNDERSTANDING_CHARS).nullable().optional(),
+            questions: z
+              .array(z.string().trim().min(1).max(MAX_DIRECTION_QUESTION_CHARS))
+              .max(MAX_DIRECTION_QUESTIONS)
+              .optional(),
+            artifacts: z
+              .array(
+                z.object({
+                  itemId: z.string().trim().min(1).max(MAX_AGENT_DIRECTION_LABEL_CHARS),
+                  kind: z.enum(["artboard", "frame", "code", "sketch", "reference"]),
+                  label: z.string().trim().min(1).max(MAX_AGENT_DIRECTION_LABEL_CHARS),
+                }),
+              )
+              .max(MAX_DIRECTION_ARTIFACTS)
+              .optional(),
+          })
+          .optional(),
         expectedRevision: z.number().int().nonnegative().optional(),
       },
     },
@@ -1065,8 +1118,75 @@ export function registerStudioOsMcpTools(
               ...(args.agentNote !== undefined ? { agentNote: args.agentNote } : {}),
               ...(args.actorLabel !== undefined ? { actorLabel: args.actorLabel } : {}),
               ...(args.resolveComments !== undefined ? { resolveComments: args.resolveComments } : {}),
+              ...(args.reply !== undefined ? { reply: args.reply } : {}),
             },
           ],
+        }),
+      ),
+  );
+
+  server.registerTool(
+    "present_visual_options",
+    {
+      description:
+        "Atomically place 1 to 4 (typically 2 to 4) taste-calibrated visual options side-by-side on the Studio OS canvas (each either a validated IR v7 DesignNode artboard tree or a live interactive CodeItem preview), create or update a brainstorm direction thread with status 'options_ready', and return { directionId, status, optionItems, canvasUrl } where canvasUrl deep-links to &direction=<id>. Before calling this, inspect taste, references, and any sketches (get_design_brief, get_references, get_render). Immediately open (when an open/browser tool is available) and share canvasUrl so the designer can visually compare, pick, or sketch over.",
+      inputSchema: {
+        projectId: z.string().optional(),
+        directionId: z.string().optional(),
+        prompt: z.string().trim().max(MAX_AGENT_DIRECTION_PROMPT_CHARS).optional(),
+        title: z.string().trim().max(MAX_OPTION_TITLE_CHARS).optional(),
+        understanding: z.string().trim().max(MAX_DIRECTION_UNDERSTANDING_CHARS).optional(),
+        summary: z.string().trim().max(MAX_AGENT_DIRECTION_PROMPT_CHARS).optional(),
+        questions: z
+          .array(z.string().trim().min(1).max(MAX_DIRECTION_QUESTION_CHARS))
+          .max(MAX_DIRECTION_QUESTIONS)
+          .optional(),
+        actorLabel: z.string().trim().max(MAX_AGENT_DIRECTION_LABEL_CHARS).optional(),
+        sketchItemIds: z.array(z.string().trim().min(1)).max(MAX_DIRECTION_LINKED_IDS).optional(),
+        referenceItemIds: z.array(z.string().trim().min(1)).max(MAX_DIRECTION_LINKED_IDS).optional(),
+        options: z
+          .array(
+            z.object({
+              id: z.string().trim().max(MAX_AGENT_DIRECTION_LABEL_CHARS).optional(),
+              label: z.string().trim().max(MAX_AGENT_DIRECTION_LABEL_CHARS).optional(),
+              title: z.string().trim().min(1).max(MAX_OPTION_TITLE_CHARS),
+              summary: z.string().trim().min(1).max(MAX_OPTION_SUMMARY_CHARS),
+              tradeoffs: z.string().trim().max(MAX_OPTION_SUMMARY_CHARS).optional(),
+              targetOutput: z.enum(["designnode", "code-preview", "both"]).optional(),
+              tree: z.record(z.string(), z.unknown()).optional(),
+              breakpoint: z.enum(["desktop", "mobile"]).optional(),
+              code: z
+                .object({
+                  language: z.string().optional(),
+                  content: z.string(),
+                  width: z.number().optional(),
+                  height: z.number().optional(),
+                  previewUrl: z.string().optional(),
+                })
+                .optional(),
+            }),
+          )
+          .min(1)
+          .max(MAX_BRAINSTORM_OPTIONS),
+        expectedRevision: z.number().int().nonnegative().optional(),
+      },
+    },
+    async (args, extra) =>
+      withContext(extra, (context) =>
+        callStudioApi(context, "/api/agent/canvas", {
+          action: "present_visual_options",
+          projectId: resolveProjectId(context, args.projectId),
+          ...(args.directionId !== undefined ? { directionId: args.directionId } : {}),
+          ...(args.prompt !== undefined ? { prompt: args.prompt } : {}),
+          ...(args.title !== undefined ? { title: args.title } : {}),
+          ...(args.understanding !== undefined ? { understanding: args.understanding } : {}),
+          ...(args.summary !== undefined ? { summary: args.summary } : {}),
+          ...(args.questions !== undefined ? { questions: args.questions } : {}),
+          ...(args.actorLabel !== undefined ? { actorLabel: args.actorLabel } : {}),
+          ...(args.sketchItemIds !== undefined ? { sketchItemIds: args.sketchItemIds } : {}),
+          ...(args.referenceItemIds !== undefined ? { referenceItemIds: args.referenceItemIds } : {}),
+          options: args.options,
+          ...(args.expectedRevision !== undefined ? { expectedRevision: args.expectedRevision } : {}),
         }),
       ),
   );

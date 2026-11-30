@@ -7,6 +7,135 @@
  */
 
 import { normalizeCodeLanguage } from "./unified-canvas-state";
+import type { DesignSystemTokens } from "./generate-system";
+import {
+  buildDesignFontLinks,
+  isWebFontFamily,
+  renderFontLinkTags,
+} from "./font-links";
+
+const SAFE_HEX_COLOR_RE = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
+const SAFE_RGB_COLOR_RE =
+  /^rgba?\(\s*(?:\d{1,3}(?:\.\d+)?%?(?:\s*,\s*|\s+)){2}\d{1,3}(?:\.\d+)?%?(?:\s*(?:,|\/)\s*(?:0(?:\.\d+)?|\.\d+|1(?:\.0+)?|\d{1,3}%))?\s*\)$/i;
+const SAFE_HSL_COLOR_RE =
+  /^hsla?\(\s*\d{1,3}(?:\.\d+)?(?:deg|rad|grad|turn)?(?:\s*,\s*|\s+)\d{1,3}(?:\.\d+)?%(?:\s*,\s*|\s+)\d{1,3}(?:\.\d+)?%(?:\s*(?:,|\/)\s*(?:0(?:\.\d+)?|\.\d+|1(?:\.0+)?|\d{1,3}%))?\s*\)$/i;
+const SAFE_FONT_FAMILY_PART_RE = /^[a-zA-Z0-9 _-]{1,64}$/;
+const GENERIC_FONT_FAMILIES = new Set([
+  "serif",
+  "sans-serif",
+  "monospace",
+  "cursive",
+  "fantasy",
+  "system-ui",
+  "ui-serif",
+  "ui-sans-serif",
+  "ui-monospace",
+  "ui-rounded",
+]);
+
+function sanitizePreviewCssColor(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > 64) return null;
+  if (
+    SAFE_HEX_COLOR_RE.test(trimmed) ||
+    SAFE_RGB_COLOR_RE.test(trimmed) ||
+    SAFE_HSL_COLOR_RE.test(trimmed)
+  ) {
+    return trimmed;
+  }
+  return null;
+}
+
+function sanitizePreviewFontStack(
+  value: unknown,
+): { cssValue: string; webFamilies: string[] } | null {
+  if (typeof value !== "string") return null;
+  const rawParts = value.split(",");
+  const safeParts: string[] = [];
+  const webFamilies: string[] = [];
+  const seenWeb = new Set<string>();
+
+  for (const rawPart of rawParts) {
+    const cleaned = rawPart.trim().replace(/^["']+|["']+$/g, "").trim();
+    if (!cleaned || !SAFE_FONT_FAMILY_PART_RE.test(cleaned)) continue;
+    const lower = cleaned.toLowerCase();
+    if (GENERIC_FONT_FAMILIES.has(lower) || !cleaned.includes(" ")) {
+      safeParts.push(cleaned);
+    } else {
+      safeParts.push(`'${cleaned}'`);
+    }
+    if (isWebFontFamily(cleaned) && !seenWeb.has(lower)) {
+      seenWeb.add(lower);
+      webFamilies.push(cleaned);
+    }
+    if (safeParts.length >= 6) break;
+  }
+
+  if (safeParts.length === 0) return null;
+  return { cssValue: safeParts.join(", "), webFamilies };
+}
+
+function buildDesignTokensHeadInjection(
+  designTokens?: DesignSystemTokens | null,
+): string {
+  if (!designTokens) return "";
+
+  const vars: string[] = [];
+  const addColor = (varName: string, raw: unknown) => {
+    const safe = sanitizePreviewCssColor(raw);
+    if (safe) vars.push(`  ${varName}: ${safe};`);
+  };
+
+  addColor("--studio-bg", designTokens.colors?.background);
+  addColor("--studio-fg", designTokens.colors?.text);
+  addColor("--studio-accent", designTokens.colors?.accent);
+  addColor("--studio-surface", designTokens.colors?.surface);
+  addColor("--studio-muted", designTokens.colors?.textMuted);
+  addColor("--studio-border", designTokens.colors?.border);
+
+  const webFamilies: string[] = [];
+  const seenWeb = new Set<string>();
+  const addWebFamilies = (families: string[]) => {
+    for (const family of families) {
+      const key = family.toLowerCase();
+      if (!seenWeb.has(key)) {
+        seenWeb.add(key);
+        webFamilies.push(family);
+      }
+    }
+  };
+
+  const typography = designTokens.typography as
+    | (DesignSystemTokens["typography"] & {
+        displayFont?: string;
+        bodyFont?: string;
+      })
+    | undefined;
+  const baseFont = sanitizePreviewFontStack(typography?.fontFamily);
+  const displayFont = sanitizePreviewFontStack(typography?.displayFont) ?? baseFont;
+  const bodyFont = sanitizePreviewFontStack(typography?.bodyFont) ?? baseFont;
+
+  if (displayFont) {
+    vars.push(`  --studio-font-display: ${displayFont.cssValue};`);
+    addWebFamilies(displayFont.webFamilies);
+  }
+  if (bodyFont) {
+    vars.push(`  --studio-font-body: ${bodyFont.cssValue};`);
+    addWebFamilies(bodyFont.webFamilies);
+  }
+
+  const parts: string[] = [];
+  if (webFamilies.length > 0) {
+    const fontLinks = renderFontLinkTags(buildDesignFontLinks(webFamilies));
+    if (fontLinks) parts.push(fontLinks);
+  }
+  if (vars.length > 0) {
+    parts.push(`<style id="__studio_eyes_tokens__">\n:root{\n${vars.join("\n")}\n}\n</style>`);
+  }
+
+  return parts.join("\n");
+}
 
 export const PREVIEW_BRIDGE_SOURCE_EVENT = "studio-preview:status";
 export const PREVIEW_PAUSE_COMMAND_EVENT = "studio-preview:pause";
@@ -182,10 +311,12 @@ export function buildCodePreviewSrcDoc({
   content,
   language,
   theme = "light",
+  designTokens,
 }: {
   content: string;
   language: string;
   theme?: "light" | "dark";
+  designTokens?: DesignSystemTokens | null;
 }): PreviewDocumentResult {
   const trimmed = content.trim();
   if (!trimmed) {
@@ -194,6 +325,8 @@ export function buildCodePreviewSrcDoc({
 
   const lang = normalizeCodeLanguage(language);
   const bridge = buildPreviewBridgeScript();
+  const tokensHead = buildDesignTokensHeadInjection(designTokens);
+  const tokensBlock = tokensHead ? `${tokensHead}\n` : "";
   const colors = themeColors(theme);
 
   if (lang === "html") {
@@ -201,7 +334,10 @@ export function buildCodePreviewSrcDoc({
     if (isFullDoc) {
       return {
         kind: "html",
-        html: injectBridgeIntoHtmlDocument(trimmed, bridge),
+        html: injectBridgeIntoHtmlDocument(
+          trimmed,
+          tokensHead ? `${tokensHead}\n${bridge}` : bridge,
+        ),
       };
     }
     return {
@@ -216,7 +352,7 @@ export function buildCodePreviewSrcDoc({
 *,*::before,*::after{box-sizing:border-box;}
 html,body{margin:0;padding:0;min-height:100%;background:${colors.bg};color:${colors.fg};font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;-webkit-font-smoothing:antialiased;}
 </style>
-${bridge}
+${tokensBlock}${bridge}
 </head>
 <body>
 ${trimmed}
@@ -238,7 +374,7 @@ ${trimmed}
 html,body{margin:0;padding:0;width:100%;height:100%;display:flex;align-items:center;justify-content:center;background:${colors.bg};color:${colors.fg};overflow:hidden;}
 svg{max-width:100%;max-height:100%;display:block;}
 </style>
-${bridge}
+${tokensBlock}${bridge}
 </head>
 <body>
 ${trimmed}
@@ -265,7 +401,7 @@ ${trimmed}
 html,body{margin:0;padding:0;width:100%;height:100%;display:flex;align-items:center;justify-content:center;background:${colors.bg};color:${colors.fg};font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;}
 .__studio_css_stage{display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px;}
 </style>
-<style>${safeCss}</style>
+${tokensBlock}<style>${safeCss}</style>
 ${bridge}
 </head>
 <body>
@@ -299,7 +435,7 @@ ${stageMarkup}
 html,body{margin:0;padding:0;min-height:100%;background:${colors.bg};color:${colors.fg};font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;-webkit-font-smoothing:antialiased;}
 #root{min-height:100vh;width:100%;}
 </style>
-${bridge}
+${tokensBlock}${bridge}
 </head>
 <body>
 <div id="root"></div>

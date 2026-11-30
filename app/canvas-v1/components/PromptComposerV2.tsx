@@ -73,6 +73,7 @@ import { getNodeTree } from "@/lib/canvas/canvas-item-conversion";
 import { isDesignNodeTree } from "@/lib/canvas/compose";
 import { buildSectionContext } from "@/lib/canvas/section-context-builder";
 import { buildDesignTreeSectionPrompt } from "@/lib/canvas/design-tree-prompt";
+import { BrainstormPanel } from "./BrainstormPanel";
 
 // ─── Helpers (copied from InspectorPanelV3) ─────────────────────────────────
 
@@ -318,6 +319,15 @@ type PromptComposerV2Props = {
   onClose?: () => void;
   /** False while the host hides the composer (e.g. Direction drawer closed); dismisses the taste dialog. */
   open?: boolean;
+  /** Active K-drawer view: Direction (Engine/Agent) or Brainstorm (multi-turn visual options). */
+  drawerView?: "direction" | "brainstorm";
+  onDrawerViewChange?: (view: "direction" | "brainstorm") => void;
+  activeBrainstormDirectionId?: string | null;
+  onSelectBrainstormDirectionId?: (directionId: string | null) => void;
+  initialAttachedSketchIds?: string[];
+  onAttachedSketchIdsChange?: (ids: string[]) => void;
+  onFocusItems?: (itemIds: string[]) => void;
+  onSketchOver?: (itemId: string, directionId?: string) => void;
 };
 
 export function PromptComposerV2({
@@ -331,6 +341,14 @@ export function PromptComposerV2({
   compactFloating = false,
   onClose,
   open = true,
+  drawerView,
+  onDrawerViewChange,
+  activeBrainstormDirectionId,
+  onSelectBrainstormDirectionId,
+  initialAttachedSketchIds,
+  onAttachedSketchIdsChange,
+  onFocusItems,
+  onSketchOver,
 }: PromptComposerV2Props) {
   const { state, dispatch, agentPresence } = useCanvas();
   const { prompt, items, selection } = state;
@@ -341,10 +359,23 @@ export function PromptComposerV2({
     () => agentDirections.filter(isOpenAgentDirection),
     [agentDirections],
   );
+  const openBrainstormDirections = React.useMemo(
+    () => openAgentDirections.filter((d) => d.kind === "brainstorm"),
+    [openAgentDirections],
+  );
   const resolvedAgentDirections = React.useMemo(
     () => agentDirections.filter((d) => !isOpenAgentDirection(d)),
     [agentDirections],
   );
+
+  const [internalDrawerView, setInternalDrawerView] = React.useState<"direction" | "brainstorm">("direction");
+  const [internalBrainstormId, setInternalBrainstormId] = React.useState<string | null>(null);
+  const effectiveDrawerView = drawerView ?? internalDrawerView;
+  const setEffectiveDrawerView = onDrawerViewChange ?? setInternalDrawerView;
+  const effectiveBrainstormId =
+    activeBrainstormDirectionId !== undefined ? activeBrainstormDirectionId : internalBrainstormId;
+  const setEffectiveBrainstormId = onSelectBrainstormDirectionId ?? setInternalBrainstormId;
+  const isBrainstormView = effectiveDrawerView === "brainstorm";
 
   const [copyFeedback, setCopyFeedback] = React.useState<
     { directionId: string; manualBrief?: string } | null
@@ -1087,7 +1118,8 @@ export function PromptComposerV2({
     : null;
   let targetItemName: string | null = null;
   if (targetItem) {
-    if ("name" in targetItem) targetItemName = targetItem.name;
+    if (targetItem.kind === "sketch") targetItemName = targetItem.name || "Sketch";
+    else if ("name" in targetItem) targetItemName = targetItem.name;
     else if (targetItem.kind === "reference") targetItemName = targetItem.title || "Reference";
     else if (targetItem.kind === "note") targetItemName = targetItem.variant === "comment" ? "Comment" : "Note";
     else if (targetItem.kind === "arrow") targetItemName = "Arrow";
@@ -1213,6 +1245,54 @@ export function PromptComposerV2({
     />
   );
 
+  const drawerViewToggle = (
+    <div
+      role="group"
+      aria-label="Drawer view"
+      className="inline-flex shrink-0 items-center rounded-[6px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] p-0.5"
+    >
+      <button
+        type="button"
+        aria-pressed={!isBrainstormView}
+        onClick={() => setEffectiveDrawerView("direction")}
+        className={`flex h-[22px] cursor-pointer items-center rounded-[4px] px-2 text-[11px] font-medium transition-colors ${
+          !isBrainstormView
+            ? "bg-[var(--card-bg)] text-[var(--text-primary)] shadow-xs"
+            : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+        }`}
+      >
+        Direction
+      </button>
+      <button
+        type="button"
+        aria-pressed={isBrainstormView}
+        onClick={() => {
+          if (
+            !effectiveBrainstormId &&
+            openBrainstormDirections.length > 0 &&
+            !(initialAttachedSketchIds && initialAttachedSketchIds.length > 0)
+          ) {
+            setEffectiveBrainstormId(openBrainstormDirections[0]!.id);
+          }
+          setEffectiveDrawerView("brainstorm");
+        }}
+        className={`flex h-[22px] cursor-pointer items-center gap-1.5 rounded-[4px] px-2 text-[11px] font-medium transition-colors ${
+          isBrainstormView
+            ? "bg-[var(--card-bg)] text-[var(--text-primary)] shadow-xs"
+            : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+        }`}
+      >
+        <span>Brainstorm</span>
+        {openBrainstormDirections.length > 0 && (
+          <span
+            className="h-1.5 w-1.5 rounded-full bg-[#4B57DB]"
+            aria-label={`${openBrainstormDirections.length} open brainstorm`}
+          />
+        )}
+      </button>
+    </div>
+  );
+
   const directionTargetToggle = (
     <div
       role="group"
@@ -1305,15 +1385,21 @@ export function PromptComposerV2({
                 ? "Queued"
                 : direction.status === "in_progress"
                   ? "Working"
-                  : direction.status === "done"
-                    ? "Done"
-                    : "Dismissed";
+                  : direction.status === "options_ready"
+                    ? "Options ready"
+                    : direction.status === "picked"
+                      ? "Picked"
+                      : direction.status === "done"
+                        ? "Done"
+                        : "Dismissed";
             const statusClass =
               direction.status === "done"
                 ? "bg-emerald-500/12 text-emerald-500"
-                : direction.status === "dismissed"
-                  ? "bg-[var(--surface-hover)] text-[var(--text-muted)]"
-                  : "bg-[var(--accent-subtle)] text-[var(--accent-text)]";
+                : direction.status === "picked"
+                  ? "bg-[#4B57DB] text-white"
+                  : direction.status === "dismissed"
+                    ? "bg-[var(--surface-hover)] text-[var(--text-muted)]"
+                    : "bg-[var(--accent-subtle)] text-[var(--accent-text)]";
 
             return (
               <div
@@ -1500,8 +1586,9 @@ export function PromptComposerV2({
       {!compactFloating && (
         <div className="flex h-8 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--inspector-surface)] px-2.5">
           <div className="flex min-w-0 items-center gap-2">
-            {directionTargetToggle}
-            {!isAgentMode && previewRefs.length > 0 && (
+            {drawerViewToggle}
+            {!isBrainstormView && directionTargetToggle}
+            {!isBrainstormView && !isAgentMode && previewRefs.length > 0 && (
               <div className="flex shrink-0 -space-x-1">
                 {previewRefs.map((ref) =>
                   ref.imageUrl ? (
@@ -1522,12 +1609,20 @@ export function PromptComposerV2({
               </div>
             )}
             <span className="truncate font-mono text-[10px] tabular-nums text-[var(--text-secondary)]">
-              {isAgentMode ? (agentPresence ? "Agent connected" : "MCP queue") : contextStatus}
+              {isBrainstormView
+                ? agentPresence
+                  ? "Agent connected"
+                  : "Visual brainstorm"
+                : isAgentMode
+                  ? agentPresence
+                    ? "Agent connected"
+                    : "MCP queue"
+                  : contextStatus}
             </span>
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5">
-            {!isAgentMode && (
+            {!isBrainstormView && !isAgentMode && (
               <select
                 aria-label="Fidelity mode"
                 value={fidelityMode}
@@ -1556,17 +1651,24 @@ export function PromptComposerV2({
 
       {compactFloating ? (
         <>
-          {/* Compact header bar: Engine | Agent target switch + status + close */}
+          {/* Compact header bar: Direction | Brainstorm + Engine | Agent + status + close */}
           <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-3">
-            {directionTargetToggle}
+            <div className="flex min-w-0 items-center gap-1.5">
+              {drawerViewToggle}
+              {!isBrainstormView && directionTargetToggle}
+            </div>
 
             <div className="flex min-w-0 items-center gap-2">
               <span className="truncate font-mono text-[10px] text-[var(--text-muted)]">
-                {isAgentMode
+                {isBrainstormView
                   ? agentPresence
                     ? "Agent connected"
-                    : "MCP queue"
-                  : contextStatus}
+                    : "Visual brainstorm"
+                  : isAgentMode
+                    ? agentPresence
+                      ? "Agent connected"
+                      : "MCP queue"
+                    : contextStatus}
               </span>
               {onClose && (
                 <button
@@ -1582,6 +1684,19 @@ export function PromptComposerV2({
             </div>
           </div>
 
+          {isBrainstormView ? (
+            <BrainstormPanel
+              projectId={projectId}
+              activeDirectionId={effectiveBrainstormId}
+              onSelectDirectionId={setEffectiveBrainstormId}
+              initialAttachedSketchIds={initialAttachedSketchIds}
+              onAttachedSketchIdsChange={onAttachedSketchIdsChange}
+              onFocusItems={onFocusItems}
+              onSketchOver={onSketchOver}
+              onClose={onClose}
+            />
+          ) : (
+            <>
           {/* Prompt-first primary area */}
           <div className="shrink-0 px-3 py-2.5">
             <div className="flex items-start gap-2">
@@ -1737,7 +1852,20 @@ export function PromptComposerV2({
           </div>
 
           {agentQueuePanel}
+            </>
+          )}
         </>
+      ) : isBrainstormView ? (
+        <BrainstormPanel
+          projectId={projectId}
+          activeDirectionId={effectiveBrainstormId}
+          onSelectDirectionId={setEffectiveBrainstormId}
+          initialAttachedSketchIds={initialAttachedSketchIds}
+          onAttachedSketchIdsChange={onAttachedSketchIdsChange}
+          onFocusItems={onFocusItems}
+          onSketchOver={onSketchOver}
+          onClose={onClose}
+        />
       ) : (
         <>
           {/* Section regeneration bar (when a root-level section is selected in Engine mode) */}
@@ -1843,7 +1971,7 @@ export function PromptComposerV2({
       )}
 
       {/* Collapsible Taste / Options Drawer (Engine mode) */}
-      {!isAgentMode && intentOpen && (
+      {!isBrainstormView && !isAgentMode && intentOpen && (
         <div
           className={
             compactFloating

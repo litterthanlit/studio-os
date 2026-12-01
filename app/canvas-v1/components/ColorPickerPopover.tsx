@@ -14,6 +14,13 @@ import {
   interpolateStopColorAt,
   rotateGradientAngle,
 } from "@/lib/canvas/gradient-utils";
+import {
+  cloneShaderFillValue,
+  SHADER_GALLERY_PRESETS,
+  shaderToFallbackCss,
+  type ShaderColorSlot,
+  type ShaderFillValue,
+} from "@/lib/canvas/shader-utils";
 import { formatPaint, parsePaint } from "./inspector/layer-paint";
 
 // ─── Constants ───────────────────────────────────────────────────────────────
@@ -269,18 +276,36 @@ export type ColorPickerGradientSupport = {
   solidDisabledReason?: string;
 };
 
+export type ColorPickerShaderSupport = {
+  active: boolean;
+  shader: ShaderFillValue | null;
+  onSelectShaderMode: () => void;
+  onShaderChange: (shader: ShaderFillValue) => void;
+  disabledReason?: string;
+};
+
 export type ColorPickerPopoverProps = {
   open: boolean;
   value: string;
   anchorEl: HTMLElement | null;
   documentColors?: string[];
   gradientSupport?: ColorPickerGradientSupport;
+  shaderSupport?: ColorPickerShaderSupport;
   colorTokens?: ColorPickerTokenOption[];
   boundTokenId?: string | null;
   onBindToken?: (tokenId: string | null) => void;
   onSelect: (color: string) => void;
   onClose: () => void;
 };
+
+const SHADER_QUICK_SWATCHES = [
+  "#0F111A",
+  "#1E3A8A",
+  "#4B57DB",
+  "#38BDF8",
+  "#2DD4BF",
+  "#F472B6",
+];
 
 // ─── Component ───────────────────────────────────────────────────────────────
 
@@ -290,6 +315,7 @@ export function ColorPickerPopover({
   anchorEl,
   documentColors = [],
   gradientSupport,
+  shaderSupport,
   colorTokens,
   boundTokenId = null,
   onBindToken,
@@ -307,9 +333,14 @@ export function ColorPickerPopover({
     top: number;
     left: number;
   } | null>(null);
+  const [activeShaderColorIdx, setActiveShaderColorIdx] = React.useState<number | null>(null);
+  const [shaderHexDraft, setShaderHexDraft] = React.useState<string | null>(null);
 
+  const isShaderMode = Boolean(shaderSupport?.active);
+  const activeShader = isShaderMode ? (shaderSupport?.shader ?? null) : null;
   const isGradientMode = Boolean(
-    gradientSupport &&
+    !isShaderMode &&
+      gradientSupport &&
       gradientSupport.mode === "gradient" &&
       gradientSupport.gradient &&
       gradientSupport.gradient.stops.length >= 2
@@ -430,12 +461,13 @@ export function ColorPickerPopover({
   const lastSyncKeyRef = React.useRef<string>("");
 
   React.useEffect(() => {
-    const syncKey = `${isGradientMode ? "gradient" : "solid"}:${clampedStopIndex}`;
+    const modeTag = isShaderMode ? "shader" : isGradientMode ? "gradient" : "solid";
+    const syncKey = `${modeTag}:${clampedStopIndex}`;
     if (open && !wasOpenRef.current) {
       setSelectedStopIndex(0);
       const initialVal = isGradientMode ? (activeStops[0]?.color ?? "#000000") : value;
       syncControlsToValue(initialVal);
-      lastSyncKeyRef.current = `${isGradientMode ? "gradient" : "solid"}:0`;
+      lastSyncKeyRef.current = `${modeTag}:0`;
     } else if (open) {
       if (selectedStopIndex !== clampedStopIndex) {
         setSelectedStopIndex(clampedStopIndex);
@@ -458,29 +490,47 @@ export function ColorPickerPopover({
     clampedStopIndex,
     effectiveValue,
     isGradientMode,
+    isShaderMode,
     open,
     selectedStopIndex,
     syncControlsToValue,
     value,
   ]);
 
+  const [prevOpen, setPrevOpen] = React.useState(open);
+  if (prevOpen !== open) {
+    setPrevOpen(open);
+    if (!open) {
+      setActiveShaderColorIdx(null);
+      setShaderHexDraft(null);
+    }
+  }
+
+  const colorTokenById = React.useMemo(() => {
+    const map = new Map<string, ColorPickerTokenOption>();
+    if (colorTokens) {
+      for (const token of colorTokens) map.set(token.id, token);
+    }
+    return map;
+  }, [colorTokens]);
+
   // ── Draw saturation/brightness canvas ──────────────────────────────────
   React.useEffect(() => {
-    if (!gradientRef.current || !open) return;
+    if (!gradientRef.current || !open || isShaderMode) return;
     drawSaturationBrightness(gradientRef.current, hue);
-  }, [hue, isGradientMode, open]);
+  }, [hue, isGradientMode, isShaderMode, open]);
 
   // ── Draw hue strip ────────────────────────────────────────────────────
   React.useEffect(() => {
-    if (!hueRef.current || !open) return;
+    if (!hueRef.current || !open || isShaderMode) return;
     drawHueStrip(hueRef.current);
-  }, [isGradientMode, open]);
+  }, [isGradientMode, isShaderMode, open]);
 
   // ── Draw opacity strip ─────────────────────────────────────────────────
   React.useEffect(() => {
-    if (!opacityRef.current || !open) return;
+    if (!opacityRef.current || !open || isShaderMode) return;
     drawOpacityStrip(opacityRef.current, currentHex);
-  }, [currentHex, isGradientMode, open]);
+  }, [currentHex, isGradientMode, isShaderMode, open]);
 
   // ── Document colors ────────────────────────────────────────────────────
   const documentSwatches = React.useMemo(
@@ -495,7 +545,8 @@ export function ColorPickerPopover({
     const anchorRect = anchorEl.getBoundingClientRect();
     const maxHeight = Math.max(160, window.innerHeight - VIEWPORT_PADDING * 2);
     const popoverWidth = popoverRef.current?.offsetWidth ?? POPOVER_WIDTH;
-    const rawHeight = popoverRef.current?.offsetHeight ?? (isGradientMode ? 480 : 400);
+    const rawHeight =
+      popoverRef.current?.offsetHeight ?? (isGradientMode ? 480 : isShaderMode ? 420 : 400);
     const popoverHeight = Math.min(rawHeight, maxHeight);
 
     let left = anchorRect.left;
@@ -514,7 +565,7 @@ export function ColorPickerPopover({
     );
 
     setPosition({ top, left });
-  }, [anchorEl, isGradientMode, open]);
+  }, [anchorEl, isGradientMode, isShaderMode, open]);
 
   const colorTokenCount = colorTokens?.length ?? 0;
 
@@ -527,8 +578,11 @@ export function ColorPickerPopover({
     documentSwatches.length,
     colorTokenCount,
     isGradientMode,
+    isShaderMode,
     activeGradient?.type,
     activeStops.length,
+    activeShader?.preset,
+    activeShaderColorIdx,
   ]);
 
   React.useEffect(() => {
@@ -833,7 +887,7 @@ export function ColorPickerPopover({
           className="z-[100] overflow-y-auto overflow-x-hidden rounded-[6px] border border-[var(--inspector-control-border,var(--border))] bg-[var(--card-bg)] p-3 text-[var(--text-primary)]"
           onMouseDown={(e) => e.stopPropagation()}
         >
-          {/* ── 0. Paint Mode Tabs (Solid | Gradient) ────────────────── */}
+          {/* ── 0. Paint Mode Tabs (Solid | Gradient [| Shader]) ───────── */}
           {gradientSupport && (
             <div
               role="tablist"
@@ -843,12 +897,12 @@ export function ColorPickerPopover({
               <button
                 type="button"
                 role="tab"
-                aria-selected={gradientSupport.mode === "solid"}
+                aria-selected={!isShaderMode && gradientSupport.mode === "solid"}
                 disabled={Boolean(gradientSupport.solidDisabledReason)}
                 title={gradientSupport.solidDisabledReason}
                 onClick={() => gradientSupport.onModeChange("solid")}
                 className={`h-[20px] flex-1 cursor-pointer rounded-[2px] text-[11px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${
-                  gradientSupport.mode === "solid"
+                  !isShaderMode && gradientSupport.mode === "solid"
                     ? "bg-[var(--seg-active-bg)] text-[var(--text-primary)] shadow-[var(--shadow-xs)]"
                     : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                 }`}
@@ -858,19 +912,311 @@ export function ColorPickerPopover({
               <button
                 type="button"
                 role="tab"
-                aria-selected={gradientSupport.mode === "gradient"}
+                aria-selected={!isShaderMode && gradientSupport.mode === "gradient"}
                 onClick={() => gradientSupport.onModeChange("gradient")}
                 className={`h-[20px] flex-1 cursor-pointer rounded-[2px] text-[11px] font-medium transition-colors ${
-                  gradientSupport.mode === "gradient"
+                  !isShaderMode && gradientSupport.mode === "gradient"
                     ? "bg-[var(--seg-active-bg)] text-[var(--text-primary)] shadow-[var(--shadow-xs)]"
                     : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                 }`}
               >
                 Gradient
               </button>
+              {shaderSupport && (
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={isShaderMode}
+                  disabled={Boolean(shaderSupport.disabledReason)}
+                  title={shaderSupport.disabledReason}
+                  onClick={() => shaderSupport.onSelectShaderMode()}
+                  className={`h-[20px] flex-1 cursor-pointer rounded-[2px] text-[11px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${
+                    isShaderMode
+                      ? "bg-[var(--seg-active-bg)] text-[var(--text-primary)] shadow-[var(--shadow-xs)]"
+                      : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                  }`}
+                >
+                  Shader
+                </button>
+              )}
             </div>
           )}
 
+          {/* ── 0a. Shader Picker View (Shader Mode only) ─────────────── */}
+          {isShaderMode && activeShader && shaderSupport && (
+            <div className="flex flex-col gap-2.5" data-shader-picker-view>
+              {/* Curated Preset Gallery */}
+              <div>
+                <span className="mb-1.5 block font-mono text-[9px] uppercase tracking-[0.18em] text-[var(--text-muted)]">
+                  Shader Presets
+                </span>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {SHADER_GALLERY_PRESETS.map((entry) => {
+                    const isSelected = activeShader.preset === entry.value.preset;
+                    return (
+                      <button
+                        key={entry.id}
+                        type="button"
+                        aria-label={`Apply ${entry.name} shader`}
+                        aria-pressed={isSelected}
+                        onClick={() => {
+                          const cloned = cloneShaderFillValue(entry.value);
+                          if (cloned) shaderSupport.onShaderChange(cloned);
+                          setActiveShaderColorIdx(null);
+                          setShaderHexDraft(null);
+                        }}
+                        className={`relative h-11 w-full cursor-pointer overflow-hidden rounded-[4px] border text-left transition-all ${
+                          isSelected
+                            ? "border-[var(--accent)] ring-1 ring-[var(--accent)]"
+                            : "border-[var(--inspector-control-border,var(--border))] hover:border-[var(--accent)]/60"
+                        }`}
+                        style={{ backgroundImage: shaderToFallbackCss(entry.value) }}
+                      >
+                        <span
+                          aria-hidden
+                          className="pointer-events-none absolute inset-x-0 bottom-0 h-6"
+                          style={{
+                            background:
+                              "linear-gradient(to top, rgba(8,9,14,0.82) 0%, rgba(8,9,14,0) 100%)",
+                          }}
+                        />
+                        <span className="relative z-10 flex h-full items-end px-1.5 pb-1 text-[10px] font-medium leading-none text-[#F5F5F7]">
+                          {entry.name}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="h-px bg-[var(--inspector-border,var(--border-subtle))]" />
+
+              {/* Palette Strip */}
+              <div>
+                <div className="mb-1.5 flex items-center justify-between">
+                  <span className="font-mono text-[9px] uppercase tracking-[0.18em] text-[var(--text-muted)]">
+                    Palette
+                  </span>
+                  <span className="font-mono text-[9px] text-[var(--text-muted)]">
+                    {activeShader.colors.length} colors
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  {activeShader.colors.map((swatch, idx) => {
+                    const slot = idx as ShaderColorSlot;
+                    const slotTokenId = activeShader.colorTokens?.[slot] ?? null;
+                    const slotToken = slotTokenId ? (colorTokenById.get(slotTokenId) ?? null) : null;
+                    const displayColor = slotToken?.resolvedValue ?? swatch;
+                    const isSelected = activeShaderColorIdx === idx;
+                    return (
+                      <button
+                        key={idx}
+                        type="button"
+                        aria-label={`Shader palette color ${idx + 1}`}
+                        aria-pressed={isSelected}
+                        title={
+                          slotToken
+                            ? `${slotToken.name} (${displayColor})`
+                            : `Color ${idx + 1}: ${displayColor}`
+                        }
+                        onClick={() => {
+                          setActiveShaderColorIdx(isSelected ? null : idx);
+                          setShaderHexDraft(null);
+                        }}
+                        className={`h-5 w-5 cursor-pointer rounded-full border transition-transform ${
+                          isSelected
+                            ? "scale-110 border-[var(--accent)] ring-2 ring-[var(--accent)]/40"
+                            : "border-[var(--inspector-control-border,var(--border))] hover:scale-105"
+                        }`}
+                        style={{ backgroundColor: displayColor }}
+                      />
+                    );
+                  })}
+                </div>
+
+                {activeShaderColorIdx !== null && activeShader.colors[activeShaderColorIdx] && (() => {
+                  const selectedSlot = activeShaderColorIdx as ShaderColorSlot;
+                  const selectedTokenId = activeShader.colorTokens?.[selectedSlot] ?? null;
+                  const selectedDisplayColor =
+                    (selectedTokenId ? colorTokenById.get(selectedTokenId)?.resolvedValue : undefined) ??
+                    activeShader.colors[activeShaderColorIdx]!;
+                  return (
+                  <div className="mt-2 space-y-1.5 rounded-[4px] border border-[var(--inspector-control-border,var(--border))] bg-[var(--inspector-control-bg,var(--bg-input))] p-1.5">
+                    <div className="flex items-center gap-1">
+                      <span className="select-none font-mono text-[9.5px] text-[var(--text-muted)]">
+                        C{activeShaderColorIdx + 1} #
+                      </span>
+                      <input
+                        type="text"
+                        aria-label={`Shader color ${activeShaderColorIdx + 1} hex`}
+                        maxLength={6}
+                        spellCheck={false}
+                        value={
+                          shaderHexDraft ??
+                          (normalizeHexColor(selectedDisplayColor)?.slice(1) ??
+                            selectedDisplayColor.replace(/^#/, ""))
+                        }
+                        onChange={(e) => {
+                          const sanitized = e.target.value
+                            .replace(/[^0-9a-fA-F]/g, "")
+                            .slice(0, 6)
+                            .toUpperCase();
+                          setShaderHexDraft(sanitized);
+                          const norm = normalizeHexColor(sanitized);
+                          if (!norm) return;
+                          const nextColors = activeShader.colors.map((c, i) =>
+                            i === activeShaderColorIdx ? norm : c
+                          );
+                          const nextTokens = activeShader.colorTokens
+                            ? { ...activeShader.colorTokens }
+                            : undefined;
+                          if (nextTokens) {
+                            delete nextTokens[activeShaderColorIdx as ShaderColorSlot];
+                          }
+                          shaderSupport.onShaderChange({
+                            ...activeShader,
+                            colors: nextColors,
+                            ...(nextTokens && Object.keys(nextTokens).length > 0
+                              ? { colorTokens: nextTokens }
+                              : { colorTokens: undefined }),
+                          });
+                        }}
+                        onBlur={() => setShaderHexDraft(null)}
+                        className="w-full min-w-0 bg-transparent font-mono text-[11px] uppercase tabular-nums text-[var(--inspector-control-text,var(--text-primary))] outline-none"
+                      />
+                    </div>
+                    <div className="grid grid-cols-6 gap-1">
+                      {SHADER_QUICK_SWATCHES.map((hex) => (
+                        <button
+                          key={hex}
+                          type="button"
+                          aria-label={`Set shader color ${activeShaderColorIdx + 1} to ${hex}`}
+                          onClick={() => {
+                            const nextColors = activeShader.colors.map((c, i) =>
+                              i === activeShaderColorIdx ? hex : c
+                            );
+                            const nextTokens = activeShader.colorTokens
+                              ? { ...activeShader.colorTokens }
+                              : undefined;
+                            if (nextTokens) {
+                              delete nextTokens[activeShaderColorIdx as ShaderColorSlot];
+                            }
+                            setShaderHexDraft(null);
+                            shaderSupport.onShaderChange({
+                              ...activeShader,
+                              colors: nextColors,
+                              ...(nextTokens && Object.keys(nextTokens).length > 0
+                                ? { colorTokens: nextTokens }
+                                : { colorTokens: undefined }),
+                            });
+                          }}
+                          className="h-4 w-full cursor-pointer rounded-[2px] border border-[var(--inspector-control-border,var(--border))] transition-shadow hover:ring-1 hover:ring-[var(--accent)]"
+                          style={{ backgroundColor: hex }}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                  );
+                })()}
+              </div>
+
+              <div className="h-px bg-[var(--inspector-border,var(--border-subtle))]" />
+
+              {/* Quick Uniform Sliders */}
+              <div className="space-y-1.5">
+                <label className="grid grid-cols-[40px_minmax(0,1fr)_38px] items-center gap-1.5">
+                  <span className="text-[10.5px] text-[var(--text-secondary)]">Speed</span>
+                  <input
+                    type="range"
+                    aria-label="Popover shader speed"
+                    min={0}
+                    max={2.5}
+                    step={0.05}
+                    value={activeShader.speed}
+                    onChange={(e) =>
+                      shaderSupport.onShaderChange({
+                        ...activeShader,
+                        speed: Number(e.target.value),
+                      })
+                    }
+                    className="h-1 w-full cursor-pointer accent-[var(--accent)]"
+                  />
+                  <span className="text-right font-mono text-[10px] tabular-nums text-[var(--text-muted)]">
+                    {activeShader.speed === 0 ? "0×" : `${activeShader.speed.toFixed(2)}×`}
+                  </span>
+                </label>
+
+                <label className="grid grid-cols-[40px_minmax(0,1fr)_38px] items-center gap-1.5">
+                  <span className="text-[10.5px] text-[var(--text-secondary)]">Scale</span>
+                  <input
+                    type="range"
+                    aria-label="Popover shader scale"
+                    min={0.25}
+                    max={3.5}
+                    step={0.05}
+                    value={activeShader.scale}
+                    onChange={(e) =>
+                      shaderSupport.onShaderChange({
+                        ...activeShader,
+                        scale: Number(e.target.value),
+                      })
+                    }
+                    className="h-1 w-full cursor-pointer accent-[var(--accent)]"
+                  />
+                  <span className="text-right font-mono text-[10px] tabular-nums text-[var(--text-muted)]">
+                    {activeShader.scale.toFixed(2)}×
+                  </span>
+                </label>
+
+                <label className="grid grid-cols-[40px_minmax(0,1fr)_38px] items-center gap-1.5">
+                  <span className="text-[10.5px] text-[var(--text-secondary)]">Warp</span>
+                  <input
+                    type="range"
+                    aria-label="Popover shader warp"
+                    min={0}
+                    max={2.0}
+                    step={0.05}
+                    value={activeShader.distortion}
+                    onChange={(e) =>
+                      shaderSupport.onShaderChange({
+                        ...activeShader,
+                        distortion: Number(e.target.value),
+                      })
+                    }
+                    className="h-1 w-full cursor-pointer accent-[var(--accent)]"
+                  />
+                  <span className="text-right font-mono text-[10px] tabular-nums text-[var(--text-muted)]">
+                    {activeShader.distortion.toFixed(2)}
+                  </span>
+                </label>
+
+                <label className="grid grid-cols-[40px_minmax(0,1fr)_38px] items-center gap-1.5">
+                  <span className="text-[10.5px] text-[var(--text-secondary)]">Grain</span>
+                  <input
+                    type="range"
+                    aria-label="Popover shader grain"
+                    min={0}
+                    max={0.6}
+                    step={0.01}
+                    value={activeShader.grain ?? 0.06}
+                    onChange={(e) =>
+                      shaderSupport.onShaderChange({
+                        ...activeShader,
+                        grain: Number(e.target.value),
+                      })
+                    }
+                    className="h-1 w-full cursor-pointer accent-[var(--accent)]"
+                  />
+                  <span className="text-right font-mono text-[10px] tabular-nums text-[var(--text-muted)]">
+                    {Math.round((activeShader.grain ?? 0.06) * 100)}%
+                  </span>
+                </label>
+              </div>
+            </div>
+          )}
+
+          {!isShaderMode && (
+          <>
           {/* ── 0b. Gradient Controls (Type, Space, Ramp, Geometry, Stops) ─ */}
           {isGradientMode && activeGradient && (
             <div className="mb-2.5 flex flex-col gap-2">
@@ -1427,6 +1773,8 @@ export function ColorPickerPopover({
               ))}
             </div>
           </div>
+          </>
+          )}
         </motion.div>
       ) : null}
     </AnimatePresence>,

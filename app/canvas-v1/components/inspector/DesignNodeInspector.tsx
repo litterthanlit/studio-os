@@ -82,7 +82,14 @@ import {
 } from "@/lib/canvas/design-variables";
 import { InspectorDrawerSection } from "./InspectorDrawerSection";
 import { GradientEditor } from "./GradientEditor";
+import { ShaderEditor } from "./ShaderEditor";
 import { createDefaultGradientFromColor, formatGradientSummary, gradientToCss } from "@/lib/canvas/gradient-utils";
+import {
+  createDefaultShaderFromColor,
+  formatShaderSummary,
+  shaderToFallbackCss,
+  type ShaderFillValue,
+} from "@/lib/canvas/shader-utils";
 import { MotionSection } from "./MotionSection";
 import { InspectorSegmented } from "./InspectorSegmented";
 import { getFontsByCategory } from "@/lib/canvas/font-library";
@@ -137,7 +144,7 @@ function collectSelectionColors(
   }
   for (const n of nodes) {
     const s = resolveEffectiveStyle(n, breakpoint);
-    if (s.background && !s.gradient) pushHex(s.background, "fill");
+    if (s.background && !s.gradient && !s.shader) pushHex(s.background, "fill");
     if (s.foreground && !(s.textGradient && s.textGradient.stops.length >= 2)) {
       pushHex(s.foreground, "text");
     }
@@ -359,6 +366,11 @@ const DEFAULT_DIVIDER_LINE = "rgba(0,0,0,0.1)";
 const FILL_KINDS: Array<InspectorUnitOption<"solid" | "gradient">> = [
   { value: "solid", label: "Solid colour", display: "" },
   { value: "gradient", label: "Gradient", display: "" },
+];
+
+const SURFACE_FILL_KINDS: Array<InspectorUnitOption<"solid" | "gradient" | "shader">> = [
+  ...FILL_KINDS,
+  { value: "shader", label: "Shader", display: "" },
 ];
 
 const SHADOW_TYPES = ["dropShadow", "innerShadow"] as const;
@@ -657,8 +669,7 @@ function withAutoDetachedBindings(
     }
   }
   if (
-    "gradient" in patch &&
-    patch.gradient &&
+    (("gradient" in patch && patch.gradient) || ("shader" in patch && patch.shader)) &&
     currentStyle.tokenBindings.background &&
     !keysToClear.includes("background")
   ) {
@@ -686,7 +697,10 @@ function patchTouchesBoundKey(
       return true;
     }
   }
-  if ("gradient" in patch && patch.gradient && currentStyle.tokenBindings.background) {
+  if (
+    (("gradient" in patch && patch.gradient) || ("shader" in patch && patch.shader)) &&
+    currentStyle.tokenBindings.background
+  ) {
     return true;
   }
   return false;
@@ -1567,13 +1581,28 @@ export function DesignNodeInspector({
   const fillPaint = paintOf("background");
   const textPaint = paintOf("foreground");
   const borderPaint = paintOf("borderColor");
+  const supportsShaderFill = nodes.every((node) => node.type === "frame");
+  const anyShader = supportsShaderFill && nodes.some((node) => Boolean(ownStyle(node).shader));
+  const hasAnyStoredShader = nodes.some((node) =>
+    Boolean(node.style.shader || node.responsiveOverrides?.[breakpoint]?.shader)
+  );
+  const allShader = supportsShaderFill && nodes.every((node) => Boolean(ownStyle(node).shader));
   const anyGradient = nodes.some((node) => (ownStyle(node).gradient?.stops.length ?? 0) >= 2);
-  const mixedFillKind = anyGradient && nodes.some((node) => (ownStyle(node).gradient?.stops.length ?? 0) < 2);
+  const nodeFillKinds = nodes.map((node) =>
+    supportsShaderFill && Boolean(ownStyle(node).shader)
+      ? "shader"
+      : (ownStyle(node).gradient?.stops.length ?? 0) >= 2
+        ? "gradient"
+        : "solid"
+  );
+  const mixedFillKind = nodeFillKinds.some((k) => k !== nodeFillKinds[0]);
+  const fillShader: ShaderFillValue | undefined =
+    !mixedFillKind && allShader && effectiveStyle.shader ? effectiveStyle.shader : undefined;
   const fillGradient =
-    mixedFillKind || (effectiveStyle.gradient?.stops.length ?? 0) < 2
+    mixedFillKind || fillShader || (effectiveStyle.gradient?.stops.length ?? 0) < 2
       ? undefined
       : effectiveStyle.gradient;
-  const hasFill = fillPaint.present || anyGradient || Boolean(boundFillToken);
+  const hasFill = fillPaint.present || anyGradient || anyShader || Boolean(boundFillToken);
   const supportsTextGradient = nodes.every((node) => node.type === "text");
   const hasAnyStoredTextGradient = nodes.some(
     (node) => (ownStyle(node).textGradient?.stops.length ?? 0) >= 2
@@ -1646,6 +1675,7 @@ export function DesignNodeInspector({
       bindPatch = {
         background: String(resolvedVal),
         ...(effectiveStyle.gradient && !solidBlocked ? { gradient: undefined } : {}),
+        ...(effectiveStyle.shader ? { shader: undefined } : {}),
         tokenBindings: nextBindings,
       };
     } else if (key === "foreground" || key === "borderColor") {
@@ -1695,27 +1725,68 @@ export function DesignNodeInspector({
   const borderExtrasId = React.useId();
 
   function setFillKind(kind: string) {
+    const resolveSeedColor = (own: DesignNodeStyle): string | undefined => {
+      const boundBgId = own.tokenBindings?.background;
+      const resolvedBoundBg = boundBgId
+        ? resolveVariableValue(variableStore, boundBgId, variableStore.activeModeId)
+        : undefined;
+      return typeof resolvedBoundBg === "string" && resolvedBoundBg
+        ? resolvedBoundBg
+        : own.background;
+    };
+
     if (kind === "solid") {
-      if (!solidBlocked) applyDerived((own) => own.gradient ? { gradient: undefined } : {}, "Switched to solid fill");
+      applyDerived(
+        (own) => {
+          const patch: Partial<DesignNodeStyle> = {};
+          if (own.gradient && !solidBlocked) patch.gradient = undefined;
+          if (own.shader) {
+            patch.shader = undefined;
+            if (isEmptyPaint(own.background)) patch.background = DEFAULT_FILL;
+          }
+          return patch;
+        },
+        "Switched to solid fill"
+      );
       return;
     }
+
+    if (kind === "shader") {
+      if (!supportsShaderFill) return;
+      applyDerived(
+        (own) => {
+          if (own.shader) return {};
+          return {
+            shader: createDefaultShaderFromColor(resolveSeedColor(own)),
+            ...(own.gradient && !solidBlocked ? { gradient: undefined } : {}),
+          };
+        },
+        "Switched to shader fill"
+      );
+      return;
+    }
+
     applyDerived(
       (own) => {
-        if (own.gradient) return {};
-        const boundBgId = own.tokenBindings?.background;
-        const resolvedBoundBg = boundBgId
-          ? resolveVariableValue(variableStore, boundBgId, variableStore.activeModeId)
-          : undefined;
-        const seedColor =
-          typeof resolvedBoundBg === "string" && resolvedBoundBg
-            ? resolvedBoundBg
-            : own.background;
+        if (own.gradient && !own.shader) return {};
         return {
-          gradient: createDefaultGradientFromColor(seedColor),
+          gradient: own.gradient ?? createDefaultGradientFromColor(resolveSeedColor(own)),
+          ...(own.shader ? { shader: undefined } : {}),
         };
       },
       "Switched to gradient fill"
     );
+  }
+
+  function handleShaderChange(shader: ShaderFillValue) {
+    if (
+      shader.colorTokens &&
+      Object.keys(shader.colorTokens).length > 0 &&
+      !canvasState.variables
+    ) {
+      dispatch({ type: "SET_VARIABLE_STORE", store: variableStore });
+    }
+    updateStyle({ shader });
   }
 
   function setTextFillKind(kind: string) {
@@ -3779,7 +3850,7 @@ export function DesignNodeInspector({
             actions={
               !hasFill ? (
                 <>
-                  {slotOverrideDot("Fill", ["background", "gradient"])}
+                  {slotOverrideDot("Fill", ["background", "gradient", "shader"])}
                   <InspectorIconButton
                     label="Add fill"
                     disabled={isForbiddenField("background")}
@@ -3806,10 +3877,12 @@ export function DesignNodeInspector({
                       ? undefined
                       : (id, opts) => bindStyleToken("background", id, { burst: id === null && !opts?.immediate })
                   }
-                  hasOverride={hasOverride("background") || hasOverride("gradient")}
+                  hasOverride={hasOverride("background") || hasOverride("gradient") || hasOverride("shader")}
                   onResetOverride={() => {
-                    if (hasOverride("background")) resetOverride("background");
-                    if (hasOverride("gradient")) resetOverride("gradient");
+                    const keys = (["background", "gradient", "shader"] as Array<keyof DesignNodeStyle>).filter((k) =>
+                      hasOverride(k)
+                    );
+                    if (keys.length > 0) resetSlot(keys, "Fill");
                   }}
                   disabled={isForbiddenField("background")}
                   onChange={(c) => updateStyle({ background: c })}
@@ -3819,14 +3892,28 @@ export function DesignNodeInspector({
                   onOpacityChange={(a) => setPaintOpacity("background", a, "fill")}
                   onCommit={commitPaint}
                   taste={tasteOf("background")}
-                  onRemove={() => clearSlot(FILL_CLEARS, "Removed fill")}
+                  onRemove={() =>
+                    clearSlot(
+                      anyShader || hasAnyStoredShader ? [...FILL_CLEARS, { key: "shader" }] : FILL_CLEARS,
+                      "Removed fill"
+                    )
+                  }
                   removeDisabledReason={fillRemoveBlocked}
                   kindMenu={{
-                    value: mixedFillKind ? "mixed" : fillGradient ? "gradient" : "solid",
-                    options: mixedFillKind ? [
-                      { value: "mixed", label: "Mixed", disabled: true },
-                      ...FILL_KINDS.map((option) => ({ ...option, disabled: option.value === "solid" && Boolean(solidBlocked) })),
-                    ] : FILL_KINDS,
+                    value: mixedFillKind ? "mixed" : fillShader ? "shader" : fillGradient ? "gradient" : "solid",
+                    options: mixedFillKind
+                      ? [
+                          { value: "mixed", label: "Mixed", disabled: true },
+                          ...(supportsShaderFill ? SURFACE_FILL_KINDS : FILL_KINDS).map((option) => ({
+                            ...option,
+                            disabled:
+                              (option.value === "solid" || option.value === "shader") &&
+                              Boolean(solidBlocked),
+                          })),
+                        ]
+                      : supportsShaderFill
+                        ? SURFACE_FILL_KINDS
+                        : FILL_KINDS,
                     onChange: setFillKind,
                     ariaLabel: "Fill type",
                     disabledReason: mixedFillKind ? undefined : solidBlocked,
@@ -3836,6 +3923,14 @@ export function DesignNodeInspector({
                       ? {
                           css: gradientToCss(fillGradient),
                           text: formatGradientSummary(fillGradient),
+                        }
+                      : undefined
+                  }
+                  shader={
+                    fillShader
+                      ? {
+                          css: shaderToFallbackCss(fillShader, variableStore),
+                          text: formatShaderSummary(fillShader),
                         }
                       : undefined
                   }
@@ -3850,14 +3945,36 @@ export function DesignNodeInspector({
                           solidDisabledReason: fillGradient ? solidBlocked : undefined,
                         }
                   }
+                  shaderSupport={
+                    supportsShaderFill && !mixedFillKind
+                      ? {
+                          active: Boolean(fillShader),
+                          shader: fillShader ?? null,
+                          onSelectShaderMode: () => setFillKind("shader"),
+                          onShaderChange: handleShaderChange,
+                          disabledReason: fillGradient ? solidBlocked : undefined,
+                        }
+                      : undefined
+                  }
                 />
               )}
-              {hasFill && !fillGradient && tasteHint("background")}
+              {hasFill && !fillGradient && !fillShader && tasteHint("background")}
               {fillGradient && (
                 <GradientEditor
                   value={fillGradient}
                   documentColors={documentColors}
                   onChange={(gradient) => updateStyle({ gradient })}
+                  onCommit={() => history.flush()}
+                />
+              )}
+              {fillShader && (
+                <ShaderEditor
+                  shader={fillShader}
+                  variableStore={variableStore}
+                  colorTokens={isMultiSelect ? undefined : colorTokens}
+                  documentColors={documentColors}
+                  disabled={isForbiddenField("background") || isForbiddenField("shader")}
+                  onChange={handleShaderChange}
                   onCommit={() => history.flush()}
                 />
               )}

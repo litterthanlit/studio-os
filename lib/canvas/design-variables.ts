@@ -715,17 +715,33 @@ function hasNonEmptyBindings(bindings: TokenBindings | undefined): boolean {
   return false;
 }
 
+function hasNonEmptyShaderColorTokens(
+  colorTokens: Partial<Record<number, string>> | undefined,
+): boolean {
+  if (!colorTokens) return false;
+  for (const val of Object.values(colorTokens)) {
+    if (typeof val === "string" && val.length > 0) return true;
+  }
+  return false;
+}
+
 /**
  * Walks a DesignNode tree and returns true if any node (or its breakpoint overrides)
- * carries at least one token binding.
+ * carries at least one token binding (including shader color slot bindings).
  */
 export function treeUsesTokenBindings(node: DesignNode): boolean {
-  if (hasNonEmptyBindings(node.style?.tokenBindings)) {
+  if (
+    hasNonEmptyBindings(node.style?.tokenBindings) ||
+    hasNonEmptyShaderColorTokens(node.style?.shader?.colorTokens)
+  ) {
     return true;
   }
   if (node.responsiveOverrides) {
     for (const override of Object.values(node.responsiveOverrides)) {
-      if (hasNonEmptyBindings(override?.tokenBindings)) {
+      if (
+        hasNonEmptyBindings(override?.tokenBindings) ||
+        hasNonEmptyShaderColorTokens(override?.shader?.colorTokens)
+      ) {
         return true;
       }
     }

@@ -22,7 +22,9 @@ import {
   type DesignNode,
   type DesignNodeStyle,
   type GradientValue,
+  type ShaderFillValue,
 } from "@/lib/canvas/design-node";
+import { cloneShaderFillValue } from "@/lib/canvas/shader-utils";
 import { resolveTree } from "@/lib/canvas/component-resolver";
 import { artboardBreakpoint } from "@/lib/canvas/responsive-tree";
 import {
@@ -157,6 +159,7 @@ export function planMultiSelectReorder(
 const STYLE_COPY_KEYS: Array<keyof DesignNodeStyle> = [
   "background",
   "gradient",
+  "shader",
   "foreground",
   "textGradient",
   "muted",
@@ -187,7 +190,7 @@ function cloneGradientValue(gradient: GradientValue): GradientValue {
 
 /**
  * Extracts copyable V6 DesignNodeStyle properties for Cmd+Option+C / Cmd+Option+V.
- * Deep-clones `textGradient` / `gradient` and includes complementary clearing so pasting
+ * Deep-clones `textGradient` / `gradient` / `shader` and includes complementary clearing so pasting
  * a solid `foreground` over gradient text clears `textGradient` (and vice versa for fills).
  */
 export function extractCopyableDesignStyle(
@@ -205,6 +208,13 @@ export function extractCopyableDesignStyle(
       if (Array.isArray(g.stops) && g.stops.length >= 2) {
         record[key] = cloneGradientValue(g);
       }
+    } else if (key === "shader") {
+      if (value && typeof value === "object") {
+        const clonedShader = cloneShaderFillValue(value as ShaderFillValue);
+        if (clonedShader) {
+          record[key] = clonedShader;
+        }
+      }
     } else {
       record[key] = value;
     }
@@ -213,7 +223,16 @@ export function extractCopyableDesignStyle(
   if (nextClipboard.foreground !== undefined && nextClipboard.textGradient === undefined) {
     nextClipboard.textGradient = undefined;
   }
-  if (nextClipboard.background !== undefined && nextClipboard.gradient === undefined) {
+  if (
+    nextClipboard.background !== undefined &&
+    nextClipboard.gradient === undefined &&
+    nextClipboard.shader === undefined
+  ) {
+    nextClipboard.gradient = undefined;
+    nextClipboard.shader = undefined;
+  } else if (nextClipboard.gradient !== undefined && nextClipboard.shader === undefined) {
+    nextClipboard.shader = undefined;
+  } else if (nextClipboard.shader !== undefined && nextClipboard.gradient === undefined) {
     nextClipboard.gradient = undefined;
   }
 
@@ -329,6 +348,7 @@ export function useCanvasKeyboard({
       const metadata = getSelectedNodeMetadata();
       if (!metadata || !copiedStyleClipboard) return;
 
+      const isFrameTarget = metadata.node.type === "frame";
       const styleToPaste: Partial<DesignNodeStyle> = {
         ...copiedStyleClipboard,
         ...(copiedStyleClipboard.textGradient
@@ -338,6 +358,13 @@ export function useCanvasKeyboard({
           ? { gradient: cloneGradientValue(copiedStyleClipboard.gradient) }
           : {}),
       };
+      if (isFrameTarget) {
+        if (copiedStyleClipboard.shader) {
+          styleToPaste.shader = cloneShaderFillValue(copiedStyleClipboard.shader);
+        }
+      } else {
+        delete styleToPaste.shader;
+      }
 
       dispatch({ type: "PUSH_HISTORY", description: "Pasted style" });
       dispatch({

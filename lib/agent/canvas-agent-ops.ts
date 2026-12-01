@@ -443,6 +443,16 @@ function applyAgentStylePatchToNode(
     }
   }
 
+  // Clear an inherited desktop shader on mobile using a `null` tombstone
+  // (matching OVERRIDE_CLEARED_VALUE.shader) and drop cleanly when desktop has no shader.
+  if (nullKeys.includes("shader")) {
+    if (current.style?.shader) {
+      existingMobile.shader = null;
+    } else {
+      delete existingMobile.shader;
+    }
+  }
+
   if (hasPaddingKey) {
     const toPadObject = (val: unknown): Record<string, unknown> => {
       if (typeof val === "number" && Number.isFinite(val)) {

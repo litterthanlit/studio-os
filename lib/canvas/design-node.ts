@@ -5,8 +5,14 @@
 import type { TextSpan } from "./rich-text";
 import type { VectorDocumentData } from "./vector-types";
 import type { BindableStyleKey, TokenBindings } from "./design-variables";
+import {
+  cloneShaderFillValue,
+  type ShaderColorSlot,
+  type ShaderFillValue,
+  type ShaderPresetId,
+} from "./shader-utils";
 
-export type { BindableStyleKey, TokenBindings };
+export type { BindableStyleKey, TokenBindings, ShaderColorSlot, ShaderFillValue, ShaderPresetId };
 
 export type { TextSpan } from "./rich-text";
 
@@ -164,7 +170,7 @@ export type TransitionValue = {
 // === Component System Types (Track 3) ===
 
 export type AllowedStyleOverride = Pick<DesignNodeStyle,
-  | "background" | "gradient" | "foreground" | "textGradient" | "muted" | "accent"
+  | "background" | "gradient" | "shader" | "foreground" | "textGradient" | "muted" | "accent"
   | "borderColor" | "borderWidth" | "borderRadius"
   | "opacity" | "shadow" | "blur" | "effects"
   | "fontFamily" | "fontSize" | "fontWeight" | "lineHeight"
@@ -179,7 +185,7 @@ export type AllowedStyleOverride = Pick<DesignNodeStyle,
 >;
 
 export const ALLOWED_STYLE_FIELDS = new Set<string>([
-  "background", "gradient", "foreground", "textGradient", "muted", "accent",
+  "background", "gradient", "shader", "foreground", "textGradient", "muted", "accent",
   "borderColor", "borderWidth", "borderRadius",
   "opacity", "shadow", "blur", "effects",
   "fontFamily", "fontSize", "fontWeight", "lineHeight",
@@ -313,6 +319,8 @@ export type DesignNodeStyle = {
   background?: string;
   gradient?: GradientValue;
   textGradient?: GradientValue;
+  /** Native WebGL shader fill. A null override disables an inherited desktop shader on mobile. */
+  shader?: ShaderFillValue | null;
   coverImage?: string;       // Raw URL — rendered as positioned <img>, NOT CSS background-image
   coverSize?: "cover" | "contain";
   coverPosition?: string;
@@ -424,6 +432,7 @@ export function cloneDesignNodeWithIdMap(
         padding: n.style.padding ? { ...n.style.padding } : undefined,
         ...(n.style.gradient ? { gradient: cloneGradientValue(n.style.gradient) } : {}),
         ...(n.style.textGradient ? { textGradient: cloneGradientValue(n.style.textGradient) } : {}),
+        ...(n.style.shader !== undefined ? { shader: cloneShaderFillValue(n.style.shader) } : {}),
         ...(n.style.motion ? { motion: { ...n.style.motion } } : {}),
         ...(n.style.transition ? { transition: { ...n.style.transition } } : {}),
         ...(n.style.tokenBindings ? { tokenBindings: { ...n.style.tokenBindings } } : {}),
@@ -447,6 +456,9 @@ export function cloneDesignNodeWithIdMap(
                     ...(style.gradient ? { gradient: cloneGradientValue(style.gradient) } : {}),
                     ...(style.textGradient
                       ? { textGradient: cloneGradientValue(style.textGradient) }
+                      : {}),
+                    ...(style.shader !== undefined
+                      ? { shader: cloneShaderFillValue(style.shader) }
                       : {}),
                     ...(style.motion ? { motion: { ...style.motion } } : {}),
                     ...(style.transition ? { transition: { ...style.transition } } : {}),

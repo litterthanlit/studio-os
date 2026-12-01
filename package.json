@@ -128,6 +128,7 @@
     "proof:color-picker-gradients": "npx tsx scripts/color-picker-gradients-proof.ts",
     "proof:design-variables": "npx tsx scripts/design-variables-proof.ts",
     "proof:rich-text-typography": "npx tsx scripts/rich-text-typography-proof.ts",
+    "proof:shader-fills": "npx tsx scripts/shader-fills-proof.ts",
     "proof:sketch-canvas": "npx tsx scripts/sketch-canvas-proof.ts",
     "proof:canvas-snapshot": "npx tsx scripts/canvas-snapshot-proof.ts",
     "proof:brainstorm-loop": "npx tsx scripts/brainstorm-loop-proof.ts"

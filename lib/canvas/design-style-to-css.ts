@@ -6,6 +6,7 @@ import type { DesignNodeStyle } from "./design-node";
 import type { CSSProperties } from "react";
 import { blurEffectsToCss, normalizeLegacyEffects, shadowEffectsToCss } from "./design-effects";
 import { gradientToCss } from "./gradient-utils";
+import { shaderToFallbackCss } from "./shader-utils";
 import {
   BINDABLE_STYLE_KEYS,
   SCOPE_FOR_STYLE_KEY,
@@ -178,6 +179,10 @@ export function designStyleToCSS(
     const background = gradientToCss(style.gradient);
     if (background) css.background = background;
   }
+  if (style.shader) {
+    const shaderFallback = shaderToFallbackCss(style.shader, options?.variableStore);
+    if (shaderFallback) css.background = shaderFallback;
+  }
   if (style.foreground) css.color = style.foreground;
   if (style.borderColor) css.borderColor = style.borderColor;
   if (style.borderWidth != null) {
@@ -319,7 +324,7 @@ export function designStyleToCSS(
 
         switch (key) {
           case "background":
-            if (!(style.gradient && style.gradient.stops.length >= 2)) {
+            if (!(style.gradient && style.gradient.stops.length >= 2) && !style.shader) {
               css.backgroundColor = varRef;
             }
             break;

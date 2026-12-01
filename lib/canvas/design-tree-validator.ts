@@ -9,6 +9,7 @@ import { sanitizeVectorDocumentData } from "./pen-path";
 import { isSafeGradientColor } from "./gradient-utils";
 import { hasRichFormatting, sanitizeTextSpans, spansToPlainText } from "./rich-text";
 import { parseSafeSvgMarkup, sanitizeSvgElements, sanitizeSvgViewBox } from "./safe-svg";
+import { sanitizeShaderFillValue } from "./shader-utils";
 import { sanitizeTokenBindings } from "./design-variables";
 
 const VALID_TYPES: Set<string> = new Set([
@@ -524,6 +525,17 @@ function normalizeStyle(
     else delete style.textGradient;
   }
 
+  if ("shader" in style && style.shader !== undefined) {
+    const cleanShader = sanitizeShaderFillValue(style.shader, {
+      isOverride: options?.isOverride,
+    });
+    if (cleanShader !== undefined) {
+      style.shader = cleanShader;
+    } else {
+      delete style.shader;
+    }
+  }
+
   if (style.transform && typeof style.transform === "object" && !Array.isArray(style.transform)) {
     const t = { ...(style.transform as Record<string, unknown>) };
     if (t.rotate !== undefined && typeof t.rotate !== "number") {
@@ -959,7 +971,16 @@ export function sanitizeUserStyle(
 ): Partial<DesignNodeStyle> {
   const sanitized = { ...style };
   for (const [key, value] of Object.entries(sanitized)) {
-    if (key === "padding" || key === "motion" || key === "transition" || key === "gradient" || key === "textGradient") continue;
+    if (
+      key === "padding" ||
+      key === "motion" ||
+      key === "transition" ||
+      key === "gradient" ||
+      key === "textGradient" ||
+      key === "shader"
+    ) {
+      continue;
+    }
     if (typeof value === "string" && /(?:url\(|expression\(|javascript:)/i.test(value)) {
       console.warn(`[VALIDATOR] Sanitized XSS attempt in ${key}`);
       delete (sanitized as Record<string, unknown>)[key];
@@ -987,6 +1008,16 @@ export function sanitizeUserStyle(
       (sanitized as Record<string, unknown>).textGradient = cleanTextGradient;
     } else {
       delete sanitized.textGradient;
+    }
+  }
+  if ("shader" in sanitized && sanitized.shader !== undefined) {
+    const cleanShader = sanitizeShaderFillValue(sanitized.shader, {
+      isOverride: options?.isOverride,
+    });
+    if (cleanShader !== undefined) {
+      sanitized.shader = cleanShader;
+    } else {
+      delete sanitized.shader;
     }
   }
   sanitizeMotionFields(sanitized, options?.isOverride);

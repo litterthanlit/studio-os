@@ -114,6 +114,20 @@ import {
   compareVisualProperties,
   resolveEffectiveStyle,
 } from "@/app/canvas-v1/lib/property-comparison";
+import {
+  buildSparseStateDelta,
+  computeSparseStateOverrideDelta,
+  getActiveInteractionStates,
+  INTERACTION_STATE_LABELS,
+  INTERACTION_STATE_STYLE_KEYS,
+  INTERACTION_STATES,
+  isNonEmptyStateOverride,
+  resolveNodeStyleForState,
+  type EditorInteractionState,
+  type InteractionState,
+  type InteractionStyleOverride,
+} from "@/lib/canvas/interaction-states";
+import { StateSwitcherBar, type FocusRingPatch } from "./StateSwitcherBar";
 
 /** Unique solid hex colors from selected nodes (Framer-style selection colors). */
 function collectSelectionColors(
@@ -692,6 +706,70 @@ function patchTouchesBoundKey(
   return false;
 }
 
+/**
+ * Resolves a node's preview style for an active interaction state, masking inherited
+ * base tokenBindings whenever the state defines a literal visual override without
+ * binding a token of its own.
+ */
+function resolvePreviewStyleForState(
+  baseStyle: DesignNodeStyle,
+  state: EditorInteractionState,
+): DesignNodeStyle {
+  const resolved = resolveNodeStyleForState(baseStyle, state);
+  if (state === "default") return resolved;
+  const stateOv = baseStyle.states?.[state];
+  if (!stateOv || !resolved.tokenBindings) return resolved;
+
+  const keysToStrip: BindableStyleKey[] = [];
+  if (
+    (stateOv.background !== undefined || (stateOv.gradient && stateOv.gradient.stops.length >= 2)) &&
+    !stateOv.tokenBindings?.background &&
+    resolved.tokenBindings.background
+  ) {
+    keysToStrip.push("background");
+  }
+  if (
+    (stateOv.foreground !== undefined || (stateOv.textGradient && stateOv.textGradient.stops.length >= 2)) &&
+    !stateOv.tokenBindings?.foreground &&
+    resolved.tokenBindings.foreground
+  ) {
+    keysToStrip.push("foreground");
+  }
+  if (stateOv.borderColor !== undefined && !stateOv.tokenBindings?.borderColor && resolved.tokenBindings.borderColor) {
+    keysToStrip.push("borderColor");
+  }
+  if (stateOv.borderRadius !== undefined && !stateOv.tokenBindings?.borderRadius && resolved.tokenBindings.borderRadius) {
+    keysToStrip.push("borderRadius");
+  }
+  if (keysToStrip.length === 0) return resolved;
+
+  const nextBindings: TokenBindings = { ...resolved.tokenBindings };
+  for (const k of keysToStrip) delete nextBindings[k];
+  const next: DesignNodeStyle = { ...resolved };
+  if (Object.keys(nextBindings).length > 0) next.tokenBindings = nextBindings;
+  else delete next.tokenBindings;
+  return next;
+}
+
+function splitPatchForInteractionState(patch: Partial<DesignNodeStyle>): {
+  stateVisualPatch: Partial<DesignNodeStyle>;
+  basePassThroughPatch: Partial<DesignNodeStyle>;
+} {
+  const stateVisualPatch: Record<string, unknown> = {};
+  const basePassThroughPatch: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(patch)) {
+    if (INTERACTION_STATE_STYLE_KEYS.has(key)) {
+      stateVisualPatch[key] = value;
+    } else {
+      basePassThroughPatch[key] = value;
+    }
+  }
+  return {
+    stateVisualPatch: stateVisualPatch as Partial<DesignNodeStyle>,
+    basePassThroughPatch: basePassThroughPatch as Partial<DesignNodeStyle>,
+  };
+}
+
 // ── DesignNodeInspector ─────────────────────────────────────────────────────
 
 type DesignNodeInspectorProps = {
@@ -746,16 +824,39 @@ export function DesignNodeInspector({
   const isNonDesktop = breakpoint !== "desktop";
   const overrides = primaryNode.responsiveOverrides?.[breakpoint];
 
+  // ── Interaction state editing (Default | Hover | Pressed | Focus) ──
+  const activeInteractionState: EditorInteractionState = canvasState.activeInteractionState ?? "default";
+  const isEditingState = activeInteractionState !== "default";
+  const editingState: InteractionState | null = isEditingState ? activeInteractionState : null;
+
   /** What renders at this breakpoint: the override merges over the base (with per-key tokenBindings merge). */
   const layoutStyle = React.useMemo<DesignNodeStyle>(
     () => resolveEffectiveStyle(primaryNode, breakpoint),
     [primaryNode, breakpoint]
   );
+  const baseEffectiveStyle = layoutStyle;
   /**
-   * The style every value field reads (Layout, Appearance, Typography, the fill rows, effects), so
-   * a breakpoint shows its own values; Position and Size still read the base.
+   * The style every visual control reads: when editing Hover/Pressed/Focus, merges that
+   * state's overrides over the breakpoint base; in Default mode, equals `layoutStyle`.
    */
-  const effectiveStyle = layoutStyle;
+  const displayStyle = React.useMemo<DesignNodeStyle>(
+    () => (editingState ? resolvePreviewStyleForState(baseEffectiveStyle, editingState) : baseEffectiveStyle),
+    [baseEffectiveStyle, editingState]
+  );
+  const effectiveStyle = displayStyle;
+
+  const definedStates = React.useMemo<InteractionState[]>(() => {
+    const seen = new Set<InteractionState>();
+    for (const node of nodes) {
+      const base = resolveEffectiveStyle(node, breakpoint);
+      for (const s of getActiveInteractionStates(base)) {
+        seen.add(s);
+      }
+    }
+    return INTERACTION_STATES.filter((s) => seen.has(s));
+  }, [nodes, breakpoint]);
+
+  const hasOverrideForActiveState = Boolean(editingState && definedStates.includes(editingState));
 
   // ── Radius: uniform vs individual — individual only when 4 numeric tokens are not all equal ──
   function borderRadiusLooksIndividual(br: unknown): boolean {
@@ -770,7 +871,7 @@ export function DesignNodeInspector({
    * per corner; four equal corners ("6 6 6 6", written by the per-corner toggle) show per corner
    * while the toggle chose it for this selection and breakpoint.
    */
-  const radiusModeKey = `${artboard.id}/${nodeIds.join(",")}/${breakpoint}`;
+  const radiusModeKey = `${artboard.id}/${nodeIds.join(",")}/${breakpoint}/${activeInteractionState}`;
   const [radiusCornersChosen, setRadiusCornersChosen] = React.useState<string | null>(null);
   const isFourPartRadius = (br: unknown) =>
     typeof br === "string" && br.trim().split(/\s+/).filter(Boolean).length === 4;
@@ -798,6 +899,10 @@ export function DesignNodeInspector({
     const spacingComparisons = compareSpacingProperties(nodes, breakpoint);
     const typographyComparisons = compareTypographyProperties(nodes, breakpoint);
     const visualComparisons = compareVisualProperties(nodes, breakpoint);
+    const stateStyleOf = (n: DesignNode) =>
+      editingState
+        ? resolvePreviewStyleForState(resolveEffectiveStyle(n, breakpoint), editingState)
+        : resolveEffectiveStyle(n, breakpoint);
 
     return {
       // Size
@@ -809,24 +914,24 @@ export function DesignNodeInspector({
       // Typography
       fontFamily: typographyComparisons.fontFamily,
       fontSize: typographyComparisons.fontSize,
-      fontWeight: typographyComparisons.fontWeight,
+      fontWeight: editingState ? compareProperty(nodes, (n) => stateStyleOf(n).fontWeight) : typographyComparisons.fontWeight,
       lineHeight: typographyComparisons.lineHeight,
-      letterSpacing: typographyComparisons.letterSpacing,
+      letterSpacing: editingState ? compareProperty(nodes, (n) => stateStyleOf(n).letterSpacing) : typographyComparisons.letterSpacing,
       fontStyle: typographyComparisons.fontStyle,
-      textDecoration: typographyComparisons.textDecoration,
+      textDecoration: editingState ? compareProperty(nodes, (n) => stateStyleOf(n).textDecoration) : typographyComparisons.textDecoration,
       textTransform: typographyComparisons.textTransform,
       fontVariantNumeric: typographyComparisons.fontVariantNumeric,
       textAlign: typographyComparisons.textAlign,
-      textGradient: typographyComparisons.textGradient,
+      textGradient: editingState ? compareProperty(nodes, (n) => stateStyleOf(n).textGradient) : typographyComparisons.textGradient,
       // Visual/Fill
-      background: visualComparisons.background,
-      foreground: visualComparisons.foreground,
-      borderColor: visualComparisons.borderColor,
-      borderWidth: visualComparisons.borderWidth,
-      borderRadius: visualComparisons.borderRadius,
-      opacity: visualComparisons.opacity,
-      shadow: visualComparisons.shadow,
-      effects: visualComparisons.effects,
+      background: editingState ? compareProperty(nodes, (n) => stateStyleOf(n).background) : visualComparisons.background,
+      foreground: editingState ? compareProperty(nodes, (n) => stateStyleOf(n).foreground) : visualComparisons.foreground,
+      borderColor: editingState ? compareProperty(nodes, (n) => stateStyleOf(n).borderColor) : visualComparisons.borderColor,
+      borderWidth: editingState ? compareProperty(nodes, (n) => stateStyleOf(n).borderWidth) : visualComparisons.borderWidth,
+      borderRadius: editingState ? compareProperty(nodes, (n) => stateStyleOf(n).borderRadius) : visualComparisons.borderRadius,
+      opacity: editingState ? compareProperty(nodes, (n) => stateStyleOf(n).opacity) : visualComparisons.opacity,
+      shadow: editingState ? compareProperty(nodes, (n) => stateStyleOf(n).shadow) : visualComparisons.shadow,
+      effects: editingState ? compareProperty(nodes, (n) => stateStyleOf(n).effects) : visualComparisons.effects,
       // Layout
       flexDirection: compareProperty(nodes, (n) => resolveEffectiveStyle(n, breakpoint).flexDirection),
       alignItems: compareProperty(nodes, (n) => resolveEffectiveStyle(n, breakpoint).alignItems),
@@ -838,7 +943,7 @@ export function DesignNodeInspector({
       y: compareProperty(nodes, (n) => resolveEffectiveStyle(n, breakpoint).y),
       zIndex: compareProperty(nodes, (n) => resolveEffectiveStyle(n, breakpoint).zIndex),
     };
-  }, [nodes, isMultiSelect, breakpoint]);
+  }, [nodes, isMultiSelect, breakpoint, editingState]);
 
   // ── Instance context ──
   // For multi-select, instance banners are shown only if ALL selected nodes
@@ -913,9 +1018,45 @@ export function DesignNodeInspector({
     [effectiveStyle]
   );
 
+  const storedStateOverrideOf = (
+    node: DesignNode,
+    state: InteractionState,
+  ): InteractionStyleOverride | undefined => {
+    if (isInstanceChild && node.id === primaryNode.id) {
+      return (instanceContext?.overrides?.style as Partial<DesignNodeStyle> | undefined)?.states?.[state];
+    }
+    if (isNonDesktop) {
+      return node.responsiveOverrides?.[breakpoint]?.states?.[state];
+    }
+    return node.style.states?.[state];
+  };
+
+  const inheritedStateOverrideOf = (
+    node: DesignNode,
+    state: InteractionState,
+  ): InteractionStyleOverride | undefined => {
+    if (isInstanceChild && node.id === primaryNode.id) {
+      return instanceMasterStyle?.states?.[state];
+    }
+    if (isNonDesktop) {
+      return node.style.states?.[state];
+    }
+    return undefined;
+  };
+
   function hasOverride(property: keyof DesignNodeStyle): boolean {
     // No overrides shown in multi-select mode
     if (isMultiSelect) return false;
+    if (editingState && INTERACTION_STATE_STYLE_KEYS.has(property)) {
+      const stateOv = storedStateOverrideOf(primaryNode, editingState);
+      if (!stateOv) return false;
+      if ((stateOv as Record<string, unknown>)[property] !== undefined) return true;
+      return (
+        BINDABLE_STYLE_KEY_SET.has(property) &&
+        stateOv.tokenBindings !== undefined &&
+        property in stateOv.tokenBindings
+      );
+    }
     // Component override check for instance children
     if (isInstanceChild && instanceContext?.overrides?.style) {
       const instStyle = instanceContext.overrides.style as Partial<DesignNodeStyle>;
@@ -938,6 +1079,10 @@ export function DesignNodeInspector({
   function resetOverride(property: keyof DesignNodeStyle) {
     // No override reset in multi-select mode
     if (isMultiSelect) return;
+    if (editingState && INTERACTION_STATE_STYLE_KEYS.has(property)) {
+      resetSlot([property], String(property));
+      return;
+    }
     if (isInstanceChild) {
       dispatch({
         type: "RESET_INSTANCE_OVERRIDE_FIELD",
@@ -1044,12 +1189,129 @@ export function DesignNodeInspector({
     return filtered && Object.keys(filtered).length > 0 ? (filtered as Partial<DesignNodeStyle>) : null;
   }
 
-  /** A node's style as it renders at this breakpoint (the override merges over the base). */
-  const ownStyle = (node: DesignNode): DesignNodeStyle => resolveEffectiveStyle(node, breakpoint);
+  /** A node's base style at this breakpoint (before applying the active interaction state). */
+  const ownBaseStyle = (node: DesignNode): DesignNodeStyle => resolveEffectiveStyle(node, breakpoint);
+
+  /** A node's effective style as displayed in the inspector (includes active interaction state). */
+  const ownStyle = (node: DesignNode): DesignNodeStyle => {
+    const base = ownBaseStyle(node);
+    return editingState ? resolvePreviewStyleForState(base, editingState) : base;
+  };
 
   const isBreakpointOverride = isNonDesktop && !isInstanceChild;
 
+  /**
+   * Translates a visual style patch into a `{ states: { [state]: delta } }` patch relative to
+   * `node`'s base style while passing base-only keys (`motion`, `transition`) straight through.
+   */
+  function translatePatchForNodeState(
+    node: DesignNode,
+    patch: Partial<DesignNodeStyle>,
+    state: InteractionState,
+  ): { finalPatch: Partial<DesignNodeStyle>; changed: boolean } {
+    const { stateVisualPatch, basePassThroughPatch } = splitPatchForInteractionState(patch);
+    const hasVisualKeys = Object.keys(stateVisualPatch).length > 0;
+    const hasBaseKeys = Object.keys(basePassThroughPatch).length > 0;
+
+    if (!hasVisualKeys) {
+      const allowedBase = allowedPatch(basePassThroughPatch);
+      if (!allowedBase) return { finalPatch: {}, changed: false };
+      return { finalPatch: allowedBase, changed: writeChanges(allowedBase, node) };
+    }
+
+    const base = ownBaseStyle(node);
+    const preview = resolvePreviewStyleForState(base, state);
+    const adjustedVisual: Partial<DesignNodeStyle> = { ...stateVisualPatch };
+    // Preserve explicit gradient/textGradient clearing over a base gradient using the empty-stops sentinel.
+    if (
+      "gradient" in adjustedVisual &&
+      adjustedVisual.gradient === undefined &&
+      base.gradient &&
+      base.gradient.stops.length >= 2
+    ) {
+      adjustedVisual.gradient = { type: "linear", stops: [] };
+    }
+    if (
+      "textGradient" in adjustedVisual &&
+      adjustedVisual.textGradient === undefined &&
+      base.textGradient &&
+      base.textGradient.stops.length >= 2
+    ) {
+      adjustedVisual.textGradient = { type: "linear", stops: [] };
+    }
+    const detachedVisual = withAutoDetachedBindings(adjustedVisual, preview, true);
+    const { delta, changed: stateChanged } = computeSparseStateOverrideDelta({
+      baseStyle: base,
+      state,
+      patch: detachedVisual,
+      storedStateOverride: storedStateOverrideOf(node, state),
+      inheritedStateOverride: inheritedStateOverrideOf(node, state),
+      isOverrideLayer: isInstanceChild || isNonDesktop,
+    });
+
+    let allowedBase: Partial<DesignNodeStyle> | null = null;
+    let baseChanged = false;
+    if (hasBaseKeys) {
+      allowedBase = allowedPatch(basePassThroughPatch);
+      baseChanged = Boolean(allowedBase && writeChanges(allowedBase, node));
+    }
+
+    if (!stateChanged && !baseChanged) {
+      return { finalPatch: {}, changed: false };
+    }
+
+    const combined: Partial<DesignNodeStyle> = {
+      ...(baseChanged && allowedBase ? allowedBase : {}),
+      ...(stateChanged ? { states: { [state]: delta } } : {}),
+    };
+    const finalAllowed = allowedPatch(combined);
+    if (!finalAllowed) return { finalPatch: {}, changed: false };
+    return { finalPatch: finalAllowed, changed: true };
+  }
+
+  function handleResetState(state: InteractionState) {
+    if (!definedStates.includes(state)) return;
+    history.flush();
+    dispatch({ type: "PUSH_HISTORY", description: `Reset ${INTERACTION_STATE_LABELS[state]} state` });
+    writeStyle({ states: { [state]: {} } });
+  }
+
+  function handleChangeFocusOutline(patch: FocusRingPatch, immediate = false) {
+    if (immediate) {
+      applyImmediate(patch, "Updated focus ring");
+    } else {
+      updateStyle(patch);
+    }
+  }
+
+  function handleClearFocusOutline() {
+    applyImmediate(
+      { outlineColor: undefined, outlineWidth: undefined, outlineOffset: undefined },
+      "Cleared focus ring",
+    );
+  }
+
   function updateStyle(patch: Partial<DesignNodeStyle>) {
+    if (editingState) {
+      const writes = nodes
+        .map((node) => ({ node, ...translatePatchForNodeState(node, patch, editingState) }))
+        .filter((w) => w.changed);
+      if (writes.length === 0) return;
+      const stateLabel = INTERACTION_STATE_LABELS[editingState];
+      const description = isMultiSelect
+        ? `Styled ${nodes.length} nodes (${stateLabel})`
+        : isInstanceChild
+          ? `Styled instance override (${stateLabel})`
+          : `Styled ${primaryNode.type} (${stateLabel})`;
+      history.begin(description);
+      if (!isMultiSelect) {
+        writeStyle(writes[0].finalPatch);
+      } else {
+        for (const { node, finalPatch } of writes) writeNodeStyle(node, finalPatch);
+      }
+      return;
+    }
+
     const baseAllowed = allowedPatch(patch);
     if (!baseAllowed) return;
 
@@ -1080,6 +1342,24 @@ export function DesignNodeInspector({
   }
 
   function applyImmediate(patch: Partial<DesignNodeStyle>, description: string) {
+    if (editingState) {
+      const writes = nodes
+        .map((node) => ({ node, ...translatePatchForNodeState(node, patch, editingState) }))
+        .filter((w) => w.changed);
+      if (writes.length === 0) return;
+      history.flush();
+      dispatch({
+        type: "PUSH_HISTORY",
+        description: `${description} (${INTERACTION_STATE_LABELS[editingState]})`,
+      });
+      if (!isMultiSelect) {
+        writeStyle(writes[0].finalPatch);
+      } else {
+        for (const { node, finalPatch } of writes) writeNodeStyle(node, finalPatch);
+      }
+      return;
+    }
+
     const baseAllowed = allowedPatch(patch);
     if (!baseAllowed) return;
 
@@ -1175,6 +1455,28 @@ export function DesignNodeInspector({
       }
       return out;
     };
+    if (editingState) {
+      const writes = nodes
+        .map((node) => {
+          const own = ownStyle(node);
+          const derived = keepBoundChanges(make(own), own);
+          return { node, ...translatePatchForNodeState(node, derived, editingState) };
+        })
+        .filter((w) => w.changed);
+      if (writes.length === 0) return;
+      const stateDesc = `${description} (${INTERACTION_STATE_LABELS[editingState]})`;
+      if (burst) history.begin(stateDesc);
+      else {
+        history.flush();
+        dispatch({ type: "PUSH_HISTORY", description: stateDesc });
+      }
+      if (!isMultiSelect) {
+        writeStyle(writes[0].finalPatch);
+      } else {
+        for (const { node, finalPatch } of writes) writeNodeStyle(node, finalPatch);
+      }
+      return;
+    }
     if (!isMultiSelect) {
       const patch = keepBoundChanges(make(layoutStyle), layoutStyle);
       if (Object.keys(patch).length === 0) return;
@@ -1354,6 +1656,7 @@ export function DesignNodeInspector({
 
   // ── Paint layers: fill, text fill, border (one colour string each; see layer-paint.ts) ──
   const selectionKey = `${artboard.id}/${nodeIds.join(",")}`;
+  const paintRowKey = editingState ? `${selectionKey}/${editingState}` : selectionKey;
 
   /** The slot across the selection: shared value ("" when mixed), mixed, any node has one. */
   function paintOf(key: PaintKey) {
@@ -1380,9 +1683,32 @@ export function DesignNodeInspector({
    */
   type StyleKey = keyof DesignNodeStyle;
   type HexEntry = { nodeId: string; set: Partial<DesignNodeStyle>; remove: StyleKey[] };
+  type HexStateEntry = {
+    nodeId: string;
+    state: InteractionState;
+    snapshot: InteractionStyleOverride | undefined;
+  };
   const hexSnapshotRef = React.useRef<HexEntry[] | null>(null);
+  const hexStateSnapshotRef = React.useRef<HexStateEntry[] | null>(null);
 
   function beginHexEdit(keys: StyleKey[]) {
+    if (editingState) {
+      hexSnapshotRef.current = null;
+      hexStateSnapshotRef.current = nodes.map((node) => {
+        const storedState = storedStateOverrideOf(node, editingState);
+        return {
+          nodeId: node.id,
+          state: editingState,
+          snapshot:
+            storedState !== undefined
+              ? (JSON.parse(JSON.stringify(storedState)) as InteractionStyleOverride)
+              : undefined,
+        };
+      });
+      history.hold();
+      return;
+    }
+    hexStateSnapshotRef.current = null;
     hexSnapshotRef.current = nodes.map((node) => {
       const stored = isInstanceChild ? instanceContext?.overrides?.style as Partial<DesignNodeStyle> | undefined
         : isNonDesktop ? node.responsiveOverrides?.[breakpoint] : node.style;
@@ -1401,6 +1727,41 @@ export function DesignNodeInspector({
 
   /** Puts the snapshot back with no history of its own (the burst already holds the undo step). */
   function revertPaintHex() {
+    if (hexStateSnapshotRef.current) {
+      const isOverrideLayer = isInstanceChild || isNonDesktop;
+      for (const { nodeId, state, snapshot } of hexStateSnapshotRef.current) {
+        const currentNode = nodes.find((n) => n.id === nodeId);
+        const currentStored = currentNode ? storedStateOverrideOf(currentNode, state) : undefined;
+        const statePatchVal: InteractionStyleOverride | undefined =
+          snapshot === undefined
+            ? undefined
+            : Object.keys(snapshot).length === 0
+              ? {}
+              : buildSparseStateDelta(currentStored, snapshot, { preserveInheritance: isOverrideLayer });
+        if (isInstanceChild) {
+          dispatch({
+            type: "SET_INSTANCE_OVERRIDE_KEYS",
+            itemId: artboard.id,
+            instanceId: instanceContext!.instanceId,
+            masterNodeId: instanceContext!.masterNodeId,
+            set: { states: { [state]: statePatchVal } },
+            remove: [],
+            skipHistory: true,
+          });
+        } else {
+          dispatch({
+            type: "UPDATE_NODE_STYLE",
+            itemId: artboard.id,
+            nodeId,
+            style: { states: { [state]: statePatchVal } },
+          });
+        }
+      }
+      hexStateSnapshotRef.current = null;
+      history.flush();
+      dispatch({ type: "DROP_NOOP_HISTORY" });
+      return;
+    }
     for (const { nodeId, set, remove } of hexSnapshotRef.current ?? []) {
       if (isInstanceChild) {
         dispatch({ type: "SET_INSTANCE_OVERRIDE_KEYS", itemId: artboard.id, instanceId: instanceContext!.instanceId,
@@ -1419,20 +1780,31 @@ export function DesignNodeInspector({
     dispatch({ type: "DROP_NOOP_HISTORY" });
   }
 
-  // A new selection ends the hex burst: a focused field must not revert onto another node.
+  // A new selection or interaction state ends the hex burst: a focused field must not revert onto another node/state.
   const flushHistory = history.flush;
   React.useEffect(() => {
     hexSnapshotRef.current = null;
+    hexStateSnapshotRef.current = null;
     flushHistory();
-  }, [selectionKey, flushHistory]);
+  }, [selectionKey, activeInteractionState, flushHistory]);
 
   function commitPaint() {
     hexSnapshotRef.current = null;
+    hexStateSnapshotRef.current = null;
     history.flush();
   }
 
   /** A gradient has no storable "none": where it comes from the base, it cannot be removed here. */
   function clearBlockedReason(clears: SlotClear[]): string | undefined {
+    if (editingState) {
+      for (const { key, blockable } of clears) {
+        if (!blockable || key === "gradient") continue;
+        if (nodes.some((n) => !isUnsetStyleValue(ownBaseStyle(n)[key]))) {
+          return "Set in Default state; remove it in Default state";
+        }
+      }
+      return undefined;
+    }
     for (const { key, blockable } of clears) {
       if (!blockable) continue;
       if (isInstanceChild) {
@@ -1459,6 +1831,34 @@ export function DesignNodeInspector({
   /** The header dot: drops every overridden key of a slot in one undo step. */
   function resetSlot(keys: Array<keyof DesignNodeStyle>, label: string) {
     history.flush();
+    if (editingState && keys.every((key) => INTERACTION_STATE_STYLE_KEYS.has(key))) {
+      const storedOv = storedStateOverrideOf(primaryNode, editingState);
+      if (!storedOv || Object.keys(storedOv).length === 0) return;
+      const nextOv: Record<string, unknown> = { ...storedOv };
+      const nextBindings = storedOv.tokenBindings ? { ...storedOv.tokenBindings } : undefined;
+      for (const key of keys) {
+        delete nextOv[key];
+        if (nextBindings && BINDABLE_STYLE_KEY_SET.has(key)) {
+          delete nextBindings[key as BindableStyleKey];
+        }
+      }
+      if (nextBindings) {
+        if (Object.keys(nextBindings).length > 0) nextOv.tokenBindings = nextBindings;
+        else delete nextOv.tokenBindings;
+      }
+      const typedNext = nextOv as InteractionStyleOverride;
+      const cleanedNext = isNonEmptyStateOverride(typedNext) ? typedNext : undefined;
+      if (JSON.stringify(cleanedNext ?? null) === JSON.stringify(storedOv ?? null)) return;
+      const delta = buildSparseStateDelta(storedOv, cleanedNext, {
+        preserveInheritance: isInstanceChild || isNonDesktop,
+      });
+      dispatch({
+        type: "PUSH_HISTORY",
+        description: `Reset ${label} in ${INTERACTION_STATE_LABELS[editingState]} state`,
+      });
+      writeStyle({ states: { [editingState]: delta } });
+      return;
+    }
     if (isInstanceChild) {
       dispatch({
         type: "SET_INSTANCE_OVERRIDE_KEYS",
@@ -1596,6 +1996,7 @@ export function DesignNodeInspector({
     options?: { burst?: boolean }
   ) {
     if (isMultiSelect || isForbiddenField(key)) return;
+    if (editingState && !INTERACTION_STATE_STYLE_KEYS.has(key)) return;
 
     if (tokenId === null) {
       const existingTokenId = effectiveStyle.tokenBindings?.[key];
@@ -1606,7 +2007,7 @@ export function DesignNodeInspector({
         ? resolveVariableValue(variableStore, existingTokenId, variableStore.activeModeId)
         : undefined;
       const detachPatch: Partial<DesignNodeStyle> = {
-        tokenBindings: isBreakpointOverride ? { [key]: "" } : next,
+        tokenBindings: editingState || isBreakpointOverride ? { [key]: "" } : next,
       };
       if (activeVal !== undefined) {
         if (
@@ -1634,12 +2035,13 @@ export function DesignNodeInspector({
     const resolvedVal = resolveVariableValue(variableStore, tokenId, variableStore.activeModeId);
     if (resolvedVal === undefined) return;
 
-    const nextBindings: TokenBindings = isBreakpointOverride
-      ? { [key]: tokenId }
-      : {
-          ...effectiveStyle.tokenBindings,
-          [key]: tokenId,
-        };
+    const nextBindings: TokenBindings =
+      editingState || isBreakpointOverride
+        ? { [key]: tokenId }
+        : {
+            ...effectiveStyle.tokenBindings,
+            [key]: tokenId,
+          };
 
     let bindPatch: Partial<DesignNodeStyle>;
     if (key === "background") {
@@ -1675,6 +2077,21 @@ export function DesignNodeInspector({
         padding: { top: num, right: num, bottom: num, left: num },
         tokenBindings: nextBindings,
       };
+    }
+
+    if (editingState) {
+      const { finalPatch, changed } = translatePatchForNodeState(primaryNode, bindPatch, editingState);
+      if (!changed) return;
+      history.flush();
+      dispatch({
+        type: "PUSH_HISTORY",
+        description: `Bound ${key} token (${INTERACTION_STATE_LABELS[editingState]})`,
+      });
+      if (!canvasState.variables) {
+        dispatch({ type: "SET_VARIABLE_STORE", store: variableStore });
+      }
+      writeStyle(finalPatch);
+      return;
     }
 
     const allowed = allowedPatch(bindPatch);
@@ -1905,20 +2322,30 @@ export function DesignNodeInspector({
     updateStyle({ transform: Object.keys(merged).length > 0 ? merged : undefined });
   };
 
-  /** The transform override at this breakpoint (or on this instance child), if any. */
+  /** The transform override at this breakpoint (or on this instance child, or active state), if any. */
   const transformOverride: TransformValue | undefined = isMultiSelect
     ? undefined
-    : isInstanceChild
-      ? (instanceContext?.overrides?.style as Partial<DesignNodeStyle> | undefined)?.transform
-      : isNonDesktop
-        ? overrides?.transform
-        : undefined;
+    : editingState
+      ? storedStateOverrideOf(primaryNode, editingState)?.transform
+      : isInstanceChild
+        ? (instanceContext?.overrides?.style as Partial<DesignNodeStyle> | undefined)?.transform
+        : isNonDesktop
+          ? overrides?.transform
+          : undefined;
   /**
-   * The transform an override sits on: the desktop style, or the master node for an instance
-   * child. Overrides merge shallowly, so an override's `transform` replaces this one whole.
+   * The transform an override sits on: the inherited state / breakpoint base (for interaction states),
+   * the desktop style, or the master node for an instance child.
    */
   const baseTransform: TransformValue | undefined = React.useMemo(() => {
     if (isMultiSelect) return undefined;
+    if (editingState) {
+      const inheritedStateTransform = isInstanceChild
+        ? instanceMasterStyle?.states?.[editingState]?.transform
+        : isNonDesktop
+          ? primaryNode.style.states?.[editingState]?.transform
+          : undefined;
+      return inheritedStateTransform ?? baseEffectiveStyle.transform;
+    }
     if (isInstanceChild) {
       const master = instanceContext?.master;
       if (!master) return undefined;
@@ -1926,7 +2353,17 @@ export function DesignNodeInspector({
       return findDesignNodeById(baseTree, instanceContext.masterNodeId)?.style.transform;
     }
     return primaryNode.style.transform;
-  }, [isMultiSelect, isInstanceChild, instanceContext, primaryNode.style.transform]);
+  }, [
+    isMultiSelect,
+    editingState,
+    isInstanceChild,
+    isNonDesktop,
+    instanceMasterStyle,
+    baseEffectiveStyle.transform,
+    instanceContext,
+    primaryNode.style.states,
+    primaryNode.style.transform,
+  ]);
   const baseRotate = baseTransform?.rotate ?? 0;
   /** Rotation is overridden when the override's effective rotate differs from the base's. */
   const hasRotateOverride =
@@ -1956,8 +2393,9 @@ export function DesignNodeInspector({
   };
 
   const hasTransform = Boolean(
-    (effectiveStyle.transform?.scale &&
-      (effectiveStyle.transform.scale.x !== 1 || effectiveStyle.transform.scale.y !== 1)) ||
+    (isEditingState && effectiveStyle.transform?.rotate && effectiveStyle.transform.rotate !== 0) ||
+      (effectiveStyle.transform?.scale &&
+        (effectiveStyle.transform.scale.x !== 1 || effectiveStyle.transform.scale.y !== 1)) ||
       (effectiveStyle.transformOrigin &&
         (effectiveStyle.transformOrigin.x !== 50 || effectiveStyle.transformOrigin.y !== 50))
   );
@@ -1972,7 +2410,11 @@ export function DesignNodeInspector({
 
   function resetTransformSection() {
     const patch: Partial<DesignNodeStyle> = {};
-    if (
+    if (isEditingState) {
+      if (effectiveStyle.transform && (effectiveStyle.transform.rotate || effectiveStyle.transform.scale)) {
+        patch.transform = undefined;
+      }
+    } else if (
       effectiveStyle.transform?.scale &&
       (effectiveStyle.transform.scale.x !== 1 || effectiveStyle.transform.scale.y !== 1)
     ) {
@@ -2172,7 +2614,7 @@ export function DesignNodeInspector({
       >
         <div className={SECTION_BODY}>
           <InspectorLayerRow
-            key={selectionKey}
+            key={paintRowKey}
             label="Text fill"
             color={textPaint.value}
             mixed={textPaint.mixed}
@@ -2352,6 +2794,7 @@ export function DesignNodeInspector({
                         ))}
                       </div>
                       <InspectorLayerRow
+                        key={paintRowKey}
                         label={name}
                         color={effect.color}
                         documentColors={documentColors}
@@ -2533,7 +2976,115 @@ export function DesignNodeInspector({
     );
   }
 
+  const weightControl = (() => {
+    const weightMixed = isMultiSelect && comparisons?.fontWeight?.status === "mixed";
+    const explicitWeight = isMultiSelect
+      ? (comparisons?.fontWeight?.sharedValue as number | undefined)
+      : effectiveStyle.fontWeight;
+    const inheritedWeight = isMultiSelect ? undefined : resolved?.fontWeight;
+    const options = explicitWeight != null && !FONT_WEIGHTS.some((w) => w.value === explicitWeight)
+      ? [...FONT_WEIGHTS, { value: explicitWeight, label: String(explicitWeight) }].sort((a, b) => a.value - b.value)
+      : FONT_WEIGHTS;
+    const weightInheritsByReset = isInstanceChild || isNonDesktop || isEditingState;
+    const inheritedLabel = inheritedWeight != null
+      ? FONT_WEIGHTS.find((w) => w.value === inheritedWeight)?.label ?? String(inheritedWeight)
+      : null;
+    const emptyWeightLabel = weightMixed || explicitWeight != null
+      ? "Inherit"
+      : inheritedLabel ?? "Regular";
+    return (
+      <InspectorGlyphSelect
+        leading="Wt"
+        label="Font weight"
+        hasOverride={hasOverride("fontWeight")}
+        onResetOverride={() => resetOverride("fontWeight")}
+        value={weightMixed ? WEIGHT_MIXED : explicitWeight != null ? String(explicitWeight) : ""}
+        selectClassName={cn(!weightMixed && explicitWeight == null && "text-[var(--text-muted)]")}
+        onChange={(e) => {
+          const raw = e.target.value;
+          if (raw === WEIGHT_MIXED) return;
+          if (raw === "") {
+            // On a breakpoint, instance child, or interaction state, "inherit" drops the override.
+            if (weightInheritsByReset) {
+              if (hasOverride("fontWeight")) resetOverride("fontWeight");
+              return;
+            }
+            applyImmediate({ fontWeight: undefined }, "Inherit font weight");
+            return;
+          }
+          const next = Number(raw);
+          if (next) applyImmediate({ fontWeight: next }, "Changed font weight");
+        }}
+      >
+        {weightMixed && (
+          <option value={WEIGHT_MIXED} disabled>
+            Mixed
+          </option>
+        )}
+        <option value="" disabled={weightInheritsByReset && !hasOverride("fontWeight")}>
+          {emptyWeightLabel}
+        </option>
+        {options.map((w) => (
+          <option key={w.value} value={String(w.value)}>
+            {w.label}
+          </option>
+        ))}
+      </InspectorGlyphSelect>
+    );
+  })();
+
+  const letterSpacingControl = (
+    <InspectorGlyphNumberField
+      leading={<IconLetterSpacing />}
+      label="Letter spacing"
+      unit="px"
+      value={isMultiSelect
+        ? (comparisons?.letterSpacing?.sharedValue as number | "") ?? ""
+        : effectiveStyle.letterSpacing ?? ""
+      }
+      mixed={isMultiSelect && comparisons?.letterSpacing?.status === "mixed"}
+      placeholder="0"
+      step={0.1}
+      hasOverride={hasOverride("letterSpacing")}
+      onResetOverride={() => resetOverride("letterSpacing")}
+      onChange={(e) => updateStyle({ letterSpacing: Number(e.target.value) || undefined })}
+      onBlur={() => history.flush()}
+    />
+  );
+
+  const textDecorationControl = (
+    <InspectorIconSegmented
+      ariaLabel="Text decoration"
+      value={
+        isMultiSelect && comparisons?.textDecoration?.status === "mixed"
+          ? undefined
+          : effectiveStyle.textDecoration || "none"
+      }
+      hasOverride={hasOverride("textDecoration")}
+      onResetOverride={() => resetOverride("textDecoration")}
+      options={[
+        { value: "none", icon: <span className="text-[11px]">None</span>, label: "No decoration" },
+        { value: "underline", icon: <span className="text-[11px] underline">Under</span>, label: "Underline" },
+        { value: "line-through", icon: <span className="text-[11px] line-through">Strike</span>, label: "Strikethrough" },
+      ]}
+      onChange={(v) => applyImmediate({ textDecoration: v }, "Changed decoration")}
+    />
+  );
+
   const typographySection = sections.showTypography ? (
+    isEditingState ? (
+      <InspectorSectionCluster ariaLabel="Typography">
+        <InspectorDrawerSection title="Typography">
+          <div className={SECTION_BODY}>
+            <div className="grid grid-cols-2 gap-1.5">
+              {weightControl}
+              {letterSpacingControl}
+            </div>
+            {textDecorationControl}
+          </div>
+        </InspectorDrawerSection>
+      </InspectorSectionCluster>
+    ) : (
     <InspectorSectionCluster isFirst={textFirst} ariaLabel="Typography">
     <InspectorDrawerSection title="Typography">
       <div className={SECTION_BODY}>
@@ -2574,63 +3125,7 @@ export function DesignNodeInspector({
             taste.typeScale ? "grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)]" : "grid-cols-2"
           )}
         >
-          {(() => {
-            const weightMixed = isMultiSelect && comparisons?.fontWeight?.status === "mixed";
-            const explicitWeight = isMultiSelect
-              ? (comparisons?.fontWeight?.sharedValue as number | undefined)
-              : effectiveStyle.fontWeight;
-            const inheritedWeight = isMultiSelect ? undefined : resolved?.fontWeight;
-            const options = explicitWeight != null && !FONT_WEIGHTS.some((w) => w.value === explicitWeight)
-              ? [...FONT_WEIGHTS, { value: explicitWeight, label: String(explicitWeight) }].sort((a, b) => a.value - b.value)
-              : FONT_WEIGHTS;
-            const weightInheritsByReset = isInstanceChild || isNonDesktop;
-            const inheritedLabel = inheritedWeight != null
-              ? FONT_WEIGHTS.find((w) => w.value === inheritedWeight)?.label ?? String(inheritedWeight)
-              : null;
-            const emptyWeightLabel = weightMixed || explicitWeight != null
-              ? "Inherit"
-              : inheritedLabel ?? "Regular";
-            return (
-              <InspectorGlyphSelect
-                leading="Wt"
-                label="Font weight"
-                hasOverride={hasOverride("fontWeight")}
-                onResetOverride={() => resetOverride("fontWeight")}
-                value={weightMixed ? WEIGHT_MIXED : explicitWeight != null ? String(explicitWeight) : ""}
-                selectClassName={cn(!weightMixed && explicitWeight == null && "text-[var(--text-muted)]")}
-                onChange={(e) => {
-                  const raw = e.target.value;
-                  if (raw === WEIGHT_MIXED) return;
-                  if (raw === "") {
-                    // On a breakpoint or an instance child, "inherit" means dropping the
-                    // override; writing undefined there would store a hidden override.
-                    if (weightInheritsByReset) {
-                      if (hasOverride("fontWeight")) resetOverride("fontWeight");
-                      return;
-                    }
-                    applyImmediate({ fontWeight: undefined }, "Inherit font weight");
-                    return;
-                  }
-                  const next = Number(raw);
-                  if (next) applyImmediate({ fontWeight: next }, "Changed font weight");
-                }}
-              >
-                {weightMixed && (
-                  <option value={WEIGHT_MIXED} disabled>
-                    Mixed
-                  </option>
-                )}
-                <option value="" disabled={weightInheritsByReset && !hasOverride("fontWeight")}>
-                  {emptyWeightLabel}
-                </option>
-                {options.map((w) => (
-                  <option key={w.value} value={String(w.value)}>
-                    {w.label}
-                  </option>
-                ))}
-              </InspectorGlyphSelect>
-            );
-          })()}
+          {weightControl}
           <InspectorGlyphNumberField
             leading="Aa"
             label="Font size"
@@ -2668,22 +3163,7 @@ export function DesignNodeInspector({
             onChange={(e) => updateStyle({ lineHeight: Number(e.target.value) || undefined })}
             onBlur={() => history.flush()}
           />
-          <InspectorGlyphNumberField
-            leading={<IconLetterSpacing />}
-            label="Letter spacing"
-            unit="px"
-            value={isMultiSelect
-              ? (comparisons?.letterSpacing?.sharedValue as number | "") ?? ""
-              : effectiveStyle.letterSpacing ?? ""
-            }
-            mixed={isMultiSelect && comparisons?.letterSpacing?.status === "mixed"}
-            placeholder="0"
-            step={0.1}
-            hasOverride={hasOverride("letterSpacing")}
-            onResetOverride={() => resetOverride("letterSpacing")}
-            onChange={(e) => updateStyle({ letterSpacing: Number(e.target.value) || undefined })}
-            onBlur={() => history.flush()}
-          />
+          {letterSpacingControl}
         </div>
 
         <InspectorIconSegmented
@@ -2716,22 +3196,7 @@ export function DesignNodeInspector({
             ]}
             onChange={(v) => applyImmediate({ fontStyle: v }, "Changed font style")}
           />
-          <InspectorIconSegmented
-            ariaLabel="Text decoration"
-            value={
-              isMultiSelect && comparisons?.textDecoration?.status === "mixed"
-                ? undefined
-                : effectiveStyle.textDecoration || "none"
-            }
-            hasOverride={hasOverride("textDecoration")}
-            onResetOverride={() => resetOverride("textDecoration")}
-            options={[
-              { value: "none", icon: <span className="text-[11px]">None</span>, label: "No decoration" },
-              { value: "underline", icon: <span className="text-[11px] underline">Under</span>, label: "Underline" },
-              { value: "line-through", icon: <span className="text-[11px] line-through">Strike</span>, label: "Strikethrough" },
-            ]}
-            onChange={(v) => applyImmediate({ textDecoration: v }, "Changed decoration")}
-          />
+          {textDecorationControl}
         </div>
 
         <div className="grid grid-cols-[1.45fr_1fr] gap-1.5">
@@ -2771,6 +3236,7 @@ export function DesignNodeInspector({
       </div>
     </InspectorDrawerSection>
     </InspectorSectionCluster>
+    )
   ) : null;
 
   const parentCanvasItem =
@@ -3172,6 +3638,222 @@ export function DesignNodeInspector({
         })()
       : null;
 
+  const appearanceSection = sections.showAppearance ? (
+    <InspectorSectionCluster ariaLabel="Appearance">
+      <InspectorDrawerSection
+        title="Appearance"
+        actions={
+          <InspectorIconButton
+            label={
+              appearanceExtrasSet
+                ? "Blend mode, overflow and clip mask stay open while set"
+                : showAppearanceExtras
+                  ? "Hide more appearance options"
+                  : "More appearance options"
+            }
+            expanded={showAppearanceExtras}
+            controls={appearanceExtrasId}
+            disabled={appearanceExtrasSet}
+            disabledReason="Blend mode, overflow and clip mask stay open while any of them is set"
+            onClick={() =>
+              setAppearanceExtras({ key: selectionKey, open: !showAppearanceExtras })
+            }
+          >
+            <IconPlus />
+          </InspectorIconButton>
+        }
+      >
+        <div className={SECTION_BODY}>
+          <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-center gap-1.5">
+            <InspectorGlyphNumberField
+              leading={<IconOpacity />}
+              label="Opacity"
+              unit="%"
+              value={isMultiSelect
+                ? comparisons?.opacity?.sharedValue != null
+                  ? Math.round((comparisons.opacity.sharedValue as number) * 100)
+                  : 100
+                : effectiveStyle.opacity != null ? Math.round((effectiveStyle.opacity ?? 1) * 100) : 100
+              }
+              mixed={isMultiSelect && comparisons?.opacity?.status === "mixed"}
+              placeholder="100"
+              min={0}
+              max={100}
+              hasOverride={hasOverride("opacity")}
+              onResetOverride={() => resetOverride("opacity")}
+              onChange={(e) => {
+                const val = e.target.value;
+                if (val === "") {
+                  updateStyle({ opacity: undefined });
+                } else {
+                  const pct = Math.min(100, Math.max(0, Number(val)));
+                  updateStyle({ opacity: pct >= 100 ? undefined : pct / 100 });
+                }
+              }}
+              onBlur={() => history.flush()}
+            />
+            {primaryNode.type !== "divider" && (
+              <>
+                <InspectorGlyphNumberField
+                  leading={radiusIndividualMode ? <IconRadiusCorners /> : <IconRadius />}
+                  label="Corner radius"
+                  value={
+                    radiusIndividualMode
+                      ? ""
+                      : isMultiSelect
+                        ? (comparisons?.borderRadius?.sharedValue as number | "") ?? ""
+                        : boundRadiusToken !== null
+                          ? boundRadiusToken.resolvedValue
+                          : radiusCorners.isFour
+                            ? radiusCorners.values[0] || ""
+                            : effectiveStyle.borderRadius ?? ""
+                  }
+                  mixed={isMultiSelect && comparisons?.borderRadius?.status === "mixed"}
+                  placeholder={radiusIndividualMode ? "Mixed" : "0"}
+                  min={0}
+                  max={999}
+                  disabled={radiusIndividualMode}
+                  disabledReason="Edit each corner below"
+                  hasOverride={hasOverride("borderRadius")}
+                  onResetOverride={() => resetOverride("borderRadius")}
+                  taste={radiusIndividualMode ? undefined : tasteOf("borderRadius")}
+                  onChange={(e) => updateStyle({ borderRadius: Number(e.target.value) || undefined })}
+                  onBlur={() => history.flush()}
+                />
+                <div className="flex items-center gap-[2px]">
+                  {!isMultiSelect && radiusTokens.length > 0 && (
+                    <TokenBindPopover
+                      label="Radius"
+                      tokens={radiusTokens}
+                      boundTokenId={boundRadiusTokenId}
+                      disabled={isForbiddenField("borderRadius")}
+                      onBind={(id) => bindStyleToken("borderRadius", id)}
+                    />
+                  )}
+                  <InspectorIconButton
+                    label={radiusIndividualMode ? "Same radius on all corners" : "Radius per corner"}
+                    pressed={radiusIndividualMode}
+                    onClick={() => handleRadiusModeChange(radiusIndividualMode ? "uniform" : "individual")}
+                  >
+                    <IconRadiusCorners />
+                  </InspectorIconButton>
+                </div>
+              </>
+            )}
+          </div>
+          {tasteHint("borderRadius")}
+
+          {primaryNode.type !== "divider" && radiusIndividualMode && (
+            <div className="grid grid-cols-4 gap-1.5" role="group" aria-label="Per-corner radius">
+              {RADIUS_CORNERS.map(({ key, label }, i) => (
+                <InspectorGlyphNumberField
+                  key={key}
+                  leading={key}
+                  label={label}
+                  value={radiusCorners.values[i]}
+                  placeholder="0"
+                  min={0}
+                  max={999}
+                  hasOverride={hasOverride("borderRadius")}
+                  onResetOverride={() => resetOverride("borderRadius")}
+                  onChange={(e) => handleCornerChange(i, e.target.value)}
+                  onBlur={() => history.flush()}
+                />
+              ))}
+            </div>
+          )}
+
+          {/* Object fit (multi-select image nodes; single-select renders inside top Image section) */}
+          {!isEditingState && isMultiSelect && nodes.every((n) => n.type === "image") && imageFitControl}
+
+          <div
+            id={appearanceExtrasId}
+            data-appearance-extras
+            hidden={!showAppearanceExtras}
+            className={cn("flex flex-col gap-2", !showAppearanceExtras && "hidden")}
+          >
+            <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_24px] items-center gap-1.5">
+              <InspectorGlyphSelect
+                leading={<IconBlend />}
+                label="Blend mode"
+                value={effectiveStyle.blendMode ?? "normal"}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  updateStyle({ blendMode: val === "normal" ? undefined : (val as DesignNodeStyle["blendMode"]) });
+                  history.flush();
+                }}
+              >
+                <optgroup label="Common">
+                  <option value="normal">Normal</option>
+                  <option value="multiply">Multiply</option>
+                  <option value="screen">Screen</option>
+                  <option value="overlay">Overlay</option>
+                  <option value="darken">Darken</option>
+                  <option value="lighten">Lighten</option>
+                  <option value="soft-light">Soft Light</option>
+                </optgroup>
+                <optgroup label="More">
+                  <option value="color-dodge">Color Dodge</option>
+                  <option value="color-burn">Color Burn</option>
+                  <option value="hard-light">Hard Light</option>
+                  <option value="difference">Difference</option>
+                  <option value="exclusion">Exclusion</option>
+                  <option value="hue">Hue</option>
+                  <option value="saturation">Saturation</option>
+                  <option value="color">Color</option>
+                  <option value="luminosity">Luminosity</option>
+                </optgroup>
+              </InspectorGlyphSelect>
+              {!isEditingState && (
+                <InspectorGlyphSelect
+                  leading={<IconClip />}
+                  label="Overflow"
+                  value={effectiveStyle.overflow ?? "visible"}
+                  hasOverride={hasOverride("overflow")}
+                  onResetOverride={() => resetOverride("overflow")}
+                  disabled={isForbiddenField("overflow")}
+                  onChange={(e) => {
+                    const v = e.target.value as "visible" | "hidden";
+                    applyImmediate({ overflow: v }, v === "hidden" ? "Clip content" : "Overflow visible");
+                  }}
+                >
+                  <option value="visible">Visible</option>
+                  <option value="hidden">Clip</option>
+                </InspectorGlyphSelect>
+              )}
+            </div>
+
+            {/* Clip mask: a shape the layer is cut to */}
+            <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_24px] items-center gap-1.5">
+              <InspectorGlyphSelect
+                leading={<IconClip />}
+                label="Clip mask"
+                value={clip?.type ?? "none"}
+                hasOverride={hasOverride("clipPath")}
+                onResetOverride={() => resetOverride("clipPath")}
+                disabled={clipForbidden}
+                onChange={(e) => setClipType(e.target.value)}
+                className="col-span-2"
+                title={clipNoneBlocked}
+              >
+                <option value="none" disabled={Boolean(clipNoneBlocked)}>
+                  {clipNoneBlocked
+                    ? `No clip mask (set ${isEditingState ? "in Default state" : isInstanceChild ? "by the master" : "on desktop"})`
+                    : "No clip mask"}
+                </option>
+                <option value="circle">Circle</option>
+                <option value="ellipse">Ellipse</option>
+                <option value="inset">Inset</option>
+                <option value="polygon">Polygon</option>
+              </InspectorGlyphSelect>
+            </div>
+            {renderClipControls()}
+          </div>
+        </div>
+      </InspectorDrawerSection>
+    </InspectorSectionCluster>
+  ) : null;
+
   return (
     <div data-inspector-first-section className="space-y-0 py-0">
       {/* ── Instance banners ──────────────────────────────────────────── */}
@@ -3245,10 +3927,32 @@ export function DesignNodeInspector({
         </div>
       )}
 
+      {/* ── Interaction state switcher (Default | Hover | Pressed | Focus) ── */}
+      <StateSwitcherBar
+        activeState={activeInteractionState}
+        definedStates={definedStates}
+        onChangeState={(nextState) => dispatch({ type: "SET_INTERACTION_STATE", state: nextState })}
+        onResetState={handleResetState}
+        hasOverrideForActiveState={hasOverrideForActiveState}
+        outlineColor={effectiveStyle.outlineColor}
+        outlineWidth={effectiveStyle.outlineWidth}
+        outlineOffset={effectiveStyle.outlineOffset}
+        onChangeOutline={handleChangeFocusOutline}
+        onFlushOutlineHistory={() => history.flush()}
+        onResetOutline={() =>
+          resetSlot(["outlineColor", "outlineWidth", "outlineOffset"], "Focus ring")
+        }
+        onClearOutline={handleClearFocusOutline}
+        hasOutlineOverride={
+          hasOverride("outlineColor") || hasOverride("outlineWidth") || hasOverride("outlineOffset")
+        }
+      />
+
       <div className="space-y-0">
-        {leadingContentSection}
-        {textFirst && typographySection}
-        {textContentSection}
+        {!isEditingState && leadingContentSection}
+        {!isEditingState && textFirst && typographySection}
+        {!isEditingState && textContentSection}
+        {!isEditingState && (
         <InspectorSectionCluster isFirst={!textFirst && !hasLeadingContentSection} ariaLabel="Frame">
       {/* ── POSITION ─────────────────────────────────────────────────── */}
       {(showPositionXY || sections.showSize || !isCanvasRoot) && (
@@ -3513,9 +4217,10 @@ export function DesignNodeInspector({
         </InspectorDrawerSection>
       )}
         </InspectorSectionCluster>
+        )}
 
       {/* ── LAYOUT (mode, alignment, gap, grid, padding) ──────────────── */}
-      {(sections.showSpacing || sections.showLayout) && (
+      {!isEditingState && (sections.showSpacing || sections.showLayout) && (
         <InspectorSectionCluster ariaLabel="Layout">
           <LayoutSection
             style={layoutStyle}
@@ -3552,228 +4257,18 @@ export function DesignNodeInspector({
       )}
 
       {/* ── TYPOGRAPHY (text + button): first for text, after Layout otherwise ── */}
-      {!textFirst && typographySection}
+      {!isEditingState && !textFirst && typographySection}
 
       {/* ── APPEARANCE (opacity, radius, blend, overflow, clip mask) ──────────────────────── */}
-      {sections.showAppearance && (
-        <InspectorSectionCluster ariaLabel="Appearance">
-        <InspectorDrawerSection
-          title="Appearance"
-          actions={
-            <InspectorIconButton
-              label={
-                appearanceExtrasSet
-                  ? "Blend mode, overflow and clip mask stay open while set"
-                  : showAppearanceExtras
-                    ? "Hide more appearance options"
-                    : "More appearance options"
-              }
-              expanded={showAppearanceExtras}
-              controls={appearanceExtrasId}
-              disabled={appearanceExtrasSet}
-              disabledReason="Blend mode, overflow and clip mask stay open while any of them is set"
-              onClick={() =>
-                setAppearanceExtras({ key: selectionKey, open: !showAppearanceExtras })
-              }
-            >
-              <IconPlus />
-            </InspectorIconButton>
-          }
-        >
-          <div className={SECTION_BODY}>
-            <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-center gap-1.5">
-              <InspectorGlyphNumberField
-                leading={<IconOpacity />}
-                label="Opacity"
-                unit="%"
-                value={isMultiSelect
-                  ? comparisons?.opacity?.sharedValue != null
-                    ? Math.round((comparisons.opacity.sharedValue as number) * 100)
-                    : 100
-                  : effectiveStyle.opacity != null ? Math.round((effectiveStyle.opacity ?? 1) * 100) : 100
-                }
-                mixed={isMultiSelect && comparisons?.opacity?.status === "mixed"}
-                placeholder="100"
-                min={0}
-                max={100}
-                hasOverride={hasOverride("opacity")}
-                onResetOverride={() => resetOverride("opacity")}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  if (val === "") {
-                    updateStyle({ opacity: undefined });
-                  } else {
-                    const pct = Math.min(100, Math.max(0, Number(val)));
-                    updateStyle({ opacity: pct >= 100 ? undefined : pct / 100 });
-                  }
-                }}
-                onBlur={() => history.flush()}
-              />
-              {primaryNode.type !== "divider" && (
-                <>
-                  <InspectorGlyphNumberField
-                    leading={radiusIndividualMode ? <IconRadiusCorners /> : <IconRadius />}
-                    label="Corner radius"
-                    value={
-                      radiusIndividualMode
-                        ? ""
-                        : isMultiSelect
-                          ? (comparisons?.borderRadius?.sharedValue as number | "") ?? ""
-                          : boundRadiusToken !== null
-                            ? boundRadiusToken.resolvedValue
-                            : radiusCorners.isFour
-                              ? radiusCorners.values[0] || ""
-                              : effectiveStyle.borderRadius ?? ""
-                    }
-                    mixed={isMultiSelect && comparisons?.borderRadius?.status === "mixed"}
-                    placeholder={radiusIndividualMode ? "Mixed" : "0"}
-                    min={0}
-                    max={999}
-                    disabled={radiusIndividualMode}
-                    disabledReason="Edit each corner below"
-                    hasOverride={hasOverride("borderRadius")}
-                    onResetOverride={() => resetOverride("borderRadius")}
-                    taste={radiusIndividualMode ? undefined : tasteOf("borderRadius")}
-                    onChange={(e) => updateStyle({ borderRadius: Number(e.target.value) || undefined })}
-                    onBlur={() => history.flush()}
-                  />
-                  <div className="flex items-center gap-[2px]">
-                    {!isMultiSelect && radiusTokens.length > 0 && (
-                      <TokenBindPopover
-                        label="Radius"
-                        tokens={radiusTokens}
-                        boundTokenId={boundRadiusTokenId}
-                        disabled={isForbiddenField("borderRadius")}
-                        onBind={(id) => bindStyleToken("borderRadius", id)}
-                      />
-                    )}
-                    <InspectorIconButton
-                      label={radiusIndividualMode ? "Same radius on all corners" : "Radius per corner"}
-                      pressed={radiusIndividualMode}
-                      onClick={() => handleRadiusModeChange(radiusIndividualMode ? "uniform" : "individual")}
-                    >
-                      <IconRadiusCorners />
-                    </InspectorIconButton>
-                  </div>
-                </>
-              )}
-            </div>
-            {tasteHint("borderRadius")}
-
-            {primaryNode.type !== "divider" && radiusIndividualMode && (
-              <div className="grid grid-cols-4 gap-1.5" role="group" aria-label="Per-corner radius">
-                {RADIUS_CORNERS.map(({ key, label }, i) => (
-                  <InspectorGlyphNumberField
-                    key={key}
-                    leading={key}
-                    label={label}
-                    value={radiusCorners.values[i]}
-                    placeholder="0"
-                    min={0}
-                    max={999}
-                    hasOverride={hasOverride("borderRadius")}
-                    onResetOverride={() => resetOverride("borderRadius")}
-                    onChange={(e) => handleCornerChange(i, e.target.value)}
-                    onBlur={() => history.flush()}
-                  />
-                ))}
-              </div>
-            )}
-
-            {/* Object fit (multi-select image nodes; single-select renders inside top Image section) */}
-            {isMultiSelect && nodes.every((n) => n.type === "image") && imageFitControl}
-
-            <div
-              id={appearanceExtrasId}
-              data-appearance-extras
-              hidden={!showAppearanceExtras}
-              className={cn("flex flex-col gap-2", !showAppearanceExtras && "hidden")}
-            >
-              <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_24px] items-center gap-1.5">
-                <InspectorGlyphSelect
-                  leading={<IconBlend />}
-                  label="Blend mode"
-                  value={effectiveStyle.blendMode ?? "normal"}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    updateStyle({ blendMode: val === "normal" ? undefined : (val as DesignNodeStyle["blendMode"]) });
-                    history.flush();
-                  }}
-                >
-                  <optgroup label="Common">
-                    <option value="normal">Normal</option>
-                    <option value="multiply">Multiply</option>
-                    <option value="screen">Screen</option>
-                    <option value="overlay">Overlay</option>
-                    <option value="darken">Darken</option>
-                    <option value="lighten">Lighten</option>
-                    <option value="soft-light">Soft Light</option>
-                  </optgroup>
-                  <optgroup label="More">
-                    <option value="color-dodge">Color Dodge</option>
-                    <option value="color-burn">Color Burn</option>
-                    <option value="hard-light">Hard Light</option>
-                    <option value="difference">Difference</option>
-                    <option value="exclusion">Exclusion</option>
-                    <option value="hue">Hue</option>
-                    <option value="saturation">Saturation</option>
-                    <option value="color">Color</option>
-                    <option value="luminosity">Luminosity</option>
-                  </optgroup>
-                </InspectorGlyphSelect>
-                <InspectorGlyphSelect
-                  leading={<IconClip />}
-                  label="Overflow"
-                  value={effectiveStyle.overflow ?? "visible"}
-                  hasOverride={hasOverride("overflow")}
-                  onResetOverride={() => resetOverride("overflow")}
-                  disabled={isForbiddenField("overflow")}
-                  onChange={(e) => {
-                    const v = e.target.value as "visible" | "hidden";
-                    applyImmediate({ overflow: v }, v === "hidden" ? "Clip content" : "Overflow visible");
-                  }}
-                >
-                  <option value="visible">Visible</option>
-                  <option value="hidden">Clip</option>
-                </InspectorGlyphSelect>
-              </div>
-
-              {/* Clip mask: a shape the layer is cut to */}
-              <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_24px] items-center gap-1.5">
-                <InspectorGlyphSelect
-                  leading={<IconClip />}
-                  label="Clip mask"
-                  value={clip?.type ?? "none"}
-                  hasOverride={hasOverride("clipPath")}
-                  onResetOverride={() => resetOverride("clipPath")}
-                  disabled={clipForbidden}
-                  onChange={(e) => setClipType(e.target.value)}
-                  className="col-span-2"
-                  title={clipNoneBlocked}
-                >
-                  <option value="none" disabled={Boolean(clipNoneBlocked)}>
-                    {clipNoneBlocked ? `No clip mask (set ${isInstanceChild ? "by the master" : "on desktop"})` : "No clip mask"}
-                  </option>
-                  <option value="circle">Circle</option>
-                  <option value="ellipse">Ellipse</option>
-                  <option value="inset">Inset</option>
-                  <option value="polygon">Polygon</option>
-                </InspectorGlyphSelect>
-              </div>
-              {renderClipControls()}
-            </div>
-          </div>
-        </InspectorDrawerSection>
-        </InspectorSectionCluster>
-      )}
+      {!isEditingState && appearanceSection}
 
       {/* ── FILL ROWS (fill, text fill, border) — one colour slot each ──── */}
-      {textFirst && textFillSection}
+      {!isEditingState && textFirst && textFillSection}
       {sections.showFill && (
-        <InspectorSectionCluster ariaLabel="Fill">
+        <InspectorSectionCluster isFirst={isEditingState} ariaLabel="Fill">
           <InspectorDrawerSection
             title="Fill"
-            empty={!hasFill && primaryNode.type !== "frame"}
+            empty={!hasFill && (isEditingState || primaryNode.type !== "frame")}
             onEmptyClick={() => applyImmediate({ background: DEFAULT_FILL }, "Added fill")}
             emptyDisabled={isForbiddenField("background")}
             actions={
@@ -3794,7 +4289,7 @@ export function DesignNodeInspector({
             <div className={SECTION_BODY}>
               {hasFill && (
                 <InspectorLayerRow
-                  key={selectionKey}
+                  key={paintRowKey}
                   label="Fill"
                   color={fillPaint.value}
                   mixed={fillPaint.mixed}
@@ -3808,6 +4303,13 @@ export function DesignNodeInspector({
                   }
                   hasOverride={hasOverride("background") || hasOverride("gradient")}
                   onResetOverride={() => {
+                    if (editingState) {
+                      const keys = (["background", "gradient"] as Array<keyof DesignNodeStyle>).filter((k) =>
+                        hasOverride(k)
+                      );
+                      if (keys.length > 0) resetSlot(keys, "Fill");
+                      return;
+                    }
                     if (hasOverride("background")) resetOverride("background");
                     if (hasOverride("gradient")) resetOverride("gradient");
                   }}
@@ -3863,7 +4365,7 @@ export function DesignNodeInspector({
               )}
 
               {/* Image fill (frame only): coverImage keeps its editor, reached from the Fill section */}
-              {primaryNode.type === "frame" && (
+              {!isEditingState && primaryNode.type === "frame" && (
                 !effectiveStyle.coverImage ? (
                   <div className="flex h-7 items-center justify-between rounded-[6px] px-1.5 -mx-1.5 transition-colors hover:bg-[var(--inspector-surface)]">
                     <button
@@ -4039,11 +4541,14 @@ export function DesignNodeInspector({
         </InspectorSectionCluster>
       )}
 
+      {isEditingState && textFillSection}
+
       {primaryNode.type === "divider" && !isMultiSelect ? (
-        <InspectorSectionCluster ariaLabel="Line">
+        <InspectorSectionCluster isFirst={isEditingState && !sections.showFill && !textFillSection} ariaLabel="Line">
           <InspectorDrawerSection title="Line">
             <div className={SECTION_BODY}>
               <InspectorLayerRow
+                key={paintRowKey}
                 label="Line"
                 color={borderPaint.value || DEFAULT_DIVIDER_LINE}
                 documentColors={documentColors}
@@ -4065,7 +4570,7 @@ export function DesignNodeInspector({
           </InspectorDrawerSection>
         </InspectorSectionCluster>
       ) : (
-        <InspectorSectionCluster ariaLabel="Border">
+        <InspectorSectionCluster isFirst={isEditingState && !sections.showFill && !textFillSection} ariaLabel="Border">
           <InspectorDrawerSection
             title="Border"
             empty={!hasBorder}
@@ -4088,7 +4593,7 @@ export function DesignNodeInspector({
           >
             <div className={SECTION_BODY}>
               <InspectorLayerRow
-                key={selectionKey}
+                key={paintRowKey}
                 label="Border"
                 color={borderPaint.value}
                 mixed={borderPaint.mixed}
@@ -4160,7 +4665,8 @@ export function DesignNodeInspector({
           </InspectorDrawerSection>
         </InspectorSectionCluster>
       )}
-      {!textFirst && textFillSection}
+      {!isEditingState && !textFirst && textFillSection}
+      {isEditingState && appearanceSection}
 
       {/* ── SHADOW and EFFECTS: one row with a + until used ──────────────── */}
       {renderEffectsSection("Shadow")}
@@ -4196,6 +4702,22 @@ export function DesignNodeInspector({
             }
           >
             <div className="px-4 space-y-1.5 pb-3">
+              {isEditingState && (
+                <div className="grid grid-cols-2 gap-1.5">
+                  <InspectorGlyphNumberField
+                    leading={<IconRotation />}
+                    label="Rotation"
+                    unit="°"
+                    value={effectiveStyle.transform?.rotate ?? 0}
+                    placeholder="0"
+                    hasOverride={hasRotateOverride}
+                    onResetOverride={resetRotateOverride}
+                    disabled={isForbiddenField("transform")}
+                    onChange={(e) => updateTransform({ rotate: Number(e.target.value) || 0 })}
+                    onBlur={() => history.flush()}
+                  />
+                </div>
+              )}
               {/* Scale X / Y */}
               <InspectorFieldRow label="Scale">
                 <div className="flex items-center gap-1">
@@ -4284,6 +4806,8 @@ export function DesignNodeInspector({
         </InspectorSectionCluster>
       )}
 
+      {isEditingState && typographySection}
+
       {/* ── MOTION (native entrance / loop / hover transition) ────────── */}
       <MotionSection
         itemId={artboard.id}
@@ -4312,7 +4836,7 @@ export function DesignNodeInspector({
       />
 
       {/* ── SELECTION COLOURS (last) ─────────────────────────────────────── */}
-      {(selectionColorsList.length > 0 || !nodes.every((n) => n.type === "frame")) && (
+      {!isEditingState && (selectionColorsList.length > 0 || !nodes.every((n) => n.type === "frame")) && (
         <InspectorSectionCluster ariaLabel="Selection colours">
           <InspectorDrawerSection title="Selection colours">
             <div className="flex flex-col gap-1.5 px-4 pb-3">

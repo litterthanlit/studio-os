@@ -122,6 +122,9 @@ export const CanvasArtboard = React.memo(function CanvasArtboard({
   const selectedNodeIds = useCanvasSelector((s) =>
     editsNodes ? s.selection.selectedNodeIds : EMPTY_SELECTED_NODE_IDS
   );
+  const activeInteractionState = useCanvasSelector((s) =>
+    editsNodes ? (s.activeInteractionState ?? "default") : "default"
+  );
   // What the artboard shows at this breakpoint: mobile overrides applied, as in the export.
   const renderTree = React.useMemo(
     () => (isDesignNodeTree(displayTree) ? resolveBreakpointTree(displayTree as DesignNode, activeBreakpoint) : displayTree),
@@ -673,6 +676,7 @@ export const CanvasArtboard = React.memo(function CanvasArtboard({
                   onDrawComplete={variantPreview ? undefined : onDrawComplete}
                   isItemDragging={isDragging}
                   variableStore={variableStore}
+                  activeInteractionState={activeInteractionState}
                   interactive={!variantPreview}
                 />
               ) : tokens ? (

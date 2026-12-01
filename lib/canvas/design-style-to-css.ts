@@ -18,6 +18,7 @@ import {
   type BindableStyleKey,
   type DesignVariableStore,
 } from "./design-variables";
+import { isSafeOutlineColor } from "./interaction-states";
 
 export type DesignStyleToCSSOptions = {
   variableStore?: DesignVariableStore | null;
@@ -183,6 +184,24 @@ export function designStyleToCSS(
   if (style.borderWidth != null) {
     css.borderWidth = style.borderWidth;
     css.borderStyle = "solid";
+  }
+  const hasOutlineWidth =
+    typeof style.outlineWidth === "number" && Number.isFinite(style.outlineWidth);
+  const clampedOutlineWidth = hasOutlineWidth
+    ? Math.min(16, Math.max(0, style.outlineWidth!))
+    : undefined;
+  if (clampedOutlineWidth === 0) {
+    css.outline = "none";
+  } else if (style.outlineColor || (clampedOutlineWidth !== undefined && clampedOutlineWidth > 0)) {
+    const c = style.outlineColor ? style.outlineColor.trim() : "currentColor";
+    if (isSafeOutlineColor(c)) {
+      const w = clampedOutlineWidth ?? 2;
+      css.outline = `${w}px solid ${c}`;
+    }
+  }
+  if (typeof style.outlineOffset === "number" && Number.isFinite(style.outlineOffset)) {
+    const clampedOffset = Math.min(32, Math.max(-16, style.outlineOffset));
+    css.outlineOffset = `${clampedOffset}px`;
   }
   if (style.borderRadius != null) {
     if (typeof style.borderRadius === "string") {

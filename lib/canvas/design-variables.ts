@@ -715,17 +715,33 @@ function hasNonEmptyBindings(bindings: TokenBindings | undefined): boolean {
   return false;
 }
 
+function statesHaveNonEmptyBindings(
+  states: Record<string, { tokenBindings?: TokenBindings } | undefined> | undefined,
+): boolean {
+  if (!states) return false;
+  for (const stateOv of Object.values(states)) {
+    if (hasNonEmptyBindings(stateOv?.tokenBindings)) return true;
+  }
+  return false;
+}
+
 /**
- * Walks a DesignNode tree and returns true if any node (or its breakpoint overrides)
+ * Walks a DesignNode tree and returns true if any node (or its breakpoint / interaction state overrides)
  * carries at least one token binding.
  */
 export function treeUsesTokenBindings(node: DesignNode): boolean {
   if (hasNonEmptyBindings(node.style?.tokenBindings)) {
     return true;
   }
+  if (statesHaveNonEmptyBindings(node.style?.states)) {
+    return true;
+  }
   if (node.responsiveOverrides) {
     for (const override of Object.values(node.responsiveOverrides)) {
       if (hasNonEmptyBindings(override?.tokenBindings)) {
+        return true;
+      }
+      if (statesHaveNonEmptyBindings(override?.states)) {
         return true;
       }
     }

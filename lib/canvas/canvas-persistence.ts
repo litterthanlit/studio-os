@@ -73,7 +73,12 @@ export function stripCanvasForPersistence(state: UnifiedCanvasState): UnifiedCan
 
   const persistedDirections = sanitizeAgentDirections(state.agentDirections);
   const persistedVariables = sanitizeDesignVariableStore(state.variables);
-  const { agentDirections: _ignoredDirections, variables: _ignoredVariables, ...rest } = state;
+  const {
+    agentDirections: _ignoredDirections,
+    variables: _ignoredVariables,
+    activeInteractionState: _ignoredInteractionState,
+    ...rest
+  } = state;
 
   return {
     ...rest,

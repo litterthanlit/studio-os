@@ -1,5 +1,6 @@
 import type { Breakpoint, DesignNode, DesignNodeStyle } from "./design-node";
 import type { BindableStyleKey, TokenBindings } from "./design-variables";
+import { hasAnyInteractionStates, mergeInteractionStates } from "./interaction-states";
 
 /**
  * Merges breakpoint override `tokenBindings` per-key over desktop `tokenBindings`.
@@ -27,7 +28,7 @@ export function mergeTokenBindings(
 
 /**
  * Resolves a node's effective style at `breakpoint` by merging `responsiveOverrides[breakpoint]`
- * over desktop `node.style`, deep-merging `tokenBindings` per key.
+ * over desktop `node.style`, deep-merging `tokenBindings` per key and `states` per interaction state.
  * Shared by the inspector, selection summary, canvas tree resolution, and TSX/HTML exports.
  */
 export function resolveEffectiveStyle(
@@ -46,6 +47,14 @@ export function resolveEffectiveStyle(
         merged.tokenBindings = mergedBindings;
       } else {
         delete merged.tokenBindings;
+      }
+    }
+    if (node.style.states !== undefined || override.states !== undefined) {
+      const mergedStates = mergeInteractionStates(node.style.states, override.states);
+      if (mergedStates) {
+        merged.states = mergedStates;
+      } else {
+        delete merged.states;
       }
     }
     return merged;
@@ -88,6 +97,9 @@ export const OVERRIDE_CLEARED_VALUE: { [K in keyof DesignNodeStyle]?: DesignNode
   background: "",
   foreground: "",
   borderColor: "",
+  outlineColor: "",
+  outlineWidth: 0,
+  outlineOffset: 0,
   fontFamily: "",
   coverImage: "",
   coverPosition: "",
@@ -95,6 +107,7 @@ export const OVERRIDE_CLEARED_VALUE: { [K in keyof DesignNodeStyle]?: DesignNode
   gridTemplate: "",
   gridTemplateRows: "",
   tokenBindings: {},
+  states: {},
   textTransform: "none",
   fontVariantNumeric: "normal",
   textGradient: { type: "linear", stops: [] },
@@ -150,6 +163,24 @@ export function overridePatch(
           set.tokenBindings = {};
         } else {
           drop.push(key);
+        }
+      } else {
+        drop.push(key);
+      }
+      continue;
+    }
+    if (key === "states") {
+      const baseHasStates = hasAnyInteractionStates(base?.states);
+      if (value === undefined) {
+        if (baseHasStates) set.states = {};
+        else drop.push(key);
+      } else if (value && typeof value === "object" && !Array.isArray(value)) {
+        const entries = Object.entries(value as Record<string, unknown>);
+        if (entries.length === 0) {
+          if (baseHasStates) set.states = {};
+          else drop.push(key);
+        } else {
+          set.states = value;
         }
       } else {
         drop.push(key);

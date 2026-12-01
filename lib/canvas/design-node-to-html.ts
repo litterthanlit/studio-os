@@ -15,6 +15,13 @@ import {
   treeUsesTokenBindings,
   type DesignVariableStore,
 } from "./design-variables";
+import {
+  INTERACTION_STATES,
+  collectTreeStateCss,
+  nodeHasInteractionStates,
+  nodeNeedsInteractiveTabIndex,
+  treeHasInteractionStates,
+} from "./interaction-states";
 import { MOBILE_MEDIA_MAX_WIDTH } from "./compose";
 import { resolveBreakpointTree } from "./responsive-tree";
 import {
@@ -167,16 +174,25 @@ function createResponsiveRules(token: string): ResponsiveRules {
   return { attrs, rules };
 }
 
+const UNSAFE_RULE_DECL_RE =
+  /(?:[\r\n;{}<>\\]|\/\*|\*\/|url\s*\(|expression\s*\(|javascript:|data:|<\/style)/i;
+const QUOTE_ALLOWED_RULE_KEYS = new Set(["fontFamily"]);
+
 /**
  * One CSS declaration for a rule in the style block, or "" when the value cannot be written safely.
- * `<>{}` could close the rule or the block and are removed. A value with a comment opener, a
- * backslash, or an unbalanced quote or parenthesis would swallow the rules after it, so it is dropped.
+ * Rejects control/structural chars (`;`, `{`, `}`, `<`, `>`, `\`, newlines), comment markers,
+ * dangerous CSS functions (`url(`, `expression(`, `javascript:`, `data:`), quotes on non-fontFamily
+ * properties, and unbalanced quotes or parentheses so unsanitized trees cannot corrupt or inject
+ * declarations into `@media` blocks.
  */
 function ruleDeclaration(key: string, value: unknown): string {
-  const text = serializeInlineStyle({ [key]: value } as CSSProperties).replace(/[<>{}]/g, "");
+  const text = serializeInlineStyle({ [key]: value } as CSSProperties);
+  if (!text) return "";
+  if (UNSAFE_RULE_DECL_RE.test(text)) return "";
+  if (!QUOTE_ALLOWED_RULE_KEYS.has(key) && /["']/.test(text)) return "";
   const count = (char: string) => text.split(char).length - 1;
   const unbalanced = count('"') % 2 !== 0 || count("'") % 2 !== 0 || count("(") !== count(")");
-  return text.includes("/*") || text.includes("\\") || unbalanced ? "" : text;
+  return unbalanced ? "" : text;
 }
 
 /** The declarations that turn an element's desktop style into its mobile style. */
@@ -245,9 +261,25 @@ type RenderContext = {
   responsive: ResponsiveRules;
   nodeIdAttributes: boolean;
   motionScope?: string;
+  stateScope?: string;
   variableStore?: DesignVariableStore | null;
   variableScope?: string;
 };
+
+function nodeNeedsStateTextGradientSpan(node: DesignNode, mobile: DesignNode): boolean {
+  if (!nodeHasInteractionStates(node)) return false;
+  const hasBaseGrad =
+    Boolean(node.style.textGradient && node.style.textGradient.stops.length >= 2) ||
+    Boolean(mobile.style.textGradient && mobile.style.textGradient.stops.length >= 2);
+  if (hasBaseGrad) return true;
+  for (const state of INTERACTION_STATES) {
+    const dGrad = node.style.states?.[state]?.textGradient;
+    if (dGrad && dGrad.stops.length >= 2) return true;
+    const mGrad = mobile.style.states?.[state]?.textGradient;
+    if (mGrad && mGrad.stops.length >= 2) return true;
+  }
+  return false;
+}
 
 const SYMBOL_FALLBACK_STACK = SYMBOL_FALLBACK_FAMILIES.map((f) => `"${f}"`).join(", ");
 
@@ -301,7 +333,13 @@ function renderNode(
     isExportRoot && ctx.variableScope ? ` data-vars="${escapeHtml(ctx.variableScope)}"` : "";
   const motionId = ctx.motionScope && nodeHasMotion(node) ? scopedMotionExportId(ctx.motionScope, node.id) : "";
   const motionAttrs = motionId ? ` data-motion-id="${motionId}"` : "";
-  /** Attributes of the node's own element: class (if any), node id, variable scope, motion id, style. */
+  const stateId =
+    ctx.stateScope && nodeHasInteractionStates(node)
+      ? scopedMotionExportId(ctx.stateScope, node.id)
+      : "";
+  const stateAttrs = stateId ? ` data-state-id="${stateId}"` : "";
+  const tabIndexAttr = stateId && nodeNeedsInteractiveTabIndex(node) ? ' tabindex="0"' : "";
+  /** Attributes of the node's own element: class (if any), node id, variable scope, motion/state ids, style. */
   const applyRootHidden = (s: CSSProperties, hidden: boolean): CSSProperties =>
     hidden ? { ...s, display: "none" } : s;
   const own = (desktop: CSSProperties, mobileStyle: CSSProperties) => {
@@ -311,7 +349,7 @@ function renderNode(
       motionId ? withoutMotionStyleProperties(d, node) : d,
       motionId ? withoutMotionStyleProperties(m, node) : m,
     );
-    return `${classAttr}${idAttrs}${varScopeAttr}${motionAttrs}${styleAttr}`;
+    return `${classAttr}${idAttrs}${varScopeAttr}${motionAttrs}${stateAttrs}${tabIndexAttr}${styleAttr}`;
   };
   /** Attributes of an inner element: class (if any) and style. */
   const plain = (desktop: CSSProperties, mobileStyle: CSSProperties) => {
@@ -436,10 +474,14 @@ function renderNode(
           : escapeHtml(node.content!.text);
         const desktopTextGrad = textGradientToCss(node.style.textGradient) as CSSProperties | null;
         const mobileTextGrad = textGradientToCss(mobile.style.textGradient) as CSSProperties | null;
+        const needsStateTextGrad = Boolean(stateId) && nodeNeedsStateTextGradientSpan(node, mobile);
+        const textGradDataAttr = needsStateTextGrad ? ' data-text-gradient="true"' : "";
         const bodyHtml =
           desktopTextGrad || mobileTextGrad
-            ? `<span${plain(desktopTextGrad ?? {}, mobileTextGrad ?? {})}>${innerHtml}</span>`
-            : innerHtml;
+            ? `<span${textGradDataAttr}${plain(desktopTextGrad ?? {}, mobileTextGrad ?? {})}>${innerHtml}</span>`
+            : needsStateTextGrad
+              ? `<span data-text-gradient="true">${innerHtml}</span>`
+              : innerHtml;
         lines.push(`${indent(depth + 1)}<span${blockAttrs}>${bodyHtml}</span>`);
       }
 
@@ -676,12 +718,25 @@ export function designNodeToHTML(
       : "";
   const hasScopedFragmentVars = outputMode === "fragment" && Boolean(rawVariableCss);
 
+  const hasStates = treeHasInteractionStates(node);
+  let stateScope: string | undefined;
+  if (hasStates) {
+    const probeStateCss = collectTreeStateCss(node, {
+      variableStore: variableStore ?? undefined,
+      editorCanvas: false,
+    }).css;
+    if (probeStateCss) {
+      stateScope = exportToken(probeStateCss);
+    }
+  }
+
   const renderWith = (token: string, variableScope?: string) => {
     const responsive = createResponsiveRules(token);
     const body = renderNode(node, mobileTree, 0, true, {
       responsive,
       nodeIdAttributes: options?.nodeIdAttributes ?? false,
       motionScope,
+      stateScope,
       variableStore,
       variableScope,
     });
@@ -714,6 +769,14 @@ export function designNodeToHTML(
       }).css
     : "";
 
+  const stateCss = stateScope
+    ? collectTreeStateCss(node, {
+        selectorForNode: (nodeId) => `[data-state-id="${scopedMotionExportId(stateScope, nodeId)}"]`,
+        variableStore: variableStore ?? undefined,
+        editorCanvas: false,
+      }).css
+    : "";
+
   const variableCss =
     hasScopedFragmentVars && variableStore && variableScope
       ? buildVariableCssBlocks(variableStore, {
@@ -721,7 +784,7 @@ export function designNodeToHTML(
         }).trim()
       : rawVariableCss;
 
-  // Prepend variable CSS blocks, mobile responsive rules, and/or native motion CSS inside a single <style> block
+  // Prepend variable CSS blocks, mobile responsive rules, native motion CSS, and interaction-state CSS inside a single <style> block
   const styleParts: string[] = [];
   if (variableCss) {
     styleParts.push(
@@ -743,6 +806,14 @@ export function designNodeToHTML(
   if (motionCss) {
     styleParts.push(
       motionCss
+        .split("\n")
+        .map((line) => (line ? `  ${line}` : ""))
+        .join("\n"),
+    );
+  }
+  if (stateCss) {
+    styleParts.push(
+      stateCss
         .split("\n")
         .map((line) => (line ? `  ${line}` : ""))
         .join("\n"),

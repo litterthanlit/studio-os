@@ -11,7 +11,12 @@ import { getParent } from "@/lib/canvas/nested-selection";
 import { resolveTree, computeComponentsResolveEpoch } from "@/lib/canvas/component-resolver";
 import type { Breakpoint } from "@/lib/canvas/compose";
 import { designStyleToCSS } from "@/lib/canvas/design-style-to-css";
-import { variablesToCssVars, type DesignVariableStore } from "@/lib/canvas/design-variables";
+import {
+  variablesToCssVars,
+  type BindableStyleKey,
+  type DesignVariableStore,
+  type TokenBindings,
+} from "@/lib/canvas/design-variables";
 import {
   collectTreeMotionCss,
   escapeCssAttributeValue,
@@ -20,6 +25,13 @@ import {
   treeHasMotion,
   withoutMotionStyleProperties,
 } from "@/lib/canvas/design-motion";
+import {
+  collectTreeStateCss,
+  INTERACTION_STATES,
+  resolveNodeStyleForState,
+  treeHasInteractionStates,
+  type EditorInteractionState,
+} from "@/lib/canvas/interaction-states";
 import { resolveEffectiveStyle } from "@/lib/canvas/breakpoint-override";
 import { resolveBreakpointTree } from "@/lib/canvas/responsive-tree";
 import {
@@ -231,7 +243,53 @@ type ComposeDocumentViewV6Props = {
   isItemDragging?: boolean;
   /** Live design variables store for CSS custom property injection & token bindings. */
   variableStore?: DesignVariableStore | null;
+  /** Active editor interaction state ("default" | "hover" | "active" | "focus"). */
+  activeInteractionState?: EditorInteractionState;
 };
+
+/**
+ * Resolves a node's preview style for an active interaction state, masking inherited
+ * base tokenBindings whenever the state explicitly overrides a literal visual value.
+ */
+function resolvePreviewStyleForState(
+  baseStyle: DesignNodeStyle,
+  state: EditorInteractionState,
+): DesignNodeStyle {
+  const resolved = resolveNodeStyleForState(baseStyle, state);
+  if (state === "default") return resolved;
+  const stateOv = baseStyle.states?.[state];
+  if (!stateOv || !resolved.tokenBindings) return resolved;
+
+  const keysToStrip: BindableStyleKey[] = [];
+  if (
+    (stateOv.background !== undefined || (stateOv.gradient && stateOv.gradient.stops.length >= 2)) &&
+    !stateOv.tokenBindings?.background &&
+    resolved.tokenBindings.background
+  ) {
+    keysToStrip.push("background");
+  }
+  if (
+    (stateOv.foreground !== undefined || (stateOv.textGradient && stateOv.textGradient.stops.length >= 2)) &&
+    !stateOv.tokenBindings?.foreground &&
+    resolved.tokenBindings.foreground
+  ) {
+    keysToStrip.push("foreground");
+  }
+  if (stateOv.borderColor !== undefined && !stateOv.tokenBindings?.borderColor && resolved.tokenBindings.borderColor) {
+    keysToStrip.push("borderColor");
+  }
+  if (stateOv.borderRadius !== undefined && !stateOv.tokenBindings?.borderRadius && resolved.tokenBindings.borderRadius) {
+    keysToStrip.push("borderRadius");
+  }
+  if (keysToStrip.length === 0) return resolved;
+
+  const nextBindings: TokenBindings = { ...resolved.tokenBindings };
+  for (const k of keysToStrip) delete nextBindings[k];
+  const next: DesignNodeStyle = { ...resolved };
+  if (Object.keys(nextBindings).length > 0) next.tokenBindings = nextBindings;
+  else delete next.tokenBindings;
+  return next;
+}
 
 /** Legacy ADD_TEXT placeholder — Esc still discards if unchanged from this string. */
 const LEGACY_TEXT_PLACEHOLDER = "Type something";
@@ -1350,6 +1408,13 @@ function TextContent({
 
   const hasTextBody = typeof content.text === "string" || hasRich;
   const gradTextCss = textGradientToCss(node.style.textGradient) as React.CSSProperties | null;
+  const hasAnyStateTextGradient = Boolean(
+    node.style.states &&
+      INTERACTION_STATES.some((s) => {
+        const tg = node.style.states?.[s]?.textGradient;
+        return Boolean(tg && tg.stops.length >= 2);
+      }),
+  );
 
   const activeMarks: ActiveMarksSummary =
     isEditing && selectionState && selectionState.end > selectionState.start
@@ -1381,8 +1446,10 @@ function TextContent({
         }}
         suppressContentEditableWarning
       >
-        {isEditing ? null : gradTextCss ? (
-          <span style={gradTextCss}>{renderedViewContent}</span>
+        {isEditing ? null : gradTextCss || hasAnyStateTextGradient ? (
+          <span data-text-gradient="true" style={gradTextCss ?? undefined}>
+            {renderedViewContent}
+          </span>
         ) : (
           renderedViewContent
         )}
@@ -1555,12 +1622,13 @@ function BreakoutBadge() {
 
 // ── Main Render Function ───────────────────────────────────────────
 
-function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, variableStore = null, shaderPaused = false, selectedNodeId, selectedNodeIds, editingNodeId, interactive, onSelect, onToggleSelect, onStartEdit, onCommitEdit, onLiveRichText, onDiscardTextEdit, onContextMenu, rootNodeId, hideRootSelectionChrome = false, onInsertSection, onOpenGallery, liveHits }: {
+function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, variableStore = null, shaderPaused = false, activeInteractionState = "default", selectedNodeId, selectedNodeIds, editingNodeId, interactive, onSelect, onToggleSelect, onStartEdit, onCommitEdit, onLiveRichText, onDiscardTextEdit, onContextMenu, rootNodeId, hideRootSelectionChrome = false, onInsertSection, onOpenGallery, liveHits }: {
   node: DesignNode;
   breakpoint?: Breakpoint;
   zoom?: number;
   variableStore?: DesignVariableStore | null;
   shaderPaused?: boolean;
+  activeInteractionState?: EditorInteractionState;
   selectedNodeId: string | null;
   /** All selected node IDs for multi-select outline rendering. */
   selectedNodeIds: string[];
@@ -1586,18 +1654,27 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, variableStor
 }): React.ReactElement | null {
   const [isHovered, setIsHovered] = React.useState(false);
   if (node.hidden?.[breakpoint]) return null;
-  const cssStyle = withoutMotionStyleProperties(
-    designStyleToCSS(node.style, variableStore ? { variableStore } : undefined),
-    node,
-    breakpoint,
-  );
   const selLevel = interactive ? getSelectionLevel(node.id, selectedNodeId, selectedNodeIds) : "none";
   const isRootNode = rootNodeId != null && node.id === rootNodeId;
   const suppressRootOutline = isRootNode && hideRootSelectionChrome;
   const isSelected = selLevel !== "none";
+  const statePreviewAttr =
+    interactive && isSelected && activeInteractionState !== "default"
+      ? activeInteractionState
+      : undefined;
+  const effectiveRenderStyle = statePreviewAttr
+    ? resolvePreviewStyleForState(node.style, activeInteractionState)
+    : node.style;
+  const renderNode =
+    effectiveRenderStyle === node.style ? node : { ...node, style: effectiveRenderStyle };
+  const cssStyle = withoutMotionStyleProperties(
+    designStyleToCSS(effectiveRenderStyle, variableStore ? { variableStore } : undefined),
+    renderNode,
+    breakpoint,
+  );
   const isLiveHit = interactive && !isSelected && liveHits?.has(node.id);
   const isEditing = node.id === editingNodeId;
-  const selectionStyle = isEditing || suppressRootOutline
+  const rawSelectionStyle = isEditing || suppressRootOutline
     ? {}
     : selectionOutlineStyle({
         level: selLevel,
@@ -1607,6 +1684,19 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, variableStor
         zoom,
         authoredShadow: cssStyle.boxShadow,
       });
+  // When previewing Focus state with an authored focus ring, let the focus ring outline render instead of the selection outline.
+  const hasAuthoredOutlinePreview =
+    statePreviewAttr === "focus" && Boolean(cssStyle.outline) && cssStyle.outline !== "none";
+  const selectionStyle: React.CSSProperties = hasAuthoredOutlinePreview
+    ? (() => {
+        const { outlineOffset: _ignoredSelectionOffset, ...restSelectionStyle } = rawSelectionStyle;
+        return {
+          ...restSelectionStyle,
+          outline: cssStyle.outline,
+          ...(cssStyle.outlineOffset !== undefined ? { outlineOffset: cssStyle.outlineOffset } : {}),
+        };
+      })()
+    : rawSelectionStyle;
   const isAbsolute = node.style.position === "absolute";
   const showBreakoutBadge = interactive && isAbsolute && (isSelected || isHovered);
 
@@ -1630,6 +1720,7 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, variableStor
             zoom={zoom}
             variableStore={variableStore}
             shaderPaused={shaderPaused}
+            activeInteractionState={activeInteractionState}
             selectedNodeId={selectedNodeId}
             selectedNodeIds={selectedNodeIds}
             editingNodeId={editingNodeId}
@@ -1650,15 +1741,15 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, variableStor
 
   switch (node.type) {
     case "frame": {
-      const coverSrc = safeImageSrc(node.style.coverImage);
+      const coverSrc = safeImageSrc(renderNode.style.coverImage);
       const hasCover = Boolean(coverSrc);
-      const activeShader = node.style.shader ?? null;
+      const activeShader = renderNode.style.shader ?? null;
       const hasShader = Boolean(activeShader);
       const hasBgLayer = hasCover || hasShader;
       const needsScrim = hasCover && (
-        node.style.scrimEnabled !== undefined
-          ? node.style.scrimEnabled
-          : isLightColor(node.style.foreground)
+        renderNode.style.scrimEnabled !== undefined
+          ? renderNode.style.scrimEnabled
+          : isLightColor(renderNode.style.foreground)
       );
 
       // Check if this is the root frame — interleave insertion bars only when populated
@@ -1666,7 +1757,9 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, variableStor
 
       const frameStyle: React.CSSProperties = {
         ...cssStyle,
-        ...(hasBgLayer ? { position: cssStyle.position ?? "relative", overflow: "hidden" } : {}),
+        ...(hasBgLayer
+          ? { position: cssStyle.position ?? "relative", overflow: cssStyle.overflow ?? "hidden" }
+          : {}),
         boxSizing: "border-box",
         ...selectionStyle,
       };
@@ -1703,6 +1796,7 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, variableStor
                     zoom={zoom}
                     variableStore={variableStore}
                     shaderPaused={shaderPaused}
+                    activeInteractionState={activeInteractionState}
                     selectedNodeId={selectedNodeId}
                     selectedNodeIds={selectedNodeIds}
                     editingNodeId={editingNodeId}
@@ -1736,6 +1830,7 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, variableStor
           key={node.id}
           data-node-id={node.id}
           data-node-type={node.type}
+          data-state-preview-active={statePreviewAttr}
           style={frameStyle}
           onClick={interactive ? (e) => {
             e.stopPropagation();
@@ -1753,8 +1848,8 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, variableStor
               paused={shaderPaused}
             />
           )}
-          {hasCover && <CoverImage src={coverSrc} size={node.style.coverSize} position={node.style.coverPosition} />}
-          {needsScrim && <CoverScrim background={resolveCoverScrimBackground(node.style)} />}
+          {hasCover && <CoverImage src={coverSrc} size={renderNode.style.coverSize} position={renderNode.style.coverPosition} />}
+          {needsScrim && <CoverScrim background={resolveCoverScrimBackground(renderNode.style)} />}
           {renderedChildren}
         </div>
       );
@@ -1776,6 +1871,7 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, variableStor
           key={node.id}
           data-node-id={node.id}
           data-node-type={node.type}
+          data-state-preview-active={statePreviewAttr}
           style={textStyle}
           onClick={interactive ? (e) => {
             e.stopPropagation();
@@ -1789,7 +1885,7 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, variableStor
         >
           {showBreakoutBadge && <BreakoutBadge />}
           <TextContent
-            node={node}
+            node={renderNode}
             isEditing={isEditing}
             onStartEdit={() => onStartEdit(node.id)}
             onCommitEdit={(newText, richText, isRevert) => onCommitEdit(node.id, newText, richText, isRevert)}
@@ -1826,7 +1922,7 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, variableStor
         display: "block",
         width: "100%",
         height: cssStyle.height != null ? "100%" : "auto",
-        objectFit: node.style.objectFit || "cover",
+        objectFit: renderNode.style.objectFit || "cover",
         pointerEvents: "none",
       };
 
@@ -1835,6 +1931,7 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, variableStor
           key={node.id}
           data-node-id={node.id}
           data-node-type={node.type}
+          data-state-preview-active={statePreviewAttr}
           style={wrapperStyle}
           onClick={interactive ? (e) => {
             e.stopPropagation();
@@ -1856,7 +1953,7 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, variableStor
 
     case "button": {
       const btnStyle: React.CSSProperties = {
-        ...buttonReset(node),
+        ...buttonReset(renderNode),
         ...cssStyle,
         cursor: interactive ? "default" : "pointer",
         boxSizing: "border-box",
@@ -1872,6 +1969,7 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, variableStor
           key={node.id}
           data-node-id={node.id}
           data-node-type={node.type}
+          data-state-preview-active={statePreviewAttr}
           style={btnStyle}
           onClick={interactive ? (e) => {
             e.preventDefault(); e.stopPropagation();
@@ -1890,12 +1988,12 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, variableStor
           {showBreakoutBadge && <BreakoutBadge />}
           {interactive ? (
             <EditableButtonLabel
-              node={node}
+              node={renderNode}
               isEditing={isEditing}
               onCommitEdit={(newLabel, isRevert) => onCommitEdit(node.id, newLabel, undefined, isRevert)}
             />
           ) : (
-            buttonLabel(node) || "Button"
+            buttonLabel(renderNode) || "Button"
           )}
         </button>
       );
@@ -1914,7 +2012,7 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, variableStor
 
       const hrStyle: React.CSSProperties = {
         ...dividerRuleStyle(
-          node,
+          renderNode,
           typeof cssStyle.borderColor === "string" ? cssStyle.borderColor : undefined,
         ),
         pointerEvents: "none",
@@ -1925,6 +2023,7 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, variableStor
           key={node.id}
           data-node-id={node.id}
           data-node-type={node.type}
+          data-state-preview-active={statePreviewAttr}
           style={wrapperStyle}
           onClick={interactive ? (e) => {
             e.stopPropagation();
@@ -1944,7 +2043,7 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, variableStor
       const icon = resolveIcon(node.content?.iconName ?? node.content?.icon);
       const strokeWidth = iconStrokeWidthOf(node);
       const wrapperStyle: React.CSSProperties = {
-        ...iconWrapperStyle(cssStyle, node),
+        ...iconWrapperStyle(cssStyle, renderNode),
         ...selectionStyle,
       };
       if (showBreakoutBadge && wrapperStyle.position !== "absolute") {
@@ -1956,6 +2055,7 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, variableStor
           key={node.id}
           data-node-id={node.id}
           data-node-type={node.type}
+          data-state-preview-active={statePreviewAttr}
           role={node.content?.label ? "img" : undefined}
           aria-label={node.content?.label || undefined}
           aria-hidden={node.content?.label ? undefined : true}
@@ -1994,7 +2094,7 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, variableStor
       if (iType === "toggle") {
         const checked = Boolean(node.content?.checked);
         const wrapperStyle: React.CSSProperties = {
-          ...withoutMotionStyleProperties(toggleTrackStyle(cssStyle, node), node, breakpoint),
+          ...withoutMotionStyleProperties(toggleTrackStyle(cssStyle, renderNode), renderNode, breakpoint),
           ...selectionStyle,
         };
         if (showBreakoutBadge && wrapperStyle.position !== "absolute") {
@@ -2005,6 +2105,7 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, variableStor
             key={node.id}
             data-node-id={node.id}
             data-node-type={node.type}
+            data-state-preview-active={statePreviewAttr}
             role="switch"
             aria-checked={checked}
             style={wrapperStyle}
@@ -2017,14 +2118,14 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, variableStor
             {...hoverHandlers}
           >
             {showBreakoutBadge && <BreakoutBadge />}
-            <span style={toggleThumbStyle(node)} />
+            <span style={toggleThumbStyle(renderNode)} />
           </div>
         );
       }
 
       const { text: displayText, isPlaceholder } = inputDisplayText(node);
       const wrapperStyle: React.CSSProperties = {
-        ...withoutMotionStyleProperties(inputShellStyle(cssStyle, node), node, breakpoint),
+        ...withoutMotionStyleProperties(inputShellStyle(cssStyle, renderNode), renderNode, breakpoint),
         ...selectionStyle,
       };
       if (showBreakoutBadge && wrapperStyle.position !== "absolute") {
@@ -2038,6 +2139,7 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, variableStor
           key={node.id}
           data-node-id={node.id}
           data-node-type={node.type}
+          data-state-preview-active={statePreviewAttr}
           style={wrapperStyle}
           onClick={interactive ? (e) => {
             e.stopPropagation();
@@ -2110,6 +2212,7 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, variableStor
           key={node.id}
           data-node-id={node.id}
           data-node-type={node.type}
+          data-state-preview-active={statePreviewAttr}
           style={wrapperStyle}
           onClick={interactive ? (e) => {
             e.stopPropagation();
@@ -2368,6 +2471,7 @@ export function ComposeDocumentViewV6({
   onDrawComplete,
   isItemDragging = false,
   variableStore = null,
+  activeInteractionState = "default",
 }: ComposeDocumentViewV6Props) {
   const [editingNodeId, setEditingNodeId] = React.useState<string | null>(null);
   const historyPushedRef = React.useRef(false);
@@ -2413,6 +2517,21 @@ export function ComposeDocumentViewV6({
       replayKeyForNode: (nodeId) => `${replay.all}:${replay.nodes.get(nodeId) ?? 0}`,
     }).css;
   }, [breakpoint, motionScope, motionScopeId, replay, resolvedTree]);
+
+  const stateCss = React.useMemo(() => {
+    if (!treeHasInteractionStates(resolvedTree, breakpoint)) return "";
+    return collectTreeStateCss(resolvedTree, {
+      breakpoint,
+      selectorForNode: (nodeId) => `${motionScope} [data-node-id="${escapeCssAttributeValue(nodeId)}"]`,
+      variableStore: variableStore ?? undefined,
+      editorCanvas: true,
+    }).css;
+  }, [breakpoint, motionScope, resolvedTree, variableStore]);
+
+  const combinedScopedCss = React.useMemo(
+    () => [motionCss, stateCss].filter(Boolean).join("\n"),
+    [motionCss, stateCss],
+  );
 
   // ── Resize state lifted from DesignNodeResizeHandles ──────────────
   const [isResizing, setIsResizing] = React.useState(false);
@@ -3473,12 +3592,12 @@ export function ComposeDocumentViewV6({
   return (
     <div
       style={{ ...cssVars, position: "relative", width: "100%" } as React.CSSProperties}
-      data-motion-scope={motionCss ? motionScopeId : undefined}
-      data-motion-paused={motionCss && (isItemDragging || isDragging || isResizing) ? "true" : undefined}
+      data-motion-scope={combinedScopedCss ? motionScopeId : undefined}
+      data-motion-paused={combinedScopedCss && (isItemDragging || isDragging || isResizing) ? "true" : undefined}
     >
-      {motionCss && (
+      {combinedScopedCss && (
         <style data-motion-style={motionScopeId}>
-          {`${motionCss}\n${motionScope}[data-motion-paused="true"] [data-node-id] { animation-play-state: paused !important; transition: none !important; }`}
+          {`${combinedScopedCss}\n${motionScope}[data-motion-paused="true"] [data-node-id] { animation-play-state: paused !important; transition: none !important; }`}
         </style>
       )}
       <div
@@ -3565,6 +3684,7 @@ export function ComposeDocumentViewV6({
           zoom={zoom}
           variableStore={variableStore}
           shaderPaused={isItemDragging || isDragging || isResizing}
+          activeInteractionState={activeInteractionState}
           selectedNodeId={selectedNodeId}
           selectedNodeIds={selectedNodeIds}
           editingNodeId={editingNodeId}

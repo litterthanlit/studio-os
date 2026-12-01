@@ -11,8 +11,21 @@ import {
   type ShaderFillValue,
   type ShaderPresetId,
 } from "./shader-utils";
+import {
+  cloneInteractionStates,
+  type EditorInteractionState,
+  type InteractionState,
+  type InteractionStatesMap,
+  type InteractionStyleOverride,
+} from "./interaction-states";
 
 export type { BindableStyleKey, TokenBindings, ShaderColorSlot, ShaderFillValue, ShaderPresetId };
+export type {
+  EditorInteractionState,
+  InteractionState,
+  InteractionStatesMap,
+  InteractionStyleOverride,
+};
 
 export type { TextSpan } from "./rich-text";
 
@@ -172,6 +185,7 @@ export type TransitionValue = {
 export type AllowedStyleOverride = Pick<DesignNodeStyle,
   | "background" | "gradient" | "shader" | "foreground" | "textGradient" | "muted" | "accent"
   | "borderColor" | "borderWidth" | "borderRadius"
+  | "outlineColor" | "outlineWidth" | "outlineOffset"
   | "opacity" | "shadow" | "blur" | "effects"
   | "fontFamily" | "fontSize" | "fontWeight" | "lineHeight"
   | "letterSpacing" | "fontStyle" | "textDecoration" | "textTransform" | "fontVariantNumeric" | "textAlign"
@@ -182,11 +196,13 @@ export type AllowedStyleOverride = Pick<DesignNodeStyle,
   | "clipPath"
   | "motion" | "transition"
   | "tokenBindings"
+  | "states"
 >;
 
 export const ALLOWED_STYLE_FIELDS = new Set<string>([
   "background", "gradient", "shader", "foreground", "textGradient", "muted", "accent",
   "borderColor", "borderWidth", "borderRadius",
+  "outlineColor", "outlineWidth", "outlineOffset",
   "opacity", "shadow", "blur", "effects",
   "fontFamily", "fontSize", "fontWeight", "lineHeight",
   "letterSpacing", "fontStyle", "textDecoration", "textTransform", "fontVariantNumeric", "textAlign",
@@ -197,6 +213,7 @@ export const ALLOWED_STYLE_FIELDS = new Set<string>([
   "clipPath",
   "motion", "transition",
   "tokenBindings",
+  "states",
 ]);
 
 export type NodeOverride = {
@@ -330,6 +347,9 @@ export type DesignNodeStyle = {
   borderColor?: string;
   borderWidth?: number;
   borderRadius?: number | string;
+  outlineColor?: string;
+  outlineWidth?: number;
+  outlineOffset?: number;
   opacity?: number;
   shadow?: string;           // Raw CSS box-shadow value
   scrimEnabled?: boolean;    // undefined = auto (light foreground detection), true = always, false = never
@@ -352,6 +372,9 @@ export type DesignNodeStyle = {
 
   // ── Live Design Variable Bindings ──
   tokenBindings?: TokenBindings;
+
+  // ── Interactive States (`hover` | `active` | `focus`) ──
+  states?: InteractionStatesMap;
 };
 
 // ── Helpers ──
@@ -424,6 +447,7 @@ export function cloneDesignNodeWithIdMap(
   function cloneNode(n: DesignNode): DesignNode {
     const newId = mapId(n.id);
     idMap[n.id] = newId;
+    const clonedStates = cloneInteractionStates(n.style.states);
     return {
       ...n,
       id: newId,
@@ -436,6 +460,7 @@ export function cloneDesignNodeWithIdMap(
         ...(n.style.motion ? { motion: { ...n.style.motion } } : {}),
         ...(n.style.transition ? { transition: { ...n.style.transition } } : {}),
         ...(n.style.tokenBindings ? { tokenBindings: { ...n.style.tokenBindings } } : {}),
+        ...(clonedStates ? { states: clonedStates } : {}),
       },
       content: n.content
         ? {
@@ -463,6 +488,14 @@ export function cloneDesignNodeWithIdMap(
                     ...(style.motion ? { motion: { ...style.motion } } : {}),
                     ...(style.transition ? { transition: { ...style.transition } } : {}),
                     ...(style.tokenBindings ? { tokenBindings: { ...style.tokenBindings } } : {}),
+                    ...(style.states !== undefined
+                      ? {
+                          states:
+                            Object.keys(style.states).length === 0
+                              ? {}
+                              : cloneInteractionStates(style.states),
+                        }
+                      : {}),
                   }
                 : style,
             ])

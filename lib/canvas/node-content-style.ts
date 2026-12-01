@@ -149,14 +149,17 @@ export function withoutBorder(style: CSSProperties): CSSProperties {
  * own flex-grow then fills the wrapper.
  */
 export function childWrapperStyle(parent: DesignNode, child: DesignNode, overCover: boolean): CSSProperties {
-  const style: CSSProperties = overCover ? { position: "relative", zIndex: 1 } : {};
+  const isAbsolute = child.style.position === "absolute";
+  const style: CSSProperties = overCover && !isAbsolute ? { position: "relative", zIndex: 1 } : {};
   const grow = child.style.flexGrow;
   // Same test as designStyleToCSS: a frame is a flex container when display is "flex" or a
   // flexDirection is set, and never when display is "grid".
   const parentIsFlex =
     parent.style.display !== "grid" && (parent.style.display === "flex" || Boolean(parent.style.flexDirection));
-  // An absolutely positioned child is out of the flow: its wrapper must not take up space.
-  if (parentIsFlex && typeof grow === "number" && grow > 0 && child.style.position !== "absolute") {
+  // An absolutely positioned child is out of the flow: its wrapper must not take up space
+  // or establish a positioned containing block (which would offset top/left relative to the
+  // wrapper's flow position instead of the parent frame).
+  if (parentIsFlex && typeof grow === "number" && grow > 0 && !isAbsolute) {
     const direction = parent.style.flexDirection || "column";
     style.flexGrow = grow;
     style.display = "flex";

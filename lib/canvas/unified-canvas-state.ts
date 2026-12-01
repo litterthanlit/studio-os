@@ -9,6 +9,7 @@
 import type { GenerationBaseline } from "./taste-edit-tracker";
 import type { PageNode } from "./compose";
 import type { DesignNode, ComponentMaster, DesignNodeStyle, DesignNodeContent, ComponentInstanceRef } from "./design-node";
+import type { EditorInteractionState } from "./interaction-states";
 import type { TasteEdit } from "./taste-edit-tracker";
 import type { DesignSignal } from "@/lib/taste/preferences";
 import type { CompositionAnalysis } from "@/types/composition-analysis";
@@ -149,6 +150,8 @@ export type UnifiedCanvasState = {
   items: CanvasItem[];
   components: ComponentMaster[];  // NEW — Track 3
   activeBreakpoint: Breakpoint;
+  /** Active editor interaction state ("default" | "hover" | "active" | "focus"). Session-transient — NOT persisted. */
+  activeInteractionState?: EditorInteractionState;
   selection: {
     selectedItemIds: string[];
     activeItemId: string | null;
@@ -684,6 +687,7 @@ export function createEmptyCanvas(): UnifiedCanvasState {
     items: [],
     components: [],
     activeBreakpoint: "desktop",
+    activeInteractionState: "default",
     selection: { selectedItemIds: [], activeItemId: null, selectedNodeId: null, selectedNodeIds: [] },
     prompt: {
       value: "",

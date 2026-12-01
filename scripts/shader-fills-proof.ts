@@ -75,6 +75,7 @@ import {
 import { designNodeToHTML } from "../lib/canvas/design-node-to-html";
 import { designNodeToTSX } from "../lib/canvas/design-node-to-tsx";
 import { designStyleToCSS } from "../lib/canvas/design-style-to-css";
+import { childWrapperStyle } from "../lib/canvas/node-content-style";
 import { validateAndNormalizeDesignTree } from "../lib/canvas/design-tree-validator";
 import {
   createDefaultVariableStore,
@@ -1369,6 +1370,213 @@ void main() {
 
   results.push(
     "7. Design-system hygiene gate (zero rounded-lg, rounded-xl, backdrop-blur, hardcoded bg-white across 4 shader UI files)",
+  );
+
+  // ── 8. PR #118 Review Regression Guards ──────────────────────────────────
+  // 8a. [P2] childWrapperStyle must NOT position-wrap `position: "absolute"` children
+  const absChild: DesignNode = {
+    id: "abs-badge",
+    type: "text",
+    name: "Badge",
+    content: { text: "NEW" },
+    style: { position: "absolute", x: 20, y: 15, flexGrow: 1 },
+  };
+  const flowChild: DesignNode = {
+    id: "flow-heading",
+    type: "text",
+    name: "Heading",
+    content: { text: "Hero" },
+    style: {},
+  };
+  const shaderParentFrame: DesignNode = {
+    id: "shader-abs-frame",
+    type: "frame",
+    name: "ShaderParent",
+    style: {
+      display: "flex",
+      flexDirection: "column",
+      padding: { top: 50, right: 0, bottom: 0, left: 0 },
+      shader: makeShader({ preset: "mesh" }),
+    },
+    children: [flowChild, absChild],
+  };
+
+  assert.deepEqual(
+    childWrapperStyle(shaderParentFrame, absChild, true),
+    {},
+    "childWrapperStyle returns {} for position:absolute child even over shader/cover",
+  );
+  assert.deepEqual(
+    childWrapperStyle(shaderParentFrame, flowChild, true),
+    { position: "relative", zIndex: 1 },
+    "childWrapperStyle still lifts flow child above shader/cover with position:relative zIndex:1",
+  );
+
+  const absHtml = designNodeToHTML(shaderParentFrame, { outputMode: "fragment" });
+  assert.ok(
+    /<div style="position: relative; z-index: 1">\s*<p\b/.test(absHtml),
+    "HTML export lifts flow child wrapper above shader with position: relative; z-index: 1",
+  );
+  assert.ok(
+    /<div>\s*<p style="[^"]*position: absolute;[^"]*top: 15px/.test(absHtml),
+    "HTML export wraps position:absolute child in an unstyled static <div> (no position: relative containing block)",
+  );
+
+  // 8b. [P2] All 3 shared WebGL runtimes clear the shared buffer before every draw
+  const customClearTree: DesignNode = {
+    id: "discard-root",
+    type: "frame",
+    name: "DiscardRoot",
+    style: { display: "flex", flexDirection: "row", gap: 16 },
+    children: [
+      {
+        id: "solid-shader-frame",
+        type: "frame",
+        name: "SolidShaderFrame",
+        style: {
+          width: 120,
+          height: 120,
+          shader: makeShader({
+            preset: "custom",
+            fragmentSource: "void main() { gl_FragColor = vec4(1.0, 0.0, 0.0, 1.0); }",
+          }),
+        },
+      },
+      {
+        id: "half-discard-frame",
+        type: "frame",
+        name: "HalfDiscardFrame",
+        style: {
+          width: 120,
+          height: 120,
+          shader: makeShader({
+            preset: "custom",
+            fragmentSource:
+              "void main() { if (v_uv.x < 0.5) discard; gl_FragColor = vec4(0.0, 1.0, 0.0, 1.0); }",
+          }),
+        },
+      },
+    ],
+  };
+  const customClearHtml = designNodeToHTML(customClearTree, { outputMode: "fragment" });
+  const customClearTsx = designNodeToTSX(customClearTree, { componentName: "CustomClearShowcase" });
+  const editorShaderLayerSrc = read("app/canvas-v1/components/ShaderFillLayer.tsx");
+
+  for (const [label, src] of [
+    ["HTML runtime", customClearHtml],
+    ["TSX runtime", customClearTsx],
+    ["Editor ShaderFillLayer", editorShaderLayerSrc],
+  ] as const) {
+    const clearColorIdx = src.indexOf("gl.clearColor(0, 0, 0, 1)");
+    const clearBitIdx = src.indexOf("gl.clear(gl.COLOR_BUFFER_BIT)");
+    const drawIdx = src.indexOf("gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)");
+    assert.ok(
+      clearColorIdx !== -1 &&
+        clearBitIdx !== -1 &&
+        drawIdx !== -1 &&
+        clearColorIdx < clearBitIdx &&
+        clearBitIdx < drawIdx,
+      `${label} clears shared WebGL buffer before gl.drawArrays`,
+    );
+  }
+
+  // 8c. [P2] Preserve explicit overflow: "visible" on shader frames in editor + HTML + TSX exports
+  const editorDocViewSrc = read("app/canvas-v1/components/ComposeDocumentViewV6.tsx");
+  assert.ok(
+    editorDocViewSrc.includes("overflow: cssStyle.overflow ?? \"hidden\""),
+    'ComposeDocumentViewV6 preserves explicit cssStyle.overflow on shader/cover frames instead of forcing "hidden"',
+  );
+
+  const visibleOverflowShaderFrame: DesignNode = {
+    id: "visible-overflow-shader",
+    type: "frame",
+    name: "VisibleOverflowShader",
+    style: {
+      width: 300,
+      height: 180,
+      overflow: "visible",
+      shader: makeShader({ preset: "aurora" }),
+      states: {
+        hover: { opacity: 0.9 },
+      },
+    },
+    children: [flowChild],
+  };
+  const visibleHtml = designNodeToHTML(visibleOverflowShaderFrame, { outputMode: "fragment" });
+  assert.ok(
+    visibleHtml.includes("overflow: visible") && !visibleHtml.includes("overflow: hidden"),
+    "HTML export preserves overflow: visible on shader frame",
+  );
+  assert.ok(
+    visibleHtml.includes("data-state-id=") && visibleHtml.includes("data-studio-shader="),
+    "HTML export emits both interactive-state CSS and shader canvas on combined frame",
+  );
+
+  const visibleTsx = designNodeToTSX(visibleOverflowShaderFrame, {
+    componentName: "VisibleShaderWithStates",
+  });
+  assert.ok(
+    (visibleTsx.includes('overflow: "visible"') || visibleTsx.includes("overflow-visible")) &&
+      !visibleTsx.includes("overflow-hidden"),
+    "TSX export preserves overflow: visible on shader frame without adding overflow-hidden",
+  );
+  assert.ok(
+    visibleTsx.startsWith('"use client";') &&
+      visibleTsx.includes("hover:opacity-90") &&
+      visibleTsx.includes("<StudioShaderCanvas "),
+    "TSX export emits shader runtime and interactive hover class cleanly on combined frame",
+  );
+
+  // Strict tsc --noEmit check on combined custom-shader + visible-overflow TSX
+  const pr118TmpDir = mkdtempSync(join(tmpdir(), "studio-shader-pr118-proof-"));
+  try {
+    writeFileSync(join(pr118TmpDir, "VisibleShaderWithStates.tsx"), visibleTsx, "utf8");
+    writeFileSync(
+      join(pr118TmpDir, "CustomClearShowcase.tsx"),
+      customClearTsx,
+      "utf8",
+    );
+    writeFileSync(
+      join(pr118TmpDir, "tsconfig.json"),
+      JSON.stringify(
+        {
+          compilerOptions: {
+            jsx: "react-jsx",
+            strict: true,
+            noUnusedLocals: true,
+            noUnusedParameters: true,
+            noEmit: true,
+            esModuleInterop: true,
+            skipLibCheck: true,
+            module: "ESNext",
+            moduleResolution: "bundler",
+            target: "ES2020",
+            lib: ["ES2020", "DOM", "DOM.Iterable"],
+            baseUrl: ".",
+            paths: {
+              react: [join(root, "node_modules/@types/react/index.d.ts")],
+              "react/jsx-runtime": [join(root, "node_modules/@types/react/jsx-runtime.d.ts")],
+            },
+            typeRoots: [join(root, "node_modules/@types")],
+            types: ["react"],
+          },
+          include: ["VisibleShaderWithStates.tsx", "CustomClearShowcase.tsx"],
+        },
+        null,
+        2,
+      ),
+      "utf8",
+    );
+    execSync(`"${join(root, "node_modules/.bin/tsc")}" --noEmit -p tsconfig.json`, {
+      cwd: pr118TmpDir,
+      stdio: "pipe",
+    });
+  } finally {
+    rmSync(pr118TmpDir, { recursive: true, force: true });
+  }
+
+  results.push(
+    "8. PR #118 review regression guards (static wrapper for absolute children, shared WebGL buffer clear before draw, overflow:visible parity + shader/state post-merge TSX compilation)",
   );
 
   console.log("Native WebGL Shader Fills proof PASSED:");

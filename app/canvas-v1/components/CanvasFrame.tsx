@@ -52,6 +52,9 @@ export const CanvasFrame = React.memo(function CanvasFrame({
   const selectedNodeIds = useCanvasSelector((s) =>
     isActive ? s.selection.selectedNodeIds : EMPTY_SELECTED_NODE_IDS
   );
+  const activeInteractionState = useCanvasSelector((s) =>
+    isActive ? (s.activeInteractionState ?? "default") : "default"
+  );
 
   const rawTree = React.useMemo(() => canvasItemToDesignNode(item), [item]);
   const tree = React.useMemo(
@@ -457,6 +460,7 @@ export const CanvasFrame = React.memo(function CanvasFrame({
           onDrawComplete={onDrawComplete}
           isItemDragging={isDragging}
           variableStore={variableStore}
+          activeInteractionState={activeInteractionState}
           hideRootSelectionChrome
           itemId={item.id}
           zoom={zoom}

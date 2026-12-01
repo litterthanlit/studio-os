@@ -12,7 +12,7 @@ import { findMaster, isInstanceChild, splitCompositeId } from "./component-resol
 
 export function isNonEmptyOverride(o: NodeOverride | undefined): boolean {
   if (!o) return false;
-  const hasStyle = Boolean(o.style && Object.keys(o.style).length > 0);
+  const hasStyle = Boolean(o.style && Object.values(o.style).some((v) => v !== undefined));
   const hasContent = Boolean(o.content && Object.keys(o.content).length > 0);
   const hasHidden = Boolean(o.hidden && Object.keys(o.hidden).length > 0);
   return hasStyle || hasContent || hasHidden;

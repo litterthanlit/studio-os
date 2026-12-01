@@ -246,6 +246,8 @@ class SharedShaderPool {
     }
 
     gl.viewport(0, 0, width, height);
+    gl.clearColor(0, 0, 0, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
     gl.useProgram(entry.program);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.vertexBuffer);
 

@@ -11,6 +11,15 @@ import { hasRichFormatting, sanitizeTextSpans, spansToPlainText } from "./rich-t
 import { parseSafeSvgMarkup, sanitizeSvgElements, sanitizeSvgViewBox } from "./safe-svg";
 import { sanitizeShaderFillValue } from "./shader-utils";
 import { sanitizeTokenBindings } from "./design-variables";
+import {
+  INTERACTION_STATES,
+  INTERACTION_STATE_STYLE_KEYS,
+  isNonEmptyStateOverride,
+  isSafeOutlineColor,
+  sanitizeInteractionStateOverride,
+  sanitizeInteractionStates,
+  type InteractionStatesMap,
+} from "./interaction-states";
 
 const VALID_TYPES: Set<string> = new Set([
   "frame",
@@ -357,7 +366,7 @@ function sanitizeGradientField(
 function normalizeStyle(
   rawStyle: Record<string, unknown>,
   nodeName: string,
-  options?: { isOverride?: boolean }
+  options?: { isOverride?: boolean; insideState?: boolean }
 ): Record<string, unknown> {
   const style = { ...rawStyle };
 
@@ -654,6 +663,78 @@ function normalizeStyle(
       style.tokenBindings = {};
     } else {
       delete style.tokenBindings;
+    }
+  }
+
+  if ("outlineColor" in style) {
+    if (options?.isOverride && style.outlineColor === "") {
+      style.outlineColor = "";
+    } else if (typeof style.outlineColor === "string" && isSafeOutlineColor(style.outlineColor)) {
+      style.outlineColor = style.outlineColor.trim();
+    } else {
+      delete style.outlineColor;
+    }
+  }
+
+  if ("outlineWidth" in style) {
+    if (typeof style.outlineWidth === "number" && Number.isFinite(style.outlineWidth)) {
+      style.outlineWidth = Math.max(0, Math.min(16, style.outlineWidth));
+    } else {
+      delete style.outlineWidth;
+    }
+  }
+
+  if ("outlineOffset" in style) {
+    if (typeof style.outlineOffset === "number" && Number.isFinite(style.outlineOffset)) {
+      style.outlineOffset = Math.max(-16, Math.min(32, style.outlineOffset));
+    } else {
+      delete style.outlineOffset;
+    }
+  }
+
+  if ("states" in style) {
+    if (options?.insideState) {
+      delete style.states;
+    } else if (style.states && typeof style.states === "object" && !Array.isArray(style.states)) {
+      const rawStates = style.states as Record<string, unknown>;
+      if (options?.isOverride && Object.keys(rawStates).length === 0) {
+        style.states = {};
+      } else {
+        const cleanStates: InteractionStatesMap = {};
+        for (const stateKey of INTERACTION_STATES) {
+          if (!Object.prototype.hasOwnProperty.call(rawStates, stateKey)) continue;
+          const rawOv = rawStates[stateKey];
+          if (!rawOv || typeof rawOv !== "object" || Array.isArray(rawOv)) continue;
+          const ovRec = rawOv as Record<string, unknown>;
+          if (options?.isOverride && Object.keys(ovRec).length === 0) {
+            cleanStates[stateKey] = {};
+            continue;
+          }
+          const filteredOv: Record<string, unknown> = {};
+          for (const [k, v] of Object.entries(ovRec)) {
+            if (INTERACTION_STATE_STYLE_KEYS.has(k)) {
+              filteredOv[k] = v;
+            }
+          }
+          const normalizedOv = normalizeStyle(filteredOv, nodeName, {
+            isOverride: true,
+            insideState: true,
+          });
+          const sanitizedOv = sanitizeInteractionStateOverride(normalizedOv, {
+            isOverride: options?.isOverride,
+          });
+          if (sanitizedOv && isNonEmptyStateOverride(sanitizedOv)) {
+            cleanStates[stateKey] = sanitizedOv;
+          }
+        }
+        if (Object.keys(cleanStates).length > 0) {
+          style.states = cleanStates;
+        } else {
+          delete style.states;
+        }
+      }
+    } else {
+      delete style.states;
     }
   }
 
@@ -977,7 +1058,8 @@ export function sanitizeUserStyle(
       key === "transition" ||
       key === "gradient" ||
       key === "textGradient" ||
-      key === "shader"
+      key === "shader" ||
+      key === "states"
     ) {
       continue;
     }
@@ -1018,6 +1100,39 @@ export function sanitizeUserStyle(
       sanitized.shader = cleanShader;
     } else {
       delete sanitized.shader;
+    }
+  }
+  if ("outlineColor" in sanitized && sanitized.outlineColor !== undefined) {
+    if (options?.isOverride && sanitized.outlineColor === "") {
+      sanitized.outlineColor = "";
+    } else if (typeof sanitized.outlineColor === "string" && isSafeOutlineColor(sanitized.outlineColor)) {
+      sanitized.outlineColor = sanitized.outlineColor.trim();
+    } else {
+      delete sanitized.outlineColor;
+    }
+  }
+  if ("outlineWidth" in sanitized && sanitized.outlineWidth !== undefined) {
+    if (typeof sanitized.outlineWidth === "number" && Number.isFinite(sanitized.outlineWidth)) {
+      sanitized.outlineWidth = Math.max(0, Math.min(16, sanitized.outlineWidth));
+    } else {
+      delete sanitized.outlineWidth;
+    }
+  }
+  if ("outlineOffset" in sanitized && sanitized.outlineOffset !== undefined) {
+    if (typeof sanitized.outlineOffset === "number" && Number.isFinite(sanitized.outlineOffset)) {
+      sanitized.outlineOffset = Math.max(-16, Math.min(32, sanitized.outlineOffset));
+    } else {
+      delete sanitized.outlineOffset;
+    }
+  }
+  if ("states" in sanitized && sanitized.states !== undefined) {
+    const cleanStates = sanitizeInteractionStates(sanitized.states, {
+      isOverride: options?.isOverride,
+    });
+    if (cleanStates !== undefined) {
+      sanitized.states = cleanStates;
+    } else {
+      delete sanitized.states;
     }
   }
   sanitizeMotionFields(sanitized, options?.isOverride);

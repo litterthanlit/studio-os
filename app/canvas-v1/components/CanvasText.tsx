@@ -34,6 +34,9 @@ export const CanvasText = React.memo(function CanvasText({ item, zoom, isDraggin
   const selectedNodeIds = useCanvasSelector((s) =>
     isActive ? s.selection.selectedNodeIds : EMPTY_SELECTED_NODE_IDS
   );
+  const activeInteractionState = useCanvasSelector((s) =>
+    isActive ? (s.activeInteractionState ?? "default") : "default"
+  );
 
   const tree = React.useMemo(() => resolveBreakpointTree(canvasItemToDesignNode(item), breakpoint), [item, breakpoint]);
   const effectiveSelectedNodeId = selectedNodeId ?? (isSelected && isActive ? tree.id : null);
@@ -223,6 +226,7 @@ export const CanvasText = React.memo(function CanvasText({ item, zoom, isDraggin
         itemId={item.id}
         isItemDragging={isDragging}
         variableStore={variableStore}
+        activeInteractionState={activeInteractionState}
         zoom={zoom}
         interactive
       />

@@ -2,6 +2,12 @@ import type { DesignNode, DesignNodeContent, DesignNodeStyle } from "@/lib/canva
 import { findDesignNodeById } from "@/lib/canvas/design-node";
 import { hasRichFormatting, sanitizeTextSpans, spansToPlainText } from "@/lib/canvas/rich-text";
 import { overridePatch } from "@/lib/canvas/breakpoint-override";
+import {
+  INTERACTION_STATES,
+  mergeInteractionStates,
+  mergeInteractionStatesOverride,
+  sanitizeInteractionStates,
+} from "@/lib/canvas/interaction-states";
 import { BREAKPOINT_WIDTHS, isDesignNodeTree } from "@/lib/canvas/compose";
 import { exceedsMaxTreeDepth } from "@/lib/canvas/tree-depth";
 import {
@@ -348,12 +354,21 @@ function applyAgentStylePatchToNode(
   const hasPaddingKey =
     rawStyle !== undefined && Object.prototype.hasOwnProperty.call(rawStyle, "padding");
   const rawPadding = hasPaddingKey ? rawStyle.padding : undefined;
+  const hasStatesKey =
+    rawStyle !== undefined && Object.prototype.hasOwnProperty.call(rawStyle, "states");
+  const rawStates = hasStatesKey ? rawStyle.states : undefined;
 
   const nonNullEntries: Record<string, unknown> = {};
   const nullKeys: string[] = [];
   if (rawStyle) {
     for (const [key, value] of Object.entries(rawStyle)) {
       if (key === "padding") continue;
+      if (key === "states") {
+        if (value === null) {
+          nullKeys.push("states");
+        }
+        continue;
+      }
       if (value === null) {
         nullKeys.push(key);
       } else if (value !== undefined) {
@@ -365,6 +380,24 @@ function applyAgentStylePatchToNode(
     nonNullEntries as Partial<DesignNodeStyle>,
   ) as Record<string, unknown>;
 
+  let sanitizedStates: ReturnType<typeof sanitizeInteractionStates> = undefined;
+  if (hasStatesKey && rawStates !== null && rawStates !== undefined) {
+    if (rawStates && typeof rawStates === "object" && !Array.isArray(rawStates)) {
+      const normalizedRawStates: Record<string, unknown> = {
+        ...(rawStates as Record<string, unknown>),
+      };
+      for (const state of INTERACTION_STATES) {
+        if (
+          Object.prototype.hasOwnProperty.call(normalizedRawStates, state) &&
+          normalizedRawStates[state] === null
+        ) {
+          normalizedRawStates[state] = {};
+        }
+      }
+      sanitizedStates = sanitizeInteractionStates(normalizedRawStates, { isOverride: true });
+    }
+  }
+
   if (breakpoint === "desktop") {
     const nextStyle: Record<string, unknown> = {
       ...(current.style ?? {}),
@@ -375,6 +408,19 @@ function applyAgentStylePatchToNode(
     }
     for (const key of unsetStyleKeys ?? []) {
       if (typeof key === "string") delete nextStyle[key];
+    }
+    if (
+      hasStatesKey &&
+      rawStates !== null &&
+      !(unsetStyleKeys ?? []).includes("states") &&
+      sanitizedStates !== undefined
+    ) {
+      const mergedStates = mergeInteractionStates(current.style?.states, sanitizedStates);
+      if (mergedStates) {
+        nextStyle.states = mergedStates;
+      } else {
+        delete nextStyle.states;
+      }
     }
     if (hasPaddingKey && !(unsetStyleKeys ?? []).includes("padding")) {
       if (rawPadding === null) {
@@ -427,6 +473,24 @@ function applyAgentStylePatchToNode(
   Object.assign(existingMobile, set);
   for (const key of drop) {
     delete existingMobile[key];
+  }
+
+  if (
+    hasStatesKey &&
+    rawStates !== null &&
+    !(unsetStyleKeys ?? []).includes("states") &&
+    sanitizedStates !== undefined
+  ) {
+    const mergedMobileStates = mergeInteractionStatesOverride(
+      current.responsiveOverrides?.mobile?.states,
+      sanitizedStates,
+      current.style?.states,
+    );
+    if (mergedMobileStates) {
+      existingMobile.states = mergedMobileStates;
+    } else {
+      delete existingMobile.states;
+    }
   }
 
   // Clear an inherited desktop gradient on mobile using the empty-stops sentinel

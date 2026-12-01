@@ -27,12 +27,18 @@ import {
 } from "./design-node";
 import {
   findMaster,
+  getInstanceBaseTree,
   bakeInstance,
   filterAllowedOverrides,
   isInstanceChild,
   resolveTree as resolveComponentTree,
   makeCompositeId,
 } from "./component-resolver";
+import {
+  mergeInteractionStates,
+  mergeInteractionStatesOverride,
+  type EditorInteractionState,
+} from "./interaction-states";
 import {
   getInstanceRootSourceId,
   isResolvedInstanceSubtreeRoot,
@@ -311,6 +317,9 @@ export type CanvasAction =
   // Responsive editing
   | { type: "SET_ACTIVE_BREAKPOINT"; breakpoint: Breakpoint }
 
+  // Interactive states editing (transient, non-history)
+  | { type: "SET_INTERACTION_STATE"; state: EditorInteractionState }
+
   // Agent direction queue (MCP handoff & visual brainstorm)
   | { type: "ADD_AGENT_DIRECTION"; direction: AgentDirection; clearPrompt?: boolean }
   | {
@@ -383,6 +392,7 @@ export type CanvasReducerState = UnifiedCanvasState & {
 export function createInitialReducerState(canvas: UnifiedCanvasState): CanvasReducerState {
   return {
     ...canvas,
+    activeInteractionState: "default",
     history: createHistoryStack(50),
     masterEditSession: null,
   };
@@ -465,6 +475,50 @@ function withoutUndefined<V extends object>(value: V): V {
 }
 
 /**
+ * Looks up a master node's base style for a component instance child so override merges
+ * know whether to preserve `{}` tombstones for cleared interaction states.
+ */
+function findMasterNodeBaseStyle(
+  components: ComponentMaster[],
+  instanceNode: DesignNode,
+  masterNodeId: string,
+): DesignNodeStyle | undefined {
+  const ref = instanceNode.componentRef;
+  if (!ref) return undefined;
+  const master = findMaster(components, ref.masterId);
+  if (!master) return undefined;
+  const baseTree = getInstanceBaseTree(master, ref.presetId);
+  return findDesignNodeById(baseTree, masterNodeId)?.style;
+}
+
+/**
+ * Merges incoming instance style overrides onto existing instance style overrides,
+ * deep-merging `states` per interaction state (`hover` | `active` | `focus`) so editing
+ * one state on an instance child preserves sibling state overrides and clear tombstones.
+ */
+function mergeInstanceOverrideStyle(
+  existingStyle: NodeOverride["style"] | undefined,
+  incomingStyle: NodeOverride["style"] | undefined,
+  masterBaseStyle?: DesignNodeStyle,
+): NodeOverride["style"] | undefined {
+  if (!incomingStyle) return existingStyle;
+  const nextStyle: Record<string, unknown> = { ...(existingStyle ?? {}), ...incomingStyle };
+  if (Object.prototype.hasOwnProperty.call(incomingStyle, "states")) {
+    const mergedStates = mergeInteractionStatesOverride(
+      existingStyle?.states,
+      incomingStyle.states,
+      masterBaseStyle?.states,
+    );
+    if (mergedStates !== undefined) {
+      nextStyle.states = mergedStates;
+    } else {
+      delete nextStyle.states;
+    }
+  }
+  return Object.keys(nextStyle).length > 0 ? (nextStyle as NodeOverride["style"]) : undefined;
+}
+
+/**
  * Applies a style patch to one node at a breakpoint (UPDATE_NODE_STYLE and its batch form).
  * Desktop edits write `style`; other breakpoints write `responsiveOverrides[breakpoint]`.
  * Every key replaces, except `padding`, which merges per side with that node's own padding, so
@@ -482,6 +536,7 @@ export function applyNodeStylePatch<T extends TreeNode>(node: T, patch: Partial<
   const current = node as unknown as StylableNode;
   const paddingPatch = patch.padding;
   const hasTokenBindingsPatch = "tokenBindings" in patch;
+  const hasStatesPatch = "states" in patch;
   if (breakpoint === "desktop") {
     const style: Partial<DesignNodeStyle> = { ...current.style, ...patch };
     if (paddingPatch) style.padding = { ...current.style?.padding, ...paddingPatch };
@@ -498,6 +553,15 @@ export function applyNodeStylePatch<T extends TreeNode>(node: T, patch: Partial<
         }
         if (Object.keys(cleaned).length > 0) style.tokenBindings = cleaned;
         else delete style.tokenBindings;
+      }
+    }
+    if (hasStatesPatch) {
+      if (patch.states === undefined) {
+        delete style.states;
+      } else {
+        const mergedStates = mergeInteractionStates(current.style?.states, patch.states);
+        if (mergedStates) style.states = mergedStates;
+        else delete style.states;
       }
     }
     return { ...node, style } as T;
@@ -545,6 +609,15 @@ export function applyNodeStylePatch<T extends TreeNode>(node: T, patch: Partial<
     } else {
       delete override.tokenBindings;
     }
+  }
+  if (hasStatesPatch) {
+    const mergedStates = mergeInteractionStatesOverride(
+      existing?.states,
+      patch.states,
+      current.style?.states,
+    );
+    if (mergedStates !== undefined) override.states = mergedStates;
+    else delete override.states;
   }
   return withBreakpointOverride(node, breakpoint, override);
 }
@@ -1122,7 +1195,7 @@ function updateItemTree(
 // Actions that should NOT auto-accept an active AI preview
 const AI_PREVIEW_SAFE_ACTIONS = new Set([
   "START_AI_PREVIEW", "ACCEPT_AI_PREVIEW", "RESTORE_AI_PREVIEW",
-  "SET_VIEWPORT", "LOAD_STATE", "APPLY_REMOTE_STATE", "UNDO", "REDO", "PUSH_HISTORY",
+  "SET_VIEWPORT", "SET_INTERACTION_STATE", "LOAD_STATE", "APPLY_REMOTE_STATE", "UNDO", "REDO", "PUSH_HISTORY",
   "SET_PROMPT", "SET_SITE_TYPE", "TOGGLE_PROMPT_PANEL", "SET_SPLIT_RATIO",
   "SET_PROMPT_STATUS", "ADD_PROMPT_HISTORY", "REPLACE_SITE", "RESTORE_SITE",
   "ADD_AGENT_DIRECTION", "UPDATE_AGENT_DIRECTION", "REMOVE_AGENT_DIRECTION", "CLEAR_RESOLVED_AGENT_DIRECTIONS",
@@ -1130,6 +1203,24 @@ const AI_PREVIEW_SAFE_ACTIONS = new Set([
 ]);
 
 export function canvasReducer(
+  state: CanvasReducerState,
+  action: CanvasAction
+): CanvasReducerState {
+  const next = canvasReducerInner(state, action);
+  if (
+    next !== state &&
+    action.type !== "SET_INTERACTION_STATE" &&
+    (next.selection?.selectedNodeId !== state.selection?.selectedNodeId ||
+      next.selection?.activeItemId !== state.selection?.activeItemId)
+  ) {
+    return (next.activeInteractionState ?? "default") === "default"
+      ? next
+      : { ...next, activeInteractionState: "default" };
+  }
+  return next;
+}
+
+function canvasReducerInner(
   state: CanvasReducerState,
   action: CanvasAction
 ): CanvasReducerState {
@@ -1143,7 +1234,7 @@ export function canvasReducer(
   // Only viewport, selection, undo/redo, and master-edit-specific actions pass through.
   if (state.masterEditSession) {
     const ALLOWED_DURING_MASTER_EDIT = new Set([
-      "SET_VIEWPORT", "UNDO", "REDO", "PUSH_HISTORY",
+      "SET_VIEWPORT", "SET_INTERACTION_STATE", "UNDO", "REDO", "PUSH_HISTORY",
       "SELECT_NODE", "DESELECT_ALL", "ESCAPE",
       "UPDATE_MASTER_NODE", "UPDATE_MASTER_NODE_STYLE",
       "COMMIT_MASTER_EDIT", "CANCEL_MASTER_EDIT",
@@ -2549,6 +2640,7 @@ export function canvasReducer(
     case "DESELECT_ALL": {
       return {
         ...state,
+        activeInteractionState: "default",
         selection: {
           selectedItemIds: [],
           activeItemId: null,
@@ -3157,6 +3249,7 @@ export function canvasReducer(
 
       return {
         ...state,
+        activeInteractionState: "default",
         items: [...nonArtboards, ...action.artboards],
         prompt: {
           ...state.prompt,
@@ -3184,6 +3277,7 @@ export function canvasReducer(
 
       return {
         ...state,
+        activeInteractionState: "default",
         items: [...nonArtboards, ...action.artboards],
         selection: {
           selectedItemIds: [],
@@ -3422,8 +3516,9 @@ export function canvasReducer(
       if (!instanceNode?.componentRef) return state;
 
       const existing = instanceNode.componentRef.overrides[masterNodeId] ?? {};
+      const masterBaseStyle = findMasterNodeBaseStyle(state.components, instanceNode, masterNodeId);
       const merged: NodeOverride = {
-        style: filtered.style ? { ...existing.style, ...filtered.style } : existing.style,
+        style: mergeInstanceOverrideStyle(existing.style, filtered.style, masterBaseStyle),
         content: filtered.content ? { ...existing.content, ...filtered.content } : existing.content,
         hidden: filtered.hidden ? { ...existing.hidden, ...filtered.hidden } : existing.hidden,
       };
@@ -3479,8 +3574,9 @@ export function canvasReducer(
         if (!instanceNode?.componentRef) continue;
 
         const existing = instanceNode.componentRef.overrides[masterNodeId] ?? {};
+        const masterBaseStyle = findMasterNodeBaseStyle(state.components, instanceNode, masterNodeId);
         const merged: NodeOverride = {
-          style: filtered.style ? { ...existing.style, ...filtered.style } : existing.style,
+          style: mergeInstanceOverrideStyle(existing.style, filtered.style, masterBaseStyle),
           content: filtered.content ? { ...existing.content, ...filtered.content } : existing.content,
           hidden: filtered.hidden ? { ...existing.hidden, ...filtered.hidden } : existing.hidden,
         };
@@ -3589,9 +3685,13 @@ export function canvasReducer(
       const instanceNode = findDesignNodeById(tree, instanceId);
       if (!instanceNode?.componentRef) return state;
 
-      const filteredSet = action.set ? filterAllowedOverrides({ style: action.set } as NodeOverride).style ?? {} : {};
+      const filteredSet = action.set
+        ? filterAllowedOverrides({ style: action.set } as NodeOverride).style
+        : undefined;
       const existing = instanceNode.componentRef.overrides[masterNodeId] ?? {};
-      const nextStyle: Record<string, unknown> = { ...(existing.style ?? {}), ...filteredSet };
+      const masterBaseStyle = findMasterNodeBaseStyle(state.components, instanceNode, masterNodeId);
+      const mergedStyle = mergeInstanceOverrideStyle(existing.style, filteredSet, masterBaseStyle);
+      const nextStyle: Record<string, unknown> = { ...(mergedStyle ?? {}) };
       for (const key of action.remove ?? []) delete nextStyle[key];
       const nextEntry: NodeOverride = { ...existing };
       if (Object.keys(nextStyle).length > 0) nextEntry.style = nextStyle as NodeOverride["style"];
@@ -3833,10 +3933,9 @@ export function canvasReducer(
 
       const updatedComponents = state.components.map((c) => {
         if (c.id !== action.masterId) return c;
-        const updatedTree = updateNodeInTree(c.tree, action.nodeId, (n) => ({
-          ...n,
-          style: { ...n.style, ...action.style },
-        }));
+        const updatedTree = updateNodeInTree(c.tree, action.nodeId, (n) =>
+          applyNodeStylePatch(n, action.style, "desktop")
+        );
         return { ...c, tree: updatedTree };
       });
 
@@ -3863,6 +3962,7 @@ export function canvasReducer(
 
       const nextState: CanvasReducerState = {
         ...stateWithHistory,
+        activeInteractionState: "default",
         components: updatedComponents,
         masterEditSession: null,
       };
@@ -3893,6 +3993,7 @@ export function canvasReducer(
 
       const nextState: CanvasReducerState = {
         ...state,
+        activeInteractionState: "default",
         components: restoredComponents,
         history: rewoundHistory,
         masterEditSession: null,
@@ -3943,6 +4044,7 @@ export function canvasReducer(
     case "LOAD_STATE": {
       return {
         ...action.state,
+        activeInteractionState: "default",
         selection: {
           ...action.state.selection,
           selectedNodeIds: action.state.selection.selectedNodeIds ?? [],
@@ -3974,6 +4076,9 @@ export function canvasReducer(
       const nextState = action.rebase ? keepLocalViewState(action.state, state) : action.state;
       return {
         ...nextState,
+        activeInteractionState: action.rebase
+          ? (state.activeInteractionState ?? "default")
+          : "default",
         selection: {
           ...nextState.selection,
           selectedNodeIds: nextState.selection.selectedNodeIds ?? [],
@@ -4045,6 +4150,14 @@ export function canvasReducer(
         ...state,
         activeBreakpoint: action.breakpoint,
         updatedAt: now(),
+      };
+    }
+
+    case "SET_INTERACTION_STATE": {
+      if ((state.activeInteractionState ?? "default") === action.state) return state;
+      return {
+        ...state,
+        activeInteractionState: action.state,
       };
     }
 

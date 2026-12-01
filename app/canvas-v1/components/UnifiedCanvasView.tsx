@@ -2491,6 +2491,9 @@ export function UnifiedCanvasView({
           masterEditSession={state.masterEditSession}
           components={state.components}
           dispatch={dispatch}
+          activeInteractionState={state.activeInteractionState ?? "default"}
+          variableStore={state.variables ?? null}
+          selectedNodeId={state.selection.selectedNodeId}
         />
       )}
 

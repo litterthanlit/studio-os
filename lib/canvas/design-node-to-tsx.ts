@@ -22,6 +22,19 @@ import {
   type DesignVariableStore,
   type TokenBindings,
 } from "./design-variables";
+import {
+  INTERACTION_STATES,
+  INTERACTION_STATE_PSEUDO,
+  INTERACTION_STATE_TW_PREFIX,
+  collectTreeStateCss,
+  interactionStateToCssDeclarations,
+  isNonEmptyStateOverride,
+  nodeHasInteractionStates,
+  nodeNeedsInteractiveTabIndex,
+  stateDeclarationsEqual,
+  treeHasInteractionStates,
+  type InteractionState,
+} from "./interaction-states";
 import { MOBILE_MEDIA_MAX_WIDTH } from "./compose";
 import { resolveIcon } from "./icon-registry";
 import { resolveBreakpointTree } from "./responsive-tree";
@@ -184,6 +197,20 @@ function desktopInlineConflicts(
     targetKey === "border"
   ) {
     return hasInlineValue(desktopInline, "border");
+  }
+  if (
+    targetKey === "borderTopColor" ||
+    targetKey === "borderTopWidth" ||
+    targetKey === "borderTopStyle"
+  ) {
+    return hasInlineValue(desktopInline, "border") || hasInlineValue(desktopInline, "borderTop");
+  }
+  if (
+    targetKey === "outlineWidth" ||
+    targetKey === "outlineColor" ||
+    targetKey === "outlineStyle"
+  ) {
+    return hasInlineValue(desktopInline, "outline");
   }
   return false;
 }
@@ -1161,6 +1188,533 @@ function tsxShadersMatch(
   );
 }
 
+const STATE_CASCADE_ORDER: readonly InteractionState[] = ["hover", "focus", "active"];
+
+function stateHashBase36(input: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < input.length; i += 1) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(36).padStart(6, "0");
+}
+
+function stateNodeClass(scope: string, nodeId: string): string {
+  return `sos-state-${scopedMotionExportId(scope, nodeId)}`;
+}
+
+function isSafeForTailwindArbitrary(prop: string, value: string): boolean {
+  if (!value || value.length > 160) return false;
+  if (/[\[\]{}<>;\\"'_\r\n]/.test(value)) return false;
+  if (prop === "background") {
+    if (/\bin\s+oklch\b/i.test(value)) return false;
+    if ((value.match(/,/g)?.length ?? 0) > 2) return false;
+  }
+  return true;
+}
+
+function formatTailwindArbitraryValue(value: string): string {
+  return value
+    .trim()
+    .replace(/\s*,\s*/g, ",")
+    .replace(/\(\s+/g, "(")
+    .replace(/\s+\)/g, ")")
+    .replace(/\s+/g, "_");
+}
+
+function nodeNeedsStateTextGradientSpan(node: DesignNode): boolean {
+  if (!nodeHasInteractionStates(node)) return false;
+  const mobileStyle = resolveEffectiveStyle(node, "mobile");
+  const hasBaseGrad =
+    Boolean(node.style.textGradient && node.style.textGradient.stops.length >= 2) ||
+    Boolean(mobileStyle.textGradient && mobileStyle.textGradient.stops.length >= 2);
+  if (hasBaseGrad) return true;
+  for (const state of INTERACTION_STATES) {
+    const dGrad = node.style.states?.[state]?.textGradient;
+    if (dGrad && dGrad.stops.length >= 2) return true;
+    const mGrad = mobileStyle.states?.[state]?.textGradient;
+    if (mGrad && mGrad.stops.length >= 2) return true;
+  }
+  return false;
+}
+
+function extractMobileStateRulesFromCss(css: string): string[] {
+  const match = css.match(/@media \(max-width: \d+px\) \{\n([\s\S]*?)\n\}/);
+  if (!match) return [];
+  return match[1]!
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean);
+}
+
+const TAILWIND_ARBITRARY_CHECK_PROPS = new Set([
+  "background",
+  "box-shadow",
+  "filter",
+  "backdrop-filter",
+  "-webkit-backdrop-filter",
+  "clip-path",
+  "-webkit-clip-path",
+  "transform",
+  "transform-origin",
+  "outline",
+  "outline-offset",
+]);
+
+type FallbackNodeEntry = {
+  node: DesignNode;
+  desktopFallbackByState: Partial<Record<InteractionState, Record<string, string>>>;
+  textGradientByState: Partial<Record<InteractionState, Record<string, string>>>;
+  hasMobileDiff: boolean;
+  mobileHashPart: string;
+};
+
+type TsxStateFallbackResult = {
+  css: string;
+  fallbackClassByNodeId: Map<string, string>;
+};
+
+function formatImportantCssDecls(decls: Record<string, string>): string {
+  return Object.entries(decls)
+    .map(([prop, val]) => `${prop}: ${val} !important;`)
+    .join(" ");
+}
+
+/**
+ * Collects scoped `<style>` fallback rules ONLY for interactive-state cases that cannot be
+ * cleanly expressed as single-element Tailwind utilities:
+ * 1. `textGradient` overridden/cleared inside a state (targets inner `<span data-text-gradient="true">`)
+ * 2. Mobile-specific `responsiveOverrides.mobile.states` overrides (different/cleared state on mobile)
+ * 3. Complex declaration values unsuitable for Tailwind arbitrary syntax (e.g. OKLCh/multi-stop gradients)
+ */
+function collectTsxStateFallback(
+  root: DesignNode,
+  variableStore?: DesignVariableStore | null,
+): TsxStateFallbackResult {
+  if (!treeHasInteractionStates(root)) {
+    return { css: "", fallbackClassByNodeId: new Map() };
+  }
+
+  const entries: FallbackNodeEntry[] = [];
+
+  const visit = (node: DesignNode) => {
+    if (nodeHasInteractionStates(node)) {
+      const desktopFallbackByState: Partial<Record<InteractionState, Record<string, string>>> = {};
+      const textGradientByState: Partial<Record<InteractionState, Record<string, string>>> = {};
+      let needsFallback = false;
+
+      for (const state of STATE_CASCADE_ORDER) {
+        const stateOv = node.style.states?.[state];
+        if (!stateOv || !isNonEmptyStateOverride(stateOv)) continue;
+        const { declarations, textGradientDeclarations } = interactionStateToCssDeclarations(
+          stateOv,
+          node.style,
+          variableStore ?? undefined,
+        );
+        if (textGradientDeclarations && Object.keys(textGradientDeclarations).length > 0) {
+          textGradientByState[state] = textGradientDeclarations;
+          needsFallback = true;
+        }
+        const unsafeDecls: Record<string, string> = {};
+        for (const [prop, val] of Object.entries(declarations)) {
+          if (prop === "background-color" && declarations["background"]) continue;
+          if (TAILWIND_ARBITRARY_CHECK_PROPS.has(prop) && !isSafeForTailwindArbitrary(prop, val)) {
+            unsafeDecls[prop] = val;
+          }
+        }
+        if (Object.keys(unsafeDecls).length > 0) {
+          desktopFallbackByState[state] = unsafeDecls;
+          needsFallback = true;
+        }
+      }
+
+      const mobileStyle = node.responsiveOverrides?.mobile
+        ? resolveEffectiveStyle(node, "mobile")
+        : undefined;
+      let hasMobileDiff = false;
+      let mobileHashPart = "";
+      if (mobileStyle) {
+        const mobileCompiledSummary: Record<string, unknown> = {};
+        for (const state of STATE_CASCADE_ORDER) {
+          const stateOv = node.style.states?.[state];
+          const mobileOv = mobileStyle.states?.[state];
+          const hasDesktopOv = Boolean(stateOv && isNonEmptyStateOverride(stateOv));
+          const hasMobileOv = Boolean(mobileOv && isNonEmptyStateOverride(mobileOv));
+          const desktopCompiled = hasDesktopOv
+            ? interactionStateToCssDeclarations(stateOv!, node.style, variableStore ?? undefined)
+            : null;
+          const mobileCompiled = hasMobileOv
+            ? interactionStateToCssDeclarations(mobileOv!, mobileStyle, variableStore ?? undefined)
+            : null;
+          const compiledDiffers =
+            Boolean(desktopCompiled) !== Boolean(mobileCompiled) ||
+            (desktopCompiled !== null &&
+              mobileCompiled !== null &&
+              !stateDeclarationsEqual(desktopCompiled, mobileCompiled));
+          if (compiledDiffers) {
+            hasMobileDiff = true;
+            needsFallback = true;
+            mobileCompiledSummary[state] = mobileCompiled ?? "cleared";
+          }
+        }
+        if (hasMobileDiff) {
+          mobileHashPart = JSON.stringify({
+            states: mobileCompiledSummary,
+            gradient: mobileStyle.gradient,
+            textGradient: mobileStyle.textGradient,
+            background: mobileStyle.background,
+          });
+        }
+      }
+
+      if (needsFallback) {
+        entries.push({
+          node,
+          desktopFallbackByState,
+          textGradientByState,
+          hasMobileDiff,
+          mobileHashPart,
+        });
+      }
+    }
+
+    for (const child of node.children ?? []) {
+      visit(child);
+    }
+  };
+
+  visit(root);
+
+  if (entries.length === 0) {
+    return { css: "", fallbackClassByNodeId: new Map() };
+  }
+
+  const hashSeed = entries
+    .map(
+      (e) =>
+        `${e.node.id}|${JSON.stringify(e.desktopFallbackByState)}|${JSON.stringify(e.textGradientByState)}|${e.mobileHashPart}`,
+    )
+    .join("\n");
+  const scope = stateHashBase36(hashSeed);
+
+  const fallbackClassByNodeId = new Map<string, string>();
+  const desktopRules: string[] = [];
+  const mobileRules: string[] = [];
+
+  for (const entry of entries) {
+    const cls = stateNodeClass(scope, entry.node.id);
+    fallbackClassByNodeId.set(entry.node.id, cls);
+    const selector = `.${cls}`;
+
+    for (const state of STATE_CASCADE_ORDER) {
+      const pseudo = INTERACTION_STATE_PSEUDO[state];
+      const desktopDecls = entry.desktopFallbackByState[state];
+      if (desktopDecls && Object.keys(desktopDecls).length > 0) {
+        desktopRules.push(`${selector}${pseudo} { ${formatImportantCssDecls(desktopDecls)} }`);
+      }
+      const tgDecls = entry.textGradientByState[state];
+      if (tgDecls && Object.keys(tgDecls).length > 0) {
+        const body = formatImportantCssDecls(tgDecls);
+        desktopRules.push(
+          `${selector}${pseudo}[data-text-gradient="true"], ${selector}${pseudo} [data-text-gradient="true"] { ${body} }`,
+        );
+      }
+    }
+
+    if (entry.hasMobileDiff) {
+      const singleNode: DesignNode = { ...entry.node, children: undefined };
+      // Double class selector gives (0,3,0) specificity inside `@layer utilities` so mobile
+      // `@media` rules cleanly override desktop Tailwind `hover:!` utilities `(0,2,0)`.
+      const mobileCollected = collectTreeStateCss(singleNode, {
+        selectorForNode: () => `.${cls}.${cls}`,
+        variableStore: variableStore ?? undefined,
+        editorCanvas: false,
+        dividerIsDirectHr: true,
+      }).css;
+      const extracted = extractMobileStateRulesFromCss(mobileCollected);
+      mobileRules.push(...extracted);
+    }
+  }
+
+  const sections: string[] = [];
+  if (desktopRules.length > 0) {
+    sections.push(desktopRules.join("\n"));
+  }
+  if (mobileRules.length > 0) {
+    sections.push(
+      `@media (max-width: ${MOBILE_MAX}px) {\n${mobileRules.map((r) => `  ${r}`).join("\n")}\n}`,
+    );
+  }
+  const innerCss = sections.join("\n");
+  // Place fallback rules inside `@layer utilities` so `!important` declarations compete in the
+  // same CSS Cascade layer as Tailwind v4 utilities (instead of losing to layered `!important`).
+  const css = innerCss
+    ? `@layer theme, base, components, utilities;\n@layer utilities {\n${innerCss
+        .split("\n")
+        .map((line) => (line ? `  ${line}` : ""))
+        .join("\n")}\n}`
+    : "";
+
+  return {
+    css,
+    fallbackClassByNodeId,
+  };
+}
+
+function stateClassesForNode(
+  node: DesignNode,
+  desktopInline: CSSProperties,
+  hasMotion: boolean,
+  variableStore: DesignVariableStore | null | undefined,
+  fallbackClass: string | undefined,
+  existingClasses: readonly string[] = [],
+): string[] {
+  if (!nodeHasInteractionStates(node)) return [];
+
+  const classes: string[] = [];
+  if (fallbackClass) {
+    classes.push(fallbackClass);
+  }
+
+  const hasTransitionClass = existingClasses.some(
+    (c) => c === "transition" || c.startsWith("transition-"),
+  );
+  if (node.style.transition === undefined) {
+    if (!hasTransitionClass) {
+      classes.push("transition-all");
+    }
+    classes.push("duration-150", "motion-reduce:transition-none");
+  }
+
+  const mobileStyle = node.responsiveOverrides?.mobile
+    ? resolveEffectiveStyle(node, "mobile")
+    : undefined;
+  const hasPointerState =
+    isNonEmptyStateOverride(node.style.states?.hover) ||
+    isNonEmptyStateOverride(node.style.states?.active) ||
+    isNonEmptyStateOverride(mobileStyle?.states?.hover) ||
+    isNonEmptyStateOverride(mobileStyle?.states?.active);
+  const isInteractiveElement =
+    node.type === "button" ||
+    node.type === "frame" ||
+    Boolean(safeLinkHref(node.content?.href));
+  if (hasPointerState && isInteractiveElement && !existingClasses.includes("cursor-pointer")) {
+    classes.push("cursor-pointer");
+  }
+
+  const conflictInline: CSSProperties = { ...desktopInline };
+  if (hasMotion) {
+    if (node.style.motion || node.style.transition?.hoverOpacity !== undefined) {
+      conflictInline.opacity = 1;
+    }
+    if (node.style.motion?.preset === "blurIn") {
+      conflictInline.filter = "blur(0px)";
+    }
+    if (
+      node.style.transition?.hoverScale !== undefined ||
+      node.style.transition?.hoverTranslateY !== undefined
+    ) {
+      conflictInline.transform = "none";
+    }
+  }
+
+  const bangFor = (key: keyof CSSProperties): string =>
+    desktopInlineConflicts(conflictInline, key) ? "!" : "";
+
+  for (const state of STATE_CASCADE_ORDER) {
+    const stateOv = node.style.states?.[state];
+    if (!stateOv || !isNonEmptyStateOverride(stateOv)) continue;
+    const prefix = INTERACTION_STATE_TW_PREFIX[state];
+    const { declarations } = interactionStateToCssDeclarations(
+      stateOv,
+      node.style,
+      variableStore ?? undefined,
+    );
+
+    const cssProps: CSSProperties = {};
+    const postClasses: string[] = [];
+
+    if (declarations["background-image"] === "none") {
+      classes.push(`${prefix}${bangFor("backgroundImage")}[background-image:none]`);
+    }
+    if (declarations["background"]) {
+      if (isSafeForTailwindArbitrary("background", declarations["background"])) {
+        postClasses.push(
+          `${prefix}${bangFor("background")}[background:${formatTailwindArbitraryValue(declarations["background"])}]`,
+        );
+      }
+    } else if (declarations["background-color"]) {
+      if (declarations["background-color"] === "transparent") {
+        classes.push(`${prefix}${bangFor("backgroundColor")}bg-transparent`);
+      } else {
+        cssProps.backgroundColor = declarations["background-color"];
+      }
+    }
+
+    if (declarations["color"]) {
+      if (declarations["color"] === "inherit") {
+        classes.push(`${prefix}${bangFor("color")}text-inherit`);
+      } else {
+        cssProps.color = declarations["color"];
+      }
+    }
+
+    if (node.type === "divider") {
+      if (declarations["border-color"]) {
+        const colorVar = extractCssVarRef(declarations["border-color"]);
+        const arb = colorVar ?? formatTailwindArbitraryValue(declarations["border-color"]);
+        postClasses.push(`${prefix}${bangFor("borderTopColor")}[border-top-color:${arb}]`);
+      }
+      if (declarations["border-width"]) {
+        postClasses.push(
+          `${prefix}${bangFor("borderTopWidth")}[border-top-width:${formatTailwindArbitraryValue(declarations["border-width"])}]`,
+        );
+      }
+    } else {
+      if (declarations["border-color"]) {
+        if (declarations["border-color"] === "transparent") {
+          classes.push(`${prefix}${bangFor("borderColor")}border-transparent`);
+        } else {
+          cssProps.borderColor = declarations["border-color"];
+        }
+      }
+      if (declarations["border-width"]) {
+        const bwMatch = declarations["border-width"].match(/^(\d+(?:\.\d+)?)px$/);
+        const bwNum = bwMatch ? Number(bwMatch[1]) : undefined;
+        if (bwNum === 0) {
+          classes.push(`${prefix}${bangFor("borderWidth")}border-0`);
+        } else if (bwNum !== undefined && declarations["border-style"] === "solid") {
+          cssProps.borderWidth = bwNum;
+          cssProps.borderStyle = "solid";
+        } else if (bwNum !== undefined) {
+          classes.push(
+            `${prefix}${bangFor("borderWidth")}${bwNum === 1 ? "border" : `border-[${bwNum}px]`}`,
+          );
+        }
+      } else if (declarations["border-style"] === "solid") {
+        classes.push(`${prefix}${bangFor("borderStyle")}border-solid`);
+      }
+    }
+
+    if (declarations["border-radius"]) {
+      const brMatch = declarations["border-radius"].match(/^(\d+(?:\.\d+)?)px$/);
+      if (brMatch) {
+        cssProps.borderRadius = Number(brMatch[1]);
+      } else if (extractCssVarRef(declarations["border-radius"])) {
+        cssProps.borderRadius = declarations["border-radius"];
+      } else {
+        postClasses.push(
+          `${prefix}${bangFor("borderRadius")}rounded-[${formatTailwindArbitraryValue(declarations["border-radius"])}]`,
+        );
+      }
+    }
+
+    if (declarations["font-weight"]) {
+      const fw = Number(declarations["font-weight"]);
+      if (Number.isFinite(fw)) cssProps.fontWeight = fw;
+    }
+
+    if (declarations["text-decoration"]) {
+      if (declarations["text-decoration"] === "underline") {
+        classes.push(`${prefix}${bangFor("textDecoration")}underline`);
+      } else if (declarations["text-decoration"] === "line-through") {
+        cssProps.textDecoration = "line-through";
+      } else if (declarations["text-decoration"] === "none") {
+        classes.push(`${prefix}${bangFor("textDecoration")}no-underline`);
+      }
+    }
+
+    if (declarations["letter-spacing"]) {
+      postClasses.push(
+        `${prefix}${bangFor("letterSpacing")}tracking-[${formatTailwindArbitraryValue(declarations["letter-spacing"])}]`,
+      );
+    }
+
+    if (declarations["opacity"]) {
+      const op = Number(declarations["opacity"]);
+      if (Number.isFinite(op)) cssProps.opacity = op;
+    }
+
+    if (declarations["mix-blend-mode"]) {
+      postClasses.push(
+        `${prefix}${bangFor("mixBlendMode")}mix-blend-${declarations["mix-blend-mode"]}`,
+      );
+    }
+
+    const converted = cssToTailwindAndInline(cssProps, prefix, conflictInline);
+    classes.push(...converted.classes, ...postClasses);
+
+    if (declarations["box-shadow"] && isSafeForTailwindArbitrary("box-shadow", declarations["box-shadow"])) {
+      classes.push(
+        `${prefix}${bangFor("boxShadow")}[box-shadow:${formatTailwindArbitraryValue(declarations["box-shadow"])}]`,
+      );
+    }
+    if (declarations["filter"] && isSafeForTailwindArbitrary("filter", declarations["filter"])) {
+      classes.push(
+        `${prefix}${bangFor("filter")}[filter:${formatTailwindArbitraryValue(declarations["filter"])}]`,
+      );
+    }
+    if (
+      declarations["backdrop-filter"] &&
+      isSafeForTailwindArbitrary("backdrop-filter", declarations["backdrop-filter"])
+    ) {
+      const bfArb = formatTailwindArbitraryValue(declarations["backdrop-filter"]);
+      classes.push(
+        `${prefix}${bangFor("backdropFilter")}[backdrop-filter:${bfArb}]`,
+        `${prefix}${bangFor("WebkitBackdropFilter")}[-webkit-backdrop-filter:${bfArb}]`,
+      );
+    }
+    if (declarations["clip-path"] && isSafeForTailwindArbitrary("clip-path", declarations["clip-path"])) {
+      const cpArb = formatTailwindArbitraryValue(declarations["clip-path"]);
+      classes.push(
+        `${prefix}${bangFor("clipPath")}[clip-path:${cpArb}]`,
+        `${prefix}${bangFor("WebkitClipPath")}[-webkit-clip-path:${cpArb}]`,
+      );
+    }
+    if (declarations["transform"]) {
+      const tVal = declarations["transform"];
+      if (tVal === "none") {
+        const bang = bangFor("transform");
+        classes.push(`${prefix}${bang}[transform:none]`, `${prefix}${bang}scale-100`);
+      } else if (
+        !desktopInlineConflicts(conflictInline, "transform") &&
+        stateOv.transform?.scale &&
+        stateOv.transform.scale.x === stateOv.transform.scale.y &&
+        !stateOv.transform.rotate
+      ) {
+        classes.push(`${prefix}scale-[${stateOv.transform.scale.x}]`);
+      } else if (isSafeForTailwindArbitrary("transform", tVal)) {
+        classes.push(
+          `${prefix}${bangFor("transform")}[transform:${formatTailwindArbitraryValue(tVal)}]`,
+        );
+      }
+    }
+    if (
+      declarations["transform-origin"] &&
+      isSafeForTailwindArbitrary("transform-origin", declarations["transform-origin"])
+    ) {
+      classes.push(
+        `${prefix}${bangFor("transformOrigin")}[transform-origin:${formatTailwindArbitraryValue(declarations["transform-origin"])}]`,
+      );
+    }
+    if (declarations["outline"] && isSafeForTailwindArbitrary("outline", declarations["outline"])) {
+      classes.push(
+        `${prefix}${bangFor("outline")}[outline:${formatTailwindArbitraryValue(declarations["outline"])}]`,
+      );
+    }
+    if (
+      declarations["outline-offset"] &&
+      isSafeForTailwindArbitrary("outline-offset", declarations["outline-offset"])
+    ) {
+      classes.push(
+        `${prefix}${bangFor("outlineOffset")}[outline-offset:${formatTailwindArbitraryValue(declarations["outline-offset"])}]`,
+      );
+    }
+  }
+
+  return classes;
+}
+
 function renderNode(
   node: DesignNode,
   depth: number,
@@ -1170,6 +1724,7 @@ function renderNode(
   overCover = false,
   motionScope?: string,
   variableStore?: DesignVariableStore | null,
+  fallbackClassByNodeId?: Map<string, string>,
   shaderCollector?: TsxShaderCollector,
 ): string {
   if (!isExportRoot && Boolean(node.hidden?.desktop) && Boolean(node.hidden?.mobile)) {
@@ -1180,15 +1735,27 @@ function renderNode(
   const css = exportNodeStyle(node, hasMotion, undefined, variableStore);
   const { className, styleAttr, inline: nodeInline } = styleFromNode(css);
   const motionClasses = motionScope && hasMotion ? motionClassesForNode(node, motionScope) : [];
+  const baseClassList = className ? className.split(" ") : [];
+  const fallbackStateClass = fallbackClassByNodeId?.get(node.id);
+  const stateClasses = stateClassesForNode(
+    node,
+    nodeInline,
+    hasMotion,
+    variableStore,
+    fallbackStateClass,
+    [...baseClassList, ...motionClasses],
+  );
   const rawTokens = [
-    ...(className ? className.split(" ") : []),
+    ...baseClassList,
     ...responsiveClassesForNode(node, undefined, hasMotion, variableStore),
     ...motionClasses,
+    ...stateClasses,
   ].filter(Boolean);
   const coveredTokens = withOverCoverTokens(rawTokens, node, overCover);
   const mergedTokens = applyNodeHiddenClasses(coveredTokens, node);
   const mergedClass = mergedTokens.join(" ");
   const idAttr = nodeIdAttr(node.id, nodeIdAttributes);
+  const tabIndexAttr = nodeNeedsInteractiveTabIndex(node) ? " tabIndex={0}" : "";
 
   switch (node.type) {
     case "frame": {
@@ -1221,7 +1788,7 @@ function renderNode(
       const frameClass = applyNodeHiddenClasses(frameTokens, node).join(" ");
 
       const lines: string[] = [];
-      lines.push(`${pad}<${tag}${idAttr}${attrs(frameClass, styleAttr)}>`);
+      lines.push(`${pad}<${tag}${idAttr}${tabIndexAttr}${attrs(frameClass, styleAttr)}>`);
 
       if (hasAnyShader && shaderCollector) {
         const baseShaderClass = "absolute inset-0 w-full h-full z-0 pointer-events-none rounded-[inherit]";
@@ -1323,6 +1890,7 @@ function renderNode(
           hasAnyBgLayer,
           motionScope,
           variableStore,
+          fallbackClassByNodeId,
           shaderCollector,
         );
         if (rendered) lines.push(rendered);
@@ -1347,7 +1915,7 @@ function renderNode(
           : mergedTokens;
       const textClass = textTokens.join(" ");
       const lines: string[] = [];
-      lines.push(`${pad}<${tag}${idAttr}${hrefAttr}${attrs(textClass, styleAttr)}>`);
+      lines.push(`${pad}<${tag}${idAttr}${hrefAttr}${tabIndexAttr}${attrs(textClass, styleAttr)}>`);
 
       if (node.content?.kicker) {
         lines.push(
@@ -1367,6 +1935,8 @@ function renderNode(
           ? gradientToCss(mobileTextStyle.textGradient)
           : "";
       const hasTextGradient = Boolean(desktopTextGradCss || mobileTextGradCss);
+      const needsStateTextGrad = nodeNeedsStateTextGradientSpan(node);
+      const textGradDataAttr = needsStateTextGrad ? ' data-text-gradient="true"' : "";
 
       if (useRichText || node.content?.text) {
         const innerParts = useRichText
@@ -1376,9 +1946,19 @@ function renderNode(
         if (hasTextGradient) {
           const gradAttrs = buildTextGradientSpanAttrs(desktopTextGradCss, mobileTextGradCss);
           if (innerParts.length === 1) {
-            lines.push(`${indent(depth + 1)}<span${gradAttrs}>${innerParts[0]}</span>`);
+            lines.push(`${indent(depth + 1)}<span${textGradDataAttr}${gradAttrs}>${innerParts[0]}</span>`);
           } else {
-            lines.push(`${indent(depth + 1)}<span${gradAttrs}>`);
+            lines.push(`${indent(depth + 1)}<span${textGradDataAttr}${gradAttrs}>`);
+            for (const part of innerParts) {
+              lines.push(`${indent(depth + 2)}${part}`);
+            }
+            lines.push(`${indent(depth + 1)}</span>`);
+          }
+        } else if (needsStateTextGrad) {
+          if (innerParts.length === 1) {
+            lines.push(`${indent(depth + 1)}<span data-text-gradient="true">${innerParts[0]}</span>`);
+          } else {
+            lines.push(`${indent(depth + 1)}<span data-text-gradient="true">`);
             for (const part of innerParts) {
               lines.push(`${indent(depth + 2)}${part}`);
             }
@@ -1428,7 +2008,7 @@ function renderNode(
         const img = `<img src=${jsxAttrValue(src)} alt=${jsxAttrValue(alt)}${attrs(imgClass, imgStyleAttr)} />`;
         return `${pad}<a${idAttr} href=${jsxAttrValue(href)}${attrs(anchorTokens.join(" "), anchorStyleAttr)}>${img}</a>`;
       }
-      const img = `<img${idAttr} src=${jsxAttrValue(src)} alt=${jsxAttrValue(alt)}${attrs(mergedClass, styleAttr)} />`;
+      const img = `<img${idAttr}${tabIndexAttr} src=${jsxAttrValue(src)} alt=${jsxAttrValue(alt)}${attrs(mergedClass, styleAttr)} />`;
       return `${pad}${img}`;
     }
 
@@ -1515,13 +2095,23 @@ function renderNode(
       const mobileRuleArb =
         mobileRule !== desktopRule ? inlineValueForArbitraryClass("borderTop", mobileRule) : null;
       const mp = mobileResponsivePrefix();
+      const dividerBaseClasses = dividerBox.className ? dividerBox.className.split(" ") : [];
+      const dividerStateClasses = stateClassesForNode(
+        node,
+        hrInline,
+        hasMotion,
+        variableStore,
+        fallbackStateClass,
+        [...dividerBaseClasses, ...motionClasses],
+      );
       const dividerTokens = applyNodeHiddenClasses(
         withOverCoverTokens(
           [
-            ...(dividerBox.className ? dividerBox.className.split(" ") : []),
+            ...dividerBaseClasses,
             ...responsiveClassesForNode(dividerBoxNode, hrInline, hasMotion, variableStore),
             ...(mobileRuleArb ? [`${mp}![border-top:${mobileRuleArb}]`] : []),
             ...motionClasses,
+            ...dividerStateClasses,
           ].filter(Boolean),
           dividerBoxNode,
           overCover,
@@ -1529,7 +2119,7 @@ function renderNode(
         dividerBoxNode,
       );
       const hrStyle = serializeJsxStyle(hrInline);
-      return `${pad}<hr${idAttr}${attrs(dividerTokens.join(" "), hrStyle)} />`;
+      return `${pad}<hr${idAttr}${tabIndexAttr}${attrs(dividerTokens.join(" "), hrStyle)} />`;
     }
 
     case "icon": {
@@ -1538,7 +2128,7 @@ function renderNode(
       const size = iconSizeOf(node);
       const strokeWidth = iconStrokeWidthOf(node);
       const aria = node.content?.label ? ` aria-label=${jsxAttrValue(node.content.label)}` : ` aria-hidden="true"`;
-      return `${pad}<${icon.pascalName}${idAttr} size={${size}} strokeWidth={${strokeWidth}}${aria}${attrs(mergedClass, styleAttr)} />`;
+      return `${pad}<${icon.pascalName}${idAttr}${tabIndexAttr} size={${size}} strokeWidth={${strokeWidth}}${aria}${attrs(mergedClass, styleAttr)} />`;
     }
 
     case "input": {
@@ -1552,6 +2142,14 @@ function renderNode(
         const track = cssToTailwindAndInline(hasMotion ? withoutMotionStyleProperties(trackCss, node) : trackCss);
         const knob = Number(toggleThumbStyle(node).width);
         const mobileKnob = Number(toggleThumbStyle(resolveBreakpointTree(node, "mobile")).width);
+        const toggleStateClasses = stateClassesForNode(
+          node,
+          track.inline,
+          hasMotion,
+          variableStore,
+          fallbackStateClass,
+          ["transition-colors", ...track.classes, ...motionClasses],
+        );
         const trackTokens = applyNodeHiddenClasses(
           withOverCoverTokens(
             [
@@ -1559,6 +2157,7 @@ function renderNode(
               ...track.classes,
               ...responsiveClassesForNode(node, track.inline, hasMotion, variableStore),
               ...motionClasses.filter((cls) => cls !== "transition-colors"),
+              ...toggleStateClasses,
             ].filter(Boolean),
             node,
             overCover,
@@ -1619,6 +2218,7 @@ function renderNode(
               ),
               ...stateClass.split(" ").filter(Boolean),
               ...motionClasses,
+              ...stateClasses,
             ],
             node,
             overCover,
@@ -1664,7 +2264,7 @@ function renderNode(
       }
       const inner = svgElementsToJsxLines(elements, indent(depth + 1));
       return [
-        `${pad}<svg${idAttr} viewBox=${jsxAttrValue(viewBox)} fill="none" stroke="currentColor"${attrs(mergedClass, styleAttr)}>`,
+        `${pad}<svg${idAttr}${tabIndexAttr} viewBox=${jsxAttrValue(viewBox)} fill="none" stroke="currentColor"${attrs(mergedClass, styleAttr)}>`,
         ...inner,
         `${pad}</svg>`,
       ].join("\n");
@@ -1931,6 +2531,8 @@ class StudioSharedShaderPool {
       this.canvas.height = height;
     }
     gl.viewport(0, 0, width, height);
+    gl.clearColor(0, 0, 0, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
     gl.useProgram(entry.program);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.vertexBuffer);
     if (entry.aPosition >= 0) {
@@ -2301,22 +2903,27 @@ export function designNodeToTSX(
         selectorForNode: (nodeId) => `.${motionNodeClass(motionScope, nodeId)}`,
       }).css
     : "";
-  const hasActiveMotion = Boolean(motionCss);
+  const stateFallback = collectTsxStateFallback(node, variableStore);
+  const combinedCss = [motionCss, stateFallback.css].filter(Boolean).join("\n");
+  const hasActiveStyleBlock = Boolean(combinedCss);
   const hasShaders = treeHasShaders(node);
   const shaderCollector = hasShaders ? createTsxShaderCollector() : undefined;
   const usedIcons = new Set<string>();
   const renderedBody = renderNode(
     node,
-    hasActiveMotion ? 3 : 2,
+    hasActiveStyleBlock ? 3 : 2,
     true,
     usedIcons,
     nodeIdAttributes,
     false,
     motionScope,
     variableStore,
+    stateFallback.fallbackClassByNodeId.size > 0
+      ? stateFallback.fallbackClassByNodeId
+      : undefined,
     shaderCollector,
   );
-  const body = renderedBody.trim() ? renderedBody : `${indent(hasActiveMotion ? 3 : 2)}null`;
+  const body = renderedBody.trim() ? renderedBody : `${indent(hasActiveStyleBlock ? 3 : 2)}null`;
   const iconImport =
     usedIcons.size > 0
       ? `import { ${[...usedIcons].sort().join(", ")} } from "lucide-react";\n\n`
@@ -2326,8 +2933,8 @@ export function designNodeToTSX(
   );
 
   if (!hasEmittedShaders) {
-    if (hasActiveMotion) {
-      const safeCss = escapeTemplateLiteral(motionCss);
+    if (hasActiveStyleBlock) {
+      const safeCss = escapeTemplateLiteral(combinedCss);
       return `/** Generated by Studio OS — React + Tailwind export */
 ${iconImport}export function ${componentName}() {
   return (
@@ -2361,8 +2968,8 @@ ${body}
     shaderCollector!.configs,
   );
 
-  if (hasActiveMotion) {
-    const safeCss = escapeTemplateLiteral(motionCss);
+  if (hasActiveStyleBlock) {
+    const safeCss = escapeTemplateLiteral(combinedCss);
     return `"use client";
 
 /** Generated by Studio OS — React + Tailwind export */

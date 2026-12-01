@@ -25,6 +25,10 @@ import {
   type ShaderFillValue,
 } from "@/lib/canvas/design-node";
 import { cloneShaderFillValue } from "@/lib/canvas/shader-utils";
+import {
+  cloneInteractionStates,
+  type InteractionStatesMap,
+} from "@/lib/canvas/interaction-states";
 import { resolveTree } from "@/lib/canvas/component-resolver";
 import { artboardBreakpoint } from "@/lib/canvas/responsive-tree";
 import {
@@ -165,6 +169,9 @@ const STYLE_COPY_KEYS: Array<keyof DesignNodeStyle> = [
   "muted",
   "accent",
   "borderColor",
+  "outlineColor",
+  "outlineWidth",
+  "outlineOffset",
   "fontFamily",
   "fontSize",
   "fontWeight",
@@ -178,6 +185,7 @@ const STYLE_COPY_KEYS: Array<keyof DesignNodeStyle> = [
   "opacity",
   "blur",
   "shadow",
+  "states",
 ];
 
 function cloneGradientValue(gradient: GradientValue): GradientValue {
@@ -190,7 +198,7 @@ function cloneGradientValue(gradient: GradientValue): GradientValue {
 
 /**
  * Extracts copyable V6 DesignNodeStyle properties for Cmd+Option+C / Cmd+Option+V.
- * Deep-clones `textGradient` / `gradient` / `shader` and includes complementary clearing so pasting
+ * Deep-clones `textGradient` / `gradient` / `shader` / `states` and includes complementary clearing so pasting
  * a solid `foreground` over gradient text clears `textGradient` (and vice versa for fills).
  */
 export function extractCopyableDesignStyle(
@@ -214,6 +222,11 @@ export function extractCopyableDesignStyle(
         if (clonedShader) {
           record[key] = clonedShader;
         }
+      }
+    } else if (key === "states" && value && typeof value === "object") {
+      const clonedStates = cloneInteractionStates(value as InteractionStatesMap);
+      if (clonedStates) {
+        record[key] = clonedStates;
       }
     } else {
       record[key] = value;
@@ -349,6 +362,9 @@ export function useCanvasKeyboard({
       if (!metadata || !copiedStyleClipboard) return;
 
       const isFrameTarget = metadata.node.type === "frame";
+      const clonedStates = copiedStyleClipboard.states
+        ? cloneInteractionStates(copiedStyleClipboard.states)
+        : undefined;
       const styleToPaste: Partial<DesignNodeStyle> = {
         ...copiedStyleClipboard,
         ...(copiedStyleClipboard.textGradient
@@ -357,6 +373,7 @@ export function useCanvasKeyboard({
         ...(copiedStyleClipboard.gradient
           ? { gradient: cloneGradientValue(copiedStyleClipboard.gradient) }
           : {}),
+        ...(clonedStates ? { states: clonedStates } : {}),
       };
       if (isFrameTarget) {
         if (copiedStyleClipboard.shader) {

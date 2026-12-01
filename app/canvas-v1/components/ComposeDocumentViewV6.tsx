@@ -82,6 +82,7 @@ import { useNestedSelection } from "../hooks/useNestedSelection";
 import { shouldCanvasHandleKey } from "../hooks/canvas-keyboard-scope";
 import { NestedHoverPreview } from "./NestedHoverPreview";
 import { InlineRichTextToolbar } from "./InlineRichTextToolbar";
+import { ShaderFillLayer } from "./ShaderFillLayer";
 import {
   applyMarkToRange,
   clearMarksInRange,
@@ -1621,11 +1622,12 @@ function BreakoutBadge() {
 
 // ── Main Render Function ───────────────────────────────────────────
 
-function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, variableStore = null, activeInteractionState = "default", selectedNodeId, selectedNodeIds, editingNodeId, interactive, onSelect, onToggleSelect, onStartEdit, onCommitEdit, onLiveRichText, onDiscardTextEdit, onContextMenu, rootNodeId, hideRootSelectionChrome = false, onInsertSection, onOpenGallery, liveHits }: {
+function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, variableStore = null, shaderPaused = false, activeInteractionState = "default", selectedNodeId, selectedNodeIds, editingNodeId, interactive, onSelect, onToggleSelect, onStartEdit, onCommitEdit, onLiveRichText, onDiscardTextEdit, onContextMenu, rootNodeId, hideRootSelectionChrome = false, onInsertSection, onOpenGallery, liveHits }: {
   node: DesignNode;
   breakpoint?: Breakpoint;
   zoom?: number;
   variableStore?: DesignVariableStore | null;
+  shaderPaused?: boolean;
   activeInteractionState?: EditorInteractionState;
   selectedNodeId: string | null;
   /** All selected node IDs for multi-select outline rendering. */
@@ -1705,11 +1707,11 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, variableStor
       }
     : {};
 
-  const renderChildren = (hasCover: boolean) =>
+  const renderChildren = (hasBgLayer: boolean) =>
     node.children?.map((child) => {
       if (child.hidden?.[breakpoint]) return null;
       if (child.type === "image" && !safeImageSrc(child.content?.src)) return null;
-      const wrapper = childWrapperStyle(node, child, hasCover);
+      const wrapper = childWrapperStyle(node, child, hasBgLayer);
       return (
         <div key={child.id} style={wrapper}>
           <RenderDesignNode
@@ -1717,6 +1719,7 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, variableStor
             breakpoint={breakpoint}
             zoom={zoom}
             variableStore={variableStore}
+            shaderPaused={shaderPaused}
             activeInteractionState={activeInteractionState}
             selectedNodeId={selectedNodeId}
             selectedNodeIds={selectedNodeIds}
@@ -1740,6 +1743,9 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, variableStor
     case "frame": {
       const coverSrc = safeImageSrc(renderNode.style.coverImage);
       const hasCover = Boolean(coverSrc);
+      const activeShader = renderNode.style.shader ?? null;
+      const hasShader = Boolean(activeShader);
+      const hasBgLayer = hasCover || hasShader;
       const needsScrim = hasCover && (
         renderNode.style.scrimEnabled !== undefined
           ? renderNode.style.scrimEnabled
@@ -1751,13 +1757,15 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, variableStor
 
       const frameStyle: React.CSSProperties = {
         ...cssStyle,
-        ...(hasCover ? { position: "relative", overflow: "hidden" } : {}),
+        ...(hasBgLayer
+          ? { position: cssStyle.position ?? "relative", overflow: cssStyle.overflow ?? "hidden" }
+          : {}),
         boxSizing: "border-box",
         ...selectionStyle,
       };
 
       // Breakout badge needs a positioning context
-      if (showBreakoutBadge && !hasCover && frameStyle.position !== "absolute") {
+      if (showBreakoutBadge && !hasBgLayer && frameStyle.position !== "absolute") {
         frameStyle.position = "relative";
       }
 
@@ -1779,7 +1787,7 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, variableStor
               );
               if (child.hidden?.[breakpoint]) return;
               if (child.type === "image" && !safeImageSrc(child.content?.src)) return;
-              const wrapper = childWrapperStyle(node, child, hasCover);
+              const wrapper = childWrapperStyle(node, child, hasBgLayer);
               elements.push(
                 <div key={child.id} style={wrapper}>
                   <RenderDesignNode
@@ -1787,6 +1795,7 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, variableStor
                     breakpoint={breakpoint}
                     zoom={zoom}
                     variableStore={variableStore}
+                    shaderPaused={shaderPaused}
                     activeInteractionState={activeInteractionState}
                     selectedNodeId={selectedNodeId}
                     selectedNodeIds={selectedNodeIds}
@@ -1814,7 +1823,7 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, variableStor
             );
             return elements;
           })()
-        : renderChildren(hasCover);
+        : renderChildren(hasBgLayer);
 
       return (
         <div
@@ -1832,6 +1841,13 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, variableStor
           {...hoverHandlers}
         >
           {showBreakoutBadge && <BreakoutBadge />}
+          {activeShader && (
+            <ShaderFillLayer
+              shader={activeShader}
+              variableStore={variableStore}
+              paused={shaderPaused}
+            />
+          )}
           {hasCover && <CoverImage src={coverSrc} size={renderNode.style.coverSize} position={renderNode.style.coverPosition} />}
           {needsScrim && <CoverScrim background={resolveCoverScrimBackground(renderNode.style)} />}
           {renderedChildren}
@@ -3667,6 +3683,7 @@ export function ComposeDocumentViewV6({
           breakpoint={breakpoint}
           zoom={zoom}
           variableStore={variableStore}
+          shaderPaused={isItemDragging || isDragging || isResizing}
           activeInteractionState={activeInteractionState}
           selectedNodeId={selectedNodeId}
           selectedNodeIds={selectedNodeIds}

@@ -61,6 +61,15 @@ import {
   sanitizeSpanHref,
   type TextSpan,
 } from "./rich-text";
+import {
+  SHADER_VERTEX_SOURCE,
+  getShaderFragmentSource,
+  resolveShaderCssVarColors,
+  sanitizeShaderFillValue,
+  shaderToFallbackCss,
+  treeHasShaders,
+  type ShaderFillValue,
+} from "./shader-utils";
 
 const MOBILE_MAX = MOBILE_MEDIA_MAX_WIDTH;
 
@@ -1071,6 +1080,114 @@ function buildTextGradientSpanAttrs(desktopCss: string, mobileCss: string): stri
   );
 }
 
+type TsxShaderColorSlot = {
+  fallback: string;
+  cssVar?: string;
+};
+
+type TsxShaderConfig = {
+  sourceKey: string;
+  colors: TsxShaderColorSlot[];
+  speed: number;
+  scale: number;
+  distortion: number;
+  grain: number;
+  angle: number;
+  seed: number;
+  fallbackCss: string;
+};
+
+type TsxShaderCollector = {
+  sources: Record<string, string>;
+  configs: Array<{ name: string; config: TsxShaderConfig }>;
+  register: (
+    shader: ShaderFillValue,
+    variableStore?: DesignVariableStore | null,
+  ) => string;
+};
+
+function clampFiniteShaderNumber(
+  raw: unknown,
+  min: number,
+  max: number,
+  fallback: number,
+): number {
+  if (typeof raw !== "number" || !Number.isFinite(raw)) return fallback;
+  return Math.max(min, Math.min(max, raw));
+}
+
+function createTsxShaderCollector(): TsxShaderCollector {
+  const sources: Record<string, string> = {};
+  const configs: Array<{ name: string; config: TsxShaderConfig }> = [];
+  const keyBySource = new Map<string, string>();
+  const nameByConfigJson = new Map<string, string>();
+  let customCount = 0;
+
+  return {
+    sources,
+    configs,
+    register(shader, variableStore) {
+      const normalized = sanitizeShaderFillValue(shader) ?? shader;
+      const glsl = getShaderFragmentSource(normalized);
+      let sourceKey = keyBySource.get(glsl);
+      if (!sourceKey) {
+        sourceKey =
+          normalized.preset !== "custom" && !(normalized.preset in sources)
+            ? normalized.preset
+            : `custom-${++customCount}`;
+        keyBySource.set(glsl, sourceKey);
+        sources[sourceKey] = glsl;
+      }
+
+      const config: TsxShaderConfig = {
+        sourceKey,
+        colors: resolveShaderCssVarColors(normalized, variableStore),
+        speed: clampFiniteShaderNumber(normalized.speed, 0, 3, 0.55),
+        scale: clampFiniteShaderNumber(normalized.scale, 0.2, 5, 1),
+        distortion: clampFiniteShaderNumber(normalized.distortion, 0, 2.5, 0.7),
+        grain: clampFiniteShaderNumber(normalized.grain, 0, 1, 0.06),
+        angle: clampFiniteShaderNumber(normalized.angle, -360, 360, 0),
+        seed: clampFiniteShaderNumber(normalized.seed, 0, 1000, 0),
+        fallbackCss: shaderToFallbackCss(normalized, variableStore),
+      };
+
+      const serialized = JSON.stringify(config);
+      const existingName = nameByConfigJson.get(serialized);
+      if (existingName) return existingName;
+
+      const name = `STUDIO_SHADER_CONFIG_${configs.length}`;
+      nameByConfigJson.set(serialized, name);
+      configs.push({ name, config });
+      return name;
+    },
+  };
+}
+
+function tsxShadersMatch(
+  a: ShaderFillValue | null,
+  b: ShaderFillValue | null,
+  variableStore?: DesignVariableStore | null,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  if (
+    a.preset !== b.preset ||
+    a.speed !== b.speed ||
+    a.scale !== b.scale ||
+    a.distortion !== b.distortion ||
+    (a.grain ?? 0.06) !== (b.grain ?? 0.06) ||
+    (a.angle ?? 0) !== (b.angle ?? 0) ||
+    (a.seed ?? 0) !== (b.seed ?? 0)
+  ) {
+    return false;
+  }
+  if (getShaderFragmentSource(a) !== getShaderFragmentSource(b)) return false;
+  return (
+    JSON.stringify(resolveShaderCssVarColors(a, variableStore)) ===
+    JSON.stringify(resolveShaderCssVarColors(b, variableStore))
+  );
+}
+
 const STATE_CASCADE_ORDER: readonly InteractionState[] = ["hover", "focus", "active"];
 
 function stateHashBase36(input: string): string {
@@ -1608,6 +1725,7 @@ function renderNode(
   motionScope?: string,
   variableStore?: DesignVariableStore | null,
   fallbackClassByNodeId?: Map<string, string>,
+  shaderCollector?: TsxShaderCollector,
 ): string {
   if (!isExportRoot && Boolean(node.hidden?.desktop) && Boolean(node.hidden?.mobile)) {
     return "";
@@ -1646,14 +1764,58 @@ function renderNode(
       const desktopCover = coverState(node.style);
       const mobileCover = coverState(mobileStyle);
       const hasAnyCover = Boolean(desktopCover.src || mobileCover.src);
-      const frameTokens =
-        hasAnyCover && !node.style.overflow && !coveredTokens.some((t) => t.startsWith("overflow-"))
-          ? [...coveredTokens, "overflow-hidden"]
-          : coveredTokens;
+      const desktopShader = node.style.shader ?? null;
+      const mobileShader = mobileStyle.shader ?? null;
+      const hasAnyShader = Boolean(desktopShader || mobileShader);
+      const hasAnyBgLayer = hasAnyCover || hasAnyShader;
+      let frameTokens = coveredTokens;
+      if (
+        hasAnyBgLayer &&
+        !frameTokens.includes("relative") &&
+        !frameTokens.includes("absolute") &&
+        !frameTokens.includes("fixed") &&
+        !frameTokens.includes("sticky")
+      ) {
+        frameTokens = [...frameTokens, "relative"];
+      }
+      if (
+        hasAnyBgLayer &&
+        !node.style.overflow &&
+        !frameTokens.some((t) => t.startsWith("overflow-"))
+      ) {
+        frameTokens = [...frameTokens, "overflow-hidden"];
+      }
       const frameClass = applyNodeHiddenClasses(frameTokens, node).join(" ");
 
       const lines: string[] = [];
       lines.push(`${pad}<${tag}${idAttr}${tabIndexAttr}${attrs(frameClass, styleAttr)}>`);
+
+      if (hasAnyShader && shaderCollector) {
+        const baseShaderClass = "absolute inset-0 w-full h-full z-0 pointer-events-none rounded-[inherit]";
+        if (desktopShader && mobileShader && tsxShadersMatch(desktopShader, mobileShader, variableStore)) {
+          const configName = shaderCollector.register(desktopShader, variableStore);
+          lines.push(
+            `${indent(depth + 1)}<StudioShaderCanvas config={${configName}} className="${baseShaderClass}" />`,
+          );
+        } else {
+          if (desktopShader) {
+            const configName = shaderCollector.register(desktopShader, variableStore);
+            const vis = breakpointVisibility(true, false);
+            const cls = vis ? `${baseShaderClass} ${vis}` : baseShaderClass;
+            lines.push(
+              `${indent(depth + 1)}<StudioShaderCanvas config={${configName}} className="${cls}" />`,
+            );
+          }
+          if (mobileShader) {
+            const configName = shaderCollector.register(mobileShader, variableStore);
+            const vis = breakpointVisibility(false, true);
+            const cls = vis ? `${baseShaderClass} ${vis}` : baseShaderClass;
+            lines.push(
+              `${indent(depth + 1)}<StudioShaderCanvas config={${configName}} className="${cls}" />`,
+            );
+          }
+        }
+      }
 
       // A cover that only one breakpoint has is hidden at the other; one swapped on mobile goes in
       // a <picture>, so the browser downloads only the image it shows.
@@ -1725,10 +1887,11 @@ function renderNode(
           false,
           usedIcons,
           nodeIdAttributes,
-          hasAnyCover,
+          hasAnyBgLayer,
           motionScope,
           variableStore,
           fallbackClassByNodeId,
+          shaderCollector,
         );
         if (rendered) lines.push(rendered);
       }
@@ -2112,6 +2275,612 @@ function renderNode(
   }
 }
 
+function buildTsxShaderRuntime(
+  sources: Record<string, string>,
+  configs: Array<{ name: string; config: TsxShaderConfig }>,
+): string {
+  const vertexLiteral = JSON.stringify(SHADER_VERTEX_SOURCE);
+  const sourcesLiteral = JSON.stringify(sources, null, 2);
+  const configDeclarations = configs
+    .map(({ name, config }) => `const ${name}: StudioShaderConfig = ${JSON.stringify(config, null, 2)};`)
+    .join("\n\n");
+
+  return `type StudioShaderColorSlot = {
+  fallback: string;
+  cssVar?: string;
+};
+
+type StudioShaderConfig = {
+  sourceKey: string;
+  colors: StudioShaderColorSlot[];
+  speed: number;
+  scale: number;
+  distortion: number;
+  grain: number;
+  angle: number;
+  seed: number;
+  fallbackCss: string;
+};
+
+type StudioCompiledProgram = {
+  program: WebGLProgram;
+  aPosition: number;
+  uTime: WebGLUniformLocation | null;
+  uResolution: WebGLUniformLocation | null;
+  uColors: WebGLUniformLocation | null;
+  uColorCount: WebGLUniformLocation | null;
+  uScale: WebGLUniformLocation | null;
+  uDistortion: WebGLUniformLocation | null;
+  uGrain: WebGLUniformLocation | null;
+  uAngle: WebGLUniformLocation | null;
+  uSeed: WebGLUniformLocation | null;
+};
+
+type StudioShaderUniforms = {
+  time: number;
+  colors: Float32Array;
+  colorCount: number;
+  scale: number;
+  distortion: number;
+  grain: number;
+  angle: number;
+  seed: number;
+};
+
+const STUDIO_SHADER_VERTEX_SOURCE = ${vertexLiteral};
+
+const STUDIO_SHADER_SOURCES: Record<string, string> = ${sourcesLiteral};
+
+${configDeclarations}
+
+const STUDIO_SHADER_QUAD = new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]);
+
+let studioColorProbeCtx: CanvasRenderingContext2D | null = null;
+
+function parseStudioShaderColor01(raw: string): [number, number, number] {
+  const s = raw.trim();
+  if (!s) return [0.294, 0.341, 0.859];
+  const hex = /^#([0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.exec(s);
+  if (hex) {
+    let digits = hex[1] ?? "";
+    if (digits.length <= 4) {
+      digits = digits[0]! + digits[0]! + digits[1]! + digits[1]! + digits[2]! + digits[2]!;
+    }
+    return [
+      parseInt(digits.slice(0, 2), 16) / 255,
+      parseInt(digits.slice(2, 4), 16) / 255,
+      parseInt(digits.slice(4, 6), 16) / 255,
+    ];
+  }
+  const rgb = /^rgba?\\(\\s*([\\d.]+%?)[\\s,]+([\\d.]+%?)[\\s,]+([\\d.]+%?)/i.exec(s);
+  if (rgb) {
+    const ch = (v: string): number =>
+      v.includes("%")
+        ? Math.max(0, Math.min(1, parseFloat(v) / 100))
+        : Math.max(0, Math.min(1, parseFloat(v) / 255));
+    return [ch(rgb[1]!), ch(rgb[2]!), ch(rgb[3]!)];
+  }
+  if (typeof document !== "undefined") {
+    try {
+      if (!studioColorProbeCtx) {
+        const probe = document.createElement("canvas");
+        probe.width = 1;
+        probe.height = 1;
+        studioColorProbeCtx = probe.getContext("2d", { willReadFrequently: true });
+      }
+      if (studioColorProbeCtx) {
+        studioColorProbeCtx.clearRect(0, 0, 1, 1);
+        studioColorProbeCtx.fillStyle = "#4B57DB";
+        studioColorProbeCtx.fillStyle = s;
+        studioColorProbeCtx.fillRect(0, 0, 1, 1);
+        const px = studioColorProbeCtx.getImageData(0, 0, 1, 1).data;
+        return [px[0]! / 255, px[1]! / 255, px[2]! / 255];
+      }
+    } catch {
+      // Fall back to default brand accent.
+    }
+  }
+  return [0.294, 0.341, 0.859];
+}
+
+class StudioSharedShaderPool {
+  private readonly canvas: HTMLCanvasElement;
+  private readonly gl: WebGLRenderingContext;
+  private vertexBuffer: WebGLBuffer | null = null;
+  private vertexShader: WebGLShader | null = null;
+  private readonly programs = new Map<string, StudioCompiledProgram | null>();
+  private contextLost = false;
+  private readonly restoreListeners = new Set<() => void>();
+
+  constructor(canvas: HTMLCanvasElement, gl: WebGLRenderingContext) {
+    this.canvas = canvas;
+    this.gl = gl;
+    this.initSharedResources();
+    this.canvas.addEventListener("webglcontextlost", this.handleContextLost, false);
+    this.canvas.addEventListener("webglcontextrestored", this.handleContextRestored, false);
+  }
+
+  private handleContextLost = (event: Event): void => {
+    event.preventDefault();
+    this.contextLost = true;
+    this.programs.clear();
+    this.vertexBuffer = null;
+    this.vertexShader = null;
+  };
+
+  private handleContextRestored = (): void => {
+    this.contextLost = false;
+    this.programs.clear();
+    this.initSharedResources();
+    for (const listener of this.restoreListeners) {
+      listener();
+    }
+  };
+
+  private initSharedResources(): void {
+    const gl = this.gl;
+    if (gl.isContextLost()) {
+      this.contextLost = true;
+      return;
+    }
+    const buffer = gl.createBuffer();
+    if (buffer) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+      gl.bufferData(gl.ARRAY_BUFFER, STUDIO_SHADER_QUAD, gl.STATIC_DRAW);
+      this.vertexBuffer = buffer;
+    }
+    const vs = gl.createShader(gl.VERTEX_SHADER);
+    if (vs) {
+      gl.shaderSource(vs, STUDIO_SHADER_VERTEX_SOURCE);
+      gl.compileShader(vs);
+      if (gl.getShaderParameter(vs, gl.COMPILE_STATUS)) {
+        this.vertexShader = vs;
+      } else {
+        gl.deleteShader(vs);
+        this.vertexShader = null;
+      }
+    }
+  }
+
+  public subscribeRestore(listener: () => void): () => void {
+    this.restoreListeners.add(listener);
+    return () => {
+      this.restoreListeners.delete(listener);
+    };
+  }
+
+  private getProgram(sourceKey: string): StudioCompiledProgram | null {
+    if (this.programs.has(sourceKey)) {
+      return this.programs.get(sourceKey) ?? null;
+    }
+    const fragmentSource = STUDIO_SHADER_SOURCES[sourceKey];
+    if (!fragmentSource) {
+      this.programs.set(sourceKey, null);
+      return null;
+    }
+    const gl = this.gl;
+    if (!this.vertexShader || !this.vertexBuffer) {
+      this.initSharedResources();
+    }
+    if (!this.vertexShader || !this.vertexBuffer) {
+      return null;
+    }
+    const fs = gl.createShader(gl.FRAGMENT_SHADER);
+    if (!fs) return null;
+    gl.shaderSource(fs, fragmentSource);
+    gl.compileShader(fs);
+    if (!gl.getShaderParameter(fs, gl.COMPILE_STATUS)) {
+      gl.deleteShader(fs);
+      this.programs.set(sourceKey, null);
+      return null;
+    }
+    const program = gl.createProgram();
+    if (!program) {
+      gl.deleteShader(fs);
+      return null;
+    }
+    gl.attachShader(program, this.vertexShader);
+    gl.attachShader(program, fs);
+    gl.linkProgram(program);
+    gl.detachShader(program, fs);
+    gl.deleteShader(fs);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+      gl.deleteProgram(program);
+      this.programs.set(sourceKey, null);
+      return null;
+    }
+    const compiled: StudioCompiledProgram = {
+      program,
+      aPosition: gl.getAttribLocation(program, "a_position"),
+      uTime: gl.getUniformLocation(program, "u_time"),
+      uResolution: gl.getUniformLocation(program, "u_resolution"),
+      uColors:
+        gl.getUniformLocation(program, "u_colors[0]") ?? gl.getUniformLocation(program, "u_colors"),
+      uColorCount: gl.getUniformLocation(program, "u_colorCount"),
+      uScale: gl.getUniformLocation(program, "u_scale"),
+      uDistortion: gl.getUniformLocation(program, "u_distortion"),
+      uGrain: gl.getUniformLocation(program, "u_grain"),
+      uAngle: gl.getUniformLocation(program, "u_angle"),
+      uSeed: gl.getUniformLocation(program, "u_seed"),
+    };
+    this.programs.set(sourceKey, compiled);
+    return compiled;
+  }
+
+  public renderToCanvas(
+    targetCanvas: HTMLCanvasElement,
+    targetCtx2d: CanvasRenderingContext2D,
+    width: number,
+    height: number,
+    sourceKey: string,
+    uniforms: StudioShaderUniforms,
+  ): boolean {
+    if (this.contextLost || this.gl.isContextLost()) {
+      return false;
+    }
+    const entry = this.getProgram(sourceKey);
+    if (!entry || !this.vertexBuffer) {
+      if (targetCanvas.width > 0 && targetCanvas.height > 0) {
+        targetCtx2d.clearRect(0, 0, targetCanvas.width, targetCanvas.height);
+      }
+      return false;
+    }
+    const gl = this.gl;
+    if (this.canvas.width !== width || this.canvas.height !== height) {
+      this.canvas.width = width;
+      this.canvas.height = height;
+    }
+    gl.viewport(0, 0, width, height);
+    gl.clearColor(0, 0, 0, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.useProgram(entry.program);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.vertexBuffer);
+    if (entry.aPosition >= 0) {
+      gl.enableVertexAttribArray(entry.aPosition);
+      gl.vertexAttribPointer(entry.aPosition, 2, gl.FLOAT, false, 0, 0);
+    }
+    if (entry.uTime !== null) gl.uniform1f(entry.uTime, uniforms.time);
+    if (entry.uResolution !== null) gl.uniform2f(entry.uResolution, width, height);
+    if (entry.uColors !== null) gl.uniform3fv(entry.uColors, uniforms.colors);
+    if (entry.uColorCount !== null) gl.uniform1f(entry.uColorCount, uniforms.colorCount);
+    if (entry.uScale !== null) gl.uniform1f(entry.uScale, uniforms.scale);
+    if (entry.uDistortion !== null) gl.uniform1f(entry.uDistortion, uniforms.distortion);
+    if (entry.uGrain !== null) gl.uniform1f(entry.uGrain, uniforms.grain);
+    if (entry.uAngle !== null) gl.uniform1f(entry.uAngle, uniforms.angle);
+    if (entry.uSeed !== null) gl.uniform1f(entry.uSeed, uniforms.seed);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    if (targetCanvas.width !== width || targetCanvas.height !== height) {
+      targetCanvas.width = width;
+      targetCanvas.height = height;
+    }
+    targetCtx2d.drawImage(this.canvas, 0, 0, width, height, 0, 0, width, height);
+    return true;
+  }
+}
+
+let studioSharedShaderPool: StudioSharedShaderPool | null = null;
+let studioSharedShaderPoolUnavailable = false;
+
+function getStudioSharedShaderPool(): StudioSharedShaderPool | null {
+  if (typeof document === "undefined" || studioSharedShaderPoolUnavailable) return null;
+  if (studioSharedShaderPool) return studioSharedShaderPool;
+  try {
+    const offscreen = document.createElement("canvas");
+    offscreen.width = 2;
+    offscreen.height = 2;
+    const glAttrs: WebGLContextAttributes = {
+      preserveDrawingBuffer: true,
+      antialias: false,
+      alpha: false,
+      depth: false,
+      stencil: false,
+      powerPreference: "default",
+    };
+    const gl = (offscreen.getContext("webgl", glAttrs) ||
+      offscreen.getContext("experimental-webgl", glAttrs)) as WebGLRenderingContext | null;
+    if (!gl) {
+      studioSharedShaderPoolUnavailable = true;
+      return null;
+    }
+    studioSharedShaderPool = new StudioSharedShaderPool(offscreen, gl);
+    return studioSharedShaderPool;
+  } catch {
+    studioSharedShaderPoolUnavailable = true;
+    return null;
+  }
+}
+
+function StudioShaderCanvas({
+  config,
+  className,
+}: {
+  config: StudioShaderConfig;
+  className?: string;
+}) {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const configRef = useRef<StudioShaderConfig>(config);
+  configRef.current = config;
+  const controllerRef = useRef<{ refreshConfig: () => void } | null>(null);
+  const didMountRef = useRef(false);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || typeof window === "undefined") return;
+
+    const ctx2d = canvas.getContext("2d");
+    const pool = getStudioSharedShaderPool();
+    if (!ctx2d || !pool) return;
+
+    let disposed = false;
+    let failed = false;
+    const colorUniforms = new Float32Array(12);
+    let colorCount = Math.min(4, Math.max(1, configRef.current.colors.length));
+    let hasCssVars = configRef.current.colors.some((slot) => Boolean(slot.cssVar));
+    let width = 0;
+    let height = 0;
+    let elapsed = 0;
+    let visible = true;
+    let rafId: number | null = null;
+    let lastTs: number | null = null;
+    let lastColorCheck = 0;
+
+    const resolveColors = () => {
+      const slots = configRef.current.colors;
+      colorCount = Math.min(4, Math.max(1, slots.length));
+      let computed: CSSStyleDeclaration | null = null;
+      let lastRgb: [number, number, number] = [0.294, 0.341, 0.859];
+      for (let i = 0; i < 4; i += 1) {
+        if (i < slots.length) {
+          const slot = slots[i]!;
+          let value = slot.fallback;
+          if (slot.cssVar) {
+            if (!computed) computed = window.getComputedStyle(canvas);
+            const fromVar = computed.getPropertyValue(slot.cssVar).trim();
+            if (fromVar) value = fromVar;
+          }
+          lastRgb = parseStudioShaderColor01(value);
+        }
+        colorUniforms[i * 3] = lastRgb[0];
+        colorUniforms[i * 3 + 1] = lastRgb[1];
+        colorUniforms[i * 3 + 2] = lastRgb[2];
+      }
+    };
+
+    const measure = () => {
+      const rect = canvas.getBoundingClientRect();
+      const cssWidth = canvas.clientWidth || Math.round(rect.width);
+      const cssHeight = canvas.clientHeight || Math.round(rect.height);
+      if (cssWidth <= 0 || cssHeight <= 0) {
+        width = 0;
+        height = 0;
+        return;
+      }
+      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+      let w = Math.max(1, Math.round(cssWidth * dpr));
+      let h = Math.max(1, Math.round(cssHeight * dpr));
+      if (w > 960 || h > 960) {
+        const ratio = 960 / Math.max(w, h);
+        w = Math.max(1, Math.round(w * ratio));
+        h = Math.max(1, Math.round(h * ratio));
+      }
+      width = w;
+      height = h;
+    };
+
+    const draw = (): boolean => {
+      if (disposed || width <= 0 || height <= 0) return false;
+      const cfg = configRef.current;
+      const ok = pool.renderToCanvas(canvas, ctx2d, width, height, cfg.sourceKey, {
+        time: elapsed,
+        colors: colorUniforms,
+        colorCount,
+        scale: cfg.scale,
+        distortion: cfg.distortion,
+        grain: cfg.grain,
+        angle: cfg.angle,
+        seed: cfg.seed,
+      });
+      failed = !ok;
+      return ok;
+    };
+
+    const rmq =
+      typeof window.matchMedia === "function"
+        ? window.matchMedia("(prefers-reduced-motion: reduce)")
+        : null;
+    let reducedMotion = Boolean(rmq?.matches);
+
+    const shouldAnimate = (): boolean =>
+      !disposed &&
+      !failed &&
+      configRef.current.speed > 0 &&
+      visible &&
+      width > 0 &&
+      height > 0 &&
+      !document.hidden &&
+      !reducedMotion;
+
+    const stopLoop = () => {
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      lastTs = null;
+    };
+
+    const tick = (now: number) => {
+      rafId = null;
+      if (!shouldAnimate()) {
+        lastTs = null;
+        return;
+      }
+      if (lastTs !== null) {
+        const dt = Math.min(Math.max((now - lastTs) / 1000, 0), 0.1);
+        elapsed += dt * configRef.current.speed;
+      }
+      lastTs = now;
+      if (hasCssVars && now - lastColorCheck > 250) {
+        lastColorCheck = now;
+        resolveColors();
+      }
+      if (draw() && shouldAnimate()) {
+        rafId = window.requestAnimationFrame(tick);
+      } else {
+        lastTs = null;
+      }
+    };
+
+    const syncLoop = () => {
+      if (shouldAnimate()) {
+        if (rafId === null) {
+          lastTs = null;
+          rafId = window.requestAnimationFrame(tick);
+        }
+      } else {
+        stopLoop();
+      }
+    };
+
+    let mutationObserver: MutationObserver | null = null;
+    const ensureMutationObserver = () => {
+      if (!hasCssVars || mutationObserver || typeof MutationObserver === "undefined") return;
+      const observed = new Set<Element>();
+      mutationObserver = new MutationObserver(() => {
+        resolveColors();
+        if (!failed) draw();
+      });
+      const watch = (el: Element | null) => {
+        if (!el || observed.has(el)) return;
+        observed.add(el);
+        mutationObserver?.observe(el, {
+          attributes: true,
+          attributeFilter: ["data-theme", "class", "style"],
+        });
+      };
+      watch(document.documentElement);
+      watch(document.body);
+      let cur: HTMLElement | null = canvas.parentElement;
+      while (cur && cur !== document.body && cur !== document.documentElement) {
+        if (cur.hasAttribute("data-theme") || cur.hasAttribute("data-vars")) {
+          watch(cur);
+        }
+        cur = cur.parentElement;
+      }
+    };
+
+    controllerRef.current = {
+      refreshConfig() {
+        failed = false;
+        hasCssVars = configRef.current.colors.some((slot) => Boolean(slot.cssVar));
+        ensureMutationObserver();
+        resolveColors();
+        measure();
+        draw();
+        syncLoop();
+      },
+    };
+
+    const unsubscribeRestore = pool.subscribeRestore(() => {
+      failed = false;
+      resolveColors();
+      measure();
+      draw();
+      syncLoop();
+    });
+
+    ensureMutationObserver();
+    resolveColors();
+    measure();
+    draw();
+    syncLoop();
+
+    let resizeObserver: ResizeObserver | null = null;
+    const handleResize = () => {
+      measure();
+      if (!failed) draw();
+      syncLoop();
+    };
+    if (typeof ResizeObserver !== "undefined") {
+      resizeObserver = new ResizeObserver(handleResize);
+      resizeObserver.observe(canvas);
+    } else {
+      window.addEventListener("resize", handleResize);
+    }
+
+    let intersectionObserver: IntersectionObserver | null = null;
+    if (typeof IntersectionObserver !== "undefined") {
+      intersectionObserver = new IntersectionObserver(
+        (entries) => {
+          const entry = entries[0];
+          if (!entry) return;
+          visible = entry.isIntersecting;
+          if (visible && !failed) {
+            if (hasCssVars) resolveColors();
+            measure();
+            draw();
+          }
+          syncLoop();
+        },
+        { threshold: 0 },
+      );
+      intersectionObserver.observe(canvas);
+    }
+
+    const handleVisibilityChange = () => syncLoop();
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+
+    const handleReducedMotionChange = (event: MediaQueryListEvent) => {
+      reducedMotion = event.matches;
+      syncLoop();
+    };
+    if (rmq) {
+      if (typeof rmq.addEventListener === "function") {
+        rmq.addEventListener("change", handleReducedMotionChange);
+      } else if (typeof rmq.addListener === "function") {
+        rmq.addListener(handleReducedMotionChange);
+      }
+    }
+
+    return () => {
+      disposed = true;
+      didMountRef.current = false;
+      controllerRef.current = null;
+      stopLoop();
+      unsubscribeRestore();
+      resizeObserver?.disconnect();
+      if (!resizeObserver) window.removeEventListener("resize", handleResize);
+      intersectionObserver?.disconnect();
+      mutationObserver?.disconnect();
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      if (rmq) {
+        if (typeof rmq.removeEventListener === "function") {
+          rmq.removeEventListener("change", handleReducedMotionChange);
+        } else if (typeof rmq.removeListener === "function") {
+          rmq.removeListener(handleReducedMotionChange);
+        }
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!didMountRef.current) {
+      didMountRef.current = true;
+      return;
+    }
+    controllerRef.current?.refreshConfig();
+  }, [config]);
+
+  return (
+    <canvas
+      ref={canvasRef}
+      aria-hidden="true"
+      className={className}
+      style={{ background: config.fallbackCss, borderRadius: "inherit" }}
+    />
+  );
+}`;
+}
+
 export type DesignNodeToTSXOptions = {
   componentName?: string;
   /** Emit `data-node-id` on every node element so canvas changes can be matched back to exported TSX. */
@@ -2137,6 +2906,8 @@ export function designNodeToTSX(
   const stateFallback = collectTsxStateFallback(node, variableStore);
   const combinedCss = [motionCss, stateFallback.css].filter(Boolean).join("\n");
   const hasActiveStyleBlock = Boolean(combinedCss);
+  const hasShaders = treeHasShaders(node);
+  const shaderCollector = hasShaders ? createTsxShaderCollector() : undefined;
   const usedIcons = new Set<string>();
   const renderedBody = renderNode(
     node,
@@ -2150,16 +2921,21 @@ export function designNodeToTSX(
     stateFallback.fallbackClassByNodeId.size > 0
       ? stateFallback.fallbackClassByNodeId
       : undefined,
+    shaderCollector,
   );
   const body = renderedBody.trim() ? renderedBody : `${indent(hasActiveStyleBlock ? 3 : 2)}null`;
   const iconImport =
     usedIcons.size > 0
       ? `import { ${[...usedIcons].sort().join(", ")} } from "lucide-react";\n\n`
       : "";
+  const hasEmittedShaders = Boolean(
+    shaderCollector && Object.keys(shaderCollector.sources).length > 0,
+  );
 
-  if (hasActiveStyleBlock) {
-    const safeCss = escapeTemplateLiteral(combinedCss);
-    return `/** Generated by Studio OS — React + Tailwind export */
+  if (!hasEmittedShaders) {
+    if (hasActiveStyleBlock) {
+      const safeCss = escapeTemplateLiteral(combinedCss);
+      return `/** Generated by Studio OS — React + Tailwind export */
 ${iconImport}export function ${componentName}() {
   return (
     <>
@@ -2171,13 +2947,57 @@ ${body}
   );
 }
 `;
-  }
+    }
 
-  return `/** Generated by Studio OS — React + Tailwind export */
+    return `/** Generated by Studio OS — React + Tailwind export */
 ${iconImport}export function ${componentName}() {
   return (
 ${body}
   );
 }
 `;
+  }
+
+  const reactImport = 'import { useEffect, useRef } from "react";\n';
+  const importsBlock =
+    usedIcons.size > 0
+      ? `${reactImport}import { ${[...usedIcons].sort().join(", ")} } from "lucide-react";\n\n`
+      : `${reactImport}\n`;
+  const shaderRuntime = buildTsxShaderRuntime(
+    shaderCollector!.sources,
+    shaderCollector!.configs,
+  );
+
+  if (hasActiveStyleBlock) {
+    const safeCss = escapeTemplateLiteral(combinedCss);
+    return `"use client";
+
+/** Generated by Studio OS — React + Tailwind export */
+${importsBlock}export function ${componentName}() {
+  return (
+    <>
+      <style>{\`
+${safeCss}
+      \`}</style>
+${body}
+    </>
+  );
 }
+
+${shaderRuntime}
+`;
+  }
+
+  return `"use client";
+
+/** Generated by Studio OS — React + Tailwind export */
+${importsBlock}export function ${componentName}() {
+  return (
+${body}
+  );
+}
+
+${shaderRuntime}
+`;
+}
+

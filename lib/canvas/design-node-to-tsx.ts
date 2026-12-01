@@ -31,6 +31,7 @@ import {
   isNonEmptyStateOverride,
   nodeHasInteractionStates,
   nodeNeedsInteractiveTabIndex,
+  stateDeclarationsEqual,
   treeHasInteractionStates,
   type InteractionState,
 } from "./interaction-states";
@@ -1148,6 +1149,7 @@ type FallbackNodeEntry = {
   desktopFallbackByState: Partial<Record<InteractionState, Record<string, string>>>;
   textGradientByState: Partial<Record<InteractionState, Record<string, string>>>;
   hasMobileDiff: boolean;
+  mobileHashPart: string;
 };
 
 type TsxStateFallbackResult = {
@@ -1213,21 +1215,49 @@ function collectTsxStateFallback(
         ? resolveEffectiveStyle(node, "mobile")
         : undefined;
       let hasMobileDiff = false;
+      let mobileHashPart = "";
       if (mobileStyle) {
+        const mobileCompiledSummary: Record<string, unknown> = {};
         for (const state of STATE_CASCADE_ORDER) {
-          if (
-            JSON.stringify(mobileStyle.states?.[state]) !==
-            JSON.stringify(node.style.states?.[state])
-          ) {
+          const stateOv = node.style.states?.[state];
+          const mobileOv = mobileStyle.states?.[state];
+          const hasDesktopOv = Boolean(stateOv && isNonEmptyStateOverride(stateOv));
+          const hasMobileOv = Boolean(mobileOv && isNonEmptyStateOverride(mobileOv));
+          const desktopCompiled = hasDesktopOv
+            ? interactionStateToCssDeclarations(stateOv!, node.style, variableStore ?? undefined)
+            : null;
+          const mobileCompiled = hasMobileOv
+            ? interactionStateToCssDeclarations(mobileOv!, mobileStyle, variableStore ?? undefined)
+            : null;
+          const compiledDiffers =
+            Boolean(desktopCompiled) !== Boolean(mobileCompiled) ||
+            (desktopCompiled !== null &&
+              mobileCompiled !== null &&
+              !stateDeclarationsEqual(desktopCompiled, mobileCompiled));
+          if (compiledDiffers) {
             hasMobileDiff = true;
             needsFallback = true;
-            break;
+            mobileCompiledSummary[state] = mobileCompiled ?? "cleared";
           }
+        }
+        if (hasMobileDiff) {
+          mobileHashPart = JSON.stringify({
+            states: mobileCompiledSummary,
+            gradient: mobileStyle.gradient,
+            textGradient: mobileStyle.textGradient,
+            background: mobileStyle.background,
+          });
         }
       }
 
       if (needsFallback) {
-        entries.push({ node, desktopFallbackByState, textGradientByState, hasMobileDiff });
+        entries.push({
+          node,
+          desktopFallbackByState,
+          textGradientByState,
+          hasMobileDiff,
+          mobileHashPart,
+        });
       }
     }
 
@@ -1245,7 +1275,7 @@ function collectTsxStateFallback(
   const hashSeed = entries
     .map(
       (e) =>
-        `${e.node.id}|${JSON.stringify(e.desktopFallbackByState)}|${JSON.stringify(e.textGradientByState)}|${e.hasMobileDiff ? JSON.stringify(e.node.responsiveOverrides?.mobile?.states ?? {}) : ""}`,
+        `${e.node.id}|${JSON.stringify(e.desktopFallbackByState)}|${JSON.stringify(e.textGradientByState)}|${e.mobileHashPart}`,
     )
     .join("\n");
   const scope = stateHashBase36(hashSeed);
@@ -1276,8 +1306,8 @@ function collectTsxStateFallback(
 
     if (entry.hasMobileDiff) {
       const singleNode: DesignNode = { ...entry.node, children: undefined };
-      // Double class selector gives (0,3,0) specificity so mobile @media rules cleanly override
-      // desktop Tailwind `hover:!` utilities regardless of stylesheet order.
+      // Double class selector gives (0,3,0) specificity inside `@layer utilities` so mobile
+      // `@media` rules cleanly override desktop Tailwind `hover:!` utilities `(0,2,0)`.
       const mobileCollected = collectTreeStateCss(singleNode, {
         selectorForNode: () => `.${cls}.${cls}`,
         variableStore: variableStore ?? undefined,
@@ -1294,11 +1324,22 @@ function collectTsxStateFallback(
     sections.push(desktopRules.join("\n"));
   }
   if (mobileRules.length > 0) {
-    sections.push(`@media (max-width: ${MOBILE_MAX}px) {\n${mobileRules.map((r) => `  ${r}`).join("\n")}\n}`);
+    sections.push(
+      `@media (max-width: ${MOBILE_MAX}px) {\n${mobileRules.map((r) => `  ${r}`).join("\n")}\n}`,
+    );
   }
+  const innerCss = sections.join("\n");
+  // Place fallback rules inside `@layer utilities` so `!important` declarations compete in the
+  // same CSS Cascade layer as Tailwind v4 utilities (instead of losing to layered `!important`).
+  const css = innerCss
+    ? `@layer theme, base, components, utilities;\n@layer utilities {\n${innerCss
+        .split("\n")
+        .map((line) => (line ? `  ${line}` : ""))
+        .join("\n")}\n}`
+    : "";
 
   return {
-    css: sections.join("\n"),
+    css,
     fallbackClassByNodeId,
   };
 }

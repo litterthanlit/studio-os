@@ -1210,10 +1210,10 @@ export function canvasReducer(
   if (
     next !== state &&
     action.type !== "SET_INTERACTION_STATE" &&
-    (next.selection.selectedNodeId !== state.selection.selectedNodeId ||
-      next.selection.activeItemId !== state.selection.activeItemId)
+    (next.selection?.selectedNodeId !== state.selection?.selectedNodeId ||
+      next.selection?.activeItemId !== state.selection?.activeItemId)
   ) {
-    return next.activeInteractionState === "default"
+    return (next.activeInteractionState ?? "default") === "default"
       ? next
       : { ...next, activeInteractionState: "default" };
   }

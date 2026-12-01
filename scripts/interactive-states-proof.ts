@@ -61,10 +61,12 @@
  */
 import assert from "node:assert/strict";
 import { execSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { compile as compileTailwind } from "tailwindcss";
 
 // Must be imported BEFORE React / react-dom/client so globalThis.window & document exist.
 import {
@@ -117,6 +119,7 @@ import { applyCanvasAgentOperations } from "../lib/agent/canvas-agent-ops";
 import { extractCopyableDesignStyle } from "../app/canvas-v1/hooks/useCanvasKeyboard";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const requireFromHere = createRequire(import.meta.url);
 
 function makeArtboard(
   id: string,
@@ -2035,6 +2038,310 @@ async function main() {
 
   results.push(
     "7. Review fix-up regression guards (quote/outline CSS sanitization, gradient+leftover solid retention, input/mobile/unsafe-href tabindex, divider hr CSS, tokenBindings {} tombstone, Tailwind v4 scale-100 clear, sparse instance child state inheritance & reset)",
+  );
+
+  // ── 8. PR #117 Review Regression Guards ──────────────────────────────────
+  // 8a. [P1] Reducer must not crash on fixtures omitting `selection`
+  const minimalFixtureState = {
+    activeBreakpoint: "desktop",
+    items: [],
+  } as unknown as CanvasReducerState;
+  const reducedMinimal = canvasReducer(minimalFixtureState, {
+    type: "SET_ACTIVE_BREAKPOINT",
+    breakpoint: "mobile",
+  });
+  assert.equal(
+    reducedMinimal.activeBreakpoint,
+    "mobile",
+    "canvasReducer tolerates minimal state fixtures that omit selection",
+  );
+  assert.equal(
+    "activeInteractionState" in reducedMinimal,
+    false,
+    "canvasReducer does not inject activeInteractionState when selection is absent/unchanged",
+  );
+
+  // 8b. [P2] Mobile Hover override (or cleared Hover revert) must NOT suppress inherited Pressed (:active)
+  const mobileHoverInheritedActiveNode: DesignNode = {
+    id: "f2-btn",
+    type: "button",
+    name: "MobileHoverPressedBtn",
+    content: { text: "Press me" },
+    style: {
+      background: "#111827",
+      foreground: "#FFFFFF",
+      states: {
+        active: { background: "#DC2626" },
+      },
+    },
+    responsiveOverrides: {
+      mobile: {
+        states: {
+          hover: { background: "#16A34A" },
+        },
+      },
+    },
+  };
+  const f2Html = designNodeToHTML(mobileHoverInheritedActiveNode, { outputMode: "fragment" });
+  const f2MediaIdx = f2Html.indexOf("@media (max-width: 767px)");
+  assert.ok(f2MediaIdx !== -1, "HTML emits mobile @media block for mobile hover + inherited active");
+  const f2MobileCss = f2Html.slice(f2MediaIdx);
+  const f2HoverIdx = f2MobileCss.indexOf(":hover");
+  const f2ActiveIdx = f2MobileCss.indexOf(":active");
+  assert.ok(
+    f2HoverIdx !== -1 &&
+      f2ActiveIdx !== -1 &&
+      f2HoverIdx < f2ActiveIdx &&
+      f2MobileCss.includes("#16A34A !important;") &&
+      f2MobileCss.includes("#DC2626 !important;"),
+    "HTML mobile @media emits :hover (#16A34A) BEFORE inherited :active (#DC2626) so Pressed wins",
+  );
+
+  const f2Tsx = designNodeToTSX(mobileHoverInheritedActiveNode, {
+    componentName: "MobileHoverPressedBtn",
+  });
+  const f2TsxMediaIdx = f2Tsx.indexOf("@media (max-width: 767px)");
+  assert.ok(f2TsxMediaIdx !== -1, "TSX emits mobile @media block inside <style>");
+  const f2TsxMobileCss = f2Tsx.slice(f2TsxMediaIdx);
+  const f2TsxHoverIdx = f2TsxMobileCss.indexOf(":hover");
+  const f2TsxActiveIdx = f2TsxMobileCss.indexOf(":active");
+  assert.ok(
+    f2TsxHoverIdx !== -1 &&
+      f2TsxActiveIdx !== -1 &&
+      f2TsxHoverIdx < f2TsxActiveIdx &&
+      f2TsxMobileCss.includes("#16A34A !important;") &&
+      f2TsxMobileCss.includes("#DC2626 !important;"),
+    "TSX mobile @media emits both :hover and inherited :active in LVFHA order",
+  );
+  compileTsxStrict(f2Tsx, "Finding 2 TSX (mobile hover + inherited active)");
+
+  const clearedHoverInheritedActiveNode: DesignNode = {
+    id: "f2-clear-btn",
+    type: "button",
+    name: "ClearedHoverPressedBtn",
+    content: { text: "Clear hover" },
+    style: {
+      background: "#111827",
+      foreground: "#FFFFFF",
+      states: {
+        hover: { background: "#2563EB" },
+        active: { background: "#DC2626" },
+      },
+    },
+    responsiveOverrides: {
+      mobile: {
+        states: {
+          hover: {},
+        },
+      },
+    },
+  };
+  const f2ClearHtml = designNodeToHTML(clearedHoverInheritedActiveNode, { outputMode: "fragment" });
+  const f2ClearMobileCss = f2ClearHtml.slice(f2ClearHtml.indexOf("@media (max-width: 767px)"));
+  assert.ok(
+    f2ClearMobileCss.indexOf(":hover") !== -1 &&
+      f2ClearMobileCss.indexOf(":active") !== -1 &&
+      f2ClearMobileCss.indexOf(":hover") < f2ClearMobileCss.indexOf(":active") &&
+      f2ClearMobileCss.includes("#DC2626 !important;"),
+    "HTML mobile @media also re-emits inherited :active after a cleared :hover revert",
+  );
+
+  // 8c. [P2] Tailwind layered `!important` utility must not beat TSX mobile state fallback
+  const defaultGrad: GradientValue = {
+    type: "linear",
+    angle: 135,
+    stops: [
+      { color: "#EF4444", position: 0 },
+      { color: "#3B82F6", position: 100 },
+    ],
+  };
+  const f3Node: DesignNode = {
+    id: "f3-btn",
+    type: "button",
+    name: "GradientMobileHoverBtn",
+    content: { text: "Grad Hover" },
+    style: {
+      gradient: defaultGrad,
+      foreground: "#FFFFFF",
+      states: {
+        hover: { background: "#2563EB" },
+      },
+    },
+    responsiveOverrides: {
+      mobile: {
+        states: {
+          hover: { background: "#16A34A" },
+        },
+      },
+    },
+  };
+  const f3Tsx = designNodeToTSX(f3Node, { componentName: "GradientMobileHoverBtn" });
+  assert.ok(
+    f3Tsx.includes("hover:!bg-[#2563EB]"),
+    "TSX emits Tailwind hover:!bg-[#2563EB] over inline gradient",
+  );
+  assert.ok(
+    f3Tsx.includes("@layer utilities {") && f3Tsx.includes("@media (max-width: 767px)"),
+    "TSX places mobile state fallback inside `@layer utilities` so it shares Tailwind's cascade layer",
+  );
+  const f3FallbackMatch = f3Tsx.match(/\.(sos-state-[a-z0-9-]+)\.\1:hover \{([^}]+)\}/);
+  assert.ok(
+    f3FallbackMatch &&
+      f3FallbackMatch[2]!.includes("background-image: none !important;") &&
+      f3FallbackMatch[2]!.includes("background-color: #16A34A !important;"),
+    "TSX mobile fallback uses double-class (0,3,0) specificity inside @layer utilities to override desktop hover:!bg-[#2563EB] (0,2,0)",
+  );
+  const f3ClassMatch = f3Tsx.match(/className="([^"]+)"/);
+  assert.ok(f3ClassMatch, "Finding 3 TSX emits className");
+  const tailwindCompiler = await compileTailwind('@import "tailwindcss";', {
+    loadStylesheet: async () => {
+      const tailwindCssPath = requireFromHere.resolve("tailwindcss/index.css");
+      return {
+        path: tailwindCssPath,
+        base: dirname(tailwindCssPath),
+        content: readFileSync(tailwindCssPath, "utf8"),
+      };
+    },
+  });
+  const compiledF3TwCss = tailwindCompiler.build(f3ClassMatch[1]!.split(/\s+/));
+  assert.ok(
+    compiledF3TwCss.includes("@layer utilities") &&
+      compiledF3TwCss.includes("background-color: #2563EB !important;"),
+    "Verified with tailwindcss compiler: hover:!bg-[#2563EB] lives in @layer utilities at (0,2,0)",
+  );
+  compileTsxStrict(f3Tsx, "Finding 3 TSX (layered mobile override)");
+
+  // 8d. [P2] Mobile Default gradient must NOT hide inherited solid Hover / Pressed states
+  const f4Node: DesignNode = {
+    id: "f4-btn",
+    type: "button",
+    name: "MobileDefaultGradSolidStateBtn",
+    content: { text: "Mobile Grad" },
+    style: {
+      background: "#111111",
+      foreground: "#FFFFFF",
+      states: {
+        hover: { background: "#2563EB" },
+        active: { background: "#DC2626" },
+      },
+    },
+    responsiveOverrides: {
+      mobile: {
+        gradient: defaultGrad,
+      },
+    },
+  };
+  const f4Html = designNodeToHTML(f4Node, { outputMode: "fragment" });
+  const f4HtmlMediaIdx = f4Html.lastIndexOf("@media (max-width: 767px)");
+  assert.ok(f4HtmlMediaIdx !== -1, "HTML emits @media block for inherited solid states over mobile Default gradient");
+  const f4HtmlMobileCss = f4Html.slice(f4HtmlMediaIdx);
+  const f4HoverRule = f4HtmlMobileCss.match(/\[data-state-id="[^"]+"\]:hover \{([^}]+)\}/);
+  const f4ActiveRule = f4HtmlMobileCss.match(/\[data-state-id="[^"]+"\]:active \{([^}]+)\}/);
+  assert.ok(
+    f4HoverRule?.[1]?.includes("background-image: none !important;") &&
+      f4HoverRule[1].includes("background-color: #2563EB !important;"),
+    "HTML mobile @media :hover clears mobile Default gradient (`background-image: none !important;`)",
+  );
+  assert.ok(
+    f4ActiveRule?.[1]?.includes("background-image: none !important;") &&
+      f4ActiveRule[1].includes("background-color: #DC2626 !important;"),
+    "HTML mobile @media :active clears mobile Default gradient (`background-image: none !important;`)",
+  );
+
+  const f4Tsx = designNodeToTSX(f4Node, { componentName: "MobileDefaultGradSolidStateBtn" });
+  assert.ok(f4Tsx.includes("<style>"), "TSX emits <style> fallback when mobile Default adds gradient under inherited solid states");
+  const f4TsxMobileCss = f4Tsx.slice(f4Tsx.indexOf("@media (max-width: 767px)"));
+  const f4TsxHover = f4TsxMobileCss.match(/\.(sos-state-[a-z0-9-]+)\.\1:hover \{([^}]+)\}/);
+  const f4TsxActive = f4TsxMobileCss.match(/\.(sos-state-[a-z0-9-]+)\.\1:active \{([^}]+)\}/);
+  assert.ok(
+    f4TsxHover?.[2]?.includes("background-image: none !important;") &&
+      f4TsxHover[2].includes("background-color: #2563EB !important;") &&
+      f4TsxActive?.[2]?.includes("background-image: none !important;") &&
+      f4TsxActive[2].includes("background-color: #DC2626 !important;"),
+    "TSX mobile @media clears mobile Default gradient during both inherited Hover and Pressed",
+  );
+  compileTsxStrict(f4Tsx, "Finding 4 TSX (mobile Default gradient + inherited solid states)");
+
+  // 8e. [P2] Resetting Hover on mobile preserves Default gradient instead of emitting background-image: none
+  const f5Node: DesignNode = {
+    id: "f5-btn",
+    type: "button",
+    name: "ResetHoverPreservesDefaultGradBtn",
+    content: { text: "Reset Hover" },
+    style: {
+      gradient: defaultGrad,
+      foreground: "#FFFFFF",
+      states: {
+        hover: { background: "#2563EB" },
+      },
+    },
+    responsiveOverrides: {
+      mobile: {
+        states: {
+          hover: {},
+        },
+      },
+    },
+  };
+  const f5Html = designNodeToHTML(f5Node, { outputMode: "fragment" });
+  const f5MobileCss = f5Html.slice(f5Html.indexOf("@media (max-width: 767px)"));
+  const f5HoverRule = f5MobileCss.match(/\[data-state-id="[^"]+"\]:hover \{([^}]+)\}/);
+  assert.ok(f5HoverRule, "HTML emits mobile :hover revert rule");
+  assert.ok(
+    f5HoverRule[1]!.includes("background: linear-gradient(135deg, #EF4444 0%, #3B82F6 100%) !important;"),
+    "HTML mobile :hover reset restores Default gradient",
+  );
+  assert.ok(
+    !f5HoverRule[1]!.includes("background-image: none"),
+    "HTML mobile :hover reset does NOT emit `background-image: none` that would wipe out Default gradient",
+  );
+
+  const f5Tsx = designNodeToTSX(f5Node, { componentName: "ResetHoverPreservesDefaultGradBtn" });
+  const f5TsxMobileCss = f5Tsx.slice(f5Tsx.indexOf("@media (max-width: 767px)"));
+  const f5TsxHoverRule = f5TsxMobileCss.match(/\.(sos-state-[a-z0-9-]+)\.\1:hover \{([^}]+)\}/);
+  assert.ok(
+    f5TsxHoverRule &&
+      f5TsxHoverRule[2]!.includes("background: linear-gradient(135deg, #EF4444 0%, #3B82F6 100%) !important;") &&
+      !f5TsxHoverRule[2]!.includes("background-image: none"),
+    "TSX mobile :hover reset restores Default gradient inside @layer utilities without background-image: none",
+  );
+  compileTsxStrict(f5Tsx, "Finding 5 TSX (cleared mobile hover preserves Default gradient)");
+
+  // Reverse check for 8e: Default solid, desktop Hover gradient, mobile Hover cleared -> restores solid color cleanly
+  const f5SolidDefaultNode: DesignNode = {
+    id: "f5-solid-btn",
+    type: "button",
+    name: "ResetGradHoverPreservesSolidBtn",
+    content: { text: "Solid Reset" },
+    style: {
+      background: "#112233",
+      foreground: "#FFFFFF",
+      states: {
+        hover: { gradient: defaultGrad },
+      },
+    },
+    responsiveOverrides: {
+      mobile: {
+        states: {
+          hover: {},
+        },
+      },
+    },
+  };
+  const f5SolidHtml = designNodeToHTML(f5SolidDefaultNode, { outputMode: "fragment" });
+  const f5SolidHover = f5SolidHtml
+    .slice(f5SolidHtml.indexOf("@media (max-width: 767px)"))
+    .match(/\[data-state-id="[^"]+"\]:hover \{([^}]+)\}/)?.[1];
+  assert.ok(
+    f5SolidHover &&
+      f5SolidHover.includes("background: none !important;") &&
+      f5SolidHover.includes("background-color: #112233 !important;") &&
+      f5SolidHover.indexOf("background: none") < f5SolidHover.indexOf("background-color: #112233"),
+    "Mobile reset of desktop gradient Hover emits `background: none !important;` BEFORE `background-color: #112233 !important;`",
+  );
+
+  results.push(
+    "8. PR #117 review regression guards (optional selection in canvasReducer, mobile hover+active cascade, @layer utilities TSX specificity over hover:! utilities, mobile Default gradient vs inherited solid states, mobile Hover reset preserving Default gradient)",
   );
 
   console.log("Interactive states proof passed:");

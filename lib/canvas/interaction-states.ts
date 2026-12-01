@@ -1827,6 +1827,35 @@ export function interactionStateToCssDeclarations(
   };
 }
 
+export type CompiledStateDeclarations = {
+  declarations: Record<string, string>;
+  textGradientDeclarations?: Record<string, string>;
+};
+
+function stringRecordsEqual(
+  a: Record<string, string> | undefined,
+  b: Record<string, string> | undefined,
+): boolean {
+  if (a === b) return true;
+  const keysA = a ? Object.keys(a) : [];
+  const keysB = b ? Object.keys(b) : [];
+  if (keysA.length !== keysB.length) return false;
+  for (const k of keysA) {
+    if (a![k] !== b![k]) return false;
+  }
+  return true;
+}
+
+export function stateDeclarationsEqual(
+  a: CompiledStateDeclarations,
+  b: CompiledStateDeclarations,
+): boolean {
+  return (
+    stringRecordsEqual(a.declarations, b.declarations) &&
+    stringRecordsEqual(a.textGradientDeclarations, b.textGradientDeclarations)
+  );
+}
+
 export type CollectTreeStateCssOptions = {
   scopePrefix?: string;
   selectorForNode?: (nodeId: string) => string;
@@ -1929,23 +1958,135 @@ function buildClearedStateRevertRules(
   selector: string,
   state: InteractionState,
   desktopOverride: InteractionStyleOverride,
+  desktopBaseStyle: DesignNodeStyle,
   mobileBaseStyle: DesignNodeStyle,
   variableStore?: DesignVariableStore,
   options?: { nodeType?: DesignNode["type"]; dividerIsDirectHr?: boolean },
 ): string[] {
   const { declarations: desktopDecls, textGradientDeclarations: desktopTg } =
-    interactionStateToCssDeclarations(desktopOverride, mobileBaseStyle, variableStore);
+    interactionStateToCssDeclarations(desktopOverride, desktopBaseStyle, variableStore);
 
   // Synthesize an override populated from mobileBaseStyle for keys present in desktopOverride
+  // plus coupled keys in the same visual group so resetting e.g. solid desktop Hover preserves a
+  // mobile/Default gradient (or textGradient, effects, border, outline, tokenBindings).
   const baseRevertOverride: InteractionStyleOverride = {};
   const dst = baseRevertOverride as Record<string, unknown>;
   const baseRec = mobileBaseStyle as Record<string, unknown>;
   for (const key of Object.keys(desktopOverride)) {
-    if (!INTERACTION_STATE_STYLE_KEYS.has(key)) continue;
+    if (key === "tokenBindings" || !INTERACTION_STATE_STYLE_KEYS.has(key)) continue;
     if (baseRec[key] !== undefined) {
       dst[key] = baseRec[key];
     }
   }
+
+  const desktopBindings = desktopOverride.tokenBindings;
+  const clearedAllBindings =
+    desktopBindings !== undefined && Object.keys(desktopBindings).length === 0;
+  const touchesBinding = (key: BindableStyleKey) =>
+    desktopBindings !== undefined && (clearedAllBindings || key in desktopBindings);
+
+  const touchedTokenKeys = new Set<BindableStyleKey>();
+
+  const touchedBg =
+    "background" in desktopOverride ||
+    "gradient" in desktopOverride ||
+    touchesBinding("background");
+  if (touchedBg) {
+    if (mobileBaseStyle.background !== undefined) {
+      baseRevertOverride.background = mobileBaseStyle.background;
+    }
+    if (mobileBaseStyle.gradient !== undefined) {
+      baseRevertOverride.gradient = mobileBaseStyle.gradient;
+    }
+    touchedTokenKeys.add("background");
+  }
+
+  const touchedFg =
+    "foreground" in desktopOverride ||
+    "textGradient" in desktopOverride ||
+    touchesBinding("foreground");
+  if (touchedFg) {
+    if (mobileBaseStyle.foreground !== undefined) {
+      baseRevertOverride.foreground = mobileBaseStyle.foreground;
+    }
+    if (mobileBaseStyle.textGradient !== undefined) {
+      baseRevertOverride.textGradient = mobileBaseStyle.textGradient;
+    }
+    touchedTokenKeys.add("foreground");
+  }
+
+  const touchedBorder =
+    "borderColor" in desktopOverride ||
+    "borderWidth" in desktopOverride ||
+    touchesBinding("borderColor");
+  if (touchedBorder) {
+    if (mobileBaseStyle.borderWidth !== undefined) {
+      baseRevertOverride.borderWidth = mobileBaseStyle.borderWidth;
+    }
+    if (
+      mobileBaseStyle.borderColor !== undefined &&
+      ("borderColor" in desktopOverride ||
+        (mobileBaseStyle.borderWidth !== undefined && mobileBaseStyle.borderWidth > 0))
+    ) {
+      baseRevertOverride.borderColor = mobileBaseStyle.borderColor;
+    }
+    touchedTokenKeys.add("borderColor");
+  }
+
+  const touchedRadius =
+    "borderRadius" in desktopOverride || touchesBinding("borderRadius");
+  if (touchedRadius) {
+    if (mobileBaseStyle.borderRadius !== undefined) {
+      baseRevertOverride.borderRadius = mobileBaseStyle.borderRadius;
+    }
+    touchedTokenKeys.add("borderRadius");
+  }
+
+  if (
+    "effects" in desktopOverride ||
+    "shadow" in desktopOverride ||
+    "blur" in desktopOverride
+  ) {
+    if (mobileBaseStyle.effects !== undefined) {
+      baseRevertOverride.effects = mobileBaseStyle.effects;
+    }
+    if (mobileBaseStyle.shadow !== undefined) {
+      baseRevertOverride.shadow = mobileBaseStyle.shadow;
+    }
+    if (mobileBaseStyle.blur !== undefined) {
+      baseRevertOverride.blur = mobileBaseStyle.blur;
+    }
+  }
+
+  if (
+    "outlineWidth" in desktopOverride ||
+    "outlineColor" in desktopOverride ||
+    "outlineOffset" in desktopOverride
+  ) {
+    if (mobileBaseStyle.outlineWidth !== undefined) {
+      baseRevertOverride.outlineWidth = mobileBaseStyle.outlineWidth;
+    }
+    if (mobileBaseStyle.outlineColor !== undefined) {
+      baseRevertOverride.outlineColor = mobileBaseStyle.outlineColor;
+    }
+    if (mobileBaseStyle.outlineOffset !== undefined) {
+      baseRevertOverride.outlineOffset = mobileBaseStyle.outlineOffset;
+    }
+  }
+
+  if (mobileBaseStyle.tokenBindings && touchedTokenKeys.size > 0) {
+    const mobileBaseBindings: TokenBindings = {};
+    for (const key of touchedTokenKeys) {
+      const val = mobileBaseStyle.tokenBindings[key];
+      if (typeof val === "string" && val.length > 0) {
+        mobileBaseBindings[key] = val;
+      }
+    }
+    if (Object.keys(mobileBaseBindings).length > 0) {
+      baseRevertOverride.tokenBindings = mobileBaseBindings;
+    }
+  }
+
   const { declarations: baseDecls, textGradientDeclarations: baseTg } =
     interactionStateToCssDeclarations(baseRevertOverride, mobileBaseStyle, variableStore);
 
@@ -1987,8 +2128,30 @@ function buildClearedStateRevertRules(
   };
 
   const revertDecls: Record<string, string> = {};
+  const baseHasBgShorthand = Boolean(baseDecls["background"]);
+  const desktopHadBgShorthand = Boolean(desktopDecls["background"]);
+
+  // Emit `background: none` before `background-color` when reverting a desktop gradient back
+  // to a solid/transparent mobile base so the shorthand doesn't clobber the restored color.
+  if (desktopHadBgShorthand && !baseHasBgShorthand) {
+    revertDecls["background"] = "none";
+  }
+
   for (const prop of Object.keys(desktopDecls)) {
+    if (prop === "background") {
+      if (baseHasBgShorthand) {
+        revertDecls["background"] = baseDecls["background"]!;
+      }
+      continue;
+    }
+    if (prop === "background-image" && baseHasBgShorthand) {
+      continue;
+    }
     revertDecls[prop] = baseDecls[prop] ?? neutralForProp(prop);
+  }
+
+  if (baseHasBgShorthand && !revertDecls["background"]) {
+    revertDecls["background"] = baseDecls["background"]!;
   }
 
   const pseudoSelector = `${selector}${INTERACTION_STATE_PSEUDO[state]}`;
@@ -2014,7 +2177,17 @@ function buildClearedStateRevertRules(
   if (desktopTg && Object.keys(desktopTg).length > 0) {
     const tgRevert: Record<string, string> = {};
     for (const prop of Object.keys(desktopTg)) {
-      tgRevert[prop] = baseTg?.[prop] ?? (prop === "background" ? "none" : "inherit");
+      if (baseTg?.[prop]) {
+        tgRevert[prop] = baseTg[prop]!;
+      } else if (prop === "background") {
+        tgRevert[prop] = "none";
+      } else if (prop === "-webkit-background-clip" || prop === "background-clip") {
+        tgRevert[prop] = "border-box";
+      } else if (prop === "-webkit-text-fill-color" || prop === "color") {
+        tgRevert[prop] = baseDecls["color"] ?? "inherit";
+      } else {
+        tgRevert[prop] = "inherit";
+      }
     }
     const body = formatImportantDeclarations(tgRevert);
     rules.push(
@@ -2082,11 +2255,13 @@ export function collectTreeStateCss(
           desktopRules.push(`${selector} { ${baseDecls.join(" ")} }`);
         }
 
+        let emittedMobileStateRule = false;
         for (const state of CSS_STATE_CASCADE_ORDER) {
           const stateOv = effectiveStyle.states?.[state];
-          if (stateOv && isNonEmptyStateOverride(stateOv)) {
+          const hasDesktopOv = Boolean(stateOv && isNonEmptyStateOverride(stateOv));
+          if (hasDesktopOv) {
             desktopRules.push(
-              ...buildStateRules(selector, state, stateOv, effectiveStyle, {
+              ...buildStateRules(selector, state, stateOv!, effectiveStyle, {
                 variableStore: options?.variableStore,
                 editorCanvas: options?.editorCanvas,
                 nodeType: node.type,
@@ -2097,30 +2272,46 @@ export function collectTreeStateCss(
 
           if (mobileStyle) {
             const mobileOv = mobileStyle.states?.[state];
-            if (JSON.stringify(mobileOv) !== JSON.stringify(stateOv)) {
-              if (mobileOv && isNonEmptyStateOverride(mobileOv)) {
-                mobileRules.push(
-                  ...buildStateRules(selector, state, mobileOv, mobileStyle, {
-                    variableStore: options?.variableStore,
-                    editorCanvas: false,
-                    nodeType: node.type,
-                    dividerIsDirectHr: options?.dividerIsDirectHr,
-                  }),
-                );
-              } else if (stateOv && isNonEmptyStateOverride(stateOv)) {
-                mobileRules.push(
-                  ...buildClearedStateRevertRules(
-                    selector,
-                    state,
-                    stateOv,
-                    mobileStyle,
-                    options?.variableStore,
-                    {
-                      nodeType: node.type,
-                      dividerIsDirectHr: options?.dividerIsDirectHr,
-                    },
-                  ),
-                );
+            const hasMobileOv = Boolean(mobileOv && isNonEmptyStateOverride(mobileOv));
+            const desktopCompiled = hasDesktopOv
+              ? interactionStateToCssDeclarations(stateOv!, effectiveStyle, options?.variableStore)
+              : null;
+            const mobileCompiled = hasMobileOv
+              ? interactionStateToCssDeclarations(mobileOv!, mobileStyle, options?.variableStore)
+              : null;
+            const compiledDiffers =
+              Boolean(desktopCompiled) !== Boolean(mobileCompiled) ||
+              (desktopCompiled !== null &&
+                mobileCompiled !== null &&
+                !stateDeclarationsEqual(desktopCompiled, mobileCompiled));
+
+            if (hasMobileOv && (compiledDiffers || emittedMobileStateRule)) {
+              const mRules = buildStateRules(selector, state, mobileOv!, mobileStyle, {
+                variableStore: options?.variableStore,
+                editorCanvas: false,
+                nodeType: node.type,
+                dividerIsDirectHr: options?.dividerIsDirectHr,
+              });
+              if (mRules.length > 0) {
+                mobileRules.push(...mRules);
+                emittedMobileStateRule = true;
+              }
+            } else if (!hasMobileOv && hasDesktopOv && compiledDiffers) {
+              const rRules = buildClearedStateRevertRules(
+                selector,
+                state,
+                stateOv!,
+                effectiveStyle,
+                mobileStyle,
+                options?.variableStore,
+                {
+                  nodeType: node.type,
+                  dividerIsDirectHr: options?.dividerIsDirectHr,
+                },
+              );
+              if (rRules.length > 0) {
+                mobileRules.push(...rRules);
+                emittedMobileStateRule = true;
               }
             }
           }

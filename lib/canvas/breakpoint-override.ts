@@ -88,6 +88,7 @@ export const OVERRIDE_CLEARED_VALUE: { [K in keyof DesignNodeStyle]?: DesignNode
   transformOrigin: { x: 50, y: 50 },
   motion: null,
   transition: null,
+  shader: null,
   minWidth: 0,
   minHeight: 0,
   maxWidth: "none",

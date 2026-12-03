@@ -54,6 +54,15 @@ import {
 import { resolveIcon } from "./icon-registry";
 import { parseSafeSvgMarkup, sanitizeSvgElements, sanitizeSvgViewBox, svgToHtml } from "./safe-svg";
 import { getEffectiveRichText, richTextToHtml, textGradientToCss } from "./rich-text";
+import {
+  SHADER_VERTEX_SOURCE,
+  getShaderFragmentSource,
+  resolveShaderCssVarColors,
+  serializeShaderConfigSafe,
+  shaderToFallbackCss,
+  treeHasShaders,
+  type ShaderFillValue,
+} from "./shader-utils";
 import { safeImageSrc, safeLinkHref } from "../security/safe-url";
 
 // ── Style serialization ────────────────────────────────────────────────────
@@ -255,6 +264,99 @@ function srcsetUrl(src: string): string {
   return src.replace(/\s/g, (ch) => encodeURIComponent(ch));
 }
 
+// ── WebGL shader export collection ─────────────────────────────────────────
+
+type HtmlShaderColorSlot = {
+  fallback: string;
+  cssVar?: string;
+};
+
+type HtmlShaderInstance = {
+  sourceKey: string;
+  colors: HtmlShaderColorSlot[];
+  speed: number;
+  scale: number;
+  distortion: number;
+  grain: number;
+  angle: number;
+  seed: number;
+};
+
+type HtmlShaderCollector = {
+  sources: Record<string, string>;
+  instances: Record<string, HtmlShaderInstance>;
+  register: (
+    shader: ShaderFillValue,
+    variableStore?: DesignVariableStore | null,
+  ) => { id: string; fallbackCss: string };
+};
+
+function createHtmlShaderCollector(token: string): HtmlShaderCollector {
+  const sources: Record<string, string> = {};
+  const instances: Record<string, HtmlShaderInstance> = {};
+  const keyBySource = new Map<string, string>();
+  let customCount = 0;
+  let instanceCount = 0;
+
+  return {
+    sources,
+    instances,
+    register(shader, variableStore) {
+      const glsl = getShaderFragmentSource(shader);
+      let sourceKey = keyBySource.get(glsl);
+      if (!sourceKey) {
+        sourceKey =
+          shader.preset !== "custom" && !(shader.preset in sources)
+            ? shader.preset
+            : `custom-${++customCount}`;
+        keyBySource.set(glsl, sourceKey);
+        sources[sourceKey] = glsl;
+      }
+
+      const id = `sh-${token ? `${token}-` : ""}${++instanceCount}`;
+      instances[id] = {
+        sourceKey,
+        colors: resolveShaderCssVarColors(shader, variableStore),
+        speed: shader.speed,
+        scale: shader.scale,
+        distortion: shader.distortion,
+        grain: shader.grain ?? 0.06,
+        angle: shader.angle ?? 0,
+        seed: shader.seed ?? 0,
+      };
+      return {
+        id,
+        fallbackCss: shaderToFallbackCss(shader, variableStore),
+      };
+    },
+  };
+}
+
+function shadersMatch(
+  a: ShaderFillValue | null,
+  b: ShaderFillValue | null,
+  variableStore?: DesignVariableStore | null,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  if (
+    a.preset !== b.preset ||
+    a.speed !== b.speed ||
+    a.scale !== b.scale ||
+    a.distortion !== b.distortion ||
+    (a.grain ?? 0.06) !== (b.grain ?? 0.06) ||
+    (a.angle ?? 0) !== (b.angle ?? 0) ||
+    (a.seed ?? 0) !== (b.seed ?? 0)
+  ) {
+    return false;
+  }
+  if (getShaderFragmentSource(a) !== getShaderFragmentSource(b)) return false;
+  return (
+    JSON.stringify(resolveShaderCssVarColors(a, variableStore)) ===
+    JSON.stringify(resolveShaderCssVarColors(b, variableStore))
+  );
+}
+
 // ── Tree-to-HTML walk ──────────────────────────────────────────────────────
 
 type RenderContext = {
@@ -264,6 +366,7 @@ type RenderContext = {
   stateScope?: string;
   variableStore?: DesignVariableStore | null;
   variableScope?: string;
+  shaders?: HtmlShaderCollector;
 };
 
 function nodeNeedsStateTextGradientSpan(node: DesignNode, mobile: DesignNode): boolean {
@@ -362,16 +465,59 @@ function renderNode(
       const tag = isExportRoot ? "section" : "div";
       const desktopCover = coverState(node);
       const mobileCover = coverState(mobile);
-      const hasAnyCover = Boolean(desktopCover.src || mobileCover.src);
-      const frameCss: CSSProperties = hasAnyCover
+      const desktopShader = node.style.shader ?? null;
+      const mobileShader = mobile.style.shader ?? null;
+      const hasAnyBgLayer = Boolean(
+        desktopCover.src || mobileCover.src || desktopShader || mobileShader,
+      );
+      const frameCss: CSSProperties = hasAnyBgLayer
         ? { ...css, position: css.position ?? "relative", overflow: css.overflow ?? "hidden" }
         : css;
-      const mobileFrameCss: CSSProperties = hasAnyCover
+      const mobileFrameCss: CSSProperties = hasAnyBgLayer
         ? { ...mobileCss, position: mobileCss.position ?? "relative", overflow: mobileCss.overflow ?? "hidden" }
         : mobileCss;
 
       const lines: string[] = [];
       lines.push(`${pad}<${tag}${own(frameCss, mobileFrameCss)}>`);
+
+      // Native WebGL shader fill layer(s) — positioned behind cover images, scrim, and children.
+      if ((desktopShader || mobileShader) && ctx.shaders) {
+        const shaderCanvasStyle = (fallbackCss: string, shown: boolean): CSSProperties => ({
+          position: "absolute",
+          top: 0,
+          left: 0,
+          right: 0,
+          bottom: 0,
+          width: "100%",
+          height: "100%",
+          zIndex: 0,
+          pointerEvents: "none",
+          borderRadius: "inherit",
+          background: fallbackCss,
+          ...(shown ? {} : { display: "none" }),
+        });
+
+        if (desktopShader && mobileShader && shadersMatch(desktopShader, mobileShader, ctx.variableStore)) {
+          const { id, fallbackCss } = ctx.shaders.register(desktopShader, ctx.variableStore);
+          const style = shaderCanvasStyle(fallbackCss, true);
+          lines.push(
+            `${indent(depth + 1)}<canvas data-studio-shader="${escapeHtml(desktopShader.preset)}" data-studio-shader-id="${escapeHtml(id)}" aria-hidden="true"${plain(style, style)}></canvas>`,
+          );
+        } else {
+          if (desktopShader) {
+            const { id, fallbackCss } = ctx.shaders.register(desktopShader, ctx.variableStore);
+            lines.push(
+              `${indent(depth + 1)}<canvas data-studio-shader="${escapeHtml(desktopShader.preset)}" data-studio-shader-id="${escapeHtml(id)}" aria-hidden="true"${plain(shaderCanvasStyle(fallbackCss, true), shaderCanvasStyle(fallbackCss, false))}></canvas>`,
+            );
+          }
+          if (mobileShader) {
+            const { id, fallbackCss } = ctx.shaders.register(mobileShader, ctx.variableStore);
+            lines.push(
+              `${indent(depth + 1)}<canvas data-studio-shader="${escapeHtml(mobileShader.preset)}" data-studio-shader-id="${escapeHtml(id)}" aria-hidden="true"${plain(shaderCanvasStyle(fallbackCss, false), shaderCanvasStyle(fallbackCss, true))}></canvas>`,
+            );
+          }
+        }
+      }
 
       // Cover image — uses explicit top/left/right/bottom (no inset shorthand). A cover that only one
       // breakpoint has is hidden at the other; one swapped on mobile goes in a <picture>, so the
@@ -421,7 +567,7 @@ function renderNode(
 
       // Every child sits in its own block wrapper, as on the canvas (ComposeDocumentViewV6):
       // the wrapper is the flex/grid item, so exported layout matches what the designer saw.
-      // Over a cover image the wrapper also lifts the child above it.
+      // Over a cover image or shader the wrapper also lifts the child above it.
       // A growing child's wrapper grows with it: see childWrapperStyle.
       const children = node.children ?? [];
       for (let i = 0; i < children.length; i++) {
@@ -433,10 +579,10 @@ function renderNode(
         if (childHideDesktop && childHideMobile) continue;
         const desktopWrapper: CSSProperties = childHideDesktop
           ? { display: "none" }
-          : childWrapperStyle(node, child, Boolean(desktopCover.src));
+          : childWrapperStyle(node, child, Boolean(desktopCover.src || desktopShader));
         const mobileWrapper: CSSProperties = childHideMobile
           ? { display: "none" }
-          : childWrapperStyle(mobile, mobileChild, Boolean(mobileCover.src));
+          : childWrapperStyle(mobile, mobileChild, Boolean(mobileCover.src || mobileShader));
         lines.push(`${indent(depth + 1)}<div${plain(desktopWrapper, mobileWrapper)}>`);
         lines.push(renderNode(child, mobileChild, depth + 2, false, ctx));
         lines.push(`${indent(depth + 1)}</div>`);
@@ -699,6 +845,425 @@ ${fragment}
 </html>`;
 }
 
+function buildHtmlShaderRuntimeScript(
+  sources: Record<string, string>,
+  instances: Record<string, HtmlShaderInstance>,
+): string {
+  const payload = serializeShaderConfigSafe({
+    vertex: SHADER_VERTEX_SOURCE,
+    sources,
+    instances,
+  });
+
+  return `(function () {
+  var cfg = ${payload};
+  if (typeof window === "undefined" || typeof document === "undefined") return;
+  var nodes = document.querySelectorAll("[data-studio-shader-id]");
+  var targets = [];
+  for (var i = 0; i < nodes.length; i++) {
+    var el = nodes[i];
+    if (!(el instanceof HTMLCanvasElement)) continue;
+    var id = el.getAttribute("data-studio-shader-id");
+    if (!id || !Object.prototype.hasOwnProperty.call(cfg.instances, id)) continue;
+    if (el.getAttribute("data-studio-shader-bound") === "1") continue;
+    el.setAttribute("data-studio-shader-bound", "1");
+    targets.push({ canvas: el, id: id, spec: cfg.instances[id] });
+  }
+  if (targets.length === 0) return;
+
+  var offscreen = document.createElement("canvas");
+  offscreen.width = 2;
+  offscreen.height = 2;
+  var glAttrs = {
+    preserveDrawingBuffer: true,
+    antialias: false,
+    alpha: false,
+    depth: false,
+    stencil: false,
+    powerPreference: "default"
+  };
+  var gl = offscreen.getContext("webgl", glAttrs) || offscreen.getContext("experimental-webgl", glAttrs);
+  if (!gl) return;
+
+  var quad = new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]);
+  var vertexBuffer = null;
+  var vertexShader = null;
+  var programs = Object.create(null);
+  var contextLost = false;
+
+  function initGl() {
+    if (gl.isContextLost()) {
+      contextLost = true;
+      return;
+    }
+    vertexBuffer = gl.createBuffer();
+    if (vertexBuffer) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, vertexBuffer);
+      gl.bufferData(gl.ARRAY_BUFFER, quad, gl.STATIC_DRAW);
+    }
+    var vs = gl.createShader(gl.VERTEX_SHADER);
+    if (vs) {
+      gl.shaderSource(vs, cfg.vertex);
+      gl.compileShader(vs);
+      if (gl.getShaderParameter(vs, gl.COMPILE_STATUS)) {
+        vertexShader = vs;
+      } else {
+        gl.deleteShader(vs);
+        vertexShader = null;
+      }
+    }
+  }
+
+  function getProgram(sourceKey) {
+    if (Object.prototype.hasOwnProperty.call(programs, sourceKey)) {
+      return programs[sourceKey];
+    }
+    var fragSrc = cfg.sources[sourceKey];
+    if (!fragSrc || !vertexShader || !vertexBuffer) {
+      programs[sourceKey] = null;
+      return null;
+    }
+    var fs = gl.createShader(gl.FRAGMENT_SHADER);
+    if (!fs) return null;
+    gl.shaderSource(fs, fragSrc);
+    gl.compileShader(fs);
+    if (!gl.getShaderParameter(fs, gl.COMPILE_STATUS)) {
+      gl.deleteShader(fs);
+      programs[sourceKey] = null;
+      return null;
+    }
+    var prog = gl.createProgram();
+    if (!prog) {
+      gl.deleteShader(fs);
+      return null;
+    }
+    gl.attachShader(prog, vertexShader);
+    gl.attachShader(prog, fs);
+    gl.linkProgram(prog);
+    gl.detachShader(prog, fs);
+    gl.deleteShader(fs);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+      gl.deleteProgram(prog);
+      programs[sourceKey] = null;
+      return null;
+    }
+    var entry = {
+      program: prog,
+      aPosition: gl.getAttribLocation(prog, "a_position"),
+      uTime: gl.getUniformLocation(prog, "u_time"),
+      uResolution: gl.getUniformLocation(prog, "u_resolution"),
+      uColors: gl.getUniformLocation(prog, "u_colors[0]") || gl.getUniformLocation(prog, "u_colors"),
+      uColorCount: gl.getUniformLocation(prog, "u_colorCount"),
+      uScale: gl.getUniformLocation(prog, "u_scale"),
+      uDistortion: gl.getUniformLocation(prog, "u_distortion"),
+      uGrain: gl.getUniformLocation(prog, "u_grain"),
+      uAngle: gl.getUniformLocation(prog, "u_angle"),
+      uSeed: gl.getUniformLocation(prog, "u_seed")
+    };
+    programs[sourceKey] = entry;
+    return entry;
+  }
+
+  var colorProbeCtx = null;
+  function parseColor01(raw) {
+    var s = typeof raw === "string" ? raw.trim() : "";
+    if (!s) return [0.294, 0.341, 0.859];
+    var hex = /^#([0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.exec(s);
+    if (hex) {
+      var d = hex[1];
+      if (d.length <= 4) d = d[0] + d[0] + d[1] + d[1] + d[2] + d[2];
+      return [
+        parseInt(d.slice(0, 2), 16) / 255,
+        parseInt(d.slice(2, 4), 16) / 255,
+        parseInt(d.slice(4, 6), 16) / 255
+      ];
+    }
+    var rgb = /^rgba?\\(\\s*([\\d.]+%?)[\\s,]+([\\d.]+%?)[\\s,]+([\\d.]+%?)/i.exec(s);
+    if (rgb) {
+      var ch = function (v) {
+        return v.indexOf("%") !== -1 ? Math.max(0, Math.min(1, parseFloat(v) / 100)) : Math.max(0, Math.min(1, parseFloat(v) / 255));
+      };
+      return [ch(rgb[1]), ch(rgb[2]), ch(rgb[3])];
+    }
+    try {
+      if (!colorProbeCtx) {
+        var c = document.createElement("canvas");
+        c.width = 1;
+        c.height = 1;
+        colorProbeCtx = c.getContext("2d", { willReadFrequently: true });
+      }
+      if (colorProbeCtx) {
+        colorProbeCtx.clearRect(0, 0, 1, 1);
+        colorProbeCtx.fillStyle = "#4B57DB";
+        colorProbeCtx.fillStyle = s;
+        colorProbeCtx.fillRect(0, 0, 1, 1);
+        var px = colorProbeCtx.getImageData(0, 0, 1, 1).data;
+        return [px[0] / 255, px[1] / 255, px[2] / 255];
+      }
+    } catch (_) {}
+    return [0.294, 0.341, 0.859];
+  }
+
+  function resolveItemColors(item) {
+    var slots = item.spec.colors || [];
+    var count = Math.min(4, Math.max(1, slots.length));
+    var computed = null;
+    var lastRgb = [0.294, 0.341, 0.859];
+    for (var j = 0; j < 4; j++) {
+      if (j < slots.length) {
+        var slot = slots[j];
+        var val = slot.fallback;
+        if (slot.cssVar) {
+          if (!computed) computed = window.getComputedStyle(item.canvas);
+          var fromVar = computed.getPropertyValue(slot.cssVar).trim();
+          if (fromVar) val = fromVar;
+        }
+        lastRgb = parseColor01(val);
+      }
+      item.colors[j * 3] = lastRgb[0];
+      item.colors[j * 3 + 1] = lastRgb[1];
+      item.colors[j * 3 + 2] = lastRgb[2];
+    }
+    item.colorCount = count;
+  }
+
+  function measureItem(item) {
+    var rect = item.canvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) {
+      item.width = 0;
+      item.height = 0;
+      return;
+    }
+    var dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    var w = Math.max(1, Math.round(rect.width * dpr));
+    var h = Math.max(1, Math.round(rect.height * dpr));
+    if (w > 960 || h > 960) {
+      var ratio = 960 / Math.max(w, h);
+      w = Math.max(1, Math.round(w * ratio));
+      h = Math.max(1, Math.round(h * ratio));
+    }
+    item.width = w;
+    item.height = h;
+  }
+
+  function drawItem(item) {
+    if (contextLost || gl.isContextLost() || !item.ctx2d || item.width <= 0 || item.height <= 0) return false;
+    var entry = getProgram(item.spec.sourceKey);
+    if (!entry || !vertexBuffer) {
+      if (item.canvas.width > 0 && item.canvas.height > 0) {
+        item.ctx2d.clearRect(0, 0, item.canvas.width, item.canvas.height);
+      }
+      return false;
+    }
+    if (offscreen.width !== item.width || offscreen.height !== item.height) {
+      offscreen.width = item.width;
+      offscreen.height = item.height;
+    }
+    gl.viewport(0, 0, item.width, item.height);
+    gl.clearColor(0, 0, 0, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.useProgram(entry.program);
+    gl.bindBuffer(gl.ARRAY_BUFFER, vertexBuffer);
+    if (entry.aPosition >= 0) {
+      gl.enableVertexAttribArray(entry.aPosition);
+      gl.vertexAttribPointer(entry.aPosition, 2, gl.FLOAT, false, 0, 0);
+    }
+    if (entry.uTime !== null) gl.uniform1f(entry.uTime, item.elapsed);
+    if (entry.uResolution !== null) gl.uniform2f(entry.uResolution, item.width, item.height);
+    if (entry.uColors !== null) gl.uniform3fv(entry.uColors, item.colors);
+    if (entry.uColorCount !== null) gl.uniform1f(entry.uColorCount, item.colorCount);
+    if (entry.uScale !== null) gl.uniform1f(entry.uScale, item.spec.scale);
+    if (entry.uDistortion !== null) gl.uniform1f(entry.uDistortion, item.spec.distortion);
+    if (entry.uGrain !== null) gl.uniform1f(entry.uGrain, item.spec.grain);
+    if (entry.uAngle !== null) gl.uniform1f(entry.uAngle, item.spec.angle);
+    if (entry.uSeed !== null) gl.uniform1f(entry.uSeed, item.spec.seed);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    if (item.canvas.width !== item.width || item.canvas.height !== item.height) {
+      item.canvas.width = item.width;
+      item.canvas.height = item.height;
+    }
+    item.ctx2d.drawImage(offscreen, 0, 0, item.width, item.height, 0, 0, item.width, item.height);
+    return true;
+  }
+
+  initGl();
+
+  var items = [];
+  for (var k = 0; k < targets.length; k++) {
+    var t = targets[k];
+    var ctx2d = t.canvas.getContext("2d");
+    if (!ctx2d) continue;
+    var item = {
+      canvas: t.canvas,
+      ctx2d: ctx2d,
+      spec: t.spec,
+      colors: new Float32Array(12),
+      colorCount: 2,
+      width: 0,
+      height: 0,
+      elapsed: 0,
+      visible: true,
+      failed: false,
+      hasCssVars: (t.spec.colors || []).some(function (s) { return Boolean(s.cssVar); })
+    };
+    resolveItemColors(item);
+    measureItem(item);
+    if (!contextLost && item.width > 0 && item.height > 0) {
+      item.failed = !drawItem(item);
+    }
+    items.push(item);
+  }
+  if (items.length === 0) return;
+
+  var rmq = typeof window.matchMedia === "function" ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
+  var reducedMotion = Boolean(rmq && rmq.matches);
+  var rafId = null;
+  var lastTs = null;
+  var lastColorCheck = 0;
+
+  function anyAnimating() {
+    if (contextLost || document.hidden || reducedMotion) return false;
+    for (var m = 0; m < items.length; m++) {
+      var it = items[m];
+      if (it.visible && !it.failed && it.width > 0 && it.height > 0 && it.spec.speed > 0) return true;
+    }
+    return false;
+  }
+
+  function tick(now) {
+    rafId = null;
+    if (!anyAnimating()) {
+      lastTs = null;
+      return;
+    }
+    var dt = lastTs !== null ? Math.min(Math.max((now - lastTs) / 1000, 0), 0.1) : 0;
+    lastTs = now;
+    var refreshColors = now - lastColorCheck > 250;
+    if (refreshColors) lastColorCheck = now;
+    for (var m = 0; m < items.length; m++) {
+      var it = items[m];
+      if (!it.visible || it.failed || it.width <= 0 || it.height <= 0 || it.spec.speed <= 0) continue;
+      if (refreshColors && it.hasCssVars) resolveItemColors(it);
+      it.elapsed += dt * it.spec.speed;
+      it.failed = !drawItem(it);
+    }
+    if (anyAnimating()) {
+      rafId = window.requestAnimationFrame(tick);
+    } else {
+      lastTs = null;
+    }
+  }
+
+  function syncLoop() {
+    if (anyAnimating()) {
+      if (rafId === null) {
+        lastTs = null;
+        rafId = window.requestAnimationFrame(tick);
+      }
+    } else if (rafId !== null) {
+      window.cancelAnimationFrame(rafId);
+      rafId = null;
+      lastTs = null;
+    }
+  }
+
+  function redrawAll(refreshColors) {
+    for (var m = 0; m < items.length; m++) {
+      var it = items[m];
+      if (it.failed) continue;
+      if (refreshColors && it.hasCssVars) resolveItemColors(it);
+      measureItem(it);
+      if (!contextLost && it.width > 0 && it.height > 0) {
+        it.failed = !drawItem(it);
+      }
+    }
+    syncLoop();
+  }
+
+  offscreen.addEventListener("webglcontextlost", function (e) {
+    e.preventDefault();
+    contextLost = true;
+    programs = Object.create(null);
+    vertexBuffer = null;
+    vertexShader = null;
+    syncLoop();
+  }, false);
+
+  offscreen.addEventListener("webglcontextrestored", function () {
+    contextLost = false;
+    programs = Object.create(null);
+    for (var m = 0; m < items.length; m++) {
+      items[m].failed = false;
+    }
+    initGl();
+    redrawAll(true);
+  }, false);
+
+  if (typeof ResizeObserver !== "undefined") {
+    var ro = new ResizeObserver(function () { redrawAll(false); });
+    for (var r = 0; r < items.length; r++) ro.observe(items[r].canvas);
+  } else {
+    window.addEventListener("resize", function () { redrawAll(false); });
+  }
+
+  if (typeof IntersectionObserver !== "undefined") {
+    var io = new IntersectionObserver(function (entries) {
+      for (var eIdx = 0; eIdx < entries.length; eIdx++) {
+        var entry = entries[eIdx];
+        for (var j = 0; j < items.length; j++) {
+          if (items[j].canvas === entry.target) {
+            items[j].visible = entry.isIntersecting;
+            if (items[j].visible && !items[j].failed) {
+              if (items[j].hasCssVars) resolveItemColors(items[j]);
+              measureItem(items[j]);
+              if (!contextLost && items[j].width > 0 && items[j].height > 0) {
+                items[j].failed = !drawItem(items[j]);
+              }
+            }
+            break;
+          }
+        }
+      }
+      syncLoop();
+    }, { threshold: 0 });
+    for (var v = 0; v < items.length; v++) io.observe(items[v].canvas);
+  }
+
+  if (typeof MutationObserver !== "undefined" && items.some(function (it) { return it.hasCssVars; })) {
+    var observed = [];
+    var mo = new MutationObserver(function () { redrawAll(true); });
+    var watchEl = function (el) {
+      if (!el || observed.indexOf(el) !== -1) return;
+      observed.push(el);
+      mo.observe(el, { attributes: true, attributeFilter: ["data-theme", "class", "style"] });
+    };
+    watchEl(document.documentElement);
+    watchEl(document.body);
+    for (var a = 0; a < items.length; a++) {
+      var cur = items[a].canvas.parentElement;
+      while (cur && cur !== document.body && cur !== document.documentElement) {
+        if (cur.hasAttribute("data-theme") || cur.hasAttribute("data-vars")) {
+          watchEl(cur);
+        }
+        cur = cur.parentElement;
+      }
+    }
+  }
+
+  document.addEventListener("visibilitychange", syncLoop);
+  if (rmq) {
+    var onRmChange = function (e) {
+      reducedMotion = e.matches;
+      syncLoop();
+    };
+    if (typeof rmq.addEventListener === "function") rmq.addEventListener("change", onRmChange);
+    else if (typeof rmq.addListener === "function") rmq.addListener(onRmChange);
+  }
+
+  syncLoop();
+})();`;
+}
+
 /**
  * Convert a DesignNode tree to clean HTML with inline styles.
  * Default returns a fragment (no `<!DOCTYPE>`); set `outputMode: "document"` for a full HTML page.
@@ -717,6 +1282,7 @@ export function designNodeToHTML(
       ? buildVariableCssBlocks(variableStore).trim()
       : "";
   const hasScopedFragmentVars = outputMode === "fragment" && Boolean(rawVariableCss);
+  const hasShaders = treeHasShaders(node);
 
   const hasStates = treeHasInteractionStates(node);
   let stateScope: string | undefined;
@@ -730,8 +1296,9 @@ export function designNodeToHTML(
     }
   }
 
-  const renderWith = (token: string, variableScope?: string) => {
+  const renderWith = (token: string, variableScope?: string, shaderToken?: string) => {
     const responsive = createResponsiveRules(token);
+    const shaders = hasShaders ? createHtmlShaderCollector(shaderToken ?? token) : undefined;
     const body = renderNode(node, mobileTree, 0, true, {
       responsive,
       nodeIdAttributes: options?.nodeIdAttributes ?? false,
@@ -739,26 +1306,37 @@ export function designNodeToHTML(
       stateScope,
       variableStore,
       variableScope,
+      shaders,
     });
-    return { responsive, body };
+    return { responsive, body, shaders };
   };
   // Render once without a token, hash the root id, variables (if any), rules and markup, then
-  // render again with class / data-vars tokens that carry that hash.
+  // render again with class / data-vars / shader tokens that carry that hash.
   const draft = renderWith("");
-  const needsToken = draft.responsive.rules.length > 0 || hasScopedFragmentVars;
+  const needsToken = draft.responsive.rules.length > 0 || hasScopedFragmentVars || hasShaders;
   let token = "";
   let variableScope: string | undefined;
   let responsive = draft.responsive;
   let body = draft.body;
+  let shaders = draft.shaders;
   if (needsToken) {
-    const hashInput = rawVariableCss
+    const baseHashInput = rawVariableCss
       ? `${String(node.id ?? "")}\n${rawVariableCss}\n${draft.responsive.rules.join("\n")}\n${draft.body}`
       : `${String(node.id ?? "")}\n${draft.responsive.rules.join("\n")}\n${draft.body}`;
+    const hashInput =
+      hasShaders && draft.shaders
+        ? `${baseHashInput}\n${serializeShaderConfigSafe(draft.shaders.instances)}`
+        : baseHashInput;
     token = exportToken(hashInput);
     variableScope = hasScopedFragmentVars ? token : undefined;
-    const finalRender = renderWith(draft.responsive.rules.length > 0 ? token : "", variableScope);
+    const finalRender = renderWith(
+      draft.responsive.rules.length > 0 ? token : "",
+      variableScope,
+      hasShaders ? token : undefined,
+    );
     responsive = finalRender.responsive;
     body = finalRender.body;
+    shaders = finalRender.shaders;
   }
   let html = body;
 
@@ -823,6 +1401,11 @@ export function designNodeToHTML(
     html = `<style>\n${styleParts.join("\n")}\n</style>\n${html}`;
   }
 
+  if (hasShaders && shaders && Object.keys(shaders.instances).length > 0) {
+    const runtimeScript = buildHtmlShaderRuntimeScript(shaders.sources, shaders.instances);
+    html = `${html}\n<script>\n${runtimeScript}\n</script>`;
+  }
+
   if (outputMode === "document") {
     return wrapHtmlDocument(
       html,
@@ -833,3 +1416,4 @@ export function designNodeToHTML(
 
   return html;
 }
+

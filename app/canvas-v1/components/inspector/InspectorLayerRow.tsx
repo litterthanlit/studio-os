@@ -24,6 +24,7 @@ import { cn } from "@/lib/utils";
 import {
   ColorPickerPopover,
   type ColorPickerGradientSupport,
+  type ColorPickerShaderSupport,
   type ColorPickerTokenOption,
 } from "../ColorPickerPopover";
 import { IconMinus } from "../EditorIcons";
@@ -94,6 +95,8 @@ export function InspectorLayerRow({
   kindMenu,
   gradient,
   gradientSupport,
+  shader,
+  shaderSupport,
   extra,
   taste,
 }: {
@@ -126,19 +129,25 @@ export function InspectorLayerRow({
   onRemove?: () => void;
   /** Remove cannot be stored here (e.g. a desktop gradient on mobile); the button says why. */
   removeDisabledReason?: string;
-  /** Solid / Gradient, shown as a chevron right after the swatch. */
+  /** Solid / Gradient / Shader, shown as a chevron right after the swatch. */
   kindMenu?: InspectorUnitMenu;
   gradient?: { css: string; text: string };
   /** Unified Solid | Gradient picker support passed through to ColorPickerPopover. */
   gradientSupport?: ColorPickerGradientSupport;
+  shader?: { css: string; text: string };
+  /** Optional Shader tab support passed through to ColorPickerPopover. */
+  shaderSupport?: ColorPickerShaderSupport;
   /** Buttons between the field and the minus (the border width disclosure). */
   extra?: React.ReactNode;
   /** Palette token or taste mark for the colour (lib/taste/inspector-taste.ts). */
   taste?: FieldTaste;
 }) {
   const tasteUid = React.useId();
-  const activeBoundToken = !gradient && !mixed ? (boundToken ?? null) : null;
-  const tasteId = taste && !mixed && !gradient && !activeBoundToken ? `taste-${tasteUid}` : undefined;
+  const nonSolidPreview = gradient ?? shader;
+  const isShader = Boolean(shader && !gradient);
+  const canEditNonSolid = isShader ? Boolean(shaderSupport) : Boolean(gradientSupport);
+  const activeBoundToken = !nonSolidPreview && !mixed ? (boundToken ?? null) : null;
+  const tasteId = taste && !mixed && !nonSolidPreview && !activeBoundToken ? `taste-${tasteUid}` : undefined;
   const parsed = mixed ? null : parsePaint(color);
   const empty = !color && !activeBoundToken;
   const shownHex = mixed ? "" : parsed ? parsed.hex : color;
@@ -189,18 +198,18 @@ export function InspectorLayerRow({
         data-field-leading
         aria-label={`Pick ${label} colour`}
         title={`Pick ${label} colour`}
-        disabled={disabled || (!gradient && mixed) || (Boolean(gradient) && !gradientSupport)}
+        disabled={disabled || (!nonSolidPreview && mixed) || (Boolean(nonSolidPreview) && !canEditNonSolid)}
         onClick={() => setOpen((v) => !v)}
         className={cn(
           "relative h-[14px] w-[14px] shrink-0 cursor-pointer overflow-hidden rounded-[4px] border border-[var(--inspector-control-border)] disabled:cursor-not-allowed",
-          !gradient && (empty || mixed) && "border-dashed"
+          !nonSolidPreview && (empty || mixed) && "border-dashed"
         )}
-        style={!gradient && mixed ? { backgroundImage: CHECKER, backgroundSize: "6px 6px" } : undefined}
+        style={!nonSolidPreview && mixed ? { backgroundImage: CHECKER, backgroundSize: "6px 6px" } : undefined}
       >
-        {gradient ? (
+        {nonSolidPreview ? (
           <>
             <span aria-hidden className="absolute inset-0" style={{ backgroundImage: CHECKER, backgroundSize: "6px 6px" }} />
-            <span aria-hidden className="absolute inset-0" style={{ backgroundImage: gradient.css }} />
+            <span aria-hidden className="absolute inset-0" style={{ backgroundImage: nonSolidPreview.css }} />
           </>
         ) : !mixed && !empty ? (
           <>
@@ -217,6 +226,7 @@ export function InspectorLayerRow({
         anchorEl={swatchEl}
         documentColors={documentColors}
         gradientSupport={gradientSupport}
+        shaderSupport={shaderSupport}
         colorTokens={colorTokens}
         boundTokenId={activeBoundToken?.id ?? null}
         onBindToken={onBindToken ? (id) => onBindToken(id) : undefined}
@@ -227,18 +237,18 @@ export function InspectorLayerRow({
         }}
       />
 
-      {gradient ? (
-        gradientSupport && !disabled ? (
+      {nonSolidPreview ? (
+        canEditNonSolid && !disabled ? (
           <button
             type="button"
             onClick={() => setOpen((v) => !v)}
-            aria-label={`Edit ${label} gradient`}
+            aria-label={isShader ? `Edit ${label} shader` : `Edit ${label} gradient`}
             className="min-w-0 flex-1 cursor-pointer truncate text-left text-[12px] text-[var(--inspector-control-text)] hover:text-[var(--text-primary)] outline-none"
           >
-            {gradient.text}
+            {nonSolidPreview.text}
           </button>
         ) : (
-          <span className="min-w-0 flex-1 truncate text-[12px] text-[var(--inspector-control-text)]">{gradient.text}</span>
+          <span className="min-w-0 flex-1 truncate text-[12px] text-[var(--inspector-control-text)]">{nonSolidPreview.text}</span>
         )
       ) : activeBoundToken ? (
         <>

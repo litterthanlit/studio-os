@@ -9,6 +9,7 @@ import { sanitizeVectorDocumentData } from "./pen-path";
 import { isSafeGradientColor } from "./gradient-utils";
 import { hasRichFormatting, sanitizeTextSpans, spansToPlainText } from "./rich-text";
 import { parseSafeSvgMarkup, sanitizeSvgElements, sanitizeSvgViewBox } from "./safe-svg";
+import { sanitizeShaderFillValue } from "./shader-utils";
 import { sanitizeTokenBindings } from "./design-variables";
 import {
   INTERACTION_STATES,
@@ -533,6 +534,17 @@ function normalizeStyle(
     else delete style.textGradient;
   }
 
+  if ("shader" in style && style.shader !== undefined) {
+    const cleanShader = sanitizeShaderFillValue(style.shader, {
+      isOverride: options?.isOverride,
+    });
+    if (cleanShader !== undefined) {
+      style.shader = cleanShader;
+    } else {
+      delete style.shader;
+    }
+  }
+
   if (style.transform && typeof style.transform === "object" && !Array.isArray(style.transform)) {
     const t = { ...(style.transform as Record<string, unknown>) };
     if (t.rotate !== undefined && typeof t.rotate !== "number") {
@@ -1046,6 +1058,7 @@ export function sanitizeUserStyle(
       key === "transition" ||
       key === "gradient" ||
       key === "textGradient" ||
+      key === "shader" ||
       key === "states"
     ) {
       continue;
@@ -1077,6 +1090,16 @@ export function sanitizeUserStyle(
       (sanitized as Record<string, unknown>).textGradient = cleanTextGradient;
     } else {
       delete sanitized.textGradient;
+    }
+  }
+  if ("shader" in sanitized && sanitized.shader !== undefined) {
+    const cleanShader = sanitizeShaderFillValue(sanitized.shader, {
+      isOverride: options?.isOverride,
+    });
+    if (cleanShader !== undefined) {
+      sanitized.shader = cleanShader;
+    } else {
+      delete sanitized.shader;
     }
   }
   if ("outlineColor" in sanitized && sanitized.outlineColor !== undefined) {

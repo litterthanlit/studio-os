@@ -18,6 +18,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import http from "node:http";
+import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -481,6 +482,26 @@ async function main() {
       ),
       null,
     );
+    assert.deepEqual(
+      parseWebviewBridgeMessage(
+        {
+          sourceOrigin: "https://studio-os.io",
+          payload: { type: "studio-os:signed-out" },
+        },
+        "https://studio-os.io",
+      ),
+      { type: "studio-os:signed-out" },
+    );
+    assert.equal(
+      parseWebviewBridgeMessage(
+        {
+          sourceOrigin: "https://evil.example",
+          payload: { type: "studio-os:signed-out" },
+        },
+        "https://studio-os.io",
+      ),
+      null,
+    );
 
     // Execute generated webview <script> in isolated vm to verify runtime origin checks
     const scriptMatch = html.match(/<script nonce="[^"]+">([\s\S]*?)<\/script>/);
@@ -555,9 +576,237 @@ async function main() {
       theme: "dark",
       hostKind: "antigravity",
     });
+
+    // Host bridge forwards sign-out ONLY with exact targetOrigin, and iframe signed-out ack forwards to extension
+    onMessage({
+      source: {},
+      origin: "vscode-webview://123",
+      data: {
+        __hostBridge: true,
+        payload: { type: "studio-os:sign-out" },
+      },
+    });
+    assert.equal(postedToIframe.length, 2);
+    assert.equal(postedToIframe[1]?.targetOrigin, "https://studio-os.io");
+    assert.deepEqual(JSON.parse(JSON.stringify(postedToIframe[1]?.msg)), {
+      type: "studio-os:sign-out",
+    });
+
+    onMessage({
+      source: mockIframeWindow,
+      origin: "https://studio-os.io",
+      data: { type: "studio-os:signed-out" },
+    });
+    assert.equal(postedToExtension.length, 2);
+    assert.deepEqual(JSON.parse(JSON.stringify(postedToExtension[1])), {
+      sourceOrigin: "https://studio-os.io",
+      payload: { type: "studio-os:signed-out" },
+    });
   });
 
-  await check("6. tsc --noEmit and build.mjs bundle verification", () => {
+  await check("6. CanvasPanelManager.signOutAndClose and extension.ts signOut panel disposal", async () => {
+    const requireCjs = createRequire(import.meta.url);
+    const Module = requireCjs("node:module") as {
+      _load: (request: string, parent: unknown, isMain: boolean) => unknown;
+    };
+
+    type MockPanel = {
+      title: string;
+      disposed: boolean;
+      postedMessages: unknown[];
+      webview: {
+        html: string;
+        postMessage: (msg: unknown) => Promise<boolean>;
+        onDidReceiveMessage: (cb: (msg: unknown) => void) => { dispose: () => void };
+      };
+      onDidDispose: (cb: () => void) => { dispose: () => void };
+      reveal: () => void;
+      dispose: () => void;
+      emitMessage: (msg: unknown) => void;
+    };
+
+    const createdPanels: MockPanel[] = [];
+    const registeredCommands = new Map<string, (...args: unknown[]) => Promise<unknown> | unknown>();
+    const infoMessages: string[] = [];
+
+    const mockVscode = {
+      ColorThemeKind: { Light: 1, Dark: 2, HighContrast: 3, HighContrastLight: 4 },
+      StatusBarAlignment: { Left: 1, Right: 2 },
+      ViewColumn: { One: 1, Beside: -2 },
+      env: {
+        appName: "Visual Studio Code",
+        openExternal: async () => true,
+      },
+      Uri: {
+        parse: (value: string) => ({ toString: () => value }),
+      },
+      workspace: {
+        workspaceFolders: undefined,
+        getConfiguration: () => ({
+          get: (_key: string, fallback?: string) => fallback ?? "https://studio-os.io",
+        }),
+        createFileSystemWatcher: () => ({
+          onDidCreate: () => ({ dispose: () => {} }),
+          onDidChange: () => ({ dispose: () => {} }),
+          onDidDelete: () => ({ dispose: () => {} }),
+          dispose: () => {},
+        }),
+        onDidChangeWorkspaceFolders: () => ({ dispose: () => {} }),
+        onDidChangeConfiguration: () => ({ dispose: () => {} }),
+      },
+      commands: {
+        registerCommand: (id: string, cb: (...args: unknown[]) => unknown) => {
+          registeredCommands.set(id, cb);
+          return { dispose: () => {} };
+        },
+        executeCommand: async () => undefined,
+      },
+      window: {
+        activeColorTheme: { kind: 2 },
+        onDidChangeActiveColorTheme: () => ({ dispose: () => {} }),
+        createStatusBarItem: () => ({
+          text: "",
+          tooltip: "",
+          command: "",
+          name: "",
+          show: () => {},
+          dispose: () => {},
+        }),
+        showInformationMessage: async (msg: string) => {
+          infoMessages.push(msg);
+          return undefined;
+        },
+        showWarningMessage: async () => undefined,
+        showErrorMessage: async () => undefined,
+        withProgress: async (_opts: unknown, task: () => Promise<unknown>) => task(),
+        createWebviewPanel: (_viewType: string, title: string) => {
+          let messageHandler: ((msg: unknown) => void) | undefined;
+          let disposeHandler: (() => void) | undefined;
+          const panel: MockPanel = {
+            title,
+            disposed: false,
+            postedMessages: [],
+            webview: {
+              html: "",
+              postMessage: async (msg: unknown) => {
+                panel.postedMessages.push(msg);
+                return true;
+              },
+              onDidReceiveMessage: (cb) => {
+                messageHandler = cb;
+                return { dispose: () => {} };
+              },
+            },
+            onDidDispose: (cb) => {
+              disposeHandler = cb;
+              return { dispose: () => {} };
+            },
+            reveal: () => {},
+            dispose: () => {
+              if (panel.disposed) return;
+              panel.disposed = true;
+              disposeHandler?.();
+            },
+            emitMessage: (msg: unknown) => {
+              messageHandler?.(msg);
+            },
+          };
+          createdPanels.push(panel);
+          return panel;
+        },
+      },
+    };
+
+    const originalLoad = Module._load;
+    Module._load = function patchedLoad(request: string, parent: unknown, isMain: boolean) {
+      if (request === "vscode") {
+        return mockVscode;
+      }
+      return originalLoad.call(this, request, parent, isMain);
+    };
+
+    try {
+      const { CanvasPanelManager } = requireCjs(path.join(extDir, "src", "canvas-panel")) as {
+        CanvasPanelManager: new (
+          authManager: StudioOsAuthManager,
+          onSignInRequested: (origin: string) => Promise<boolean>,
+        ) => {
+          open: (params: { origin: string; projectId: string }) => Promise<void>;
+          signOutAndClose: (origin: string, ackTimeoutMs?: number) => Promise<boolean>;
+          dispose: () => void;
+        };
+      };
+      const { activate } = requireCjs(path.join(extDir, "src", "extension")) as {
+        activate: (context: unknown) => void;
+      };
+
+      const secrets = createMemorySecretStorage();
+      const auth = new StudioOsAuthManager({
+        secrets,
+        openExternal: async () => true,
+      });
+      const manager = new CanvasPanelManager(auth, async () => true);
+
+      // No panel open -> returns false
+      assert.equal(await manager.signOutAndClose("https://studio-os.io"), false);
+
+      // Open panel for https://studio-os.io
+      await manager.open({ origin: "https://studio-os.io", projectId: "proj_1" });
+      assert.equal(createdPanels.length, 1);
+      const panel1 = createdPanels[0]!;
+
+      // Origin mismatch -> does not touch panel, returns false
+      assert.equal(await manager.signOutAndClose("https://other.studio-os.io"), false);
+      assert.equal(panel1.disposed, false);
+
+      // Matching origin -> posts studio-os:sign-out, awaits ack, disposes panel
+      const signOutPromise = manager.signOutAndClose("https://studio-os.io", 500);
+      await new Promise((r) => setTimeout(r, 10));
+      assert.deepEqual(panel1.postedMessages, [
+        { __hostBridge: true, payload: { type: "studio-os:sign-out" } },
+      ]);
+      assert.equal(panel1.disposed, false);
+      panel1.emitMessage({
+        sourceOrigin: "https://studio-os.io",
+        payload: { type: "studio-os:signed-out" },
+      });
+      assert.equal(await signOutPromise, true);
+      assert.equal(panel1.disposed, true);
+
+      // Timeout fallback when webview does not ack
+      await manager.open({ origin: "https://studio-os.io", projectId: "proj_2" });
+      assert.equal(createdPanels.length, 2);
+      const panel2 = createdPanels[1]!;
+      assert.equal(await manager.signOutAndClose("https://studio-os.io", 40), true);
+      assert.equal(panel2.disposed, true);
+      manager.dispose();
+
+      // Verify extension.ts signOut command wires signOutAndClose + authManager.signOut
+      const extSrc = readFileSync(path.join(extDir, "src", "extension.ts"), "utf8");
+      assert.match(extSrc, /panelManager\.signOutAndClose\(origin\)/);
+      assert.match(extSrc, /authManager\.signOut\(origin\)/);
+
+      const globalMap = new Map<string, unknown>();
+      activate({
+        subscriptions: [],
+        secrets,
+        globalState: {
+          get: <T>(k: string) => globalMap.get(k) as T | undefined,
+          update: async (k: string, v: unknown) => {
+            globalMap.set(k, v);
+          },
+        },
+      });
+      const signOutHandler = registeredCommands.get("studioOs.signOut");
+      assert.ok(signOutHandler, "studioOs.signOut must be registered");
+      await signOutHandler();
+      assert.ok(infoMessages.some((m) => m.includes("https://studio-os.io")));
+    } finally {
+      Module._load = originalLoad;
+    }
+  });
+
+  await check("7. tsc --noEmit and build.mjs bundle verification", () => {
     execFileSync(
       process.platform === "win32" ? "npx.cmd" : "npx",
       ["tsc", "-p", path.join(extDir, "tsconfig.json"), "--noEmit"],

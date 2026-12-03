@@ -18,6 +18,7 @@ import { authoringSubsetText } from "@/lib/import/authoring-subset";
 import { canonicalOriginFromRequest } from "@/lib/security/origin";
 import {
   buildOpenCanvasResult,
+  buildPresentVisualOptionsMcpResult,
   registerStudioOsMcpAppTools,
   STUDIO_CANVAS_UI_META,
 } from "@/lib/agent/mcp-app-tools";
@@ -1183,11 +1184,13 @@ export function registerStudioOsMcpTools(
       },
       _meta: STUDIO_CANVAS_UI_META,
     },
-    async (args, extra) =>
-      withContext(extra, (context) =>
-        callStudioApi(context, "/api/agent/canvas", {
+    async (args, extra) => {
+      try {
+        const context = resolveContext(extra);
+        const resolvedProjectId = resolveProjectId(context, args.projectId);
+        const apiResult = await callStudioApi<JsonRecord>(context, "/api/agent/canvas", {
           action: "present_visual_options",
-          projectId: resolveProjectId(context, args.projectId),
+          projectId: resolvedProjectId,
           ...(args.directionId !== undefined ? { directionId: args.directionId } : {}),
           ...(args.prompt !== undefined ? { prompt: args.prompt } : {}),
           ...(args.title !== undefined ? { title: args.title } : {}),
@@ -1199,8 +1202,17 @@ export function registerStudioOsMcpTools(
           ...(args.referenceItemIds !== undefined ? { referenceItemIds: args.referenceItemIds } : {}),
           options: args.options,
           ...(args.expectedRevision !== undefined ? { expectedRevision: args.expectedRevision } : {}),
-        }),
-      ),
+        });
+        return buildPresentVisualOptionsMcpResult({
+          apiResult,
+          options: args.options,
+          prompt: args.prompt ?? args.title,
+          resolvedProjectId,
+        });
+      } catch (error) {
+        return errorResult(error instanceof Error ? error.message : "Tool failed");
+      }
+    },
   );
 
   server.registerTool(

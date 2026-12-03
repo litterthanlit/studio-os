@@ -59,6 +59,7 @@ const nextConfig: NextConfig = {
     const isProd = process.env.NODE_ENV === "production";
     const embedFrameAncestors = [
       "vscode-webview:",
+      "vscode-file:",
       "https://*.vscode-cdn.net",
       "https://*.cursor.sh",
       "https://*.antigravity.google",

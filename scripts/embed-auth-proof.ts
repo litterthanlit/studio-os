@@ -65,7 +65,13 @@ function bridgeConvexHttpClient(db: FakeConvex, modules: Modules) {
     const fn = modules[moduleName]?.[fnName];
     if (!fn) throw new Error(`proof bridge: no handler for ${moduleName}:${fnName}`);
     const previous = db.identity;
-    db.as(this.__proofUser ?? null);
+    const rawToken = this.__proofUser as string | null | undefined;
+    if (rawToken && rawToken.includes("|")) {
+      const [userId, sessionId] = rawToken.split("|");
+      db.as(userId || null, sessionId || "session");
+    } else {
+      db.as(rawToken ?? null);
+    }
     try {
       return await db.run(fn, args);
     } finally {
@@ -255,8 +261,28 @@ async function testConvexEmbedSessions() {
     "mintTicket writes embed.ticket.mint audit log",
   );
 
-  const firstConsume = await db.run(embedSessions.consumeTicket, { ticketHash: singleHash });
-  assert.deepEqual(firstConsume, { userId: alice.userId, projectId: alice.projectId });
+  const firstConsume = await db.run<{ userId: string; projectId: string; sessionId: string } | null>(
+    embedSessions.consumeTicket,
+    { ticketHash: singleHash },
+  );
+  assert.ok(firstConsume && firstConsume.sessionId.startsWith("authSessions:"), "consumeTicket creates and returns authSessions id");
+  assert.deepEqual(
+    { userId: firstConsume.userId, projectId: firstConsume.projectId },
+    { userId: alice.userId, projectId: alice.projectId },
+  );
+  const authSessionRow = db.rows("authSessions").find((r) => r._id === firstConsume.sessionId);
+  assert.ok(authSessionRow && authSessionRow.userId === alice.userId, "authSessions row created");
+  const scopeRow = db.rows("embedSessionScopes").find((r) => r.sessionId === firstConsume.sessionId);
+  assert.ok(
+    scopeRow &&
+      scopeRow.userId === alice.userId &&
+      scopeRow.projectId === alice.projectId &&
+      scopeRow.hostKind === "cursor" &&
+      scopeRow.expiresAt > Date.now(),
+    "embedSessionScopes row created with projectId and hostKind",
+  );
+  const ticketRow = db.rows("embedTickets").find((r) => r.ticketHash === singleHash);
+  assert.equal(ticketRow?.sessionId, firstConsume.sessionId, "embedTickets row records consumed sessionId");
   const secondConsume = await db.run(embedSessions.consumeTicket, { ticketHash: singleHash });
   assert.equal(secondConsume, null, "2nd consumeTicket must return null (single-use)");
 
@@ -308,10 +334,28 @@ async function testConvexEmbedSessions() {
       expiresAt: nowMs - 120_000,
     });
   }
-  const purge1 = await db.run<{ deletedTickets: number }>(embedSessions.purgeExpiredTickets, {});
-  assert.equal(purge1.deletedTickets, 200, "purgeExpiredTickets caps batch at 200");
-  const purge2 = await db.run<{ deletedTickets: number }>(embedSessions.purgeExpiredTickets, {});
-  assert.ok(purge2.deletedTickets >= 5, "second purge tick removes remaining stale rows");
+  for (let i = 0; i < 205; i++) {
+    db.insertRaw("embedSessionScopes", {
+      sessionId: `authSessions:stale-${i}`,
+      userId: alice.userId,
+      projectId: alice.projectId,
+      hostKind: "vscode",
+      createdAt: nowMs - 180_000,
+      expiresAt: nowMs - 120_000,
+    });
+  }
+  const purge1 = await db.run<{ deletedTickets: number; deletedScopes: number }>(
+    embedSessions.purgeExpiredTickets,
+    {},
+  );
+  assert.equal(purge1.deletedTickets, 200, "purgeExpiredTickets caps ticket batch at 200");
+  assert.equal(purge1.deletedScopes, 200, "purgeExpiredTickets caps scope batch at 200");
+  const purge2 = await db.run<{ deletedTickets: number; deletedScopes: number }>(
+    embedSessions.purgeExpiredTickets,
+    {},
+  );
+  assert.ok(purge2.deletedTickets >= 5, "second purge tick removes remaining stale tickets");
+  assert.ok(purge2.deletedScopes >= 5, "second purge tick removes remaining stale scopes");
 
   console.log("[proof:embed-auth] 2. convex/embedSessions single-use, TTL expiry, disabled-user, project-ownership, audit & purge verified");
 }
@@ -415,8 +459,13 @@ async function testSessionApiRoute() {
 
   // Returned ticket consumes once in Convex and rejects replay
   const mintedHash = await hashEmbedTicket(okBody.ticket);
+  const consumedApiTicket = await db.run<{ userId: string; projectId: string; sessionId: string } | null>(
+    embedSessions.consumeTicket,
+    { ticketHash: mintedHash },
+  );
+  assert.ok(consumedApiTicket && consumedApiTicket.sessionId.startsWith("authSessions:"));
   assert.deepEqual(
-    await db.run(embedSessions.consumeTicket, { ticketHash: mintedHash }),
+    { userId: consumedApiTicket.userId, projectId: consumedApiTicket.projectId },
     { userId: alice.userId, projectId: alice.projectId },
   );
   assert.equal(
@@ -466,18 +515,276 @@ async function testSessionApiRoute() {
   console.log("[proof:embed-auth] 3. /api/embed/session auth, project access, rate limit & zero-ticket URL verified");
 }
 
+async function testProjectScopeEnforcement() {
+  const embedSessions = await import("../convex/embedSessions");
+  const projects = await import("../convex/projects");
+  const references = await import("../convex/references");
+  const agentTokens = await import("../convex/agentTokens");
+  const oauth = await import("../convex/oauth");
+  const publicContent = await import("../convex/publicContent");
+  const users = await import("../convex/users");
+  const authHelpers = await import("../convex/authHelpers");
+
+  const db = new FakeConvex();
+  const alice = seedOwner(db, "alice");
+  const projectA = alice.projectId;
+  const projectB = db.insertRaw("projects", {
+    ownerId: alice.userId,
+    name: "alice's second project",
+    slug: "alice-project-b",
+    color: "#111111",
+    visibility: "private",
+    status: "active",
+    createdAt: db.now(),
+    updatedAt: db.now(),
+  });
+
+  // Seed references in both projects + an unscoped reference
+  db.as(alice.userId);
+  const refA = await db.run(references.create, {
+    projectId: projectA,
+    imageUrl: "https://example.com/a.png",
+    title: "Ref Alpha",
+    source: "upload",
+    tags: ["alpha"],
+  });
+  const refB = await db.run(references.create, {
+    projectId: projectB,
+    imageUrl: "https://example.com/b.png",
+    title: "Ref Beta",
+    source: "upload",
+    tags: ["beta"],
+  });
+  await db.run(references.create, {
+    imageUrl: "https://example.com/unscoped.png",
+    title: "Ref Unscoped",
+    source: "upload",
+    tags: ["alpha"],
+  });
+
+  // Seed an active export and share link owned by Alice
+  const exported = await db.run<{ id: string; publicId: string }>(publicContent.publishExport, {
+    html: "<html><body>ok</body></html>",
+  });
+  await db.run(publicContent.createShareLink, {
+    shareId: "share_link_a_1234",
+    projectId: projectA,
+    snapshot: [],
+  });
+
+  // Unscoped session sees both projects
+  const unscopedList = await db.run<Array<{ _id: string }>>(projects.listMine, {});
+  assert.deepEqual(
+    unscopedList.map((p) => p._id).sort(),
+    [projectA, projectB].sort(),
+    "unscoped session sees both Alice projects",
+  );
+  assert.equal(await db.run(embedSessions.currentScope, {}), null);
+
+  // Mint + consume embed ticket for projectA
+  const ticket = generateEmbedTicket();
+  const ticketHash = await hashEmbedTicket(ticket);
+  db.as(null);
+  await db.run(embedSessions.mintTicket, {
+    serviceSecret: SECRET,
+    userId: alice.userId,
+    projectId: projectA,
+    ticketHash,
+    hostKind: "vscode",
+  });
+  const consumed = await db.run<{ userId: string; projectId: string; sessionId: string } | null>(
+    embedSessions.consumeTicket,
+    { ticketHash },
+  );
+  assert.ok(consumed && consumed.sessionId);
+
+  // Sign in as the embed-scoped session
+  db.as(alice.userId, consumed.sessionId);
+  assert.deepEqual(await db.run(embedSessions.currentScope, {}), { projectId: projectA });
+
+  // projectA operations succeed
+  const savedA = await db.run<{ id: string; revision: number }>(projects.saveCanvas, {
+    projectId: projectA,
+    state: { items: [] },
+  });
+  assert.equal(savedA.revision, 1);
+  const loadedA = await db.run(projects.loadCanvas, { projectId: projectA });
+  assert.ok(loadedA);
+  const bySlugA = await db.run<{ _id: string } | null>(projects.getBySlug, { slug: "alice-project" });
+  assert.equal(bySlugA?._id, projectA);
+  const upsertedA = await db.run(projects.upsertBySlug, {
+    slug: "alice-project",
+    name: "alice's updated project",
+  });
+  assert.equal(upsertedA, projectA);
+
+  // listMine returns ONLY [projectA]
+  const scopedList = await db.run<Array<{ _id: string }>>(projects.listMine, {});
+  assert.deepEqual(
+    scopedList.map((p) => p._id),
+    [projectA],
+    "scoped session listMine returns ONLY [projectA]",
+  );
+
+  // projectB (also owned by Alice!) fails with PROJECT_FORBIDDEN across projects + references
+  assert.match(await db.fails(projects.loadCanvas, { projectId: projectB }), /PROJECT_FORBIDDEN/);
+  assert.match(
+    await db.fails(projects.saveCanvas, { projectId: projectB, state: { items: [] } }),
+    /PROJECT_FORBIDDEN/,
+  );
+  assert.match(await db.fails(projects.getBySlug, { slug: "alice-project-b" }), /PROJECT_FORBIDDEN/);
+  assert.match(
+    await db.fails(projects.upsertBySlug, { slug: "alice-project-b", name: "hijack" }),
+    /PROJECT_FORBIDDEN/,
+  );
+  assert.match(
+    await db.fails(projects.upsertBySlug, { slug: "brand-new-slug", name: "new" }),
+    /PROJECT_FORBIDDEN/,
+  );
+
+  // references.* scoped to projectA
+  const refsDefault = await db.run<Array<{ _id: string }>>(references.listMine, {});
+  assert.deepEqual(refsDefault.map((r) => r._id), [refA]);
+  const refsExplicitA = await db.run<Array<{ _id: string }>>(references.listMine, { projectId: projectA });
+  assert.deepEqual(refsExplicitA.map((r) => r._id), [refA]);
+  assert.match(await db.fails(references.listMine, { projectId: projectB }), /PROJECT_FORBIDDEN/);
+
+  const searchDefault = await db.run<Array<{ _id: string }>>(references.searchMine, { query: "alpha" });
+  assert.deepEqual(searchDefault.map((r) => r._id), [refA]);
+  assert.match(
+    await db.fails(references.searchMine, { query: "beta", projectId: projectB }),
+    /PROJECT_FORBIDDEN/,
+  );
+
+  const createdRefA = await db.run<string>(references.create, {
+    projectId: projectA,
+    imageUrl: "https://example.com/a2.png",
+    source: "upload",
+  });
+  assert.ok(createdRefA);
+  assert.match(
+    await db.fails(references.create, {
+      projectId: projectB,
+      imageUrl: "https://example.com/b2.png",
+      source: "upload",
+    }),
+    /PROJECT_FORBIDDEN/,
+  );
+  assert.match(
+    await db.fails(references.create, {
+      imageUrl: "https://example.com/unscoped2.png",
+      source: "upload",
+    }),
+    /PROJECT_FORBIDDEN/,
+  );
+  await db.run(references.updateTags, { referenceId: refA, tags: ["updated"], colors: [] });
+  assert.match(
+    await db.fails(references.updateTags, { referenceId: refB, tags: ["tamper"], colors: [] }),
+    /PROJECT_FORBIDDEN/,
+  );
+  await db.run(references.storeEmbedding, { referenceId: refA, embedding: new Array(1536).fill(0) });
+  assert.match(
+    await db.fails(references.storeEmbedding, { referenceId: refB, embedding: new Array(1536).fill(0) }),
+    /PROJECT_FORBIDDEN/,
+  );
+
+  // Account-wide / admin / destructive operations fail with FORBIDDEN or ADMIN_REQUIRED
+  assert.match(await db.fails(agentTokens.create, { name: "should-fail" }), /FORBIDDEN/);
+  assert.match(await db.fails(agentTokens.listMine, {}), /FORBIDDEN/);
+  assert.match(await db.fails(oauth.listMyGrants, {}), /FORBIDDEN/);
+  assert.match(await db.fails(projects.deleteProject, { projectId: projectA }), /FORBIDDEN/);
+  assert.match(await db.fails(publicContent.listOwnerExports, {}), /FORBIDDEN/);
+  assert.match(
+    await db.fails(publicContent.unpublishExport, { publicId: exported.publicId }),
+    /FORBIDDEN/,
+  );
+  assert.match(
+    await db.fails(publicContent.revokeShareLink, { shareId: "share_link_a_1234" }),
+    /FORBIDDEN/,
+  );
+  assert.match(
+    await db.fails(publicContent.createShareLink, {
+      shareId: "share_link_b_1234",
+      projectId: projectB,
+      snapshot: [],
+    }),
+    /PROJECT_FORBIDDEN/,
+  );
+  await assert.rejects(() => authHelpers.requireAdmin(db.ctx()), /ADMIN_REQUIRED/);
+
+  // Next.js agent API auth binds boundProjectId for scoped Convex JWTs
+  bridgeConvexHttpClient(db, {
+    embedSessions,
+    projects,
+    agentTokens,
+    oauth,
+    users,
+  });
+  const { authorizeAgentBearerToken } = await import("../lib/agent/agent-api-auth");
+  const { POST } = await import("../app/api/embed/session/route");
+
+  const scopedJwtAuth = await authorizeAgentBearerToken(`${alice.userId}|${consumed.sessionId}`);
+  assert.equal(scopedJwtAuth.ok, true);
+  if (scopedJwtAuth.ok) {
+    assert.equal(scopedJwtAuth.boundProjectId, projectA);
+  }
+  const unscopedJwtAuth = await authorizeAgentBearerToken(`${alice.userId}|session`);
+  assert.equal(unscopedJwtAuth.ok, true);
+  if (unscopedJwtAuth.ok) {
+    assert.equal(unscopedJwtAuth.boundProjectId, undefined);
+  }
+
+  // Scoped Convex JWT cannot mint an embed ticket for projectB via /api/embed/session
+  const crossProjSessionRes = await POST(
+    sessionRequest(
+      { projectId: projectB, hostKind: "vscode" },
+      { Authorization: `Bearer ${alice.userId}|${consumed.sessionId}` },
+    ),
+  );
+  assert.equal(crossProjSessionRes.status, 403);
+
+  // Expired embedSessionScopes row rejects with UNAUTHORIZED & 401
+  const scopeDoc = db.rows("embedSessionScopes").find((r) => r.sessionId === consumed.sessionId)!;
+  await db.ctx().db.patch(scopeDoc._id, { expiresAt: Date.now() - 1 });
+  db.as(alice.userId, consumed.sessionId);
+  assert.equal(await db.run(embedSessions.currentScope, {}), null);
+  assert.match(await db.fails(projects.loadCanvas, { projectId: projectA }), /UNAUTHORIZED/);
+  const expiredJwtAuth = await authorizeAgentBearerToken(`${alice.userId}|${consumed.sessionId}`);
+  assert.equal(expiredJwtAuth.ok, false);
+  if (!expiredJwtAuth.ok) {
+    assert.equal(expiredJwtAuth.status, 401);
+  }
+
+  // Unscoped session still sees both projects
+  db.as(alice.userId);
+  const finalUnscoped = await db.run<Array<{ _id: string }>>(projects.listMine, {});
+  assert.deepEqual(
+    finalUnscoped.map((p) => p._id).sort(),
+    [projectA, projectB].sort(),
+  );
+
+  console.log("[proof:embed-auth] 4. project-scope enforcement across Convex & Next JWT auth verified");
+}
+
 function testStaticWiring() {
   const embedSessionsSrc = readSource("convex/embedSessions.ts");
   assert.doesNotMatch(embedSessionsSrc, /function\s+assertServiceSecret\b/, "must not define local assertServiceSecret");
   assert.match(embedSessionsSrc, /from\s+"\.\/authHelpers"/);
   assert.match(embedSessionsSrc, /assertServiceSecret\(/);
+  assert.match(embedSessionsSrc, /export const currentScope = query\(/);
 
   const authSrc = readSource("convex/auth.ts");
   assert.match(authSrc, /ConvexCredentials\(/);
   assert.match(authSrc, /id:\s*"embed-ticket"/);
   assert.match(authSrc, /internal\.embedSessions\.consumeTicket/);
+  assert.match(authSrc, /sessionId:\s*consumed\.sessionId/);
+  assert.match(authSrc, /getSessionProjectScope/);
+  assert.match(authSrc, /requireUnscopedUser/);
   assert.match(authSrc, /process\.env\.ENABLE_ANON_DEV_AUTH === "true" \? \[Anonymous\] : \[\]/);
   assert.match(authSrc, /resolveAuthRedirect\(site, redirectTo\)/);
+
+  const apiAuthSrc = readSource("lib/agent/agent-api-auth.ts");
+  assert.match(apiAuthSrc, /api\.embedSessions\.currentScope/);
 
   const cronsSrc = readSource("convex/crons.ts");
   assert.match(cronsSrc, /hours:\s*1[\s\S]*internal\.embedSessions\.purgeExpiredTickets/);
@@ -488,15 +795,16 @@ function testStaticWiring() {
   assert.match(routeSrc, /readGuardedJson</);
   assert.match(routeSrc, /agentRateLimitSubject\(preAuth\)/);
 
-  console.log("[proof:embed-auth] 4. static security & auth wiring verified");
+  console.log("[proof:embed-auth] 5. static security & auth wiring verified");
 }
 
 async function main() {
   await testPureHelpers();
   await testConvexEmbedSessions();
   await testSessionApiRoute();
+  await testProjectScopeEnforcement();
   testStaticWiring();
-  console.log("proof:embed-auth passed (4/4)");
+  console.log("proof:embed-auth passed (5/5)");
 }
 
 main().catch((error) => {

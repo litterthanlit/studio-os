@@ -149,6 +149,7 @@ async function main() {
       assert.ok(embedCspProd, "/embed/:path* must emit Content-Security-Policy");
       for (const ancestor of [
         "vscode-webview:",
+        "vscode-file:",
         "https://*.vscode-cdn.net",
         "https://*.cursor.sh",
         "https://*.antigravity.google",
@@ -169,6 +170,10 @@ async function main() {
         (h) => h.key === "Content-Security-Policy",
       )?.value;
       assert.ok(embedCspDev, "/embed/:path* must emit Content-Security-Policy in dev");
+      assert.ok(
+        embedCspDev.includes("vscode-webview:") && embedCspDev.includes("vscode-file:"),
+        "development /embed/:path* CSP must include vscode-webview: and vscode-file:",
+      );
       assert.ok(
         embedCspDev.includes("http://localhost:*") && embedCspDev.includes("http://127.0.0.1:*"),
         "development /embed/:path* CSP must include localhost and 127.0.0.1",
@@ -258,6 +263,10 @@ async function main() {
         directionId: "dir-3",
       },
     );
+    assert.deepEqual(
+      bridge.parseEmbedHostMessage({ type: "studio-os:sign-out" }),
+      { type: "studio-os:sign-out" },
+    );
 
     assert.equal(bridge.parseEmbedHostMessage(null), null);
     assert.equal(bridge.parseEmbedHostMessage({ type: "unknown" }), null);
@@ -287,6 +296,12 @@ async function main() {
     assert.doesNotMatch(shellSrc, /params\.get\(["']ticket["']\)/);
     assert.match(shellSrc, /signIn\("embed-ticket",\s*\{\s*ticket\s*\}\)/);
     assert.match(shellSrc, /studio-os:embed-ready/);
+    assert.match(shellSrc, /studio-os:sign-out/);
+    assert.match(shellSrc, /studio-os:signed-out/);
+    assert.match(shellSrc, /Signed out of Studio OS/);
+    assert.match(shellSrc, /ConvexBackedEmbedCanvasShell/);
+    assert.doesNotMatch(shellSrc, /if\s*\(\s*isAuthenticated\s*\)\s*return;/);
+    assert.doesNotMatch(shellSrc, /isAuthenticatedRef/);
     assert.match(shellSrc, /isAllowedEmbedParentOrigin/);
     assert.match(shellSrc, /parseEmbedHostMessage/);
     assert.match(shellSrc, /#4B57DB/);
@@ -477,6 +492,32 @@ async function main() {
     );
     assert.equal(posted.length, 1);
     assert.equal(posted[0]?.origin, "https://app.cursor.sh");
+  });
+
+  await check("7. EmbedCanvasShell renders under plain ConvexProvider when NEXT_PUBLIC_CONVEX_URL is unset", async () => {
+    const React = requireCjs("react") as typeof import("react");
+    const { renderToStaticMarkup } = requireCjs("react-dom/server") as typeof import("react-dom/server");
+    const { ConvexProvider, ConvexReactClient } = requireCjs("convex/react") as typeof import("convex/react");
+    const { EmbedCanvasShell } = await import("../app/embed/canvas/EmbedCanvasShell");
+
+    const prevConvexUrl = process.env.NEXT_PUBLIC_CONVEX_URL;
+    delete process.env.NEXT_PUBLIC_CONVEX_URL;
+
+    try {
+      const client = new ConvexReactClient("https://placeholder.convex.cloud");
+      const html = renderToStaticMarkup(
+        React.createElement(
+          ConvexProvider,
+          { client },
+          React.createElement(EmbedCanvasShell, { projectId: "proj-local" }),
+        ),
+      );
+      assert.ok(html.length > 0, "EmbedCanvasShell must render markup when Convex is unconfigured");
+    } finally {
+      if (prevConvexUrl !== undefined) {
+        process.env.NEXT_PUBLIC_CONVEX_URL = prevConvexUrl;
+      }
+    }
   });
 
   const failed = results.filter((r) => !r.ok);

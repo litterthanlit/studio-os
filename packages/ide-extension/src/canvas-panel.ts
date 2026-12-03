@@ -23,6 +23,7 @@ export class CanvasPanelManager implements vscode.Disposable {
   private activeOrigin: string | undefined;
   private activeProjectId: string | undefined;
   private panelDisposables: vscode.Disposable[] = [];
+  private pendingSignOutAck: { panel: vscode.WebviewPanel; resolve: () => void } | undefined;
   private readonly themeSubscription: vscode.Disposable;
 
   constructor(
@@ -118,9 +119,72 @@ export class CanvasPanelManager implements vscode.Disposable {
       return;
     }
 
+    if (parsed.type === "studio-os:signed-out") {
+      const pendingAck = this.pendingSignOutAck;
+      if (pendingAck?.panel === panel) {
+        this.pendingSignOutAck = undefined;
+        pendingAck.resolve();
+      }
+      return;
+    }
+
     if (parsed.type === "studio-os:embed-ready") {
       await this.sendEmbedInit(panel, origin, projectId);
     }
+  }
+
+  async signOutAndClose(origin: string, ackTimeoutMs = 1500): Promise<boolean> {
+    const normalizedOrigin = validateStudioOsOrigin(origin);
+    const panel = this.panel;
+    if (!panel || this.activeOrigin !== normalizedOrigin) {
+      return false;
+    }
+
+    await new Promise<void>((resolve) => {
+      let settled = false;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        if (timer) {
+          clearTimeout(timer);
+          timer = undefined;
+        }
+        const currentAck = this.pendingSignOutAck;
+        if (currentAck?.panel === panel && currentAck.resolve === finish) {
+          this.pendingSignOutAck = undefined;
+        }
+        resolve();
+      };
+
+      if (this.pendingSignOutAck) {
+        this.pendingSignOutAck.resolve();
+      }
+      this.pendingSignOutAck = { panel, resolve: finish };
+      timer = setTimeout(finish, ackTimeoutMs);
+
+      void Promise.resolve(
+        panel.webview.postMessage({
+          __hostBridge: true,
+          payload: { type: "studio-os:sign-out" },
+        }),
+      ).then(
+        (posted) => {
+          if (posted === false) {
+            finish();
+          }
+        },
+        () => {
+          finish();
+        },
+      );
+    });
+
+    if (this.panel === panel) {
+      this.panel?.dispose();
+      this.clearPanelState();
+    }
+    return true;
   }
 
   private async sendEmbedInit(
@@ -172,6 +236,9 @@ export class CanvasPanelManager implements vscode.Disposable {
   }
 
   private clearPanelState(): void {
+    const pendingAck = this.pendingSignOutAck;
+    this.pendingSignOutAck = undefined;
+    pendingAck?.resolve();
     for (const disposable of this.panelDisposables) {
       disposable.dispose();
     }

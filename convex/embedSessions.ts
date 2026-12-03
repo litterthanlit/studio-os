@@ -1,11 +1,13 @@
+import { getAuthSessionId } from "@convex-dev/auth/server";
 import { v } from "convex/values";
-import { internalMutation, mutation } from "./_generated/server";
+import { internalMutation, mutation, query } from "./_generated/server";
 import { assertServiceSecret, now, writeAuditLog } from "./authHelpers";
 
 const DEFAULT_TICKET_TTL_MS = 60_000;
 const MIN_TICKET_TTL_MS = 1_000;
 const MAX_TICKET_TTL_MS = 60_000;
 const PURGE_BATCH_LIMIT = 200;
+export const EMBED_SESSION_DURATION_MS = 24 * 60 * 60 * 1000;
 
 const embedHostKind = v.union(
   v.literal("vscode"),
@@ -86,6 +88,7 @@ export const consumeTicket = internalMutation({
     v.object({
       userId: v.id("users"),
       projectId: v.id("projects"),
+      sessionId: v.id("authSessions"),
     }),
   ),
   handler: async (ctx, args) => {
@@ -105,17 +108,55 @@ export const consumeTicket = internalMutation({
       return null;
     }
 
-    await ctx.db.patch(row._id, { consumedAt: time });
+    const project = await ctx.db.get(row.projectId);
+    if (!project || project.status === "deleted" || project.ownerId !== row.userId) {
+      return null;
+    }
+
+    const expirationTime = time + EMBED_SESSION_DURATION_MS;
+    const sessionId = await ctx.db.insert("authSessions", {
+      userId: row.userId,
+      expirationTime,
+    });
+    await ctx.db.insert("embedSessionScopes", {
+      sessionId,
+      userId: row.userId,
+      projectId: row.projectId,
+      hostKind: row.hostKind,
+      createdAt: time,
+      expiresAt: expirationTime,
+    });
+
+    await ctx.db.patch(row._id, { consumedAt: time, sessionId });
     return {
       userId: row.userId,
       projectId: row.projectId,
+      sessionId,
     };
+  },
+});
+
+export const currentScope = query({
+  args: {},
+  returns: v.union(v.null(), v.object({ projectId: v.id("projects") })),
+  handler: async (ctx) => {
+    const sessionId = await getAuthSessionId(ctx);
+    if (!sessionId) return null;
+
+    const scope = await ctx.db
+      .query("embedSessionScopes")
+      .withIndex("by_session", (q) => q.eq("sessionId", sessionId))
+      .unique();
+    if (!scope || scope.expiresAt <= now()) {
+      return null;
+    }
+    return { projectId: scope.projectId };
   },
 });
 
 export const purgeExpiredTickets = internalMutation({
   args: {},
-  returns: v.object({ deletedTickets: v.number() }),
+  returns: v.object({ deletedTickets: v.number(), deletedScopes: v.number() }),
   handler: async (ctx) => {
     const cutoff = now() - 60_000;
     const expired = await ctx.db
@@ -125,6 +166,15 @@ export const purgeExpiredTickets = internalMutation({
     for (const row of expired) {
       await ctx.db.delete(row._id);
     }
-    return { deletedTickets: expired.length };
+
+    const expiredScopes = await ctx.db
+      .query("embedSessionScopes")
+      .withIndex("by_expires_at", (q) => q.lt("expiresAt", cutoff))
+      .take(PURGE_BATCH_LIMIT);
+    for (const scope of expiredScopes) {
+      await ctx.db.delete(scope._id);
+    }
+
+    return { deletedTickets: expired.length, deletedScopes: expiredScopes.length };
   },
 });

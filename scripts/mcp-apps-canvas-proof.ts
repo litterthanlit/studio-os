@@ -7,6 +7,7 @@
 import assert from "node:assert/strict";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { applyCanvasAgentOperations } from "../lib/agent/canvas-agent-ops";
+import { buildPresentVisualOptionsMcpResult } from "../lib/agent/mcp-app-tools";
 import { handleStudioOsMcpHttpRequest } from "../lib/agent/mcp-http-server";
 import { registerStudioOsMcpTools } from "../lib/agent/mcp-tool-registry";
 import {
@@ -261,6 +262,33 @@ async function testMockServerCompatAndToolDispatch() {
         );
       }
 
+      if (path === "/api/agent/canvas" && body.action === "present_visual_options") {
+        const op = {
+          ...body,
+          type: "present_visual_options",
+        } as Parameters<typeof applyCanvasAgentOperations>[1][number];
+        const applied = applyCanvasAgentOperations(state, [op]);
+        assert.equal(applied.errors.length, 0, applied.errors.join("; "));
+        assert.ok(applied.presentVisualOptionsResult, "presentVisualOptionsResult returned");
+        state = applied.state;
+        const pvoRes = applied.presentVisualOptionsResult;
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            projectId: "proj-canvas-1",
+            revision: 14,
+            unchanged: false,
+            rebased: false,
+            warnings: applied.warnings,
+            directionId: pvoRes.directionId,
+            status: pvoRes.status,
+            optionItems: pvoRes.optionItems,
+            canvasUrl: `https://studio-os.io/canvas?project=studio-flagship&direction=${pvoRes.directionId}`,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+
       if (path === "/api/agent/canvas" && body.action === "write") {
         const ops = (body.operations ?? []) as Parameters<typeof applyCanvasAgentOperations>[1];
         const applied = applyCanvasAgentOperations(state, ops);
@@ -404,7 +432,226 @@ async function testMockServerCompatAndToolDispatch() {
   assert.equal(selectCall?.body.activeItemId, "ab-hero");
   assert.equal(selectCall?.body.selectedNodeId, "hero-title");
 
-  console.log("  ✓ Mock McpServer compatibility, open_canvas payload, and app-only tool dispatch verified");
+  // 5. Test `present_visual_options` includes renderable previews (DesignNode tree + HTML code)
+  const optionTree: DesignNode = {
+    id: "opt-root-editorial",
+    type: "frame",
+    name: "Editorial Hero",
+    style: {
+      display: "flex",
+      flexDirection: "column",
+      padding: { top: 48, right: 48, bottom: 48, left: 48 },
+      background: "#F9FAFB",
+      gap: 16,
+    },
+    children: [
+      {
+        id: "opt-editorial-hero-sec",
+        type: "frame",
+        name: "Hero Section",
+        style: {
+          display: "flex",
+          flexDirection: "column",
+          gap: 16,
+          padding: { top: 48, right: 48, bottom: 48, left: 48 },
+        },
+        children: [
+          {
+            id: "opt-editorial-h1",
+            type: "text",
+            name: "Headline",
+            style: { fontSize: 44, fontWeight: 700, foreground: "#111827" },
+            content: { text: "Craft interfaces at canvas speed" },
+          },
+          {
+            id: "opt-editorial-cta",
+            type: "button",
+            name: "Primary CTA",
+            style: { background: "#111827", foreground: "#FFFFFF", borderRadius: 8 },
+            content: { label: "Start designing" },
+          },
+        ],
+      },
+    ],
+  };
+
+  const pvoToolRes = (await handlers.get("present_visual_options")!(
+    {
+      prompt: "Compare hero directions with renderable previews",
+      options: [
+        {
+          id: "opt-editorial",
+          label: "Option A",
+          title: "Minimal Editorial",
+          summary: "Crisp typographic hero built with DesignNode IR.",
+          tradeoffs: "Lower visual density above the fold.",
+          tree: optionTree,
+        },
+        {
+          id: "opt-interactive-html",
+          label: "Option B",
+          title: "Interactive Split",
+          summary: "Live HTML/CSS preview with interactive split surface.",
+          tradeoffs: "Requires code export before node-level edits.",
+          code: {
+            language: "html",
+            content:
+              "<!doctype html><html><body><main><h1>Interactive Split Preview</h1></main></body></html>",
+            width: 720,
+            height: 480,
+          },
+        },
+      ],
+    },
+    {},
+  )) as {
+    isError?: boolean;
+    content: Array<{ type: string; text: string }>;
+    structuredContent: {
+      directionId: string;
+      status: string;
+      optionItems: Array<{ optionId: string; itemId: string; kind: string }>;
+      activeBrainstorm: {
+        id: string;
+        prompt: string | null;
+        status: string;
+        options: Array<{
+          id: string;
+          label: string;
+          title: string;
+          summary: string;
+          tradeoffs?: string;
+          artifactItemId: string;
+        }>;
+      };
+      items: Array<Record<string, unknown>>;
+    };
+  };
+  assert.notEqual(pvoToolRes.isError, true, pvoToolRes.content[0]?.text);
+
+  // Text contract preserved 100%
+  const parsedText = JSON.parse(pvoToolRes.content[0]?.text ?? "{}") as {
+    ok?: boolean;
+    directionId?: string;
+    status?: string;
+    optionItems?: Array<{ itemId: string; optionId: string }>;
+    canvasUrl?: string;
+  };
+  assert.equal(parsedText.ok, true);
+  assert.equal(parsedText.status, "options_ready");
+  assert.equal(parsedText.optionItems?.length, 2);
+  assert.ok(parsedText.canvasUrl?.includes(parsedText.directionId ?? ""));
+
+  // structuredContent carries activeBrainstorm + renderable items matched to artifactItemId
+  const sc = pvoToolRes.structuredContent;
+  assert.equal(sc.activeBrainstorm.id, parsedText.directionId);
+  assert.equal(sc.activeBrainstorm.prompt, "Compare hero directions with renderable previews");
+  assert.equal(sc.activeBrainstorm.options.length, 2);
+  assert.equal(sc.items.length, 2);
+
+  const artboardOpt = sc.activeBrainstorm.options[0]!;
+  const codeOpt = sc.activeBrainstorm.options[1]!;
+  const rawArtboardItem = sc.items.find((it) => it.id === artboardOpt.artifactItemId);
+  const rawCodeItem = sc.items.find((it) => it.id === codeOpt.artifactItemId);
+  assert.ok(rawArtboardItem, "artboard structuredContent item matched to artifactItemId");
+  assert.equal(rawArtboardItem.kind, "artboard");
+  assert.equal(typeof rawArtboardItem.previewHtml, "string");
+  assert.ok(
+    (rawArtboardItem.previewHtml as string).includes("Craft interfaces at canvas speed"),
+    "artboard previewHtml contains rendered DesignNode text",
+  );
+  assert.doesNotMatch(
+    rawArtboardItem.previewHtml as string,
+    /<script\b[^>]*\bsrc\s*=/i,
+    "artboard previewHtml must have zero external script tags",
+  );
+  assert.equal(
+    (rawArtboardItem.pageTree as Record<string, unknown> | undefined)?.id,
+    "opt-root-editorial",
+    "artboard item includes compact pageTree snippet",
+  );
+
+  assert.ok(rawCodeItem, "code structuredContent item matched to artifactItemId");
+  assert.equal(rawCodeItem.kind, "code");
+  assert.equal(rawCodeItem.language, "html");
+  assert.ok(
+    (rawCodeItem.content as string).includes("Interactive Split Preview"),
+    "code item preserves HTML content",
+  );
+
+  // normalizeToolPayload produces real artboard & code items with option metadata (no kind: "option" fallback)
+  const normalizedPvo = normalizeToolPayload(pvoToolRes);
+  assert.equal(normalizedPvo.activeDirectionId, parsedText.directionId);
+  assert.equal(normalizedPvo.items.length, 2);
+  assert.equal(
+    normalizedPvo.items.filter((it) => it.kind === "option").length,
+    0,
+    "present_visual_options must not fall back to placeholder kind: option cards",
+  );
+
+  const normArtboard = normalizedPvo.items.find((it) => it.id === artboardOpt.artifactItemId);
+  assert.ok(normArtboard);
+  assert.equal(normArtboard.kind, "artboard");
+  assert.ok(normArtboard.previewHtml?.includes("Craft interfaces at canvas speed"));
+  assert.equal(normArtboard.pageTree?.id, "opt-root-editorial");
+  assert.equal(normArtboard.option?.id, "opt-editorial");
+  assert.equal(normArtboard.option?.summary, "Crisp typographic hero built with DesignNode IR.");
+  assert.equal(normArtboard.option?.tradeoffs, "Lower visual density above the fold.");
+
+  const normCode = normalizedPvo.items.find((it) => it.id === codeOpt.artifactItemId);
+  assert.ok(normCode);
+  assert.equal(normCode.kind, "code");
+  assert.ok(normCode.previewHtml?.includes("Interactive Split Preview"));
+  assert.ok(normCode.codeContent?.includes("Interactive Split Preview"));
+  assert.equal(normCode.option?.id, "opt-interactive-html");
+  assert.equal(
+    normCode.option?.summary,
+    "Live HTML/CSS preview with interactive split surface.",
+  );
+
+  // Partial / incomplete DesignNode falls back safely without throwing
+  const partialFallbackRes = buildPresentVisualOptionsMcpResult({
+    apiResult: {
+      ok: true,
+      directionId: "dir-partial-1",
+      status: "options_ready",
+      optionItems: [
+        {
+          optionId: "opt-partial",
+          label: "Option A",
+          title: "Partial Node Option",
+          itemId: "ab-partial-1",
+          kind: "artboard",
+          x: 120,
+          y: 120,
+          width: 1440,
+          height: 900,
+        },
+      ],
+      canvasUrl: "https://studio-os.io/canvas?project=proj-canvas-1&direction=dir-partial-1",
+    },
+    options: [
+      {
+        id: "opt-partial",
+        label: "Option A",
+        title: "Partial Node Option",
+        summary: "Fallback preview when tree is partial.",
+        tree: { type: "frame", children: [{ content: { text: "Partial Headline" } }] },
+      },
+    ],
+    prompt: "Partial tree test",
+    resolvedProjectId: "proj-canvas-1",
+  });
+  const partialItem = (partialFallbackRes.structuredContent.items as Array<Record<string, unknown>>)[0]!;
+  assert.equal(partialItem.kind, "artboard");
+  assert.ok(
+    typeof partialItem.previewHtml === "string" &&
+      partialItem.previewHtml.includes("Partial Node Option") &&
+      partialItem.previewHtml.includes("Partial Headline"),
+    "partial node safely renders static HTML fallback preview",
+  );
+
+  console.log("  ✓ Mock McpServer compatibility, open_canvas payload, present_visual_options previews, and app-only tool dispatch verified");
 }
 
 async function main() {

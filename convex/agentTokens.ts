@@ -1,7 +1,7 @@
 import { v } from "convex/values";
 import { mutation, query } from "./_generated/server";
 import type { Id } from "./_generated/dataModel";
-import { assertServiceSecret, now, requireUser, writeAuditLog } from "./authHelpers";
+import { assertServiceSecret, now, requireUnscopedUser, writeAuditLog } from "./authHelpers";
 
 const MAX_TOKENS_PER_USER = 20;
 const MAX_TOKEN_QUERY_LIMIT = 200;
@@ -38,7 +38,7 @@ export const listMine = query({
   args: {},
   returns: v.array(tokenListItem),
   handler: async (ctx) => {
-    const user = await requireUser(ctx);
+    const user = await requireUnscopedUser(ctx);
     const rows = await ctx.db
       .query("agentTokens")
       .withIndex("by_user", (q) => q.eq("userId", user._id))
@@ -74,7 +74,7 @@ export const create = mutation({
     expiresAt: v.number(),
   }),
   handler: async (ctx, args) => {
-    const user = await requireUser(ctx);
+    const user = await requireUnscopedUser(ctx);
     const name = args.name.trim().slice(0, MAX_NAME_LENGTH) || "Agent token";
 
     if (args.projectId) {
@@ -134,7 +134,7 @@ export const revoke = mutation({
   args: { tokenId: v.id("agentTokens") },
   returns: v.object({ ok: v.literal(true) }),
   handler: async (ctx, args) => {
-    const user = await requireUser(ctx);
+    const user = await requireUnscopedUser(ctx);
     const row = await ctx.db.get(args.tokenId);
     if (!row || row.userId !== user._id) throw new Error("TOKEN_NOT_FOUND");
     if (row.revokedAt) return { ok: true as const };

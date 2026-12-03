@@ -9,7 +9,9 @@ import {
   canReadProject,
   canWriteProject,
   getCurrentUser,
+  getSessionProjectScope,
   now,
+  requireUnscopedUser,
   requireUser,
   writeAuditLog,
 } from "./authHelpers";
@@ -31,6 +33,14 @@ export const listMine = query({
   handler: async (ctx) => {
     const user = await getCurrentUser(ctx);
     if (!user) return [];
+    const scopedProjectId = await getSessionProjectScope(ctx);
+    if (scopedProjectId) {
+      const project = await ctx.db.get(scopedProjectId);
+      if (!project || project.status === "deleted" || project.ownerId !== user._id) {
+        return [];
+      }
+      return [project];
+    }
     return await ctx.db
       .query("projects")
       .withIndex("by_owner", (q) => q.eq("ownerId", user._id))
@@ -153,28 +163,38 @@ async function purgeProjectChildrenBatch(
   return { deletedCount, hasMore };
 }
 
+async function findOwnedProjectBySlug(ctx: QueryCtx, userId: Id<"users">, rawSlug: string) {
+  const exact = await ctx.db
+    .query("projects")
+    .withIndex("by_owner_slug", (q: any) => q.eq("ownerId", userId).eq("slug", rawSlug))
+    .filter((q) => q.neq(q.field("status"), "deleted"))
+    .first();
+  if (exact) return exact;
+  let normalized: string;
+  try {
+    normalized = normalizeSlug(rawSlug);
+  } catch {
+    return null;
+  }
+  if (normalized === rawSlug) return null;
+  return await ctx.db
+    .query("projects")
+    .withIndex("by_owner_slug", (q: any) => q.eq("ownerId", userId).eq("slug", normalized))
+    .filter((q) => q.neq(q.field("status"), "deleted"))
+    .first();
+}
+
 export const getBySlug = query({
   args: { slug: v.string() },
   handler: async (ctx, args) => {
     const user = await requireUser(ctx);
-    const exact = await ctx.db
-      .query("projects")
-      .withIndex("by_owner_slug", (q: any) => q.eq("ownerId", user._id).eq("slug", args.slug))
-      .filter((q) => q.neq(q.field("status"), "deleted"))
-      .first();
-    if (exact) return exact;
-    let normalized: string;
-    try {
-      normalized = normalizeSlug(args.slug);
-    } catch {
-      return null;
+    const scopedProjectId = await getSessionProjectScope(ctx);
+    const project = await findOwnedProjectBySlug(ctx, user._id, args.slug);
+    if (!project) return null;
+    if (scopedProjectId && project._id !== scopedProjectId) {
+      throw new Error("PROJECT_FORBIDDEN");
     }
-    if (normalized === args.slug) return null;
-    return await ctx.db
-      .query("projects")
-      .withIndex("by_owner_slug", (q: any) => q.eq("ownerId", user._id).eq("slug", normalized))
-      .filter((q) => q.neq(q.field("status"), "deleted"))
-      .first();
+    return project;
   },
 });
 
@@ -187,6 +207,7 @@ export const upsertBySlug = mutation({
   },
   handler: async (ctx, args) => {
     const user = await requireUser(ctx);
+    const scopedProjectId = await getSessionProjectScope(ctx);
     const slug = normalizeSlug(args.slug);
     const time = now();
     const existing = await ctx.db
@@ -194,6 +215,10 @@ export const upsertBySlug = mutation({
       .withIndex("by_owner_slug", (q: any) => q.eq("ownerId", user._id).eq("slug", slug))
       .filter((q) => q.neq(q.field("status"), "deleted"))
       .first();
+
+    if (scopedProjectId && (!existing || existing._id !== scopedProjectId)) {
+      throw new Error("PROJECT_FORBIDDEN");
+    }
 
     if (existing) {
       await ctx.db.patch(existing._id, {
@@ -280,7 +305,7 @@ export const deleteProject = mutation({
   args: { projectId: v.id("projects") },
   returns: v.object({ deleted: v.boolean() }),
   handler: async (ctx, args) => {
-    const user = await requireUser(ctx);
+    const user = await requireUnscopedUser(ctx);
     const project = await ctx.db.get(args.projectId);
     if (!project || project.status === "deleted") {
       return { deleted: false };

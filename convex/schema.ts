@@ -667,7 +667,27 @@ export default defineSchema({
     createdAt: timestamp,
     expiresAt: timestamp,
     consumedAt: v.optional(timestamp),
+    sessionId: v.optional(v.id("authSessions")),
   })
     .index("by_ticket_hash", ["ticketHash"])
+    .index("by_expires_at", ["expiresAt"]),
+
+  // Server-side project scope bound to an embed authSession created by
+  // exchanging an embed ticket. Enforced across Convex queries/mutations and
+  // Next.js agent API routes.
+  embedSessionScopes: defineTable({
+    sessionId: v.id("authSessions"),
+    userId: v.id("users"),
+    projectId: v.id("projects"),
+    hostKind: v.union(
+      v.literal("vscode"),
+      v.literal("cursor"),
+      v.literal("antigravity"),
+      v.literal("mcp-app")
+    ),
+    createdAt: timestamp,
+    expiresAt: timestamp,
+  })
+    .index("by_session", ["sessionId"])
     .index("by_expires_at", ["expiresAt"]),
 });

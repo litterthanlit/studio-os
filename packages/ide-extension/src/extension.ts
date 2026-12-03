@@ -247,9 +247,12 @@ export function activate(context: vscode.ExtensionContext): void {
       return;
     }
 
-    const cleared = await authManager.signOut(origin);
+    const [closedPanel, cleared] = await Promise.all([
+      panelManager.signOutAndClose(origin),
+      authManager.signOut(origin),
+    ]);
     void vscode.window.showInformationMessage(
-      cleared
+      cleared || closedPanel
         ? `Signed out of Studio OS (${origin}).`
         : `No active Studio OS session for ${origin}.`,
     );

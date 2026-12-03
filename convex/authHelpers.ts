@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { getAuthUserId } from "@convex-dev/auth/server";
+import { getAuthSessionId, getAuthUserId } from "@convex-dev/auth/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { isVerifiedAllowlistedAdmin } from "./authPolicy";
@@ -26,9 +26,45 @@ function isDisabledUser(user: Doc<"users"> | null): boolean {
   return Boolean(user && user.status === "disabled");
 }
 
+async function lookupSessionScope(ctx: AnyCtx, sessionId: Id<"authSessions">) {
+  return await ctx.db
+    .query("embedSessionScopes")
+    .withIndex("by_session", (q: any) => q.eq("sessionId", sessionId))
+    .unique();
+}
+
+/**
+ * Returns the bound projectId if the current Convex Auth session is an embed
+ * session, or `null` for unscoped sessions. Throws `"UNAUTHORIZED"` if an
+ * embed session scope exists but has expired or belongs to another user.
+ */
+export async function getSessionProjectScope(ctx: AnyCtx): Promise<Id<"projects"> | null> {
+  const sessionId = await getAuthSessionId(ctx);
+  if (!sessionId) return null;
+
+  const scope = await lookupSessionScope(ctx, sessionId);
+  if (!scope) return null;
+
+  const authUserId = await getAuthUserId(ctx);
+  if (authUserId && scope.userId !== authUserId) {
+    throw new Error("UNAUTHORIZED");
+  }
+  if (scope.expiresAt <= now()) {
+    throw new Error("UNAUTHORIZED");
+  }
+  return scope.projectId;
+}
+
 export async function getCurrentUser(ctx: AnyCtx): Promise<Doc<"users"> | null> {
   const authUserId = await getAuthUserId(ctx);
   if (authUserId) {
+    const sessionId = await getAuthSessionId(ctx);
+    if (sessionId) {
+      const scope = await lookupSessionScope(ctx, sessionId);
+      if (scope && (scope.expiresAt <= now() || scope.userId !== authUserId)) {
+        return null;
+      }
+    }
     const user = await ctx.db.get(authUserId);
     if (!user || isDisabledUser(user)) return null;
     return user;
@@ -51,8 +87,23 @@ export async function requireUser(ctx: AnyCtx): Promise<Doc<"users">> {
   return user;
 }
 
+/**
+ * Requires an authenticated user whose current session is NOT project-scoped
+ * (e.g. account-wide settings, agent tokens, OAuth grants, project deletion).
+ */
+export async function requireUnscopedUser(ctx: AnyCtx): Promise<Doc<"users">> {
+  const user = await requireUser(ctx);
+  if (await getSessionProjectScope(ctx)) {
+    throw new Error("FORBIDDEN");
+  }
+  return user;
+}
+
 export async function requireAdmin(ctx: AnyCtx): Promise<Doc<"users">> {
   const identity = await requireIdentity(ctx);
+  if (await getSessionProjectScope(ctx)) {
+    throw new Error("ADMIN_REQUIRED");
+  }
   const user = await getCurrentUser(ctx);
   const identityEmail = identity.email?.toLowerCase();
   const identityAllowlisted = Boolean(identityEmail && adminEmails().has(identityEmail));
@@ -77,6 +128,10 @@ export async function requireProjectOwner(
   projectId: Id<"projects">
 ): Promise<{ user: Doc<"users">; project: Doc<"projects"> }> {
   const user = await requireUser(ctx);
+  const scopedProjectId = await getSessionProjectScope(ctx);
+  if (scopedProjectId && scopedProjectId !== projectId) {
+    throw new Error("PROJECT_FORBIDDEN");
+  }
   const project = await ctx.db.get(projectId);
   if (!project || project.status === "deleted") throw new Error("PROJECT_NOT_FOUND");
   if (project.ownerId !== user._id) throw new Error("PROJECT_FORBIDDEN");
@@ -88,6 +143,10 @@ export async function canReadProject(
   projectId: Id<"projects">
 ): Promise<{ user: Doc<"users">; project: Doc<"projects"> }> {
   const user = await requireUser(ctx);
+  const scopedProjectId = await getSessionProjectScope(ctx);
+  if (scopedProjectId && scopedProjectId !== projectId) {
+    throw new Error("PROJECT_FORBIDDEN");
+  }
   const project = await ctx.db.get(projectId);
   if (!project || project.status === "deleted") throw new Error("PROJECT_NOT_FOUND");
   if (project.ownerId === user._id) return { user, project };

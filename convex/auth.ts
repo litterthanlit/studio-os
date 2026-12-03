@@ -12,11 +12,13 @@ import {
   canWriteProject,
   ensureAllowlistedAdminRole,
   getCurrentUser,
+  getSessionProjectScope,
   getUserByToken,
   now,
   requireAdmin,
   requireIdentity,
   requireProjectOwner,
+  requireUnscopedUser,
   requireUser,
   syncStudioUserRecord,
   writeAuditLog,
@@ -29,11 +31,13 @@ export {
   canWriteProject,
   ensureAllowlistedAdminRole,
   getCurrentUser,
+  getSessionProjectScope,
   getUserByToken,
   now,
   requireAdmin,
   requireIdentity,
   requireProjectOwner,
+  requireUnscopedUser,
   requireUser,
   syncStudioUserRecord,
   writeAuditLog,
@@ -73,7 +77,7 @@ export const { auth, signIn, signOut, store, isAuthenticated } = convexAuth({
           ticketHash,
         });
         if (!consumed) return null;
-        return { userId: consumed.userId };
+        return { userId: consumed.userId, sessionId: consumed.sessionId };
       },
     }),
     // Anonymous guest sign-in is opt-in for dev/preview Convex deployments only;

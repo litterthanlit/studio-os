@@ -7,6 +7,8 @@ import {
   STUDIO_CANVAS_APP_MIME_TYPE,
   STUDIO_CANVAS_APP_URI,
 } from "@/lib/mcp-apps/studio-canvas-app-html";
+import type { DesignNode } from "@/lib/canvas/design-node";
+import { designNodeToHTML } from "@/lib/canvas/design-node-to-html";
 import {
   computeWorldBoundsForPoints,
   enforceCanvasSketchByteBudget,
@@ -63,6 +65,109 @@ function readString(value: unknown): string | null {
 
 function readNumber(value: unknown, fallback: number): number {
   return typeof value === "number" && Number.isFinite(value) ? value : fallback;
+}
+
+function escapeHtmlText(value: unknown): string {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function sanitizePreviewHtml(raw: string): string {
+  return raw
+    .replace(/<base\b[^>]*>/gi, "")
+    .replace(/<meta[^>]*http-equiv=["']?refresh["']?[^>]*>/gi, "")
+    .replace(/<script\b[^>]*\bsrc\s*=[^>]*>[\s\S]*?<\/script>/gi, "");
+}
+
+function normalizeNodeForHtmlPreview(raw: unknown, depth = 0): DesignNode | null {
+  if (!isRecord(raw) || depth > 12) return null;
+  const id = readString(raw.id);
+  const type = readString(raw.type) ?? "frame";
+  if (!id) return null;
+  const children = Array.isArray(raw.children)
+    ? raw.children
+        .map((child) => normalizeNodeForHtmlPreview(child, depth + 1))
+        .filter((child): child is DesignNode => child !== null)
+    : undefined;
+  return {
+    ...(raw as Record<string, unknown>),
+    id,
+    type: type as DesignNode["type"],
+    style: isRecord(raw.style) ? (raw.style as DesignNode["style"]) : {},
+    ...(children && children.length > 0 ? { children } : {}),
+  } as DesignNode;
+}
+
+function buildFallbackArtboardPreviewHtml(args: {
+  title: string;
+  summary: string;
+  tree: unknown;
+}): string {
+  const nodeLabels: string[] = [];
+  const collectLabels = (raw: unknown, depth = 0) => {
+    if (!isRecord(raw) || depth > 4 || nodeLabels.length >= 12) return;
+    const content = isRecord(raw.content) ? raw.content : null;
+    const text =
+      readString(content?.text) ??
+      readString(content?.label) ??
+      readString(raw.name) ??
+      readString(raw.type);
+    if (text) nodeLabels.push(text);
+    if (Array.isArray(raw.children)) {
+      for (const child of raw.children) {
+        collectLabels(child, depth + 1);
+      }
+    }
+  };
+  collectLabels(args.tree);
+  const itemsHtml = nodeLabels
+    .map(
+      (label) =>
+        `<div style="padding:10px 12px;border-radius:8px;border:1px solid #e5e7eb;background:#f9fafb;font-size:13px;color:#111827;">${escapeHtmlText(label)}</div>`,
+    )
+    .join("");
+  return [
+    "<!doctype html>",
+    '<html lang="en"><head><meta charset="utf-8">',
+    '<meta name="viewport" content="width=device-width, initial-scale=1">',
+    `<title>${escapeHtmlText(args.title)}</title>`,
+    "<style>html,body{margin:0;padding:0;background:#ffffff;color:#111827;font-family:system-ui,-apple-system,sans-serif;}</style>",
+    "</head><body>",
+    '<div style="padding:24px;display:flex;flex-direction:column;gap:12px;">',
+    `<div style="font-size:18px;font-weight:600;">${escapeHtmlText(args.title)}</div>`,
+    args.summary
+      ? `<div style="font-size:13px;color:#4b5563;line-height:1.5;">${escapeHtmlText(args.summary)}</div>`
+      : "",
+    itemsHtml
+      ? `<div style="display:flex;flex-direction:column;gap:8px;margin-top:4px;">${itemsHtml}</div>`
+      : "",
+    "</div></body></html>",
+  ].join("");
+}
+
+function renderArtboardPreviewHtml(args: {
+  title: string;
+  summary: string;
+  tree: unknown;
+}): string {
+  const normalizedTree = normalizeNodeForHtmlPreview(args.tree);
+  if (normalizedTree) {
+    try {
+      const rendered = designNodeToHTML(normalizedTree, {
+        outputMode: "document",
+      });
+      if (rendered.trim().length > 0) {
+        return sanitizePreviewHtml(rendered);
+      }
+    } catch {
+      // Fall back to static preview if designNodeToHTML throws on a partial/invalid node
+    }
+  }
+  return sanitizePreviewHtml(buildFallbackArtboardPreviewHtml(args));
 }
 
 function compactDesignNodeSnippet(raw: unknown, depth = 0): JsonRecord | null {
@@ -385,6 +490,138 @@ export function buildOpenCanvasResult(args: {
 
   return {
     content: [{ type: "text" as const, text: summaryLines.join("\n") }],
+    structuredContent,
+  };
+}
+
+export function buildPresentVisualOptionsMcpResult(args: {
+  apiResult: JsonRecord;
+  options: ReadonlyArray<Record<string, unknown>>;
+  prompt?: string;
+  resolvedProjectId: string;
+}) {
+  const { apiResult, options, resolvedProjectId } = args;
+  const projectId = readString(apiResult.projectId) ?? resolvedProjectId;
+  const revision = typeof apiResult.revision === "number" ? apiResult.revision : null;
+  const directionId = readString(apiResult.directionId) ?? null;
+  const status = readString(apiResult.status) ?? "options_ready";
+  const canvasUrl = readString(apiResult.canvasUrl) ?? null;
+  const prompt = readString(args.prompt) ?? readString(apiResult.prompt) ?? null;
+
+  const rawOptionItems = Array.isArray(apiResult.optionItems)
+    ? apiResult.optionItems.filter(isRecord)
+    : [];
+
+  const brainstormOptions: JsonRecord[] = [];
+  const items: JsonRecord[] = [];
+
+  for (let idx = 0; idx < rawOptionItems.length; idx += 1) {
+    const optItem = rawOptionItems[idx]!;
+    const optItemOptionId = readString(optItem.optionId);
+    const matchedById = optItemOptionId
+      ? options.find((opt) => isRecord(opt) && readString(opt.id) === optItemOptionId)
+      : undefined;
+    const inputOpt = matchedById ?? (isRecord(options[idx]) ? options[idx] : undefined);
+
+    const optionId =
+      optItemOptionId ?? readString(inputOpt?.id) ?? `option-${idx + 1}`;
+    const label =
+      readString(optItem.label) ??
+      readString(inputOpt?.label) ??
+      `Option ${String.fromCharCode(65 + idx)}`;
+    const title = readString(optItem.title) ?? readString(inputOpt?.title) ?? label;
+    const summary = readString(inputOpt?.summary) ?? "";
+    const tradeoffs = readString(inputOpt?.tradeoffs);
+    const itemId = readString(optItem.itemId) ?? `option-item-${idx + 1}`;
+
+    brainstormOptions.push({
+      id: optionId,
+      label,
+      title,
+      summary,
+      ...(tradeoffs ? { tradeoffs } : {}),
+      artifactItemId: itemId,
+    });
+
+    const explicitKind = readString(optItem.kind);
+    const codeObj = isRecord(inputOpt?.code) ? inputOpt.code : null;
+    const hasTree = isRecord(inputOpt?.tree);
+    const isCode =
+      explicitKind === "code" || (explicitKind !== "artboard" && codeObj !== null && !hasTree);
+
+    if (isCode) {
+      const language = readString(codeObj?.language) ?? "html";
+      const content =
+        typeof codeObj?.content === "string" ? codeObj.content.slice(0, 32_000) : "";
+      const previewUrl = readString(codeObj?.previewUrl);
+      items.push({
+        id: itemId,
+        kind: "code",
+        name: `${label} · ${title}`,
+        x: readNumber(optItem.x, idx * 712),
+        y: readNumber(optItem.y, 120),
+        width: readNumber(optItem.width, readNumber(codeObj?.width, 640)),
+        height: readNumber(optItem.height, readNumber(codeObj?.height, 460)),
+        language,
+        content,
+        ...(previewUrl ? { previewUrl } : {}),
+      });
+    } else {
+      const breakpoint = inputOpt?.breakpoint === "mobile" ? "mobile" : "desktop";
+      const pageTree = compactDesignNodeSnippet(inputOpt?.tree, 0);
+      const previewHtml = renderArtboardPreviewHtml({
+        title,
+        summary,
+        tree: inputOpt?.tree,
+      });
+      items.push({
+        id: itemId,
+        kind: "artboard",
+        name: `${label} · ${title}`,
+        x: readNumber(optItem.x, idx * 1512),
+        y: readNumber(optItem.y, 120),
+        width: readNumber(optItem.width, breakpoint === "mobile" ? 390 : 1440),
+        height: readNumber(optItem.height, 900),
+        breakpoint,
+        previewHtml,
+        ...(pageTree ? { pageTree } : {}),
+      });
+    }
+  }
+
+  const activeBrainstorm = directionId
+    ? {
+        id: directionId,
+        prompt,
+        status,
+        options: brainstormOptions,
+      }
+    : null;
+
+  const structuredContent: JsonRecord = {
+    projectId,
+    revision,
+    directionId,
+    status,
+    canvasUrl,
+    optionItems: rawOptionItems,
+    activeBrainstorm,
+    // Populate agentDirections so normalizeToolPayload attaches full option metadata (summary/tradeoffs) to items.
+    ...(activeBrainstorm
+      ? {
+          agentDirections: [
+            {
+              ...activeBrainstorm,
+              kind: "brainstorm",
+            },
+          ],
+        }
+      : {}),
+    items,
+  };
+
+  return {
+    content: [{ type: "text" as const, text: JSON.stringify(apiResult, null, 2) }],
     structuredContent,
   };
 }

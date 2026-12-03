@@ -13,7 +13,8 @@ export type EmbedChildPayload =
       selectedNodeIds: string[];
       selectedItemIds: string[];
     }
-  | { type: "studio-os:open-external"; url: string };
+  | { type: "studio-os:open-external"; url: string }
+  | { type: "studio-os:signed-out" };
 
 export type EmbedHostPayload =
   | {
@@ -31,6 +32,9 @@ export type EmbedHostPayload =
       itemId?: string;
       nodeId?: string;
       directionId?: string;
+    }
+  | {
+      type: "studio-os:sign-out";
     };
 
 export function detectHostKind(appName: string | undefined): EmbedHostKind {
@@ -129,7 +133,8 @@ export function buildWebviewHtml(params: {
       var allowedChildTypes = {
         "studio-os:embed-ready": true,
         "studio-os:selection-changed": true,
-        "studio-os:open-external": true
+        "studio-os:open-external": true,
+        "studio-os:signed-out": true
       };
 
       window.addEventListener("message", function (event) {
@@ -218,6 +223,10 @@ export function parseWebviewBridgeMessage(
       type: "studio-os:embed-ready",
       ...(typeof msg.projectId === "string" ? { projectId: msg.projectId } : {}),
     };
+  }
+
+  if (msg.type === "studio-os:signed-out") {
+    return { type: "studio-os:signed-out" };
   }
 
   if (msg.type === "studio-os:open-external") {

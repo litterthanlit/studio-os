@@ -35,6 +35,9 @@ export type EmbedChildToHostMessage =
   | {
       type: "studio-os:open-external";
       url: string;
+    }
+  | {
+      type: "studio-os:signed-out";
     };
 
 export type EmbedHostToChildMessage =
@@ -53,6 +56,9 @@ export type EmbedHostToChildMessage =
       itemId?: string;
       nodeId?: string;
       directionId?: string;
+    }
+  | {
+      type: "studio-os:sign-out";
     };
 
 export type EmbedBridgeMessage = EmbedChildToHostMessage | EmbedHostToChildMessage;
@@ -221,6 +227,12 @@ export function parseEmbedHostMessage(data: unknown): EmbedHostToChildMessage | 
     return {
       type: "studio-os:theme-change",
       theme: record.theme,
+    };
+  }
+
+  if (type === "studio-os:sign-out") {
+    return {
+      type: "studio-os:sign-out",
     };
   }
 

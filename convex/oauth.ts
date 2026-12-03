@@ -2,7 +2,7 @@ import { v } from "convex/values";
 import { mutation, query } from "./_generated/server";
 import type { MutationCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
-import { assertServiceSecret, now, requireUser, writeAuditLog } from "./authHelpers";
+import { assertServiceSecret, now, requireUnscopedUser, writeAuditLog } from "./authHelpers";
 import { isValidS256Challenge, verifyPkceS256 } from "../lib/oauth/pkce";
 import { getKnownOAuthClient } from "../lib/oauth/known-clients";
 import { MAX_REDIRECT_URIS, isAllowedRedirectUri, matchesRegisteredRedirectUri } from "../lib/oauth/redirect-uri";
@@ -135,7 +135,7 @@ export const approve = mutation({
   },
   returns: v.object({ code: v.string() }),
   handler: async (ctx, args) => {
-    const user = await requireUser(ctx);
+    const user = await requireUnscopedUser(ctx);
     const client = await resolveClient(ctx, args.clientId);
     if (!client) throw new Error("INVALID_CLIENT");
     if (!matchesRegisteredRedirectUri(client.redirectUris, args.redirectUri)) {
@@ -383,7 +383,7 @@ export const listMyGrants = query({
     }),
   ),
   handler: async (ctx) => {
-    const user = await requireUser(ctx);
+    const user = await requireUnscopedUser(ctx);
     const time = now();
     const rows = await ctx.db
       .query("oauthGrants")
@@ -407,7 +407,7 @@ export const revokeGrant = mutation({
   args: { grantId: v.id("oauthGrants") },
   returns: v.object({ ok: v.literal(true) }),
   handler: async (ctx, args) => {
-    const user = await requireUser(ctx);
+    const user = await requireUnscopedUser(ctx);
     const grant = await ctx.db.get(args.grantId);
     if (!grant || grant.userId !== user._id) throw new Error("GRANT_NOT_FOUND");
     if (grant.revokedAt != null) return { ok: true as const };

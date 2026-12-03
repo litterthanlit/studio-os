@@ -11,6 +11,13 @@ export async function getAuthUserId(ctx: any): Promise<string | null> {
   return userId || null;
 }
 
+export async function getAuthSessionId(ctx: any): Promise<string | null> {
+  const identity = await ctx.auth.getUserIdentity();
+  if (!identity) return null;
+  const [, sessionId] = String(identity.subject).split("|");
+  return sessionId || null;
+}
+
 export function convexAuth() {
   throw new Error("convexAuth is not available in proofs");
 }

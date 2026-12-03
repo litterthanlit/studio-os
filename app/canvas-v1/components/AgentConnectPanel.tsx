@@ -289,6 +289,7 @@ export function AgentConnectPanel({
     Record<string, boolean | undefined>
   >({});
   const [manualOpen, setManualOpen] = React.useState(false);
+  const [ideOpen, setIdeOpen] = React.useState(false);
   const [busyClient, setBusyClient] = React.useState<AgentClientTab | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [copiedKey, setCopiedKey] = React.useState<string | null>(null);
@@ -355,6 +356,11 @@ export function AgentConnectPanel({
   const tokenSnippet = activeToken
     ? buildClientTokenSnippet(activeClient.id, mcpUrl, activeToken)
     : "";
+  const ideProjectId = displayId || "<projectId>";
+  const ideConfigSnippet = React.useMemo(
+    () => formatJsonSnippet({ projectId: ideProjectId, origin: siteOrigin }),
+    [ideProjectId, siteOrigin],
+  );
 
   const connectedLabel = React.useMemo(() => {
     const matchingGrants = (grants ?? []).filter(
@@ -706,6 +712,67 @@ export function AgentConnectPanel({
             {error}
           </p>
         )}
+      </div>
+
+      <div className="border-t border-[var(--inspector-border)] pt-2.5">
+        <div className="space-y-2 rounded-[6px] border border-[var(--dock-border)] bg-[var(--inspector-bg)] p-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="mono-kicker text-[9.5px] tracking-[0.12em]">
+              IDE &amp; MCP Apps
+            </span>
+            <button
+              type="button"
+              aria-expanded={ideOpen}
+              aria-controls="agent-ide-canvas"
+              onClick={() => setIdeOpen((v) => !v)}
+              className="inline-flex cursor-pointer items-center gap-1 rounded-[2px] text-[10.5px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
+            >
+              <span>{ideOpen ? "Hide" : "Setup"}</span>
+              <ChevronRight
+                size={11}
+                strokeWidth={1.5}
+                className={cn("transition-transform duration-150", ideOpen && "rotate-90")}
+                aria-hidden="true"
+              />
+            </button>
+          </div>
+          <div>
+            <div className="flex items-center gap-1.5 text-[11px] font-medium text-[var(--text-primary)]">
+              <span
+                className="size-1.5 shrink-0 rounded-full bg-[var(--accent)]"
+                aria-hidden="true"
+              />
+              <span>Open canvas inside IDE</span>
+            </div>
+            <p className="mt-1 text-[10.5px] leading-[1.45] text-[var(--text-secondary)]">
+              Open side-by-side in Cursor, Antigravity IDE, and VS Code with the{" "}
+              <span className="font-medium text-[var(--text-primary)]">Studio OS Canvas</span>{" "}
+              extension (<code className="font-mono text-[10px]">studioOs.openCanvas</code> /{" "}
+              <code className="font-mono text-[10px]">.studio-os.json</code> auto-bind), or inline
+              in chat via MCP Apps (<code className="font-mono text-[10px]">open_canvas</code> /{" "}
+              <code className="font-mono text-[10px]">present_visual_options</code>).
+            </p>
+          </div>
+          {ideOpen && (
+            <div
+              id="agent-ide-canvas"
+              className="space-y-2 border-t border-[var(--inspector-border)] pt-2"
+            >
+              <CopyRow
+                label="Command Palette"
+                value="Studio OS: Open Canvas"
+                copied={copiedKey === "ide:command"}
+                onCopy={() => void copyValue("ide:command", "Studio OS: Open Canvas")}
+              />
+              <CopyRow
+                label=".studio-os.json"
+                value={ideConfigSnippet}
+                copied={copiedKey === "ide:config"}
+                onCopy={() => void copyValue("ide:config", ideConfigSnippet)}
+              />
+            </div>
+          )}
+        </div>
       </div>
 
       <div className="border-t border-[var(--inspector-border)] pt-2.5">

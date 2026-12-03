@@ -1,0 +1,57 @@
+{
+  "name": "studio-os-canvas",
+  "displayName": "Studio OS Canvas",
+  "description": "Open and co-design your Studio OS canvas right beside your code in Cursor, Antigravity IDE, and VS Code.",
+  "publisher": "studio-os",
+  "version": "0.1.0",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.93.0"
+  },
+  "main": "./dist/extension.js",
+  "icon": "assets/icon.png",
+  "categories": [
+    "Other"
+  ],
+  "activationEvents": [
+    "workspaceContains:.studio-os.json",
+    "onCommand:studioOs.openCanvas",
+    "onCommand:studioOs.bindProject",
+    "onCommand:studioOs.signIn",
+    "onCommand:studioOs.signOut"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "studioOs.openCanvas",
+        "title": "Studio OS: Open Canvas"
+      },
+      {
+        "command": "studioOs.bindProject",
+        "title": "Studio OS: Bind Project"
+      },
+      {
+        "command": "studioOs.signIn",
+        "title": "Studio OS: Sign In"
+      },
+      {
+        "command": "studioOs.signOut",
+        "title": "Studio OS: Sign Out"
+      }
+    ],
+    "configuration": {
+      "title": "Studio OS",
+      "properties": {
+        "studioOs.origin": {
+          "type": "string",
+          "default": "https://studio-os.io",
+          "description": "Studio OS server origin (https://... or loopback http://localhost:* / http://127.0.0.1:* for local development)."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  }
+}

@@ -8,7 +8,7 @@
     "vercel-build": "if [ -n \"$CONVEX_DEPLOY_KEY\" ]; then npx convex deploy --cmd 'npm run build'; else npm run build; fi",
     "start": "next start",
     "lint": "eslint",
-    "typecheck": "tsc --noEmit && tsc -p packages/connect/tsconfig.json --noEmit",
+    "typecheck": "tsc --noEmit && tsc -p packages/connect/tsconfig.json --noEmit && tsc -p packages/ide-extension/tsconfig.json --noEmit",
     "verify": "npm run lint && npm run typecheck && npm run build",
     "security:regression": "npx tsx scripts/security-regression-check.ts",
     "proof:design-node-taste": "npx tsx scripts/design-node-taste-proof.ts",
@@ -135,7 +135,10 @@
     "proof:embed-auth": "npx tsx scripts/embed-auth-proof.ts",
     "proof:embed-canvas": "npx tsx scripts/embed-canvas-proof.ts",
     "proof:mcp-apps-canvas": "npx tsx scripts/mcp-apps-canvas-proof.ts",
-    "build:mcp-app": "npx tsx scripts/build-mcp-app.ts"
+    "proof:ide-extension": "npx tsx scripts/ide-extension-proof.ts",
+    "build:mcp-app": "npx tsx scripts/build-mcp-app.ts",
+    "ext:build": "node packages/ide-extension/build.mjs",
+    "ext:package": "cd packages/ide-extension && npx @vscode/vsce package --no-dependencies --out dist/studio-os-canvas.vsix"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.78.0",

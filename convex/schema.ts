@@ -651,4 +651,23 @@ export default defineSchema({
     .index("by_project", ["projectId"])
     .index("by_project_actor", ["projectId", "actor"])
     .index("by_expires_at", ["expiresAt"]),
+
+  // Short-lived single-use tickets exchanged by embedded IDE / MCP App frames
+  // via ConvexCredentials ("embed-ticket") for a real Convex Auth session.
+  embedTickets: defineTable({
+    ticketHash: v.string(),
+    userId: v.id("users"),
+    projectId: v.id("projects"),
+    hostKind: v.union(
+      v.literal("vscode"),
+      v.literal("cursor"),
+      v.literal("antigravity"),
+      v.literal("mcp-app")
+    ),
+    createdAt: timestamp,
+    expiresAt: timestamp,
+    consumedAt: v.optional(timestamp),
+  })
+    .index("by_ticket_hash", ["ticketHash"])
+    .index("by_expires_at", ["expiresAt"]),
 });

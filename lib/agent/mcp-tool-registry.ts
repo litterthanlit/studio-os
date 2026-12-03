@@ -16,6 +16,11 @@ import {
 } from "@/lib/canvas/agent-direction";
 import { authoringSubsetText } from "@/lib/import/authoring-subset";
 import { canonicalOriginFromRequest } from "@/lib/security/origin";
+import {
+  buildOpenCanvasResult,
+  registerStudioOsMcpAppTools,
+  STUDIO_CANVAS_UI_META,
+} from "@/lib/agent/mcp-app-tools";
 
 export type McpToolExtra = {
   authInfo?: AuthInfo;
@@ -34,7 +39,7 @@ export type StudioOsMcpContext = {
 export const STUDIO_OS_MCP_INSTRUCTIONS = [
   "Studio OS is a shared web-native design canvas for co-editing with the designer.",
   "Follow this workflow:",
-  "1. Project discovery: omit projectId when your token is already bound to a project; otherwise call list_projects first.",
+  "1. Project discovery: omit projectId when your token is already bound to a project; otherwise call list_projects first. Call open_canvas at any time to open the interactive Studio OS canvas (or get a deep-linked canvasUrl with itemId/nodeId/directionId).",
   "2. Read taste, constraints, and visual references first: call get_design_brief (or check_taste with targetsOnly: true) and, when the project has references, call get_references so you see the actual reference pixels, weights, roles, and designer annotations before designing. Also check get_directions (or pendingDirections in get_canvas / get_design_brief) for designer instructions and brainstorm threads queued from the canvas Direction (K) drawer, and call update_direction (in_progress -> options_ready / done with reply or agentNote and optional resolveComments: true) as you work.",
   "3. Visual brainstorming: when brainstorming or exploring directions with the user, read taste & references first (get_design_brief, get_references, and get_render with sketchId for any freehand sketches), then call present_visual_options to place 2-4 taste-calibrated visual options side-by-side on the canvas. Immediately open (using an open / browser tool when available) and print the returned canvasUrl (&direction=...) so the designer can visually compare, pick, or sketch over.",
   "4. Author or update designs: submit complete IR v7 DesignNode screens with submit_design, or make surgical co-edits with patch_node (supports breakpoint: \"mobile\", null style clears, and hidden), insert_node, delete_node, move_node, or write_canvas.",
@@ -228,6 +233,7 @@ export function registerStudioOsMcpTools(
         includeSketches: z.boolean().optional(),
         includeEyesContext: z.boolean().optional(),
       },
+      _meta: STUDIO_CANVAS_UI_META,
     },
     async (args, extra) => {
       try {
@@ -272,6 +278,7 @@ export function registerStudioOsMcpTools(
         name: z.string().optional(),
         fidelityMode: z.enum(["close", "balanced", "push"]).optional(),
       },
+      _meta: STUDIO_CANVAS_UI_META,
     },
     async (args, extra) =>
       withContext(extra, (context) =>
@@ -294,6 +301,7 @@ export function registerStudioOsMcpTools(
         breakpoint: z.enum(["desktop", "mobile"]).optional(),
         fidelityMode: z.enum(["close", "balanced", "push"]).optional(),
       },
+      _meta: STUDIO_CANVAS_UI_META,
     },
     async (args, extra) =>
       withContext(extra, (context) =>
@@ -550,6 +558,8 @@ export function registerStudioOsMcpTools(
         projectId: z.string().optional(),
         activeItemId: z.string().nullable().optional(),
         selectedNodeId: z.string().nullable().optional(),
+        itemId: z.string().nullable().optional(),
+        nodeId: z.string().nullable().optional(),
         selectedNodeIds: z.array(z.string()).optional(),
         selectedItemIds: z.array(z.string()).optional(),
         actorLabel: z.string().max(80).optional(),
@@ -560,8 +570,8 @@ export function registerStudioOsMcpTools(
         callStudioApi(context, "/api/agent/presence", {
           action: "select_on_canvas",
           projectId: resolveProjectId(context, args.projectId),
-          activeItemId: args.activeItemId,
-          selectedNodeId: args.selectedNodeId,
+          activeItemId: args.activeItemId !== undefined ? args.activeItemId : args.itemId,
+          selectedNodeId: args.selectedNodeId !== undefined ? args.selectedNodeId : args.nodeId,
           selectedNodeIds: args.selectedNodeIds,
           selectedItemIds: args.selectedItemIds,
           actorLabel: args.actorLabel,
@@ -816,6 +826,7 @@ export function registerStudioOsMcpTools(
         screenRole: z.string().optional(),
         screenPurpose: z.string().optional(),
       },
+      _meta: STUDIO_CANVAS_UI_META,
     },
     async (args, extra) =>
       withContext(extra, (context) =>
@@ -1170,6 +1181,7 @@ export function registerStudioOsMcpTools(
           .max(MAX_BRAINSTORM_OPTIONS),
         expectedRevision: z.number().int().nonnegative().optional(),
       },
+      _meta: STUDIO_CANVAS_UI_META,
     },
     async (args, extra) =>
       withContext(extra, (context) =>
@@ -1190,6 +1202,49 @@ export function registerStudioOsMcpTools(
         }),
       ),
   );
+
+  server.registerTool(
+    "open_canvas",
+    {
+      description:
+        "Open or inspect the Studio OS visual canvas. Loads current canvas items, active brainstorm options, pending directions, selection focus, and a deep-linked canvasUrl. In MCP Apps-capable hosts, renders the interactive Studio OS canvas inline; in text clients, returns a compact summary and canvasUrl.",
+      inputSchema: {
+        projectId: z.string().optional(),
+        itemId: z.string().optional(),
+        nodeId: z.string().optional(),
+        directionId: z.string().optional(),
+        mode: z.enum(["canvas", "brainstorm", "inspect"]).optional(),
+      },
+      _meta: STUDIO_CANVAS_UI_META,
+    },
+    async (args, extra) => {
+      try {
+        const context = resolveContext(extra);
+        const resolvedProjectId = resolveProjectId(context, args.projectId);
+        const canvasResponse = await callStudioApi<JsonRecord>(context, "/api/agent/canvas", {
+          action: "get",
+          projectId: resolvedProjectId,
+        });
+        return buildOpenCanvasResult({
+          canvasResponse,
+          resolvedProjectId,
+          apiBase: context.apiBase,
+          itemId: args.itemId,
+          nodeId: args.nodeId,
+          directionId: args.directionId,
+          mode: args.mode,
+        });
+      } catch (error) {
+        return errorResult(error instanceof Error ? error.message : "Tool failed");
+      }
+    },
+  );
+
+  registerStudioOsMcpAppTools(server, {
+    callStudioApi,
+    resolveProjectId,
+    withContext,
+  });
 }
 
 export function studioOsMcpContextFromEnv(): StudioOsMcpContext {

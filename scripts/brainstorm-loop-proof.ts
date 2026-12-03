@@ -945,9 +945,11 @@ async function testMcpRegistryAndDispatch() {
     },
   }));
 
-  assert.equal(handlers.size, 34, "MCP registry registers all 34 tools");
+  assert.equal(handlers.size, 37, "MCP registry registers all 37 tools (35 model-facing + 2 app-only)");
   assert.ok(handlers.has("present_visual_options"), "MCP registry exposes present_visual_options");
+  assert.ok(handlers.has("open_canvas"), "MCP registry exposes open_canvas");
   assert.ok(STUDIO_OS_MCP_INSTRUCTIONS.includes("present_visual_options"));
+  assert.ok(STUDIO_OS_MCP_INSTRUCTIONS.includes("open_canvas"));
   assert.ok(STUDIO_OS_MCP_INSTRUCTIONS.includes("canvasUrl"));
 
   // Dispatch present_visual_options
@@ -982,7 +984,7 @@ async function testMcpRegistryAndDispatch() {
   assert.equal(ops[0]?.status, "options_ready");
   assert.deepEqual(ops[0]?.reply, { text: "Updated option A", questions: ["Prefer serif or sans?"] });
 
-  console.log("  ✓ MCP registry exposes 34 tools and dispatches present_visual_options + update_direction");
+  console.log("  ✓ MCP registry exposes 37 tools (35 model-facing + 2 app-only) and dispatches present_visual_options + update_direction");
 }
 
 function testPhase3bEyesTokensAndUiContracts() {

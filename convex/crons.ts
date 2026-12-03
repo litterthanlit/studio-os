@@ -17,4 +17,11 @@ crons.interval(
   {},
 );
 
+crons.interval(
+  "purge expired embed tickets",
+  { hours: 1 },
+  internal.embedSessions.purgeExpiredTickets,
+  {},
+);
+
 export default crons;

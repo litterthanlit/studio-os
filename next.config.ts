@@ -56,22 +56,45 @@ const nextConfig: NextConfig = {
     ],
   },
   async headers() {
+    const isProd = process.env.NODE_ENV === "production";
+    const embedFrameAncestors = [
+      "vscode-webview:",
+      "https://*.vscode-cdn.net",
+      "https://*.cursor.sh",
+      "https://*.antigravity.google",
+      "https://claude.ai",
+      "https://chatgpt.com",
+      ...(isProd ? [] : ["http://localhost:*", "http://127.0.0.1:*"]),
+    ].join(" ");
+
     return [
       {
         source: "/(.*)",
         headers: [
           { key: "X-Content-Type-Options", value: "nosniff" },
-          { key: "X-Frame-Options", value: "DENY" },
           { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
           { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" },
           { key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains" },
         ],
       },
       {
-        // /published/:id sets its own stricter sandboxed Content-Security-Policy header at route level.
-        source: "/((?!published/|published$).*)",
+        // /embed/* must be frameable by IDE webviews and MCP App hosts; all other routes remain DENY.
+        source: "/((?!embed/|embed$).*)",
+        headers: [
+          { key: "X-Frame-Options", value: "DENY" },
+        ],
+      },
+      {
+        // /published/:id sets its own sandboxed CSP; /embed/* uses the host allowlist below.
+        source: "/((?!published/|published$|embed/|embed$).*)",
         headers: [
           { key: "Content-Security-Policy", value: "frame-ancestors 'none'" },
+        ],
+      },
+      {
+        source: "/embed/:path*",
+        headers: [
+          { key: "Content-Security-Policy", value: `frame-ancestors ${embedFrameAncestors}` },
         ],
       },
     ];

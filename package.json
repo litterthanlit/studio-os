@@ -131,12 +131,17 @@
     "proof:interactive-states": "npx tsx scripts/interactive-states-proof.ts",
     "proof:sketch-canvas": "npx tsx scripts/sketch-canvas-proof.ts",
     "proof:canvas-snapshot": "npx tsx scripts/canvas-snapshot-proof.ts",
-    "proof:brainstorm-loop": "npx tsx scripts/brainstorm-loop-proof.ts"
+    "proof:brainstorm-loop": "npx tsx scripts/brainstorm-loop-proof.ts",
+    "proof:embed-auth": "npx tsx scripts/embed-auth-proof.ts",
+    "proof:embed-canvas": "npx tsx scripts/embed-canvas-proof.ts",
+    "proof:mcp-apps-canvas": "npx tsx scripts/mcp-apps-canvas-proof.ts",
+    "build:mcp-app": "npx tsx scripts/build-mcp-app.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.78.0",
     "@auth/core": "^0.41.1",
     "@convex-dev/auth": "^0.0.95",
+    "@modelcontextprotocol/ext-apps": "^2.0.4",
     "@modelcontextprotocol/sdk": "^1.29.0",
     "@react-pdf/renderer": "^4.3.2",
     "@sparticuz/chromium-min": "133.0.0",
@@ -167,6 +172,7 @@
     "@types/node": "^20",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "esbuild": "^0.28.2",
     "eslint": "^9",
     "eslint-config-next": "16.4.6",
     "happy-dom": "^21.0.4",

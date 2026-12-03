@@ -2,6 +2,7 @@
 
 import { CanvasProvider } from "@/lib/canvas/canvas-context";
 import { PreferenceLearning } from "@/lib/taste/use-preference-learning";
+import type { CanvasEmbedConfig } from "@/lib/embed/embed-bridge";
 import { UnifiedCanvasView } from "./components/UnifiedCanvasView";
 
 export function UnifiedCanvasPage({
@@ -9,11 +10,13 @@ export function UnifiedCanvasPage({
   initialFocusItemId,
   initialFocusNodeId,
   initialFocusDirectionId,
+  embedConfig,
 }: {
   projectId: string;
   initialFocusItemId?: string | null;
   initialFocusNodeId?: string | null;
   initialFocusDirectionId?: string | null;
+  embedConfig?: CanvasEmbedConfig;
 }) {
   return (
     <CanvasProvider key={projectId} projectId={projectId}>
@@ -24,6 +27,7 @@ export function UnifiedCanvasPage({
           initialFocusItemId={initialFocusItemId}
           initialFocusNodeId={initialFocusNodeId}
           initialFocusDirectionId={initialFocusDirectionId}
+          embedConfig={embedConfig}
         />
       </div>
     </CanvasProvider>

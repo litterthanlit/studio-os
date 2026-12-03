@@ -1,0 +1,645 @@
+import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { AuthInfo } from "@modelcontextprotocol/sdk/server/auth/types.js";
+import { z } from "zod";
+import { buildCanvasUrl } from "@/lib/agent/canvas-url";
+import {
+  STUDIO_CANVAS_APP_HTML,
+  STUDIO_CANVAS_APP_MIME_TYPE,
+  STUDIO_CANVAS_APP_URI,
+} from "@/lib/mcp-apps/studio-canvas-app-html";
+import {
+  computeWorldBoundsForPoints,
+  enforceCanvasSketchByteBudget,
+  quantizeSketchPoints,
+  sanitizeSketchItem,
+  simplifySketchPoints,
+} from "@/lib/canvas/sketch-path";
+import type { SketchItem } from "@/lib/canvas/unified-canvas-state";
+
+type JsonRecord = Record<string, unknown>;
+
+export type McpAppToolHelpers<TContext> = {
+  callStudioApi: <T>(context: TContext, path: string, body: unknown) => Promise<T>;
+  resolveProjectId: (context: TContext, projectId?: string | null) => string;
+  withContext: <T>(
+    extra: { authInfo?: AuthInfo },
+    fn: (context: TContext) => Promise<T>,
+  ) => Promise<{
+    content: Array<{ type: "text"; text: string }>;
+    isError?: true;
+  }>;
+};
+
+export const STUDIO_CANVAS_UI_META = {
+  ui: {
+    resourceUri: STUDIO_CANVAS_APP_URI,
+  },
+} as const;
+
+export const STUDIO_CANVAS_RESOURCE_META = {
+  ui: {
+    csp: {
+      connectDomains: [] as string[],
+      resourceDomains: [] as string[],
+    },
+    prefersBorder: true,
+  },
+} as const;
+
+const OPEN_DIRECTION_STATUSES = new Set([
+  "pending",
+  "in_progress",
+  "options_ready",
+  "picked",
+]);
+
+function isRecord(value: unknown): value is JsonRecord {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function readString(value: unknown): string | null {
+  return typeof value === "string" && value.trim().length > 0 ? value.trim() : null;
+}
+
+function readNumber(value: unknown, fallback: number): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : fallback;
+}
+
+function compactDesignNodeSnippet(raw: unknown, depth = 0): JsonRecord | null {
+  if (!isRecord(raw) || depth > 6) return null;
+  const id = readString(raw.id);
+  const type = readString(raw.type) ?? "frame";
+  if (!id) return null;
+  const snippet: JsonRecord = {
+    id,
+    type,
+    ...(readString(raw.name) ? { name: readString(raw.name) } : {}),
+    ...(isRecord(raw.style) ? { style: raw.style } : {}),
+    ...(isRecord(raw.content) ? { content: raw.content } : {}),
+  };
+  if (Array.isArray(raw.children) && depth < 6) {
+    const children = raw.children
+      .slice(0, 24)
+      .map((child) => compactDesignNodeSnippet(child, depth + 1))
+      .filter((child): child is JsonRecord => child !== null);
+    if (children.length > 0) {
+      snippet.children = children;
+    }
+  }
+  return snippet;
+}
+
+function compactCanvasItemForApp(raw: unknown): JsonRecord | null {
+  if (!isRecord(raw)) return null;
+  const id = readString(raw.id);
+  const kind = readString(raw.kind);
+  if (!id || !kind) return null;
+
+  const base: JsonRecord = {
+    id,
+    kind,
+    x: readNumber(raw.x, 0),
+    y: readNumber(raw.y, 0),
+    width: readNumber(raw.width, 0),
+    height: readNumber(raw.height, 0),
+  };
+
+  if (kind === "artboard") {
+    const pageTree = compactDesignNodeSnippet(raw.pageTree, 0);
+    const rawChildren = isRecord(raw.pageTree) && Array.isArray(raw.pageTree.children)
+      ? raw.pageTree.children
+      : [];
+    const sectionNames = rawChildren
+      .map((child) =>
+        isRecord(child) ? readString(child.name) ?? readString(child.id) : null,
+      )
+      .filter((s): s is string => s !== null);
+    return {
+      ...base,
+      name: readString(raw.name) ?? "Artboard",
+      breakpoint: raw.breakpoint === "mobile" ? "mobile" : "desktop",
+      ...(sectionNames.length > 0 ? { sectionNames } : {}),
+      ...(pageTree ? { pageTree } : {}),
+    };
+  }
+
+  if (kind === "frame") {
+    const children = Array.isArray(raw.children)
+      ? raw.children
+          .slice(0, 24)
+          .map((child) => compactDesignNodeSnippet(child, 1))
+          .filter((child): child is JsonRecord => child !== null)
+      : [];
+    return {
+      ...base,
+      name: readString(raw.name) ?? "Frame",
+      ...(isRecord(raw.style) ? { style: raw.style } : {}),
+      ...(children.length > 0 ? { children } : {}),
+    };
+  }
+
+  if (kind === "code") {
+    const content = typeof raw.content === "string" ? raw.content.slice(0, 16_000) : "";
+    return {
+      ...base,
+      name: readString(raw.name) ?? "Code preview",
+      language: readString(raw.language) ?? "html",
+      content,
+      ...(readString(raw.viewMode) ? { viewMode: readString(raw.viewMode) } : {}),
+      ...(readString(raw.previewUrl) ? { previewUrl: readString(raw.previewUrl) } : {}),
+    };
+  }
+
+  if (kind === "text") {
+    return {
+      ...base,
+      name: readString(raw.name) ?? "Text",
+      ...(isRecord(raw.content) ? { content: raw.content } : {}),
+    };
+  }
+
+  if (kind === "reference") {
+    const rawUrl = readString(raw.imageUrl);
+    const includeImageUrl =
+      rawUrl && (!rawUrl.startsWith("data:") || rawUrl.length <= 65_536)
+        ? rawUrl
+        : undefined;
+    return {
+      ...base,
+      title: readString(raw.title) ?? "Reference",
+      ...(readString(raw.weight) ? { weight: readString(raw.weight) } : {}),
+      ...(Array.isArray(raw.roles) ? { roles: raw.roles } : {}),
+      ...(readString(raw.annotation) ? { annotation: readString(raw.annotation) } : {}),
+      ...(includeImageUrl ? { imageUrl: includeImageUrl } : {}),
+    };
+  }
+
+  if (kind === "note") {
+    return {
+      ...base,
+      variant: raw.variant === "comment" ? "comment" : "sticky",
+      text: typeof raw.text === "string" ? raw.text : "",
+      ...(readString(raw.author) ? { author: readString(raw.author) } : {}),
+      ...(raw.resolved === true ? { resolved: true } : {}),
+      ...(readString(raw.targetItemId) ? { targetItemId: readString(raw.targetItemId) } : {}),
+      ...(readString(raw.targetNodeId) ? { targetNodeId: readString(raw.targetNodeId) } : {}),
+      ...(Array.isArray(raw.replies) ? { replies: raw.replies } : {}),
+    };
+  }
+
+  if (kind === "sketch") {
+    return {
+      ...base,
+      name: readString(raw.name) ?? "Sketch",
+      ...(readString(raw.targetItemId) ? { targetItemId: readString(raw.targetItemId) } : {}),
+      ...(readString(raw.label) ? { label: readString(raw.label) } : {}),
+      visible: raw.visible !== false,
+      strokes: Array.isArray(raw.strokes) ? raw.strokes : [],
+    };
+  }
+
+  return {
+    ...base,
+    ...(readString(raw.name) ? { name: readString(raw.name) } : {}),
+  };
+}
+
+function extractLatestOptionsFromDirection(dir: JsonRecord): JsonRecord[] {
+  if (Array.isArray(dir.options) && dir.options.length > 0) {
+    return dir.options.filter(isRecord);
+  }
+  if (Array.isArray(dir.messages)) {
+    for (let i = dir.messages.length - 1; i >= 0; i -= 1) {
+      const msg = dir.messages[i];
+      if (isRecord(msg) && Array.isArray(msg.options) && msg.options.length > 0) {
+        return msg.options.filter(isRecord);
+      }
+    }
+  }
+  return [];
+}
+
+export function buildOpenCanvasResult(args: {
+  canvasResponse: JsonRecord;
+  resolvedProjectId: string;
+  apiBase: string;
+  itemId?: string;
+  nodeId?: string;
+  directionId?: string;
+  mode?: "canvas" | "brainstorm" | "inspect";
+}) {
+  const { canvasResponse, resolvedProjectId, apiBase } = args;
+  const summary = isRecord(canvasResponse.summary) ? canvasResponse.summary : null;
+  const canvasState = isRecord(canvasResponse.canvasState) ? canvasResponse.canvasState : null;
+
+  let urlOrigin = apiBase;
+  let urlProjectParam = resolvedProjectId;
+  if (typeof canvasResponse.canvasUrl === "string" && canvasResponse.canvasUrl.trim()) {
+    try {
+      const parsed = new URL(canvasResponse.canvasUrl);
+      urlOrigin = parsed.origin;
+      urlProjectParam = parsed.searchParams.get("project") || resolvedProjectId;
+    } catch {
+      // Keep fallback origin and projectId
+    }
+  }
+
+  const canvasUrl = buildCanvasUrl(urlOrigin, {
+    projectId: urlProjectParam,
+    itemId: args.itemId ?? null,
+    nodeId: args.nodeId ?? null,
+    directionId: args.directionId ?? null,
+  });
+
+  const revision =
+    typeof canvasResponse.revision === "number" ? canvasResponse.revision : null;
+  const projectName =
+    readString(canvasResponse.projectName) ??
+    readString(summary?.projectName) ??
+    `Project ${resolvedProjectId.slice(0, 8)}`;
+  const mode = args.mode ?? "canvas";
+
+  const items: JsonRecord[] = Array.isArray(canvasState?.items)
+    ? canvasState.items
+        .map(compactCanvasItemForApp)
+        .filter((item): item is JsonRecord => item !== null)
+    : Array.isArray(summary?.items)
+      ? summary.items.filter(isRecord)
+      : [];
+
+  const rawDirections: JsonRecord[] = Array.isArray(canvasState?.agentDirections)
+    ? canvasState.agentDirections.filter(isRecord)
+    : Array.isArray(summary?.pendingDirections)
+      ? summary.pendingDirections.filter(isRecord)
+      : [];
+
+  const openDirections = rawDirections.filter((dir) => {
+    const status = readString(dir.status);
+    return status ? OPEN_DIRECTION_STATUSES.has(status) : false;
+  });
+
+  const pendingDirections = Array.isArray(summary?.pendingDirections)
+    ? summary.pendingDirections.filter(isRecord)
+    : openDirections.map((dir) => ({
+        id: dir.id,
+        prompt: dir.prompt,
+        status: dir.status,
+        createdAt: dir.createdAt,
+        ...(dir.kind ? { kind: dir.kind } : {}),
+        ...(dir.pickedOptionId ? { pickedOptionId: dir.pickedOptionId } : {}),
+        ...(dir.pickedOptionMessageId
+          ? { pickedOptionMessageId: dir.pickedOptionMessageId }
+          : {}),
+      }));
+
+  const targetDirection =
+    (args.directionId
+      ? rawDirections.find((d) => readString(d.id) === args.directionId)
+      : undefined) ??
+    openDirections.find(
+      (d) =>
+        d.kind === "brainstorm" ||
+        d.status === "options_ready" ||
+        d.status === "picked" ||
+        extractLatestOptionsFromDirection(d).length > 0,
+    ) ??
+    null;
+
+  const activeBrainstorm = targetDirection
+    ? {
+        id: readString(targetDirection.id),
+        prompt: readString(targetDirection.prompt),
+        status: readString(targetDirection.status),
+        pickedOptionId: readString(targetDirection.pickedOptionId),
+        pickedOptionMessageId: readString(targetDirection.pickedOptionMessageId),
+        options: extractLatestOptionsFromDirection(targetDirection),
+      }
+    : null;
+
+  const rawSel = isRecord(canvasState?.selection)
+    ? canvasState.selection
+    : isRecord(summary?.selection)
+      ? summary.selection
+      : null;
+
+  const focusItemId = args.itemId ?? readString(rawSel?.activeItemId) ?? null;
+  const focusNodeId = focusItemId
+    ? (args.nodeId ?? readString(rawSel?.selectedNodeId) ?? null)
+    : null;
+  const focusDirectionId = args.directionId ?? activeBrainstorm?.id ?? null;
+
+  const focus = {
+    itemId: focusItemId,
+    nodeId: focusNodeId,
+    directionId: focusDirectionId,
+  };
+
+  const selection = {
+    activeItemId: focusItemId,
+    selectedNodeId: focusNodeId,
+    selectedNodeIds: Array.isArray(rawSel?.selectedNodeIds)
+      ? rawSel.selectedNodeIds
+      : focusNodeId
+        ? [focusNodeId]
+        : [],
+    selectedItemIds: Array.isArray(rawSel?.selectedItemIds)
+      ? rawSel.selectedItemIds
+      : focusItemId
+        ? [focusItemId]
+        : [],
+  };
+
+  const activeBreakpoint =
+    canvasState?.activeBreakpoint === "mobile" || summary?.activeBreakpoint === "mobile"
+      ? "mobile"
+      : "desktop";
+
+  const structuredContent: JsonRecord = {
+    projectId: resolvedProjectId,
+    projectName,
+    revision,
+    mode,
+    canvasUrl,
+    activeBreakpoint,
+    focus,
+    selection,
+    items,
+    activeBrainstorm,
+    pendingDirections,
+    agentDirections: openDirections,
+    ...(summary ? { summary } : {}),
+  };
+
+  const itemCount = items.length;
+  const openDirCount = openDirections.length;
+  const summaryLines = [
+    `Opened Studio OS canvas "${projectName}" (${resolvedProjectId})`,
+    `Revision: ${revision ?? "none"} | Mode: ${mode} | Items: ${itemCount} | Open directions: ${openDirCount}`,
+    ...(activeBrainstorm
+      ? [
+          `Active brainstorm (${activeBrainstorm.id ?? "unknown"}): ${activeBrainstorm.prompt ?? ""} [${activeBrainstorm.status ?? "open"}, ${activeBrainstorm.options.length} option(s)]`,
+        ]
+      : []),
+    `canvasUrl: ${canvasUrl}`,
+  ];
+
+  return {
+    content: [{ type: "text" as const, text: summaryLines.join("\n") }],
+    structuredContent,
+  };
+}
+
+export function registerStudioOsMcpAppTools<TContext extends { apiBase: string }>(
+  server: McpServer,
+  helpers: McpAppToolHelpers<TContext>,
+): void {
+  const { callStudioApi, resolveProjectId, withContext } = helpers;
+
+  // Mock McpServer objects in older proof scripts only implement `registerTool`.
+  if (typeof server.registerResource === "function") {
+    server.registerResource(
+      "studio-os-canvas",
+      STUDIO_CANVAS_APP_URI,
+      {
+        title: "Studio OS Canvas",
+        description:
+          "Interactive Studio OS canvas UI for visual brainstorming, DesignNode inspection, and redline annotations.",
+        mimeType: STUDIO_CANVAS_APP_MIME_TYPE,
+        _meta: STUDIO_CANVAS_RESOURCE_META,
+      },
+      async () => ({
+        contents: [
+          {
+            uri: STUDIO_CANVAS_APP_URI,
+            mimeType: STUDIO_CANVAS_APP_MIME_TYPE,
+            text: STUDIO_CANVAS_APP_HTML,
+            _meta: STUDIO_CANVAS_RESOURCE_META,
+          },
+        ],
+      }),
+    );
+  }
+
+  server.registerTool(
+    "app_pick_brainstorm_option",
+    {
+      description:
+        "App-only tool invoked by the Studio OS Canvas MCP App when the user picks a visual brainstorm option.",
+      inputSchema: {
+        projectId: z.string().optional(),
+        directionId: z.string().min(1),
+        optionId: z.string().min(1),
+        pickedOptionMessageId: z.string().optional(),
+        actorLabel: z.string().max(120).optional(),
+      },
+      _meta: {
+        ui: {
+          visibility: ["app"],
+        },
+      },
+    },
+    async (args, extra) =>
+      withContext(extra, (context) =>
+        callStudioApi(context, "/api/agent/canvas", {
+          action: "write",
+          projectId: resolveProjectId(context, args.projectId),
+          operations: [
+            {
+              type: "update_direction",
+              directionId: args.directionId,
+              status: "picked",
+              pickedOptionId: args.optionId,
+              ...(args.pickedOptionMessageId !== undefined
+                ? { pickedOptionMessageId: args.pickedOptionMessageId }
+                : {}),
+              ...(args.actorLabel !== undefined ? { actorLabel: args.actorLabel } : {}),
+            },
+          ],
+        }),
+      ),
+  );
+
+  server.registerTool(
+    "app_add_canvas_annotation",
+    {
+      description:
+        "App-only tool invoked by the Studio OS Canvas MCP App to persist a pinned comment or redline sketch annotation.",
+      inputSchema: {
+        projectId: z.string().optional(),
+        kind: z.enum(["comment", "sketch"]),
+        targetItemId: z.string().optional(),
+        targetNodeId: z.string().optional(),
+        x: z.number().optional(),
+        y: z.number().optional(),
+        width: z.number().optional(),
+        height: z.number().optional(),
+        text: z.string().optional(),
+        author: z.string().max(80).optional(),
+        name: z.string().max(120).optional(),
+        label: z.string().max(200).optional(),
+        color: z.string().max(32).optional(),
+        strokeWidth: z.number().optional(),
+        style: z.enum(["pen", "marker", "highlighter"]).optional(),
+        stroke: z
+          .object({
+            id: z.string().optional(),
+            points: z.array(z.number()),
+            color: z.string(),
+            strokeWidth: z.number(),
+            style: z.enum(["pen", "marker", "highlighter"]).optional(),
+            createdAt: z.number().optional(),
+          })
+          .optional(),
+        strokes: z.array(z.record(z.string(), z.unknown())).optional(),
+        points: z
+          .array(
+            z.object({
+              x: z.number(),
+              y: z.number(),
+            }),
+          )
+          .optional(),
+      },
+      _meta: {
+        ui: {
+          visibility: ["app"],
+        },
+      },
+    },
+    async (args, extra) =>
+      withContext(extra, (context) => {
+        const projectId = resolveProjectId(context, args.projectId);
+
+        if (args.kind === "comment") {
+          const text = typeof args.text === "string" ? args.text.trim() : "";
+          if (!text) {
+            throw new Error("text is required for comment annotations");
+          }
+          if (
+            typeof args.x !== "number" ||
+            !Number.isFinite(args.x) ||
+            typeof args.y !== "number" ||
+            !Number.isFinite(args.y)
+          ) {
+            throw new Error("x and y must be finite numbers for comment annotations");
+          }
+          return callStudioApi(context, "/api/agent/canvas", {
+            action: "write",
+            projectId,
+            operations: [
+              {
+                type: "add_item",
+                item: {
+                  kind: "note",
+                  variant: "comment",
+                  text,
+                  x: args.x,
+                  y: args.y,
+                  ...(args.color ? { color: args.color } : {}),
+                  ...(args.author ? { author: args.author } : {}),
+                  ...(args.targetItemId ? { targetItemId: args.targetItemId } : {}),
+                  ...(args.targetNodeId ? { targetNodeId: args.targetNodeId } : {}),
+                },
+              },
+            ],
+          });
+        }
+
+        // Sketch annotation: normalize either raw world points or quantized stroke(s)
+        let x = args.x;
+        let y = args.y;
+        let width = args.width;
+        let height = args.height;
+        let normalizedStrokes: SketchItem["strokes"] = [];
+
+        if (Array.isArray(args.points) && args.points.length > 0 && !args.stroke && !args.strokes) {
+          const simplified = simplifySketchPoints(args.points);
+          const strokeWidth = args.strokeWidth ?? 2.5;
+          const bounds = computeWorldBoundsForPoints(simplified, Math.max(12, Math.ceil(strokeWidth / 2) + 4));
+          const quantized = quantizeSketchPoints(simplified, { x: bounds.x, y: bounds.y });
+          if (quantized.length < 2) {
+            throw new Error("sketch points produced no valid quantized points");
+          }
+          x = args.x ?? bounds.x;
+          y = args.y ?? bounds.y;
+          width = args.width ?? bounds.width;
+          height = args.height ?? bounds.height;
+          normalizedStrokes = [
+            {
+              id: `stroke-${Date.now().toString(36)}`,
+              points: quantized,
+              color: args.color ?? "#DC2626",
+              strokeWidth,
+              style: args.style ?? "pen",
+              createdAt: Date.now(),
+            },
+          ];
+        } else {
+          const rawList = Array.isArray(args.strokes)
+            ? args.strokes
+            : args.stroke
+              ? [
+                  {
+                    ...args.stroke,
+                    id: args.stroke.id?.trim() || `stroke-${Date.now().toString(36)}`,
+                  },
+                ]
+              : [];
+          if (rawList.length === 0) {
+            throw new Error("sketch annotation requires stroke, strokes, or points");
+          }
+          if (
+            typeof x !== "number" ||
+            !Number.isFinite(x) ||
+            typeof y !== "number" ||
+            !Number.isFinite(y)
+          ) {
+            throw new Error("x and y must be finite numbers for sketch annotations");
+          }
+          normalizedStrokes = rawList as SketchItem["strokes"];
+        }
+
+        const candidate = sanitizeSketchItem({
+          id: `sketch-preview-${Date.now().toString(36)}`,
+          kind: "sketch",
+          x: x ?? 0,
+          y: y ?? 0,
+          width: width ?? 120,
+          height: height ?? 120,
+          zIndex: 1,
+          locked: false,
+          name: args.name?.trim() || "Redline",
+          ...(args.label?.trim() ? { label: args.label.trim() } : {}),
+          targetItemId: args.targetItemId ?? null,
+          visible: true,
+          strokes: normalizedStrokes,
+        });
+        const budgeted = enforceCanvasSketchByteBudget([candidate]);
+        const finalSketch = budgeted.find((it): it is SketchItem => it.kind === "sketch");
+        if (!finalSketch || finalSketch.strokes.length === 0) {
+          throw new Error("sketch annotation contained zero valid strokes");
+        }
+
+        return callStudioApi(context, "/api/agent/canvas", {
+          action: "write",
+          projectId,
+          operations: [
+            {
+              type: "add_item",
+              item: {
+                kind: "sketch",
+                name: finalSketch.name,
+                ...(finalSketch.label ? { label: finalSketch.label } : {}),
+                ...(finalSketch.targetItemId ? { targetItemId: finalSketch.targetItemId } : {}),
+                x: finalSketch.x,
+                y: finalSketch.y,
+                width: finalSketch.width,
+                height: finalSketch.height,
+                strokes: finalSketch.strokes,
+              },
+            },
+          ],
+        });
+      }),
+  );
+}

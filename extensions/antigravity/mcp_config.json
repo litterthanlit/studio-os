@@ -5,6 +5,7 @@
       "tools": {
         "get_selection": { "eager": true },
         "get_canvas": { "eager": true },
+        "open_canvas": { "eager": true },
         "get_design_brief": { "eager": true },
         "get_references": { "eager": true },
         "submit_design": { "eager": true },

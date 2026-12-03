@@ -104,6 +104,8 @@ type MiniRailProps = {
   editorThemePreference?: EditorThemePreference;
   onCycleEditorTheme?: () => void;
   onOpenShortcuts?: () => void;
+  hideHomeLink?: boolean;
+  hideAgentConnect?: boolean;
 };
 
 function RailButton({
@@ -203,6 +205,8 @@ export function MiniRail({
   editorThemePreference = "system",
   onCycleEditorTheme,
   onOpenShortcuts,
+  hideHomeLink = false,
+  hideAgentConnect = false,
 }: MiniRailProps) {
   const ThemeIcon =
     editorThemePreference === "light"
@@ -227,7 +231,7 @@ export function MiniRail({
   if (agentMenuOpen && exportMenuOpen === undefined && internalExportOpen) {
     setInternalExportOpen(false);
   }
-  const agentOpen = (agentMenuOpen ?? internalAgentOpen) && !exportOpen;
+  const agentOpen = !hideAgentConnect && (agentMenuOpen ?? internalAgentOpen) && !exportOpen;
   if ((exportOpen || agentOpen) && rawZoomMenuOpen) {
     setZoomMenuOpen(false);
   }
@@ -418,14 +422,24 @@ export function MiniRail({
           className="pointer-events-auto flex h-11 max-w-full items-center gap-1 rounded-[10px] border border-[var(--dock-border)] bg-[var(--dock-bg)] p-1.5"
           style={{ boxShadow: "var(--dock-shadow)" }}
         >
-          <Link
-            href="/home"
-            title="Back to projects"
-            aria-label="Studio OS Home"
-            className="flex size-8 shrink-0 items-center justify-center rounded-[6px] transition-colors hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/60"
-          >
-            <LogoMark size={16} />
-          </Link>
+          {hideHomeLink ? (
+            <span
+              title="Studio OS"
+              aria-label="Studio OS"
+              className="flex size-8 shrink-0 items-center justify-center rounded-[6px]"
+            >
+              <LogoMark size={16} />
+            </span>
+          ) : (
+            <Link
+              href="/home"
+              title="Back to projects"
+              aria-label="Studio OS Home"
+              className="flex size-8 shrink-0 items-center justify-center rounded-[6px] transition-colors hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/60"
+            >
+              <LogoMark size={16} />
+            </Link>
+          )}
 
           <span
             className="hidden max-w-[164px] truncate px-1.5 text-[12.5px] font-medium tracking-[-0.01em] text-[var(--text-primary)] sm:inline"
@@ -627,66 +641,68 @@ export function MiniRail({
           />
 
           {/* Connect agent: a secondary action, so it sits beside Export instead of top-center. */}
-          <div className="sm:relative">
-            <button
-              ref={agentButtonRef}
-              type="button"
-              onClick={() => setAgentOpen(!agentOpen)}
-              title={agentPresence ? "Agent connection" : "Connect a coding agent via MCP"}
-              aria-label={agentPresence ? agentLabel : "Connect agent"}
-              aria-haspopup="dialog"
-              aria-expanded={agentOpen}
-              className={cn(
-                "flex h-8 max-w-[180px] cursor-pointer items-center gap-1.5 rounded-[6px] px-2.5 text-[12px] font-medium focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/60",
-                agentOpen
-                  ? "bg-[var(--surface-hover)] text-[var(--text-primary)]"
-                  : "bg-transparent text-[var(--text-primary)]/90 hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
-              )}
-            >
-              {agentPresence ? (
-                <>
-                  <span
-                    className="size-1.5 shrink-0 rounded-full bg-[var(--accent)]"
-                    style={{ animation: "studio-breathe 2.4s ease-in-out infinite" }}
-                    aria-hidden="true"
-                  />
-                  <span className="hidden truncate text-[var(--text-primary)] md:inline">
-                    {agentLabel}
-                  </span>
-                  <span className="hidden shrink-0 font-mono text-[10px] font-normal text-[var(--text-muted)] lg:inline">
-                    {agentSubLabel}
-                  </span>
-                </>
-              ) : (
-                <>
-                  <span
-                    className="size-1.5 shrink-0 rounded-full bg-[var(--text-muted)] opacity-70"
-                    aria-hidden="true"
-                  />
-                  <span className="hidden md:inline">Connect agent</span>
-                  <span className="md:hidden">Agent</span>
-                </>
-              )}
-            </button>
-
-            {agentOpen && (
-              <div
-                ref={agentPopoverRef}
-                role="dialog"
-                aria-label="Connect agent"
-                tabIndex={-1}
-                data-studio-context-menu-open="true"
-                {...STUDIO_INSPECTOR_ROOT_PROPS}
-                className={RAIL_POPOVER_CLASS}
-                style={RAIL_POPOVER_STYLE}
+          {!hideAgentConnect && (
+            <div className="sm:relative">
+              <button
+                ref={agentButtonRef}
+                type="button"
+                onClick={() => setAgentOpen(!agentOpen)}
+                title={agentPresence ? "Agent connection" : "Connect a coding agent via MCP"}
+                aria-label={agentPresence ? agentLabel : "Connect agent"}
+                aria-haspopup="dialog"
+                aria-expanded={agentOpen}
+                className={cn(
+                  "flex h-8 max-w-[180px] cursor-pointer items-center gap-1.5 rounded-[6px] px-2.5 text-[12px] font-medium focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/60",
+                  agentOpen
+                    ? "bg-[var(--surface-hover)] text-[var(--text-primary)]"
+                    : "bg-transparent text-[var(--text-primary)]/90 hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+                )}
               >
-                <AgentConnectPanel
-                  projectId={projectId}
-                  agentActive={Boolean(agentPresence)}
-                />
-              </div>
-            )}
-          </div>
+                {agentPresence ? (
+                  <>
+                    <span
+                      className="size-1.5 shrink-0 rounded-full bg-[var(--accent)]"
+                      style={{ animation: "studio-breathe 2.4s ease-in-out infinite" }}
+                      aria-hidden="true"
+                    />
+                    <span className="hidden truncate text-[var(--text-primary)] md:inline">
+                      {agentLabel}
+                    </span>
+                    <span className="hidden shrink-0 font-mono text-[10px] font-normal text-[var(--text-muted)] lg:inline">
+                      {agentSubLabel}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <span
+                      className="size-1.5 shrink-0 rounded-full bg-[var(--text-muted)] opacity-70"
+                      aria-hidden="true"
+                    />
+                    <span className="hidden md:inline">Connect agent</span>
+                    <span className="md:hidden">Agent</span>
+                  </>
+                )}
+              </button>
+
+              {agentOpen && (
+                <div
+                  ref={agentPopoverRef}
+                  role="dialog"
+                  aria-label="Connect agent"
+                  tabIndex={-1}
+                  data-studio-context-menu-open="true"
+                  {...STUDIO_INSPECTOR_ROOT_PROPS}
+                  className={RAIL_POPOVER_CLASS}
+                  style={RAIL_POPOVER_STYLE}
+                >
+                  <AgentConnectPanel
+                    projectId={projectId}
+                    agentActive={Boolean(agentPresence)}
+                  />
+                </div>
+              )}
+            </div>
+          )}
 
           <div className="sm:relative">
             <button

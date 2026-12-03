@@ -58,8 +58,12 @@ import {
   type UnifiedCanvasState,
 } from "@/lib/canvas/unified-canvas-state";
 import {
+  createSketchItemFromStroke,
   detachSketchesTargetingRemovedItems,
+  enforceCanvasSketchByteBudget,
+  isValidSketchTarget,
   resolveSketchWorldRect,
+  sanitizeSketchItem,
 } from "@/lib/canvas/sketch-path";
 import { stripCanvasForPersistence } from "@/lib/canvas/canvas-convex-sync";
 
@@ -224,6 +228,8 @@ export type CanvasAgentOperation =
       status: AgentDirectionStatus;
       agentNote?: string | null;
       actorLabel?: string | null;
+      pickedOptionId?: string | null;
+      pickedOptionMessageId?: string | null;
       resolveComments?: boolean;
       reply?: {
         id?: string;
@@ -232,6 +238,37 @@ export type CanvasAgentOperation =
         questions?: string[];
         artifacts?: DirectionArtifactRef[];
       };
+    }
+  | {
+      type: "add_item";
+      item:
+        | {
+            kind: "note";
+            variant?: "sticky" | "comment";
+            text: string;
+            x: number;
+            y: number;
+            color?: string;
+            author?: string;
+            targetItemId?: string;
+            targetNodeId?: string;
+          }
+        | {
+            kind: "sketch";
+            name?: string;
+            label?: string;
+            x?: number;
+            y?: number;
+            width?: number;
+            height?: number;
+            targetItemId?: string | null;
+            stroke?: unknown;
+            strokes?: unknown[];
+            points?: Array<{ x: number; y: number }>;
+            color?: string;
+            strokeWidth?: number;
+            style?: "pen" | "marker" | "highlighter";
+          };
     }
   | {
       type: "present_visual_options";
@@ -722,6 +759,9 @@ export function extractWriteFocusTarget(
   }
   if (op.type === "add_code_item" && appliedEntry.startsWith("add_code_item:")) {
     return { itemId: appliedEntry.slice("add_code_item:".length) };
+  }
+  if (op.type === "add_item" && appliedEntry.startsWith("add_item:")) {
+    return { itemId: appliedEntry.slice("add_item:".length) };
   }
   return {};
 }
@@ -1739,7 +1779,8 @@ export function applyCanvasAgentOperations(
         );
         continue;
       }
-      const { agentNote, actorLabel, resolveComments, reply } = operation;
+      const { agentNote, actorLabel, pickedOptionId, pickedOptionMessageId, resolveComments, reply } =
+        operation;
       if (
         agentNote != null &&
         (typeof agentNote !== "string" || agentNote.trim().length > MAX_AGENT_DIRECTION_NOTE_CHARS)
@@ -1752,6 +1793,30 @@ export function applyCanvasAgentOperations(
         (typeof actorLabel !== "string" || actorLabel.trim().length > MAX_AGENT_DIRECTION_LABEL_CHARS)
       ) {
         errors.push(`update_direction: actorLabel must be null or at most ${MAX_AGENT_DIRECTION_LABEL_CHARS} characters`);
+        continue;
+      }
+      if (
+        pickedOptionId !== undefined &&
+        pickedOptionId !== null &&
+        (typeof pickedOptionId !== "string" ||
+          pickedOptionId.trim().length === 0 ||
+          pickedOptionId.trim().length > MAX_AGENT_DIRECTION_LABEL_CHARS)
+      ) {
+        errors.push(
+          `update_direction: pickedOptionId must be null or a non-empty string up to ${MAX_AGENT_DIRECTION_LABEL_CHARS} characters`,
+        );
+        continue;
+      }
+      if (
+        pickedOptionMessageId !== undefined &&
+        pickedOptionMessageId !== null &&
+        (typeof pickedOptionMessageId !== "string" ||
+          pickedOptionMessageId.trim().length === 0 ||
+          pickedOptionMessageId.trim().length > MAX_AGENT_DIRECTION_LABEL_CHARS)
+      ) {
+        errors.push(
+          `update_direction: pickedOptionMessageId must be null or a non-empty string up to ${MAX_AGENT_DIRECTION_LABEL_CHARS} characters`,
+        );
         continue;
       }
       if (resolveComments !== undefined && typeof resolveComments !== "boolean") {
@@ -1799,6 +1864,47 @@ export function applyCanvasAgentOperations(
       const nextNote = agentNote === undefined ? existing.agentNote : agentNote?.trim() || null;
       const nextActor = actorLabel === undefined ? existing.actorLabel : actorLabel?.trim() || null;
 
+      let nextPickedOptionId = existing.pickedOptionId;
+      let nextPickedOptionMessageId = existing.pickedOptionMessageId;
+      if (pickedOptionId !== undefined) {
+        if (pickedOptionId === null) {
+          nextPickedOptionId = null;
+          nextPickedOptionMessageId = null;
+        } else {
+          const cleanOptionId = pickedOptionId.trim();
+          const messages = existing.messages ?? [];
+          const messagesWithOptions = messages.filter((msg) => (msg.options?.length ?? 0) > 0);
+          let matchedMessageId: string | null = null;
+          if (messagesWithOptions.length > 0) {
+            const explicitMsgId = pickedOptionMessageId?.trim();
+            if (explicitMsgId) {
+              const targetMsg = messagesWithOptions.find((m) => m.id === explicitMsgId);
+              if (targetMsg?.options?.some((opt) => opt.id === cleanOptionId)) {
+                matchedMessageId = targetMsg.id;
+              }
+            } else {
+              for (let i = messages.length - 1; i >= 0; i -= 1) {
+                const msg = messages[i];
+                if (msg?.options?.some((opt) => opt.id === cleanOptionId)) {
+                  matchedMessageId = msg.id;
+                  break;
+                }
+              }
+            }
+            if (!matchedMessageId) {
+              errors.push(`update_direction: option ${cleanOptionId} not found on direction ${directionId}`);
+              continue;
+            }
+          } else {
+            matchedMessageId = pickedOptionMessageId?.trim() || null;
+          }
+          nextPickedOptionId = cleanOptionId;
+          nextPickedOptionMessageId = matchedMessageId;
+        }
+      } else if (pickedOptionMessageId !== undefined) {
+        nextPickedOptionMessageId = pickedOptionMessageId?.trim() || null;
+      }
+
       let nextMessages = existing.messages;
       let appendedReply = false;
       if (reply !== undefined) {
@@ -1829,6 +1935,8 @@ export function applyCanvasAgentOperations(
         operation.status !== existing.status ||
         (nextNote ?? null) !== (existing.agentNote ?? null) ||
         (nextActor ?? null) !== (existing.actorLabel ?? null) ||
+        (nextPickedOptionId ?? null) !== (existing.pickedOptionId ?? null) ||
+        (nextPickedOptionMessageId ?? null) !== (existing.pickedOptionMessageId ?? null) ||
         appendedReply
       ) {
         list[dirIdx] = {
@@ -1837,6 +1945,10 @@ export function applyCanvasAgentOperations(
           updatedAt: new Date().toISOString(),
           ...(nextNote !== undefined ? { agentNote: nextNote } : {}),
           ...(nextActor !== undefined ? { actorLabel: nextActor } : {}),
+          ...(nextPickedOptionId !== undefined ? { pickedOptionId: nextPickedOptionId } : {}),
+          ...(nextPickedOptionMessageId !== undefined
+            ? { pickedOptionMessageId: nextPickedOptionMessageId }
+            : {}),
           ...(nextMessages && nextMessages.length > 0 ? { messages: nextMessages } : {}),
         };
       }
@@ -1851,6 +1963,175 @@ export function applyCanvasAgentOperations(
       }
 
       applied.push(`update_direction:${directionId}:${operation.status}`);
+      continue;
+    }
+
+    if (operation.type === "add_item") {
+      const rawItem = operation.item;
+      if (!rawItem || typeof rawItem !== "object" || Array.isArray(rawItem)) {
+        errors.push("add_item: item object is required");
+        continue;
+      }
+      if (rawItem.kind === "note") {
+        const text = typeof rawItem.text === "string" ? rawItem.text.trim().slice(0, 2000) : "";
+        if (!text) {
+          errors.push("add_item: note text must be a non-empty string");
+          continue;
+        }
+        if (!Number.isFinite(rawItem.x) || !Number.isFinite(rawItem.y)) {
+          errors.push("add_item: note x and y must be finite numbers");
+          continue;
+        }
+        const variant = rawItem.variant === "sticky" ? "sticky" : "comment";
+        const isComment = variant === "comment";
+        const maxZ = state.items.reduce((max, entry) => Math.max(max, entry.zIndex), 0);
+        const color =
+          typeof rawItem.color === "string" && /^#[0-9a-fA-F]{6}$/.test(rawItem.color.trim())
+            ? rawItem.color.trim()
+            : isComment
+              ? "#4B57DB"
+              : "#FDE68A";
+        const targetItemId =
+          typeof rawItem.targetItemId === "string" &&
+          rawItem.targetItemId.trim() &&
+          state.items.some((entry) => entry.id === rawItem.targetItemId!.trim())
+            ? rawItem.targetItemId.trim()
+            : undefined;
+        const targetNodeId =
+          targetItemId && typeof rawItem.targetNodeId === "string" && rawItem.targetNodeId.trim()
+            ? rawItem.targetNodeId.trim().slice(0, 120)
+            : undefined;
+        const author =
+          typeof rawItem.author === "string" && rawItem.author.trim()
+            ? rawItem.author.trim().slice(0, 80)
+            : "Designer";
+        const noteId = uid(isComment ? "comment" : "note");
+        const noteItem: NoteItem = {
+          id: noteId,
+          kind: "note",
+          x: Math.round(rawItem.x),
+          y: Math.round(rawItem.y),
+          width: isComment ? 28 : 220,
+          height: isComment ? 28 : 140,
+          zIndex: maxZ + 1,
+          locked: false,
+          text,
+          color,
+          variant,
+          ...(isComment
+            ? {
+                author,
+                createdAt: Date.now(),
+                replies: [],
+              }
+            : {}),
+          ...(targetItemId ? { targetItemId } : {}),
+          ...(targetNodeId ? { targetNodeId } : {}),
+        };
+        state.items.push(noteItem);
+        applied.push(`add_item:${noteId}`);
+        continue;
+      }
+
+      if (rawItem.kind === "sketch") {
+        const targetIdCandidate =
+          typeof rawItem.targetItemId === "string" && rawItem.targetItemId.trim()
+            ? rawItem.targetItemId.trim()
+            : null;
+        const validTarget = targetIdCandidate
+          ? state.items.find((entry) => entry.id === targetIdCandidate && isValidSketchTarget(entry))
+          : undefined;
+        const resolvedTargetId = validTarget ? validTarget.id : null;
+
+        if (Array.isArray(rawItem.points) && rawItem.points.length > 0 && !rawItem.stroke && !rawItem.strokes) {
+          const validPoints = rawItem.points.filter(
+            (pt): pt is { x: number; y: number } =>
+              Boolean(pt) &&
+              typeof pt === "object" &&
+              Number.isFinite(pt.x) &&
+              Number.isFinite(pt.y),
+          );
+          if (validPoints.length === 0) {
+            errors.push("add_item: sketch points must contain at least one finite { x, y } point");
+            continue;
+          }
+          const created = createSketchItemFromStroke({
+            points: validPoints,
+            color: rawItem.color ?? "#DC2626",
+            strokeWidth: rawItem.strokeWidth ?? 2.5,
+            style: rawItem.style ?? "pen",
+            targetItemId: resolvedTargetId,
+            name: rawItem.name,
+            label: rawItem.label,
+            existingItems: state.items,
+          });
+          if (created.strokes.length === 0) {
+            errors.push("add_item: sketch produced zero valid strokes");
+            continue;
+          }
+          state.items = enforceCanvasSketchByteBudget([...state.items, created]);
+          if (!state.items.some((entry) => entry.id === created.id)) {
+            errors.push("add_item: sketch exceeded canvas sketch byte budget");
+            continue;
+          }
+          applied.push(`add_item:${created.id}`);
+          continue;
+        }
+
+        const rawStrokes = Array.isArray(rawItem.strokes)
+          ? rawItem.strokes
+          : rawItem.stroke !== undefined
+            ? [rawItem.stroke]
+            : [];
+        if (rawStrokes.length === 0) {
+          errors.push("add_item: sketch requires stroke, strokes, or points");
+          continue;
+        }
+        const x = rawItem.x;
+        const y = rawItem.y;
+        if (typeof x !== "number" || !Number.isFinite(x) || typeof y !== "number" || !Number.isFinite(y)) {
+          errors.push("add_item: sketch x and y must be finite numbers");
+          continue;
+        }
+        const width =
+          typeof rawItem.width === "number" && Number.isFinite(rawItem.width)
+            ? Math.max(24, rawItem.width)
+            : 120;
+        const height =
+          typeof rawItem.height === "number" && Number.isFinite(rawItem.height)
+            ? Math.max(24, rawItem.height)
+            : 120;
+        const maxZ = state.items.reduce((max, entry) => Math.max(max, entry.zIndex), 0);
+        const sketchId = uid("sketch");
+        const sanitized = sanitizeSketchItem({
+          id: sketchId,
+          kind: "sketch",
+          x,
+          y,
+          width,
+          height,
+          zIndex: Math.max(maxZ, validTarget?.zIndex ?? 0) + 1,
+          locked: false,
+          name: typeof rawItem.name === "string" && rawItem.name.trim() ? rawItem.name.trim() : "Redline",
+          ...(typeof rawItem.label === "string" && rawItem.label.trim() ? { label: rawItem.label.trim() } : {}),
+          targetItemId: resolvedTargetId,
+          visible: true,
+          strokes: rawStrokes as SketchItem["strokes"],
+        });
+        if (sanitized.strokes.length === 0) {
+          errors.push("add_item: sketch contained no valid strokes");
+          continue;
+        }
+        state.items = enforceCanvasSketchByteBudget([...state.items, sanitized]);
+        if (!state.items.some((entry) => entry.id === sanitized.id)) {
+          errors.push("add_item: sketch exceeded canvas sketch byte budget");
+          continue;
+        }
+        applied.push(`add_item:${sanitized.id}`);
+        continue;
+      }
+
+      errors.push(`add_item: unsupported item kind "${String((rawItem as { kind?: unknown }).kind ?? "")}"`);
       continue;
     }
 

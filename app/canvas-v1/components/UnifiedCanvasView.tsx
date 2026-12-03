@@ -90,6 +90,7 @@ import { AltSpacingOverlay } from "./AltSpacingOverlay";
 import { CanvasAssetUploadContext, useCanvasAssetUpload } from "@/lib/canvas/use-canvas-asset-upload";
 import { useDataUrlAssetMigration, withAssetIdentity } from "@/lib/canvas/use-data-url-asset-migration";
 import type { HandlePosition } from "../hooks/useResize";
+import { postToEmbedHost, type CanvasEmbedConfig } from "@/lib/embed/embed-bridge";
 
 function uid(prefix: string): string {
   return `${prefix}-${Math.random().toString(36).slice(2, 10)}`;
@@ -112,6 +113,7 @@ type UnifiedCanvasViewProps = {
   initialFocusItemId?: string | null;
   initialFocusNodeId?: string | null;
   initialFocusDirectionId?: string | null;
+  embedConfig?: CanvasEmbedConfig;
 };
 
 function createLoadingArtboards(currentItems: CanvasItem[]) {
@@ -269,6 +271,8 @@ function isTypingInEditableElement(): boolean {
 }
 
 const LAYERS_DEFAULT_OPEN_QUERY = "(min-width: 1200px)";
+const EMBED_COMPACT_LEFT_THRESHOLD = 1100;
+const EMBED_COMPACT_RIGHT_THRESHOLD = 860;
 
 function subscribeLayersDefaultQuery(onChange: () => void): () => void {
   const query = window.matchMedia(LAYERS_DEFAULT_OPEN_QUERY);
@@ -281,6 +285,7 @@ export function UnifiedCanvasView({
   initialFocusItemId,
   initialFocusNodeId,
   initialFocusDirectionId,
+  embedConfig,
 }: UnifiedCanvasViewProps) {
   const { state, dispatch, agentPresence, isHydrated, initialReconcileDone } = useCanvas();
   const imageUploader = useCanvasAssetUpload(projectId);
@@ -295,8 +300,18 @@ export function UnifiedCanvasView({
   // Welcome overlay for first-time users
   const { visible: welcomeVisible, dismiss: dismissWelcome } = useWelcomeOverlay();
 
-  const { effectiveTheme, preference, cyclePreference } = useEditorTheme();
+  const { effectiveTheme: editorEffectiveTheme, preference, cyclePreference } = useEditorTheme();
+  const forcedEmbedTheme =
+    embedConfig?.forcedTheme === "light" || embedConfig?.forcedTheme === "dark"
+      ? embedConfig.forcedTheme
+      : null;
+  const effectiveTheme = forcedEmbedTheme ?? editorEffectiveTheme;
   const [shortcutsOpen, setShortcutsOpen] = React.useState(false);
+
+  const shellRef = React.useRef<HTMLDivElement>(null);
+  const compactBreakpoints = Boolean(embedConfig?.compactBreakpoints);
+  const [compactContainerWidth, setCompactContainerWidth] = React.useState<number | null>(null);
+  const prevCompactWidthRef = React.useRef<number | null>(null);
 
   // Panel visibility & tab state
   // Layers defaults to open at 1200px and wider, collapsed below, so on a narrow window the
@@ -309,12 +324,23 @@ export function UnifiedCanvasView({
     () => window.matchMedia(LAYERS_DEFAULT_OPEN_QUERY).matches,
     () => true,
   );
+  const layersAutoOpen = compactBreakpoints
+    ? compactContainerWidth === null
+      ? layersWideByDefault
+      : compactContainerWidth >= EMBED_COMPACT_LEFT_THRESHOLD
+    : layersWideByDefault;
+  const inspectorAutoOpen = compactBreakpoints
+    ? compactContainerWidth === null
+      ? true
+      : compactContainerWidth >= EMBED_COMPACT_RIGHT_THRESHOLD
+    : true;
+
   const [layersUserChoice, setLayersUserChoice] = React.useState<boolean | null>(null);
-  const showLayers = layersUserChoice ?? layersWideByDefault;
+  const showLayers = layersUserChoice ?? layersAutoOpen;
   const setShowLayers = React.useCallback(
     (next: (visible: boolean) => boolean) =>
-      setLayersUserChoice((prev) => next(prev ?? layersWideByDefault)),
-    [layersWideByDefault],
+      setLayersUserChoice((prev) => next(prev ?? layersAutoOpen)),
+    [layersAutoOpen],
   );
   const [leftPanelTab, setLeftPanelTab] = React.useState<EditorLeftTabId>("layers");
   const [promptDrawerOpen, setPromptDrawerOpen] = React.useState(false);
@@ -339,7 +365,101 @@ export function UnifiedCanvasView({
   }
   const directionTarget = directionMode === "agent" ? "agent" : "engine";
 
-  const [showInspector, setShowInspector] = React.useState(true);
+  const [inspectorUserChoice, setInspectorUserChoice] = React.useState<boolean | null>(null);
+  const showInspector = compactBreakpoints ? (inspectorUserChoice ?? inspectorAutoOpen) : (inspectorUserChoice ?? true);
+  const setShowInspector = React.useCallback(
+    (next: React.SetStateAction<boolean>) =>
+      setInspectorUserChoice((prev) => {
+        const current = prev ?? (compactBreakpoints ? inspectorAutoOpen : true);
+        return typeof next === "function" ? next(current) : next;
+      }),
+    [compactBreakpoints, inspectorAutoOpen],
+  );
+
+  React.useLayoutEffect(() => {
+    if (!compactBreakpoints) return;
+    const el = shellRef.current;
+    if (!el) return;
+
+    const updateWidth = (width: number) => {
+      if (width <= 0) return;
+      const prev = prevCompactWidthRef.current;
+      prevCompactWidthRef.current = width;
+      setCompactContainerWidth(width);
+      if (prev !== null && prev >= EMBED_COMPACT_LEFT_THRESHOLD && width < EMBED_COMPACT_LEFT_THRESHOLD) {
+        setLayersUserChoice(null);
+      }
+      if (prev !== null && prev >= EMBED_COMPACT_RIGHT_THRESHOLD && width < EMBED_COMPACT_RIGHT_THRESHOLD) {
+        setInspectorUserChoice(null);
+      }
+    };
+
+    updateWidth(el.clientWidth || window.innerWidth);
+
+    if (typeof ResizeObserver === "undefined") {
+      const onResize = () => updateWidth(el.clientWidth || window.innerWidth);
+      window.addEventListener("resize", onResize);
+      return () => window.removeEventListener("resize", onResize);
+    }
+
+    const observer = new ResizeObserver((entries) => {
+      const measured = entries[0]?.contentRect?.width ?? el.clientWidth;
+      updateWidth(measured);
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [compactBreakpoints]);
+
+  React.useEffect(() => {
+    if (!embedConfig) return;
+    const handleEmbedIdeChords = (e: KeyboardEvent) => {
+      const isMeta = e.metaKey || e.ctrlKey;
+      if (!isMeta || e.altKey) return;
+      const key = e.key.toLowerCase();
+      if ((e.shiftKey && key === "p") || (!e.shiftKey && (key === "p" || key === "w"))) {
+        // Keep host IDE chords native in embedded webviews (never preventDefault).
+        return;
+      }
+    };
+    window.addEventListener("keydown", handleEmbedIdeChords, true);
+    return () => window.removeEventListener("keydown", handleEmbedIdeChords, true);
+  }, [embedConfig]);
+
+  const lastPostedSelectionRef = React.useRef<string | null>(null);
+  React.useEffect(() => {
+    if (!embedConfig) {
+      lastPostedSelectionRef.current = null;
+      return;
+    }
+    const payload = {
+      activeItemId: state.selection.activeItemId ?? null,
+      selectedNodeId: state.selection.selectedNodeId ?? null,
+      selectedNodeIds: state.selection.selectedNodeIds ?? [],
+      selectedItemIds: state.selection.selectedItemIds ?? [],
+    };
+    const key = JSON.stringify(payload);
+    if (lastPostedSelectionRef.current === null) {
+      lastPostedSelectionRef.current = key;
+      if (
+        !payload.activeItemId &&
+        !payload.selectedNodeId &&
+        payload.selectedNodeIds.length === 0 &&
+        payload.selectedItemIds.length === 0
+      ) {
+        return;
+      }
+    } else if (lastPostedSelectionRef.current === key) {
+      return;
+    }
+    lastPostedSelectionRef.current = key;
+    postToEmbedHost(
+      {
+        type: "studio-os:selection-changed",
+        ...payload,
+      },
+      embedConfig.parentOrigin ?? undefined,
+    );
+  }, [embedConfig, state.selection]);
   const [agentMenuOpen, setAgentMenuOpen] = React.useState(false);
   const [exportMenu, setExportMenu] = React.useState<{ trigger?: HTMLButtonElement } | null>(null);
   const [showComponentGallery, setShowComponentGallery] = React.useState(false);
@@ -1275,9 +1395,33 @@ export function UnifiedCanvasView({
   }, [handleZoomIn, handleZoomOut, handleZoomTo100]);
 
   // Deep-link focus (?item=&node=): once items load and contain initialFocusItemId,
-  // select that item (and node if present in its tree) once per mount, then smoothly fit it in view.
+  // select that item (and node if present in its tree) once per mount (or embed navigate), then smoothly fit it in view.
   const appliedInitialFocusRef = React.useRef(false);
   const pendingFocusZoomRef = React.useRef<string | null>(null);
+  const prevEmbedFocusRef = React.useRef<{
+    itemId?: string | null;
+    nodeId?: string | null;
+    navigateSeq?: number;
+  }>({
+    itemId: initialFocusItemId,
+    nodeId: initialFocusNodeId,
+    navigateSeq: embedConfig?.navigateSeq,
+  });
+  React.useEffect(() => {
+    const prev = prevEmbedFocusRef.current;
+    if (
+      prev.itemId !== initialFocusItemId ||
+      prev.nodeId !== initialFocusNodeId ||
+      prev.navigateSeq !== embedConfig?.navigateSeq
+    ) {
+      prevEmbedFocusRef.current = {
+        itemId: initialFocusItemId,
+        nodeId: initialFocusNodeId,
+        navigateSeq: embedConfig?.navigateSeq,
+      };
+      appliedInitialFocusRef.current = false;
+    }
+  }, [embedConfig?.navigateSeq, initialFocusItemId, initialFocusNodeId]);
   React.useEffect(() => {
     if (appliedInitialFocusRef.current || !initialFocusItemId) return;
     const targetItem = items.find((item) => item.id === initialFocusItemId);
@@ -1298,7 +1442,7 @@ export function UnifiedCanvasView({
     } else {
       dispatch({ type: "SELECT_ITEM", itemId: targetItem.id });
     }
-  }, [initialFocusItemId, initialFocusNodeId, items, dispatch]);
+  }, [embedConfig?.navigateSeq, initialFocusItemId, initialFocusNodeId, items, dispatch]);
 
   React.useEffect(() => {
     const itemId = pendingFocusZoomRef.current;
@@ -1391,6 +1535,26 @@ export function UnifiedCanvasView({
   const seenOptionRoundsRef = React.useRef<Set<string> | null>(null);
   const absorbedReconcileRef = React.useRef(false);
   const appliedInitialDirectionRef = React.useRef(false);
+  const prevEmbedDirectionRef = React.useRef<{
+    directionId?: string | null;
+    navigateSeq?: number;
+  }>({
+    directionId: initialFocusDirectionId,
+    navigateSeq: embedConfig?.navigateSeq,
+  });
+  React.useEffect(() => {
+    const prev = prevEmbedDirectionRef.current;
+    if (
+      prev.directionId !== initialFocusDirectionId ||
+      prev.navigateSeq !== embedConfig?.navigateSeq
+    ) {
+      prevEmbedDirectionRef.current = {
+        directionId: initialFocusDirectionId,
+        navigateSeq: embedConfig?.navigateSeq,
+      };
+      appliedInitialDirectionRef.current = false;
+    }
+  }, [embedConfig?.navigateSeq, initialFocusDirectionId]);
 
   // Deep-link focus (?direction=<id>): once canvas hydrates and matches initialFocusDirectionId,
   // fit the option artifacts (or linked sketches / target) in view and open Brainstorm once.
@@ -1796,6 +1960,7 @@ export function UnifiedCanvasView({
   return (
     <CanvasAssetUploadContext.Provider value={imageUploader}>
     <div
+      ref={shellRef}
       className="editor-shell relative flex h-full min-h-0 w-[100dvw] min-w-0 max-w-[100dvw] overflow-hidden bg-[var(--canvas-workspace)] text-[var(--text-primary)]"
       style={shellViewportStyle}
       data-theme={effectiveTheme}
@@ -2322,8 +2487,10 @@ export function UnifiedCanvasView({
           setExportMenu(open ? {} : null);
         }}
         editorThemePreference={preference}
-        onCycleEditorTheme={cyclePreference}
+        onCycleEditorTheme={forcedEmbedTheme ? undefined : cyclePreference}
         onOpenShortcuts={() => setShortcutsOpen(true)}
+        hideHomeLink={embedConfig?.hideHomeLink}
+        hideAgentConnect={embedConfig?.hideAgentConnect}
       />
 
       {/* Floating Left Island (Layers / Sources) */}

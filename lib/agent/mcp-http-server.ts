@@ -37,6 +37,10 @@ export function createStudioOsMcpServer(req: Request): McpServer {
     },
     {
       instructions: STUDIO_OS_MCP_INSTRUCTIONS,
+      capabilities: {
+        tools: { listChanged: true },
+        resources: { listChanged: true },
+      },
     },
   );
   const fallbackOrigin = originFromRequest(req);

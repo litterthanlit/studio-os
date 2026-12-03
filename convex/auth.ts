@@ -1,19 +1,24 @@
 import Google from "@auth/core/providers/google";
 import Resend from "@auth/core/providers/resend";
 import { Anonymous } from "@convex-dev/auth/providers/Anonymous";
+import { ConvexCredentials } from "@convex-dev/auth/providers/ConvexCredentials";
 import { Password } from "@convex-dev/auth/providers/Password";
 import { convexAuth } from "@convex-dev/auth/server";
+import { internal } from "./_generated/api";
+import { EMBED_TICKET_PREFIX, hashEmbedTicket } from "../lib/embed/embed-ticket";
 import {
   adminEmails,
   canReadProject,
   canWriteProject,
   ensureAllowlistedAdminRole,
   getCurrentUser,
+  getSessionProjectScope,
   getUserByToken,
   now,
   requireAdmin,
   requireIdentity,
   requireProjectOwner,
+  requireUnscopedUser,
   requireUser,
   syncStudioUserRecord,
   writeAuditLog,
@@ -26,11 +31,13 @@ export {
   canWriteProject,
   ensureAllowlistedAdminRole,
   getCurrentUser,
+  getSessionProjectScope,
   getUserByToken,
   now,
   requireAdmin,
   requireIdentity,
   requireProjectOwner,
+  requireUnscopedUser,
   requireUser,
   syncStudioUserRecord,
   writeAuditLog,
@@ -54,6 +61,25 @@ export const { auth, signIn, signOut, store, isAuthenticated } = convexAuth({
         : {}),
     }),
     Google,
+    ConvexCredentials({
+      id: "embed-ticket",
+      authorize: async (credentials, ctx) => {
+        const ticket = credentials.ticket;
+        if (
+          typeof ticket !== "string" ||
+          !ticket.startsWith(EMBED_TICKET_PREFIX) ||
+          ticket.length <= EMBED_TICKET_PREFIX.length
+        ) {
+          return null;
+        }
+        const ticketHash = await hashEmbedTicket(ticket);
+        const consumed = await ctx.runMutation(internal.embedSessions.consumeTicket, {
+          ticketHash,
+        });
+        if (!consumed) return null;
+        return { userId: consumed.userId, sessionId: consumed.sessionId };
+      },
+    }),
     // Anonymous guest sign-in is opt-in for dev/preview Convex deployments only;
     // production leaves ENABLE_ANON_DEV_AUTH unset so unauthenticated guest sessions stay off.
     ...(process.env.ENABLE_ANON_DEV_AUTH === "true" ? [Anonymous] : []),

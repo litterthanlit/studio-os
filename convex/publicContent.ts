@@ -1,6 +1,14 @@
 import { v } from "convex/values";
 import { mutation, query } from "./_generated/server";
-import { getCurrentUser, isAdminUser, now, requireUser, writeAuditLog } from "./authHelpers";
+import {
+  getCurrentUser,
+  getSessionProjectScope,
+  isAdminUser,
+  now,
+  requireUnscopedUser,
+  requireUser,
+  writeAuditLog,
+} from "./authHelpers";
 
 const MAX_PUBLISHED_HTML_BYTES = 768 * 1024;
 const PUBLISH_RATE_LIMIT_PER_HOUR = 20;
@@ -116,7 +124,7 @@ export const publishExport = mutation({
 export const unpublishExport = mutation({
   args: { publicId: v.string() },
   handler: async (ctx, args) => {
-    const user = await requireUser(ctx);
+    const user = await requireUnscopedUser(ctx);
     if (!/^[a-zA-Z0-9_-]{8,32}$/.test(args.publicId)) {
       throw new Error("EXPORT_NOT_FOUND");
     }
@@ -182,6 +190,9 @@ export const listOwnerExports = query({
     const user = await getCurrentUser(ctx);
     if (!user) {
       return { items: [] as OwnerExportItem[], hasMore: false, nextCursor: null as OwnerExportCursor | null };
+    }
+    if (await getSessionProjectScope(ctx)) {
+      throw new Error("FORBIDDEN");
     }
     const limit = Math.max(
       1,
@@ -344,6 +355,10 @@ export const createShareLink = mutation({
   },
   handler: async (ctx, args) => {
     const user = await requireUser(ctx);
+    const scopedProjectId = await getSessionProjectScope(ctx);
+    if (scopedProjectId && args.projectId !== scopedProjectId) {
+      throw new Error("PROJECT_FORBIDDEN");
+    }
     if (!/^[a-zA-Z0-9_-]{8,32}$/.test(args.shareId)) throw new Error("INVALID_SHARE_ID");
     if (args.snapshot.length > 250) throw new Error("TOO_MANY_REFERENCES");
 
@@ -402,7 +417,7 @@ export const getShareLink = query({
 export const revokeShareLink = mutation({
   args: { shareId: v.string() },
   handler: async (ctx, args) => {
-    const user = await requireUser(ctx);
+    const user = await requireUnscopedUser(ctx);
     const row = await ctx.db
       .query("shareLinks")
       .withIndex("by_share_id", (q) => q.eq("shareId", args.shareId))

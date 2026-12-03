@@ -37,7 +37,7 @@ Run `/mcp`, choose `studio-os`, then Authenticate. Your browser opens; choose Al
 
 - `/studio-os:pull-canvas-changes [revision]` applies the designer's canvas edits to your code.
 - `/studio-os:check-taste <target>` checks a page or component against your taste profile.
-- Surgical MCP tools include `get_design_brief`, `get_references`, `present_visual_options`, `submit_design`, `patch_node` (desktop & mobile), `insert_node`, `delete_node`, `move_node`, `critique_design`, `check_taste`, `get_render`, `select_on_canvas`, `import_html`, `get_canvas_changes`, and `get_screen_design`.
+- Surgical & MCP Apps tools include `open_canvas`, `get_design_brief`, `get_references`, `present_visual_options`, `submit_design`, `patch_node` (desktop & mobile), `insert_node`, `delete_node`, `move_node`, `critique_design`, `check_taste`, `get_render`, `select_on_canvas`, `import_html`, `get_canvas_changes`, and `get_screen_design` (with `ui://studio-os/canvas` MCP App support for inline canvas viewing in compatible hosts).
 
 ## Uninstall
 

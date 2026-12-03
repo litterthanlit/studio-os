@@ -66,7 +66,7 @@ Until a marketplace listing exists (none planned), `~/.cursor/mcp.json` (any rep
 ```
 list_projects (if the connection is unbound)
   → get_design_brief + get_references   # taste rules, tokens, reference images & roles
-  → get_canvas / get_selection          # compact: { projectId, revision?, summary }
+  → open_canvas / get_canvas / get_selection # interactive MCP App or compact summary
   → present_visual_options              # brainstorm 2-4 visual options side-by-side + &direction= link
   → submit_design / patch_node / insert_node / delete_node / move_node
   → critique_design / check_taste / get_render

@@ -18,6 +18,7 @@ import type * as canvasPresence from "../canvasPresence.js";
 import type * as crons from "../crons.js";
 import type * as designMemory from "../designMemory.js";
 import type * as designState from "../designState.js";
+import type * as embedSessions from "../embedSessions.js";
 import type * as evals from "../evals.js";
 import type * as generationRuns from "../generationRuns.js";
 import type * as http from "../http.js";
@@ -52,6 +53,7 @@ declare const fullApi: ApiFromModules<{
   crons: typeof crons;
   designMemory: typeof designMemory;
   designState: typeof designState;
+  embedSessions: typeof embedSessions;
   evals: typeof evals;
   generationRuns: typeof generationRuns;
   http: typeof http;

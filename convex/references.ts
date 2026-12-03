@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { v } from "convex/values";
 import { mutation, query } from "./_generated/server";
-import { canReadProject, canWriteProject, now, requireUser } from "./auth";
+import { canReadProject, canWriteProject, getSessionProjectScope, now, requireUser } from "./authHelpers";
 
 const source = v.union(
   v.literal("arena"),
@@ -21,12 +21,17 @@ export const listMine = query({
   },
   handler: async (ctx, args) => {
     const user = await requireUser(ctx);
-    if (args.projectId) await canReadProject(ctx, args.projectId);
+    const scopedProjectId = await getSessionProjectScope(ctx);
+    if (scopedProjectId && args.projectId && args.projectId !== scopedProjectId) {
+      throw new Error("PROJECT_FORBIDDEN");
+    }
+    const effectiveProjectId = scopedProjectId ?? args.projectId;
+    if (effectiveProjectId) await canReadProject(ctx, effectiveProjectId);
     const limit = Math.min(args.limit ?? 100, 200);
-    const q = args.projectId
+    const q = effectiveProjectId
       ? ctx.db
           .query("references")
-          .withIndex("by_owner_project", (idx: any) => idx.eq("ownerId", user._id).eq("projectId", args.projectId))
+          .withIndex("by_owner_project", (idx: any) => idx.eq("ownerId", user._id).eq("projectId", effectiveProjectId))
       : ctx.db.query("references").withIndex("by_owner", (idx) => idx.eq("ownerId", user._id));
     return await q.order("desc").take(limit);
   },
@@ -48,6 +53,10 @@ export const create = mutation({
   },
   handler: async (ctx, args) => {
     const user = await requireUser(ctx);
+    const scopedProjectId = await getSessionProjectScope(ctx);
+    if (scopedProjectId && args.projectId !== scopedProjectId) {
+      throw new Error("PROJECT_FORBIDDEN");
+    }
     if (args.projectId) await canWriteProject(ctx, args.projectId);
     const time = now();
     return await ctx.db.insert("references", {
@@ -84,8 +93,12 @@ export const updateTags = mutation({
   },
   handler: async (ctx, args) => {
     const user = await requireUser(ctx);
+    const scopedProjectId = await getSessionProjectScope(ctx);
     const ref = await ctx.db.get(args.referenceId);
     if (!ref || ref.ownerId !== user._id) throw new Error("REFERENCE_NOT_FOUND");
+    if (scopedProjectId && ref.projectId !== scopedProjectId) {
+      throw new Error("PROJECT_FORBIDDEN");
+    }
     await ctx.db.patch(ref._id, {
       tags: args.tags,
       tagTiers: args.tagTiers,
@@ -109,8 +122,12 @@ export const storeEmbedding = mutation({
   },
   handler: async (ctx, args) => {
     const user = await requireUser(ctx);
+    const scopedProjectId = await getSessionProjectScope(ctx);
     const ref = await ctx.db.get(args.referenceId);
     if (!ref || ref.ownerId !== user._id) throw new Error("REFERENCE_NOT_FOUND");
+    if (scopedProjectId && ref.projectId !== scopedProjectId) {
+      throw new Error("PROJECT_FORBIDDEN");
+    }
     if (args.embedding.length !== 1536) throw new Error("INVALID_EMBEDDING");
     await ctx.db.patch(ref._id, {
       embedding: args.embedding,
@@ -128,13 +145,18 @@ export const searchMine = query({
   },
   handler: async (ctx, args) => {
     const user = await requireUser(ctx);
-    if (args.projectId) await canReadProject(ctx, args.projectId);
+    const scopedProjectId = await getSessionProjectScope(ctx);
+    if (scopedProjectId && args.projectId && args.projectId !== scopedProjectId) {
+      throw new Error("PROJECT_FORBIDDEN");
+    }
+    const effectiveProjectId = scopedProjectId ?? args.projectId;
+    if (effectiveProjectId) await canReadProject(ctx, effectiveProjectId);
     const term = args.query.trim().toLowerCase();
     if (!term) return [];
-    const refs = await (args.projectId
+    const refs = await (effectiveProjectId
       ? ctx.db
           .query("references")
-          .withIndex("by_owner_project", (q: any) => q.eq("ownerId", user._id).eq("projectId", args.projectId))
+          .withIndex("by_owner_project", (q: any) => q.eq("ownerId", user._id).eq("projectId", effectiveProjectId))
           .take(200)
       : ctx.db.query("references").withIndex("by_owner", (q) => q.eq("ownerId", user._id)).take(200));
 

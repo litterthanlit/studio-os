@@ -35,6 +35,7 @@ Organize every call around returned records. Treat extra fields as opaque; do no
 2. **Resolve the project.** If the token is bound, omit `projectId` on every tool call. If unbound, call `list_projects` and pass `Project.id`.
 3. **Read context before editing.**
    - Call `get_design_brief` to read taste rules and design tokens, and call `get_references` when the project has references so you see the actual reference images, roles, and annotations.
+   - Call `open_canvas` (with optional `itemId`, `nodeId`, `directionId`, or `mode`) to open the interactive `ui://studio-os/canvas` MCP App in MCP Apps-capable hosts or obtain a deep-linked `canvasUrl`.
    - Call `get_canvas` for a compact summary and keep `revision` for later writes or change checks.
    - When the user says "this" or "the selected one", call `get_selection` first; use `select_on_canvas` to highlight a node or artboard live without bumping the canvas revision.
 4. **Brainstorm visually or author/patch surgically on the canvas.**
@@ -59,4 +60,5 @@ Organize every call around returned records. Treat extra fields as opaque; do no
 - Default to compact `get_canvas`; full `canvasState` is opt-in.
 - Always share `canvasUrl` with the designer when returned by a tool.
 - Never treat a queued generation run as finished; always poll `get_run`.
-- Registered MCP tools (do not create local stubs): `list_projects`, `get_canvas`, `get_node`, `get_directions`, `update_direction`, `present_visual_options`, `get_canvas_changes`, `get_screen_design`, `get_render`, `get_design_brief`, `get_references`, `submit_design`, `critique_design`, `generate_screen`, `generate_screen_set`, `get_run`, `review_implementation`, `write_canvas`, `patch_node`, `insert_node`, `delete_node`, `move_node`, `move_item`, `get_selection`, `select_on_canvas`, `add_code_item`, `patch_code`, `get_code`, `delete_item`, `get_design_contract`, `request_design`, `submit_screenshot_for_review`, `import_html`, `check_taste`.
+- Registered MCP tools (do not create local stubs): `list_projects`, `open_canvas`, `get_canvas`, `get_node`, `get_directions`, `update_direction`, `present_visual_options`, `get_canvas_changes`, `get_screen_design`, `get_render`, `get_design_brief`, `get_references`, `submit_design`, `critique_design`, `generate_screen`, `generate_screen_set`, `get_run`, `review_implementation`, `write_canvas`, `patch_node`, `insert_node`, `delete_node`, `move_node`, `move_item`, `get_selection`, `select_on_canvas`, `add_code_item`, `patch_code`, `get_code`, `delete_item`, `get_design_contract`, `request_design`, `submit_screenshot_for_review`, `import_html`, `check_taste`.
+- MCP Apps support: `open_canvas`, `present_visual_options`, `submit_design`, `generate_screen`, `generate_screen_set`, and `get_render` attach the `ui://studio-os/canvas` MCP App resource so compatible hosts render the interactive canvas inline.

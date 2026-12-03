@@ -68,6 +68,48 @@ const filterBuilder = {
   or: (...fns: any[]) => (doc: Doc) => fns.some((fn) => fn(doc)),
 };
 
+const TABLE_INDEX_FIELDS: Record<string, Record<string, string[]>> = {
+  publishedExportMeta: {
+    by_owner: ["ownerId", "createdAt"],
+    by_owner_active_created_id: ["ownerId", "isActive", "createdAt", "publicId"],
+  },
+  publishedExports: {
+    by_owner_active_meta_created_id: ["ownerId", "isActive", "hasMeta", "createdAt", "publicId"],
+  },
+  canvasSnapshots: {
+    by_document_revision: ["canvasDocumentId", "revision"],
+  },
+  designBriefs: {
+    by_project_version: ["projectId", "version"],
+  },
+  embedTickets: {
+    by_expires_at: ["expiresAt"],
+  },
+  embedSessionScopes: {
+    by_expires_at: ["expiresAt"],
+  },
+};
+
+function valueRank(v: unknown): number {
+  if (v === undefined) return 0;
+  if (v === null) return 1;
+  if (typeof v === "boolean") return 2;
+  if (typeof v === "number") return 3;
+  if (typeof v === "string") return 4;
+  return 5;
+}
+
+function compareConvexValues(a: unknown, b: unknown): number {
+  if (a === b) return 0;
+  const ra = valueRank(a);
+  const rb = valueRank(b);
+  if (ra !== rb) return ra - rb;
+  if (typeof a === "number" && typeof b === "number") return a - b;
+  if (typeof a === "boolean" && typeof b === "boolean") return Number(a) - Number(b);
+  if (typeof a === "string" && typeof b === "string") return a < b ? -1 : 1;
+  return 0;
+}
+
 function resolve(doc: Doc, operand: any) {
   return operand && typeof operand === "object" && "__field" in operand ? doc[operand.__field] : operand;
 }
@@ -115,8 +157,8 @@ export class FakeConvex {
   }
 
   /** Sign in as a user id (null signs out). */
-  as(userId: string | null) {
-    this.identity = userId ? { subject: `${userId}|session`, tokenIdentifier: `test|${userId}` } : null;
+  as(userId: string | null, sessionId = "session") {
+    this.identity = userId ? { subject: `${userId}|${sessionId}`, tokenIdentifier: `test|${userId}` } : null;
     return this;
   }
 
@@ -220,16 +262,27 @@ export class FakeConvex {
   private queryBuilder(table: string) {
     const constraints: Constraint[] = [];
     const predicates: Array<(doc: Doc) => boolean> = [];
+    let indexName: string | null = null;
     let direction: "asc" | "desc" = "asc";
     const run = () => {
+      const indexFields = indexName ? TABLE_INDEX_FIELDS[table]?.[indexName] : undefined;
       const docs = this.rows(table)
         .filter((doc) => constraints.every((c) => matchesConstraint(doc, c)))
         .filter((doc) => predicates.every((p) => p(doc)))
-        .sort((a, b) => a._creationTime - b._creationTime);
+        .sort((a, b) => {
+          if (indexFields) {
+            for (const field of indexFields) {
+              const cmp = compareConvexValues(a[field], b[field]);
+              if (cmp !== 0) return cmp;
+            }
+          }
+          return a._creationTime - b._creationTime;
+        });
       return direction === "desc" ? docs.reverse() : docs;
     };
     const builder: any = {
-      withIndex: (_name: string, fn?: (q: any) => any) => {
+      withIndex: (name: string, fn?: (q: any) => any) => {
+        indexName = name;
         if (fn) fn(eqBuilder(constraints));
         return builder;
       },

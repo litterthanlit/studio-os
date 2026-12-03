@@ -143,6 +143,13 @@ export function AgentConnectionsSection() {
   const codexAddCommand = snippetToken ? buildCodexAddCommand(mcpUrl, snippetToken) : "";
   const codexSnippet = snippetToken ? buildCodexMcpConfig(mcpUrl, snippetToken) : "";
 
+  const ideProjectId =
+    projectId || (projects?.length === 1 ? projects[0]._id : "") || "<projectId>";
+  const ideConfigSnippet = formatJsonSnippet({
+    projectId: ideProjectId,
+    origin: siteOrigin,
+  });
+
   async function handleCreate() {
     if (!currentUser || busy) return;
     setBusy(true);
@@ -457,6 +464,44 @@ export function AgentConnectionsSection() {
           hint="Or merge into Manage MCP Servers → View raw config."
           value={antigravityOAuthSnippet}
         />
+      </div>
+
+      <div className="space-y-4 border-t border-border pt-5">
+        <div className="rounded-[6px] border border-border bg-card-bg p-4 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <span className="mono-kicker">IDE &amp; MCP Apps</span>
+            <span className="inline-flex items-center gap-1.5 font-mono text-[10px] text-text-muted">
+              <span className="size-1.5 rounded-full bg-[#4B57DB]" aria-hidden="true" />
+              <span>Cursor · Antigravity IDE · VS Code</span>
+            </span>
+          </div>
+          <div>
+            <div className="text-[13px] font-medium text-text-primary">
+              Open canvas inside IDE
+            </div>
+            <FieldHint>
+              Open Studio OS right beside your code in Cursor, Antigravity IDE, and VS Code using the{" "}
+              <span className="font-medium text-text-secondary">Studio OS Canvas</span> extension (
+              <code className="font-mono text-[10.5px]">studioOs.openCanvas</code> /{" "}
+              <code className="font-mono text-[10.5px]">.studio-os.json</code> auto-bind). Compatible
+              agent chats also render interactive canvases inline via MCP Apps (
+              <code className="font-mono text-[10.5px]">open_canvas</code> and{" "}
+              <code className="font-mono text-[10.5px]">present_visual_options</code>).
+            </FieldHint>
+          </div>
+          <div className="space-y-4 pt-1">
+            <CopyBlock
+              label="Command Palette"
+              hint="Run in Cursor, Antigravity IDE, or VS Code after installing the Studio OS Canvas extension."
+              value="Studio OS: Open Canvas"
+            />
+            <CopyBlock
+              label=".studio-os.json (workspace root)"
+              hint="Auto-binds your repository to this Studio OS project without storing tokens or secrets."
+              value={ideConfigSnippet}
+            />
+          </div>
+        </div>
       </div>
 
       <div className="space-y-4 border-t border-border pt-5">

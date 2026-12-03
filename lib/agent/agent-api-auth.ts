@@ -112,7 +112,15 @@ async function authorizeConvexJwt(token: string): Promise<AgentAuthResult> {
     if (!user) {
       return { ok: false, status: 401, error: "Invalid auth token" };
     }
-    return { ok: true, userId: user._id, actingUserId: user._id, devBypass: false, bearerToken: token };
+    const scope = await client.query(api.embedSessions.currentScope, {});
+    return {
+      ok: true,
+      userId: user._id,
+      actingUserId: user._id,
+      boundProjectId: scope?.projectId ?? undefined,
+      devBypass: false,
+      bearerToken: token,
+    };
   } catch {
     return { ok: false, status: 401, error: "Invalid auth token" };
   } finally {

@@ -1065,11 +1065,20 @@ function testSurgicalNodeOperations() {
   )!;
   assert.equal(cleanEmptyPadItem.style.padding, undefined, "all-invalid padding object is stripped cleanly");
 
-  // 8. MCP tool registration + Antigravity README 31-tool sync + route wiring checks
+  // 8. MCP tool registration + Antigravity README 35-tool sync + route wiring checks
   const registered = new Set<string>();
+  const modelFacingRegistered = new Set<string>();
   const fakeServer = {
-    registerTool: (name: string) => {
+    registerTool: (
+      name: string,
+      config?: { _meta?: { ui?: { visibility?: string[] } } },
+    ) => {
       registered.add(name);
+      const vis = config?._meta?.ui?.visibility;
+      const isAppOnly = Array.isArray(vis) && vis.length === 1 && vis[0] === "app";
+      if (!isAppOnly) {
+        modelFacingRegistered.add(name);
+      }
     },
   } as unknown as McpServer;
   registerStudioOsMcpTools(fakeServer, () => ({
@@ -1078,13 +1087,14 @@ function testSurgicalNodeOperations() {
     boundProjectId: null,
     fetchImpl: fetch,
   }));
-  for (const tool of ["patch_node", "insert_node", "delete_node", "move_node", "get_directions", "update_direction", "present_visual_options"]) {
+  for (const tool of ["patch_node", "insert_node", "delete_node", "move_node", "get_directions", "update_direction", "present_visual_options", "open_canvas"]) {
     assert.ok(registered.has(tool), `MCP registry exposes ${tool}`);
   }
-  assert.equal(registered.size, 34, "MCP registry registers all 34 tools");
+  assert.equal(registered.size, 37, "MCP registry registers all 37 tools (35 model-facing + 2 app-only)");
+  assert.equal(modelFacingRegistered.size, 35, "MCP registry exposes 35 model-facing tools");
 
   const antigravityReadme = readRepoFile("extensions/antigravity/README.md");
-  for (const toolName of registered) {
+  for (const toolName of modelFacingRegistered) {
     assert.ok(
       antigravityReadme.includes(`\`${toolName}\``),
       `extensions/antigravity/README.md lists MCP tool ${toolName}`,

@@ -2,8 +2,11 @@ import { NextRequest, NextResponse } from "next/server";
 import { analyzeRepoFiles } from "@/lib/repo/analyze-repo";
 import {
   fetchGitHubRepoFiles,
-  isGithubAppConfigured,
+  fetchGitHubRepoFilesWithToken,
+  getGithubAuthMode,
+  getUserGithubOAuthTokenFromConvex,
   listUserGithubInstallationsFromConvex,
+  parsePublicGithubRepo,
 } from "@/lib/repo/github-app";
 import {
   isBlockedSecretPath,
@@ -19,9 +22,16 @@ export const dynamic = "force-dynamic";
 
 type AnalyzeGithubBody = {
   mode: "github";
-  installationId: number;
+  installationId?: number;
   fullName: string;
   githubRepoId?: number;
+  branch?: string;
+  rootPath?: string;
+};
+
+type AnalyzePublicGithubBody = {
+  mode: "github-public";
+  repo: string;
   branch?: string;
   rootPath?: string;
 };
@@ -34,7 +44,13 @@ type AnalyzeFolderBody = {
   allPaths?: string[];
 };
 
-type AnalyzeRepoBody = AnalyzeGithubBody | AnalyzeFolderBody;
+type AnalyzeRepoBody = AnalyzeGithubBody | AnalyzePublicGithubBody | AnalyzeFolderBody;
+
+function mapGithubFetchErrorStatus(message: string): number {
+  if (message.startsWith("INVALID_")) return 400;
+  if (message.includes(":404")) return 404;
+  return 502;
+}
 
 export async function POST(req: NextRequest) {
   const guarded = await readGuardedJson<AnalyzeRepoBody>(req, {
@@ -49,33 +65,121 @@ export async function POST(req: NextRequest) {
   if (!guarded.ok) return guarded.response;
 
   const body = guarded.body;
-  if (!body || typeof body !== "object" || (body.mode !== "github" && body.mode !== "folder")) {
+  if (
+    !body ||
+    typeof body !== "object" ||
+    (body.mode !== "github" && body.mode !== "github-public" && body.mode !== "folder")
+  ) {
     return NextResponse.json({ error: "Invalid analysis mode" }, { status: 400 });
   }
 
-  if (body.mode === "github") {
-    if (!isGithubAppConfigured()) {
+  if (body.mode === "github-public") {
+    const fullName = parsePublicGithubRepo(typeof body.repo === "string" ? body.repo : "");
+    if (!fullName) {
       return NextResponse.json(
-        { error: "GitHub App is not configured on this deployment." },
-        { status: 501 },
-      );
-    }
-
-    if (
-      typeof body.installationId !== "number" ||
-      !Number.isInteger(body.installationId) ||
-      body.installationId <= 0 ||
-      typeof body.fullName !== "string" ||
-      !body.fullName.trim()
-    ) {
-      return NextResponse.json(
-        { error: "installationId and fullName are required" },
+        { error: "Enter a valid public GitHub repository (owner/repo or https://github.com/owner/repo)." },
         { status: 400 },
       );
     }
 
     const rootPath = typeof body.rootPath === "string" ? body.rootPath : undefined;
     const branch = typeof body.branch === "string" ? body.branch : undefined;
+
+    try {
+      const fetched = await fetchGitHubRepoFilesWithToken({
+        token: null,
+        fullName,
+        branch,
+        rootPath,
+      });
+
+      const analysis = analyzeRepoFiles({
+        source: "github",
+        fullName,
+        defaultBranch: fetched.defaultBranch,
+        rootPath,
+        ref: fetched.resolvedRef,
+        files: fetched.files,
+        allPaths: fetched.allPaths,
+      });
+
+      return NextResponse.json({ analysis });
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : "Failed to analyze public GitHub repository";
+      return NextResponse.json({ error: message }, { status: mapGithubFetchErrorStatus(message) });
+    }
+  }
+
+  if (body.mode === "github") {
+    const authMode = getGithubAuthMode();
+    if (authMode === "none") {
+      return NextResponse.json(
+        { error: "GitHub OAuth is not configured on this deployment." },
+        { status: 501 },
+      );
+    }
+
+    if (typeof body.fullName !== "string" || !body.fullName.trim()) {
+      return NextResponse.json({ error: "fullName is required" }, { status: 400 });
+    }
+
+    const rootPath = typeof body.rootPath === "string" ? body.rootPath : undefined;
+    const branch = typeof body.branch === "string" ? body.branch : undefined;
+
+    if (authMode === "github-oauth") {
+      if (body.installationId !== undefined && body.installationId !== 0) {
+        return NextResponse.json(
+          { error: "Invalid installationId for GitHub OAuth mode" },
+          { status: 400 },
+        );
+      }
+
+      try {
+        const { token } = await getUserGithubOAuthTokenFromConvex(req, guarded.userId);
+        if (!token) {
+          return NextResponse.json(
+            { error: "GitHub is not connected for current user" },
+            { status: 401 },
+          );
+        }
+
+        const fetched = await fetchGitHubRepoFilesWithToken({
+          token,
+          fullName: body.fullName,
+          branch,
+          rootPath,
+        });
+
+        const analysis = analyzeRepoFiles({
+          source: "github",
+          fullName: body.fullName.trim(),
+          githubRepoId: typeof body.githubRepoId === "number" ? body.githubRepoId : undefined,
+          defaultBranch: fetched.defaultBranch,
+          rootPath,
+          ref: fetched.resolvedRef,
+          files: fetched.files,
+          allPaths: fetched.allPaths,
+        });
+
+        return NextResponse.json({ analysis });
+      } catch (error) {
+        const message =
+          error instanceof Error ? error.message : "Failed to analyze GitHub repository";
+        return NextResponse.json({ error: message }, { status: mapGithubFetchErrorStatus(message) });
+      }
+    }
+
+    if (
+      typeof body.installationId !== "number" ||
+      !Number.isInteger(body.installationId) ||
+      body.installationId <= 0
+    ) {
+      return NextResponse.json(
+        { error: "installationId and fullName are required" },
+        { status: 400 },
+      );
+    }
 
     try {
       const installations = await listUserGithubInstallationsFromConvex(req, guarded.userId);
@@ -115,9 +219,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ analysis });
     } catch (error) {
       const message = error instanceof Error ? error.message : "Failed to analyze GitHub repository";
-      const status =
-        message.startsWith("INVALID_") ? 400 : message.includes(":404:") ? 404 : 502;
-      return NextResponse.json({ error: message }, { status });
+      return NextResponse.json({ error: message }, { status: mapGithubFetchErrorStatus(message) });
     }
   }
 

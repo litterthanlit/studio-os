@@ -2,14 +2,13 @@
 
 import * as React from "react";
 import { createPortal } from "react-dom";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { CloseIcon as X } from "@/components/ui/icon";
 import { AnimatePresence, motion } from "framer-motion";
 import { useMutation, useQuery } from "convex/react";
 import {
-  AlertCircle,
-  Check,
-  ExternalLink,
+  ChevronDown,
   FolderUp,
   GitBranch,
   Loader2,
@@ -81,10 +80,29 @@ type GitHubInstallationSummary = {
 
 type GitHubStatusResponse = {
   configured: boolean;
+  authMode?: "github-app" | "github-oauth" | "none";
+  publicRepoImportEnabled?: boolean;
   connected: boolean;
+  accountLogin?: string | null;
   appSlug?: string | null;
   installations?: GitHubInstallationSummary[];
+  manifest?: Record<string, unknown>;
 };
+
+function GitHubMark({ className }: { className?: string }) {
+  return (
+    <svg
+      width="16"
+      height="16"
+      viewBox="0 0 16 16"
+      fill="currentColor"
+      aria-hidden="true"
+      className={className}
+    >
+      <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z" />
+    </svg>
+  );
+}
 
 type GitHubRepoItem = {
   id: number;
@@ -390,12 +408,31 @@ function NewProjectModalInner({
   // GitHub state
   const [githubStatus, setGithubStatus] = React.useState<GitHubStatusResponse | null>(null);
   const [githubConnecting, setGithubConnecting] = React.useState(false);
+  const [githubNotice, setGithubNotice] = React.useState<string | null>(null);
   const [githubReposLoading, setGithubReposLoading] = React.useState(false);
   const [githubRepos, setGithubRepos] = React.useState<GitHubRepoItem[]>([]);
   const [repoQuery, setRepoQuery] = React.useState("");
   const [selectedRepo, setSelectedRepo] = React.useState<GitHubRepoItem | null>(null);
+  const [publicRepoInput, setPublicRepoInput] = React.useState("");
+  const [analyzingRepoKey, setAnalyzingRepoKey] = React.useState<string | null>(null);
+  const [showRepoOptions, setShowRepoOptions] = React.useState(false);
+  const [lastPublicRepo, setLastPublicRepo] = React.useState<string | null>(null);
   const [branchOverride, setBranchOverride] = React.useState("");
   const [rootPath, setRootPath] = React.useState("");
+  const popupCleanupRef = React.useRef<(() => void) | null>(null);
+
+  const cleanupPopupListeners = React.useCallback(() => {
+    if (popupCleanupRef.current) {
+      popupCleanupRef.current();
+      popupCleanupRef.current = null;
+    }
+  }, []);
+
+  React.useEffect(() => {
+    return () => {
+      cleanupPopupListeners();
+    };
+  }, [cleanupPopupListeners]);
 
   // Folder upload state
   const [folderSummary, setFolderSummary] = React.useState<FolderFilterSummary | null>(null);
@@ -445,17 +482,37 @@ function NewProjectModalInner({
         if (prev && normalized.some((r) => r.fullName === prev.fullName)) {
           return prev;
         }
-        return normalized[0] ?? null;
+        return null;
       });
-      if (normalized[0]) {
-        setBranchOverride((prev) => prev || normalized[0]!.defaultBranch || "main");
-      }
     } catch (err) {
       setAnalyzeError(err instanceof Error ? err.message : "Could not load GitHub repositories.");
     } finally {
       setGithubReposLoading(false);
     }
   }, []);
+
+  const refreshGithubStatus = React.useCallback(async (): Promise<GitHubStatusResponse | null> => {
+    const res = await fetch("/api/integrations/github/status", { cache: "no-store" });
+    const data = (await res.json()) as GitHubStatusResponse & { error?: string };
+    if (!res.ok) {
+      throw new Error(data.error || "Could not check GitHub connection status.");
+    }
+    const nextStatus: GitHubStatusResponse = {
+      configured: Boolean(data.configured),
+      authMode: data.authMode,
+      publicRepoImportEnabled: data.publicRepoImportEnabled,
+      connected: Boolean(data.connected),
+      accountLogin: data.accountLogin ?? null,
+      appSlug: data.appSlug ?? null,
+      installations: Array.isArray(data.installations) ? data.installations : [],
+      manifest: data.manifest,
+    };
+    setGithubStatus(nextStatus);
+    if (nextStatus.configured && nextStatus.connected) {
+      void loadGithubRepos();
+    }
+    return nextStatus;
+  }, [loadGithubRepos]);
 
   React.useEffect(() => {
     if (source !== "github") return;
@@ -472,9 +529,13 @@ function NewProjectModalInner({
         if (cancelled) return;
         const nextStatus: GitHubStatusResponse = {
           configured: Boolean(data.configured),
+          authMode: data.authMode,
+          publicRepoImportEnabled: data.publicRepoImportEnabled,
           connected: Boolean(data.connected),
+          accountLogin: data.accountLogin ?? null,
           appSlug: data.appSlug ?? null,
           installations: Array.isArray(data.installations) ? data.installations : [],
+          manifest: data.manifest,
         };
         setGithubStatus(nextStatus);
         if (nextStatus.configured && nextStatus.connected) {
@@ -500,7 +561,7 @@ function NewProjectModalInner({
     !analyzeError &&
     (!convexReady || Boolean(currentUser));
 
-  // Keyboard: Escape closes, Enter creates in Blank mode, Tab traps focus
+  // Keyboard: Escape closes, Enter creates in Blank mode or Live Analysis Preview, Tab traps focus
   React.useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
       if (e.key === "Escape") {
@@ -509,10 +570,12 @@ function NewProjectModalInner({
       }
       if (
         e.key === "Enter" &&
-        source === "blank" &&
-        !(e.target instanceof HTMLTextAreaElement)
+        (source === "blank" || analysis !== null) &&
+        !(e.target instanceof HTMLTextAreaElement) &&
+        !(e.target instanceof HTMLButtonElement) &&
+        !(e.target instanceof HTMLAnchorElement)
       ) {
-        if (name.trim() && !creating) {
+        if (name.trim() && !creating && !analyzing) {
           e.preventDefault();
           void handleCreate();
         }
@@ -543,7 +606,7 @@ function NewProjectModalInner({
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [name, creating, source, onClose]);
+  }, [name, creating, analyzing, analysis, source, onClose]);
 
   function applyAnalysisResult(result: RepoAnalysisResult) {
     setAnalysis(result);
@@ -560,18 +623,21 @@ function NewProjectModalInner({
     setSource(nextSource);
     setFormError(null);
     setAnalyzeError(null);
+    setGithubNotice(null);
     setAnalysis(null);
   }
 
   async function handleConnectGithub() {
     if (githubConnecting) return;
+    cleanupPopupListeners();
     setGithubConnecting(true);
     setAnalyzeError(null);
+    setGithubNotice(null);
     try {
       const res = await fetch("/api/auth/github/install", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ returnTo: "/home" }),
+        body: JSON.stringify({ returnTo: "/home", popup: true }),
       });
       const data = (await res.json()) as {
         configured?: boolean;
@@ -581,17 +647,76 @@ function NewProjectModalInner({
       if (!res.ok || !data.authorizeUrl) {
         throw new Error(data.error || "Could not start GitHub connection.");
       }
-      window.location.assign(data.authorizeUrl);
+
+      const width = 600;
+      const height = 720;
+      const left = Math.max(0, Math.round(window.screenX + (window.outerWidth - width) / 2));
+      const top = Math.max(0, Math.round(window.screenY + (window.outerHeight - height) / 2));
+      const popup = window.open(
+        data.authorizeUrl,
+        "studio-os-github-auth",
+        `width=${width},height=${height},left=${left},top=${top},menubar=no,toolbar=no,status=no`
+      );
+
+      if (!popup) {
+        window.location.assign(data.authorizeUrl);
+        return;
+      }
+
+      const onMessage = (event: MessageEvent) => {
+        if (event.origin !== window.location.origin) return;
+        const payload = event.data as { type?: unknown; status?: unknown } | null;
+        if (!payload || payload.type !== "studio-os:github-auth") return;
+
+        cleanupPopupListeners();
+        setGithubConnecting(false);
+
+        if (payload.status === "connected") {
+          setGithubNotice(null);
+          setAnalyzeError(null);
+          void refreshGithubStatus().catch((err) => {
+            setAnalyzeError(
+              err instanceof Error ? err.message : "Could not refresh GitHub connection."
+            );
+          });
+        } else if (payload.status === "cancelled") {
+          setGithubNotice("GitHub authorization was cancelled.");
+        } else if (payload.status === "pending") {
+          setGithubNotice("GitHub installation is pending approval.");
+          void refreshGithubStatus().catch(() => {});
+        } else {
+          setAnalyzeError("Could not complete GitHub authorization. Please try again.");
+        }
+      };
+
+      window.addEventListener("message", onMessage);
+      const pollId = window.setInterval(() => {
+        if (popup.closed) {
+          cleanupPopupListeners();
+          setGithubConnecting(false);
+        }
+      }, 500);
+
+      popupCleanupRef.current = () => {
+        window.removeEventListener("message", onMessage);
+        window.clearInterval(pollId);
+      };
     } catch (err) {
+      cleanupPopupListeners();
       setAnalyzeError(err instanceof Error ? err.message : "Could not start GitHub connection.");
       setGithubConnecting(false);
     }
   }
 
-  async function handleAnalyzeGithubRepo() {
-    if (!selectedRepo || analyzing) return;
+  async function handleAnalyzeGithubRepo(repoOverride?: GitHubRepoItem) {
+    const targetRepo = repoOverride ?? selectedRepo;
+    if (!targetRepo || analyzing) return;
+    setSelectedRepo(targetRepo);
+    setLastPublicRepo(null);
+    setAnalyzingRepoKey(`${targetRepo.installationId}-${targetRepo.fullName}`);
     setAnalyzing(true);
     setAnalyzeError(null);
+    setGithubNotice(null);
     setFormError(null);
     try {
       const normalizedRoot = normalizeRootPath(rootPath);
@@ -600,10 +725,10 @@ function NewProjectModalInner({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           mode: "github",
-          installationId: selectedRepo.installationId,
-          fullName: selectedRepo.fullName,
-          ...(selectedRepo.id > 0 ? { githubRepoId: selectedRepo.id } : {}),
-          branch: branchOverride.trim() || selectedRepo.defaultBranch,
+          installationId: targetRepo.installationId,
+          fullName: targetRepo.fullName,
+          ...(targetRepo.id > 0 ? { githubRepoId: targetRepo.id } : {}),
+          branch: branchOverride.trim() || targetRepo.defaultBranch,
           ...(normalizedRoot ? { rootPath: normalizedRoot } : {}),
         }),
       });
@@ -616,6 +741,42 @@ function NewProjectModalInner({
       setAnalyzeError(err instanceof Error ? err.message : "Could not analyze repository.");
     } finally {
       setAnalyzing(false);
+      setAnalyzingRepoKey(null);
+    }
+  }
+
+  async function handleAnalyzePublicRepo(repoOverride?: string) {
+    const candidate = (repoOverride ?? publicRepoInput).trim();
+    if (!candidate || analyzing) return;
+    setSelectedRepo(null);
+    setLastPublicRepo(candidate);
+    setAnalyzingRepoKey("public");
+    setAnalyzing(true);
+    setAnalyzeError(null);
+    setGithubNotice(null);
+    setFormError(null);
+    try {
+      const normalizedRoot = normalizeRootPath(rootPath);
+      const res = await fetch("/api/projects/analyze-repo", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mode: "github-public",
+          repo: candidate,
+          ...(branchOverride.trim() ? { branch: branchOverride.trim() } : {}),
+          ...(normalizedRoot ? { rootPath: normalizedRoot } : {}),
+        }),
+      });
+      const data = (await res.json()) as { analysis?: RepoAnalysisResult; error?: string };
+      if (!res.ok || !data.analysis) {
+        throw new Error(data.error || "Could not import public repository.");
+      }
+      applyAnalysisResult(data.analysis);
+    } catch (err) {
+      setAnalyzeError(err instanceof Error ? err.message : "Could not import public repository.");
+    } finally {
+      setAnalyzing(false);
+      setAnalyzingRepoKey(null);
     }
   }
 
@@ -1085,11 +1246,6 @@ function NewProjectModalInner({
 
             {source === "github" ? (
               <div className="space-y-4">
-                <div className="flex items-center gap-2 rounded-[4px] border border-card-border bg-bg-input px-3 py-2 text-[11.5px] text-text-secondary">
-                  <Lock size={12.5} strokeWidth={1.7} className="shrink-0 text-accent" />
-                  <span>Read-only access. Studio OS never writes or pushes to your repository.</span>
-                </div>
-
                 {convexReady && currentUser === null ? (
                   <div className="rounded-[6px] border border-card-border bg-bg-input p-4 space-y-3">
                     <p className="text-[13px] text-text-primary font-medium">
@@ -1101,9 +1257,10 @@ function NewProjectModalInner({
                     <div className="flex flex-wrap items-center gap-2">
                       <a
                         href="/auth/login?next=/home"
-                        className="inline-flex items-center rounded-[4px] bg-accent px-3 py-1.5 text-[12px] font-medium text-white transition-colors hover:bg-accent-hover"
+                        className="inline-flex items-center gap-2 rounded-[4px] bg-accent px-3 py-1.5 text-[12px] font-medium text-white transition-colors hover:bg-accent-hover"
                       >
-                        Sign in
+                        <GitHubMark className="h-4 w-4 shrink-0" />
+                        <span>Sign in</span>
                       </a>
                       <button
                         type="button"
@@ -1119,200 +1276,275 @@ function NewProjectModalInner({
                     <Loader2 size={14} className="animate-spin text-accent" />
                     <span>Checking GitHub connection…</span>
                   </div>
-                ) : githubStatus && !githubStatus.configured ? (
-                  <div className="rounded-[6px] border border-card-border bg-bg-input p-4 space-y-3">
-                    <div className="flex items-start gap-2.5">
-                      <AlertCircle size={15} className="mt-0.5 shrink-0 text-text-muted" />
-                      <div className="space-y-1">
-                        <p className="text-[13px] font-medium text-text-primary">
-                          GitHub App isn&apos;t configured on this deployment yet
-                        </p>
-                        <p className="text-[12px] text-text-secondary">
-                          You can analyze any local repository immediately using Upload Folder — zero GitHub setup required.
-                        </p>
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => handleSourceSwitch("folder")}
-                      className="inline-flex items-center gap-1.5 rounded-[4px] bg-accent px-3 py-1.5 text-[12px] font-medium text-white transition-colors hover:bg-accent-hover"
-                    >
-                      <FolderUp size={13} strokeWidth={1.6} />
-                      <span>Switch to Upload Folder</span>
-                    </button>
-                  </div>
-                ) : githubStatus && !githubStatus.connected ? (
-                  <div className="rounded-[6px] border border-card-border bg-bg-input p-4 space-y-3">
-                    <div className="space-y-1">
-                      <p className="text-[13px] font-medium text-text-primary">
-                        Connect your GitHub repositories
-                      </p>
-                      <p className="text-[12px] text-text-secondary">
-                        Grant read-only access to import Tailwind tokens, CSS variables, fonts, routes, and component catalogs.
-                      </p>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => void handleConnectGithub()}
-                        disabled={githubConnecting}
-                        className="inline-flex items-center gap-1.5 rounded-[4px] bg-accent px-3.5 py-2 text-[12px] font-medium text-white transition-colors hover:bg-accent-hover disabled:opacity-50"
-                      >
-                        <ExternalLink size={13} strokeWidth={1.6} />
-                        <span>{githubConnecting ? "Redirecting…" : "Connect GitHub (Read-only)"}</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleSourceSwitch("folder")}
-                        className="inline-flex items-center gap-1.5 rounded-[4px] border border-card-border px-3 py-2 text-[12px] text-text-secondary transition-colors hover:bg-surface-hover hover:text-text-primary"
-                      >
-                        <FolderUp size={13} strokeWidth={1.6} />
-                        <span>Upload Folder</span>
-                      </button>
-                    </div>
-                  </div>
-                ) : githubStatus?.connected && !analysis ? (
-                  <div className="space-y-3">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex flex-1 items-center gap-2 rounded-[4px] border border-border-secondary bg-bg-input px-2.5 py-1.5 focus-within:border-border-hover">
-                        <Search size={13} className="shrink-0 text-text-muted" />
-                        <input
-                          type="text"
-                          value={repoQuery}
-                          onChange={(e) => setRepoQuery(e.target.value)}
-                          placeholder="Search repositories…"
-                          className="w-full bg-transparent text-[12.5px] text-text-primary placeholder:text-text-placeholder outline-none"
-                        />
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => void loadGithubRepos()}
-                        disabled={githubReposLoading}
-                        aria-label="Refresh repositories"
-                        className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[4px] border border-card-border text-text-secondary transition-colors hover:bg-surface-hover hover:text-text-primary disabled:opacity-50"
-                      >
-                        <RefreshCw
-                          size={13}
-                          className={githubReposLoading ? "animate-spin" : ""}
-                        />
-                      </button>
-                    </div>
-
-                    <div className="max-h-[168px] overflow-y-auto rounded-[4px] border border-card-border bg-bg-input divide-y divide-card-border">
-                      {githubReposLoading && githubRepos.length === 0 ? (
-                        <div className="flex items-center gap-2 px-3 py-4 text-[12px] text-text-muted">
-                          <Loader2 size={13} className="animate-spin text-accent" />
-                          <span>Loading repositories…</span>
-                        </div>
-                      ) : filteredRepos.length === 0 ? (
-                        <div className="px-3 py-4 text-[12px] text-text-muted">
-                          {githubRepos.length === 0
-                            ? "No repositories accessible to this installation yet."
-                            : `No repositories matching "${repoQuery}".`}
-                        </div>
-                      ) : (
-                        filteredRepos.map((repo) => {
-                          const selected =
-                            selectedRepo?.fullName === repo.fullName &&
-                            selectedRepo?.installationId === repo.installationId;
-                          return (
-                            <button
-                              key={`${repo.installationId}-${repo.fullName}`}
-                              type="button"
-                              onClick={() => {
-                                setSelectedRepo(repo);
-                                setBranchOverride(repo.defaultBranch || "main");
-                                setAnalyzeError(null);
-                              }}
-                              className={cn(
-                                "flex w-full items-center justify-between gap-2 px-3 py-2 text-left transition-colors",
-                                selected ? "bg-surface-hover" : "hover:bg-surface-hover/60"
-                              )}
-                            >
-                              <div className="min-w-0 flex-1">
-                                <div className="flex items-center gap-1.5">
-                                  <span className="truncate font-mono text-[12px] font-medium text-text-primary">
-                                    {repo.fullName}
-                                  </span>
-                                  {repo.private ? (
-                                    <span className="rounded-[3px] border border-card-border px-1 py-0.5 font-mono text-[9px] text-text-muted">
-                                      private
-                                    </span>
-                                  ) : null}
-                                </div>
-                                {repo.description ? (
-                                  <p className="mt-0.5 truncate text-[11px] text-text-muted">
-                                    {repo.description}
-                                  </p>
-                                ) : null}
-                              </div>
-                              <div className="flex shrink-0 items-center gap-2">
-                                <span className="font-mono text-[10px] text-text-muted">
-                                  {repo.defaultBranch}
-                                </span>
-                                {selected ? (
-                                  <Check size={13} className="text-accent" />
-                                ) : null}
-                              </div>
-                            </button>
-                          );
-                        })
-                      )}
-                    </div>
-
-                    {selectedRepo ? (
-                      <div className="grid grid-cols-2 gap-3">
-                        <div className="space-y-1">
-                          <label className="text-[10px] font-medium uppercase tracking-[0.12em] text-text-tertiary">
-                            Branch
-                          </label>
-                          <input
-                            type="text"
-                            value={branchOverride}
-                            onChange={(e) => setBranchOverride(e.target.value)}
-                            placeholder={selectedRepo.defaultBranch || "main"}
-                            className="w-full rounded-[4px] border border-border-secondary bg-bg-input px-2.5 py-1.5 font-mono text-[12px] text-text-primary placeholder:text-text-placeholder outline-none focus:border-border-hover"
-                          />
-                        </div>
-                        <div className="space-y-1">
-                          <label className="text-[10px] font-medium uppercase tracking-[0.12em] text-text-tertiary">
-                            Subfolder (optional)
-                          </label>
-                          <input
-                            type="text"
-                            value={rootPath}
-                            onChange={(e) => setRootPath(e.target.value)}
-                            placeholder="apps/web"
-                            className="w-full rounded-[4px] border border-border-secondary bg-bg-input px-2.5 py-1.5 font-mono text-[12px] text-text-primary placeholder:text-text-placeholder outline-none focus:border-border-hover"
-                          />
+                ) : githubStatus && !analysis ? (
+                  <div className="space-y-4">
+                    {githubStatus.configured && !githubStatus.connected ? (
+                      <div className="space-y-2.5">
+                        <button
+                          type="button"
+                          onClick={() => void handleConnectGithub()}
+                          disabled={githubConnecting || analyzing}
+                          className="inline-flex w-full items-center justify-center gap-2 rounded-[4px] bg-accent px-4 py-2.5 text-[13px] font-medium text-white transition-colors hover:bg-accent-hover disabled:opacity-50"
+                        >
+                          {githubConnecting ? (
+                            <Loader2 size={15} className="animate-spin shrink-0" />
+                          ) : (
+                            <GitHubMark className="h-4 w-4 shrink-0" />
+                          )}
+                          <span>{githubConnecting ? "Connecting to GitHub…" : "Continue with GitHub"}</span>
+                        </button>
+                        <div className="flex items-center justify-center gap-1.5 text-[11px] text-text-muted">
+                          <Lock size={11.5} strokeWidth={1.7} className="shrink-0 text-accent" />
+                          <span>Read-only access. Studio OS never writes or pushes to your repository.</span>
                         </div>
                       </div>
                     ) : null}
 
-                    <div className="flex items-center justify-between gap-2 pt-1">
-                      <button
-                        type="button"
-                        onClick={() => void handleConnectGithub()}
-                        className="text-[11.5px] text-text-muted transition-colors hover:text-text-primary"
-                      >
-                        Manage GitHub access
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleAnalyzeGithubRepo()}
-                        disabled={!selectedRepo || analyzing}
-                        className="inline-flex items-center gap-1.5 rounded-[4px] bg-accent px-3.5 py-2 text-[12.5px] font-medium text-white transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50"
-                      >
-                        {analyzing ? (
-                          <>
-                            <Loader2 size={13} className="animate-spin" />
-                            <span>Analyzing…</span>
-                          </>
-                        ) : (
-                          <span>Analyze Repository</span>
-                        )}
-                      </button>
+                    {githubStatus.configured && githubStatus.connected ? (
+                      <div className="space-y-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="inline-flex items-center gap-2 rounded-[4px] border border-card-border bg-bg-input px-2.5 py-1">
+                            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                            <GitHubMark className="h-3.5 w-3.5 text-text-primary" />
+                            <span className="font-mono text-[11.5px] font-medium text-text-primary">
+                              {githubStatus.accountLogin || githubStatus.installations?.[0]?.accountLogin
+                                ? `@${githubStatus.accountLogin ?? githubStatus.installations?.[0]?.accountLogin}`
+                                : "Connected"}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => void handleConnectGithub()}
+                            disabled={githubConnecting || analyzing}
+                            className="text-[11.5px] text-text-muted transition-colors hover:text-text-primary disabled:opacity-50"
+                          >
+                            {githubConnecting ? "Connecting…" : "Manage access"}
+                          </button>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex flex-1 items-center gap-2 rounded-[4px] border border-border-secondary bg-bg-input px-2.5 py-1.5 focus-within:border-border-hover">
+                            <Search size={13} className="shrink-0 text-text-muted" />
+                            <input
+                              type="text"
+                              value={repoQuery}
+                              onChange={(e) => setRepoQuery(e.target.value)}
+                              placeholder="Search repositories…"
+                              className="w-full bg-transparent text-[12.5px] text-text-primary placeholder:text-text-placeholder outline-none"
+                            />
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => void loadGithubRepos()}
+                            disabled={githubReposLoading || analyzing}
+                            aria-label="Refresh repositories"
+                            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[4px] border border-card-border text-text-secondary transition-colors hover:bg-surface-hover hover:text-text-primary disabled:opacity-50"
+                          >
+                            <RefreshCw
+                              size={13}
+                              className={githubReposLoading ? "animate-spin" : ""}
+                            />
+                          </button>
+                        </div>
+
+                        <div className="max-h-[188px] overflow-y-auto rounded-[4px] border border-card-border bg-bg-input divide-y divide-card-border">
+                          {githubReposLoading && githubRepos.length === 0 ? (
+                            <div className="flex items-center gap-2 px-3 py-4 text-[12px] text-text-muted">
+                              <Loader2 size={13} className="animate-spin text-accent" />
+                              <span>Loading repositories…</span>
+                            </div>
+                          ) : filteredRepos.length === 0 ? (
+                            <div className="px-3 py-4 text-[12px] text-text-muted">
+                              {githubRepos.length === 0
+                                ? "No repositories accessible to this connection yet."
+                                : `No repositories matching "${repoQuery}".`}
+                            </div>
+                          ) : (
+                            filteredRepos.map((repo) => {
+                              const rowKey = `${repo.installationId}-${repo.fullName}`;
+                              const rowAnalyzing = analyzing && analyzingRepoKey === rowKey;
+                              return (
+                                <button
+                                  key={rowKey}
+                                  type="button"
+                                  disabled={analyzing}
+                                  onClick={() => void handleAnalyzeGithubRepo(repo)}
+                                  className={cn(
+                                    "flex w-full items-center justify-between gap-2 px-3 py-2 text-left transition-colors disabled:cursor-wait",
+                                    rowAnalyzing ? "bg-surface-hover" : "hover:bg-surface-hover/70"
+                                  )}
+                                >
+                                  <div className="min-w-0 flex-1">
+                                    <div className="flex items-center gap-1.5">
+                                      <span className="truncate font-mono text-[12px] font-medium text-text-primary">
+                                        {repo.fullName}
+                                      </span>
+                                      {repo.private ? (
+                                        <span className="rounded-[3px] border border-card-border px-1 py-0.5 font-mono text-[9px] text-text-muted">
+                                          private
+                                        </span>
+                                      ) : null}
+                                    </div>
+                                    {repo.description ? (
+                                      <p className="mt-0.5 truncate text-[11px] text-text-muted">
+                                        {repo.description}
+                                      </p>
+                                    ) : null}
+                                  </div>
+                                  <div className="flex shrink-0 items-center gap-2">
+                                    {rowAnalyzing ? (
+                                      <span className="inline-flex items-center gap-1.5 font-mono text-[10.5px] text-accent">
+                                        <Loader2 size={12} className="animate-spin" />
+                                        <span>Analyzing…</span>
+                                      </span>
+                                    ) : (
+                                      <span className="font-mono text-[10px] text-text-muted">
+                                        {repo.defaultBranch}
+                                      </span>
+                                    )}
+                                  </div>
+                                </button>
+                              );
+                            })
+                          )}
+                        </div>
+                      </div>
+                    ) : null}
+
+                    {githubStatus.configured ? (
+                      <div className="flex items-center gap-3">
+                        <div className="h-px flex-1 bg-card-border" />
+                        <span className="text-[11px] text-text-muted">
+                          or import any public repository
+                        </span>
+                        <div className="h-px flex-1 bg-card-border" />
+                      </div>
+                    ) : null}
+
+                    {/* Public Repo Instant Import — always available when not analyzing */}
+                    <div className="rounded-[6px] border border-card-border bg-bg-input p-3.5 space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <label
+                          htmlFor="public-github-repo-input"
+                          className="text-[10px] font-medium uppercase tracking-[0.12em] text-text-tertiary"
+                        >
+                          Public Repository
+                        </label>
+                        <span className="font-mono text-[10px] text-text-muted">
+                          Zero setup required
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <input
+                          id="public-github-repo-input"
+                          type="text"
+                          value={publicRepoInput}
+                          onChange={(e) => setPublicRepoInput(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              e.preventDefault();
+                              void handleAnalyzePublicRepo();
+                            }
+                          }}
+                          placeholder="owner/repo or https://github.com/owner/repo"
+                          className="min-w-0 flex-1 rounded-[4px] border border-border-secondary bg-card-bg px-2.5 py-1.5 font-mono text-[12px] text-text-primary placeholder:text-text-placeholder outline-none focus:border-border-hover"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => void handleAnalyzePublicRepo()}
+                          disabled={!publicRepoInput.trim() || analyzing}
+                          className="inline-flex shrink-0 items-center gap-1.5 rounded-[4px] bg-accent px-3 py-1.5 text-[12px] font-medium text-white transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          {analyzing && analyzingRepoKey === "public" ? (
+                            <>
+                              <Loader2 size={12.5} className="animate-spin" />
+                              <span>Importing…</span>
+                            </>
+                          ) : (
+                            <span>Import</span>
+                          )}
+                        </button>
+                      </div>
                     </div>
+
+                    {/* Optional Branch / Monorepo Subfolder toggle */}
+                    <div className="space-y-2">
+                      <button
+                        type="button"
+                        onClick={() => setShowRepoOptions((prev) => !prev)}
+                        aria-expanded={showRepoOptions}
+                        className="inline-flex items-center gap-1.5 text-[11.5px] text-text-muted transition-colors hover:text-text-primary"
+                      >
+                        <ChevronDown
+                          size={13}
+                          strokeWidth={1.6}
+                          className={cn(
+                            "transition-transform duration-150",
+                            showRepoOptions ? "rotate-180" : ""
+                          )}
+                        />
+                        <span>Branch or monorepo subfolder</span>
+                      </button>
+
+                      {showRepoOptions ? (
+                        <div className="grid grid-cols-2 gap-3 rounded-[4px] border border-card-border bg-bg-input p-3">
+                          <div className="space-y-1">
+                            <label className="text-[10px] font-medium uppercase tracking-[0.12em] text-text-tertiary">
+                              Branch (optional)
+                            </label>
+                            <input
+                              type="text"
+                              value={branchOverride}
+                              onChange={(e) => setBranchOverride(e.target.value)}
+                              placeholder="default branch"
+                              className="w-full rounded-[4px] border border-border-secondary bg-card-bg px-2.5 py-1.5 font-mono text-[12px] text-text-primary placeholder:text-text-placeholder outline-none focus:border-border-hover"
+                            />
+                          </div>
+                          <div className="space-y-1">
+                            <label className="text-[10px] font-medium uppercase tracking-[0.12em] text-text-tertiary">
+                              Subfolder (optional)
+                            </label>
+                            <input
+                              type="text"
+                              value={rootPath}
+                              onChange={(e) => setRootPath(e.target.value)}
+                              placeholder="apps/web"
+                              className="w-full rounded-[4px] border border-border-secondary bg-card-bg px-2.5 py-1.5 font-mono text-[12px] text-text-primary placeholder:text-text-placeholder outline-none focus:border-border-hover"
+                            />
+                          </div>
+                        </div>
+                      ) : null}
+                    </div>
+
+                    {!githubStatus.configured ? (
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-[4px] border border-card-border bg-bg-input px-3 py-2.5 text-[11.5px] text-text-secondary">
+                        <span className="min-w-0 flex-1">
+                          Private or local repository? Use{" "}
+                          <button
+                            type="button"
+                            onClick={() => handleSourceSwitch("folder")}
+                            className="font-medium text-text-primary underline-offset-2 hover:underline"
+                          >
+                            Upload Folder
+                          </button>{" "}
+                          offline, or admins can configure GitHub OAuth in{" "}
+                          <Link
+                            href="/settings"
+                            onClick={onClose}
+                            className="font-medium text-accent underline-offset-2 hover:underline"
+                          >
+                            Settings
+                          </Link>
+                          .
+                        </span>
+                      </div>
+                    ) : null}
+
+                    {githubNotice ? (
+                      <p role="status" className="text-[12px] text-text-secondary">
+                        {githubNotice}
+                      </p>
+                    ) : null}
                   </div>
                 ) : null}
               </div>
@@ -1421,6 +1653,11 @@ function NewProjectModalInner({
                           {analysis.linkedRepo.lastSyncedRef}
                         </span>
                       ) : null}
+                      {analysis.linkedRepo.rootPath ? (
+                        <span className="rounded-[3px] border border-card-border bg-card-bg px-1.5 py-0.5 font-mono text-[10px] text-text-muted">
+                          /{analysis.linkedRepo.rootPath}
+                        </span>
+                      ) : null}
                     </div>
                     {folderSummary && source === "folder" ? (
                       <p className="mt-1 text-[11px] text-text-muted">
@@ -1440,6 +1677,76 @@ function NewProjectModalInner({
                     Change
                   </button>
                 </div>
+
+                {source === "github" && (selectedRepo || lastPublicRepo) ? (
+                  <div className="space-y-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowRepoOptions((prev) => !prev)}
+                      aria-expanded={showRepoOptions}
+                      className="inline-flex items-center gap-1.5 text-[11px] text-text-muted transition-colors hover:text-text-primary"
+                    >
+                      <ChevronDown
+                        size={12}
+                        strokeWidth={1.6}
+                        className={cn(
+                          "transition-transform duration-150",
+                          showRepoOptions ? "rotate-180" : ""
+                        )}
+                      />
+                      <span>Adjust branch or monorepo subfolder</span>
+                    </button>
+                    {showRepoOptions ? (
+                      <div className="flex flex-wrap items-end gap-2 rounded-[4px] border border-card-border bg-card-bg p-2.5">
+                        <div className="min-w-[110px] flex-1 space-y-1">
+                          <label className="text-[10px] font-medium uppercase tracking-[0.12em] text-text-tertiary">
+                            Branch
+                          </label>
+                          <input
+                            type="text"
+                            value={branchOverride}
+                            onChange={(e) => setBranchOverride(e.target.value)}
+                            placeholder={selectedRepo?.defaultBranch || analysis.linkedRepo.lastSyncedRef || "main"}
+                            className="w-full rounded-[4px] border border-border-secondary bg-bg-input px-2 py-1 font-mono text-[11.5px] text-text-primary placeholder:text-text-placeholder outline-none focus:border-border-hover"
+                          />
+                        </div>
+                        <div className="min-w-[110px] flex-1 space-y-1">
+                          <label className="text-[10px] font-medium uppercase tracking-[0.12em] text-text-tertiary">
+                            Subfolder
+                          </label>
+                          <input
+                            type="text"
+                            value={rootPath}
+                            onChange={(e) => setRootPath(e.target.value)}
+                            placeholder="apps/web"
+                            className="w-full rounded-[4px] border border-border-secondary bg-bg-input px-2 py-1 font-mono text-[11.5px] text-text-primary placeholder:text-text-placeholder outline-none focus:border-border-hover"
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          disabled={analyzing}
+                          onClick={() => {
+                            if (selectedRepo) {
+                              void handleAnalyzeGithubRepo(selectedRepo);
+                            } else if (lastPublicRepo) {
+                              void handleAnalyzePublicRepo(lastPublicRepo);
+                            }
+                          }}
+                          className="inline-flex shrink-0 items-center gap-1.5 rounded-[4px] border border-card-border bg-bg-input px-2.5 py-1 text-[11.5px] font-medium text-text-primary transition-colors hover:bg-surface-hover disabled:opacity-50"
+                        >
+                          {analyzing ? (
+                            <>
+                              <Loader2 size={11.5} className="animate-spin text-accent" />
+                              <span>Analyzing…</span>
+                            </>
+                          ) : (
+                            <span>Re-analyze</span>
+                          )}
+                        </button>
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
 
                 {/* Stack badges */}
                 <div className="flex flex-wrap items-center gap-1.5">
@@ -1580,7 +1887,7 @@ function NewProjectModalInner({
           {/* Footer */}
           <div className="flex items-center justify-between border-t border-card-border px-5 py-4">
             <p className="text-[10px] text-text-muted">
-              {source === "blank" ? (
+              {source === "blank" || analysis !== null ? (
                 <>
                   <kbd className="rounded-[4px] border border-border-primary bg-bg-tertiary px-1 py-0.5 font-mono text-[9px]">
                     ↵

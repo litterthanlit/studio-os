@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { v } from "convex/values";
-import { action, internalAction, internalMutation, internalQuery, mutation } from "./_generated/server";
+import { action, internalAction, internalMutation, internalQuery, mutation, query } from "./_generated/server";
 import { internal } from "./_generated/api";
 import { assertServiceSecret } from "./authHelpers";
 
@@ -234,6 +234,35 @@ export const deleteTokensForServer = mutation({
     if (!existing) return { deleted: false };
     await ctx.db.delete(existing._id);
     return { deleted: true };
+  },
+});
+
+export const getIntegrationMetadataForServer = query({
+  args: {
+    serviceSecret: v.string(),
+    userId: v.id("users"),
+    provider,
+  },
+  returns: v.union(
+    v.null(),
+    v.object({
+      hasToken: v.boolean(),
+      scopes: v.array(v.string()),
+      metadata: v.any(),
+    })
+  ),
+  handler: async (ctx, args) => {
+    assertServiceSecret(args.serviceSecret);
+    const row = await ctx.db
+      .query("integrations")
+      .withIndex("by_user_provider", (q: any) => q.eq("userId", args.userId).eq("provider", args.provider))
+      .unique();
+    if (!row) return null;
+    return {
+      hasToken: Boolean(row.encryptedAccessToken),
+      scopes: row.scopes,
+      metadata: row.metadata ?? null,
+    };
   },
 });
 

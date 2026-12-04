@@ -8,6 +8,8 @@
  *   6. GitHub App security (assertReadOnlyGithubPermissions + HMAC state sign/verify/tamper/expiry)
  *   7. MCP repo auto-bind resolution + monorepo rootPath tie-break + git origin helper + brief repoContext + SKILL.md / mcp-tool-registry.ts checks
  *   8. Convex security & cascade checks (schema tables/indexes, PROJECT_CHILD_TABLES, assertServiceSecret imports)
+ *   9. Dual-mode GitHub auth (github-app / github-oauth / none), manifest builder, popup state, & strict public repo parser
+ *  10. Popup postMessage origin isolation & Studio OS UI invariants (zero rounded-lg/xl, zero emojis, github-public wiring)
  *
  * Run: npm run proof:connect-repo
  */
@@ -23,6 +25,11 @@ import { isSafeCssVarName, isSafeVariableColor } from "../lib/canvas/design-vari
 import { analyzeRepoFiles } from "../lib/repo/analyze-repo";
 import {
   assertReadOnlyGithubPermissions,
+  buildGithubAppManifest,
+  getGithubAuthMode,
+  isGithubAnyAuthConfigured,
+  isGithubAppConfigured,
+  parsePublicGithubRepo,
   signGithubOAuthState,
   verifyGithubOAuthState,
 } from "../lib/repo/github-app";
@@ -716,6 +723,133 @@ async function main() {
       /import\s*\{[^}]*\bassertServiceSecret\b[^}]*\}\s*from\s*["']\.\/authHelpers["']/,
       "convex/providerTokens.ts imports assertServiceSecret from ./authHelpers",
     );
+  });
+
+  await check("9. Dual-mode GitHub auth, manifest builder, popup OAuth state & strict public repo parser", () => {
+    const githubEnvKeys = [
+      "GITHUB_APP_ID",
+      "GITHUB_APP_PRIVATE_KEY",
+      "GITHUB_CLIENT_ID",
+      "GITHUB_CLIENT_SECRET",
+      "GITHUB_APP_SLUG",
+    ] as const;
+    const savedEnv: Record<string, string | undefined> = {};
+    for (const key of githubEnvKeys) {
+      savedEnv[key] = process.env[key];
+    }
+
+    try {
+      for (const key of githubEnvKeys) {
+        delete process.env[key];
+      }
+      assert.equal(getGithubAuthMode(), "none");
+      assert.equal(isGithubAnyAuthConfigured(), false);
+      assert.equal(isGithubAppConfigured(), false);
+
+      process.env.GITHUB_CLIENT_ID = "oauth-client-id";
+      process.env.GITHUB_CLIENT_SECRET = "oauth-client-secret";
+      assert.equal(getGithubAuthMode(), "github-oauth");
+      assert.equal(isGithubAnyAuthConfigured(), true);
+      assert.equal(isGithubAppConfigured(), false);
+
+      process.env.GITHUB_APP_ID = "123456";
+      process.env.GITHUB_APP_PRIVATE_KEY = "-----BEGIN RSA PRIVATE KEY-----\\nTEST\\n-----END RSA PRIVATE KEY-----";
+      process.env.GITHUB_APP_SLUG = "studio-os-app";
+      assert.equal(getGithubAuthMode(), "github-app");
+      assert.equal(isGithubAnyAuthConfigured(), true);
+      assert.equal(isGithubAppConfigured(), true);
+    } finally {
+      for (const key of githubEnvKeys) {
+        if (savedEnv[key] === undefined) {
+          delete process.env[key];
+        } else {
+          process.env[key] = savedEnv[key];
+        }
+      }
+    }
+
+    const popupSecret = "proof-popup-oauth-secret";
+    const t0 = 1_700_000_000_000;
+    const popupState = signGithubOAuthState(
+      { userId: "u1", returnTo: "/home", popup: true, nowMs: t0 },
+      popupSecret,
+    );
+    const verifiedPopup = verifyGithubOAuthState(popupState, {
+      expectedUserId: "u1",
+      nowMs: t0 + 1_000,
+      secret: popupSecret,
+    });
+    assert.ok(verifiedPopup);
+    assert.equal(verifiedPopup.userId, "u1");
+    assert.equal(verifiedPopup.returnTo, "/home");
+    assert.equal(verifiedPopup.popup, true);
+
+    const manifest = buildGithubAppManifest("https://studio-os.io");
+    assert.equal(manifest.request_oauth_on_install, true);
+    assert.deepEqual(manifest.default_permissions, {
+      contents: "read",
+      metadata: "read",
+    });
+    assert.equal(manifest.redirect_url, "https://studio-os.io/api/auth/github/callback");
+    assert.deepEqual(manifest.callback_urls, ["https://studio-os.io/api/auth/github/callback"]);
+    assert.equal(manifest.hook_attributes.url, "https://studio-os.io/api/auth/github/callback");
+
+    // Strict public repo parser: valid inputs
+    assert.equal(parsePublicGithubRepo("vercel/next.js"), "vercel/next.js");
+    assert.equal(parsePublicGithubRepo("https://github.com/vercel/next.js"), "vercel/next.js");
+    assert.equal(parsePublicGithubRepo("https://github.com/vercel/next.js.git"), "vercel/next.js");
+    assert.equal(parsePublicGithubRepo("github.com/acme/web-app/"), "acme/web-app");
+
+    // Strict public repo parser: rejected inputs
+    assert.equal(parsePublicGithubRepo("https://evil.com/vercel/next.js"), null);
+    assert.equal(parsePublicGithubRepo("http://github.com/vercel/next.js"), null);
+    assert.equal(parsePublicGithubRepo("https://tok@github.com/vercel/next.js"), null);
+    assert.equal(parsePublicGithubRepo("https://github.com/vercel/next.js/tree/main"), null);
+    assert.equal(parsePublicGithubRepo("../secret/repo"), null);
+  });
+
+  await check("10. Popup postMessage origin isolation & Studio OS UI invariants", () => {
+    const callbackSource = readRepoFile("app/api/auth/github/callback/route.ts");
+    assert.ok(
+      !/postMessage\([^)]*,\s*["']\*["']\s*\)/.test(callbackSource),
+      "callback route must NEVER use wildcard postMessage(..., '*')",
+    );
+    assert.ok(
+      callbackSource.includes("JSON.stringify(origin)") &&
+        callbackSource.includes("targetOrigin") &&
+        callbackSource.includes("window.opener.postMessage(payload, targetOrigin)"),
+      "callback route must postMessage using exact serialized origin",
+    );
+    assert.ok(
+      callbackSource.includes("\\\\u003c"),
+      "callback route must escape '<' as \\u003c in serialized inline script JSON",
+    );
+
+    const modalSource = readRepoFile("components/new-project-modal.tsx");
+    const settingsSource = readRepoFile("app/(dashboard)/settings/GitHubConnectionSection.tsx");
+
+    const originCheckRegex = /event\.origin\s*(?:===|!==)\s*window\.location\.origin/;
+    assert.ok(
+      originCheckRegex.test(modalSource),
+      "new-project-modal.tsx must verify event.origin against window.location.origin",
+    );
+    assert.ok(
+      originCheckRegex.test(settingsSource),
+      "GitHubConnectionSection.tsx must verify event.origin against window.location.origin",
+    );
+    assert.ok(
+      /mode:\s*["']github-public["']/.test(modalSource),
+      "new-project-modal.tsx must wire mode: 'github-public'",
+    );
+
+    const emojiRegex = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]|\p{Extended_Pictographic}/u;
+    for (const [label, src] of [
+      ["components/new-project-modal.tsx", modalSource],
+      ["app/(dashboard)/settings/GitHubConnectionSection.tsx", settingsSource],
+    ] as const) {
+      assert.ok(!/\brounded-(?:xl|lg)\b/.test(src), `${label} must not contain rounded-xl or rounded-lg`);
+      assert.ok(!emojiRegex.test(src), `${label} must not contain emojis`);
+    }
   });
 
   const failed = results.filter((r) => !r.ok);

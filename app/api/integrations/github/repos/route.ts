@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
-  isGithubAppConfigured,
+  getGithubAuthMode,
+  getUserGithubOAuthTokenFromConvex,
   listInstallationRepos,
+  listOAuthUserRepos,
   listUserGithubInstallationsFromConvex,
 } from "@/lib/repo/github-app";
 import { guardRequest } from "@/lib/security/api-guard";
@@ -19,9 +21,10 @@ export async function GET(req: NextRequest) {
   });
   if (!guarded.ok) return guarded.response;
 
-  if (!isGithubAppConfigured()) {
+  const authMode = getGithubAuthMode();
+  if (authMode === "none") {
     return NextResponse.json(
-      { error: "GitHub App is not configured on this deployment." },
+      { error: "GitHub OAuth is not configured on this deployment." },
       { status: 501 },
     );
   }
@@ -30,6 +33,29 @@ export async function GET(req: NextRequest) {
   const query = req.nextUrl.searchParams.get("q") ?? undefined;
 
   try {
+    if (authMode === "github-oauth") {
+      const { token, metadata } = await getUserGithubOAuthTokenFromConvex(req, guarded.userId);
+      if (!token) {
+        return NextResponse.json({ authMode, repos: [] });
+      }
+      const list = await listOAuthUserRepos({
+        userAccessToken: token,
+        query,
+        perPage: 100,
+      });
+      const accountLogin =
+        metadata && typeof metadata.accountLogin === "string" ? metadata.accountLogin : "";
+      const repos = list
+        .map((repo) => ({
+          ...repo,
+          installationId: 0,
+          accountLogin: accountLogin || repo.owner,
+        }))
+        .sort((a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""));
+
+      return NextResponse.json({ authMode, repos });
+    }
+
     const installations = await listUserGithubInstallationsFromConvex(req, guarded.userId);
     let targetInstallations = installations.filter((inst) => !inst.suspendedAt);
 
@@ -79,7 +105,7 @@ export async function GET(req: NextRequest) {
 
     repos.sort((a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""));
 
-    return NextResponse.json({ repos });
+    return NextResponse.json({ authMode, repos });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Failed to list GitHub repositories";
     return NextResponse.json({ error: message }, { status: 502 });

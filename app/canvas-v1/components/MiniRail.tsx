@@ -2,9 +2,14 @@
 
 import * as React from "react";
 import Link from "next/link";
+import { useQuery } from "convex/react";
 import { Check, ChevronDown } from "lucide-react";
+import { api } from "@/convex/_generated/api";
 import type { EditorThemePreference } from "@/lib/editor-theme-preference";
 import type { AgentPresenceSelection } from "@/lib/canvas/canvas-context";
+import { isConvexCanvasSyncConfigured } from "@/lib/canvas/canvas-convex-sync";
+import { useConvexProjectId } from "@/lib/canvas/use-convex-project-id";
+import { summarizeAgentConnections } from "@/lib/agent/agent-connection-summary";
 import { STARTER_CANVAS_PROJECT_ID } from "@/lib/canvas/starter-canvas";
 import { useStudioProjects } from "@/hooks/use-studio-projects";
 import { getProjectById, PROJECTS_UPDATED_EVENT } from "@/lib/project-store";
@@ -95,6 +100,7 @@ type MiniRailProps = {
   onFitToView?: () => void;
   onZoomToSelection?: () => void;
   agentPresence?: AgentPresenceSelection | null;
+  connectedAgentLabel?: string | null;
   agentMenuOpen?: boolean;
   onAgentMenuOpenChange?: (open: boolean) => void;
   onOpenExport?: () => void;
@@ -196,6 +202,7 @@ export function MiniRail({
   onFitToView,
   onZoomToSelection,
   agentPresence = null,
+  connectedAgentLabel,
   agentMenuOpen,
   onAgentMenuOpenChange,
   onOpenExport,
@@ -216,6 +223,36 @@ export function MiniRail({
         : IconMonitorMinimal;
 
   const { projects } = useStudioProjects();
+  const convexReady = isConvexCanvasSyncConfigured();
+  const currentUser = useQuery(
+    api.users.current,
+    !hideAgentConnect && convexReady ? {} : "skip",
+  );
+  const convexEnabled = !hideAgentConnect && convexReady && Boolean(currentUser);
+  const convexProjectId = useConvexProjectId(
+    projectId ?? "",
+    Boolean(projectId) && convexEnabled,
+  );
+  const grants = useQuery(api.oauth.listMyGrants, convexEnabled ? {} : "skip");
+  const tokens = useQuery(api.agentTokens.listMine, convexEnabled ? {} : "skip");
+  const [nowMs] = React.useState(() => Date.now());
+  const connectionSummary = React.useMemo(
+    () =>
+      convexEnabled
+        ? summarizeAgentConnections({
+            grants,
+            tokens,
+            convexProjectId,
+            nowMs,
+          })
+        : null,
+    [convexEnabled, grants, tokens, convexProjectId, nowMs],
+  );
+  const resolvedConnectedLabel =
+    connectedAgentLabel !== undefined
+      ? connectedAgentLabel
+      : (connectionSummary?.label ?? null);
+
   const [localProjectName, setLocalProjectName] = React.useState<string | null>(null);
   const [rawZoomMenuOpen, setZoomMenuOpen] = React.useState(false);
   const zoomMenuRef = React.useRef<HTMLDivElement>(null);
@@ -647,8 +684,16 @@ export function MiniRail({
                 ref={agentButtonRef}
                 type="button"
                 onClick={() => setAgentOpen(!agentOpen)}
-                title={agentPresence ? "Agent connection" : "Connect a coding agent via MCP"}
-                aria-label={agentPresence ? agentLabel : "Connect agent"}
+                title={
+                  agentPresence
+                    ? "Agent connection"
+                    : resolvedConnectedLabel ?? "Connect a coding agent via MCP"
+                }
+                aria-label={
+                  agentPresence
+                    ? agentLabel
+                    : resolvedConnectedLabel ?? "Connect agent"
+                }
                 aria-haspopup="dialog"
                 aria-expanded={agentOpen}
                 className={cn(
@@ -671,6 +716,15 @@ export function MiniRail({
                     <span className="hidden shrink-0 font-mono text-[10px] font-normal text-[var(--text-muted)] lg:inline">
                       {agentSubLabel}
                     </span>
+                  </>
+                ) : resolvedConnectedLabel ? (
+                  <>
+                    <span
+                      className="size-1.5 shrink-0 rounded-full bg-emerald-500"
+                      aria-hidden="true"
+                    />
+                    <span className="hidden md:inline">Connected</span>
+                    <span className="md:hidden">Connected</span>
                   </>
                 ) : (
                   <>

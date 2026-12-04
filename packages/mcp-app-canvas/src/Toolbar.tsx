@@ -1,12 +1,16 @@
-import type { ToolMode } from "./types";
+import type { CanvasProjectSummary, ToolMode } from "./types";
 
 export type ToolbarProps = {
   projectName: string;
+  projects?: CanvasProjectSummary[];
+  currentProjectId?: string | null;
+  isSwitchingProject?: boolean;
   zoom: number;
   mode: ToolMode;
   isFullscreen: boolean;
   canToggleFullscreen: boolean;
   canvasUrl: string | null;
+  onSelectProject?: (projectId: string) => void;
   onModeChange: (mode: ToolMode) => void;
   onFitView: () => void;
   onToggleFullscreen: () => void;
@@ -92,25 +96,59 @@ function ExternalIcon() {
 
 export function Toolbar({
   projectName,
+  projects = [],
+  currentProjectId = null,
+  isSwitchingProject = false,
   zoom,
   mode,
   isFullscreen,
   canToggleFullscreen,
   canvasUrl,
+  onSelectProject,
   onModeChange,
   onFitView,
   onToggleFullscreen,
   onOpenFullEditor,
 }: ToolbarProps) {
   const zoomPercent = `${Math.round(zoom * 100)}%`;
+  const canSwitchProjects = projects.length > 1 && Boolean(onSelectProject);
+  const selectedProjectValue = currentProjectId ?? projects[0]?.id ?? "";
+  const hasSelectedProjectInList = Boolean(
+    currentProjectId && projects.some((project) => project.id === currentProjectId),
+  );
 
   return (
     <header className="sos-toolbar" aria-label="Studio OS canvas toolbar">
       <div className="sos-toolbar-group">
         <span className="sos-brand-dot" aria-hidden="true" />
-        <span className="sos-project-name" title={projectName}>
-          {projectName}
-        </span>
+        {canSwitchProjects && onSelectProject ? (
+          <select
+            className="sos-project-select"
+            aria-label="Switch Studio OS project"
+            title={projectName}
+            value={selectedProjectValue}
+            disabled={isSwitchingProject}
+            onChange={(e) => {
+              const nextId = e.target.value;
+              if (nextId && nextId !== currentProjectId) {
+                onSelectProject(nextId);
+              }
+            }}
+          >
+            {currentProjectId && !hasSelectedProjectInList && (
+              <option value={currentProjectId}>{projectName}</option>
+            )}
+            {projects.map((project) => (
+              <option key={project.id} value={project.id}>
+                {project.name}
+              </option>
+            ))}
+          </select>
+        ) : (
+          <span className="sos-project-name" title={projectName}>
+            {projectName}
+          </span>
+        )}
         <span className="sos-sep" aria-hidden="true">
           ·
         </span>

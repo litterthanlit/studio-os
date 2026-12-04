@@ -393,6 +393,55 @@ async function main() {
         "standard MiniRail must render Connect agent button",
       );
 
+      // Connected MiniRail renders green dot, "Connected" label, and aria-label/title
+      await act(async () => {
+        rootNode.render(
+          React.createElement(
+            ConvexProvider,
+            { client },
+            React.createElement(
+              CanvasContext.Provider,
+              { value: canvasCtxValue },
+              React.createElement(MiniRail, {
+                projectId: "demo-project",
+                layersVisible: true,
+                onToggleLayers: () => {},
+                inspectorVisible: true,
+                onToggleInspector: () => {},
+                hasArtboards: true,
+                activeBreakpoint: "desktop",
+                onBreakpointChange: () => {},
+                zoom: 1,
+                onOpenShortcuts: () => {},
+                connectedAgentLabel: "Connected · Antigravity",
+              }),
+            ),
+          ),
+        );
+      });
+
+      const connectedBtn = container.querySelector(
+        'button[aria-label="Connected · Antigravity"]',
+      );
+      assert.ok(
+        connectedBtn !== null,
+        "connected MiniRail must render button with aria-label='Connected · Antigravity'",
+      );
+      assert.equal(
+        connectedBtn.getAttribute("title"),
+        "Connected · Antigravity",
+        "connected MiniRail button title must match connectedAgentLabel",
+      );
+      assert.ok(
+        connectedBtn.querySelector(".bg-emerald-500") !== null,
+        "connected MiniRail button must render green .bg-emerald-500 dot",
+      );
+      assert.ok(
+        connectedBtn.textContent?.includes("Connected") &&
+          !connectedBtn.textContent?.includes("Connect agent"),
+        "connected MiniRail button must show 'Connected' instead of 'Connect agent'",
+      );
+
       // Embedded MiniRail omits /home link and Connect agent while keeping core controls
       await act(async () => {
         rootNode.render(
@@ -518,6 +567,63 @@ async function main() {
         process.env.NEXT_PUBLIC_CONVEX_URL = prevConvexUrl;
       }
     }
+  });
+
+  await check("8. summarizeAgentConnections normalizes, deduplicates, and filters grants/tokens", async () => {
+    const { normalizeConnectionName, summarizeAgentConnections } = await import(
+      "../lib/agent/agent-connection-summary"
+    );
+
+    assert.equal(normalizeConnectionName("Google Antigravity"), "Antigravity");
+    assert.equal(normalizeConnectionName("   "), "Agent");
+
+    const nowMs = 1_700_000_000_000;
+
+    assert.equal(
+      summarizeAgentConnections({ grants: [], tokens: [], convexProjectId: "proj-1", nowMs }),
+      null,
+    );
+
+    const antigravityOnly = summarizeAgentConnections({
+      grants: [{ clientName: "Google Antigravity", projectId: "proj-1" }],
+      tokens: [{ name: "Antigravity", projectId: null, expiresAt: null }],
+      convexProjectId: "proj-1",
+      nowMs,
+    });
+    assert.deepEqual(antigravityOnly, {
+      count: 1,
+      names: ["Antigravity"],
+      label: "Connected · Antigravity",
+    });
+
+    const multiAgent = summarizeAgentConnections({
+      grants: [
+        { clientName: "Google Antigravity", projectId: "proj-1" },
+        { clientName: "Other Agent", projectId: "proj-other" },
+      ],
+      tokens: [
+        { name: "Cursor", projectId: null, expiresAt: nowMs + 60_000 },
+        { name: "Expired Agent", projectId: "proj-1", expiresAt: nowMs - 1 },
+        { name: "At-Expiry Agent", projectId: "proj-1", expiresAt: nowMs },
+        { name: "Other Project Token", projectId: "proj-other", expiresAt: nowMs + 60_000 },
+      ],
+      convexProjectId: "proj-1",
+      nowMs,
+    });
+    assert.deepEqual(multiAgent, {
+      count: 2,
+      names: ["Antigravity", "Cursor"],
+      label: "2 agents connected",
+    });
+
+    // When convexProjectId is null, project-scoped grants/tokens are excluded while account-wide ones remain
+    const noProjectMatch = summarizeAgentConnections({
+      grants: [{ clientName: "Google Antigravity", projectId: "proj-1" }],
+      tokens: [{ name: "Expired", projectId: null, expiresAt: nowMs - 10 }],
+      convexProjectId: null,
+      nowMs,
+    });
+    assert.equal(noProjectMatch, null);
   });
 
   const failed = results.filter((r) => !r.ok);

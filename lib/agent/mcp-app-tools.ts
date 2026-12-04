@@ -32,9 +32,28 @@ export type McpAppToolHelpers<TContext> = {
   }>;
 };
 
+export type OpenCanvasProjectSummary = {
+  id: string;
+  name: string;
+  slug?: string;
+  updatedAt?: number;
+};
+
 export const STUDIO_CANVAS_UI_META = {
   ui: {
     resourceUri: STUDIO_CANVAS_APP_URI,
+  },
+} as const;
+
+export const STUDIO_CANVAS_OPEN_UI_META = {
+  ui: {
+    resourceUri: STUDIO_CANVAS_APP_URI,
+  },
+  "com.google.antigravity/ui": {
+    entrypoints: [
+      { type: "aux_pane", title: "Studio OS Canvas" },
+      { type: "global", title: "Studio OS Canvas" },
+    ],
   },
 } as const;
 
@@ -328,6 +347,8 @@ export function buildOpenCanvasResult(args: {
   canvasResponse: JsonRecord;
   resolvedProjectId: string;
   apiBase: string;
+  projectName?: string;
+  projects?: OpenCanvasProjectSummary[];
   itemId?: string;
   nodeId?: string;
   directionId?: string;
@@ -359,6 +380,7 @@ export function buildOpenCanvasResult(args: {
   const revision =
     typeof canvasResponse.revision === "number" ? canvasResponse.revision : null;
   const projectName =
+    readString(args.projectName) ??
     readString(canvasResponse.projectName) ??
     readString(summary?.projectName) ??
     `Project ${resolvedProjectId.slice(0, 8)}`;
@@ -469,6 +491,7 @@ export function buildOpenCanvasResult(args: {
     focus,
     selection,
     items,
+    ...(args.projects !== undefined ? { projects: args.projects } : {}),
     activeBrainstorm,
     pendingDirections,
     agentDirections: openDirections,
@@ -491,6 +514,39 @@ export function buildOpenCanvasResult(args: {
   return {
     content: [{ type: "text" as const, text: summaryLines.join("\n") }],
     structuredContent,
+  };
+}
+
+export function buildEmptyProjectsOpenCanvasResult(apiBase: string) {
+  const normalizedBase = apiBase.replace(/\/+$/, "");
+  const homeUrl = `${normalizedBase}/home`;
+  return {
+    content: [
+      {
+        type: "text" as const,
+        text: `No Studio OS projects found. Create a project at ${homeUrl} first.`,
+      },
+    ],
+    structuredContent: {
+      projectId: null,
+      projectName: "Studio OS Canvas",
+      revision: null,
+      mode: "canvas",
+      canvasUrl: homeUrl,
+      activeBreakpoint: "desktop",
+      focus: { itemId: null, nodeId: null, directionId: null },
+      selection: {
+        activeItemId: null,
+        selectedNodeId: null,
+        selectedNodeIds: [],
+        selectedItemIds: [],
+      },
+      items: [],
+      projects: [],
+      activeBrainstorm: null,
+      pendingDirections: [],
+      agentDirections: [],
+    },
   };
 }
 

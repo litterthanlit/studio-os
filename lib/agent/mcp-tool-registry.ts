@@ -17,10 +17,13 @@ import {
 import { authoringSubsetText } from "@/lib/import/authoring-subset";
 import { canonicalOriginFromRequest } from "@/lib/security/origin";
 import {
+  buildEmptyProjectsOpenCanvasResult,
   buildOpenCanvasResult,
   buildPresentVisualOptionsMcpResult,
   registerStudioOsMcpAppTools,
+  STUDIO_CANVAS_OPEN_UI_META,
   STUDIO_CANVAS_UI_META,
+  type OpenCanvasProjectSummary,
 } from "@/lib/agent/mcp-app-tools";
 
 export type McpToolExtra = {
@@ -96,6 +99,73 @@ function resolveProjectId(
     throw new Error("projectId is required (or bind the token to a project)");
   }
   return resolved;
+}
+
+function normalizeOpenCanvasProjects(raw: unknown): OpenCanvasProjectSummary[] {
+  if (!Array.isArray(raw)) return [];
+  const projects: OpenCanvasProjectSummary[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const rec = entry as Record<string, unknown>;
+    const id = typeof rec.id === "string" && rec.id.trim() ? rec.id.trim() : null;
+    if (!id) continue;
+    const name =
+      typeof rec.name === "string" && rec.name.trim()
+        ? rec.name.trim()
+        : `Project ${id.slice(0, 8)}`;
+    const slug =
+      typeof rec.slug === "string" && rec.slug.trim() ? rec.slug.trim() : undefined;
+    const updatedAt =
+      typeof rec.updatedAt === "number" && Number.isFinite(rec.updatedAt)
+        ? rec.updatedAt
+        : undefined;
+    projects.push({
+      id,
+      name,
+      ...(slug ? { slug } : {}),
+      ...(updatedAt !== undefined ? { updatedAt } : {}),
+    });
+  }
+  return projects;
+}
+
+function pickMostRecentlyUpdatedProject(
+  projects: readonly OpenCanvasProjectSummary[],
+): OpenCanvasProjectSummary | null {
+  if (projects.length === 0) return null;
+  let best = projects[0]!;
+  let bestUpdatedAt =
+    typeof best.updatedAt === "number" ? best.updatedAt : Number.NEGATIVE_INFINITY;
+  for (let i = 1; i < projects.length; i += 1) {
+    const candidate = projects[i]!;
+    const candidateUpdatedAt =
+      typeof candidate.updatedAt === "number"
+        ? candidate.updatedAt
+        : Number.NEGATIVE_INFINITY;
+    if (candidateUpdatedAt > bestUpdatedAt) {
+      best = candidate;
+      bestUpdatedAt = candidateUpdatedAt;
+    }
+  }
+  return best;
+}
+
+async function fetchOpenCanvasProjectsBestEffort(
+  context: StudioOsMcpContext,
+): Promise<OpenCanvasProjectSummary[] | undefined> {
+  try {
+    const projectsResponse = await callStudioApi<JsonRecord>(
+      context,
+      "/api/agent/projects",
+      {},
+    );
+    if (!Array.isArray(projectsResponse.projects)) {
+      return undefined;
+    }
+    return normalizeOpenCanvasProjects(projectsResponse.projects);
+  } catch {
+    return undefined;
+  }
 }
 
 export function registerStudioOsMcpTools(
@@ -1293,75 +1363,91 @@ export function registerStudioOsMcpTools(
         directionId: z.string().optional(),
         mode: z.enum(["canvas", "brainstorm", "inspect"]).optional(),
       },
-      _meta: STUDIO_CANVAS_UI_META,
+      _meta: STUDIO_CANVAS_OPEN_UI_META,
     },
     async (args, extra) => {
       try {
         const context = resolveContext(extra);
-        let resolvedProjectId = args.projectId?.trim() || "";
-        let listedProjects:
-          | Array<{
-              id: string;
-              name?: string;
-              slug?: string;
-              updatedAt?: number;
-              linkedRepo?: { fullName?: string; [key: string]: unknown } | null;
-              linkedRepoKey?: string | null;
-            }>
-          | undefined;
-        let matchedProject:
-          | {
-              id: string;
-              linkedRepo?: { fullName?: string; [key: string]: unknown } | null;
-            }
-          | undefined;
-
+        const explicitProjectId = args.projectId?.trim() || "";
+        const boundProjectId = context.defaultProjectId?.trim() || "";
         const hasRepoArg = typeof args.repo === "string" && args.repo.trim().length > 0;
         const hasRootArg = typeof args.rootPath === "string" && args.rootPath.trim().length > 0;
 
-        if (!resolvedProjectId && (hasRepoArg || !context.defaultProjectId?.trim())) {
+        let resolvedProjectId = explicitProjectId || (hasRepoArg ? "" : boundProjectId);
+        let projects: OpenCanvasProjectSummary[] | undefined;
+        const rawLinkedRepoById = new Map<string, JsonRecord>();
+        let canvasResponse: JsonRecord;
+
+        const collectLinkedRepos = (raw: unknown) => {
+          if (!Array.isArray(raw)) return;
+          for (const entry of raw) {
+            if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+            const rec = entry as JsonRecord;
+            const id = typeof rec.id === "string" ? rec.id.trim() : "";
+            if (id && rec.linkedRepo && typeof rec.linkedRepo === "object" && !Array.isArray(rec.linkedRepo)) {
+              rawLinkedRepoById.set(id, rec.linkedRepo as JsonRecord);
+            }
+          }
+        };
+
+        if (!resolvedProjectId) {
           const projectsPayload: JsonRecord = {};
           if (hasRepoArg) projectsPayload.repo = args.repo!.trim();
           if (hasRootArg) projectsPayload.rootPath = args.rootPath!.trim();
 
-          const projectsRes = await callStudioApi<{
-            projects?: Array<{
-              id: string;
-              name?: string;
-              slug?: string;
-              updatedAt?: number;
-              linkedRepo?: { fullName?: string; [key: string]: unknown } | null;
-              linkedRepoKey?: string | null;
-            }>;
-            matchedProjectId?: string | null;
-          }>(context, "/api/agent/projects", projectsPayload);
+          const projectsResponse = await callStudioApi<JsonRecord>(
+            context,
+            "/api/agent/projects",
+            projectsPayload,
+          );
+          collectLinkedRepos(projectsResponse.projects);
+          projects = normalizeOpenCanvasProjects(projectsResponse.projects);
 
-          listedProjects = Array.isArray(projectsRes.projects) ? projectsRes.projects : [];
-          if (typeof projectsRes.matchedProjectId === "string" && projectsRes.matchedProjectId.trim()) {
-            resolvedProjectId = projectsRes.matchedProjectId.trim();
-          } else if (context.defaultProjectId?.trim()) {
-            resolvedProjectId = context.defaultProjectId.trim();
-          } else if (listedProjects.length > 0) {
-            const sorted = [...listedProjects].sort(
-              (a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0),
-            );
-            resolvedProjectId = sorted[0]!.id;
+          const matchedProjectId =
+            typeof projectsResponse.matchedProjectId === "string" &&
+            projectsResponse.matchedProjectId.trim()
+              ? projectsResponse.matchedProjectId.trim()
+              : "";
+          const selectedProject = pickMostRecentlyUpdatedProject(projects);
+
+          if (matchedProjectId) {
+            resolvedProjectId = matchedProjectId;
+          } else if (boundProjectId) {
+            resolvedProjectId = boundProjectId;
+          } else if (selectedProject) {
+            resolvedProjectId = selectedProject.id;
+          } else {
+            return buildEmptyProjectsOpenCanvasResult(context.apiBase);
           }
-          matchedProject = listedProjects.find((p) => p.id === resolvedProjectId);
+
+          canvasResponse = await callStudioApi<JsonRecord>(context, "/api/agent/canvas", {
+            action: "get",
+            projectId: resolvedProjectId,
+          });
+        } else {
+          let rawProjects: JsonRecord | undefined;
+          [canvasResponse, rawProjects] = await Promise.all([
+            callStudioApi<JsonRecord>(context, "/api/agent/canvas", {
+              action: "get",
+              projectId: resolvedProjectId,
+            }),
+            callStudioApi<JsonRecord>(context, "/api/agent/projects", {}).catch(() => undefined),
+          ]);
+          if (rawProjects && Array.isArray(rawProjects.projects)) {
+            collectLinkedRepos(rawProjects.projects);
+            projects = normalizeOpenCanvasProjects(rawProjects.projects);
+          } else {
+            projects = await fetchOpenCanvasProjectsBestEffort(context);
+          }
         }
 
-        if (!resolvedProjectId) {
-          resolvedProjectId = resolveProjectId(context, args.projectId);
-        }
-
-        const canvasResponse = await callStudioApi<JsonRecord>(context, "/api/agent/canvas", {
-          action: "get",
-          projectId: resolvedProjectId,
-        });
+        const matchedProject = projects?.find((p) => p.id === resolvedProjectId);
         const openResult = buildOpenCanvasResult({
           canvasResponse,
           resolvedProjectId,
           apiBase: context.apiBase,
+          projectName: matchedProject?.name,
+          projects,
           itemId: args.itemId,
           nodeId: args.nodeId,
           directionId: args.directionId,
@@ -1369,25 +1455,17 @@ export function registerStudioOsMcpTools(
         });
 
         const linkedRepo =
-          matchedProject?.linkedRepo ??
-          (canvasResponse.linkedRepo && typeof canvasResponse.linkedRepo === "object"
-            ? canvasResponse.linkedRepo
+          rawLinkedRepoById.get(resolvedProjectId) ??
+          (canvasResponse.linkedRepo &&
+          typeof canvasResponse.linkedRepo === "object" &&
+          !Array.isArray(canvasResponse.linkedRepo)
+            ? (canvasResponse.linkedRepo as JsonRecord)
             : undefined);
 
-        if (linkedRepo || (listedProjects && listedProjects.length > 0)) {
+        if (linkedRepo) {
           openResult.structuredContent = {
             ...openResult.structuredContent,
-            ...(linkedRepo ? { linkedRepo } : {}),
-            ...(listedProjects && listedProjects.length > 0
-              ? {
-                  projects: listedProjects.map((p) => ({
-                    id: p.id,
-                    name: p.name ?? p.id,
-                    ...(p.slug ? { slug: p.slug } : {}),
-                    ...(p.linkedRepo ? { linkedRepo: p.linkedRepo } : {}),
-                  })),
-                }
-              : {}),
+            linkedRepo,
           };
         }
 

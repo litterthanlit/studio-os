@@ -30,6 +30,7 @@ import {
   buildCursorOAuthMcpConfig,
   formatJsonSnippet,
 } from "@/lib/agent/mcp-config-snippets";
+import { summarizeAgentConnections } from "@/lib/agent/agent-connection-summary";
 import { AgentClientLogo } from "./AgentClientLogos";
 
 type AgentConnectPanelProps = {
@@ -153,12 +154,6 @@ function subscribeStoredClient(listener: () => void): () => void {
       window.removeEventListener("storage", onStorage);
     }
   };
-}
-
-function normalizeConnectionName(raw: string): string {
-  const trimmed = raw.trim();
-  if (trimmed === "Google Antigravity") return "Antigravity";
-  return trimmed || "Agent";
 }
 
 function buildClientTokenCommand(
@@ -362,40 +357,17 @@ export function AgentConnectPanel({
     [ideProjectId, siteOrigin],
   );
 
-  const connectedLabel = React.useMemo(() => {
-    const matchingGrants = (grants ?? []).filter(
-      (g) => !g.projectId || (Boolean(convexProjectId) && g.projectId === convexProjectId),
-    );
-    const matchingTokens = (tokens ?? []).filter(
-      (t) =>
-        (!t.projectId || (Boolean(convexProjectId) && t.projectId === convexProjectId)) &&
-        (t.expiresAt == null || t.expiresAt > nowMs),
-    );
-    const total = matchingGrants.length + matchingTokens.length;
-    if (total === 0) return null;
-
-    const seen = new Set<string>();
-    const names: string[] = [];
-    for (const grant of matchingGrants) {
-      const label = normalizeConnectionName(grant.clientName);
-      if (!seen.has(label)) {
-        seen.add(label);
-        names.push(label);
-      }
-    }
-    for (const token of matchingTokens) {
-      const label = normalizeConnectionName(token.name);
-      if (!seen.has(label)) {
-        seen.add(label);
-        names.push(label);
-      }
-    }
-
-    if (names.length === 1) {
-      return `Connected · ${names[0]}`;
-    }
-    return `${names.length} agents connected`;
-  }, [grants, tokens, convexProjectId, nowMs]);
+  const connectionSummary = React.useMemo(
+    () =>
+      summarizeAgentConnections({
+        grants,
+        tokens,
+        convexProjectId,
+        nowMs,
+      }),
+    [grants, tokens, convexProjectId, nowMs],
+  );
+  const connectedLabel = connectionSummary?.label ?? null;
 
   const statusText = agentActive ? "Agent active on canvas" : connectedLabel;
 

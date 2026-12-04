@@ -8,7 +8,7 @@ Studio OS is a live design canvas. The designer sees the canvas in a browser whi
 
 - Auth uses `STUDIO_OS_API_TOKEN` (`sos_live_…`). Never invent, log, or commit a token.
 - If your token is **project-bound**, omit `projectId` on every tool call — the MCP resolves it automatically.
-- If your token is **unbound**, call `list_projects` first and pass the returned `Project.id`.
+- If your token is **unbound**, call `list_projects` first and pass the returned `Project.id`, or pass `repo` (e.g. `owner/repo` or git remote URL) and optional `rootPath` to `list_projects` / `open_canvas` to auto-match a Studio OS project linked to the current repository (especially helpful in Cloud Agents without `.studio-os.json`).
 
 ## Canvas-as-Truth MCP loop
 

@@ -82,6 +82,54 @@ export type AgentDesignBriefSketch = {
   };
 };
 
+export type AgentRepoSnapshotInput = {
+  fullName?: string | null;
+  linkedRepo?: {
+    source?: string | null;
+    fullName?: string | null;
+    defaultBranch?: string | null;
+    rootPath?: string | null;
+    repoKey?: string | null;
+  } | null;
+  snapshot?: {
+    ref?: string | null;
+    framework?: string | null;
+    tailwindVersion?: string | null;
+    fonts?: Array<{ family: string; source?: string; weights?: string[] }> | null;
+    routes?: Array<{ path: string; filePath?: string; kind?: string }> | null;
+    components?: Array<{
+      name: string;
+      importPath: string;
+      filePath?: string;
+      props?: string[];
+    }> | null;
+    summary?: Record<string, unknown> | null;
+  } | null;
+  ref?: string | null;
+  framework?: string | null;
+  tailwindVersion?: string | null;
+  fonts?: Array<{ family: string; source?: string; weights?: string[] }> | null;
+  routes?: Array<{ path: string; filePath?: string; kind?: string }> | null;
+  components?: Array<{
+    name: string;
+    importPath: string;
+    filePath?: string;
+    props?: string[];
+  }> | null;
+  summary?: Record<string, unknown> | null;
+};
+
+export type AgentDesignBriefRepoContext = {
+  fullName: string | null;
+  rootPath?: string | null;
+  ref?: string | null;
+  framework: string;
+  tailwindVersion: string;
+  fonts: Array<{ family: string; source?: string; weights?: string[] }>;
+  routes: Array<{ path: string; kind?: string }>;
+  components: Array<{ name: string; importPath: string; props?: string[] }>;
+};
+
 export type AgentDesignBrief = {
   tasteSummary: {
     hasTasteProfile: boolean;
@@ -105,6 +153,7 @@ export type AgentDesignBrief = {
   sketchCount: number;
   pendingDirections: AgentDesignBriefDirection[];
   pendingDirectionCount: number;
+  repoContext?: AgentDesignBriefRepoContext;
   schemaGuide: {
     version: "ir-v7";
     rootRule: string;
@@ -131,6 +180,7 @@ export type BuildAgentDesignBriefInput = {
   existingScreens?: AgentDesignBriefScreen[];
   sketches?: AgentDesignBriefSketch[];
   pendingDirections?: AgentDesignBriefDirection[];
+  repoSnapshot?: AgentRepoSnapshotInput | null;
   fidelityMode?: FidelityMode;
   appScreen?: boolean;
 };
@@ -199,6 +249,107 @@ function compactDirectives(compiled: CompiledDirectives): AgentDesignBrief["dire
     hard: mapList(compiled.hard),
     soft: mapList(compiled.soft),
     avoid: mapList(compiled.avoid),
+  };
+}
+
+function buildCompactRepoContext(
+  raw: AgentRepoSnapshotInput | null | undefined,
+): AgentDesignBriefRepoContext | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const snap = raw.snapshot ?? raw;
+  if (!snap || typeof snap !== "object") return undefined;
+
+  const framework =
+    typeof snap.framework === "string" && snap.framework.trim()
+      ? snap.framework.trim()
+      : null;
+  const tailwindVersion =
+    typeof snap.tailwindVersion === "string" && snap.tailwindVersion.trim()
+      ? snap.tailwindVersion.trim()
+      : null;
+
+  const summaryObj =
+    snap.summary && typeof snap.summary === "object" ? snap.summary : null;
+  const summaryFullName =
+    summaryObj && typeof summaryObj.fullName === "string" ? summaryObj.fullName.trim() : null;
+
+  const fullName =
+    (typeof raw.fullName === "string" && raw.fullName.trim()) ||
+    (typeof raw.linkedRepo?.fullName === "string" && raw.linkedRepo.fullName.trim()) ||
+    summaryFullName ||
+    null;
+
+  const fonts = Array.isArray(snap.fonts)
+    ? snap.fonts
+        .filter((f): f is { family: string; source?: string; weights?: string[] } =>
+          Boolean(f && typeof f.family === "string" && f.family.trim()),
+        )
+        .slice(0, 8)
+        .map((f) => ({
+          family: f.family.trim(),
+          ...(typeof f.source === "string" && f.source.trim() ? { source: f.source.trim() } : {}),
+          ...(Array.isArray(f.weights) && f.weights.length > 0
+            ? { weights: f.weights.filter((w): w is string => typeof w === "string") }
+            : {}),
+        }))
+    : [];
+
+  const routes = Array.isArray(snap.routes)
+    ? snap.routes
+        .filter((r): r is { path: string; kind?: string } =>
+          Boolean(r && typeof r.path === "string" && r.path.trim()),
+        )
+        .slice(0, 16)
+        .map((r) => ({
+          path: r.path.trim(),
+          ...(typeof r.kind === "string" && r.kind.trim() ? { kind: r.kind.trim() } : {}),
+        }))
+    : [];
+
+  const components = Array.isArray(snap.components)
+    ? snap.components
+        .filter(
+          (c): c is { name: string; importPath: string; props?: string[] } =>
+            Boolean(
+              c &&
+                typeof c.name === "string" &&
+                c.name.trim() &&
+                typeof c.importPath === "string" &&
+                c.importPath.trim(),
+            ),
+        )
+        .slice(0, 24)
+        .map((c) => ({
+          name: c.name.trim(),
+          importPath: c.importPath.trim(),
+          ...(Array.isArray(c.props) && c.props.length > 0
+            ? { props: c.props.filter((p): p is string => typeof p === "string").slice(0, 8) }
+            : {}),
+        }))
+    : [];
+
+  if (
+    !fullName &&
+    !framework &&
+    !tailwindVersion &&
+    fonts.length === 0 &&
+    routes.length === 0 &&
+    components.length === 0
+  ) {
+    return undefined;
+  }
+
+  return {
+    fullName,
+    ...(typeof raw.linkedRepo?.rootPath === "string" && raw.linkedRepo.rootPath.trim()
+      ? { rootPath: raw.linkedRepo.rootPath.trim() }
+      : {}),
+    ...(typeof snap.ref === "string" && snap.ref.trim() ? { ref: snap.ref.trim() } : {}),
+    framework: framework ?? "unknown",
+    tailwindVersion: tailwindVersion ?? "none",
+    fonts,
+    routes,
+    components,
   };
 }
 
@@ -272,6 +423,7 @@ export function buildAgentDesignBrief(input: BuildAgentDesignBriefInput): AgentD
   }));
 
   const pendingDirections = input.pendingDirections ?? [];
+  const repoContext = buildCompactRepoContext(input.repoSnapshot);
 
   return {
     tasteSummary,
@@ -284,6 +436,7 @@ export function buildAgentDesignBrief(input: BuildAgentDesignBriefInput): AgentD
     sketchCount: sketches.length,
     pendingDirections,
     pendingDirectionCount: pendingDirections.length,
+    ...(repoContext ? { repoContext } : {}),
     schemaGuide: {
       version: "ir-v7",
       rootRule:

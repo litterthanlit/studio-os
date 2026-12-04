@@ -4,7 +4,7 @@ import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMutation } from "convex/react";
-import { Trash2, X } from "lucide-react";
+import { FolderUp, GitBranch, Trash2, X } from "lucide-react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import {
@@ -270,6 +270,17 @@ export function HomeClient() {
     React.useState<StudioProjectListItem | null>(null);
   const [deleting, setDeleting] = React.useState(false);
   const [deleteError, setDeleteError] = React.useState<string | null>(null);
+  const handledGithubParamRef = React.useRef(false);
+
+  React.useEffect(() => {
+    if (handledGithubParamRef.current || typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("github") === "connected") {
+      handledGithubParamRef.current = true;
+      openModal("github");
+      router.replace("/home");
+    }
+  }, [openModal, router]);
 
   React.useEffect(() => {
     function bumpMeta() {
@@ -298,7 +309,8 @@ export function HomeClient() {
     return projects.filter(
       (project) =>
         project.name.toLowerCase().includes(trimmedQuery) ||
-        project.id.toLowerCase().includes(trimmedQuery),
+        project.id.toLowerCase().includes(trimmedQuery) ||
+        Boolean(project.linkedRepo?.fullName.toLowerCase().includes(trimmedQuery)),
     );
   }, [projects, trimmedQuery]);
 
@@ -395,7 +407,7 @@ export function HomeClient() {
               </button>
               <button
                 type="button"
-                onClick={openModal}
+                onClick={() => openModal("blank")}
                 className="flex items-center gap-1.5 rounded-[4px] bg-accent px-3.5 py-2 text-[13px] font-medium text-white transition-colors duration-150 hover:bg-accent-hover"
               >
                 <IconPlus size={14} strokeWidth={1.1} />
@@ -473,21 +485,37 @@ export function HomeClient() {
             <div className="max-w-[520px]">
               <p className="mono-kicker">Start here</p>
               <h2 className="mt-3 font-serif text-[32px] leading-[1.1] text-text-primary sm:text-[40px]">
-                Begin with a reference.
+                Begin with a repo or reference.
               </h2>
               <p className="mt-3 max-w-[460px] text-[14px] leading-relaxed text-text-muted">
                 {convexReady && !signedIn
-                  ? "Sign in to sync projects across sessions, or explore the starter canvas."
-                  : "Create a project to start collecting references, or explore the starter canvas."}
+                  ? "Sign in to sync projects across sessions, connect a repository, or explore the starter canvas."
+                  : "Import tokens from a repository, start collecting references, or explore the starter canvas."}
               </p>
               <div className="mt-6 flex flex-wrap items-center gap-2.5">
                 <button
                   type="button"
-                  onClick={openModal}
+                  onClick={() => openModal("blank")}
                   className="flex items-center gap-1.5 rounded-[4px] bg-accent px-3.5 py-1.5 text-[12.5px] font-medium text-white transition-colors hover:bg-accent-hover"
                 >
                   <IconPlus size={14} strokeWidth={1.1} />
                   New Project
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openModal("github")}
+                  className="flex items-center gap-1.5 rounded-[4px] border border-border bg-transparent px-3 py-1.5 text-[12.5px] font-medium text-text-secondary transition-colors hover:border-border-hover hover:bg-surface-hover hover:text-text-primary"
+                >
+                  <GitBranch size={13} strokeWidth={1.6} className="text-accent" />
+                  Connect GitHub
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openModal("folder")}
+                  className="flex items-center gap-1.5 rounded-[4px] border border-border bg-transparent px-3 py-1.5 text-[12.5px] font-medium text-text-secondary transition-colors hover:border-border-hover hover:bg-surface-hover hover:text-text-primary"
+                >
+                  <FolderUp size={13} strokeWidth={1.6} className="text-text-muted" />
+                  Upload Folder
                 </button>
                 <button
                   type="button"
@@ -681,6 +709,14 @@ export function HomeClient() {
                           ? " · Local"
                           : ""}
                       </div>
+                      {project.linkedRepo?.fullName ? (
+                        <div className="mt-1.5 flex items-center">
+                          <span className="inline-flex max-w-full items-center gap-1 truncate rounded-[4px] border border-border bg-bg-input px-1.5 py-0.5 font-mono text-[10px] text-text-secondary">
+                            <GitBranch size={10} strokeWidth={1.6} className="shrink-0 text-accent" />
+                            <span className="truncate">{project.linkedRepo.fullName}</span>
+                          </span>
+                        </div>
+                      ) : null}
                     </Link>
 
                     <button

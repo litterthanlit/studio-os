@@ -6,6 +6,15 @@ import { encodeStoredCanvasState, withDecodedCanvasState } from "@/lib/canvas/ca
 import type { DesignNode } from "@/lib/canvas/design-node";
 import { getNodeTree } from "@/lib/canvas/canvas-item-conversion";
 import type { CanvasItem, UnifiedCanvasState } from "@/lib/canvas/unified-canvas-state";
+import {
+  normalizeRepoKey,
+  normalizeRootPath,
+  type LinkedRepoInfo,
+  type RepoComponentSummary,
+  type RepoFontSummary,
+  type RepoRouteSummary,
+  type TailwindVersion,
+} from "@/lib/repo/repo-types";
 
 export type AgentConvexAuth = {
   bearerToken?: string | null;
@@ -687,5 +696,143 @@ export async function agentSaveAgentSelection(
   } finally {
     client.clearAuth();
   }
+}
+
+// ─── Repo Auto-Bind & Repo Snapshot Helpers ──────────────────────────────────
+
+export type AgentRepoSnapshotRow = {
+  _id?: string;
+  projectId?: string;
+  analyzerVersion?: string;
+  ref?: string;
+  framework?: string;
+  tailwindVersion?: TailwindVersion | string;
+  fonts?: RepoFontSummary[];
+  routes?: RepoRouteSummary[];
+  components?: RepoComponentSummary[];
+  extractedCssVars?: unknown;
+  summary?: Record<string, unknown> | null;
+  createdAt?: number;
+  fullName?: string | null;
+  linkedRepo?: LinkedRepoInfo | null;
+} | null;
+
+/**
+ * Best-effort load of the latest repository snapshot for a project.
+ * Gracefully returns `null` when Convex is unconfigured, no snapshot exists,
+ * or the query fails (so projects without linked repos never break).
+ */
+export async function agentLoadRepoSnapshot(
+  auth: AgentConvexAuth,
+  projectId: Id<"projects">,
+): Promise<AgentRepoSnapshotRow> {
+  const client = createAgentConvexClient(auth);
+  if (!client) return null;
+
+  try {
+    if (usesOwnerScopedAgentAuth(auth)) {
+      return (await client.query(api.githubRepos.getProjectRepoSnapshotForUserAgent, {
+        projectId,
+        actingUserId: auth.actingUserId as Id<"users">,
+        serviceSecret: auth.serviceSecret!,
+      })) as AgentRepoSnapshotRow;
+    }
+    if (auth.serviceSecret) {
+      return (await client.query(api.githubRepos.getProjectRepoSnapshotForAgent, {
+        projectId,
+        serviceSecret: auth.serviceSecret,
+      })) as AgentRepoSnapshotRow;
+    }
+    if (!auth.bearerToken) {
+      return null;
+    }
+    return (await client.query(api.githubRepos.getProjectRepoSnapshot, {
+      projectId,
+    })) as AgentRepoSnapshotRow;
+  } catch {
+    return null;
+  } finally {
+    client.clearAuth();
+  }
+}
+
+export type RepoMatchCandidate = {
+  id: string;
+  linkedRepo?: {
+    fullName?: string | null;
+    repoKey?: string | null;
+    rootPath?: string | null;
+  } | null;
+  linkedRepoKey?: string | null;
+  updatedAt?: number;
+};
+
+/**
+ * Pure helper: resolves the best matching project ID for a normalized repository key
+ * and optional monorepo `rootPath` tie-breaker.
+ */
+export function resolveRepoMatchedProjectId(
+  projects: readonly RepoMatchCandidate[],
+  repoInput?: string | null,
+  rootPathInput?: string | null,
+): { matchedProjectId: string | null; matchedRepoKey: string | null } {
+  const matchedRepoKey = typeof repoInput === "string" ? normalizeRepoKey(repoInput) : null;
+  if (!matchedRepoKey) {
+    return { matchedProjectId: null, matchedRepoKey: null };
+  }
+
+  const normalizedTargetRoot = normalizeRootPath(rootPathInput);
+
+  const repoMatches = projects.filter((project) => {
+    const candidateKey =
+      (typeof project.linkedRepoKey === "string" && normalizeRepoKey(project.linkedRepoKey)) ||
+      (typeof project.linkedRepo?.repoKey === "string" &&
+        normalizeRepoKey(project.linkedRepo.repoKey)) ||
+      (typeof project.linkedRepo?.fullName === "string" &&
+        normalizeRepoKey(project.linkedRepo.fullName)) ||
+      null;
+    return candidateKey === matchedRepoKey;
+  });
+
+  if (repoMatches.length === 0) {
+    return { matchedProjectId: null, matchedRepoKey };
+  }
+
+  if (repoMatches.length === 1) {
+    return { matchedProjectId: repoMatches[0]!.id, matchedRepoKey };
+  }
+
+  const scored = repoMatches.map((project) => {
+    const projectRoot = normalizeRootPath(project.linkedRepo?.rootPath);
+    let tier = 0;
+    if (normalizedTargetRoot) {
+      if (projectRoot === normalizedTargetRoot) {
+        tier = 3;
+      } else if (!projectRoot) {
+        tier = 2;
+      } else if (
+        normalizedTargetRoot.startsWith(`${projectRoot}/`) ||
+        projectRoot.startsWith(`${normalizedTargetRoot}/`)
+      ) {
+        tier = 1;
+      }
+    } else {
+      tier = projectRoot ? 1 : 2;
+    }
+    return {
+      id: project.id,
+      tier,
+      rootLength: projectRoot.length,
+      updatedAt: typeof project.updatedAt === "number" ? project.updatedAt : 0,
+    };
+  });
+
+  scored.sort((a, b) => {
+    if (b.tier !== a.tier) return b.tier - a.tier;
+    if (a.rootLength !== b.rootLength) return a.rootLength - b.rootLength;
+    return b.updatedAt - a.updatedAt;
+  });
+
+  return { matchedProjectId: scored[0]!.id, matchedRepoKey };
 }
 

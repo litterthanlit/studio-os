@@ -5,12 +5,84 @@ import { promptProjectPicker, workspaceFoldersToLike } from "./project-picker";
 import {
   DEFAULT_STUDIO_OS_ORIGIN,
   STUDIO_OS_CONFIG_FILENAME,
+  readGitOriginRepoKey,
   resolveWorkspaceStudioOsConfig,
   validateStudioOsOrigin,
   type DiscoveredWorkspaceConfig,
+  type WorkspaceFolderLike,
 } from "./workspace-config";
 
 const PROJECT_NAME_CACHE_KEY = "studioOs.projectNames";
+
+async function autoResolveProjectByGitOrigin(
+  folders: readonly WorkspaceFolderLike[],
+  rawOrigin: string,
+  authManager: StudioOsAuthManager,
+): Promise<{ id: string; name: string } | null> {
+  const seenRepos = new Set<string>();
+  const repoKeys: string[] = [];
+  for (const folder of folders) {
+    const repoKey = await readGitOriginRepoKey(folder.fsPath);
+    if (repoKey && !seenRepos.has(repoKey)) {
+      seenRepos.add(repoKey);
+      repoKeys.push(repoKey);
+    }
+  }
+  if (repoKeys.length === 0) return null;
+
+  const origin = validateStudioOsOrigin(rawOrigin);
+  let token = await authManager.getValidAccessToken(origin);
+  if (!token) {
+    throw new AuthRequiredError();
+  }
+
+  for (const repoKey of repoKeys) {
+    const callProjects = (bearer: string) =>
+      fetch(`${origin}/api/agent/projects`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${bearer}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ repo: repoKey }),
+      });
+
+    let res = await callProjects(token);
+    if (res.status === 401) {
+      const refreshed = await authManager.forceRefreshAccessToken(origin);
+      if (!refreshed) {
+        throw new AuthRequiredError("Your Studio OS session expired. Please sign in again.");
+      }
+      token = refreshed;
+      res = await callProjects(token);
+    }
+    if (res.status === 401) {
+      throw new AuthRequiredError("Your Studio OS session is no longer valid. Please sign in again.");
+    }
+    if (!res.ok) continue;
+
+    const data = (await res.json()) as {
+      matchedProjectId?: unknown;
+      projects?: Array<{ id?: unknown; name?: unknown }>;
+    };
+    const matchedId =
+      typeof data.matchedProjectId === "string" && data.matchedProjectId.trim()
+        ? data.matchedProjectId.trim()
+        : null;
+    if (!matchedId) continue;
+
+    const matchedProject = Array.isArray(data.projects)
+      ? data.projects.find((p) => typeof p?.id === "string" && p.id === matchedId)
+      : undefined;
+    const name =
+      matchedProject && typeof matchedProject.name === "string" && matchedProject.name.trim()
+        ? matchedProject.name.trim()
+        : matchedId;
+    return { id: matchedId, name };
+  }
+
+  return null;
+}
 
 function getConfiguredOrigin(): string {
   const raw = vscode.workspace
@@ -165,6 +237,21 @@ export function activate(context: vscode.ExtensionContext): void {
     if (!signedIn) return;
 
     try {
+      const autoMatched = await autoResolveProjectByGitOrigin(
+        folders,
+        defaultOrigin,
+        authManager,
+      );
+      if (autoMatched) {
+        void rememberProjectName(autoMatched.id, autoMatched.name);
+        await panelManager.open({
+          origin: defaultOrigin,
+          projectId: autoMatched.id,
+          projectLabel: autoMatched.name,
+        });
+        return;
+      }
+
       const picked = await promptProjectPicker({
         origin: defaultOrigin,
         authManager,

@@ -8,6 +8,8 @@
  *   6. GitHub App security (assertReadOnlyGithubPermissions + HMAC state sign/verify/tamper/expiry)
  *   7. MCP repo auto-bind resolution + monorepo rootPath tie-break + git origin helper + brief repoContext + SKILL.md / mcp-tool-registry.ts checks
  *   8. Convex security & cascade checks (schema tables/indexes, PROJECT_CHILD_TABLES, assertServiceSecret imports)
+ *   9. Dual-mode GitHub auth (github-app / github-oauth / none), manifest builder, popup state, & strict public repo parser
+ *  10. Popup postMessage origin isolation & Studio OS UI invariants (zero rounded-lg/xl, zero emojis, github-public wiring)
  *
  * Run: npm run proof:connect-repo
  */
@@ -23,6 +25,14 @@ import { isSafeCssVarName, isSafeVariableColor } from "../lib/canvas/design-vari
 import { analyzeRepoFiles } from "../lib/repo/analyze-repo";
 import {
   assertReadOnlyGithubPermissions,
+  buildGithubAppManifest,
+  fetchGitHubRepoFilesWithToken,
+  getGithubAuthMode,
+  isGithubAnyAuthConfigured,
+  isGithubAppConfigured,
+  listOAuthUserRepos,
+  parseNextGithubLinkUrl,
+  parsePublicGithubRepo,
   signGithubOAuthState,
   verifyGithubOAuthState,
 } from "../lib/repo/github-app";
@@ -716,6 +726,257 @@ async function main() {
       /import\s*\{[^}]*\bassertServiceSecret\b[^}]*\}\s*from\s*["']\.\/authHelpers["']/,
       "convex/providerTokens.ts imports assertServiceSecret from ./authHelpers",
     );
+  });
+
+  await check("9. Dual-mode GitHub auth, manifest builder, popup OAuth state & strict public repo parser", () => {
+    const githubEnvKeys = [
+      "GITHUB_APP_ID",
+      "GITHUB_APP_PRIVATE_KEY",
+      "GITHUB_CLIENT_ID",
+      "GITHUB_CLIENT_SECRET",
+      "GITHUB_APP_SLUG",
+    ] as const;
+    const savedEnv: Record<string, string | undefined> = {};
+    for (const key of githubEnvKeys) {
+      savedEnv[key] = process.env[key];
+    }
+
+    try {
+      for (const key of githubEnvKeys) {
+        delete process.env[key];
+      }
+      assert.equal(getGithubAuthMode(), "none");
+      assert.equal(isGithubAnyAuthConfigured(), false);
+      assert.equal(isGithubAppConfigured(), false);
+
+      process.env.GITHUB_CLIENT_ID = "oauth-client-id";
+      process.env.GITHUB_CLIENT_SECRET = "oauth-client-secret";
+      assert.equal(getGithubAuthMode(), "github-oauth");
+      assert.equal(isGithubAnyAuthConfigured(), true);
+      assert.equal(isGithubAppConfigured(), false);
+
+      process.env.GITHUB_APP_ID = "123456";
+      process.env.GITHUB_APP_PRIVATE_KEY = "-----BEGIN RSA PRIVATE KEY-----\\nTEST\\n-----END RSA PRIVATE KEY-----";
+      process.env.GITHUB_APP_SLUG = "studio-os-app";
+      assert.equal(getGithubAuthMode(), "github-app");
+      assert.equal(isGithubAnyAuthConfigured(), true);
+      assert.equal(isGithubAppConfigured(), true);
+    } finally {
+      for (const key of githubEnvKeys) {
+        if (savedEnv[key] === undefined) {
+          delete process.env[key];
+        } else {
+          process.env[key] = savedEnv[key];
+        }
+      }
+    }
+
+    const popupSecret = "proof-popup-oauth-secret";
+    const t0 = 1_700_000_000_000;
+    const popupState = signGithubOAuthState(
+      { userId: "u1", returnTo: "/home", popup: true, nowMs: t0 },
+      popupSecret,
+    );
+    const verifiedPopup = verifyGithubOAuthState(popupState, {
+      expectedUserId: "u1",
+      nowMs: t0 + 1_000,
+      secret: popupSecret,
+    });
+    assert.ok(verifiedPopup);
+    assert.equal(verifiedPopup.userId, "u1");
+    assert.equal(verifiedPopup.returnTo, "/home");
+    assert.equal(verifiedPopup.popup, true);
+
+    const manifest = buildGithubAppManifest("https://studio-os.io");
+    assert.equal(manifest.request_oauth_on_install, true);
+    assert.deepEqual(manifest.default_permissions, {
+      contents: "read",
+      metadata: "read",
+    });
+    assert.equal(manifest.redirect_url, "https://studio-os.io/api/auth/github/manifest-callback");
+    assert.deepEqual(manifest.callback_urls, ["https://studio-os.io/api/auth/github/callback"]);
+    assert.equal(manifest.hook_attributes.url, "https://studio-os.io/api/auth/github/callback");
+
+    // Verify manifest-callback route exists and sets no-store + exchanges code
+    const manifestCallbackSource = readRepoFile("app/api/auth/github/manifest-callback/route.ts");
+    assert.ok(manifestCallbackSource.includes("exchangeGithubAppManifestCode"));
+    assert.ok(manifestCallbackSource.includes("no-store"));
+
+    // Link header parser accepts only https://api.github.com next URLs
+    assert.equal(
+      parseNextGithubLinkUrl(
+        '<https://api.github.com/user/repos?page=2>; rel="next", <https://api.github.com/user/repos?page=5>; rel="last"',
+      ),
+      "https://api.github.com/user/repos?page=2",
+    );
+    assert.equal(
+      parseNextGithubLinkUrl('<https://evil.example.com/user/repos?page=2>; rel="next"'),
+      null,
+    );
+
+    // Strict public repo parser: valid inputs
+    assert.equal(parsePublicGithubRepo("vercel/next.js"), "vercel/next.js");
+    assert.equal(parsePublicGithubRepo("https://github.com/vercel/next.js"), "vercel/next.js");
+    assert.equal(parsePublicGithubRepo("https://github.com/vercel/next.js.git"), "vercel/next.js");
+    assert.equal(parsePublicGithubRepo("github.com/acme/web-app/"), "acme/web-app");
+
+    // Strict public repo parser: rejected inputs
+    assert.equal(parsePublicGithubRepo("https://evil.com/vercel/next.js"), null);
+    assert.equal(parsePublicGithubRepo("http://github.com/vercel/next.js"), null);
+    assert.equal(parsePublicGithubRepo("https://tok@github.com/vercel/next.js"), null);
+    assert.equal(parsePublicGithubRepo("https://github.com/vercel/next.js/tree/main"), null);
+    assert.equal(parsePublicGithubRepo("../secret/repo"), null);
+  });
+
+  await check("10. Popup postMessage origin isolation, OAuth scope disclosure, rate-limit surface, pagination & UI invariants", async () => {
+    const callbackSource = readRepoFile("app/api/auth/github/callback/route.ts");
+    assert.ok(
+      !/postMessage\([^)]*,\s*["']\*["']\s*\)/.test(callbackSource),
+      "callback route must NEVER use wildcard postMessage(..., '*')",
+    );
+    assert.ok(
+      callbackSource.includes("JSON.stringify(origin)") &&
+        callbackSource.includes("targetOrigin") &&
+        callbackSource.includes("window.opener.postMessage(payload, targetOrigin)"),
+      "callback route must postMessage using exact serialized origin",
+    );
+    assert.ok(
+      callbackSource.includes("\\\\u003c"),
+      "callback route must escape '<' as \\u003c in serialized inline script JSON",
+    );
+
+    const statusSource = readRepoFile("app/api/integrations/github/status/route.ts");
+    assert.ok(statusSource.includes("permissionModel"), "status route exposes permissionModel");
+
+    const modalSource = readRepoFile("components/new-project-modal.tsx");
+    const settingsSource = readRepoFile("app/(dashboard)/settings/GitHubConnectionSection.tsx");
+
+    const originCheckRegex = /event\.origin\s*(?:===|!==)\s*window\.location\.origin/;
+    assert.ok(
+      originCheckRegex.test(modalSource),
+      "new-project-modal.tsx must verify event.origin against window.location.origin",
+    );
+    assert.ok(
+      originCheckRegex.test(settingsSource),
+      "GitHubConnectionSection.tsx must verify event.origin against window.location.origin",
+    );
+    assert.ok(
+      /mode:\s*["']github-public["']/.test(modalSource),
+      "new-project-modal.tsx must wire mode: 'github-public'",
+    );
+    assert.ok(
+      modalSource.includes('data-prevent-modal-enter="true"') &&
+        modalSource.includes("e.target.dataset.preventModalEnter"),
+      "new-project-modal.tsx excludes branch/subfolder/search inputs from global Enter create",
+    );
+    assert.ok(
+      settingsSource.includes("includes write access") && !settingsSource.includes("OAuth · read-only"),
+      "GitHubConnectionSection.tsx honestly discloses OAuth repo scope",
+    );
+    assert.ok(
+      modalSource.includes("includes write access"),
+      "new-project-modal.tsx honestly discloses OAuth repo scope",
+    );
+
+    const emojiRegex = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]|\p{Extended_Pictographic}/u;
+    for (const [label, src] of [
+      ["components/new-project-modal.tsx", modalSource],
+      ["app/(dashboard)/settings/GitHubConnectionSection.tsx", settingsSource],
+    ] as const) {
+      assert.ok(!/\brounded-(?:xl|lg)\b/.test(src), `${label} must not contain rounded-xl or rounded-lg`);
+      assert.ok(!emojiRegex.test(src), `${label} must not contain emojis`);
+    }
+
+    // Mocked fetch checks: rate-limited blob response surfaces GITHUB_RATE_LIMITED:429,
+    // and listOAuthUserRepos follows Link rel="next" pagination + exact owner/repo lookup.
+    const originalFetch = globalThis.fetch;
+    try {
+      globalThis.fetch = (async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === "https://api.github.com/repos/acme/rate-limited") {
+          return new Response(JSON.stringify({ default_branch: "main" }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        if (url.startsWith("https://api.github.com/repos/acme/rate-limited/git/trees/")) {
+          return new Response(
+            JSON.stringify({
+              sha: "abc123",
+              tree: [{ path: "package.json", type: "blob", sha: "blob-pkg", size: 64 }],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        if (url === "https://api.github.com/repos/acme/rate-limited/git/blobs/blob-pkg") {
+          return new Response(JSON.stringify({ message: "API rate limit exceeded" }), {
+            status: 403,
+            headers: {
+              "Content-Type": "application/json",
+              "x-ratelimit-remaining": "0",
+            },
+          });
+        }
+        if (url.startsWith("https://api.github.com/user/repos") && !url.includes("page=2")) {
+          return new Response(
+            JSON.stringify([
+              { id: 1, full_name: "acme/repo-one", name: "repo-one", private: false, default_branch: "main" },
+            ]),
+            {
+              status: 200,
+              headers: {
+                "Content-Type": "application/json",
+                Link: '<https://api.github.com/user/repos?page=2>; rel="next"',
+              },
+            },
+          );
+        }
+        if (url === "https://api.github.com/user/repos?page=2") {
+          return new Response(
+            JSON.stringify([
+              { id: 2, full_name: "acme/repo-page-two", name: "repo-page-two", private: true, default_branch: "main" },
+            ]),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        if (url === "https://api.github.com/repos/acme/far-away-repo") {
+          return new Response(
+            JSON.stringify({
+              id: 999,
+              full_name: "acme/far-away-repo",
+              name: "far-away-repo",
+              private: true,
+              default_branch: "main",
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        return new Response("Not found", { status: 404 });
+      }) as typeof fetch;
+
+      await assert.rejects(
+        () => fetchGitHubRepoFilesWithToken({ token: null, fullName: "acme/rate-limited" }),
+        /GITHUB_RATE_LIMITED:429/,
+      );
+
+      const paginatedRepos = await listOAuthUserRepos({
+        userAccessToken: "gho_test",
+        perPage: 1,
+        query: "repo-page-two",
+      });
+      assert.equal(paginatedRepos.length, 1);
+      assert.equal(paginatedRepos[0]?.fullName, "acme/repo-page-two");
+
+      const directRepo = await listOAuthUserRepos({
+        userAccessToken: "gho_test",
+        perPage: 1,
+        query: "acme/far-away-repo",
+      });
+      assert.equal(directRepo.length, 1);
+      assert.equal(directRepo[0]?.fullName, "acme/far-away-repo");
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   });
 
   const failed = results.filter((r) => !r.ok);

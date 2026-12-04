@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
   getGithubAppConfig,
-  isGithubAppConfigured,
+  getGithubAuthMode,
+  getGithubOAuthConfig,
+  resolveConvexUserId,
   signGithubOAuthState,
 } from "@/lib/repo/github-app";
 import { guardRequest } from "@/lib/security/api-guard";
@@ -24,17 +26,20 @@ export async function POST(req: NextRequest) {
   });
   if (!guarded.ok) return guarded.response;
 
-  if (!isGithubAppConfigured()) {
+  const authMode = getGithubAuthMode();
+  if (authMode === "none") {
     return NextResponse.json(
       {
         configured: false,
-        error: "GitHub App is not configured on this deployment.",
+        authMode: "none",
+        error: "GitHub OAuth is not configured on this deployment.",
       },
       { status: 501 },
     );
   }
 
-  if (!guarded.userId) {
+  const userId = await resolveConvexUserId(req, guarded.userId);
+  if (!userId) {
     return NextResponse.json(
       { error: "Sign in with a Convex account to connect GitHub." },
       { status: 401 },
@@ -43,35 +48,52 @@ export async function POST(req: NextRequest) {
 
   let returnTo = "/home";
   let action: "install" | "oauth" = "install";
+  let popup = false;
   try {
     const raw = await req.text();
     if (raw.trim()) {
-      const parsed = JSON.parse(raw) as { returnTo?: unknown; action?: unknown };
+      const parsed = JSON.parse(raw) as {
+        returnTo?: unknown;
+        action?: unknown;
+        popup?: unknown;
+      };
       if (typeof parsed.returnTo === "string") {
         returnTo = safeRedirectPath(parsed.returnTo, "/home");
       }
       if (parsed.action === "oauth") {
         action = "oauth";
       }
+      if (typeof parsed.popup === "boolean") {
+        popup = parsed.popup;
+      }
     }
   } catch {
     return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
   }
 
-  const config = getGithubAppConfig()!;
   const origin = canonicalOriginFromRequest(req);
   const state = signGithubOAuthState({
-    userId: guarded.userId,
+    userId,
     returnTo,
+    popup,
   });
 
-  const authorizeUrl =
-    action === "oauth"
-      ? `https://github.com/login/oauth/authorize?client_id=${encodeURIComponent(config.clientId)}&redirect_uri=${encodeURIComponent(`${origin}/api/auth/github/callback`)}&state=${encodeURIComponent(state)}`
-      : `https://github.com/apps/${encodeURIComponent(config.appSlug)}/installations/new?state=${encodeURIComponent(state)}`;
+  const callbackUri = `${origin}/api/auth/github/callback`;
+  let authorizeUrl: string;
+  if (authMode === "github-app") {
+    const config = getGithubAppConfig()!;
+    authorizeUrl =
+      action === "oauth"
+        ? `https://github.com/login/oauth/authorize?client_id=${encodeURIComponent(config.clientId)}&redirect_uri=${encodeURIComponent(callbackUri)}&state=${encodeURIComponent(state)}`
+        : `https://github.com/apps/${encodeURIComponent(config.appSlug)}/installations/new?state=${encodeURIComponent(state)}`;
+  } else {
+    const oauthConfig = getGithubOAuthConfig()!;
+    authorizeUrl = `https://github.com/login/oauth/authorize?client_id=${encodeURIComponent(oauthConfig.clientId)}&redirect_uri=${encodeURIComponent(callbackUri)}&scope=${encodeURIComponent("read:user repo")}&state=${encodeURIComponent(state)}`;
+  }
 
   const res = NextResponse.json({
     configured: true,
+    authMode,
     authorizeUrl,
   });
 

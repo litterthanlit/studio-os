@@ -274,7 +274,7 @@ export default function SettingsPage() {
         {/* ── Connections ── */}
         <SectionGroup label="Connections">
           <div className="border-b border-border pb-6">
-            <div className="mb-3 text-[13px] text-text-primary">GitHub (Read-only)</div>
+            <div className="mb-3 text-[13px] text-text-primary">GitHub</div>
             <GitHubConnectionSection />
           </div>
           <div>

@@ -17,10 +17,13 @@ import {
 import { authoringSubsetText } from "@/lib/import/authoring-subset";
 import { canonicalOriginFromRequest } from "@/lib/security/origin";
 import {
+  buildEmptyProjectsOpenCanvasResult,
   buildOpenCanvasResult,
   buildPresentVisualOptionsMcpResult,
   registerStudioOsMcpAppTools,
+  STUDIO_CANVAS_OPEN_UI_META,
   STUDIO_CANVAS_UI_META,
+  type OpenCanvasProjectSummary,
 } from "@/lib/agent/mcp-app-tools";
 
 export type McpToolExtra = {
@@ -96,6 +99,73 @@ function resolveProjectId(
     throw new Error("projectId is required (or bind the token to a project)");
   }
   return resolved;
+}
+
+function normalizeOpenCanvasProjects(raw: unknown): OpenCanvasProjectSummary[] {
+  if (!Array.isArray(raw)) return [];
+  const projects: OpenCanvasProjectSummary[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const rec = entry as Record<string, unknown>;
+    const id = typeof rec.id === "string" && rec.id.trim() ? rec.id.trim() : null;
+    if (!id) continue;
+    const name =
+      typeof rec.name === "string" && rec.name.trim()
+        ? rec.name.trim()
+        : `Project ${id.slice(0, 8)}`;
+    const slug =
+      typeof rec.slug === "string" && rec.slug.trim() ? rec.slug.trim() : undefined;
+    const updatedAt =
+      typeof rec.updatedAt === "number" && Number.isFinite(rec.updatedAt)
+        ? rec.updatedAt
+        : undefined;
+    projects.push({
+      id,
+      name,
+      ...(slug ? { slug } : {}),
+      ...(updatedAt !== undefined ? { updatedAt } : {}),
+    });
+  }
+  return projects;
+}
+
+function pickMostRecentlyUpdatedProject(
+  projects: readonly OpenCanvasProjectSummary[],
+): OpenCanvasProjectSummary | null {
+  if (projects.length === 0) return null;
+  let best = projects[0]!;
+  let bestUpdatedAt =
+    typeof best.updatedAt === "number" ? best.updatedAt : Number.NEGATIVE_INFINITY;
+  for (let i = 1; i < projects.length; i += 1) {
+    const candidate = projects[i]!;
+    const candidateUpdatedAt =
+      typeof candidate.updatedAt === "number"
+        ? candidate.updatedAt
+        : Number.NEGATIVE_INFINITY;
+    if (candidateUpdatedAt > bestUpdatedAt) {
+      best = candidate;
+      bestUpdatedAt = candidateUpdatedAt;
+    }
+  }
+  return best;
+}
+
+async function fetchOpenCanvasProjectsBestEffort(
+  context: StudioOsMcpContext,
+): Promise<OpenCanvasProjectSummary[] | undefined> {
+  try {
+    const projectsResponse = await callStudioApi<JsonRecord>(
+      context,
+      "/api/agent/projects",
+      {},
+    );
+    if (!Array.isArray(projectsResponse.projects)) {
+      return undefined;
+    }
+    return normalizeOpenCanvasProjects(projectsResponse.projects);
+  } catch {
+    return undefined;
+  }
 }
 
 export function registerStudioOsMcpTools(
@@ -1227,20 +1297,51 @@ export function registerStudioOsMcpTools(
         directionId: z.string().optional(),
         mode: z.enum(["canvas", "brainstorm", "inspect"]).optional(),
       },
-      _meta: STUDIO_CANVAS_UI_META,
+      _meta: STUDIO_CANVAS_OPEN_UI_META,
     },
     async (args, extra) => {
       try {
         const context = resolveContext(extra);
-        const resolvedProjectId = resolveProjectId(context, args.projectId);
-        const canvasResponse = await callStudioApi<JsonRecord>(context, "/api/agent/canvas", {
-          action: "get",
-          projectId: resolvedProjectId,
-        });
+        const explicitOrBoundProjectId =
+          args.projectId?.trim() || context.defaultProjectId?.trim() || "";
+
+        let resolvedProjectId = explicitOrBoundProjectId;
+        let projects: OpenCanvasProjectSummary[] | undefined;
+        let canvasResponse: JsonRecord;
+
+        if (!resolvedProjectId) {
+          const projectsResponse = await callStudioApi<JsonRecord>(
+            context,
+            "/api/agent/projects",
+            {},
+          );
+          projects = normalizeOpenCanvasProjects(projectsResponse.projects);
+          const selectedProject = pickMostRecentlyUpdatedProject(projects);
+          if (!selectedProject) {
+            return buildEmptyProjectsOpenCanvasResult(context.apiBase);
+          }
+          resolvedProjectId = selectedProject.id;
+          canvasResponse = await callStudioApi<JsonRecord>(context, "/api/agent/canvas", {
+            action: "get",
+            projectId: resolvedProjectId,
+          });
+        } else {
+          [canvasResponse, projects] = await Promise.all([
+            callStudioApi<JsonRecord>(context, "/api/agent/canvas", {
+              action: "get",
+              projectId: resolvedProjectId,
+            }),
+            fetchOpenCanvasProjectsBestEffort(context),
+          ]);
+        }
+
+        const matchedProject = projects?.find((p) => p.id === resolvedProjectId);
         return buildOpenCanvasResult({
           canvasResponse,
           resolvedProjectId,
           apiBase: context.apiBase,
+          projectName: matchedProject?.name,
+          projects,
           itemId: args.itemId,
           nodeId: args.nodeId,
           directionId: args.directionId,

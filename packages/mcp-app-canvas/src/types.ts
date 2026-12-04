@@ -114,9 +114,16 @@ export type SelectionState = {
   nodeId: string | null;
 };
 
+export type CanvasProjectSummary = {
+  id: string;
+  name: string;
+  slug?: string;
+};
+
 export type NormalizedCanvasPayload = {
   projectId: string | null;
   projectName: string;
+  projects: CanvasProjectSummary[];
   canvasUrl: string | null;
   activeBreakpoint: "desktop" | "mobile";
   items: CanvasItemModel[];
@@ -294,6 +301,23 @@ export function normalizeToolPayload(raw: unknown): NormalizedCanvasPayload {
     readString(data.projectName) ||
     readString(summary.projectName) ||
     (projectId ? `Project ${projectId.slice(0, 8)}` : "Studio OS Canvas");
+
+  const projects: CanvasProjectSummary[] = [];
+  const seenProjectIds = new Set<string>();
+  const rawProjects = Array.isArray(data.projects) ? data.projects : [];
+  for (const rawProj of rawProjects) {
+    if (!isRecord(rawProj)) continue;
+    const id = readString(rawProj.id);
+    if (!id || seenProjectIds.has(id)) continue;
+    seenProjectIds.add(id);
+    const slug = readString(rawProj.slug);
+    projects.push({
+      id,
+      name: readString(rawProj.name) || `Project ${id.slice(0, 8)}`,
+      ...(slug ? { slug } : {}),
+    });
+  }
+
   const canvasUrl =
     (isSafeExternalUrl(data.canvasUrl) ? data.canvasUrl : null) ||
     (isSafeExternalUrl(summary.canvasUrl) ? summary.canvasUrl : null);
@@ -782,6 +806,7 @@ export function normalizeToolPayload(raw: unknown): NormalizedCanvasPayload {
   return {
     projectId,
     projectName,
+    projects,
     canvasUrl,
     activeBreakpoint,
     items,

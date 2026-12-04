@@ -105,7 +105,12 @@ async function testStreamableHttpResourcesAndToolMetadata() {
   assert.equal(listToolsRes.error, undefined, listToolsRes.error?.message);
   const tools = (listToolsRes.result?.tools ?? []) as Array<{
     name: string;
-    _meta?: { ui?: { resourceUri?: string; visibility?: string[] } };
+    _meta?: {
+      ui?: { resourceUri?: string; visibility?: string[] };
+      "com.google.antigravity/ui"?: {
+        entrypoints?: Array<{ type: string; title: string }>;
+      };
+    };
   }>;
   assert.equal(tools.length, 37, "tools/list must expose 37 tools (35 model-facing + 2 app-only)");
 
@@ -127,6 +132,38 @@ async function testStreamableHttpResourcesAndToolMetadata() {
     expectedUiTools,
     "exactly the 6 expected model-facing tools must carry _meta.ui.resourceUri",
   );
+
+  const openCanvasTool = tools.find((t) => t.name === "open_canvas");
+  assert.ok(openCanvasTool, "open_canvas must be present in tools/list");
+  assert.equal(
+    openCanvasTool._meta?.ui?.visibility,
+    undefined,
+    "open_canvas must NOT restrict visibility so model, launch menu, and MCP App can invoke it",
+  );
+  assert.deepEqual(
+    openCanvasTool._meta?.["com.google.antigravity/ui"]?.entrypoints,
+    [
+      { type: "aux_pane", title: "Studio OS Canvas" },
+      { type: "global", title: "Studio OS Canvas" },
+    ],
+    "open_canvas must expose Antigravity aux_pane and global entrypoints",
+  );
+
+  for (const inlineOnlyName of [
+    "present_visual_options",
+    "submit_design",
+    "generate_screen",
+    "generate_screen_set",
+    "get_render",
+  ]) {
+    const tool = tools.find((t) => t.name === inlineOnlyName);
+    assert.ok(tool, `UI tool ${inlineOnlyName} must be present`);
+    assert.equal(
+      tool._meta?.["com.google.antigravity/ui"]?.entrypoints,
+      undefined,
+      `inline-only UI tool ${inlineOnlyName} must NOT expose com.google.antigravity/ui entrypoints`,
+    );
+  }
 
   for (const surgicalName of [
     "patch_node",
@@ -654,10 +691,173 @@ async function testMockServerCompatAndToolDispatch() {
   console.log("  ✓ Mock McpServer compatibility, open_canvas payload, present_visual_options previews, and app-only tool dispatch verified");
 }
 
+async function testOpenCanvasZeroArgDiscoveryAndEmptyProjects() {
+  type Handler = (args: Record<string, unknown>, extra: Record<string, unknown>) => Promise<unknown>;
+
+  // 1. Zero-arg discovery with multiple projects picks highest updatedAt + real name + populates projects
+  {
+    const handlers = new Map<string, Handler>();
+    const calls: Array<{ path: string; body: Record<string, unknown> }> = [];
+    const mockServer = {
+      registerTool: (name: string, _config: Record<string, unknown>, handler: Handler) => {
+        handlers.set(name, handler);
+      },
+    } as unknown as McpServer;
+
+    const state = createEmptyCanvas();
+    registerStudioOsMcpTools(mockServer, () => ({
+      apiBase: "https://studio-os.io",
+      headers: { Authorization: "Bearer sos_user_token" },
+      // Deliberately omit defaultProjectId to test zero-arg discovery
+      dispatch: async (path, init) => {
+        const body = JSON.parse(init.body ?? "{}") as Record<string, unknown>;
+        calls.push({ path, body });
+
+        if (path === "/api/agent/projects") {
+          return new Response(
+            JSON.stringify({
+              projects: [
+                {
+                  id: "proj-older",
+                  name: "Legacy Marketing",
+                  slug: "legacy-marketing",
+                  updatedAt: 1000,
+                },
+                {
+                  id: "proj-newest",
+                  name: "Atelier Design System",
+                  slug: "atelier-design-system",
+                  updatedAt: 5000,
+                },
+                {
+                  id: "proj-middle",
+                  name: "Checkout Flow",
+                  slug: "checkout-flow",
+                  updatedAt: 2500,
+                },
+              ],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+
+        if (path === "/api/agent/canvas" && body.action === "get") {
+          assert.equal(
+            body.projectId,
+            "proj-newest",
+            "zero-arg open_canvas must pick the project with highest updatedAt",
+          );
+          // Notice /api/agent/canvas does NOT return projectName in production
+          return new Response(
+            JSON.stringify({
+              projectId: "proj-newest",
+              revision: 4,
+              canvasState: state,
+              summary: { itemCount: 0, activeBreakpoint: "desktop", selection: state.selection },
+              canvasUrl: "https://studio-os.io/canvas?project=atelier-design-system",
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+
+        return new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      },
+    }));
+
+    const res = (await handlers.get("open_canvas")!({}, {})) as {
+      isError?: boolean;
+      content: Array<{ type: string; text: string }>;
+      structuredContent: {
+        projectId: string | null;
+        projectName: string;
+        projects?: Array<{ id: string; name: string; slug?: string; updatedAt?: number }>;
+      };
+    };
+
+    assert.notEqual(res.isError, true);
+    assert.equal(calls[0]?.path, "/api/agent/projects");
+    assert.equal(calls[1]?.path, "/api/agent/canvas");
+    assert.equal(res.structuredContent.projectId, "proj-newest");
+    assert.equal(res.structuredContent.projectName, "Atelier Design System");
+    assert.doesNotMatch(
+      res.structuredContent.projectName,
+      /^Project /,
+      "projectName must use real project name rather than Project <id> fallback",
+    );
+    assert.ok(
+      res.content[0]?.text.includes("Atelier Design System"),
+      "fallback text includes real project name",
+    );
+    assert.equal(res.structuredContent.projects?.length, 3);
+
+    const normalized = normalizeToolPayload(res);
+    assert.equal(normalized.projectId, "proj-newest");
+    assert.equal(normalized.projectName, "Atelier Design System");
+    assert.deepEqual(normalized.projects, [
+      { id: "proj-older", name: "Legacy Marketing", slug: "legacy-marketing" },
+      { id: "proj-newest", name: "Atelier Design System", slug: "atelier-design-system" },
+      { id: "proj-middle", name: "Checkout Flow", slug: "checkout-flow" },
+    ]);
+  }
+
+  // 2. Zero-arg discovery with 0 projects returns graceful non-error empty result
+  {
+    const handlers = new Map<string, Handler>();
+    const mockServer = {
+      registerTool: (name: string, _config: Record<string, unknown>, handler: Handler) => {
+        handlers.set(name, handler);
+      },
+    } as unknown as McpServer;
+
+    registerStudioOsMcpTools(mockServer, () => ({
+      apiBase: "https://studio-os.io",
+      headers: { Authorization: "Bearer sos_empty_user" },
+      dispatch: async (path) => {
+        if (path === "/api/agent/projects") {
+          return new Response(JSON.stringify({ projects: [] }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        throw new Error(`Unexpected call to ${path} when user has 0 projects`);
+      },
+    }));
+
+    const emptyRes = (await handlers.get("open_canvas")!({}, {})) as {
+      isError?: boolean;
+      content: Array<{ type: string; text: string }>;
+      structuredContent: Record<string, unknown>;
+    };
+
+    assert.notEqual(emptyRes.isError, true, "0 projects open_canvas must be non-error");
+    assert.equal(
+      emptyRes.content[0]?.text,
+      "No Studio OS projects found. Create a project at https://studio-os.io/home first.",
+    );
+    assert.equal(emptyRes.structuredContent.projectId, null);
+    assert.equal(emptyRes.structuredContent.projectName, "Studio OS Canvas");
+    assert.equal(emptyRes.structuredContent.canvasUrl, "https://studio-os.io/home");
+    assert.deepEqual(emptyRes.structuredContent.items, []);
+    assert.deepEqual(emptyRes.structuredContent.projects, []);
+
+    const normalizedEmpty = normalizeToolPayload(emptyRes);
+    assert.equal(normalizedEmpty.projectId, null);
+    assert.equal(normalizedEmpty.projectName, "Studio OS Canvas");
+    assert.deepEqual(normalizedEmpty.projects, []);
+    assert.deepEqual(normalizedEmpty.items, []);
+  }
+
+  console.log("  ✓ Zero-arg open_canvas discovery, real project names, empty-projects fallback, and payload normalization verified");
+}
+
 async function main() {
   console.log("Running mcp-apps-canvas proof...");
   await testStreamableHttpResourcesAndToolMetadata();
   await testMockServerCompatAndToolDispatch();
+  await testOpenCanvasZeroArgDiscoveryAndEmptyProjects();
   console.log("mcp-apps-canvas proof passed");
 }
 

@@ -22,6 +22,7 @@ import "./styles.css";
 const EMPTY_PAYLOAD: NormalizedCanvasPayload = {
   projectId: null,
   projectName: "Studio OS Canvas",
+  projects: [],
   canvasUrl: null,
   activeBreakpoint: "desktop",
   items: [],
@@ -80,6 +81,7 @@ function StudioCanvasApp() {
   const [canToggleFullscreen, setCanToggleFullscreen] = useState<boolean>(true);
   const [isSubmittingAnnotation, setIsSubmittingAnnotation] = useState<boolean>(false);
   const [pickingOptionId, setPickingOptionId] = useState<string | null>(null);
+  const [isSwitchingProject, setIsSwitchingProject] = useState<boolean>(false);
   const [status, setStatus] = useState<{ text: string; tone: "info" | "error" } | null>(null);
 
   const fitPayloadInView = useCallback((targetPayload: NormalizedCanvasPayload) => {
@@ -117,7 +119,13 @@ function StudioCanvasApp() {
 
     app.ontoolresult = (result) => {
       const normalized = normalizeToolPayload(result);
-      setPayload(normalized);
+      setPayload((prev) => ({
+        ...normalized,
+        projects:
+          normalized.projects.length > 0 || normalized.projectId === null
+            ? normalized.projects
+            : prev.projects,
+      }));
       setSelection(normalized.selection);
       setLocalComments([]);
       setLocalSketches([]);
@@ -368,6 +376,47 @@ function StudioCanvasApp() {
     [payload.projectId],
   );
 
+  const handleSelectProject = useCallback(
+    async (nextProjectId: string) => {
+      if (!nextProjectId || nextProjectId === payload.projectId) return;
+      const app = appRef.current;
+      if (!app || app.getHostCapabilities()?.serverTools === undefined) {
+        return;
+      }
+
+      setIsSwitchingProject(true);
+      setStatus({ text: "Switching project...", tone: "info" });
+      try {
+        const res = await app.callServerTool({
+          name: "open_canvas",
+          arguments: { projectId: nextProjectId },
+        });
+        if (res.isError) {
+          setStatus({ text: "Failed to switch project", tone: "error" });
+          return;
+        }
+        const normalized = normalizeToolPayload(res);
+        const next: NormalizedCanvasPayload =
+          normalized.projects.length > 0
+            ? normalized
+            : { ...normalized, projects: payload.projects };
+        setPayload(next);
+        setSelection(next.selection);
+        setLocalComments([]);
+        setLocalSketches([]);
+        setPickedOptionIds({});
+        setStatus(null);
+        didInitialFitRef.current = true;
+        requestAnimationFrame(() => fitPayloadInView(next));
+      } catch {
+        setStatus({ text: "Failed to switch project", tone: "error" });
+      } finally {
+        setIsSwitchingProject(false);
+      }
+    },
+    [fitPayloadInView, payload.projectId, payload.projects],
+  );
+
   const handleToggleFullscreen = useCallback(async () => {
     const app = appRef.current;
     if (!app) return;
@@ -401,11 +450,15 @@ function StudioCanvasApp() {
     >
       <Toolbar
         projectName={payload.projectName}
+        projects={payload.projects}
+        currentProjectId={payload.projectId}
+        isSwitchingProject={isSwitchingProject}
         zoom={zoom}
         mode={mode}
         isFullscreen={isFullscreen}
         canToggleFullscreen={canToggleFullscreen}
         canvasUrl={payload.canvasUrl}
+        onSelectProject={(nextId) => void handleSelectProject(nextId)}
         onModeChange={setMode}
         onFitView={() => fitPayloadInView(payload)}
         onToggleFullscreen={() => void handleToggleFullscreen()}

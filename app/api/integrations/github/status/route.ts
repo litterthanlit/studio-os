@@ -29,6 +29,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({
       configured: false,
       authMode,
+      permissionModel: "public-only",
       publicRepoImportEnabled: true,
       connected: false,
       accountLogin: null,
@@ -48,6 +49,7 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({
         configured: true,
         authMode,
+        permissionModel: "oauth-repo-scope",
         publicRepoImportEnabled: true,
         connected: Boolean(meta?.hasToken),
         accountLogin,
@@ -69,6 +71,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({
       configured: true,
       authMode,
+      permissionModel: "read-only",
       publicRepoImportEnabled: true,
       connected: installations.length > 0,
       accountLogin: installations[0]?.accountLogin ?? null,

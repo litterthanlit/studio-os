@@ -31,6 +31,7 @@ type GitHubInstallation = {
 type GitHubStatus = {
   configured: boolean;
   authMode?: "github-app" | "github-oauth" | "none";
+  permissionModel?: "read-only" | "oauth-repo-scope" | "public-only";
   publicRepoImportEnabled?: boolean;
   connected: boolean;
   accountLogin?: string | null;
@@ -83,6 +84,7 @@ export function GitHubConnectionSection() {
       setStatus({
         configured: Boolean(data.configured),
         authMode: data.authMode,
+        permissionModel: data.permissionModel,
         publicRepoImportEnabled: data.publicRepoImportEnabled,
         connected: Boolean(data.connected),
         accountLogin: data.accountLogin ?? null,
@@ -287,12 +289,22 @@ export function GitHubConnectionSection() {
           <p className="text-[13px] text-text-secondary">
             Import Tailwind tokens, CSS variables, typography, routes, and component catalogs directly when starting a project.
           </p>
-          <p className="flex items-center gap-1.5 text-[11px] text-text-muted">
-            <Lock size={11.5} strokeWidth={1.7} className="shrink-0 text-accent" />
-            <span>
-              Read-only access (<code className="font-mono text-[10.5px]">contents: read</code>,{" "}
-              <code className="font-mono text-[10.5px]">metadata: read</code>). Studio OS never writes or pushes to your repository.
-            </span>
+          <p className="flex items-start gap-1.5 text-[11px] text-text-muted">
+            <Lock size={11.5} strokeWidth={1.7} className="mt-0.5 shrink-0 text-accent" />
+            {visibleStatus?.authMode === "github-oauth" ? (
+              <span>
+                GitHub OAuth requires the <code className="font-mono text-[10.5px]">repo</code>{" "}
+                scope to list private repositories (which includes write access on GitHub, though
+                Studio OS only issues read requests). Configure a GitHub App for GitHub-enforced
+                read-only access (<code className="font-mono text-[10.5px]">contents: read</code>).
+              </span>
+            ) : (
+              <span>
+                Read-only access (<code className="font-mono text-[10.5px]">contents: read</code>,{" "}
+                <code className="font-mono text-[10.5px]">metadata: read</code>). Studio OS never
+                writes or pushes to your repository.
+              </span>
+            )}
           </p>
         </div>
 
@@ -429,7 +441,7 @@ export function GitHubConnectionSection() {
                 {oauthAccountLogin ? `@${oauthAccountLogin}` : "GitHub OAuth"}
               </span>
               <span className="font-mono text-[10px] text-text-muted">
-                OAuth · read-only
+                OAuth · repo scope
               </span>
             </div>
           </div>

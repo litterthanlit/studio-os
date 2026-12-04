@@ -48,8 +48,23 @@ type AnalyzeRepoBody = AnalyzeGithubBody | AnalyzePublicGithubBody | AnalyzeFold
 
 function mapGithubFetchErrorStatus(message: string): number {
   if (message.startsWith("INVALID_")) return 400;
+  if (message.startsWith("GITHUB_RATE_LIMITED") || message.includes(":429")) return 429;
   if (message.includes(":404")) return 404;
   return 502;
+}
+
+function formatGithubFetchErrorMessage(message: string, isPublic: boolean): string {
+  if (message.startsWith("GITHUB_RATE_LIMITED") || message.includes(":429")) {
+    return isPublic
+      ? "GitHub API rate limit reached for unauthenticated public imports. Connect GitHub or use Upload Folder instead."
+      : "GitHub API rate limit reached. Please retry in a moment or use Upload Folder instead.";
+  }
+  if (message.startsWith("GITHUB_FILES_FETCH_INCOMPLETE")) {
+    return isPublic
+      ? "Could not read repository files from GitHub. Retry, connect GitHub, or use Upload Folder."
+      : "Could not read repository files from GitHub. Please retry or use Upload Folder.";
+  }
+  return message;
 }
 
 export async function POST(req: NextRequest) {
@@ -105,9 +120,12 @@ export async function POST(req: NextRequest) {
 
       return NextResponse.json({ analysis });
     } catch (error) {
-      const message =
+      const rawMessage =
         error instanceof Error ? error.message : "Failed to analyze public GitHub repository";
-      return NextResponse.json({ error: message }, { status: mapGithubFetchErrorStatus(message) });
+      return NextResponse.json(
+        { error: formatGithubFetchErrorMessage(rawMessage, true) },
+        { status: mapGithubFetchErrorStatus(rawMessage) },
+      );
     }
   }
 
@@ -164,9 +182,12 @@ export async function POST(req: NextRequest) {
 
         return NextResponse.json({ analysis });
       } catch (error) {
-        const message =
+        const rawMessage =
           error instanceof Error ? error.message : "Failed to analyze GitHub repository";
-        return NextResponse.json({ error: message }, { status: mapGithubFetchErrorStatus(message) });
+        return NextResponse.json(
+          { error: formatGithubFetchErrorMessage(rawMessage, false) },
+          { status: mapGithubFetchErrorStatus(rawMessage) },
+        );
       }
     }
 
@@ -218,8 +239,12 @@ export async function POST(req: NextRequest) {
 
       return NextResponse.json({ analysis });
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Failed to analyze GitHub repository";
-      return NextResponse.json({ error: message }, { status: mapGithubFetchErrorStatus(message) });
+      const rawMessage =
+        error instanceof Error ? error.message : "Failed to analyze GitHub repository";
+      return NextResponse.json(
+        { error: formatGithubFetchErrorMessage(rawMessage, false) },
+        { status: mapGithubFetchErrorStatus(rawMessage) },
+      );
     }
   }
 

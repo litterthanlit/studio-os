@@ -18,7 +18,9 @@ const GITHUB_USER_AGENT = "Studio-OS-App";
 const DEFAULT_OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
 const FULL_NAME_REGEX = /^[a-zA-Z0-9._-]+\/[a-zA-Z0-9._-]+$/;
 const SAFE_GIT_REF_REGEX = /^[a-zA-Z0-9._/-]{1,200}$/;
+const MANIFEST_CODE_REGEX = /^[a-zA-Z0-9_-]{8,128}$/;
 const FILE_FETCH_CONCURRENCY = 6;
+const MAX_REPO_PAGES = 5;
 
 export type GithubAuthMode = "github-app" | "github-oauth" | "none";
 
@@ -126,16 +128,17 @@ export function buildGithubAppManifest(origin: string) {
   } catch {
     // Use fallback origin
   }
-  const callbackUrl = `${safeOrigin}/api/auth/github/callback`;
+  const oauthCallbackUrl = `${safeOrigin}/api/auth/github/callback`;
+  const manifestRedirectUrl = `${safeOrigin}/api/auth/github/manifest-callback`;
   return {
     name: "Studio OS",
     url: safeOrigin,
     hook_attributes: {
-      url: callbackUrl,
+      url: oauthCallbackUrl,
       active: false,
     },
-    redirect_url: callbackUrl,
-    callback_urls: [callbackUrl],
+    redirect_url: manifestRedirectUrl,
+    callback_urls: [oauthCallbackUrl],
     request_oauth_on_install: true,
     public: true,
     default_permissions: {
@@ -143,6 +146,75 @@ export function buildGithubAppManifest(origin: string) {
       metadata: "read",
     },
     default_events: [],
+  };
+}
+
+export type GithubManifestConversionResult = {
+  appId: string;
+  appSlug: string;
+  clientId: string;
+  clientSecret: string;
+  privateKey: string;
+  htmlUrl: string;
+  name: string;
+};
+
+export async function exchangeGithubAppManifestCode(
+  code: string,
+): Promise<GithubManifestConversionResult> {
+  const trimmed = code.trim();
+  if (!MANIFEST_CODE_REGEX.test(trimmed)) {
+    throw new Error("INVALID_MANIFEST_CODE");
+  }
+
+  const res = await fetch(
+    `${GITHUB_API_BASE}/app-manifests/${encodeURIComponent(trimmed)}/conversions`,
+    {
+      method: "POST",
+      headers: {
+        Accept: "application/vnd.github+json",
+        "X-GitHub-Api-Version": GITHUB_API_VERSION,
+        "User-Agent": GITHUB_USER_AGENT,
+      },
+    },
+  );
+
+  if (!res.ok) {
+    throw new Error(`GITHUB_MANIFEST_CONVERSION_FAILED:${res.status}`);
+  }
+
+  const data = (await res.json()) as {
+    id?: number;
+    slug?: string;
+    name?: string;
+    html_url?: string;
+    client_id?: string;
+    client_secret?: string;
+    pem?: string;
+  };
+
+  if (
+    typeof data.id !== "number" ||
+    typeof data.slug !== "string" ||
+    !data.slug ||
+    typeof data.client_id !== "string" ||
+    !data.client_id ||
+    typeof data.client_secret !== "string" ||
+    !data.client_secret ||
+    typeof data.pem !== "string" ||
+    !data.pem
+  ) {
+    throw new Error("GITHUB_MANIFEST_PAYLOAD_INCOMPLETE");
+  }
+
+  return {
+    appId: String(data.id),
+    appSlug: data.slug,
+    clientId: data.client_id,
+    clientSecret: data.client_secret,
+    privateKey: data.pem,
+    htmlUrl: typeof data.html_url === "string" && data.html_url ? data.html_url : `https://github.com/apps/${data.slug}`,
+    name: typeof data.name === "string" && data.name ? data.name : "Studio OS",
   };
 }
 
@@ -555,6 +627,34 @@ function mapGithubRepos(rawRepos: RawGithubRepoItem[], query?: string): GithubRe
   return repos;
 }
 
+export function parseNextGithubLinkUrl(linkHeader: string | null): string | null {
+  if (!linkHeader) return null;
+  for (const part of linkHeader.split(",")) {
+    const match = part.match(/<([^>]+)>\s*;\s*rel=["']?next["']?/i);
+    if (!match?.[1]) continue;
+    try {
+      const parsed = new URL(match[1].trim());
+      if (parsed.protocol === "https:" && parsed.hostname === "api.github.com") {
+        return parsed.toString();
+      }
+    } catch {
+      // Ignore malformed Link entry
+    }
+  }
+  return null;
+}
+
+export function isGithubRateLimitedResponse(res: Response): boolean {
+  if (res.status === 429) return true;
+  if (res.status === 403) {
+    const remaining = res.headers.get("x-ratelimit-remaining");
+    if (remaining === "0" || res.headers.has("retry-after")) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export async function listInstallationRepos(input: {
   installationId: number;
   query?: string;
@@ -562,22 +662,36 @@ export async function listInstallationRepos(input: {
 }): Promise<GithubRepoSummary[]> {
   const { token } = await mintReadOnlyInstallationToken(input.installationId);
   const perPage = Math.min(100, Math.max(1, Math.floor(input.perPage ?? 100)));
-  const res = await fetch(
-    `${GITHUB_API_BASE}/installation/repositories?per_page=${perPage}`,
-    {
-      headers: githubHeaders(token),
-    },
-  );
+  const collected: RawGithubRepoItem[] = [];
+  const seenUrls = new Set<string>();
+  let nextUrl: string | null = `${GITHUB_API_BASE}/installation/repositories?per_page=${perPage}`;
+  let page = 0;
 
-  if (!res.ok) {
-    throw new Error(`GITHUB_REPOS_FETCH_FAILED:${res.status}`);
+  while (nextUrl && page < MAX_REPO_PAGES && !seenUrls.has(nextUrl)) {
+    seenUrls.add(nextUrl);
+    page += 1;
+    const res = await fetch(nextUrl, {
+      headers: githubHeaders(token),
+    });
+
+    if (isGithubRateLimitedResponse(res)) {
+      throw new Error("GITHUB_RATE_LIMITED:429");
+    }
+    if (!res.ok) {
+      throw new Error(`GITHUB_REPOS_FETCH_FAILED:${res.status}`);
+    }
+
+    const data = (await res.json()) as {
+      repositories?: RawGithubRepoItem[];
+    };
+    const items = Array.isArray(data.repositories) ? data.repositories : [];
+    collected.push(...items);
+
+    const parsedNext = parseNextGithubLinkUrl(res.headers.get("link"));
+    nextUrl = parsedNext && items.length >= perPage ? parsedNext : null;
   }
 
-  const data = (await res.json()) as {
-    repositories?: RawGithubRepoItem[];
-  };
-
-  return mapGithubRepos(data.repositories ?? [], input.query);
+  return mapGithubRepos(collected, input.query);
 }
 
 export async function listOAuthUserRepos(input: {
@@ -586,19 +700,63 @@ export async function listOAuthUserRepos(input: {
   perPage?: number;
 }): Promise<GithubRepoSummary[]> {
   const perPage = Math.min(100, Math.max(1, Math.floor(input.perPage ?? 100)));
-  const res = await fetch(
-    `${GITHUB_API_BASE}/user/repos?sort=updated&per_page=${perPage}&affiliation=owner,collaborator,organization_member`,
-    {
-      headers: githubHeaders(input.userAccessToken),
-    },
-  );
+  const collected: RawGithubRepoItem[] = [];
+  const seenIds = new Set<number>();
+  const seenUrls = new Set<string>();
+  let nextUrl: string | null = `${GITHUB_API_BASE}/user/repos?sort=updated&per_page=${perPage}&affiliation=owner,collaborator,organization_member`;
+  let page = 0;
 
-  if (!res.ok) {
-    throw new Error(`GITHUB_REPOS_FETCH_FAILED:${res.status}`);
+  while (nextUrl && page < MAX_REPO_PAGES && !seenUrls.has(nextUrl)) {
+    seenUrls.add(nextUrl);
+    page += 1;
+    const res = await fetch(nextUrl, {
+      headers: githubHeaders(input.userAccessToken),
+    });
+
+    if (isGithubRateLimitedResponse(res)) {
+      throw new Error("GITHUB_RATE_LIMITED:429");
+    }
+    if (!res.ok) {
+      throw new Error(`GITHUB_REPOS_FETCH_FAILED:${res.status}`);
+    }
+
+    const data = (await res.json()) as RawGithubRepoItem[];
+    const items = Array.isArray(data) ? data : [];
+    for (const item of items) {
+      if (typeof item.id === "number" && !seenIds.has(item.id)) {
+        seenIds.add(item.id);
+        collected.push(item);
+      }
+    }
+
+    const parsedNext = parseNextGithubLinkUrl(res.headers.get("link"));
+    nextUrl = parsedNext && items.length >= perPage ? parsedNext : null;
   }
 
-  const data = (await res.json()) as RawGithubRepoItem[];
-  return mapGithubRepos(Array.isArray(data) ? data : [], input.query);
+  // Exact owner/repo lookup so repositories beyond page 5 remain reachable directly by name
+  const exactFullName = input.query ? parsePublicGithubRepo(input.query) : null;
+  if (
+    exactFullName &&
+    !collected.some((item) => item.full_name?.toLowerCase() === exactFullName.toLowerCase())
+  ) {
+    const [owner, repo] = exactFullName.split("/");
+    const directRes = await fetch(
+      `${GITHUB_API_BASE}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`,
+      { headers: githubHeaders(input.userAccessToken) },
+    );
+    if (isGithubRateLimitedResponse(directRes)) {
+      throw new Error("GITHUB_RATE_LIMITED:429");
+    }
+    if (directRes.ok) {
+      const directRepo = (await directRes.json()) as RawGithubRepoItem;
+      if (typeof directRepo.id === "number" && !seenIds.has(directRepo.id)) {
+        seenIds.add(directRepo.id);
+        collected.unshift(directRepo);
+      }
+    }
+  }
+
+  return mapGithubRepos(collected, input.query);
 }
 
 /**
@@ -703,6 +861,9 @@ export async function fetchGitHubRepoFilesWithToken(input: {
     `${GITHUB_API_BASE}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`,
     { headers },
   );
+  if (isGithubRateLimitedResponse(repoRes)) {
+    throw new Error("GITHUB_RATE_LIMITED:429");
+  }
   if (!repoRes.ok) {
     throw new Error(`GITHUB_REPO_ACCESS_FAILED:${repoRes.status}`);
   }
@@ -717,6 +878,9 @@ export async function fetchGitHubRepoFilesWithToken(input: {
     `${GITHUB_API_BASE}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/git/trees/${encodeURIComponent(targetRef)}?recursive=1`,
     { headers },
   );
+  if (isGithubRateLimitedResponse(treeRes)) {
+    throw new Error("GITHUB_RATE_LIMITED:429");
+  }
   if (!treeRes.ok) {
     throw new Error(`GITHUB_TREE_FETCH_FAILED:${treeRes.status}`);
   }
@@ -747,6 +911,7 @@ export async function fetchGitHubRepoFilesWithToken(input: {
   const { selected } = filterAllowlistedPaths(allPaths, normRoot, REPO_MAX_FILES);
   const files: RepoFileInput[] = [];
   let totalBytes = 0;
+  let failedBlobCount = 0;
 
   const candidates = selected.filter((path) => {
     const meta = blobByPath.get(path);
@@ -763,13 +928,22 @@ export async function fetchGitHubRepoFilesWithToken(input: {
           `${GITHUB_API_BASE}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/git/blobs/${encodeURIComponent(meta.sha)}`,
           { headers },
         );
-        if (!blobRes.ok) return null;
+        if (isGithubRateLimitedResponse(blobRes)) {
+          throw new Error("GITHUB_RATE_LIMITED:429");
+        }
+        if (!blobRes.ok) {
+          failedBlobCount += 1;
+          return null;
+        }
         const blob = (await blobRes.json()) as {
           content?: string;
           encoding?: string;
           size?: number;
         };
-        if (typeof blob.content !== "string") return null;
+        if (typeof blob.content !== "string") {
+          failedBlobCount += 1;
+          return null;
+        }
         const content =
           blob.encoding === "base64"
             ? Buffer.from(blob.content.replace(/\n/g, ""), "base64").toString("utf8")
@@ -787,6 +961,10 @@ export async function fetchGitHubRepoFilesWithToken(input: {
       files.push({ path: item.path, content: item.content });
     }
     if (totalBytes >= REPO_MAX_TOTAL_BYTES) break;
+  }
+
+  if (candidates.length > 0 && files.length === 0 && failedBlobCount > 0) {
+    throw new Error("GITHUB_FILES_FETCH_INCOMPLETE:502");
   }
 
   return {

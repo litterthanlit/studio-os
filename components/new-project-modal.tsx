@@ -81,6 +81,7 @@ type GitHubInstallationSummary = {
 type GitHubStatusResponse = {
   configured: boolean;
   authMode?: "github-app" | "github-oauth" | "none";
+  permissionModel?: "read-only" | "oauth-repo-scope" | "public-only";
   publicRepoImportEnabled?: boolean;
   connected: boolean;
   accountLogin?: string | null;
@@ -463,11 +464,15 @@ function NewProjectModalInner({
     el.setAttribute("directory", "");
   }, [source, analysis]);
 
-  const loadGithubRepos = React.useCallback(async () => {
+  const loadGithubRepos = React.useCallback(async (query?: string) => {
     setGithubReposLoading(true);
     setAnalyzeError(null);
     try {
-      const res = await fetch("/api/integrations/github/repos", {
+      const trimmedQuery = query?.trim() ?? "";
+      const url = trimmedQuery
+        ? `/api/integrations/github/repos?q=${encodeURIComponent(trimmedQuery)}`
+        : "/api/integrations/github/repos";
+      const res = await fetch(url, {
         cache: "no-store",
       });
       const data = await res.json();
@@ -477,7 +482,20 @@ function NewProjectModalInner({
         );
       }
       const normalized = normalizeRepoListPayload(data);
-      setGithubRepos(normalized);
+      setGithubRepos((prev) => {
+        if (!trimmedQuery) return normalized;
+        const byFullName = new Map<string, GitHubRepoItem>();
+        for (const item of normalized) {
+          byFullName.set(item.fullName.toLowerCase(), item);
+        }
+        for (const item of prev) {
+          const key = item.fullName.toLowerCase();
+          if (!byFullName.has(key)) {
+            byFullName.set(key, item);
+          }
+        }
+        return Array.from(byFullName.values());
+      });
       setSelectedRepo((prev) => {
         if (prev && normalized.some((r) => r.fullName === prev.fullName)) {
           return prev;
@@ -491,6 +509,19 @@ function NewProjectModalInner({
     }
   }, []);
 
+  React.useEffect(() => {
+    if (source !== "github" || analysis) return;
+    if (!githubStatus?.configured || !githubStatus.connected) return;
+    const trimmed = repoQuery.trim();
+    if (!trimmed) return;
+    const timerId = window.setTimeout(() => {
+      void loadGithubRepos(trimmed);
+    }, 300);
+    return () => {
+      window.clearTimeout(timerId);
+    };
+  }, [repoQuery, source, analysis, githubStatus, loadGithubRepos]);
+
   const refreshGithubStatus = React.useCallback(async (): Promise<GitHubStatusResponse | null> => {
     const res = await fetch("/api/integrations/github/status", { cache: "no-store" });
     const data = (await res.json()) as GitHubStatusResponse & { error?: string };
@@ -500,6 +531,7 @@ function NewProjectModalInner({
     const nextStatus: GitHubStatusResponse = {
       configured: Boolean(data.configured),
       authMode: data.authMode,
+      permissionModel: data.permissionModel,
       publicRepoImportEnabled: data.publicRepoImportEnabled,
       connected: Boolean(data.connected),
       accountLogin: data.accountLogin ?? null,
@@ -530,6 +562,7 @@ function NewProjectModalInner({
         const nextStatus: GitHubStatusResponse = {
           configured: Boolean(data.configured),
           authMode: data.authMode,
+          permissionModel: data.permissionModel,
           publicRepoImportEnabled: data.publicRepoImportEnabled,
           connected: Boolean(data.connected),
           accountLogin: data.accountLogin ?? null,
@@ -573,7 +606,8 @@ function NewProjectModalInner({
         (source === "blank" || analysis !== null) &&
         !(e.target instanceof HTMLTextAreaElement) &&
         !(e.target instanceof HTMLButtonElement) &&
-        !(e.target instanceof HTMLAnchorElement)
+        !(e.target instanceof HTMLAnchorElement) &&
+        !(e.target instanceof HTMLInputElement && e.target.dataset.preventModalEnter === "true")
       ) {
         if (name.trim() && !creating && !analyzing) {
           e.preventDefault();
@@ -1293,9 +1327,20 @@ function NewProjectModalInner({
                           )}
                           <span>{githubConnecting ? "Connecting to GitHub…" : "Continue with GitHub"}</span>
                         </button>
-                        <div className="flex items-center justify-center gap-1.5 text-[11px] text-text-muted">
-                          <Lock size={11.5} strokeWidth={1.7} className="shrink-0 text-accent" />
-                          <span>Read-only access. Studio OS never writes or pushes to your repository.</span>
+                        <div className="flex items-start justify-center gap-1.5 text-center text-[11px] text-text-muted">
+                          <Lock size={11.5} strokeWidth={1.7} className="mt-0.5 shrink-0 text-accent" />
+                          {githubStatus.authMode === "github-oauth" ? (
+                            <span>
+                              GitHub OAuth requires the <code className="font-mono text-[10.5px]">repo</code>{" "}
+                              scope to list private repositories (includes write access on GitHub;
+                              Studio OS only reads). Use a GitHub App for strict read-only access.
+                            </span>
+                          ) : (
+                            <span>
+                              Read-only access (<code className="font-mono text-[10.5px]">contents: read</code>).
+                              Studio OS never writes or pushes to your repository.
+                            </span>
+                          )}
                         </div>
                       </div>
                     ) : null}
@@ -1327,15 +1372,16 @@ function NewProjectModalInner({
                             <Search size={13} className="shrink-0 text-text-muted" />
                             <input
                               type="text"
+                              data-prevent-modal-enter="true"
                               value={repoQuery}
                               onChange={(e) => setRepoQuery(e.target.value)}
-                              placeholder="Search repositories…"
+                              placeholder="Search repositories or owner/repo…"
                               className="w-full bg-transparent text-[12.5px] text-text-primary placeholder:text-text-placeholder outline-none"
                             />
                           </div>
                           <button
                             type="button"
-                            onClick={() => void loadGithubRepos()}
+                            onClick={() => void loadGithubRepos(repoQuery)}
                             disabled={githubReposLoading || analyzing}
                             aria-label="Refresh repositories"
                             className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[4px] border border-card-border text-text-secondary transition-colors hover:bg-surface-hover hover:text-text-primary disabled:opacity-50"
@@ -1437,6 +1483,7 @@ function NewProjectModalInner({
                       <div className="flex items-center gap-2">
                         <input
                           id="public-github-repo-input"
+                          data-prevent-modal-enter="true"
                           type="text"
                           value={publicRepoInput}
                           onChange={(e) => setPublicRepoInput(e.target.value)}
@@ -1494,6 +1541,7 @@ function NewProjectModalInner({
                             </label>
                             <input
                               type="text"
+                              data-prevent-modal-enter="true"
                               value={branchOverride}
                               onChange={(e) => setBranchOverride(e.target.value)}
                               placeholder="default branch"
@@ -1506,6 +1554,7 @@ function NewProjectModalInner({
                             </label>
                             <input
                               type="text"
+                              data-prevent-modal-enter="true"
                               value={rootPath}
                               onChange={(e) => setRootPath(e.target.value)}
                               placeholder="apps/web"
@@ -1569,6 +1618,7 @@ function NewProjectModalInner({
                       </label>
                       <input
                         type="text"
+                        data-prevent-modal-enter="true"
                         value={rootPath}
                         onChange={(e) => setRootPath(e.target.value)}
                         placeholder="apps/web"
@@ -1704,8 +1754,22 @@ function NewProjectModalInner({
                           </label>
                           <input
                             type="text"
+                            data-prevent-modal-enter="true"
+                            aria-label="Preview branch override"
                             value={branchOverride}
                             onChange={(e) => setBranchOverride(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") {
+                                e.preventDefault();
+                                if (!analyzing) {
+                                  if (selectedRepo) {
+                                    void handleAnalyzeGithubRepo(selectedRepo);
+                                  } else if (lastPublicRepo) {
+                                    void handleAnalyzePublicRepo(lastPublicRepo);
+                                  }
+                                }
+                              }
+                            }}
                             placeholder={selectedRepo?.defaultBranch || analysis.linkedRepo.lastSyncedRef || "main"}
                             className="w-full rounded-[4px] border border-border-secondary bg-bg-input px-2 py-1 font-mono text-[11.5px] text-text-primary placeholder:text-text-placeholder outline-none focus:border-border-hover"
                           />
@@ -1716,8 +1780,22 @@ function NewProjectModalInner({
                           </label>
                           <input
                             type="text"
+                            data-prevent-modal-enter="true"
+                            aria-label="Preview subfolder override"
                             value={rootPath}
                             onChange={(e) => setRootPath(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") {
+                                e.preventDefault();
+                                if (!analyzing) {
+                                  if (selectedRepo) {
+                                    void handleAnalyzeGithubRepo(selectedRepo);
+                                  } else if (lastPublicRepo) {
+                                    void handleAnalyzePublicRepo(lastPublicRepo);
+                                  }
+                                }
+                              }
+                            }}
                             placeholder="apps/web"
                             className="w-full rounded-[4px] border border-border-secondary bg-bg-input px-2 py-1 font-mono text-[11.5px] text-text-primary placeholder:text-text-placeholder outline-none focus:border-border-hover"
                           />

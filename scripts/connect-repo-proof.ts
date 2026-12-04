@@ -1,0 +1,728 @@
+/**
+ * Proof gate — Connect Repo V1 (repo analyzer, security, GitHub App, MCP auto-bind, Convex schema):
+ *   1. normalizeRepoKey & normalizeRootPath across HTTPS, SSH, credential-stripped URLs, owner/repo, and .. rejection
+ *   2. isBlockedSecretPath & filterAllowlistedPaths blocking .env*, *.pem, id_rsa, .git/, node_modules/, traversal
+ *   3. analyzeRepoFiles on Next.js App Router + Tailwind v4 @theme + shadcn HSL :root/.dark + next/font/google + @/components/ui/button
+ *   4. analyzeRepoFiles on Tailwind v3 tailwind.config.ts + Vite React + src/pages/
+ *   5. CSS var XSS/injection & secret-value rejection (url(...), </style>, ;, sk_live_...)
+ *   6. GitHub App security (assertReadOnlyGithubPermissions + HMAC state sign/verify/tamper/expiry)
+ *   7. MCP repo auto-bind resolution + monorepo rootPath tie-break + git origin helper + brief repoContext + SKILL.md / mcp-tool-registry.ts checks
+ *   8. Convex security & cascade checks (schema tables/indexes, PROJECT_CHILD_TABLES, assertServiceSecret imports)
+ *
+ * Run: npm run proof:connect-repo
+ */
+import assert from "node:assert/strict";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { buildAgentDesignBrief } from "../lib/agent/agent-design-brief";
+import { resolveRepoMatchedProjectId } from "../lib/agent/convex-agent-client";
+import { registerStudioOsMcpTools } from "../lib/agent/mcp-tool-registry";
+import { isSafeCssVarName, isSafeVariableColor } from "../lib/canvas/design-variables";
+import { analyzeRepoFiles } from "../lib/repo/analyze-repo";
+import {
+  assertReadOnlyGithubPermissions,
+  signGithubOAuthState,
+  verifyGithubOAuthState,
+} from "../lib/repo/github-app";
+import {
+  filterAllowlistedPaths,
+  isBlockedSecretPath,
+  sanitizeRelativeRepoPath,
+} from "../lib/repo/repo-file-filter";
+import { normalizeRepoKey, normalizeRootPath } from "../lib/repo/repo-types";
+import {
+  normalizeGitRepoKey,
+  readGitOriginRepoKey,
+} from "../packages/ide-extension/src/workspace-config";
+
+const ROOT = path.resolve(__dirname, "..");
+
+function readRepoFile(relPath: string): string {
+  return readFileSync(path.join(ROOT, relPath), "utf8");
+}
+
+async function main() {
+  const results: Array<{ name: string; ok: boolean; error?: string }> = [];
+
+  const check = async (name: string, fn: () => void | Promise<void>) => {
+    try {
+      await fn();
+      results.push({ name, ok: true });
+      console.log(`PASS  ${name}`);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      results.push({ name, ok: false, error: msg });
+      console.log(`FAIL  ${name}\n      ${msg}`);
+    }
+  };
+
+  await check("1. normalizeRepoKey & normalizeRootPath across URLs, SSH, credentials, and traversal", () => {
+    assert.equal(normalizeRepoKey("acme/web-app"), "github.com/acme/web-app");
+    assert.equal(
+      normalizeRepoKey("https://github.com/Acme/Web-App.git"),
+      "github.com/acme/web-app",
+    );
+    assert.equal(
+      normalizeRepoKey("https://user:ghp_secretToken123@github.com/Acme/Web-App.git?ref=main#top"),
+      "github.com/acme/web-app",
+    );
+    assert.equal(
+      normalizeRepoKey("ssh://git@github.com/Acme/Web-App.git"),
+      "github.com/acme/web-app",
+    );
+    assert.equal(
+      normalizeRepoKey("git@github.com:Acme/Web-App.git"),
+      "github.com/acme/web-app",
+    );
+    assert.equal(
+      normalizeRepoKey("gitlab.com/Design-Org/Core-UI"),
+      "gitlab.com/design-org/core-ui",
+    );
+    assert.equal(normalizeRepoKey("javascript:alert(1)"), null);
+    assert.equal(normalizeRepoKey("../evil/repo"), null);
+    assert.equal(normalizeRepoKey("not-a-repo"), null);
+
+    assert.equal(normalizeRootPath("./apps/web/"), "apps/web");
+    assert.equal(normalizeRootPath("\\packages\\ui\\"), "packages/ui");
+    assert.equal(normalizeRootPath(".."), "");
+    assert.equal(normalizeRootPath("apps/../secrets"), "");
+    assert.equal(normalizeRootPath("C:\\Users\\foo"), "");
+  });
+
+  await check("2. isBlockedSecretPath & filterAllowlistedPaths block secrets, artifacts, and traversal", () => {
+    const blocked = [
+      ".env",
+      ".env.local",
+      ".env.production",
+      "apps/web/.env",
+      "certs/server.pem",
+      "keys/private.key",
+      ".ssh/id_rsa",
+      ".ssh/id_rsa.pub",
+      "id_ed25519",
+      ".npmrc",
+      ".netrc",
+      ".git/config",
+      "node_modules/react/index.js",
+      ".next/static/chunk.js",
+      "../secret.ts",
+      "/etc/passwd",
+      "C:\\Windows\\System32\\drivers\\etc\\hosts",
+      "public/hero.png",
+    ];
+    for (const p of blocked) {
+      assert.equal(isBlockedSecretPath(p), true, `Expected blocked: ${p}`);
+    }
+    assert.equal(sanitizeRelativeRepoPath("../.env"), null);
+    assert.equal(sanitizeRelativeRepoPath("/etc/passwd"), null);
+    assert.equal(sanitizeRelativeRepoPath("src/app/globals.css\0.txt"), null);
+
+    const filtered = filterAllowlistedPaths([
+      ".env",
+      ".env.local",
+      "certs/dev.pem",
+      "id_rsa",
+      ".git/HEAD",
+      "node_modules/lucide-react/index.js",
+      "../outside.css",
+      "package.json",
+      "tsconfig.json",
+      "components.json",
+      "src/app/globals.css",
+      "src/app/layout.tsx",
+      "src/components/ui/button.tsx",
+      "src/components/ui/button.test.tsx",
+    ]);
+
+    assert.deepEqual(filtered.selected, [
+      "components.json",
+      "package.json",
+      "tsconfig.json",
+      "src/app/globals.css",
+      "src/app/layout.tsx",
+      "src/components/ui/button.tsx",
+    ]);
+    assert.equal(filtered.skippedCount, 8);
+  });
+
+  await check("3. analyzeRepoFiles on Next.js App Router + Tailwind v4 @theme + shadcn HSL + next/font/google", () => {
+    const analysis = analyzeRepoFiles({
+      source: "github",
+      fullName: "acme/design-app",
+      defaultBranch: "main",
+      ref: "abc1234",
+      files: [
+        {
+          path: "package.json",
+          content: JSON.stringify({
+            name: "design-app",
+            dependencies: {
+              next: "^15.1.0",
+              react: "^19.0.0",
+              "lucide-react": "^0.475.0",
+              "@radix-ui/react-dialog": "^1.1.0",
+            },
+            devDependencies: {
+              tailwindcss: "^4.0.0",
+              "@tailwindcss/postcss": "^4.0.0",
+            },
+          }),
+        },
+        {
+          path: "tsconfig.json",
+          content: JSON.stringify({
+            compilerOptions: {
+              paths: {
+                "@/*": ["./src/*"],
+              },
+            },
+          }),
+        },
+        {
+          path: "components.json",
+          content: JSON.stringify({
+            style: "new-york",
+            aliases: {
+              components: "@/components",
+              ui: "@/components/ui",
+            },
+          }),
+        },
+        {
+          path: "src/app/layout.tsx",
+          content: `
+            import { Plus_Jakarta_Sans, JetBrains_Mono } from "next/font/google";
+            const sans = Plus_Jakarta_Sans({ subsets: ["latin"], weight: ["400", "600", "700"] });
+            const mono = JetBrains_Mono({ subsets: ["latin"], weight: ["400", "500"] });
+            export default function RootLayout({ children }: { children: React.ReactNode }) {
+              return <html><body className={sans.className}>{children}</body></html>;
+            }
+          `,
+        },
+        {
+          path: "src/app/globals.css",
+          content: `
+            @import "tailwindcss";
+            @theme {
+              --color-brand: #4f46e5;
+              --font-sans: "Plus Jakarta Sans", sans-serif;
+              --radius-lg: 0.75rem;
+            }
+            :root {
+              --background: 0 0% 100%;
+              --foreground: 222.2 84% 4.9%;
+              --primary: 243 75% 59%;
+              --secondary: 210 40% 96.1%;
+              --border: 214.3 31.8% 91.4%;
+              --radius: 0.5rem;
+            }
+            .dark {
+              --background: 222.2 84% 4.9%;
+              --foreground: 210 40% 98%;
+              --primary: 243 75% 65%;
+              --secondary: 217.2 32.6% 17.5%;
+              --border: 217.2 32.6% 17.5%;
+            }
+          `,
+        },
+        {
+          path: "src/components/ui/button.tsx",
+          content: `
+            import * as React from "react";
+            export interface ButtonProps {
+              variant?: "default" | "outline";
+              size?: "sm" | "md" | "lg";
+            }
+            export function Button({ variant = "default", size = "md" }: ButtonProps) {
+              return <button data-variant={variant} data-size={size} />;
+            }
+          `,
+        },
+      ],
+      allPaths: [
+        "package.json",
+        "tsconfig.json",
+        "components.json",
+        "src/app/layout.tsx",
+        "src/app/globals.css",
+        "src/app/page.tsx",
+        "src/app/(marketing)/pricing/page.tsx",
+        "src/app/dashboard/settings/page.tsx",
+        "src/components/ui/button.tsx",
+      ],
+    });
+
+    assert.equal(analysis.framework, "nextjs-app");
+    assert.equal(analysis.tailwindVersion, "v4");
+    assert.ok(analysis.uiLibraries.includes("shadcn/ui"));
+    assert.ok(analysis.uiLibraries.includes("lucide-react"));
+    assert.equal(analysis.linkedRepo.repoKey, "github.com/acme/design-app");
+    assert.equal(analysis.stats.hasDarkMode, true);
+
+    assert.ok(analysis.designTokens.colors.background);
+    assert.ok(analysis.designTokens.colors.accent);
+    assert.ok(analysis.designTokens.typography.fontFamily.includes("Plus Jakarta Sans"));
+
+    assert.ok(analysis.variableStore.modes.some((m) => /light/i.test(m.name)));
+    assert.ok(analysis.variableStore.modes.some((m) => /dark/i.test(m.name)));
+    assert.ok(analysis.variableStore.variables.length >= 4);
+
+    assert.ok(analysis.dtcg && typeof analysis.dtcg === "object");
+    assert.ok(analysis.tasteProfile.summary.length > 10);
+    assert.equal(analysis.tasteProfile.confidence, 0.85);
+
+    assert.ok(analysis.fonts.some((f) => f.family === "Plus Jakarta Sans"));
+    assert.ok(analysis.routes.some((r) => r.path === "/"));
+    assert.ok(analysis.routes.some((r) => r.path === "/pricing"));
+    assert.ok(analysis.routes.some((r) => r.path === "/dashboard/settings"));
+
+    const buttonComp = analysis.components.find((c) => c.name === "Button");
+    assert.ok(buttonComp, "Button component extracted");
+    assert.equal(buttonComp.importPath, "@/components/ui/button");
+  });
+
+  await check("4. analyzeRepoFiles on Tailwind v3 tailwind.config.ts + Vite React + src/pages/", () => {
+    const analysis = analyzeRepoFiles({
+      source: "folder-upload",
+      fullName: "acme/vite-dashboard",
+      files: [
+        {
+          path: "package.json",
+          content: JSON.stringify({
+            name: "vite-dashboard",
+            dependencies: {
+              react: "^18.3.1",
+              "react-dom": "^18.3.1",
+            },
+            devDependencies: {
+              vite: "^5.4.0",
+              tailwindcss: "^3.4.14",
+            },
+          }),
+        },
+        {
+          path: "tailwind.config.ts",
+          content: `
+            export default {
+              darkMode: "class",
+              theme: {
+                extend: {
+                  colors: {
+                    primary: "#0f766e",
+                    accent: "#f59e0b",
+                    background: "#fafaf9",
+                  },
+                  fontFamily: {
+                    sans: ["Inter", "sans-serif"],
+                    mono: ["Fira Code", "monospace"],
+                  },
+                  borderRadius: {
+                    lg: "10px",
+                  },
+                },
+              },
+            };
+          `,
+        },
+        {
+          path: "src/index.css",
+          content: `@tailwind base;\n@tailwind components;\n@tailwind utilities;\n`,
+        },
+        {
+          path: "src/components/MetricCard.tsx",
+          content: `export const MetricCard = ({ title }: { title: string }) => <div>{title}</div>;`,
+        },
+      ],
+      allPaths: [
+        "package.json",
+        "tailwind.config.ts",
+        "src/index.css",
+        "src/pages/Home.tsx",
+        "src/pages/Billing.tsx",
+        "src/components/MetricCard.tsx",
+      ],
+    });
+
+    assert.equal(analysis.framework, "vite-react");
+    assert.equal(analysis.tailwindVersion, "v3");
+    assert.ok(analysis.routes.some((r) => /home/i.test(r.path)));
+    assert.ok(analysis.routes.some((r) => /billing/i.test(r.path)));
+    assert.ok(analysis.components.some((c) => c.name === "MetricCard"));
+  });
+
+  await check("5. CSS var XSS/injection & secret-value rejection", () => {
+    const analysis = analyzeRepoFiles({
+      source: "folder-upload",
+      fullName: "acme/untrusted-repo",
+      files: [
+        {
+          path: ".env",
+          content: `STRIPE_SECRET=sk_live_51SuperSecret999999\n`,
+        },
+        {
+          path: "src/app/globals.css",
+          content: `
+            :root {
+              --safe-accent: #2563eb;
+              --xss-url: url(https://evil.example/leak);
+              --xss-tag: #fff</style><script>alert(1)</script>;
+              --xss-semi: "#fff; background: red";
+              --xss-expr: expression(alert(1));
+              --leaked-key: sk_live_51AbCdEfGhIjKlMnOp;
+              --leaked-ghp: ghp_1234567890abcdef123456;
+            }
+          `,
+        },
+      ],
+    });
+
+    const lightVars = analysis.extractedCssVars.light;
+    assert.equal(lightVars["--safe-accent"], "#2563eb");
+    assert.equal(lightVars["--xss-url"], undefined);
+    assert.equal(lightVars["--xss-tag"], undefined);
+    assert.equal(lightVars["--xss-semi"], undefined);
+    assert.equal(lightVars["--xss-expr"], undefined);
+    assert.equal(lightVars["--leaked-key"], undefined);
+    assert.equal(lightVars["--leaked-ghp"], undefined);
+
+    const serialized = JSON.stringify(analysis);
+    assert.ok(!serialized.includes("sk_live_"), "secret token stripped from output");
+    assert.ok(!serialized.includes("ghp_123456"), "GitHub PAT stripped from output");
+    assert.ok(!serialized.includes("</style>"), "XSS tag stripped from output");
+    assert.ok(!serialized.includes("evil.example"), "url(...) payload stripped from output");
+
+    for (const v of analysis.variableStore.variables) {
+      assert.ok(isSafeCssVarName(v.cssVar), `unsafe cssVar emitted: ${v.cssVar}`);
+      for (const val of Object.values(v.values)) {
+        if (v.type === "color") {
+          assert.ok(isSafeVariableColor(String(val)), `unsafe color emitted: ${String(val)}`);
+        }
+      }
+    }
+  });
+
+  await check("6. GitHub App security: read-only permissions & HMAC state verification", () => {
+    assert.deepEqual(
+      assertReadOnlyGithubPermissions({ contents: "read", metadata: "read" }),
+      { contents: "read", metadata: "read" },
+    );
+    assert.throws(
+      () => assertReadOnlyGithubPermissions({ contents: "write", metadata: "read" }),
+      /GITHUB_WRITE_SCOPE_FORBIDDEN/,
+    );
+    assert.throws(
+      () => assertReadOnlyGithubPermissions({ contents: "admin", metadata: "read" }),
+      /GITHUB_WRITE_SCOPE_FORBIDDEN/,
+    );
+    assert.throws(
+      () => assertReadOnlyGithubPermissions({ metadata: "read" }),
+      /GITHUB_READ_ONLY_PERMISSION_REQUIRED/,
+    );
+
+    const testSecret = "proof-test-github-oauth-secret-value";
+    const t0 = 1_700_000_000_000;
+    const state = signGithubOAuthState(
+      {
+        userId: "user_123",
+        returnTo: "/home?tab=repos",
+        nowMs: t0,
+        ttlMs: 60_000,
+      },
+      testSecret,
+    );
+
+    const verified = verifyGithubOAuthState(state, {
+      expectedUserId: "user_123",
+      nowMs: t0 + 5_000,
+      secret: testSecret,
+    });
+    assert.ok(verified);
+    assert.equal(verified.userId, "user_123");
+    assert.equal(verified.returnTo, "/home?tab=repos");
+
+    // Wrong user rejected
+    assert.equal(
+      verifyGithubOAuthState(state, {
+        expectedUserId: "user_other",
+        nowMs: t0 + 5_000,
+        secret: testSecret,
+      }),
+      null,
+    );
+
+    // Tampered signature/payload rejected
+    const [p, s] = state.split(".");
+    const tampered = `${p}.${s!.slice(0, -1)}${s!.endsWith("a") ? "b" : "a"}`;
+    assert.equal(
+      verifyGithubOAuthState(tampered, {
+        expectedUserId: "user_123",
+        nowMs: t0 + 5_000,
+        secret: testSecret,
+      }),
+      null,
+    );
+
+    // Expired state rejected
+    assert.equal(
+      verifyGithubOAuthState(state, {
+        expectedUserId: "user_123",
+        nowMs: t0 + 60_001,
+        secret: testSecret,
+      }),
+      null,
+    );
+
+    // Open-redirect returnTo is sanitized by signGithubOAuthState
+    const evilRedirectState = signGithubOAuthState(
+      { userId: "user_123", returnTo: "https://evil.example/phish", nowMs: t0 },
+      testSecret,
+    );
+    const safeVerified = verifyGithubOAuthState(evilRedirectState, {
+      expectedUserId: "user_123",
+      nowMs: t0 + 1_000,
+      secret: testSecret,
+    });
+    assert.equal(safeVerified?.returnTo, "/home");
+  });
+
+  await check("7. MCP repo auto-bind resolution, monorepo rootPath tie-break, git origin helper, brief repoContext, and docs/registry sync", async () => {
+    const monorepoProjects = [
+      {
+        id: "proj-docs",
+        linkedRepo: { fullName: "acme/mono", repoKey: "github.com/acme/mono", rootPath: "apps/docs" },
+        linkedRepoKey: "github.com/acme/mono",
+        updatedAt: 200,
+      },
+      {
+        id: "proj-web",
+        linkedRepo: { fullName: "acme/mono", repoKey: "github.com/acme/mono", rootPath: "apps/web" },
+        linkedRepoKey: "github.com/acme/mono",
+        updatedAt: 100,
+      },
+      {
+        id: "proj-root",
+        linkedRepo: { fullName: "acme/mono", repoKey: "github.com/acme/mono" },
+        linkedRepoKey: "github.com/acme/mono",
+        updatedAt: 50,
+      },
+      {
+        id: "proj-other",
+        linkedRepo: { fullName: "acme/other", repoKey: "github.com/acme/other" },
+        linkedRepoKey: "github.com/acme/other",
+        updatedAt: 500,
+      },
+    ];
+
+    assert.deepEqual(
+      resolveRepoMatchedProjectId(monorepoProjects, "https://github.com/acme/mono.git", "./apps/web/"),
+      { matchedProjectId: "proj-web", matchedRepoKey: "github.com/acme/mono" },
+    );
+    assert.deepEqual(
+      resolveRepoMatchedProjectId(monorepoProjects, "git@github.com:acme/mono.git"),
+      { matchedProjectId: "proj-root", matchedRepoKey: "github.com/acme/mono" },
+    );
+    assert.deepEqual(
+      resolveRepoMatchedProjectId(monorepoProjects, "acme/other"),
+      { matchedProjectId: "proj-other", matchedRepoKey: "github.com/acme/other" },
+    );
+    assert.deepEqual(
+      resolveRepoMatchedProjectId(monorepoProjects, "acme/unknown"),
+      { matchedProjectId: null, matchedRepoKey: "github.com/acme/unknown" },
+    );
+
+    // IDE extension git origin helper strips credentials and reads .git/config
+    const tmpDir = mkdtempSync(path.join(os.tmpdir(), "studio-os-git-origin-"));
+    try {
+      mkdirSync(path.join(tmpDir, ".git"), { recursive: true });
+      writeFileSync(
+        path.join(tmpDir, ".git", "config"),
+        `[core]\n\trepositoryformatversion = 0\n[remote "origin"]\n\turl = https://x-access-token:ghp_secret999@github.com/Acme/Studio.git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n`,
+      );
+      const repoKey = await readGitOriginRepoKey(tmpDir);
+      assert.equal(repoKey, "github.com/acme/studio");
+      assert.equal(normalizeGitRepoKey("git@github.com:Acme/Studio.git"), "github.com/acme/studio");
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
+
+    // Brief includes compact repoContext when repoSnapshot is passed
+    const brief = buildAgentDesignBrief({
+      designTokens: {
+        colors: {
+          primary: "#111827",
+          secondary: "#6366f1",
+          accent: "#4f46e5",
+          background: "#ffffff",
+          surface: "#f8fafc",
+          text: "#0f172a",
+          textMuted: "#64748b",
+          border: "#e2e8f0",
+        },
+        typography: {
+          fontFamily: "Plus Jakarta Sans",
+          scale: {
+            xs: "12px",
+            sm: "14px",
+            base: "16px",
+            lg: "18px",
+            xl: "20px",
+            "2xl": "24px",
+            "3xl": "30px",
+            "4xl": "36px",
+          },
+          weights: { normal: 400, medium: 500, semibold: 600, bold: 700 },
+          lineHeight: { tight: "1.2", normal: "1.5", relaxed: "1.75" },
+        },
+        spacing: { unit: 8, scale: { sm: "8px", md: "16px", lg: "24px" } },
+        radii: { sm: "4px", md: "8px", lg: "12px", xl: "16px", full: "9999px" },
+        shadows: {
+          sm: "0 1px 2px rgba(0,0,0,0.05)",
+          md: "0 4px 6px rgba(0,0,0,0.08)",
+          lg: "0 10px 15px rgba(0,0,0,0.1)",
+        },
+        animation: {
+          spring: {
+            smooth: { stiffness: 120, damping: 20 },
+            snappy: { stiffness: 300, damping: 25 },
+            gentle: { stiffness: 80, damping: 18 },
+            bouncy: { stiffness: 250, damping: 12 },
+          },
+        },
+      },
+      repoSnapshot: {
+        fullName: "acme/design-app",
+        framework: "nextjs-app",
+        tailwindVersion: "v4",
+        fonts: [{ family: "Plus Jakarta Sans", source: "next/font/google", weights: ["400", "700"] }],
+        routes: [{ path: "/", kind: "app-router" }],
+        components: [{ name: "Button", importPath: "@/components/ui/button" }],
+      },
+    });
+    assert.equal(brief.repoContext?.fullName, "acme/design-app");
+    assert.equal(brief.repoContext?.framework, "nextjs-app");
+    assert.equal(brief.repoContext?.components[0]?.importPath, "@/components/ui/button");
+
+    // Verify 37 registered tools preserved + open_canvas / list_projects support repo auto-bind
+    const registered = new Map<
+      string,
+      { config: { inputSchema?: Record<string, unknown>; _meta?: Record<string, unknown> }; handler: (args: Record<string, unknown>, extra: unknown) => Promise<unknown> }
+    >();
+    const mockServer = {
+      registerTool: (
+        name: string,
+        config: { inputSchema?: Record<string, unknown>; _meta?: Record<string, unknown> },
+        handler: (args: Record<string, unknown>, extra: unknown) => Promise<unknown>,
+      ) => {
+        registered.set(name, { config, handler });
+      },
+    } as unknown as McpServer;
+
+    const apiCalls: Array<{ path: string; body: unknown }> = [];
+    registerStudioOsMcpTools(mockServer, () => ({
+      apiBase: "https://studio-os.io",
+      headers: { Authorization: "Bearer test" },
+      dispatch: async (reqPath, init) => {
+        const parsedBody = init.body ? JSON.parse(init.body) : {};
+        apiCalls.push({ path: reqPath, body: parsedBody });
+        if (reqPath === "/api/agent/projects") {
+          return new Response(
+            JSON.stringify({
+              projects: [
+                {
+                  id: "proj-bound-repo",
+                  name: "Bound App",
+                  slug: "bound-app",
+                  updatedAt: 100,
+                  linkedRepo: { source: "github", fullName: "acme/bound-app", repoKey: "github.com/acme/bound-app" },
+                  linkedRepoKey: "github.com/acme/bound-app",
+                },
+              ],
+              matchedProjectId: "proj-bound-repo",
+              matchedRepoKey: "github.com/acme/bound-app",
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            projectId: "proj-bound-repo",
+            projectName: "Bound App",
+            revision: 3,
+            canvasUrl: "https://studio-os.io/canvas?project=bound-app",
+            summary: { items: [], pendingDirections: [] },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      },
+    }));
+
+    assert.equal(registered.size, 37, "MCP tool registry must retain exactly 37 tools");
+    assert.ok("repo" in (registered.get("list_projects")?.config.inputSchema ?? {}));
+    assert.ok("rootPath" in (registered.get("list_projects")?.config.inputSchema ?? {}));
+    assert.ok("repo" in (registered.get("open_canvas")?.config.inputSchema ?? {}));
+    assert.ok("rootPath" in (registered.get("open_canvas")?.config.inputSchema ?? {}));
+
+    const openRes = (await registered.get("open_canvas")!.handler(
+      { repo: "https://github.com/acme/bound-app.git" },
+      {},
+    )) as { structuredContent: Record<string, unknown> };
+    assert.equal(openRes.structuredContent.projectId, "proj-bound-repo");
+    assert.equal(
+      (openRes.structuredContent.linkedRepo as { fullName?: string } | undefined)?.fullName,
+      "acme/bound-app",
+    );
+    assert.equal(apiCalls[0]?.path, "/api/agent/projects");
+    assert.equal(apiCalls[1]?.path, "/api/agent/canvas");
+
+    const docFiles = [
+      "extensions/cursor/skills/studio-canvas/SKILL.md",
+      "extensions/claude/skills/studio-canvas/SKILL.md",
+      "extensions/antigravity/skills/studio-canvas/SKILL.md",
+      "extensions/gemini/skills/studio-canvas/SKILL.md",
+      "extensions/gemini/GEMINI.md",
+    ];
+    for (const docPath of docFiles) {
+      const content = readRepoFile(docPath);
+      assert.ok(content.includes("`list_projects`"), `${docPath} mentions list_projects`);
+      assert.ok(content.includes("`open_canvas`"), `${docPath} mentions open_canvas`);
+      assert.ok(content.includes("`repo`"), `${docPath} documents repo auto-match parameter`);
+    }
+  });
+
+  await check("8. Convex security & cascade checks", () => {
+    const schema = readRepoFile("convex/schema.ts");
+    assert.ok(schema.includes("githubInstallations"), "convex/schema.ts defines githubInstallations");
+    assert.ok(schema.includes("repoSnapshots"), "convex/schema.ts defines repoSnapshots");
+    assert.ok(schema.includes("by_owner_repo_key"), "convex/schema.ts defines by_owner_repo_key index");
+
+    const projects = readRepoFile("convex/projects.ts");
+    assert.ok(
+      projects.includes('"repoSnapshots"') || projects.includes("repoSnapshots"),
+      "convex/projects.ts includes repoSnapshots in PROJECT_CHILD_TABLES",
+    );
+
+    const githubRepos = readRepoFile("convex/githubRepos.ts");
+    assert.match(
+      githubRepos,
+      /import\s*\{[^}]*\bassertServiceSecret\b[^}]*\}\s*from\s*["']\.\/authHelpers["']/,
+      "convex/githubRepos.ts imports assertServiceSecret from ./authHelpers",
+    );
+
+    const providerTokens = readRepoFile("convex/providerTokens.ts");
+    assert.match(
+      providerTokens,
+      /import\s*\{[^}]*\bassertServiceSecret\b[^}]*\}\s*from\s*["']\.\/authHelpers["']/,
+      "convex/providerTokens.ts imports assertServiceSecret from ./authHelpers",
+    );
+  });
+
+  const failed = results.filter((r) => !r.ok);
+  console.log(`\nconnect-repo-proof: ${results.length - failed.length}/${results.length} passed`);
+  if (failed.length > 0) {
+    process.exitCode = 1;
+  }
+}
+
+void main();

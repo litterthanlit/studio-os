@@ -28,6 +28,19 @@ import {
 
 const canvasWriter = v.union(v.literal("user"), v.literal("agent"));
 
+const linkedRepoValidator = v.object({
+  source: v.union(v.literal("github"), v.literal("folder-upload")),
+  fullName: v.string(),
+  githubRepoId: v.optional(v.number()),
+  installationId: v.optional(v.number()),
+  defaultBranch: v.optional(v.string()),
+  rootPath: v.optional(v.string()),
+  repoKey: v.optional(v.string()),
+  lastSyncedRef: v.optional(v.string()),
+  lastAnalyzedAt: v.optional(v.number()),
+  analyzerVersion: v.optional(v.string()),
+});
+
 export const listMine = query({
   args: {},
   handler: async (ctx) => {
@@ -69,6 +82,7 @@ const PROJECT_CHILD_TABLES = [
   { table: "references", index: "by_project", heavy: false, maxBatch: 60 },
   { table: "canvasPresence", index: "by_project", heavy: false, maxBatch: 60 },
   { table: "assets", index: "by_project", heavy: false, maxBatch: 60 },
+  { table: "repoSnapshots", index: "by_project", heavy: false, maxBatch: 16 },
 ] as const;
 
 async function purgeProjectChildrenBatch(
@@ -204,6 +218,8 @@ export const upsertBySlug = mutation({
     name: v.string(),
     brief: v.optional(v.string()),
     color: v.optional(v.string()),
+    linkedRepo: v.optional(linkedRepoValidator),
+    linkedRepoKey: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
     const user = await requireUser(ctx);
@@ -220,11 +236,15 @@ export const upsertBySlug = mutation({
       throw new Error("PROJECT_FORBIDDEN");
     }
 
+    const repoKey = args.linkedRepoKey ?? args.linkedRepo?.repoKey;
+
     if (existing) {
       await ctx.db.patch(existing._id, {
         name: args.name.trim(),
         brief: args.brief?.trim() || undefined,
         color: args.color || existing.color,
+        ...(args.linkedRepo !== undefined ? { linkedRepo: args.linkedRepo } : {}),
+        ...(repoKey !== undefined ? { linkedRepoKey: repoKey } : {}),
         status: "active",
         updatedAt: time,
       });
@@ -239,6 +259,8 @@ export const upsertBySlug = mutation({
       color: args.color || "#4B57DB",
       visibility: "private",
       status: "active",
+      ...(args.linkedRepo !== undefined ? { linkedRepo: args.linkedRepo } : {}),
+      ...(repoKey !== undefined ? { linkedRepoKey: repoKey } : {}),
       createdAt: time,
       updatedAt: time,
     });
@@ -879,6 +901,8 @@ const projectListItem = v.object({
   name: v.string(),
   slug: v.string(),
   brief: v.optional(v.string()),
+  linkedRepo: v.optional(linkedRepoValidator),
+  linkedRepoKey: v.optional(v.string()),
   updatedAt: v.number(),
 });
 
@@ -903,6 +927,8 @@ export const listMineForUserAgent = query({
         name: project.name,
         slug: project.slug,
         brief: project.brief,
+        ...(project.linkedRepo !== undefined ? { linkedRepo: project.linkedRepo } : {}),
+        ...(project.linkedRepoKey !== undefined ? { linkedRepoKey: project.linkedRepoKey } : {}),
         updatedAt: project.updatedAt,
       }));
   },

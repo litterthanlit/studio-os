@@ -32,7 +32,7 @@ Organize every call around returned records. Treat extra fields as opaque; do no
 ## Steps
 
 1. **Ensure the token is configured.** Mint a **project-bound** `sos_live_…` token from canvas **Agent → Connect Agent** (or **Settings → Agent connections**). Export `STUDIO_OS_API_TOKEN` or run `npx tsx packages/connect/src/cli.ts connect --token <token> --client gemini` (or `--client antigravity`). Never invent or commit a token.
-2. **Resolve the project.** If the token is bound, omit `projectId` on every tool call. If unbound, call `list_projects` and pass `Project.id`.
+2. **Resolve the project.** If the token is bound, omit `projectId` on every tool call. If unbound, call `list_projects` and pass `Project.id`, or pass `repo` (e.g. `owner/repo` or git remote URL) and optional `rootPath` to `list_projects` or `open_canvas` to auto-match a Studio OS project linked to the current repository (especially helpful in Cloud Agents without `.studio-os.json`).
 3. **Read context before editing.**
    - Call `get_design_brief` to read taste rules and design tokens, and call `get_references` when the project has references so you see the actual reference images, roles, and annotations.
    - Call `open_canvas` (with optional `itemId`, `nodeId`, `directionId`, or `mode`) to open the interactive `ui://studio-os/canvas` MCP App in MCP Apps-capable hosts or obtain a deep-linked `canvasUrl`.

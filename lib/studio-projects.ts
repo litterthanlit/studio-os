@@ -1,4 +1,5 @@
 import type { StoredProject } from "@/lib/project-store";
+import type { LinkedRepoInfo } from "@/lib/repo/repo-types";
 
 export type RemoteStudioProject = {
   _id: string;
@@ -7,6 +8,8 @@ export type RemoteStudioProject = {
   color?: string;
   createdAt?: number;
   updatedAt?: number;
+  linkedRepo?: LinkedRepoInfo;
+  linkedRepoKey?: string;
 };
 
 export type StudioProjectListItem = {
@@ -16,6 +19,8 @@ export type StudioProjectListItem = {
   createdAt: string;
   convexProjectId?: string;
   source: "convex" | "local";
+  linkedRepo?: LinkedRepoInfo;
+  linkedRepoKey?: string;
 };
 
 function toIso(value: number | string | undefined): string {
@@ -39,6 +44,8 @@ export function mergeStudioProjects(
       createdAt: project.createdAt,
       convexProjectId: project.convexProjectId,
       source: "local" as const,
+      linkedRepo: project.linkedRepo,
+      linkedRepoKey: project.linkedRepoKey,
     }));
   }
 
@@ -52,6 +59,8 @@ export function mergeStudioProjects(
       createdAt: toIso(project.createdAt ?? project.updatedAt),
       convexProjectId: project._id,
       source: "convex",
+      linkedRepo: project.linkedRepo,
+      linkedRepoKey: project.linkedRepoKey,
     });
   }
 
@@ -64,6 +73,8 @@ export function mergeStudioProjects(
         id: project.id || existing.id,
         color: project.color || existing.color,
         createdAt: project.createdAt || existing.createdAt,
+        linkedRepo: existing.linkedRepo ?? project.linkedRepo,
+        linkedRepoKey: existing.linkedRepoKey ?? project.linkedRepoKey,
       });
       continue;
     }
@@ -75,6 +86,8 @@ export function mergeStudioProjects(
       createdAt: project.createdAt,
       convexProjectId: project.convexProjectId,
       source: "local",
+      linkedRepo: project.linkedRepo,
+      linkedRepoKey: project.linkedRepoKey,
     });
   }
 

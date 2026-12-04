@@ -18,6 +18,7 @@ const provider = v.union(
   v.literal("savee"),
   v.literal("cosmosso"),
   v.literal("resend"),
+  v.literal("github"),
   v.literal("internal")
 );
 const inspirationSource = v.union(v.literal("lummi"), v.literal("arena"), v.literal("pinterest"), v.literal("upload"), v.literal("sample"));
@@ -75,13 +76,82 @@ export default defineSchema({
     color: v.string(),
     visibility: projectVisibility,
     status: projectStatus,
+    linkedRepo: v.optional(
+      v.object({
+        source: v.union(v.literal("github"), v.literal("folder-upload")),
+        fullName: v.string(),
+        githubRepoId: v.optional(v.number()),
+        installationId: v.optional(v.number()),
+        defaultBranch: v.optional(v.string()),
+        rootPath: v.optional(v.string()),
+        repoKey: v.optional(v.string()),
+        lastSyncedRef: v.optional(v.string()),
+        lastAnalyzedAt: v.optional(v.number()),
+        analyzerVersion: v.optional(v.string()),
+      }),
+    ),
+    linkedRepoKey: v.optional(v.string()),
     createdAt: timestamp,
     updatedAt: timestamp,
   })
     .index("by_owner", ["ownerId"])
     .index("by_owner_slug", ["ownerId", "slug"])
+    .index("by_owner_repo_key", ["ownerId", "linkedRepoKey"])
     .index("by_slug", ["slug"])
     .index("by_status", ["status"]),
+
+  githubInstallations: defineTable({
+    userId: v.id("users"),
+    installationId: v.number(),
+    accountLogin: v.string(),
+    accountType: v.union(v.literal("User"), v.literal("Organization")),
+    repositorySelection: v.union(v.literal("all"), v.literal("selected")),
+    permissionsSnapshot: v.object({
+      contents: v.literal("read"),
+      metadata: v.literal("read"),
+    }),
+    suspendedAt: v.optional(timestamp),
+    createdAt: timestamp,
+    updatedAt: timestamp,
+  })
+    .index("by_user", ["userId"])
+    .index("by_installation", ["installationId"]),
+
+  repoSnapshots: defineTable({
+    ownerId: v.id("users"),
+    projectId: v.id("projects"),
+    analyzerVersion: v.string(),
+    ref: v.string(),
+    framework: v.string(),
+    tailwindVersion: v.union(v.literal("v4"), v.literal("v3"), v.literal("none")),
+    fonts: v.array(
+      v.object({
+        family: v.string(),
+        source: v.string(),
+        weights: v.array(v.string()),
+      }),
+    ),
+    routes: v.array(
+      v.object({
+        path: v.string(),
+        filePath: v.string(),
+        kind: v.string(),
+      }),
+    ),
+    components: v.array(
+      v.object({
+        name: v.string(),
+        importPath: v.string(),
+        filePath: v.string(),
+        props: v.optional(v.array(v.string())),
+      }),
+    ),
+    extractedCssVars: v.any(),
+    summary: v.any(),
+    createdAt: timestamp,
+  })
+    .index("by_project", ["projectId"])
+    .index("by_owner", ["ownerId"]),
 
   // One canvas document per project (looked up `.unique()` on by_project).
   // `revision` is the shared expectedRevision counter for UI + agent writes.

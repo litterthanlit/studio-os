@@ -117,10 +117,64 @@ export function registerStudioOsMcpTools(
   server.registerTool(
     "list_projects",
     {
-      description: "List Convex projects for the authenticated user.",
-      inputSchema: {},
+      description:
+        "List Convex projects for the authenticated user. Optionally pass repo (owner/repo or git remote URL) and rootPath to auto-match a linked project.",
+      inputSchema: {
+        repo: z
+          .string()
+          .optional()
+          .describe(
+            "Optional repository identifier (e.g. owner/repo or git remote URL) to match a linked Studio OS project.",
+          ),
+        rootPath: z
+          .string()
+          .optional()
+          .describe(
+            "Optional monorepo subfolder path (e.g. apps/web) to break ties when multiple projects link the same repo.",
+          ),
+      },
     },
-    async (_args, extra) => withContext(extra, (context) => callStudioApi(context, "/api/agent/projects", {})),
+    async (args, extra) =>
+      withContext(extra, async (context) => {
+        const payload: JsonRecord = {};
+        if (typeof args.repo === "string" && args.repo.trim()) {
+          payload.repo = args.repo.trim();
+        }
+        if (typeof args.rootPath === "string" && args.rootPath.trim()) {
+          payload.rootPath = args.rootPath.trim();
+        }
+        const res = await callStudioApi<{
+          projects?: Array<
+            JsonRecord & {
+              id?: string;
+              linkedRepo?: { fullName?: string } | null;
+            }
+          >;
+          matchedProjectId?: string | null;
+          matchedRepoKey?: string | null;
+          note?: string;
+        }>(context, "/api/agent/projects", payload);
+
+        const formattedProjects = Array.isArray(res.projects)
+          ? res.projects.map((p) => ({
+              ...p,
+              ...(p.linkedRepo?.fullName ? { linkedRepoName: p.linkedRepo.fullName } : {}),
+            }))
+          : [];
+
+        return {
+          projects: formattedProjects,
+          matchedProjectId: res.matchedProjectId ?? null,
+          matchedRepoKey: res.matchedRepoKey ?? null,
+          ...(res.matchedProjectId
+            ? {
+                matchedProject:
+                  formattedProjects.find((p) => p.id === res.matchedProjectId) ?? null,
+              }
+            : {}),
+          ...(res.note ? { note: res.note } : {}),
+        };
+      }),
   );
 
   server.registerTool(
@@ -1222,6 +1276,18 @@ export function registerStudioOsMcpTools(
         "Open or inspect the Studio OS visual canvas. Loads current canvas items, active brainstorm options, pending directions, selection focus, and a deep-linked canvasUrl. In MCP Apps-capable hosts, renders the interactive Studio OS canvas inline; in text clients, returns a compact summary and canvasUrl.",
       inputSchema: {
         projectId: z.string().optional(),
+        repo: z
+          .string()
+          .optional()
+          .describe(
+            "Optional repository identifier (e.g. owner/repo or git remote URL) to auto-select a linked project when projectId is omitted.",
+          ),
+        rootPath: z
+          .string()
+          .optional()
+          .describe(
+            "Optional monorepo subfolder path (e.g. apps/web) to break ties across projects linked to the same repo.",
+          ),
         itemId: z.string().optional(),
         nodeId: z.string().optional(),
         directionId: z.string().optional(),
@@ -1232,12 +1298,67 @@ export function registerStudioOsMcpTools(
     async (args, extra) => {
       try {
         const context = resolveContext(extra);
-        const resolvedProjectId = resolveProjectId(context, args.projectId);
+        let resolvedProjectId = args.projectId?.trim() || "";
+        let listedProjects:
+          | Array<{
+              id: string;
+              name?: string;
+              slug?: string;
+              updatedAt?: number;
+              linkedRepo?: { fullName?: string; [key: string]: unknown } | null;
+              linkedRepoKey?: string | null;
+            }>
+          | undefined;
+        let matchedProject:
+          | {
+              id: string;
+              linkedRepo?: { fullName?: string; [key: string]: unknown } | null;
+            }
+          | undefined;
+
+        const hasRepoArg = typeof args.repo === "string" && args.repo.trim().length > 0;
+        const hasRootArg = typeof args.rootPath === "string" && args.rootPath.trim().length > 0;
+
+        if (!resolvedProjectId && (hasRepoArg || !context.defaultProjectId?.trim())) {
+          const projectsPayload: JsonRecord = {};
+          if (hasRepoArg) projectsPayload.repo = args.repo!.trim();
+          if (hasRootArg) projectsPayload.rootPath = args.rootPath!.trim();
+
+          const projectsRes = await callStudioApi<{
+            projects?: Array<{
+              id: string;
+              name?: string;
+              slug?: string;
+              updatedAt?: number;
+              linkedRepo?: { fullName?: string; [key: string]: unknown } | null;
+              linkedRepoKey?: string | null;
+            }>;
+            matchedProjectId?: string | null;
+          }>(context, "/api/agent/projects", projectsPayload);
+
+          listedProjects = Array.isArray(projectsRes.projects) ? projectsRes.projects : [];
+          if (typeof projectsRes.matchedProjectId === "string" && projectsRes.matchedProjectId.trim()) {
+            resolvedProjectId = projectsRes.matchedProjectId.trim();
+          } else if (context.defaultProjectId?.trim()) {
+            resolvedProjectId = context.defaultProjectId.trim();
+          } else if (listedProjects.length > 0) {
+            const sorted = [...listedProjects].sort(
+              (a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0),
+            );
+            resolvedProjectId = sorted[0]!.id;
+          }
+          matchedProject = listedProjects.find((p) => p.id === resolvedProjectId);
+        }
+
+        if (!resolvedProjectId) {
+          resolvedProjectId = resolveProjectId(context, args.projectId);
+        }
+
         const canvasResponse = await callStudioApi<JsonRecord>(context, "/api/agent/canvas", {
           action: "get",
           projectId: resolvedProjectId,
         });
-        return buildOpenCanvasResult({
+        const openResult = buildOpenCanvasResult({
           canvasResponse,
           resolvedProjectId,
           apiBase: context.apiBase,
@@ -1246,6 +1367,31 @@ export function registerStudioOsMcpTools(
           directionId: args.directionId,
           mode: args.mode,
         });
+
+        const linkedRepo =
+          matchedProject?.linkedRepo ??
+          (canvasResponse.linkedRepo && typeof canvasResponse.linkedRepo === "object"
+            ? canvasResponse.linkedRepo
+            : undefined);
+
+        if (linkedRepo || (listedProjects && listedProjects.length > 0)) {
+          openResult.structuredContent = {
+            ...openResult.structuredContent,
+            ...(linkedRepo ? { linkedRepo } : {}),
+            ...(listedProjects && listedProjects.length > 0
+              ? {
+                  projects: listedProjects.map((p) => ({
+                    id: p.id,
+                    name: p.name ?? p.id,
+                    ...(p.slug ? { slug: p.slug } : {}),
+                    ...(p.linkedRepo ? { linkedRepo: p.linkedRepo } : {}),
+                  })),
+                }
+              : {}),
+          };
+        }
+
+        return openResult;
       } catch (error) {
         return errorResult(error instanceof Error ? error.message : "Tool failed");
       }

@@ -34,7 +34,7 @@ Organize every call around returned records. Treat extra fields as opaque; do no
 
 ## Steps
 
-1. **Resolve the project.** If the connection is bound to a project, omit `projectId` on every tool call. Otherwise call `list_projects` and pass `Project.id`.
+1. **Resolve the project.** If the connection is bound to a project, omit `projectId` on every tool call. Otherwise call `list_projects` and pass `Project.id`, or pass `repo` (e.g. `owner/repo` or git remote URL) and optional `rootPath` to `list_projects` or `open_canvas` to auto-match a Studio OS project linked to the current repository (especially helpful in Cloud Agents without `.studio-os.json`).
 2. **Read context before editing.**
    - Call `get_design_brief` to read taste rules and design tokens, and call `get_references` when the project has references so you see the actual reference images, roles, and annotations.
    - Call `open_canvas` (with optional `itemId`, `nodeId`, `directionId`, or `mode`) to render the interactive `ui://studio-os/canvas` MCP App inline in MCP Apps-capable hosts or obtain a deep-linked `canvasUrl`.

@@ -10,6 +10,7 @@ import type {
   GeneratedVariant,
 } from "@/lib/canvas/compose";
 import type { SiteType } from "@/lib/canvas/templates";
+import type { LinkedRepoInfo } from "@/lib/repo/repo-types";
 
 export type StoredProject = {
   id: string;
@@ -18,6 +19,8 @@ export type StoredProject = {
   color: string;
   createdAt: string;
   convexProjectId?: string;
+  linkedRepo?: LinkedRepoInfo;
+  linkedRepoKey?: string;
 };
 
 export type StoredProjectFont = {
@@ -180,6 +183,8 @@ export function saveProject(project: StoredProject) {
   const nextProject: StoredProject = {
     ...project,
     convexProjectId: project.convexProjectId ?? existing?.convexProjectId,
+    linkedRepo: project.linkedRepo ?? existing?.linkedRepo,
+    linkedRepoKey: project.linkedRepoKey ?? existing?.linkedRepoKey,
   };
   const nextProjects = [
     nextProject,

@@ -278,3 +278,113 @@ export async function pickTargetWorkspaceFolder(
   if (!pickFolder) return folders[0];
   return pickFolder(folders);
 }
+
+/**
+ * Normalizes a git remote URL or `owner/repo` string into `<host>/<owner>/<repo>`,
+ * stripping any embedded `user:token@` credentials, `.git` suffixes, and query/hash fragments.
+ */
+export function normalizeGitRepoKey(raw: string): string | null {
+  if (typeof raw !== "string") return null;
+  let value = raw.trim();
+  if (!value || /[\s\u0000-\u001F\u007F]/.test(value)) return null;
+
+  // Strip trailing query/hash if present
+  value = value.replace(/[?#].*$/, "");
+
+  let host = "github.com";
+  let repoPath = "";
+
+  // SCP-style SSH: git@github.com:owner/repo.git
+  const scpMatch = /^(?:[^@:/]+@)?([a-zA-Z0-9.-]+):(.+)$/.exec(value);
+  if (scpMatch && !/^[a-zA-Z]+:\/\//.test(value)) {
+    host = scpMatch[1]!.toLowerCase();
+    repoPath = scpMatch[2]!;
+  } else if (/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(value)) {
+    try {
+      const parsed = new URL(value);
+      // Explicitly discard parsed.username / parsed.password credentials
+      host = parsed.hostname.toLowerCase();
+      repoPath = parsed.pathname;
+    } catch {
+      return null;
+    }
+  } else {
+    // Strip any accidental user:token@ prefix on bare host/owner/repo inputs
+    const withoutCreds = value.replace(/^[^@/]+@/, "");
+    const parts = withoutCreds.replace(/^\/+|\/+$/g, "").split("/").filter(Boolean);
+    if (parts.length === 2) {
+      host = "github.com";
+      repoPath = `${parts[0]}/${parts[1]}`;
+    } else if (parts.length >= 3 && parts[0]!.includes(".")) {
+      host = parts[0]!.toLowerCase();
+      repoPath = `${parts[1]}/${parts[2]}`;
+    } else {
+      return null;
+    }
+  }
+
+  const cleaned = repoPath
+    .replace(/^\/+|\/+$/g, "")
+    .replace(/\.git$/i, "")
+    .replace(/\/+$/g, "");
+  const segments = cleaned.split("/").filter(Boolean);
+  if (segments.length < 2) return null;
+
+  const owner = segments[0]!.toLowerCase();
+  const repo = segments[1]!.toLowerCase();
+  if (
+    !host ||
+    !owner ||
+    !repo ||
+    owner === "." ||
+    owner === ".." ||
+    repo === "." ||
+    repo === ".." ||
+    !/^[a-z0-9._-]+$/i.test(host) ||
+    !/^[a-z0-9._-]+$/i.test(owner) ||
+    !/^[a-z0-9._-]+$/i.test(repo)
+  ) {
+    return null;
+  }
+
+  return `${host}/${owner}/${repo}`;
+}
+
+/**
+ * Extracts `[remote "origin"] url = ...` from `.git/config` text and normalizes it
+ * without returning credentials.
+ */
+export function parseGitOriginRepoKeyFromConfigText(configText: string): string | null {
+  const lines = configText.split(/\r?\n/);
+  let inOriginSection = false;
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith("#") || line.startsWith(";")) continue;
+    if (line.startsWith("[")) {
+      inOriginSection = /^\[remote\s+"origin"\]$/i.test(line);
+      continue;
+    }
+    if (!inOriginSection) continue;
+    const match = /^url\s*=\s*(.+)$/i.exec(line);
+    if (match) {
+      const normalized = normalizeGitRepoKey(match[1]!.trim());
+      if (normalized) return normalized;
+    }
+  }
+  return null;
+}
+
+/**
+ * Reads `<workspaceDir>/.git/config` locally and returns the normalized `[remote "origin"]`
+ * repository key (e.g. `github.com/owner/repo`), stripping any embedded credentials.
+ */
+export async function readGitOriginRepoKey(workspaceDir: string): Promise<string | null> {
+  if (!workspaceDir) return null;
+  try {
+    const configPath = path.join(workspaceDir, ".git", "config");
+    const raw = await readFile(configPath, "utf8");
+    return parseGitOriginRepoKeyFromConfigText(raw);
+  } catch {
+    return null;
+  }
+}

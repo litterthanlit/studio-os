@@ -7,7 +7,11 @@ import {
 import { buildAgentDesignBrief } from "@/lib/agent/agent-design-brief";
 import { agentRateLimitSubject } from "@/lib/agent/agent-rate-limit";
 import { buildCanvasSummary } from "@/lib/agent/canvas-agent-ops";
-import { agentLoadCanvas, rememberRevision } from "@/lib/agent/convex-agent-client";
+import {
+  agentLoadCanvas,
+  agentLoadRepoSnapshot,
+  rememberRevision,
+} from "@/lib/agent/convex-agent-client";
 import { loadEffectiveAgentDesignState } from "@/lib/agent/effective-design-state";
 import { normalizeRemoteCanvasState } from "@/lib/canvas/canvas-convex-sync";
 import type { FidelityMode } from "@/lib/canvas/directive-compiler";
@@ -71,13 +75,14 @@ export async function POST(req: NextRequest) {
   const convexAuth = agentConvexAuthFromResult(auth);
 
   try {
-    const [doc, effectiveState] = await Promise.all([
+    const [doc, effectiveState, repoSnapshot] = await Promise.all([
       agentLoadCanvas(convexAuth, auth.projectId!),
       loadEffectiveAgentDesignState({
         auth: convexAuth,
         projectId: auth.projectId!,
         fidelityMode: resolvedFidelityMode,
       }),
+      agentLoadRepoSnapshot(convexAuth, auth.projectId!),
     ]);
 
     const canvasState = doc?.state
@@ -96,6 +101,7 @@ export async function POST(req: NextRequest) {
       existingScreens: summary.artboards,
       sketches: summary.sketches,
       pendingDirections: summary.pendingDirections,
+      repoSnapshot,
       fidelityMode: resolvedFidelityMode,
       appScreen: appScreen === true,
     });

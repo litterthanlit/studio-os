@@ -21,6 +21,7 @@ import type * as designState from "../designState.js";
 import type * as embedSessions from "../embedSessions.js";
 import type * as evals from "../evals.js";
 import type * as generationRuns from "../generationRuns.js";
+import type * as githubRepos from "../githubRepos.js";
 import type * as http from "../http.js";
 import type * as inspiration from "../inspiration.js";
 import type * as inspirationAdmin from "../inspirationAdmin.js";
@@ -56,6 +57,7 @@ declare const fullApi: ApiFromModules<{
   embedSessions: typeof embedSessions;
   evals: typeof evals;
   generationRuns: typeof generationRuns;
+  githubRepos: typeof githubRepos;
   http: typeof http;
   inspiration: typeof inspiration;
   inspirationAdmin: typeof inspirationAdmin;

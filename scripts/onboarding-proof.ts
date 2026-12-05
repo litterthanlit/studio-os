@@ -10,7 +10,7 @@
  * Run: npm run proof:onboarding
  */
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import {
   analyzeRepoError,
@@ -134,5 +134,23 @@ assert.ok(/role="alert"[\s\S]{0,120}connectError/.test(settingsSrc), "Settings s
 const manifestRoute = readFileSync(path.join(ROOT, "app/api/auth/github/manifest-callback/route.ts"), "utf8");
 assert.ok(!/Settings/.test(manifestRoute), "manifest-callback no longer points operators to Settings");
 assert.ok(manifestRoute.includes("docs/deploy/github.md"), "manifest-callback points to docs/deploy/github.md");
+
+// The GitHub App is the one way to connect: the OAuth-app mode is gone from every source tree.
+const OAUTH_MODE_MARKERS = ['"github-oauth"', "getGithubOAuthConfig", "listOAuthUserRepos", "GITHUB_OAUTH_CLIENT_ID"];
+function listSourceFiles(dir: string): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    if (entry.name === "_generated" || entry.name === "node_modules") return [];
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) return listSourceFiles(full);
+    return /\.(ts|tsx|js|mjs)$/.test(entry.name) ? [full] : [];
+  });
+}
+const oauthModeHits = ["app", "lib", "components", "convex"]
+  .flatMap((dir) => listSourceFiles(path.join(ROOT, dir)))
+  .flatMap((file) => {
+    const src = readFileSync(file, "utf8");
+    return OAUTH_MODE_MARKERS.filter((marker) => src.includes(marker)).map((marker) => `${path.relative(ROOT, file)}: ${marker}`);
+  });
+assert.deepEqual(oauthModeHits, [], "no OAuth-app mode left in app/, lib/, components/ or convex/");
 
 console.log("onboarding proof: all checks passed");

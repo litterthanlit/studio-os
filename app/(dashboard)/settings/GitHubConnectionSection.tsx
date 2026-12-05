@@ -31,8 +31,8 @@ type GitHubInstallation = {
 
 type GitHubStatus = {
   configured: boolean;
-  authMode?: "github-app" | "github-oauth" | "none";
-  permissionModel?: "read-only" | "oauth-repo-scope" | "public-only";
+  authMode?: "github-app" | "none";
+  permissionModel?: "read-only" | "public-only";
   publicRepoImportEnabled?: boolean;
   connected: boolean;
   accountLogin?: string | null;
@@ -202,7 +202,6 @@ export function GitHubConnectionSection() {
 
   const visibleStatus = signedIn ? status : null;
   const installations = visibleStatus?.installations ?? [];
-  const oauthAccountLogin = visibleStatus?.accountLogin ?? null;
   const statusLabel =
     loading || (signedIn && !visibleStatus && !error)
       ? "Checking…"
@@ -221,20 +220,11 @@ export function GitHubConnectionSection() {
           </p>
           <p className="flex items-start gap-1.5 text-[11px] text-text-muted">
             <Lock size={11.5} strokeWidth={1.7} className="mt-0.5 shrink-0 text-accent" />
-            {visibleStatus?.authMode === "github-oauth" ? (
-              <span>
-                GitHub OAuth requires the <code className="font-mono text-[10.5px]">repo</code>{" "}
-                scope to list private repositories (which includes write access on GitHub, though
-                Studio OS only issues read requests). Configure a GitHub App for GitHub-enforced
-                read-only access (<code className="font-mono text-[10.5px]">contents: read</code>).
-              </span>
-            ) : (
-              <span>
-                Read-only access (<code className="font-mono text-[10.5px]">contents: read</code>,{" "}
-                <code className="font-mono text-[10.5px]">metadata: read</code>). Studio OS never
-                writes or pushes to your repository.
-              </span>
-            )}
+            <span>
+              Read-only access (<code className="font-mono text-[10.5px]">contents: read</code>,{" "}
+              <code className="font-mono text-[10.5px]">metadata: read</code>). Studio OS never
+              writes or pushes to your repository.
+            </span>
           </p>
         </div>
 
@@ -293,24 +283,6 @@ export function GitHubConnectionSection() {
             ))}
           </div>
         </div>
-      ) : visibleStatus?.connected ? (
-        <div className="space-y-2">
-          <div className="text-[11px] font-medium uppercase tracking-[0.08em] text-text-muted">
-            Connected account
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <div className="inline-flex items-center gap-2 rounded-[4px] border border-border bg-bg-input px-2.5 py-1.5">
-              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-              <GitHubMark className="h-3.5 w-3.5 text-text-primary" />
-              <span className="font-mono text-[12px] text-text-primary">
-                {oauthAccountLogin ? `@${oauthAccountLogin}` : "GitHub OAuth"}
-              </span>
-              <span className="font-mono text-[10px] text-text-muted">
-                OAuth · repo scope
-              </span>
-            </div>
-          </div>
-        </div>
       ) : null}
 
       {visibleStatus?.connected && repoCount !== null ? (
@@ -344,9 +316,7 @@ export function GitHubConnectionSection() {
               {connecting
                 ? "Connecting…"
                 : visibleStatus.connected
-                  ? visibleStatus.authMode === "github-oauth"
-                    ? "Reconnect"
-                    : "Reconnect / Manage Repos"
+                  ? "Reconnect / Manage Repos"
                   : "Connect GitHub"}
             </span>
           </button>

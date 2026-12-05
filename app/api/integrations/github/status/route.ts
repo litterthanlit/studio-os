@@ -3,7 +3,6 @@ import {
   buildGithubAppManifest,
   getGithubAppConfig,
   getGithubAuthMode,
-  getUserGithubIntegrationMetadataFromConvex,
   listUserGithubInstallationsFromConvex,
 } from "@/lib/repo/github-app";
 import { guardRequest } from "@/lib/security/api-guard";
@@ -40,24 +39,6 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    if (authMode === "github-oauth") {
-      const meta = await getUserGithubIntegrationMetadataFromConvex(req, guarded.userId);
-      const accountLogin =
-        meta?.metadata && typeof meta.metadata.accountLogin === "string"
-          ? meta.metadata.accountLogin
-          : null;
-      return NextResponse.json({
-        configured: true,
-        authMode,
-        permissionModel: "oauth-repo-scope",
-        publicRepoImportEnabled: true,
-        connected: Boolean(meta?.hasToken),
-        accountLogin,
-        appSlug: null,
-        installations: [],
-      });
-    }
-
     const config = getGithubAppConfig()!;
     const rows = await listUserGithubInstallationsFromConvex(req, guarded.userId);
     const installations = rows.map((row) => ({

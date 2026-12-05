@@ -2,7 +2,6 @@ import { NextRequest, NextResponse } from "next/server";
 import {
   getGithubAppConfig,
   getGithubAuthMode,
-  getGithubOAuthConfig,
   resolveConvexUserId,
   signGithubOAuthState,
 } from "@/lib/repo/github-app";
@@ -32,7 +31,7 @@ export async function POST(req: NextRequest) {
       {
         configured: false,
         authMode: "none",
-        error: "GitHub OAuth is not configured on this deployment.",
+        error: "The GitHub App is not configured on this deployment.",
       },
       { status: 501 },
     );
@@ -79,17 +78,11 @@ export async function POST(req: NextRequest) {
   });
 
   const callbackUri = `${origin}/api/auth/github/callback`;
-  let authorizeUrl: string;
-  if (authMode === "github-app") {
-    const config = getGithubAppConfig()!;
-    authorizeUrl =
-      action === "oauth"
-        ? `https://github.com/login/oauth/authorize?client_id=${encodeURIComponent(config.clientId)}&redirect_uri=${encodeURIComponent(callbackUri)}&state=${encodeURIComponent(state)}`
-        : `https://github.com/apps/${encodeURIComponent(config.appSlug)}/installations/new?state=${encodeURIComponent(state)}`;
-  } else {
-    const oauthConfig = getGithubOAuthConfig()!;
-    authorizeUrl = `https://github.com/login/oauth/authorize?client_id=${encodeURIComponent(oauthConfig.clientId)}&redirect_uri=${encodeURIComponent(callbackUri)}&scope=${encodeURIComponent("read:user repo")}&state=${encodeURIComponent(state)}`;
-  }
+  const config = getGithubAppConfig()!;
+  const authorizeUrl =
+    action === "oauth"
+      ? `https://github.com/login/oauth/authorize?client_id=${encodeURIComponent(config.clientId)}&redirect_uri=${encodeURIComponent(callbackUri)}&state=${encodeURIComponent(state)}`
+      : `https://github.com/apps/${encodeURIComponent(config.appSlug)}/installations/new?state=${encodeURIComponent(state)}`;
 
   const res = NextResponse.json({
     configured: true,

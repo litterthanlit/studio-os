@@ -8,7 +8,7 @@
  *   6. GitHub App security (assertReadOnlyGithubPermissions + HMAC state sign/verify/tamper/expiry)
  *   7. MCP repo auto-bind resolution + monorepo rootPath tie-break + git origin helper + brief repoContext + SKILL.md / mcp-tool-registry.ts checks
  *   8. Convex security & cascade checks (schema tables/indexes, PROJECT_CHILD_TABLES, assertServiceSecret imports)
- *   9. Dual-mode GitHub auth (github-app / github-oauth / none), manifest builder, popup state, & strict public repo parser
+ *   9. GitHub auth mode (github-app / none), manifest builder, popup state, & strict public repo parser
  *  10. Popup postMessage origin isolation & Studio OS UI invariants (zero rounded-lg/xl, zero emojis, github-public wiring)
  *
  * Run: npm run proof:connect-repo
@@ -28,9 +28,7 @@ import {
   buildGithubAppManifest,
   fetchGitHubRepoFilesWithToken,
   getGithubAuthMode,
-  isGithubAnyAuthConfigured,
   isGithubAppConfigured,
-  listOAuthUserRepos,
   parseNextGithubLinkUrl,
   parsePublicGithubRepo,
   signGithubOAuthState,
@@ -732,7 +730,7 @@ async function main() {
     );
   });
 
-  await check("9. Dual-mode GitHub auth, manifest builder, popup OAuth state & strict public repo parser", () => {
+  await check("9. GitHub App auth mode, manifest builder, popup OAuth state & strict public repo parser", () => {
     const githubEnvKeys = [
       "GITHUB_APP_ID",
       "GITHUB_APP_PRIVATE_KEY",
@@ -750,20 +748,18 @@ async function main() {
         delete process.env[key];
       }
       assert.equal(getGithubAuthMode(), "none");
-      assert.equal(isGithubAnyAuthConfigured(), false);
       assert.equal(isGithubAppConfigured(), false);
 
-      process.env.GITHUB_CLIENT_ID = "oauth-client-id";
-      process.env.GITHUB_CLIENT_SECRET = "oauth-client-secret";
-      assert.equal(getGithubAuthMode(), "github-oauth");
-      assert.equal(isGithubAnyAuthConfigured(), true);
+      // A client ID and secret alone configure nothing: the GitHub App is the one way in.
+      process.env.GITHUB_CLIENT_ID = "app-client-id";
+      process.env.GITHUB_CLIENT_SECRET = "app-client-secret";
+      assert.equal(getGithubAuthMode(), "none");
       assert.equal(isGithubAppConfigured(), false);
 
       process.env.GITHUB_APP_ID = "123456";
       process.env.GITHUB_APP_PRIVATE_KEY = "-----BEGIN RSA PRIVATE KEY-----\\nTEST\\n-----END RSA PRIVATE KEY-----";
       process.env.GITHUB_APP_SLUG = "studio-os-app";
       assert.equal(getGithubAuthMode(), "github-app");
-      assert.equal(isGithubAnyAuthConfigured(), true);
       assert.equal(isGithubAppConfigured(), true);
     } finally {
       for (const key of githubEnvKeys) {
@@ -832,7 +828,7 @@ async function main() {
     assert.equal(parsePublicGithubRepo("../secret/repo"), null);
   });
 
-  await check("10. Popup postMessage origin isolation, OAuth scope disclosure, rate-limit surface, pagination & UI invariants", async () => {
+  await check("10. Popup postMessage origin isolation, read-only disclosure, rate-limit surface & UI invariants", async () => {
     const callbackSource = readRepoFile("app/api/auth/github/callback/route.ts");
     assert.ok(
       !/postMessage\([^)]*,\s*["']\*["']\s*\)/.test(callbackSource),
@@ -848,6 +844,10 @@ async function main() {
       callbackSource.includes("\\\\u003c"),
       "callback route must escape '<' as \\u003c in serialized inline script JSON",
     );
+
+    // The connect URL never asks for an OAuth scope: access comes from the App's read-only permissions.
+    const installSource = readRepoFile("app/api/auth/github/install/route.ts");
+    assert.ok(!/[?&]scope=/.test(installSource), "install route must not request an OAuth scope such as repo");
 
     const statusSource = readRepoFile("app/api/integrations/github/status/route.ts");
     assert.ok(statusSource.includes("permissionModel"), "status route exposes permissionModel");
@@ -878,12 +878,12 @@ async function main() {
       "new-project-modal.tsx excludes branch/subfolder/search inputs from global Enter create",
     );
     assert.ok(
-      settingsSource.includes("includes write access") && !settingsSource.includes("OAuth · read-only"),
-      "GitHubConnectionSection.tsx honestly discloses OAuth repo scope",
+      settingsSource.includes("contents: read") && !settingsSource.includes("write access"),
+      "GitHubConnectionSection.tsx discloses read-only access and nothing broader",
     );
     assert.ok(
-      pickerSource.includes("includes write access"),
-      "RepoPicker.tsx honestly discloses OAuth repo scope",
+      pickerSource.includes("Continue with GitHub (read-only)") && !pickerSource.includes("write access"),
+      "RepoPicker.tsx discloses read-only access and nothing broader",
     );
 
     const emojiRegex = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]|\p{Extended_Pictographic}/u;
@@ -896,8 +896,7 @@ async function main() {
       assert.ok(!emojiRegex.test(src), `${label} must not contain emojis`);
     }
 
-    // Mocked fetch checks: rate-limited blob response surfaces GITHUB_RATE_LIMITED:429,
-    // and listOAuthUserRepos follows Link rel="next" pagination + exact owner/repo lookup.
+    // Mocked fetch check: rate-limited blob response surfaces GITHUB_RATE_LIMITED:429.
     const originalFetch = globalThis.fetch;
     try {
       globalThis.fetch = (async (input: RequestInfo | URL) => {
@@ -926,40 +925,6 @@ async function main() {
             },
           });
         }
-        if (url.startsWith("https://api.github.com/user/repos") && !url.includes("page=2")) {
-          return new Response(
-            JSON.stringify([
-              { id: 1, full_name: "acme/repo-one", name: "repo-one", private: false, default_branch: "main" },
-            ]),
-            {
-              status: 200,
-              headers: {
-                "Content-Type": "application/json",
-                Link: '<https://api.github.com/user/repos?page=2>; rel="next"',
-              },
-            },
-          );
-        }
-        if (url === "https://api.github.com/user/repos?page=2") {
-          return new Response(
-            JSON.stringify([
-              { id: 2, full_name: "acme/repo-page-two", name: "repo-page-two", private: true, default_branch: "main" },
-            ]),
-            { status: 200, headers: { "Content-Type": "application/json" } },
-          );
-        }
-        if (url === "https://api.github.com/repos/acme/far-away-repo") {
-          return new Response(
-            JSON.stringify({
-              id: 999,
-              full_name: "acme/far-away-repo",
-              name: "far-away-repo",
-              private: true,
-              default_branch: "main",
-            }),
-            { status: 200, headers: { "Content-Type": "application/json" } },
-          );
-        }
         return new Response("Not found", { status: 404 });
       }) as typeof fetch;
 
@@ -967,22 +932,6 @@ async function main() {
         () => fetchGitHubRepoFilesWithToken({ token: null, fullName: "acme/rate-limited" }),
         /GITHUB_RATE_LIMITED:429/,
       );
-
-      const paginatedRepos = await listOAuthUserRepos({
-        userAccessToken: "gho_test",
-        perPage: 1,
-        query: "repo-page-two",
-      });
-      assert.equal(paginatedRepos.length, 1);
-      assert.equal(paginatedRepos[0]?.fullName, "acme/repo-page-two");
-
-      const directRepo = await listOAuthUserRepos({
-        userAccessToken: "gho_test",
-        perPage: 1,
-        query: "acme/far-away-repo",
-      });
-      assert.equal(directRepo.length, 1);
-      assert.equal(directRepo[0]?.fullName, "acme/far-away-repo");
     } finally {
       globalThis.fetch = originalFetch;
     }

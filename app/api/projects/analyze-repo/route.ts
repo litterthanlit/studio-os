@@ -4,7 +4,6 @@ import {
   fetchGitHubRepoFiles,
   fetchGitHubRepoFilesWithToken,
   getGithubAuthMode,
-  getUserGithubOAuthTokenFromConvex,
   listUserGithubInstallationsFromConvex,
   parsePublicGithubRepo,
 } from "@/lib/repo/github-app";
@@ -133,7 +132,7 @@ export async function POST(req: NextRequest) {
     const authMode = getGithubAuthMode();
     if (authMode === "none") {
       return NextResponse.json(
-        { error: "GitHub OAuth is not configured on this deployment." },
+        { error: "The GitHub App is not configured on this deployment." },
         { status: 501 },
       );
     }
@@ -144,52 +143,6 @@ export async function POST(req: NextRequest) {
 
     const rootPath = typeof body.rootPath === "string" ? body.rootPath : undefined;
     const branch = typeof body.branch === "string" ? body.branch : undefined;
-
-    if (authMode === "github-oauth") {
-      if (body.installationId !== undefined && body.installationId !== 0) {
-        return NextResponse.json(
-          { error: "Invalid installationId for GitHub OAuth mode" },
-          { status: 400 },
-        );
-      }
-
-      try {
-        const { token } = await getUserGithubOAuthTokenFromConvex(req, guarded.userId);
-        if (!token) {
-          return NextResponse.json(
-            { error: "GitHub is not connected for current user" },
-            { status: 401 },
-          );
-        }
-
-        const fetched = await fetchGitHubRepoFilesWithToken({
-          token,
-          fullName: body.fullName,
-          branch,
-          rootPath,
-        });
-
-        const analysis = analyzeRepoFiles({
-          source: "github",
-          fullName: body.fullName.trim(),
-          githubRepoId: typeof body.githubRepoId === "number" ? body.githubRepoId : undefined,
-          defaultBranch: fetched.defaultBranch,
-          rootPath,
-          ref: fetched.resolvedRef,
-          files: fetched.files,
-          allPaths: fetched.allPaths,
-        });
-
-        return NextResponse.json({ analysis });
-      } catch (error) {
-        const rawMessage =
-          error instanceof Error ? error.message : "Failed to analyze GitHub repository";
-        return NextResponse.json(
-          { error: formatGithubFetchErrorMessage(rawMessage, false) },
-          { status: mapGithubFetchErrorStatus(rawMessage) },
-        );
-      }
-    }
 
     if (
       typeof body.installationId !== "number" ||

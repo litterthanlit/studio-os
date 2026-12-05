@@ -18,7 +18,7 @@ export type RepoPickTarget =
 
 type GitHubStatus = {
   configured: boolean;
-  authMode?: "github-app" | "github-oauth" | "none";
+  authMode?: "github-app" | "none";
   connected: boolean;
   accountLogin?: string | null;
   installations?: Array<{ accountLogin: string }>;
@@ -100,7 +100,6 @@ export function RepoPicker({
   const rowRefs = React.useRef<Array<HTMLButtonElement | null>>([]);
 
   const connected = Boolean(status?.configured && status.connected);
-  const isOAuth = status?.authMode === "github-oauth";
 
   const loadRepos = React.useCallback(async (term?: string) => {
     setReposLoading(true);
@@ -263,12 +262,10 @@ export function RepoPicker({
           ) : (
             <GitHubMark className="h-4 w-4" />
           )}
-          {connecting ? "Connecting to GitHub…" : isOAuth ? "Continue with GitHub" : "Continue with GitHub (read-only)"}
+          {connecting ? "Connecting to GitHub…" : "Continue with GitHub (read-only)"}
         </button>
         <p className="max-w-[420px] text-[13px] leading-relaxed text-[#6B6B6B]">
-          {isOAuth
-            ? "GitHub OAuth requires the repo scope to list private repositories (includes write access on GitHub; Studio OS only reads). Use a GitHub App for strict read-only access."
-            : "Read-only: Studio OS never writes to your repository."}
+          Read-only: Studio OS never writes to your repository.
         </p>
       </div>
     );

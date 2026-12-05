@@ -4,7 +4,7 @@ import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMutation } from "convex/react";
-import { FolderUp, GitBranch, Trash2, X } from "lucide-react";
+import { ChevronRight, GitBranch, Trash2, X } from "lucide-react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import {
@@ -290,9 +290,11 @@ export function HomeClient() {
   React.useEffect(() => {
     if (handledGithubParamRef.current || typeof window === "undefined") return;
     const params = new URLSearchParams(window.location.search);
-    if (params.get("github") === "connected") {
+    // IDE and agent deep links pass the git remote as ?repo= so the picker can flag it.
+    const hintRepoKey = params.get("repo");
+    if (params.get("github") === "connected" || hintRepoKey) {
       handledGithubParamRef.current = true;
-      openModal("github");
+      openModal("github", { hintRepoKey });
       router.replace("/home");
     }
   }, [openModal, router]);
@@ -422,8 +424,8 @@ export function HomeClient() {
               </button>
               <button
                 type="button"
-                onClick={() => openModal("blank")}
-                className="flex items-center gap-1.5 rounded-[4px] bg-accent px-3.5 py-2 text-[13px] font-medium text-white transition-colors duration-150 hover:bg-accent-hover"
+                onClick={() => openModal("github")}
+                className="flex items-center gap-1.5 rounded-[4px] bg-accent px-3.5 py-2 text-[13px] font-medium text-white transition-colors duration-150 hover:bg-accent-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-light focus-visible:ring-offset-1"
               >
                 <IconPlus size={14} strokeWidth={1.1} />
                 New Project
@@ -507,31 +509,28 @@ export function HomeClient() {
                   ? "Sign in to sync projects across sessions, connect a repository, or explore the starter canvas."
                   : "Import tokens from a repository, start collecting references, or explore the starter canvas."}
               </p>
-              <div className="mt-6 flex flex-wrap items-center gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => openModal("blank")}
-                  className="flex items-center gap-1.5 rounded-[4px] bg-accent px-3.5 py-1.5 text-[12.5px] font-medium text-white transition-colors hover:bg-accent-hover"
-                >
-                  <IconPlus size={14} strokeWidth={1.1} />
-                  New Project
-                </button>
-                <button
-                  type="button"
-                  onClick={() => openModal("github")}
-                  className="flex items-center gap-1.5 rounded-[4px] border border-border bg-transparent px-3 py-1.5 text-[12.5px] font-medium text-text-secondary transition-colors hover:border-border-hover hover:bg-surface-hover hover:text-text-primary"
-                >
-                  <GitHubMark className="h-3.5 w-3.5 shrink-0 text-text-primary" />
-                  Connect GitHub
-                </button>
-                <button
-                  type="button"
-                  onClick={() => openModal("folder")}
-                  className="flex items-center gap-1.5 rounded-[4px] border border-border bg-transparent px-3 py-1.5 text-[12.5px] font-medium text-text-secondary transition-colors hover:border-border-hover hover:bg-surface-hover hover:text-text-primary"
-                >
-                  <FolderUp size={13} strokeWidth={1.6} className="text-text-muted" />
-                  Upload Folder
-                </button>
+              <button
+                type="button"
+                onClick={() => openModal("github")}
+                className="group mt-6 flex w-full max-w-[440px] items-center gap-3.5 rounded-[4px] border border-border bg-card-bg p-3 text-left transition-colors hover:border-border-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-light focus-visible:ring-offset-1"
+              >
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[4px] border border-border bg-surface-hover text-text-primary">
+                  <GitHubMark className="h-4 w-4" />
+                </span>
+                <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                  <span className="text-[14px] font-medium text-text-primary">Start from a repo</span>
+                  <span className="text-[13px] text-text-secondary">
+                    Pick a GitHub repo and land on the canvas with its tokens.
+                  </span>
+                </span>
+                <ChevronRight
+                  size={16}
+                  strokeWidth={1.5}
+                  className="shrink-0 text-text-secondary transition-colors group-hover:text-accent"
+                  aria-hidden="true"
+                />
+              </button>
+              <div className="mt-3 flex flex-wrap items-center gap-2.5">
                 <button
                   type="button"
                   onClick={openStarterCanvas}

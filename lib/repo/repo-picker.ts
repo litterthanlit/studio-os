@@ -10,7 +10,7 @@ export function parseRepoQuery(input: string): RepoQuery {
   return { kind: "search", term: input.trim().toLowerCase() };
 }
 
-export type PickerRepo = GithubRepoSummary & { meta: string; looksLikeYourApp: boolean };
+export type PickerRepo<T extends GithubRepoSummary = GithubRepoSummary> = T & { meta: string; looksLikeYourApp: boolean };
 
 const DAY_MS = 86_400_000;
 const APP_LANGUAGES = new Set(["TypeScript", "JavaScript"]);
@@ -29,26 +29,27 @@ function describeRepo(repo: GithubRepoSummary, now: number): string {
   return `${label} · pushed ${when}`;
 }
 
-export function rankReposForPicker(
-  repos: GithubRepoSummary[],
+export function rankReposForPicker<T extends GithubRepoSummary>(
+  repos: T[],
   opts: { term?: string; hintRepoKey?: string | null; now: number },
-): PickerRepo[] {
+): PickerRepo<T>[] {
   const term = opts.term?.trim().toLowerCase() ?? "";
   const filtered = term
     ? repos.filter((r) => `${r.fullName} ${r.description ?? ""}`.toLowerCase().includes(term))
     : repos;
   const sorted = [...filtered].sort((a, b) => pushedMs(b) - pushedMs(a));
 
-  let flagged: GithubRepoSummary | undefined;
-  if (opts.hintRepoKey) {
-    flagged = sorted.find((r) => normalizeRepoKey(r.fullName) === opts.hintRepoKey);
+  const hint = opts.hintRepoKey ? normalizeRepoKey(opts.hintRepoKey) : null;
+  let flagged: T | undefined;
+  if (hint) {
+    flagged = sorted.find((r) => normalizeRepoKey(r.fullName) === hint);
   } else {
     flagged = sorted.find(
       (r) => APP_LANGUAGES.has(r.language ?? "") && opts.now - pushedMs(r) <= 7 * DAY_MS,
     );
   }
 
-  const picked: PickerRepo[] = sorted.map((r) => ({
+  const picked: PickerRepo<T>[] = sorted.map((r) => ({
     ...r,
     meta: describeRepo(r, opts.now),
     looksLikeYourApp: r === flagged,

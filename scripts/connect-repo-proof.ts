@@ -853,12 +853,14 @@ async function main() {
     assert.ok(statusSource.includes("permissionModel"), "status route exposes permissionModel");
 
     const modalSource = readRepoFile("components/new-project-modal.tsx");
+    // The GitHub connect popup and its disclosure live in the repo picker the modal renders.
+    const pickerSource = readRepoFile("components/new-project/RepoPicker.tsx");
     const settingsSource = readRepoFile("app/(dashboard)/settings/GitHubConnectionSection.tsx");
 
     const originCheckRegex = /event\.origin\s*(?:===|!==)\s*window\.location\.origin/;
     assert.ok(
-      originCheckRegex.test(modalSource),
-      "new-project-modal.tsx must verify event.origin against window.location.origin",
+      originCheckRegex.test(pickerSource),
+      "RepoPicker.tsx must verify event.origin against window.location.origin",
     );
     assert.ok(
       originCheckRegex.test(settingsSource),
@@ -878,13 +880,14 @@ async function main() {
       "GitHubConnectionSection.tsx honestly discloses OAuth repo scope",
     );
     assert.ok(
-      modalSource.includes("includes write access"),
-      "new-project-modal.tsx honestly discloses OAuth repo scope",
+      pickerSource.includes("includes write access"),
+      "RepoPicker.tsx honestly discloses OAuth repo scope",
     );
 
     const emojiRegex = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]|\p{Extended_Pictographic}/u;
     for (const [label, src] of [
       ["components/new-project-modal.tsx", modalSource],
+      ["components/new-project/RepoPicker.tsx", pickerSource],
       ["app/(dashboard)/settings/GitHubConnectionSection.tsx", settingsSource],
     ] as const) {
       assert.ok(!/\brounded-(?:xl|lg)\b/.test(src), `${label} must not contain rounded-xl or rounded-lg`);

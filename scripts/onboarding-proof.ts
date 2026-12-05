@@ -4,10 +4,13 @@
  *   2. rankReposForPicker: "looks like your app" flag, ordering, meta line, term filter
  *   3. listAppRoots: app roots in a monorepo tree
  *   4. repoInputError: messages and actions
+ *   5. New Project modal: one-screen repo picker, no source tabs; createProjectFromAnalysis exported
  *
  * Run: npm run proof:onboarding
  */
 import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
 import { listAppRoots, parseRepoQuery, rankReposForPicker, repoInputError } from "../lib/repo/repo-picker";
 
 assert.deepEqual(parseRepoQuery("https://github.com/litterthanlit/studio-os.git"), { kind: "url", fullName: "litterthanlit/studio-os" });
@@ -36,6 +39,16 @@ assert.equal(noHint[0].meta, "JavaScript · pushed 2 days ago");
 assert.equal(noHint.filter((r) => r.looksLikeYourApp).length, 1);
 assert.equal(rankReposForPicker([{ fullName: "a/old", pushedAt: "2026-11-01T00:00:00Z", language: "TypeScript" }] as never, { now })[0].looksLikeYourApp, false);
 assert.equal(rankReposForPicker([{ fullName: "a/y", pushedAt: "2026-12-03T10:00:00Z", language: null }] as never, { now })[0].meta, "Repo · pushed yesterday");
+assert.equal(rankReposForPicker([{ fullName: "a/n", pushedAt: null, language: "Go" }] as never, { now })[0].meta, "Go");
+
+// The /home?repo= hint may be a raw URL or mixed case; it is normalized before matching.
+const urlHint = rankReposForPicker([
+  { fullName: "a/other", pushedAt: "2026-12-04T10:00:00Z", language: "TypeScript" },
+  { fullName: "A/Studio-OS", pushedAt: "2026-11-01T00:00:00Z", language: "TypeScript" },
+] as never, { now, hintRepoKey: "https://github.com/A/Studio-OS" });
+assert.equal(urlHint[0].fullName, "A/Studio-OS");
+assert.equal(urlHint[0].looksLikeYourApp, true);
+assert.equal(urlHint.filter((r) => r.looksLikeYourApp).length, 1);
 
 assert.deepEqual(listAppRoots(["package.json", "next.config.ts", "apps/web/package.json", "apps/web/next.config.mjs", "apps/docs/package.json", "apps/docs/vite.config.ts", "packages/ui/package.json"]), ["", "apps/docs", "apps/web"]);
 assert.deepEqual(listAppRoots(["package.json", "src/index.ts"]), [""]);
@@ -45,5 +58,14 @@ assert.match(repoInputError("not_found_signed_out").message, /Connect GitHub to 
 assert.equal(repoInputError("rate_limited").action, "retry");
 assert.equal(repoInputError("not_found").action, "adjust_access");
 assert.equal(repoInputError("too_large").action, null);
+
+const ROOT = path.resolve(__dirname, "..");
+const modalSrc = readFileSync(path.join(ROOT, "components/new-project-modal.tsx"), "utf8");
+assert.ok(!modalSrc.includes('role="tablist"'), "new-project-modal.tsx has no source tablist");
+assert.ok(!modalSrc.includes('"From GitHub"'), "new-project-modal.tsx has no \"From GitHub\" tab label");
+assert.ok(modalSrc.includes("Start from your repo."), "new-project-modal.tsx shows \"Start from your repo.\"");
+const createPath = path.join(ROOT, "lib/repo/create-project-from-analysis.ts");
+assert.ok(existsSync(createPath), "lib/repo/create-project-from-analysis.ts exists");
+assert.match(readFileSync(createPath, "utf8"), /export async function createProjectFromAnalysis\b/);
 
 console.log("onboarding proof: all checks passed");

@@ -122,4 +122,17 @@ for (const name of ["GITHUB_APP_ID", "GITHUB_APP_SLUG", "GITHUB_APP_PRIVATE_KEY"
 }
 assert.ok(deploySrc.includes("/api/auth/github/manifest-callback"), "docs/deploy/github.md explains the manifest flow");
 
+// The connect hook lives in its own module, keeps the origin check, honours returnTo, and splits error from notice.
+const hookSrc = readFileSync(path.join(ROOT, "components/github/useGithubConnect.ts"), "utf8");
+assert.match(hookSrc, /event\.origin\s*(?:===|!==)\s*window\.location\.origin/, "hook verifies event.origin");
+assert.match(hookSrc, /returnTo:\s*string\s*=\s*"\/home"/, "hook returnTo defaults to /home");
+assert.match(hookSrc, /JSON\.stringify\(\{ returnTo, popup: true \}\)/, "hook posts the returnTo parameter");
+assert.match(hookSrc, /return \{ connect, connecting, notice, error \}/, "hook returns error separately from notice");
+assert.ok(!readFileSync(path.join(ROOT, "components/new-project/RepoPicker.tsx"), "utf8").includes("export function useGithubConnect"), "RepoPicker no longer defines the hook");
+assert.ok(/useGithubConnect\([\s\S]*?,\s*"\/settings"\s*\)/.test(settingsSrc), "Settings connects with returnTo /settings");
+assert.ok(/role="alert"[\s\S]{0,120}connectError/.test(settingsSrc), "Settings shows connect failures as alerts");
+const manifestRoute = readFileSync(path.join(ROOT, "app/api/auth/github/manifest-callback/route.ts"), "utf8");
+assert.ok(!/Settings/.test(manifestRoute), "manifest-callback no longer points operators to Settings");
+assert.ok(manifestRoute.includes("docs/deploy/github.md"), "manifest-callback points to docs/deploy/github.md");
+
 console.log("onboarding proof: all checks passed");

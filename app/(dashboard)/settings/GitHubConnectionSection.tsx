@@ -5,7 +5,7 @@ import { useQuery } from "convex/react";
 import { Check, GitBranch, Lock, RefreshCw, Unlink } from "lucide-react";
 import { api } from "@/convex/_generated/api";
 import { isConvexConfigured } from "@/lib/convex/is-configured";
-import { useGithubConnect } from "@/components/new-project/RepoPicker";
+import { useGithubConnect } from "@/components/github/useGithubConnect";
 
 function GitHubMark({ className }: { className?: string }) {
   return (
@@ -130,11 +130,12 @@ export function GitHubConnectionSection() {
     connect: handleConnect,
     connecting,
     notice,
+    error: connectError,
   } = useGithubConnect(() => {
     setJustConnected(true);
     setError(null);
     void fetchStatus();
-  });
+  }, "/settings");
 
   const connected = Boolean(status?.connected);
   React.useEffect(() => {
@@ -324,9 +325,9 @@ export function GitHubConnectionSection() {
         </p>
       ) : null}
 
-      {error ? (
+      {error || connectError ? (
         <p role="alert" className="text-[12px] text-red-500">
-          {error}
+          {error ?? connectError}
         </p>
       ) : null}
 

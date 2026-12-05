@@ -855,16 +855,17 @@ async function main() {
     const modalSource = readRepoFile("components/new-project-modal.tsx");
     // The GitHub connect popup and its disclosure live in the repo picker the modal renders.
     const pickerSource = readRepoFile("components/new-project/RepoPicker.tsx");
+    const hookSource = readRepoFile("components/github/useGithubConnect.ts");
     const settingsSource = readRepoFile("app/(dashboard)/settings/GitHubConnectionSection.tsx");
 
     const originCheckRegex = /event\.origin\s*(?:===|!==)\s*window\.location\.origin/;
     assert.ok(
-      originCheckRegex.test(pickerSource),
-      "RepoPicker.tsx must verify event.origin against window.location.origin",
+      originCheckRegex.test(hookSource),
+      "useGithubConnect.ts must verify event.origin against window.location.origin",
     );
     // Settings no longer carries its own popup listener; it reuses the origin-checked hook above.
     assert.ok(
-      settingsSource.includes("useGithubConnect") && !settingsSource.includes("addEventListener"),
+      settingsSource.includes("useGithubConnect") && pickerSource.includes("useGithubConnect") && !settingsSource.includes("addEventListener") && !pickerSource.includes("addEventListener"),
       "GitHubConnectionSection.tsx must connect through the origin-checked useGithubConnect hook",
     );
     assert.ok(

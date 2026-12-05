@@ -20,6 +20,7 @@ export function SetupStatus({
   onRetry,
   githubAction,
   notice,
+  connectError,
 }: {
   label: string;
   analysis: RepoAnalysisResult | null;
@@ -28,6 +29,7 @@ export function SetupStatus({
   onRetry: (() => void) | null;
   githubAction: { label: string; busy: boolean; onClick: () => void } | null;
   notice: string | null;
+  connectError?: string | null;
 }) {
   return (
     <div className="flex flex-col gap-4 rounded-[6px] border-[0.5px] border-[#EFEFEC] bg-white p-5">
@@ -64,6 +66,11 @@ export function SetupStatus({
             <button type="button" className={PRIMARY_BUTTON} disabled={githubAction.busy} onClick={githubAction.onClick}>
               {githubAction.busy ? "Connecting to GitHub…" : githubAction.label}
             </button>
+          ) : null}
+          {connectError ? (
+            <p role="alert" className="text-[13px] text-[#1A1A1A]">
+              {connectError}
+            </p>
           ) : null}
           {notice ? (
             <p role="status" className="text-[13px] text-[#6B6B6B]">

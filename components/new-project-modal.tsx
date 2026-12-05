@@ -10,7 +10,8 @@ import { CloseIcon as X } from "@/components/ui/icon";
 import { api } from "@/convex/_generated/api";
 import { isConvexConfigured } from "@/lib/convex/is-configured";
 import { cn } from "@/lib/utils";
-import { RepoPicker, useGithubConnect, type RepoPickTarget } from "@/components/new-project/RepoPicker";
+import { useGithubConnect } from "@/components/github/useGithubConnect";
+import { RepoPicker, type RepoPickTarget } from "@/components/new-project/RepoPicker";
 import { SetupStatus } from "@/components/new-project/SetupStatus";
 import { BlankProjectFields } from "@/components/new-project/BlankProjectFields";
 import { saveProject, uniqueProjectSlug, type StoredProject } from "@/lib/project-store";
@@ -481,6 +482,7 @@ function NewProjectModalInner({
                     : null
                 }
                 notice={github.notice}
+                connectError={github.error}
               />
               <BackLink onClick={backToRepos} />
             </div>

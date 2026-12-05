@@ -1,0 +1,400 @@
+/**
+ * Executable proof gate for repository-wide architectural, CSS, Next.js Suspense,
+ * judge-threshold, and ESLint plugin invariants (replaces unstructured prose rules).
+ *
+ * Run: npm run proof:repo-invariants
+ */
+import assert from "node:assert/strict";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { Linter } from "eslint";
+import ts from "typescript";
+import studioOsPlugin from "./eslint-plugin-studio-os.mjs";
+import {
+  JUDGE_AGREEMENT_THRESHOLD,
+  meetsJudgeAgreementThreshold,
+  type AgreementReport,
+} from "../lib/verify/agreement";
+
+const ROOT = path.resolve(__dirname, "..");
+
+function walkFiles(dirRel: string, predicate: (relPath: string) => boolean): string[] {
+  const absDir = path.join(ROOT, dirRel);
+  if (!existsSync(absDir)) return [];
+  const out: string[] = [];
+  const visit = (curAbs: string, curRel: string) => {
+    for (const entry of readdirSync(curAbs, { withFileTypes: true })) {
+      if (entry.name === "node_modules" || entry.name === ".next" || entry.name === ".git") continue;
+      const nextAbs = path.join(curAbs, entry.name);
+      const nextRel = curRel ? `${curRel}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) {
+        visit(nextAbs, nextRel);
+      } else if (entry.isFile() && predicate(nextRel)) {
+        out.push(nextRel);
+      }
+    }
+  };
+  visit(absDir, dirRel);
+  return out.sort();
+}
+
+function readRel(relPath: string): string {
+  return readFileSync(path.join(ROOT, relPath), "utf8");
+}
+
+const FROZEN_PAGENODE_FILES = new Set([
+  "app/api/benchmark/score/route.ts",
+  "app/api/canvas/compose/route.ts",
+  "app/api/canvas/generate-component/route.ts",
+  "app/canvas-v1/components/BreadcrumbBar.tsx",
+  "app/canvas-v1/components/ComposeDocumentView.tsx",
+  "app/canvas-v1/components/ContextMenu.tsx",
+  "app/canvas-v1/components/ElementActionMenu.tsx",
+  "app/canvas-v1/components/inspector/InspectorSkeleton.tsx",
+  "app/canvas-v1/components/InspectorPanelV3.tsx",
+  "app/canvas-v1/components/LayersPanelV3.tsx",
+  "app/canvas-v1/components/PromptComposerV2.tsx",
+  "app/canvas-v1/components/UnifiedCanvasView.tsx",
+  "lib/canvas/archetype-bans.ts",
+  "lib/canvas/canvas-reducer.ts",
+  "lib/canvas/compose.ts",
+  "lib/canvas/design-archetype-bans.ts",
+  "lib/canvas/design-node-migration.ts",
+  "lib/canvas/design-node.ts",
+  "lib/canvas/directive-validator.ts",
+  "lib/canvas/generate-design-core.ts",
+  "lib/canvas/generate-site.ts",
+  "lib/canvas/media-resolver.ts",
+  "lib/canvas/migrate-responsive.ts",
+  "lib/canvas/section-library.ts",
+  "lib/canvas/taste-evaluator.ts",
+  "lib/canvas/unified-canvas-state.ts",
+]);
+
+const FROZEN_COMPOSE_DOCUMENT_VIEW_FILES = new Set([
+  "app/canvas-v1/components/CanvasArtboard.tsx",
+  "app/canvas-v1/components/ComposeDocumentView.tsx",
+  "app/canvas-v1/components/UnifiedCanvasView.tsx",
+]);
+
+const FROZEN_RAW_SITE_ID_FILES = new Set([
+  "app/canvas-v1/components/PromptComposerV2.tsx",
+  "lib/canvas/canvas-reducer.ts",
+  "lib/taste/preferences.ts",
+]);
+
+const isCodeFile = (rel: string) => /\.(ts|tsx|js|jsx)$/.test(rel);
+
+function testNextConfigInvariants() {
+  const nextConfig = readRel("next.config.ts");
+  assert.match(
+    nextConfig,
+    /transpilePackages\s*:\s*\[[^\]]*["']@react-pdf\/renderer["']/,
+    "next.config.ts must include @react-pdf/renderer in transpilePackages",
+  );
+  assert.doesNotMatch(
+    nextConfig,
+    /ignoreBuildErrors\s*:\s*true/,
+    "next.config.ts must not ignore TypeScript build errors",
+  );
+}
+
+function testCssFontAndSurfaceBans() {
+  const cssFiles = walkFiles("app", (rel) => rel.endsWith(".css"));
+  for (const rel of cssFiles) {
+    assert.doesNotMatch(readRel(rel), /@import\s+url\s*\(/i, `${rel} must not use @import url(...)`);
+  }
+
+  for (const dir of ["app", "components"]) {
+    for (const rel of walkFiles(dir, isCodeFile)) {
+      assert.ok(
+        !readRel(rel).includes("Geist Mono"),
+        `${rel} must not reference Geist Mono (IBM Plex Mono is the sole monospace family)`,
+      );
+    }
+  }
+
+  for (const dir of ["app", "components", "lib"]) {
+    for (const rel of walkFiles(dir, isCodeFile)) {
+      if (rel === "components/ui/dither-surface.tsx") continue;
+      const src = readRel(rel);
+      assert.ok(!src.includes("DitherSurface"), `${rel} must not reference DitherSurface`);
+      assert.ok(!src.includes("halftone-divider"), `${rel} must not reference halftone-divider`);
+    }
+  }
+}
+
+function testFrozenLegacyAllowlists() {
+  const codeFiles = [
+    ...walkFiles("app", isCodeFile),
+    ...walkFiles("lib", isCodeFile),
+    ...walkFiles("components", isCodeFile),
+  ];
+
+  const pageNodeViolators: string[] = [];
+  const composeViewViolators: string[] = [];
+  for (const rel of codeFiles) {
+    const src = readRel(rel);
+    if (/\bPageNode\b/.test(src) && !FROZEN_PAGENODE_FILES.has(rel)) {
+      pageNodeViolators.push(rel);
+    }
+    if (/\bComposeDocumentView\b/.test(src) && !FROZEN_COMPOSE_DOCUMENT_VIEW_FILES.has(rel)) {
+      composeViewViolators.push(rel);
+    }
+  }
+  assert.deepEqual(
+    pageNodeViolators,
+    [],
+    `Do not add new PageNode references outside frozen legacy files: ${pageNodeViolators.join(", ")}`,
+  );
+  assert.deepEqual(
+    composeViewViolators,
+    [],
+    `Do not add new ComposeDocumentView references outside frozen legacy files: ${composeViewViolators.join(", ")}`,
+  );
+}
+
+function testResponsiveSyncHygiene() {
+  const reducer = readRel("lib/canvas/canvas-reducer.ts");
+  assert.match(reducer, /export function responsiveSyncArtboardIds\(/, "canvas-reducer.ts exports responsiveSyncArtboardIds");
+  assert.match(reducer, /responsiveSyncArtboardIds\(/, "canvas-reducer.ts uses responsiveSyncArtboardIds");
+
+  const codeFiles = [
+    ...walkFiles("app", isCodeFile),
+    ...walkFiles("lib", isCodeFile),
+    ...walkFiles("components", isCodeFile),
+  ];
+  const rawSiteIdViolators: string[] = [];
+  for (const rel of codeFiles) {
+    if (readRel(rel).includes(".siteId ===") && !FROZEN_RAW_SITE_ID_FILES.has(rel)) {
+      rawSiteIdViolators.push(rel);
+    }
+  }
+  assert.deepEqual(
+    rawSiteIdViolators,
+    [],
+    `Use responsiveSyncArtboardIds rather than raw .siteId === comparisons: ${rawSiteIdViolators.join(", ")}`,
+  );
+}
+
+function testInspectorReadsResolvedStyle() {
+  const inspector = readRel("app/canvas-v1/components/inspector/DesignNodeInspector.tsx");
+  assert.match(inspector, /\bresolveEffectiveStyle\b/, "DesignNodeInspector imports resolveEffectiveStyle");
+  assert.match(inspector, /resolveEffectiveStyle\([^)]*breakpoint/, "DesignNodeInspector resolves styles with breakpoint");
+}
+
+function getDefaultExportedFunctionName(sourceFile: ts.SourceFile): Set<string> {
+  const names = new Set<string>();
+  const visit = (node: ts.Node) => {
+    if (ts.isExportAssignment(node) && !node.isExportEquals && ts.isIdentifier(node.expression)) {
+      names.add(node.expression.text);
+    }
+    if (ts.isFunctionDeclaration(node) && node.name) {
+      const hasDefault = node.modifiers?.some((m) => m.kind === ts.SyntaxKind.DefaultKeyword);
+      if (hasDefault) names.add(node.name.text);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sourceFile);
+  return names;
+}
+
+function enclosingFunctionIsDefaultExport(
+  node: ts.Node,
+  defaultNames: Set<string>,
+): boolean {
+  let cur: ts.Node | undefined = node.parent;
+  while (cur) {
+    if (ts.isFunctionDeclaration(cur)) {
+      const hasDefault = cur.modifiers?.some((m) => m.kind === ts.SyntaxKind.DefaultKeyword);
+      if (hasDefault) return true;
+      if (cur.name && defaultNames.has(cur.name.text)) return true;
+      return false;
+    }
+    if (ts.isArrowFunction(cur) || ts.isFunctionExpression(cur)) {
+      if (ts.isExportAssignment(cur.parent)) return true;
+      if (
+        ts.isVariableDeclaration(cur.parent) &&
+        ts.isIdentifier(cur.parent.name) &&
+        defaultNames.has(cur.parent.name.text)
+      ) {
+        return true;
+      }
+      return false;
+    }
+    cur = cur.parent;
+  }
+  return false;
+}
+
+function testUseSearchParamsSuspenseGuard() {
+  const pages = walkFiles("app", (rel) => path.basename(rel) === "page.tsx");
+  assert.ok(pages.length > 0, "expected app/**/page.tsx files");
+
+  for (const rel of pages) {
+    const src = readRel(rel);
+    if (!src.includes("useSearchParams")) continue;
+    const sf = ts.createSourceFile(rel, src, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+    const defaultNames = getDefaultExportedFunctionName(sf);
+    const searchParamCalls: ts.CallExpression[] = [];
+    let hasSuspenseElement = false;
+
+    const visit = (node: ts.Node) => {
+      if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "useSearchParams") {
+        searchParamCalls.push(node);
+      }
+      if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
+        const tag = node.tagName.getText(sf);
+        if (tag === "Suspense" || tag === "React.Suspense") {
+          hasSuspenseElement = true;
+        }
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(sf);
+
+    if (searchParamCalls.length === 0) continue;
+    assert.ok(hasSuspenseElement, `${rel} uses useSearchParams() without a <Suspense> boundary`);
+    for (const call of searchParamCalls) {
+      assert.equal(
+        enclosingFunctionIsDefaultExport(call, defaultNames),
+        false,
+        `${rel} calls useSearchParams() directly in the default export; move it into a child wrapped in <Suspense>`,
+      );
+    }
+  }
+}
+
+function testJudgeAgreementThresholdContract() {
+  assert.deepEqual(JUDGE_AGREEMENT_THRESHOLD, {
+    minDecisiveAgreement: 0.75,
+    minKappa: 0.55,
+    minPairs: 30,
+    minCategoryAgreement: 0.6,
+  });
+
+  const passing: AgreementReport = {
+    compared: 32,
+    agreement: 0.81,
+    kappa: 0.62,
+    decisiveAgreement: 0.84,
+    byCategory: {
+      landing: { compared: 16, agreement: 0.8 },
+      app: { compared: 16, agreement: 0.65 },
+    },
+    disagreements: [],
+  };
+  assert.deepEqual(meetsJudgeAgreementThreshold(passing), { passed: true, failures: [] });
+
+  assert.equal(
+    meetsJudgeAgreementThreshold({ ...passing, compared: 20 }).passed,
+    false,
+    "fails below minPairs",
+  );
+  assert.equal(
+    meetsJudgeAgreementThreshold({ ...passing, decisiveAgreement: 0.74 }).passed,
+    false,
+    "fails below minDecisiveAgreement",
+  );
+  assert.equal(
+    meetsJudgeAgreementThreshold({ ...passing, kappa: 0.54 }).passed,
+    false,
+    "fails below minKappa",
+  );
+  assert.equal(
+    meetsJudgeAgreementThreshold({
+      ...passing,
+      byCategory: { ...passing.byCategory, app: { compared: 10, agreement: 0.59 } },
+    }).passed,
+    false,
+    "fails below minCategoryAgreement",
+  );
+}
+
+function testEslintPluginRules() {
+  const linter = new Linter({ configType: "flat" });
+  const verify = (ruleName: string, filename: string, code: string) =>
+    linter.verify(
+      code,
+      [
+        {
+          files: ["**/*.{js,jsx,ts,tsx}"],
+          languageOptions: {
+            ecmaVersion: "latest",
+            sourceType: "module",
+            parserOptions: { ecmaFeatures: { jsx: true } },
+          },
+          plugins: { "studio-os": studioOsPlugin as unknown as Record<string, unknown> },
+          rules: { [`studio-os/${ruleName}`]: "error" },
+        },
+      ],
+      filename,
+    );
+
+  // 1. no-active-artboard-id
+  assert.ok(verify("no-active-artboard-id", "app/foo.tsx", "const x = state.activeArtboardId;").length > 0);
+  assert.equal(verify("no-active-artboard-id", "app/foo.tsx", "const x = state.activeItemId;").length, 0);
+
+  // 2. no-banned-editor-classes
+  assert.ok(
+    verify("no-banned-editor-classes", "app/canvas-v1/Panel.jsx", 'export const P = () => <div className="rounded-xl p-2" />;').length > 0,
+  );
+  assert.ok(
+    verify("no-banned-editor-classes", "app/canvas-v1/Panel.jsx", 'export const P = () => <div className="backdrop-blur-md" />;').length > 0,
+  );
+  assert.equal(
+    verify("no-banned-editor-classes", "app/canvas-v1/Panel.jsx", 'export const P = () => <div className="rounded-[4px] p-2" />;').length,
+    0,
+  );
+
+  // 3. no-direct-pagetree-access
+  assert.ok(verify("no-direct-pagetree-access", "app/canvas-v1/NewComp.jsx", "const t = item.pageTree;").length > 0);
+  assert.equal(verify("no-direct-pagetree-access", "app/canvas-v1/NewComp.jsx", "const t = getNodeTree(item);").length, 0);
+  assert.equal(verify("no-direct-pagetree-access", "lib/canvas/canvas-reducer.ts", "const t = item.pageTree;").length, 0);
+
+  // 4. push-history-before-mutation
+  assert.ok(
+    verify(
+      "push-history-before-mutation",
+      "app/canvas-v1/Bar.jsx",
+      'dispatch({ type: "UPDATE_ITEM" }); dispatch({ type: "PUSH_HISTORY" });',
+    ).length > 0,
+  );
+  assert.equal(
+    verify(
+      "push-history-before-mutation",
+      "app/canvas-v1/Bar.jsx",
+      'dispatch({ type: "PUSH_HISTORY" }); dispatch({ type: "UPDATE_ITEM" });',
+    ).length,
+    0,
+  );
+  assert.equal(
+    verify(
+      "push-history-before-mutation",
+      "app/canvas-v1/Bar.jsx",
+      'dispatch({ type: "SET_SELECTION" }); dispatch({ type: "PUSH_HISTORY" }); dispatch({ type: "DELETE_NODE" });',
+    ).length,
+    0,
+  );
+
+  // 5. no-raw-req-json-in-agent-api
+  assert.ok(verify("no-raw-req-json-in-agent-api", "app/api/agent/test/route.js", "const b = await request.json();").length > 0);
+  assert.equal(
+    verify("no-raw-req-json-in-agent-api", "app/api/agent/test/route.js", "const b = await readJsonBodyWithLimit(request);").length,
+    0,
+  );
+}
+
+function main() {
+  testNextConfigInvariants();
+  testCssFontAndSurfaceBans();
+  testFrozenLegacyAllowlists();
+  testResponsiveSyncHygiene();
+  testInspectorReadsResolvedStyle();
+  testUseSearchParamsSuspenseGuard();
+  testJudgeAgreementThresholdContract();
+  testEslintPluginRules();
+  console.log("proof:repo-invariants passed (8/8)");
+}
+
+main();

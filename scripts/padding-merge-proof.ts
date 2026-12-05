@@ -138,7 +138,12 @@ function testInspectorUsesPayloadHelper() {
   const start = src.indexOf("function updatePaddingPatch(");
   assert.ok(start >= 0, "updatePaddingPatch exists in DesignNodeInspector.tsx");
   const body = src.slice(start, src.indexOf("\n  }\n", start));
-  assert.match(body, /batchUpdate\.updateStyle\(buildPaddingStylePatch\(patch\)\)/, "updatePaddingPatch sends buildPaddingStylePatch(patch)");
+  assert.match(body, /buildPaddingStylePatch\(patch\)/, "updatePaddingPatch uses buildPaddingStylePatch(patch)");
+  assert.match(
+    body,
+    /batchUpdate\.updateStyle\((?:buildPaddingStylePatch\(patch\)|basePatch|withAutoDetachedBindings\(basePatch)/,
+    "updatePaddingPatch sends the buildPaddingStylePatch payload",
+  );
   assert.doesNotMatch(body, /style\.padding/, "updatePaddingPatch does not spread the primary node's padding");
   console.log("[proof] 5. the inspector sends buildPaddingStylePatch(patch), not the primary node's padding");
 }

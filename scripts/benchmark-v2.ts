@@ -205,7 +205,7 @@ function writeReport(records: CaseRecord[]) {
           "",
         ]
       : []),
-    "Judge–human agreement is not yet established (docs/VERIFY.md); read these numbers next to the agreement report once pairs are labelled.",
+    "Judge–human agreement is not yet established (lib/verify/agreement.ts); read these numbers next to the agreement report once pairs are labelled.",
   ];
   writeFileSync(path.join(outDir, "report.md"), `${lines.join("\n")}\n`);
   console.log(lines.slice(0, 4).join("\n"));

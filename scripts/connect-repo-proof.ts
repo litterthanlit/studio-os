@@ -862,9 +862,10 @@ async function main() {
       originCheckRegex.test(pickerSource),
       "RepoPicker.tsx must verify event.origin against window.location.origin",
     );
+    // Settings no longer carries its own popup listener; it reuses the origin-checked hook above.
     assert.ok(
-      originCheckRegex.test(settingsSource),
-      "GitHubConnectionSection.tsx must verify event.origin against window.location.origin",
+      settingsSource.includes("useGithubConnect") && !settingsSource.includes("addEventListener"),
+      "GitHubConnectionSection.tsx must connect through the origin-checked useGithubConnect hook",
     );
     assert.ok(
       /mode:\s*["']github-public["']/.test(modalSource),

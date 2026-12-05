@@ -107,4 +107,19 @@ const createPath = path.join(ROOT, "lib/repo/create-project-from-analysis.ts");
 assert.ok(existsSync(createPath), "lib/repo/create-project-from-analysis.ts exists");
 assert.match(readFileSync(createPath, "utf8"), /export async function createProjectFromAnalysis\b/);
 
+// Settings shows the connection only; operator App setup lives in docs/deploy/github.md.
+const settingsSrc = readFileSync(path.join(ROOT, "app/(dashboard)/settings/GitHubConnectionSection.tsx"), "utf8");
+assert.ok(!settingsSrc.includes("buildGithubAppManifest"), "Settings does not reference buildGithubAppManifest");
+assert.ok(!settingsSrc.includes("/api/auth/github/manifest-callback"), "Settings does not reference the manifest callback");
+assert.ok(!settingsSrc.includes("settings/apps/new"), "Settings has no App-creation form");
+assert.ok(!settingsSrc.includes("GITHUB_APP_ID"), "Settings does not list operator env vars");
+assert.ok(settingsSrc.includes("useGithubConnect"), "Settings reuses the shared connect popup hook");
+const deployDoc = path.join(ROOT, "docs/deploy/github.md");
+assert.ok(existsSync(deployDoc), "docs/deploy/github.md exists");
+const deploySrc = readFileSync(deployDoc, "utf8");
+for (const name of ["GITHUB_APP_ID", "GITHUB_APP_SLUG", "GITHUB_APP_PRIVATE_KEY", "GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET"]) {
+  assert.ok(deploySrc.includes(name), `docs/deploy/github.md mentions ${name}`);
+}
+assert.ok(deploySrc.includes("/api/auth/github/manifest-callback"), "docs/deploy/github.md explains the manifest flow");
+
 console.log("onboarding proof: all checks passed");

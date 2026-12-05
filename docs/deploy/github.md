@@ -1,0 +1,37 @@
+# GitHub App setup (operators)
+
+Designers connect GitHub from Settings and the New Project picker. They never create the GitHub App. This page is for whoever deploys Studio OS.
+
+The App is read-only: `contents: read` and `metadata: read`. Studio OS never writes to a repository.
+
+## Environment variables
+
+Set all five. If any is missing, `getGithubAppConfig` returns null and private repository access is off. Public URL import and Upload Folder still work.
+
+| Variable | Value |
+|---|---|
+| `GITHUB_APP_ID` | Numeric App ID |
+| `GITHUB_APP_SLUG` | App slug, the last segment of `github.com/apps/<slug>` |
+| `GITHUB_APP_PRIVATE_KEY` | PEM private key (newlines may be escaped as `\n`) |
+| `GITHUB_CLIENT_ID` | App client ID |
+| `GITHUB_CLIENT_SECRET` | App client secret |
+
+## Create the App with the manifest flow
+
+The manifest flow registers the App with the right permissions and callback URLs in one step.
+
+1. Sign in to Studio OS on the deployment, with no GitHub variables set.
+2. Open `/api/integrations/github/status` in the browser. While the App is unconfigured, the response includes a `manifest` object built by `buildGithubAppManifest` for your deployment origin.
+3. Submit that object as the `manifest` form field with a POST to `https://github.com/settings/apps/new` (use `https://github.com/organizations/<org>/settings/apps/new` for an organization-owned App).
+4. Approve the App on GitHub. GitHub redirects to `/api/auth/github/manifest-callback` with a one-time `code`. The route exchanges it and shows the App ID, slug, client ID, client secret and private key. They are shown once, so copy them now.
+5. Put the five variables above into the deployment environment and redeploy.
+
+The manifest sets `redirect_url` to `<origin>/api/auth/github/manifest-callback` and `callback_urls` to `<origin>/api/auth/github/callback`. The deployment origin must be the public one designers use.
+
+## Create the App by hand
+
+Create a GitHub App with repository permissions `Contents: Read-only` and `Metadata: Read-only`, no webhook events, and the callback URL `<origin>/api/auth/github/callback`. Enable "Request user authorization (OAuth) during installation". Generate a client secret and a private key, then set the five variables.
+
+## Check it
+
+Sign in and open Settings. The GitHub section shows "Not connected" with a Connect button when the App is configured, and "Unavailable" when it is not.

@@ -154,11 +154,25 @@ assert.match(repoInputError("not_found_signed_out").message, /Connect GitHub to 
 - Modify: `app/(dashboard)/settings/GitHubConnectionSection.tsx`
 - Create: `docs/deploy/github.md`
 
-- [ ] **Step 1: Write the failing proof check.** Assert `GitHubConnectionSection.tsx` does not reference `buildGithubAppManifest` or `/api/auth/github/manifest-callback`, and that `docs/deploy/github.md` mentions both `GITHUB_APP_ID` and `GITHUB_OAUTH_CLIENT_ID`.
+- [ ] **Step 1: Write the failing proof check.** Assert `GitHubConnectionSection.tsx` does not reference `buildGithubAppManifest` or `/api/auth/github/manifest-callback`, and that `docs/deploy/github.md` mentions `GITHUB_APP_ID`.
 - [ ] **Step 2: Run** the proof. Expected: FAIL.
-- [ ] **Step 3: Implement.** Settings shows only the connected account, its repos count, "Re-sync" per linked project, and "Disconnect". The manifest route stays; `docs/deploy/github.md` explains the App manifest flow (link to `/api/auth/github/install?manifest=1` or whatever the route expects; read it) and the 2-variable OAuth fallback, with the env var names copied from `getGithubAppConfig` and `getGithubOAuthConfig`.
+- [ ] **Step 3: Implement.** Settings shows only the connected account, its repos count, "Re-sync" per linked project, and "Disconnect". The manifest route stays; `docs/deploy/github.md` explains the App manifest flow (link to `/api/auth/github/install?manifest=1` or whatever the route expects; read it) with the env var names copied from `getGithubAppConfig`. (The OAuth fallback is deleted in Task 3b; do not document it.)
 - [ ] **Step 4: Run** `npm run proof:onboarding`. Expected: PASS.
 - [ ] **Step 5: Commit** `refactor(settings): GitHub section shows connection only; operator setup moves to docs`.
+
+### Task 3b: Delete the 2-variable OAuth mode (owner decision, 2026-12-05)
+
+The owner chose one way to connect: the GitHub App. `GithubAuthMode` becomes `"github-app" | "none"`.
+
+**Files:**
+- Modify: `lib/repo/github-app.ts`, `app/api/auth/github/install/route.ts`, `app/api/auth/github/callback/route.ts`, `app/api/integrations/github/repos/route.ts`, `app/api/integrations/github/status/route.ts`, `app/api/projects/analyze-repo/route.ts`, `components/new-project-modal.tsx` (only the `github-oauth` branches), `app/(dashboard)/settings/GitHubConnectionSection.tsx`, `scripts/connect-repo-proof.ts`, `docs/deploy/github.md`
+- Convex: remove functions that only served OAuth-mode user tokens. If removing a table or field needs a data migration, leave the schema and note it in the report instead.
+
+- [ ] **Step 1: Write the failing proof check.** In `scripts/onboarding-proof.ts`, assert that no file under `app/`, `lib/`, `components/` or `convex/` contains `"github-oauth"`, `getGithubOAuthConfig`, `listOAuthUserRepos` or `GITHUB_OAUTH_CLIENT_ID`.
+- [ ] **Step 2: Run** `npm run proof:onboarding`. Expected: FAIL.
+- [ ] **Step 3: Delete the mode.** `getGithubAuthMode()` returns `"github-app"` when the App is configured, else `"none"`. Keep what the GitHub App itself uses: App user-to-server code exchange, state signing, installation tokens. A shared helper whose only non-App caller goes away is renamed to its App meaning, not kept as a wrapper. `docs/deploy/github.md` drops the OAuth fallback section. `connect-repo-proof` keeps every security assertion (read-only scopes, state verification, file filter); it drops only assertions that existed for the OAuth mode.
+- [ ] **Step 4: Run** `npm run proof:onboarding && npm run proof:connect-repo && npm run typecheck`. Expected: PASS.
+- [ ] **Step 5: Commit** `refactor(github): delete the OAuth-app mode; the GitHub App is the one way in`.
 
 **PR 1 gate:** `npm run verify && npm run proof:all`. Open a draft PR.
 
@@ -531,7 +545,8 @@ assert.match(buildWelcome(null).text, /What do you want to design\?/);
 
 ---
 
-## Open questions for the owner
+## Owner decisions (2026-12-05)
 
-1. Delete the 2-variable OAuth mode and keep only the GitHub App? This plan keeps it server-side but takes it out of the UI. Deleting it removes about 300 lines and one auth path. If production runs on it, it stays.
-2. Should page capture also run on "Re-sync", or only at project creation? This plan does creation only.
+1. The 2-variable OAuth mode is deleted (Task 3b). The GitHub App is the only way to connect.
+2. "Re-sync" also retakes page captures and refreshes the page artboards, so the canvas never goes stale. Tasks 5, 6 and 6b own this: Re-sync calls the same capture step as project creation and replaces the previous captures for each path.
+3. CLAUDE.md was removed in Neon's cleanup (#126). The Global Constraints above are the binding design and role rules for this plan.

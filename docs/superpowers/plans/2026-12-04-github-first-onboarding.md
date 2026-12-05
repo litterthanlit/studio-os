@@ -4,7 +4,7 @@
 
 **Goal:** A designer picks a GitHub repo once and lands on a canvas that already holds their tokens, pages and components, with Claude built in, and the same canvas opens inside Claude.
 
-**Architecture:** Five PRs, one per mocked screen, each shippable alone and in this order. (1) The New Project modal becomes a single repo picker; the analysis result creates and opens the project with no extra step. (2) A progress view runs the existing analyzer, then screenshots the repo's deployed pages into reference items. (3) A Claude panel in the editor runs a Messages API tool loop over the existing MCP tools, connected in-process. (4) Connect Agent becomes one MCP link with per-client one-liners. (5) The MCP App pane inside Claude frames the real `/embed/canvas` when the host allows it.
+**Architecture:** Six PRs, one per mocked screen plus 2b (pages become editable artboards), each shippable alone and in this order. (1) The New Project modal becomes a single repo picker; the analysis result creates and opens the project with no extra step. (2) A progress view runs the existing analyzer, then screenshots the repo's deployed pages into reference items. (2b) Each deployed page also becomes an editable artboard, converted from what the browser drew. (3) A Claude panel in the editor runs a Messages API tool loop over the existing MCP tools, connected in-process. (4) Connect Agent becomes one MCP link with per-client one-liners. (5) The MCP App pane inside Claude frames the real `/embed/canvas` when the host allows it.
 
 **Tech Stack:** Next.js App Router, Convex, `@anthropic-ai/sdk` ^0.78, `@modelcontextprotocol/sdk` ^1.29 (in-memory transport), Playwright 1.63 (existing render browser), offline `tsx` proof scripts with `node:assert/strict`.
 
@@ -286,6 +286,54 @@ Check the variable store's real token field name before writing the `tokens` ass
 
 ---
 
+## PR 2b — Your pages become editable artboards
+
+Why: screenshots fill the canvas with pictures, and a designer opening litt.md still has nothing to edit. Dessn opens on real, editable pages. We load the deployed page in the locked-down render browser and convert what the browser actually drew (computed styles), so Tailwind, external CSS and CSS variables need no parsing of their own. The screenshot from Task 5 stays on the canvas as the "original", next to its artboard, so the designer can compare.
+
+### Task 6b: Live page → DesignNode
+
+**Files:**
+- Create: `lib/import/live-page.ts`
+- Modify: `lib/import/html-to-design.ts` (limits and the `svg` / form-field drops), `lib/repo/capture-pages.ts`, `app/api/projects/capture-pages/route.ts`, `components/new-project/RepoSetupProgress.tsx`, `lib/repo/create-project-from-analysis.ts`
+- Test: `scripts/onboarding-proof.ts` (Chromium; register the proof in the chromium-smoke list the way `proof:render-fonts` is)
+
+**Interfaces:**
+- Consumes: `extractDesignTree`, `evaluateAtRoot`, `validateImportedTree` from `lib/import/*`; Task 5 capture loop.
+- Produces:
+  - `LIVE_PAGE_LIMITS = { maxElements: 6000, maxDepth: 60 }`, passed into `extractDesignTree` as an optional second argument; the existing `import_html` tool keeps today's limits (1500 / 40)
+  - `capturePageAsDesign(page: Page, opts?: { rootSelector?: string }): Promise<{ ok: true; tree: DesignNode; losses: ImportLoss[] } | { ok: false; reason: string }>`
+  - `CapturedPage` (Task 5) gains `tree?: DesignNode` and `losses?: number` on `ok: true`
+  - `POST /api/projects/capture-pages` body gains `mode: "image" | "image+design"` (default `"image+design"`)
+
+- [ ] **Step 1: Write the failing tests.** Load a fixture with `page.setContent` (no network): compiled Tailwind-style utility CSS in a `<style>` block, CSS variables on `:root`, a header with an inline `<svg>` logo, a `<form>` with `<input>` and `<button>`, an absolutely positioned badge, and 30 repeated cards.
+
+```ts
+const res = await capturePageAsDesign(page);
+assert.equal(res.ok, true);
+const types = collectNodeTypes(res.tree); // small helper in the proof
+assert.ok(types.has("svg"), "inline svg survives as an svg node");
+assert.ok(types.has("input"), "inputs survive as input nodes");
+assert.ok(findNode(res.tree, (n) => n.style?.position === "absolute"), "absolute badge kept");
+assert.equal(validateImportedTree(res.tree).ok, true);
+assert.ok(countNodes(res.tree) > 1500 / 10, "repeated cards all present");
+// limits stay strict for import_html
+assert.match((await importHtml({ html: bigFixtureHtml(1600) })).reason ?? "", /too many elements/);
+```
+
+- [ ] **Step 2: Run** the proof. Expected: FAIL (svg dropped, limits too low).
+- [ ] **Step 3: Implement.**
+  - `extractDesignTree(rootSelector, limits?)`: an inline `<svg>` becomes an `svg` node holding its sanitized markup (reuse the SVG sanitizer the canvas already uses for `svg` nodes; strip scripts, event handlers, `foreignObject` and external `href`s). `<input>`, `<textarea>` and `<select>` become `input` nodes with placeholder or value as content.
+  - `capturePageAsDesign` runs after the screenshot on the same page, at the same 1440 px viewport, with root `body`.
+  - Failure is never fatal: the page keeps its screenshot reference and the artboard is skipped.
+- [ ] **Step 4: Put pages on the canvas.** For each page with a `tree`, `createProjectFromAnalysis` adds a desktop artboard (1440 wide, named by route, e.g. `/pricing`), built the way `createInitialArtboards` in `lib/canvas/compose.ts` builds one, with the tree written through `withUpdatedTree`. Its screenshot reference sits directly left of it. The checklist row reads "Turning pages into designs · 4 of 6".
+- [ ] **Step 5: Run** the proof and `npm run typecheck`. Expected: PASS.
+- [ ] **Step 6: Manual check** with litt.md's deployed site. The canvas opens with one editable artboard per page next to its screenshot. Text is selectable and editable, colors read from the inspector, and nothing is uneditable or blank where the screenshot shows content. Note each visible gap in the PR description.
+- [ ] **Step 7: Commit** `feat(onboarding): deployed pages become editable artboards`.
+
+**PR 2b gate:** `npm run verify && npm run proof:all`. Open a draft PR. Known limit to state in the PR: pages behind sign-in (dashboards) stay screenshot-only until a later "capture from localhost" step.
+
+---
+
 ## PR 3 — Claude in the canvas (screen 3)
 
 Decision: the panel runs its own loop on the Messages API rather than on Managed Agents. Its tools are this app's Convex-backed canvas operations, run with the designer's session, and the project already runs its model loops on the Messages API (`lib/engine`).
@@ -437,12 +485,13 @@ assert.match(buildWelcome(null).text, /What do you want to design\?/);
 - Modify: `app/canvas-v1/components/AgentConnectPanel.tsx`, `app/(dashboard)/settings/AgentConnectionsSection.tsx`
 - Test: `scripts/embed-canvas-proof.ts` (update string pins), `scripts/onboarding-proof.ts`
 
-- [ ] **Step 1: Write the failing proof check.** `AgentConnectPanel.tsx` imports `connectInstructions` and does not import `buildClaudeCodeAddCommand`, `buildCursorMcpAddCommand` or any `*TokenAddCommand`.
+- [ ] **Step 1: Write the failing proof check.** `AgentClientLogos.tsx` contains no hand-drawn `<path d=` for the four clients and references files under `public/agents/`; each of those SVGs starts with a `<!-- source: https://` comment. `AgentConnectPanel.tsx` imports `connectInstructions` and does not import `buildClaudeCodeAddCommand`, `buildCursorMcpAddCommand` or any `*TokenAddCommand`.
 - [ ] **Step 2: Run.** Expected: FAIL.
 - [ ] **Step 3: Rebuild the panel to the `Connect` artboard.**
   - The MCP link with "Copy link".
   - Five tabs as a 5-column grid with Claude Code selected by default. "Other agent" shows a small select for Antigravity, Gemini or another MCP client.
   - Three numbered steps.
+  - Logos stay. Use each company's official mark from its press or brand page, saved as SVG under `public/agents/` with the source URL in a comment at the top of the file; replace the hand-drawn paths in `AgentClientLogos.tsx`. A client with no connection renders its mark in `var(--text-muted)` (grey, one color). A connected client renders the official colors. Add a 150 ms color transition, off under `prefers-reduced-motion`. These marks are the one exception to the single-accent and icon-source rules; record that exception in `CLAUDE.md` in the same commit.
   - A footer status that reads "Waiting for your agent…" until `summarizeAgentConnections` reports a grant, then "Connected", with a "Not now" link.
   - Personal access tokens move to Settings › Agent connections under a "Use a token instead" disclosure. Nothing token-related remains in the editor panel.
 - [ ] **Step 4: Run** `npm run proof:onboarding && npm run proof:embed-canvas && npm run typecheck`. Expected: PASS.

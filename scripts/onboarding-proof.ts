@@ -244,6 +244,30 @@ async function proveDeployedSite() {
   calls.length = 0;
   assert.equal(await fetchRepoPreviewUrl({ fullName: "a/b", token: null, fetchImpl: makeFetch(200), lookup: publicDns }), "https://site.com");
   assert.ok(calls.length >= 2 && calls.every((c) => c.auth === null), "no token: no Authorization header");
+  // Name validation: no fetch for a malformed or traversing name.
+  calls.length = 0;
+  for (const bad of ["a/b/../x", "a/b?x=", "a/..", "../b", "a"]) {
+    assert.equal(await fetchRepoPreviewUrl({ fullName: bad, token: "tok", fetchImpl: makeFetch(200), lookup: publicDns }), null, bad);
+  }
+  assert.equal(calls.length, 0, "invalid names make no fetch call");
+
+  // Partial data: a failing status call or deployments list does not lose the homepage / other deployments.
+  const partialFetch = (opts: { listFails?: boolean; failId?: number }): typeof fetch => (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    const json = (body: unknown, s = 200) => new Response(JSON.stringify(body), { status: s });
+    if (url.endsWith("/deployments?per_page=10")) return opts.listFails ? json({}, 403) : json([
+      { id: 1, environment: "Production \u2013 site", created_at: "2026-12-01T00:00:00Z" },
+      { id: 2, environment: "Production", created_at: "2026-12-03T00:00:00Z" },
+      { environment: "Production", created_at: "2026-12-04T00:00:00Z" },
+    ]);
+    if (url.includes("/deployments/undefined/")) throw new Error("deployment without an id was queried");
+    if (url.includes("/deployments/2/statuses")) return json({}, 404);
+    if (url.includes("/deployments/1/statuses")) return json([{ state: "success", environment_url: "https://one.com" }]);
+    return json({ homepage: "https://home.com" });
+  }) as typeof fetch;
+  assert.equal(await fetchRepoPreviewUrl({ fullName: "a/b", token: null, fetchImpl: partialFetch({}), lookup: publicDns }), "https://one.com", "failed status call drops only that deployment; 'Production – x' matches");
+  assert.equal(await fetchRepoPreviewUrl({ fullName: "a/b", token: null, fetchImpl: partialFetch({ listFails: true }), lookup: publicDns }), "https://home.com", "deployments list failure falls back to homepage");
+  assert.equal(await pickPreviewUrl([d("Preview \u2013 site", "2026-12-04", "success", "https://pv.com"), d("preview-site", "2026-12-01", "success", "https://pv2.com"), d("Previews", "2026-12-05", "success", "https://no.com")], null, publicDns), "https://pv.com");
   for (const status of [403, 404, 500]) {
     assert.equal(await fetchRepoPreviewUrl({ fullName: "a/b", token: "tok", fetchImpl: makeFetch(status), lookup: publicDns }), null, `${status} gives null`);
   }

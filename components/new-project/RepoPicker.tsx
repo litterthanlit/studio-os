@@ -60,12 +60,6 @@ function parseRepoList(payload: unknown): InstalledRepo[] {
   });
 }
 
-function mergeRepos(prev: InstalledRepo[], next: InstalledRepo[]): InstalledRepo[] {
-  const byKey = new Map(prev.map((r) => [`${r.installationId}:${r.fullName.toLowerCase()}`, r]));
-  for (const r of next) byKey.set(`${r.installationId}:${r.fullName.toLowerCase()}`, r);
-  return [...byKey.values()];
-}
-
 type Row =
   | { key: string; kind: "public"; fullName: string }
   | { key: string; kind: "installed"; repo: PickerRepo<InstalledRepo> };
@@ -101,18 +95,15 @@ export function RepoPicker({
 
   const connected = Boolean(status?.configured && status.connected);
 
-  const loadRepos = React.useCallback(async (term?: string) => {
+  // One listing per open or access change; search filters it on the client.
+  const loadRepos = React.useCallback(async () => {
     setReposLoading(true);
     setListError(null);
     try {
-      const q = term?.trim();
-      const res = await fetch(`/api/integrations/github/repos${q ? `?q=${encodeURIComponent(q)}` : ""}`, {
-        cache: "no-store",
-      });
+      const res = await fetch("/api/integrations/github/repos", { cache: "no-store" });
       const data = await res.json().catch(() => null);
       if (!res.ok) throw new Error(typeof data?.error === "string" ? data.error : "Could not load your repos.");
-      const next = parseRepoList(data);
-      setRepos((prev) => (q ? mergeRepos(prev, next) : next));
+      setRepos(parseRepoList(data));
     } catch (err) {
       setListError(err instanceof Error ? err.message : "Could not load your repos.");
     } finally {
@@ -152,13 +143,6 @@ export function RepoPicker({
   const parsed = parseRepoQuery(query);
   const urlFullName = parsed.kind === "url" ? parsed.fullName : null;
   const searchTerm = parsed.kind === "search" ? parsed.term : "";
-
-  // Server-side search reaches repos beyond the first page of the listing.
-  React.useEffect(() => {
-    if (!connected || !searchTerm) return;
-    const timer = window.setTimeout(() => void loadRepos(searchTerm), 300);
-    return () => window.clearTimeout(timer);
-  }, [connected, searchTerm, loadRepos]);
 
   const accounts = React.useMemo(() => {
     const logins = new Set<string>();
@@ -394,7 +378,6 @@ export function RepoPicker({
                   }}
                   type="button"
                   tabIndex={index === focusedIndex ? 0 : -1}
-                  aria-label={`Start from ${fullName}`}
                   title={fullName}
                   onFocus={() => setActiveIndex(index)}
                   onKeyDown={(e) => onRowKeyDown(e, index)}

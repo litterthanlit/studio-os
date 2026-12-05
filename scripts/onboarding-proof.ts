@@ -4,8 +4,9 @@
  *   2. rankReposForPicker: "looks like your app" flag, ordering, meta line, term filter
  *   3. listAppRoots: app roots in a monorepo tree
  *   4. repoInputError: messages and actions
- *   5. analyzeRepoError: signed-in vs signed-out 404 copy; findInstalledRepo for pasted URLs
+ *   5. analyzeRepoError: 401 sign-in copy, signed-in vs signed-out vs unconfigured 404 copy; findInstalledRepo for pasted URLs
  *   6. New Project modal: one-screen repo picker, no source tabs; createProjectFromAnalysis exported
+ *   7. Dialog focus, connect-popup refresh, client-only search, row names, legacy OAuth token purge
  *
  * Run: npm run proof:onboarding
  */
@@ -19,6 +20,7 @@ import {
   parseRepoQuery,
   rankReposForPicker,
   repoInputError,
+  SIGN_IN_MESSAGE,
 } from "../lib/repo/repo-picker";
 
 assert.deepEqual(parseRepoQuery("https://github.com/litterthanlit/studio-os.git"), { kind: "url", fullName: "litterthanlit/studio-os" });
@@ -67,15 +69,26 @@ assert.equal(repoInputError("rate_limited").action, "retry");
 assert.equal(repoInputError("not_found").action, "adjust_access");
 assert.equal(repoInputError("too_large").action, null);
 
-// A 404 on a pasted URL suggests connecting GitHub only when GitHub is not connected.
-assert.equal(analyzeRepoError(404, { publicRepo: true, githubConnected: false })?.action, "connect_github");
-assert.match(analyzeRepoError(404, { publicRepo: true, githubConnected: false })!.message, /Connect GitHub to open private repos/);
-const signedIn404 = analyzeRepoError(404, { publicRepo: true, githubConnected: true });
+// A 404 on a pasted URL suggests connecting GitHub only when the App is configured and GitHub is not connected.
+const gh = (githubConnected: boolean, githubConfigured = true) => ({ publicRepo: true, githubConnected, githubConfigured });
+assert.equal(analyzeRepoError(404, gh(false))?.action, "connect_github");
+assert.match(analyzeRepoError(404, gh(false))!.message, /Connect GitHub to open private repos/);
+const signedIn404 = analyzeRepoError(404, gh(true));
 assert.equal(signedIn404?.action, "adjust_access");
 assert.doesNotMatch(signedIn404!.message, /Connect GitHub/);
-assert.equal(analyzeRepoError(404, { publicRepo: false, githubConnected: true })?.action, "adjust_access");
-assert.equal(analyzeRepoError(429, { publicRepo: true, githubConnected: false })?.action, "retry");
-assert.equal(analyzeRepoError(502, { publicRepo: true, githubConnected: true }), null);
+assert.equal(analyzeRepoError(404, { publicRepo: false, githubConnected: true, githubConfigured: true })?.action, "adjust_access");
+// No GitHub App on the deployment: a 404 is a plain not-found, never "Connect GitHub".
+const unconfigured404 = analyzeRepoError(404, gh(false, false));
+assert.deepEqual(unconfigured404, repoInputError("not_found"));
+assert.doesNotMatch(unconfigured404!.message, /Connect GitHub/);
+assert.notEqual(unconfigured404!.action, "connect_github");
+assert.equal(analyzeRepoError(429, gh(false))?.action, "retry");
+assert.equal(analyzeRepoError(502, gh(true)), null);
+// A 401 means the Studio OS session is missing: sign-in copy and no retry action, whatever the GitHub state.
+for (const opts of [gh(false), gh(true), gh(false, false)]) {
+  assert.deepEqual(analyzeRepoError(401, opts), { message: SIGN_IN_MESSAGE, action: null });
+}
+assert.deepEqual(repoInputError("sign_in_required"), { message: SIGN_IN_MESSAGE, action: null });
 
 // A pasted URL of an installed (possibly private) repo resolves to the installation, whatever its case or form.
 const installedRepos = [{ fullName: "Acme/Private-App" }, { fullName: "acme/site" }] as never as Array<{ fullName: string }>;
@@ -152,5 +165,49 @@ const oauthModeHits = ["app", "lib", "components", "convex"]
     return OAUTH_MODE_MARKERS.filter((marker) => src.includes(marker)).map((marker) => `${path.relative(ROOT, file)}: ${marker}`);
   });
 assert.deepEqual(oauthModeHits, [], "no OAuth-app mode left in app/, lib/, components/ or convex/");
+
+// Signed out of Studio OS: the modal says so before calling analyze-repo, and uses the shared sign-in copy.
+assert.ok(!/const SIGN_IN_MESSAGE\s*=/.test(modalSrc), "modal imports SIGN_IN_MESSAGE from lib/repo/repo-picker");
+assert.match(
+  startSetup,
+  /if \(convexReady && currentUser === null\) throw new Error\(SIGN_IN_MESSAGE\);\s*const result = await analyzeTarget\(/,
+  "a signed-out user is told to sign in before the repo is read",
+);
+assert.match(modalSrc, /githubConfigured:\s*target\.kind === "installed"/, "modal passes githubConfigured to analyzeRepoError");
+
+// Dialog focus: every view heading is focusable, the hook moves focus to it on view change,
+// restores the opener on close, and the Tab trap pulls focus back from outside the dialog.
+assert.equal((modalSrc.match(/<h2 id="new-project-title" ref=\{headingRef\} tabIndex=\{-1\}/g) ?? []).length, 4, "all four view headings take headingRef and tabIndex -1");
+assert.match(modalSrc, /useDialogFocus\(modalRef, headingRef, view\)/, "modal uses useDialogFocus");
+const focusSrc = readFileSync(path.join(ROOT, "components/new-project/useDialogFocus.ts"), "utf8");
+assert.match(focusSrc, /headingRef\.current\?\.focus\(\)/, "view change focuses the heading");
+assert.match(focusSrc, /\}, \[dialogRef, headingRef, view\]\);/, "heading focus runs when view changes");
+assert.match(focusSrc, /opener\.focus\(\)/, "closing restores focus to the opener");
+assert.match(focusSrc, /if \(!dialog\.contains\(active\)\) \{\s*e\.preventDefault\(\);/, "Tab from outside the dialog is pulled back in");
+
+// Adjust GitHub access: a closed popup refreshes the caller (GitHub does not redirect back for existing installs).
+assert.match(
+  hookSrc,
+  /if \(!popup\.closed\) return;\s*finish\(\);\s*onChangeRef\.current\(\);/,
+  "closing the connect popup calls onChange",
+);
+
+// Search filters the one listing on the client: no per-term refetch against the rate-limited route.
+const pickerSrc = readFileSync(path.join(ROOT, "components/new-project/RepoPicker.tsx"), "utf8");
+assert.ok(!pickerSrc.includes("?q="), "RepoPicker never sends ?q= to the repos route");
+assert.ok(!/loadRepos\(searchTerm\)/.test(pickerSrc), "RepoPicker does not refetch per search term");
+// Row buttons are named by their content (repo name, Private, flag, meta), not an aria-label that hides it.
+assert.ok(!/aria-label=\{`Start from/.test(pickerSrc), "repo rows have no aria-label overriding their content");
+assert.match(pickerSrc, /<span className="sr-only">Private<\/span>/, "private repos announce Private");
+
+// Legacy OAuth-mode tokens (repo scope) are purged by a one-shot internal mutation that matches only those rows.
+const tokensSrc = readFileSync(path.join(ROOT, "convex/providerTokens.ts"), "utf8");
+const purgeAt = tokensSrc.indexOf("export const purgeLegacyGithubOAuthTokens = internalMutation(");
+assert.ok(purgeAt > 0, "providerTokens exports purgeLegacyGithubOAuthTokens as an internalMutation");
+const purgeSrc = tokensSrc.slice(purgeAt, tokensSrc.indexOf("\n});", purgeAt));
+assert.match(purgeSrc, /if \(row\.provider === "github" && row\.metadata\?\.mode === "oauth"\) \{\s*await ctx\.db\.delete\(row\._id\);/, "purge deletes only provider github + metadata.mode oauth rows");
+assert.equal((purgeSrc.match(/ctx\.db\.delete\(/g) ?? []).length, 1, "purge has exactly one delete, behind the filter");
+assert.match(purgeSrc, /returns: v\.object\(\{ deleted: v\.number\(\) \}\)/, "purge returns the count");
+assert.ok(deploySrc.includes("npx convex run providerTokens:purgeLegacyGithubOAuthTokens"), "docs/deploy/github.md tells operators how to run the purge");
 
 console.log("onboarding proof: all checks passed");

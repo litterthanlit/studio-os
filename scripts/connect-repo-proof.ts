@@ -10,10 +10,12 @@
  *   8. Convex security & cascade checks (schema tables/indexes, PROJECT_CHILD_TABLES, assertServiceSecret imports)
  *   9. GitHub auth mode (github-app / none), manifest builder, popup state, & strict public repo parser
  *  10. Popup postMessage origin isolation & Studio OS UI invariants (zero rounded-lg/xl, zero emojis, github-public wiring)
+ *  11. listInstallationRepos pagination (mocked fetch): Link rel="next", short-page stop, foreign-host Link, page cap
  *
  * Run: npm run proof:connect-repo
  */
 import assert from "node:assert/strict";
+import { generateKeyPairSync } from "node:crypto";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -29,6 +31,7 @@ import {
   fetchGitHubRepoFilesWithToken,
   getGithubAuthMode,
   isGithubAppConfigured,
+  listInstallationRepos,
   parseNextGithubLinkUrl,
   parsePublicGithubRepo,
   signGithubOAuthState,
@@ -934,6 +937,93 @@ async function main() {
       );
     } finally {
       globalThis.fetch = originalFetch;
+    }
+  });
+
+  await check("11. listInstallationRepos follows Link rel=\"next\" with a page cap (mocked fetch)", async () => {
+    const envKeys = ["GITHUB_APP_ID", "GITHUB_APP_PRIVATE_KEY", "GITHUB_APP_SLUG", "GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET"] as const;
+    const savedEnv = Object.fromEntries(envKeys.map((k) => [k, process.env[k]]));
+    const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+    process.env.GITHUB_APP_ID = "123456";
+    process.env.GITHUB_APP_PRIVATE_KEY = privateKey.export({ type: "pkcs1", format: "pem" }).toString();
+    process.env.GITHUB_APP_SLUG = "studio-os-app";
+    process.env.GITHUB_CLIENT_ID = "app-client-id";
+    process.env.GITHUB_CLIENT_SECRET = "app-client-secret";
+
+    const LIST = "https://api.github.com/installation/repositories";
+    const repo = (n: number) => ({ id: n, full_name: `acme/repo-${n}`, name: `repo-${n}`, private: n % 2 === 0, default_branch: "main" });
+    const json = (body: unknown, link?: string) =>
+      new Response(JSON.stringify(body), {
+        status: 200,
+        headers: { "Content-Type": "application/json", ...(link ? { Link: link } : {}) },
+      });
+    const next = (url: string) => `<${url}>; rel="next", <${LIST}?per_page=1&page=99>; rel="last"`;
+
+    let pages: Record<string, () => Response> = {};
+    const listCalls: string[] = [];
+    const mintBodies: unknown[] = [];
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "https://api.github.com/app/installations/42/access_tokens") {
+        mintBodies.push(JSON.parse(String(init?.body)));
+        return json({ token: "ghs_test", expires_at: "2026-12-05T00:00:00Z", permissions: { contents: "read", metadata: "read" } });
+      }
+      if (url.startsWith(LIST)) {
+        listCalls.push(url);
+        assert.equal(new Headers(init?.headers).get("Authorization"), "Bearer ghs_test", "listing uses the minted installation token");
+        const page = pages[url];
+        if (page) return page();
+      }
+      return new Response("Not found", { status: 404 });
+    }) as typeof fetch;
+
+    try {
+      // Three pages joined by Link rel="next"; the third has no next link.
+      pages = {
+        [`${LIST}?per_page=1`]: () => json({ repositories: [repo(1)] }, next(`${LIST}?per_page=1&page=2`)),
+        [`${LIST}?per_page=1&page=2`]: () => json({ repositories: [repo(2)] }, next(`${LIST}?per_page=1&page=3`)),
+        [`${LIST}?per_page=1&page=3`]: () => json({ repositories: [repo(3)] }),
+      };
+      const all = await listInstallationRepos({ installationId: 42, perPage: 1 });
+      assert.deepEqual(all.map((r) => r.fullName), ["acme/repo-1", "acme/repo-2", "acme/repo-3"]);
+      assert.equal(all[1]?.private, true);
+      assert.equal(listCalls.length, 3);
+      assert.deepEqual(mintBodies[0], { permissions: { contents: "read", metadata: "read" } }, "token is minted read-only");
+
+      // A short page ends the walk even if GitHub sends a next link.
+      listCalls.length = 0;
+      pages = {
+        [`${LIST}?per_page=2`]: () => json({ repositories: [repo(1)] }, next(`${LIST}?per_page=2&page=2`)),
+        [`${LIST}?per_page=2&page=2`]: () => json({ repositories: [repo(2), repo(3)] }),
+      };
+      assert.equal((await listInstallationRepos({ installationId: 42, perPage: 2 })).length, 1);
+      assert.equal(listCalls.length, 1);
+
+      // A next link off api.github.com is never followed (the token must not leave GitHub).
+      listCalls.length = 0;
+      pages = {
+        [`${LIST}?per_page=1`]: () => json({ repositories: [repo(1)] }, '<https://evil.example/installation/repositories?page=2>; rel="next"'),
+      };
+      assert.equal((await listInstallationRepos({ installationId: 42, perPage: 1 })).length, 1);
+      assert.deepEqual(listCalls, [`${LIST}?per_page=1`]);
+
+      // An endless chain stops at the 5-page cap.
+      listCalls.length = 0;
+      pages = {};
+      for (let n = 1; n <= 10; n += 1) {
+        const url = n === 1 ? `${LIST}?per_page=1` : `${LIST}?per_page=1&page=${n}`;
+        pages[url] = () => json({ repositories: [repo(n)] }, next(`${LIST}?per_page=1&page=${n + 1}`));
+      }
+      const capped = await listInstallationRepos({ installationId: 42, perPage: 1 });
+      assert.equal(listCalls.length, 5, "listing stops after MAX_REPO_PAGES requests");
+      assert.deepEqual(capped.map((r) => r.id), [1, 2, 3, 4, 5]);
+    } finally {
+      globalThis.fetch = originalFetch;
+      for (const key of envKeys) {
+        if (savedEnv[key] === undefined) delete process.env[key];
+        else process.env[key] = savedEnv[key];
+      }
     }
   });
 

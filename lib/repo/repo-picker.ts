@@ -80,13 +80,18 @@ export function listAppRoots(treePaths: string[]): string[] {
     .sort();
 }
 
-export type RepoInputErrorCode = "not_found_signed_out" | "not_found" | "rate_limited" | "too_large" | "unknown";
+export type RepoInputErrorCode = "sign_in_required" | "not_found_signed_out" | "not_found" | "rate_limited" | "too_large" | "unknown";
+
+/** Shown when a Studio OS session is missing; the UI pairs it with a Sign in link, never with Try again. */
+export const SIGN_IN_MESSAGE = "Sign in to create a project that agents can connect to.";
 
 export function repoInputError(code: RepoInputErrorCode): {
   message: string;
   action: "connect_github" | "adjust_access" | "retry" | null;
 } {
   switch (code) {
+    case "sign_in_required":
+      return { message: SIGN_IN_MESSAGE, action: null };
     case "not_found_signed_out":
       return { message: "We couldn't find that repo. Connect GitHub to open private repos.", action: "connect_github" };
     case "not_found":
@@ -101,15 +106,20 @@ export function repoInputError(code: RepoInputErrorCode): {
 }
 
 /**
- * Maps a failed analyze-repo response to picker copy. A 404 on a pasted public URL only
- * suggests connecting GitHub when GitHub is not connected; otherwise it is a plain not-found.
- * Returns null for statuses without dedicated copy, so the caller shows the server message.
+ * Maps a failed analyze-repo response to picker copy. A 401 means the Studio OS session is
+ * missing: sign-in copy, no retry. A 404 on a pasted public URL only suggests connecting GitHub
+ * when the deployment has the GitHub App and the user has not connected it; otherwise it is a
+ * plain not-found. Returns null for statuses without dedicated copy, so the caller shows the server message.
  */
 export function analyzeRepoError(
   status: number,
-  opts: { publicRepo: boolean; githubConnected: boolean },
+  opts: { publicRepo: boolean; githubConnected: boolean; githubConfigured: boolean },
 ): ReturnType<typeof repoInputError> | null {
-  if (status === 404) return repoInputError(opts.publicRepo && !opts.githubConnected ? "not_found_signed_out" : "not_found");
+  if (status === 401) return repoInputError("sign_in_required");
+  if (status === 404) {
+    const suggestConnect = opts.publicRepo && opts.githubConfigured && !opts.githubConnected;
+    return repoInputError(suggestConnect ? "not_found_signed_out" : "not_found");
+  }
   if (status === 429) return repoInputError("rate_limited");
   return null;
 }

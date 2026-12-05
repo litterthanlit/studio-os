@@ -32,6 +32,18 @@ The manifest sets `redirect_url` to `<origin>/api/auth/github/manifest-callback`
 
 Create a GitHub App with repository permissions `Contents: Read-only` and `Metadata: Read-only`, no webhook events, and the callback URL `<origin>/api/auth/github/callback`. Enable "Request user authorization (OAuth) during installation". Generate a client secret and a private key, then set the five variables.
 
+## Remove tokens from the old OAuth mode
+
+Earlier builds could connect GitHub through a plain OAuth app that requested the `repo` scope, which includes write access. That mode is gone, but its encrypted tokens may still sit in the Convex `integrations` table (rows with provider `github` and `metadata.mode` `"oauth"`). Nothing reads them, and those users have no Disconnect button for them.
+
+After deploying this build, run the cleanup once against the deployment:
+
+```bash
+npx convex run providerTokens:purgeLegacyGithubOAuthTokens
+```
+
+Add `--prod` to target the production deployment. It returns `{ "deleted": <count> }` and leaves GitHub App connections alone. Running it again is safe and deletes nothing. Affected users connect again through the GitHub App.
+
 ## Check it
 
 Sign in and open Settings. The GitHub section shows "Not connected" with a Connect button when the App is configured, and "Unavailable" when it is not.

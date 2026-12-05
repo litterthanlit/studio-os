@@ -206,6 +206,30 @@ export const deleteTokensForServer = mutation({
   },
 });
 
+/**
+ * One-shot cleanup for the deleted OAuth-app mode. Its rows (provider "github", metadata.mode "oauth")
+ * hold encrypted `repo`-scope (write) tokens that nothing reads any more. GitHub App rows (mode "app")
+ * are kept. Idempotent: a second run deletes nothing. Run once per deployment, see docs/deploy/github.md.
+ */
+export const purgeLegacyGithubOAuthTokens = internalMutation({
+  args: {},
+  returns: v.object({ deleted: v.number() }),
+  handler: async (ctx) => {
+    const rows = await ctx.db
+      .query("integrations")
+      .withIndex("by_provider", (q: any) => q.eq("provider", "github"))
+      .collect();
+    let deleted = 0;
+    for (const row of rows) {
+      if (row.provider === "github" && row.metadata?.mode === "oauth") {
+        await ctx.db.delete(row._id);
+        deleted += 1;
+      }
+    }
+    return { deleted };
+  },
+});
+
 async function encrypt(value: string) {
   const key = await encryptionKey();
   const iv = crypto.getRandomValues(new Uint8Array(12));

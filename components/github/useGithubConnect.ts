@@ -4,7 +4,7 @@ import * as React from "react";
 
 /**
  * Opens the read-only GitHub connect popup. `onChange` runs when the popup reports a
- * connected or pending installation, so callers can refetch status. `returnTo` is where GitHub
+ * connected or pending installation, or is closed, so callers can refetch status. `returnTo` is where GitHub
  * sends the browser if the popup is blocked and the flow runs as a full-page redirect.
  * Failures come back as `error`; neutral outcomes (cancelled, pending) as `notice`.
  */
@@ -67,8 +67,12 @@ export function useGithubConnect(onChange: () => void, returnTo: string = "/home
         } else setError("Could not complete GitHub authorization. Try again.");
       };
       window.addEventListener("message", onMessage);
+      // GitHub's configure page does not redirect back for an existing installation, so a closed
+      // popup may still mean access changed: refetch (idempotent) whenever it closes.
       const pollId = window.setInterval(() => {
-        if (popup.closed) finish();
+        if (!popup.closed) return;
+        finish();
+        onChangeRef.current();
       }, 500);
       popupCleanupRef.current = () => {
         window.removeEventListener("message", onMessage);

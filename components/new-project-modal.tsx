@@ -13,12 +13,13 @@ import { cn } from "@/lib/utils";
 import { useGithubConnect } from "@/components/github/useGithubConnect";
 import { RepoPicker, type RepoPickTarget } from "@/components/new-project/RepoPicker";
 import { SetupStatus } from "@/components/new-project/SetupStatus";
+import { useDialogFocus } from "@/components/new-project/useDialogFocus";
 import { BlankProjectFields } from "@/components/new-project/BlankProjectFields";
 import { saveProject, uniqueProjectSlug, type StoredProject } from "@/lib/project-store";
 import { normalizeRootPath, type RepoAnalysisResult } from "@/lib/repo/repo-types";
 import { REPO_MAX_FILES, REPO_MAX_FILE_BYTES } from "@/lib/repo/repo-file-filter";
 import { readFolderSelection, type FolderPayload } from "@/lib/repo/read-folder-selection";
-import { analyzeRepoError, repoInputError } from "@/lib/repo/repo-picker";
+import { SIGN_IN_MESSAGE, analyzeRepoError, repoInputError } from "@/lib/repo/repo-picker";
 import { createProjectFromAnalysis } from "@/lib/repo/create-project-from-analysis";
 
 export const ACCENT_COLORS = ["#4B57DB", "#0F172A", "#0D9488", "#D97706", "#DC2626", "#7C3AED", "#2563EB", "#64748B"] as const;
@@ -38,7 +39,6 @@ const PRIMARY_BUTTON = cn(
   "inline-flex h-9 items-center gap-2 rounded-[4px] bg-[#4B57DB] px-4 text-[13px] font-medium text-white transition-colors hover:bg-[#3D49C7] disabled:cursor-not-allowed disabled:opacity-50",
   FOCUS,
 );
-const SIGN_IN_MESSAGE = "Sign in to create a project that agents can connect to.";
 
 // ─── Context ──────────────────────────────────────────────────────────────────
 
@@ -146,6 +146,8 @@ function NewProjectModalInner({
 
   const [view, setView] = React.useState<View>(initialView);
   const modalRef = React.useRef<HTMLDivElement>(null);
+  const headingRef = React.useRef<HTMLHeadingElement>(null);
+  const trapTab = useDialogFocus(modalRef, headingRef, view);
   const folderInputRef = React.useRef<HTMLInputElement>(null);
 
   // Blank project form
@@ -243,6 +245,7 @@ function NewProjectModalInner({
     const coded = analyzeRepoError(res.status, {
       publicRepo: target.kind === "public",
       githubConnected: target.kind !== "public" || target.githubConnected,
+      githubConfigured: target.kind === "installed" || (target.kind === "public" && target.githubConfigured),
     });
     throw Object.assign(new Error(coded?.message ?? data.error ?? repoInputError("unknown").message), {
       action: coded?.action ?? "retry",
@@ -259,6 +262,8 @@ function NewProjectModalInner({
     setSetupError(null);
     setView("setup");
     try {
+      // Signed out of Studio OS: say so before reading the repo, instead of a 401 and a looping retry.
+      if (convexReady && currentUser === null) throw new Error(SIGN_IN_MESSAGE);
       const result = await analyzeTarget(target, signal);
       if (signal.aborted) return;
       setAnalysis(result);
@@ -366,21 +371,7 @@ function NewProjectModalInner({
         void handleCreateBlank();
         return;
       }
-      if (e.key === "Tab") {
-        const focusable = modalRef.current?.querySelectorAll<HTMLElement>(
-          'button:not([disabled]), [href], input, textarea, select, [tabindex]:not([tabindex="-1"])',
-        );
-        if (!focusable || focusable.length === 0) return;
-        const first = focusable[0];
-        const last = focusable[focusable.length - 1];
-        if (e.shiftKey && document.activeElement === first) {
-          e.preventDefault();
-          last.focus();
-        } else if (!e.shiftKey && document.activeElement === last) {
-          e.preventDefault();
-          first.focus();
-        }
-      }
+      if (e.key === "Tab") trapTab(e);
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
@@ -444,7 +435,7 @@ function NewProjectModalInner({
           {view === "pick" ? (
             <div className="mt-3 flex flex-col gap-7">
               <div className="flex flex-col gap-2.5">
-                <h2 id="new-project-title" className="font-serif text-[44px] font-normal leading-[1.05] tracking-[-0.5px]">
+                <h2 id="new-project-title" ref={headingRef} tabIndex={-1} className="outline-none font-serif text-[44px] font-normal leading-[1.05] tracking-[-0.5px]">
                   Start from your repo.
                 </h2>
                 <p className="text-[15px] leading-normal text-[#6B6B6B]">
@@ -463,7 +454,7 @@ function NewProjectModalInner({
 
           {view === "setup" ? (
             <div className="mt-3 flex flex-col gap-5">
-              <h2 id="new-project-title" className="font-serif text-[32px] font-normal leading-[1.1] tracking-[-0.5px]">
+              <h2 id="new-project-title" ref={headingRef} tabIndex={-1} className="outline-none font-serif text-[32px] font-normal leading-[1.1] tracking-[-0.5px]">
                 {setupError ? "That didn’t work." : analysis ? "Opening the canvas." : "Reading your repo."}
               </h2>
               <SetupStatus
@@ -490,7 +481,7 @@ function NewProjectModalInner({
 
           {view === "blank" ? (
             <div className="mt-3 flex flex-col gap-5">
-              <h2 id="new-project-title" className="font-serif text-[32px] font-normal leading-[1.1] tracking-[-0.5px]">
+              <h2 id="new-project-title" ref={headingRef} tabIndex={-1} className="outline-none font-serif text-[32px] font-normal leading-[1.1] tracking-[-0.5px]">
                 Start blank.
               </h2>
               <div className="flex flex-col gap-5 rounded-[6px] border-[0.5px] border-[#EFEFEC] bg-white p-5">
@@ -530,7 +521,7 @@ function NewProjectModalInner({
 
           {view === "folder" ? (
             <div className="mt-3 flex flex-col gap-5">
-              <h2 id="new-project-title" className="font-serif text-[32px] font-normal leading-[1.1] tracking-[-0.5px]">
+              <h2 id="new-project-title" ref={headingRef} tabIndex={-1} className="outline-none font-serif text-[32px] font-normal leading-[1.1] tracking-[-0.5px]">
                 Upload a folder.
               </h2>
               <div className="flex flex-col gap-4 rounded-[6px] border-[0.5px] border-[#EFEFEC] bg-white p-5">

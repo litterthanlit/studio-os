@@ -34,8 +34,16 @@ const NON_MUTATING_ACTIONS = new Set([
   "PUSH_HISTORY",
   "UNDO",
   "REDO",
-  "SET_SELECTION",
+  "DROP_NOOP_HISTORY",
+  "REVERT_HISTORY_SESSION",
+  "SELECT_ITEM",
   "SELECT_NODE",
+  "DESELECT_ALL",
+  "ESCAPE",
+  "TOGGLE_NODE_SELECTION",
+  "SET_SELECTED_NODES",
+  "CLEAR_MULTI_SELECTION",
+  "SET_SELECTION",
   "SET_ACTIVE_ITEM",
   "SET_VIEWPORT",
   "SET_ZOOM",
@@ -45,8 +53,87 @@ const NON_MUTATING_ACTIONS = new Set([
   "CLEAR_SELECTION",
   "SET_EDITING_NODE",
   "SET_AGENT_PRESENCE",
+  "SET_ACTIVE_BREAKPOINT",
+  "SET_INTERACTION_STATE",
+  "LOAD_STATE",
+  "APPLY_REMOTE_STATE",
   "HYDRATE_CANVAS",
   "LOAD_CANVAS",
+  "SET_PROMPT",
+  "SET_SITE_TYPE",
+  "TOGGLE_PROMPT_PANEL",
+  "SET_SPLIT_RATIO",
+  "ADD_PROMPT_HISTORY",
+  "SET_PROMPT_STATUS",
+  "SET_GENERATED_SNAPSHOT",
+  "SET_PENDING_TASTE_EDITS",
+  "RECORD_DESIGN_SIGNAL",
+  "CLEAR_DESIGN_SIGNALS",
+  "START_AI_PREVIEW",
+  "ACCEPT_AI_PREVIEW",
+  "RESTORE_AI_PREVIEW",
+  "SET_VARIANT_PREVIEW",
+  "SET_ACTIVE_VARIANT",
+  "CANCEL_MASTER_EDIT",
+  "ADD_AGENT_DIRECTION",
+  "UPDATE_AGENT_DIRECTION",
+  "REMOVE_AGENT_DIRECTION",
+  "CLEAR_RESOLVED_AGENT_DIRECTIONS",
+  "APPEND_DIRECTION_MESSAGE",
+  "PICK_BRAINSTORM_OPTION",
+]);
+
+const REDUCER_SELF_SNAPSHOTTING_ACTIONS = new Set([
+  "REPARENT_TO_ARTBOARD",
+  "UPDATE_NODE_STYLE_BATCH",
+  "REORDER_NODE",
+  "REPARENT_NODE",
+  "INSERT_SECTION",
+  "PASTE_DESIGN_NODES",
+  "DUPLICATE_SECTION",
+  "DELETE_SECTION",
+  "RESET_NODE_STYLE_OVERRIDE",
+  "TOGGLE_NODE_HIDDEN",
+  "ALIGN_NODES",
+  "DISTRIBUTE_NODES",
+  "GROUP_NODES",
+  "UNGROUP_NODES",
+  "REPLACE_SITE",
+  "RESTORE_SITE",
+  "CREATE_MASTER",
+  "INSERT_INSTANCE",
+  "SET_INSTANCE_PRESET",
+  "DETACH_INSTANCE",
+  "UPDATE_INSTANCE_OVERRIDE_BATCH",
+  "RESET_INSTANCE_OVERRIDE_FIELD",
+  "SET_INSTANCE_OVERRIDE_KEYS",
+  "RESET_ALL_OVERRIDES",
+  "DELETE_MASTER",
+  "RENAME_MASTER",
+  "PROMOTE_BUILTIN_TO_USER",
+  "ENTER_MASTER_EDIT",
+  "COMMIT_MASTER_EDIT",
+]);
+
+const DISCRETE_CALLER_SNAPSHOT_ACTIONS = new Set([
+  "ADD_ITEM",
+  "ADD_FRAME",
+  "ADD_TEXT",
+  "ADD_CODE",
+  "ADD_ARTBOARD",
+  "CONVERT_TO_ARTBOARD",
+  "REPARENT_TO_CANVAS",
+  "REORDER_ITEM",
+  "DUPLICATE_ITEM",
+  "REMOVE_ITEMS",
+  "REPLACE_SECTION",
+  "CLEANUP_UNPICKED_OPTIONS",
+  "ADD_SKETCH_STROKE",
+  "ERASE_SKETCH_STROKE",
+  "UPDATE_SKETCH",
+  "CLEAR_SKETCH",
+  "UPSERT_DESIGN_VARIABLE",
+  "DELETE_DESIGN_VARIABLE",
 ]);
 
 function repoRelPath(context) {
@@ -57,12 +144,24 @@ function repoRelPath(context) {
   return path.relative(cwd, filename).replace(/\\/g, "/");
 }
 
-function extractDispatchActionType(stmt) {
-  if (!stmt || stmt.type !== "ExpressionStatement") return null;
-  const expr = stmt.expression;
-  if (!expr || expr.type !== "CallExpression") return null;
-  if (expr.callee?.type !== "Identifier" || expr.callee.name !== "dispatch") return null;
-  const arg = expr.arguments?.[0];
+function unwrapDispatchExpression(expr) {
+  let cur = expr;
+  while (cur) {
+    if (cur.type === "ChainExpression") cur = cur.expression;
+    else if (cur.type === "UnaryExpression" && cur.operator === "void") cur = cur.argument;
+    else if (cur.type === "AwaitExpression") cur = cur.argument;
+    else if (cur.type === "TSAsExpression" || cur.type === "TSTypeAssertion" || cur.type === "TSNonNullExpression") {
+      cur = cur.expression;
+    } else break;
+  }
+  return cur;
+}
+
+function extractDispatchActionTypeFromExpr(expr) {
+  const unwrapped = unwrapDispatchExpression(expr);
+  if (!unwrapped || unwrapped.type !== "CallExpression") return null;
+  if (unwrapped.callee?.type !== "Identifier" || unwrapped.callee.name !== "dispatch") return null;
+  const arg = unwrapped.arguments?.[0];
   if (!arg || arg.type !== "ObjectExpression") return null;
   const typeProp = arg.properties.find(
     (prop) =>
@@ -75,6 +174,138 @@ function extractDispatchActionType(stmt) {
     return null;
   }
   return typeProp.value.value;
+}
+
+function extractStmtDispatch(stmt) {
+  if (!stmt) return null;
+  if (stmt.type === "ExpressionStatement") {
+    const action = extractDispatchActionTypeFromExpr(stmt.expression);
+    return action ? { action, node: stmt } : null;
+  }
+  if (stmt.type === "ReturnStatement" && stmt.argument) {
+    const action = extractDispatchActionTypeFromExpr(stmt.argument);
+    return action ? { action, node: stmt } : null;
+  }
+  return null;
+}
+
+const AST_CHILD_SKIP = new Set(["parent", "loc", "range", "tokens", "comments"]);
+
+function isFunctionNode(node) {
+  return (
+    node &&
+    (node.type === "FunctionDeclaration" ||
+      node.type === "FunctionExpression" ||
+      node.type === "ArrowFunctionExpression")
+  );
+}
+
+const TERMINATING_STMT_TYPES = new Set([
+  "ReturnStatement",
+  "ThrowStatement",
+  "BreakStatement",
+  "ContinueStatement",
+]);
+
+function branchTerminates(node) {
+  if (!node) return false;
+  if (TERMINATING_STMT_TYPES.has(node.type)) return true;
+  if (node.type === "BlockStatement") {
+    const stmts = node.body ?? [];
+    if (stmts.length === 0) return false;
+    return stmts.some((s) => branchTerminates(s));
+  }
+  if (node.type === "IfStatement") {
+    return Boolean(node.alternate && branchTerminates(node.consequent) && branchTerminates(node.alternate));
+  }
+  if (node.type === "LabeledStatement") {
+    return branchTerminates(node.body);
+  }
+  return false;
+}
+
+function isMutatingDispatchAction(action) {
+  return Boolean(action && !NON_MUTATING_ACTIONS.has(action) && !REDUCER_SELF_SNAPSHOTTING_ACTIONS.has(action));
+}
+
+function isPurePushHistoryGuard(stmt) {
+  if (!stmt || (stmt.type !== "IfStatement" && stmt.type !== "BlockStatement")) return false;
+  if (branchTerminates(stmt)) return false;
+  if (stmt.type === "IfStatement" && stmt.alternate) return false;
+
+  const target = stmt.type === "IfStatement" ? stmt.consequent : stmt;
+  const body = target?.type === "BlockStatement" ? target.body : target ? [target] : [];
+  let firstPushNode = null;
+  let valid = true;
+
+  const inspect = (list) => {
+    for (const s of list) {
+      if (!valid) return;
+      if (s.type === "BlockStatement") {
+        inspect(s.body);
+        continue;
+      }
+      if (s.type === "IfStatement" && !s.alternate && !branchTerminates(s)) {
+        const sub = s.consequent?.type === "BlockStatement" ? s.consequent.body : [s.consequent];
+        inspect(sub);
+        continue;
+      }
+      const d = extractStmtDispatch(s);
+      if (d) {
+        if (d.action === "PUSH_HISTORY") {
+          if (!firstPushNode) firstPushNode = d.node;
+        } else if (isMutatingDispatchAction(d.action)) {
+          valid = false;
+        }
+      }
+    }
+  };
+  inspect(body);
+  return valid && firstPushNode ? firstPushNode : false;
+}
+
+function findFallthroughMutations(stmt) {
+  if (!stmt || branchTerminates(stmt)) return [];
+  const found = [];
+
+  const scanStmt = (s) => {
+    if (!s || branchTerminates(s)) return;
+    if (isFunctionNode(s)) return;
+    const d = extractStmtDispatch(s);
+    if (d && isMutatingDispatchAction(d.action)) {
+      found.push(d.action);
+      return;
+    }
+    if (s.type === "BlockStatement") {
+      for (const child of s.body) scanStmt(child);
+    } else if (s.type === "IfStatement") {
+      scanStmt(s.consequent);
+      if (s.alternate) scanStmt(s.alternate);
+    } else if (
+      s.type === "ForStatement" ||
+      s.type === "ForInStatement" ||
+      s.type === "ForOfStatement" ||
+      s.type === "WhileStatement" ||
+      s.type === "DoWhileStatement"
+    ) {
+      scanStmt(s.body);
+    } else if (s.type === "LabeledStatement") {
+      scanStmt(s.body);
+    } else if (s.type === "TryStatement") {
+      scanStmt(s.block);
+      if (s.handler) scanStmt(s.handler.body);
+      if (s.finalizer) scanStmt(s.finalizer);
+    } else if (s.type === "SwitchStatement") {
+      for (const c of s.cases) {
+        if (!branchTerminates({ type: "BlockStatement", body: c.consequent })) {
+          for (const cs of c.consequent) scanStmt(cs);
+        }
+      }
+    }
+  };
+
+  scanStmt(stmt);
+  return found;
 }
 
 const noActiveArtboardId = {
@@ -196,38 +427,189 @@ const pushHistoryBeforeMutation = {
     schema: [],
   },
   create(context) {
-    const checkStatements = (statements) => {
-      let hasPrecedingHistory = false;
-      let firstUnrecordedMutation = null;
-      for (const stmt of statements) {
-        const action = extractDispatchActionType(stmt);
-        if (!action) continue;
-        if (action === "PUSH_HISTORY") {
-          if (firstUnrecordedMutation !== null) {
-            context.report({
-              node: stmt,
-              message: `PUSH_HISTORY must be dispatched BEFORE the mutation it records (found earlier \`${firstUnrecordedMutation}\`).`,
-            });
+    const walkNestedFunctionsInNode = (node) => {
+      if (!node || typeof node !== "object") return;
+      for (const key of Object.keys(node)) {
+        if (AST_CHILD_SKIP.has(key)) continue;
+        const val = node[key];
+        if (Array.isArray(val)) {
+          for (const item of val) {
+            if (item && typeof item.type === "string") visitNestedOrExpr(item);
           }
-          hasPrecedingHistory = true;
-          firstUnrecordedMutation = null;
-        } else if (!NON_MUTATING_ACTIONS.has(action)) {
-          if (!hasPrecedingHistory && firstUnrecordedMutation === null) {
-            firstUnrecordedMutation = action;
-          }
+        } else if (val && typeof val.type === "string") {
+          visitNestedOrExpr(val);
         }
+      }
+    };
+
+    const visitFunction = (fnNode) => {
+      walkNestedFunctionsInNode(fnNode.params ? { params: fnNode.params } : null);
+      if (fnNode.body?.type === "BlockStatement") {
+        analyzeStatements(fnNode.body.body, false);
+      } else if (fnNode.body) {
+        const action = extractDispatchActionTypeFromExpr(fnNode.body);
+        if (action && DISCRETE_CALLER_SNAPSHOT_ACTIONS.has(action)) {
+          context.report({
+            node: fnNode.body,
+            message: `Dispatch \`PUSH_HISTORY\` BEFORE \`${action}\` so this edit is undoable.`,
+          });
+        }
+        visitNestedOrExpr(fnNode.body);
+      }
+    };
+
+    const visitNestedOrExpr = (node) => {
+      if (!node || typeof node !== "object") return;
+      if (isFunctionNode(node)) {
+        visitFunction(node);
+        return;
+      }
+      walkNestedFunctionsInNode(node);
+    };
+
+    const analyzeControlChildren = (stmt, hasSnapshot) => {
+      if (!stmt) return;
+      switch (stmt.type) {
+        case "BlockStatement":
+          analyzeStatements(stmt.body, hasSnapshot);
+          return;
+        case "IfStatement":
+          visitNestedOrExpr(stmt.test);
+          if (stmt.consequent.type === "BlockStatement") {
+            analyzeStatements(stmt.consequent.body, hasSnapshot);
+          } else {
+            analyzeStatements([stmt.consequent], hasSnapshot);
+          }
+          if (stmt.alternate) {
+            if (stmt.alternate.type === "BlockStatement") {
+              analyzeStatements(stmt.alternate.body, hasSnapshot);
+            } else {
+              analyzeStatements([stmt.alternate], hasSnapshot);
+            }
+          }
+          return;
+        case "ForStatement":
+          visitNestedOrExpr(stmt.init);
+          visitNestedOrExpr(stmt.test);
+          visitNestedOrExpr(stmt.update);
+          analyzeStatements(stmt.body.type === "BlockStatement" ? stmt.body.body : [stmt.body], hasSnapshot);
+          return;
+        case "ForInStatement":
+        case "ForOfStatement":
+          visitNestedOrExpr(stmt.left);
+          visitNestedOrExpr(stmt.right);
+          analyzeStatements(stmt.body.type === "BlockStatement" ? stmt.body.body : [stmt.body], hasSnapshot);
+          return;
+        case "WhileStatement":
+        case "DoWhileStatement":
+          visitNestedOrExpr(stmt.test);
+          analyzeStatements(stmt.body.type === "BlockStatement" ? stmt.body.body : [stmt.body], hasSnapshot);
+          return;
+        case "LabeledStatement":
+          analyzeControlChildren(stmt.body, hasSnapshot);
+          return;
+        case "TryStatement":
+          analyzeStatements(stmt.block.body, hasSnapshot);
+          if (stmt.handler) analyzeStatements(stmt.handler.body.body, hasSnapshot);
+          if (stmt.finalizer) analyzeStatements(stmt.finalizer.body, hasSnapshot);
+          return;
+        case "SwitchStatement":
+          visitNestedOrExpr(stmt.discriminant);
+          for (const switchCase of stmt.cases) {
+            visitNestedOrExpr(switchCase.test);
+            analyzeStatements(switchCase.consequent, hasSnapshot);
+          }
+          return;
+        default:
+          walkNestedFunctionsInNode(stmt);
+      }
+    };
+
+    const analyzeStatements = (statements, inheritedSnapshot) => {
+      let hasSnapshot = inheritedSnapshot;
+      let unrecordedMutation = null;
+      let lastMutationSinceSnapshot = null;
+      let pendingTrailingPush = null;
+
+      const handlePush = (pushNode) => {
+        if (unrecordedMutation !== null) {
+          context.report({
+            node: pushNode,
+            message: `PUSH_HISTORY must be dispatched BEFORE the mutation it records (found earlier \`${unrecordedMutation}\`).`,
+          });
+        } else if (pendingTrailingPush !== null) {
+          context.report({
+            node: pendingTrailingPush.node,
+            message: `PUSH_HISTORY must be dispatched BEFORE the mutation it records (found trailing PUSH_HISTORY after \`${pendingTrailingPush.afterMutation}\` with no subsequent mutation).`,
+          });
+        }
+        if (lastMutationSinceSnapshot !== null && unrecordedMutation === null) {
+          pendingTrailingPush = { node: pushNode, afterMutation: lastMutationSinceSnapshot };
+        } else {
+          pendingTrailingPush = null;
+        }
+        hasSnapshot = true;
+        unrecordedMutation = null;
+        lastMutationSinceSnapshot = null;
+      };
+
+      for (const stmt of statements) {
+        const guardPushNode = isPurePushHistoryGuard(stmt);
+        if (guardPushNode) {
+          if (stmt.type === "IfStatement") visitNestedOrExpr(stmt.test);
+          handlePush(guardPushNode);
+          continue;
+        }
+
+        if (stmt.type === "FunctionDeclaration") {
+          visitFunction(stmt);
+          continue;
+        }
+
+        const direct = extractStmtDispatch(stmt);
+        if (direct) {
+          walkNestedFunctionsInNode(stmt);
+          const { action, node: dispatchNode } = direct;
+          if (action === "PUSH_HISTORY") {
+            handlePush(dispatchNode);
+          } else if (isMutatingDispatchAction(action)) {
+            if (DISCRETE_CALLER_SNAPSHOT_ACTIONS.has(action) && !hasSnapshot) {
+              context.report({
+                node: dispatchNode,
+                message: `Dispatch \`PUSH_HISTORY\` BEFORE \`${action}\` so this edit is undoable.`,
+              });
+            }
+            if (!hasSnapshot && unrecordedMutation === null) {
+              unrecordedMutation = action;
+            }
+            lastMutationSinceSnapshot = action;
+            pendingTrailingPush = null;
+          }
+          continue;
+        }
+
+        analyzeControlChildren(stmt, hasSnapshot);
+        const fallthroughMuts = findFallthroughMutations(stmt);
+        if (fallthroughMuts.length > 0) {
+          if (!hasSnapshot && unrecordedMutation === null) {
+            unrecordedMutation = fallthroughMuts[0];
+          }
+          lastMutationSinceSnapshot = fallthroughMuts[fallthroughMuts.length - 1];
+          pendingTrailingPush = null;
+        }
+      }
+
+      if (pendingTrailingPush !== null) {
+        context.report({
+          node: pendingTrailingPush.node,
+          message: `PUSH_HISTORY must be dispatched BEFORE the mutation it records (found trailing PUSH_HISTORY after \`${pendingTrailingPush.afterMutation}\` with no subsequent mutation).`,
+        });
       }
     };
 
     return {
       Program(node) {
-        checkStatements(node.body);
-      },
-      BlockStatement(node) {
-        checkStatements(node.body);
-      },
-      SwitchCase(node) {
-        checkStatements(node.consequent);
+        analyzeStatements(node.body, false);
       },
     };
   },

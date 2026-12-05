@@ -97,4 +97,4 @@ This package therefore also ships a Cursor Plugin manifest at `.cursor-plugin/pl
 
 Do **not** submit this plugin at cursor.com/marketplace/publish. Dogfood via the symlink above.
 
-See [VERIFY.md](./VERIFY.md) for PASS criteria (manifests, URL, no secrets). This environment may not run the Cursor IDE.
+Run `npm run proof:repo-invariants` and `npm run proof:mcp-surgical-connect` from the repo root to verify the Cursor manifests, endpoint URL, and absence of committed secrets (see [`scripts/repo-invariants-proof.ts`](../../scripts/repo-invariants-proof.ts)). This environment may not run the Cursor IDE.

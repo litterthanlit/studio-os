@@ -14,6 +14,7 @@ import { TYPOGRAPHY_STYLE_FIELDS } from "../lib/canvas/design-node";
 import {
   JUDGE_AGREEMENT_THRESHOLD,
   meetsJudgeAgreementThreshold,
+  summarizeJudgeCalibration,
   type AgreementReport,
 } from "../lib/verify/agreement";
 
@@ -310,6 +311,23 @@ function testJudgeAgreementThresholdContract() {
     false,
     "fails below minCategoryAgreement",
   );
+
+  const missingSummary = summarizeJudgeCalibration(null, "docs/proofs/judge-agreement.json");
+  assert.equal(missingSummary.status, "uncalibrated");
+  assert.ok(missingSummary.markdown.includes("**UNESTABLISHED**"));
+
+  const passSummary = summarizeJudgeCalibration(passing, "docs/proofs/judge-agreement.json");
+  assert.equal(passSummary.status, "passed");
+  assert.ok(passSummary.gate.passed);
+  assert.ok(passSummary.markdown.includes("**PASS**"));
+
+  const tamperedFailSummary = summarizeJudgeCalibration(
+    { ...passing, compared: 10, gate: { passed: true, failures: [] } },
+    "docs/proofs/judge-agreement.json",
+  );
+  assert.equal(tamperedFailSummary.status, "failed");
+  assert.equal(tamperedFailSummary.gate.passed, false);
+  assert.ok(tamperedFailSummary.markdown.includes("**FAIL**"));
 }
 
 function testEslintPluginRules() {
@@ -358,14 +376,87 @@ function testEslintPluginRules() {
     verify(
       "push-history-before-mutation",
       "app/canvas-v1/Bar.jsx",
+      'dispatch({ type: "ADD_ITEM", item });',
+    ).length > 0,
+    "lone discrete ADD_ITEM without PUSH_HISTORY is flagged",
+  );
+  assert.ok(
+    verify(
+      "push-history-before-mutation",
+      "app/canvas-v1/Bar.jsx",
+      'const onAdd = () => dispatch({ type: "ADD_ITEM", item });',
+    ).length > 0,
+    "arrow expression ADD_ITEM without PUSH_HISTORY is flagged",
+  );
+  assert.ok(
+    verify(
+      "push-history-before-mutation",
+      "app/canvas-v1/Bar.jsx",
       'dispatch({ type: "UPDATE_ITEM" }); dispatch({ type: "PUSH_HISTORY" });',
     ).length > 0,
+    "mutation before first PUSH_HISTORY is flagged",
+  );
+  assert.ok(
+    verify(
+      "push-history-before-mutation",
+      "app/canvas-v1/Bar.jsx",
+      'dispatch({ type: "PUSH_HISTORY" }); dispatch({ type: "UPDATE_ITEM" }); dispatch({ type: "ADD_ITEM" }); dispatch({ type: "PUSH_HISTORY" });',
+    ).length > 0,
+    "trailing second PUSH_HISTORY after edits is flagged",
+  );
+  assert.ok(
+    verify(
+      "push-history-before-mutation",
+      "app/canvas-v1/Bar.jsx",
+      'dispatch({ type: "PUSH_HISTORY" }); dispatch({ type: "UPDATE_ITEM" }); dispatch({ type: "PUSH_HISTORY" }); dispatch({ type: "SELECT_ITEM" });',
+    ).length > 0,
+    "trailing second PUSH_HISTORY followed only by non-mutating action is flagged",
   );
   assert.equal(
     verify(
       "push-history-before-mutation",
       "app/canvas-v1/Bar.jsx",
       'dispatch({ type: "PUSH_HISTORY" }); dispatch({ type: "UPDATE_ITEM" });',
+    ).length,
+    0,
+  );
+  assert.equal(
+    verify(
+      "push-history-before-mutation",
+      "app/canvas-v1/Bar.jsx",
+      'dispatch({ type: "PUSH_HISTORY" }); dispatch({ type: "UPDATE_ITEM" }); dispatch({ type: "PUSH_HISTORY" }); dispatch({ type: "ADD_ITEM" });',
+    ).length,
+    0,
+  );
+  assert.equal(
+    verify(
+      "push-history-before-mutation",
+      "app/canvas-v1/Bar.jsx",
+      'if (!pushed) { dispatch({ type: "PUSH_HISTORY" }); pushed = true; } dispatch({ type: "ADD_ITEM" });',
+    ).length,
+    0,
+  );
+  assert.equal(
+    verify(
+      "push-history-before-mutation",
+      "app/canvas-v1/Bar.jsx",
+      'dispatch({ type: "PUSH_HISTORY" }); for (const id of ids) { dispatch({ type: "DUPLICATE_ITEM", itemId: id }); }',
+    ).length,
+    0,
+  );
+  assert.equal(
+    verify(
+      "push-history-before-mutation",
+      "app/canvas-v1/Bar.jsx",
+      'function onSave(trimmed) { if (!trimmed) { dispatch({ type: "REMOVE_ITEM" }); return; } dispatch({ type: "PUSH_HISTORY" }); dispatch({ type: "UPDATE_ITEM" }); }',
+    ).length,
+    0,
+  );
+  assert.equal(
+    verify(
+      "push-history-before-mutation",
+      "app/canvas-v1/Bar.jsx",
+      'const push = () => { dispatch({ type: "PUSH_HISTORY" }); };',
     ).length,
     0,
   );
@@ -535,6 +626,81 @@ function testNoDanglingDeletedDocLinks() {
         `${rel} still references deleted repo-dev doc "${staleRef}"`,
       );
     }
+
+    const docDir = path.dirname(path.join(ROOT, rel));
+    for (const match of content.matchAll(/\[[^\]]*\]\(([^)]+)\)/g)) {
+      const rawHref = (match[1] ?? "").trim();
+      if (
+        !rawHref ||
+        rawHref.startsWith("http://") ||
+        rawHref.startsWith("https://") ||
+        rawHref.startsWith("mailto:") ||
+        rawHref.startsWith("#")
+      ) {
+        continue;
+      }
+      const cleanHref = rawHref.split("#")[0]?.split("?")[0]?.trim() ?? "";
+      if (!cleanHref) continue;
+      const target = path.resolve(docDir, cleanHref);
+      assert.ok(
+        existsSync(target),
+        `${rel} contains broken relative link "${rawHref}" (resolved to missing path ${path.relative(ROOT, target)})`,
+      );
+    }
+  }
+}
+
+function testCursorPluginBundle() {
+  const pluginJson = JSON.parse(readRel("extensions/cursor/plugin.json")) as {
+    name?: string;
+    version?: string;
+  };
+  assert.equal(pluginJson.name, "studio-os");
+  assert.equal(pluginJson.version, "0.1.0");
+
+  const mcpJson = JSON.parse(readRel("extensions/cursor/mcp.json")) as {
+    mcpServers?: Record<string, { type?: string; url?: string; headers?: Record<string, string> }>;
+  };
+  const server = mcpJson.mcpServers?.["studio-os"];
+  assert.ok(server, "extensions/cursor/mcp.json defines studio-os server");
+  assert.equal(server.type, "streamable-http");
+  assert.equal(server.url, "https://studio-os.io/api/mcp");
+  assert.deepEqual(server.headers, { Authorization: "Bearer ${STUDIO_OS_API_TOKEN}" });
+
+  const cursorManifest = JSON.parse(readRel("extensions/cursor/.cursor-plugin/plugin.json")) as {
+    name?: string;
+    variables?: { properties?: Record<string, unknown>; required?: string[] };
+  };
+  assert.equal(cursorManifest.name, "studio-os");
+  assert.ok(
+    cursorManifest.variables?.properties?.STUDIO_OS_API_TOKEN,
+    "extensions/cursor/.cursor-plugin/plugin.json declares STUDIO_OS_API_TOKEN variable",
+  );
+  assert.ok(
+    cursorManifest.variables?.required?.includes("STUDIO_OS_API_TOKEN"),
+    "extensions/cursor/.cursor-plugin/plugin.json requires STUDIO_OS_API_TOKEN",
+  );
+
+  assert.equal(
+    existsSync(path.join(ROOT, "extensions/cursor/.cursor-plugin/marketplace.json")),
+    false,
+    "extensions/cursor/.cursor-plugin/marketplace.json must not exist",
+  );
+  const cursorReadme = readRel("extensions/cursor/README.md");
+  assert.match(cursorReadme, /do\s+\*\*not\*\*\s+submit.*cursor\.com\/marketplace\/publish/i);
+
+  const cursorFiles = walkFiles(
+    "extensions/cursor",
+    (rel) => !/\.(?:png|webp|jpg|jpeg)$/i.test(rel),
+  );
+  const secretTokenRe = /sos_live_[A-Za-z0-9]{16,}/;
+  for (const rel of cursorFiles) {
+    const body = readRel(rel);
+    assert.equal(
+      secretTokenRe.test(body),
+      false,
+      `${rel} must not contain a committed sos_live_ token`,
+    );
   }
 }
 
@@ -549,7 +715,8 @@ function main() {
   testEslintPluginRules();
   testInspectorCssAndTextBlockParity();
   testNoDanglingDeletedDocLinks();
-  console.log("proof:repo-invariants passed (10/10)");
+  testCursorPluginBundle();
+  console.log("proof:repo-invariants passed (11/11)");
 }
 
 main();

@@ -20,7 +20,7 @@ import path from "node:path";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { buildAgentDesignBrief } from "../lib/agent/agent-design-brief";
 import { resolveRepoMatchedProjectId } from "../lib/agent/convex-agent-client";
-import { registerStudioOsMcpTools } from "../lib/agent/mcp-tool-registry";
+import { MCP_TOOL_COUNTS, registerStudioOsMcpTools } from "../lib/agent/mcp-tool-registry";
 import { isSafeCssVarName, isSafeVariableColor } from "../lib/canvas/design-variables";
 import { analyzeRepoFiles } from "../lib/repo/analyze-repo";
 import {
@@ -668,7 +668,11 @@ async function main() {
       },
     }));
 
-    assert.equal(registered.size, 37, "MCP tool registry must retain exactly 37 tools");
+    assert.equal(
+      registered.size,
+      MCP_TOOL_COUNTS.total,
+      `MCP tool registry must retain exactly ${MCP_TOOL_COUNTS.total} tools`,
+    );
     assert.ok("repo" in (registered.get("list_projects")?.config.inputSchema ?? {}));
     assert.ok("rootPath" in (registered.get("list_projects")?.config.inputSchema ?? {}));
     assert.ok("repo" in (registered.get("open_canvas")?.config.inputSchema ?? {}));

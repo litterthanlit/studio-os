@@ -7,7 +7,7 @@ description: Use when working with a live Studio OS canvas from Claude Code - re
 
 Use the Studio OS MCP server (`studio-os`). Do not invent projects, canvas trees, or node ids. Do not reimplement the server.
 
-Coding the Studio OS repository itself? Read `SESSION.md` at the repo root first. This skill is for live canvas work only.
+Coding the Studio OS repository itself? Read `AGENTS.md` at the repo root first. This skill is for live canvas work only.
 
 ## Not connected?
 

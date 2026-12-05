@@ -199,13 +199,25 @@ export type AllowedStyleOverride = Pick<DesignNodeStyle,
   | "states"
 >;
 
+export const TYPOGRAPHY_STYLE_FIELDS = [
+  "fontFamily",
+  "fontSize",
+  "fontWeight",
+  "lineHeight",
+  "letterSpacing",
+  "fontStyle",
+  "textDecoration",
+  "textTransform",
+  "fontVariantNumeric",
+  "textAlign",
+] as const;
+
 export const ALLOWED_STYLE_FIELDS = new Set<string>([
   "background", "gradient", "shader", "foreground", "textGradient", "muted", "accent",
   "borderColor", "borderWidth", "borderRadius",
   "outlineColor", "outlineWidth", "outlineOffset",
   "opacity", "shadow", "blur", "effects",
-  "fontFamily", "fontSize", "fontWeight", "lineHeight",
-  "letterSpacing", "fontStyle", "textDecoration", "textTransform", "fontVariantNumeric", "textAlign",
+  ...TYPOGRAPHY_STYLE_FIELDS,
   "padding",
   "coverImage", "coverSize", "coverPosition",
   "transform", "transformOrigin",

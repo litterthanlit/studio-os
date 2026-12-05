@@ -631,7 +631,7 @@ async function runTests(mock: MockServerControl) {
     );
 
     const geminiMd = fs.readFileSync(path.join(ROOT, "extensions", "gemini", "GEMINI.md"), "utf8");
-    assert.ok(geminiMd.includes("SESSION.md"));
+    assert.ok(geminiMd.includes("AGENTS.md"));
     for (const tool of [
       "get_design_brief",
       "submit_design",
@@ -654,12 +654,12 @@ async function runTests(mock: MockServerControl) {
       "utf8",
     );
     assert.ok(skillMd.includes("name: studio-canvas"));
-    assert.ok(skillMd.includes("SESSION.md"));
+    assert.ok(skillMd.includes("AGENTS.md"));
     assert.doesNotMatch(skillMd, tokenPattern);
 
     const readmeMd = fs.readFileSync(path.join(ROOT, "extensions", "gemini", "README.md"), "utf8");
     assert.ok(readmeMd.includes("gemini extensions link"));
-    assert.ok(readmeMd.includes("SESSION.md"));
+    assert.ok(readmeMd.includes("AGENTS.md"));
     assert.doesNotMatch(readmeMd, tokenPattern);
   }
 

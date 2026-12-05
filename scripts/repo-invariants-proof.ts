@@ -10,6 +10,7 @@ import path from "node:path";
 import { Linter } from "eslint";
 import ts from "typescript";
 import studioOsPlugin from "./eslint-plugin-studio-os.mjs";
+import { TYPOGRAPHY_STYLE_FIELDS } from "../lib/canvas/design-node";
 import {
   JUDGE_AGREEMENT_THRESHOLD,
   meetsJudgeAgreementThreshold,
@@ -385,6 +386,158 @@ function testEslintPluginRules() {
   );
 }
 
+function extractObjectLiteralKeys(src: string, filename: string, varName: string): Set<string> {
+  const sf = ts.createSourceFile(filename, src, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const keys = new Set<string>();
+  const visit = (node: ts.Node) => {
+    if (
+      ts.isVariableDeclaration(node) &&
+      ts.isIdentifier(node.name) &&
+      node.name.text === varName &&
+      node.initializer &&
+      ts.isObjectLiteralExpression(node.initializer)
+    ) {
+      for (const prop of node.initializer.properties) {
+        if (ts.isPropertyAssignment(prop) && (ts.isIdentifier(prop.name) || ts.isStringLiteral(prop.name))) {
+          keys.add(prop.name.text);
+        }
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+  return keys;
+}
+
+function extractAccessedStylePropsInFunction(src: string, filename: string, fnName: string): Set<string> {
+  const sf = ts.createSourceFile(filename, src, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const props = new Set<string>();
+  const visitFnBody = (node: ts.Node) => {
+    if (
+      ts.isPropertyAccessExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      node.expression.text === "style"
+    ) {
+      props.add(node.name.text);
+    }
+    ts.forEachChild(node, visitFnBody);
+  };
+  const findFn = (node: ts.Node) => {
+    if (ts.isFunctionDeclaration(node) && node.name?.text === fnName && node.body) {
+      visitFnBody(node.body);
+      return;
+    }
+    ts.forEachChild(node, findFn);
+  };
+  findFn(sf);
+  return props;
+}
+
+function importsAndCallsIdentifier(
+  src: string,
+  filename: string,
+  ident: string,
+  moduleSuffix: string,
+): { imported: boolean; callCount: number } {
+  const kind = filename.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
+  const sf = ts.createSourceFile(filename, src, ts.ScriptTarget.Latest, true, kind);
+  let imported = false;
+  let callCount = 0;
+  const visit = (node: ts.Node) => {
+    if (
+      ts.isImportDeclaration(node) &&
+      ts.isStringLiteral(node.moduleSpecifier) &&
+      node.moduleSpecifier.text.endsWith(moduleSuffix) &&
+      node.importClause?.namedBindings &&
+      ts.isNamedImports(node.importClause.namedBindings)
+    ) {
+      for (const el of node.importClause.namedBindings.elements) {
+        if (el.name.text === ident) imported = true;
+      }
+    }
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === ident) {
+      callCount++;
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+  return { imported, callCount };
+}
+
+function testInspectorCssAndTextBlockParity() {
+  const cssToStyleRel = "lib/canvas/design-style-to-css.ts";
+  const cssTabRel = "app/canvas-v1/components/inspector/CSSTab.tsx";
+  const devPanelRel = "app/canvas-v1/components/inspector/InspectDevPanel.tsx";
+
+  const cssToStyleKeys = extractAccessedStylePropsInFunction(
+    readRel(cssToStyleRel),
+    cssToStyleRel,
+    "designStyleToCSS",
+  );
+  const devPanelStyleKeys = extractAccessedStylePropsInFunction(
+    readRel(devPanelRel),
+    devPanelRel,
+    "buildCssDeclarations",
+  );
+  const cssTabKeys = extractObjectLiteralKeys(readRel(cssTabRel), cssTabRel, "STYLE_TO_CSS");
+
+  assert.ok(cssToStyleKeys.size > 0, `${cssToStyleRel} designStyleToCSS must read style.* properties`);
+  assert.ok(devPanelStyleKeys.size > 0, `${devPanelRel} buildCssDeclarations must read style.* properties`);
+  assert.ok(cssTabKeys.size > 0, `${cssTabRel} must define STYLE_TO_CSS keys`);
+
+  for (const key of TYPOGRAPHY_STYLE_FIELDS) {
+    assert.ok(cssToStyleKeys.has(key), `${cssToStyleRel} designStyleToCSS must handle typography key "${key}"`);
+    assert.ok(devPanelStyleKeys.has(key), `${devPanelRel} buildCssDeclarations must emit typography key "${key}"`);
+  }
+  for (const key of [
+    "fontFamily",
+    "fontSize",
+    "fontWeight",
+    "lineHeight",
+    "letterSpacing",
+    "fontStyle",
+    "textDecoration",
+  ] as const) {
+    assert.ok(cssTabKeys.has(key), `${cssTabRel} STYLE_TO_CSS must map typography key "${key}"`);
+  }
+
+  const contentStyleSrc = readRel("lib/canvas/node-content-style.ts");
+  assert.match(contentStyleSrc, /export function textBlockStyle\(/, "node-content-style.ts exports textBlockStyle");
+  for (const token of ['display: "block"', "minHeight:", 'whiteSpace: "pre-wrap"', 'wordBreak: "break-word"']) {
+    assert.ok(contentStyleSrc.includes(token), `textBlockStyle must preserve "${token}"`);
+  }
+
+  const canvasViewRel = "app/canvas-v1/components/ComposeDocumentViewV6.tsx";
+  const htmlExportRel = "lib/canvas/design-node-to-html.ts";
+  for (const targetRel of [canvasViewRel, htmlExportRel]) {
+    const usage = importsAndCallsIdentifier(readRel(targetRel), targetRel, "textBlockStyle", "node-content-style");
+    assert.ok(usage.imported, `${targetRel} must import textBlockStyle from node-content-style`);
+    assert.ok(usage.callCount >= 1, `${targetRel} must call textBlockStyle() for canvas/HTML text block parity`);
+  }
+}
+
+function testNoDanglingDeletedDocLinks() {
+  const deletedDocRefs = ["SESSION.md", "CLAUDE.md", "docs/VERIFY.md", ".claude/skills/", "plans/"];
+  const docFiles = [
+    ...walkFiles("extensions", (rel) => rel.endsWith(".md")),
+    ...walkFiles("packages", (rel) => rel.endsWith(".md")),
+    "README.md",
+    "AGENTS.md",
+  ].filter((rel) => existsSync(path.join(ROOT, rel)));
+
+  assert.ok(docFiles.length > 0, "expected shipped markdown files to check");
+  for (const rel of docFiles) {
+    const content = readRel(rel);
+    for (const staleRef of deletedDocRefs) {
+      assert.equal(
+        content.includes(staleRef),
+        false,
+        `${rel} still references deleted repo-dev doc "${staleRef}"`,
+      );
+    }
+  }
+}
+
 function main() {
   testNextConfigInvariants();
   testCssFontAndSurfaceBans();
@@ -394,7 +547,9 @@ function main() {
   testUseSearchParamsSuspenseGuard();
   testJudgeAgreementThresholdContract();
   testEslintPluginRules();
-  console.log("proof:repo-invariants passed (8/8)");
+  testInspectorCssAndTextBlockParity();
+  testNoDanglingDeletedDocLinks();
+  console.log("proof:repo-invariants passed (10/10)");
 }
 
 main();

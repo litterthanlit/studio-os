@@ -1,6 +1,6 @@
 # Studio OS — Canvas-as-Truth MCP Guide
 
-> **Coding this repository (`litterthanlit/studio-os`)?** Start at `SESSION.md` at the repo root first. This extension context is only for collaborating on a live Studio OS design canvas via MCP.
+> **Coding this repository (`litterthanlit/studio-os`)?** Start at `AGENTS.md` at the repo root first. This extension context is only for collaborating on a live Studio OS design canvas via MCP.
 
 Studio OS is a live design canvas. The designer sees the canvas in a browser while you read taste, author screens, inspect renders, and sync canvas edits into code.
 

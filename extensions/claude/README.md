@@ -2,7 +2,7 @@
 
 Connects Claude Code to your Studio OS canvas and adds the `studio-canvas` skill. The plugin holds no token. Claude Code asks you to sign in the first time.
 
-**Coding this repository?** Do not start here. Read [`SESSION.md`](../../SESSION.md) at the repo root.
+**Coding this repository?** Do not start here. Read [`AGENTS.md`](../../AGENTS.md) at the repo root.
 
 ## Zero-checkout install (any repo)
 

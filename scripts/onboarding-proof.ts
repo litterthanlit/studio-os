@@ -7,8 +7,9 @@
  *   5. analyzeRepoError: 401 sign-in copy, signed-in vs signed-out vs unconfigured 404 copy; findInstalledRepo for pasted URLs
  *   6. New Project modal: one-screen repo picker, no source tabs; createProjectFromAnalysis exported
  *   7. Dialog focus, connect-popup refresh, client-only search, row names, legacy OAuth token purge
- *   8. Capture pages: capturablePaths, isLoginWall, capture-pages route input checks (400/401),
- *      and (with Chromium) a capture of a stubbed site: JPEG, login wall, 404, redirect to a private host
+ *   8. Capture pages: capturablePaths, isLoginWall, the response budget, capture slots, route input
+ *      checks (400/401), and (with Chromium) a capture of a stubbed site: JPEG, login walls (redirect,
+ *      401, same-URL sign-in screen), 404, redirect to a private host, a budget too small to fit
  *
  * Run: npm run proof:onboarding
  */
@@ -25,7 +26,8 @@ import {
   SIGN_IN_MESSAGE,
 } from "../lib/repo/repo-picker";
 import { fetchRepoPreviewUrl, pickPreviewUrl } from "../lib/repo/preview-url";
-import { capturablePaths, capturePages, isLoginWall } from "../lib/repo/capture-pages";
+import { budgetDecision, CAPTURE_RESPONSE_BUDGET, capturablePaths, capturePages, claimCaptureSlot, isLoginWall, MAX_CAPTURES_PER_INSTANCE } from "../lib/repo/capture-pages";
+import type { PublicTransport } from "../lib/render/public-fetch";
 import { POST as capturePagesPOST } from "../app/api/projects/capture-pages/route";
 import { NextRequest } from "next/server";
 import sharp from "sharp";
@@ -285,12 +287,61 @@ async function proveCapturePages() {
   assert.deepEqual(capturablePaths([r("/"), r("/pricing"), r("/share/[id]"), r("/api/health"), r("/(marketing)/about"), r("/[...slug]")]), ["/", "/pricing", "/about"]);
   assert.equal(capturablePaths(Array.from({ length: 10 }, (_, i) => r(`/p${i}`))).length, 6);
   assert.deepEqual(capturablePaths([r("/(a)/x"), r("/(b)/x"), r("/api"), r("/y")], 1), ["/x"], "dedupes after stripping groups; limit applies");
+  // Parallel-route slots and intercepting routes are not pages of their own.
+  assert.deepEqual(
+    capturablePaths([r("/@modal/login"), r("/feed/(.)photo"), r("/feed/(..)photo"), r("/(...)photo"), r("/a/(..)(..)photo"), r("/@modal"), r("/feed"), r("/(shop)/cart")]),
+    ["/feed", "/cart"],
+  );
   assert.equal(isLoginWall({ status: 401, requestedUrl: "https://a.vercel.app/", finalUrl: "https://a.vercel.app/", title: "" }), true);
   assert.equal(isLoginWall({ status: 200, requestedUrl: "https://a.vercel.app/", finalUrl: "https://vercel.com/login?next=x", title: "Login – Vercel" }), true);
   assert.equal(isLoginWall({ status: 200, requestedUrl: "https://a.com/", finalUrl: "https://a.com/", title: "Pricing" }), false);
   assert.equal(isLoginWall({ status: 403, requestedUrl: "https://a.com/", finalUrl: "https://a.com/", title: "" }), true);
   assert.equal(isLoginWall({ status: 200, requestedUrl: "https://a.com/app", finalUrl: "https://sso.corp.com/signin", title: "" }), true);
   assert.equal(isLoginWall({ status: 200, requestedUrl: "https://a.com/login", finalUrl: "https://a.com/login", title: "Log in" }), false, "the app's own /login route, not a redirect, is not a wall");
+  // A single-page app that shows its sign-in screen at the same URL.
+  assert.equal(isLoginWall({ status: 200, requestedUrl: "https://a.com/dashboard", finalUrl: "https://a.com/dashboard", title: "Acme", hasPasswordField: true }), true, "same URL, visible password field");
+  assert.equal(isLoginWall({ status: 200, requestedUrl: "https://a.com/dashboard", finalUrl: "https://a.com/dashboard", title: "Sign in to Acme" }), true, "same URL, sign-in title");
+  assert.equal(isLoginWall({ status: 200, requestedUrl: "https://a.com/signin", finalUrl: "https://a.com/signin", title: "Sign in", hasPasswordField: true }), false, "the requested path is a login route");
+  assert.equal(isLoginWall({ status: 200, requestedUrl: "https://a.com/", finalUrl: "https://a.com/", title: "Acme — design tools", hasPasswordField: false }), false);
+
+  // Response budget: keep within the page's share, else retake once at quality 60, else keep only if it fits what is left.
+  assert.equal(budgetDecision({ length: 400_000, quality: 80, used: 0, pagesLeft: 6 }), "keep");
+  assert.equal(budgetDecision({ length: 700_000, quality: 80, used: 0, pagesLeft: 6 }), "retake", "over its share at 80");
+  assert.equal(budgetDecision({ length: 650_000, quality: 60, used: 0, pagesLeft: 6 }), "keep", "over its share at 60 but within what is left");
+  assert.equal(budgetDecision({ length: 600_000, quality: 60, used: 3_000_000, pagesLeft: 2 }), "drop", "past what is left");
+  assert.equal(budgetDecision({ length: 500_000, quality: 60, used: 3_000_000, pagesLeft: 2 }), "keep", "exactly what is left");
+  // Six image-heavy pages (1.2 MB at 80, 800 KB at 60): what is kept never exceeds the budget.
+  let used = 0;
+  const kept: number[] = [];
+  for (let i = 0; i < 6; i++) {
+    let quality = 80;
+    for (;;) {
+      const length = quality === 80 ? 1_200_000 : 800_000;
+      const decision = budgetDecision({ length, quality, used, pagesLeft: 6 - i });
+      if (decision === "retake") { quality = 60; continue; }
+      if (decision === "keep") { used += length; kept.push(i); }
+      break;
+    }
+  }
+  assert.ok(used <= CAPTURE_RESPONSE_BUDGET, `kept ${used} <= ${CAPTURE_RESPONSE_BUDGET}`);
+  assert.deepEqual(kept, [0, 1, 2, 3], "four pages at quality 60 fit; the last two are dropped");
+  assert.ok(CAPTURE_RESPONSE_BUDGET + 64 * 1024 < 4.5 * 1024 * 1024, "budget plus JSON stays under the 4.5 MB function response limit");
+
+  // Capture slots: one per caller, MAX_CAPTURES_PER_INSTANCE across callers.
+  assert.equal(MAX_CAPTURES_PER_INSTANCE, 2);
+  const a = claimCaptureSlot("user:a");
+  assert.ok(a.ok);
+  const again = claimCaptureSlot("user:a");
+  assert.ok(!again.ok && again.status === 429, "same caller twice: 429");
+  const b = claimCaptureSlot("user:b");
+  assert.ok(b.ok);
+  const c = claimCaptureSlot("user:c");
+  assert.ok(!c.ok && c.status === 503 && /busy/.test(c.error), "a third caller while two run: 503 busy");
+  if (a.ok) { a.release(); a.release(); }
+  const c2 = claimCaptureSlot("user:c");
+  assert.ok(c2.ok, "a released slot is free again");
+  if (b.ok) b.release();
+  if (c2.ok) c2.release();
 
   const post = (body: unknown, headers: Record<string, string> = {}) =>
     capturePagesPOST(
@@ -335,9 +386,11 @@ async function proveCapturePages() {
   assert.match(routeSrc, /export const maxDuration = 60;/);
   assert.match(routeSrc, /requireAuth: true/);
   assert.match(routeSrc, /namespace: "capture-pages"/);
+  assert.match(routeSrc, /claimCaptureSlot\(/, "the route takes a capture slot");
+  assert.match(routeSrc, /slot\.release\(\)/, "and releases it");
   const captureSrc = readFileSync(path.join(ROOT, "lib/repo/capture-pages.ts"), "utf8");
   assert.match(captureSrc, /lockDownPage\(page, "public-site"/, "capture pages are locked down with the public-site policy");
-  console.log("capture pages: capturablePaths, isLoginWall, route 400/401 checks passed");
+  console.log("capture pages: capturablePaths (groups, slots, intercepting routes), isLoginWall (incl. same-URL sign-in), budgetDecision, capture slots, route 400/401 checks passed");
 
   if (process.env.STUDIO_OS_DISABLE_SCREENSHOT === "true") {
     console.log("capture pages: SKIP browser capture (STUDIO_OS_DISABLE_SCREENSHOT=true)");
@@ -366,16 +419,22 @@ async function proveCaptureInBrowser() {
     if (url === "https://site.invalid/dashboard") return new Response(null, { status: 302, headers: { location: "https://auth.invalid/login?next=/dashboard" } });
     if (url.startsWith("https://auth.invalid/login")) return html("<form>Sign in</form>", "Sign in");
     if (url === "https://site.invalid/bounce") return new Response(null, { status: 302, headers: { location: "https://metadata.private.invalid/latest" } });
+    if (url === "https://site.invalid/app") return html(`<h1>Acme</h1><div id="root"></div><script>document.getElementById("root").innerHTML = '<input type="email"><input type="password">';</script>`, "Acme");
     if (url === "https://site.invalid/team") return new Response("<title>Authentication required</title>", { status: 401, headers: { "content-type": "text/html" } });
     return new Response("not found", { status: 404, headers: { "content-type": "text/html" } });
   }) as typeof fetch;
+  // The GET goes through the stubbed global fetch instead of the pinned https transport.
+  const transport: PublicTransport = (url, init) => globalThis.fetch(url, init);
   let pages;
+  let tight;
   try {
-    pages = await capturePages({ baseUrl: "https://site.invalid", paths: ["/", "/dashboard", "/bounce", "/missing", "/team"], lookup });
+    pages = await capturePages({ baseUrl: "https://site.invalid", paths: ["/", "/dashboard", "/bounce", "/missing", "/team", "/app"], lookup, transport });
+    // A budget too small for even a quality-60 JPEG: the page is dropped as an http_error.
+    tight = await capturePages({ baseUrl: "https://site.invalid", paths: ["/"], lookup, transport, budget: 1_000 });
   } finally {
     globalThis.fetch = original;
   }
-  assert.deepEqual(pages.map((p) => p.path), ["/", "/dashboard", "/bounce", "/missing", "/team"]);
+  assert.deepEqual(pages.map((p) => p.path), ["/", "/dashboard", "/bounce", "/missing", "/team", "/app"]);
   const home = pages[0]!;
   assert.ok(home.ok, `home captured (got ${JSON.stringify(home)})`);
   if (home.ok) {
@@ -393,9 +452,11 @@ async function proveCaptureInBrowser() {
   assert.deepEqual(pages[2], { path: "/bounce", ok: false, reason: "http_error" }, "redirect to a private host is blocked");
   assert.deepEqual(pages[3], { path: "/missing", ok: false, reason: "http_error" });
   assert.deepEqual(pages[4], { path: "/team", ok: false, reason: "login_wall" });
+  assert.deepEqual(pages[5], { path: "/app", ok: false, reason: "login_wall" }, "a script-drawn password field at the same URL is a login wall");
+  assert.deepEqual(tight, [{ path: "/", ok: false, reason: "http_error" }], "over the response budget: no image");
   const privateFetches = fetched.filter((url) => new URL(url).hostname.endsWith("private.invalid"));
   assert.deepEqual(privateFetches, [], "no fetch to a private host: subresource, script fetch() or redirect hop");
-  console.log("capture pages: browser capture: 1440x900 JPEG with page scripts run; login wall, 401, 404 and redirect-to-private give no screenshot; 0 private fetches");
+  console.log("capture pages: browser capture: 1440x900 JPEG with page scripts run; login redirect, 401, same-URL sign-in screen, 404, redirect-to-private and an over-budget page give no screenshot; 0 private fetches");
 }
 
 proveDeployedSite().then(proveCapturePages).then(

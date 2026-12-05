@@ -16,6 +16,8 @@
  * skips them, with a SKIP line. Case 9 also prints SKIP for its font and image checks when
  * the font and image hosts are unreachable from this machine.
  *
+ * Case 8l (always runs): DNS rebinding: `fetchPublicResource` connects through `pinnedLookup`,
+ * so a name that is public at the check and private at connect time gets no socket.
  * Case 10 (always runs): `decideRequest`, the request filter as a pure function, for every policy.
  * Chromium case 10b: a "public-site" page (scripts on) loaded from a public https address reaches
  * no loopback listener by fetch, XHR, WebSocket, image, navigation or a redirect hop.
@@ -27,6 +29,8 @@ import { execFileSync } from "node:child_process";
 import { createSocket } from "node:dgram";
 import { existsSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
+import https from "node:https";
+import { createServer as createTcpServer } from "node:net";
 import type { AddressInfo } from "node:net";
 import type { DesignNode } from "../lib/canvas/design-node";
 import { designNodeToHTML } from "../lib/canvas/design-node-to-html";
@@ -38,7 +42,7 @@ import { safeClassToken, safeImageSrc, safeLinkHref } from "../lib/security/safe
 import { isPrivateAddress, isPublicHttpsUrl, type AddressLookup } from "../lib/security/public-address";
 import { buildRenderDocument, renderCspMetaTag, renderDesignTree, renderDocument, withRenderCsp } from "../lib/render/render";
 import { decideRequest, launchRenderBrowser, lockDownPage, type RenderNetworkPolicy } from "../lib/render/browser";
-import { fetchPublicResource } from "../lib/render/public-fetch";
+import { fetchPublicResource, pinnedHttpsTransport, pinnedLookup, type PublicTransport } from "../lib/render/public-fetch";
 import sharp from "sharp";
 import type { Page } from "puppeteer-core";
 
@@ -477,6 +481,9 @@ const publicLookup: AddressLookup = async () => ["93.184.216.34"];
 
 type FetchStub = (url: string, init: RequestInit) => Promise<Response>;
 
+/** The GET goes through `globalThis.fetch`, which `withFetch` replaces with a stub. */
+const viaGlobalFetch: PublicTransport = (url, init) => globalThis.fetch(url, init);
+
 async function withFetch<T>(stub: FetchStub, run: () => Promise<T>): Promise<T> {
   const original = globalThis.fetch;
   globalThis.fetch = ((input: string | URL | Request, init?: RequestInit) =>
@@ -493,7 +500,7 @@ async function withLockedPage<T>(policy: RenderNetworkPolicy, run: (page: Page) 
   const browser = await launchRenderBrowser();
   try {
     const page = await browser.newPage();
-    await lockDownPage(page, policy, { lookup: publicLookup });
+    await lockDownPage(page, policy, { lookup: publicLookup, transport: viaGlobalFetch });
     return await run(page);
   } finally {
     await browser.close().catch(() => undefined);
@@ -557,7 +564,7 @@ async function checkPublicFetch() {
 
   // A private address: refused, no request.
   calls.length = 0;
-  const privateResult = await withFetch(ok, () => fetchPublicResource(url, { maxBytes: 1024, lookup: async () => ["10.0.0.1"] }));
+  const privateResult = await withFetch(ok, () => fetchPublicResource(url, { transport: viaGlobalFetch, maxBytes: 1024, lookup: async () => ["10.0.0.1"] }));
   assert.deepEqual(privateResult, { ok: false, reason: "refused" });
   assert.equal(calls.length, 0, "a private address makes no request");
 
@@ -570,11 +577,11 @@ async function checkPublicFetch() {
     delete process.env.HTTPS_PROXY;
     delete process.env.https_proxy;
     calls.length = 0;
-    assert.deepEqual(await withFetch(ok, () => fetchPublicResource(url, { maxBytes: 1024, lookup: unresolvable })), { ok: false, reason: "refused" });
+    assert.deepEqual(await withFetch(ok, () => fetchPublicResource(url, { transport: viaGlobalFetch, maxBytes: 1024, lookup: unresolvable })), { ok: false, reason: "refused" });
     assert.equal(calls.length, 0, "an unresolvable name makes no request without HTTPS_PROXY");
     process.env.HTTPS_PROXY = "http://proxy.invalid:3128";
     assert.equal(await isPublicHttpsUrl(url, unresolvable), true, "control: isPublicHttpsUrl lets an unresolvable name through behind a proxy");
-    assert.deepEqual(await withFetch(ok, () => fetchPublicResource(url, { maxBytes: 1024, lookup: unresolvable })), { ok: false, reason: "refused" });
+    assert.deepEqual(await withFetch(ok, () => fetchPublicResource(url, { transport: viaGlobalFetch, maxBytes: 1024, lookup: unresolvable })), { ok: false, reason: "refused" });
     assert.equal(calls.length, 0, "an unresolvable name makes no request with HTTPS_PROXY set");
   } finally {
     for (const [key, value] of Object.entries(savedProxy)) {
@@ -587,7 +594,7 @@ async function checkPublicFetch() {
   calls.length = 0;
   const redirected = await withFetch(
     recording(async () => new Response(null, { status: 302, headers: { location: "/moved.png" } })),
-    () => fetchPublicResource(url, { maxBytes: 1024, lookup: publicLookup }),
+    () => fetchPublicResource(url, { transport: viaGlobalFetch, maxBytes: 1024, lookup: publicLookup }),
   );
   assert.deepEqual(redirected, { ok: true, status: 302, location: "https://img.invalid/moved.png" });
   assert.equal(calls.length, 1, "a redirect is not followed");
@@ -603,15 +610,15 @@ async function checkPublicFetch() {
           },
         }),
       ),
-    () => fetchPublicResource(url, { maxBytes: 2_500, lookup: publicLookup }),
+    () => fetchPublicResource(url, { transport: viaGlobalFetch, maxBytes: 2_500, lookup: publicLookup }),
   );
   assert.deepEqual(streamed, { ok: false, reason: "too-large" }, "a streamed body over maxBytes");
   const declared = await withFetch(
     async () => new Response("small", { headers: { "content-length": "999999" } }),
-    () => fetchPublicResource(url, { maxBytes: 100, lookup: publicLookup }),
+    () => fetchPublicResource(url, { transport: viaGlobalFetch, maxBytes: 100, lookup: publicLookup }),
   );
   assert.deepEqual(declared, { ok: false, reason: "too-large" }, "a content-length over maxBytes");
-  const fits = await withFetch(ok, () => fetchPublicResource(url, { maxBytes: PNG_1X1.length, lookup: publicLookup }));
+  const fits = await withFetch(ok, () => fetchPublicResource(url, { transport: viaGlobalFetch, maxBytes: PNG_1X1.length, lookup: publicLookup }));
   assert.ok(fits.ok && "body" in fits && fits.body.equals(PNG_1X1), "control: a body of exactly maxBytes is returned whole");
 
   // A response that never finishes fails at the deadline.
@@ -625,20 +632,20 @@ async function checkPublicFetch() {
           },
         }),
       ),
-    () => fetchPublicResource(url, { maxBytes: 1024, timeoutMs: 300, lookup: publicLookup }),
+    () => fetchPublicResource(url, { transport: viaGlobalFetch, maxBytes: 1024, timeoutMs: 300, lookup: publicLookup }),
   );
   const stalledMs = Date.now() - started;
   assert.deepEqual(stalled, { ok: false, reason: "failed" }, "a body that never ends");
   assert.ok(stalledMs < 2_000, `the stalled body failed at the deadline (${stalledMs} ms)`);
   const hung = await withFetch(
     (_url, init) => new Promise<Response>((_resolve, reject) => init.signal?.addEventListener("abort", () => reject(new Error("aborted")))),
-    () => fetchPublicResource(url, { maxBytes: 1024, timeoutMs: 300, lookup: publicLookup }),
+    () => fetchPublicResource(url, { transport: viaGlobalFetch, maxBytes: 1024, timeoutMs: 300, lookup: publicLookup }),
   );
   assert.deepEqual(hung, { ok: false, reason: "failed" }, "a request that never answers");
 
   // Only user-agent and accept, no cache, no redirect following.
   calls.length = 0;
-  await withFetch(ok, () => fetchPublicResource(url, { userAgent: "UA/1", accept: "image/*", maxBytes: 1024, lookup: publicLookup }));
+  await withFetch(ok, () => fetchPublicResource(url, { transport: viaGlobalFetch, userAgent: "UA/1", accept: "image/*", maxBytes: 1024, lookup: publicLookup }));
   assert.equal(calls.length, 1);
   const sent = calls[0]!.init;
   assert.deepEqual([...new Headers(sent.headers).keys()].sort(), ["accept", "user-agent"], "only user-agent and accept are sent");
@@ -950,6 +957,72 @@ async function checkOrdinaryRender() {
   log(`9. renderDesignTree: boxes for every node; every font loaded (${fontsLine}); the public image rendered (${coloured} coloured pixels in its box)`);
 }
 
+// 8l. DNS rebinding: the address dialled is checked at connect time.
+async function checkPinnedConnect() {
+  // pinnedLookup, both callback forms.
+  const call = (lookup: AddressLookup, options: object) =>
+    new Promise<{ error: NodeJS.ErrnoException | null; address: unknown; family?: number }>((resolve) =>
+      pinnedLookup(lookup)("h.invalid", options as never, ((error: NodeJS.ErrnoException | null, address: unknown, family?: number) =>
+        resolve({ error, address, family })) as never),
+    );
+  const one = await call(async () => ["93.184.216.34"], {});
+  assert.equal(one.error, null);
+  assert.equal(one.address, "93.184.216.34");
+  assert.equal(one.family, 4);
+  const all = await call(async () => ["93.184.216.34", "2606:2800:220:1::"], { all: true });
+  assert.deepEqual(all.address, [{ address: "93.184.216.34", family: 4 }, { address: "2606:2800:220:1::", family: 6 }]);
+  for (const addresses of [["10.0.0.1"], ["93.184.216.34", "127.0.0.1"], ["::1"], ["169.254.169.254"], []]) {
+    for (const options of [{}, { all: true }]) {
+      const result = await call(async () => addresses, options);
+      assert.ok(result.error, `pinnedLookup refuses ${JSON.stringify(addresses)} (${JSON.stringify(options)})`);
+    }
+  }
+
+  // A name that answers public twice (the two checks) and loopback at connect time.
+  let connections = 0;
+  const server = createTcpServer((socket) => {
+    connections++;
+    socket.destroy();
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const port = (server.address() as AddressInfo).port;
+  try {
+    let lookups = 0;
+    const rebinding: AddressLookup = async () => (++lookups <= 2 ? ["93.184.216.34"] : ["127.0.0.1"]);
+    const result = await fetchPublicResource(`https://rebind.invalid:${port}/x.png`, { maxBytes: 1024, timeoutMs: 3_000, lookup: rebinding });
+    assert.deepEqual(result, { ok: false, reason: "refused" }, "refused at connect time");
+    assert.equal(lookups, 3, "both up-front checks passed; the third lookup, at connect time, answered loopback");
+    await delay(200);
+    assert.equal(connections, 0, "no socket reached the loopback listener");
+
+    // Control: the same request through an unpinned lookup does reach the listener.
+    await new Promise<void>((resolve) => {
+      const request = https.request(`https://rebind.invalid:${port}/x.png`, {
+        lookup: ((_host: string, options: { all?: boolean }, cb: (...args: unknown[]) => void) =>
+          options?.all ? cb(null, [{ address: "127.0.0.1", family: 4 }]) : cb(null, "127.0.0.1", 4)) as never,
+        agent: false,
+      });
+      request.on("error", () => resolve());
+      request.end();
+    });
+    await delay(200);
+    assert.equal(connections, 1, "control: an unpinned lookup to loopback opens a socket the listener sees");
+
+    // The transport itself, with no up-front check: a private answer gets no socket either.
+    connections = 0;
+    const transport = pinnedHttpsTransport(async () => ["127.0.0.1"]);
+    await assert.rejects(
+      transport(`https://rebind.invalid:${port}/x`, { redirect: "manual", cache: "no-store", credentials: "omit", signal: AbortSignal.timeout(3_000), headers: {} }),
+      (error: NodeJS.ErrnoException) => error.code === "EPRIVATEADDRESS",
+    );
+    await delay(200);
+    assert.equal(connections, 0, "pinnedHttpsTransport alone opens no socket to a private answer");
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+  log("8l. DNS rebinding: pinnedLookup refuses any private address in both callback forms; a name public at both checks and loopback at connect time is refused with 0 sockets (control: an unpinned lookup opens 1)");
+}
+
 // 10. The request filter as a pure function: what each policy lets through.
 async function checkDecideRequest() {
   const lookup: AddressLookup = async (host) => (host.endsWith("private.invalid") ? ["10.0.0.1"] : ["93.184.216.34"]);
@@ -1077,6 +1150,7 @@ async function main() {
   checkAgentTrees();
   checkCspInsertion();
   await checkPublicFetch();
+  await checkPinnedConnect();
   await checkDecideRequest();
 
   if (process.env.STUDIO_OS_DISABLE_SCREENSHOT === "true") {

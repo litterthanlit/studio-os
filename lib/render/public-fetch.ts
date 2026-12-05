@@ -2,7 +2,10 @@
 // Server-only: fetches one file for the render browser, which has no network of its own.
 
 import { lookup as dnsLookup } from "node:dns/promises";
-import { isIP } from "node:net";
+import https from "node:https";
+import { isIP, type LookupFunction } from "node:net";
+import { Readable } from "node:stream";
+import zlib from "node:zlib";
 import { isPrivateAddress, isPublicHttpsUrl, type AddressLookup } from "@/lib/security/public-address";
 
 export type PublicFetchResult =
@@ -14,6 +17,111 @@ const DEFAULT_TIMEOUT_MS = 8_000;
 
 const systemLookup: AddressLookup = async (hostname) =>
   (await dnsLookup(hostname, { all: true })).map((entry) => entry.address);
+
+/** Thrown by `pinnedLookup` when a name resolves to a private address at connect time. */
+const PRIVATE_AT_CONNECT = "EPRIVATEADDRESS";
+
+/**
+ * A `lookup` for `https.request`: resolves the name with `lookup` and fails the connection when
+ * there is no address or ANY address is private. The socket connects to an address this function
+ * returned, so the address checked is the address dialled (DNS rebinding, finding S-18).
+ * Handles both callback forms Node uses: one address, or every address with `all: true`.
+ */
+export function pinnedLookup(lookup: AddressLookup): LookupFunction {
+  return (hostname, options, callback) => {
+    const done = callback as (error: NodeJS.ErrnoException | null, address: string | Array<{ address: string; family: number }>, family?: number) => void;
+    lookup(hostname).then(
+      (addresses) => {
+        if (addresses.length === 0 || addresses.some((address) => isPrivateAddress(address))) {
+          const error: NodeJS.ErrnoException = new Error(`${hostname} resolves to a private address`);
+          error.code = PRIVATE_AT_CONNECT;
+          done(error, "", 4);
+          return;
+        }
+        const entries = addresses.map((address) => ({ address, family: isIP(address) === 6 ? 6 : 4 }));
+        const wanted = typeof options === "object" && options?.family ? Number(options.family) : 0;
+        const usable = wanted === 4 || wanted === 6 ? entries.filter((entry) => entry.family === wanted) : entries;
+        if (usable.length === 0) {
+          const error: NodeJS.ErrnoException = new Error(`${hostname} has no IPv${wanted} address`);
+          error.code = "ENOTFOUND";
+          done(error, "", 4);
+          return;
+        }
+        if (typeof options === "object" && options?.all) done(null, usable);
+        else done(null, usable[0]!.address, usable[0]!.family);
+      },
+      (error: NodeJS.ErrnoException) => done(error, "", 4),
+    );
+  };
+}
+
+/** One GET for `fetchPublicResource`. Proofs pass a stub; production uses `pinnedHttpsTransport`. */
+export type PublicTransport = (
+  url: string,
+  init: { redirect: "manual"; cache: "no-store"; credentials: "omit"; signal: AbortSignal; headers: Record<string, string> },
+) => Promise<Response>;
+
+const NULL_BODY_STATUS = new Set([101, 103, 204, 205, 304]);
+
+/**
+ * GET over `node:https`, connecting only to addresses `pinnedLookup` allows. No redirect is
+ * followed, no cookie or cache is used. The certificate is checked for the URL's host name (SNI).
+ * The body is decoded (gzip, deflate, br) so callers count decoded bytes.
+ */
+export function pinnedHttpsTransport(lookup: AddressLookup): PublicTransport {
+  return (url, init) =>
+    new Promise<Response>((resolve, reject) => {
+      const target = new URL(url);
+      if (target.protocol !== "https:") {
+        reject(new Error("https only"));
+        return;
+      }
+      const host = target.hostname.replace(/^\[|\]$/g, "");
+      const request = https.request(target, {
+        method: "GET",
+        headers: { ...init.headers, "accept-encoding": "gzip, deflate, br" },
+        lookup: pinnedLookup(lookup),
+        // SNI and certificate check against the name, never the dialled address. Not for IP literals.
+        ...(isIP(host) ? {} : { servername: host }),
+        signal: init.signal,
+        agent: false,
+      });
+      request.on("error", reject);
+      request.on("response", (response) => {
+        const status = response.statusCode ?? 0;
+        const headers = new Headers();
+        const encoding = String(response.headers["content-encoding"] ?? "").trim().toLowerCase();
+        const decoder =
+          encoding === "gzip" || encoding === "x-gzip" ? zlib.createGunzip()
+          : encoding === "deflate" ? zlib.createInflate()
+          : encoding === "br" ? zlib.createBrotliDecompress()
+          : null;
+        for (const [name, value] of Object.entries(response.headers)) {
+          if (value === undefined) continue;
+          // A decoded body has neither its encoding nor its encoded length.
+          if (decoder && (name === "content-encoding" || name === "content-length")) continue;
+          for (const item of Array.isArray(value) ? value : [value]) headers.append(name, item);
+        }
+        let body: Readable = response;
+        if (decoder) {
+          response.on("error", (error) => decoder.destroy(error));
+          body = response.pipe(decoder);
+        }
+        try {
+          if (NULL_BODY_STATUS.has(status)) {
+            response.resume();
+            resolve(new Response(null, { status, headers }));
+          } else {
+            resolve(new Response(Readable.toWeb(body) as ReadableStream<Uint8Array>, { status, headers }));
+          }
+        } catch (error) {
+          response.destroy();
+          reject(error);
+        }
+      });
+      request.end();
+    });
+}
 
 /** Rejects when `signal` aborts, so a slow address check shares the call's one deadline. */
 function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
@@ -59,11 +167,9 @@ async function resolvesToPublic(url: string, lookup: AddressLookup): Promise<boo
  * - One deadline covers the address check, the request and the body.
  * - The body is counted as it arrives (decoded bytes, so a compressed bomb stops at the cap too).
  *
- * Known limit (DNS rebinding, finding S-18): the name is resolved by the check and again by
- * `fetch`, so a name that answers with a public address and then a private one is not stopped.
- * That is no worse than before, when the browser did the second lookup. This function is the one
- * place to pin the connection later: `https.request` with a `lookup` that returns only the
- * checked address.
+ * DNS rebinding (finding S-18): the name is checked up front, and checked again at connect
+ * time by `pinnedHttpsTransport`, whose `lookup` refuses the connection when any address is
+ * private. A name that answers public to the check and private at connect gets no socket.
  */
 export async function fetchPublicResource(
   url: string,
@@ -74,8 +180,10 @@ export async function fetchPublicResource(
     maxBytes: number;
     /** One deadline for the address check, the request and the body. Default 8,000 ms. */
     timeoutMs?: number;
-    /** Name resolution for the address check. Proofs pass a stub. */
+    /** Name resolution for the address check and the connection. Proofs pass a stub. */
     lookup?: AddressLookup;
+    /** The GET itself. Default `pinnedHttpsTransport(lookup)`. Proofs pass a stub. */
+    transport?: PublicTransport;
     /**
      * Called with the size of each chunk as it arrives, so a caller can count bytes against a
      * budget shared with other fetches. Returning false stops the read with `too-large`.
@@ -104,9 +212,10 @@ export async function fetchPublicResource(
 
     let res: Response;
     try {
-      res = await fetch(url, { redirect: "manual", cache: "no-store", credentials: "omit", signal, headers });
-    } catch {
-      return { ok: false, reason: "failed" };
+      const transport = options.transport ?? pinnedHttpsTransport(lookup);
+      res = await transport(url, { redirect: "manual", cache: "no-store", credentials: "omit", signal, headers });
+    } catch (error) {
+      return { ok: false, reason: (error as NodeJS.ErrnoException)?.code === PRIVATE_AT_CONNECT ? "refused" : "failed" };
     }
 
     if (res.status >= 300 && res.status < 400) {

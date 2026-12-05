@@ -2,6 +2,7 @@
 // Server-only: screenshots a repo's deployed pages so they land on the canvas as references.
 
 import type { Browser } from "puppeteer-core";
+import type { PublicTransport } from "@/lib/render/public-fetch";
 import type { RepoRouteSummary } from "@/lib/repo/repo-types";
 import type { AddressLookup } from "@/lib/security/public-address";
 
@@ -13,18 +14,36 @@ const NAVIGATION_TIMEOUT_MS = 8_000;
 const PAGE_DEADLINE_MS = 15_000;
 /** Browser launch and all pages: inside the route's 60 s. */
 const CAPTURE_DEADLINE_MS = 45_000;
+/**
+ * Base64 characters of JPEG one response may carry, across all pages: under the 4.5 MB a
+ * Vercel function may return, with room for the JSON around it.
+ */
+export const CAPTURE_RESPONSE_BUDGET = 3_500_000;
+const JPEG_QUALITY = 80;
+/** A page over its share of the budget is taken again at this quality before it is dropped. */
+const JPEG_RETAKE_QUALITY = 60;
+/** Captures one instance runs at once, across all users: each holds a browser for up to a minute. */
+export const MAX_CAPTURES_PER_INSTANCE = 2;
 
 export type CapturedPage =
   | { path: string; ok: true; jpegBase64: string; width: 1440; height: 900 }
   | { path: string; ok: false; reason: "login_wall" | "http_error" | "timeout" };
 
-/** Static page paths worth capturing: no dynamic segments, no /api, route groups removed, in order. */
+/** An intercepting route segment: `(.)x`, `(..)x`, `(...)x`, `(..)(..)x`. Not a URL of its own. */
+const INTERCEPTING_SEGMENT = /^\(\.{1,3}\)/;
+
+/**
+ * Static page paths worth capturing, in order: no dynamic segments, no /api, no parallel-route
+ * slots (`@modal`) or intercepting routes (`(.)photo`), route groups `(x)` removed, deduplicated.
+ */
 export function capturablePaths(routes: RepoRouteSummary[], limit: number = MAX_CAPTURE_PATHS): string[] {
   const paths: string[] = [];
   for (const route of routes) {
     if (paths.length >= limit) break;
     if (route.path.includes("[")) continue;
-    const segments = route.path.split("/").filter((segment) => segment && !/^\(.*\)$/.test(segment));
+    const raw = route.path.split("/").filter(Boolean);
+    if (raw.some((segment) => segment.startsWith("@") || INTERCEPTING_SEGMENT.test(segment))) continue;
+    const segments = raw.filter((segment) => !/^\(.*\)$/.test(segment));
     if (segments[0] === "api") continue;
     const path = `/${segments.join("/")}`;
     if (!paths.includes(path)) paths.push(path);
@@ -33,14 +52,24 @@ export function capturablePaths(routes: RepoRouteSummary[], limit: number = MAX_
 }
 
 const LOGIN_PATH = /login|signin|sign-in|sso/i;
-const LOGIN_TITLE = /\b(log ?in|sign ?in)\b/i;
+const LOGIN_TITLE = /\b(log ?in|sign ?in|sign on)\b/i;
 
 /**
- * True when the page is a login wall: a 401 or 403, or a load that ended on another host or path
- * whose path (login, signin, sso) or title (log in, sign in) names a login. A same-site redirect
- * to /login counts too; the app's own /login route, requested as such, does not.
+ * True when the page is a login wall:
+ * - a 401 or 403;
+ * - a load that ended on another host or path whose path (login, signin, sso) or title (log in,
+ *   sign in) names a login, a same-site redirect to /login included;
+ * - a page that stayed put but shows a sign-in screen (a visible password field, or a login
+ *   title), as a single-page app does, unless the requested path is itself a login route.
  */
-export function isLoginWall(input: { status: number; requestedUrl: string; finalUrl: string; title: string }): boolean {
+export function isLoginWall(input: {
+  status: number;
+  requestedUrl: string;
+  finalUrl: string;
+  title: string;
+  /** A visible `input[type=password]` on the page. */
+  hasPasswordField?: boolean;
+}): boolean {
   if (input.status === 401 || input.status === 403) return true;
   let requested: URL;
   let final: URL;
@@ -50,8 +79,55 @@ export function isLoginWall(input: { status: number; requestedUrl: string; final
   } catch {
     return false;
   }
+  const loginTitle = LOGIN_TITLE.test(input.title);
   const moved = final.host !== requested.host || final.pathname !== requested.pathname;
-  return moved && (LOGIN_PATH.test(final.pathname) || LOGIN_TITLE.test(input.title));
+  if (moved && (LOGIN_PATH.test(final.pathname) || loginTitle)) return true;
+  return !LOGIN_PATH.test(requested.pathname) && (Boolean(input.hasPasswordField) || loginTitle);
+}
+
+/**
+ * What to do with one page's JPEG of `length` base64 characters, taken at `quality`, when
+ * `used` characters of `budget` are spent and `pagesLeft` pages (this one included) remain:
+ * "keep" it if it fits this page's even share of what is left, "retake" it at the lower
+ * quality once, then "keep" it if it still fits what is left, else "drop" it.
+ */
+export function budgetDecision(input: {
+  length: number;
+  quality: number;
+  used: number;
+  pagesLeft: number;
+  budget?: number;
+}): "keep" | "retake" | "drop" {
+  const left = (input.budget ?? CAPTURE_RESPONSE_BUDGET) - input.used;
+  const share = left / Math.max(1, input.pagesLeft);
+  if (input.length <= share) return "keep";
+  if (input.quality > JPEG_RETAKE_QUALITY) return "retake";
+  return input.length <= left ? "keep" : "drop";
+}
+
+const running = new Set<string>();
+
+/**
+ * Claims a capture slot for `caller` on this instance: one capture per caller, and
+ * `MAX_CAPTURES_PER_INSTANCE` across all callers. Call `release` when the capture ends.
+ */
+export function claimCaptureSlot(caller: string):
+  | { ok: true; release: () => void }
+  | { ok: false; status: 429 | 503; error: string } {
+  if (running.has(caller)) return { ok: false, status: 429, error: "A capture is already running; wait for it to finish" };
+  if (running.size >= MAX_CAPTURES_PER_INSTANCE) {
+    return { ok: false, status: 503, error: "Page capture is busy; try again in a minute" };
+  }
+  running.add(caller);
+  let released = false;
+  return {
+    ok: true,
+    release: () => {
+      if (released) return;
+      released = true;
+      running.delete(caller);
+    },
+  };
 }
 
 /**
@@ -75,17 +151,31 @@ function isTimeoutError(error: unknown): boolean {
   return error instanceof Error && (error.name === "TimeoutError" || /timed?\s*out/i.test(error.message));
 }
 
+/** True when the page shows a password field a person could type in. Runs in the page. */
+const HAS_VISIBLE_PASSWORD_FIELD = `[...document.querySelectorAll('input[type="password"]')].some((el) => {
+  const rect = el.getBoundingClientRect();
+  const style = getComputedStyle(el);
+  return rect.width > 0 && rect.height > 0 && style.visibility !== "hidden" && style.display !== "none" && Number(style.opacity) > 0;
+})`;
+
 async function capturePage(
   browser: Browser,
   path: string,
   url: string,
   budgetMs: number,
-  lookup: AddressLookup | undefined,
+  options: {
+    lookup?: AddressLookup;
+    transport?: PublicTransport;
+    fit: (length: number, quality: number) => "keep" | "retake" | "drop";
+  },
 ): Promise<CapturedPage> {
   const { lockDownPage } = await import("@/lib/render/browser");
-  const page = await browser.newPage();
+  // Opening the tab counts against the page's deadline too.
+  const opened = browser.newPage();
+  opened.catch(() => undefined);
   const work = (async (): Promise<CapturedPage> => {
-    await lockDownPage(page, "public-site", { lookup });
+    const page = await opened;
+    await lockDownPage(page, "public-site", { lookup: options.lookup, transport: options.transport });
     await page.setViewport({ ...VIEWPORT, deviceScaleFactor: 1 });
     const started = Date.now();
     let status: number;
@@ -102,10 +192,20 @@ async function capturePage(
     if (left > 0) await page.waitForNetworkIdle({ idleTime: 500, timeout: left }).catch(() => undefined);
     // Checked after the wait: a script may have sent the page to a login screen.
     const title = await page.title().catch(() => "");
-    if (isLoginWall({ status, requestedUrl: url, finalUrl: page.url(), title })) return { path, ok: false, reason: "login_wall" };
+    const hasPasswordField = await page.evaluate(HAS_VISIBLE_PASSWORD_FIELD).then(Boolean, () => false);
+    if (isLoginWall({ status, requestedUrl: url, finalUrl: page.url(), title, hasPasswordField })) {
+      return { path, ok: false, reason: "login_wall" };
+    }
     if (status >= 400) return { path, ok: false, reason: "http_error" };
-    const jpegBase64 = await page.screenshot({ type: "jpeg", quality: 80, encoding: "base64" });
-    return { path, ok: true, jpegBase64, ...VIEWPORT };
+    let quality = JPEG_QUALITY;
+    for (;;) {
+      const jpegBase64 = await page.screenshot({ type: "jpeg", quality, encoding: "base64" });
+      const decision = options.fit(jpegBase64.length, quality);
+      if (decision === "keep") return { path, ok: true, jpegBase64, ...VIEWPORT };
+      // No room left in the response: reported as an http_error, the brief's union has no other reason.
+      if (decision === "drop") return { path, ok: false, reason: "http_error" };
+      quality = JPEG_RETAKE_QUALITY;
+    }
   })();
   work.catch(() => undefined);
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -118,7 +218,7 @@ async function capturePage(
     return { path, ok: false, reason: "http_error" };
   } finally {
     clearTimeout(timer);
-    void page.close().catch(() => undefined);
+    void opened.then((page) => page.close()).catch(() => undefined);
   }
 }
 
@@ -127,22 +227,41 @@ async function capturePage(
  * 1440×900 top-fold JPEG at quality 80. The page runs its scripts under the "public-site"
  * network policy: every request it makes, redirects included, is checked and fetched by the
  * server from public https addresses only. Login walls, HTTP errors and timeouts give no image.
+ * All JPEGs together stay within `CAPTURE_RESPONSE_BUDGET` (see `budgetDecision`); a page that
+ * does not fit even at quality 60 is an http_error.
  *
  * Callers check `baseUrl` with `isPublicHttpsUrl` and each path with `capturePageUrl` first.
- * `lookup` replaces name resolution, for proofs; the route never passes it.
+ * `lookup` and `transport` replace name resolution and the GET, for proofs; the route passes neither.
  */
-export async function capturePages(input: { baseUrl: string; paths: string[]; lookup?: AddressLookup }): Promise<CapturedPage[]> {
+export async function capturePages(input: {
+  baseUrl: string;
+  paths: string[];
+  lookup?: AddressLookup;
+  transport?: PublicTransport;
+  budget?: number;
+}): Promise<CapturedPage[]> {
   const deadline = Date.now() + CAPTURE_DEADLINE_MS;
   const { launchRenderBrowser } = await import("@/lib/render/browser");
   const browser = await launchRenderBrowser();
   const pages: CapturedPage[] = [];
+  const paths = input.paths.slice(0, MAX_CAPTURE_PATHS);
+  let used = 0;
   try {
-    for (const path of input.paths.slice(0, MAX_CAPTURE_PATHS)) {
+    for (const [index, path] of paths.entries()) {
       const url = capturePageUrl(input.baseUrl, path);
       const left = deadline - Date.now();
       if (!url) pages.push({ path, ok: false, reason: "http_error" });
       else if (left <= 0) pages.push({ path, ok: false, reason: "timeout" });
-      else pages.push(await capturePage(browser, path, url, Math.min(PAGE_DEADLINE_MS, left), input.lookup));
+      else {
+        const pagesLeft = paths.length - index;
+        const page = await capturePage(browser, path, url, Math.min(PAGE_DEADLINE_MS, left), {
+          lookup: input.lookup,
+          transport: input.transport,
+          fit: (length, quality) => budgetDecision({ length, quality, used, pagesLeft, budget: input.budget }),
+        });
+        if (page.ok) used += page.jpegBase64.length;
+        pages.push(page);
+      }
     }
   } finally {
     await browser.close().catch(() => undefined);

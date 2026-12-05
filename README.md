@@ -57,13 +57,9 @@ After changing anything in `convex/`, regenerate and commit `convex/_generated/`
 
 ## For AI Agents
 
-Read these before writing code. Do not start from `extensions/cursor/` — that folder is the live MCP plugin, not session memory.
+Read `AGENTS.md` first for verification commands. Do not start from `extensions/cursor/` — that folder is a shipped MCP plugin, not repo architecture documentation.
 
-1. **`SESSION.md`** — current resume, invariants, canonical paths (read first)
-2. **`CLAUDE.md`** — codebase guide (architecture, commands, design system, constraints, key files)
-3. **`AGENTS.md`** — role definitions (CEO, COO, Creative Director, QA) after the resume is clear
-
-`npm run proof:session-continuity` fails if that order drifts.
+`npm run proof:session-continuity` verifies tool-doc sync and invariant contracts.
 
 ## Architecture
 

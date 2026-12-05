@@ -1,18 +1,11 @@
-# Studio OS — Agent Guide
+# Studio OS
 
-Read `SESSION.md` first for live resume state, and `CLAUDE.md` for non-enforceable design/persistence contracts. Never start from `extensions/` — those folders hold shipped MCP plugins for external agents, not Studio OS architecture docs.
+Verification:
+- `npm run verify` (ESLint + TypeScript + Next.js production build)
+- `STUDIO_OS_DISABLE_SCREENSHOT=true npm run proof:all` (all offline proof gates)
+- `npx convex dev --once` after any edit under `convex/`
 
-## Product & Visual Judgment
-- Default to minimal, functional, conversion-oriented restraint (clear hierarchy, calm density, crisp states, zero decorative excess) unless user references specify a stronger visual direction.
-- Benchmark evaluation: `npm run benchmark` / Benchmark v2 is the source of truth — measure before tuning and never cite historical prototype deltas.
-- Verify real visual/rendered output over assumptions when touching rendering or UI.
-
-## Verification Commands
-```bash
-npm run verify                   # ESLint + TypeScript + Next.js production build
-STUDIO_OS_DISABLE_SCREENSHOT=true npm run proof:all  # All offline proof gates
-```
-After changing anything in `convex/`, regenerate and commit `convex/_generated/` via `npx convex dev --once`.
+`extensions/` holds shipped MCP plugins for external agents, not Studio OS architecture docs.
 
 <!-- BEGIN:nextjs-agent-rules -->
 

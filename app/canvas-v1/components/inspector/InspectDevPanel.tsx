@@ -62,6 +62,12 @@ function buildCssDeclarations(style: DesignNodeStyle, widthLabel: string, height
   if (style.fontSize) lines.push(`font-size: ${style.fontSize}px;`);
   if (style.fontWeight) lines.push(`font-weight: ${style.fontWeight};`);
   if (style.lineHeight) lines.push(`line-height: ${style.lineHeight};`);
+  if (style.letterSpacing != null) lines.push(`letter-spacing: ${style.letterSpacing}em;`);
+  if (style.fontStyle) lines.push(`font-style: ${style.fontStyle};`);
+  if (style.textDecoration) lines.push(`text-decoration: ${style.textDecoration};`);
+  if (style.textTransform) lines.push(`text-transform: ${style.textTransform};`);
+  if (style.fontVariantNumeric) lines.push(`font-variant-numeric: ${style.fontVariantNumeric};`);
+  if (style.textAlign) lines.push(`text-align: ${style.textAlign};`);
 
   return lines.join("\n");
 }

@@ -201,11 +201,11 @@ function testSchemaAndPersistWiring() {
   assert.doesNotMatch(presenceUi, /rounded-xl/);
   assert.doesNotMatch(presenceUi, /rounded-lg/);
 
-  const verify = read("docs/VERIFY.md");
-  assert.match(verify, /Agent presence/);
-  assert.match(verify, /npm run proof:agent-presence/);
-  assert.match(verify, /Human undo/);
-  assert.match(verify, /agentPresence=1/);
+  const ctx = read("lib/canvas/canvas-context.tsx");
+  assert.match(ctx, /get\("agentPresence"\)/);
+  assert.match(ctx, /value === "1"/);
+  const pkg = JSON.parse(read("package.json")) as { scripts?: Record<string, string> };
+  assert.ok(pkg.scripts?.["proof:agent-presence"], "package.json must register proof:agent-presence");
 }
 
 function main() {

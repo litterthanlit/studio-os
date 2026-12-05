@@ -9,7 +9,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { applyCanvasAgentOperations } from "../lib/agent/canvas-agent-ops";
 import { buildPresentVisualOptionsMcpResult } from "../lib/agent/mcp-app-tools";
 import { handleStudioOsMcpHttpRequest } from "../lib/agent/mcp-http-server";
-import { registerStudioOsMcpTools } from "../lib/agent/mcp-tool-registry";
+import { MCP_TOOL_COUNTS, registerStudioOsMcpTools } from "../lib/agent/mcp-tool-registry";
 import {
   STUDIO_CANVAS_APP_MIME_TYPE,
   STUDIO_CANVAS_APP_URI,
@@ -112,7 +112,11 @@ async function testStreamableHttpResourcesAndToolMetadata() {
       };
     };
   }>;
-  assert.equal(tools.length, 37, "tools/list must expose 37 tools (35 model-facing + 2 app-only)");
+  assert.equal(
+    tools.length,
+    MCP_TOOL_COUNTS.total,
+    `tools/list must expose ${MCP_TOOL_COUNTS.total} tools (${MCP_TOOL_COUNTS.modelFacing} model-facing + ${MCP_TOOL_COUNTS.appOnly} app-only)`,
+  );
 
   const expectedUiTools = [
     "open_canvas",
@@ -351,7 +355,11 @@ async function testMockServerCompatAndToolDispatch() {
     },
   }));
 
-  assert.equal(handlers.size, 37, "mock server without registerResource still registers all 37 tools");
+  assert.equal(
+    handlers.size,
+    MCP_TOOL_COUNTS.total,
+    `mock server without registerResource still registers all ${MCP_TOOL_COUNTS.total} tools`,
+  );
 
   // 1. Test `open_canvas` fallback text + structuredContent + mcp-app-canvas normalization
   const openRes = (await handlers.get("open_canvas")!(

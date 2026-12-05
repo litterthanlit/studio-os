@@ -307,9 +307,8 @@ function testSharedConvexPersistPath() {
   assert.match(read("app/api/agent/generate-screen/route.ts"), /executeAgentGenerateScreen\(/);
   assert.match(read("app/api/agent/generate-screen-set/route.ts"), /executeAgentGenerateScreenSet\(/);
 
-  const verify = read("docs/VERIFY.md");
-  assert.match(verify, /Canvas source of truth/);
-  assert.match(verify, /npm run proof:convex-canvas-sync/);
+  const pkg = JSON.parse(read("package.json")) as { scripts?: Record<string, string> };
+  assert.ok(pkg.scripts?.["proof:convex-canvas-sync"], "package.json must register proof:convex-canvas-sync");
 }
 
 function main() {

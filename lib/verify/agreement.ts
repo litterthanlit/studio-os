@@ -65,3 +65,35 @@ export function judgeAgreement(pairs: AgreementInput[]): AgreementReport {
     disagreements: rows.filter((row) => row.judge !== row.human).map(({ pairId, judge, human }) => ({ pairId, judge, human })),
   };
 }
+
+export const JUDGE_AGREEMENT_THRESHOLD = {
+  minDecisiveAgreement: 0.75,
+  minKappa: 0.55,
+  minPairs: 30,
+  minCategoryAgreement: 0.6,
+} as const;
+
+export type JudgeAgreementThreshold = typeof JUDGE_AGREEMENT_THRESHOLD;
+export type JudgeAgreementGate = { passed: boolean; failures: string[] };
+
+export function meetsJudgeAgreementThreshold(
+  report: AgreementReport,
+  threshold: JudgeAgreementThreshold = JUDGE_AGREEMENT_THRESHOLD,
+): JudgeAgreementGate {
+  const failures: string[] = [];
+  if (report.compared < threshold.minPairs) {
+    failures.push(`compared pairs ${report.compared} < ${threshold.minPairs}`);
+  }
+  if (report.decisiveAgreement < threshold.minDecisiveAgreement) {
+    failures.push(`decisive agreement ${report.decisiveAgreement} < ${threshold.minDecisiveAgreement}`);
+  }
+  if (report.kappa < threshold.minKappa) {
+    failures.push(`cohen's kappa ${report.kappa} < ${threshold.minKappa}`);
+  }
+  for (const [category, entry] of Object.entries(report.byCategory)) {
+    if (entry.compared > 0 && entry.agreement < threshold.minCategoryAgreement) {
+      failures.push(`category ${category} agreement ${entry.agreement} < ${threshold.minCategoryAgreement}`);
+    }
+  }
+  return { passed: failures.length === 0, failures };
+}

@@ -10,7 +10,7 @@ description: >-
 
 Use the Studio OS MCP server (`studio-os_canvas` when installed via plugin, or `studio-os` when added directly in `mcp_config.json`). Do not invent projects, canvas trees, or node ids. Do not reimplement the server.
 
-Coding the Studio OS repository itself? Read `SESSION.md` at the repo root first. This skill is for live canvas work only.
+Coding the Studio OS repository itself? Read `AGENTS.md` at the repo root first. This skill is for live canvas work only.
 
 ## Not connected?
 

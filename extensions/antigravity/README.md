@@ -61,4 +61,4 @@ Add `studio-os` to `~/.gemini/config/mcp_config.json`:
 
 ---
 
-*Contributing to the Studio OS repository itself? Do not start here — read `SESSION.md` at the repository root.*
+*Contributing to the Studio OS repository itself? Do not start here — read `AGENTS.md` at the repository root.*

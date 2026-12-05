@@ -43,7 +43,7 @@ import {
 } from "../lib/agent/canvas-agent-ops";
 import { buildCanvasUrl, parseCanvasDeepLink } from "../lib/agent/canvas-url";
 import { applyCanvasDocumentWrite } from "../lib/canvas/canvas-document";
-import { registerStudioOsMcpTools } from "../lib/agent/mcp-tool-registry";
+import { MCP_TOOL_COUNTS, registerStudioOsMcpTools } from "../lib/agent/mcp-tool-registry";
 import { executeAgentCritiqueDesign, renderCritiqueTreeSinglePass } from "../lib/agent/agent-critique";
 import { checkTaste } from "../lib/taste-check/check-taste";
 import type { PageFacts } from "../lib/taste-check/types";
@@ -1090,8 +1090,21 @@ function testSurgicalNodeOperations() {
   for (const tool of ["patch_node", "insert_node", "delete_node", "move_node", "get_directions", "update_direction", "present_visual_options", "open_canvas"]) {
     assert.ok(registered.has(tool), `MCP registry exposes ${tool}`);
   }
-  assert.equal(registered.size, 37, "MCP registry registers all 37 tools (35 model-facing + 2 app-only)");
-  assert.equal(modelFacingRegistered.size, 35, "MCP registry exposes 35 model-facing tools");
+  assert.equal(
+    MCP_TOOL_COUNTS.modelFacing + MCP_TOOL_COUNTS.appOnly,
+    MCP_TOOL_COUNTS.total,
+    "MCP_TOOL_COUNTS breakdown sums to total",
+  );
+  assert.equal(
+    registered.size,
+    MCP_TOOL_COUNTS.total,
+    `MCP registry registers all ${MCP_TOOL_COUNTS.total} tools (${MCP_TOOL_COUNTS.modelFacing} model-facing + ${MCP_TOOL_COUNTS.appOnly} app-only)`,
+  );
+  assert.equal(
+    modelFacingRegistered.size,
+    MCP_TOOL_COUNTS.modelFacing,
+    `MCP registry exposes ${MCP_TOOL_COUNTS.modelFacing} model-facing tools`,
+  );
 
   const antigravityReadme = readRepoFile("extensions/antigravity/README.md");
   for (const toolName of modelFacingRegistered) {

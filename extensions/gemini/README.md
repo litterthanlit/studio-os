@@ -2,7 +2,7 @@
 
 Thin native extension connecting **Gemini CLI** and **Antigravity** to the live Studio OS MCP. It does not host local tools, mint tokens, or run a local stdio server.
 
-**Coding this repository?** Start at [`SESSION.md`](../../SESSION.md) (repo root). This folder is for connecting an agent to a live Studio OS design canvas, not the repository architecture guide.
+**Coding this repository?** Start at [`AGENTS.md`](../../AGENTS.md) (repo root). This folder is for connecting an agent to a live Studio OS design canvas, not the repository architecture guide.
 
 - **MCP endpoint**: `https://studio-os.io/api/mcp`
 - **Auth header**: `Authorization: Bearer ${STUDIO_OS_API_TOKEN}`

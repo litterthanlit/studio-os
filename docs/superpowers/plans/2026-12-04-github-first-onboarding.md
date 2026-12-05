@@ -296,6 +296,27 @@ Check the variable store's real token field name before writing the `tokens` ass
 - [ ] **Step 6: Manual check.** A public repo with a Vercel production deployment shows thumbnails and opens a canvas with those references. A repo with none opens with no references and no error.
 - [ ] **Step 7: Commit** `feat(onboarding): reading-your-repo progress view with page capture`.
 
+### Task 6c: Re-sync (owner decision 2)
+
+Re-sync re-reads the repo and retakes the page captures, so a linked project never goes stale.
+
+**Files:**
+- Create: `lib/repo/resync-project.ts`
+- Modify: the canvas repo chip (the "litterthanlit/studio-os · main · synced N min ago" pill in `MiniRail.tsx`, or the nearest existing linked-repo indicator) and `app/(dashboard)/settings/GitHubConnectionSection.tsx` (one "Re-sync" per linked project)
+- Test: `scripts/onboarding-proof.ts`
+
+**Interfaces:**
+- Consumes: the project's stored repo link and bootstrap (`linkedRepo`, `saveProjectRepoBootstrap`), Task 4 (`previewUrl` from analyze-repo), Task 5 (`capturablePaths`, capture route), Task 6 (`applyAnalysis`, `applyCapture`).
+- Produces: `mergeResync(canvas: UnifiedCanvasState, input: { variableStore; captured: CapturedPage-derived references }): UnifiedCanvasState` (pure) and `resyncProject(projectId): Promise<void>`.
+
+- [ ] **Step 1: Write the failing tests** for `mergeResync`: a capture reference for a path that already has one is replaced in place (same position, new image, same id); a new path is appended in the capture row; references the user added by hand are never touched; artboards and user edits are never touched; `variables` come from the new analysis but keep any token the user edited (user override wins).
+- [ ] **Step 2: Run.** Expected: FAIL.
+- [ ] **Step 3: Implement.** `mergeResync` is pure. `resyncProject` reruns analyze (same rootPath as the original), capture, then saves through the same path `createProjectFromAnalysis` uses, behind `PUSH_HISTORY` so it can be undone. The chip shows "Re-syncing…" then "synced just now"; failures show the same error copy as onboarding.
+- [ ] **Step 4: Run** `npm run proof:onboarding && npm run typecheck`. Expected: PASS.
+- [ ] **Step 5: Commit** `feat(repo): re-sync re-reads the repo and retakes page captures`.
+
+(Task 6b, PR 2b, extends `mergeResync` to refresh the page artboards it created.)
+
 **PR 2 gate:** `npm run verify && npm run proof:all`. Open a draft PR.
 
 ---

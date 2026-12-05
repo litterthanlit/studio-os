@@ -216,9 +216,8 @@ function testMcpAndApiSurface() {
   const ops = read("lib/agent/canvas-agent-ops.ts");
   assert.match(ops, /type: "add_code_item"/);
   assert.match(ops, /type: "patch_code"/);
-  const verify = read("docs/VERIFY.md");
-  assert.match(verify, /Code on canvas/);
-  assert.match(verify, /npm run proof:code-on-canvas/);
+  const pkg = JSON.parse(read("package.json")) as { scripts?: Record<string, string> };
+  assert.ok(pkg.scripts?.["proof:code-on-canvas"], "package.json must register proof:code-on-canvas");
 }
 
 function main() {

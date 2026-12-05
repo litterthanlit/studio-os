@@ -148,11 +148,11 @@ function testSkillsAndReadme() {
   }
 
   const canvasSkill = readFileSync(path.join(skillsDir, "studio-canvas/SKILL.md"), "utf8");
-  assert.ok(canvasSkill.includes("SESSION.md"), "studio-canvas skill points repo contributors to SESSION.md");
+  assert.ok(canvasSkill.includes("AGENTS.md"), "studio-canvas skill points repo contributors to AGENTS.md");
   assert.ok(canvasSkill.includes("get_run"), "studio-canvas skill documents get_run polling");
 
   const readme = readFileSync(path.join(PLUGIN_DIR, "README.md"), "utf8");
-  assert.ok(readme.includes("Do not start here") && readme.includes("SESSION.md"), "README points to SESSION.md");
+  assert.ok(readme.includes("Do not start here") && readme.includes("AGENTS.md"), "README points to AGENTS.md");
   assert.ok(readme.includes("~/.gemini/config/mcp_config.json"), "README uses Antigravity 2.0 config path");
   assert.ok(!readme.includes("](../../"), "README must not contain broken relative links outside the plugin bundle");
   console.log(`[proof] skills: ${skillFolders.length} valid skills + Marketplace README verified`);

@@ -1,6 +1,7 @@
 import { defineConfig, globalIgnores } from "eslint/config";
 import nextVitals from "eslint-config-next/core-web-vitals";
 import nextTs from "eslint-config-next/typescript";
+import studioOsPlugin from "./scripts/eslint-plugin-studio-os.mjs";
 
 const eslintConfig = defineConfig([
   ...nextVitals,
@@ -27,6 +28,47 @@ const eslintConfig = defineConfig([
       "react-hooks/immutability": "warn",
       "react-hooks/use-memo": "warn",
       "react-hooks/preserve-manual-memoization": "warn",
+    },
+  },
+  {
+    files: ["app/**/*.{ts,tsx,js,jsx}", "lib/**/*.{ts,tsx,js,jsx}", "components/**/*.{ts,tsx,js,jsx}"],
+    plugins: {
+      "studio-os": studioOsPlugin,
+    },
+    rules: {
+      "studio-os/no-active-artboard-id": "error",
+      "studio-os/no-direct-pagetree-access": "error",
+    },
+  },
+  {
+    files: [
+      "app/canvas-v1/**/*.{ts,tsx,js,jsx}",
+      "app/(dashboard)/**/*.{ts,tsx,js,jsx}",
+      "components/navigation/**/*.{ts,tsx,js,jsx}",
+    ],
+    plugins: {
+      "studio-os": studioOsPlugin,
+    },
+    rules: {
+      "studio-os/no-banned-editor-classes": "error",
+    },
+  },
+  {
+    files: ["app/canvas-v1/**/*.{ts,tsx,js,jsx}"],
+    plugins: {
+      "studio-os": studioOsPlugin,
+    },
+    rules: {
+      "studio-os/push-history-before-mutation": "error",
+    },
+  },
+  {
+    files: ["app/api/agent/**/*.{ts,tsx,js,jsx}"],
+    plugins: {
+      "studio-os": studioOsPlugin,
+    },
+    rules: {
+      "studio-os/no-raw-req-json-in-agent-api": "error",
     },
   },
 ]);

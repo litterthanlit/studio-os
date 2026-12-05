@@ -255,9 +255,8 @@ function testSourceContracts() {
   assert.match(schema, /lastSnapshotAt/);
   assert.match(schema, /Newest 20 per document are kept/);
 
-  const verify = read("docs/VERIFY.md");
-  assert.match(verify, /Canvas save throttle/);
-  assert.match(verify, /npm run proof:canvas-save-throttle/);
+  const pkg = JSON.parse(read("package.json")) as { scripts?: Record<string, string> };
+  assert.ok(pkg.scripts?.["proof:canvas-save-throttle"], "package.json must register proof:canvas-save-throttle");
 }
 
 function main() {

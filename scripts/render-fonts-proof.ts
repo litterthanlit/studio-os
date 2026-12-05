@@ -123,8 +123,8 @@ function checkExports() {
 
   // ZIP + publish always export document mode, and the published CSP must let the stylesheets load.
   const exportTab = readFileSync("app/canvas-v1/components/inspector/ExportTab.tsx", "utf8");
-  assert.match(exportTab, /htmlForZip = designNodeToHTML\(exportRoot, \{ outputMode: "document" \}\)/);
-  assert.match(exportTab, /designNodeToHTML\(exportRoot, \{ outputMode: "document" \}\)\s*:\s*""/);
+  assert.match(exportTab, /htmlForZip\s*=\s*designNodeToHTML\(exportRoot,\s*\{[\s\S]*?outputMode:\s*"document"[\s\S]*?\}\)/);
+  assert.match(exportTab, /publishHtml\s*=\s*exportRoot\s*\?\s*designNodeToHTML\(exportRoot,\s*\{[\s\S]*?outputMode:\s*"document"[\s\S]*?\}\)\s*:\s*""/);
   const publishedRoute = readFileSync("app/published/[id]/route.ts", "utf8");
   assert.match(publishedRoute, /style-src 'unsafe-inline' https:\/\/fonts\.googleapis\.com https:\/\/api\.fontshare\.com/);
   assert.match(publishedRoute, /font-src https:/);

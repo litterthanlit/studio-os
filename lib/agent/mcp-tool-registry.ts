@@ -51,6 +51,12 @@ export const STUDIO_OS_MCP_INSTRUCTIONS = [
   "6. Code handoff and co-editing: export React + Tailwind TSX via get_screen_design(format: \"tsx\", nodeIds: true), and pull designer canvas edits back into code with get_selection and get_canvas_changes.",
 ].join("\n");
 
+export const MCP_TOOL_COUNTS = {
+  total: 37,
+  modelFacing: 35,
+  appOnly: 2,
+} as const;
+
 type JsonRecord = Record<string, unknown>;
 
 function textResult(payload: unknown) {

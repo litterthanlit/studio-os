@@ -7,7 +7,7 @@ description: Edit and co-design on a live Studio OS canvas from Gemini CLI or An
 
 Wrap the live Studio OS MCP at `https://studio-os.io/api/mcp`. Do not invent projects, canvas trees, or node ids. Do not reimplement the server.
 
-Coding this repository? Read `SESSION.md` at the repo root first. This skill is for live canvas MCP work only.
+Coding this repository? Read `AGENTS.md` at the repo root first. This skill is for live canvas MCP work only.
 
 ## Data shape
 

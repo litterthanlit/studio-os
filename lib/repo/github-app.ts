@@ -126,6 +126,7 @@ export function buildGithubAppManifest(origin: string) {
     default_permissions: {
       contents: "read",
       metadata: "read",
+      deployments: "read",
     },
     default_events: [],
   };

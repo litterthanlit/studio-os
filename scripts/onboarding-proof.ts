@@ -22,6 +22,8 @@ import {
   repoInputError,
   SIGN_IN_MESSAGE,
 } from "../lib/repo/repo-picker";
+import { fetchRepoPreviewUrl, pickPreviewUrl } from "../lib/repo/preview-url";
+import { assertReadOnlyGithubPermissions, buildGithubAppManifest } from "../lib/repo/github-app";
 
 assert.deepEqual(parseRepoQuery("https://github.com/litterthanlit/studio-os.git"), { kind: "url", fullName: "litterthanlit/studio-os" });
 assert.deepEqual(parseRepoQuery("  Studio  "), { kind: "search", term: "studio" });
@@ -210,4 +212,47 @@ assert.equal((purgeSrc.match(/ctx\.db\.delete\(/g) ?? []).length, 1, "purge has 
 assert.match(purgeSrc, /returns: v\.object\(\{ deleted: v\.number\(\) \}\)/, "purge returns the count");
 assert.ok(deploySrc.includes("npx convex run providerTokens:purgeLegacyGithubOAuthTokens"), "docs/deploy/github.md tells operators how to run the purge");
 
-console.log("onboarding proof: all checks passed");
+// Find the deployed site (GitHub deployments), offline: DNS and fetch are stubbed.
+async function proveDeployedSite() {
+  const publicDns = async () => ["93.184.216.34"];
+  const d = (environment: string, createdAt: string, state: string, environmentUrl: string | null) => ({ environment, createdAt, state, environmentUrl });
+  assert.equal(await pickPreviewUrl([d("Preview", "2026-12-04", "success", "https://p.vercel.app"), d("Production", "2026-12-01", "success", "https://site.com")], null, publicDns), "https://site.com");
+  assert.equal(await pickPreviewUrl([d("Preview", "2026-12-01", "success", "https://old.vercel.app"), d("Preview", "2026-12-04", "success", "https://new.vercel.app")], null, publicDns), "https://new.vercel.app");
+  assert.equal(await pickPreviewUrl([d("Production", "2026-12-04", "failure", "https://bad.com")], "https://home.com", publicDns), "https://home.com");
+  assert.equal(await pickPreviewUrl([], "http://insecure.com", publicDns), null);
+  assert.equal(await pickPreviewUrl([], "https://localhost:3000", publicDns), null);
+  assert.equal(await pickPreviewUrl([d("production", "2026-12-04", "success", "https://127.0.0.1")], null, publicDns), null);
+
+  assert.doesNotThrow(() => assertReadOnlyGithubPermissions({ contents: "read", metadata: "read", deployments: "read" }));
+  assert.throws(() => assertReadOnlyGithubPermissions({ contents: "read", metadata: "read", deployments: "write" }));
+  assert.equal(buildGithubAppManifest("https://studio-os.io").default_permissions.deployments, "read");
+
+  const calls: { url: string; auth: string | null }[] = [];
+  const makeFetch = (status: number): typeof fetch => (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    calls.push({ url, auth: new Headers(init?.headers).get("authorization") });
+    const json = (body: unknown, s = status) => new Response(JSON.stringify(body), { status: s });
+    if (status < 200 || status > 299) return json({ message: "nope" });
+    if (url.endsWith("/deployments?per_page=10")) return json([{ id: 7, environment: "Production", created_at: "2026-12-01T00:00:00Z" }]);
+    if (url.endsWith("/deployments/7/statuses?per_page=1")) return json([{ state: "success", environment_url: "https://site.com" }]);
+    return json({ homepage: "https://home.com" });
+  }) as typeof fetch;
+
+  assert.equal(await fetchRepoPreviewUrl({ fullName: "a/b", token: "tok", fetchImpl: makeFetch(200), lookup: publicDns }), "https://site.com");
+  assert.ok(calls.length >= 2 && calls.every((c) => c.auth === "Bearer tok"), "token is sent as a bearer");
+  assert.ok(calls.some((c) => c.url === "https://api.github.com/repos/a/b/deployments?per_page=10"));
+  calls.length = 0;
+  assert.equal(await fetchRepoPreviewUrl({ fullName: "a/b", token: null, fetchImpl: makeFetch(200), lookup: publicDns }), "https://site.com");
+  assert.ok(calls.length >= 2 && calls.every((c) => c.auth === null), "no token: no Authorization header");
+  for (const status of [403, 404, 500]) {
+    assert.equal(await fetchRepoPreviewUrl({ fullName: "a/b", token: "tok", fetchImpl: makeFetch(status), lookup: publicDns }), null, `${status} gives null`);
+  }
+}
+
+proveDeployedSite().then(
+  () => console.log("onboarding proof: all checks passed"),
+  (error) => {
+    console.error(error);
+    process.exit(1);
+  },
+);

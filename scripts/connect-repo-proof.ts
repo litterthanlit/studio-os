@@ -795,6 +795,7 @@ async function main() {
     assert.deepEqual(manifest.default_permissions, {
       contents: "read",
       metadata: "read",
+      deployments: "read",
     });
     assert.equal(manifest.redirect_url, "https://studio-os.io/api/auth/github/manifest-callback");
     assert.deepEqual(manifest.callback_urls, ["https://studio-os.io/api/auth/github/callback"]);

@@ -28,10 +28,17 @@ import {
 export type SetupTarget = RepoPickTarget | { kind: "folder"; payload: FolderPayload; rootPath: string };
 export type SetupError = { message: string; action: "connect_github" | "adjust_access" | "retry" | null };
 export type SetupPhase = "choose" | "progress" | "error";
-type Analyzed = { analysis: RepoAnalysisResult; appRoots: string[]; previewUrl: string | null };
+/** `analysis` is null when the repo holds several apps and no root was chosen yet. */
+type Analyzed = { analysis: RepoAnalysisResult | null; appRoots: string[]; previewUrl: string | null };
 
 /** The canvas opens when capture finishes or after this long, whichever comes first. */
 export const CAPTURE_WAIT_MS = 25_000;
+/** The capture server replies by then with what it has, leaving time for the response. */
+export const CAPTURE_SERVER_DEADLINE_MS = CAPTURE_WAIT_MS - 3_000;
+/** Local only (no Convex storage): captures become small data URLs, at most this many characters in all. */
+export const LOCAL_CAPTURE_MAX_SIDE = 640;
+export const LOCAL_CAPTURE_QUALITY = 0.7;
+export const LOCAL_CAPTURE_BUDGET = 600_000;
 
 async function analyzeTarget(
   target: SetupTarget,
@@ -39,7 +46,8 @@ async function analyzeTarget(
   signal: AbortSignal,
   convexReady: boolean,
 ): Promise<Analyzed> {
-  const root = rootPath ? { rootPath } : {};
+  // "" (the repo root, chosen) is sent too, so the server does not ask Which app? again.
+  const root = rootPath !== undefined ? { rootPath } : {};
   const body =
     target.kind === "installed"
       ? {
@@ -86,10 +94,11 @@ async function analyzeTarget(
     throw err;
   }
   const data = (await res.json().catch(() => ({}))) as Partial<Analyzed> & { error?: string };
-  if (res.ok && data.analysis) {
+  const appRoots = Array.isArray(data.appRoots) ? data.appRoots.filter((r): r is string => typeof r === "string") : [];
+  if (res.ok && (data.analysis || appRoots.length > 1)) {
     return {
-      analysis: data.analysis,
-      appRoots: Array.isArray(data.appRoots) ? data.appRoots.filter((r): r is string => typeof r === "string") : [],
+      analysis: data.analysis ?? null,
+      appRoots,
       previewUrl: typeof data.previewUrl === "string" ? data.previewUrl : null,
     };
   }
@@ -106,8 +115,10 @@ async function analyzeTarget(
 }
 
 /**
- * Screenshots the deployed pages. Null when capture is skipped: disabled or busy (503), rate
- * limited (429), any other failure, or no answer within CAPTURE_WAIT_MS. Never throws.
+ * Screenshots the deployed pages. The server is asked to reply by CAPTURE_SERVER_DEADLINE_MS with
+ * the pages it has taken (the rest come back as `timeout`); CAPTURE_WAIT_MS is only a backstop.
+ * Null when capture is skipped: disabled or busy (503), rate limited (429), any other failure, or
+ * no answer by the backstop. Never throws.
  */
 async function requestCapture(baseUrl: string, paths: string[], signal: AbortSignal): Promise<CapturedPage[] | null> {
   const controller = new AbortController();
@@ -118,7 +129,7 @@ async function requestCapture(baseUrl: string, paths: string[], signal: AbortSig
     const res = await fetch("/api/projects/capture-pages", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ baseUrl, paths }),
+      body: JSON.stringify({ baseUrl, paths, deadlineMs: CAPTURE_SERVER_DEADLINE_MS }),
       signal: controller.signal,
     });
     if (!res.ok) return null;
@@ -132,7 +143,11 @@ async function requestCapture(baseUrl: string, paths: string[], signal: AbortSig
   }
 }
 
-/** Stores each captured JPEG in the project's file storage (a data URL when local only); a failed upload drops that page. */
+/**
+ * Stores each captured JPEG in the project's file storage; a failed upload drops that page. Local
+ * only (no transport), each becomes a 640 px data URL at quality 0.7, and pages past
+ * LOCAL_CAPTURE_BUDGET characters are dropped, so localStorage keeps room for the canvas.
+ */
 async function uploadCaptures(
   pages: CapturedPage[],
   baseUrl: string,
@@ -147,20 +162,35 @@ async function uploadCaptures(
           register: (args) => convex.mutation(api.assets.register, { projectId, ...args }),
         }
       : null;
-  const uploads = await Promise.all(
-    pages.map(async (page): Promise<UploadedCapture | null> => {
-      if (!page.ok || signal.aborted) return null;
-      try {
-        const asset = await uploadCanvasImage(dataUrlToBlob(`data:image/jpeg;base64,${page.jpegBase64}`), transport);
-        return { path: page.path, ...asset };
-      } catch (error) {
-        console.warn("[onboarding] capture upload skipped:", page.path, error);
-        return null;
-      }
-    }),
-  );
+  const upload = async (page: Extract<CapturedPage, { ok: true }>): Promise<UploadedCapture | null> => {
+    try {
+      const blob = dataUrlToBlob(`data:image/jpeg;base64,${page.jpegBase64}`);
+      const asset = transport
+        ? await uploadCanvasImage(blob, transport)
+        : await uploadCanvasImage(blob, null, { maxSide: LOCAL_CAPTURE_MAX_SIDE, quality: LOCAL_CAPTURE_QUALITY });
+      return { path: page.path, ...asset };
+    } catch (error) {
+      console.warn("[onboarding] capture upload skipped:", page.path, error);
+      return null;
+    }
+  };
+  const ok = pages.filter((page): page is Extract<CapturedPage, { ok: true }> => page.ok);
+  let uploads: (UploadedCapture | null)[];
+  if (transport) {
+    uploads = await Promise.all(ok.map((page) => (signal.aborted ? null : upload(page))));
+  } else {
+    uploads = [];
+    let used = 0;
+    for (const page of ok) {
+      if (signal.aborted) break;
+      const local = await upload(page);
+      if (!local || used + local.imageUrl.length > LOCAL_CAPTURE_BUDGET) continue;
+      used += local.imageUrl.length;
+      uploads.push(local);
+    }
+  }
   return buildCaptureReferences(
-    uploads.filter((upload): upload is UploadedCapture => upload !== null),
+    uploads.filter((u): u is UploadedCapture => u !== null),
     baseUrl,
   );
 }
@@ -194,7 +224,12 @@ export function useRepoSetup({
   const abortRef = React.useRef<AbortController | null>(null);
   React.useEffect(() => () => abortRef.current?.abort(), []);
 
-  /** Stops the run; never opens the canvas, even one that is ready and held. */
+  function abortRun() {
+    abortRef.current?.abort();
+    abortRef.current = null;
+  }
+
+  /** Stops the run and drops the hold; never opens the canvas, even one that is ready and held. */
   function cancel() {
     abortRef.current?.abort();
     abortRef.current = null;
@@ -209,7 +244,8 @@ export function useRepoSetup({
   }
 
   async function start(next: SetupTarget, chosenRoot?: string) {
-    cancel();
+    // Not cancel(): a retry with the connect sheet open keeps the canvas held.
+    abortRun();
     const controller = new AbortController();
     abortRef.current = controller;
     const { signal } = controller;
@@ -225,12 +261,13 @@ export function useRepoSetup({
       if (convexReady && currentUser === null) throw new Error(SIGN_IN_MESSAGE);
       const result = await analyzeTarget(next, chosenRoot, signal, convexReady);
       if (signal.aborted) return;
-      if (chosenRoot === undefined && next.kind !== "folder" && result.appRoots.length > 1) {
+      const analysis = result.analysis;
+      if (!analysis || (chosenRoot === undefined && next.kind !== "folder" && result.appRoots.length > 1)) {
         setState((s) => applyAppRoots(s, result.appRoots));
         return;
       }
-      setAnalysis(result.analysis);
-      let s = applyPreviewUrl(applyAnalysis(initialSetupState(), result.analysis), result.previewUrl);
+      setAnalysis(analysis);
+      let s = applyPreviewUrl(applyAnalysis(initialSetupState(), analysis), result.previewUrl);
       setState(s);
       setStepStartedAt(Date.now());
       let captured: CapturedPage[] = [];
@@ -248,7 +285,7 @@ export function useRepoSetup({
       const previewUrl = result.previewUrl;
       const db = convexReady ? convex : null;
       if (signal.aborted) return;
-      const { projectId } = await createProjectFromAnalysis(result.analysis, {
+      const { projectId } = await createProjectFromAnalysis(analysis, {
         convex: db,
         references: previewUrl && captured.some((p) => p.ok)
           ? (convexProjectId) => uploadCaptures(captured, previewUrl, db, convexProjectId, signal)

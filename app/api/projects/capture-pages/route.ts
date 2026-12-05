@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { capturePages, capturePageUrl, claimCaptureSlot, MAX_CAPTURE_PATHS } from "@/lib/repo/capture-pages";
+import { captureDeadlineMs, capturePages, capturePageUrl, claimCaptureSlot, MAX_CAPTURE_PATHS } from "@/lib/repo/capture-pages";
 import { readGuardedJson } from "@/lib/security/api-guard";
 import { isPublicHttpsUrl } from "@/lib/security/public-address";
 
@@ -7,7 +7,11 @@ export const runtime = "nodejs";
 export const maxDuration = 60;
 export const dynamic = "force-dynamic";
 
-/** Screenshots up to 6 pages of a public https site for the canvas. */
+/**
+ * Screenshots up to 6 pages of a public https site for the canvas. `deadlineMs` (clamped to
+ * 5-45 s) is when the reply must go out: pages not reached by then come back as `timeout`, the
+ * rest as taken. A client disconnect closes the browser and frees the slot.
+ */
 export async function POST(req: NextRequest) {
   const guarded = await readGuardedJson<unknown>(req, {
     requireAuth: true,
@@ -16,7 +20,7 @@ export async function POST(req: NextRequest) {
   });
   if (!guarded.ok) return guarded.response;
 
-  const body = guarded.body as { baseUrl?: unknown; paths?: unknown } | null;
+  const body = guarded.body as { baseUrl?: unknown; paths?: unknown; deadlineMs?: unknown } | null;
   if (!body || typeof body !== "object" || Array.isArray(body)) {
     return NextResponse.json({ error: "Invalid request body" }, { status: 400 });
   }
@@ -39,7 +43,13 @@ export async function POST(req: NextRequest) {
   const slot = claimCaptureSlot(guarded.userId ?? "dev");
   if (!slot.ok) return NextResponse.json({ error: slot.error }, { status: slot.status, headers: { "Retry-After": "60" } });
   try {
-    return NextResponse.json({ pages: await capturePages({ baseUrl, paths: paths as string[] }) });
+    const pages = await capturePages({
+      baseUrl,
+      paths: paths as string[],
+      deadlineMs: captureDeadlineMs(body.deadlineMs),
+      signal: req.signal,
+    });
+    return NextResponse.json({ pages });
   } catch (error) {
     console.warn("[capture-pages] capture failed:", error instanceof Error ? error.message : String(error));
     return NextResponse.json({ error: "Could not start the page capture" }, { status: 503 });

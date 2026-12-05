@@ -88,6 +88,7 @@ import { AgentSelectionOverlay } from "./AgentSelectionOverlay";
 import { DimensionPill } from "./DimensionPill";
 import { AltSpacingOverlay } from "./AltSpacingOverlay";
 import { CanvasAssetUploadContext, useCanvasAssetUpload } from "@/lib/canvas/use-canvas-asset-upload";
+import { takeFitOnOpen } from "@/lib/canvas/fit-on-open";
 import { useDataUrlAssetMigration, withAssetIdentity } from "@/lib/canvas/use-data-url-asset-migration";
 import type { HandlePosition } from "../hooks/useResize";
 import { postToEmbedHost, type CanvasEmbedConfig } from "@/lib/embed/embed-bridge";
@@ -1315,6 +1316,14 @@ export function UnifiedCanvasView({
     // Nothing selected — fall back to zoom-to-fit
     zoomToFit();
   }, [state.selection, state.activeBreakpoint, items, containerRef, viewport, dispatch, triggerDiscreteZoom, zoomToFit]);
+
+  // Starter canvas from onboarding: fit once on first open (zoomToFit caps zoom at 1), so the
+  // captured references are framed rather than under the Layers panel. Marks comfort zoom done.
+  React.useEffect(() => {
+    if (items.length === 0 || !containerRef.current || !takeFitOnOpen(projectId)) return;
+    window.localStorage.setItem(`studio-os:comfort-zoom-v2:${projectId}`, "done");
+    zoomToFit();
+  }, [items.length, projectId, containerRef, zoomToFit]);
 
   // Wire stable refs so keyboard shortcuts can call the real implementations
   React.useEffect(() => {

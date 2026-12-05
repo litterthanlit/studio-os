@@ -1,14 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { analyzeRepoFiles } from "@/lib/repo/analyze-repo";
+import { analyzeGithubRepo } from "@/lib/repo/analyze-github";
 import {
-  fetchGitHubRepoFilesWithToken,
   getGithubAuthMode,
   listUserGithubInstallationsFromConvex,
-  mintReadOnlyInstallationToken,
   parsePublicGithubRepo,
 } from "@/lib/repo/github-app";
-import { fetchRepoPreviewUrl } from "@/lib/repo/preview-url";
-import { listAppRoots } from "@/lib/repo/repo-picker";
 import {
   isBlockedSecretPath,
   REPO_MAX_FILE_BYTES,
@@ -69,9 +66,11 @@ function formatGithubFetchErrorMessage(message: string, isPublic: boolean): stri
 }
 
 /**
- * Response: `analysis`, the tree's `appRoots` (more than one: the client asks "Which app?" and
- * analyzes again with a rootPath), and the deployed site's `previewUrl`, found here so the GitHub
- * token never reaches the client. Folders have no deployed site.
+ * Response: `analysis`, the tree's `appRoots` and the deployed site's `previewUrl`, found here so
+ * the GitHub token never reaches the client. A GitHub repo with several app roots and no
+ * `rootPath` answers `{ appRoots, analysis: null }` after the tree call alone: the client asks
+ * "Which app?" and analyzes again with the chosen `rootPath` ("" is the repo root). Folders have
+ * no deployed site.
  */
 export async function POST(req: NextRequest) {
   const guarded = await readGuardedJson<AnalyzeRepoBody>(req, {
@@ -107,22 +106,7 @@ export async function POST(req: NextRequest) {
     const branch = typeof body.branch === "string" ? body.branch : undefined;
 
     try {
-      const [fetched, previewUrl] = await Promise.all([
-        fetchGitHubRepoFilesWithToken({ token: null, fullName, branch, rootPath }),
-        fetchRepoPreviewUrl({ fullName, token: null }),
-      ]);
-
-      const analysis = analyzeRepoFiles({
-        source: "github",
-        fullName,
-        defaultBranch: fetched.defaultBranch,
-        rootPath,
-        ref: fetched.resolvedRef,
-        files: fetched.files,
-        allPaths: fetched.allPaths,
-      });
-
-      return NextResponse.json({ analysis, appRoots: listAppRoots(fetched.allPaths), previewUrl });
+      return NextResponse.json(await analyzeGithubRepo({ fullName, branch, rootPath }));
     } catch (error) {
       const rawMessage =
         error instanceof Error ? error.message : "Failed to analyze public GitHub repository";
@@ -176,25 +160,17 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      const { token } = await mintReadOnlyInstallationToken(body.installationId);
-      const [fetched, previewUrl] = await Promise.all([
-        fetchGitHubRepoFilesWithToken({ token, fullName: body.fullName, branch, rootPath }),
-        fetchRepoPreviewUrl({ fullName: body.fullName.trim(), token }),
-      ]);
-
-      const analysis = analyzeRepoFiles({
-        source: "github",
-        fullName: body.fullName.trim(),
-        githubRepoId: typeof body.githubRepoId === "number" ? body.githubRepoId : undefined,
-        installationId: body.installationId,
-        defaultBranch: fetched.defaultBranch,
-        rootPath,
-        ref: fetched.resolvedRef,
-        files: fetched.files,
-        allPaths: fetched.allPaths,
-      });
-
-      return NextResponse.json({ analysis, appRoots: listAppRoots(fetched.allPaths), previewUrl });
+      return NextResponse.json(
+        await analyzeGithubRepo({
+          fullName: body.fullName.trim(),
+          branch,
+          rootPath,
+          installation: {
+            installationId: body.installationId,
+            githubRepoId: typeof body.githubRepoId === "number" ? body.githubRepoId : undefined,
+          },
+        }),
+      );
     } catch (error) {
       const rawMessage =
         error instanceof Error ? error.message : "Failed to analyze GitHub repository";

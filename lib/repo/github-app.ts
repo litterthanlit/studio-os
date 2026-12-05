@@ -343,12 +343,13 @@ export function verifyGithubOAuthState(
 }
 
 /**
- * Ensures GitHub permissions are strictly read-only (`contents: read`, `metadata: read`)
- * and contain no `write` or `admin` scopes.
+ * Ensures GitHub permissions are strictly read-only: no `write` or `admin` scope, and each
+ * `required` scope (by default `contents` and `metadata`) granted as `read`.
  */
-export function assertReadOnlyGithubPermissions(
+export function assertReadOnlyGithubPermissions<K extends string = "contents" | "metadata">(
   permissions: Record<string, unknown> | null | undefined,
-): { contents: "read"; metadata: "read" } {
+  required: readonly K[] = ["contents", "metadata"] as unknown as readonly K[],
+): Record<K, "read"> {
   if (!permissions || typeof permissions !== "object") {
     throw new Error("GITHUB_PERMISSIONS_MISSING");
   }
@@ -360,11 +361,11 @@ export function assertReadOnlyGithubPermissions(
     }
   }
 
-  if (permissions.contents !== "read" || permissions.metadata !== "read") {
+  if (required.length === 0 || required.some((scope) => permissions[scope] !== "read")) {
     throw new Error("GITHUB_READ_ONLY_PERMISSION_REQUIRED");
   }
 
-  return { contents: "read", metadata: "read" };
+  return Object.fromEntries(required.map((scope) => [scope, "read"])) as Record<K, "read">;
 }
 
 function githubHeaders(token?: string | null): Record<string, string> {
@@ -376,10 +377,18 @@ function githubHeaders(token?: string | null): Record<string, string> {
   };
 }
 
-export async function mintReadOnlyInstallationToken(installationId: number): Promise<{
+/**
+ * Mints an installation token limited to `permissions`, all read. GitHub narrows the token to
+ * exactly these scopes, so a caller that needs `deployments` asks for it here; an installation
+ * that was never granted a requested scope answers 422 and this throws.
+ */
+export async function mintReadOnlyInstallationToken<K extends string = "contents" | "metadata">(
+  installationId: number,
+  permissions: Record<K, "read"> = { contents: "read", metadata: "read" } as Record<K, "read">,
+): Promise<{
   token: string;
   expiresAt: string | null;
-  permissions: { contents: "read"; metadata: "read" };
+  permissions: Record<K, "read">;
 }> {
   if (!Number.isInteger(installationId) || installationId <= 0) {
     throw new Error("INVALID_INSTALLATION_ID");
@@ -396,12 +405,7 @@ export async function mintReadOnlyInstallationToken(installationId: number): Pro
       ...githubHeaders(appJwt),
       "Content-Type": "application/json",
     },
-    body: JSON.stringify({
-      permissions: {
-        contents: "read",
-        metadata: "read",
-      },
-    }),
+    body: JSON.stringify({ permissions }),
   });
 
   if (!res.ok) {
@@ -419,11 +423,10 @@ export async function mintReadOnlyInstallationToken(installationId: number): Pro
     throw new Error("GITHUB_TOKEN_MISSING");
   }
 
-  const permissions = assertReadOnlyGithubPermissions(data.permissions);
   return {
     token: data.token,
     expiresAt: typeof data.expires_at === "string" ? data.expires_at : null,
-    permissions,
+    permissions: assertReadOnlyGithubPermissions(data.permissions, Object.keys(permissions) as K[]),
   };
 }
 
@@ -722,16 +725,25 @@ function validateGitRef(ref: string): string {
   return trimmed;
 }
 
+/**
+ * Reads a repo's tree and its allowlisted files. `stopAfterTree` sees every path in the tree
+ * and, when it returns true, the read stops there (no file fetches): `stoppedAfterTree` is set
+ * and `files` is empty. `homepage` comes from the repo record, read anyway, so callers need not
+ * fetch it again.
+ */
 export async function fetchGitHubRepoFilesWithToken(input: {
   token: string | null;
   fullName: string;
   branch?: string;
   rootPath?: string;
+  stopAfterTree?: (allPaths: string[]) => boolean;
 }): Promise<{
   files: RepoFileInput[];
   allPaths: string[];
   resolvedRef: string;
   defaultBranch: string;
+  homepage: string | null;
+  stoppedAfterTree: boolean;
 }> {
   const { owner, repo } = validateGithubFullName(input.fullName);
   const normRoot = normalizeRootPath(input.rootPath);
@@ -750,8 +762,10 @@ export async function fetchGitHubRepoFilesWithToken(input: {
   const repoMeta = (await repoRes.json()) as {
     default_branch?: string;
     id?: number;
+    homepage?: unknown;
   };
   const defaultBranch = repoMeta.default_branch || "main";
+  const homepage = typeof repoMeta.homepage === "string" ? repoMeta.homepage.trim() || null : null;
   const targetRef = input.branch?.trim() ? validateGitRef(input.branch) : defaultBranch;
 
   const treeRes = await fetch(
@@ -786,6 +800,11 @@ export async function fetchGitHubRepoFilesWithToken(input: {
       sha: entry.sha,
       size: typeof entry.size === "number" ? entry.size : 0,
     });
+  }
+
+  const resolvedRef = treeData.sha || targetRef;
+  if (input.stopAfterTree?.(allPaths)) {
+    return { files: [], allPaths, resolvedRef, defaultBranch, homepage, stoppedAfterTree: true };
   }
 
   const { selected } = filterAllowlistedPaths(allPaths, normRoot, REPO_MAX_FILES);
@@ -847,32 +866,7 @@ export async function fetchGitHubRepoFilesWithToken(input: {
     throw new Error("GITHUB_FILES_FETCH_INCOMPLETE:502");
   }
 
-  return {
-    files,
-    allPaths,
-    resolvedRef: treeData.sha || targetRef,
-    defaultBranch,
-  };
-}
-
-export async function fetchGitHubRepoFiles(input: {
-  installationId: number;
-  fullName: string;
-  branch?: string;
-  rootPath?: string;
-}): Promise<{
-  files: RepoFileInput[];
-  allPaths: string[];
-  resolvedRef: string;
-  defaultBranch: string;
-}> {
-  const { token } = await mintReadOnlyInstallationToken(input.installationId);
-  return fetchGitHubRepoFilesWithToken({
-    token,
-    fullName: input.fullName,
-    branch: input.branch,
-    rootPath: input.rootPath,
-  });
+  return { files, allPaths, resolvedRef, defaultBranch, homepage, stoppedAfterTree: false };
 }
 
 export type StoredGithubInstallation = {

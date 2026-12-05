@@ -13,6 +13,7 @@ import {
   saveUnifiedCanvas,
   type ReferenceItem,
 } from "@/lib/canvas/unified-canvas-state";
+import { markFitOnOpen } from "@/lib/canvas/fit-on-open";
 import type { TasteProfile } from "@/types/taste-profile";
 import type { RepoAnalysisResult } from "./repo-types";
 
@@ -102,6 +103,8 @@ export async function createProjectFromAnalysis(
     canvas.variables = analysis.variableStore;
     canvas.items = [...canvas.items, ...references];
     saveUnifiedCanvas(id, canvas, { touchSyncMeta: false });
+    // First open frames the references (zoom at most 1) instead of the default viewport.
+    if (references.length > 0) markFitOnOpen(id);
   }
 
   window.dispatchEvent(new Event("projects-updated"));

@@ -13,8 +13,15 @@ const VIEWPORT = { width: 1440, height: 900 } as const;
 const NAVIGATION_TIMEOUT_MS = 8_000;
 /** One page from opening the tab to the JPEG, so a page whose scripts hang the tab cannot hold the run. */
 const PAGE_DEADLINE_MS = 15_000;
-/** Browser launch and all pages: inside the route's 60 s. */
-const CAPTURE_DEADLINE_MS = 45_000;
+/** Browser launch and all pages: inside the route's 60 s. Callers may ask for less. */
+export const CAPTURE_DEADLINE_MS = 45_000;
+export const MIN_CAPTURE_DEADLINE_MS = 5_000;
+
+/** A client's requested deadline, clamped to [5 s, 45 s]; anything else gets the 45 s default. */
+export function captureDeadlineMs(requested: unknown): number {
+  if (typeof requested !== "number" || !Number.isFinite(requested)) return CAPTURE_DEADLINE_MS;
+  return Math.min(CAPTURE_DEADLINE_MS, Math.max(MIN_CAPTURE_DEADLINE_MS, Math.round(requested)));
+}
 /**
  * Base64 characters of JPEG one response may carry, across all pages: under the 4.5 MB a
  * Vercel function may return, with room for the JSON around it.
@@ -211,6 +218,11 @@ async function capturePage(
  *
  * Callers check `baseUrl` with `isPublicHttpsUrl` and each path with `capturePageUrl` first.
  * `lookup` and `transport` replace name resolution and the GET, for proofs; the route passes neither.
+ *
+ * `deadlineMs` (default 45 s, from the start of the call) bounds the whole run: pages it does not
+ * reach are `timeout` and the pages already taken come back, so a caller with a shorter wait still
+ * gets them. `signal` (the request's, on a client disconnect) closes the browser at once; the
+ * remaining pages are `timeout`.
  */
 export async function capturePages(input: {
   baseUrl: string;
@@ -218,19 +230,24 @@ export async function capturePages(input: {
   lookup?: AddressLookup;
   transport?: PublicTransport;
   budget?: number;
+  deadlineMs?: number;
+  signal?: AbortSignal;
 }): Promise<CapturedPage[]> {
-  const deadline = Date.now() + CAPTURE_DEADLINE_MS;
+  const deadline = Date.now() + (input.deadlineMs ?? CAPTURE_DEADLINE_MS);
+  const paths = input.paths.slice(0, MAX_CAPTURE_PATHS);
+  if (input.signal?.aborted) return paths.map((path) => ({ path, ok: false, reason: "timeout" }));
   const { launchRenderBrowser } = await import("@/lib/render/browser");
   const browser = await launchRenderBrowser();
+  const closeOnAbort = () => void browser.close().catch(() => undefined);
+  input.signal?.addEventListener("abort", closeOnAbort);
   const pages: CapturedPage[] = [];
-  const paths = input.paths.slice(0, MAX_CAPTURE_PATHS);
   let used = 0;
   try {
     for (const [index, path] of paths.entries()) {
       const url = capturePageUrl(input.baseUrl, path);
       const left = deadline - Date.now();
       if (!url) pages.push({ path, ok: false, reason: "http_error" });
-      else if (left <= 0) pages.push({ path, ok: false, reason: "timeout" });
+      else if (left <= 0 || input.signal?.aborted) pages.push({ path, ok: false, reason: "timeout" });
       else {
         const pagesLeft = paths.length - index;
         const page = await capturePage(browser, path, url, Math.min(PAGE_DEADLINE_MS, left), {
@@ -239,10 +256,11 @@ export async function capturePages(input: {
           fit: (length, quality) => budgetDecision({ length, quality, used, pagesLeft, budget: input.budget }),
         });
         if (page.ok) used += page.jpegBase64.length;
-        pages.push(page);
+        pages.push(input.signal?.aborted && !page.ok ? { path, ok: false, reason: "timeout" } : page);
       }
     }
   } finally {
+    input.signal?.removeEventListener("abort", closeOnAbort);
     await browser.close().catch(() => undefined);
   }
   return pages;

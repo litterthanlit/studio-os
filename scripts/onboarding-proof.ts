@@ -30,7 +30,8 @@ import {
   SIGN_IN_MESSAGE,
 } from "../lib/repo/repo-picker";
 import { fetchRepoPreviewUrl, pickPreviewUrl } from "../lib/repo/preview-url";
-import { budgetDecision, CAPTURE_RESPONSE_BUDGET, capturablePaths, capturePages, claimCaptureSlot, isLoginWall, MAX_CAPTURES_PER_INSTANCE } from "../lib/repo/capture-pages";
+import type { CapturedPage } from "../lib/repo/capture-pages";
+import { budgetDecision, CAPTURE_RESPONSE_BUDGET, capturablePaths, captureDeadlineMs, capturePages, claimCaptureSlot, isLoginWall, MAX_CAPTURES_PER_INSTANCE } from "../lib/repo/capture-pages";
 import type { PublicTransport } from "../lib/render/public-fetch";
 import { POST as capturePagesPOST } from "../app/api/projects/capture-pages/route";
 import { NextRequest } from "next/server";
@@ -54,6 +55,9 @@ import {
 import { createProjectFromAnalysis } from "../lib/repo/create-project-from-analysis";
 import { getArtboardStartX, loadSavedUnifiedCanvas, type ReferenceItem } from "../lib/canvas/unified-canvas-state";
 import { POST as analyzeRepoPOST } from "../app/api/projects/analyze-repo/route";
+import { analyzeGithubRepo } from "../lib/repo/analyze-github";
+import { takeFitOnOpen } from "../lib/canvas/fit-on-open";
+import { generateKeyPairSync } from "node:crypto";
 
 assert.deepEqual(parseRepoQuery("https://github.com/litterthanlit/studio-os.git"), { kind: "url", fullName: "litterthanlit/studio-os" });
 assert.deepEqual(parseRepoQuery("  Studio  "), { kind: "search", term: "studio" });
@@ -271,7 +275,7 @@ async function proveDeployedSite() {
     calls.push({ url, auth: new Headers(init?.headers).get("authorization") });
     const json = (body: unknown, s = status) => new Response(JSON.stringify(body), { status: s });
     if (status < 200 || status > 299) return json({ message: "nope" });
-    if (url.endsWith("/deployments?per_page=10")) return json([{ id: 7, environment: "Production", created_at: "2026-12-01T00:00:00Z" }]);
+    if (/\/deployments\?per_page=\d+$/.test(url)) return json([{ id: 7, environment: "Production", created_at: "2026-12-01T00:00:00Z" }]);
     if (url.endsWith("/deployments/7/statuses?per_page=1")) return json([{ state: "success", environment_url: "https://site.com" }]);
     return json({ homepage: "https://home.com" });
   }) as typeof fetch;
@@ -282,6 +286,7 @@ async function proveDeployedSite() {
   calls.length = 0;
   assert.equal(await fetchRepoPreviewUrl({ fullName: "a/b", token: null, fetchImpl: makeFetch(200), lookup: publicDns }), "https://site.com");
   assert.ok(calls.length >= 2 && calls.every((c) => c.auth === null), "no token: no Authorization header");
+  assert.ok(calls.some((c) => c.url === "https://api.github.com/repos/a/b/deployments?per_page=5"), "no token: the 5 newest deployments only");
   // Name validation: no fetch for a malformed or traversing name.
   calls.length = 0;
   for (const bad of ["a/b/../x", "a/b?x=", "a/..", "../b", "a"]) {
@@ -293,7 +298,7 @@ async function proveDeployedSite() {
   const partialFetch = (opts: { listFails?: boolean; failId?: number }): typeof fetch => (async (input: RequestInfo | URL) => {
     const url = String(input);
     const json = (body: unknown, s = 200) => new Response(JSON.stringify(body), { status: s });
-    if (url.endsWith("/deployments?per_page=10")) return opts.listFails ? json({}, 403) : json([
+    if (/\/deployments\?per_page=\d+$/.test(url)) return opts.listFails ? json({}, 403) : json([
       { id: 1, environment: "Production \u2013 site", created_at: "2026-12-01T00:00:00Z" },
       { id: 2, environment: "Production", created_at: "2026-12-03T00:00:00Z" },
       { environment: "Production", created_at: "2026-12-04T00:00:00Z" },
@@ -451,16 +456,32 @@ async function proveCaptureInBrowser() {
     if (url === "https://site.invalid/bounce") return new Response(null, { status: 302, headers: { location: "https://metadata.private.invalid/latest" } });
     if (url === "https://site.invalid/app") return html(`<h1>Acme</h1><div id="root"></div><script>document.getElementById("root").innerHTML = '<input type="email"><input type="password">';</script>`, "Acme");
     if (url === "https://site.invalid/team") return new Response("<title>Authentication required</title>", { status: 401, headers: { "content-type": "text/html" } });
+    // Never answers: only a deadline or an abort ends it.
+    if (url === "https://site.invalid/slow") return new Promise<Response>(() => {});
     return new Response("not found", { status: 404, headers: { "content-type": "text/html" } });
   }) as typeof fetch;
   // The GET goes through the stubbed global fetch instead of the pinned https transport.
   const transport: PublicTransport = (url, init) => globalThis.fetch(url, init);
   let pages;
   let tight;
+  let partial: CapturedPage[] = [];
+  let partialMs = 0;
+  let aborted: CapturedPage[] = [];
+  let abortedMs = 0;
   try {
     pages = await capturePages({ baseUrl: "https://site.invalid", paths: ["/", "/dashboard", "/bounce", "/missing", "/team", "/app"], lookup, transport });
     // A budget too small for even a quality-60 JPEG: the page is dropped as an http_error.
     tight = await capturePages({ baseUrl: "https://site.invalid", paths: ["/"], lookup, transport, budget: 1_000 });
+    // A deadline shorter than the slow page: the page already taken comes back, the rest are timeout.
+    let started = Date.now();
+    partial = await capturePages({ baseUrl: "https://site.invalid", paths: ["/", "/slow", "/missing"], lookup, transport, deadlineMs: 9_000 });
+    partialMs = Date.now() - started;
+    // The request's signal (a client disconnect) closes the browser: the run ends at once.
+    const disconnect = new AbortController();
+    started = Date.now();
+    setTimeout(() => disconnect.abort(), 4_000);
+    aborted = await capturePages({ baseUrl: "https://site.invalid", paths: ["/slow", "/"], lookup, transport, signal: disconnect.signal });
+    abortedMs = Date.now() - started;
   } finally {
     globalThis.fetch = original;
   }
@@ -484,9 +505,14 @@ async function proveCaptureInBrowser() {
   assert.deepEqual(pages[4], { path: "/team", ok: false, reason: "login_wall" });
   assert.deepEqual(pages[5], { path: "/app", ok: false, reason: "login_wall" }, "a script-drawn password field at the same URL is a login wall");
   assert.deepEqual(tight, [{ path: "/", ok: false, reason: "http_error" }], "over the response budget: no image");
+  assert.ok(partial[0]?.ok, `deadline: the page taken in time is kept (got ${JSON.stringify(partial[0]).slice(0, 80)})`);
+  assert.deepEqual(partial.slice(1), [{ path: "/slow", ok: false, reason: "timeout" }, { path: "/missing", ok: false, reason: "timeout" }], "deadline: the rest are timeout");
+  assert.ok(partialMs < 9_000 + 2_500, `deadline: replied in time (${partialMs} ms)`);
+  assert.deepEqual(aborted, [{ path: "/slow", ok: false, reason: "timeout" }, { path: "/", ok: false, reason: "timeout" }], "disconnect: remaining pages are timeout");
+  assert.ok(abortedMs < 4_000 + 2_500, `disconnect: the browser closed at once (${abortedMs} ms, page budget 15 s)`);
   const privateFetches = fetched.filter((url) => new URL(url).hostname.endsWith("private.invalid"));
   assert.deepEqual(privateFetches, [], "no fetch to a private host: subresource, script fetch() or redirect hop");
-  console.log("capture pages: browser capture: 1440x900 JPEG with page scripts run; login redirect, 401, same-URL sign-in screen, 404, redirect-to-private and an over-budget page give no screenshot; 0 private fetches");
+  console.log("capture pages: browser capture: 1440x900 JPEG with page scripts run; a short deadline keeps the page taken and times out the rest; a disconnect ends the run at once; login redirect, 401, same-URL sign-in screen, 404, redirect-to-private and an over-budget page give no screenshot; 0 private fetches");
 }
 
 // Reading-your-repo progress: reducers, capture references, the project payload, the analyze response.
@@ -680,55 +706,231 @@ async function proveProjectPayload() {
   }
 }
 
-// analyze-repo with a stubbed GitHub: the response adds previewUrl and the tree's app roots.
-async function proveAnalyzeResponse() {
+// analyze-repo with a stubbed GitHub: roots only when the tree holds several apps, then the
+// analysis with previewUrl; the preview lookup runs after the files and spends few calls.
+const MONO_TREE = ["package.json", "next.config.ts", "apps/web/package.json", "apps/web/next.config.mjs", "apps/docs/package.json", "apps/docs/vite.config.ts", "src/app/page.tsx"];
+const MONO_CONTENTS: Record<string, string> = {
+  "package.json": JSON.stringify({ name: "mono", dependencies: { next: "15.0.0", react: "19.0.0" } }),
+  "next.config.ts": "export default {};",
+  "apps/web/package.json": JSON.stringify({ name: "web", dependencies: { next: "15.0.0", react: "19.0.0" } }),
+  "apps/web/next.config.mjs": "export default {};",
+  "apps/docs/package.json": JSON.stringify({ name: "docs" }),
+  "apps/docs/vite.config.ts": "export default {};",
+  "src/app/page.tsx": "export default function Home() { return <main />; }",
+};
+type GithubCall = { url: string; auth: string | null; body?: string };
+/** A stub of the GitHub API for acme/mono. `deployments` are newest first; every one succeeded in Production. */
+function stubGithub(opts: { deploymentIds?: number[]; mintDeploymentsStatus?: number } = {}) {
+  const calls: GithubCall[] = [];
   const realFetch = globalThis.fetch;
-  const tree = ["package.json", "next.config.ts", "apps/web/package.json", "apps/web/next.config.mjs", "apps/docs/package.json", "apps/docs/vite.config.ts", "src/app/page.tsx"];
-  const contents: Record<string, string> = {
-    "package.json": JSON.stringify({ name: "mono", dependencies: { next: "15.0.0", react: "19.0.0" } }),
-    "next.config.ts": "export default {};",
-    "apps/web/package.json": JSON.stringify({ name: "web" }),
-    "apps/web/next.config.mjs": "export default {};",
-    "apps/docs/package.json": JSON.stringify({ name: "docs" }),
-    "apps/docs/vite.config.ts": "export default {};",
-    "src/app/page.tsx": "export default function Home() { return <main />; }",
-  };
-  const requested: string[] = [];
-  globalThis.fetch = (async (input: RequestInfo | URL) => {
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
-    requested.push(url);
-    const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+    const auth = new Headers(init?.headers).get("authorization");
+    const body = typeof init?.body === "string" ? init.body : undefined;
+    calls.push({ url, auth, body });
+    const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status });
+    const mint = url.match(/\/app\/installations\/(\d+)\/access_tokens$/);
+    if (mint) {
+      const permissions = (JSON.parse(body ?? "{}") as { permissions?: Record<string, string> }).permissions ?? {};
+      if (permissions.deployments) {
+        if (opts.mintDeploymentsStatus) return json({ message: "The permissions requested are not granted to this installation." }, opts.mintDeploymentsStatus);
+        return json({ token: "tok-deploy", permissions });
+      }
+      return json({ token: "tok-contents", permissions });
+    }
     if (url === "https://api.github.com/repos/acme/mono") return json({ default_branch: "main", homepage: "https://93.184.216.34" });
-    if (url.includes("/git/trees/")) return json({ sha: "abc1234", tree: tree.map((p) => ({ path: p, type: "blob", sha: `sha-${p}`, size: 100 })) });
+    if (url.includes("/git/trees/")) return json({ sha: "abc1234", tree: MONO_TREE.map((p) => ({ path: p, type: "blob", sha: `sha-${p}`, size: 100 })) });
     if (url.includes("/git/blobs/")) {
       const p = decodeURIComponent(url.split("/git/blobs/")[1]!).replace(/^sha-/, "");
-      return json({ content: Buffer.from(contents[p] ?? "").toString("base64"), encoding: "base64" });
+      return json({ content: Buffer.from(MONO_CONTENTS[p] ?? "").toString("base64"), encoding: "base64" });
     }
-    if (url.endsWith("/deployments?per_page=10")) return json([]);
+    if (/\/deployments\?per_page=\d+$/.test(url)) {
+      return json((opts.deploymentIds ?? []).map((id) => ({ id, environment: "Production", created_at: `2026-12-0${id}T00:00:00Z` })));
+    }
+    const status = url.match(/\/deployments\/(\d+)\/statuses/);
+    if (status) return json([{ state: "success", environment_url: `https://93.184.216.${status[1]}` }]);
     return json({ message: "not found" }, 404);
   }) as typeof fetch;
-  try {
+  return { calls, restore: () => void (globalThis.fetch = realFetch) };
+}
+
+async function proveAnalyzeResponse() {
+  const post = async (body: unknown) => {
     const res = await analyzeRepoPOST(
       new NextRequest("http://localhost/api/projects/analyze-repo", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ mode: "github-public", repo: "acme/mono" }),
+        body: JSON.stringify(body),
       }),
     );
-    const data = (await res.json()) as { analysis?: unknown; previewUrl?: unknown; appRoots?: unknown; error?: string };
-    assert.equal(res.status, 200, `analyze-repo 200 (got ${res.status}: ${data.error ?? ""})`);
-    assert.ok(data.analysis, "analysis present");
-    assert.equal(data.previewUrl, "https://93.184.216.34", "previewUrl found server side (repo homepage, no deployments)");
+    return { status: res.status, data: (await res.json()) as { analysis?: unknown; previewUrl?: unknown; appRoots?: unknown; error?: string } };
+  };
+
+  // 1. Several apps, no rootPath: the tree answers; no file, no deployment, no second repo read.
+  let gh = stubGithub({ deploymentIds: [3, 2, 1] });
+  try {
+    const { status, data } = await post({ mode: "github-public", repo: "acme/mono" });
+    assert.equal(status, 200, `roots-only 200 (got ${status}: ${data.error ?? ""})`);
+    assert.equal(data.analysis, null, "no analysis before the app is chosen");
+    assert.equal(data.previewUrl, null);
     assert.deepEqual(data.appRoots, ["", "apps/docs", "apps/web"], "app roots from the whole tree");
-    assert.ok(requested.some((u) => u.endsWith("/deployments?per_page=10")), "deployments were read server side");
+    assert.deepEqual(gh.calls.map((c) => c.url.replace("https://api.github.com/repos/acme/mono", "")), ["", "/git/trees/main?recursive=1"], `2 GitHub calls (got ${gh.calls.length})`);
   } finally {
-    globalThis.fetch = realFetch;
+    gh.restore();
+  }
+
+  // 2. The chosen root: files first, then a frugal lookup (5 newest, statuses one at a time, stop at
+  //    the first Production success), reusing the homepage from the repo record already read.
+  gh = stubGithub({ deploymentIds: [3, 2, 1] });
+  try {
+    const { status, data } = await post({ mode: "github-public", repo: "acme/mono", rootPath: "apps/web" });
+    assert.equal(status, 200, `analyze 200 (got ${status}: ${data.error ?? ""})`);
+    assert.ok(data.analysis, "analysis present");
+    assert.equal(data.previewUrl, "https://93.184.216.3", "newest Production success, found server side");
+    const urls = gh.calls.map((c) => c.url);
+    assert.equal(urls.filter((u) => u === "https://api.github.com/repos/acme/mono").length, 1, "repo record read once");
+    assert.ok(urls.some((u) => u.endsWith("/deployments?per_page=5")), "unauthenticated: 5 deployments");
+    assert.deepEqual(urls.filter((u) => u.includes("/statuses")).length, 1, "statuses stop at the first Production success");
+    const lastBlob = Math.max(...urls.map((u, i) => (u.includes("/git/blobs/") ? i : -1)));
+    const firstDeploy = urls.findIndex((u) => u.includes("/deployments"));
+    assert.ok(lastBlob >= 0 && firstDeploy > lastBlob, "the preview lookup runs after the files, never alongside");
+    assert.ok(gh.calls.every((c) => c.auth === null), "public: no token");
+  } finally {
+    gh.restore();
+  }
+
+  // 3. "" is the repository root, chosen: analyzed, not asked again.
+  gh = stubGithub();
+  try {
+    const { data } = await post({ mode: "github-public", repo: "acme/mono", rootPath: "" });
+    assert.ok(data.analysis, "rootPath \"\" analyzes the repo root");
+    assert.equal(data.previewUrl, "https://93.184.216.34", "no deployments: the homepage");
+  } finally {
+    gh.restore();
+  }
+  console.log("analyze-repo: roots only before the choice (2 calls), frugal lookup after the files, homepage reused");
+}
+
+// Installed repos: files with a contents token, the deployed-site lookup with a second token minted
+// for deployments: read; an installation without that permission (422) gives previewUrl null.
+async function proveInstalledPreview() {
+  const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const env = { GITHUB_APP_ID: "123", GITHUB_APP_PRIVATE_KEY: privateKey.export({ type: "pkcs1", format: "pem" }).toString(), GITHUB_CLIENT_ID: "cid", GITHUB_CLIENT_SECRET: "secret", GITHUB_APP_SLUG: "studio-os" };
+  const saved = Object.fromEntries(Object.keys(env).map((k) => [k, process.env[k]]));
+  Object.assign(process.env, env);
+  try {
+    let gh = stubGithub({ deploymentIds: [2, 1] });
+    let result;
+    try {
+      result = await analyzeGithubRepo({ fullName: "acme/mono", rootPath: "apps/web", installation: { installationId: 7 } });
+    } finally {
+      gh.restore();
+    }
+    assert.ok(result.analysis, "installed: analysis");
+    assert.equal(result.previewUrl, "https://93.184.216.2", "installed: the Production deployment is found");
+    const mints = gh.calls.filter((c) => c.url.endsWith("/app/installations/7/access_tokens"));
+    assert.deepEqual(mints.map((c) => JSON.parse(c.body ?? "{}").permissions), [
+      { contents: "read", metadata: "read" },
+      { metadata: "read", deployments: "read" },
+    ], "a contents token for files, a deployments token for the lookup");
+    const deploymentCalls = gh.calls.filter((c) => c.url.includes("/deployments"));
+    assert.ok(deploymentCalls.length > 0 && deploymentCalls.every((c) => c.auth === "Bearer tok-deploy"), "deployments are read with the deployments token");
+    assert.ok(gh.calls.filter((c) => c.url.includes("/git/")).every((c) => c.auth === "Bearer tok-contents"), "files are read with the contents token");
+    assert.ok(!JSON.stringify(result).includes("tok-"), "no token in the result");
+
+    gh = stubGithub({ deploymentIds: [2, 1], mintDeploymentsStatus: 422 });
+    try {
+      result = await analyzeGithubRepo({ fullName: "acme/mono", rootPath: "apps/web", installation: { installationId: 7 } });
+    } finally {
+      gh.restore();
+    }
+    assert.ok(result.analysis, "422 on the deployments mint: the analysis still succeeds");
+    assert.equal(result.previewUrl, null, "install without deployments: read gives previewUrl null");
+    assert.equal(gh.calls.filter((c) => c.url.includes("/deployments")).length, 0, "and no deployments call");
+
+    assert.deepEqual(assertReadOnlyGithubPermissions({ metadata: "read", deployments: "read" }, ["metadata", "deployments"]), { metadata: "read", deployments: "read" });
+    assert.throws(() => assertReadOnlyGithubPermissions({ metadata: "read", deployments: "write" }, ["metadata", "deployments"]), /WRITE_SCOPE_FORBIDDEN/);
+    assert.throws(() => assertReadOnlyGithubPermissions({ metadata: "read" }, ["metadata", "deployments"]), /READ_ONLY_PERMISSION_REQUIRED/);
+    assert.throws(() => assertReadOnlyGithubPermissions({ metadata: "read", deployments: "read" }), /READ_ONLY_PERMISSION_REQUIRED/, "the default still requires contents");
+  } finally {
+    for (const [k, v] of Object.entries(saved)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
   }
   const routeSrc = readFileSync(path.join(ROOT, "app/api/projects/analyze-repo/route.ts"), "utf8");
-  assert.match(routeSrc, /mintReadOnlyInstallationToken\(body\.installationId\)/, "installed repos mint the read-only token in the route");
-  assert.match(routeSrc, /fetchRepoPreviewUrl\(\{ fullName: body\.fullName\.trim\(\), token \}\)/, "the installation token is used for the deployed-site lookup, server side");
-  assert.ok(!/token[,\s]*\}\);\s*$/.test(routeSrc) && !/NextResponse\.json\(\{[^}]*token/.test(routeSrc), "the token is never in a response");
-  console.log("analyze-repo: previewUrl and appRoots in the response, token stays server side");
+  assert.match(routeSrc, /analyzeGithubRepo\(\{[\s\S]*installation: \{\s*installationId: body\.installationId/, "the route's installed path is analyzeGithubRepo");
+  assert.ok(!/NextResponse\.json\(\{[^}]*token/.test(routeSrc), "the token is never in a response");
+  assert.ok(!readFileSync(path.join(ROOT, "lib/repo/github-app.ts"), "utf8").includes("export async function fetchGitHubRepoFiles("), "the unused fetchGitHubRepoFiles is gone");
+  console.log("analyze-repo installed: deployments token for the lookup, 422 gives null and still analyzes");
+}
+
+// Capture deadline, local-only storage limits, fit on open, and the held canvas across a retry.
+async function proveCaptureLimits() {
+  assert.equal(captureDeadlineMs(22_000), 22_000);
+  assert.equal(captureDeadlineMs(1), 5_000, "at least 5 s");
+  assert.equal(captureDeadlineMs(600_000), 45_000, "at most 45 s");
+  assert.equal(captureDeadlineMs("22000"), 45_000, "not a number: the default");
+  const captureRouteSrc = readFileSync(path.join(ROOT, "app/api/projects/capture-pages/route.ts"), "utf8");
+  assert.match(captureRouteSrc, /deadlineMs: captureDeadlineMs\(body\.deadlineMs\),\s*signal: req\.signal,/, "the route passes the clamped deadline and the request's signal");
+  assert.match(setupSrc, /body: JSON\.stringify\(\{ baseUrl, paths, deadlineMs: CAPTURE_SERVER_DEADLINE_MS \}\)/, "the client asks for a reply before its own wait ends");
+  assert.match(setupSrc, /CAPTURE_SERVER_DEADLINE_MS = CAPTURE_WAIT_MS - 3_000/);
+  assert.match(setupSrc, /uploadCanvasImage\(blob, null, \{ maxSide: LOCAL_CAPTURE_MAX_SIDE, quality: LOCAL_CAPTURE_QUALITY \}\)/, "local only: captures are downscaled");
+  assert.match(setupSrc, /used \+ local\.imageUrl\.length > LOCAL_CAPTURE_BUDGET/, "local only: total data-URL size is capped");
+  assert.match(setupSrc, /LOCAL_CAPTURE_MAX_SIDE = 640;[\s\S]*LOCAL_CAPTURE_QUALITY = 0\.7;[\s\S]*LOCAL_CAPTURE_BUDGET = 600_000;/);
+  assert.match(setupSrc, /async function start\([^)]*\) \{\s*\/\/[^\n]*\n\s*abortRun\(\);/, "a retry keeps the connect sheet's hold on the canvas");
+
+  // A full localStorage cannot drop the canvas: inline reference images go first.
+  const store = new Map<string, string>();
+  const QUOTA = 200_000;
+  const used = () => [...store.entries()].reduce((n, [k, v]) => n + k.length + v.length, 0);
+  const localStorage = {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      const before = store.get(k);
+      store.set(k, String(v));
+      if (used() > QUOTA) {
+        if (before === undefined) store.delete(k);
+        else store.set(k, before);
+        throw new DOMException("quota", "QuotaExceededError");
+      }
+    },
+    removeItem: (k: string) => void store.delete(k),
+    key: (i: number) => [...store.keys()][i] ?? null,
+    get length() {
+      return store.size;
+    },
+    clear: () => store.clear(),
+  };
+  const g = globalThis as unknown as { window?: unknown; localStorage?: unknown };
+  const hadWindow = "window" in g;
+  g.window = { localStorage, dispatchEvent: () => true, addEventListener: () => {}, removeEventListener: () => {} };
+  g.localStorage = localStorage;
+  try {
+    const big = `data:image/jpeg;base64,${"A".repeat(250_000)}`;
+    const refs = buildCaptureReferences(
+      [
+        { path: "/", imageUrl: big, width: 1440, height: 900 },
+        { path: "/stored", imageUrl: "https://cdn.convex.cloud/s.jpg", storageId: "st_9", contentHash: "cccc", width: 1440, height: 900 },
+      ],
+      "https://acme.vercel.app",
+    );
+    const { projectId } = await createProjectFromAnalysis(fixtureAnalysis, { convex: null, references: refs });
+    const canvas = loadSavedUnifiedCanvas(projectId);
+    assert.ok(canvas, "over quota: the canvas is still saved");
+    assert.deepEqual(canvas!.variables, fixtureAnalysis.variableStore, "with its variables");
+    assert.deepEqual(canvas!.items.filter((i) => i.kind === "reference").map((r) => (r as ReferenceItem).title), ["/stored"], "only the inline image is dropped");
+    assert.equal(takeFitOnOpen(projectId), true, "a starter canvas with references fits on first open");
+    assert.equal(takeFitOnOpen(projectId), false, "once");
+    const plain = await createProjectFromAnalysis(fixtureAnalysis, { convex: null });
+    assert.equal(takeFitOnOpen(plain.projectId), false, "no references: no fit");
+  } finally {
+    if (!hadWindow) delete g.window;
+    delete g.localStorage;
+  }
+  const viewSrc = readFileSync(path.join(ROOT, "app/canvas-v1/components/UnifiedCanvasView.tsx"), "utf8");
+  assert.match(viewSrc, /!takeFitOnOpen\(projectId\)\) return;[\s\S]{0,200}zoomToFit\(\);/, "UnifiedCanvasView fits once when the flag is set");
+  console.log("capture limits: deadline clamp and wiring, local downscale and cap, quota keeps the canvas, fit on open passed");
 }
 
 // The progress view: polite announcements, reduced-motion spinner, design rules.
@@ -754,7 +956,15 @@ function proveProgressView() {
   console.log("progress view: aria-live, reduced motion, design rules, 25 s cap, uploads passed");
 }
 
-proveDeployedSite().then(proveCapturePages).then(proveSetupProgress).then(proveProjectPayload).then(proveAnalyzeResponse).then(proveProgressView).then(
+proveDeployedSite()
+  .then(proveCapturePages)
+  .then(proveSetupProgress)
+  .then(proveProjectPayload)
+  .then(proveAnalyzeResponse)
+  .then(proveInstalledPreview)
+  .then(proveCaptureLimits)
+  .then(proveProgressView)
+  .then(
   () => console.log("onboarding proof: all checks passed"),
   (error) => {
     console.error(error);

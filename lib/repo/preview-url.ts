@@ -42,10 +42,17 @@ export async function pickPreviewUrl(
   return null;
 }
 
-/** Best-effort: any non-2xx or network failure (e.g. a 403 from an install without the deployments permission) gives null. */
+/**
+ * Best-effort: any non-2xx or network failure (e.g. a 403 from a token without the deployments
+ * permission) gives null. `homepage`, when given, is the repo record's homepage the caller already
+ * read, so the repo is not fetched again. Without a token (the shared 60/h unauthenticated budget)
+ * the lookup is frugal: the 5 newest deployments, statuses one at a time, stopping at the first
+ * successful Production deploy.
+ */
 export async function fetchRepoPreviewUrl(input: {
   fullName: string;
   token: string | null;
+  homepage?: string | null;
   fetchImpl?: typeof fetch;
   lookup?: AddressLookup;
 }): Promise<string | null> {
@@ -63,36 +70,51 @@ export async function fetchRepoPreviewUrl(input: {
     if (!res.ok) throw new Error(`GITHUB_${res.status}`);
     return res.json();
   };
+  const frugal = !input.token;
 
   try {
-    const repo = await get(base);
-    const homepage = typeof (repo as { homepage?: unknown })?.homepage === "string" ? (repo as { homepage: string }).homepage.trim() || null : null;
+    let homepage: string | null;
+    if (input.homepage !== undefined) {
+      homepage = input.homepage;
+    } else {
+      const repo = await get(base);
+      homepage = typeof (repo as { homepage?: unknown })?.homepage === "string" ? (repo as { homepage: string }).homepage.trim() || null : null;
+    }
     let raw: { id?: number; environment?: string; created_at?: string }[] = [];
     try {
-      const list = await get(`${base}/deployments?per_page=10`);
+      const list = await get(`${base}/deployments?per_page=${frugal ? 5 : 10}`);
       if (Array.isArray(list)) raw = list;
     } catch {
       // Deployments unreadable (e.g. install predates the permission): fall back to the homepage.
     }
-    const deployments = await Promise.all(
-      raw
-        .filter((dep) => Number.isInteger(dep.id))
-        .map(async (dep): Promise<GithubDeploymentWithStatus> => {
-          let latest: { state?: string; environment_url?: string } | undefined;
-          try {
-            const statuses = await get(`${base}/deployments/${dep.id}/statuses?per_page=1`);
-            latest = Array.isArray(statuses) ? statuses[0] : undefined;
-          } catch {
-            // One failed status call only drops that deployment.
-          }
-          return {
-            environment: dep.environment ?? "",
-            createdAt: dep.created_at ?? "",
-            state: latest?.state ?? null,
-            environmentUrl: latest?.environment_url || null,
-          };
-        }),
-    );
+    const withStatus = async (dep: (typeof raw)[number]): Promise<GithubDeploymentWithStatus> => {
+      let latest: { state?: string; environment_url?: string } | undefined;
+      try {
+        const statuses = await get(`${base}/deployments/${dep.id}/statuses?per_page=1`);
+        latest = Array.isArray(statuses) ? statuses[0] : undefined;
+      } catch {
+        // One failed status call only drops that deployment.
+      }
+      return {
+        environment: dep.environment ?? "",
+        createdAt: dep.created_at ?? "",
+        state: latest?.state ?? null,
+        environmentUrl: latest?.environment_url || null,
+      };
+    };
+    const listed = raw.filter((dep) => Number.isInteger(dep.id));
+    let deployments: GithubDeploymentWithStatus[];
+    if (frugal) {
+      // GitHub lists deployments newest first.
+      deployments = [];
+      for (const dep of listed) {
+        const d = await withStatus(dep);
+        deployments.push(d);
+        if (d.state === "success" && d.environmentUrl && matchesEnvironment(d.environment, "production")) break;
+      }
+    } else {
+      deployments = await Promise.all(listed.map(withStatus));
+    }
     return await pickPreviewUrl(deployments, homepage, input.lookup);
   } catch {
     return null;

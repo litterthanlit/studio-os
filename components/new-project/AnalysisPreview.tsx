@@ -1,4 +1,5 @@
 import type { RepoAnalysisResult, RepoFramework } from "@/lib/repo/repo-types";
+import { isSafeVariableColor } from "@/lib/canvas/design-variables";
 import { storeSwatches } from "@/lib/repo/setup-steps";
 
 const KICKER = "mono-kicker text-[#6B6B6B]";
@@ -28,7 +29,12 @@ function SwatchRow({ label, colors }: { label: string; colors: string[] }) {
 export function AnalysisPreview({ analysis }: { analysis: RepoAnalysisResult }) {
   const swatches = storeSwatches(analysis.variableStore);
   const { colors } = analysis.designTokens;
-  const light = swatches.light.length > 0 ? swatches.light : [colors.background, colors.surface, colors.text, colors.primary, colors.accent].filter(Boolean);
+  // Token fallback: often background and surface are the same color; keys must be unique.
+  const fallback = [colors.background, colors.surface, colors.text, colors.primary, colors.accent].filter(
+    (value, i, all): value is string =>
+      typeof value === "string" && isSafeVariableColor(value) && all.findIndex((v) => v?.toLowerCase() === value.toLowerCase()) === i,
+  );
+  const light = swatches.light.length > 0 ? swatches.light : fallback;
   const chips = [
     FRAMEWORK_LABELS[analysis.framework] ?? "Web App",
     ...(analysis.tailwindVersion !== "none" ? [`Tailwind ${analysis.tailwindVersion}`] : []),

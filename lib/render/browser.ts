@@ -101,8 +101,12 @@ export async function launchRenderBrowser(): Promise<Browser> {
   }
 }
 
-/** "design": fonts and images only. "public-assets": also any public https stylesheet. */
-export type RenderNetworkPolicy = "design" | "public-assets";
+/**
+ * "design": fonts and images only. "public-assets": also any public https stylesheet.
+ * "public-site": a real site loaded by URL, with its scripts on: GET requests for documents,
+ * scripts, stylesheets, images, fonts, XHR and fetch, each from a public https address.
+ */
+export type RenderNetworkPolicy = "design" | "public-assets" | "public-site";
 
 const FONT_STYLESHEET_HOSTS = new Set(["fonts.googleapis.com", "api.fontshare.com"]);
 /** How long one address check (DNS lookup) may take before the request is refused. */
@@ -117,10 +121,53 @@ const PAGE_BYTE_BUDGET = 40 * 1024 * 1024;
 const RESOURCE_BYTE_CAP = 8 * 1024 * 1024;
 /** A request whose redirect chain is this long is refused: one load follows at most 2 redirects. */
 const MAX_REDIRECT_CHAIN = 3;
+/** What a "public-site" page may load. Media, beacons, event streams and sockets are not page content. */
+const SITE_RESOURCE_TYPES = new Set(["document", "script", "stylesheet", "image", "font", "xhr", "fetch"]);
+
+/** One request the page made, as the filter sees it. `redirects` is the length of its redirect chain. */
+export type RequestFacts = { url: string; resourceType: string; method: string; redirects: number };
+/**
+ * "continue": a data: or about:blank load the browser handles itself. "fetch": the server fetches
+ * it with `fetchPublicResource`. "block": refused. "redirect-limit": too many redirects.
+ */
+export type RequestDecision = "continue" | "fetch" | "block" | "redirect-limit";
+
+/**
+ * The request filter of `lockDownPage`, without the page. `isPublic` is the address check
+ * (`isPublicHttpsUrl`): it refuses anything but https, credentials in the URL, and hosts that are
+ * or resolve to loopback, private, link-local or metadata addresses. Each redirect hop is a new
+ * request and is decided again.
+ */
+export async function decideRequest(
+  policy: RenderNetworkPolicy,
+  request: RequestFacts,
+  isPublic: (url: string) => Promise<boolean>,
+): Promise<RequestDecision> {
+  const { url, resourceType: type } = request;
+  const local = url.startsWith("data:") || url === "about:blank";
+  let allow = false;
+  if (policy === "public-site") {
+    // No data: documents: a page or frame of the site's own making, outside every check.
+    if (local) allow = url === "about:blank" || type !== "document";
+    // `fetchPublicResource` sends a GET with no body: any other method is refused, not rewritten.
+    else allow = request.method === "GET" && SITE_RESOURCE_TYPES.has(type) && (await isPublic(url));
+  } else if (local) allow = true;
+  else if (type === "image" || type === "font") allow = await isPublic(url);
+  else if (type === "stylesheet") {
+    const host = (() => { try { return new URL(url).hostname; } catch { return ""; } })();
+    allow = (policy === "public-assets" || FONT_STYLESHEET_HOSTS.has(host)) && (await isPublic(url));
+  }
+  if (!allow) return "block";
+  if (local) return "continue";
+  if (request.redirects >= MAX_REDIRECT_CHAIN) return "redirect-limit";
+  return "fetch";
+}
 
 /**
  * Before any content is loaded: no page scripts, and no request except data: URLs,
- * font stylesheets, fonts, and images from public https addresses.
+ * font stylesheets, fonts, and images from public https addresses. Under "public-site", page
+ * scripts run and the page may also load documents, scripts, XHR and fetch (GET only) from
+ * public https addresses; no data: documents. `decideRequest` is the filter.
  *
  * The browser itself has no network (`launchRenderBrowser` points all of its traffic at a
  * port where every connection is dropped, loopback included). For each request this filter
@@ -150,6 +197,9 @@ const MAX_REDIRECT_CHAIN = 3;
  *   from renders, without an error. With it set, `fetchPublicResource` still refuses names it
  *   cannot resolve.
  * - An image with `crossorigin="use-credentials"` does not load (it did not before either).
+ * - "public-site": requests the filter never sees (WebSocket, workers, service workers, popups)
+ *   go to the dead proxy and fail. Service workers are bypassed so page loads stay visible to the
+ *   filter. Cookies are never sent or kept, so a site behind a login shows its login page.
  * - Only `content-type`, `location` and `access-control-allow-origin: *` reach the page. Fonts
  *   load in CORS mode and need that header on the file and on every redirect before it; no other upstream header, and never `content-encoding`, since the body is
  *   already decoded.
@@ -252,23 +302,25 @@ export async function lockDownPage(
     }
   };
 
-  await page.setJavaScriptEnabled(false);
+  await page.setJavaScriptEnabled(policy === "public-site");
+  if (policy === "public-site") await page.setBypassServiceWorker(true);
   await page.setRequestInterception(true);
   page.on("request", (request: HTTPRequest) => {
     void (async () => {
-      const url = request.url();
-      const type = request.resourceType();
-      let allow = false;
-      if (url.startsWith("data:") || url === "about:blank") allow = true;
-      else if (type === "image" || type === "font") allow = await isPublic(url);
-      else if (type === "stylesheet") {
-        const host = (() => { try { return new URL(url).hostname; } catch { return ""; } })();
-        allow = (policy === "public-assets" || FONT_STYLESHEET_HOSTS.has(host)) && (await isPublic(url));
-      }
+      const decision = await decideRequest(
+        policy,
+        {
+          url: request.url(),
+          resourceType: request.resourceType(),
+          method: request.method(),
+          redirects: request.redirectChain().length,
+        },
+        isPublic,
+      );
       try {
-        if (!allow) await request.abort("blockedbyclient");
-        else if (url.startsWith("data:") || url === "about:blank") await request.continue();
-        else if (request.redirectChain().length >= MAX_REDIRECT_CHAIN) await request.abort("failed");
+        if (decision === "block") await request.abort("blockedbyclient");
+        else if (decision === "continue") await request.continue();
+        else if (decision === "redirect-limit") await request.abort("failed");
         else {
           // The browser has no network: the server fetches the file and hands it over.
           waiting.push(request);

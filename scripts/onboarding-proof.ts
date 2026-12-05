@@ -7,6 +7,8 @@
  *   5. analyzeRepoError: 401 sign-in copy, signed-in vs signed-out vs unconfigured 404 copy; findInstalledRepo for pasted URLs
  *   6. New Project modal: one-screen repo picker, no source tabs; createProjectFromAnalysis exported
  *   7. Dialog focus, connect-popup refresh, client-only search, row names, legacy OAuth token purge
+ *   8. Capture pages: capturablePaths, isLoginWall, capture-pages route input checks (400/401),
+ *      and (with Chromium) a capture of a stubbed site: JPEG, login wall, 404, redirect to a private host
  *
  * Run: npm run proof:onboarding
  */
@@ -23,6 +25,10 @@ import {
   SIGN_IN_MESSAGE,
 } from "../lib/repo/repo-picker";
 import { fetchRepoPreviewUrl, pickPreviewUrl } from "../lib/repo/preview-url";
+import { capturablePaths, capturePages, isLoginWall } from "../lib/repo/capture-pages";
+import { POST as capturePagesPOST } from "../app/api/projects/capture-pages/route";
+import { NextRequest } from "next/server";
+import sharp from "sharp";
 import { assertReadOnlyGithubPermissions, buildGithubAppManifest } from "../lib/repo/github-app";
 
 assert.deepEqual(parseRepoQuery("https://github.com/litterthanlit/studio-os.git"), { kind: "url", fullName: "litterthanlit/studio-os" });
@@ -273,7 +279,126 @@ async function proveDeployedSite() {
   }
 }
 
-proveDeployedSite().then(
+// Capture pages: which paths, login walls, and the route's input checks (offline).
+async function proveCapturePages() {
+  const r = (path: string) => ({ path, filePath: "", kind: "page" });
+  assert.deepEqual(capturablePaths([r("/"), r("/pricing"), r("/share/[id]"), r("/api/health"), r("/(marketing)/about"), r("/[...slug]")]), ["/", "/pricing", "/about"]);
+  assert.equal(capturablePaths(Array.from({ length: 10 }, (_, i) => r(`/p${i}`))).length, 6);
+  assert.deepEqual(capturablePaths([r("/(a)/x"), r("/(b)/x"), r("/api"), r("/y")], 1), ["/x"], "dedupes after stripping groups; limit applies");
+  assert.equal(isLoginWall({ status: 401, requestedUrl: "https://a.vercel.app/", finalUrl: "https://a.vercel.app/", title: "" }), true);
+  assert.equal(isLoginWall({ status: 200, requestedUrl: "https://a.vercel.app/", finalUrl: "https://vercel.com/login?next=x", title: "Login – Vercel" }), true);
+  assert.equal(isLoginWall({ status: 200, requestedUrl: "https://a.com/", finalUrl: "https://a.com/", title: "Pricing" }), false);
+  assert.equal(isLoginWall({ status: 403, requestedUrl: "https://a.com/", finalUrl: "https://a.com/", title: "" }), true);
+  assert.equal(isLoginWall({ status: 200, requestedUrl: "https://a.com/app", finalUrl: "https://sso.corp.com/signin", title: "" }), true);
+  assert.equal(isLoginWall({ status: 200, requestedUrl: "https://a.com/login", finalUrl: "https://a.com/login", title: "Log in" }), false, "the app's own /login route, not a redirect, is not a wall");
+
+  const post = (body: unknown, headers: Record<string, string> = {}) =>
+    capturePagesPOST(
+      new NextRequest("http://localhost/api/projects/capture-pages", {
+        method: "POST",
+        headers: { "content-type": "application/json", ...headers },
+        body: JSON.stringify(body),
+      }),
+    );
+  const PUBLIC_BASE = "https://93.184.216.34";
+  const badBodies: Array<[string, unknown]> = [
+    ["http private base", { baseUrl: "http://10.0.0.1", paths: ["/"] }],
+    ["https private base", { baseUrl: "https://10.0.0.1", paths: ["/"] }],
+    ["http public base", { baseUrl: "http://93.184.216.34", paths: ["/"] }],
+    ["localhost base", { baseUrl: "https://localhost", paths: ["/"] }],
+    ["metadata base", { baseUrl: "https://169.254.169.254", paths: ["/"] }],
+    ["missing base", { paths: ["/"] }],
+    ["7 paths", { baseUrl: PUBLIC_BASE, paths: ["/", "/a", "/b", "/c", "/d", "/e", "/f"] }],
+    ["relative path", { baseUrl: PUBLIC_BASE, paths: ["pricing"] }],
+    ["absolute URL path", { baseUrl: PUBLIC_BASE, paths: ["https://evil.com/"] }],
+    ["protocol-relative path", { baseUrl: PUBLIC_BASE, paths: ["//10.0.0.1/"] }],
+    ["backslash path", { baseUrl: PUBLIC_BASE, paths: ["/\\10.0.0.1/"] }],
+    ["non-string path", { baseUrl: PUBLIC_BASE, paths: [7] }],
+    ["paths not an array", { baseUrl: PUBLIC_BASE, paths: "/" }],
+    ["not an object", ["/"]],
+  ];
+  for (const [label, body] of badBodies) {
+    const res = await post(body);
+    assert.equal(res.status, 400, `${label}: 400 (got ${res.status})`);
+  }
+  // Auth is required once the dev bypass is off.
+  const bypass = process.env.STUDIO_OS_DEV_AUTH_BYPASS;
+  process.env.STUDIO_OS_DEV_AUTH_BYPASS = "false";
+  try {
+    assert.equal((await post({ baseUrl: PUBLIC_BASE, paths: ["/"] })).status, 401, "signed out: 401");
+  } finally {
+    if (bypass === undefined) delete process.env.STUDIO_OS_DEV_AUTH_BYPASS;
+    else process.env.STUDIO_OS_DEV_AUTH_BYPASS = bypass;
+  }
+  const routeSrc = readFileSync(path.join(ROOT, "app/api/projects/capture-pages/route.ts"), "utf8");
+  assert.match(routeSrc, /export const runtime = "nodejs";/);
+  assert.match(routeSrc, /export const maxDuration = 60;/);
+  assert.match(routeSrc, /requireAuth: true/);
+  assert.match(routeSrc, /namespace: "capture-pages"/);
+  const captureSrc = readFileSync(path.join(ROOT, "lib/repo/capture-pages.ts"), "utf8");
+  assert.match(captureSrc, /lockDownPage\(page, "public-site"/, "capture pages are locked down with the public-site policy");
+  console.log("capture pages: capturablePaths, isLoginWall, route 400/401 checks passed");
+
+  if (process.env.STUDIO_OS_DISABLE_SCREENSHOT === "true") {
+    console.log("capture pages: SKIP browser capture (STUDIO_OS_DISABLE_SCREENSHOT=true)");
+    return;
+  }
+  await proveCaptureInBrowser();
+}
+
+// A real Chromium capture of a site served by a stubbed fetch: the browser has no network of its
+// own, so every file reaches it through the server-side fetch (stubbed here) and DNS is stubbed.
+async function proveCaptureInBrowser() {
+  const lookup = async (host: string) => (host.endsWith("private.invalid") ? ["10.0.0.1"] : ["93.184.216.34"]);
+  const fetched: string[] = [];
+  const html = (body: string, title = "Site") =>
+    new Response(`<!DOCTYPE html><html><head><title>${title}</title></head><body style="margin:0">${body}</body></html>`, { status: 200, headers: { "content-type": "text/html" } });
+  const original = globalThis.fetch;
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    const url = input instanceof Request ? input.url : String(input);
+    fetched.push(url);
+    if (url === "https://site.invalid/") {
+      return html(`<div id="hero" style="width:100vw;height:100vh;background:#fff"></div><script src="/app.js"></script><img src="https://cdn.private.invalid/x.png"><script>fetch("https://api.private.invalid/secret").catch(() => {})</script>`);
+    }
+    if (url === "https://site.invalid/app.js") {
+      return new Response(`document.getElementById("hero").style.background = "rgb(255, 0, 0)";`, { status: 200, headers: { "content-type": "text/javascript" } });
+    }
+    if (url === "https://site.invalid/dashboard") return new Response(null, { status: 302, headers: { location: "https://auth.invalid/login?next=/dashboard" } });
+    if (url.startsWith("https://auth.invalid/login")) return html("<form>Sign in</form>", "Sign in");
+    if (url === "https://site.invalid/bounce") return new Response(null, { status: 302, headers: { location: "https://metadata.private.invalid/latest" } });
+    if (url === "https://site.invalid/team") return new Response("<title>Authentication required</title>", { status: 401, headers: { "content-type": "text/html" } });
+    return new Response("not found", { status: 404, headers: { "content-type": "text/html" } });
+  }) as typeof fetch;
+  let pages;
+  try {
+    pages = await capturePages({ baseUrl: "https://site.invalid", paths: ["/", "/dashboard", "/bounce", "/missing", "/team"], lookup });
+  } finally {
+    globalThis.fetch = original;
+  }
+  assert.deepEqual(pages.map((p) => p.path), ["/", "/dashboard", "/bounce", "/missing", "/team"]);
+  const home = pages[0]!;
+  assert.ok(home.ok, `home captured (got ${JSON.stringify(home)})`);
+  if (home.ok) {
+    assert.equal(home.width, 1440);
+    assert.equal(home.height, 900);
+    const jpeg = Buffer.from(home.jpegBase64, "base64");
+    const meta = await sharp(jpeg).metadata();
+    assert.equal(meta.format, "jpeg");
+    assert.equal(meta.width, 1440);
+    assert.equal(meta.height, 900);
+    const { data } = await sharp(jpeg).extract({ left: 700, top: 400, width: 1, height: 1 }).raw().toBuffer({ resolveWithObject: true });
+    assert.ok(data[0]! > 200 && data[1]! < 60 && data[2]! < 60, `the page's own script ran (pixel ${[...data].join(",")})`);
+  }
+  assert.deepEqual(pages[1], { path: "/dashboard", ok: false, reason: "login_wall" }, "redirect to a login host is a login wall, no screenshot");
+  assert.deepEqual(pages[2], { path: "/bounce", ok: false, reason: "http_error" }, "redirect to a private host is blocked");
+  assert.deepEqual(pages[3], { path: "/missing", ok: false, reason: "http_error" });
+  assert.deepEqual(pages[4], { path: "/team", ok: false, reason: "login_wall" });
+  const privateFetches = fetched.filter((url) => new URL(url).hostname.endsWith("private.invalid"));
+  assert.deepEqual(privateFetches, [], "no fetch to a private host: subresource, script fetch() or redirect hop");
+  console.log("capture pages: browser capture: 1440x900 JPEG with page scripts run; login wall, 401, 404 and redirect-to-private give no screenshot; 0 private fetches");
+}
+
+proveDeployedSite().then(proveCapturePages).then(
   () => console.log("onboarding proof: all checks passed"),
   (error) => {
     console.error(error);

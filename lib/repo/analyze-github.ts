@@ -3,7 +3,7 @@
 
 import { analyzeRepoFiles } from "@/lib/repo/analyze-repo";
 import { fetchGitHubRepoFilesWithToken, mintReadOnlyInstallationToken } from "@/lib/repo/github-app";
-import { fetchRepoPreviewUrl } from "@/lib/repo/preview-url";
+import { fetchRepoPreviewUrl, pickPreviewUrl } from "@/lib/repo/preview-url";
 import { listAppRoots } from "@/lib/repo/repo-picker";
 import type { RepoAnalysisResult } from "@/lib/repo/repo-types";
 
@@ -21,14 +21,15 @@ export const PREVIEW_LOOKUP_PERMISSIONS = { metadata: "read", deployments: "read
 /**
  * Installed repos read files with a contents token and look up deployments with a second token
  * minted for `deployments: read` only. An installation that predates that permission (mint 422)
- * or any other mint failure gives `previewUrl: null`; it never fails the analysis.
+ * or any other mint failure falls back to the repo homepage already read (still public https only,
+ * no extra GitHub call); it never fails the analysis.
  */
 async function installedPreviewUrl(installationId: number, fullName: string, homepage: string | null): Promise<string | null> {
   let token: string;
   try {
     ({ token } = await mintReadOnlyInstallationToken(installationId, { ...PREVIEW_LOOKUP_PERMISSIONS }));
   } catch {
-    return null;
+    return pickPreviewUrl([], homepage);
   }
   return fetchRepoPreviewUrl({ fullName, token, homepage });
 }

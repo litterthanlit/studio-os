@@ -812,7 +812,7 @@ async function proveAnalyzeResponse() {
 }
 
 // Installed repos: files with a contents token, the deployed-site lookup with a second token minted
-// for deployments: read; an installation without that permission (422) gives previewUrl null.
+// for deployments: read; an installation without that permission (422) falls back to the homepage.
 async function proveInstalledPreview() {
   const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
   const env = { GITHUB_APP_ID: "123", GITHUB_APP_PRIVATE_KEY: privateKey.export({ type: "pkcs1", format: "pem" }).toString(), GITHUB_CLIENT_ID: "cid", GITHUB_CLIENT_SECRET: "secret", GITHUB_APP_SLUG: "studio-os" };
@@ -845,8 +845,9 @@ async function proveInstalledPreview() {
       gh.restore();
     }
     assert.ok(result.analysis, "422 on the deployments mint: the analysis still succeeds");
-    assert.equal(result.previewUrl, null, "install without deployments: read gives previewUrl null");
+    assert.equal(result.previewUrl, "https://93.184.216.34", "install without deployments: read falls back to the homepage already read");
     assert.equal(gh.calls.filter((c) => c.url.includes("/deployments")).length, 0, "and no deployments call");
+    assert.equal(gh.calls.filter((c) => c.url === "https://api.github.com/repos/acme/mono").length, 1, "the homepage comes from the one repo read, no extra call");
 
     assert.deepEqual(assertReadOnlyGithubPermissions({ metadata: "read", deployments: "read" }, ["metadata", "deployments"]), { metadata: "read", deployments: "read" });
     assert.throws(() => assertReadOnlyGithubPermissions({ metadata: "read", deployments: "write" }, ["metadata", "deployments"]), /WRITE_SCOPE_FORBIDDEN/);
@@ -862,7 +863,7 @@ async function proveInstalledPreview() {
   assert.match(routeSrc, /analyzeGithubRepo\(\{[\s\S]*installation: \{\s*installationId: body\.installationId/, "the route's installed path is analyzeGithubRepo");
   assert.ok(!/NextResponse\.json\(\{[^}]*token/.test(routeSrc), "the token is never in a response");
   assert.ok(!readFileSync(path.join(ROOT, "lib/repo/github-app.ts"), "utf8").includes("export async function fetchGitHubRepoFiles("), "the unused fetchGitHubRepoFiles is gone");
-  console.log("analyze-repo installed: deployments token for the lookup, 422 gives null and still analyzes");
+  console.log("analyze-repo installed: deployments token for the lookup, 422 falls back to the homepage and still analyzes");
 }
 
 // Capture deadline, local-only storage limits, fit on open, and the held canvas across a retry.

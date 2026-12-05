@@ -3,6 +3,7 @@
 
 import { lookup as dnsLookup } from "node:dns/promises";
 import https from "node:https";
+import type { IncomingMessage } from "node:http";
 import { isIP, type LookupFunction } from "node:net";
 import { Readable } from "node:stream";
 import zlib from "node:zlib";
@@ -88,32 +89,8 @@ export function pinnedHttpsTransport(lookup: AddressLookup): PublicTransport {
       });
       request.on("error", reject);
       request.on("response", (response) => {
-        const status = response.statusCode ?? 0;
-        const headers = new Headers();
-        const encoding = String(response.headers["content-encoding"] ?? "").trim().toLowerCase();
-        const decoder =
-          encoding === "gzip" || encoding === "x-gzip" ? zlib.createGunzip()
-          : encoding === "deflate" ? zlib.createInflate()
-          : encoding === "br" ? zlib.createBrotliDecompress()
-          : null;
-        for (const [name, value] of Object.entries(response.headers)) {
-          if (value === undefined) continue;
-          // A decoded body has neither its encoding nor its encoded length.
-          if (decoder && (name === "content-encoding" || name === "content-length")) continue;
-          for (const item of Array.isArray(value) ? value : [value]) headers.append(name, item);
-        }
-        let body: Readable = response;
-        if (decoder) {
-          response.on("error", (error) => decoder.destroy(error));
-          body = response.pipe(decoder);
-        }
         try {
-          if (NULL_BODY_STATUS.has(status)) {
-            response.resume();
-            resolve(new Response(null, { status, headers }));
-          } else {
-            resolve(new Response(Readable.toWeb(body) as ReadableStream<Uint8Array>, { status, headers }));
-          }
+          resolve(decodedResponse(response));
         } catch (error) {
           response.destroy();
           reject(error);
@@ -121,6 +98,40 @@ export function pinnedHttpsTransport(lookup: AddressLookup): PublicTransport {
       });
       request.end();
     });
+}
+
+/**
+ * A web `Response` over an https response, its body decoded (gzip, deflate, br). Cancelling or
+ * failing the body destroys `response` and so its socket, decoded or not: a cancelled
+ * `pipe(decoder)` alone would close only the decoder and leave the connection open.
+ */
+export function decodedResponse(response: IncomingMessage): Response {
+  const status = response.statusCode ?? 0;
+  const headers = new Headers();
+  const encoding = String(response.headers["content-encoding"] ?? "").trim().toLowerCase();
+  const decoder =
+    encoding === "gzip" || encoding === "x-gzip" ? zlib.createGunzip()
+    : encoding === "deflate" ? zlib.createInflate()
+    : encoding === "br" ? zlib.createBrotliDecompress()
+    : null;
+  for (const [name, value] of Object.entries(response.headers)) {
+    if (value === undefined) continue;
+    // A decoded body has neither its encoding nor its encoded length.
+    if (decoder && (name === "content-encoding" || name === "content-length")) continue;
+    for (const item of Array.isArray(value) ? value : [value]) headers.append(name, item);
+  }
+  if (NULL_BODY_STATUS.has(status)) {
+    response.resume();
+    return new Response(null, { status, headers });
+  }
+  let body: Readable = response;
+  if (decoder) {
+    response.once("error", (error) => decoder.destroy(error));
+    // The decoder closes when it ends, fails or is cancelled: the connection goes with it.
+    decoder.once("close", () => response.destroy());
+    body = response.pipe(decoder);
+  }
+  return new Response(Readable.toWeb(body) as ReadableStream<Uint8Array>, { status, headers });
 }
 
 /** Rejects when `signal` aborts, so a slow address check shares the call's one deadline. */
@@ -263,5 +274,8 @@ export async function fetchPublicResource(
     };
   } finally {
     clearTimeout(timer);
+    // Ends the request and its socket on every early return (too-large, refused bytes, a redirect,
+    // a read error); after a whole body has been read it changes nothing.
+    controller.abort(new Error("done"));
   }
 }

@@ -18,6 +18,8 @@
  *
  * Case 8l (always runs): DNS rebinding: `fetchPublicResource` connects through `pinnedLookup`,
  * so a name that is public at the check and private at connect time gets no socket.
+ * Case 8m (always runs): a cancelled compressed body closes its connection, through the response
+ * wiring of the real transport and through the call's abort.
  * Case 10 (always runs): `decideRequest`, the request filter as a pure function, for every policy.
  * Chromium case 10b: a "public-site" page (scripts on) loaded from a public https address reaches
  * no loopback listener by fetch, XHR, WebSocket, image, navigation or a redirect hop.
@@ -28,7 +30,9 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createSocket } from "node:dgram";
 import { existsSync, readFileSync } from "node:fs";
-import { createServer } from "node:http";
+import { createServer, get as httpGet, type IncomingMessage } from "node:http";
+import { createGunzip, createGzip } from "node:zlib";
+import { Readable } from "node:stream";
 import https from "node:https";
 import { createServer as createTcpServer } from "node:net";
 import type { AddressInfo } from "node:net";
@@ -42,7 +46,7 @@ import { safeClassToken, safeImageSrc, safeLinkHref } from "../lib/security/safe
 import { isPrivateAddress, isPublicHttpsUrl, type AddressLookup } from "../lib/security/public-address";
 import { buildRenderDocument, renderCspMetaTag, renderDesignTree, renderDocument, withRenderCsp } from "../lib/render/render";
 import { decideRequest, launchRenderBrowser, lockDownPage, type RenderNetworkPolicy } from "../lib/render/browser";
-import { fetchPublicResource, pinnedHttpsTransport, pinnedLookup, type PublicTransport } from "../lib/render/public-fetch";
+import { decodedResponse, fetchPublicResource, pinnedHttpsTransport, pinnedLookup, type PublicTransport } from "../lib/render/public-fetch";
 import sharp from "sharp";
 import type { Page } from "puppeteer-core";
 
@@ -1023,6 +1027,70 @@ async function checkPinnedConnect() {
   log("8l. DNS rebinding: pinnedLookup refuses any private address in both callback forms; a name public at both checks and loopback at connect time is refused with 0 sockets (control: an unpinned lookup opens 1)");
 }
 
+// 8m. A cancelled compressed body closes its socket (no fd leak on a hostile Content-Encoding).
+async function checkCancelledBodyClosesSocket() {
+  // The server sends part of a gzip body and never ends it, so only the client can close the socket.
+  const open = new Set<import("node:net").Socket>();
+  const server = createServer((req, res) => {
+    const gzip = createGzip();
+    const headers: Record<string, string> = { "content-encoding": "gzip", "content-type": "image/png" };
+    if (req.url === "/redirect") headers.location = "/next.png";
+    res.writeHead(req.url === "/redirect" ? 302 : 200, headers);
+    gzip.pipe(res);
+    gzip.write(Buffer.alloc(200_000));
+    gzip.flush();
+  });
+  server.on("connection", (socket) => {
+    open.add(socket);
+    socket.on("close", () => open.delete(socket));
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const port = (server.address() as AddressInfo).port;
+  const get = (path: string, signal?: AbortSignal) =>
+    new Promise<IncomingMessage>((resolve, reject) => {
+      const request = httpGet({ host: "127.0.0.1", port, path, agent: false, signal }, resolve);
+      request.on("error", reject);
+    });
+  const waitClosed = async (label: string) => {
+    for (let i = 0; i < 40 && open.size > 0; i++) await delay(25);
+    assert.equal(open.size, 0, `${label}: the server-side socket is closed`);
+  };
+  try {
+    // a. The transport's own wiring: read one chunk, cancel, the connection closes.
+    const response = await get("/big.png");
+    const reader = decodedResponse(response).body!.getReader();
+    assert.ok((await reader.read()).value!.byteLength > 0, "decoded bytes arrived");
+    assert.equal(open.size, 1, "control: the connection is open while the body is read");
+    await reader.cancel();
+    await waitClosed("decodedResponse cancel");
+    assert.equal(response.destroyed, true, "the https response under the decoder is destroyed");
+
+    // b. Through fetchPublicResource with decodedResponse: a gzip body over maxBytes, and a gzip 302.
+    const wired: PublicTransport = async (url, init) => decodedResponse(await get(new URL(url).pathname, init.signal));
+    const big = await fetchPublicResource("https://site.invalid/big.png", { maxBytes: 1_000, lookup: publicLookup, transport: wired });
+    assert.deepEqual(big, { ok: false, reason: "too-large" });
+    await waitClosed("gzip body over maxBytes");
+    const moved = await fetchPublicResource("https://site.invalid/redirect", { maxBytes: 1_000, lookup: publicLookup, transport: wired });
+    assert.deepEqual(moved, { ok: true, status: 302, location: "https://site.invalid/next.png" });
+    await waitClosed("gzip 302");
+
+    // c. The call's abort alone: a transport whose cancel leaves the source open still loses its socket.
+    const leaky: PublicTransport = async (url, init) => {
+      const res = await get(new URL(url).pathname, init.signal);
+      return new Response(Readable.toWeb(res.pipe(createGunzip())) as ReadableStream<Uint8Array>, { status: res.statusCode, headers: res.headers.location ? { location: res.headers.location } : {} });
+    };
+    for (const path of ["/big.png", "/redirect"]) {
+      const result = await fetchPublicResource(`https://site.invalid${path}`, { maxBytes: 1_000, lookup: publicLookup, transport: leaky });
+      assert.equal(result.ok, path === "/redirect", `${path}: ${JSON.stringify(result)}`);
+      await waitClosed(`aborted after ${path}`);
+    }
+  } finally {
+    for (const socket of open) socket.destroy();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+  log("8m. a cancelled gzip body closes its connection: decodedResponse cancel destroys the source; fetchPublicResource closes the socket after a gzip body over maxBytes and a gzip 302, and its abort closes it even for a transport that leaks");
+}
+
 // 10. The request filter as a pure function: what each policy lets through.
 async function checkDecideRequest() {
   const lookup: AddressLookup = async (host) => (host.endsWith("private.invalid") ? ["10.0.0.1"] : ["93.184.216.34"]);
@@ -1151,6 +1219,7 @@ async function main() {
   checkCspInsertion();
   await checkPublicFetch();
   await checkPinnedConnect();
+  await checkCancelledBodyClosesSocket();
   await checkDecideRequest();
 
   if (process.env.STUDIO_OS_DISABLE_SCREENSHOT === "true") {

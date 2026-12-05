@@ -7,13 +7,13 @@ import { api } from "@/convex/_generated/api";
 import { isConvexConfigured } from "@/lib/convex/is-configured";
 import { cn } from "@/lib/utils";
 import type { GithubRepoSummary } from "@/lib/repo/github-app";
-import { parseRepoQuery, rankReposForPicker, type PickerRepo } from "@/lib/repo/repo-picker";
+import { findInstalledRepo, parseRepoQuery, rankReposForPicker, type PickerRepo } from "@/lib/repo/repo-picker";
 
 export type InstalledRepo = GithubRepoSummary & { installationId: number; accountLogin: string };
 
 export type RepoPickTarget =
   | { kind: "installed"; repo: PickerRepo<InstalledRepo> }
-  | { kind: "public"; fullName: string };
+  | { kind: "public"; fullName: string; githubConnected: boolean; githubConfigured: boolean };
 
 type GitHubStatus = {
   configured: boolean;
@@ -65,6 +65,83 @@ function mergeRepos(prev: InstalledRepo[], next: InstalledRepo[]): InstalledRepo
   return [...byKey.values()];
 }
 
+/**
+ * Opens the read-only GitHub connect popup. `onChange` runs when the popup reports a
+ * connected or pending installation, so callers can refetch status.
+ */
+export function useGithubConnect(onChange: () => void) {
+  const [connecting, setConnecting] = React.useState(false);
+  const [notice, setNotice] = React.useState<string | null>(null);
+  const popupCleanupRef = React.useRef<(() => void) | null>(null);
+  const onChangeRef = React.useRef(onChange);
+  React.useEffect(() => {
+    onChangeRef.current = onChange;
+  });
+  React.useEffect(() => () => popupCleanupRef.current?.(), []);
+
+  async function connect() {
+    if (connecting) return;
+    popupCleanupRef.current?.();
+    popupCleanupRef.current = null;
+    setConnecting(true);
+    setNotice(null);
+    try {
+      const res = await fetch("/api/auth/github/install", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ returnTo: "/home", popup: true }),
+      });
+      const data = (await res.json()) as { authorizeUrl?: string; error?: string };
+      if (!res.ok || !data.authorizeUrl) throw new Error(data.error || "Could not start GitHub connection.");
+
+      const width = 600;
+      const height = 720;
+      const left = Math.max(0, Math.round(window.screenX + (window.outerWidth - width) / 2));
+      const top = Math.max(0, Math.round(window.screenY + (window.outerHeight - height) / 2));
+      const popup = window.open(
+        data.authorizeUrl,
+        "studio-os-github-auth",
+        `width=${width},height=${height},left=${left},top=${top},menubar=no,toolbar=no,status=no`,
+      );
+      if (!popup) {
+        window.location.assign(data.authorizeUrl);
+        return;
+      }
+
+      const finish = () => {
+        popupCleanupRef.current?.();
+        popupCleanupRef.current = null;
+        setConnecting(false);
+      };
+      const onMessage = (event: MessageEvent) => {
+        if (event.origin !== window.location.origin) return;
+        const payload = event.data as { type?: unknown; status?: unknown } | null;
+        if (!payload || payload.type !== "studio-os:github-auth") return;
+        finish();
+        if (payload.status === "connected") onChangeRef.current();
+        else if (payload.status === "cancelled") setNotice("GitHub authorization was cancelled.");
+        else if (payload.status === "pending") {
+          setNotice("GitHub installation is pending approval.");
+          onChangeRef.current();
+        } else setNotice("Could not complete GitHub authorization. Try again.");
+      };
+      window.addEventListener("message", onMessage);
+      const pollId = window.setInterval(() => {
+        if (popup.closed) finish();
+      }, 500);
+      popupCleanupRef.current = () => {
+        window.removeEventListener("message", onMessage);
+        window.clearInterval(pollId);
+      };
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : "Could not start GitHub connection.");
+      setConnecting(false);
+    }
+  }
+
+  return { connect, connecting, notice };
+}
+
 type Row =
   | { key: string; kind: "public"; fullName: string }
   | { key: string; kind: "installed"; repo: PickerRepo<InstalledRepo> };
@@ -90,8 +167,6 @@ export function RepoPicker({
   const [repos, setRepos] = React.useState<InstalledRepo[]>([]);
   const [reposLoading, setReposLoading] = React.useState(false);
   const [listError, setListError] = React.useState<string | null>(null);
-  const [notice, setNotice] = React.useState<string | null>(null);
-  const [connecting, setConnecting] = React.useState(false);
   const [query, setQuery] = React.useState("");
   const [account, setAccount] = React.useState<string | null>(null);
   const [accountMenuOpen, setAccountMenuOpen] = React.useState(false);
@@ -99,7 +174,6 @@ export function RepoPicker({
   const [now] = React.useState(() => Date.now());
   const inputRef = React.useRef<HTMLInputElement>(null);
   const rowRefs = React.useRef<Array<HTMLButtonElement | null>>([]);
-  const popupCleanupRef = React.useRef<(() => void) | null>(null);
 
   const connected = Boolean(status?.configured && status.connected);
   const isOAuth = status?.authMode === "github-oauth";
@@ -150,7 +224,7 @@ export function RepoPicker({
     void refreshStatus();
   }, [userPending, signedOutOfStudio, refreshStatus]);
 
-  React.useEffect(() => () => popupCleanupRef.current?.(), []);
+  const { connect: connectGithub, connecting, notice } = useGithubConnect(() => void refreshStatus());
 
   const parsed = parseRepoQuery(query);
   const urlFullName = parsed.kind === "url" ? parsed.fullName : null;
@@ -172,7 +246,13 @@ export function RepoPicker({
   }, [status, repos]);
 
   const rows = React.useMemo((): Row[] => {
-    if (urlFullName) return [{ key: `public:${urlFullName}`, kind: "public", fullName: urlFullName }];
+    if (urlFullName) {
+      // A pasted URL of a repo the user already installed goes through the installation, not the public path.
+      const installed = findInstalledRepo(repos, urlFullName);
+      if (!installed) return [{ key: `public:${urlFullName}`, kind: "public", fullName: urlFullName }];
+      const [repo] = rankReposForPicker([installed], { now });
+      return [{ key: `${repo.installationId}:${repo.fullName}`, kind: "installed", repo }];
+    }
     const scoped = account ? repos.filter((r) => r.accountLogin === account) : repos;
     return rankReposForPicker(scoped, { term: searchTerm, hintRepoKey, now }).map((repo) => ({
       key: `${repo.installationId}:${repo.fullName}`,
@@ -183,8 +263,12 @@ export function RepoPicker({
 
   const focusedIndex = Math.min(activeIndex, Math.max(0, rows.length - 1));
 
+  function publicTarget(fullName: string): RepoPickTarget {
+    return { kind: "public", fullName, githubConnected: connected, githubConfigured: Boolean(status?.configured) };
+  }
+
   function pickRow(row: Row) {
-    if (row.kind === "public") onPick({ kind: "public", fullName: row.fullName });
+    if (row.kind === "public") onPick(publicTarget(row.fullName));
     else onPick({ kind: "installed", repo: row.repo });
   }
 
@@ -201,8 +285,7 @@ export function RepoPicker({
   function onInputKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
     if (e.key === "Enter") {
       e.preventDefault();
-      if (urlFullName) onPick({ kind: "public", fullName: urlFullName });
-      else if (searchTerm && rows[0]) pickRow(rows[0]);
+      if ((urlFullName || searchTerm) && rows[0]) pickRow(rows[0]);
     } else if (e.key === "ArrowDown" && rows.length > 0) {
       e.preventDefault();
       focusRow(0);
@@ -214,66 +297,6 @@ export function RepoPicker({
     if (e.key in moves) {
       e.preventDefault();
       focusRow(moves[e.key]);
-    }
-  }
-
-  async function connectGithub() {
-    if (connecting) return;
-    popupCleanupRef.current?.();
-    popupCleanupRef.current = null;
-    setConnecting(true);
-    setNotice(null);
-    try {
-      const res = await fetch("/api/auth/github/install", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ returnTo: "/home", popup: true }),
-      });
-      const data = (await res.json()) as { authorizeUrl?: string; error?: string };
-      if (!res.ok || !data.authorizeUrl) throw new Error(data.error || "Could not start GitHub connection.");
-
-      const width = 600;
-      const height = 720;
-      const left = Math.max(0, Math.round(window.screenX + (window.outerWidth - width) / 2));
-      const top = Math.max(0, Math.round(window.screenY + (window.outerHeight - height) / 2));
-      const popup = window.open(
-        data.authorizeUrl,
-        "studio-os-github-auth",
-        `width=${width},height=${height},left=${left},top=${top},menubar=no,toolbar=no,status=no`,
-      );
-      if (!popup) {
-        window.location.assign(data.authorizeUrl);
-        return;
-      }
-
-      const finish = () => {
-        popupCleanupRef.current?.();
-        popupCleanupRef.current = null;
-        setConnecting(false);
-      };
-      const onMessage = (event: MessageEvent) => {
-        if (event.origin !== window.location.origin) return;
-        const payload = event.data as { type?: unknown; status?: unknown } | null;
-        if (!payload || payload.type !== "studio-os:github-auth") return;
-        finish();
-        if (payload.status === "connected") void refreshStatus();
-        else if (payload.status === "cancelled") setNotice("GitHub authorization was cancelled.");
-        else if (payload.status === "pending") {
-          setNotice("GitHub installation is pending approval.");
-          void refreshStatus();
-        } else setNotice("Could not complete GitHub authorization. Try again.");
-      };
-      window.addEventListener("message", onMessage);
-      const pollId = window.setInterval(() => {
-        if (popup.closed) finish();
-      }, 500);
-      popupCleanupRef.current = () => {
-        window.removeEventListener("message", onMessage);
-        window.clearInterval(pollId);
-      };
-    } catch (err) {
-      setNotice(err instanceof Error ? err.message : "Could not start GitHub connection.");
-      setConnecting(false);
     }
   }
 

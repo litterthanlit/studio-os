@@ -10,14 +10,14 @@ import { CloseIcon as X } from "@/components/ui/icon";
 import { api } from "@/convex/_generated/api";
 import { isConvexConfigured } from "@/lib/convex/is-configured";
 import { cn } from "@/lib/utils";
-import { RepoPicker, type RepoPickTarget } from "@/components/new-project/RepoPicker";
-import { AnalysisPreview } from "@/components/new-project/AnalysisPreview";
+import { RepoPicker, useGithubConnect, type RepoPickTarget } from "@/components/new-project/RepoPicker";
+import { SetupStatus } from "@/components/new-project/SetupStatus";
 import { BlankProjectFields } from "@/components/new-project/BlankProjectFields";
 import { saveProject, uniqueProjectSlug, type StoredProject } from "@/lib/project-store";
 import { normalizeRootPath, type RepoAnalysisResult } from "@/lib/repo/repo-types";
 import { REPO_MAX_FILES, REPO_MAX_FILE_BYTES } from "@/lib/repo/repo-file-filter";
 import { readFolderSelection, type FolderPayload } from "@/lib/repo/read-folder-selection";
-import { repoInputError } from "@/lib/repo/repo-picker";
+import { analyzeRepoError, repoInputError } from "@/lib/repo/repo-picker";
 import { createProjectFromAnalysis } from "@/lib/repo/create-project-from-analysis";
 
 export const ACCENT_COLORS = ["#4B57DB", "#0F172A", "#0D9488", "#D97706", "#DC2626", "#7C3AED", "#2563EB", "#64748B"] as const;
@@ -171,7 +171,27 @@ function NewProjectModalInner({
     el.setAttribute("directory", "");
   }, [view]);
 
-  async function analyzeTarget(target: SetupTarget): Promise<RepoAnalysisResult> {
+  // Aborted on close, on Back and when a new setup starts, so a dismissed pick never creates a project.
+  const setupAbortRef = React.useRef<AbortController | null>(null);
+  React.useEffect(() => () => setupAbortRef.current?.abort(), []);
+  const github = useGithubConnect(() => setView("pick"));
+
+  function cancelSetup() {
+    setupAbortRef.current?.abort();
+    setupAbortRef.current = null;
+  }
+
+  function close() {
+    cancelSetup();
+    onClose();
+  }
+
+  function backToRepos() {
+    cancelSetup();
+    setView("pick");
+  }
+
+  async function analyzeTarget(target: SetupTarget, signal: AbortSignal): Promise<RepoAnalysisResult> {
     const body =
       target.kind === "installed"
         ? {
@@ -207,8 +227,10 @@ function NewProjectModalInner({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
+        signal,
       });
     } catch (err) {
+      if (signal.aborted) throw err;
       const local = await localFolderAnalysis();
       if (local) return local;
       throw err;
@@ -217,33 +239,38 @@ function NewProjectModalInner({
     if (res.ok && data.analysis) return data.analysis;
     const local = await localFolderAnalysis();
     if (local) return local;
-    const signedOutOfGithub = target.kind === "public";
-    const coded =
-      res.status === 404
-        ? repoInputError(signedOutOfGithub ? "not_found_signed_out" : "not_found")
-        : res.status === 429
-          ? repoInputError("rate_limited")
-          : null;
+    const coded = analyzeRepoError(res.status, {
+      publicRepo: target.kind === "public",
+      githubConnected: target.kind !== "public" || target.githubConnected,
+    });
     throw Object.assign(new Error(coded?.message ?? data.error ?? repoInputError("unknown").message), {
       action: coded?.action ?? "retry",
     });
   }
 
   async function startSetup(target: SetupTarget) {
+    cancelSetup();
+    const controller = new AbortController();
+    setupAbortRef.current = controller;
+    const { signal } = controller;
     setSetupTarget(target);
     setAnalysis(null);
     setSetupError(null);
     setView("setup");
     try {
-      const result = await analyzeTarget(target);
+      const result = await analyzeTarget(target, signal);
+      if (signal.aborted) return;
       setAnalysis(result);
       // A still-loading user (undefined) proceeds; the mutation itself rejects an unauthenticated caller.
       if (convexReady && currentUser === null) throw new Error(SIGN_IN_MESSAGE);
+      if (signal.aborted) return;
       const { projectId } = await createProjectFromAnalysis(result, { convex: convexReady ? convex : null });
+      if (signal.aborted) return;
       if (!convexReady) onSyncError("Saved locally — cloud sync isn’t configured for this deployment.");
       onClose();
       router.push(`/canvas?project=${encodeURIComponent(projectId)}`);
     } catch (err) {
+      if (signal.aborted) return;
       const message = err instanceof Error ? err.message : "";
       const action = (err as { action?: "connect_github" | "adjust_access" | "retry" | null }).action ?? null;
       setSetupError(
@@ -323,7 +350,7 @@ function NewProjectModalInner({
   React.useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
       if (e.key === "Escape") {
-        onClose();
+        close();
         return;
       }
       if (
@@ -359,6 +386,9 @@ function NewProjectModalInner({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [view, name, brief, color, creating, currentUser, onClose]);
 
+  // Installed repos imply a configured GitHub integration; folders never offer a GitHub action.
+  const githubConfigured =
+    setupTarget?.kind === "installed" || (setupTarget?.kind === "public" && setupTarget.githubConfigured);
   const setupLabel =
     setupTarget?.kind === "installed"
       ? setupTarget.repo.fullName
@@ -375,7 +405,7 @@ function NewProjectModalInner({
         exit={{ opacity: 0 }}
         transition={{ duration: 0.2, ease: "easeOut" }}
         className="fixed inset-0 z-40 bg-black/40"
-        onClick={onClose}
+        onClick={close}
       />
       <motion.div
         key="new-project-wrapper"
@@ -384,7 +414,7 @@ function NewProjectModalInner({
         exit={{ opacity: 0 }}
         transition={{ duration: 0.2, ease: "easeOut" }}
         className="fixed inset-0 z-50 flex items-center justify-center px-4"
-        onClick={onClose}
+        onClick={close}
       >
         <motion.div
           ref={modalRef}
@@ -402,7 +432,7 @@ function NewProjectModalInner({
             <span className="mono-kicker text-[#6B6B6B]">New project</span>
             <button
               type="button"
-              onClick={onClose}
+              onClick={close}
               aria-label="Close"
               className={cn("rounded-[4px] p-1 text-[#6B6B6B] transition-colors hover:text-[#1A1A1A]", FOCUS)}
             >
@@ -435,45 +465,24 @@ function NewProjectModalInner({
               <h2 id="new-project-title" className="font-serif text-[32px] font-normal leading-[1.1] tracking-[-0.5px]">
                 {setupError ? "That didn’t work." : analysis ? "Opening the canvas." : "Reading your repo."}
               </h2>
-              <div className="flex flex-col gap-4 rounded-[6px] border-[0.5px] border-[#EFEFEC] bg-white p-5">
-                <div className="flex items-center gap-2 text-[14px]">
-                  {setupError ? null : <Loader2 size={16} strokeWidth={1.5} className="animate-spin text-[#4B57DB]" aria-hidden="true" />}
-                  <span className="truncate font-medium">{setupLabel}</span>
-                  {analysis?.linkedRepo.lastSyncedRef ? (
-                    <span className="rounded-[2px] border border-[#E5E5E0] px-1.5 py-0.5 font-mono text-[11px] text-[#6B6B6B]">
-                      {analysis.linkedRepo.lastSyncedRef}
-                    </span>
-                  ) : null}
-                </div>
-                {!analysis && !setupError ? (
-                  <p role="status" className="text-[13px] text-[#6B6B6B]">
-                    Reading tokens, fonts, pages and components…
-                  </p>
-                ) : null}
-                {analysis ? <AnalysisPreview analysis={analysis} /> : null}
-                {setupError ? (
-                  <div className="flex flex-col items-start gap-3">
-                    <p role="alert" className="text-[13px] leading-relaxed text-[#1A1A1A]">
-                      {setupError.message}{" "}
-                      {setupError.message === SIGN_IN_MESSAGE ? (
-                        <a href="/auth/login?next=/home" className={cn("text-[#4B57DB] hover:text-[#3D49C7]", FOCUS)}>
-                          Sign in
-                        </a>
-                      ) : null}
-                    </p>
-                    {setupError.action === "retry" && setupTarget ? (
-                      <button type="button" className={PRIMARY_BUTTON} onClick={() => void startSetup(setupTarget)}>
-                        Try again
-                      </button>
-                    ) : setupError.action ? (
-                      <button type="button" className={PRIMARY_BUTTON} onClick={() => setView("pick")}>
-                        {setupError.action === "connect_github" ? "Connect GitHub" : "Adjust GitHub access"}
-                      </button>
-                    ) : null}
-                  </div>
-                ) : null}
-              </div>
-              {setupError ? <BackLink onClick={() => setView("pick")} /> : null}
+              <SetupStatus
+                label={setupLabel}
+                analysis={analysis}
+                error={setupError?.message ?? null}
+                signInRequired={setupError?.message === SIGN_IN_MESSAGE}
+                onRetry={setupError?.action === "retry" && setupTarget ? () => void startSetup(setupTarget) : null}
+                githubAction={
+                  setupError?.action && setupError.action !== "retry" && githubConfigured
+                    ? {
+                        label: setupError.action === "connect_github" ? "Connect GitHub" : "Adjust GitHub access",
+                        busy: github.connecting,
+                        onClick: () => void github.connect(),
+                      }
+                    : null
+                }
+                notice={github.notice}
+              />
+              <BackLink onClick={backToRepos} />
             </div>
           ) : null}
 

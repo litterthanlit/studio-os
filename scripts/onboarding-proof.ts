@@ -4,14 +4,22 @@
  *   2. rankReposForPicker: "looks like your app" flag, ordering, meta line, term filter
  *   3. listAppRoots: app roots in a monorepo tree
  *   4. repoInputError: messages and actions
- *   5. New Project modal: one-screen repo picker, no source tabs; createProjectFromAnalysis exported
+ *   5. analyzeRepoError: signed-in vs signed-out 404 copy; findInstalledRepo for pasted URLs
+ *   6. New Project modal: one-screen repo picker, no source tabs; createProjectFromAnalysis exported
  *
  * Run: npm run proof:onboarding
  */
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { listAppRoots, parseRepoQuery, rankReposForPicker, repoInputError } from "../lib/repo/repo-picker";
+import {
+  analyzeRepoError,
+  findInstalledRepo,
+  listAppRoots,
+  parseRepoQuery,
+  rankReposForPicker,
+  repoInputError,
+} from "../lib/repo/repo-picker";
 
 assert.deepEqual(parseRepoQuery("https://github.com/litterthanlit/studio-os.git"), { kind: "url", fullName: "litterthanlit/studio-os" });
 assert.deepEqual(parseRepoQuery("  Studio  "), { kind: "search", term: "studio" });
@@ -59,11 +67,42 @@ assert.equal(repoInputError("rate_limited").action, "retry");
 assert.equal(repoInputError("not_found").action, "adjust_access");
 assert.equal(repoInputError("too_large").action, null);
 
+// A 404 on a pasted URL suggests connecting GitHub only when GitHub is not connected.
+assert.equal(analyzeRepoError(404, { publicRepo: true, githubConnected: false })?.action, "connect_github");
+assert.match(analyzeRepoError(404, { publicRepo: true, githubConnected: false })!.message, /Connect GitHub to open private repos/);
+const signedIn404 = analyzeRepoError(404, { publicRepo: true, githubConnected: true });
+assert.equal(signedIn404?.action, "adjust_access");
+assert.doesNotMatch(signedIn404!.message, /Connect GitHub/);
+assert.equal(analyzeRepoError(404, { publicRepo: false, githubConnected: true })?.action, "adjust_access");
+assert.equal(analyzeRepoError(429, { publicRepo: true, githubConnected: false })?.action, "retry");
+assert.equal(analyzeRepoError(502, { publicRepo: true, githubConnected: true }), null);
+
+// A pasted URL of an installed (possibly private) repo resolves to the installation, whatever its case or form.
+const installedRepos = [{ fullName: "Acme/Private-App" }, { fullName: "acme/site" }] as never as Array<{ fullName: string }>;
+assert.equal(findInstalledRepo(installedRepos as never, "https://github.com/acme/private-app.git")?.fullName, "Acme/Private-App");
+assert.equal(findInstalledRepo(installedRepos as never, "vercel/next.js"), undefined);
+
 const ROOT = path.resolve(__dirname, "..");
 const modalSrc = readFileSync(path.join(ROOT, "components/new-project-modal.tsx"), "utf8");
 assert.ok(!modalSrc.includes('role="tablist"'), "new-project-modal.tsx has no source tablist");
 assert.ok(!modalSrc.includes('"From GitHub"'), "new-project-modal.tsx has no \"From GitHub\" tab label");
 assert.ok(modalSrc.includes("Start from your repo."), "new-project-modal.tsx shows \"Start from your repo.\"");
+// Closing or going back during setup aborts it: the fetch gets the signal, and an aborted run
+// stops before creating the project and before navigating.
+const startSetup = modalSrc.slice(modalSrc.indexOf("async function startSetup"), modalSrc.indexOf("async function handleFolderFilesChange"));
+assert.match(modalSrc, /body: JSON\.stringify\(body\),\s*signal,/, "analyze fetch receives the abort signal");
+const createAt = startSetup.indexOf("createProjectFromAnalysis(");
+const pushAt = startSetup.indexOf("router.push(");
+assert.ok(createAt > 0 && pushAt > createAt, "startSetup creates, then navigates");
+assert.match(
+  startSetup,
+  /if \(signal\.aborted\) return;\s*const \{ projectId \} = await createProjectFromAnalysis\(/,
+  "aborted setup never creates a project",
+);
+assert.ok(startSetup.slice(createAt, pushAt).includes("if (signal.aborted) return;"), "aborted setup never navigates");
+assert.match(modalSrc, /function close\(\) \{\s*cancelSetup\(\);\s*onClose\(\);/, "close aborts setup");
+assert.match(modalSrc, /function backToRepos\(\) \{\s*cancelSetup\(\);/, "Back aborts setup");
+
 const createPath = path.join(ROOT, "lib/repo/create-project-from-analysis.ts");
 assert.ok(existsSync(createPath), "lib/repo/create-project-from-analysis.ts exists");
 assert.match(readFileSync(createPath, "utf8"), /export async function createProjectFromAnalysis\b/);

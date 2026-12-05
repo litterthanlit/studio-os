@@ -99,3 +99,23 @@ export function repoInputError(code: RepoInputErrorCode): {
       return { message: "Something went wrong reading that repo. Try again.", action: "retry" };
   }
 }
+
+/**
+ * Maps a failed analyze-repo response to picker copy. A 404 on a pasted public URL only
+ * suggests connecting GitHub when GitHub is not connected; otherwise it is a plain not-found.
+ * Returns null for statuses without dedicated copy, so the caller shows the server message.
+ */
+export function analyzeRepoError(
+  status: number,
+  opts: { publicRepo: boolean; githubConnected: boolean },
+): ReturnType<typeof repoInputError> | null {
+  if (status === 404) return repoInputError(opts.publicRepo && !opts.githubConnected ? "not_found_signed_out" : "not_found");
+  if (status === 429) return repoInputError("rate_limited");
+  return null;
+}
+
+/** The installed repo a pasted URL points at, if any. Matching is on the normalized repo key, so case and URL form do not matter. */
+export function findInstalledRepo<T extends GithubRepoSummary>(repos: T[], urlOrFullName: string): T | undefined {
+  const key = normalizeRepoKey(urlOrFullName);
+  return key ? repos.find((r) => normalizeRepoKey(r.fullName) === key) : undefined;
+}

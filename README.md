@@ -10,7 +10,7 @@ Studio OS exposes a hosted Streamable HTTP MCP server at `https://studio-os.io/a
 
 - **Extensions & skills:** `extensions/antigravity/`, `extensions/claude/`, `extensions/cursor/`, `extensions/gemini/`
 - **CLI setup:** `packages/connect/` (`connect --token <sos_live_…> --client <client>`)
-- **Core co-editing loop (31 MCP tools):**
+- **Core co-editing loop (35 MCP tools):**
   1. **Context & references:** `get_design_brief` (compiled HARD/SOFT/AVOID directives, tokens, IR v7 guide) + `get_references` (native MCP reference images, weights, roles, annotations, and optional X-ray region crops)
   2. **Author & edit:** `submit_design` (validated IR v7 `DesignNode` screens), `import_html`, surgical node operations (`patch_node` with desktop/mobile overrides, `insert_node`, `delete_node`, `move_node`), `write_canvas`, or async server generation (`generate_screen`, `generate_screen_set`, `get_run`)
   3. **Unbiased verification:** `critique_design` (Chromium render + deterministic layout/a11y checks + `check_taste` + strictly cross-family vision critic mapped to `sectionIds`/`nodeIds`), `check_taste`, `get_render`, and `review_implementation`

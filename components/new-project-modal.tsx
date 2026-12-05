@@ -11,16 +11,16 @@ import { api } from "@/convex/_generated/api";
 import { isConvexConfigured } from "@/lib/convex/is-configured";
 import { cn } from "@/lib/utils";
 import { useGithubConnect } from "@/components/github/useGithubConnect";
-import { RepoPicker, type RepoPickTarget } from "@/components/new-project/RepoPicker";
-import { SetupStatus } from "@/components/new-project/SetupStatus";
+import { RepoPicker } from "@/components/new-project/RepoPicker";
+import { RepoSetupProgress } from "@/components/new-project/RepoSetupProgress";
 import { useDialogFocus } from "@/components/new-project/useDialogFocus";
+import { CAPTURE_WAIT_MS, useRepoSetup } from "@/components/new-project/useRepoSetup";
 import { BlankProjectFields } from "@/components/new-project/BlankProjectFields";
 import { saveProject, uniqueProjectSlug, type StoredProject } from "@/lib/project-store";
-import { normalizeRootPath, type RepoAnalysisResult } from "@/lib/repo/repo-types";
+import { normalizeRootPath } from "@/lib/repo/repo-types";
 import { REPO_MAX_FILES, REPO_MAX_FILE_BYTES } from "@/lib/repo/repo-file-filter";
-import { readFolderSelection, type FolderPayload } from "@/lib/repo/read-folder-selection";
-import { SIGN_IN_MESSAGE, analyzeRepoError, repoInputError } from "@/lib/repo/repo-picker";
-import { createProjectFromAnalysis } from "@/lib/repo/create-project-from-analysis";
+import { readFolderSelection } from "@/lib/repo/read-folder-selection";
+import { SIGN_IN_MESSAGE } from "@/lib/repo/repo-picker";
 
 export const ACCENT_COLORS = ["#4B57DB", "#0F172A", "#0D9488", "#D97706", "#DC2626", "#7C3AED", "#2563EB", "#64748B"] as const;
 
@@ -28,7 +28,6 @@ export type AccentColor = (typeof ACCENT_COLORS)[number];
 /** "github" is the default: the modal opens on the repo picker. Blank and folder are reached from its footer. */
 export type NewProjectSource = "blank" | "github" | "folder";
 type View = "pick" | "setup" | "blank" | "folder";
-type SetupTarget = RepoPickTarget | { kind: "folder"; payload: FolderPayload; rootPath: string };
 type OpenOptions = { hintRepoKey?: string | null };
 
 const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D1E4FC] focus-visible:ring-offset-1";
@@ -147,7 +146,20 @@ function NewProjectModalInner({
   const [view, setView] = React.useState<View>(initialView);
   const modalRef = React.useRef<HTMLDivElement>(null);
   const headingRef = React.useRef<HTMLHeadingElement>(null);
-  const trapTab = useDialogFocus(modalRef, headingRef, view);
+  const [connectOpen, setConnectOpen] = React.useState(false);
+  const setup = useRepoSetup({
+    convex,
+    convexReady,
+    currentUser,
+    openCanvas: (projectId) => {
+      if (!convexReady) onSyncError("Saved locally — cloud sync isn’t configured for this deployment.");
+      onClose();
+      router.push(`/canvas?project=${encodeURIComponent(projectId)}`);
+    },
+  });
+  // The setup view's phases (Which app?, progress, error) each move focus to the heading.
+  const focusKey = view === "setup" ? `setup:${setup.phase}` : view;
+  const trapTab = useDialogFocus(modalRef, headingRef, focusKey);
   const folderInputRef = React.useRef<HTMLInputElement>(null);
 
   // Blank project form
@@ -162,11 +174,6 @@ function NewProjectModalInner({
   const [readingFolder, setReadingFolder] = React.useState(false);
   const [folderError, setFolderError] = React.useState<string | null>(null);
 
-  // Setup: analyze, then create and open the canvas
-  const [setupTarget, setSetupTarget] = React.useState<SetupTarget | null>(null);
-  const [analysis, setAnalysis] = React.useState<RepoAnalysisResult | null>(null);
-  const [setupError, setSetupError] = React.useState<{ message: string; action: "connect_github" | "adjust_access" | "retry" | null } | null>(null);
-
   React.useEffect(() => {
     const el = folderInputRef.current;
     if (!el) return;
@@ -174,14 +181,12 @@ function NewProjectModalInner({
     el.setAttribute("directory", "");
   }, [view]);
 
-  // Aborted on close, on Back and when a new setup starts, so a dismissed pick never creates a project.
-  const setupAbortRef = React.useRef<AbortController | null>(null);
-  React.useEffect(() => () => setupAbortRef.current?.abort(), []);
   const github = useGithubConnect(() => setView("pick"));
 
+  // Aborted on close, on Back and when a new setup starts, so a dismissed pick never creates a project.
   function cancelSetup() {
-    setupAbortRef.current?.abort();
-    setupAbortRef.current = null;
+    setup.cancel();
+    setConnectOpen(false);
   }
 
   function close() {
@@ -194,97 +199,10 @@ function NewProjectModalInner({
     setView("pick");
   }
 
-  async function analyzeTarget(target: SetupTarget, signal: AbortSignal): Promise<RepoAnalysisResult> {
-    const body =
-      target.kind === "installed"
-        ? {
-            mode: "github",
-            installationId: target.repo.installationId,
-            fullName: target.repo.fullName,
-            ...(target.repo.id > 0 ? { githubRepoId: target.repo.id } : {}),
-            branch: target.repo.defaultBranch,
-          }
-        : target.kind === "public"
-          ? { mode: "github-public", repo: target.fullName }
-          : {
-              mode: "folder",
-              folderName: target.payload.folderName,
-              ...(target.rootPath ? { rootPath: target.rootPath } : {}),
-              files: target.payload.files,
-              allPaths: target.payload.allPaths,
-            };
-    const localFolderAnalysis = async () => {
-      if (target.kind !== "folder" || convexReady) return null;
-      const { analyzeRepoFiles } = await import("@/lib/repo/analyze-repo");
-      return analyzeRepoFiles({
-        source: "folder-upload",
-        fullName: target.payload.folderName,
-        ...(target.rootPath ? { rootPath: target.rootPath } : {}),
-        files: target.payload.files,
-        allPaths: target.payload.allPaths,
-      });
-    };
-    let res: Response;
-    try {
-      res = await fetch("/api/projects/analyze-repo", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-        signal,
-      });
-    } catch (err) {
-      if (signal.aborted) throw err;
-      const local = await localFolderAnalysis();
-      if (local) return local;
-      throw err;
-    }
-    const data = (await res.json().catch(() => ({}))) as { analysis?: RepoAnalysisResult; error?: string };
-    if (res.ok && data.analysis) return data.analysis;
-    const local = await localFolderAnalysis();
-    if (local) return local;
-    const coded = analyzeRepoError(res.status, {
-      publicRepo: target.kind === "public",
-      githubConnected: target.kind !== "public" || target.githubConnected,
-      githubConfigured: target.kind === "installed" || (target.kind === "public" && target.githubConfigured),
-    });
-    throw Object.assign(new Error(coded?.message ?? data.error ?? repoInputError("unknown").message), {
-      action: coded?.action ?? "retry",
-    });
-  }
-
-  async function startSetup(target: SetupTarget) {
+  function startSetup(target: Parameters<typeof setup.start>[0]) {
     cancelSetup();
-    const controller = new AbortController();
-    setupAbortRef.current = controller;
-    const { signal } = controller;
-    setSetupTarget(target);
-    setAnalysis(null);
-    setSetupError(null);
     setView("setup");
-    try {
-      // Signed out of Studio OS: say so before reading the repo, instead of a 401 and a looping retry.
-      if (convexReady && currentUser === null) throw new Error(SIGN_IN_MESSAGE);
-      const result = await analyzeTarget(target, signal);
-      if (signal.aborted) return;
-      setAnalysis(result);
-      // A still-loading user (undefined) proceeds; the mutation itself rejects an unauthenticated caller.
-      if (convexReady && currentUser === null) throw new Error(SIGN_IN_MESSAGE);
-      if (signal.aborted) return;
-      const { projectId } = await createProjectFromAnalysis(result, { convex: convexReady ? convex : null });
-      if (signal.aborted) return;
-      if (!convexReady) onSyncError("Saved locally — cloud sync isn’t configured for this deployment.");
-      onClose();
-      router.push(`/canvas?project=${encodeURIComponent(projectId)}`);
-    } catch (err) {
-      if (signal.aborted) return;
-      const message = err instanceof Error ? err.message : "";
-      const action = (err as { action?: "connect_github" | "adjust_access" | "retry" | null }).action ?? null;
-      setSetupError(
-        message.includes("UNAUTHENTICATED") || message.includes("UNAUTHORIZED") || message === SIGN_IN_MESSAGE
-          ? { message: SIGN_IN_MESSAGE, action: null }
-          : { message: message || repoInputError("unknown").message, action },
-      );
-    }
+    void setup.start(target);
   }
 
   async function handleFolderFilesChange(event: React.ChangeEvent<HTMLInputElement>) {
@@ -295,7 +213,7 @@ function NewProjectModalInner({
     const normalizedRoot = normalizeRootPath(rootPath);
     try {
       const payload = await readFolderSelection(fileList, normalizedRoot);
-      void startSetup({ kind: "folder", payload, rootPath: normalizedRoot });
+      startSetup({ kind: "folder", payload, rootPath: normalizedRoot });
     } catch (err) {
       setFolderError(err instanceof Error ? err.message : "Could not read selected folder.");
     } finally {
@@ -379,14 +297,13 @@ function NewProjectModalInner({
   }, [view, name, brief, color, creating, currentUser, onClose]);
 
   // Installed repos imply a configured GitHub integration; folders never offer a GitHub action.
-  const githubConfigured =
-    setupTarget?.kind === "installed" || (setupTarget?.kind === "public" && setupTarget.githubConfigured);
+  const target = setup.target;
+  const githubConfigured = target?.kind === "installed" || (target?.kind === "public" && target.githubConfigured);
   const setupLabel =
-    setupTarget?.kind === "installed"
-      ? setupTarget.repo.fullName
-      : setupTarget?.kind === "public"
-        ? setupTarget.fullName
-        : setupTarget?.payload.folderName ?? "";
+    target?.kind === "installed" ? target.repo.fullName : target?.kind === "public" ? target.fullName : target?.payload.folderName ?? "";
+  const branch = target?.kind === "installed" ? target.repo.defaultBranch : setup.analysis?.linkedRepo.defaultBranch;
+  const setupKicker = [setupLabel, branch, setup.rootPath].filter(Boolean).join(" · ");
+  const setupError = setup.error;
 
   return (
     <>
@@ -414,7 +331,7 @@ function NewProjectModalInner({
           animate={{ opacity: 1, y: 0 }}
           exit={{ opacity: 0, y: 16 }}
           transition={{ type: "spring", stiffness: 400, damping: 30, duration: 0.25 }}
-          className="max-h-[92vh] w-full max-w-[784px] overflow-y-auto rounded-[6px] border-[0.5px] border-[#EFEFEC] bg-[#FAFAF8] px-8 pb-8 pt-7 text-[#1A1A1A]"
+          className={cn("max-h-[92vh] w-full overflow-y-auto", view === "setup" && setup.phase !== "choose" ? "max-w-[1120px]" : "max-w-[784px]", "rounded-[6px] border-[0.5px] border-[#EFEFEC] bg-[#FAFAF8] px-8 pb-8 pt-7 text-[#1A1A1A]")}
           role="dialog"
           aria-modal="true"
           aria-labelledby="new-project-title"
@@ -445,7 +362,7 @@ function NewProjectModalInner({
               </div>
               <RepoPicker
                 hintRepoKey={hintRepoKey}
-                onPick={(target) => void startSetup(target)}
+                onPick={startSetup}
                 onStartBlank={() => setView("blank")}
                 onUploadFolder={() => setView("folder")}
               />
@@ -453,30 +370,41 @@ function NewProjectModalInner({
           ) : null}
 
           {view === "setup" ? (
-            <div className="mt-3 flex flex-col gap-5">
-              <h2 id="new-project-title" ref={headingRef} tabIndex={-1} className="outline-none font-serif text-[32px] font-normal leading-[1.1] tracking-[-0.5px]">
-                {setupError ? "That didn’t work." : analysis ? "Opening the canvas." : "Reading your repo."}
-              </h2>
-              <SetupStatus
-                label={setupLabel}
-                analysis={analysis}
-                error={setupError?.message ?? null}
-                signInRequired={setupError?.message === SIGN_IN_MESSAGE}
-                onRetry={setupError?.action === "retry" && setupTarget ? () => void startSetup(setupTarget) : null}
-                githubAction={
-                  setupError?.action && setupError.action !== "retry" && githubConfigured
-                    ? {
-                        label: setupError.action === "connect_github" ? "Connect GitHub" : "Adjust GitHub access",
-                        busy: github.connecting,
-                        onClick: () => void github.connect(),
-                      }
-                    : null
-                }
-                notice={github.notice}
-                connectError={github.error}
-              />
-              <BackLink onClick={backToRepos} />
-            </div>
+            <RepoSetupProgress
+              heading={
+                <h2 id="new-project-title" ref={headingRef} tabIndex={-1} className="outline-none font-serif text-[40px] font-normal leading-[1.05] tracking-[-0.5px]">
+                  {setupError ? "That didn’t work." : setup.phase === "choose" ? "Which app?" : `Reading ${setupLabel.split("/").pop()}`}
+                </h2>
+              }
+              kicker={setupKicker}
+              phase={setup.phase}
+              state={setup.state}
+              analysis={setup.analysis}
+              stepStartedAt={setup.stepStartedAt}
+              captureWaitMs={CAPTURE_WAIT_MS}
+              readyProjectId={setup.readyProjectId}
+              onOpenCanvas={() => setup.holdCanvas(false)}
+              onChooseRoot={setup.chooseRoot}
+              connectOpen={connectOpen}
+              onToggleConnect={() => {
+                setup.holdCanvas(!connectOpen);
+                setConnectOpen(!connectOpen);
+              }}
+              error={setupError}
+              onRetry={setupError?.action === "retry" ? setup.retry : null}
+              githubAction={
+                setupError?.action && setupError.action !== "retry" && githubConfigured
+                  ? {
+                      label: setupError.action === "connect_github" ? "Connect GitHub" : "Adjust GitHub access",
+                      busy: github.connecting,
+                      onClick: () => void github.connect(),
+                    }
+                  : null
+              }
+              notice={github.notice}
+              connectError={github.error}
+              back={<BackLink onClick={backToRepos} />}
+            />
           ) : null}
 
           {view === "blank" ? (

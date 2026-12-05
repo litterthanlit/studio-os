@@ -1,6 +1,8 @@
 import type { RepoAnalysisResult, RepoFramework } from "@/lib/repo/repo-types";
+import { storeSwatches } from "@/lib/repo/setup-steps";
 
-const LABEL = "mono-kicker text-[#6B6B6B]";
+const KICKER = "mono-kicker text-[#6B6B6B]";
+const CARD = "flex flex-col rounded-[6px] border-[0.5px] border-[#EFEFEC] bg-white p-3.5";
 
 const FRAMEWORK_LABELS: Record<RepoFramework, string> = {
   "nextjs-app": "Next.js App",
@@ -11,64 +13,58 @@ const FRAMEWORK_LABELS: Record<RepoFramework, string> = {
   unknown: "Web App",
 };
 
-const SWATCH_KEYS = ["background", "surface", "card", "primary", "accent", "secondary", "foreground", "text", "border", "muted"];
-
-function previewSwatches(vars: Record<string, string>, fallback?: RepoAnalysisResult["designTokens"]["colors"]): string[] {
-  const entries = Object.entries(vars);
-  const ordered = [
-    ...SWATCH_KEYS.flatMap((hint) => entries.filter(([k]) => k.toLowerCase().includes(hint)).slice(0, 1)),
-    ...entries,
-  ].map(([, v]) => v);
-  if (ordered.length === 0 && fallback) {
-    ordered.push(fallback.background, fallback.surface, fallback.primary, fallback.accent, fallback.text, fallback.border);
-  }
-  const seen = new Set<string>();
-  return ordered.filter((v) => v && !seen.has(v.toLowerCase()) && seen.add(v.toLowerCase())).slice(0, 6);
+function SwatchRow({ label, colors }: { label: string; colors: string[] }) {
+  if (colors.length === 0) return null;
+  return (
+    <div className="flex gap-1" role="img" aria-label={`${label} colors: ${colors.join(", ")}`}>
+      {colors.map((value) => (
+        <span key={value} title={value} className="h-7 flex-1 rounded-[2px] border border-[#E5E5E0]" style={{ backgroundColor: value }} />
+      ))}
+    </div>
+  );
 }
 
-/** What the analyzer found in a repo: stack, swatches and fonts. Shown while the project is created. */
+/** What the analyzer found: stack chips, light and dark swatches from the variable store, fonts. */
 export function AnalysisPreview({ analysis }: { analysis: RepoAnalysisResult }) {
-  const lightSwatches = previewSwatches(analysis.extractedCssVars.light, analysis.designTokens.colors);
-  const darkSwatches = previewSwatches(analysis.extractedCssVars.dark);
+  const swatches = storeSwatches(analysis.variableStore);
+  const { colors } = analysis.designTokens;
+  const light = swatches.light.length > 0 ? swatches.light : [colors.background, colors.surface, colors.text, colors.primary, colors.accent].filter(Boolean);
+  const chips = [
+    FRAMEWORK_LABELS[analysis.framework] ?? "Web App",
+    ...(analysis.tailwindVersion !== "none" ? [`Tailwind ${analysis.tailwindVersion}`] : []),
+    ...analysis.uiLibraries.slice(0, 4),
+    `${analysis.stats.componentCount} ${analysis.stats.componentCount === 1 ? "component" : "components"}`,
+  ];
+  const fonts = analysis.fonts.slice(0, 3);
   return (
     <>
-      <div className="flex flex-wrap items-center gap-1.5">
-        {[
-          FRAMEWORK_LABELS[analysis.framework] ?? "Web App",
-          ...(analysis.tailwindVersion !== "none" ? [`Tailwind ${analysis.tailwindVersion}`] : []),
-          ...analysis.uiLibraries.slice(0, 4),
-          `${analysis.stats.routeCount} ${analysis.stats.routeCount === 1 ? "route" : "routes"}`,
-          `${analysis.stats.componentCount} ${analysis.stats.componentCount === 1 ? "component" : "components"}`,
-        ].map((badge) => (
-          <span key={badge} className="rounded-[2px] border border-[#E5E5E0] px-2 py-0.5 font-mono text-[11px] text-[#1A1A1A]">
-            {badge}
-          </span>
+      <ul className="flex flex-wrap gap-1.5" aria-label="Stack">
+        {chips.map((chip) => (
+          <li key={chip} className="rounded-[4px] border border-[#E5E5E0] bg-white px-2 py-1 text-[12px] font-medium">
+            {chip}
+          </li>
         ))}
-      </div>
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        <div className="flex flex-col gap-2">
-          <span className={LABEL}>Swatches</span>
-          {[
-            { label: "Light", swatches: lightSwatches },
-            { label: "Dark", swatches: darkSwatches },
-          ].map(({ label, swatches }) =>
-            swatches.length > 0 ? (
-              <div key={label} className="flex items-center gap-1.5">
-                <span className="w-9 font-mono text-[11px] text-[#6B6B6B]">{label}</span>
-                {swatches.map((value) => (
-                  <span key={value} title={value} className="h-5 w-5 rounded-[2px] border border-[#E5E5E0]" style={{ backgroundColor: value }} />
-                ))}
-              </div>
-            ) : null,
-          )}
+      </ul>
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <div className={`${CARD} gap-2.5`}>
+          <span className={KICKER}>{swatches.dark.length > 0 ? "Colors · light / dark" : "Colors"}</span>
+          <SwatchRow label="Light" colors={light} />
+          <SwatchRow label="Dark" colors={swatches.dark} />
         </div>
-        <div className="flex flex-col gap-2">
-          <span className={LABEL}>Fonts</span>
-          <span className="text-[13px]">
-            {analysis.fonts.length > 0
-              ? analysis.fonts.slice(0, 4).map((f) => f.family).join(", ")
-              : analysis.designTokens.typography.fontFamily}
-          </span>
+        <div className={`${CARD} gap-2`}>
+          <span className={KICKER}>Type</span>
+          {fonts.length > 0 ? (
+            fonts.map((font, i) => (
+              <span key={font.family} className={i === 0 ? "text-[16px] font-medium" : "text-[14px]"}>
+                {font.family}
+                {font.weights.length > 0 ? (
+                  <span className="font-mono text-[12px] font-normal text-[#6B6B6B]"> · {font.weights.slice(0, 4).join(" ")}</span>
+                ) : null}
+              </span>
+            ))
+          ) : (
+            <span className="text-[14px]">{analysis.designTokens.typography.fontFamily}</span>
+          )}
         </div>
       </div>
     </>

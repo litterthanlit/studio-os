@@ -1,5 +1,6 @@
 import type { ConvexReactClient } from "convex/react";
 import { api } from "@/convex/_generated/api";
+import type { Id } from "@/convex/_generated/dataModel";
 import {
   saveProject,
   uniqueProjectSlug,
@@ -22,10 +23,17 @@ const HEX_COLOR = /^#[0-9a-f]{3,8}$/i;
  * Creates a project from a repo analysis: the project row (Convex when a client is
  * given, else local only), the repo bootstrap, and a starter canvas carrying the
  * repo's variables plus any references. Does not navigate.
+ *
+ * `references` may be a function: it runs once the Convex project exists (its id, or null when
+ * local only), so captured pages can be uploaded to that project's storage before the canvas is saved.
  */
 export async function createProjectFromAnalysis(
   analysis: RepoAnalysisResult,
-  opts: { name?: string; references?: ReferenceItem[]; convex?: ConvexReactClient | null } = {},
+  opts: {
+    name?: string;
+    references?: ReferenceItem[] | ((convexProjectId: Id<"projects"> | null) => Promise<ReferenceItem[]>);
+    convex?: ConvexReactClient | null;
+  } = {},
 ): Promise<{ projectId: string }> {
   const name = opts.name?.trim() || analysis.suggestedName?.trim() || "Untitled Project";
   const accent = analysis.designTokens?.colors?.accent;
@@ -41,9 +49,10 @@ export async function createProjectFromAnalysis(
   };
 
   const convex = opts.convex ?? null;
+  let convexProjectId: Id<"projects"> | null = null;
   if (convex) {
     await convex.mutation(api.users.storeCurrent, {});
-    const convexProjectId = await convex.mutation(api.projects.upsertBySlug, {
+    convexProjectId = await convex.mutation(api.projects.upsertBySlug, {
       slug: id,
       name: project.name,
       brief: project.brief || undefined,
@@ -87,9 +96,11 @@ export async function createProjectFromAnalysis(
   });
 
   if (!loadSavedUnifiedCanvas(id)) {
+    const references =
+      typeof opts.references === "function" ? await opts.references(convexProjectId) : (opts.references ?? []);
     const canvas = createEmptyCanvas();
     canvas.variables = analysis.variableStore;
-    canvas.items = [...canvas.items, ...(opts.references ?? [])];
+    canvas.items = [...canvas.items, ...references];
     saveUnifiedCanvas(id, canvas, { touchSyncMeta: false });
   }
 

@@ -3,10 +3,11 @@
 
 import type { Browser } from "puppeteer-core";
 import type { PublicTransport } from "@/lib/render/public-fetch";
-import type { RepoRouteSummary } from "@/lib/repo/repo-types";
 import type { AddressLookup } from "@/lib/security/public-address";
+import { MAX_CAPTURE_PATHS } from "@/lib/repo/capture-paths";
 
-export const MAX_CAPTURE_PATHS = 6;
+export { capturablePaths, MAX_CAPTURE_PATHS } from "@/lib/repo/capture-paths";
+
 const VIEWPORT = { width: 1440, height: 900 } as const;
 /** One page: the load event and network idle together, at most. */
 const NAVIGATION_TIMEOUT_MS = 8_000;
@@ -28,28 +29,6 @@ export const MAX_CAPTURES_PER_INSTANCE = 2;
 export type CapturedPage =
   | { path: string; ok: true; jpegBase64: string; width: 1440; height: 900 }
   | { path: string; ok: false; reason: "login_wall" | "http_error" | "timeout" };
-
-/** An intercepting route segment: `(.)x`, `(..)x`, `(...)x`, `(..)(..)x`. Not a URL of its own. */
-const INTERCEPTING_SEGMENT = /^\(\.{1,3}\)/;
-
-/**
- * Static page paths worth capturing, in order: no dynamic segments, no /api, no parallel-route
- * slots (`@modal`) or intercepting routes (`(.)photo`), route groups `(x)` removed, deduplicated.
- */
-export function capturablePaths(routes: RepoRouteSummary[], limit: number = MAX_CAPTURE_PATHS): string[] {
-  const paths: string[] = [];
-  for (const route of routes) {
-    if (paths.length >= limit) break;
-    if (route.path.includes("[")) continue;
-    const raw = route.path.split("/").filter(Boolean);
-    if (raw.some((segment) => segment.startsWith("@") || INTERCEPTING_SEGMENT.test(segment))) continue;
-    const segments = raw.filter((segment) => !/^\(.*\)$/.test(segment));
-    if (segments[0] === "api") continue;
-    const path = `/${segments.join("/")}`;
-    if (!paths.includes(path)) paths.push(path);
-  }
-  return paths;
-}
 
 const LOGIN_PATH = /login|signin|sign-in|sso/i;
 const LOGIN_TITLE = /\b(log ?in|sign ?in|sign on)\b/i;

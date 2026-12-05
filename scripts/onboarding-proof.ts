@@ -10,6 +10,10 @@
  *   8. Capture pages: capturablePaths, isLoginWall, the response budget, capture slots, route input
  *      checks (400/401), and (with Chromium) a capture of a stubbed site: JPEG, login walls (redirect,
  *      401, same-URL sign-in screen), 404, redirect to a private host, a budget too small to fit
+ *   9. Reading-your-repo progress: setup-steps reducers, capture references laid out left of the first
+ *      artboard, the createProjectFromAnalysis payload (mocked Convex, stubbed localStorage), the
+ *      analyze-repo response (previewUrl, appRoots) with a stubbed GitHub, and the progress view's
+ *      abort, sign-in, focus and reduced-motion invariants
  *
  * Run: npm run proof:onboarding
  */
@@ -32,6 +36,24 @@ import { POST as capturePagesPOST } from "../app/api/projects/capture-pages/rout
 import { NextRequest } from "next/server";
 import sharp from "sharp";
 import { assertReadOnlyGithubPermissions, buildGithubAppManifest } from "../lib/repo/github-app";
+import { analyzeRepoFiles } from "../lib/repo/analyze-repo";
+import {
+  activeStepLabel,
+  applyAnalysis,
+  applyAppRoots,
+  applyCapture,
+  applyCreating,
+  applyPreviewUrl,
+  buildCaptureReferences,
+  initialSetupState,
+  skipCapture,
+  stepLabel,
+  storeSwatches,
+  type SetupStepId,
+} from "../lib/repo/setup-steps";
+import { createProjectFromAnalysis } from "../lib/repo/create-project-from-analysis";
+import { getArtboardStartX, loadSavedUnifiedCanvas, type ReferenceItem } from "../lib/canvas/unified-canvas-state";
+import { POST as analyzeRepoPOST } from "../app/api/projects/analyze-repo/route";
 
 assert.deepEqual(parseRepoQuery("https://github.com/litterthanlit/studio-os.git"), { kind: "url", fullName: "litterthanlit/studio-os" });
 assert.deepEqual(parseRepoQuery("  Studio  "), { kind: "search", term: "studio" });
@@ -110,21 +132,28 @@ const modalSrc = readFileSync(path.join(ROOT, "components/new-project-modal.tsx"
 assert.ok(!modalSrc.includes('role="tablist"'), "new-project-modal.tsx has no source tablist");
 assert.ok(!modalSrc.includes('"From GitHub"'), "new-project-modal.tsx has no \"From GitHub\" tab label");
 assert.ok(modalSrc.includes("Start from your repo."), "new-project-modal.tsx shows \"Start from your repo.\"");
-// Closing or going back during setup aborts it: the fetch gets the signal, and an aborted run
-// stops before creating the project and before navigating.
-const startSetup = modalSrc.slice(modalSrc.indexOf("async function startSetup"), modalSrc.indexOf("async function handleFolderFilesChange"));
-assert.match(modalSrc, /body: JSON\.stringify\(body\),\s*signal,/, "analyze fetch receives the abort signal");
+// Closing or going back during setup aborts it: the analyze and capture fetches get the signal, and
+// an aborted run stops before creating the project and before opening the canvas. The flow lives in
+// useRepoSetup; the modal's close and Back cancel it.
+const setupSrc = readFileSync(path.join(ROOT, "components/new-project/useRepoSetup.ts"), "utf8");
+const startSetup = setupSrc.slice(setupSrc.indexOf("async function start("), setupSrc.indexOf("function chooseRoot("));
+assert.ok(startSetup.length > 200, "useRepoSetup has start() followed by chooseRoot()");
+assert.match(setupSrc, /body: JSON\.stringify\(body\),\s*signal,/, "analyze fetch receives the abort signal");
+assert.match(setupSrc, /signal\.addEventListener\("abort", stop\)/, "closing the dialog also aborts the capture request");
 const createAt = startSetup.indexOf("createProjectFromAnalysis(");
-const pushAt = startSetup.indexOf("router.push(");
-assert.ok(createAt > 0 && pushAt > createAt, "startSetup creates, then navigates");
+const openAt = startSetup.indexOf("finish(projectId)");
+assert.ok(createAt > 0 && openAt > createAt, "start() creates, then opens the canvas");
+assert.match(setupSrc, /function finish\(projectId: string\) \{\s*if \(!holdRef\.current\) return openCanvas\(projectId\);/, "finish opens the canvas unless the connect sheet holds it");
+assert.match(setupSrc, /function cancel\(\) \{\s*abortRef\.current\?\.abort\(\);\s*abortRef\.current = null;\s*holdRef\.current = false;\s*setReadyProjectId\(null\);/, "cancel drops a held canvas without opening it");
 assert.match(
   startSetup,
   /if \(signal\.aborted\) return;\s*const \{ projectId \} = await createProjectFromAnalysis\(/,
   "aborted setup never creates a project",
 );
-assert.ok(startSetup.slice(createAt, pushAt).includes("if (signal.aborted) return;"), "aborted setup never navigates");
+assert.ok(startSetup.slice(createAt, openAt).includes("if (signal.aborted) return;"), "aborted setup never opens the canvas");
 assert.match(modalSrc, /function close\(\) \{\s*cancelSetup\(\);\s*onClose\(\);/, "close aborts setup");
 assert.match(modalSrc, /function backToRepos\(\) \{\s*cancelSetup\(\);/, "Back aborts setup");
+assert.match(modalSrc, /function cancelSetup\(\) \{\s*setup\.cancel\(\);/, "cancelSetup aborts the hook's run");
 
 const createPath = path.join(ROOT, "lib/repo/create-project-from-analysis.ts");
 assert.ok(existsSync(createPath), "lib/repo/create-project-from-analysis.ts exists");
@@ -177,18 +206,19 @@ const oauthModeHits = ["app", "lib", "components", "convex"]
 assert.deepEqual(oauthModeHits, [], "no OAuth-app mode left in app/, lib/, components/ or convex/");
 
 // Signed out of Studio OS: the modal says so before calling analyze-repo, and uses the shared sign-in copy.
-assert.ok(!/const SIGN_IN_MESSAGE\s*=/.test(modalSrc), "modal imports SIGN_IN_MESSAGE from lib/repo/repo-picker");
+assert.ok(!/const SIGN_IN_MESSAGE\s*=/.test(modalSrc + setupSrc), "SIGN_IN_MESSAGE comes from lib/repo/repo-picker");
 assert.match(
   startSetup,
   /if \(convexReady && currentUser === null\) throw new Error\(SIGN_IN_MESSAGE\);\s*const result = await analyzeTarget\(/,
   "a signed-out user is told to sign in before the repo is read",
 );
-assert.match(modalSrc, /githubConfigured:\s*target\.kind === "installed"/, "modal passes githubConfigured to analyzeRepoError");
+assert.match(setupSrc, /githubConfigured:\s*target\.kind === "installed"/, "setup passes githubConfigured to analyzeRepoError");
 
 // Dialog focus: every view heading is focusable, the hook moves focus to it on view change,
 // restores the opener on close, and the Tab trap pulls focus back from outside the dialog.
 assert.equal((modalSrc.match(/<h2 id="new-project-title" ref=\{headingRef\} tabIndex=\{-1\}/g) ?? []).length, 4, "all four view headings take headingRef and tabIndex -1");
-assert.match(modalSrc, /useDialogFocus\(modalRef, headingRef, view\)/, "modal uses useDialogFocus");
+assert.match(modalSrc, /useDialogFocus\(modalRef, headingRef, focusKey\)/, "modal uses useDialogFocus");
+assert.match(modalSrc, /const focusKey = view === "setup" \? `setup:\$\{setup\.phase\}` : view;/, "the setup view's phases (Which app?, progress, error) each move focus to the heading");
 const focusSrc = readFileSync(path.join(ROOT, "components/new-project/useDialogFocus.ts"), "utf8");
 assert.match(focusSrc, /headingRef\.current\?\.focus\(\)/, "view change focuses the heading");
 assert.match(focusSrc, /\}, \[dialogRef, headingRef, view\]\);/, "heading focus runs when view changes");
@@ -459,7 +489,272 @@ async function proveCaptureInBrowser() {
   console.log("capture pages: browser capture: 1440x900 JPEG with page scripts run; login redirect, 401, same-URL sign-in screen, 404, redirect-to-private and an over-budget page give no screenshot; 0 private fetches");
 }
 
-proveDeployedSite().then(proveCapturePages).then(
+// Reading-your-repo progress: reducers, capture references, the project payload, the analyze response.
+const fixtureAnalysis = analyzeRepoFiles({
+  source: "github",
+  fullName: "acme/design-app",
+  defaultBranch: "main",
+  ref: "abc1234",
+  files: [
+    {
+      path: "package.json",
+      content: JSON.stringify({ name: "design-app", dependencies: { next: "^15.1.0", react: "^19.0.0" }, devDependencies: { tailwindcss: "^4.0.0" } }),
+    },
+    { path: "src/app/layout.tsx", content: `import { Inter } from "next/font/google"; const inter = Inter({ subsets: ["latin"] }); export default function L({ children }) { return <html><body className={inter.className}>{children}</body></html>; }` },
+    { path: "src/app/page.tsx", content: "export default function Home() { return <main />; }" },
+    { path: "src/app/pricing/page.tsx", content: "export default function Pricing() { return <main />; }" },
+    { path: "src/app/share/[id]/page.tsx", content: "export default function Share() { return <main />; }" },
+    { path: "src/components/ui/button.tsx", content: "export function Button() { return <button />; }" },
+    {
+      path: "src/app/globals.css",
+      content: `@import "tailwindcss";
+        :root { --background: #ffffff; --foreground: #111111; --primary: #4f46e5; --border: #e5e5e5; --radius: 0.5rem; }
+        .dark { --background: #0b0b0c; --foreground: #fafafa; --primary: #818cf8; --border: #27272a; }`,
+    },
+  ],
+});
+
+async function proveSetupProgress() {
+  const tokenCount = fixtureAnalysis.variableStore.variables.length;
+  assert.ok(tokenCount > 0 && fixtureAnalysis.routes.length >= 3, "fixture has tokens and routes");
+  const ids: SetupStepId[] = ["read", "tokens", "pages", "components", "capture", "taste"];
+  assert.deepEqual(ids.map(stepLabel), [
+    "Reading your code",
+    "Colors, type and spacing",
+    "Finding your pages",
+    "Indexing components",
+    "Capturing pages",
+    "Building your taste profile",
+  ]);
+  const start = initialSetupState();
+  assert.equal(start.steps.read.status, "active");
+  assert.ok(ids.slice(1).every((id) => start.steps[id].status === "todo"));
+  assert.equal(start.appRoots, null);
+  assert.equal(start.previewUrl, null);
+  assert.equal(activeStepLabel(start), "Reading your code");
+
+  // The brief's tests, verbatim except the token field: the variable store keeps tokens in `variables`.
+  let s = applyAnalysis(initialSetupState(), fixtureAnalysis);
+  assert.equal(s.steps.read.status, "done");
+  assert.equal(s.steps.tokens.count, `${tokenCount} tokens`);
+  assert.equal(s.steps.pages.count, `${fixtureAnalysis.routes.length} pages`);
+  assert.equal(s.steps.capture.status, "active");
+  s = applyCapture(s, [{ path: "/", ok: true } as never, { path: "/x", ok: false, reason: "login_wall" }], 2);
+  assert.equal(s.steps.capture.status, "done");
+  assert.equal(s.steps.capture.count, "1 of 2");
+  assert.equal(applyCapture(applyAnalysis(initialSetupState(), fixtureAnalysis), [], 0).steps.capture.status, "skipped");
+
+  const analyzed = applyAnalysis(initialSetupState(), fixtureAnalysis);
+  assert.equal(analyzed.steps.read.count, `${fixtureAnalysis.stats.scannedFileCount} files`);
+  assert.equal(analyzed.steps.components.count, `${fixtureAnalysis.components.length}`);
+  assert.deepEqual(analyzed.pages.map((p) => [p.path, p.status]), [["/", "pending"], ["/pricing", "pending"]], "capturable pages wait as pending; /share/[id] is not capturable");
+
+  // No deployed site: the capture row says so and is skipped; nothing pending is left.
+  const noSite = applyPreviewUrl(analyzed, null);
+  assert.equal(noSite.steps.capture.status, "skipped");
+  assert.equal(noSite.steps.capture.count, "No deployed site found");
+  assert.equal(noSite.previewUrl, null);
+  assert.ok(noSite.pages.every((p) => p.status === "skipped"));
+  const withSite = applyPreviewUrl(analyzed, "https://acme.vercel.app");
+  assert.equal(withSite.steps.capture.status, "active");
+  assert.equal(withSite.previewUrl, "https://acme.vercel.app");
+
+  // Captured pages carry their thumbnail; a page the response left out (the 25 s cap) is skipped.
+  const captured = applyCapture(withSite, [{ path: "/", ok: true, jpegBase64: "AAAA", width: 1440, height: 900 }], 2);
+  assert.deepEqual(captured.pages.map((p) => p.status), ["captured", "skipped"]);
+  assert.equal(captured.pages[0]!.imageUrl, "data:image/jpeg;base64,AAAA");
+  assert.equal(captured.steps.capture.count, "1 of 2");
+  const failed = applyCapture(withSite, [{ path: "/", ok: false, reason: "login_wall" }, { path: "/pricing", ok: false, reason: "timeout" }], 2);
+  assert.equal(failed.steps.capture.status, "skipped", "nothing captured: skipped, not done");
+  assert.deepEqual(failed.pages.map((p) => p.status), ["failed", "failed"]);
+  // 503 (disabled or busy), 429 and the 25 s cap all skip the capture; they are never an error.
+  const skipped = skipCapture(withSite);
+  assert.equal(skipped.steps.capture.status, "skipped");
+  assert.ok(skipped.pages.every((p) => p.status === "skipped"));
+  const creating = applyCreating(captured);
+  assert.equal(creating.steps.taste.status, "active");
+  assert.equal(activeStepLabel(creating), "Building your taste profile");
+
+  // Several app roots: the choice comes first, before anything is read.
+  const roots = applyAppRoots(initialSetupState(), ["", "apps/docs", "apps/web"]);
+  assert.deepEqual(roots.appRoots, ["", "apps/docs", "apps/web"]);
+
+  const lower = (list: string[]) => list.map((c) => c.toLowerCase());
+  const raw = storeSwatches(fixtureAnalysis.variableStore);
+  const swatches = { light: lower(raw.light), dark: lower(raw.dark) };
+  assert.ok(swatches.light.includes("#ffffff") && swatches.light.includes("#4f46e5"), `light swatches from the store (${swatches.light.join(",")})`);
+  assert.ok(swatches.dark.includes("#0b0b0c"), `dark swatches from the store (${swatches.dark.join(",")})`);
+
+  // References: one per uploaded capture, in a row left of where the first artboard goes.
+  const refs = buildCaptureReferences(
+    [
+      { path: "/", imageUrl: "https://cdn.convex.cloud/a.jpg", storageId: "st_1", contentHash: "aaaaaaaaaaaaaaaa", width: 1440, height: 900 },
+      { path: "/pricing", imageUrl: "https://cdn.convex.cloud/b.jpg", storageId: "st_2", contentHash: "bbbbbbbbbbbbbbbb", width: 1440, height: 900 },
+    ],
+    "https://acme.vercel.app",
+  );
+  assert.deepEqual(refs.map((r) => [r.kind, r.source, r.sourceUrl, r.title, r.weight]), [
+    ["reference", "url", "https://acme.vercel.app/", "/", "default"],
+    ["reference", "url", "https://acme.vercel.app/pricing", "/pricing", "default"],
+  ]);
+  assert.equal(refs[0]!.storageId, "st_1");
+  assert.equal(new Set(refs.map((r) => r.id)).size, 2, "unique ids");
+  assert.equal(refs[0]!.y, refs[1]!.y, "one row");
+  assert.ok(refs[1]!.x >= refs[0]!.x + refs[0]!.width, "left to right, no overlap");
+  const six = buildCaptureReferences(
+    Array.from({ length: 6 }, (_, i) => ({ path: `/p${i}`, imageUrl: `https://cdn/x${i}.jpg`, width: 1440, height: 900 })),
+    "https://acme.vercel.app",
+  );
+  const artboardX = getArtboardStartX(six);
+  assert.ok(six.every((r) => r.x + r.width < artboardX), "all six references sit left of the first artboard");
+  console.log("setup progress: steps, counts, no deployed site, capture outcomes, app roots, swatches, capture references passed");
+}
+
+// createProjectFromAnalysis with captured references: a mocked Convex client and stubbed localStorage.
+async function proveProjectPayload() {
+  const store = new Map<string, string>();
+  const localStorage = {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => void store.set(k, String(v)),
+    removeItem: (k: string) => void store.delete(k),
+    key: (i: number) => [...store.keys()][i] ?? null,
+    get length() {
+      return store.size;
+    },
+    clear: () => store.clear(),
+  };
+  const g = globalThis as unknown as { window?: unknown; localStorage?: unknown };
+  const hadWindow = "window" in g;
+  g.window = { localStorage, dispatchEvent: () => true, addEventListener: () => {}, removeEventListener: () => {} };
+  g.localStorage = localStorage;
+  try {
+    const calls: Array<{ name: string; args: Record<string, unknown> }> = [];
+    const { getFunctionName } = await import("convex/server");
+    const convex = {
+      mutation: async (ref: unknown, args: Record<string, unknown>) => {
+        const name = getFunctionName(ref as never);
+        calls.push({ name, args });
+        if (name === "projects:upsertBySlug") return "proj_convex_1";
+        return null;
+      },
+    };
+    let seenProjectId: unknown = "unset";
+    const { projectId } = await createProjectFromAnalysis(fixtureAnalysis, {
+      convex: convex as never,
+      references: async (convexProjectId) => {
+        seenProjectId = convexProjectId;
+        return buildCaptureReferences(
+          [
+            { path: "/", imageUrl: "https://cdn.convex.cloud/a.jpg", storageId: "st_1", contentHash: "aaaaaaaaaaaa", width: 1440, height: 900 },
+            { path: "/pricing", imageUrl: "https://cdn.convex.cloud/b.jpg", storageId: "st_2", contentHash: "bbbbbbbbbbbb", width: 1440, height: 900 },
+          ],
+          "https://acme.vercel.app",
+        );
+      },
+    });
+    assert.equal(seenProjectId, "proj_convex_1", "references are built once the Convex project exists, so uploads can target it");
+    assert.deepEqual(calls.map((c) => c.name), ["users:storeCurrent", "projects:upsertBySlug", "githubRepos:saveProjectRepoBootstrap"]);
+    assert.equal(calls[1]!.args.linkedRepoKey, fixtureAnalysis.linkedRepo.repoKey);
+    assert.equal((calls[2]!.args.analysis as { variableStore: unknown }).variableStore, fixtureAnalysis.variableStore);
+
+    const canvas = loadSavedUnifiedCanvas(projectId);
+    assert.ok(canvas, "the starter canvas is saved");
+    const refs = canvas!.items.filter((item): item is ReferenceItem => item.kind === "reference");
+    assert.deepEqual(refs.map((r) => ({ source: r.source, sourceUrl: r.sourceUrl, title: r.title, weight: r.weight, storageId: r.storageId })), [
+      { source: "url", sourceUrl: "https://acme.vercel.app/", title: "/", weight: "default", storageId: "st_1" },
+      { source: "url", sourceUrl: "https://acme.vercel.app/pricing", title: "/pricing", weight: "default", storageId: "st_2" },
+    ]);
+    assert.equal(refs[0]!.y, refs[1]!.y, "references in one row");
+    assert.ok(refs.every((r) => r.x + r.width < getArtboardStartX(canvas!.items)), "left of the first artboard");
+    assert.deepEqual(canvas!.variables, fixtureAnalysis.variableStore, "canvas.variables is the analysis's variable store");
+
+    // No capture: the canvas opens with no references and still carries the variables.
+    const plain = await createProjectFromAnalysis(fixtureAnalysis, { convex: null });
+    const plainCanvas = loadSavedUnifiedCanvas(plain.projectId);
+    assert.equal(plainCanvas!.items.filter((item) => item.kind === "reference").length, 0);
+    assert.deepEqual(plainCanvas!.variables, fixtureAnalysis.variableStore);
+    console.log("project payload: Convex mutations, references (source url, sourceUrl, title, weight) in a row left of the first artboard, canvas.variables passed");
+  } finally {
+    if (!hadWindow) delete g.window;
+    delete g.localStorage;
+  }
+}
+
+// analyze-repo with a stubbed GitHub: the response adds previewUrl and the tree's app roots.
+async function proveAnalyzeResponse() {
+  const realFetch = globalThis.fetch;
+  const tree = ["package.json", "next.config.ts", "apps/web/package.json", "apps/web/next.config.mjs", "apps/docs/package.json", "apps/docs/vite.config.ts", "src/app/page.tsx"];
+  const contents: Record<string, string> = {
+    "package.json": JSON.stringify({ name: "mono", dependencies: { next: "15.0.0", react: "19.0.0" } }),
+    "next.config.ts": "export default {};",
+    "apps/web/package.json": JSON.stringify({ name: "web" }),
+    "apps/web/next.config.mjs": "export default {};",
+    "apps/docs/package.json": JSON.stringify({ name: "docs" }),
+    "apps/docs/vite.config.ts": "export default {};",
+    "src/app/page.tsx": "export default function Home() { return <main />; }",
+  };
+  const requested: string[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    requested.push(url);
+    const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+    if (url === "https://api.github.com/repos/acme/mono") return json({ default_branch: "main", homepage: "https://93.184.216.34" });
+    if (url.includes("/git/trees/")) return json({ sha: "abc1234", tree: tree.map((p) => ({ path: p, type: "blob", sha: `sha-${p}`, size: 100 })) });
+    if (url.includes("/git/blobs/")) {
+      const p = decodeURIComponent(url.split("/git/blobs/")[1]!).replace(/^sha-/, "");
+      return json({ content: Buffer.from(contents[p] ?? "").toString("base64"), encoding: "base64" });
+    }
+    if (url.endsWith("/deployments?per_page=10")) return json([]);
+    return json({ message: "not found" }, 404);
+  }) as typeof fetch;
+  try {
+    const res = await analyzeRepoPOST(
+      new NextRequest("http://localhost/api/projects/analyze-repo", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ mode: "github-public", repo: "acme/mono" }),
+      }),
+    );
+    const data = (await res.json()) as { analysis?: unknown; previewUrl?: unknown; appRoots?: unknown; error?: string };
+    assert.equal(res.status, 200, `analyze-repo 200 (got ${res.status}: ${data.error ?? ""})`);
+    assert.ok(data.analysis, "analysis present");
+    assert.equal(data.previewUrl, "https://93.184.216.34", "previewUrl found server side (repo homepage, no deployments)");
+    assert.deepEqual(data.appRoots, ["", "apps/docs", "apps/web"], "app roots from the whole tree");
+    assert.ok(requested.some((u) => u.endsWith("/deployments?per_page=10")), "deployments were read server side");
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+  const routeSrc = readFileSync(path.join(ROOT, "app/api/projects/analyze-repo/route.ts"), "utf8");
+  assert.match(routeSrc, /mintReadOnlyInstallationToken\(body\.installationId\)/, "installed repos mint the read-only token in the route");
+  assert.match(routeSrc, /fetchRepoPreviewUrl\(\{ fullName: body\.fullName\.trim\(\), token \}\)/, "the installation token is used for the deployed-site lookup, server side");
+  assert.ok(!/token[,\s]*\}\);\s*$/.test(routeSrc) && !/NextResponse\.json\(\{[^}]*token/.test(routeSrc), "the token is never in a response");
+  console.log("analyze-repo: previewUrl and appRoots in the response, token stays server side");
+}
+
+// The progress view: polite announcements, reduced-motion spinner, design rules.
+function proveProgressView() {
+  const viewSrc = readFileSync(path.join(ROOT, "components/new-project/RepoSetupProgress.tsx"), "utf8");
+  assert.match(viewSrc, /aria-live="polite"/, "progress is announced politely");
+  assert.match(viewSrc, /\{announcement\}/, "the live region carries one line per step, not the ticking seconds");
+  assert.match(viewSrc, /motion-reduce:animate-none/, "the spinner stops under prefers-reduced-motion");
+  assert.match(viewSrc, /No deployed site found|stepCount/, "capture row text comes from the reducers");
+  assert.match(viewSrc, /While you wait, connect Claude/);
+  assert.match(viewSrc, /Which app\?|appRoots/);
+  assert.ok(!existsSync(path.join(ROOT, "components/new-project/SetupStatus.tsx")), "SetupStatus is replaced by RepoSetupProgress");
+  for (const file of ["components/new-project/RepoSetupProgress.tsx", "components/new-project/AnalysisPreview.tsx", "components/new-project-modal.tsx"]) {
+    const src = readFileSync(path.join(ROOT, file), "utf8");
+    assert.ok(!/#A0A0A0/i.test(src), `${file}: no #A0A0A0`);
+    assert.ok(!/rounded-(lg|xl|md|full|sm)\b/.test(src), `${file}: radius only 2/4/6px`);
+    assert.ok(!/gradient/i.test(src), `${file}: no gradients`);
+  }
+  assert.match(modalSrc, /Which app\?/, "the modal heading asks Which app? when the repo has several");
+  assert.ok(modalSrc.split("\n").length <= 640, `modal stays near 600 lines (${modalSrc.split("\n").length})`);
+  assert.match(setupSrc, /CAPTURE_WAIT_MS = 25_000/, "the canvas opens after 25 s at most");
+  assert.match(setupSrc, /uploadCanvasImage\(/, "captured JPEGs are stored with uploadCanvasImage");
+  console.log("progress view: aria-live, reduced motion, design rules, 25 s cap, uploads passed");
+}
+
+proveDeployedSite().then(proveCapturePages).then(proveSetupProgress).then(proveProjectPayload).then(proveAnalyzeResponse).then(proveProgressView).then(
   () => console.log("onboarding proof: all checks passed"),
   (error) => {
     console.error(error);

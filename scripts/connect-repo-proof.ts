@@ -872,9 +872,12 @@ async function main() {
       settingsSource.includes("useGithubConnect") && pickerSource.includes("useGithubConnect") && !settingsSource.includes("addEventListener") && !pickerSource.includes("addEventListener"),
       "GitHubConnectionSection.tsx must connect through the origin-checked useGithubConnect hook",
     );
+    // The modal's setup flow (analyze, capture, create) lives in useRepoSetup.
+    const setupSource = readRepoFile("components/new-project/useRepoSetup.ts");
+    const progressSource = readRepoFile("components/new-project/RepoSetupProgress.tsx");
     assert.ok(
-      /mode:\s*["']github-public["']/.test(modalSource),
-      "new-project-modal.tsx must wire mode: 'github-public'",
+      /mode:\s*["']github-public["']/.test(setupSource) && modalSource.includes("useRepoSetup("),
+      "the new-project modal must wire mode: 'github-public' (through useRepoSetup)",
     );
     assert.ok(
       modalSource.includes('data-prevent-modal-enter="true"') &&
@@ -894,6 +897,8 @@ async function main() {
     for (const [label, src] of [
       ["components/new-project-modal.tsx", modalSource],
       ["components/new-project/RepoPicker.tsx", pickerSource],
+      ["components/new-project/useRepoSetup.ts", setupSource],
+      ["components/new-project/RepoSetupProgress.tsx", progressSource],
       ["app/(dashboard)/settings/GitHubConnectionSection.tsx", settingsSource],
     ] as const) {
       assert.ok(!/\brounded-(?:xl|lg)\b/.test(src), `${label} must not contain rounded-xl or rounded-lg`);

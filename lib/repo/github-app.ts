@@ -64,6 +64,8 @@ export type GithubRepoSummary = {
   description: string | null;
   updatedAt: string | null;
   htmlUrl: string;
+  language: string | null;
+  pushedAt: string | null;
 };
 
 function readEnv(name: string): string | null {
@@ -599,6 +601,8 @@ type RawGithubRepoItem = {
   description?: string | null;
   updated_at?: string | null;
   html_url?: string;
+  language?: string | null;
+  pushed_at?: string | null;
 };
 
 function mapGithubRepos(rawRepos: RawGithubRepoItem[], query?: string): GithubRepoSummary[] {
@@ -622,6 +626,8 @@ function mapGithubRepos(rawRepos: RawGithubRepoItem[], query?: string): GithubRe
       description: repo.description ?? null,
       updatedAt: repo.updated_at ?? null,
       htmlUrl: repo.html_url || `https://github.com/${repo.full_name}`,
+      language: repo.language ?? null,
+      pushedAt: repo.pushed_at ?? null,
     });
   }
   return repos;

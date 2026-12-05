@@ -1,0 +1,100 @@
+import type { GithubRepoSummary } from "./github-app";
+import { parsePublicGithubRepo } from "./github-app";
+import { normalizeRepoKey } from "./repo-types";
+
+export type RepoQuery = { kind: "url"; fullName: string } | { kind: "search"; term: string };
+
+export function parseRepoQuery(input: string): RepoQuery {
+  const fullName = parsePublicGithubRepo(input);
+  if (fullName) return { kind: "url", fullName };
+  return { kind: "search", term: input.trim().toLowerCase() };
+}
+
+export type PickerRepo = GithubRepoSummary & { meta: string; looksLikeYourApp: boolean };
+
+const DAY_MS = 86_400_000;
+const APP_LANGUAGES = new Set(["TypeScript", "JavaScript"]);
+
+function pushedMs(repo: GithubRepoSummary): number {
+  const ms = repo.pushedAt ? Date.parse(repo.pushedAt) : NaN;
+  return Number.isFinite(ms) ? ms : -Infinity;
+}
+
+function describeRepo(repo: GithubRepoSummary, now: number): string {
+  const label = repo.language ?? "Repo";
+  const ms = pushedMs(repo);
+  if (ms === -Infinity) return label;
+  const days = Math.max(0, Math.floor((now - ms) / DAY_MS));
+  const when = days === 0 ? "today" : days === 1 ? "yesterday" : `${days} days ago`;
+  return `${label} · pushed ${when}`;
+}
+
+export function rankReposForPicker(
+  repos: GithubRepoSummary[],
+  opts: { term?: string; hintRepoKey?: string | null; now: number },
+): PickerRepo[] {
+  const term = opts.term?.trim().toLowerCase() ?? "";
+  const filtered = term
+    ? repos.filter((r) => `${r.fullName} ${r.description ?? ""}`.toLowerCase().includes(term))
+    : repos;
+  const sorted = [...filtered].sort((a, b) => pushedMs(b) - pushedMs(a));
+
+  let flagged: GithubRepoSummary | undefined;
+  if (opts.hintRepoKey) {
+    flagged = sorted.find((r) => normalizeRepoKey(r.fullName) === opts.hintRepoKey);
+  } else {
+    flagged = sorted.find(
+      (r) => APP_LANGUAGES.has(r.language ?? "") && opts.now - pushedMs(r) <= 7 * DAY_MS,
+    );
+  }
+
+  const picked: PickerRepo[] = sorted.map((r) => ({
+    ...r,
+    meta: describeRepo(r, opts.now),
+    looksLikeYourApp: r === flagged,
+  }));
+  if (flagged) {
+    const i = picked.findIndex((r) => r.looksLikeYourApp);
+    picked.unshift(...picked.splice(i, 1));
+  }
+  return picked;
+}
+
+const ROOT_MARKER = /^(next\.config\.[^/]+|vite\.config\.[^/]+|astro\.config\.[^/]+|index\.html)$/;
+
+export function listAppRoots(treePaths: string[]): string[] {
+  const dirs = new Map<string, { pkg: boolean; marker: boolean }>();
+  for (const p of treePaths) {
+    const slash = p.lastIndexOf("/");
+    const dir = slash === -1 ? "" : p.slice(0, slash);
+    const file = slash === -1 ? p : p.slice(slash + 1);
+    const entry = dirs.get(dir) ?? { pkg: false, marker: false };
+    if (file === "package.json") entry.pkg = true;
+    if (ROOT_MARKER.test(file)) entry.marker = true;
+    dirs.set(dir, entry);
+  }
+  return [...dirs.entries()]
+    .filter(([dir, e]) => e.pkg && (e.marker || dir === ""))
+    .map(([dir]) => dir)
+    .sort();
+}
+
+export type RepoInputErrorCode = "not_found_signed_out" | "not_found" | "rate_limited" | "too_large" | "unknown";
+
+export function repoInputError(code: RepoInputErrorCode): {
+  message: string;
+  action: "connect_github" | "adjust_access" | "retry" | null;
+} {
+  switch (code) {
+    case "not_found_signed_out":
+      return { message: "We couldn't find that repo. Connect GitHub to open private repos.", action: "connect_github" };
+    case "not_found":
+      return { message: "We couldn't find that repo. If it's private, make sure Studio OS has access to it on GitHub.", action: "adjust_access" };
+    case "rate_limited":
+      return { message: "GitHub is rate limiting us. Wait a minute and try again.", action: "retry" };
+    case "too_large":
+      return { message: "That repo is too large to read. Pick a smaller repo or a subfolder.", action: null };
+    default:
+      return { message: "Something went wrong reading that repo. Try again.", action: "retry" };
+  }
+}

@@ -10,10 +10,10 @@ Aim for calm, dense, precise tools. Linear, Vercel and Stripe set the tone: quie
 | --- | --- | --- | --- | --- |
 | `text.primary` | `--text-primary` | `text-text-primary` | `#111111` | Headings and body copy. |
 | `text.secondary` | `--text-secondary` | `text-text-secondary` | `#4A4A4A` | Supporting copy and descriptions. |
-| `text.muted` | `--text-muted` | `text-text-muted` | `#6B6B6B` | Labels, metadata, captions, icons. |
+| `text.muted` | `--text-muted` | `text-text-muted` | `#6B6B6B` (dark `#9A9A9A`) | Labels, metadata, captions, icons. |
 | `text.placeholder` | `--text-placeholder` | `text-text-placeholder` | `#A0A0A0` | Input placeholders and text 24px or larger only. |
 
-All text must reach 4.5:1 contrast against its background. `#A0A0A0` reaches 2.6:1 on white, so it never carries small text.
+All text must reach 4.5:1 contrast against its background, in light and dark themes. `npm run proof:repo-invariants` checks the dark text tokens against every dark background. `#A0A0A0` reaches 2.6:1 on white, so it never carries small text.
 
 ## Corners
 
@@ -33,7 +33,7 @@ The Tailwind names `rounded-sm`, `rounded-md` and `rounded-lg` keep their older 
 | --- | --- | --- | --- | --- |
 | `status.brand` | `--accent` | `text-accent`, `bg-accent` | `#4B57DB` | Actions and selection. |
 | `status.success` | `--success` | `text-success` | `#1F7A4D` | Completed, saved, passing. |
-| `status.warning` | `--warning` | `text-warning` | `#9A5B00` | Needs attention, not broken. |
+| `status.warning` | `--warning` | `text-warning` | `#9A5B00` (dark `#E9B84F`) | Needs attention, not broken. |
 | `status.error` | `--error` | `text-error` | `#B3261E` (dark `#F4A7A2`) | Failed, invalid or destructive. `--destructive` aliases it, so there is one red. |
 
 Always pair a status color with an icon or a word. Color alone does not carry meaning.
@@ -43,8 +43,8 @@ Always pair a status color with an icon or a word. Color alone does not carry me
 | Material | Tokens | Utility | Use |
 | --- | --- | --- | --- |
 | Flat | `--surface` (`#FFFFFF`), `--border` (`#E5E5E0`) | `bg-surface border border-border` | Pages and cards. Hairline border, no shadow. |
-| Float | `--surface-float-bg`, `-backdrop`, `-border`, `-shadow` | `surface-float` | Toolbars and panels. White at 72%, `blur(16px) saturate(1.4)`, 1px `rgba(0,0,0,.07)` border, soft two-layer shadow, panel radius. |
-| Overlay | `--surface-overlay-bg`, `-border`, `-shadow` | `surface-overlay` | Dialogs and menus. Solid white, same border, deeper shadow, dialog radius. |
+| Float | `--surface-float-bg`, `-backdrop`, `-border`, `-shadow` | `surface-float` | Toolbars and panels. White at 72%, `blur(16px) saturate(1.4)`, 1px `rgba(0,0,0,.07)` border, soft two-layer shadow, panel radius. Dark: `rgba(28,28,32,.72)`, 1px `rgba(255,255,255,.08)` border, shadow `0 1px 2px rgba(0,0,0,.3), 0 8px 24px rgba(0,0,0,.4)`. |
+| Overlay | `--surface-overlay-bg`, `-border`, `-shadow` | `surface-overlay` | Dialogs and menus. Solid white, same border, deeper shadow, dialog radius. Dark: solid `#1C1C1F`, same border as dark float, deeper shadow. |
 
 Blur belongs to the float material only.
 

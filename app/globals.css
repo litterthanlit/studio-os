@@ -333,7 +333,7 @@ html[data-theme="light"] {
   --text-primary: #F5F5F5;
   --text-secondary: #C8C8C8;
   --text-tertiary: #B8B8B8;
-  --text-muted: #8A8A8A;
+  --text-muted: #9A9A9A;
   --text-placeholder: #6B6B6B;
 
   --border: #2A2A2A;
@@ -358,7 +358,7 @@ html[data-theme="light"] {
   --card-bg: #1C1C1C;
   --card-border: #2A2A2A;
 
-  --section-label: #8A8A8A;
+  --section-label: #9A9A9A;
   --section-dot: #8A8A8A;
 
   --ascii-color: rgba(75, 87, 219, 0.06);
@@ -388,8 +388,18 @@ html[data-theme="light"] {
   --shadow-glow: 0 0 0 1px var(--accent), 0 0 10px rgba(75, 87, 219, 0.3);
 
   --success: #22C55E;
+  --warning: #E9B84F;
   --error: #F4A7A2;
   --destructive: var(--error);
+
+  /* Surfaces: float is translucent, overlay is solid. */
+  --surface-float-bg: rgba(28, 28, 32, 0.72);
+  --surface-float-backdrop: blur(16px) saturate(1.4);
+  --surface-float-border: 1px solid rgba(255, 255, 255, 0.08);
+  --surface-float-shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 8px 24px rgba(0, 0, 0, 0.4);
+  --surface-overlay-bg: #1C1C1F;
+  --surface-overlay-border: 1px solid rgba(255, 255, 255, 0.08);
+  --surface-overlay-shadow: 0 2px 4px rgba(0, 0, 0, 0.4), 0 16px 40px rgba(0, 0, 0, 0.6);
 
   /* Dark workspace — void behind frames (artboards stay light inside) */
   --canvas-workspace: #10101a;
@@ -459,10 +469,10 @@ body:has(.editor-shell)::after {
   --inspector-shadow: none;
   --text-primary: #F0F0F2;
   --text-secondary: #B4B4C0;
-  --text-tertiary: #9393A0;
-  --text-muted: #9393A0;
+  --text-tertiary: #9E9EAB;
+  --text-muted: #9E9EAB;
   --text-placeholder: #5E5E6A;
-  --section-label: #9393A0;
+  --section-label: #9E9EAB;
   --bg-primary: #121215;
   --bg-secondary: #18181C;
   --bg-tertiary: #1E1E24;

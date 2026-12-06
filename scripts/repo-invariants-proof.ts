@@ -831,6 +831,37 @@ function testDesignTokensMatchCss() {
   );
 }
 
+function relativeLuminance(hex: string): number {
+  const channels = [1, 3, 5].map((i) => {
+    const c = Number.parseInt(hex.slice(i, i + 2), 16) / 255;
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
+}
+
+function contrastRatio(a: string, b: string): number {
+  const [hi, lo] = [relativeLuminance(a), relativeLuminance(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+function testDarkTextContrast() {
+  const css = readRel("app/globals.css");
+  const dark = topLevelCustomProperties(css, ['[data-theme="dark"]', '.editor-shell[data-editor-theme="dark"]']);
+  const hex = (name: string) => (dark.get(name) ?? []).filter((v) => /^#[0-9a-f]{6}$/i.test(v.trim()));
+  const backgrounds = [...dark.keys()]
+    .filter((name) => /^--(bg-|surface|card-bg|topbar-bg|sidebar-bg|inspector-(bg|surface|control-bg)|canvas-workspace$)/.test(name))
+    .flatMap(hex);
+  assert.ok(backgrounds.length >= 10, `expected dark backgrounds in globals.css, got ${backgrounds.length}`);
+  for (const name of ["--text-muted", "--text-tertiary", "--section-label", "--warning", "--error", "--success"]) {
+    for (const fg of hex(name)) {
+      for (const bg of backgrounds) {
+        const ratio = contrastRatio(fg.trim(), bg.trim());
+        assert.ok(ratio >= 4.5, `dark ${name} ${fg} is ${ratio.toFixed(2)}:1 on ${bg}; DESIGN.md requires 4.5:1`);
+      }
+    }
+  }
+}
+
 function main() {
   testNextConfigInvariants();
   testCssFontAndSurfaceBans();
@@ -844,7 +875,8 @@ function main() {
   testNoDanglingDeletedDocLinks();
   testCursorPluginBundle();
   testDesignTokensMatchCss();
-  console.log("proof:repo-invariants passed (12/12)");
+  testDarkTextContrast();
+  console.log("proof:repo-invariants passed (13/13)");
 }
 
 main();

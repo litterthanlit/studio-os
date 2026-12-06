@@ -11,7 +11,7 @@ export const designTokens = {
   text: {
     primary: { value: "#111111", cssVar: "--text-primary", utility: "text-text-primary" },
     secondary: { value: "#4A4A4A", cssVar: "--text-secondary", utility: "text-text-secondary" },
-    muted: { value: "#6B6B6B", cssVar: "--text-muted", utility: "text-text-muted" },
+    muted: { value: "#6B6B6B", dark: "#9A9A9A", cssVar: "--text-muted", utility: "text-text-muted" },
     // Placeholders and text 24px or larger only: 2.6:1 on white fails 4.5:1 for body text.
     placeholder: { value: "#A0A0A0", cssVar: "--text-placeholder", utility: "text-text-placeholder" },
   },
@@ -27,7 +27,7 @@ export const designTokens = {
   status: {
     brand: { value: "#4B57DB", cssVar: "--accent", utility: "text-accent" },
     success: { value: "#1F7A4D", cssVar: "--success", utility: "text-success" },
-    warning: { value: "#9A5B00", cssVar: "--warning", utility: "text-warning" },
+    warning: { value: "#9A5B00", dark: "#E9B84F", cssVar: "--warning", utility: "text-warning" },
     // One red: `--destructive` aliases `--error`. `dark` is the value in `[data-theme="dark"]`.
     error: { value: "#B3261E", dark: "#F4A7A2", cssVar: "--error", utility: "text-error" },
   },
@@ -37,20 +37,22 @@ export const designTokens = {
       border: { value: "#E5E5E0", cssVar: "--border" },
     },
     float: {
-      background: { value: "rgba(255, 255, 255, 0.72)", cssVar: "--surface-float-bg" },
-      backdrop: { value: "blur(16px) saturate(1.4)", cssVar: "--surface-float-backdrop" },
-      border: { value: "1px solid rgba(0, 0, 0, 0.07)", cssVar: "--surface-float-border" },
+      background: { value: "rgba(255, 255, 255, 0.72)", dark: "rgba(28, 28, 32, 0.72)", cssVar: "--surface-float-bg" },
+      backdrop: { value: "blur(16px) saturate(1.4)", dark: "blur(16px) saturate(1.4)", cssVar: "--surface-float-backdrop" },
+      border: { value: "1px solid rgba(0, 0, 0, 0.07)", dark: "1px solid rgba(255, 255, 255, 0.08)", cssVar: "--surface-float-border" },
       shadow: {
         value: "0 1px 2px rgba(0, 0, 0, 0.04), 0 8px 24px rgba(0, 0, 0, 0.08)",
+        dark: "0 1px 2px rgba(0, 0, 0, 0.3), 0 8px 24px rgba(0, 0, 0, 0.4)",
         cssVar: "--surface-float-shadow",
       },
       utility: "surface-float",
     },
     overlay: {
-      background: { value: "#FFFFFF", cssVar: "--surface-overlay-bg" },
-      border: { value: "1px solid rgba(0, 0, 0, 0.07)", cssVar: "--surface-overlay-border" },
+      background: { value: "#FFFFFF", dark: "#1C1C1F", cssVar: "--surface-overlay-bg" },
+      border: { value: "1px solid rgba(0, 0, 0, 0.07)", dark: "1px solid rgba(255, 255, 255, 0.08)", cssVar: "--surface-overlay-border" },
       shadow: {
         value: "0 2px 4px rgba(0, 0, 0, 0.04), 0 16px 40px rgba(0, 0, 0, 0.12)",
+        dark: "0 2px 4px rgba(0, 0, 0, 0.4), 0 16px 40px rgba(0, 0, 0, 0.6)",
         cssVar: "--surface-overlay-shadow",
       },
       utility: "surface-overlay",

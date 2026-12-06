@@ -3,7 +3,7 @@
 
 import { analyzeRepoFiles } from "@/lib/repo/analyze-repo";
 import { fetchGitHubRepoFilesWithToken, mintReadOnlyInstallationToken } from "@/lib/repo/github-app";
-import { fetchRepoPreviewUrl, pickPreviewUrl } from "@/lib/repo/preview-url";
+import { fetchRepoPreviewUrl, pickPreviewUrl, type MonorepoPreviewScope } from "@/lib/repo/preview-url";
 import { listAppRoots } from "@/lib/repo/repo-picker";
 import type { RepoAnalysisResult } from "@/lib/repo/repo-types";
 
@@ -24,14 +24,19 @@ export const PREVIEW_LOOKUP_PERMISSIONS = { metadata: "read", deployments: "read
  * or any other mint failure falls back to the repo homepage already read (still public https only,
  * no extra GitHub call); it never fails the analysis.
  */
-async function installedPreviewUrl(installationId: number, fullName: string, homepage: string | null): Promise<string | null> {
+async function installedPreviewUrl(
+  installationId: number,
+  fullName: string,
+  homepage: string | null,
+  scope?: MonorepoPreviewScope,
+): Promise<string | null> {
   let token: string;
   try {
     ({ token } = await mintReadOnlyInstallationToken(installationId, { ...PREVIEW_LOOKUP_PERMISSIONS }));
   } catch {
-    return pickPreviewUrl([], homepage);
+    return pickPreviewUrl([], homepage, undefined, scope);
   }
-  return fetchRepoPreviewUrl({ fullName, token, homepage });
+  return fetchRepoPreviewUrl({ fullName, token, homepage, scope });
 }
 
 /**
@@ -69,9 +74,11 @@ export async function analyzeGithubRepo(input: {
     files: fetched.files,
     allPaths: fetched.allPaths,
   });
+  const scope: MonorepoPreviewScope | undefined =
+    appRoots.length > 1 ? { rootPath: rootPath ?? "", appRoots } : undefined;
   const previewUrl = await (installation
-    ? installedPreviewUrl(installation.installationId, fullName, fetched.homepage)
-    : fetchRepoPreviewUrl({ fullName, token: null, homepage: fetched.homepage })
+    ? installedPreviewUrl(installation.installationId, fullName, fetched.homepage, scope)
+    : fetchRepoPreviewUrl({ fullName, token: null, homepage: fetched.homepage, scope })
   ).catch(() => null);
   return { appRoots, analysis, previewUrl };
 }

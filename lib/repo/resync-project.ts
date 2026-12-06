@@ -19,7 +19,8 @@ import type { CapturedPage } from "@/lib/repo/capture-pages";
 import { captureBasePath, capturablePaths } from "@/lib/repo/capture-paths";
 import { saveRepoBootstrap } from "@/lib/repo/create-project-from-analysis";
 import { mergeIntoRemoteCanvas } from "@/lib/repo/remote-canvas";
-import { repoInputError } from "@/lib/repo/repo-picker";
+import { findInstalledRepo, repoInputError } from "@/lib/repo/repo-picker";
+import type { GithubRepoSummary } from "@/lib/repo/github-app";
 import { mergeRepoVariables } from "@/lib/repo/repo-variables";
 import type { LinkedRepoInfo, RepoAnalysisResult } from "@/lib/repo/repo-types";
 import { analyzeTarget, requestCapture, uploadCaptures, type AnalyzeTarget } from "@/lib/repo/setup-requests";
@@ -189,24 +190,77 @@ export function resyncProject(project: ResyncProjectRef, opts: ResyncOptions): P
   return run;
 }
 
+/**
+ * Builds the analyze target for Re-sync. Projects originally linked through the deleted OAuth mode
+ * lack an `installationId`; when GitHub App access is available (or unknown), resolve the repo
+ * against the user's current installations before falling back to unauthenticated public access.
+ */
+export async function resolveResyncTarget(
+  repo: LinkedRepoInfo,
+  opts: {
+    signal: AbortSignal;
+    github?: ResyncOptions["github"];
+    fetchImpl?: typeof fetch;
+  },
+): Promise<AnalyzeTarget> {
+  if (repo.installationId) {
+    return {
+      kind: "installed",
+      repo: {
+        installationId: repo.installationId,
+        fullName: repo.fullName,
+        id: repo.githubRepoId ?? 0,
+        defaultBranch: repo.defaultBranch,
+      },
+    };
+  }
+  if (opts.github?.connected !== false) {
+    try {
+      const doFetch = opts.fetchImpl ?? fetch;
+      const res = await doFetch("/api/integrations/github/repos", {
+        cache: "no-store",
+        signal: opts.signal,
+      });
+      if (res.ok) {
+        const data = (await res.json().catch(() => ({}))) as { repos?: unknown };
+        const repos = Array.isArray(data.repos)
+          ? (data.repos as Array<GithubRepoSummary & { installationId?: number }>)
+          : [];
+        const matched = findInstalledRepo(repos, repo.fullName);
+        if (matched && typeof matched.installationId === "number" && matched.installationId > 0) {
+          return {
+            kind: "installed",
+            repo: {
+              installationId: matched.installationId,
+              fullName: matched.fullName,
+              id: matched.id,
+              defaultBranch: matched.defaultBranch ?? repo.defaultBranch,
+            },
+          };
+        }
+      }
+    } catch (error) {
+      if (opts.signal.aborted) throw error;
+      // Fall back to public access when the installation lookup is unavailable.
+    }
+  }
+  return {
+    kind: "public",
+    fullName: repo.fullName,
+    githubConnected: opts.github?.connected ?? false,
+    githubConfigured: opts.github?.configured ?? false,
+  };
+}
+
 async function runResync(project: ResyncProjectRef, opts: ResyncOptions): Promise<ResyncOutcome> {
   const repo = project.linkedRepo;
   if (!repo || repo.source !== "github") throw new Error("This project is not linked to a GitHub repo.");
   const signal = opts.signal ?? new AbortController().signal;
-  const target: AnalyzeTarget = repo.installationId
-    ? {
-        kind: "installed",
-        repo: { installationId: repo.installationId, fullName: repo.fullName, id: repo.githubRepoId ?? 0, defaultBranch: repo.defaultBranch },
-      }
-    : {
-        kind: "public",
-        fullName: repo.fullName,
-        githubConnected: opts.github?.connected ?? false,
-        githubConfigured: opts.github?.configured ?? false,
-      };
   const convex = opts.convex;
   const convexProjectId = convex && project.convexProjectId ? (project.convexProjectId as Id<"projects">) : null;
   try {
+    const target = await resolveResyncTarget(repo, { signal, github: opts.github });
+    if (signal.aborted) return "aborted";
     // "" is the repo root, so the server analyzes it instead of asking Which app? again.
     const result = await analyzeTarget(target, repo.rootPath ?? "", signal, Boolean(convex));
     if (signal.aborted) return "aborted";

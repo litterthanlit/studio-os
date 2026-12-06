@@ -789,6 +789,7 @@ function extractFontsFromCssFontVar(value: string, fontMap: Map<string, RepoFont
 
 function extractRoutesFromPaths(paths: string[], normRoot: string): RepoRouteSummary[] {
   const byRoute = new Map<string, RepoRouteSummary>();
+  let fallbackIndexHtml: string | null = null;
 
   for (const raw of paths) {
     const clean = sanitizeRelativeRepoPath(raw);
@@ -796,13 +797,19 @@ function extractRoutesFromPaths(paths: string[], normRoot: string): RepoRouteSum
     if (normRoot && !clean.startsWith(`${normRoot}/`)) continue;
     const rel = toScopedRel(clean, normRoot);
 
+    if ((rel === "index.html" || rel === "public/index.html") && (!fallbackIndexHtml || rel === "index.html")) {
+      fallbackIndexHtml = clean;
+    }
+
     // Next.js App Router: app/**/page.{tsx,jsx,mdx}
     const appPageMatch = rel.match(/^(?:src\/)?app\/(?:(.*)\/)?page\.(?:tsx|jsx|mdx)$/);
     if (appPageMatch) {
       const rawSegs = (appPageMatch[1] ?? "").split("/").filter(Boolean);
-      const visibleSegs = rawSegs.filter(
-        (seg) => !(seg.startsWith("(") && seg.endsWith(")")) && !seg.startsWith("@"),
-      );
+      // Parallel-route slots (@modal) and intercepting routes ((.)photo) are not standalone pages.
+      if (rawSegs.some((seg) => seg.startsWith("@") || /^\(\.{1,3}\)/.test(seg))) {
+        continue;
+      }
+      const visibleSegs = rawSegs.filter((seg) => !(seg.startsWith("(") && seg.endsWith(")")));
       const routePath = "/" + visibleSegs.join("/");
       if (!byRoute.has(routePath)) {
         byRoute.set(routePath, { path: routePath, filePath: clean, kind: "page" });
@@ -823,6 +830,11 @@ function extractRoutesFromPaths(paths: string[], normRoot: string): RepoRouteSum
         byRoute.set(routePath, { path: routePath, filePath: clean, kind: "page" });
       }
     }
+  }
+
+  // Standard Vite / SPA apps with an index.html entry point still serve "/".
+  if (byRoute.size === 0 && fallbackIndexHtml) {
+    byRoute.set("/", { path: "/", filePath: fallbackIndexHtml, kind: "page" });
   }
 
   return Array.from(byRoute.values())

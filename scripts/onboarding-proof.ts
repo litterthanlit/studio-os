@@ -67,7 +67,7 @@ import { POST as analyzeRepoPOST } from "../app/api/projects/analyze-repo/route"
 import { analyzeGithubRepo } from "../lib/repo/analyze-github";
 import { takeFitOnOpen } from "../lib/canvas/fit-on-open";
 import { generateKeyPairSync } from "node:crypto";
-import { mergeResync, resyncActions, resyncProject } from "../lib/repo/resync-project";
+import { mergeResync, resolveResyncTarget, resyncActions, resyncProject } from "../lib/repo/resync-project";
 import { withRepoBaseline } from "../lib/repo/repo-variables";
 import { decideSignedInCanvasSource, reconcileCanvasSources } from "../lib/canvas/canvas-convex-sync";
 import { loadCanvasSyncMetadata } from "../lib/canvas/canvas-persistence";
@@ -1602,6 +1602,132 @@ async function proveFinalWave() {
   console.log("final wave: base-path captures and references, Re-sync matching under the base path, hourly rate-limit copy, 403 and Re-sync sign-in copy, repo-mode baselines, aborted uploads, one Re-sync at a time, deploy docs passed");
 }
 
+async function proveCodexAuditFixes() {
+  const publicLookup = async () => ["93.184.216.34"];
+
+  // 1. [P2] Legacy OAuth private repo (no installationId) resolves against installed GitHub App repos before falling back.
+  let repoFetchCalls = 0;
+  const resolvedInstalled = await resolveResyncTarget(
+    {
+      source: "github",
+      fullName: "acme/private-app",
+      repoKey: "github.com/acme/private-app",
+      defaultBranch: "main",
+    },
+    {
+      signal: new AbortController().signal,
+      github: { connected: true, configured: true },
+      fetchImpl: (async () => {
+        repoFetchCalls += 1;
+        return new Response(
+          JSON.stringify({
+            repos: [
+              { id: 99, installationId: 77, fullName: "acme/private-app", name: "private-app", owner: "acme", private: true, defaultBranch: "main" },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }) as typeof fetch,
+    },
+  );
+  assert.equal(repoFetchCalls, 1, "legacy repo without installationId checks installed repos");
+  assert.equal(resolvedInstalled.kind, "installed");
+  if (resolvedInstalled.kind === "installed") {
+    assert.equal(resolvedInstalled.repo.installationId, 77);
+  }
+
+  let skippedCalls = 0;
+  const resolvedSignedOut = await resolveResyncTarget(
+    {
+      source: "github",
+      fullName: "acme/private-app",
+      repoKey: "github.com/acme/private-app",
+      defaultBranch: "main",
+    },
+    {
+      signal: new AbortController().signal,
+      github: { connected: false, configured: true },
+      fetchImpl: (async () => {
+        skippedCalls += 1;
+        return new Response("{}", { status: 200 });
+      }) as typeof fetch,
+    },
+  );
+  assert.equal(skippedCalls, 0, "when GitHub is known disconnected, skip installation lookup");
+  assert.equal(resolvedSignedOut.kind, "public");
+
+  // 2. [P2] Monorepo imports pick the chosen app's deployment, never a sibling app's newer deployment.
+  const monorepoDeploys = [
+    { environment: "Production – docs", createdAt: "2026-12-06T12:00:00Z", state: "success", environmentUrl: "https://docs.acme.com" },
+    { environment: "Production – web", createdAt: "2026-12-05T12:00:00Z", state: "success", environmentUrl: "https://web.acme.com" },
+  ];
+  assert.equal(
+    await pickPreviewUrl(monorepoDeploys, "https://acme.com", publicLookup, {
+      rootPath: "apps/web",
+      appRoots: ["apps/web", "apps/docs"],
+    }),
+    "https://web.acme.com",
+    "monorepo apps/web picks Production – web over newer Production – docs",
+  );
+  assert.equal(
+    await pickPreviewUrl([monorepoDeploys[0]!], "https://acme.com", publicLookup, {
+      rootPath: "apps/web",
+      appRoots: ["apps/web", "apps/docs"],
+    }),
+    null,
+    "monorepo apps/web returns null rather than capturing sibling docs or unrelated homepage",
+  );
+  assert.equal(
+    await pickPreviewUrl([monorepoDeploys[0]!], "https://acme.com", publicLookup, {
+      rootPath: "",
+      appRoots: ["", "apps/docs"],
+    }),
+    "https://acme.com",
+    "monorepo root ignores sibling Production – docs and uses root homepage",
+  );
+
+  // 3. [P2] Cancelled folder read cannot start setup after modal closes or Back is pressed.
+  const modalSrc = readFileSync(path.join(ROOT, "components/new-project-modal.tsx"), "utf8");
+  assert.match(modalSrc, /setup\.cancel\(\);\s*folderReadGenRef\.current \+= 1;/, "cancelSetup invalidates in-flight folder reads");
+  assert.match(
+    modalSrc,
+    /const gen = \+\+folderReadGenRef\.current;[\s\S]*await readFolderSelection\(fileList, normalizedRoot\);\s*if \(folderReadGenRef\.current !== gen\) return;\s*startSetup\(/,
+    "resolved folder read aborts cleanly if cancelled while reading",
+  );
+
+  // 4. [P2] Standard Vite app with index.html produces "/" so onboarding and Re-sync capture it.
+  const viteAnalysis = analyzeRepoFiles({
+    source: "github",
+    fullName: "acme/vite-landing",
+    files: [
+      { path: "package.json", content: JSON.stringify({ name: "vite-landing", dependencies: { react: "^19.0.0" }, devDependencies: { vite: "^6.0.0" } }) },
+      { path: "index.html", content: "<!doctype html><html><body><div id='root'></div></body></html>" },
+    ],
+    allPaths: ["package.json", "vite.config.ts", "index.html", "src/App.tsx"],
+  });
+  assert.deepEqual(capturablePaths(viteAnalysis.routes), ["/"], "standard Vite app with index.html captures /");
+
+  // 5. [P3] Next.js parallel-route slots (@modal) are never mistaken for standalone pages.
+  const slotAnalysis = analyzeRepoFiles({
+    source: "github",
+    fullName: "acme/next-slots",
+    files: [{ path: "package.json", content: JSON.stringify({ name: "next-slots", dependencies: { next: "^16.0.0", react: "^19.0.0" } }) }],
+    allPaths: ["package.json", "app/page.tsx", "app/@modal/internal/page.tsx", "app/pricing/page.tsx"],
+  });
+  assert.deepEqual(capturablePaths(slotAnalysis.routes), ["/", "/pricing"], "analyzer skips @modal slot-only pages");
+  assert.deepEqual(
+    capturablePaths([
+      { path: "/", filePath: "app/page.tsx", kind: "page" },
+      { path: "/internal", filePath: "app/@modal/internal/page.tsx", kind: "page" },
+      { path: "/photo", filePath: "app/(.)photo/page.tsx", kind: "page" },
+    ]),
+    ["/"],
+    "capturablePaths also rejects pre-stripped @slot and intercepting routes via filePath",
+  );
+
+  console.log("codex audit fixes: legacy OAuth re-sync, monorepo deployment scope, folder cancel guard, Vite index.html route, and @slot filter passed");
+}
+
 proveDeployedSite()
   .then(proveCapturePages)
   .then(proveSetupProgress)
@@ -1612,6 +1738,7 @@ proveDeployedSite()
   .then(proveResync)
   .then(proveFinalWave)
   .then(proveProgressView)
+  .then(proveCodexAuditFixes)
   .then(
   () => console.log("onboarding proof: all checks passed"),
   (error) => {

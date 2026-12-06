@@ -48,6 +48,7 @@ import { isEditableVectorFrame } from "@/lib/canvas/pen-path";
 import { CanvasRulersOverlay, type CanvasGuide } from "./CanvasRulersOverlay";
 import { CanvasInspectOverlay } from "./CanvasInspectOverlay";
 import { InspectorPanelV3 } from "./InspectorPanelV3";
+import { ClaudePanel } from "./ClaudePanel";
 import { EditorLeftPanel, type EditorLeftTabId } from "./EditorLeftPanel";
 import { EditorTransportBar } from "./EditorTransportBar";
 import { PromptComposerV2 } from "./PromptComposerV2";
@@ -114,6 +115,7 @@ type UnifiedCanvasViewProps = {
   initialFocusItemId?: string | null;
   initialFocusNodeId?: string | null;
   initialFocusDirectionId?: string | null;
+  initialOpenClaude?: boolean;
   embedConfig?: CanvasEmbedConfig;
 };
 
@@ -168,7 +170,9 @@ function getVisibleCanvasRect(container: HTMLElement): VisibleCanvasRect {
     const r = leftPanel.getBoundingClientRect();
     if (r.width > 0) left = Math.max(left, r.right - containerRect.left + CHROME_GAP);
   }
-  const inspector = shell?.querySelector<HTMLElement>(":scope > .editor-inspector");
+  const inspector = shell?.querySelector<HTMLElement>(
+    ":scope > .editor-inspector, :scope > .editor-claude-panel",
+  );
   if (inspector) {
     const r = inspector.getBoundingClientRect();
     if (r.width > 0) right = Math.min(right, r.left - containerRect.left - CHROME_GAP);
@@ -286,6 +290,7 @@ export function UnifiedCanvasView({
   initialFocusItemId,
   initialFocusNodeId,
   initialFocusDirectionId,
+  initialOpenClaude,
   embedConfig,
 }: UnifiedCanvasViewProps) {
   const { state, dispatch, agentPresence, isHydrated, initialReconcileDone } = useCanvas();
@@ -367,6 +372,17 @@ export function UnifiedCanvasView({
   const directionTarget = directionMode === "agent" ? "agent" : "engine";
 
   const [inspectorUserChoice, setInspectorUserChoice] = React.useState<boolean | null>(null);
+  const [claudeOpen, setClaudeOpen] = React.useState<boolean>(() =>
+    Boolean(initialOpenClaude && !embedConfig),
+  );
+  React.useEffect(() => {
+    if (!initialOpenClaude || embedConfig || typeof window === "undefined") return;
+    const url = new URL(window.location.href);
+    if (url.searchParams.has("welcome")) {
+      url.searchParams.delete("welcome");
+      window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
+    }
+  }, [initialOpenClaude, embedConfig]);
   const showInspector = compactBreakpoints ? (inspectorUserChoice ?? inspectorAutoOpen) : (inspectorUserChoice ?? true);
   const setShowInspector = React.useCallback(
     (next: React.SetStateAction<boolean>) =>
@@ -376,6 +392,14 @@ export function UnifiedCanvasView({
       }),
     [compactBreakpoints, inspectorAutoOpen],
   );
+  const handleToggleInspector = React.useCallback(() => {
+    if (claudeOpen) {
+      setClaudeOpen(false);
+      setShowInspector(true);
+      return;
+    }
+    setShowInspector((v) => !v);
+  }, [claudeOpen, setShowInspector]);
 
   React.useLayoutEffect(() => {
     if (!compactBreakpoints) return;
@@ -805,7 +829,7 @@ export function UnifiedCanvasView({
     dispatch,
     activeTool,
     onToggleLayers: () => setShowLayers((v) => !v),
-    onToggleInspector: () => setShowInspector((v) => !v),
+    onToggleInspector: handleToggleInspector,
     onFocusPrompt: openPromptDrawer,
     onSetActiveTool: handleToolChange,
     onToggleSketchEraser: () => setSketchEraser((v) => !v),
@@ -2473,8 +2497,11 @@ export function UnifiedCanvasView({
         projectId={projectId}
         layersVisible={showLayers}
         onToggleLayers={() => setShowLayers((v) => !v)}
-        inspectorVisible={showInspector}
-        onToggleInspector={() => setShowInspector((v) => !v)}
+        inspectorVisible={showInspector && !claudeOpen}
+        onToggleInspector={handleToggleInspector}
+        claudeVisible={claudeOpen && !embedConfig}
+        onToggleClaude={embedConfig ? undefined : () => setClaudeOpen((v) => !v)}
+        hideClaude={Boolean(embedConfig)}
         hasArtboards={hasArtboards}
         activeBreakpoint={state.activeBreakpoint ?? "desktop"}
         onBreakpointChange={(bp) => dispatch({ type: "SET_ACTIVE_BREAKPOINT", breakpoint: bp })}
@@ -2513,8 +2540,13 @@ export function UnifiedCanvasView({
         />
       )}
 
-      {/* Floating Right Island (Design Inspector / Inspect Dev Panel) */}
-      {showInspector && (
+      {/* Floating Right Island: Claude panel and Design Inspector share the right rail; Claude wins while open. */}
+      {claudeOpen && !embedConfig ? (
+        <ClaudePanel
+          projectId={projectId}
+          onClose={() => setClaudeOpen(false)}
+        />
+      ) : showInspector ? (
         <InspectorPanelV3
           projectId={projectId}
           inspectMode={inspectMode}
@@ -2529,7 +2561,7 @@ export function UnifiedCanvasView({
           onOpenBrainstorm={handleOpenBrainstormFromSketch}
           onEditVector={handleEditVector}
         />
-      )}
+      ) : null}
 
       {/* Section library panel */}
       <AnimatePresence>

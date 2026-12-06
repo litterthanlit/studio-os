@@ -113,6 +113,9 @@ type MiniRailProps = {
   onOpenShortcuts?: () => void;
   hideHomeLink?: boolean;
   hideAgentConnect?: boolean;
+  claudeVisible?: boolean;
+  onToggleClaude?: () => void;
+  hideClaude?: boolean;
 };
 
 function RailButton({
@@ -215,6 +218,9 @@ export function MiniRail({
   onOpenShortcuts,
   hideHomeLink = false,
   hideAgentConnect = false,
+  claudeVisible = false,
+  onToggleClaude,
+  hideClaude = false,
 }: MiniRailProps) {
   const ThemeIcon =
     editorThemePreference === "light"
@@ -809,6 +815,31 @@ export function MiniRail({
               <ExportPopover projectId={projectId} open={exportOpen} />
             </div>
           </div>
+
+          {!hideClaude && onToggleClaude && (
+            <button
+              type="button"
+              onClick={onToggleClaude}
+              title="Toggle Claude panel"
+              aria-label="Claude"
+              aria-pressed={claudeVisible}
+              className={cn(
+                "flex h-8 cursor-pointer items-center gap-1.5 rounded-[6px] px-2.5 text-[12px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/60",
+                claudeVisible
+                  ? "bg-[var(--accent)] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.18)]"
+                  : "bg-transparent text-[var(--text-primary)]/90 hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]",
+              )}
+            >
+              <span
+                className={cn(
+                  "size-1.5 shrink-0 rounded-full",
+                  claudeVisible ? "bg-white" : "bg-[var(--accent)]",
+                )}
+                aria-hidden="true"
+              />
+              <span>Claude</span>
+            </button>
+          )}
 
           {(onCycleEditorTheme || onOpenShortcuts) && (
             <div

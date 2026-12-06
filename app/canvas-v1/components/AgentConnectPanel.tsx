@@ -149,20 +149,22 @@ export function AgentConnectPanel({
     Boolean(projectId) && signedIn,
   );
   const grants = useQuery(api.oauth.listMyGrants, signedIn ? {} : "skip");
-  const tokens = useQuery(api.agentTokens.listMine, signedIn ? {} : "skip");
 
   const [nowMs] = React.useState(() => Date.now());
+  // Drive OAuth confirmation from active OAuth grants (never unused PATs).
+  // When opened outside a specific project (e.g. during repo onboarding before projectId is ready),
+  // include project-scoped grants too so a consent approval immediately flips Waiting -> Connected.
   const connectionSummary = React.useMemo(
     () =>
       signedIn
         ? summarizeAgentConnections({
             grants,
-            tokens,
             convexProjectId,
+            includeProjectScoped: !projectId,
             nowMs,
           })
         : null,
-    [signedIn, grants, tokens, convexProjectId, nowMs],
+    [signedIn, grants, convexProjectId, projectId, nowMs],
   );
 
   const selectedClient = React.useSyncExternalStore<AgentClientId>(
@@ -384,6 +386,7 @@ export function AgentConnectPanel({
         <li className="flex items-start gap-2.5">
           <StepBadge number={2} />
           <p className="min-w-0 flex-1 pt-0.5 text-[11.5px] leading-[1.45] text-[var(--text-secondary)]">
+            <span className="font-medium text-[var(--text-primary)]">{instruction.authAction}</span>{" "}
             Press Allow when Studio OS opens. No token to paste.
           </p>
         </li>

@@ -24,6 +24,7 @@
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
+import { summarizeAgentConnections } from "@/lib/agent/agent-connection-summary";
 import {
   connectInstructions,
   type AgentClientId,
@@ -2146,13 +2147,38 @@ function proveConnectInstructions() {
 
   const claudeCode = connectInstructions("claude-code", mcpUrl);
   assert.ok(claudeCode.snippet.startsWith("claude mcp add"), "claude-code starts with claude mcp add");
+  assert.match(claudeCode.authAction, /\/mcp.*Authenticate/i, "claude-code step 2 shows /mcp -> Authenticate");
 
   const claudeApp = connectInstructions("claude-app", mcpUrl);
   assert.equal(claudeApp.step1, "Settings › Connectors › Add custom connector, paste");
   assert.equal(claudeApp.snippet, mcpUrl);
+  assert.ok(claudeApp.authAction.length > 0);
 
   const cursor = connectInstructions("cursor", mcpUrl);
   assert.ok(cursor.deepLink?.startsWith("cursor://"), "cursor has cursor:// deepLink");
+  assert.match(cursor.authAction, /Connect.*Tools & MCP/i, "cursor step 2 shows Connect in Tools & MCP");
+
+  const antigravity = connectInstructions("other", mcpUrl, "antigravity");
+  assert.match(antigravity.authAction, /Authenticate/i, "antigravity step 2 shows Authenticate");
+
+  const gemini = connectInstructions("other", mcpUrl, "gemini");
+  assert.ok(gemini.snippet.includes("--scope user"), "gemini CLI command uses --scope user so it works from home dir");
+  assert.match(gemini.authAction, /\/mcp auth/i, "gemini step 2 shows /mcp auth");
+
+  // [P2] Project-scoped OAuth grants surface in Settings & onboarding when includeProjectScoped is true
+  const scopedGrant = [{ clientName: "Claude Code", projectId: "proj_123" }];
+  assert.equal(
+    summarizeAgentConnections({ grants: scopedGrant, convexProjectId: null }),
+    null,
+    "default project-scoped check still filters out other-project grants",
+  );
+  const allGrantsSummary = summarizeAgentConnections({
+    grants: scopedGrant,
+    convexProjectId: null,
+    includeProjectScoped: true,
+  });
+  assert.equal(allGrantsSummary?.count, 1, "includeProjectScoped includes project-scoped grants");
+  assert.deepEqual(allGrantsSummary?.names, ["Claude Code"]);
 
   // Task 12: official SVG marks under public/agents/ and token-free AgentConnectPanel
   const logosSrc = readFileSync(path.join(ROOT, "app/canvas-v1/components/AgentClientLogos.tsx"), "utf8");
@@ -2181,27 +2207,49 @@ function proveConnectInstructions() {
     "buildCodexAddCommand",
     "TokenAddCommand",
     "api.agentTokens.create",
+    "api.agentTokens.listMine",
   ]) {
     assert.ok(!panelSrc.includes(forbidden), `AgentConnectPanel must not reference ${forbidden}`);
   }
   assert.ok(panelSrc.includes("One link for every agent."), "heading matches mockup");
+  assert.ok(panelSrc.includes("instruction.authAction"), "step 2 renders the client-specific OAuth start action");
   assert.ok(
     panelSrc.includes("Press Allow when Studio OS opens. No token to paste."),
     "step 2 matches mockup",
   );
   assert.ok(panelSrc.includes("Waiting for your agent…") && panelSrc.includes("Connected"), "footer status copy matches spec");
   assert.ok(panelSrc.includes("grid-cols-5"), "5-column client selector");
+  assert.ok(panelSrc.includes("includeProjectScoped: !projectId"), "onboarding without projectId includes project-scoped grants");
+
+  const progressSrc = readFileSync(path.join(ROOT, "components/new-project/RepoSetupProgress.tsx"), "utf8");
+  assert.ok(
+    progressSrc.includes("projectId={readyProjectId ?? undefined}"),
+    "RepoSetupProgress passes readyProjectId to AgentConnectPanel",
+  );
+  assert.ok(
+    progressSrc.includes("connectToggleRef.current?.focus"),
+    "RepoSetupProgress returns focus to the toggle button on Not now",
+  );
+
+  const railSrc = readFileSync(path.join(ROOT, "app/canvas-v1/components/MiniRail.tsx"), "utf8");
+  assert.match(
+    railSrc,
+    /onClose=\{\(\) => \{\s*setAgentOpen\(false\);\s*agentButtonRef\.current\?\.focus\(\{ preventScroll: true \}\);\s*\}\}/,
+    "MiniRail Not now restores focus to the Connect agent trigger just like Escape",
+  );
 
   const settingsSrc = readFileSync(
     path.join(ROOT, "app/(dashboard)/settings/AgentConnectionsSection.tsx"),
     "utf8",
   );
   assert.ok(settingsSrc.includes("Use a token instead"), "Settings puts PATs under Use a token instead disclosure");
+  assert.ok(settingsSrc.includes("includeProjectScoped: true"), "Settings includes project-scoped grants for logo status");
+  assert.ok(settingsSrc.includes("token.lastUsedAt"), "Settings ignores unused personal access tokens for logo status");
 
   const designMd = readFileSync(path.join(ROOT, "DESIGN.md"), "utf8");
   assert.ok(designMd.includes("public/agents/"), "DESIGN.md records the official agent marks exception");
 
-  console.log("connect instructions & panel (Tasks 11-12): all 5 clients, official SVGs, and token-free panel verified");
+  console.log("connect instructions & panel (Tasks 11-12 + 5 Codex fixes): verified");
 }
 
 proveDeployedSite()

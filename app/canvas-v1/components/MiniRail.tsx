@@ -770,7 +770,10 @@ export function MiniRail({
                   <AgentConnectPanel
                     projectId={projectId}
                     agentActive={Boolean(agentPresence)}
-                    onClose={() => setAgentOpen(false)}
+                    onClose={() => {
+                      setAgentOpen(false);
+                      agentButtonRef.current?.focus({ preventScroll: true });
+                    }}
                   />
                 </div>
               )}

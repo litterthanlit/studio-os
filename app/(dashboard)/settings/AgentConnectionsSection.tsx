@@ -208,10 +208,19 @@ export function AgentConnectionsSection() {
   const codexAddCommand = snippetToken ? buildCodexAddCommand(mcpUrl, snippetToken) : "";
   const codexSnippet = snippetToken ? buildCodexMcpConfig(mcpUrl, snippetToken) : "";
 
+  // Include all active OAuth grants (account-wide and project-scoped) and only personal tokens
+  // that have actually been used by a client, so generating an unused token never lights up a logo.
   const connectionSummary = React.useMemo(
     () =>
       currentUser
-        ? summarizeAgentConnections({ grants, tokens, nowMs })
+        ? summarizeAgentConnections({
+            grants,
+            tokens: (tokens ?? []).filter(
+              (token: { lastUsedAt?: number }) => typeof token.lastUsedAt === "number",
+            ),
+            includeProjectScoped: true,
+            nowMs,
+          })
         : null,
     [currentUser, grants, tokens, nowMs],
   );

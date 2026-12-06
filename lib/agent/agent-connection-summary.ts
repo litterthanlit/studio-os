@@ -25,18 +25,23 @@ export function normalizeConnectionName(raw: string): string {
 function matchesProjectScope(
   itemProjectId: string | null | undefined,
   convexProjectId: string | null | undefined,
+  includeProjectScoped?: boolean,
 ): boolean {
+  if (includeProjectScoped) return true;
   return !itemProjectId || (Boolean(convexProjectId) && itemProjectId === convexProjectId);
 }
 
 /**
  * Summarizes active OAuth grants and unexpired personal access tokens scoped to
  * the given project (or account-wide grants/tokens without a `projectId`).
+ * Pass `includeProjectScoped: true` when summarizing across all projects (e.g. Settings
+ * or onboarding before a project id exists).
  */
 export function summarizeAgentConnections(args: {
   grants?: ReadonlyArray<AgentConnectionGrant> | null;
   tokens?: ReadonlyArray<AgentConnectionToken> | null;
   convexProjectId?: string | null;
+  includeProjectScoped?: boolean;
   nowMs?: number;
 }): AgentConnectionSummary | null {
   const nowMs = args.nowMs ?? Date.now();
@@ -52,14 +57,14 @@ export function summarizeAgentConnections(args: {
   };
 
   for (const grant of args.grants ?? []) {
-    if (matchesProjectScope(grant.projectId, args.convexProjectId)) {
+    if (matchesProjectScope(grant.projectId, args.convexProjectId, args.includeProjectScoped)) {
       addName(grant.clientName);
     }
   }
 
   for (const token of args.tokens ?? []) {
     if (
-      matchesProjectScope(token.projectId, args.convexProjectId) &&
+      matchesProjectScope(token.projectId, args.convexProjectId, args.includeProjectScoped) &&
       (token.expiresAt == null || token.expiresAt > nowMs)
     ) {
       addName(token.name);

@@ -255,9 +255,9 @@ export function buildCursorMcpAddCommand(mcpUrl: string, token?: string | null):
   return `node -e ${shellSingleQuote(script)}`;
 }
 
-/** Registers Studio OS with Gemini CLI via Streamable HTTP OAuth (zero token). */
+/** Registers Studio OS with Gemini CLI via Streamable HTTP OAuth (zero token, user scope). */
 export function buildGeminiCliOAuthAddCommand(mcpUrl: string): string {
-  return `gemini mcp add --transport http studio-os ${shellSingleQuote(mcpUrl)}`;
+  return `gemini mcp add --transport http --scope user studio-os ${shellSingleQuote(mcpUrl)}`;
 }
 
 /**

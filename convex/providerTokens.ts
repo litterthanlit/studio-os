@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { v } from "convex/values";
-import { action, internalAction, internalMutation, internalQuery, mutation, query } from "./_generated/server";
+import { action, internalAction, internalMutation, internalQuery, mutation } from "./_generated/server";
 import { internal } from "./_generated/api";
 import { assertServiceSecret } from "./authHelpers";
 
@@ -187,37 +187,6 @@ export const upsertEncryptedByUserId = internalMutation({
   },
 });
 
-export const getEncryptedByUserId = internalQuery({
-  args: {
-    userId: v.id("users"),
-    provider,
-  },
-  handler: async (ctx, args) => {
-    return await ctx.db
-      .query("integrations")
-      .withIndex("by_user_provider", (q: any) => q.eq("userId", args.userId).eq("provider", args.provider))
-      .unique();
-  },
-});
-
-export const getAccessTokenForServer = action({
-  args: {
-    serviceSecret: v.string(),
-    userId: v.id("users"),
-    provider,
-  },
-  returns: v.union(v.string(), v.null()),
-  handler: async (ctx, args): Promise<string | null> => {
-    assertServiceSecret(args.serviceSecret);
-    const row = await ctx.runQuery(internal.providerTokens.getEncryptedByUserId, {
-      userId: args.userId,
-      provider: args.provider,
-    });
-    if (!row?.encryptedAccessToken) return null;
-    return await decrypt(row.encryptedAccessToken);
-  },
-});
-
 export const deleteTokensForServer = mutation({
   args: {
     serviceSecret: v.string(),
@@ -237,32 +206,27 @@ export const deleteTokensForServer = mutation({
   },
 });
 
-export const getIntegrationMetadataForServer = query({
-  args: {
-    serviceSecret: v.string(),
-    userId: v.id("users"),
-    provider,
-  },
-  returns: v.union(
-    v.null(),
-    v.object({
-      hasToken: v.boolean(),
-      scopes: v.array(v.string()),
-      metadata: v.any(),
-    })
-  ),
-  handler: async (ctx, args) => {
-    assertServiceSecret(args.serviceSecret);
-    const row = await ctx.db
+/**
+ * One-shot cleanup for the deleted OAuth-app mode. Its rows (provider "github", metadata.mode "oauth")
+ * hold encrypted `repo`-scope (write) tokens that nothing reads any more. GitHub App rows (mode "app")
+ * are kept. Idempotent: a second run deletes nothing. Run once per deployment, see docs/deploy/github.md.
+ */
+export const purgeLegacyGithubOAuthTokens = internalMutation({
+  args: {},
+  returns: v.object({ deleted: v.number() }),
+  handler: async (ctx) => {
+    const rows = await ctx.db
       .query("integrations")
-      .withIndex("by_user_provider", (q: any) => q.eq("userId", args.userId).eq("provider", args.provider))
-      .unique();
-    if (!row) return null;
-    return {
-      hasToken: Boolean(row.encryptedAccessToken),
-      scopes: row.scopes,
-      metadata: row.metadata ?? null,
-    };
+      .withIndex("by_provider", (q: any) => q.eq("provider", "github"))
+      .collect();
+    let deleted = 0;
+    for (const row of rows) {
+      if (row.provider === "github" && row.metadata?.mode === "oauth") {
+        await ctx.db.delete(row._id);
+        deleted += 1;
+      }
+    }
+    return { deleted };
   },
 });
 

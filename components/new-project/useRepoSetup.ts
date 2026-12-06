@@ -1,0 +1,152 @@
+"use client";
+
+import * as React from "react";
+import type { ConvexReactClient } from "convex/react";
+import type { RepoPickTarget } from "@/components/new-project/RepoPicker";
+import type { CapturedPage } from "@/lib/repo/capture-pages";
+import { createProjectFromAnalysis } from "@/lib/repo/create-project-from-analysis";
+import type { FolderPayload } from "@/lib/repo/read-folder-selection";
+import { SIGN_IN_MESSAGE } from "@/lib/repo/repo-picker";
+import type { RepoAnalysisResult } from "@/lib/repo/repo-types";
+import {
+  analyzeTarget,
+  requestCapture,
+  setupErrorFrom,
+  uploadCaptures,
+  type SetupError,
+} from "@/lib/repo/setup-requests";
+import {
+  applyAnalysis,
+  applyAppRoots,
+  applyCapture,
+  applyCreating,
+  applyPreviewUrl,
+  initialSetupState,
+  skipCapture,
+  type SetupState,
+} from "@/lib/repo/setup-steps";
+
+export { CAPTURE_WAIT_MS, type SetupError } from "@/lib/repo/setup-requests";
+export type SetupTarget = RepoPickTarget | { kind: "folder"; payload: FolderPayload; rootPath: string };
+export type SetupPhase = "choose" | "progress" | "error";
+
+/**
+ * The "Reading your repo" flow: Which app? (when the tree holds several), analyze, capture the
+ * deployed pages, create the project with them as references, then `openCanvas`. Every step checks
+ * the abort signal: `cancel` (close, Back, a new pick) stops it before anything is created.
+ */
+export function useRepoSetup({
+  convex,
+  convexReady,
+  currentUser,
+  openCanvas,
+}: {
+  convex: ConvexReactClient;
+  convexReady: boolean;
+  currentUser: unknown;
+  openCanvas: (projectId: string) => void;
+}) {
+  const [target, setTarget] = React.useState<SetupTarget | null>(null);
+  const [rootPath, setRootPath] = React.useState<string | undefined>(undefined);
+  const [state, setState] = React.useState<SetupState>(initialSetupState);
+  const [analysis, setAnalysis] = React.useState<RepoAnalysisResult | null>(null);
+  const [error, setError] = React.useState<SetupError | null>(null);
+  // When the running step started, for the "About N s left" line.
+  const [stepStartedAt, setStepStartedAt] = React.useState(0);
+  // While the connect-an-agent sheet is open the canvas waits; the designer opens it from the sheet.
+  const [readyProjectId, setReadyProjectId] = React.useState<string | null>(null);
+  const holdRef = React.useRef(false);
+  const abortRef = React.useRef<AbortController | null>(null);
+  React.useEffect(() => () => abortRef.current?.abort(), []);
+
+  function abortRun() {
+    abortRef.current?.abort();
+    abortRef.current = null;
+  }
+
+  /** Stops the run and drops the hold; never opens the canvas, even one that is ready and held. */
+  function cancel() {
+    abortRef.current?.abort();
+    abortRef.current = null;
+    holdRef.current = false;
+    setReadyProjectId(null);
+  }
+
+  function finish(projectId: string) {
+    if (!holdRef.current) return openCanvas(projectId);
+    setState((s) => ({ ...s, steps: { ...s.steps, taste: { status: "done" } } }));
+    setReadyProjectId(projectId);
+  }
+
+  async function start(next: SetupTarget, chosenRoot?: string) {
+    // Not cancel(): a retry with the connect sheet open keeps the canvas held.
+    abortRun();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    const { signal } = controller;
+    setTarget(next);
+    setRootPath(chosenRoot);
+    setAnalysis(null);
+    setError(null);
+    setReadyProjectId(null);
+    setState(initialSetupState());
+    setStepStartedAt(Date.now());
+    try {
+      // Signed out of Studio OS: say so before reading the repo, instead of a 401 and a looping retry.
+      if (convexReady && currentUser === null) throw new Error(SIGN_IN_MESSAGE);
+      const result = await analyzeTarget(next, chosenRoot, signal, convexReady);
+      if (signal.aborted) return;
+      const analysis = result.analysis;
+      if (!analysis || (chosenRoot === undefined && next.kind !== "folder" && result.appRoots.length > 1)) {
+        setState((s) => applyAppRoots(s, result.appRoots));
+        return;
+      }
+      setAnalysis(analysis);
+      let s = applyPreviewUrl(applyAnalysis(initialSetupState(), analysis), result.previewUrl);
+      setState(s);
+      setStepStartedAt(Date.now());
+      let captured: CapturedPage[] = [];
+      if (result.previewUrl && s.pages.length > 0) {
+        const pages = await requestCapture(result.previewUrl, s.pages.map((p) => p.path), signal);
+        if (signal.aborted) return;
+        captured = pages ?? [];
+        s = pages ? applyCapture(s, pages, s.pages.length) : skipCapture(s);
+      } else if (result.previewUrl) {
+        s = applyCapture(s, [], 0);
+      }
+      setState(applyCreating(s));
+      // A still-loading user (undefined) proceeds; the mutation itself rejects an unauthenticated caller.
+      if (convexReady && currentUser === null) throw new Error(SIGN_IN_MESSAGE);
+      const previewUrl = result.previewUrl;
+      const db = convexReady ? convex : null;
+      if (signal.aborted) return;
+      const { projectId } = await createProjectFromAnalysis(analysis, {
+        convex: db,
+        references: previewUrl && captured.some((p) => p.ok)
+          ? (convexProjectId) => uploadCaptures(captured, previewUrl, db, convexProjectId, signal)
+          : undefined,
+      });
+      if (signal.aborted) return;
+      finish(projectId);
+    } catch (err) {
+      if (signal.aborted) return;
+      setError(setupErrorFrom(err));
+    }
+  }
+
+  function chooseRoot(root: string) {
+    if (target) void start(target, root);
+  }
+
+  function retry() {
+    if (target) void start(target, rootPath);
+  }
+
+  function holdCanvas(hold: boolean) {
+    holdRef.current = hold;
+    if (!hold && readyProjectId) openCanvas(readyProjectId);
+  }
+
+  const phase: SetupPhase = error ? "error" : state.appRoots && !analysis ? "choose" : "progress";
+  return { target, rootPath, state, analysis, error, phase, stepStartedAt, readyProjectId, start, chooseRoot, retry, cancel, holdCanvas };
+}

@@ -6,8 +6,6 @@ import { getConvexClient } from "@/lib/convex/server";
 import {
   assertReadOnlyGithubPermissions,
   exchangeGithubUserCode,
-  exchangeGithubUserCodeWithOAuth,
-  fetchGithubUserProfile,
   getGithubAuthMode,
   listUserInstallations,
   verifyGithubOAuthState,
@@ -168,58 +166,38 @@ export async function GET(req: NextRequest) {
   try {
     const callbackUrl = `${origin}/api/auth/github/callback`;
 
-    if (authMode === "github-app") {
-      const oauth = await exchangeGithubUserCode(code, callbackUrl);
-      const installations = await listUserInstallations(oauth.accessToken);
+    const oauth = await exchangeGithubUserCode(code, callbackUrl);
+    const installations = await listUserInstallations(oauth.accessToken);
 
-      const validatedInstallations = installations.map((inst) => ({
-        ...inst,
-        readOnlyPerms: assertReadOnlyGithubPermissions(inst.permissions),
-      }));
+    const validatedInstallations = installations.map((inst) => ({
+      ...inst,
+      readOnlyPerms: assertReadOnlyGithubPermissions(inst.permissions),
+    }));
 
-      await client.action(api.providerTokens.storeTokensForServer, {
+    await client.action(api.providerTokens.storeTokensForServer, {
+      serviceSecret,
+      userId: verified.userId as Id<"users">,
+      provider: "github",
+      accessToken: oauth.accessToken,
+      refreshToken: oauth.refreshToken,
+      scopes: oauth.scopes,
+      expiresAt: oauth.expiresAt,
+      metadata: {
+        mode: "app",
+        installationIds: validatedInstallations.map((i) => i.installationId),
+      },
+    });
+
+    for (const inst of validatedInstallations) {
+      await client.mutation(api.githubRepos.upsertInstallationForServer, {
         serviceSecret,
         userId: verified.userId as Id<"users">,
-        provider: "github",
-        accessToken: oauth.accessToken,
-        refreshToken: oauth.refreshToken,
-        scopes: oauth.scopes,
-        expiresAt: oauth.expiresAt,
-        metadata: {
-          mode: "app",
-          installationIds: validatedInstallations.map((i) => i.installationId),
-        },
-      });
-
-      for (const inst of validatedInstallations) {
-        await client.mutation(api.githubRepos.upsertInstallationForServer, {
-          serviceSecret,
-          userId: verified.userId as Id<"users">,
-          installationId: inst.installationId,
-          accountLogin: inst.accountLogin,
-          accountType: inst.accountType,
-          repositorySelection: inst.repositorySelection,
-          permissionsSnapshot: inst.readOnlyPerms,
-          suspendedAt: inst.suspendedAt,
-        });
-      }
-    } else {
-      const oauth = await exchangeGithubUserCodeWithOAuth(code, callbackUrl);
-      const profile = await fetchGithubUserProfile(oauth.accessToken);
-
-      await client.action(api.providerTokens.storeTokensForServer, {
-        serviceSecret,
-        userId: verified.userId as Id<"users">,
-        provider: "github",
-        accessToken: oauth.accessToken,
-        refreshToken: oauth.refreshToken,
-        scopes: oauth.scopes,
-        expiresAt: oauth.expiresAt,
-        metadata: {
-          mode: "oauth",
-          accountLogin: profile.login,
-          avatarUrl: profile.avatarUrl,
-        },
+        installationId: inst.installationId,
+        accountLogin: inst.accountLogin,
+        accountType: inst.accountType,
+        repositorySelection: inst.repositorySelection,
+        permissionsSnapshot: inst.readOnlyPerms,
+        suspendedAt: inst.suspendedAt,
       });
     }
 

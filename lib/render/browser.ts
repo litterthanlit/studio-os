@@ -1,6 +1,6 @@
 import net, { type AddressInfo } from "node:net";
 import type { Browser, HTTPRequest, Page } from "puppeteer-core";
-import type { PublicFetchResult } from "@/lib/render/public-fetch";
+import type { PublicFetchResult, PublicTransport } from "@/lib/render/public-fetch";
 import type { AddressLookup } from "@/lib/security/public-address";
 
 async function resolveExecutablePath(): Promise<string | null> {
@@ -101,8 +101,12 @@ export async function launchRenderBrowser(): Promise<Browser> {
   }
 }
 
-/** "design": fonts and images only. "public-assets": also any public https stylesheet. */
-export type RenderNetworkPolicy = "design" | "public-assets";
+/**
+ * "design": fonts and images only. "public-assets": also any public https stylesheet.
+ * "public-site": a real site loaded by URL, with its scripts on: GET requests for documents,
+ * scripts, stylesheets, images, fonts, XHR and fetch, each from a public https address.
+ */
+export type RenderNetworkPolicy = "design" | "public-assets" | "public-site";
 
 const FONT_STYLESHEET_HOSTS = new Set(["fonts.googleapis.com", "api.fontshare.com"]);
 /** How long one address check (DNS lookup) may take before the request is refused. */
@@ -112,15 +116,63 @@ const ADDRESS_CHECK_TIMEOUT_MS = 3_000;
 const MAX_FETCHES_IN_FLIGHT = 6;
 /** Files one page may be handed, counted when each fetch starts. */
 const MAX_RESOURCES_PER_PAGE = 200;
+/**
+ * Under "public-site" the page's own scripts choose what to request, cross-origin included: a
+ * lower cap bounds how many GETs one captured page can make the server send.
+ */
+const MAX_RESOURCES_PER_SITE_PAGE = 120;
 /** Bytes one page may receive in total, counted as they stream in, and one file at most. */
 const PAGE_BYTE_BUDGET = 40 * 1024 * 1024;
 const RESOURCE_BYTE_CAP = 8 * 1024 * 1024;
 /** A request whose redirect chain is this long is refused: one load follows at most 2 redirects. */
 const MAX_REDIRECT_CHAIN = 3;
+/** What a "public-site" page may load. Media, beacons, event streams and sockets are not page content. */
+const SITE_RESOURCE_TYPES = new Set(["document", "script", "stylesheet", "image", "font", "xhr", "fetch"]);
+
+/** One request the page made, as the filter sees it. `redirects` is the length of its redirect chain. */
+export type RequestFacts = { url: string; resourceType: string; method: string; redirects: number };
+/**
+ * "continue": a data: or about:blank load the browser handles itself. "fetch": the server fetches
+ * it with `fetchPublicResource`. "block": refused. "redirect-limit": too many redirects.
+ */
+export type RequestDecision = "continue" | "fetch" | "block" | "redirect-limit";
+
+/**
+ * The request filter of `lockDownPage`, without the page. `isPublic` is the address check
+ * (`isPublicHttpsUrl`): it refuses anything but https, credentials in the URL, and hosts that are
+ * or resolve to loopback, private, link-local or metadata addresses. Each redirect hop is a new
+ * request and is decided again.
+ */
+export async function decideRequest(
+  policy: RenderNetworkPolicy,
+  request: RequestFacts,
+  isPublic: (url: string) => Promise<boolean>,
+): Promise<RequestDecision> {
+  const { url, resourceType: type } = request;
+  const local = url.startsWith("data:") || url === "about:blank";
+  let allow = false;
+  if (policy === "public-site") {
+    // No data: documents: a page or frame of the site's own making, outside every check.
+    if (local) allow = url === "about:blank" || type !== "document";
+    // `fetchPublicResource` sends a GET with no body: any other method is refused, not rewritten.
+    else allow = request.method === "GET" && SITE_RESOURCE_TYPES.has(type) && (await isPublic(url));
+  } else if (local) allow = true;
+  else if (type === "image" || type === "font") allow = await isPublic(url);
+  else if (type === "stylesheet") {
+    const host = (() => { try { return new URL(url).hostname; } catch { return ""; } })();
+    allow = (policy === "public-assets" || FONT_STYLESHEET_HOSTS.has(host)) && (await isPublic(url));
+  }
+  if (!allow) return "block";
+  if (local) return "continue";
+  if (request.redirects >= MAX_REDIRECT_CHAIN) return "redirect-limit";
+  return "fetch";
+}
 
 /**
  * Before any content is loaded: no page scripts, and no request except data: URLs,
- * font stylesheets, fonts, and images from public https addresses.
+ * font stylesheets, fonts, and images from public https addresses. Under "public-site", page
+ * scripts run and the page may also load documents, scripts, XHR and fetch (GET only) from
+ * public https addresses; no data: documents. `decideRequest` is the filter.
  *
  * The browser itself has no network (`launchRenderBrowser` points all of its traffic at a
  * port where every connection is dropped, loopback included). For each request this filter
@@ -130,7 +182,7 @@ const MAX_REDIRECT_CHAIN = 3;
  * blocked frame) have nowhere to go. The content policy `renderDocument` inserts is a second
  * layer, not the boundary.
  *
- * Per page: at most 6 fetches in flight, 200 files, 2 redirects per load, 8 MB per file and
+ * Per page: at most 6 fetches in flight, 200 files (120 under "public-site"), 2 redirects per load, 8 MB per file and
  * 40 MB in total. Bytes are counted against the page total as they stream in, so a slow or
  * stalled file holds one of the 6 slots and nothing else; a fetch that would take the page
  * past 40 MB stops, and its bytes are given back since the page never gets them.
@@ -142,14 +194,16 @@ const MAX_REDIRECT_CHAIN = 3;
  * - A policy delivered by `<meta>` is ignored outside `<head>`. It cannot set `sandbox`,
  *   `frame-ancestors` or `report-uri`, and it does not block navigation. This request filter
  *   is what stops navigation.
- * - DNS rebinding (finding S-18): the address check resolves a name and the fetch resolves it
- *   again, so a name that answers with a public address and then a private one is not
- *   stopped. `fetchPublicResource` is the one place to pin the connection to the checked address.
- * - Node's `fetch` ignores `HTTPS_PROXY` unless `NODE_USE_ENV_PROXY=1` is set. On a network
- *   where a proxy is the only way out and that variable is unset, fonts and images are missing
- *   from renders, without an error. With it set, `fetchPublicResource` still refuses names it
- *   cannot resolve.
+ * - DNS rebinding (finding S-18): `fetchPublicResource` connects through a `lookup` that
+ *   refuses private addresses, so the address checked at connect time is the one dialled.
+ * - `fetchPublicResource` connects directly and never through `HTTPS_PROXY`. On a network
+ *   where a proxy is the only way out, fonts and images are missing from renders (and captured
+ *   pages fail), without an error.
  * - An image with `crossorigin="use-credentials"` does not load (it did not before either).
+ * - "public-site": requests the filter never sees (WebSocket, workers, service workers, popups)
+ *   go to the dead proxy and fail. Service workers are bypassed so page loads stay visible to the
+ *   filter. Cookies are never sent or kept, so a site behind a login shows its login page.
+ *   Downloads are denied.
  * - Only `content-type`, `location` and `access-control-allow-origin: *` reach the page. Fonts
  *   load in CORS mode and need that header on the file and on every redirect before it; no other upstream header, and never `content-encoding`, since the body is
  *   already decoded.
@@ -158,13 +212,13 @@ const MAX_REDIRECT_CHAIN = 3;
  *   top-level string values only, so nested values (for example a gradient stop colour) are
  *   not checked. This lockdown is what stops the server's browser from acting on them.
  *
- * `options.lookup` replaces name resolution for the address check and the fetch. Proofs pass
- * a stub; no production caller does.
+ * `options.lookup` replaces name resolution for the address check and the fetch, and
+ * `options.transport` the GET itself. Proofs pass stubs; no production caller does.
  */
 export async function lockDownPage(
   page: Page,
   policy: RenderNetworkPolicy = "design",
-  options: { lookup?: AddressLookup } = {},
+  options: { lookup?: AddressLookup; transport?: PublicTransport } = {},
 ): Promise<void> {
   const { isPublicHttpsUrl } = await import("@/lib/security/public-address");
   const { fetchPublicResource } = await import("@/lib/render/public-fetch");
@@ -206,6 +260,7 @@ export async function lockDownPage(
       accept: headers["accept"],
       maxBytes: Math.min(RESOURCE_BYTE_CAP, PAGE_BYTE_BUDGET - received),
       lookup: options.lookup,
+      transport: options.transport,
       takeBytes: (bytes) => {
         if (received + bytes > PAGE_BYTE_BUDGET) return false;
         received += bytes;
@@ -239,7 +294,7 @@ export async function lockDownPage(
   const pump = () => {
     while (waiting.length > 0 && inFlight < MAX_FETCHES_IN_FLIGHT) {
       const request = waiting.shift()!;
-      if (started >= MAX_RESOURCES_PER_PAGE || received >= PAGE_BYTE_BUDGET) {
+      if (started >= (policy === "public-site" ? MAX_RESOURCES_PER_SITE_PAGE : MAX_RESOURCES_PER_PAGE) || received >= PAGE_BYTE_BUDGET) {
         void settle(() => request.abort("failed"));
         continue;
       }
@@ -252,23 +307,30 @@ export async function lockDownPage(
     }
   };
 
-  await page.setJavaScriptEnabled(false);
+  await page.setJavaScriptEnabled(policy === "public-site");
+  if (policy === "public-site") {
+    await page.setBypassServiceWorker(true);
+    // A response the page would save as a file is refused, not written to the server's disk.
+    const session = await page.createCDPSession();
+    await session.send("Browser.setDownloadBehavior", { behavior: "deny" });
+  }
   await page.setRequestInterception(true);
   page.on("request", (request: HTTPRequest) => {
     void (async () => {
-      const url = request.url();
-      const type = request.resourceType();
-      let allow = false;
-      if (url.startsWith("data:") || url === "about:blank") allow = true;
-      else if (type === "image" || type === "font") allow = await isPublic(url);
-      else if (type === "stylesheet") {
-        const host = (() => { try { return new URL(url).hostname; } catch { return ""; } })();
-        allow = (policy === "public-assets" || FONT_STYLESHEET_HOSTS.has(host)) && (await isPublic(url));
-      }
+      const decision = await decideRequest(
+        policy,
+        {
+          url: request.url(),
+          resourceType: request.resourceType(),
+          method: request.method(),
+          redirects: request.redirectChain().length,
+        },
+        isPublic,
+      );
       try {
-        if (!allow) await request.abort("blockedbyclient");
-        else if (url.startsWith("data:") || url === "about:blank") await request.continue();
-        else if (request.redirectChain().length >= MAX_REDIRECT_CHAIN) await request.abort("failed");
+        if (decision === "block") await request.abort("blockedbyclient");
+        else if (decision === "continue") await request.continue();
+        else if (decision === "redirect-limit") await request.abort("failed");
         else {
           // The browser has no network: the server fetches the file and hands it over.
           waiting.push(request);

@@ -1,0 +1,1621 @@
+/**
+ * Proof gate: GitHub-first onboarding helpers (repo picker).
+ *   1. parseRepoQuery: URL vs search term
+ *   2. rankReposForPicker: "looks like your app" flag, ordering, meta line, term filter
+ *   3. listAppRoots: app roots in a monorepo tree
+ *   4. repoInputError: messages and actions
+ *   5. analyzeRepoError: 401 sign-in copy, signed-in vs signed-out vs unconfigured 404 copy; findInstalledRepo for pasted URLs
+ *   6. New Project modal: one-screen repo picker, no source tabs; createProjectFromAnalysis exported
+ *   7. Dialog focus, connect-popup refresh, client-only search, row names, legacy OAuth token purge
+ *   8. Capture pages: capturablePaths, isLoginWall, the response budget, capture slots, route input
+ *      checks (400/401), and (with Chromium) a capture of a stubbed site: JPEG, login walls (redirect,
+ *      401, same-URL sign-in screen), 404, redirect to a private host, a budget too small to fit
+ *   9. Reading-your-repo progress: setup-steps reducers, capture references laid out left of the first
+ *      artboard, the createProjectFromAnalysis payload (mocked Convex, stubbed localStorage), the
+ *      analyze-repo response (previewUrl, appRoots) with a stubbed GitHub, and the progress view's
+ *      abort, sign-in, focus and reduced-motion invariants
+ *  10. Re-sync: mergeResync (captures replaced in place, new paths appended in the row, hand-added
+ *      references, artboards and token edits kept), one undoable step in the editor, resyncProject
+ *      against a stubbed analyze route (stored rootPath, Convex canvas save, double-click guard, abort),
+ *      and the chip and Settings wiring
+ *
+ * Run: npm run proof:onboarding
+ */
+import assert from "node:assert/strict";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+import {
+  analyzeRepoError,
+  findInstalledRepo,
+  listAppRoots,
+  parseRepoQuery,
+  rankReposForPicker,
+  repoInputError,
+  RESYNC_SIGN_IN_MESSAGE,
+  SIGN_IN_MESSAGE,
+} from "../lib/repo/repo-picker";
+import { captureBasePath, capturePageUrl } from "../lib/repo/capture-paths";
+import { setupErrorFrom } from "../lib/repo/setup-requests";
+import { uploadPreparedImage } from "../lib/canvas/reference-upload";
+import { mergeRepoVariables } from "../lib/repo/repo-variables";
+import { fetchRepoPreviewUrl, pickPreviewUrl } from "../lib/repo/preview-url";
+import type { CapturedPage } from "../lib/repo/capture-pages";
+import { budgetDecision, CAPTURE_RESPONSE_BUDGET, capturablePaths, captureDeadlineMs, capturePages, claimCaptureSlot, isLoginWall, MAX_CAPTURES_PER_INSTANCE } from "../lib/repo/capture-pages";
+import type { PublicTransport } from "../lib/render/public-fetch";
+import { POST as capturePagesPOST } from "../app/api/projects/capture-pages/route";
+import { NextRequest } from "next/server";
+import sharp from "sharp";
+import { assertReadOnlyGithubPermissions, buildGithubAppManifest } from "../lib/repo/github-app";
+import { analyzeRepoFiles } from "../lib/repo/analyze-repo";
+import {
+  activeStepLabel,
+  applyAnalysis,
+  applyAppRoots,
+  applyCapture,
+  applyCreating,
+  applyPreviewUrl,
+  buildCaptureReferences,
+  initialSetupState,
+  skipCapture,
+  stepLabel,
+  storeSwatches,
+  type SetupStepId,
+} from "../lib/repo/setup-steps";
+import { createProjectFromAnalysis } from "../lib/repo/create-project-from-analysis";
+import { createEmptyCanvas, getArtboardStartX, loadSavedUnifiedCanvas, saveUnifiedCanvas, type ReferenceItem } from "../lib/canvas/unified-canvas-state";
+import { POST as analyzeRepoPOST } from "../app/api/projects/analyze-repo/route";
+import { analyzeGithubRepo } from "../lib/repo/analyze-github";
+import { takeFitOnOpen } from "../lib/canvas/fit-on-open";
+import { generateKeyPairSync } from "node:crypto";
+import { mergeResync, resyncActions, resyncProject } from "../lib/repo/resync-project";
+import { withRepoBaseline } from "../lib/repo/repo-variables";
+import { decideSignedInCanvasSource, reconcileCanvasSources } from "../lib/canvas/canvas-convex-sync";
+import { loadCanvasSyncMetadata } from "../lib/canvas/canvas-persistence";
+import { CANVAS_CHANGED_MESSAGE } from "../lib/repo/remote-canvas";
+import { canvasReducer, createInitialReducerState } from "../lib/canvas/canvas-reducer";
+import { mergeDesignVariables } from "../lib/canvas/canvas-merge";
+import { createHistoryStack, pushHistory, rebaseHistoryStack } from "../lib/canvas/history";
+import type { ArtboardItem, UnifiedCanvasState } from "../lib/canvas/unified-canvas-state";
+import type { DesignVariableStore } from "../lib/canvas/design-variables";
+
+assert.deepEqual(parseRepoQuery("https://github.com/litterthanlit/studio-os.git"), { kind: "url", fullName: "litterthanlit/studio-os" });
+assert.deepEqual(parseRepoQuery("  Studio  "), { kind: "search", term: "studio" });
+
+const now = Date.parse("2026-12-04T12:00:00Z");
+const ranked = rankReposForPicker([
+  { fullName: "a/old", pushedAt: "2026-11-01T00:00:00Z", language: "TypeScript" },
+  { fullName: "a/studio-os", pushedAt: "2026-12-04T09:00:00Z", language: "TypeScript", private: true },
+] as never, { now, hintRepoKey: "github.com/a/studio-os" });
+assert.equal(ranked[0].fullName, "a/studio-os");
+assert.equal(ranked[0].looksLikeYourApp, true);
+assert.equal(ranked[0].meta, "TypeScript · pushed today");
+assert.equal(ranked.filter((r) => r.looksLikeYourApp).length, 1);
+assert.equal(rankReposForPicker(ranked, { now, term: "old" }).length, 1);
+
+// No hint: most recent TS/JS repo pushed within 7 days gets the flag; stale repos get none.
+const noHint = rankReposForPicker([
+  { fullName: "a/py", pushedAt: "2026-12-04T10:00:00Z", language: "Python" },
+  { fullName: "a/web", pushedAt: "2026-12-02T10:00:00Z", language: "JavaScript" },
+  { fullName: "a/old", pushedAt: "2026-11-01T00:00:00Z", language: "TypeScript" },
+] as never, { now });
+assert.equal(noHint[0].fullName, "a/web");
+assert.equal(noHint[0].looksLikeYourApp, true);
+assert.equal(noHint[0].meta, "JavaScript · pushed 2 days ago");
+assert.equal(noHint.filter((r) => r.looksLikeYourApp).length, 1);
+assert.equal(rankReposForPicker([{ fullName: "a/old", pushedAt: "2026-11-01T00:00:00Z", language: "TypeScript" }] as never, { now })[0].looksLikeYourApp, false);
+assert.equal(rankReposForPicker([{ fullName: "a/y", pushedAt: "2026-12-03T10:00:00Z", language: null }] as never, { now })[0].meta, "Repo · pushed yesterday");
+assert.equal(rankReposForPicker([{ fullName: "a/n", pushedAt: null, language: "Go" }] as never, { now })[0].meta, "Go");
+
+// The /home?repo= hint may be a raw URL or mixed case; it is normalized before matching.
+const urlHint = rankReposForPicker([
+  { fullName: "a/other", pushedAt: "2026-12-04T10:00:00Z", language: "TypeScript" },
+  { fullName: "A/Studio-OS", pushedAt: "2026-11-01T00:00:00Z", language: "TypeScript" },
+] as never, { now, hintRepoKey: "https://github.com/A/Studio-OS" });
+assert.equal(urlHint[0].fullName, "A/Studio-OS");
+assert.equal(urlHint[0].looksLikeYourApp, true);
+assert.equal(urlHint.filter((r) => r.looksLikeYourApp).length, 1);
+
+assert.deepEqual(listAppRoots(["package.json", "next.config.ts", "apps/web/package.json", "apps/web/next.config.mjs", "apps/docs/package.json", "apps/docs/vite.config.ts", "packages/ui/package.json"]), ["", "apps/docs", "apps/web"]);
+assert.deepEqual(listAppRoots(["package.json", "src/index.ts"]), [""]);
+
+assert.equal(repoInputError("not_found_signed_out").action, "connect_github");
+assert.match(repoInputError("not_found_signed_out").message, /Connect GitHub to open private repos/);
+assert.equal(repoInputError("rate_limited").action, "retry");
+assert.equal(repoInputError("not_found").action, "adjust_access");
+assert.equal(repoInputError("too_large").action, null);
+
+// A 404 on a pasted URL suggests connecting GitHub only when the App is configured and GitHub is not connected.
+const gh = (githubConnected: boolean, githubConfigured = true) => ({ publicRepo: true, githubConnected, githubConfigured });
+assert.equal(analyzeRepoError(404, gh(false))?.action, "connect_github");
+assert.match(analyzeRepoError(404, gh(false))!.message, /Connect GitHub to open private repos/);
+const signedIn404 = analyzeRepoError(404, gh(true));
+assert.equal(signedIn404?.action, "adjust_access");
+assert.doesNotMatch(signedIn404!.message, /Connect GitHub/);
+assert.equal(analyzeRepoError(404, { publicRepo: false, githubConnected: true, githubConfigured: true })?.action, "adjust_access");
+// No GitHub App on the deployment: a 404 is a plain not-found, never "Connect GitHub".
+const unconfigured404 = analyzeRepoError(404, gh(false, false));
+assert.deepEqual(unconfigured404, repoInputError("not_found"));
+assert.doesNotMatch(unconfigured404!.message, /Connect GitHub/);
+assert.notEqual(unconfigured404!.action, "connect_github");
+assert.equal(analyzeRepoError(429, gh(false))?.action, "retry");
+assert.equal(analyzeRepoError(502, gh(true)), null);
+// A 401 means the Studio OS session is missing: sign-in copy and no retry action, whatever the GitHub state.
+for (const opts of [gh(false), gh(true), gh(false, false)]) {
+  assert.deepEqual(analyzeRepoError(401, opts), { message: SIGN_IN_MESSAGE, action: null });
+}
+assert.deepEqual(repoInputError("sign_in_required"), { message: SIGN_IN_MESSAGE, action: null });
+
+// A pasted URL of an installed (possibly private) repo resolves to the installation, whatever its case or form.
+const installedRepos = [{ fullName: "Acme/Private-App" }, { fullName: "acme/site" }] as never as Array<{ fullName: string }>;
+assert.equal(findInstalledRepo(installedRepos as never, "https://github.com/acme/private-app.git")?.fullName, "Acme/Private-App");
+assert.equal(findInstalledRepo(installedRepos as never, "vercel/next.js"), undefined);
+
+const ROOT = path.resolve(__dirname, "..");
+const modalSrc = readFileSync(path.join(ROOT, "components/new-project-modal.tsx"), "utf8");
+assert.ok(!modalSrc.includes('role="tablist"'), "new-project-modal.tsx has no source tablist");
+assert.ok(!modalSrc.includes('"From GitHub"'), "new-project-modal.tsx has no \"From GitHub\" tab label");
+assert.ok(modalSrc.includes("Start from your repo."), "new-project-modal.tsx shows \"Start from your repo.\"");
+// Closing or going back during setup aborts it: the analyze and capture fetches get the signal, and
+// an aborted run stops before creating the project and before opening the canvas. The flow lives in
+// useRepoSetup; the modal's close and Back cancel it.
+// The hook (start, cancel) followed by its requests (analyze, capture, upload), which live in lib.
+const setupSrc =
+  readFileSync(path.join(ROOT, "components/new-project/useRepoSetup.ts"), "utf8") +
+  readFileSync(path.join(ROOT, "lib/repo/setup-requests.ts"), "utf8");
+const startSetup = setupSrc.slice(setupSrc.indexOf("async function start("), setupSrc.indexOf("function chooseRoot("));
+assert.ok(startSetup.length > 200, "useRepoSetup has start() followed by chooseRoot()");
+assert.match(setupSrc, /body: JSON\.stringify\(body\),\s*signal,/, "analyze fetch receives the abort signal");
+assert.match(setupSrc, /signal\.addEventListener\("abort", stop\)/, "closing the dialog also aborts the capture request");
+const createAt = startSetup.indexOf("createProjectFromAnalysis(");
+const openAt = startSetup.indexOf("finish(projectId)");
+assert.ok(createAt > 0 && openAt > createAt, "start() creates, then opens the canvas");
+assert.match(setupSrc, /function finish\(projectId: string\) \{\s*if \(!holdRef\.current\) return openCanvas\(projectId\);/, "finish opens the canvas unless the connect sheet holds it");
+assert.match(setupSrc, /function cancel\(\) \{\s*abortRef\.current\?\.abort\(\);\s*abortRef\.current = null;\s*holdRef\.current = false;\s*setReadyProjectId\(null\);/, "cancel drops a held canvas without opening it");
+assert.match(
+  startSetup,
+  /if \(signal\.aborted\) return;\s*const \{ projectId \} = await createProjectFromAnalysis\(/,
+  "aborted setup never creates a project",
+);
+assert.ok(startSetup.slice(createAt, openAt).includes("if (signal.aborted) return;"), "aborted setup never opens the canvas");
+assert.match(modalSrc, /function close\(\) \{\s*cancelSetup\(\);\s*onClose\(\);/, "close aborts setup");
+assert.match(modalSrc, /function backToRepos\(\) \{\s*cancelSetup\(\);/, "Back aborts setup");
+assert.match(modalSrc, /function cancelSetup\(\) \{\s*setup\.cancel\(\);/, "cancelSetup aborts the hook's run");
+
+const createPath = path.join(ROOT, "lib/repo/create-project-from-analysis.ts");
+assert.ok(existsSync(createPath), "lib/repo/create-project-from-analysis.ts exists");
+assert.match(readFileSync(createPath, "utf8"), /export async function createProjectFromAnalysis\b/);
+
+// Settings shows the connection only; operator App setup lives in docs/deploy/github.md.
+const settingsSrc = readFileSync(path.join(ROOT, "app/(dashboard)/settings/GitHubConnectionSection.tsx"), "utf8");
+assert.ok(!settingsSrc.includes("buildGithubAppManifest"), "Settings does not reference buildGithubAppManifest");
+assert.ok(!settingsSrc.includes("/api/auth/github/manifest-callback"), "Settings does not reference the manifest callback");
+assert.ok(!settingsSrc.includes("settings/apps/new"), "Settings has no App-creation form");
+assert.ok(!settingsSrc.includes("GITHUB_APP_ID"), "Settings does not list operator env vars");
+assert.ok(settingsSrc.includes("useGithubConnect"), "Settings reuses the shared connect popup hook");
+const deployDoc = path.join(ROOT, "docs/deploy/github.md");
+assert.ok(existsSync(deployDoc), "docs/deploy/github.md exists");
+const deploySrc = readFileSync(deployDoc, "utf8");
+for (const name of ["GITHUB_APP_ID", "GITHUB_APP_SLUG", "GITHUB_APP_PRIVATE_KEY", "GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET"]) {
+  assert.ok(deploySrc.includes(name), `docs/deploy/github.md mentions ${name}`);
+}
+assert.ok(deploySrc.includes("/api/auth/github/manifest-callback"), "docs/deploy/github.md explains the manifest flow");
+
+// The connect hook lives in its own module, keeps the origin check, honours returnTo, and splits error from notice.
+const hookSrc = readFileSync(path.join(ROOT, "components/github/useGithubConnect.ts"), "utf8");
+assert.match(hookSrc, /event\.origin\s*(?:===|!==)\s*window\.location\.origin/, "hook verifies event.origin");
+assert.match(hookSrc, /returnTo:\s*string\s*=\s*"\/home"/, "hook returnTo defaults to /home");
+assert.match(hookSrc, /JSON\.stringify\(\{ returnTo, popup: true \}\)/, "hook posts the returnTo parameter");
+assert.match(hookSrc, /return \{ connect, connecting, notice, error \}/, "hook returns error separately from notice");
+assert.ok(!readFileSync(path.join(ROOT, "components/new-project/RepoPicker.tsx"), "utf8").includes("export function useGithubConnect"), "RepoPicker no longer defines the hook");
+assert.ok(/useGithubConnect\([\s\S]*?,\s*"\/settings"\s*\)/.test(settingsSrc), "Settings connects with returnTo /settings");
+assert.ok(/role="alert"[\s\S]{0,120}connectError/.test(settingsSrc), "Settings shows connect failures as alerts");
+const manifestRoute = readFileSync(path.join(ROOT, "app/api/auth/github/manifest-callback/route.ts"), "utf8");
+assert.ok(!/Settings/.test(manifestRoute), "manifest-callback no longer points operators to Settings");
+assert.ok(manifestRoute.includes("docs/deploy/github.md"), "manifest-callback points to docs/deploy/github.md");
+
+// The GitHub App is the one way to connect: the OAuth-app mode is gone from every source tree.
+const OAUTH_MODE_MARKERS = ['"github-oauth"', "getGithubOAuthConfig", "listOAuthUserRepos", "GITHUB_OAUTH_CLIENT_ID"];
+function listSourceFiles(dir: string): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    if (entry.name === "_generated" || entry.name === "node_modules") return [];
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) return listSourceFiles(full);
+    return /\.(ts|tsx|js|mjs)$/.test(entry.name) ? [full] : [];
+  });
+}
+const oauthModeHits = ["app", "lib", "components", "convex"]
+  .flatMap((dir) => listSourceFiles(path.join(ROOT, dir)))
+  .flatMap((file) => {
+    const src = readFileSync(file, "utf8");
+    return OAUTH_MODE_MARKERS.filter((marker) => src.includes(marker)).map((marker) => `${path.relative(ROOT, file)}: ${marker}`);
+  });
+assert.deepEqual(oauthModeHits, [], "no OAuth-app mode left in app/, lib/, components/ or convex/");
+
+// Signed out of Studio OS: the modal says so before calling analyze-repo, and uses the shared sign-in copy.
+assert.ok(!/const SIGN_IN_MESSAGE\s*=/.test(modalSrc + setupSrc), "SIGN_IN_MESSAGE comes from lib/repo/repo-picker");
+assert.match(
+  startSetup,
+  /if \(convexReady && currentUser === null\) throw new Error\(SIGN_IN_MESSAGE\);\s*const result = await analyzeTarget\(/,
+  "a signed-out user is told to sign in before the repo is read",
+);
+assert.match(setupSrc, /githubConfigured:\s*target\.kind === "installed"/, "setup passes githubConfigured to analyzeRepoError");
+
+// Dialog focus: every view heading is focusable, the hook moves focus to it on view change,
+// restores the opener on close, and the Tab trap pulls focus back from outside the dialog.
+assert.equal((modalSrc.match(/<h2 id="new-project-title" ref=\{headingRef\} tabIndex=\{-1\}/g) ?? []).length, 4, "all four view headings take headingRef and tabIndex -1");
+assert.match(modalSrc, /useDialogFocus\(modalRef, headingRef, focusKey\)/, "modal uses useDialogFocus");
+assert.match(modalSrc, /const focusKey = view === "setup" \? `setup:\$\{setup\.phase\}` : view;/, "the setup view's phases (Which app?, progress, error) each move focus to the heading");
+const focusSrc = readFileSync(path.join(ROOT, "components/new-project/useDialogFocus.ts"), "utf8");
+assert.match(focusSrc, /headingRef\.current\?\.focus\(\)/, "view change focuses the heading");
+assert.match(focusSrc, /\}, \[dialogRef, headingRef, view\]\);/, "heading focus runs when view changes");
+assert.match(focusSrc, /opener\.focus\(\)/, "closing restores focus to the opener");
+assert.match(focusSrc, /if \(!dialog\.contains\(active\)\) \{\s*e\.preventDefault\(\);/, "Tab from outside the dialog is pulled back in");
+
+// Adjust GitHub access: a closed popup refreshes the caller (GitHub does not redirect back for existing installs).
+assert.match(
+  hookSrc,
+  /if \(!popup\.closed\) return;\s*finish\(\);\s*onChangeRef\.current\(\);/,
+  "closing the connect popup calls onChange",
+);
+
+// Search filters the one listing on the client: no per-term refetch against the rate-limited route.
+const pickerSrc = readFileSync(path.join(ROOT, "components/new-project/RepoPicker.tsx"), "utf8");
+assert.ok(!pickerSrc.includes("?q="), "RepoPicker never sends ?q= to the repos route");
+assert.ok(!/loadRepos\(searchTerm\)/.test(pickerSrc), "RepoPicker does not refetch per search term");
+// Row buttons are named by their content (repo name, Private, flag, meta), not an aria-label that hides it.
+assert.ok(!/aria-label=\{`Start from/.test(pickerSrc), "repo rows have no aria-label overriding their content");
+assert.match(pickerSrc, /<span className="sr-only">Private<\/span>/, "private repos announce Private");
+
+// Legacy OAuth-mode tokens (repo scope) are purged by a one-shot internal mutation that matches only those rows.
+const tokensSrc = readFileSync(path.join(ROOT, "convex/providerTokens.ts"), "utf8");
+const purgeAt = tokensSrc.indexOf("export const purgeLegacyGithubOAuthTokens = internalMutation(");
+assert.ok(purgeAt > 0, "providerTokens exports purgeLegacyGithubOAuthTokens as an internalMutation");
+const purgeSrc = tokensSrc.slice(purgeAt, tokensSrc.indexOf("\n});", purgeAt));
+assert.match(purgeSrc, /if \(row\.provider === "github" && row\.metadata\?\.mode === "oauth"\) \{\s*await ctx\.db\.delete\(row\._id\);/, "purge deletes only provider github + metadata.mode oauth rows");
+assert.equal((purgeSrc.match(/ctx\.db\.delete\(/g) ?? []).length, 1, "purge has exactly one delete, behind the filter");
+assert.match(purgeSrc, /returns: v\.object\(\{ deleted: v\.number\(\) \}\)/, "purge returns the count");
+assert.ok(deploySrc.includes("npx convex run providerTokens:purgeLegacyGithubOAuthTokens"), "docs/deploy/github.md tells operators how to run the purge");
+
+// Find the deployed site (GitHub deployments), offline: DNS and fetch are stubbed.
+async function proveDeployedSite() {
+  const publicDns = async () => ["93.184.216.34"];
+  const d = (environment: string, createdAt: string, state: string, environmentUrl: string | null) => ({ environment, createdAt, state, environmentUrl });
+  assert.equal(await pickPreviewUrl([d("Preview", "2026-12-04", "success", "https://p.vercel.app"), d("Production", "2026-12-01", "success", "https://site.com")], null, publicDns), "https://site.com");
+  assert.equal(await pickPreviewUrl([d("Preview", "2026-12-01", "success", "https://old.vercel.app"), d("Preview", "2026-12-04", "success", "https://new.vercel.app")], null, publicDns), "https://new.vercel.app");
+  assert.equal(await pickPreviewUrl([d("Production", "2026-12-04", "failure", "https://bad.com")], "https://home.com", publicDns), "https://home.com");
+  assert.equal(await pickPreviewUrl([], "http://insecure.com", publicDns), null);
+  assert.equal(await pickPreviewUrl([], "https://localhost:3000", publicDns), null);
+  assert.equal(await pickPreviewUrl([d("production", "2026-12-04", "success", "https://127.0.0.1")], null, publicDns), null);
+
+  assert.doesNotThrow(() => assertReadOnlyGithubPermissions({ contents: "read", metadata: "read", deployments: "read" }));
+  assert.throws(() => assertReadOnlyGithubPermissions({ contents: "read", metadata: "read", deployments: "write" }));
+  assert.equal(buildGithubAppManifest("https://studio-os.io").default_permissions.deployments, "read");
+
+  const calls: { url: string; auth: string | null }[] = [];
+  const makeFetch = (status: number): typeof fetch => (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    calls.push({ url, auth: new Headers(init?.headers).get("authorization") });
+    const json = (body: unknown, s = status) => new Response(JSON.stringify(body), { status: s });
+    if (status < 200 || status > 299) return json({ message: "nope" });
+    if (/\/deployments\?per_page=\d+$/.test(url)) return json([{ id: 7, environment: "Production", created_at: "2026-12-01T00:00:00Z" }]);
+    if (url.endsWith("/deployments/7/statuses?per_page=1")) return json([{ state: "success", environment_url: "https://site.com" }]);
+    return json({ homepage: "https://home.com" });
+  }) as typeof fetch;
+
+  assert.equal(await fetchRepoPreviewUrl({ fullName: "a/b", token: "tok", fetchImpl: makeFetch(200), lookup: publicDns }), "https://site.com");
+  assert.ok(calls.length >= 2 && calls.every((c) => c.auth === "Bearer tok"), "token is sent as a bearer");
+  assert.ok(calls.some((c) => c.url === "https://api.github.com/repos/a/b/deployments?per_page=10"));
+  calls.length = 0;
+  assert.equal(await fetchRepoPreviewUrl({ fullName: "a/b", token: null, fetchImpl: makeFetch(200), lookup: publicDns }), "https://site.com");
+  assert.ok(calls.length >= 2 && calls.every((c) => c.auth === null), "no token: no Authorization header");
+  assert.ok(calls.some((c) => c.url === "https://api.github.com/repos/a/b/deployments?per_page=5"), "no token: the 5 newest deployments only");
+  // Name validation: no fetch for a malformed or traversing name.
+  calls.length = 0;
+  for (const bad of ["a/b/../x", "a/b?x=", "a/..", "../b", "a"]) {
+    assert.equal(await fetchRepoPreviewUrl({ fullName: bad, token: "tok", fetchImpl: makeFetch(200), lookup: publicDns }), null, bad);
+  }
+  assert.equal(calls.length, 0, "invalid names make no fetch call");
+
+  // Partial data: a failing status call or deployments list does not lose the homepage / other deployments.
+  const partialFetch = (opts: { listFails?: boolean; failId?: number }): typeof fetch => (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    const json = (body: unknown, s = 200) => new Response(JSON.stringify(body), { status: s });
+    if (/\/deployments\?per_page=\d+$/.test(url)) return opts.listFails ? json({}, 403) : json([
+      { id: 1, environment: "Production \u2013 site", created_at: "2026-12-01T00:00:00Z" },
+      { id: 2, environment: "Production", created_at: "2026-12-03T00:00:00Z" },
+      { environment: "Production", created_at: "2026-12-04T00:00:00Z" },
+    ]);
+    if (url.includes("/deployments/undefined/")) throw new Error("deployment without an id was queried");
+    if (url.includes("/deployments/2/statuses")) return json({}, 404);
+    if (url.includes("/deployments/1/statuses")) return json([{ state: "success", environment_url: "https://one.com" }]);
+    return json({ homepage: "https://home.com" });
+  }) as typeof fetch;
+  assert.equal(await fetchRepoPreviewUrl({ fullName: "a/b", token: null, fetchImpl: partialFetch({}), lookup: publicDns }), "https://one.com", "failed status call drops only that deployment; 'Production – x' matches");
+  assert.equal(await fetchRepoPreviewUrl({ fullName: "a/b", token: null, fetchImpl: partialFetch({ listFails: true }), lookup: publicDns }), "https://home.com", "deployments list failure falls back to homepage");
+  assert.equal(await pickPreviewUrl([d("Preview \u2013 site", "2026-12-04", "success", "https://pv.com"), d("preview-site", "2026-12-01", "success", "https://pv2.com"), d("Previews", "2026-12-05", "success", "https://no.com")], null, publicDns), "https://pv.com");
+  for (const status of [403, 404, 500]) {
+    assert.equal(await fetchRepoPreviewUrl({ fullName: "a/b", token: "tok", fetchImpl: makeFetch(status), lookup: publicDns }), null, `${status} gives null`);
+  }
+
+  // Tokenless lookup: a Production success whose URL fails the public-https check does not end
+  // the walk; the next (older) Production success is read and used, and the walk stops there.
+  const statusCalls: string[] = [];
+  const unusableFirst: typeof fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
+    if (/\/deployments\?per_page=\d+$/.test(url)) return json([
+      { id: 3, environment: "Production", created_at: "2026-12-05T00:00:00Z" },
+      { id: 2, environment: "Production", created_at: "2026-12-04T00:00:00Z" },
+      { id: 1, environment: "Production", created_at: "2026-12-03T00:00:00Z" },
+    ]);
+    if (url.includes("/statuses")) statusCalls.push(url);
+    if (url.includes("/deployments/3/statuses")) return json([{ state: "success", environment_url: "http://insecure.example" }]);
+    if (url.includes("/deployments/2/statuses")) return json([{ state: "success", environment_url: "https://two.com" }]);
+    if (url.includes("/deployments/1/statuses")) return json([{ state: "success", environment_url: "https://one.com" }]);
+    return json({ homepage: "https://home.com" });
+  }) as typeof fetch;
+  assert.equal(await fetchRepoPreviewUrl({ fullName: "a/b", token: null, fetchImpl: unusableFirst, lookup: publicDns }), "https://two.com", "an unusable newest Production deploy is skipped for the next one");
+  assert.equal(statusCalls.length, 2, "and the walk stops at the first usable Production success");
+}
+
+// Capture pages: which paths, login walls, and the route's input checks (offline).
+async function proveCapturePages() {
+  const r = (path: string) => ({ path, filePath: "", kind: "page" });
+  assert.deepEqual(capturablePaths([r("/"), r("/pricing"), r("/share/[id]"), r("/api/health"), r("/(marketing)/about"), r("/[...slug]")]), ["/", "/pricing", "/about"]);
+  assert.equal(capturablePaths(Array.from({ length: 10 }, (_, i) => r(`/p${i}`))).length, 6);
+  assert.deepEqual(capturablePaths([r("/(a)/x"), r("/(b)/x"), r("/api"), r("/y")], 1), ["/x"], "dedupes after stripping groups; limit applies");
+  // Parallel-route slots and intercepting routes are not pages of their own.
+  assert.deepEqual(
+    capturablePaths([r("/@modal/login"), r("/feed/(.)photo"), r("/feed/(..)photo"), r("/(...)photo"), r("/a/(..)(..)photo"), r("/@modal"), r("/feed"), r("/(shop)/cart")]),
+    ["/feed", "/cart"],
+  );
+  assert.equal(isLoginWall({ status: 401, requestedUrl: "https://a.vercel.app/", finalUrl: "https://a.vercel.app/", title: "" }), true);
+  assert.equal(isLoginWall({ status: 200, requestedUrl: "https://a.vercel.app/", finalUrl: "https://vercel.com/login?next=x", title: "Login – Vercel" }), true);
+  assert.equal(isLoginWall({ status: 200, requestedUrl: "https://a.com/", finalUrl: "https://a.com/", title: "Pricing" }), false);
+  assert.equal(isLoginWall({ status: 403, requestedUrl: "https://a.com/", finalUrl: "https://a.com/", title: "" }), true);
+  assert.equal(isLoginWall({ status: 200, requestedUrl: "https://a.com/app", finalUrl: "https://sso.corp.com/signin", title: "" }), true);
+  assert.equal(isLoginWall({ status: 200, requestedUrl: "https://a.com/login", finalUrl: "https://a.com/login", title: "Log in" }), false, "the app's own /login route, not a redirect, is not a wall");
+  // A single-page app that shows its sign-in screen at the same URL.
+  assert.equal(isLoginWall({ status: 200, requestedUrl: "https://a.com/dashboard", finalUrl: "https://a.com/dashboard", title: "Acme", hasPasswordField: true }), true, "same URL, visible password field");
+  assert.equal(isLoginWall({ status: 200, requestedUrl: "https://a.com/dashboard", finalUrl: "https://a.com/dashboard", title: "Sign in to Acme" }), true, "same URL, sign-in title");
+  assert.equal(isLoginWall({ status: 200, requestedUrl: "https://a.com/signin", finalUrl: "https://a.com/signin", title: "Sign in", hasPasswordField: true }), false, "the requested path is a login route");
+  assert.equal(isLoginWall({ status: 200, requestedUrl: "https://a.com/", finalUrl: "https://a.com/", title: "Acme — design tools", hasPasswordField: false }), false);
+
+  // Response budget: keep within the page's share, else retake once at quality 60, else keep only if it fits what is left.
+  assert.equal(budgetDecision({ length: 400_000, quality: 80, used: 0, pagesLeft: 6 }), "keep");
+  assert.equal(budgetDecision({ length: 700_000, quality: 80, used: 0, pagesLeft: 6 }), "retake", "over its share at 80");
+  assert.equal(budgetDecision({ length: 650_000, quality: 60, used: 0, pagesLeft: 6 }), "keep", "over its share at 60 but within what is left");
+  assert.equal(budgetDecision({ length: 600_000, quality: 60, used: 3_000_000, pagesLeft: 2 }), "drop", "past what is left");
+  assert.equal(budgetDecision({ length: 500_000, quality: 60, used: 3_000_000, pagesLeft: 2 }), "keep", "exactly what is left");
+  // Six image-heavy pages (1.2 MB at 80, 800 KB at 60): what is kept never exceeds the budget.
+  let used = 0;
+  const kept: number[] = [];
+  for (let i = 0; i < 6; i++) {
+    let quality = 80;
+    for (;;) {
+      const length = quality === 80 ? 1_200_000 : 800_000;
+      const decision = budgetDecision({ length, quality, used, pagesLeft: 6 - i });
+      if (decision === "retake") { quality = 60; continue; }
+      if (decision === "keep") { used += length; kept.push(i); }
+      break;
+    }
+  }
+  assert.ok(used <= CAPTURE_RESPONSE_BUDGET, `kept ${used} <= ${CAPTURE_RESPONSE_BUDGET}`);
+  assert.deepEqual(kept, [0, 1, 2, 3], "four pages at quality 60 fit; the last two are dropped");
+  assert.ok(CAPTURE_RESPONSE_BUDGET + 64 * 1024 < 4.5 * 1024 * 1024, "budget plus JSON stays under the 4.5 MB function response limit");
+
+  // Capture slots: one per caller, MAX_CAPTURES_PER_INSTANCE across callers.
+  assert.equal(MAX_CAPTURES_PER_INSTANCE, 2);
+  const a = claimCaptureSlot("user:a");
+  assert.ok(a.ok);
+  const again = claimCaptureSlot("user:a");
+  assert.ok(!again.ok && again.status === 429, "same caller twice: 429");
+  const b = claimCaptureSlot("user:b");
+  assert.ok(b.ok);
+  const c = claimCaptureSlot("user:c");
+  assert.ok(!c.ok && c.status === 503 && /busy/.test(c.error), "a third caller while two run: 503 busy");
+  if (a.ok) { a.release(); a.release(); }
+  const c2 = claimCaptureSlot("user:c");
+  assert.ok(c2.ok, "a released slot is free again");
+  if (b.ok) b.release();
+  if (c2.ok) c2.release();
+
+  const post = (body: unknown, headers: Record<string, string> = {}) =>
+    capturePagesPOST(
+      new NextRequest("http://localhost/api/projects/capture-pages", {
+        method: "POST",
+        headers: { "content-type": "application/json", ...headers },
+        body: JSON.stringify(body),
+      }),
+    );
+  const PUBLIC_BASE = "https://93.184.216.34";
+  const badBodies: Array<[string, unknown]> = [
+    ["http private base", { baseUrl: "http://10.0.0.1", paths: ["/"] }],
+    ["https private base", { baseUrl: "https://10.0.0.1", paths: ["/"] }],
+    ["http public base", { baseUrl: "http://93.184.216.34", paths: ["/"] }],
+    ["localhost base", { baseUrl: "https://localhost", paths: ["/"] }],
+    ["metadata base", { baseUrl: "https://169.254.169.254", paths: ["/"] }],
+    ["missing base", { paths: ["/"] }],
+    ["7 paths", { baseUrl: PUBLIC_BASE, paths: ["/", "/a", "/b", "/c", "/d", "/e", "/f"] }],
+    ["relative path", { baseUrl: PUBLIC_BASE, paths: ["pricing"] }],
+    ["absolute URL path", { baseUrl: PUBLIC_BASE, paths: ["https://evil.com/"] }],
+    ["protocol-relative path", { baseUrl: PUBLIC_BASE, paths: ["//10.0.0.1/"] }],
+    ["backslash path", { baseUrl: PUBLIC_BASE, paths: ["/\\10.0.0.1/"] }],
+    ["non-string path", { baseUrl: PUBLIC_BASE, paths: [7] }],
+    ["paths not an array", { baseUrl: PUBLIC_BASE, paths: "/" }],
+    ["not an object", ["/"]],
+  ];
+  for (const [label, body] of badBodies) {
+    const res = await post(body);
+    assert.equal(res.status, 400, `${label}: 400 (got ${res.status})`);
+  }
+  // Auth is required once the dev bypass is off.
+  const bypass = process.env.STUDIO_OS_DEV_AUTH_BYPASS;
+  process.env.STUDIO_OS_DEV_AUTH_BYPASS = "false";
+  try {
+    assert.equal((await post({ baseUrl: PUBLIC_BASE, paths: ["/"] })).status, 401, "signed out: 401");
+  } finally {
+    if (bypass === undefined) delete process.env.STUDIO_OS_DEV_AUTH_BYPASS;
+    else process.env.STUDIO_OS_DEV_AUTH_BYPASS = bypass;
+  }
+  const routeSrc = readFileSync(path.join(ROOT, "app/api/projects/capture-pages/route.ts"), "utf8");
+  assert.match(routeSrc, /export const runtime = "nodejs";/);
+  assert.match(routeSrc, /export const maxDuration = 60;/);
+  assert.match(routeSrc, /requireAuth: true/);
+  assert.match(routeSrc, /namespace: "capture-pages"/);
+  assert.match(routeSrc, /claimCaptureSlot\(/, "the route takes a capture slot");
+  assert.match(routeSrc, /slot\.release\(\)/, "and releases it");
+  const captureSrc = readFileSync(path.join(ROOT, "lib/repo/capture-pages.ts"), "utf8");
+  assert.match(captureSrc, /lockDownPage\(page, "public-site"/, "capture pages are locked down with the public-site policy");
+  console.log("capture pages: capturablePaths (groups, slots, intercepting routes), isLoginWall (incl. same-URL sign-in), budgetDecision, capture slots, route 400/401 checks passed");
+
+  if (process.env.STUDIO_OS_DISABLE_SCREENSHOT === "true") {
+    console.log("capture pages: SKIP browser capture (STUDIO_OS_DISABLE_SCREENSHOT=true)");
+    return;
+  }
+  await proveCaptureInBrowser();
+}
+
+// A real Chromium capture of a site served by a stubbed fetch: the browser has no network of its
+// own, so every file reaches it through the server-side fetch (stubbed here) and DNS is stubbed.
+async function proveCaptureInBrowser() {
+  const lookup = async (host: string) => (host.endsWith("private.invalid") ? ["10.0.0.1"] : ["93.184.216.34"]);
+  const fetched: string[] = [];
+  const html = (body: string, title = "Site") =>
+    new Response(`<!DOCTYPE html><html><head><title>${title}</title></head><body style="margin:0">${body}</body></html>`, { status: 200, headers: { "content-type": "text/html" } });
+  const original = globalThis.fetch;
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    const url = input instanceof Request ? input.url : String(input);
+    fetched.push(url);
+    if (url === "https://site.invalid/") {
+      return html(`<div id="hero" style="width:100vw;height:100vh;background:#fff"></div><script src="/app.js"></script><img src="https://cdn.private.invalid/x.png"><script>fetch("https://api.private.invalid/secret").catch(() => {})</script>`);
+    }
+    if (url === "https://site.invalid/app.js") {
+      return new Response(`document.getElementById("hero").style.background = "rgb(255, 0, 0)";`, { status: 200, headers: { "content-type": "text/javascript" } });
+    }
+    if (url === "https://site.invalid/dashboard") return new Response(null, { status: 302, headers: { location: "https://auth.invalid/login?next=/dashboard" } });
+    if (url.startsWith("https://auth.invalid/login")) return html("<form>Sign in</form>", "Sign in");
+    if (url === "https://site.invalid/bounce") return new Response(null, { status: 302, headers: { location: "https://metadata.private.invalid/latest" } });
+    if (url === "https://site.invalid/app") return html(`<h1>Acme</h1><div id="root"></div><script>document.getElementById("root").innerHTML = '<input type="email"><input type="password">';</script>`, "Acme");
+    if (url === "https://site.invalid/team") return new Response("<title>Authentication required</title>", { status: 401, headers: { "content-type": "text/html" } });
+    // Never answers: only a deadline or an abort ends it.
+    if (url === "https://site.invalid/slow") return new Promise<Response>(() => {});
+    return new Response("not found", { status: 404, headers: { "content-type": "text/html" } });
+  }) as typeof fetch;
+  // The GET goes through the stubbed global fetch instead of the pinned https transport.
+  const transport: PublicTransport = (url, init) => globalThis.fetch(url, init);
+  let pages;
+  let tight;
+  let partial: CapturedPage[] = [];
+  let partialMs = 0;
+  let aborted: CapturedPage[] = [];
+  let abortedMs = 0;
+  try {
+    pages = await capturePages({ baseUrl: "https://site.invalid", paths: ["/", "/dashboard", "/bounce", "/missing", "/team", "/app"], lookup, transport });
+    // A budget too small for even a quality-60 JPEG: the page is dropped as an http_error.
+    tight = await capturePages({ baseUrl: "https://site.invalid", paths: ["/"], lookup, transport, budget: 1_000 });
+    // A deadline shorter than the slow page: the page already taken comes back, the rest are timeout.
+    let started = Date.now();
+    partial = await capturePages({ baseUrl: "https://site.invalid", paths: ["/", "/slow", "/missing"], lookup, transport, deadlineMs: 9_000 });
+    partialMs = Date.now() - started;
+    // The request's signal (a client disconnect) closes the browser: the run ends at once.
+    const disconnect = new AbortController();
+    started = Date.now();
+    setTimeout(() => disconnect.abort(), 4_000);
+    aborted = await capturePages({ baseUrl: "https://site.invalid", paths: ["/slow", "/"], lookup, transport, signal: disconnect.signal });
+    abortedMs = Date.now() - started;
+  } finally {
+    globalThis.fetch = original;
+  }
+  assert.deepEqual(pages.map((p) => p.path), ["/", "/dashboard", "/bounce", "/missing", "/team", "/app"]);
+  const home = pages[0]!;
+  assert.ok(home.ok, `home captured (got ${JSON.stringify(home)})`);
+  if (home.ok) {
+    assert.equal(home.width, 1440);
+    assert.equal(home.height, 900);
+    const jpeg = Buffer.from(home.jpegBase64, "base64");
+    const meta = await sharp(jpeg).metadata();
+    assert.equal(meta.format, "jpeg");
+    assert.equal(meta.width, 1440);
+    assert.equal(meta.height, 900);
+    const { data } = await sharp(jpeg).extract({ left: 700, top: 400, width: 1, height: 1 }).raw().toBuffer({ resolveWithObject: true });
+    assert.ok(data[0]! > 200 && data[1]! < 60 && data[2]! < 60, `the page's own script ran (pixel ${[...data].join(",")})`);
+  }
+  assert.deepEqual(pages[1], { path: "/dashboard", ok: false, reason: "login_wall" }, "redirect to a login host is a login wall, no screenshot");
+  assert.deepEqual(pages[2], { path: "/bounce", ok: false, reason: "http_error" }, "redirect to a private host is blocked");
+  assert.deepEqual(pages[3], { path: "/missing", ok: false, reason: "http_error" });
+  assert.deepEqual(pages[4], { path: "/team", ok: false, reason: "login_wall" });
+  assert.deepEqual(pages[5], { path: "/app", ok: false, reason: "login_wall" }, "a script-drawn password field at the same URL is a login wall");
+  assert.deepEqual(tight, [{ path: "/", ok: false, reason: "http_error" }], "over the response budget: no image");
+  assert.ok(partial[0]?.ok, `deadline: the page taken in time is kept (got ${JSON.stringify(partial[0]).slice(0, 80)})`);
+  assert.deepEqual(partial.slice(1), [{ path: "/slow", ok: false, reason: "timeout" }, { path: "/missing", ok: false, reason: "timeout" }], "deadline: the rest are timeout");
+  assert.ok(partialMs < 9_000 + 2_500, `deadline: replied in time (${partialMs} ms)`);
+  assert.deepEqual(aborted, [{ path: "/slow", ok: false, reason: "timeout" }, { path: "/", ok: false, reason: "timeout" }], "disconnect: remaining pages are timeout");
+  assert.ok(abortedMs < 4_000 + 2_500, `disconnect: the browser closed at once (${abortedMs} ms, page budget 15 s)`);
+  const privateFetches = fetched.filter((url) => new URL(url).hostname.endsWith("private.invalid"));
+  assert.deepEqual(privateFetches, [], "no fetch to a private host: subresource, script fetch() or redirect hop");
+  console.log("capture pages: browser capture: 1440x900 JPEG with page scripts run; a short deadline keeps the page taken and times out the rest; a disconnect ends the run at once; login redirect, 401, same-URL sign-in screen, 404, redirect-to-private and an over-budget page give no screenshot; 0 private fetches");
+}
+
+// Reading-your-repo progress: reducers, capture references, the project payload, the analyze response.
+const fixtureAnalysis = analyzeRepoFiles({
+  source: "github",
+  fullName: "acme/design-app",
+  defaultBranch: "main",
+  ref: "abc1234",
+  files: [
+    {
+      path: "package.json",
+      content: JSON.stringify({ name: "design-app", dependencies: { next: "^15.1.0", react: "^19.0.0" }, devDependencies: { tailwindcss: "^4.0.0" } }),
+    },
+    { path: "src/app/layout.tsx", content: `import { Inter } from "next/font/google"; const inter = Inter({ subsets: ["latin"] }); export default function L({ children }) { return <html><body className={inter.className}>{children}</body></html>; }` },
+    { path: "src/app/page.tsx", content: "export default function Home() { return <main />; }" },
+    { path: "src/app/pricing/page.tsx", content: "export default function Pricing() { return <main />; }" },
+    { path: "src/app/share/[id]/page.tsx", content: "export default function Share() { return <main />; }" },
+    { path: "src/components/ui/button.tsx", content: "export function Button() { return <button />; }" },
+    {
+      path: "src/app/globals.css",
+      content: `@import "tailwindcss";
+        :root { --background: #ffffff; --foreground: #111111; --primary: #4f46e5; --border: #e5e5e5; --radius: 0.5rem; }
+        .dark { --background: #0b0b0c; --foreground: #fafafa; --primary: #818cf8; --border: #27272a; }`,
+    },
+  ],
+});
+
+async function proveSetupProgress() {
+  const tokenCount = fixtureAnalysis.variableStore.variables.length;
+  assert.ok(tokenCount > 0 && fixtureAnalysis.routes.length >= 3, "fixture has tokens and routes");
+  const ids: SetupStepId[] = ["read", "tokens", "pages", "components", "capture", "taste"];
+  assert.deepEqual(ids.map(stepLabel), [
+    "Reading your code",
+    "Colors, type and spacing",
+    "Finding your pages",
+    "Indexing components",
+    "Capturing pages",
+    "Building your taste profile",
+  ]);
+  const start = initialSetupState();
+  assert.equal(start.steps.read.status, "active");
+  assert.ok(ids.slice(1).every((id) => start.steps[id].status === "todo"));
+  assert.equal(start.appRoots, null);
+  assert.equal(start.previewUrl, null);
+  assert.equal(activeStepLabel(start), "Reading your code");
+
+  // The brief's tests, verbatim except the token field: the variable store keeps tokens in `variables`.
+  let s = applyAnalysis(initialSetupState(), fixtureAnalysis);
+  assert.equal(s.steps.read.status, "done");
+  assert.equal(s.steps.tokens.count, `${tokenCount} tokens`);
+  assert.equal(s.steps.pages.count, `${fixtureAnalysis.routes.length} pages`);
+  assert.equal(s.steps.capture.status, "active");
+  s = applyCapture(s, [{ path: "/", ok: true } as never, { path: "/x", ok: false, reason: "login_wall" }], 2);
+  assert.equal(s.steps.capture.status, "done");
+  assert.equal(s.steps.capture.count, "1 of 2");
+  assert.equal(applyCapture(applyAnalysis(initialSetupState(), fixtureAnalysis), [], 0).steps.capture.status, "skipped");
+
+  const analyzed = applyAnalysis(initialSetupState(), fixtureAnalysis);
+  assert.equal(analyzed.steps.read.count, `${fixtureAnalysis.stats.scannedFileCount} files`);
+  assert.equal(analyzed.steps.components.count, `${fixtureAnalysis.components.length}`);
+  assert.deepEqual(analyzed.pages.map((p) => [p.path, p.status]), [["/", "pending"], ["/pricing", "pending"]], "capturable pages wait as pending; /share/[id] is not capturable");
+
+  // No deployed site: the capture row says so and is skipped; nothing pending is left.
+  const noSite = applyPreviewUrl(analyzed, null);
+  assert.equal(noSite.steps.capture.status, "skipped");
+  assert.equal(noSite.steps.capture.count, "No deployed site found");
+  assert.equal(noSite.previewUrl, null);
+  assert.ok(noSite.pages.every((p) => p.status === "skipped"));
+  const withSite = applyPreviewUrl(analyzed, "https://acme.vercel.app");
+  assert.equal(withSite.steps.capture.status, "active");
+  assert.equal(withSite.previewUrl, "https://acme.vercel.app");
+
+  // Captured pages carry their thumbnail; a page the response left out (the 25 s cap) is skipped.
+  const captured = applyCapture(withSite, [{ path: "/", ok: true, jpegBase64: "AAAA", width: 1440, height: 900 }], 2);
+  assert.deepEqual(captured.pages.map((p) => p.status), ["captured", "skipped"]);
+  assert.equal(captured.pages[0]!.imageUrl, "data:image/jpeg;base64,AAAA");
+  assert.equal(captured.steps.capture.count, "1 of 2");
+  const failed = applyCapture(withSite, [{ path: "/", ok: false, reason: "login_wall" }, { path: "/pricing", ok: false, reason: "timeout" }], 2);
+  assert.equal(failed.steps.capture.status, "skipped", "nothing captured: skipped, not done");
+  assert.deepEqual(failed.pages.map((p) => p.status), ["failed", "failed"]);
+  // 503 (disabled or busy), 429 and the 25 s cap all skip the capture; they are never an error.
+  const skipped = skipCapture(withSite);
+  assert.equal(skipped.steps.capture.status, "skipped");
+  assert.ok(skipped.pages.every((p) => p.status === "skipped"));
+  const creating = applyCreating(captured);
+  assert.equal(creating.steps.taste.status, "active");
+  assert.equal(activeStepLabel(creating), "Building your taste profile");
+
+  // Several app roots: the choice comes first, before anything is read.
+  const roots = applyAppRoots(initialSetupState(), ["", "apps/docs", "apps/web"]);
+  assert.deepEqual(roots.appRoots, ["", "apps/docs", "apps/web"]);
+
+  const lower = (list: string[]) => list.map((c) => c.toLowerCase());
+  const raw = storeSwatches(fixtureAnalysis.variableStore);
+  const swatches = { light: lower(raw.light), dark: lower(raw.dark) };
+  assert.ok(swatches.light.includes("#ffffff") && swatches.light.includes("#4f46e5"), `light swatches from the store (${swatches.light.join(",")})`);
+  assert.ok(swatches.dark.includes("#0b0b0c"), `dark swatches from the store (${swatches.dark.join(",")})`);
+
+  // References: one per uploaded capture, in a row left of where the first artboard goes.
+  const refs = buildCaptureReferences(
+    [
+      { path: "/", imageUrl: "https://cdn.convex.cloud/a.jpg", storageId: "st_1", contentHash: "aaaaaaaaaaaaaaaa", width: 1440, height: 900 },
+      { path: "/pricing", imageUrl: "https://cdn.convex.cloud/b.jpg", storageId: "st_2", contentHash: "bbbbbbbbbbbbbbbb", width: 1440, height: 900 },
+    ],
+    "https://acme.vercel.app",
+  );
+  assert.deepEqual(refs.map((r) => [r.kind, r.source, r.sourceUrl, r.title, r.weight]), [
+    ["reference", "url", "https://acme.vercel.app/", "/", "default"],
+    ["reference", "url", "https://acme.vercel.app/pricing", "/pricing", "default"],
+  ]);
+  assert.equal(refs[0]!.storageId, "st_1");
+  assert.equal(new Set(refs.map((r) => r.id)).size, 2, "unique ids");
+  assert.equal(refs[0]!.y, refs[1]!.y, "one row");
+  assert.ok(refs[1]!.x >= refs[0]!.x + refs[0]!.width, "left to right, no overlap");
+  const six = buildCaptureReferences(
+    Array.from({ length: 6 }, (_, i) => ({ path: `/p${i}`, imageUrl: `https://cdn/x${i}.jpg`, width: 1440, height: 900 })),
+    "https://acme.vercel.app",
+  );
+  const artboardX = getArtboardStartX(six);
+  assert.ok(six.every((r) => r.x + r.width < artboardX), "all six references sit left of the first artboard");
+  console.log("setup progress: steps, counts, no deployed site, capture outcomes, app roots, swatches, capture references passed");
+}
+
+// createProjectFromAnalysis with captured references: a mocked Convex client and stubbed localStorage.
+async function proveProjectPayload() {
+  const store = new Map<string, string>();
+  const localStorage = {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => void store.set(k, String(v)),
+    removeItem: (k: string) => void store.delete(k),
+    key: (i: number) => [...store.keys()][i] ?? null,
+    get length() {
+      return store.size;
+    },
+    clear: () => store.clear(),
+  };
+  const g = globalThis as unknown as { window?: unknown; localStorage?: unknown };
+  const hadWindow = "window" in g;
+  g.window = { localStorage, dispatchEvent: () => true, addEventListener: () => {}, removeEventListener: () => {} };
+  g.localStorage = localStorage;
+  try {
+    const calls: Array<{ name: string; args: Record<string, unknown> }> = [];
+    const { getFunctionName } = await import("convex/server");
+    // The bootstrap seeds a starter canvas document (revision 1, no references), as convex/githubRepos does.
+    let remoteDoc: { revision: number; state: string; lastSavedAt: number; updatedAt: number } | null = null;
+    const convex = {
+      query: async (ref: unknown, args: Record<string, unknown>) => {
+        calls.push({ name: getFunctionName(ref as never), args });
+        return remoteDoc;
+      },
+      mutation: async (ref: unknown, args: Record<string, unknown>) => {
+        const name = getFunctionName(ref as never);
+        calls.push({ name, args });
+        if (name === "projects:upsertBySlug") return "proj_convex_1";
+        if (name === "githubRepos:saveProjectRepoBootstrap") {
+          const starter = createEmptyCanvas();
+          starter.variables = fixtureAnalysis.variableStore;
+          remoteDoc = { revision: 1, state: JSON.stringify(starter), lastSavedAt: 1000, updatedAt: 1000 };
+        }
+        if (name === "projects:saveCanvas") {
+          assert.equal(args.expectedRevision, remoteDoc!.revision, "saved over the revision it read");
+          remoteDoc = { revision: remoteDoc!.revision + 1, state: String(args.state), lastSavedAt: 2000, updatedAt: 2000 };
+          return { id: "doc_1", revision: remoteDoc.revision, unchanged: false };
+        }
+        return null;
+      },
+    };
+    let seenProjectId: unknown = "unset";
+    const { projectId } = await createProjectFromAnalysis(fixtureAnalysis, {
+      convex: convex as never,
+      references: async (convexProjectId) => {
+        seenProjectId = convexProjectId;
+        return buildCaptureReferences(
+          [
+            { path: "/", imageUrl: "https://cdn.convex.cloud/a.jpg", storageId: "st_1", contentHash: "aaaaaaaaaaaa", width: 1440, height: 900 },
+            { path: "/pricing", imageUrl: "https://cdn.convex.cloud/b.jpg", storageId: "st_2", contentHash: "bbbbbbbbbbbb", width: 1440, height: 900 },
+          ],
+          "https://acme.vercel.app",
+        );
+      },
+    });
+    assert.equal(seenProjectId, "proj_convex_1", "references are built once the Convex project exists, so uploads can target it");
+    assert.deepEqual(calls.map((c) => c.name), [
+      "users:storeCurrent",
+      "projects:upsertBySlug",
+      "githubRepos:saveProjectRepoBootstrap",
+      "projects:loadCanvas",
+      "projects:saveCanvas",
+    ], "after the bootstrap seeds the canvas document, the captures are saved into it");
+    // Signed in, the Convex document is the canvas: on first open (no local sync meta) the editor
+    // adopts it, so the captures must be in it.
+    const remoteState = JSON.parse(String(calls[4]!.args.state)) as UnifiedCanvasState;
+    assert.deepEqual(
+      remoteState.items.filter((i) => i.id.startsWith("ref-capture-")).map((i) => (i as ReferenceItem).title),
+      ["/", "/pricing"],
+      "the saved canvas document carries the capture references",
+    );
+    assert.deepEqual(remoteState.variables, withRepoBaseline(fixtureAnalysis.variableStore), "and the variables with their repo baseline");
+    const opened = reconcileCanvasSources({ localState: loadSavedUnifiedCanvas(projectId)!, localMeta: loadCanvasSyncMetadata(projectId), remoteDoc: { ...remoteDoc!, state: JSON.parse(remoteDoc!.state) } });
+    assert.equal(decideSignedInCanvasSource({ localMeta: loadCanvasSyncMetadata(projectId), remoteDoc: { ...remoteDoc!, state: JSON.parse(remoteDoc!.state) } }), "adopt-remote");
+    assert.deepEqual(
+      opened.state.items.filter((i) => i.kind === "reference").map((i) => (i as ReferenceItem).title),
+      ["/", "/pricing"],
+      "opening the project keeps the captures",
+    );
+    assert.equal(calls[1]!.args.linkedRepoKey, fixtureAnalysis.linkedRepo.repoKey);
+    assert.equal((calls[2]!.args.analysis as { variableStore: unknown }).variableStore, fixtureAnalysis.variableStore);
+
+    const canvas = loadSavedUnifiedCanvas(projectId);
+    assert.ok(canvas, "the starter canvas is saved");
+    const refs = canvas!.items.filter((item): item is ReferenceItem => item.kind === "reference");
+    assert.deepEqual(refs.map((r) => ({ source: r.source, sourceUrl: r.sourceUrl, title: r.title, weight: r.weight, storageId: r.storageId })), [
+      { source: "url", sourceUrl: "https://acme.vercel.app/", title: "/", weight: "default", storageId: "st_1" },
+      { source: "url", sourceUrl: "https://acme.vercel.app/pricing", title: "/pricing", weight: "default", storageId: "st_2" },
+    ]);
+    assert.equal(refs[0]!.y, refs[1]!.y, "references in one row");
+    assert.ok(refs.every((r) => r.x + r.width < getArtboardStartX(canvas!.items)), "left of the first artboard");
+    assert.deepEqual(canvas!.variables, withRepoBaseline(fixtureAnalysis.variableStore), "canvas.variables is the analysis's variable store, each token marked as the repo's");
+
+    // No capture: the canvas opens with no references and still carries the variables.
+    const plain = await createProjectFromAnalysis(fixtureAnalysis, { convex: null });
+    const plainCanvas = loadSavedUnifiedCanvas(plain.projectId);
+    assert.equal(plainCanvas!.items.filter((item) => item.kind === "reference").length, 0);
+    assert.deepEqual(plainCanvas!.variables, withRepoBaseline(fixtureAnalysis.variableStore));
+    console.log("project payload: Convex mutations, references (source url, sourceUrl, title, weight) in a row left of the first artboard, canvas.variables passed");
+  } finally {
+    if (!hadWindow) delete g.window;
+    delete g.localStorage;
+  }
+}
+
+// analyze-repo with a stubbed GitHub: roots only when the tree holds several apps, then the
+// analysis with previewUrl; the preview lookup runs after the files and spends few calls.
+const MONO_TREE = ["package.json", "next.config.ts", "apps/web/package.json", "apps/web/next.config.mjs", "apps/docs/package.json", "apps/docs/vite.config.ts", "src/app/page.tsx"];
+const MONO_CONTENTS: Record<string, string> = {
+  "package.json": JSON.stringify({ name: "mono", dependencies: { next: "15.0.0", react: "19.0.0" } }),
+  "next.config.ts": "export default {};",
+  "apps/web/package.json": JSON.stringify({ name: "web", dependencies: { next: "15.0.0", react: "19.0.0" } }),
+  "apps/web/next.config.mjs": "export default {};",
+  "apps/docs/package.json": JSON.stringify({ name: "docs" }),
+  "apps/docs/vite.config.ts": "export default {};",
+  "src/app/page.tsx": "export default function Home() { return <main />; }",
+};
+type GithubCall = { url: string; auth: string | null; body?: string };
+/** A stub of the GitHub API for acme/mono. `deployments` are newest first; every one succeeded in Production. */
+function stubGithub(opts: { deploymentIds?: number[]; mintDeploymentsStatus?: number } = {}) {
+  const calls: GithubCall[] = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const auth = new Headers(init?.headers).get("authorization");
+    const body = typeof init?.body === "string" ? init.body : undefined;
+    calls.push({ url, auth, body });
+    const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status });
+    const mint = url.match(/\/app\/installations\/(\d+)\/access_tokens$/);
+    if (mint) {
+      const permissions = (JSON.parse(body ?? "{}") as { permissions?: Record<string, string> }).permissions ?? {};
+      if (permissions.deployments) {
+        if (opts.mintDeploymentsStatus) return json({ message: "The permissions requested are not granted to this installation." }, opts.mintDeploymentsStatus);
+        return json({ token: "tok-deploy", permissions });
+      }
+      return json({ token: "tok-contents", permissions });
+    }
+    if (url === "https://api.github.com/repos/acme/mono") return json({ default_branch: "main", homepage: "https://93.184.216.34" });
+    if (url.includes("/git/trees/")) return json({ sha: "abc1234", tree: MONO_TREE.map((p) => ({ path: p, type: "blob", sha: `sha-${p}`, size: 100 })) });
+    if (url.includes("/git/blobs/")) {
+      const p = decodeURIComponent(url.split("/git/blobs/")[1]!).replace(/^sha-/, "");
+      return json({ content: Buffer.from(MONO_CONTENTS[p] ?? "").toString("base64"), encoding: "base64" });
+    }
+    if (/\/deployments\?per_page=\d+$/.test(url)) {
+      return json((opts.deploymentIds ?? []).map((id) => ({ id, environment: "Production", created_at: `2026-12-0${id}T00:00:00Z` })));
+    }
+    const status = url.match(/\/deployments\/(\d+)\/statuses/);
+    if (status) return json([{ state: "success", environment_url: `https://93.184.216.${status[1]}` }]);
+    return json({ message: "not found" }, 404);
+  }) as typeof fetch;
+  return { calls, restore: () => void (globalThis.fetch = realFetch) };
+}
+
+async function proveAnalyzeResponse() {
+  const post = async (body: unknown) => {
+    const res = await analyzeRepoPOST(
+      new NextRequest("http://localhost/api/projects/analyze-repo", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      }),
+    );
+    return { status: res.status, data: (await res.json()) as { analysis?: unknown; previewUrl?: unknown; appRoots?: unknown; error?: string } };
+  };
+
+  // 1. Several apps, no rootPath: the tree answers; no file, no deployment, no second repo read.
+  let gh = stubGithub({ deploymentIds: [3, 2, 1] });
+  try {
+    const { status, data } = await post({ mode: "github-public", repo: "acme/mono" });
+    assert.equal(status, 200, `roots-only 200 (got ${status}: ${data.error ?? ""})`);
+    assert.equal(data.analysis, null, "no analysis before the app is chosen");
+    assert.equal(data.previewUrl, null);
+    assert.deepEqual(data.appRoots, ["", "apps/docs", "apps/web"], "app roots from the whole tree");
+    assert.deepEqual(gh.calls.map((c) => c.url.replace("https://api.github.com/repos/acme/mono", "")), ["", "/git/trees/main?recursive=1"], `2 GitHub calls (got ${gh.calls.length})`);
+  } finally {
+    gh.restore();
+  }
+
+  // 2. The chosen root: files first, then a frugal lookup (5 newest, statuses one at a time, stop at
+  //    the first Production success), reusing the homepage from the repo record already read.
+  gh = stubGithub({ deploymentIds: [3, 2, 1] });
+  try {
+    const { status, data } = await post({ mode: "github-public", repo: "acme/mono", rootPath: "apps/web" });
+    assert.equal(status, 200, `analyze 200 (got ${status}: ${data.error ?? ""})`);
+    assert.ok(data.analysis, "analysis present");
+    assert.equal(data.previewUrl, "https://93.184.216.3", "newest Production success, found server side");
+    const urls = gh.calls.map((c) => c.url);
+    assert.equal(urls.filter((u) => u === "https://api.github.com/repos/acme/mono").length, 1, "repo record read once");
+    assert.ok(urls.some((u) => u.endsWith("/deployments?per_page=5")), "unauthenticated: 5 deployments");
+    assert.deepEqual(urls.filter((u) => u.includes("/statuses")).length, 1, "statuses stop at the first Production success");
+    const lastBlob = Math.max(...urls.map((u, i) => (u.includes("/git/blobs/") ? i : -1)));
+    const firstDeploy = urls.findIndex((u) => u.includes("/deployments"));
+    assert.ok(lastBlob >= 0 && firstDeploy > lastBlob, "the preview lookup runs after the files, never alongside");
+    assert.ok(gh.calls.every((c) => c.auth === null), "public: no token");
+  } finally {
+    gh.restore();
+  }
+
+  // 3. "" is the repository root, chosen: analyzed, not asked again.
+  gh = stubGithub();
+  try {
+    const { data } = await post({ mode: "github-public", repo: "acme/mono", rootPath: "" });
+    assert.ok(data.analysis, "rootPath \"\" analyzes the repo root");
+    assert.equal(data.previewUrl, "https://93.184.216.34", "no deployments: the homepage");
+  } finally {
+    gh.restore();
+  }
+  console.log("analyze-repo: roots only before the choice (2 calls), frugal lookup after the files, homepage reused");
+}
+
+// Installed repos: files with a contents token, the deployed-site lookup with a second token minted
+// for deployments: read; an installation without that permission (422) falls back to the homepage.
+async function proveInstalledPreview() {
+  const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const env = { GITHUB_APP_ID: "123", GITHUB_APP_PRIVATE_KEY: privateKey.export({ type: "pkcs1", format: "pem" }).toString(), GITHUB_CLIENT_ID: "cid", GITHUB_CLIENT_SECRET: "secret", GITHUB_APP_SLUG: "studio-os" };
+  const saved = Object.fromEntries(Object.keys(env).map((k) => [k, process.env[k]]));
+  Object.assign(process.env, env);
+  try {
+    let gh = stubGithub({ deploymentIds: [2, 1] });
+    let result;
+    try {
+      result = await analyzeGithubRepo({ fullName: "acme/mono", rootPath: "apps/web", installation: { installationId: 7 } });
+    } finally {
+      gh.restore();
+    }
+    assert.ok(result.analysis, "installed: analysis");
+    assert.equal(result.previewUrl, "https://93.184.216.2", "installed: the Production deployment is found");
+    const mints = gh.calls.filter((c) => c.url.endsWith("/app/installations/7/access_tokens"));
+    assert.deepEqual(mints.map((c) => JSON.parse(c.body ?? "{}").permissions), [
+      { contents: "read", metadata: "read" },
+      { metadata: "read", deployments: "read" },
+    ], "a contents token for files, a deployments token for the lookup");
+    const deploymentCalls = gh.calls.filter((c) => c.url.includes("/deployments"));
+    assert.ok(deploymentCalls.length > 0 && deploymentCalls.every((c) => c.auth === "Bearer tok-deploy"), "deployments are read with the deployments token");
+    assert.ok(gh.calls.filter((c) => c.url.includes("/git/")).every((c) => c.auth === "Bearer tok-contents"), "files are read with the contents token");
+    assert.ok(!JSON.stringify(result).includes("tok-"), "no token in the result");
+
+    gh = stubGithub({ deploymentIds: [2, 1], mintDeploymentsStatus: 422 });
+    try {
+      result = await analyzeGithubRepo({ fullName: "acme/mono", rootPath: "apps/web", installation: { installationId: 7 } });
+    } finally {
+      gh.restore();
+    }
+    assert.ok(result.analysis, "422 on the deployments mint: the analysis still succeeds");
+    assert.equal(result.previewUrl, "https://93.184.216.34", "install without deployments: read falls back to the homepage already read");
+    assert.equal(gh.calls.filter((c) => c.url.includes("/deployments")).length, 0, "and no deployments call");
+    assert.equal(gh.calls.filter((c) => c.url === "https://api.github.com/repos/acme/mono").length, 1, "the homepage comes from the one repo read, no extra call");
+
+    assert.deepEqual(assertReadOnlyGithubPermissions({ metadata: "read", deployments: "read" }, ["metadata", "deployments"]), { metadata: "read", deployments: "read" });
+    assert.throws(() => assertReadOnlyGithubPermissions({ metadata: "read", deployments: "write" }, ["metadata", "deployments"]), /WRITE_SCOPE_FORBIDDEN/);
+    assert.throws(() => assertReadOnlyGithubPermissions({ metadata: "read" }, ["metadata", "deployments"]), /READ_ONLY_PERMISSION_REQUIRED/);
+    assert.throws(() => assertReadOnlyGithubPermissions({ metadata: "read", deployments: "read" }), /READ_ONLY_PERMISSION_REQUIRED/, "the default still requires contents");
+  } finally {
+    for (const [k, v] of Object.entries(saved)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
+  const routeSrc = readFileSync(path.join(ROOT, "app/api/projects/analyze-repo/route.ts"), "utf8");
+  assert.match(routeSrc, /analyzeGithubRepo\(\{[\s\S]*installation: \{\s*installationId: body\.installationId/, "the route's installed path is analyzeGithubRepo");
+  assert.ok(!/NextResponse\.json\(\{[^}]*token/.test(routeSrc), "the token is never in a response");
+  assert.ok(!readFileSync(path.join(ROOT, "lib/repo/github-app.ts"), "utf8").includes("export async function fetchGitHubRepoFiles("), "the unused fetchGitHubRepoFiles is gone");
+  console.log("analyze-repo installed: deployments token for the lookup, 422 falls back to the homepage and still analyzes");
+}
+
+// Capture deadline, local-only storage limits, fit on open, and the held canvas across a retry.
+async function proveCaptureLimits() {
+  assert.equal(captureDeadlineMs(22_000), 22_000);
+  assert.equal(captureDeadlineMs(1), 5_000, "at least 5 s");
+  assert.equal(captureDeadlineMs(600_000), 45_000, "at most 45 s");
+  assert.equal(captureDeadlineMs("22000"), 45_000, "not a number: the default");
+  const captureRouteSrc = readFileSync(path.join(ROOT, "app/api/projects/capture-pages/route.ts"), "utf8");
+  assert.match(captureRouteSrc, /deadlineMs: captureDeadlineMs\(body\.deadlineMs\),\s*signal: req\.signal,/, "the route passes the clamped deadline and the request's signal");
+  assert.match(setupSrc, /body: JSON\.stringify\(\{ baseUrl, paths, deadlineMs: CAPTURE_SERVER_DEADLINE_MS \}\)/, "the client asks for a reply before its own wait ends");
+  assert.match(setupSrc, /CAPTURE_SERVER_DEADLINE_MS = CAPTURE_WAIT_MS - 3_000/);
+  assert.match(setupSrc, /uploadCanvasImage\(blob, null, \{ maxSide: LOCAL_CAPTURE_MAX_SIDE, quality: LOCAL_CAPTURE_QUALITY \}\)/, "local only: captures are downscaled");
+  assert.match(setupSrc, /used \+ local\.imageUrl\.length > LOCAL_CAPTURE_BUDGET/, "local only: total data-URL size is capped");
+  assert.match(setupSrc, /LOCAL_CAPTURE_MAX_SIDE = 640;[\s\S]*LOCAL_CAPTURE_QUALITY = 0\.7;[\s\S]*LOCAL_CAPTURE_BUDGET = 600_000;/);
+  assert.match(setupSrc, /async function start\([^)]*\) \{\s*\/\/[^\n]*\n\s*abortRun\(\);/, "a retry keeps the connect sheet's hold on the canvas");
+
+  // A full localStorage cannot drop the canvas: inline reference images go first.
+  const store = new Map<string, string>();
+  const QUOTA = 200_000;
+  const used = () => [...store.entries()].reduce((n, [k, v]) => n + k.length + v.length, 0);
+  const localStorage = {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      const before = store.get(k);
+      store.set(k, String(v));
+      if (used() > QUOTA) {
+        if (before === undefined) store.delete(k);
+        else store.set(k, before);
+        throw new DOMException("quota", "QuotaExceededError");
+      }
+    },
+    removeItem: (k: string) => void store.delete(k),
+    key: (i: number) => [...store.keys()][i] ?? null,
+    get length() {
+      return store.size;
+    },
+    clear: () => store.clear(),
+  };
+  const g = globalThis as unknown as { window?: unknown; localStorage?: unknown };
+  const hadWindow = "window" in g;
+  g.window = { localStorage, dispatchEvent: () => true, addEventListener: () => {}, removeEventListener: () => {} };
+  g.localStorage = localStorage;
+  try {
+    const big = `data:image/jpeg;base64,${"A".repeat(250_000)}`;
+    const refs = buildCaptureReferences(
+      [
+        { path: "/", imageUrl: big, width: 1440, height: 900 },
+        { path: "/stored", imageUrl: "https://cdn.convex.cloud/s.jpg", storageId: "st_9", contentHash: "cccc", width: 1440, height: 900 },
+      ],
+      "https://acme.vercel.app",
+    );
+    const { projectId } = await createProjectFromAnalysis(fixtureAnalysis, { convex: null, references: refs });
+    const canvas = loadSavedUnifiedCanvas(projectId);
+    assert.ok(canvas, "over quota: the canvas is still saved");
+    assert.deepEqual(canvas!.variables, withRepoBaseline(fixtureAnalysis.variableStore), "with its variables");
+    assert.deepEqual(canvas!.items.filter((i) => i.kind === "reference").map((r) => (r as ReferenceItem).title), ["/stored"], "only the inline image is dropped");
+    assert.equal(takeFitOnOpen(projectId), true, "a starter canvas with references fits on first open");
+    assert.equal(takeFitOnOpen(projectId), false, "once");
+    const plain = await createProjectFromAnalysis(fixtureAnalysis, { convex: null });
+    assert.equal(takeFitOnOpen(plain.projectId), false, "no references: no fit");
+
+    // Only the onboarding create drops inline images: a general save over quota fails and leaves
+    // the last good canvas exactly as it was (an autosave never deletes uploaded references).
+    const existing = createEmptyCanvas();
+    existing.variables = fixtureAnalysis.variableStore;
+    existing.items = [...existing.items, { ...refs[1]!, id: "ref-existing", title: "existing" } as ReferenceItem];
+    saveUnifiedCanvas("quota-general", existing, { touchSyncMeta: false });
+    const before = localStorage.getItem("studio-os:canvas-v3:quota-general");
+    assert.ok(before && loadSavedUnifiedCanvas("quota-general"), "the general canvas saves under quota");
+    const grown = { ...existing, items: [...existing.items, { ...refs[0]!, id: "ref-big" } as ReferenceItem] };
+    saveUnifiedCanvas("quota-general", grown, { touchSyncMeta: false });
+    assert.equal(localStorage.getItem("studio-os:canvas-v3:quota-general"), before, "over quota: the existing canvas is unchanged");
+    assert.deepEqual(
+      loadSavedUnifiedCanvas("quota-general")!.items.filter((i) => i.kind === "reference").map((r) => (r as ReferenceItem).title),
+      ["existing"],
+      "its references are all still there",
+    );
+    const stateSrc = readFileSync(path.join(ROOT, "lib/canvas/unified-canvas-state.ts"), "utf8");
+    assert.ok(!stateSrc.includes("withoutInlineReferenceImages"), "saveUnifiedCanvas has no reference-dropping fallback");
+  } finally {
+    if (!hadWindow) delete g.window;
+    delete g.localStorage;
+  }
+  const viewSrc = readFileSync(path.join(ROOT, "app/canvas-v1/components/UnifiedCanvasView.tsx"), "utf8");
+  assert.match(viewSrc, /!takeFitOnOpen\(projectId\)\) return;[\s\S]{0,200}zoomToFit\(\);/, "UnifiedCanvasView fits once when the flag is set");
+  console.log("capture limits: deadline clamp and wiring, local downscale and cap, onboarding quota keeps the canvas, general save over quota keeps the last canvas, fit on open passed");
+}
+
+// Re-sync: the merge is pure; the editor applies it as one undoable step; resyncProject reruns
+// analyze (stored rootPath) and saves through the onboarding path.
+/** The store with one token's value in one mode changed (its repo baseline untouched). */
+function edited(store: DesignVariableStore, id: string, mode: string, value: string | number): DesignVariableStore {
+  return { ...store, variables: store.variables.map((v) => (v.id === id ? { ...v, values: { ...v.values, [mode]: value } } : v)) };
+}
+
+function resyncFixture() {
+  const baseline = fixtureAnalysis.variableStore;
+  const oldCaptures = buildCaptureReferences(
+    [
+      { path: "/", imageUrl: "https://cdn.convex.cloud/old-home.jpg", storageId: "st_old_1", contentHash: "old1old1old1", width: 1440, height: 900 },
+      { path: "/pricing", imageUrl: "https://cdn.convex.cloud/old-pricing.jpg", storageId: "st_old_2", contentHash: "old2old2old2", width: 1440, height: 900 },
+    ],
+    "https://acme.vercel.app",
+  );
+  // The designer moved /pricing and annotated it; that stays.
+  const moved = { ...oldCaptures[1]!, x: 640, y: 900, annotation: "keep this layout", extracted: { colors: ["#000"], fonts: [], tags: [] } };
+  const handAdded: ReferenceItem = {
+    id: "ref-hand-1", kind: "reference", x: 100, y: 1400, width: 200, height: 150, zIndex: 9, locked: false,
+    imageUrl: "https://example.com/mood.jpg", title: "Mood", source: "url", sourceUrl: "https://example.com/pricing", weight: "primary",
+  };
+  const artboard = {
+    id: "artboard-1", kind: "artboard", x: 1600, y: 100, width: 1440, height: 900, zIndex: 3, locked: false,
+    siteId: "site-1", breakpoint: "desktop", name: "Home", pageTree: { id: "root", type: "frame", name: "Home", children: [] },
+  } as unknown as ArtboardItem;
+  const canvas = createEmptyCanvas();
+  canvas.items = [oldCaptures[0]!, moved, handAdded, artboard];
+  // Onboarding marked every token as the repo's; the designer then edited the primary color and
+  // added a token of their own.
+  const onCanvas = edited(withRepoBaseline(baseline), "color-primary", "light", "#FF0000");
+  canvas.variables = {
+    ...onCanvas,
+    variables: [
+      ...onCanvas.variables,
+      { id: "brand-glow", name: "Brand Glow", cssVar: "--brand-glow", type: "color", scope: "color", values: { light: "#00FF00", dark: "#00FF00" } },
+    ],
+  };
+  // The repo changed its background and primary, and gained a token.
+  const next = edited(edited(baseline, "color-background", "light", "#FAFAFA"), "color-primary", "light", "#222222");
+  next.variables = [
+    ...next.variables,
+    { id: "color-ring", name: "Ring", cssVar: "--color-ring", type: "color", scope: "color", values: { light: "#4B57DB", dark: "#4B57DB" } },
+  ];
+  const newCaptures = buildCaptureReferences(
+    [
+      { path: "/", imageUrl: "https://cdn.convex.cloud/new-home.jpg", storageId: "st_new_1", contentHash: "new1new1new1", width: 1440, height: 900 },
+      { path: "/pricing", imageUrl: "https://cdn.convex.cloud/new-pricing.jpg", storageId: "st_new_2", contentHash: "new2new2new2", width: 1440, height: 900 },
+      { path: "/about", imageUrl: "https://cdn.convex.cloud/new-about.jpg", storageId: "st_new_3", contentHash: "new3new3new3", width: 1440, height: 900 },
+    ],
+    "https://acme-next.vercel.app",
+  );
+  return { canvas, baseline, next, oldCaptures, moved, handAdded, artboard, newCaptures };
+}
+
+async function proveResync() {
+  const fx = resyncFixture();
+  const frozen = JSON.stringify(fx.canvas);
+  const merged = mergeResync(fx.canvas, { variableStore: fx.next, captured: fx.newCaptures });
+  assert.equal(JSON.stringify(fx.canvas), frozen, "mergeResync is pure: the input canvas is unchanged");
+  const byId = new Map(merged.items.map((item) => [item.id, item]));
+
+  // 1. A path that already has a capture: replaced in place (same id, same position, new image).
+  const home = byId.get(fx.oldCaptures[0]!.id) as ReferenceItem;
+  assert.ok(home, "the / capture keeps its id");
+  assert.deepEqual([home.x, home.y, home.width, home.height], [fx.oldCaptures[0]!.x, fx.oldCaptures[0]!.y, fx.oldCaptures[0]!.width, fx.oldCaptures[0]!.height], "same position and size");
+  assert.equal(home.imageUrl, "https://cdn.convex.cloud/new-home.jpg", "new image");
+  assert.equal(home.storageId, "st_new_1");
+  assert.equal(home.sourceUrl, "https://acme-next.vercel.app/", "the new deployment's URL");
+  const pricing = byId.get(fx.moved.id) as ReferenceItem;
+  assert.deepEqual([pricing.x, pricing.y, pricing.annotation], [640, 900, "keep this layout"], "a capture the designer moved and annotated stays where they put it");
+  assert.equal(pricing.imageUrl, "https://cdn.convex.cloud/new-pricing.jpg");
+  assert.equal(pricing.extracted, undefined, "facts read from the old image are dropped with it");
+  assert.equal(merged.items.indexOf(home), 0, "replaced in place in the item order");
+
+  // 2. A new path: appended in the capture row, after the rightmost capture, with a fresh id.
+  const captureIds = new Set([fx.oldCaptures[0]!.id, fx.moved.id]);
+  const added = merged.items.filter((item) => item.kind === "reference" && !captureIds.has(item.id) && item.id !== fx.handAdded.id) as ReferenceItem[];
+  assert.equal(added.length, 1, "one new capture");
+  assert.equal(added[0]!.title, "/about");
+  assert.equal(merged.items.at(-1), added[0], "appended after the existing items");
+  assert.equal(added[0]!.y, fx.moved.y, "in the row of the rightmost capture");
+  assert.ok(added[0]!.x >= fx.moved.x + fx.moved.width, "right of the rightmost capture, no overlap");
+  assert.equal(new Set(merged.items.map((i) => i.id)).size, merged.items.length, "ids stay unique");
+
+  // 3. Hand-added references and artboards are the very same objects.
+  assert.equal(byId.get(fx.handAdded.id), fx.handAdded, "a hand-added reference is never touched, even one with a matching URL path");
+  assert.equal(byId.get(fx.artboard.id), fx.artboard, "artboards are never touched");
+  assert.equal(merged.items.length, 5);
+
+  // 4. Variables come from the new analysis; a token the designer edited keeps their value.
+  const vars = new Map(merged.variables!.variables.map((v) => [v.id, v]));
+  assert.equal(vars.get("color-background")!.values.light, "#FAFAFA", "an untouched token takes the repo's new value");
+  assert.equal(vars.get("color-primary")!.values.light, "#FF0000", "the designer's edit wins over the repo");
+  assert.equal(vars.get("color-primary")!.values.dark, fx.next.variables.find((v) => v.id === "color-primary")!.values.dark, "per mode: an unedited mode of an edited token still updates");
+  assert.ok(vars.has("color-ring"), "a token new in the repo is added");
+  assert.equal(vars.get("brand-glow")!.values.light, "#00FF00", "a token the designer added stays");
+  assert.equal(merged.variables!.activeModeId, fx.canvas.variables!.activeModeId, "the active mode stays");
+  // A token the designer deleted is not brought back.
+  const withoutBorder = { ...fx.canvas, variables: { ...fx.canvas.variables!, variables: fx.canvas.variables!.variables.filter((v) => v.id !== "color-border") } };
+  assert.ok(!mergeResync(withoutBorder, { variableStore: fx.next, captured: [] }).variables!.variables.some((v) => v.id === "color-border"), "a deleted token stays deleted");
+  // Linked before baselines existed: no repoValues, no repoVariableIds. Edited values are kept;
+  // tokens that already match the repo adopt it as their baseline; nothing is added (a missing token
+  // may be one the designer deleted), but the repo's ids are recorded for next time.
+  const legacyStore = edited(fx.baseline, "color-primary", "light", "#FF0000");
+  const legacy = { ...fx.canvas, variables: { ...legacyStore, variables: legacyStore.variables.filter((v) => v.id !== "color-border") } };
+  const unknown = mergeResync(legacy, { variableStore: fx.next, captured: [] });
+  const unknownVars = new Map(unknown.variables!.variables.map((v) => [v.id, v]));
+  assert.equal(unknownVars.get("color-primary")!.values.light, "#FF0000");
+  assert.equal(unknownVars.get("color-primary")!.repoValues, undefined, "an edited token gets no baseline");
+  assert.equal(unknownVars.get("color-background")!.values.light, fx.baseline.variables.find((v) => v.id === "color-background")!.values.light, "no baseline: the designer's values win");
+  assert.deepEqual(unknownVars.get("color-text")!.repoValues, unknownVars.get("color-text")!.values, "a token that matches the repo adopts it as its baseline");
+  assert.ok(!unknownVars.has("color-border"), "no repoVariableIds: a deleted token is not brought back");
+  assert.ok(!unknownVars.has("color-ring"), "no repoVariableIds: nothing is added the first time");
+  assert.deepEqual(unknown.variables!.repoVariableIds, fx.next.variables.map((v) => v.id), "the repo's ids are recorded");
+  // The next Re-sync of that legacy project: adopted tokens update, deleted ones stay gone, new ones arrive.
+  const legacyNext = {
+    ...fx.next,
+    variables: [
+      ...fx.next.variables.map((v) => (v.id === "color-text" ? { ...v, values: { ...v.values, light: "#0A0A0A" } } : v)),
+      { id: "color-halo", name: "Halo", cssVar: "--color-halo", type: "color" as const, scope: "color" as const, values: { light: "#4B57DB", dark: "#4B57DB" } },
+    ],
+  };
+  const legacyLater = new Map(mergeResync(unknown, { variableStore: legacyNext, captured: [] }).variables!.variables.map((v) => [v.id, v]));
+  assert.equal(legacyLater.get("color-text")!.values.light, "#0A0A0A", "an adopted token takes the repo's next value");
+  assert.ok(!legacyLater.has("color-border") && legacyLater.has("color-halo"), "deleted stays gone; a token new since then is added");
+
+  // The canvas three-way merge (a newer remote revision while the editor has unsaved variable
+  // changes, and the history rebase) keeps the baseline: both sides changed color-primary.
+  const base3 = withRepoBaseline(fx.baseline);
+  const local3 = edited(base3, "color-primary", "dark", "#123456");
+  const remote3 = mergeResync({ ...fx.canvas, variables: base3 }, { variableStore: fx.next, captured: [] }).variables!;
+  const remotePrimary = remote3.variables.find((v) => v.id === "color-primary")!;
+  const checkBaseline = (store: DesignVariableStore, label: string) => {
+    const primary = store.variables.find((v) => v.id === "color-primary")!;
+    assert.equal(primary.values.light, "#222222", `${label}: the remote's re-synced value`);
+    assert.equal(primary.values.dark, "#123456", `${label}: the designer's unsaved edit`);
+    assert.deepEqual(primary.repoValues, remotePrimary.repoValues, `${label}: repoValues survive`);
+    assert.deepEqual(store.repoVariableIds, remote3.repoVariableIds, `${label}: repoVariableIds survive (remote changed them)`);
+  };
+  checkBaseline(mergeDesignVariables(base3, local3, remote3).variables!, "remote merge");
+  const localIds = { ...local3, repoVariableIds: [...base3.repoVariableIds!, "color-extra"] };
+  assert.ok(
+    mergeDesignVariables(base3, localIds, edited(base3, "color-text", "light", "#000000")).variables!.repoVariableIds!.includes("color-extra"),
+    "only the local side changed repoVariableIds: local's are kept",
+  );
+  let stack = pushHistory(createHistoryStack(10), "edit", [], fx.canvas.selection, [], undefined, local3);
+  stack = rebaseHistoryStack(stack, { baseItems: [], remoteItems: [], baseComponents: [], remoteComponents: [], baseVariables: base3, remoteVariables: remote3 });
+  checkBaseline(stack.entries[0]!.variablesBefore!, "history rebase");
+
+  // The baseline travels with the canvas: a later Re-sync (in this or any browser) picks up the next repo change.
+  const next2 = { ...fx.next, variables: fx.next.variables.map((v) => (v.id === "color-background" ? { ...v, values: { ...v.values, light: "#F0F0F0" } } : v)) };
+  const later = new Map(mergeResync(merged, { variableStore: next2, captured: [] }).variables!.variables.map((v) => [v.id, v]));
+  assert.equal(later.get("color-background")!.values.light, "#F0F0F0", "a second Re-sync takes the repo's next value");
+  assert.equal(later.get("color-primary")!.values.light, "#FF0000", "and still keeps the designer's edit");
+  // The same captures again: nothing to replace, no update, no history entry.
+  const again = mergeResync(merged, { variableStore: fx.next, captured: fx.newCaptures });
+  assert.ok(again.items.every((item, i) => item === merged.items[i]) && again.items.length === merged.items.length, "unchanged captures are the same objects");
+  assert.deepEqual(resyncActions(merged, again), [], "an unchanged Re-sync adds no history entry");
+  // A row that would grow into an artboard goes past the right edge of everything instead.
+  const tight = fx.oldCaptures[0]!;
+  const blocker = { ...fx.artboard, id: "artboard-tight", x: tight.x + tight.width + 40, y: tight.y };
+  const crowded = mergeResync({ ...fx.canvas, items: [tight, blocker] }, { variableStore: fx.next, captured: fx.newCaptures.slice(2) });
+  const placed = crowded.items.at(-1) as ReferenceItem;
+  assert.equal(placed.title, "/about");
+  assert.ok(placed.x >= blocker.x + blocker.width, "past the artboard's right edge, no overlap");
+  // No captures this time (no deployed site, capture failed): captures already on the canvas stay.
+  const none = mergeResync(fx.canvas, { variableStore: fx.next, captured: [] });
+  assert.equal(none.items.length, fx.canvas.items.length);
+  assert.ok(none.items.every((item, i) => item === fx.canvas.items[i]), "no captures: items untouched");
+  // First captures on a canvas that has none: a row left of everything already there.
+  const fresh = { ...fx.canvas, items: [fx.handAdded, fx.artboard] };
+  const first = mergeResync(fresh, { variableStore: fx.next, captured: fx.newCaptures });
+  const firstRow = first.items.slice(2) as ReferenceItem[];
+  assert.equal(firstRow.length, 3);
+  assert.ok(firstRow.every((r) => r.y === firstRow[0]!.y), "one row");
+  assert.ok(firstRow.every((r) => r.x + r.width < fx.handAdded.x), "left of every existing item");
+
+  // 5. In the editor: one PUSH_HISTORY, then the changes; one undo restores items and variables.
+  const actions = resyncActions(fx.canvas, merged);
+  assert.equal(actions[0]!.type, "PUSH_HISTORY", "history first, so Re-sync is undoable");
+  assert.equal(actions.filter((a) => a.type === "PUSH_HISTORY").length, 1, "one undo step");
+  let editor = createInitialReducerState(fx.canvas);
+  for (const action of actions) editor = canvasReducer(editor, action);
+  assert.deepEqual(JSON.parse(JSON.stringify(editor.items)), JSON.parse(JSON.stringify(merged.items)), "the reducer reaches the merged items");
+  assert.deepEqual(editor.variables, merged.variables, "and the merged variables");
+  editor = canvasReducer(editor, { type: "UNDO" });
+  assert.deepEqual(JSON.parse(JSON.stringify(editor.items)), JSON.parse(JSON.stringify(fx.canvas.items)), "one undo restores the items");
+  assert.deepEqual(editor.variables, fx.canvas.variables, "and the variables");
+  assert.deepEqual(resyncActions(fx.canvas, fx.canvas), [], "nothing changed: no history entry");
+  // Undo, then Re-sync again: the baseline undid with the values, so the repo's value comes back.
+  const undone = mergeResync({ ...fx.canvas, items: editor.items, variables: editor.variables }, { variableStore: fx.next, captured: [] });
+  assert.equal(undone.variables!.variables.find((v) => v.id === "color-background")!.values.light, "#FAFAFA", "after an undo a Re-sync still updates untouched tokens");
+
+  await proveResyncProject(fx);
+
+  // 6. Wiring: the chip and Settings.
+  const chipSrc = readFileSync(path.join(ROOT, "app/canvas-v1/components/RepoSyncChip.tsx"), "utf8");
+  const railSrc = readFileSync(path.join(ROOT, "app/canvas-v1/components/MiniRail.tsx"), "utf8");
+  const hookSrc = readFileSync(path.join(ROOT, "components/github/useRepoResync.ts"), "utf8");
+  assert.match(railSrc, /<RepoSyncChip\b/, "the canvas rail shows the repo chip");
+  assert.match(chipSrc, /Re-syncing…/);
+  assert.match(chipSrc, /aria-live="polite"/, "chip status changes are announced politely");
+  assert.match(chipSrc, /aria-label=\{`Re-sync \$\{/, "the chip button names what it does");
+  assert.match(chipSrc, /motion-reduce:animate-none/);
+  assert.match(chipSrc, /resyncActions\(/, "the editor applies the merge as one undoable step");
+  assert.match(settingsSrc, /useRepoResync\(/, "Settings uses the same re-sync hook");
+  assert.match(settingsSrc, /Re-sync/);
+  assert.match(settingsSrc, /aria-live="polite"/);
+  assert.match(hookSrc, /abort\(\)/, "the hook aborts on unmount");
+  assert.match(hookSrc, /convex: convexReady \? convex : null/, "Convex whenever configured, as onboarding");
+  assert.match(hookSrc, /if \(!ready \|\| controllers\.current\.has\(project\.id\)\) return;/, "no run while sign-in is loading, or twice");
+  assert.match(hookSrc, /outcome !== "applied"/, "a joined, aborted run is not reported as synced");
+  assert.match(chipSrc, /aria-disabled=\{unavailable\}/, "the chip keeps focus while busy (aria-disabled)");
+  assert.ok(!/\sdisabled=\{/.test(chipSrc), "chip: no disabled attribute");
+  const linkedBlock = settingsSrc.slice(settingsSrc.indexOf("Linked projects"), settingsSrc.indexOf("{notice ?"));
+  assert.match(linkedBlock, /aria-disabled=\{syncing \|\| !resyncReady\}/);
+  assert.ok(!/\sdisabled=\{/.test(linkedBlock), "Settings Re-sync: no disabled attribute");
+  assert.match(settingsSrc, /mono-kicker[^"]*">\s*Linked projects/, "house kicker for the list header");
+  assert.ok(!/text-text-muted/.test(linkedBlock), "no #A0A0A0 token on small text");
+  assert.match(linkedBlock, /className="sr-only" role="status" aria-live="polite"/, "Settings announces changes in a separate live region");
+  assert.ok(!/aria-live="polite">\s*\{syncing \? "Re-syncing…" : \(syncedLabel/.test(linkedBlock), "the ticking time is not in a live region");
+  const libFiles = listSourceFiles(path.join(ROOT, "lib"));
+  assert.deepEqual(libFiles.filter((f) => readFileSync(f, "utf8").includes('from "@/components/')).map((f) => path.relative(ROOT, f)), [], "lib never imports components");
+  assert.match(hookSrc, /syncedLabel/);
+  for (const file of ["app/canvas-v1/components/RepoSyncChip.tsx", "app/(dashboard)/settings/GitHubConnectionSection.tsx"]) {
+    const src = readFileSync(path.join(ROOT, file), "utf8");
+    assert.ok(!/#A0A0A0/i.test(src), `${file}: no #A0A0A0`);
+    assert.ok(!/rounded-(lg|xl|md|sm)\b/.test(src), `${file}: radius only 2/4/6px`);
+  }
+  console.log("re-sync: captures replaced in place, new paths appended in the row, hand-added references, artboards and token edits kept, one undo step, chip and Settings wiring passed");
+}
+
+async function proveResyncProject(fx: ReturnType<typeof resyncFixture>) {
+  const store = new Map<string, string>();
+  const localStorage = {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => void store.set(k, String(v)),
+    removeItem: (k: string) => void store.delete(k),
+    key: (i: number) => [...store.keys()][i] ?? null,
+    get length() {
+      return store.size;
+    },
+    clear: () => store.clear(),
+  };
+  const g = globalThis as unknown as { window?: unknown; localStorage?: unknown };
+  const hadWindow = "window" in g;
+  g.window = { localStorage, dispatchEvent: () => true, addEventListener: () => {}, removeEventListener: () => {}, setTimeout, clearTimeout };
+  g.localStorage = localStorage;
+  const realFetch = globalThis.fetch;
+  const bodies: Array<Record<string, unknown>> = [];
+  let release: () => void = () => {};
+  let gate: Promise<void> = Promise.resolve();
+  let captureGate: Promise<void> = Promise.resolve();
+  let previewUrl: string | null = null;
+  let captureCalls = 0;
+  const nextAnalysis = { ...fixtureAnalysis, variableStore: fx.next, linkedRepo: { ...fixtureAnalysis.linkedRepo, lastSyncedRef: "def5678" } };
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const aborted = () => new DOMException("aborted", "AbortError");
+    if (url === "/api/projects/analyze-repo") {
+      bodies.push(JSON.parse(String(init?.body)));
+      await gate;
+      if (init?.signal?.aborted) throw aborted();
+      return new Response(JSON.stringify({ analysis: nextAnalysis, appRoots: [], previewUrl }), { status: 200 });
+    }
+    if (url === "/api/projects/capture-pages") {
+      captureCalls += 1;
+      await captureGate;
+      if (init?.signal?.aborted) throw aborted();
+      return new Response(JSON.stringify({ pages: [] }), { status: 200 });
+    }
+    return new Response("{}", { status: 404 });
+  }) as typeof fetch;
+  try {
+    // Local only: the project was created from the analysis (each token marked as the repo's), then edited.
+    const { projectId } = await createProjectFromAnalysis(fixtureAnalysis, { convex: null });
+    const local = loadSavedUnifiedCanvas(projectId)!;
+    saveUnifiedCanvas(projectId, { ...local, items: fx.canvas.items, variables: fx.canvas.variables });
+    const project = { id: projectId, linkedRepo: { ...fixtureAnalysis.linkedRepo, installationId: 42, githubRepoId: 7, rootPath: undefined } };
+
+    // Two clicks while the first is running: one analyze request.
+    gate = new Promise((resolve) => (release = resolve));
+    const a = resyncProject(project, { convex: null });
+    const b = resyncProject(project, { convex: null });
+    release();
+    assert.deepEqual(await Promise.all([a, b]), ["applied", "applied"]);
+    assert.equal(bodies.length, 1, "a second Re-sync of the same project joins the one running");
+    assert.deepEqual(bodies[0], { mode: "github", installationId: 42, fullName: "acme/design-app", githubRepoId: 7, branch: "main", rootPath: "" }, "same repo, branch and root (\"\" for the repo root)");
+    const saved = loadSavedUnifiedCanvas(projectId)!;
+    const vars = new Map(saved.variables!.variables.map((v) => [v.id, v]));
+    assert.equal(vars.get("color-background")!.values.light, "#FAFAFA", "saved: the repo's new value");
+    assert.equal(vars.get("color-primary")!.values.light, "#FF0000", "saved: the designer's edit kept");
+    assert.ok(saved.items.some((i) => i.id === fx.artboard.id), "artboard kept");
+    const { getProjectById } = await import("../lib/project-store");
+    assert.equal(getProjectById(projectId)!.linkedRepo!.lastSyncedRef, "def5678", "the link records the new ref");
+    assert.ok((getProjectById(projectId)!.linkedRepo!.lastAnalyzedAt ?? 0) > Date.now() - 5_000, "and when it synced");
+
+    // A stored subfolder root is sent again.
+    await resyncProject({ ...project, linkedRepo: { ...project.linkedRepo, rootPath: "apps/web" } }, { convex: null });
+    assert.equal(bodies.at(-1)!.rootPath, "apps/web");
+
+    // Aborted during analyze (the chip unmounted): nothing is saved.
+    let before = JSON.stringify(loadSavedUnifiedCanvas(projectId));
+    gate = new Promise((resolve) => (release = resolve));
+    let controller = new AbortController();
+    const aborted = resyncProject(project, { convex: null, signal: controller.signal });
+    controller.abort();
+    // A later click does not join the aborted run: it starts its own.
+    const fresh = resyncProject(project, { convex: null });
+    assert.notEqual(fresh, aborted, "an aborted run is dropped at once");
+    release();
+    assert.equal(await aborted, "aborted", "an aborted run reports it, so nobody shows synced");
+    assert.equal(await fresh, "applied");
+    gate = Promise.resolve();
+
+    // Aborted after analyze, during capture: the capture fetch gives up quietly (null), and the run
+    // must still stop there rather than save what it has.
+    before = JSON.stringify(loadSavedUnifiedCanvas(projectId));
+    previewUrl = "https://acme.vercel.app";
+    captureGate = new Promise((resolve) => (release = resolve));
+    controller = new AbortController();
+    const duringCapture = resyncProject(project, { convex: null, signal: controller.signal });
+    while (captureCalls === 0) await new Promise((r) => setTimeout(r, 5));
+    controller.abort();
+    release();
+    assert.equal(await duringCapture, "aborted");
+    assert.equal(JSON.stringify(loadSavedUnifiedCanvas(projectId)), before, "aborted during capture: nothing is saved");
+    previewUrl = null;
+    captureGate = Promise.resolve();
+
+    // Signed in, from Settings, in a browser with no local copy of the project: the Convex document
+    // carries the token baseline, so the repo's new values arrive; the replaced revision is
+    // snapshotted first; a conflict reads and merges once more; the bootstrap gets the merged variables.
+    const calls: Array<{ name: string; args: Record<string, unknown> }> = [];
+    const { getFunctionName } = await import("convex/server");
+    let revision = 7;
+    let conflicts = 1;
+    const convex = {
+      query: async (ref: unknown, args: Record<string, unknown>) => {
+        calls.push({ name: getFunctionName(ref as never), args });
+        return { revision, state: JSON.stringify({ ...fx.canvas }), lastSavedAt: 1, updatedAt: 1 };
+      },
+      mutation: async (ref: unknown, args: Record<string, unknown>) => {
+        const name = getFunctionName(ref as never);
+        calls.push({ name, args });
+        if (name === "projects:saveCanvas" && conflicts > 0) {
+          conflicts -= 1;
+          revision = 8; // another tab saved meanwhile
+          throw new Error("CANVAS_REVISION_CONFLICT");
+        }
+        return name === "projects:saveCanvas" ? { id: "doc_1", revision: revision + 1, unchanged: false } : { revision, created: false };
+      },
+    };
+    const remoteOnly = { id: "not-on-this-device", convexProjectId: "proj_convex_9", linkedRepo: project.linkedRepo };
+    assert.equal(await resyncProject(remoteOnly, { convex: convex as never }), "applied");
+    assert.deepEqual(calls.map((c) => c.name), [
+      "projects:loadCanvas",
+      "projects:ensureCanvasSnapshot",
+      "projects:saveCanvas",
+      "projects:loadCanvas",
+      "projects:ensureCanvasSnapshot",
+      "projects:saveCanvas",
+      "githubRepos:saveProjectRepoBootstrap",
+    ], "snapshot, save, and on a conflict read, merge and save once more");
+    assert.equal(calls[1]!.args.revision, 7, "the revision being replaced is snapshotted");
+    assert.equal(calls[5]!.args.expectedRevision, 8, "the retry saves against the revision it read again");
+    const savedRemote = JSON.parse(String(calls[5]!.args.state)) as UnifiedCanvasState;
+    assert.ok(savedRemote.items.some((i) => i.id === fx.artboard.id));
+    const remoteVars = new Map(savedRemote.variables!.variables.map((v) => [v.id, v]));
+    assert.equal(remoteVars.get("color-background")!.values.light, "#FAFAFA", "another browser: the repo's new value arrives");
+    assert.equal(remoteVars.get("color-primary")!.values.light, "#FF0000", "another browser: the designer's edit kept");
+    const bootstrap = calls[6]!.args.analysis as { ref: string; variableStore: DesignVariableStore };
+    assert.equal(bootstrap.ref, "def5678");
+    assert.equal(bootstrap.variableStore.variables.find((v) => v.id === "color-primary")!.values.light, "#FF0000", "design memory gets the merged variables, not the raw analysis");
+
+    // Two conflicts in a row: onboarding-style friendly copy, not the raw Convex error.
+    conflicts = 2;
+    await assert.rejects(resyncProject(remoteOnly, { convex: convex as never }), (err: Error & { action?: string }) => err.message === CANVAS_CHANGED_MESSAGE && err.action === "retry");
+
+    // In the editor: the merge is handed to the canvas instead of saved to storage.
+    let applied = 0;
+    await resyncProject(project, { convex: null, applyCanvas: (merge) => {
+      applied += 1;
+      const next = merge(fx.canvas);
+      assert.ok(next.items.some((i) => i.id === fx.artboard.id));
+      return next;
+    } });
+    assert.equal(applied, 1, "the editor applies the merge once");
+
+    // Errors use onboarding's copy.
+    globalThis.fetch = (async () => new Response(JSON.stringify({ error: "nope" }), { status: 401 })) as typeof fetch;
+    await assert.rejects(resyncProject(project, { convex: null }), (err: Error) => err.message === analyzeRepoError(401, { publicRepo: false, githubConnected: true, githubConfigured: true })!.message);
+  } finally {
+    globalThis.fetch = realFetch;
+    if (!hadWindow) delete g.window;
+    delete g.localStorage;
+  }
+}
+
+// The progress view: polite announcements, reduced-motion spinner, design rules.
+function proveProgressView() {
+  const viewSrc = readFileSync(path.join(ROOT, "components/new-project/RepoSetupProgress.tsx"), "utf8");
+  assert.match(viewSrc, /aria-live="polite"/, "progress is announced politely");
+  assert.match(viewSrc, /\{announcement\}/, "the live region carries one line per step, not the ticking seconds");
+  assert.match(viewSrc, /motion-reduce:animate-none/, "the spinner stops under prefers-reduced-motion");
+  assert.match(viewSrc, /No deployed site found|stepCount/, "capture row text comes from the reducers");
+  assert.match(viewSrc, /While you wait, connect Claude/);
+  assert.match(viewSrc, /Which app\?|appRoots/);
+  assert.ok(!existsSync(path.join(ROOT, "components/new-project/SetupStatus.tsx")), "SetupStatus is replaced by RepoSetupProgress");
+  for (const file of ["components/new-project/RepoSetupProgress.tsx", "components/new-project/AnalysisPreview.tsx", "components/new-project-modal.tsx"]) {
+    const src = readFileSync(path.join(ROOT, file), "utf8");
+    assert.ok(!/#A0A0A0/i.test(src), `${file}: no #A0A0A0`);
+    assert.ok(!/rounded-(lg|xl|md|full|sm)\b/.test(src), `${file}: radius only 2/4/6px`);
+    assert.ok(!/gradient/i.test(src), `${file}: no gradients`);
+  }
+  assert.match(modalSrc, /Which app\?/, "the modal heading asks Which app? when the repo has several");
+  assert.ok(modalSrc.split("\n").length <= 640, `modal stays near 600 lines (${modalSrc.split("\n").length})`);
+  assert.match(setupSrc, /CAPTURE_WAIT_MS = 25_000/, "the canvas opens after 25 s at most");
+  assert.match(setupSrc, /uploadCanvasImage\(/, "captured JPEGs are stored with uploadCanvasImage");
+  console.log("progress view: aria-live, reduced motion, design rules, 25 s cap, uploads passed");
+}
+
+// The final fix wave: a deployed site under a path, Re-sync's copy, token baselines per repo mode,
+// aborted uploads, and Settings running one Re-sync at a time.
+async function proveFinalWave() {
+  // A site under a path (GitHub Pages project site, a basePath): pages resolve under it.
+  const pages = "https://u.github.io/repo";
+  assert.equal(captureBasePath(pages), "/repo/");
+  assert.equal(captureBasePath("https://acme.vercel.app"), "/");
+  for (const base of [pages, `${pages}/`, `${pages}?ref=x#top`]) {
+    assert.equal(capturePageUrl(base, "/"), "https://u.github.io/repo/", `${base}: / is the site's home`);
+    assert.equal(capturePageUrl(base, "/about"), "https://u.github.io/repo/about", `${base}: /about is under the base path`);
+    assert.equal(capturePageUrl(base, "/docs/intro?tab=1"), "https://u.github.io/repo/docs/intro?tab=1");
+  }
+  for (const bad of ["/../x", "/%2e%2e/x", "/about/../../x", "//evil.com/x", "/\\evil.com", "about", "/a\u0000b", 7]) {
+    assert.equal(capturePageUrl(pages, bad), null, `refused: ${JSON.stringify(bad)}`);
+  }
+  // A site at the root: unchanged behaviour.
+  assert.equal(capturePageUrl("https://acme.vercel.app", "/"), "https://acme.vercel.app/");
+  assert.equal(capturePageUrl("https://acme.vercel.app", "/about"), "https://acme.vercel.app/about");
+  assert.equal(capturePageUrl("https://acme.vercel.app/", "/pricing"), "https://acme.vercel.app/pricing");
+  assert.equal(capturePageUrl("https://acme.vercel.app", "//evil.com"), null);
+  assert.equal(capturePageUrl("not a url", "/"), null);
+  // The capture server and the references use the same resolution.
+  const capturePagesSrc = readFileSync(path.join(ROOT, "lib/repo/capture-pages.ts"), "utf8");
+  assert.match(capturePagesSrc, /const url = capturePageUrl\(input\.baseUrl, path\);/, "capturePages loads each path under the base path");
+  assert.match(readFileSync(path.join(ROOT, "app/api/projects/capture-pages/route.ts"), "utf8"), /isPublicHttpsUrl\(baseUrl\)[\s\S]*capturePageUrl\(baseUrl, path\)/, "the route keeps the public-https check, then checks each path");
+  const pageRefs = buildCaptureReferences(
+    [
+      { path: "/", imageUrl: "https://cdn.convex.cloud/h.jpg", storageId: "st_h", contentHash: "hhhhhhhhhhhh", width: 1440, height: 900 },
+      { path: "/about", imageUrl: "https://cdn.convex.cloud/a.jpg", storageId: "st_a", contentHash: "aaaaaaaaaaaa", width: 1440, height: 900 },
+    ],
+    pages,
+  );
+  assert.deepEqual(pageRefs.map((r) => r.sourceUrl), ["https://u.github.io/repo/", "https://u.github.io/repo/about"], "references point at the site under its base path");
+  assert.deepEqual(pageRefs.map((r) => r.title), ["/", "/about"]);
+  const rootRefs = buildCaptureReferences([{ path: "/about", imageUrl: "https://cdn/x.jpg", width: 1440, height: 900 }], "https://acme.vercel.app");
+  assert.equal(rootRefs[0]!.sourceUrl, "https://acme.vercel.app/about");
+
+  // Re-sync matches captures on their path under the base path. A capture of the wrong site taken
+  // before base paths were honored (https://u.github.io/about) is replaced in place.
+  const fx = resyncFixture();
+  const stale = { ...pageRefs[1]!, id: "ref-capture-2-stale", sourceUrl: "https://u.github.io/about", contentHash: "stalestale" };
+  const canvas = { ...fx.canvas, items: [pageRefs[0]!, stale] };
+  const newRefs = buildCaptureReferences(
+    [
+      { path: "/", imageUrl: "https://cdn.convex.cloud/h2.jpg", storageId: "st_h2", contentHash: "h2h2h2h2h2h2", width: 1440, height: 900 },
+      { path: "/about", imageUrl: "https://cdn.convex.cloud/a2.jpg", storageId: "st_a2", contentHash: "a2a2a2a2a2a2", width: 1440, height: 900 },
+    ],
+    pages,
+  );
+  const based = mergeResync(canvas, { variableStore: fx.next, captured: newRefs, basePath: captureBasePath(pages) });
+  assert.equal(based.items.length, 2, "both pages matched: nothing appended");
+  assert.deepEqual(
+    based.items.map((item) => [item.id, (item as ReferenceItem).sourceUrl, (item as ReferenceItem).imageUrl]),
+    [
+      [pageRefs[0]!.id, "https://u.github.io/repo/", "https://cdn.convex.cloud/h2.jpg"],
+      ["ref-capture-2-stale", "https://u.github.io/repo/about", "https://cdn.convex.cloud/a2.jpg"],
+    ],
+    "replaced in place, now on the right site",
+  );
+  // A root site still matches across deployment domains.
+  const rootMerged = mergeResync(fx.canvas, { variableStore: fx.next, captured: fx.newCaptures, basePath: "/" });
+  assert.equal(rootMerged.items.filter((item) => item.kind === "reference").length, fx.canvas.items.filter((item) => item.kind === "reference").length + 1);
+  const resyncSrc = readFileSync(path.join(ROOT, "lib/repo/resync-project.ts"), "utf8");
+  assert.match(resyncSrc, /basePath: result\.previewUrl \? captureBasePath\(result\.previewUrl\) : null/, "resyncProject passes the site's base path");
+
+  // Copy: the rate limit resets hourly; a 403 (not the user's installation, or suspended) is
+  // friendly; Re-sync has its own sign-in copy; onboarding's is unchanged.
+  const limited = repoInputError("rate_limited");
+  assert.match(limited.message, /hour/);
+  assert.doesNotMatch(limited.message, /minute/);
+  const forbidden = analyzeRepoError(403, { publicRepo: false, githubConnected: true, githubConfigured: true });
+  assert.equal(forbidden?.action, "adjust_access");
+  assert.doesNotMatch(forbidden!.message, /installation (not found|is suspended)/, "no raw server text");
+  assert.equal(SIGN_IN_MESSAGE, "Sign in to create a project that agents can connect to.");
+  assert.deepEqual(setupErrorFrom(new Error(SIGN_IN_MESSAGE)), { message: SIGN_IN_MESSAGE, action: null }, "onboarding keeps its copy");
+  for (const raw of [RESYNC_SIGN_IN_MESSAGE, SIGN_IN_MESSAGE, "[CONVEX M(x)] UNAUTHENTICATED"]) {
+    assert.deepEqual(setupErrorFrom(new Error(raw), RESYNC_SIGN_IN_MESSAGE), { message: RESYNC_SIGN_IN_MESSAGE, action: null }, `Re-sync sign-in copy for ${raw}`);
+  }
+  const hookSrc = readFileSync(path.join(ROOT, "components/github/useRepoResync.ts"), "utf8");
+  assert.ok(!/\bSIGN_IN_MESSAGE\b/.test(hookSrc), "Re-sync never shows onboarding's sign-in copy");
+  assert.match(hookSrc, /setupErrorFrom\(error, RESYNC_SIGN_IN_MESSAGE\)/);
+
+  // A token new in the repo gets a baseline only for the modes the repo has: a canvas mode the repo
+  // lacks gets a stand-in value, which is not what the repo said.
+  const withHc = withRepoBaseline(fx.baseline);
+  const current = { ...withHc, modes: [...withHc.modes, { id: "hc", name: "High contrast" }] };
+  const ring = fx.next.variables.find((v) => v.id === "color-ring")!;
+  const once = mergeRepoVariables(current, fx.next);
+  const added = once.variables.find((v) => v.id === "color-ring")!;
+  assert.deepEqual(Object.keys(added.values).sort(), ["dark", "hc", "light"], "every canvas mode gets a value");
+  assert.deepEqual(added.repoValues, ring.values, "the baseline is the repo's own modes only");
+  const twice = mergeRepoVariables(once, fx.next);
+  assert.equal(twice.variables.find((v) => v.id === "color-ring"), added, "the same repo again changes nothing");
+
+  // Uploads stop when the signal aborts: the running POST gets the signal and nothing is registered.
+  const realFetch = globalThis.fetch;
+  let posted: AbortSignal | undefined;
+  let registered = 0;
+  globalThis.fetch = ((_: RequestInfo | URL, init?: RequestInit) => {
+    posted = init?.signal ?? undefined;
+    return new Promise<Response>((_resolve, reject) =>
+      init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")), { once: true }),
+    );
+  }) as typeof fetch;
+  try {
+    const controller = new AbortController();
+    const prepared = { blob: new Blob(["x"], { type: "image/jpeg" }), contentType: "image/jpeg", width: 1, height: 1, contentHash: "h" };
+    const upload = uploadPreparedImage(
+      prepared,
+      {
+        generateUploadUrl: async () => "https://upload.example/u",
+        register: async (args) => {
+          registered += 1;
+          return { url: "https://cdn/x", storageId: args.storageId, contentHash: args.contentHash };
+        },
+      },
+      controller.signal,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(posted, controller.signal, "the upload POST carries the signal");
+    controller.abort();
+    await assert.rejects(upload, /abort/i);
+    assert.equal(registered, 0, "an aborted upload is not registered");
+    await assert.rejects(uploadPreparedImage(prepared, { generateUploadUrl: async () => "u", register: async () => ({ url: "", storageId: "s" as never, contentHash: "" }) }, controller.signal), /abort/i, "an upload after the abort never starts");
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+  const requestsSrc = readFileSync(path.join(ROOT, "lib/repo/setup-requests.ts"), "utf8");
+  assert.match(requestsSrc, /uploadCanvasImage\(blob, transport, \{ signal \}\)/, "uploadCaptures passes its signal to each upload");
+
+  // Settings runs Re-syncs one at a time (capture takes one per user; a second would get no pages).
+  assert.match(hookSrc, /const previous = queue\.current;[\s\S]*await previous;\s*if \(controller\.signal\.aborted\) return;[\s\S]*finally \{\s*done\(\);/, "each run waits for the one before it and always releases the next");
+
+  // Dead re-exports are gone; CAPTURE_WAIT_MS and SetupError stay for the modal and the progress view.
+  const setupHookSrc = readFileSync(path.join(ROOT, "components/new-project/useRepoSetup.ts"), "utf8");
+  assert.match(setupHookSrc, /export \{ CAPTURE_WAIT_MS, type SetupError \} from "@\/lib\/repo\/setup-requests";/);
+  assert.ok(!/LOCAL_CAPTURE_|CAPTURE_SERVER_DEADLINE_MS/.test(setupHookSrc));
+
+  // Deploy docs: the Deployments permission, and the upgrade step for an App that already exists.
+  const docs = readFileSync(path.join(ROOT, "docs/deploy/github.md"), "utf8");
+  assert.match(docs, /`Contents: Read-only`, `Metadata: Read-only` and `Deployments: Read-only`/);
+  assert.match(docs, /## Upgrade an App that already exists[\s\S]*Each installation owner must accept/);
+  assert.match(docs, /STUDIO_OS_DISABLE_SCREENSHOT=true/);
+  console.log("final wave: base-path captures and references, Re-sync matching under the base path, hourly rate-limit copy, 403 and Re-sync sign-in copy, repo-mode baselines, aborted uploads, one Re-sync at a time, deploy docs passed");
+}
+
+proveDeployedSite()
+  .then(proveCapturePages)
+  .then(proveSetupProgress)
+  .then(proveProjectPayload)
+  .then(proveAnalyzeResponse)
+  .then(proveInstalledPreview)
+  .then(proveCaptureLimits)
+  .then(proveResync)
+  .then(proveFinalWave)
+  .then(proveProgressView)
+  .then(
+  () => console.log("onboarding proof: all checks passed"),
+  (error) => {
+    console.error(error);
+    process.exit(1);
+  },
+);

@@ -1,0 +1,63 @@
+# GitHub App setup (operators)
+
+Designers connect GitHub from Settings and the New Project picker. They never create the GitHub App. This page is for whoever deploys Studio OS.
+
+The App is read-only: `contents: read` and `metadata: read`. Studio OS never writes to a repository.
+
+## Environment variables
+
+Set all five. If any is missing, `getGithubAppConfig` returns null and private repository access is off. Public URL import and Upload Folder still work.
+
+| Variable | Value |
+|---|---|
+| `GITHUB_APP_ID` | Numeric App ID |
+| `GITHUB_APP_SLUG` | App slug, the last segment of `github.com/apps/<slug>` |
+| `GITHUB_APP_PRIVATE_KEY` | PEM private key (newlines may be escaped as `\n`) |
+| `GITHUB_CLIENT_ID` | App client ID |
+| `GITHUB_CLIENT_SECRET` | App client secret |
+
+## Create the App with the manifest flow
+
+The manifest flow registers the App with the right permissions and callback URLs in one step.
+
+1. Sign in to Studio OS on the deployment, with no GitHub variables set.
+2. Open `/api/integrations/github/status` in the browser. While the App is unconfigured, the response includes a `manifest` object built by `buildGithubAppManifest` for your deployment origin.
+3. Submit that object as the `manifest` form field with a POST to `https://github.com/settings/apps/new` (use `https://github.com/organizations/<org>/settings/apps/new` for an organization-owned App).
+4. Approve the App on GitHub. GitHub redirects to `/api/auth/github/manifest-callback` with a one-time `code`. The route exchanges it and shows the App ID, slug, client ID, client secret and private key. They are shown once, so copy them now.
+5. Put the five variables above into the deployment environment and redeploy.
+
+The manifest sets `redirect_url` to `<origin>/api/auth/github/manifest-callback` and `callback_urls` to `<origin>/api/auth/github/callback`. The deployment origin must be the public one designers use.
+
+## Create the App by hand
+
+Create a GitHub App with repository permissions `Contents: Read-only`, `Metadata: Read-only` and `Deployments: Read-only`, no webhook events, and the callback URL `<origin>/api/auth/github/callback`. Enable "Request user authorization (OAuth) during installation". Generate a client secret and a private key, then set the five variables.
+
+## Upgrade an App that already exists
+
+New Project looks up a private repo's deployed site through its GitHub deployments, which needs `Deployments: Read-only`. The manifest asks for it, but an App registered before this build does not gain it by itself.
+
+1. On GitHub, open Settings → Developer settings → GitHub Apps → your App → Permissions & events.
+2. Under Repository permissions, set Deployments to Read-only, then save.
+3. Each installation owner must accept the new permission. GitHub emails them a request, which they can also review under Settings → Applications → Installed GitHub Apps → Configure.
+
+Until an installation accepts, its repos fall back to the repo's homepage URL, which is usually empty. Those projects then open with "No deployed site found" and no page captures. Nothing fails, so check this step after you deploy.
+
+## Page capture
+
+New Project and Re-sync screenshot the deployed site with Chromium. On Vercel, `@sparticuz/chromium-min` downloads its browser pack on a cold start. Set `CHROMIUM_PACK_URL` to a copy close to the deployment to save several seconds of the capture budget. Set `STUDIO_OS_DISABLE_SCREENSHOT=true` to turn capture off; projects are still created, without page captures.
+
+## Remove tokens from the old OAuth mode
+
+Earlier builds could connect GitHub through a plain OAuth app that requested the `repo` scope, which includes write access. That mode is gone, but its encrypted tokens may still sit in the Convex `integrations` table (rows with provider `github` and `metadata.mode` `"oauth"`). Nothing reads them, and those users have no Disconnect button for them.
+
+After deploying this build, run the cleanup once against the deployment:
+
+```bash
+npx convex run providerTokens:purgeLegacyGithubOAuthTokens
+```
+
+Add `--prod` to target the production deployment. It returns `{ "deleted": <count> }` and leaves GitHub App connections alone. Running it again is safe and deletes nothing. Affected users connect again through the GitHub App.
+
+## Check it
+
+Sign in and open Settings. The GitHub section shows "Not connected" with a Connect button when the App is configured, and "Unavailable" when it is not.

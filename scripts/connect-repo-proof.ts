@@ -8,12 +8,14 @@
  *   6. GitHub App security (assertReadOnlyGithubPermissions + HMAC state sign/verify/tamper/expiry)
  *   7. MCP repo auto-bind resolution + monorepo rootPath tie-break + git origin helper + brief repoContext + SKILL.md / mcp-tool-registry.ts checks
  *   8. Convex security & cascade checks (schema tables/indexes, PROJECT_CHILD_TABLES, assertServiceSecret imports)
- *   9. Dual-mode GitHub auth (github-app / github-oauth / none), manifest builder, popup state, & strict public repo parser
+ *   9. GitHub auth mode (github-app / none), manifest builder, popup state, & strict public repo parser
  *  10. Popup postMessage origin isolation & Studio OS UI invariants (zero rounded-lg/xl, zero emojis, github-public wiring)
+ *  11. listInstallationRepos pagination (mocked fetch): Link rel="next", short-page stop, foreign-host Link, page cap
  *
  * Run: npm run proof:connect-repo
  */
 import assert from "node:assert/strict";
+import { generateKeyPairSync } from "node:crypto";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -28,9 +30,8 @@ import {
   buildGithubAppManifest,
   fetchGitHubRepoFilesWithToken,
   getGithubAuthMode,
-  isGithubAnyAuthConfigured,
   isGithubAppConfigured,
-  listOAuthUserRepos,
+  listInstallationRepos,
   parseNextGithubLinkUrl,
   parsePublicGithubRepo,
   signGithubOAuthState,
@@ -732,7 +733,7 @@ async function main() {
     );
   });
 
-  await check("9. Dual-mode GitHub auth, manifest builder, popup OAuth state & strict public repo parser", () => {
+  await check("9. GitHub App auth mode, manifest builder, popup OAuth state & strict public repo parser", () => {
     const githubEnvKeys = [
       "GITHUB_APP_ID",
       "GITHUB_APP_PRIVATE_KEY",
@@ -750,20 +751,18 @@ async function main() {
         delete process.env[key];
       }
       assert.equal(getGithubAuthMode(), "none");
-      assert.equal(isGithubAnyAuthConfigured(), false);
       assert.equal(isGithubAppConfigured(), false);
 
-      process.env.GITHUB_CLIENT_ID = "oauth-client-id";
-      process.env.GITHUB_CLIENT_SECRET = "oauth-client-secret";
-      assert.equal(getGithubAuthMode(), "github-oauth");
-      assert.equal(isGithubAnyAuthConfigured(), true);
+      // A client ID and secret alone configure nothing: the GitHub App is the one way in.
+      process.env.GITHUB_CLIENT_ID = "app-client-id";
+      process.env.GITHUB_CLIENT_SECRET = "app-client-secret";
+      assert.equal(getGithubAuthMode(), "none");
       assert.equal(isGithubAppConfigured(), false);
 
       process.env.GITHUB_APP_ID = "123456";
       process.env.GITHUB_APP_PRIVATE_KEY = "-----BEGIN RSA PRIVATE KEY-----\\nTEST\\n-----END RSA PRIVATE KEY-----";
       process.env.GITHUB_APP_SLUG = "studio-os-app";
       assert.equal(getGithubAuthMode(), "github-app");
-      assert.equal(isGithubAnyAuthConfigured(), true);
       assert.equal(isGithubAppConfigured(), true);
     } finally {
       for (const key of githubEnvKeys) {
@@ -796,6 +795,7 @@ async function main() {
     assert.deepEqual(manifest.default_permissions, {
       contents: "read",
       metadata: "read",
+      deployments: "read",
     });
     assert.equal(manifest.redirect_url, "https://studio-os.io/api/auth/github/manifest-callback");
     assert.deepEqual(manifest.callback_urls, ["https://studio-os.io/api/auth/github/callback"]);
@@ -832,7 +832,7 @@ async function main() {
     assert.equal(parsePublicGithubRepo("../secret/repo"), null);
   });
 
-  await check("10. Popup postMessage origin isolation, OAuth scope disclosure, rate-limit surface, pagination & UI invariants", async () => {
+  await check("10. Popup postMessage origin isolation, read-only disclosure, rate-limit surface & UI invariants", async () => {
     const callbackSource = readRepoFile("app/api/auth/github/callback/route.ts");
     assert.ok(
       !/postMessage\([^)]*,\s*["']\*["']\s*\)/.test(callbackSource),
@@ -849,24 +849,36 @@ async function main() {
       "callback route must escape '<' as \\u003c in serialized inline script JSON",
     );
 
+    // The connect URL never asks for an OAuth scope: access comes from the App's read-only permissions.
+    const installSource = readRepoFile("app/api/auth/github/install/route.ts");
+    assert.ok(!/[?&]scope=/.test(installSource), "install route must not request an OAuth scope such as repo");
+
     const statusSource = readRepoFile("app/api/integrations/github/status/route.ts");
     assert.ok(statusSource.includes("permissionModel"), "status route exposes permissionModel");
 
     const modalSource = readRepoFile("components/new-project-modal.tsx");
+    // The GitHub connect popup and its disclosure live in the repo picker the modal renders.
+    const pickerSource = readRepoFile("components/new-project/RepoPicker.tsx");
+    const hookSource = readRepoFile("components/github/useGithubConnect.ts");
     const settingsSource = readRepoFile("app/(dashboard)/settings/GitHubConnectionSection.tsx");
 
     const originCheckRegex = /event\.origin\s*(?:===|!==)\s*window\.location\.origin/;
     assert.ok(
-      originCheckRegex.test(modalSource),
-      "new-project-modal.tsx must verify event.origin against window.location.origin",
+      originCheckRegex.test(hookSource),
+      "useGithubConnect.ts must verify event.origin against window.location.origin",
     );
+    // Settings no longer carries its own popup listener; it reuses the origin-checked hook above.
     assert.ok(
-      originCheckRegex.test(settingsSource),
-      "GitHubConnectionSection.tsx must verify event.origin against window.location.origin",
+      settingsSource.includes("useGithubConnect") && pickerSource.includes("useGithubConnect") && !settingsSource.includes("addEventListener") && !pickerSource.includes("addEventListener"),
+      "GitHubConnectionSection.tsx must connect through the origin-checked useGithubConnect hook",
     );
+    // The modal's setup flow lives in useRepoSetup; its requests (analyze, capture) in lib/repo/setup-requests.
+    const setupSource =
+      readRepoFile("components/new-project/useRepoSetup.ts") + readRepoFile("lib/repo/setup-requests.ts");
+    const progressSource = readRepoFile("components/new-project/RepoSetupProgress.tsx");
     assert.ok(
-      /mode:\s*["']github-public["']/.test(modalSource),
-      "new-project-modal.tsx must wire mode: 'github-public'",
+      /mode:\s*["']github-public["']/.test(setupSource) && modalSource.includes("useRepoSetup("),
+      "the new-project modal must wire mode: 'github-public' (through useRepoSetup)",
     );
     assert.ok(
       modalSource.includes('data-prevent-modal-enter="true"') &&
@@ -874,25 +886,27 @@ async function main() {
       "new-project-modal.tsx excludes branch/subfolder/search inputs from global Enter create",
     );
     assert.ok(
-      settingsSource.includes("includes write access") && !settingsSource.includes("OAuth · read-only"),
-      "GitHubConnectionSection.tsx honestly discloses OAuth repo scope",
+      settingsSource.includes("contents: read") && !settingsSource.includes("write access"),
+      "GitHubConnectionSection.tsx discloses read-only access and nothing broader",
     );
     assert.ok(
-      modalSource.includes("includes write access"),
-      "new-project-modal.tsx honestly discloses OAuth repo scope",
+      pickerSource.includes("Continue with GitHub (read-only)") && !pickerSource.includes("write access"),
+      "RepoPicker.tsx discloses read-only access and nothing broader",
     );
 
     const emojiRegex = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]|\p{Extended_Pictographic}/u;
     for (const [label, src] of [
       ["components/new-project-modal.tsx", modalSource],
+      ["components/new-project/RepoPicker.tsx", pickerSource],
+      ["components/new-project/useRepoSetup.ts", setupSource],
+      ["components/new-project/RepoSetupProgress.tsx", progressSource],
       ["app/(dashboard)/settings/GitHubConnectionSection.tsx", settingsSource],
     ] as const) {
       assert.ok(!/\brounded-(?:xl|lg)\b/.test(src), `${label} must not contain rounded-xl or rounded-lg`);
       assert.ok(!emojiRegex.test(src), `${label} must not contain emojis`);
     }
 
-    // Mocked fetch checks: rate-limited blob response surfaces GITHUB_RATE_LIMITED:429,
-    // and listOAuthUserRepos follows Link rel="next" pagination + exact owner/repo lookup.
+    // Mocked fetch check: rate-limited blob response surfaces GITHUB_RATE_LIMITED:429.
     const originalFetch = globalThis.fetch;
     try {
       globalThis.fetch = (async (input: RequestInfo | URL) => {
@@ -921,40 +935,6 @@ async function main() {
             },
           });
         }
-        if (url.startsWith("https://api.github.com/user/repos") && !url.includes("page=2")) {
-          return new Response(
-            JSON.stringify([
-              { id: 1, full_name: "acme/repo-one", name: "repo-one", private: false, default_branch: "main" },
-            ]),
-            {
-              status: 200,
-              headers: {
-                "Content-Type": "application/json",
-                Link: '<https://api.github.com/user/repos?page=2>; rel="next"',
-              },
-            },
-          );
-        }
-        if (url === "https://api.github.com/user/repos?page=2") {
-          return new Response(
-            JSON.stringify([
-              { id: 2, full_name: "acme/repo-page-two", name: "repo-page-two", private: true, default_branch: "main" },
-            ]),
-            { status: 200, headers: { "Content-Type": "application/json" } },
-          );
-        }
-        if (url === "https://api.github.com/repos/acme/far-away-repo") {
-          return new Response(
-            JSON.stringify({
-              id: 999,
-              full_name: "acme/far-away-repo",
-              name: "far-away-repo",
-              private: true,
-              default_branch: "main",
-            }),
-            { status: 200, headers: { "Content-Type": "application/json" } },
-          );
-        }
         return new Response("Not found", { status: 404 });
       }) as typeof fetch;
 
@@ -962,24 +942,95 @@ async function main() {
         () => fetchGitHubRepoFilesWithToken({ token: null, fullName: "acme/rate-limited" }),
         /GITHUB_RATE_LIMITED:429/,
       );
-
-      const paginatedRepos = await listOAuthUserRepos({
-        userAccessToken: "gho_test",
-        perPage: 1,
-        query: "repo-page-two",
-      });
-      assert.equal(paginatedRepos.length, 1);
-      assert.equal(paginatedRepos[0]?.fullName, "acme/repo-page-two");
-
-      const directRepo = await listOAuthUserRepos({
-        userAccessToken: "gho_test",
-        perPage: 1,
-        query: "acme/far-away-repo",
-      });
-      assert.equal(directRepo.length, 1);
-      assert.equal(directRepo[0]?.fullName, "acme/far-away-repo");
     } finally {
       globalThis.fetch = originalFetch;
+    }
+  });
+
+  await check("11. listInstallationRepos follows Link rel=\"next\" with a page cap (mocked fetch)", async () => {
+    const envKeys = ["GITHUB_APP_ID", "GITHUB_APP_PRIVATE_KEY", "GITHUB_APP_SLUG", "GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET"] as const;
+    const savedEnv = Object.fromEntries(envKeys.map((k) => [k, process.env[k]]));
+    const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+    process.env.GITHUB_APP_ID = "123456";
+    process.env.GITHUB_APP_PRIVATE_KEY = privateKey.export({ type: "pkcs1", format: "pem" }).toString();
+    process.env.GITHUB_APP_SLUG = "studio-os-app";
+    process.env.GITHUB_CLIENT_ID = "app-client-id";
+    process.env.GITHUB_CLIENT_SECRET = "app-client-secret";
+
+    const LIST = "https://api.github.com/installation/repositories";
+    const repo = (n: number) => ({ id: n, full_name: `acme/repo-${n}`, name: `repo-${n}`, private: n % 2 === 0, default_branch: "main" });
+    const json = (body: unknown, link?: string) =>
+      new Response(JSON.stringify(body), {
+        status: 200,
+        headers: { "Content-Type": "application/json", ...(link ? { Link: link } : {}) },
+      });
+    const next = (url: string) => `<${url}>; rel="next", <${LIST}?per_page=1&page=99>; rel="last"`;
+
+    let pages: Record<string, () => Response> = {};
+    const listCalls: string[] = [];
+    const mintBodies: unknown[] = [];
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "https://api.github.com/app/installations/42/access_tokens") {
+        mintBodies.push(JSON.parse(String(init?.body)));
+        return json({ token: "ghs_test", expires_at: "2026-12-05T00:00:00Z", permissions: { contents: "read", metadata: "read" } });
+      }
+      if (url.startsWith(LIST)) {
+        listCalls.push(url);
+        assert.equal(new Headers(init?.headers).get("Authorization"), "Bearer ghs_test", "listing uses the minted installation token");
+        const page = pages[url];
+        if (page) return page();
+      }
+      return new Response("Not found", { status: 404 });
+    }) as typeof fetch;
+
+    try {
+      // Three pages joined by Link rel="next"; the third has no next link.
+      pages = {
+        [`${LIST}?per_page=1`]: () => json({ repositories: [repo(1)] }, next(`${LIST}?per_page=1&page=2`)),
+        [`${LIST}?per_page=1&page=2`]: () => json({ repositories: [repo(2)] }, next(`${LIST}?per_page=1&page=3`)),
+        [`${LIST}?per_page=1&page=3`]: () => json({ repositories: [repo(3)] }),
+      };
+      const all = await listInstallationRepos({ installationId: 42, perPage: 1 });
+      assert.deepEqual(all.map((r) => r.fullName), ["acme/repo-1", "acme/repo-2", "acme/repo-3"]);
+      assert.equal(all[1]?.private, true);
+      assert.equal(listCalls.length, 3);
+      assert.deepEqual(mintBodies[0], { permissions: { contents: "read", metadata: "read" } }, "token is minted read-only");
+
+      // A short page ends the walk even if GitHub sends a next link.
+      listCalls.length = 0;
+      pages = {
+        [`${LIST}?per_page=2`]: () => json({ repositories: [repo(1)] }, next(`${LIST}?per_page=2&page=2`)),
+        [`${LIST}?per_page=2&page=2`]: () => json({ repositories: [repo(2), repo(3)] }),
+      };
+      assert.equal((await listInstallationRepos({ installationId: 42, perPage: 2 })).length, 1);
+      assert.equal(listCalls.length, 1);
+
+      // A next link off api.github.com is never followed (the token must not leave GitHub).
+      listCalls.length = 0;
+      pages = {
+        [`${LIST}?per_page=1`]: () => json({ repositories: [repo(1)] }, '<https://evil.example/installation/repositories?page=2>; rel="next"'),
+      };
+      assert.equal((await listInstallationRepos({ installationId: 42, perPage: 1 })).length, 1);
+      assert.deepEqual(listCalls, [`${LIST}?per_page=1`]);
+
+      // An endless chain stops at the 5-page cap.
+      listCalls.length = 0;
+      pages = {};
+      for (let n = 1; n <= 10; n += 1) {
+        const url = n === 1 ? `${LIST}?per_page=1` : `${LIST}?per_page=1&page=${n}`;
+        pages[url] = () => json({ repositories: [repo(n)] }, next(`${LIST}?per_page=1&page=${n + 1}`));
+      }
+      const capped = await listInstallationRepos({ installationId: 42, perPage: 1 });
+      assert.equal(listCalls.length, 5, "listing stops after MAX_REPO_PAGES requests");
+      assert.deepEqual(capped.map((r) => r.id), [1, 2, 3, 4, 5]);
+    } finally {
+      globalThis.fetch = originalFetch;
+      for (const key of envKeys) {
+        if (savedEnv[key] === undefined) delete process.env[key];
+        else process.env[key] = savedEnv[key];
+      }
     }
   });
 

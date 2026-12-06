@@ -1,0 +1,156 @@
+import type { ConvexReactClient } from "convex/react";
+import { api } from "@/convex/_generated/api";
+import type { Id } from "@/convex/_generated/dataModel";
+import {
+  saveProject,
+  uniqueProjectSlug,
+  upsertProjectState,
+  type StoredProject,
+} from "@/lib/project-store";
+import {
+  createEmptyCanvas,
+  loadSavedUnifiedCanvas,
+  saveUnifiedCanvas,
+  type ReferenceItem,
+} from "@/lib/canvas/unified-canvas-state";
+import { markFitOnOpen } from "@/lib/canvas/fit-on-open";
+import type { DesignVariableStore } from "@/lib/canvas/design-variables";
+import { mergeIntoRemoteCanvas } from "./remote-canvas";
+import { withRepoBaseline } from "./repo-variables";
+import type { TasteProfile } from "@/types/taste-profile";
+import type { RepoAnalysisResult } from "./repo-types";
+
+const DEFAULT_PROJECT_COLOR = "#4B57DB";
+const HEX_COLOR = /^#[0-9a-f]{3,8}$/i;
+
+/**
+ * Creates a project from a repo analysis: the project row (Convex when a client is
+ * given, else local only), the repo bootstrap, and a starter canvas carrying the
+ * repo's variables plus any references. Does not navigate.
+ *
+ * `references` may be a function: it runs once the Convex project exists (its id, or null when
+ * local only), so captured pages can be uploaded to that project's storage before the canvas is saved.
+ */
+export async function createProjectFromAnalysis(
+  analysis: RepoAnalysisResult,
+  opts: {
+    name?: string;
+    references?: ReferenceItem[] | ((convexProjectId: Id<"projects"> | null) => Promise<ReferenceItem[]>);
+    convex?: ConvexReactClient | null;
+  } = {},
+): Promise<{ projectId: string }> {
+  const name = opts.name?.trim() || analysis.suggestedName?.trim() || "Untitled Project";
+  const accent = analysis.designTokens?.colors?.accent;
+  const id = uniqueProjectSlug(name);
+  const project: StoredProject = {
+    id,
+    name,
+    brief: (analysis.suggestedBrief ?? "").trim(),
+    color: accent && HEX_COLOR.test(accent) ? accent : DEFAULT_PROJECT_COLOR,
+    createdAt: new Date().toISOString(),
+    linkedRepo: analysis.linkedRepo,
+    linkedRepoKey: analysis.linkedRepo.repoKey,
+  };
+
+  const convex = opts.convex ?? null;
+  let convexProjectId: Id<"projects"> | null = null;
+  if (convex) {
+    await convex.mutation(api.users.storeCurrent, {});
+    convexProjectId = await convex.mutation(api.projects.upsertBySlug, {
+      slug: id,
+      name: project.name,
+      brief: project.brief || undefined,
+      color: project.color,
+      linkedRepo: analysis.linkedRepo,
+      linkedRepoKey: analysis.linkedRepo.repoKey,
+    });
+    await saveRepoBootstrap(convex, convexProjectId, analysis);
+    saveProject({ ...project, convexProjectId });
+  } else {
+    saveProject(project);
+  }
+
+  const { colors } = analysis.designTokens;
+  upsertProjectState(id, {
+    palette: Array.from(
+      new Set([colors.accent, colors.primary, colors.background, colors.surface].filter(Boolean)),
+    ),
+    canvas: {
+      designTokens: analysis.designTokens,
+      tasteProfile: analysis.tasteProfile as unknown as TasteProfile,
+    },
+  });
+
+  if (!loadSavedUnifiedCanvas(id)) {
+    const references =
+      typeof opts.references === "function" ? await opts.references(convexProjectId) : (opts.references ?? []);
+    const canvas = createEmptyCanvas();
+    // Each token remembers what the repo said, so a later Re-sync can tell the designer's edits apart.
+    const variables = withRepoBaseline(analysis.variableStore);
+    canvas.variables = variables;
+    const baseItems = canvas.items;
+    canvas.items = [...baseItems, ...references];
+    saveUnifiedCanvas(id, canvas, { touchSyncMeta: false });
+    let kept = references;
+    if (!loadSavedUnifiedCanvas(id) && references.length > 0) {
+      // Over the localStorage quota (local-only captures are data URLs): this is a brand-new
+      // canvas, so save it again without the inline capture images rather than lose it and its
+      // variables. Only here; saveUnifiedCanvas itself never drops content.
+      kept = references.filter((ref) => !ref.imageUrl.startsWith("data:"));
+      canvas.items = [...baseItems, ...kept];
+      saveUnifiedCanvas(id, canvas, { touchSyncMeta: false });
+    }
+    let fit = kept.length > 0 && loadSavedUnifiedCanvas(id) !== null;
+    if (convex && convexProjectId) {
+      // Signed in, the Convex document is the canvas: the bootstrap seeded it without references,
+      // and the editor adopts it on open. Put the captures (and the token baseline) there too.
+      try {
+        await mergeIntoRemoteCanvas(convex, convexProjectId, (remote) => {
+          const have = new Set(remote.items.map((item) => item.id));
+          return { ...remote, items: [...remote.items, ...references.filter((ref) => !have.has(ref.id))], variables };
+        });
+        fit = references.length > 0;
+      } catch (error) {
+        console.warn("[onboarding] could not add the captures to the canvas document:", error);
+      }
+    }
+    // First open frames the references (zoom at most 1) instead of the default viewport.
+    if (fit) markFitOnOpen(id);
+  }
+
+  window.dispatchEvent(new Event("projects-updated"));
+  return { projectId: id };
+}
+
+/**
+ * Stores the analysis on the Convex project: the repo link, a fresh repo snapshot, the default token
+ * set and the derived taste layer (and a starter canvas when there is none). Onboarding and Re-sync
+ * both save through this. Onboarding then adds its captures to that canvas (`mergeIntoRemoteCanvas`).
+ */
+export async function saveRepoBootstrap(
+  convex: ConvexReactClient,
+  convexProjectId: Id<"projects">,
+  analysis: RepoAnalysisResult,
+  /** Re-sync sends the merged canvas variables, so design memory shows the designer's edits. */
+  variableStore: DesignVariableStore = analysis.variableStore,
+): Promise<void> {
+  await convex.mutation(api.githubRepos.saveProjectRepoBootstrap, {
+    projectId: convexProjectId,
+    linkedRepo: analysis.linkedRepo,
+    analysis: {
+      analyzerVersion: analysis.analyzerVersion,
+      ref: analysis.linkedRepo.lastSyncedRef || "upload",
+      framework: analysis.framework,
+      tailwindVersion: analysis.tailwindVersion,
+      fonts: analysis.fonts,
+      routes: analysis.routes,
+      components: analysis.components,
+      extractedCssVars: analysis.extractedCssVars,
+      designTokens: analysis.designTokens,
+      variableStore,
+      dtcg: analysis.dtcg,
+      tasteProfile: analysis.tasteProfile,
+      summary: { uiLibraries: analysis.uiLibraries, stats: analysis.stats },
+    },
+  });
+}

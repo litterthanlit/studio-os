@@ -16,18 +16,13 @@ const GITHUB_API_BASE = "https://api.github.com";
 const GITHUB_API_VERSION = "2022-11-28";
 const GITHUB_USER_AGENT = "Studio-OS-App";
 const DEFAULT_OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
-const FULL_NAME_REGEX = /^[a-zA-Z0-9._-]+\/[a-zA-Z0-9._-]+$/;
+export const FULL_NAME_REGEX = /^[a-zA-Z0-9._-]+\/[a-zA-Z0-9._-]+$/;
 const SAFE_GIT_REF_REGEX = /^[a-zA-Z0-9._/-]{1,200}$/;
 const MANIFEST_CODE_REGEX = /^[a-zA-Z0-9_-]{8,128}$/;
 const FILE_FETCH_CONCURRENCY = 6;
 const MAX_REPO_PAGES = 5;
 
-export type GithubAuthMode = "github-app" | "github-oauth" | "none";
-
-export type GithubOAuthConfig = {
-  clientId: string;
-  clientSecret: string;
-};
+export type GithubAuthMode = "github-app" | "none";
 
 export type GithubAppConfig = {
   appId: string;
@@ -64,6 +59,8 @@ export type GithubRepoSummary = {
   description: string | null;
   updatedAt: string | null;
   htmlUrl: string;
+  language: string | null;
+  pushedAt: string | null;
 };
 
 function readEnv(name: string): string | null {
@@ -95,23 +92,8 @@ export function getGithubAppConfig(): GithubAppConfig | null {
   };
 }
 
-export function getGithubOAuthConfig(): GithubOAuthConfig | null {
-  const clientId = readEnv("GITHUB_CLIENT_ID");
-  const clientSecret = readEnv("GITHUB_CLIENT_SECRET");
-  if (!clientId || !clientSecret) {
-    return null;
-  }
-  return { clientId, clientSecret };
-}
-
 export function getGithubAuthMode(): GithubAuthMode {
-  if (getGithubAppConfig() !== null) return "github-app";
-  if (getGithubOAuthConfig() !== null) return "github-oauth";
-  return "none";
-}
-
-export function isGithubAnyAuthConfigured(): boolean {
-  return getGithubAuthMode() !== "none";
+  return getGithubAppConfig() !== null ? "github-app" : "none";
 }
 
 export function isGithubAppConfigured(): boolean {
@@ -144,6 +126,7 @@ export function buildGithubAppManifest(origin: string) {
     default_permissions: {
       contents: "read",
       metadata: "read",
+      deployments: "read",
     },
     default_events: [],
   };
@@ -360,12 +343,13 @@ export function verifyGithubOAuthState(
 }
 
 /**
- * Ensures GitHub permissions are strictly read-only (`contents: read`, `metadata: read`)
- * and contain no `write` or `admin` scopes.
+ * Ensures GitHub permissions are strictly read-only: no `write` or `admin` scope, and each
+ * `required` scope (by default `contents` and `metadata`) granted as `read`.
  */
-export function assertReadOnlyGithubPermissions(
+export function assertReadOnlyGithubPermissions<K extends string = "contents" | "metadata">(
   permissions: Record<string, unknown> | null | undefined,
-): { contents: "read"; metadata: "read" } {
+  required: readonly K[] = ["contents", "metadata"] as unknown as readonly K[],
+): Record<K, "read"> {
   if (!permissions || typeof permissions !== "object") {
     throw new Error("GITHUB_PERMISSIONS_MISSING");
   }
@@ -377,11 +361,11 @@ export function assertReadOnlyGithubPermissions(
     }
   }
 
-  if (permissions.contents !== "read" || permissions.metadata !== "read") {
+  if (required.length === 0 || required.some((scope) => permissions[scope] !== "read")) {
     throw new Error("GITHUB_READ_ONLY_PERMISSION_REQUIRED");
   }
 
-  return { contents: "read", metadata: "read" };
+  return Object.fromEntries(required.map((scope) => [scope, "read"])) as Record<K, "read">;
 }
 
 function githubHeaders(token?: string | null): Record<string, string> {
@@ -393,10 +377,18 @@ function githubHeaders(token?: string | null): Record<string, string> {
   };
 }
 
-export async function mintReadOnlyInstallationToken(installationId: number): Promise<{
+/**
+ * Mints an installation token limited to `permissions`, all read. GitHub narrows the token to
+ * exactly these scopes, so a caller that needs `deployments` asks for it here; an installation
+ * that was never granted a requested scope answers 422 and this throws.
+ */
+export async function mintReadOnlyInstallationToken<K extends string = "contents" | "metadata">(
+  installationId: number,
+  permissions: Record<K, "read"> = { contents: "read", metadata: "read" } as Record<K, "read">,
+): Promise<{
   token: string;
   expiresAt: string | null;
-  permissions: { contents: "read"; metadata: "read" };
+  permissions: Record<K, "read">;
 }> {
   if (!Number.isInteger(installationId) || installationId <= 0) {
     throw new Error("INVALID_INSTALLATION_ID");
@@ -413,12 +405,7 @@ export async function mintReadOnlyInstallationToken(installationId: number): Pro
       ...githubHeaders(appJwt),
       "Content-Type": "application/json",
     },
-    body: JSON.stringify({
-      permissions: {
-        contents: "read",
-        metadata: "read",
-      },
-    }),
+    body: JSON.stringify({ permissions }),
   });
 
   if (!res.ok) {
@@ -436,27 +423,25 @@ export async function mintReadOnlyInstallationToken(installationId: number): Pro
     throw new Error("GITHUB_TOKEN_MISSING");
   }
 
-  const permissions = assertReadOnlyGithubPermissions(data.permissions);
   return {
     token: data.token,
     expiresAt: typeof data.expires_at === "string" ? data.expires_at : null,
-    permissions,
+    permissions: assertReadOnlyGithubPermissions(data.permissions, Object.keys(permissions) as K[]),
   };
 }
 
-export async function exchangeGithubUserCodeWithOAuth(
+export async function exchangeGithubUserCode(
   code: string,
   redirectUri: string,
-  oauthConfig?: GithubOAuthConfig,
 ): Promise<{
   accessToken: string;
   refreshToken?: string;
   expiresAt?: number;
   scopes: string[];
 }> {
-  const config = oauthConfig ?? getGithubOAuthConfig();
+  const config = getGithubAppConfig();
   if (!config) {
-    throw new Error("GITHUB_OAUTH_NOT_CONFIGURED");
+    throw new Error("GITHUB_APP_NOT_CONFIGURED");
   }
 
   const res = await fetch("https://github.com/login/oauth/access_token", {
@@ -511,47 +496,6 @@ export async function exchangeGithubUserCodeWithOAuth(
   };
 }
 
-export async function exchangeGithubUserCode(
-  code: string,
-  redirectUri: string,
-): Promise<{
-  accessToken: string;
-  refreshToken?: string;
-  expiresAt?: number;
-  scopes: string[];
-}> {
-  const config = getGithubAppConfig();
-  if (!config) {
-    throw new Error("GITHUB_APP_NOT_CONFIGURED");
-  }
-  return exchangeGithubUserCodeWithOAuth(code, redirectUri, {
-    clientId: config.clientId,
-    clientSecret: config.clientSecret,
-  });
-}
-
-export async function fetchGithubUserProfile(
-  userAccessToken: string,
-): Promise<{ login: string; avatarUrl: string | null }> {
-  const res = await fetch(`${GITHUB_API_BASE}/user`, {
-    headers: githubHeaders(userAccessToken),
-  });
-  if (!res.ok) {
-    throw new Error(`GITHUB_USER_PROFILE_FAILED:${res.status}`);
-  }
-  const data = (await res.json()) as {
-    login?: string;
-    avatar_url?: string | null;
-  };
-  if (!data.login || typeof data.login !== "string") {
-    throw new Error("GITHUB_USER_PROFILE_INVALID");
-  }
-  return {
-    login: data.login,
-    avatarUrl: typeof data.avatar_url === "string" ? data.avatar_url : null,
-  };
-}
-
 export async function listUserInstallations(
   userAccessToken: string,
 ): Promise<GithubInstallationSummary[]> {
@@ -599,6 +543,8 @@ type RawGithubRepoItem = {
   description?: string | null;
   updated_at?: string | null;
   html_url?: string;
+  language?: string | null;
+  pushed_at?: string | null;
 };
 
 function mapGithubRepos(rawRepos: RawGithubRepoItem[], query?: string): GithubRepoSummary[] {
@@ -622,6 +568,8 @@ function mapGithubRepos(rawRepos: RawGithubRepoItem[], query?: string): GithubRe
       description: repo.description ?? null,
       updatedAt: repo.updated_at ?? null,
       htmlUrl: repo.html_url || `https://github.com/${repo.full_name}`,
+      language: repo.language ?? null,
+      pushedAt: repo.pushed_at ?? null,
     });
   }
   return repos;
@@ -689,71 +637,6 @@ export async function listInstallationRepos(input: {
 
     const parsedNext = parseNextGithubLinkUrl(res.headers.get("link"));
     nextUrl = parsedNext && items.length >= perPage ? parsedNext : null;
-  }
-
-  return mapGithubRepos(collected, input.query);
-}
-
-export async function listOAuthUserRepos(input: {
-  userAccessToken: string;
-  query?: string;
-  perPage?: number;
-}): Promise<GithubRepoSummary[]> {
-  const perPage = Math.min(100, Math.max(1, Math.floor(input.perPage ?? 100)));
-  const collected: RawGithubRepoItem[] = [];
-  const seenIds = new Set<number>();
-  const seenUrls = new Set<string>();
-  let nextUrl: string | null = `${GITHUB_API_BASE}/user/repos?sort=updated&per_page=${perPage}&affiliation=owner,collaborator,organization_member`;
-  let page = 0;
-
-  while (nextUrl && page < MAX_REPO_PAGES && !seenUrls.has(nextUrl)) {
-    seenUrls.add(nextUrl);
-    page += 1;
-    const res = await fetch(nextUrl, {
-      headers: githubHeaders(input.userAccessToken),
-    });
-
-    if (isGithubRateLimitedResponse(res)) {
-      throw new Error("GITHUB_RATE_LIMITED:429");
-    }
-    if (!res.ok) {
-      throw new Error(`GITHUB_REPOS_FETCH_FAILED:${res.status}`);
-    }
-
-    const data = (await res.json()) as RawGithubRepoItem[];
-    const items = Array.isArray(data) ? data : [];
-    for (const item of items) {
-      if (typeof item.id === "number" && !seenIds.has(item.id)) {
-        seenIds.add(item.id);
-        collected.push(item);
-      }
-    }
-
-    const parsedNext = parseNextGithubLinkUrl(res.headers.get("link"));
-    nextUrl = parsedNext && items.length >= perPage ? parsedNext : null;
-  }
-
-  // Exact owner/repo lookup so repositories beyond page 5 remain reachable directly by name
-  const exactFullName = input.query ? parsePublicGithubRepo(input.query) : null;
-  if (
-    exactFullName &&
-    !collected.some((item) => item.full_name?.toLowerCase() === exactFullName.toLowerCase())
-  ) {
-    const [owner, repo] = exactFullName.split("/");
-    const directRes = await fetch(
-      `${GITHUB_API_BASE}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`,
-      { headers: githubHeaders(input.userAccessToken) },
-    );
-    if (isGithubRateLimitedResponse(directRes)) {
-      throw new Error("GITHUB_RATE_LIMITED:429");
-    }
-    if (directRes.ok) {
-      const directRepo = (await directRes.json()) as RawGithubRepoItem;
-      if (typeof directRepo.id === "number" && !seenIds.has(directRepo.id)) {
-        seenIds.add(directRepo.id);
-        collected.unshift(directRepo);
-      }
-    }
   }
 
   return mapGithubRepos(collected, input.query);
@@ -842,16 +725,25 @@ function validateGitRef(ref: string): string {
   return trimmed;
 }
 
+/**
+ * Reads a repo's tree and its allowlisted files. `stopAfterTree` sees every path in the tree
+ * and, when it returns true, the read stops there (no file fetches): `stoppedAfterTree` is set
+ * and `files` is empty. `homepage` comes from the repo record, read anyway, so callers need not
+ * fetch it again.
+ */
 export async function fetchGitHubRepoFilesWithToken(input: {
   token: string | null;
   fullName: string;
   branch?: string;
   rootPath?: string;
+  stopAfterTree?: (allPaths: string[]) => boolean;
 }): Promise<{
   files: RepoFileInput[];
   allPaths: string[];
   resolvedRef: string;
   defaultBranch: string;
+  homepage: string | null;
+  stoppedAfterTree: boolean;
 }> {
   const { owner, repo } = validateGithubFullName(input.fullName);
   const normRoot = normalizeRootPath(input.rootPath);
@@ -870,8 +762,10 @@ export async function fetchGitHubRepoFilesWithToken(input: {
   const repoMeta = (await repoRes.json()) as {
     default_branch?: string;
     id?: number;
+    homepage?: unknown;
   };
   const defaultBranch = repoMeta.default_branch || "main";
+  const homepage = typeof repoMeta.homepage === "string" ? repoMeta.homepage.trim() || null : null;
   const targetRef = input.branch?.trim() ? validateGitRef(input.branch) : defaultBranch;
 
   const treeRes = await fetch(
@@ -906,6 +800,11 @@ export async function fetchGitHubRepoFilesWithToken(input: {
       sha: entry.sha,
       size: typeof entry.size === "number" ? entry.size : 0,
     });
+  }
+
+  const resolvedRef = treeData.sha || targetRef;
+  if (input.stopAfterTree?.(allPaths)) {
+    return { files: [], allPaths, resolvedRef, defaultBranch, homepage, stoppedAfterTree: true };
   }
 
   const { selected } = filterAllowlistedPaths(allPaths, normRoot, REPO_MAX_FILES);
@@ -967,32 +866,7 @@ export async function fetchGitHubRepoFilesWithToken(input: {
     throw new Error("GITHUB_FILES_FETCH_INCOMPLETE:502");
   }
 
-  return {
-    files,
-    allPaths,
-    resolvedRef: treeData.sha || targetRef,
-    defaultBranch,
-  };
-}
-
-export async function fetchGitHubRepoFiles(input: {
-  installationId: number;
-  fullName: string;
-  branch?: string;
-  rootPath?: string;
-}): Promise<{
-  files: RepoFileInput[];
-  allPaths: string[];
-  resolvedRef: string;
-  defaultBranch: string;
-}> {
-  const { token } = await mintReadOnlyInstallationToken(input.installationId);
-  return fetchGitHubRepoFilesWithToken({
-    token,
-    fullName: input.fullName,
-    branch: input.branch,
-    rootPath: input.rootPath,
-  });
+  return { files, allPaths, resolvedRef, defaultBranch, homepage, stoppedAfterTree: false };
 }
 
 export type StoredGithubInstallation = {
@@ -1026,68 +900,6 @@ export async function resolveConvexUserId(
   } finally {
     client.clearAuth();
   }
-}
-
-export async function getUserGithubIntegrationMetadataFromConvex(
-  req: NextRequest,
-  userId: string | null,
-): Promise<{ hasToken: boolean; scopes: string[]; metadata: Record<string, unknown> | null } | null> {
-  const client = getConvexClient();
-  const serviceSecret = process.env.CONVEX_INTERNAL_API_SECRET;
-  const resolvedUserId = await resolveConvexUserId(req, userId);
-  if (!client || !serviceSecret || !resolvedUserId) {
-    return null;
-  }
-  const meta = await client.query(api.providerTokens.getIntegrationMetadataForServer, {
-    serviceSecret,
-    userId: resolvedUserId as Id<"users">,
-    provider: "github",
-  });
-  if (!meta) return null;
-  const metadata =
-    meta.metadata && typeof meta.metadata === "object" && !Array.isArray(meta.metadata)
-      ? (meta.metadata as Record<string, unknown>)
-      : null;
-  return {
-    hasToken: Boolean(meta.hasToken),
-    scopes: Array.isArray(meta.scopes) ? meta.scopes : [],
-    metadata,
-  };
-}
-
-export async function getUserGithubOAuthTokenFromConvex(
-  req: NextRequest,
-  userId: string | null,
-): Promise<{ token: string | null; metadata: Record<string, unknown> | null }> {
-  const client = getConvexClient();
-  const serviceSecret = process.env.CONVEX_INTERNAL_API_SECRET;
-  const resolvedUserId = await resolveConvexUserId(req, userId);
-  if (!client || !serviceSecret || !resolvedUserId) {
-    return { token: null, metadata: null };
-  }
-
-  const [token, meta] = await Promise.all([
-    client.action(api.providerTokens.getAccessTokenForServer, {
-      serviceSecret,
-      userId: resolvedUserId as Id<"users">,
-      provider: "github",
-    }),
-    client.query(api.providerTokens.getIntegrationMetadataForServer, {
-      serviceSecret,
-      userId: resolvedUserId as Id<"users">,
-      provider: "github",
-    }),
-  ]);
-
-  const metadata =
-    meta?.metadata && typeof meta.metadata === "object" && !Array.isArray(meta.metadata)
-      ? (meta.metadata as Record<string, unknown>)
-      : null;
-
-  return {
-    token: token ?? null,
-    metadata,
-  };
 }
 
 export async function listUserGithubInstallationsFromConvex(

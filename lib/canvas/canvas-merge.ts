@@ -1343,13 +1343,24 @@ export function mergeDesignVariables(
       counters,
     ) as Record<string, string | number>;
     if (counters.localKept > 0) localKept += 1;
-    mergedVariables.push({ id, name, cssVar, type, scope, values });
+    // The repo baseline (Re-sync's merge base) merges per mode like the values. It is not a
+    // designer edit, so it does not count toward the local changes kept.
+    const repoValues = mergeValue(b?.repoValues, l.repoValues, r.repoValues, 1, { conflicts: 0, localKept: 0 }) as
+      | Record<string, string | number>
+      | undefined;
+    mergedVariables.push({ id, name, cssVar, type, scope, values, ...(repoValues ? { repoValues } : {}) });
   }
+
+  // The repo's token ids: the side that changed them since the base wins, remote first.
+  const repoVariableIds = equal(remoteStore.repoVariableIds, base?.repoVariableIds)
+    ? localStore.repoVariableIds
+    : remoteStore.repoVariableIds;
 
   const sanitized = sanitizeDesignVariableStore({
     modes: finalModes,
     activeModeId,
     variables: mergedVariables,
+    ...(repoVariableIds ? { repoVariableIds } : {}),
   });
 
   return {

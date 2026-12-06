@@ -1,0 +1,147 @@
+import type { GithubRepoSummary } from "./github-app";
+import { parsePublicGithubRepo } from "./github-app";
+import { normalizeRepoKey } from "./repo-types";
+
+export type RepoQuery = { kind: "url"; fullName: string } | { kind: "search"; term: string };
+
+export function parseRepoQuery(input: string): RepoQuery {
+  const fullName = parsePublicGithubRepo(input);
+  if (fullName) return { kind: "url", fullName };
+  return { kind: "search", term: input.trim().toLowerCase() };
+}
+
+export type PickerRepo<T extends GithubRepoSummary = GithubRepoSummary> = T & { meta: string; looksLikeYourApp: boolean };
+
+const DAY_MS = 86_400_000;
+const APP_LANGUAGES = new Set(["TypeScript", "JavaScript"]);
+
+function pushedMs(repo: GithubRepoSummary): number {
+  const ms = repo.pushedAt ? Date.parse(repo.pushedAt) : NaN;
+  return Number.isFinite(ms) ? ms : -Infinity;
+}
+
+function describeRepo(repo: GithubRepoSummary, now: number): string {
+  const label = repo.language ?? "Repo";
+  const ms = pushedMs(repo);
+  if (ms === -Infinity) return label;
+  const days = Math.max(0, Math.floor((now - ms) / DAY_MS));
+  const when = days === 0 ? "today" : days === 1 ? "yesterday" : `${days} days ago`;
+  return `${label} · pushed ${when}`;
+}
+
+export function rankReposForPicker<T extends GithubRepoSummary>(
+  repos: T[],
+  opts: { term?: string; hintRepoKey?: string | null; now: number },
+): PickerRepo<T>[] {
+  const term = opts.term?.trim().toLowerCase() ?? "";
+  const filtered = term
+    ? repos.filter((r) => `${r.fullName} ${r.description ?? ""}`.toLowerCase().includes(term))
+    : repos;
+  const sorted = [...filtered].sort((a, b) => pushedMs(b) - pushedMs(a));
+
+  const hint = opts.hintRepoKey ? normalizeRepoKey(opts.hintRepoKey) : null;
+  let flagged: T | undefined;
+  if (hint) {
+    flagged = sorted.find((r) => normalizeRepoKey(r.fullName) === hint);
+  } else {
+    flagged = sorted.find(
+      (r) => APP_LANGUAGES.has(r.language ?? "") && opts.now - pushedMs(r) <= 7 * DAY_MS,
+    );
+  }
+
+  const picked: PickerRepo<T>[] = sorted.map((r) => ({
+    ...r,
+    meta: describeRepo(r, opts.now),
+    looksLikeYourApp: r === flagged,
+  }));
+  if (flagged) {
+    const i = picked.findIndex((r) => r.looksLikeYourApp);
+    picked.unshift(...picked.splice(i, 1));
+  }
+  return picked;
+}
+
+const ROOT_MARKER = /^(next\.config\.[^/]+|vite\.config\.[^/]+|astro\.config\.[^/]+|index\.html)$/;
+
+export function listAppRoots(treePaths: string[]): string[] {
+  const dirs = new Map<string, { pkg: boolean; marker: boolean }>();
+  for (const p of treePaths) {
+    const slash = p.lastIndexOf("/");
+    const dir = slash === -1 ? "" : p.slice(0, slash);
+    const file = slash === -1 ? p : p.slice(slash + 1);
+    const entry = dirs.get(dir) ?? { pkg: false, marker: false };
+    if (file === "package.json") entry.pkg = true;
+    if (ROOT_MARKER.test(file)) entry.marker = true;
+    dirs.set(dir, entry);
+  }
+  return [...dirs.entries()]
+    .filter(([dir, e]) => e.pkg && (e.marker || dir === ""))
+    .map(([dir]) => dir)
+    .sort();
+}
+
+export type RepoInputErrorCode =
+  | "sign_in_required"
+  | "not_found_signed_out"
+  | "not_found"
+  | "no_access"
+  | "rate_limited"
+  | "too_large"
+  | "unknown";
+
+/** Shown when a Studio OS session is missing; the UI pairs it with a Sign in link, never with Try again. */
+export const SIGN_IN_MESSAGE = "Sign in to create a project that agents can connect to.";
+/** Re-sync's sign-in copy: the project already exists. */
+export const RESYNC_SIGN_IN_MESSAGE = "Sign in to re-sync this project.";
+
+export function repoInputError(code: RepoInputErrorCode): {
+  message: string;
+  action: "connect_github" | "adjust_access" | "retry" | null;
+} {
+  switch (code) {
+    case "sign_in_required":
+      return { message: SIGN_IN_MESSAGE, action: null };
+    case "not_found_signed_out":
+      return { message: "We couldn't find that repo. Connect GitHub to open private repos.", action: "connect_github" };
+    case "not_found":
+      return { message: "We couldn't find that repo. If it's private, make sure Studio OS has access to it on GitHub.", action: "adjust_access" };
+    case "no_access":
+      return {
+        message: "Studio OS can't read that repo through your GitHub connection. Check that the GitHub App still has access to it.",
+        action: "adjust_access",
+      };
+    case "rate_limited":
+      // GitHub's limit resets hourly; for public repos it is shared by everyone on the server.
+      return { message: "GitHub's rate limit is used up. It resets within an hour, so try again later.", action: "retry" };
+    case "too_large":
+      return { message: "That repo is too large to read. Pick a smaller repo or a subfolder.", action: null };
+    default:
+      return { message: "Something went wrong reading that repo. Try again.", action: "retry" };
+  }
+}
+
+/**
+ * Maps a failed analyze-repo response to picker copy. A 401 means the Studio OS session is
+ * missing: sign-in copy, no retry. A 404 on a pasted public URL only suggests connecting GitHub
+ * when the deployment has the GitHub App and the user has not connected it; otherwise it is a
+ * plain not-found. A 403 means the installation is not the user's or is suspended. Returns null for statuses without dedicated copy, so the caller shows the server message.
+ */
+export function analyzeRepoError(
+  status: number,
+  opts: { publicRepo: boolean; githubConnected: boolean; githubConfigured: boolean },
+): ReturnType<typeof repoInputError> | null {
+  if (status === 401) return repoInputError("sign_in_required");
+  if (status === 404) {
+    const suggestConnect = opts.publicRepo && opts.githubConfigured && !opts.githubConnected;
+    return repoInputError(suggestConnect ? "not_found_signed_out" : "not_found");
+  }
+  if (status === 403) return repoInputError("no_access");
+  if (status === 429) return repoInputError("rate_limited");
+  return null;
+}
+
+/** The installed repo a pasted URL points at, if any. Matching is on the normalized repo key, so case and URL form do not matter. */
+export function findInstalledRepo<T extends GithubRepoSummary>(repos: T[], urlOrFullName: string): T | undefined {
+  const key = normalizeRepoKey(urlOrFullName);
+  return key ? repos.find((r) => normalizeRepoKey(r.fullName) === key) : undefined;
+}

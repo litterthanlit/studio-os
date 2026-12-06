@@ -1,0 +1,267 @@
+// lib/repo/resync-project.ts
+// Re-sync: read the linked repo again and retake the page captures, so a linked project never goes
+// stale. `mergeResync` is pure; `resyncProject` runs the onboarding requests and saves.
+
+import type { ConvexReactClient } from "convex/react";
+import type { Id } from "@/convex/_generated/dataModel";
+import type { CanvasAction } from "@/lib/canvas/canvas-reducer";
+import type { DesignVariableStore } from "@/lib/canvas/design-variables";
+import {
+  createEmptyCanvas,
+  loadSavedUnifiedCanvas,
+  saveUnifiedCanvas,
+  type CanvasItem,
+  type ReferenceItem,
+  type UnifiedCanvasState,
+} from "@/lib/canvas/unified-canvas-state";
+import { getProjectById, saveProject } from "@/lib/project-store";
+import type { CapturedPage } from "@/lib/repo/capture-pages";
+import { captureBasePath, capturablePaths } from "@/lib/repo/capture-paths";
+import { saveRepoBootstrap } from "@/lib/repo/create-project-from-analysis";
+import { mergeIntoRemoteCanvas } from "@/lib/repo/remote-canvas";
+import { repoInputError } from "@/lib/repo/repo-picker";
+import { mergeRepoVariables } from "@/lib/repo/repo-variables";
+import type { LinkedRepoInfo, RepoAnalysisResult } from "@/lib/repo/repo-types";
+import { analyzeTarget, requestCapture, uploadCaptures, type AnalyzeTarget } from "@/lib/repo/setup-requests";
+
+/** Ids `buildCaptureReferences` gives page captures; references the designer added never have it. */
+const CAPTURE_ID_PREFIX = "ref-capture-";
+const ROW_GAP = 20;
+/** Space between a new capture row and the items already on the canvas (getArtboardStartX's buffer). */
+const ROW_BUFFER = 120;
+
+export type ResyncInput = {
+  /** The new analysis's variables. Each canvas token's `repoValues` is the merge base. */
+  variableStore: DesignVariableStore;
+  /** One reference per page captured this time (`buildCaptureReferences`). */
+  captured: ReferenceItem[];
+  /**
+   * The deployed site's base path (`captureBasePath`), `/repo/` for `https://u.github.io/repo`.
+   * Captures match on their path under it, so `/repo/about` replaces an older capture of `/about`.
+   */
+  basePath?: string | null;
+};
+
+export function isCaptureReference(item: CanvasItem): item is ReferenceItem {
+  return item.kind === "reference" && item.id.startsWith(CAPTURE_ID_PREFIX);
+}
+
+/**
+ * The page a capture shows: its URL's path under the site's base path, so a new deployment domain
+ * still matches. A path outside the base path (a capture taken before base paths were honored) is
+ * compared as it is.
+ */
+function capturePath(ref: ReferenceItem, basePath: string | null | undefined): string | null {
+  let path = ref.title ?? null;
+  if (ref.sourceUrl) {
+    try {
+      path = new URL(ref.sourceUrl).pathname;
+    } catch {
+      // keep the title
+    }
+  }
+  if (path && basePath && basePath !== "/" && (path.startsWith(basePath) || `${path}/` === basePath)) {
+    path = `/${path.slice(basePath.length)}`;
+  }
+  return path && path.length > 1 ? path.replace(/\/+$/, "") : path;
+}
+
+/**
+ * The canvas after a Re-sync. A page that already has a capture gets the new image in place (same
+ * id, position, size, annotation and roles; facts read from the old image are dropped). A new page
+ * is appended to the capture row. Pages not captured this time keep their old capture. Every other
+ * item (references the designer added, artboards, text) is returned as the same object.
+ */
+export function mergeResync(canvas: UnifiedCanvasState, input: ResyncInput): UnifiedCanvasState {
+  const capturedByPath = new Map<string, ReferenceItem>();
+  for (const ref of input.captured) {
+    const path = capturePath(ref, input.basePath);
+    if (path && !capturedByPath.has(path)) capturedByPath.set(path, ref);
+  }
+  const replaced = new Set<string>();
+  const items: CanvasItem[] = canvas.items.map((item) => {
+    if (!isCaptureReference(item)) return item;
+    const path = capturePath(item, input.basePath);
+    const next = path ? capturedByPath.get(path) : undefined;
+    if (!path || !next || replaced.has(path)) return item;
+    replaced.add(path);
+    // The same image again: nothing to replace, so no update and no history entry.
+    if (next.contentHash && next.contentHash === item.contentHash) return item;
+    return {
+      ...item,
+      imageUrl: next.imageUrl,
+      sourceUrl: next.sourceUrl,
+      storageId: next.storageId,
+      contentHash: next.contentHash,
+      extracted: undefined,
+      compositionAnalysis: undefined,
+      perception: undefined,
+    };
+  });
+
+  const fresh = [...capturedByPath.entries()].filter(([path]) => !replaced.has(path)).map(([, ref]) => ref);
+  if (fresh.length > 0) {
+    const row = items.filter(isCaptureReference);
+    let x = fresh[0]!.x;
+    let y = fresh[0]!.y;
+    const width = fresh.reduce((sum, ref) => sum + ref.width, 0) + ROW_GAP * (fresh.length - 1);
+    const height = Math.max(...fresh.map((ref) => ref.height));
+    const others = items.filter((item) => !isCaptureReference(item));
+    if (row.length > 0) {
+      const last = row.reduce((a, b) => (b.x + b.width > a.x + a.width ? b : a));
+      x = last.x + last.width + ROW_GAP;
+      y = last.y;
+      // Growing the row would run into an artboard or other content: go past the right edge of everything.
+      const hits = (item: CanvasItem) =>
+        item.x < x + width && item.x + item.width > x && item.y < y + height && item.y + item.height > y;
+      if (others.some(hits)) x = Math.max(...items.map((item) => item.x + item.width)) + ROW_BUFFER;
+    } else if (items.length > 0) {
+      x = Math.min(...items.map((item) => item.x)) - ROW_BUFFER - width;
+    }
+    const ids = new Set(items.map((item) => item.id));
+    let zIndex = items.reduce((max, item) => Math.max(max, item.zIndex ?? 0), 0);
+    for (const ref of fresh) {
+      let id = ref.id;
+      for (let n = 2; ids.has(id); n++) id = `${ref.id}-${n}`;
+      ids.add(id);
+      items.push({ ...ref, id, x, y, zIndex: ++zIndex });
+      x += ref.width + ROW_GAP;
+    }
+  }
+
+  return { ...canvas, items, variables: mergeRepoVariables(canvas.variables, input.variableStore) };
+}
+
+/**
+ * The editor's actions for a Re-sync: one PUSH_HISTORY, then the items and variables that changed,
+ * so a single Cmd+Z undoes it. Nothing changed: no actions, no history entry.
+ */
+export function resyncActions(current: UnifiedCanvasState, next: UnifiedCanvasState): CanvasAction[] {
+  const actions: CanvasAction[] = [];
+  const currentById = new Map(current.items.map((item) => [item.id, item]));
+  for (const item of next.items) {
+    const before = currentById.get(item.id);
+    if (!before) actions.push({ type: "ADD_ITEM", item });
+    else if (before !== item) actions.push({ type: "UPDATE_ITEM", itemId: item.id, changes: item });
+  }
+  if (next.variables && JSON.stringify(next.variables) !== JSON.stringify(current.variables)) {
+    actions.push({ type: "SET_VARIABLE_STORE", store: next.variables });
+  }
+  return actions.length > 0 ? [{ type: "PUSH_HISTORY", description: "Re-sync from repo" }, ...actions] : [];
+}
+
+export type ResyncProjectRef = { id: string; convexProjectId?: string; linkedRepo?: LinkedRepoInfo };
+export type ResyncOptions = {
+  /** Convex when it is configured (as in onboarding); null when it is off (local only). */
+  convex: ConvexReactClient | null;
+  /** Aborts the requests; an aborted re-sync saves nothing and resolves "aborted". */
+  signal?: AbortSignal;
+  /** For the error copy of a public repo that 404s, as in onboarding. */
+  github?: { connected: boolean; configured: boolean };
+  /**
+   * In the editor: apply the merge to the live canvas (as one undoable step) instead of storage, and
+   * return the state it applied.
+   */
+  applyCanvas?: (merge: (canvas: UnifiedCanvasState) => UnifiedCanvasState) => UnifiedCanvasState;
+};
+/** "applied": the canvas and the link were saved. "aborted": nothing was saved. */
+export type ResyncOutcome = "applied" | "aborted";
+
+const running = new Map<string, Promise<ResyncOutcome>>();
+
+/**
+ * Re-reads the linked repo (same repo, branch and app root as before), retakes the page captures,
+ * merges them into the canvas with `mergeResync`, then saves the repo snapshot (with the merged
+ * variables) through the same mutation as onboarding. A second call for a project already
+ * re-syncing joins the running one; a run whose signal aborted is dropped at once, so a later call
+ * starts afresh. Errors carry onboarding's copy (`setupErrorFrom` maps them for display).
+ */
+export function resyncProject(project: ResyncProjectRef, opts: ResyncOptions): Promise<ResyncOutcome> {
+  const existing = running.get(project.id);
+  if (existing) return existing;
+  const run = runResync(project, opts);
+  running.set(project.id, run);
+  const drop = () => {
+    if (running.get(project.id) === run) running.delete(project.id);
+  };
+  opts.signal?.addEventListener("abort", drop, { once: true });
+  void run.then(drop, drop).finally(() => opts.signal?.removeEventListener("abort", drop));
+  return run;
+}
+
+async function runResync(project: ResyncProjectRef, opts: ResyncOptions): Promise<ResyncOutcome> {
+  const repo = project.linkedRepo;
+  if (!repo || repo.source !== "github") throw new Error("This project is not linked to a GitHub repo.");
+  const signal = opts.signal ?? new AbortController().signal;
+  const target: AnalyzeTarget = repo.installationId
+    ? {
+        kind: "installed",
+        repo: { installationId: repo.installationId, fullName: repo.fullName, id: repo.githubRepoId ?? 0, defaultBranch: repo.defaultBranch },
+      }
+    : {
+        kind: "public",
+        fullName: repo.fullName,
+        githubConnected: opts.github?.connected ?? false,
+        githubConfigured: opts.github?.configured ?? false,
+      };
+  const convex = opts.convex;
+  const convexProjectId = convex && project.convexProjectId ? (project.convexProjectId as Id<"projects">) : null;
+  try {
+    // "" is the repo root, so the server analyzes it instead of asking Which app? again.
+    const result = await analyzeTarget(target, repo.rootPath ?? "", signal, Boolean(convex));
+    if (signal.aborted) return "aborted";
+    const analysis = result.analysis;
+    if (!analysis) throw new Error(repoInputError("unknown").message);
+
+    let captured: CapturedPage[] = [];
+    const paths = capturablePaths(analysis.routes);
+    if (result.previewUrl && paths.length > 0) {
+      captured = (await requestCapture(result.previewUrl, paths, signal)) ?? [];
+      if (signal.aborted) return "aborted";
+    }
+    const references =
+      result.previewUrl && captured.some((page) => page.ok)
+        ? await uploadCaptures(captured, result.previewUrl, convex, convexProjectId, signal)
+        : [];
+    if (signal.aborted) return "aborted";
+
+    const merge = (canvas: UnifiedCanvasState) =>
+      mergeResync(canvas, {
+        variableStore: analysis.variableStore,
+        captured: references,
+        basePath: result.previewUrl ? captureBasePath(result.previewUrl) : null,
+      });
+    // From here on nothing is aborted: the canvas, then the repo snapshot, then the link.
+    const saved = opts.applyCanvas
+      ? opts.applyCanvas(merge)
+      : convex && convexProjectId
+        ? await mergeIntoRemoteCanvas(convex, convexProjectId, merge, { snapshot: true })
+        : saveLocalCanvas(project.id, merge);
+    if (convex && convexProjectId) {
+      await saveRepoBootstrap(convex, convexProjectId, analysis, saved.variables ?? analysis.variableStore);
+    }
+    recordSync(project.id, repo, analysis);
+    return "applied";
+  } catch (error) {
+    if (signal.aborted) return "aborted";
+    throw error;
+  }
+}
+
+/** Local only: saveUnifiedCanvas keeps the last good canvas when storage is full; say so. */
+function saveLocalCanvas(projectId: string, merge: (canvas: UnifiedCanvasState) => UnifiedCanvasState): UnifiedCanvasState {
+  const merged = { ...merge(loadSavedUnifiedCanvas(projectId) ?? createEmptyCanvas()), updatedAt: new Date().toISOString() };
+  saveUnifiedCanvas(projectId, merged);
+  if (loadSavedUnifiedCanvas(projectId)?.updatedAt !== merged.updatedAt) {
+    throw new Error("Browser storage is full, so the re-synced canvas was not saved. Your canvas is unchanged.");
+  }
+  return merged;
+}
+
+/** The link records the new ref and when it synced. */
+function recordSync(projectId: string, repo: LinkedRepoInfo, analysis: RepoAnalysisResult): void {
+  const linkedRepo: LinkedRepoInfo = { ...repo, ...analysis.linkedRepo, lastAnalyzedAt: Date.now() };
+  const local = getProjectById(projectId);
+  if (local) saveProject({ ...local, linkedRepo, linkedRepoKey: linkedRepo.repoKey ?? local.linkedRepoKey });
+  window.dispatchEvent(new Event("projects-updated"));
+}

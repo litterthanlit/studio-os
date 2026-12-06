@@ -77,7 +77,15 @@ function testProjectCreateAwaitsConvex() {
   const modal = read("components/new-project-modal.tsx");
   assert.match(modal, /await upsertProject/);
   assert.match(modal, /convexProjectId/);
-  assert.match(modal, /Sign in to create a project/);
+  // The copy lives in SIGN_IN_MESSAGE; the modal blocks a signed-out create with it, and the repo
+  // setup flow throws it before the repo is read.
+  assert.match(read("lib/repo/repo-picker.ts"), /export const SIGN_IN_MESSAGE = "Sign in to create a project/);
+  assert.match(modal, /import \{[^}]*SIGN_IN_MESSAGE[^}]*\} from "@\/lib\/repo\/repo-picker"/);
+  assert.match(modal, /if \(convexReady && !currentUser\) \{\s*setFormError\(SIGN_IN_MESSAGE\);\s*return;/);
+  assert.match(
+    read("components/new-project/useRepoSetup.ts"),
+    /if \(convexReady && currentUser === null\) throw new Error\(SIGN_IN_MESSAGE\);\s*const result = await analyzeTarget\(/,
+  );
   assert.doesNotMatch(modal, /Couldn['']t sync to cloud — saved locally/);
   assert.doesNotMatch(modal, /useConvexAuth/);
 }

@@ -29,7 +29,7 @@ function htmlResponse(html: string, status = 200): NextResponse {
 }
 
 function renderManifestErrorHtml(origin: string, message: string): string {
-  const settingsUrl = escapeHtml(`${origin}/settings`);
+  const settingsUrl = escapeHtml(`${origin}/home`);
   return `<!doctype html>
 <html lang="en">
   <head>
@@ -48,7 +48,7 @@ function renderManifestErrorHtml(origin: string, message: string): string {
     <main class="card">
       <h1>Could not complete GitHub App registration</h1>
       <p>${escapeHtml(message)}</p>
-      <a href="${settingsUrl}">Back to Settings</a>
+      <a href="${settingsUrl}">Back to Studio OS</a>
     </main>
   </body>
 </html>`;
@@ -71,7 +71,7 @@ export async function GET(req: NextRequest) {
     return htmlResponse(
       renderManifestErrorHtml(
         origin,
-        "Missing GitHub manifest conversion code. Start again from Settings → GitHub.",
+        "Missing GitHub manifest conversion code. Start again from the manifest in docs/deploy/github.md.",
       ),
       400,
     );
@@ -79,7 +79,7 @@ export async function GET(req: NextRequest) {
 
   try {
     const app = await exchangeGithubAppManifestCode(code);
-    const settingsUrl = escapeHtml(`${origin}/settings`);
+    const settingsUrl = escapeHtml(`${origin}/home`);
     const appHtmlUrl = escapeHtml(app.htmlUrl);
     const escapedPemForVercel = escapeHtml(app.privateKey.replace(/\r\n/g, "\n").trim());
     const envBlock = [
@@ -130,7 +130,7 @@ export async function GET(req: NextRequest) {
       <div class="actions">
         <button type="button" id="copy-all" class="primary">Copy all env vars (.env format)</button>
         <a href="${appHtmlUrl}" target="_blank" rel="noopener noreferrer" class="btn secondary">Open App on GitHub</a>
-        <a href="${settingsUrl}" class="btn secondary">Back to Settings</a>
+        <a href="${settingsUrl}" class="btn secondary">Back to Studio OS</a>
         <span id="copy-status" class="status" aria-live="polite"></span>
       </div>
     </main>
@@ -161,7 +161,7 @@ export async function GET(req: NextRequest) {
       error instanceof Error
         ? error.message === "INVALID_MANIFEST_CODE"
           ? "The GitHub registration code was invalid or malformed."
-          : "GitHub rejected or expired this registration code. Create a new app manifest from Settings."
+          : "GitHub rejected or expired this registration code. Create a new app from the manifest in docs/deploy/github.md."
         : "Unexpected error exchanging manifest code.";
     return htmlResponse(renderManifestErrorHtml(origin, message), 400);
   }

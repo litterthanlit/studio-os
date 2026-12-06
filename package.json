@@ -138,6 +138,7 @@
     "proof:mcp-apps-canvas": "npx tsx scripts/mcp-apps-canvas-proof.ts",
     "proof:ide-extension": "npx tsx scripts/ide-extension-proof.ts",
     "proof:connect-repo": "npx tsx scripts/connect-repo-proof.ts",
+    "proof:onboarding": "npx tsx scripts/onboarding-proof.ts",
     "proof:repo-invariants": "npx tsx scripts/repo-invariants-proof.ts",
     "build:mcp-app": "npx tsx scripts/build-mcp-app.ts",
     "ext:build": "node packages/ide-extension/build.mjs",

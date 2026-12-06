@@ -6,11 +6,29 @@ import { api } from "@/convex/_generated/api";
 import { isConvexConfigured } from "@/lib/convex/is-configured";
 import { clearUserSessionStorage } from "@/lib/project-store";
 
+function getUserInitials(name?: string | null, email?: string | null): string {
+  const source = (name ?? "").trim();
+  if (source) {
+    const parts = source.split(/\s+/);
+    if (parts.length >= 2) {
+      return parts.slice(0, 2).map((part) => Array.from(part)[0]).join("").toUpperCase();
+    }
+    return Array.from(source).slice(0, 2).join("").toUpperCase();
+  }
+  const emailPrefix = (email ?? "").split("@")[0]?.trim() ?? "";
+  if (emailPrefix) {
+    return Array.from(emailPrefix).slice(0, 2).join("").toUpperCase();
+  }
+  return "U";
+}
+
 export function SettingsAccountAuth() {
   if (!isConvexConfigured()) {
     return (
-      <p className="text-[13px] text-text-muted">
-        Cloud auth isn’t configured. Set NEXT_PUBLIC_CONVEX_URL and Convex Auth env vars.
+      <p className="text-[13px] text-text-secondary">
+        Cloud auth is not configured on this deployment. Set{" "}
+        <code className="font-mono text-[11.5px] text-text-primary">NEXT_PUBLIC_CONVEX_URL</code>{" "}
+        and Convex Auth environment variables.
       </p>
     );
   }
@@ -32,21 +50,32 @@ function SettingsAccountAuthInner() {
   }
 
   if (isLoading || (isAuthenticated && currentUser === undefined)) {
-    return <p className="text-[13px] text-text-muted">Checking sign-in…</p>;
+    return (
+      <div role="status">
+        <span className="sr-only">Checking sign-in…</span>
+        <div aria-hidden="true" className="flex items-center gap-3">
+          <div className="size-8 animate-pulse rounded-full bg-surface-hover" />
+          <div className="space-y-1.5">
+            <div className="h-3.5 w-28 animate-pulse rounded-[2px] bg-surface-hover" />
+            <div className="h-2.5 w-40 animate-pulse rounded-[2px] bg-surface-hover" />
+          </div>
+        </div>
+      </div>
+    );
   }
 
   if (!currentUser) {
     return (
-      <div className="flex items-center justify-between gap-4">
-        <div>
-          <div className="text-[13px] text-text-primary">Not signed in</div>
-          <p className="mt-1 text-[11px] text-text-muted">
-            Sign in to sync projects and mint agent tokens.
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div className="min-w-0">
+          <div className="text-[13px] font-medium text-text-primary">Not signed in</div>
+          <p className="mt-0.5 text-[12px] text-text-muted">
+            Sign in to sync projects, connect GitHub repositories, and mint agent tokens.
           </p>
         </div>
         <a
           href="/auth/login?next=/settings"
-          className="shrink-0 rounded-[4px] bg-button-primary-bg px-3 py-2 text-[12px] font-medium text-button-primary-text hover:bg-accent-hover"
+          className="inline-flex shrink-0 items-center rounded-[4px] bg-accent px-3 py-1.5 text-[12px] font-medium text-white transition-colors hover:bg-accent-hover"
         >
           Sign in
         </a>
@@ -54,18 +83,35 @@ function SettingsAccountAuthInner() {
     );
   }
 
+  const initials = getUserInitials(currentUser.name, currentUser.email);
+  const name = currentUser.name?.trim();
+  const primaryLabel = name || "Signed in";
+  const secondaryLabel = currentUser.email?.trim() || (name ? null : currentUser._id);
+
   return (
-    <div className="flex items-center justify-between gap-4">
-      <div className="min-w-0">
-        <div className="text-[13px] text-text-primary">Signed in</div>
-        <p className="mt-1 truncate font-mono text-[11px] text-text-muted">
-          {currentUser.email ?? currentUser.name ?? currentUser._id}
-        </p>
+    <div className="flex flex-wrap items-center justify-between gap-4">
+      <div className="flex min-w-0 items-center gap-3">
+        <div
+          aria-hidden="true"
+          className="flex size-8 shrink-0 items-center justify-center rounded-full border border-accent/25 bg-accent-subtle font-medium text-[11.5px] text-accent select-none"
+        >
+          {initials}
+        </div>
+        <div className="min-w-0">
+          <div className="truncate text-[13px] font-medium text-text-primary">
+            {primaryLabel}
+          </div>
+          {secondaryLabel ? (
+            <p className="truncate font-mono text-[11px] text-text-muted">
+              {secondaryLabel}
+            </p>
+          ) : null}
+        </div>
       </div>
       <button
         type="button"
         onClick={() => void handleSignOut()}
-        className="shrink-0 rounded-[4px] border border-border px-3 py-2 text-[12px] text-text-secondary hover:border-border-hover hover:text-accent"
+        className="shrink-0 rounded-[4px] border border-border bg-bg-input px-3 py-1.5 text-[12px] text-text-secondary transition-colors hover:border-border-hover hover:bg-surface-hover hover:text-text-primary"
       >
         Sign out
       </button>

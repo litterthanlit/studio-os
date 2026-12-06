@@ -138,19 +138,19 @@ export function ColorPicker({
     const PANEL_W = 248;
     const spaceBelow = window.innerHeight - rect.bottom - 8;
     const top =
-      spaceBelow >= PANEL_H ? rect.bottom + 8 : rect.top - PANEL_H - 8;
-    const left = Math.min(rect.left, window.innerWidth - PANEL_W - 8);
+      spaceBelow >= PANEL_H ? rect.bottom + 8 : Math.max(8, rect.top - PANEL_H - 8);
+    const left = Math.max(8, Math.min(rect.left, window.innerWidth - PANEL_W - 8));
     setPanelPos({ top, left });
     setOpen(true);
   }
 
   return (
     <div className={cn("flex items-center gap-2", className)}>
-      {label && (
-        <span className="text-[10px] font-medium uppercase tracking-[0.12em] text-gray-500">
+      {label ? (
+        <span className="text-[10px] font-medium uppercase tracking-[0.12em] text-text-muted">
           {label}
         </span>
-      )}
+      ) : null}
       <button
         ref={triggerRef}
         type="button"
@@ -158,21 +158,22 @@ export function ColorPicker({
         aria-label={`Color: ${value}`}
         aria-haspopup="dialog"
         aria-expanded={open}
-        className="relative h-6 w-6 flex-shrink-0 rounded-full border border-border-primary transition-[box-shadow] duration-200 hover:ring-2 hover:ring-white/20 hover:ring-offset-1 hover:ring-offset-[#111]"
+        title="Custom color"
+        className="relative size-5 shrink-0 rounded-full border border-border transition-[box-shadow,transform] duration-150 hover:scale-110 hover:ring-2 hover:ring-accent/40 hover:ring-offset-1 hover:ring-offset-card-bg"
         style={{ backgroundColor: value }}
       />
       {mounted &&
         typeof document !== "undefined" &&
         createPortal(
           <AnimatePresence>
-            {open && (
+            {open ? (
               <ColorPickerPanel
                 value={value}
                 position={panelPos}
                 onChange={onChange}
                 onClose={() => setOpen(false)}
               />
-            )}
+            ) : null}
           </AnimatePresence>,
           document.body
         )}
@@ -413,9 +414,9 @@ export function ColorPickerPanel({
   return (
     <motion.div
       ref={panelRef}
-      initial={{ opacity: 0, scale: 0.95, y: -4 }}
+      initial={{ opacity: 0, scale: 0.96, y: -4 }}
       animate={{ opacity: 1, scale: 1, y: 0 }}
-      exit={{ opacity: 0, scale: 0.95, y: -4 }}
+      exit={{ opacity: 0, scale: 0.96, y: -4 }}
       transition={{ duration: 0.15, ease: "easeOut" }}
       style={{
         position: "fixed",
@@ -423,7 +424,7 @@ export function ColorPickerPanel({
         left: position.left,
         zIndex: 9999,
       }}
-      className="w-[248px] space-y-3 rounded-xl border border-border-primary bg-bg-secondary p-4 shadow-2xl"
+      className="w-[248px] space-y-3 rounded-[6px] border border-border bg-card-bg p-4 shadow-2xl"
       role="dialog"
       aria-label="Color picker"
     >
@@ -436,7 +437,7 @@ export function ColorPickerPanel({
           ref={gradRef}
           width={SQUARE}
           height={SQUARE}
-          className="h-full w-full cursor-crosshair rounded-lg"
+          className="h-full w-full cursor-crosshair rounded-[4px] border border-border"
           onMouseDown={(e) => {
             gradDragging.current = true;
             pickFromGrad(e.clientX, e.clientY);
@@ -479,26 +480,27 @@ export function ColorPickerPanel({
 
         {/* Live preview swatch */}
         <div
-          className="h-6 w-6 flex-shrink-0 rounded-full border border-border-primary shadow-inner"
+          className="h-6 w-6 shrink-0 rounded-full border border-border shadow-inner"
           style={{ backgroundColor: currentColor }}
         />
 
         {/* Eyedropper */}
-        {hasEyedropper && (
+        {hasEyedropper ? (
           <button
             type="button"
             onClick={activateEyedropper}
             title="Pick color from screen"
-            className="flex-shrink-0 rounded p-1 text-text-tertiary transition-colors duration-150 hover:bg-white/[0.05] hover:text-white"
+            aria-label="Pick color from screen"
+            className="shrink-0 rounded-[4px] p-1 text-text-muted transition-colors duration-150 hover:bg-surface-hover hover:text-text-primary"
           >
             <PipetteIcon />
           </button>
-        )}
+        ) : null}
       </div>
 
       {/* ── Hex input ── */}
-      <div className="flex items-center gap-1.5 rounded-lg border border-[#2a2a2a] bg-black/50 px-2.5 py-1.5">
-        <span className="select-none font-mono text-[11px] text-text-tertiary">#</span>
+      <div className="flex items-center gap-1.5 rounded-[4px] border border-border bg-bg-input px-2.5 py-1.5 focus-within:border-border-hover">
+        <span className="select-none font-mono text-[11px] text-text-muted">#</span>
         <input
           type="text"
           value={hexInput.replace("#", "")}
@@ -514,14 +516,14 @@ export function ColorPickerPanel({
           aria-label="Hex color value"
           className={cn(
             "flex-1 bg-transparent font-mono text-[12px] tracking-wider outline-none",
-            isValidHex(hexInput) ? "text-white" : "text-red-400"
+            isValidHex(hexInput) ? "text-text-primary" : "text-red-500"
           )}
         />
       </div>
 
       {/* ── Preset swatches ── */}
       <div className="space-y-1.5">
-        <p className="text-[9px] font-medium uppercase tracking-[0.15em] text-text-placeholder">
+        <p className="text-[9px] font-medium uppercase tracking-[0.15em] text-text-muted">
           Presets
         </p>
         <div className="flex flex-wrap gap-1.5">
@@ -537,9 +539,9 @@ export function ColorPickerPanel({
       </div>
 
       {/* ── Recent colors ── */}
-      {recent.length > 0 && (
+      {recent.length > 0 ? (
         <div className="space-y-1.5">
-          <p className="text-[9px] font-medium uppercase tracking-[0.15em] text-text-placeholder">
+          <p className="text-[9px] font-medium uppercase tracking-[0.15em] text-text-muted">
             Recent
           </p>
           <div className="flex flex-wrap gap-1.5">
@@ -553,7 +555,7 @@ export function ColorPickerPanel({
             ))}
           </div>
         </div>
-      )}
+      ) : null}
     </motion.div>
   );
 }
@@ -576,12 +578,12 @@ function SwatchButton({
       aria-label={color}
       title={color}
       className={cn(
-        "h-5 w-5 rounded-full transition-[transform,box-shadow] duration-100",
+        "h-5 w-5 rounded-full border transition-[transform,box-shadow] duration-100",
         color.toUpperCase() === "#FFFFFF"
-          ? "border border-[#3a3a3a]"
-          : "border border-transparent",
+          ? "border-border-secondary"
+          : "border-border/40",
         selected
-          ? "scale-110 ring-2 ring-white ring-offset-2 ring-offset-[#111]"
+          ? "scale-110 ring-2 ring-accent ring-offset-2 ring-offset-card-bg"
           : "hover:scale-110"
       )}
       style={{ backgroundColor: color }}

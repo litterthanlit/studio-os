@@ -234,6 +234,10 @@ export type ArtboardItem = BaseCanvasItem & {
   screenPurpose?: string;
   /** Compact record of what generation produced — persisted so taste-edit detection survives reloads. */
   generationBaseline?: GenerationBaseline;
+  /** Normalized route path this artboard was captured from (preserved when the designer renames `name`). */
+  captureSourceRoute?: string;
+  /** Deterministic hash of the last imported DesignNode tree so Re-sync never overwrites designer edits. */
+  captureSourceTreeHash?: string;
 };
 
 export type CommentReply = {

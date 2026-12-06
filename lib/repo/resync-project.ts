@@ -26,7 +26,15 @@ import type { GithubRepoSummary } from "@/lib/repo/github-app";
 import { mergeRepoVariables } from "@/lib/repo/repo-variables";
 import type { LinkedRepoInfo, RepoAnalysisResult } from "@/lib/repo/repo-types";
 import { analyzeTarget, requestCapture, uploadCapturesAndArtboards, type AnalyzeTarget } from "@/lib/repo/setup-requests";
-import { CAPTURE_ARTBOARD_ID_PREFIX } from "@/lib/repo/setup-steps";
+import {
+  CAPTURE_ARTBOARD_ID_PREFIX,
+  hashDesignTree,
+  MAX_MERGED_CANVAS_BYTES,
+  normalizeCaptureRoute,
+  PAIR_GAP,
+  PAIR_STRIDE_GAP,
+  utf8ByteLength,
+} from "@/lib/repo/setup-steps";
 
 /** Ids `buildCaptureReferences` gives page captures; references the designer added never have it. */
 const CAPTURE_ID_PREFIX = "ref-capture-";
@@ -56,10 +64,8 @@ export function isCaptureArtboard(item: CanvasItem): item is ArtboardItem {
   return item.kind === "artboard" && item.id.startsWith(CAPTURE_ARTBOARD_ID_PREFIX);
 }
 
-function normalizeRouteKey(raw: string): string {
-  const trimmed = raw.trim();
-  if (!trimmed || trimmed === "/") return "/";
-  return trimmed.replace(/\/+$/, "");
+function captureArtboardRoute(item: ArtboardItem): string {
+  return normalizeCaptureRoute(item.captureSourceRoute ?? item.name);
 }
 
 /**
@@ -96,21 +102,26 @@ export function mergeResync(canvas: UnifiedCanvasState, input: ResyncInput): Uni
   }
   const artboardsByPath = new Map<string, ArtboardItem>();
   for (const ab of input.artboards ?? []) {
-    const key = normalizeRouteKey(ab.name);
+    const key = captureArtboardRoute(ab);
     if (!artboardsByPath.has(key)) artboardsByPath.set(key, ab);
   }
   const replacedArtboards = new Set<string>();
+  const nextVariables = mergeRepoVariables(canvas.variables, input.variableStore);
+  const fitsCanvasBudget = (candidateItems: CanvasItem[]): boolean =>
+    utf8ByteLength(JSON.stringify({ ...canvas, items: candidateItems, variables: nextVariables })) <= MAX_MERGED_CANVAS_BYTES;
 
   const replaced = new Set<string>();
-  const items: CanvasItem[] = canvas.items.map((item) => {
+  const items: CanvasItem[] = [...canvas.items];
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i]!;
     if (isCaptureReference(item)) {
       const path = capturePath(item, input.basePath);
       const next = path ? capturedByPath.get(path) : undefined;
-      if (!path || !next || replaced.has(path)) return item;
+      if (!path || !next || replaced.has(path)) continue;
       replaced.add(path);
       // The same image again: nothing to replace, so no update and no history entry.
-      if (next.contentHash && next.contentHash === item.contentHash) return item;
-      return {
+      if (next.contentHash && next.contentHash === item.contentHash) continue;
+      items[i] = {
         ...item,
         imageUrl: next.imageUrl,
         sourceUrl: next.sourceUrl,
@@ -120,69 +131,132 @@ export function mergeResync(canvas: UnifiedCanvasState, input: ResyncInput): Uni
         compositionAnalysis: undefined,
         perception: undefined,
       };
+      continue;
     }
     if (isCaptureArtboard(item)) {
-      const key = normalizeRouteKey(item.name);
+      const key = captureArtboardRoute(item);
       const next = artboardsByPath.get(key);
-      if (!next || replacedArtboards.has(key)) return item;
+      if (!next || replacedArtboards.has(key)) continue;
       replacedArtboards.add(key);
       const nextTree = getNodeTree(next);
-      if (!nextTree) return item;
+      if (!nextTree) continue;
       const prevTree = getNodeTree(item);
-      if (prevTree && JSON.stringify(prevTree) === JSON.stringify(nextTree)) return item;
-      return withUpdatedTree(item, nextTree);
-    }
-    return item;
-  });
-
-  const fresh = [...capturedByPath.entries()].filter(([path]) => !replaced.has(path)).map(([, ref]) => ref);
-  if (fresh.length > 0) {
-    const row = items.filter(isCaptureReference);
-    let x = fresh[0]!.x;
-    let y = fresh[0]!.y;
-    const width = fresh.reduce((sum, ref) => sum + ref.width, 0) + ROW_GAP * (fresh.length - 1);
-    const height = Math.max(...fresh.map((ref) => ref.height));
-    const others = items.filter((item) => !isCaptureReference(item));
-    if (row.length > 0) {
-      const last = row.reduce((a, b) => (b.x + b.width > a.x + a.width ? b : a));
-      x = last.x + last.width + ROW_GAP;
-      y = last.y;
-      // Growing the row would run into an artboard or other content: go past the right edge of everything.
-      const hits = (item: CanvasItem) =>
-        item.x < x + width && item.x + item.width > x && item.y < y + height && item.y + item.height > y;
-      if (others.some(hits)) x = Math.max(...items.map((item) => item.x + item.width)) + ROW_BUFFER;
-    } else if (items.length > 0) {
-      x = Math.min(...items.map((item) => item.x)) - ROW_BUFFER - width;
-    }
-    const ids = new Set(items.map((item) => item.id));
-    let zIndex = items.reduce((max, item) => Math.max(max, item.zIndex ?? 0), 0);
-    for (const ref of fresh) {
-      let id = ref.id;
-      for (let n = 2; ids.has(id); n++) id = `${ref.id}-${n}`;
-      ids.add(id);
-      items.push({ ...ref, id, x, y, zIndex: ++zIndex });
-      x += ref.width + ROW_GAP;
+      const prevHash = prevTree ? hashDesignTree(prevTree) : null;
+      const nextHash = next.captureSourceTreeHash ?? hashDesignTree(nextTree);
+      // Never overwrite designer edits: only refresh when the current tree still matches the last imported hash.
+      if (!item.captureSourceTreeHash || prevHash !== item.captureSourceTreeHash || prevHash === nextHash) {
+        continue;
+      }
+      const updated = {
+        ...(withUpdatedTree(item, nextTree) as ArtboardItem),
+        captureSourceRoute: key,
+        captureSourceTreeHash: nextHash,
+      };
+      const trial = items.slice();
+      trial[i] = updated;
+      if (fitsCanvasBudget(trial)) {
+        items[i] = updated;
+      }
     }
   }
 
-  const freshArtboards = [...artboardsByPath.entries()]
-    .filter(([key]) => !replacedArtboards.has(key))
-    .map(([, ab]) => ab);
-  if (freshArtboards.length > 0) {
+  const freshRefEntries = [...capturedByPath.entries()].filter(([path]) => !replaced.has(path));
+  const freshAbByPath = new Map(
+    [...artboardsByPath.entries()].filter(([key]) => !replacedArtboards.has(key)),
+  );
+  const hasPairedFresh = freshRefEntries.some(([path]) => freshAbByPath.has(path));
+
+  if (freshRefEntries.length > 0 || freshAbByPath.size > 0) {
     const ids = new Set(items.map((item) => item.id));
     let zIndex = items.reduce((max, item) => Math.max(max, item.zIndex ?? 0), 0);
-    let x = items.length > 0 ? Math.max(...items.map((item) => item.x + item.width)) + ROW_BUFFER : freshArtboards[0]!.x;
-    const y = freshArtboards[0]!.y;
-    for (const ab of freshArtboards) {
-      let id = ab.id;
-      for (let n = 2; ids.has(id); n++) id = `${ab.id}-${n}`;
+    const allocId = (baseId: string): string => {
+      let id = baseId;
+      for (let n = 2; ids.has(id); n++) id = `${baseId}-${n}`;
       ids.add(id);
-      items.push({ ...ab, id, x, y, zIndex: ++zIndex });
-      x += ab.width + ROW_BUFFER;
+      return id;
+    };
+
+    if (hasPairedFresh) {
+      // Place each new (screenshot, artboard) pair directly next to each other, past existing items.
+      const defaultRef = freshRefEntries[0]?.[1];
+      const defaultAb = [...freshAbByPath.values()][0];
+      let x = items.length > 0 ? Math.max(...items.map((item) => item.x + item.width)) + ROW_BUFFER : (defaultRef?.x ?? defaultAb?.x ?? 100);
+      const y = defaultRef?.y ?? defaultAb?.y ?? 146;
+      const placedArtboards = new Set<string>();
+
+      for (const [path, ref] of freshRefEntries) {
+        const refItem: ReferenceItem = { ...ref, id: allocId(ref.id), x, y, zIndex: ++zIndex };
+        items.push(refItem);
+        const ab = freshAbByPath.get(path);
+        if (ab) {
+          placedArtboards.add(path);
+          const candidateAb: ArtboardItem = {
+            ...ab,
+            id: allocId(ab.id),
+            x: x + refItem.width + PAIR_GAP,
+            y,
+            zIndex: ++zIndex,
+          };
+          if (fitsCanvasBudget([...items, candidateAb])) {
+            items.push(candidateAb);
+            x += refItem.width + PAIR_GAP + candidateAb.width + PAIR_STRIDE_GAP;
+          } else {
+            x += refItem.width + ROW_GAP;
+          }
+        } else {
+          x += refItem.width + ROW_GAP;
+        }
+      }
+
+      for (const [path, ab] of freshAbByPath.entries()) {
+        if (placedArtboards.has(path)) continue;
+        const candidateAb: ArtboardItem = { ...ab, id: allocId(ab.id), x, y, zIndex: ++zIndex };
+        if (fitsCanvasBudget([...items, candidateAb])) {
+          items.push(candidateAb);
+          x += candidateAb.width + PAIR_STRIDE_GAP;
+        }
+      }
+    } else {
+      // No paired artboards: preserve exact screenshot-row layout left of artboards (or right on collision).
+      const fresh = freshRefEntries.map(([, ref]) => ref);
+      if (fresh.length > 0) {
+        const row = items.filter(isCaptureReference);
+        let x = fresh[0]!.x;
+        let y = fresh[0]!.y;
+        const width = fresh.reduce((sum, ref) => sum + ref.width, 0) + ROW_GAP * (fresh.length - 1);
+        const height = Math.max(...fresh.map((ref) => ref.height));
+        const others = items.filter((item) => !isCaptureReference(item));
+        if (row.length > 0) {
+          const last = row.reduce((a, b) => (b.x + b.width > a.x + a.width ? b : a));
+          x = last.x + last.width + ROW_GAP;
+          y = last.y;
+          const hits = (item: CanvasItem) =>
+            item.x < x + width && item.x + item.width > x && item.y < y + height && item.y + item.height > y;
+          if (others.some(hits)) x = Math.max(...items.map((item) => item.x + item.width)) + ROW_BUFFER;
+        } else if (items.length > 0) {
+          x = Math.min(...items.map((item) => item.x)) - ROW_BUFFER - width;
+        }
+        for (const ref of fresh) {
+          items.push({ ...ref, id: allocId(ref.id), x, y, zIndex: ++zIndex });
+          x += ref.width + ROW_GAP;
+        }
+      }
+      if (freshAbByPath.size > 0) {
+        const remaining = [...freshAbByPath.values()];
+        let x = items.length > 0 ? Math.max(...items.map((item) => item.x + item.width)) + ROW_BUFFER : remaining[0]!.x;
+        const y = remaining[0]!.y;
+        for (const ab of remaining) {
+          const candidateAb: ArtboardItem = { ...ab, id: allocId(ab.id), x, y, zIndex: ++zIndex };
+          if (fitsCanvasBudget([...items, candidateAb])) {
+            items.push(candidateAb);
+            x += candidateAb.width + PAIR_STRIDE_GAP;
+          }
+        }
+      }
     }
   }
 
-  return { ...canvas, items, variables: mergeRepoVariables(canvas.variables, input.variableStore) };
+  return { ...canvas, items, variables: nextVariables };
 }
 
 /**

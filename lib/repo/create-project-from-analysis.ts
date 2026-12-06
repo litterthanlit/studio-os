@@ -18,6 +18,7 @@ import { markFitOnOpen } from "@/lib/canvas/fit-on-open";
 import type { DesignVariableStore } from "@/lib/canvas/design-variables";
 import { mergeIntoRemoteCanvas } from "./remote-canvas";
 import { withRepoBaseline } from "./repo-variables";
+import { MAX_MERGED_CANVAS_BYTES, utf8ByteLength } from "./setup-steps";
 import type { TasteProfile } from "@/types/taste-profile";
 import type { RepoAnalysisResult } from "./repo-types";
 
@@ -123,7 +124,15 @@ export async function createProjectFromAnalysis(
       try {
         await mergeIntoRemoteCanvas(convex, convexProjectId, (remote) => {
           const have = new Set(remote.items.map((item) => item.id));
-          return { ...remote, items: [...remote.items, ...addedItems.filter((item) => !have.has(item.id))], variables };
+          const mergedItems = [...remote.items, ...references.filter((item) => !have.has(item.id))];
+          for (const ab of artboards) {
+            if (have.has(ab.id)) continue;
+            const trial = [...mergedItems, ab];
+            if (utf8ByteLength(JSON.stringify({ ...remote, items: trial, variables })) <= MAX_MERGED_CANVAS_BYTES) {
+              mergedItems.push(ab);
+            }
+          }
+          return { ...remote, items: mergedItems, variables };
         });
         fit = addedItems.length > 0;
       } catch (error) {

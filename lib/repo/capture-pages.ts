@@ -1,8 +1,9 @@
 // lib/repo/capture-pages.ts
 // Server-only: screenshots a repo's deployed pages so they land on the canvas as references.
 
-import type { Browser } from "puppeteer-core";
+import type { Browser, Page } from "puppeteer-core";
 import type { DesignNode } from "@/lib/canvas/design-node";
+import type { LivePageResult } from "@/lib/import/live-page";
 import type { PublicTransport } from "@/lib/render/public-fetch";
 import type { AddressLookup } from "@/lib/security/public-address";
 import { capturePageUrl, MAX_CAPTURE_PATHS } from "@/lib/repo/capture-paths";
@@ -139,6 +140,7 @@ async function capturePage(
     lookup?: AddressLookup;
     transport?: PublicTransport;
     mode: CaptureMode;
+    extractDesign?: (page: Page) => Promise<LivePageResult>;
     remainingBudget: () => number;
     fit: (length: number, quality: number) => "keep" | "retake" | "drop";
   },
@@ -147,6 +149,8 @@ async function capturePage(
   // Opening the tab counts against the page's deadline too.
   const opened = browser.newPage();
   opened.catch(() => undefined);
+  // Once the JPEG succeeds, a slow or timing-out design extraction falls back to this screenshot instead of losing it.
+  let completedScreenshot: Extract<CapturedPage, { ok: true }> | null = null;
   const work = (async (): Promise<CapturedPage> => {
     const page = await opened;
     page.on("dialog", (dialog) => void dialog.dismiss().catch(() => undefined));
@@ -183,15 +187,20 @@ async function capturePage(
       quality = JPEG_RETAKE_QUALITY;
     }
     const baseResult: Extract<CapturedPage, { ok: true }> = { path, ok: true, jpegBase64, ...VIEWPORT };
+    completedScreenshot = baseResult;
     if (options.mode === "image+design") {
       try {
-        const { capturePageAsDesign } = await import("@/lib/import/live-page");
-        const designed = await capturePageAsDesign(page);
+        const runExtract =
+          options.extractDesign ??
+          (async (p: Page) => {
+            const { capturePageAsDesign } = await import("@/lib/import/live-page");
+            return capturePageAsDesign(p);
+          });
+        const designed = await runExtract(page);
         if (designed.ok) {
           const treeChars = JSON.stringify(designed.tree).length;
           if (jpegBase64.length + treeChars <= options.remainingBudget()) {
-            baseResult.tree = designed.tree;
-            baseResult.losses = designed.losses.length;
+            return { ...baseResult, tree: designed.tree, losses: designed.losses.length };
           }
         }
       } catch {
@@ -203,12 +212,12 @@ async function capturePage(
   work.catch(() => undefined);
   let timer: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<CapturedPage>((resolve) => {
-    timer = setTimeout(() => resolve({ path, ok: false, reason: "timeout" }), budgetMs);
+    timer = setTimeout(() => resolve(completedScreenshot ?? { path, ok: false, reason: "timeout" }), budgetMs);
   });
   try {
     return await Promise.race([work, deadline]);
   } catch {
-    return { path, ok: false, reason: "http_error" };
+    return completedScreenshot ?? { path, ok: false, reason: "http_error" };
   } finally {
     clearTimeout(timer);
     void opened.then((page) => page.close()).catch(() => undefined);
@@ -235,6 +244,7 @@ export async function capturePages(input: {
   baseUrl: string;
   paths: string[];
   mode?: CaptureMode;
+  extractDesign?: (page: Page) => Promise<LivePageResult>;
   lookup?: AddressLookup;
   transport?: PublicTransport;
   budget?: number;
@@ -264,6 +274,7 @@ export async function capturePages(input: {
           lookup: input.lookup,
           transport: input.transport,
           mode,
+          extractDesign: input.extractDesign,
           remainingBudget: () => Math.max(0, totalBudget - used),
           fit: (length, quality) => budgetDecision({ length, quality, used, pagesLeft, budget: totalBudget }),
         });

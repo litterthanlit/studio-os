@@ -625,6 +625,43 @@ export function extractDesignTree(rootSelector: string, limits?: ExtractLimits):
       const viewBox = el.getAttribute("viewBox") || `0 0 ${Math.max(1, Math.round(box.w))} ${Math.max(1, Math.round(box.h))}`;
       const style: any = { width: num(box.w), height: num(box.h), foreground: s.color };
       visual(el, s, style);
+      // Inline computed CSS paint attributes onto SVG primitives so class-styled SVGs do not turn blank after sanitization.
+      const clone = el.cloneNode(true) as Element;
+      const SVG_SHAPE_SELECTOR = "path,circle,rect,line,polyline,polygon,ellipse";
+      const origShapes = Array.from(el.querySelectorAll(SVG_SHAPE_SELECTOR));
+      const cloneShapes = Array.from(clone.querySelectorAll(SVG_SHAPE_SELECTOR));
+      for (let i = 0; i < origShapes.length && i < cloneShapes.length; i++) {
+        const origShape = origShapes[i]!;
+        const cloneShape = cloneShapes[i]!;
+        const ps = getComputedStyle(origShape);
+        if (!cloneShape.hasAttribute("fill") && ps.fill) {
+          cloneShape.setAttribute("fill", ps.fill === "none" || transparent(ps.fill) ? "none" : ps.fill);
+        }
+        if (!cloneShape.hasAttribute("stroke") && ps.stroke && ps.stroke !== "none" && !transparent(ps.stroke)) {
+          cloneShape.setAttribute("stroke", ps.stroke);
+          if (!cloneShape.hasAttribute("stroke-width") && num(ps.strokeWidth) > 0) {
+            cloneShape.setAttribute("stroke-width", String(num(ps.strokeWidth)));
+          }
+          if (!cloneShape.hasAttribute("stroke-linecap") && ps.strokeLinecap && ps.strokeLinecap !== "butt") {
+            cloneShape.setAttribute("stroke-linecap", ps.strokeLinecap);
+          }
+          if (!cloneShape.hasAttribute("stroke-linejoin") && ps.strokeLinejoin && ps.strokeLinejoin !== "miter") {
+            cloneShape.setAttribute("stroke-linejoin", ps.strokeLinejoin);
+          }
+        }
+        if (!cloneShape.hasAttribute("opacity") && ps.opacity && ps.opacity !== "1") {
+          cloneShape.setAttribute("opacity", ps.opacity);
+        }
+        if (!cloneShape.hasAttribute("fill-opacity") && ps.fillOpacity && ps.fillOpacity !== "1") {
+          cloneShape.setAttribute("fill-opacity", ps.fillOpacity);
+        }
+        if (!cloneShape.hasAttribute("stroke-opacity") && ps.strokeOpacity && ps.strokeOpacity !== "1") {
+          cloneShape.setAttribute("stroke-opacity", ps.strokeOpacity);
+        }
+        if (!cloneShape.hasAttribute("fill-rule") && ps.fillRule && ps.fillRule !== "nonzero") {
+          cloneShape.setAttribute("fill-rule", ps.fillRule);
+        }
+      }
       const id = nid("svg");
       elementOf.set(id, el);
       expectedPadding.set(id, paddingOf(s));
@@ -635,7 +672,7 @@ export function extractDesignTree(rootSelector: string, limits?: ExtractLimits):
           type: "svg",
           name: labelText.slice(0, 24) || "SVG",
           style,
-          content: { svgViewBox: viewBox, svgMarkup: el.outerHTML.slice(0, 32_000) },
+          content: { svgViewBox: viewBox, svgMarkup: clone.outerHTML.slice(0, 32_000) },
         },
         box,
       };

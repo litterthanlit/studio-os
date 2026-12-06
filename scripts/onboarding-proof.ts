@@ -57,13 +57,16 @@ import {
   buildCaptureArtboards,
   buildCaptureReferences,
   CAPTURE_ARTBOARD_ID_PREFIX,
+  hashDesignTree,
   initialSetupState,
+  MAX_MERGED_CANVAS_BYTES,
   skipCapture,
   stepLabel,
   storeSwatches,
+  utf8ByteLength,
   type SetupStepId,
 } from "../lib/repo/setup-steps";
-import { getNodeTree } from "../lib/canvas/canvas-item-conversion";
+import { getNodeTree, withUpdatedTree } from "../lib/canvas/canvas-item-conversion";
 import type { DesignNode } from "../lib/canvas/design-node";
 import { capturePageAsDesign, LIVE_PAGE_LIMITS } from "../lib/import/live-page";
 import { importHtml, validateImportedTree } from "../lib/import/import-html";
@@ -73,7 +76,7 @@ import { POST as analyzeRepoPOST } from "../app/api/projects/analyze-repo/route"
 import { analyzeGithubRepo } from "../lib/repo/analyze-github";
 import { takeFitOnOpen } from "../lib/canvas/fit-on-open";
 import { generateKeyPairSync } from "node:crypto";
-import { mergeResync, resolveResyncTarget, resyncActions, resyncProject } from "../lib/repo/resync-project";
+import { isCaptureArtboard, mergeResync, resolveResyncTarget, resyncActions, resyncProject } from "../lib/repo/resync-project";
 import { withRepoBaseline } from "../lib/repo/repo-variables";
 import { decideSignedInCanvasSource, reconcileCanvasSources } from "../lib/canvas/canvas-convex-sync";
 import { loadCanvasSyncMetadata } from "../lib/canvas/canvas-persistence";
@@ -1840,7 +1843,7 @@ async function proveLivePageDesign() {
   assert.ok(homeRef.x + homeRef.width < homeAb.x, "screenshot reference sits directly left of its artboard");
   assert.equal(getNodeTree(homeAb)?.children?.[0]?.children?.[0]?.content?.text, "Home v1");
 
-  // Re-sync refreshes capture artboards in place without touching user-created artboards.
+  // Re-sync refreshes an UNEDITED capture artboard in place without touching user-created artboards.
   const userAb = {
     ...homeAb,
     id: "user-artboard-1",
@@ -1861,9 +1864,132 @@ async function proveLivePageDesign() {
   const refreshedHome = merged.items.find((i) => i.id === homeAb.id);
   assert.ok(refreshedHome && refreshedHome.kind === "artboard");
   assert.equal(refreshedHome.x, homeAb.x, "capture artboard keeps its position on re-sync");
-  assert.equal(getNodeTree(refreshedHome)?.children?.[0]?.children?.[0]?.content?.text, "Home v2", "capture artboard tree refreshed in place");
+  assert.equal(getNodeTree(refreshedHome)?.children?.[0]?.children?.[0]?.content?.text, "Home v2", "unedited capture artboard tree refreshed in place");
+  assert.equal(refreshedHome.captureSourceTreeHash, hashDesignTree(updatedTree), "hash updated after refresh");
   const untouchedUser = merged.items.find((i) => i.id === "user-artboard-1");
   assert.equal(untouchedUser, userAb, "user-created artboard is never touched by re-sync");
+
+  // [P1] Re-sync NEVER overwrites designer edits on a captured artboard (even when the site is unchanged or updated).
+  const designerTree: DesignNode = {
+    ...sampleTree,
+    children: [
+      {
+        ...sampleTree.children![0]!,
+        children: [{ id: "h1", type: "text", name: "Heading", style: { fontSize: 32, foreground: "#111111" }, content: { text: "Designer Custom Heading" } }],
+      },
+    ],
+  };
+  const editedHomeAb = withUpdatedTree(homeAb, designerTree);
+  const editedCanvas = { ...createEmptyCanvas(), items: [...built.references, editedHomeAb], variables: withRepoBaseline(fixtureAnalysis.variableStore) };
+  const afterResyncUnchanged = mergeResync(editedCanvas, {
+    variableStore: fixtureAnalysis.variableStore,
+    captured: built.references,
+    artboards: built.artboards,
+  });
+  const keptEdited = afterResyncUnchanged.items.find((i) => i.id === homeAb.id);
+  assert.ok(keptEdited && keptEdited.kind === "artboard");
+  assert.equal(getNodeTree(keptEdited)?.children?.[0]?.children?.[0]?.content?.text, "Designer Custom Heading", "designer edits survive re-sync of unchanged page");
+
+  // [P2] Renaming a captured artboard matches via captureSourceRoute and never creates a duplicate.
+  const renamedHomeAb = { ...homeAb, name: "Homepage concept" };
+  const renamedCanvas = { ...createEmptyCanvas(), items: [...built.references, renamedHomeAb], variables: withRepoBaseline(fixtureAnalysis.variableStore) };
+  const afterRenamedResync = mergeResync(renamedCanvas, {
+    variableStore: fixtureAnalysis.variableStore,
+    captured: nextBuilt.references,
+    artboards: nextBuilt.artboards,
+  });
+  const captureArtboardsAfterRename = afterRenamedResync.items.filter(isCaptureArtboard);
+  assert.equal(captureArtboardsAfterRename.length, 1, "renaming captured artboard does not create a duplicate on re-sync");
+  assert.equal(captureArtboardsAfterRename[0]!.name, "Homepage concept", "designer display name preserved");
+  assert.equal(getNodeTree(captureArtboardsAfterRename[0]!)?.children?.[0]?.children?.[0]?.content?.text, "Home v2", "unedited renamed artboard still refreshes");
+
+  // [P3] Re-sync pairs new screenshots directly next to their own artboards.
+  const twoNewBuilt = buildCaptureArtboards(
+    [
+      { path: "/about", ok: true, jpegBase64: "AAAA", width: 1440, height: 900, tree: sampleTree, losses: 0 },
+      { path: "/contact", ok: true, jpegBase64: "BBBB", width: 1440, height: 900, tree: updatedTree, losses: 0 },
+    ],
+    buildCaptureReferences(
+      [
+        { path: "/about", imageUrl: "https://cdn/about.jpg", width: 1440, height: 900, contentHash: "ha" },
+        { path: "/contact", imageUrl: "https://cdn/contact.jpg", width: 1440, height: 900, contentHash: "hc" },
+      ],
+      "https://acme.vercel.app",
+    ),
+  );
+  const pairedMerged = mergeResync(canvas, {
+    variableStore: fixtureAnalysis.variableStore,
+    captured: twoNewBuilt.references,
+    artboards: twoNewBuilt.artboards,
+  });
+  const aboutRef = pairedMerged.items.find((i) => i.kind === "reference" && i.title === "/about")!;
+  const aboutAb = pairedMerged.items.find((i) => i.kind === "artboard" && i.captureSourceRoute === "/about")!;
+  const contactRef = pairedMerged.items.find((i) => i.kind === "reference" && i.title === "/contact")!;
+  const contactAb = pairedMerged.items.find((i) => i.kind === "artboard" && i.captureSourceRoute === "/contact")!;
+  assert.ok(aboutRef && aboutAb && contactRef && contactAb, "both new pairs added");
+  assert.ok(aboutRef.x + aboutRef.width < aboutAb.x, "/about screenshot sits left of /about artboard");
+  assert.ok(aboutAb.x + aboutAb.width < contactRef.x, "/about artboard sits left of /contact screenshot");
+  assert.ok(contactRef.x + contactRef.width < contactAb.x, "/contact screenshot sits left of /contact artboard");
+
+  // [P2] Re-sync checks final serialized canvas size so two valid batches cannot exceed Convex's 1 MiB limit.
+  const bulkyTree = (tag: string, count: number): DesignNode => ({
+    id: `root-${tag}`,
+    type: "frame",
+    name: "body",
+    style: { width: 1440, display: "flex", flexDirection: "column" },
+    children: [
+      {
+        id: `sec-${tag}`,
+        type: "frame",
+        name: "section",
+        style: { width: "fill", display: "flex", flexDirection: "column" },
+        children: Array.from({ length: count }, (_, idx) => ({
+          id: `t-${tag}-${idx}`,
+          type: "text" as const,
+          name: `Line ${idx}`,
+          style: { fontSize: 14, foreground: "#111111" },
+          content: { text: `${tag}-${idx}-` + "x".repeat(400) },
+        })),
+      },
+    ],
+  });
+  const batch1 = buildCaptureArtboards(
+    [
+      { path: "/b1a", ok: true, jpegBase64: "AA", width: 1440, height: 900, tree: bulkyTree("b1a", 500), losses: 0 },
+      { path: "/b1b", ok: true, jpegBase64: "BB", width: 1440, height: 900, tree: bulkyTree("b1b", 500), losses: 0 },
+    ],
+    buildCaptureReferences(
+      [
+        { path: "/b1a", imageUrl: "https://cdn/b1a.jpg", width: 1440, height: 900, contentHash: "hb1a" },
+        { path: "/b1b", imageUrl: "https://cdn/b1b.jpg", width: 1440, height: 900, contentHash: "hb1b" },
+      ],
+      "https://acme.vercel.app",
+    ),
+  );
+  const batch2 = buildCaptureArtboards(
+    [
+      { path: "/b2a", ok: true, jpegBase64: "CC", width: 1440, height: 900, tree: bulkyTree("b2a", 500), losses: 0 },
+      { path: "/b2b", ok: true, jpegBase64: "DD", width: 1440, height: 900, tree: bulkyTree("b2b", 500), losses: 0 },
+    ],
+    buildCaptureReferences(
+      [
+        { path: "/b2a", imageUrl: "https://cdn/b2a.jpg", width: 1440, height: 900, contentHash: "hb2a" },
+        { path: "/b2b", imageUrl: "https://cdn/b2b.jpg", width: 1440, height: 900, contentHash: "hb2b" },
+      ],
+      "https://acme.vercel.app",
+    ),
+  );
+  assert.equal(batch1.artboards.length, 2, "batch 1 individually fits");
+  assert.equal(batch2.artboards.length, 2, "batch 2 individually fits");
+  const bulkyCanvas = { ...createEmptyCanvas(), items: [...batch1.references, ...batch1.artboards], variables: withRepoBaseline(fixtureAnalysis.variableStore) };
+  const cappedMerged = mergeResync(bulkyCanvas, {
+    variableStore: fixtureAnalysis.variableStore,
+    captured: batch2.references,
+    artboards: batch2.artboards,
+  });
+  const finalBytes = utf8ByteLength(JSON.stringify(cappedMerged));
+  assert.ok(finalBytes <= MAX_MERGED_CANVAS_BYTES, `merged canvas stays under Convex cap (got ${finalBytes} bytes)`);
+  assert.ok(cappedMerged.items.some((i) => i.kind === "reference" && i.title === "/b2b"), "screenshot references still land even when artboards hit cap");
 
   if (process.env.STUDIO_OS_DISABLE_SCREENSHOT === "true") {
     console.log("live page -> DesignNode: offline artboard, checklist and Re-sync checks passed (Chromium extraction skipped)");
@@ -1907,6 +2033,7 @@ async function proveLivePageDesign() {
         .text-base { font-size: 16px; margin: 0; }
         .text-sm { font-size: 13px; margin: 0; }
         .text-muted { color: var(--muted); }
+        .css-red-box { fill: #e11d48; stroke: #111827; stroke-width: 2px; }
       </style>
     </head>
     <body>
@@ -1917,6 +2044,9 @@ async function proveLivePageDesign() {
               <script>window.__svgScript = 1</script>
               <rect x="2" y="2" width="24" height="24" rx="4" fill="#4B57DB" />
               <circle cx="14" cy="14" r="5" fill="#FFFFFF" />
+            </svg>
+            <svg width="24" height="24" viewBox="0 0 24 24" aria-label="CSS Styled Mark">
+              <rect class="css-red-box" x="2" y="2" width="20" height="20" rx="3" />
             </svg>
             <span style="font-weight:600;font-size:16px">Acme Studio</span>
           </div>
@@ -1942,9 +2072,15 @@ async function proveLivePageDesign() {
     const types = collectNodeTypes(res.tree);
     assert.ok(types.has("svg"), "inline svg survives as an svg node");
     assert.ok(types.has("input"), "inputs survive as input nodes");
-    const svgNode = findNode(res.tree, (n) => n.type === "svg");
+    const svgNode = findNode(res.tree, (n) => n.type === "svg" && n.name === "Acme Logo");
     assert.ok(svgNode?.content?.svgElements && svgNode.content.svgElements.length >= 2, "svg primitives preserved");
     assert.equal(svgNode?.content?.svgMarkup, undefined, "raw svgMarkup is stripped during validation");
+    // [P2] CSS-styled SVG preserves computed fill and stroke through the sanitizer.
+    const cssSvgNode = findNode(res.tree, (n) => n.type === "svg" && n.name === "CSS Styled Mark");
+    const cssRect = cssSvgNode?.content?.svgElements?.find((e) => e.tag === "rect");
+    assert.ok(cssRect, "CSS-styled SVG rect survived");
+    assert.equal(cssRect?.attrs?.fill, "rgb(225, 29, 72)", "computed CSS fill preserved on SVG shape");
+    assert.equal(cssRect?.attrs?.stroke, "rgb(17, 24, 39)", "computed CSS stroke preserved on SVG shape");
     const emailInput = findNode(res.tree, (n) => n.type === "input" && n.content?.placeholder === "Work email");
     assert.ok(emailInput && emailInput.content?.inputType === "email", "email input placeholder and type preserved");
     assert.ok(findNode(res.tree, (n) => n.style?.position === "absolute"), "absolute badge kept");
@@ -1952,6 +2088,28 @@ async function proveLivePageDesign() {
     assert.ok(countNodes(res.tree) > 150, `repeated cards all present (got ${countNodes(res.tree)} nodes)`);
   } finally {
     await browser.close().catch(() => undefined);
+  }
+
+  // [P2] Slow design extraction past the page deadline still returns the completed JPEG screenshot.
+  const stubTransport: PublicTransport = async () =>
+    new Response("<!doctype html><html><body><h1>Fast Screenshot</h1></body></html>", {
+      status: 200,
+      headers: { "content-type": "text/html; charset=utf-8" },
+    });
+  const slowExtractPages = await capturePages({
+    baseUrl: "https://slow-extract.example",
+    paths: ["/"],
+    mode: "image+design",
+    deadlineMs: 6_000,
+    lookup: async () => ["93.184.216.34"],
+    transport: stubTransport,
+    extractDesign: () => new Promise(() => {}),
+  });
+  assert.equal(slowExtractPages.length, 1);
+  assert.equal(slowExtractPages[0]!.ok, true, "completed JPEG survives when design extraction exceeds deadline");
+  if (slowExtractPages[0]!.ok) {
+    assert.ok(slowExtractPages[0]!.jpegBase64.length > 100, "JPEG bytes preserved");
+    assert.equal(slowExtractPages[0]!.tree, undefined, "timed-out tree omitted cleanly");
   }
 
   // Existing import_html keeps its strict 1,500-element limit.

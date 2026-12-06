@@ -243,11 +243,36 @@ export function buildCaptureReferences(uploads: UploadedCapture[], baseUrl: stri
 
 /** Prefix for editable artboards created from deployed page captures. */
 export const CAPTURE_ARTBOARD_ID_PREFIX = "artboard-capture-";
-const PAIR_GAP = 48;
-const PAIR_STRIDE_GAP = 160;
+export const PAIR_GAP = 48;
+export const PAIR_STRIDE_GAP = 160;
 const DEFAULT_ARTBOARD_HEIGHT = 900;
 /** Total serialized JSON cap across all page artboards added during onboarding so Convex docs stay well under 1 MB. */
 export const MAX_CANVAS_CAPTURE_TREES_BYTES = 600_000;
+/** Final serialized canvas byte cap enforced on Re-sync and remote merge (headroom under Convex's 1 MiB doc limit). */
+export const MAX_MERGED_CANVAS_BYTES = 850_000;
+
+export function utf8ByteLength(text: string): number {
+  return new TextEncoder().encode(text).length;
+}
+
+/** Deterministic isomorphic 64-bit hex fingerprint of a DesignNode tree (no crypto dependency). */
+export function hashDesignTree(tree: NonNullable<Extract<CapturedPage, { ok: true }>["tree"]>): string {
+  const json = JSON.stringify(tree);
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  for (let i = 0; i < json.length; i++) {
+    const c = json.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 0x01000193);
+    h2 = Math.imul(h2 ^ (c + i), 0x85ebca6b);
+  }
+  return `${(h1 >>> 0).toString(16).padStart(8, "0")}${(h2 >>> 0).toString(16).padStart(8, "0")}`;
+}
+
+export function normalizeCaptureRoute(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed === "/") return "/";
+  return trimmed.replace(/\/+$/, "");
+}
 
 function routeSlug(path: string): string {
   const cleaned = path.replace(/^\/+|\/+$/g, "").replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "").toLowerCase();
@@ -282,7 +307,7 @@ export function buildCaptureArtboards(
   let totalTreeBytes = 0;
 
   const makeArtboard = (path: string, tree: NonNullable<Extract<CapturedPage, { ok: true }>["tree"]>, ax: number): ArtboardItem | null => {
-    const bytes = JSON.stringify(tree).length;
+    const bytes = utf8ByteLength(JSON.stringify(tree));
     if (totalTreeBytes + bytes > MAX_CANVAS_CAPTURE_TREES_BYTES) return null;
     totalTreeBytes += bytes;
     const baseId = `${CAPTURE_ARTBOARD_ID_PREFIX}${routeSlug(path)}`;
@@ -306,6 +331,8 @@ export function buildCaptureArtboards(
       zIndex: ++zIndex,
       locked: false,
       screenPurpose: "Captured from deployed page",
+      captureSourceRoute: normalizeCaptureRoute(path),
+      captureSourceTreeHash: hashDesignTree(tree),
     } as ArtboardItem;
     return withUpdatedTree(shell, tree) as ArtboardItem;
   };

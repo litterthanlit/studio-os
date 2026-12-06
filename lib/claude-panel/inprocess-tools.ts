@@ -26,7 +26,11 @@ export type StudioToolCallResult = {
 
 export type StudioToolsConnection = {
   tools: Anthropic.Beta.Messages.BetaTool[];
-  call(name: string, input: unknown): Promise<StudioToolCallResult>;
+  call(
+    name: string,
+    input: unknown,
+    signal?: AbortSignal,
+  ): Promise<StudioToolCallResult>;
   close(): Promise<void>;
 };
 
@@ -61,9 +65,81 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function forbiddenProjectResponse(): Response {
+  return new Response(
+    JSON.stringify({
+      error: "Access denied: Claude panel is locked to the open project.",
+    }),
+    { status: 403, headers: { "Content-Type": "application/json" } },
+  );
+}
+
+function cancelledResponse(): Response {
+  return new Response(JSON.stringify({ error: "Request cancelled" }), {
+    status: 499,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+function buildLockedDispatch(
+  baseDispatch: NonNullable<StudioOsMcpContext["dispatch"]>,
+  lockedProjectId: string | null,
+  getActiveSignal: () => AbortSignal | undefined,
+): NonNullable<StudioOsMcpContext["dispatch"]> {
+  return async (path, init) => {
+    const signal = init.signal ?? getActiveSignal();
+    if (signal?.aborted) {
+      return cancelledResponse();
+    }
+
+    if (lockedProjectId) {
+      const pathname = path.split("?")[0] ?? path;
+      if (pathname === "/api/agent/projects") {
+        return forbiddenProjectResponse();
+      }
+      if (typeof init.body === "string" && init.body.trim().length > 0) {
+        try {
+          const parsed: unknown = JSON.parse(init.body);
+          if (isPlainObject(parsed)) {
+            const rawProjectId = parsed.projectId;
+            if (
+              rawProjectId !== undefined &&
+              rawProjectId !== null &&
+              String(rawProjectId).trim() !== lockedProjectId
+            ) {
+              return forbiddenProjectResponse();
+            }
+          }
+        } catch {
+          // Non-JSON payload; pass through to route validation
+        }
+      }
+    }
+
+    return baseDispatch(path, signal ? { ...init, signal } : init);
+  };
+}
+
 export async function connectStudioTools(
   context: StudioOsMcpContext,
 ): Promise<StudioToolsConnection> {
+  const lockedProjectId = context.defaultProjectId?.trim() || null;
+  let activeCallSignal: AbortSignal | undefined;
+
+  const baseDispatch: NonNullable<StudioOsMcpContext["dispatch"]> =
+    context.dispatch ??
+    ((path, init) => fetch(`${context.apiBase}${path}`, init));
+
+  const lockedContext: StudioOsMcpContext = {
+    ...context,
+    ...(lockedProjectId ? { defaultProjectId: lockedProjectId } : {}),
+    dispatch: buildLockedDispatch(
+      baseDispatch,
+      lockedProjectId,
+      () => activeCallSignal,
+    ),
+  };
+
   const server = new McpServer(
     { name: "studio-os-claude-panel-server", version: "0.4.0" },
     {
@@ -73,7 +149,7 @@ export async function connectStudioTools(
       },
     },
   );
-  registerStudioOsMcpTools(server, () => context);
+  registerStudioOsMcpTools(server, () => lockedContext);
 
   const client = new Client({
     name: "studio-os-claude-panel-client",
@@ -105,7 +181,18 @@ export async function connectStudioTools(
       });
     }
 
-    async function call(name: string, input: unknown): Promise<StudioToolCallResult> {
+    async function call(
+      name: string,
+      input: unknown,
+      signal?: AbortSignal,
+    ): Promise<StudioToolCallResult> {
+      if (signal?.aborted) {
+        return {
+          content: JSON.stringify({ error: "Request cancelled" }),
+          isError: true,
+        };
+      }
+
       if (isExcludedTool(name) || !allowedNames.has(name)) {
         return {
           content: JSON.stringify({
@@ -122,11 +209,32 @@ export async function connectStudioTools(
         };
       }
 
+      const args = isPlainObject(input) ? { ...input } : {};
+      if (
+        lockedProjectId &&
+        args.projectId !== undefined &&
+        args.projectId !== null &&
+        String(args.projectId).trim() !== lockedProjectId
+      ) {
+        return {
+          content: JSON.stringify({
+            error: "Access denied: Claude panel is locked to the open project.",
+          }),
+          isError: true,
+        };
+      }
+
+      const prevSignal = activeCallSignal;
+      activeCallSignal = signal;
       try {
-        const result = await client.callTool({
-          name,
-          arguments: isPlainObject(input) ? input : {},
-        });
+        const result = await client.callTool(
+          {
+            name,
+            arguments: args,
+          },
+          undefined,
+          signal ? { signal } : undefined,
+        );
 
         const rawContent = Array.isArray(result.content) ? result.content : [];
         const textParts: string[] = [];
@@ -169,6 +277,8 @@ export async function connectStudioTools(
           content: JSON.stringify({ error: message }),
           isError: true,
         };
+      } finally {
+        activeCallSignal = prevSignal;
       }
     }
 

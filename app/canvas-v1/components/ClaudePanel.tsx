@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { useQuery } from "convex/react";
-import { ArrowUp, Square, X } from "lucide-react";
+import { ArrowUp, RotateCcw, Square, X } from "lucide-react";
 import { api } from "@/convex/_generated/api";
 import { useCanvas } from "@/lib/canvas/canvas-context";
 import { isConvexCanvasSyncConfigured } from "@/lib/canvas/canvas-convex-sync";
@@ -167,11 +167,21 @@ export function ClaudePanel({
   const [draft, setDraft] = React.useState("");
   const [isStreaming, setIsStreaming] = React.useState(false);
   const [unconfigured, setUnconfigured] = React.useState(false);
+  const [threadOversized, setThreadOversized] = React.useState(false);
 
   const historyRef = React.useRef<HistoryMessage[]>([]);
+  const lastSelectionKeyRef = React.useRef<string | null>(null);
   const abortRef = React.useRef<AbortController | null>(null);
   const scrollRef = React.useRef<HTMLDivElement>(null);
   const textareaRef = React.useRef<HTMLTextAreaElement>(null);
+
+  const handleResetThread = React.useCallback(() => {
+    if (isStreaming) return;
+    historyRef.current = [];
+    lastSelectionKeyRef.current = null;
+    setTurns([]);
+    setThreadOversized(false);
+  }, [isStreaming]);
 
   React.useEffect(() => {
     return () => {
@@ -231,9 +241,18 @@ export function ClaudePanel({
         { role: "user", content: prompt },
       ];
 
+      const selectionKey = selection
+        ? `${selection.itemId}:${selection.nodeIds.join(",")}`
+        : "";
+      const selectionChanged =
+        lastSelectionKeyRef.current === null
+          ? selection !== null
+          : selectionKey !== lastSelectionKeyRef.current;
+
       const controller = new AbortController();
       abortRef.current = controller;
       setIsStreaming(true);
+      setThreadOversized(false);
 
       const effectiveProjectId = convexProjectId ?? projectId;
 
@@ -245,6 +264,7 @@ export function ClaudePanel({
             projectId: effectiveProjectId,
             messages: nextHistory,
             selection,
+            selectionChanged,
           }),
           signal: controller.signal,
         });
@@ -267,12 +287,18 @@ export function ClaudePanel({
             return;
           }
 
+          if (response.status === 413) {
+            setThreadOversized(true);
+          }
+
           const notice =
             response.status === 401
               ? "Sign in to use Claude in this canvas."
-              : response.status === 429
-                ? "You've reached the hourly turn limit for Claude. Try again soon."
-                : errorPayload?.error || `Request failed (${response.status}).`;
+              : response.status === 413
+                ? "This thread grew too large to continue. Start a fresh thread to keep designing."
+                : response.status === 429
+                  ? "You've reached the hourly turn limit for Claude. Try again soon."
+                  : errorPayload?.error || `Request failed (${response.status}).`;
 
           updateAssistantTurn(assistantTurnId, (t) => ({
             ...t,
@@ -299,6 +325,7 @@ export function ClaudePanel({
           if (packet.type === "history") {
             if (Array.isArray(packet.messages)) {
               historyRef.current = packet.messages;
+              lastSelectionKeyRef.current = selectionKey;
             }
             return;
           }
@@ -437,7 +464,7 @@ export function ClaudePanel({
     <aside
       aria-label="Claude"
       {...STUDIO_INSPECTOR_ROOT_PROPS}
-      className="editor-claude-panel absolute top-[68px] right-3 bottom-3 z-20 flex w-[364px] max-w-[calc(100vw-24px)] flex-col overflow-hidden rounded-[6px] border border-[var(--dock-border)] bg-[var(--inspector-bg)]"
+      className="editor-claude-panel absolute top-[68px] right-3 bottom-3 z-20 flex w-[364px] max-w-[calc(100vw-24px)] flex-col overflow-hidden rounded-panel border border-[var(--dock-border)] bg-[var(--inspector-bg)]"
       style={{ boxShadow: "var(--island-shadow)" }}
     >
       {/* Header */}
@@ -445,7 +472,7 @@ export function ClaudePanel({
         <span className="mono-kicker truncate text-[var(--text-primary)]">
           Claude · in this canvas
         </span>
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex shrink-0 items-center gap-1.5">
           <span
             className="flex items-center gap-1.5 font-mono text-[10.5px] text-[var(--text-secondary)]"
             title={activeItemLabel ? `Selected: ${activeItemLabel}` : "Sees your current selection"}
@@ -459,6 +486,18 @@ export function ClaudePanel({
             />
             <span>Sees selection</span>
           </span>
+          {turns.length > 0 && (
+            <button
+              type="button"
+              disabled={isStreaming}
+              onClick={handleResetThread}
+              aria-label="Start new thread"
+              title="New thread"
+              className="flex size-6 cursor-pointer items-center justify-center rounded-[4px] text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/60 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <RotateCcw size={12} strokeWidth={1.6} aria-hidden="true" />
+            </button>
+          )}
           <button
             type="button"
             onClick={onClose}
@@ -537,7 +576,7 @@ export function ClaudePanel({
                             tool.status === "start"
                               ? "bg-[var(--accent)]"
                               : tool.status === "error"
-                                ? "bg-red-500"
+                                ? "bg-[var(--error)]"
                                 : "bg-[var(--text-muted)]/60",
                           )}
                           aria-hidden="true"
@@ -595,6 +634,18 @@ export function ClaudePanel({
           <p className="mb-2 text-[11.5px] text-[var(--text-secondary)]">
             Claude isn&apos;t set up on this server.
           </p>
+        )}
+        {threadOversized && (
+          <div className="mb-2 flex items-center justify-between gap-2 rounded-[4px] border border-[var(--dock-border)] bg-[var(--card-bg)] px-2.5 py-1.5 text-[11.5px] text-[var(--text-secondary)]">
+            <span>Thread reached the size limit.</span>
+            <button
+              type="button"
+              onClick={handleResetThread}
+              className="shrink-0 cursor-pointer font-medium text-[var(--accent)] hover:underline"
+            >
+              Start fresh thread
+            </button>
+          </div>
         )}
         <div className="flex items-end gap-2 rounded-[6px] border border-[var(--dock-border)] bg-[var(--card-bg)] px-2.5 py-2 transition-colors focus-within:border-[#D1E4FC] focus-within:ring-2 focus-within:ring-[#D1E4FC]/40">
           <textarea

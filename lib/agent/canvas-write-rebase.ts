@@ -32,6 +32,17 @@ export const SELECTION_NOT_PERSISTED: SelectionPersistence = {
     "Selection is excluded from the saved-canvas fingerprint, so a selection change alone is not saved and the open editor does not receive it. Agent selection arrives with live presence (master plan task 3.4).",
 };
 
+export class CanvasWriteAbortedError extends Error {
+  constructor(message = "Canvas write cancelled") {
+    super(message);
+    this.name = "CanvasWriteAbortedError";
+  }
+}
+
+export function isCanvasWriteAborted(error: unknown): boolean {
+  return error instanceof CanvasWriteAbortedError;
+}
+
 export function isRevisionConflict(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error);
   return message.includes("CANVAS_REVISION_CONFLICT");
@@ -59,12 +70,15 @@ export async function writeCanvasWithRebase(args: {
    */
   pinnedRevision?: number;
   maxRetries?: number;
+  signal?: AbortSignal;
   onRebase?: (attempt: number) => void | Promise<void>;
 }): Promise<CanvasWriteWithRebaseResult> {
   const maxRetries = args.pinnedRevision === undefined ? (args.maxRetries ?? MAX_CANVAS_WRITE_RETRIES) : 0;
 
   for (let attempt = 1; ; attempt++) {
+    if (args.signal?.aborted) throw new CanvasWriteAbortedError();
     const doc = attempt === 1 && args.initialDoc !== undefined ? args.initialDoc : await args.load();
+    if (args.signal?.aborted) throw new CanvasWriteAbortedError();
     const currentState = normalizeRemoteCanvasState(doc?.state ?? null);
     const operations = args.buildOperations(currentState);
     const written = applyCanvasDocumentWrite(currentState, operations);
@@ -74,6 +88,8 @@ export async function writeCanvasWithRebase(args: {
       return { ...written, save: null, attempts: attempt, rebased: attempt > 1, ...(selection ? { selection } : {}) };
     }
 
+    if (args.signal?.aborted) throw new CanvasWriteAbortedError();
+
     try {
       const save = await args.save({
         state: written.state,
@@ -82,6 +98,7 @@ export async function writeCanvasWithRebase(args: {
       });
       return { ...written, save, attempts: attempt, rebased: attempt > 1, ...(selection ? { selection } : {}) };
     } catch (error) {
+      if (args.signal?.aborted) throw new CanvasWriteAbortedError();
       if (!isRevisionConflict(error) || attempt > maxRetries) throw error;
       await args.onRebase?.(attempt);
     }

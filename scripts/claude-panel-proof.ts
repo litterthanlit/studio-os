@@ -14,6 +14,12 @@ import {
   type ClaudePanelEvent,
 } from "@/lib/claude-panel/run-turn";
 import { POST as postClaudePanel } from "@/app/api/claude-panel/route";
+import { isCanvasWriteAborted, writeCanvasWithRebase } from "@/lib/agent/canvas-write-rebase";
+import {
+  appendSelectionContextToLatestUserMessage,
+  boundHistoryForNextTurn,
+  MAX_RETAINED_MESSAGES,
+} from "@/lib/claude-panel/history";
 import { buildWelcome } from "@/lib/claude-panel/welcome";
 
 async function proveInProcessTools() {
@@ -453,6 +459,17 @@ function provePanelWiring() {
     "503 copy matches spec",
   );
   assert.ok(panelSrc.includes("STUDIO_INSPECTOR_ROOT_PROPS"), "isolates keyboard shortcuts");
+  assert.ok(panelSrc.includes("Start new thread"), "ClaudePanel offers a fresh thread button");
+  assert.ok(panelSrc.includes("Start fresh thread"), "ClaudePanel offers oversized recovery action");
+
+  const routeSrc = readFileSync(
+    path.join(root, "app/api/claude-panel/route.ts"),
+    "utf8",
+  );
+  assert.ok(
+    routeSrc.includes("selection: null"),
+    "route keeps system prompt stable by passing selection: null",
+  );
 
   const railSrc = readFileSync(
     path.join(root, "app/canvas-v1/components/MiniRail.tsx"),
@@ -480,12 +497,215 @@ function provePanelWiring() {
   );
 }
 
+async function proveCodexAuditFixes() {
+  // 1. [P1] Project lock: Claude cannot read or edit another project even if it passes a different projectId.
+  const dispatched: Array<{ path: string; body?: string; signal?: AbortSignal }> = [];
+  const studio = await connectStudioTools({
+    apiBase: "http://local",
+    headers: {},
+    defaultProjectId: "proj-open",
+    dispatch: async (path, init) => {
+      dispatched.push({ path, body: init.body, signal: init.signal });
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    },
+  });
+  try {
+    const crossProject = await studio.call("get_canvas", { projectId: "proj-other" });
+    assert.equal(crossProject.isError, true, "cross-project tool call must be rejected");
+    assert.equal(dispatched.length, 0, "cross-project call must never reach dispatch");
+
+    const sameProject = await studio.call("get_canvas", { projectId: "proj-open" });
+    assert.equal(sameProject.isError, false, "open-project call succeeds");
+    assert.equal(dispatched.length, 1);
+
+    // 3. [P2] Abort signal reaches dispatch and pre-aborted calls never dispatch.
+    const abortController = new AbortController();
+    const okWithSignal = await studio.call("get_canvas", {}, abortController.signal);
+    assert.equal(okWithSignal.isError, false);
+    assert.equal(dispatched[1]?.signal, abortController.signal, "dispatch receives caller AbortSignal");
+
+    abortController.abort();
+    const afterAbort = await studio.call("get_canvas", {}, abortController.signal);
+    assert.equal(afterAbort.isError, true, "aborted call returns error immediately");
+    assert.equal(dispatched.length, 2, "aborted call never dispatches");
+  } finally {
+    await studio.close();
+  }
+
+  // 3b. [P2] writeCanvasWithRebase checks AbortSignal before committing save.
+  const writeAbort = new AbortController();
+  let saveCalled = false;
+  await assert.rejects(
+    () =>
+      writeCanvasWithRebase({
+        signal: writeAbort.signal,
+        load: async () => {
+          writeAbort.abort();
+          return { revision: 1, state: null };
+        },
+        save: async () => {
+          saveCalled = true;
+          return { revision: 2, unchanged: false };
+        },
+        buildOperations: () => [
+          {
+            type: "add_artboard",
+            name: "Should not land",
+            breakpoint: "desktop",
+            tree: { id: "root", type: "frame", name: "Root", style: {}, children: [] },
+          },
+        ],
+      }),
+    (err) => isCanvasWriteAborted(err),
+  );
+  assert.equal(saveCalled, false, "aborted write must never call save()");
+
+  // 2. [P1] Stable system prompt + selection appended only to new user message; signed history untouched under cap.
+  const turn1History: Anthropic.Beta.Messages.BetaMessageParam[] = [
+    { role: "user", content: "Look at the hero" },
+    {
+      role: "assistant",
+      content: [
+        { type: "thinking", thinking: "Signed thought", signature: "sig-keep" } as unknown as Anthropic.Beta.Messages.BetaContentBlockParam,
+        { type: "tool_use", id: "tu_img", name: "get_render", input: {} },
+      ],
+    },
+    {
+      role: "user",
+      content: [
+        {
+          type: "tool_result",
+          tool_use_id: "tu_img",
+          content: [
+            { type: "text", text: "rendered" },
+            {
+              type: "image",
+              source: { type: "base64", media_type: "image/png", data: "AAAA" },
+            },
+          ],
+        },
+      ],
+    },
+    { role: "assistant", content: [{ type: "text", text: "Looks good." }] },
+  ];
+
+  // Under caps, boundHistoryForNextTurn returns the exact signed history without stripping images or thinking.
+  const retained = boundHistoryForNextTurn(turn1History);
+  assert.deepEqual(retained, turn1History, "history under caps must not mutate tool images or thinking blocks");
+
+  const nextWithSelection = appendSelectionContextToLatestUserMessage(
+    [...retained, { role: "user", content: "Tighten the spacing" }],
+    { itemId: "artboard-2", nodeIds: ["hero-title"] },
+    true,
+  );
+  assert.deepEqual(nextWithSelection.slice(0, 4), turn1History, "earlier signed messages stay byte-for-byte identical");
+  const lastContent = nextWithSelection[4]!.content as Array<{ type: string; text?: string }>;
+  assert.ok(lastContent[0]!.text?.includes("artboard-2"), "selection appended to brand-new user message");
+  assert.equal(lastContent[1]!.text, "Tighten the spacing");
+
+  // 4. [P2] Truncated tool_use on max_tokens must not leave an unmatched tool_use in returned history.
+  let truncatedToolRuns = 0;
+  const { client: cTrunc } = makeFakeAnthropicClient([
+    {
+      message: {
+        id: "msg_trunc",
+        role: "assistant",
+        stop_reason: "max_tokens",
+        content: [
+          { type: "thinking", thinking: "Building big tree", signature: "sig-trunc" },
+          { type: "tool_use", id: "toolu_trunc", name: "submit_design", input: "{halfway" },
+        ],
+      },
+    },
+  ]);
+  const truncEvents: ClaudePanelEvent[] = [];
+  const truncHistory = await runClaudePanelTurn({
+    client: cTrunc,
+    messages: [{ role: "user", content: "Build full pricing page" }],
+    system: "stable system",
+    studio: {
+      tools: [],
+      async call() {
+        truncatedToolRuns += 1;
+        return { content: "{}", isError: false };
+      },
+      async close() {},
+    },
+    onEvent: (e) => truncEvents.push(e),
+  });
+  assert.equal(truncatedToolRuns, 0, "max_tokens truncated tool call runs no tools");
+  assert.deepEqual(truncEvents.at(-1), { type: "stopped", reason: "max_tokens" });
+  const tailMsg = truncHistory.at(-1)!;
+  assert.equal(tailMsg.role, "user", "truncated tool_use assistant message is not left unmatched in history");
+
+  // 4b. [P2] Aborting mid-tool-execution also leaves no unmatched tool_use in returned history.
+  const midTurnAbort = new AbortController();
+  const { client: cMidAbort } = makeFakeAnthropicClient([
+    {
+      message: {
+        id: "msg_mid_abort",
+        role: "assistant",
+        stop_reason: "tool_use",
+        content: [
+          { type: "tool_use", id: "toolu_abort", name: "patch_node", input: {} },
+        ],
+      },
+    },
+  ]);
+  const midAbortHistory = await runClaudePanelTurn({
+    client: cMidAbort,
+    messages: [{ role: "user", content: "Patch heading" }],
+    system: "stable system",
+    studio: {
+      tools: [],
+      async call(_name, _input, signal) {
+        assert.equal(signal, midTurnAbort.signal);
+        midTurnAbort.abort();
+        return { content: JSON.stringify({ error: "cancelled" }), isError: true };
+      },
+      async close() {},
+    },
+    onEvent: () => {},
+    signal: midTurnAbort.signal,
+  });
+  assert.equal(midAbortHistory.length, 1, "aborted tool turn rolls back unmatched tool_use");
+  assert.equal(midAbortHistory[0]!.role, "user");
+
+  // 5. [P2] Long text-only thread (> 200 messages) is bounded cleanly at a user turn boundary without thinking blocks.
+  const longThread: Anthropic.Beta.Messages.BetaMessageParam[] = [];
+  for (let i = 0; i < 110; i += 1) {
+    longThread.push({ role: "user", content: `Prompt ${i}` });
+    longThread.push({
+      role: "assistant",
+      content: [
+        { type: "thinking", thinking: `Thought ${i}`, signature: `sig-${i}` } as unknown as Anthropic.Beta.Messages.BetaContentBlockParam,
+        { type: "text", text: `Reply ${i}` },
+      ],
+    });
+  }
+  assert.equal(longThread.length, 220);
+  const bounded = boundHistoryForNextTurn(longThread);
+  assert.ok(bounded.length <= MAX_RETAINED_MESSAGES, `expected <= ${MAX_RETAINED_MESSAGES}, got ${bounded.length}`);
+  assert.equal(bounded[0]!.role, "user", "trimmed history starts on a user turn");
+  const hasThinkingAfterTrim = bounded.some(
+    (m) =>
+      m.role === "assistant" &&
+      Array.isArray(m.content) &&
+      m.content.some((b) => (b as { type?: string }).type === "thinking"),
+  );
+  assert.equal(hasThinkingAfterTrim, false, "thinking blocks are stripped when prefix is trimmed");
+}
+
 async function main() {
   await proveInProcessTools();
   await proveToolLoop();
   await proveStreamingEndpoint();
   proveWelcome();
   provePanelWiring();
+  await proveCodexAuditFixes();
   console.log("claude-panel proof: OK");
 }
 

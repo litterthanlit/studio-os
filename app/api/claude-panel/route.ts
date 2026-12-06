@@ -10,7 +10,14 @@ import {
 } from "@/lib/agent/convex-agent-client";
 import { createInProcessMcpDispatch } from "@/lib/agent/mcp-inprocess-dispatch";
 import { originFromRequest } from "@/lib/agent/mcp-tool-registry";
-import { connectStudioTools, type StudioToolsConnection } from "@/lib/claude-panel/inprocess-tools";
+import {
+  appendSelectionContextToLatestUserMessage,
+  boundHistoryForNextTurn,
+} from "@/lib/claude-panel/history";
+import {
+  connectStudioTools,
+  type StudioToolsConnection,
+} from "@/lib/claude-panel/inprocess-tools";
 import {
   buildClaudePanelSystem,
   runClaudePanelTurn,
@@ -24,18 +31,19 @@ export const maxDuration = 300;
 
 const MAX_REQUEST_BYTES = 4 * 1024 * 1024;
 const MAX_MESSAGES = 200;
-const HISTORY_IMAGE_TRIM_BYTES = 512 * 1024;
 
 type ClaudePanelRequestBody = {
   projectId?: unknown;
   messages?: unknown;
   selection?: unknown;
+  selectionChanged?: unknown;
 };
 
 function parseSelection(raw: unknown): ClaudePanelSelection | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const record = raw as Record<string, unknown>;
-  const itemId = typeof record.itemId === "string" ? record.itemId.trim().slice(0, 160) : "";
+  const itemId =
+    typeof record.itemId === "string" ? record.itemId.trim().slice(0, 160) : "";
   if (!itemId) return null;
   const nodeIds = Array.isArray(record.nodeIds)
     ? record.nodeIds
@@ -106,44 +114,6 @@ function formatRepoSummary(snapshot: AgentRepoSnapshotRow): string | null {
   return lines.length > 0 ? lines.join("\n") : null;
 }
 
-/**
- * Strips heavy base64 images from older tool_result entries if serialized history grows large,
- * keeping assistant messages (including thinking signatures) completely untouched.
- */
-function compactHistoryForClient(
-  messages: Anthropic.Beta.Messages.BetaMessageParam[],
-): Anthropic.Beta.Messages.BetaMessageParam[] {
-  const serialized = JSON.stringify(messages);
-  if (serialized.length <= HISTORY_IMAGE_TRIM_BYTES) return messages;
-
-  return messages.map((msg) => {
-    if (msg.role !== "user" || !Array.isArray(msg.content)) return msg;
-    const nextContent = msg.content.map((block) => {
-      if (
-        !block ||
-        typeof block !== "object" ||
-        block.type !== "tool_result" ||
-        !Array.isArray(block.content)
-      ) {
-        return block;
-      }
-      return {
-        ...block,
-        content: block.content.map((part) => {
-          if (part && typeof part === "object" && part.type === "image") {
-            return {
-              type: "text" as const,
-              text: "[previous canvas image omitted from history]",
-            };
-          }
-          return part;
-        }),
-      };
-    });
-    return { ...msg, content: nextContent };
-  });
-}
-
 export async function POST(req: NextRequest) {
   const guarded = await readGuardedJson<ClaudePanelRequestBody>(req, {
     requireAuth: true,
@@ -164,8 +134,8 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "projectId is required" }, { status: 400 });
   }
 
-  const messages = parseMessages(guarded.body?.messages);
-  if (!messages) {
+  const parsedMessages = parseMessages(guarded.body?.messages);
+  if (!parsedMessages) {
     return NextResponse.json(
       { error: "messages must be a non-empty array of user/assistant messages" },
       { status: 400 },
@@ -173,6 +143,10 @@ export async function POST(req: NextRequest) {
   }
 
   const selection = parseSelection(guarded.body?.selection);
+  const selectionChanged =
+    typeof guarded.body?.selectionChanged === "boolean"
+      ? guarded.body.selectionChanged
+      : parsedMessages.length === 1 && selection !== null;
 
   const projectAuth = await authorizeAgentProjectAccess(req, projectId);
   if (!projectAuth.ok) {
@@ -204,11 +178,19 @@ export async function POST(req: NextRequest) {
     repoSummary = formatRepoSummary(snapshot);
   }
 
+  // Keep the system prompt completely stable across turns so replaying signed thinking blocks
+  // never invalidates the prefix. Selection updates are appended to the new user message instead.
   const system = buildClaudePanelSystem({
     projectId,
     repoSummary,
-    selection,
+    selection: null,
   });
+
+  const messages = appendSelectionContextToLatestUserMessage(
+    parsedMessages,
+    selection,
+    selectionChanged,
+  );
 
   const encoder = new TextEncoder();
   const abortController = new AbortController();
@@ -222,7 +204,11 @@ export async function POST(req: NextRequest) {
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
       let closed = false;
-      const send = (payload: ClaudePanelEvent | { type: "history"; messages: Anthropic.Beta.Messages.BetaMessageParam[] }) => {
+      const send = (
+        payload:
+          | ClaudePanelEvent
+          | { type: "history"; messages: Anthropic.Beta.Messages.BetaMessageParam[] },
+      ) => {
         if (closed || abortController.signal.aborted) return;
         try {
           controller.enqueue(encoder.encode(`data: ${JSON.stringify(payload)}\n\n`));
@@ -252,7 +238,7 @@ export async function POST(req: NextRequest) {
 
         send({
           type: "history",
-          messages: compactHistoryForClient(updatedMessages),
+          messages: boundHistoryForNextTurn(updatedMessages),
         });
       } catch (error) {
         if (!abortController.signal.aborted) {

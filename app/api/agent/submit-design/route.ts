@@ -7,7 +7,7 @@ import {
 import { agentRateLimitSubject } from "@/lib/agent/agent-rate-limit";
 import { buildCanvasUrl, resolveProjectSlug } from "@/lib/agent/canvas-url";
 import { buildCanvasSummary, type CanvasAgentOperation } from "@/lib/agent/canvas-agent-ops";
-import { writeCanvasWithRebase } from "@/lib/agent/canvas-write-rebase";
+import { isCanvasWriteAborted, writeCanvasWithRebase } from "@/lib/agent/canvas-write-rebase";
 import {
   agentLoadCanvas,
   agentSaveCanvas,
@@ -233,6 +233,7 @@ export async function POST(req: NextRequest) {
         load: () => agentLoadCanvas(convexAuth, auth.projectId!),
         save: (payload) => agentSaveCanvas(convexAuth, { projectId: auth.projectId!, ...payload }),
         buildOperations: () => [operation],
+        signal: req.signal,
       }),
       resolveProjectSlug(convexAuth, auth.projectId!),
     ]);
@@ -312,6 +313,9 @@ export async function POST(req: NextRequest) {
       summary: buildCanvasSummary(written.state),
     });
   } catch (error) {
+    if (isCanvasWriteAborted(error)) {
+      return NextResponse.json({ error: "Request cancelled" }, { status: 499 });
+    }
     const message = error instanceof Error ? error.message : "Failed to submit design";
     const status = message.includes("CANVAS_REVISION_CONFLICT") ? 409 : 502;
     return NextResponse.json({ error: message }, { status });

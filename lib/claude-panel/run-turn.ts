@@ -38,7 +38,9 @@ export function formatClaudePanelSelectionLine(
 
 /**
  * Builds the Claude panel system prompt.
- * Selection is placed as the very last line so the static prefix stays cacheable across turns.
+ * Callers running multi-turn conversations with signed thinking blocks should pass
+ * `selection: null` so the system prompt stays byte-for-byte stable across turns,
+ * and append selection changes as message context instead.
  */
 export function buildClaudePanelSystem(input: {
   projectId: string;
@@ -105,7 +107,9 @@ type ClaudePanelStreamRequest = Omit<
   betas: string[];
 };
 
-function friendlyApiErrorMessage(error: InstanceType<typeof Anthropic.APIError>): string {
+function friendlyApiErrorMessage(
+  error: InstanceType<typeof Anthropic.APIError>,
+): string {
   if (error instanceof Anthropic.RateLimitError) {
     return "Claude is rate-limited right now. Try again in a moment.";
   }
@@ -121,20 +125,10 @@ function friendlyApiErrorMessage(error: InstanceType<typeof Anthropic.APIError>)
   return error.message || "Claude request failed.";
 }
 
-function toCachedSystemBlocks(
-  system: string,
-): Anthropic.Beta.Messages.BetaTextBlockParam[] {
-  const marker = "\n\nCurrent selection:";
-  const idx = system.lastIndexOf(marker);
-  if (idx === -1) {
-    return [{ type: "text", text: system, cache_control: { type: "ephemeral" } }];
-  }
-  const stablePrefix = system.slice(0, idx);
-  const selectionSuffix = system.slice(idx + 2);
-  return [
-    { type: "text", text: stablePrefix, cache_control: { type: "ephemeral" } },
-    { type: "text", text: selectionSuffix },
-  ];
+function hasToolUseBlock(
+  content: ReadonlyArray<{ type?: string }>,
+): boolean {
+  return content.some((block) => block.type === "tool_use");
 }
 
 export async function runClaudePanelTurn(input: {
@@ -146,7 +140,9 @@ export async function runClaudePanelTurn(input: {
   signal?: AbortSignal;
 }): Promise<Anthropic.Beta.Messages.BetaMessageParam[]> {
   const history: Anthropic.Beta.Messages.BetaMessageParam[] = [...input.messages];
-  const systemBlocks = toCachedSystemBlocks(input.system);
+  const systemBlocks: Anthropic.Beta.Messages.BetaTextBlockParam[] = [
+    { type: "text", text: input.system, cache_control: { type: "ephemeral" } },
+  ];
 
   for (let turn = 0; turn < CLAUDE_PANEL_TURN_CAP; turn += 1) {
     if (input.signal?.aborted) {
@@ -202,25 +198,45 @@ export async function runClaudePanelTurn(input: {
       throw error;
     }
 
-    const assistantContent = finalMessage.content;
-    history.push({
-      role: "assistant",
-      content: assistantContent as unknown as Anthropic.Beta.Messages.BetaContentBlockParam[],
-    });
+    if (input.signal?.aborted) {
+      return history;
+    }
 
+    const assistantContent = finalMessage.content;
     const stopReason = finalMessage.stop_reason;
 
+    // Never persist an assistant message containing unmatched tool_use blocks when no tool_result will follow
+    // (e.g. max_tokens truncating mid-tool-call or refusal carrying a tool_use block), because the Messages API
+    // rejects any subsequent turn with HTTP 400.
     if (stopReason === "refusal") {
+      if (!hasToolUseBlock(assistantContent)) {
+        history.push({
+          role: "assistant",
+          content: assistantContent as unknown as Anthropic.Beta.Messages.BetaContentBlockParam[],
+        });
+      }
       input.onEvent({ type: "stopped", reason: "refusal" });
       return history;
     }
 
     if (stopReason === "max_tokens") {
+      if (!hasToolUseBlock(assistantContent)) {
+        history.push({
+          role: "assistant",
+          content: assistantContent as unknown as Anthropic.Beta.Messages.BetaContentBlockParam[],
+        });
+      }
       input.onEvent({ type: "stopped", reason: "max_tokens" });
       return history;
     }
 
     if (stopReason !== "tool_use") {
+      if (!hasToolUseBlock(assistantContent)) {
+        history.push({
+          role: "assistant",
+          content: assistantContent as unknown as Anthropic.Beta.Messages.BetaContentBlockParam[],
+        });
+      }
       input.onEvent({ type: "stopped", reason: "end_turn" });
       return history;
     }
@@ -231,6 +247,10 @@ export async function runClaudePanelTurn(input: {
     );
 
     if (toolUseBlocks.length === 0) {
+      history.push({
+        role: "assistant",
+        content: assistantContent as unknown as Anthropic.Beta.Messages.BetaContentBlockParam[],
+      });
       input.onEvent({ type: "stopped", reason: "end_turn" });
       return history;
     }
@@ -239,6 +259,7 @@ export async function runClaudePanelTurn(input: {
 
     for (const block of toolUseBlocks) {
       if (input.signal?.aborted) {
+        // Return the last valid history before this unfinished tool_use turn.
         return history;
       }
 
@@ -256,10 +277,15 @@ export async function runClaudePanelTurn(input: {
         continue;
       }
 
-      const result = await input.studio.call(block.name, parsedInput.value);
+      const result = await input.studio.call(
+        block.name,
+        parsedInput.value,
+        input.signal,
+      );
       if (input.signal?.aborted) {
         return history;
       }
+
       input.onEvent({
         type: "tool",
         name: block.name,
@@ -289,6 +315,11 @@ export async function runClaudePanelTurn(input: {
       });
     }
 
+    // Commit both assistant(tool_use) and user(tool_result) atomically so history never holds an unmatched tool_use.
+    history.push({
+      role: "assistant",
+      content: assistantContent as unknown as Anthropic.Beta.Messages.BetaContentBlockParam[],
+    });
     history.push({
       role: "user",
       content: toolResults,

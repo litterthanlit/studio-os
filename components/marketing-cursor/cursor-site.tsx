@@ -427,7 +427,7 @@ function HeroEditorMockup() {
               type="button"
               title="Cycle zoom"
               onClick={cycleZoom}
-              className="pr-0.5 font-mono text-[7px] tabular-nums text-[#A0A0A0] hover:text-[#D1E2F6] md:text-[8px]"
+              className="pr-0.5 font-mono text-[7px] tabular-nums text-text-muted hover:text-[#D1E2F6] md:text-[8px]"
             >
               {HERO_ZOOM_LEVELS[zoomIdx]}%
             </button>

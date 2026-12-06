@@ -9,7 +9,7 @@ export function Hero() {
       {/* Content */}
       <div className="relative z-[2] flex flex-col items-center">
         <div
-          className="inline-flex items-center gap-2 px-3.5 py-[5px] rounded-full border border-[#EFEFEC]/50 bg-white font-mono text-[10px] uppercase tracking-[1px] text-[#A0A0A0] mb-6"
+          className="inline-flex items-center gap-2 px-3.5 py-[5px] rounded-full border border-[#EFEFEC]/50 bg-white font-mono text-[10px] uppercase tracking-[1px] text-text-muted mb-6"
           data-reveal="hero"
         >
           <div className="w-[5px] h-[5px] rounded-full bg-[#4B57DB] animate-[pulse_2.5s_ease-in-out_infinite]" />
@@ -61,7 +61,7 @@ export function Hero() {
             <div className="w-2.5 h-2.5 rounded-full bg-[#FF5F56]" />
             <div className="w-2.5 h-2.5 rounded-full bg-[#FEBC2E]" />
             <div className="w-2.5 h-2.5 rounded-full bg-[#27C840]" />
-            <div className="ml-3 flex items-center gap-1.5 bg-white border border-black/[0.06] rounded-[4px] px-2.5 py-[3px] font-mono text-[10px] text-[#A0A0A0]">
+            <div className="ml-3 flex items-center gap-1.5 bg-white border border-black/[0.06] rounded-[4px] px-2.5 py-[3px] font-mono text-[10px] text-text-muted">
               <div className="w-1 h-1 rounded-full bg-[#4B57DB]" />
               studio-os.app
             </div>
@@ -267,7 +267,7 @@ function ArtCard({ title, desc }: { title: string; desc: string }) {
     <div className="bg-[#FAFAF8] border border-[#EFEFEC]/50 rounded-[3px] px-2.5 pt-3 pb-3">
       <div className="w-3.5 h-0.5 bg-[#4B57DB] rounded-[1px] mb-2" />
       <h4 className="text-[8px] font-medium mb-[3px]">{title}</h4>
-      <p className="text-[6.5px] text-[#A0A0A0] leading-[1.5]">{desc}</p>
+      <p className="text-[6.5px] text-text-muted leading-[1.5]">{desc}</p>
     </div>
   );
 }

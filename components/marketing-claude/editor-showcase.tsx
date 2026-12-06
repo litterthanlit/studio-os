@@ -11,7 +11,7 @@ export function EditorShowcase() {
           <h2 className="text-[clamp(32px,4.5vw,52px)] font-medium tracking-[-0.02em] leading-[1.08] mt-4 text-balance">
             A real design tool.
             <br />
-            <span className="text-[#A0A0A0]">Not a preview pane.</span>
+            <span className="text-text-placeholder">Not a preview pane.</span>
           </h2>
         </div>
 
@@ -137,22 +137,22 @@ export function EditorShowcase() {
                     <div className="flex items-center justify-center w-[72px] h-[72px] bg-white rounded-[4px] border-[1.5px] border-[#4B57DB] font-mono text-[11px] text-[#4B57DB] mb-1.5">
                       Fill
                     </div>
-                    <div className="text-[10px] text-[#A0A0A0]">Stretches</div>
+                    <div className="text-[10px] text-text-muted">Stretches</div>
                   </div>
                   <div className="text-center">
                     <div className="flex items-center justify-center w-[52px] h-[52px] bg-white rounded-[4px] border border-[#E5E5E0] font-mono text-[11px] text-[#6B6B6B] mb-1.5">
                       Hug
                     </div>
-                    <div className="text-[10px] text-[#A0A0A0]">Wraps</div>
+                    <div className="text-[10px] text-text-muted">Wraps</div>
                   </div>
                   <div className="text-center">
                     <div className="flex items-center justify-center w-[62px] h-[62px] bg-white rounded-[4px] border border-[#E5E5E0] font-mono text-[11px] text-[#6B6B6B] mb-1.5">
                       Fixed
                     </div>
-                    <div className="text-[10px] text-[#A0A0A0]">Exact</div>
+                    <div className="text-[10px] text-text-muted">Exact</div>
                   </div>
                 </div>
-                <div className="font-mono text-[9px] text-[#A0A0A0] tracking-[0.5px]">
+                <div className="font-mono text-[9px] text-text-muted tracking-[0.5px]">
                   Layout semantics the AI understands
                 </div>
               </div>

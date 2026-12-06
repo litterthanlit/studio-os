@@ -11,7 +11,7 @@ export function HowItWorks() {
           <h2 className="text-[clamp(32px,4.5vw,52px)] font-medium tracking-[-0.02em] leading-[1.08] mt-4 text-balance">
             Three steps to
             <br />
-            <span className="text-[#A0A0A0]">your design.</span>
+            <span className="text-text-placeholder">your design.</span>
           </h2>
         </div>
 
@@ -46,7 +46,7 @@ export function HowItWorks() {
               />
               <div className="flex items-center gap-2 px-2.5 py-2 bg-white border border-dashed border-[#EFEFEC] rounded-[3px] opacity-50">
                 <div className="w-9 h-[26px] rounded-[2px] flex-shrink-0 bg-[#F5F5F0]" />
-                <span className="text-[10px] text-[#A0A0A0] flex-1">
+                <span className="text-[10px] text-text-muted flex-1">
                   Drop more...
                 </span>
               </div>
@@ -209,7 +209,7 @@ function GenStage({
       ? "text-[#22C55E]"
       : status === "active"
         ? "text-[#4B57DB]"
-        : "text-[#A0A0A0]";
+        : "text-text-muted";
 
   return (
     <div className="flex items-center gap-2.5 px-2.5 py-2 bg-white border border-[#EFEFEC]/50 rounded-[3px] mb-1.5 last:mb-0">

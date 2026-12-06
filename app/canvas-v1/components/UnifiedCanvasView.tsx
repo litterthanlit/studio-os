@@ -485,6 +485,42 @@ export function UnifiedCanvasView({
       embedConfig.parentOrigin ?? undefined,
     );
   }, [embedConfig, state.selection]);
+
+  const lastPickedOptionsRef = React.useRef<Map<string, string | null> | null>(null);
+  React.useEffect(() => {
+    if (!embedConfig || !isHydrated) {
+      lastPickedOptionsRef.current = null;
+      return;
+    }
+    const directions = state.agentDirections ?? [];
+    const prev = lastPickedOptionsRef.current;
+    const next = new Map<string, string | null>();
+    for (const dir of directions) {
+      next.set(dir.id, dir.pickedOptionId ?? null);
+    }
+    if (prev === null) {
+      lastPickedOptionsRef.current = next;
+      return;
+    }
+    for (const dir of directions) {
+      const pickedId = dir.pickedOptionId ?? null;
+      if (!pickedId) continue;
+      if (prev.has(dir.id) && prev.get(dir.id) !== pickedId) {
+        const pickedOpt = getLatestBrainstormOptions(dir).find((o) => o.id === pickedId);
+        postToEmbedHost(
+          {
+            type: "studio-os:option-picked",
+            directionId: dir.id,
+            optionId: pickedId,
+            ...(pickedOpt?.label ? { label: pickedOpt.label } : {}),
+            ...(pickedOpt?.title ? { title: pickedOpt.title } : {}),
+          },
+          embedConfig.parentOrigin ?? undefined,
+        );
+      }
+    }
+    lastPickedOptionsRef.current = next;
+  }, [embedConfig, isHydrated, state.agentDirections]);
   const [agentMenuOpen, setAgentMenuOpen] = React.useState(false);
   const [exportMenu, setExportMenu] = React.useState<{ trigger?: HTMLButtonElement } | null>(null);
   const [showComponentGallery, setShowComponentGallery] = React.useState(false);

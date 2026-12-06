@@ -34,6 +34,7 @@ const STATIC_POST_ROUTES: Record<string, () => Promise<PostRouteModule>> = {
   "/api/agent/critique-design": () => import("@/app/api/agent/critique-design/route"),
   "/api/agent/request-design": () => import("@/app/api/agent/request-design/route"),
   "/api/agent/visual-review": () => import("@/app/api/agent/visual-review/route"),
+  "/api/embed/session": () => import("@/app/api/embed/session/route"),
 };
 
 /**
@@ -48,7 +49,11 @@ export async function dispatchStudioAgentRoute(
 ): Promise<Response> {
   const baseOrigin = new URL(canonicalOrigin).origin;
   const targetUrl = new URL(path, baseOrigin);
-  if (targetUrl.origin !== baseOrigin || !targetUrl.pathname.startsWith("/api/agent/")) {
+  if (
+    targetUrl.origin !== baseOrigin ||
+    (!targetUrl.pathname.startsWith("/api/agent/") &&
+      targetUrl.pathname !== "/api/embed/session")
+  ) {
     return NextResponse.json({ error: "Forbidden MCP dispatch target" }, { status: 403 });
   }
 

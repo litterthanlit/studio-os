@@ -131,7 +131,7 @@ function EmbedCanvasShellInner({
         if (message.theme) {
           setForcedTheme(message.theme);
         }
-        if (message.ticket) {
+        if (message.ticket && !consumedTicketsRef.current.has(message.ticket)) {
           setSignedOutByHost(false);
           setPendingTicket(message.ticket);
         }

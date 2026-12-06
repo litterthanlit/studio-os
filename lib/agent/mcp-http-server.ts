@@ -45,8 +45,10 @@ export function createStudioOsMcpServer(req: Request): McpServer {
   );
   const fallbackOrigin = originFromRequest(req);
   const dispatch = createInProcessMcpDispatch(fallbackOrigin, req);
-  registerStudioOsMcpTools(server, (extra) =>
-    studioOsMcpContextFromAuth(extra, fallbackOrigin, dispatch),
+  registerStudioOsMcpTools(
+    server,
+    (extra) => studioOsMcpContextFromAuth(extra, fallbackOrigin, dispatch),
+    { resourceOrigin: fallbackOrigin },
   );
   return server;
 }

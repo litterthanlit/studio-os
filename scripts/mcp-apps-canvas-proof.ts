@@ -5,12 +5,19 @@
  * Run: npm run proof:mcp-apps-canvas
  */
 import assert from "node:assert/strict";
+import { createRequire } from "node:module";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { Window } from "happy-dom";
 import { applyCanvasAgentOperations } from "../lib/agent/canvas-agent-ops";
-import { buildPresentVisualOptionsMcpResult } from "../lib/agent/mcp-app-tools";
+import {
+  buildPresentVisualOptionsMcpResult,
+  studioCanvasResourceMeta,
+} from "../lib/agent/mcp-app-tools";
+import { dispatchStudioAgentRoute } from "../lib/agent/mcp-inprocess-dispatch";
 import { handleStudioOsMcpHttpRequest } from "../lib/agent/mcp-http-server";
 import { MCP_TOOL_COUNTS, registerStudioOsMcpTools } from "../lib/agent/mcp-tool-registry";
 import {
+  STUDIO_CANVAS_APP_HTML,
   STUDIO_CANVAS_APP_MIME_TYPE,
   STUDIO_CANVAS_APP_URI,
 } from "../lib/mcp-apps/studio-canvas-app-html";
@@ -49,6 +56,23 @@ async function postMcpRpc(
 }
 
 async function testStreamableHttpResourcesAndToolMetadata() {
+  // Verify studioCanvasResourceMeta(origin) emits frameDomains alongside empty connect/resourceDomains
+  const meta = studioCanvasResourceMeta("https://studio-os.io");
+  assert.deepEqual(meta.ui.csp.frameDomains, ["https://studio-os.io"]);
+  assert.deepEqual(meta.ui.csp.connectDomains, []);
+  assert.deepEqual(meta.ui.csp.resourceDomains, []);
+  assert.equal(meta.ui.prefersBorder, true);
+  assert.deepEqual(
+    studioCanvasResourceMeta("https://studio-os.io/some/path").ui.csp.frameDomains,
+    ["https://studio-os.io"],
+    "studioCanvasResourceMeta normalizes URLs to exact origin",
+  );
+  assert.deepEqual(
+    studioCanvasResourceMeta("javascript:alert(1)").ui.csp.frameDomains,
+    [],
+    "studioCanvasResourceMeta rejects non-HTTP origins",
+  );
+
   const initRes = await postMcpRpc(
     "initialize",
     {
@@ -68,13 +92,28 @@ async function testStreamableHttpResourcesAndToolMetadata() {
   const resources = (listResourcesRes.result?.resources ?? []) as Array<{
     uri: string;
     mimeType?: string;
-    _meta?: { ui?: { csp?: { connectDomains?: string[]; resourceDomains?: string[] }; prefersBorder?: boolean } };
+    _meta?: {
+      ui?: {
+        csp?: {
+          connectDomains?: string[];
+          resourceDomains?: string[];
+          frameDomains?: string[];
+        };
+        prefersBorder?: boolean;
+      };
+    };
   }>;
   const canvasResource = resources.find((r) => r.uri === STUDIO_CANVAS_APP_URI);
   assert.ok(canvasResource, `resources/list must include ${STUDIO_CANVAS_APP_URI}`);
   assert.equal(canvasResource.mimeType, STUDIO_CANVAS_APP_MIME_TYPE);
   assert.deepEqual(canvasResource._meta?.ui?.csp?.connectDomains, []);
   assert.deepEqual(canvasResource._meta?.ui?.csp?.resourceDomains, []);
+  assert.ok(
+    Array.isArray(canvasResource._meta?.ui?.csp?.frameDomains) &&
+      canvasResource._meta.ui.csp.frameDomains.length === 1 &&
+      /^https?:\/\//.test(canvasResource._meta.ui.csp.frameDomains[0] ?? ""),
+    "resources/list must include canonical origin in _meta.ui.csp.frameDomains",
+  );
   assert.equal(canvasResource._meta?.ui?.prefersBorder, true);
 
   const readResourceRes = await postMcpRpc(
@@ -87,19 +126,50 @@ async function testStreamableHttpResourcesAndToolMetadata() {
     uri: string;
     mimeType?: string;
     text?: string;
-    _meta?: { ui?: { csp?: { connectDomains?: string[]; resourceDomains?: string[] }; prefersBorder?: boolean } };
+    _meta?: {
+      ui?: {
+        csp?: {
+          connectDomains?: string[];
+          resourceDomains?: string[];
+          frameDomains?: string[];
+        };
+        prefersBorder?: boolean;
+      };
+    };
   }>;
   assert.equal(contents.length, 1);
   assert.equal(contents[0]?.uri, STUDIO_CANVAS_APP_URI);
   assert.equal(contents[0]?.mimeType, STUDIO_CANVAS_APP_MIME_TYPE);
   assert.deepEqual(contents[0]?._meta?.ui?.csp?.connectDomains, []);
   assert.deepEqual(contents[0]?._meta?.ui?.csp?.resourceDomains, []);
+  assert.deepEqual(
+    contents[0]?._meta?.ui?.csp?.frameDomains,
+    canvasResource._meta?.ui?.csp?.frameDomains,
+    "resources/read must match resources/list frameDomains",
+  );
   assert.equal(contents[0]?._meta?.ui?.prefersBorder, true);
 
   const html = contents[0]?.text ?? "";
   assert.ok(html.includes("<!doctype html>"), "resource HTML must be a full HTML document");
   assert.ok(html.includes("<script>"), "resource HTML must inline its app script");
   assert.doesNotMatch(html, /<script\b[^>]*\bsrc\s*=/i, "resource HTML must have zero external <script src= tags");
+  assert.ok(
+    html.includes("sos-live-frame") && STUDIO_CANVAS_APP_HTML.includes("sos-live-frame"),
+    "built MCP App bundle must contain sos-live-frame",
+  );
+  assert.ok(
+    html.includes("app_create_embed_ticket"),
+    "built MCP App bundle must invoke app_create_embed_ticket",
+  );
+  assert.match(
+    html,
+    /Open full editor (?:↗|\\u2197)/,
+    "built MCP App bundle must include Open full editor ↗",
+  );
+  assert.ok(
+    !html.includes("?ticket=") && !STUDIO_CANVAS_APP_HTML.includes("?ticket="),
+    "built MCP App bundle must NEVER put ?ticket= in an iframe src",
+  );
 
   const listToolsRes = await postMcpRpc("tools/list", {}, 4);
   assert.equal(listToolsRes.error, undefined, listToolsRes.error?.message);
@@ -189,12 +259,24 @@ async function testStreamableHttpResourcesAndToolMetadata() {
     );
   }
 
-  for (const appToolName of ["app_pick_brainstorm_option", "app_add_canvas_annotation"]) {
+  for (const appToolName of [
+    "app_create_embed_ticket",
+    "app_pick_brainstorm_option",
+    "app_add_canvas_annotation",
+  ]) {
     const tool = tools.find((t) => t.name === appToolName);
     assert.ok(tool, `app-only tool ${appToolName} must be registered`);
     assert.deepEqual(tool._meta?.ui?.visibility, ["app"], `${appToolName} must have visibility: ["app"]`);
     assert.equal(tool._meta?.ui?.resourceUri, undefined, `${appToolName} must not set resourceUri`);
   }
+
+  const pickToolMeta = tools.find((t) => t.name === "app_pick_brainstorm_option")?._meta;
+  const ticketToolMeta = tools.find((t) => t.name === "app_create_embed_ticket")?._meta;
+  assert.deepEqual(
+    ticketToolMeta,
+    pickToolMeta,
+    "app_create_embed_ticket must have the exact same app-only visibility metadata as app_pick_brainstorm_option",
+  );
 
   console.log("  ✓ Streamable HTTP resources/list, resources/read, and tools/list metadata verified");
 }
@@ -348,6 +430,24 @@ async function testMockServerCompatAndToolDispatch() {
         );
       }
 
+      if (path === "/api/embed/session") {
+        assert.equal(body.hostKind, "mcp-app", "app_create_embed_ticket must pass hostKind: mcp-app");
+        const proj = String(body.projectId ?? "");
+        const embedUrl = new URL("/embed/canvas", "https://studio-os.io");
+        embedUrl.searchParams.set("project", proj);
+        embedUrl.searchParams.set("host", "mcp-app");
+        if (typeof body.itemId === "string") embedUrl.searchParams.set("item", body.itemId);
+        return new Response(
+          JSON.stringify({
+            ticket: "sos_et_proof_ticket_123",
+            expiresAt: Date.now() + 60_000,
+            projectId: proj,
+            embedUrl: embedUrl.toString(),
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+
       return new Response(JSON.stringify({ ok: true }), {
         status: 200,
         headers: { "Content-Type": "application/json" },
@@ -395,7 +495,55 @@ async function testMockServerCompatAndToolDispatch() {
   assert.equal(normalized.options.length, 2);
   assert.ok(normalized.items.some((i) => i.id === "ab-hero" && i.pageTree?.id === "root-hero"));
 
-  // 2. Test `app_pick_brainstorm_option`
+  // 2. Test `app_create_embed_ticket`
+  const ticketRes = (await handlers.get("app_create_embed_ticket")!(
+    {
+      projectId: "proj-canvas-1",
+      itemId: "ab-hero",
+    },
+    {},
+  )) as {
+    isError?: boolean;
+    content: Array<{ type: string; text: string }>;
+  };
+  assert.notEqual(ticketRes.isError, true, ticketRes.content[0]?.text);
+  const parsedTicket = JSON.parse(ticketRes.content[0]?.text ?? "{}") as {
+    ticket?: string;
+    expiresAt?: number;
+    embedUrl?: string;
+  };
+  assert.equal(parsedTicket.ticket, "sos_et_proof_ticket_123");
+  assert.equal(typeof parsedTicket.expiresAt, "number");
+  assert.equal(
+    parsedTicket.embedUrl,
+    "https://studio-os.io/embed/canvas?project=proj-canvas-1&host=mcp-app&item=ab-hero",
+  );
+  assert.ok(!parsedTicket.embedUrl?.includes("?ticket="));
+  assert.ok(!parsedTicket.embedUrl?.includes("sos_et_"));
+
+  // Verify in-process dispatch allows /api/embed/session while rejecting non-allowlisted routes
+  const inProcessEmbedRes = await dispatchStudioAgentRoute(
+    "https://studio-os.io",
+    "/api/embed/session",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ projectId: "proj-canvas-1", hostKind: "mcp-app" }),
+    },
+  );
+  assert.notEqual(
+    inProcessEmbedRes.status,
+    403,
+    "/api/embed/session must be routed by dispatchStudioAgentRoute (not rejected as forbidden dispatch target)",
+  );
+  const forbiddenDispatchRes = await dispatchStudioAgentRoute(
+    "https://studio-os.io",
+    "/api/health",
+    { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" },
+  );
+  assert.equal(forbiddenDispatchRes.status, 403, "non-allowlisted route must stay forbidden");
+
+  // 3. Test `app_pick_brainstorm_option`
   const pickRes = (await handlers.get("app_pick_brainstorm_option")!(
     {
       directionId,
@@ -861,11 +1009,270 @@ async function testOpenCanvasZeroArgDiscoveryAndEmptyProjects() {
   console.log("  ✓ Zero-arg open_canvas discovery, real project names, empty-projects fallback, and payload normalization verified");
 }
 
+async function testCanvasStageLiveFrameHandshakeAndFallback() {
+  const requireCjs = createRequire(import.meta.url);
+  const happyWindow = new Window({ url: "https://sandbox.claudemcpcontent.com/" });
+
+  const prevGlobals = new Map<string, PropertyDescriptor | undefined>();
+  const setGlobal = (key: string, value: unknown) => {
+    prevGlobals.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
+    Object.defineProperty(globalThis, key, { value, configurable: true, writable: true });
+  };
+
+  for (const key of [
+    "window",
+    "document",
+    "Node",
+    "Element",
+    "HTMLElement",
+    "HTMLIFrameElement",
+    "HTMLDivElement",
+    "HTMLButtonElement",
+    "SVGElement",
+    "Event",
+    "MessageEvent",
+    "MouseEvent",
+    "PointerEvent",
+    "WheelEvent",
+    "getComputedStyle",
+    "requestAnimationFrame",
+    "cancelAnimationFrame",
+  ] as const) {
+    const val = key === "window" ? happyWindow : (happyWindow as unknown as Record<string, unknown>)[key];
+    if (val !== undefined) setGlobal(key, val);
+  }
+  setGlobal("self", happyWindow);
+  setGlobal("navigator", happyWindow.navigator);
+  setGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+
+  const scheduledTimers: Array<{ id: number; delay: number; fn: () => void; cleared: boolean }> = [];
+  let nextTimerId = 1;
+  const origSetTimeout = happyWindow.setTimeout;
+  const origClearTimeout = happyWindow.clearTimeout;
+  happyWindow.setTimeout = ((fn: () => void, delay = 0) => {
+    const entry = { id: nextTimerId++, delay: Number(delay), fn, cleared: false };
+    scheduledTimers.push(entry);
+    return entry.id as unknown as ReturnType<typeof setTimeout>;
+  }) as typeof happyWindow.setTimeout;
+  happyWindow.clearTimeout = ((id: unknown) => {
+    const entry = scheduledTimers.find((t) => t.id === id);
+    if (entry) entry.cleared = true;
+  }) as typeof happyWindow.clearTimeout;
+
+  const React = requireCjs("react") as typeof import("react");
+  setGlobal("React", React);
+  const { act } = React;
+  const { createRoot } = requireCjs("react-dom/client") as typeof import("react-dom/client");
+  const { CanvasStage } = await import("../packages/mcp-app-canvas/src/CanvasStage");
+
+  const container = happyWindow.document.createElement("div");
+  happyWindow.document.body.appendChild(container);
+  const root = createRoot(container as unknown as Element);
+
+  const stageRef = { current: null as HTMLDivElement | null };
+  const sampleItems = [
+    {
+      id: "ab-1",
+      kind: "artboard" as const,
+      name: "Pricing",
+      x: 0,
+      y: 0,
+      width: 1280,
+      height: 800,
+      sectionNames: ["Hero", "Plans"],
+    },
+  ];
+
+  const baseProps = {
+    items: sampleItems,
+    comments: [],
+    sketches: [],
+    selection: { itemId: null, nodeId: null },
+    mode: "select" as const,
+    pan: { x: 0, y: 0 },
+    zoom: 1,
+    stageRef,
+    isSubmittingAnnotation: false,
+    pickingOptionId: null,
+    onPanZoomChange: () => {},
+    onFitView: () => {},
+    onSelect: () => {},
+    onPickOption: () => {},
+    onCommitSketch: async () => {},
+    onCommitComment: async () => {},
+    onExitOverlayMode: () => {},
+  };
+
+  try {
+    // 1. Happy path: load -> postMessage to exact origin, embed-ready -> marks ready & forwards option-picked
+    let readyCount = 0;
+    let fallbackCount = 0;
+    const pickedEvents: Array<{ directionId: string; optionId: string; label?: string; title?: string }> = [];
+
+    await act(async () => {
+      root.render(
+        React.createElement(CanvasStage, {
+          ...baseProps,
+          liveFrame: {
+            embedUrl: "https://studio-os.io/embed/canvas?project=proj-1&host=mcp-app",
+            ticket: "sos_et_live_test_1",
+          },
+          liveFrameTheme: "dark",
+          onLiveFrameReady: () => {
+            readyCount += 1;
+          },
+          onLiveFrameFallback: () => {
+            fallbackCount += 1;
+          },
+          onLiveFrameOptionPicked: (pick) => {
+            pickedEvents.push(pick);
+          },
+        }),
+      );
+    });
+
+    const iframe = container.querySelector("iframe.sos-live-frame") as unknown as HTMLIFrameElement | null;
+    assert.ok(iframe, "CanvasStage must render <iframe class='sos-live-frame'> when liveFrame is set");
+    assert.equal(
+      iframe.getAttribute("src"),
+      "https://studio-os.io/embed/canvas?project=proj-1&host=mcp-app",
+    );
+    assert.ok(!iframe.getAttribute("src")?.includes("ticket="), "iframe src must never include ticket");
+    assert.equal(iframe.getAttribute("data-ready"), "false");
+
+    const postedMessages: Array<{ data: Record<string, unknown>; targetOrigin: string }> = [];
+    const mockFrameWindow = {
+      postMessage(data: Record<string, unknown>, targetOrigin: string) {
+        postedMessages.push({ data, targetOrigin });
+      },
+    };
+    Object.defineProperty(iframe, "contentWindow", {
+      value: mockFrameWindow,
+      configurable: true,
+    });
+
+    // Fire iframe load event -> hands over ticket via postMessage to exact embed origin
+    await act(async () => {
+      iframe.dispatchEvent(new happyWindow.Event("load") as unknown as Event);
+    });
+    assert.equal(postedMessages.length, 1, "load must post studio-os:embed-init once");
+    assert.equal(postedMessages[0]?.targetOrigin, "https://studio-os.io", "must target exact embed origin");
+    assert.deepEqual(postedMessages[0]?.data, {
+      type: "studio-os:embed-init",
+      ticket: "sos_et_live_test_1",
+      theme: "dark",
+      hostKind: "mcp-app",
+    });
+
+    // Rogue origin message must be ignored
+    await act(async () => {
+      happyWindow.dispatchEvent(
+        new happyWindow.MessageEvent("message", {
+          origin: "https://evil.example",
+          source: mockFrameWindow as unknown as typeof happyWindow,
+          data: { type: "studio-os:embed-ready", projectId: "proj-1" },
+        }),
+      );
+    });
+    assert.equal(readyCount, 0, "rogue origin embed-ready must be ignored");
+
+    // Legitimate embed-ready marks iframe ready and clears 5s fallback timer
+    await act(async () => {
+      happyWindow.dispatchEvent(
+        new happyWindow.MessageEvent("message", {
+          origin: "https://studio-os.io",
+          source: mockFrameWindow as unknown as typeof happyWindow,
+          data: { type: "studio-os:embed-ready", projectId: "proj-1" },
+        }),
+      );
+    });
+    assert.equal(readyCount, 1, "valid embed-ready marks frame ready");
+    assert.equal(iframe.getAttribute("data-ready"), "true");
+    assert.equal(fallbackCount, 0);
+
+    // Brainstorm pick posted from live iframe reaches host callback
+    await act(async () => {
+      happyWindow.dispatchEvent(
+        new happyWindow.MessageEvent("message", {
+          origin: "https://studio-os.io",
+          source: mockFrameWindow as unknown as typeof happyWindow,
+          data: {
+            type: "studio-os:option-picked",
+            directionId: "dir-1",
+            optionId: "opt-a",
+            label: "Option A",
+            title: "Editorial",
+          },
+        }),
+      );
+    });
+    assert.deepEqual(pickedEvents, [
+      { directionId: "dir-1", optionId: "opt-a", label: "Option A", title: "Editorial" },
+    ]);
+
+    // 2. Fallback path: when embed-ready never arrives within 5000ms, fallback fires and wireframe stays rendered
+    scheduledTimers.length = 0;
+    const fallbackReasons: string[] = [];
+    await act(async () => {
+      root.render(
+        React.createElement(CanvasStage, {
+          ...baseProps,
+          liveFrame: {
+            embedUrl: "https://studio-os.io/embed/canvas?project=proj-blocked&host=mcp-app",
+            ticket: "sos_et_blocked_1",
+          },
+          onLiveFrameFallback: (reason) => {
+            fallbackReasons.push(reason);
+          },
+        }),
+      );
+    });
+    const fallbackTimer = scheduledTimers.find((t) => t.delay === 5000 && !t.cleared);
+    assert.ok(fallbackTimer, "must arm a 5000ms fallback timer for live iframe ready handshake");
+
+    await act(async () => {
+      fallbackTimer.fn();
+    });
+    assert.deepEqual(fallbackReasons, ["timeout"]);
+
+    // After parent clears liveFrame to null, iframe unmounts and wireframe stage remains intact
+    await act(async () => {
+      root.render(
+        React.createElement(CanvasStage, {
+          ...baseProps,
+          liveFrame: null,
+        }),
+      );
+    });
+    assert.equal(container.querySelector("iframe.sos-live-frame"), null);
+    assert.ok(
+      container.querySelector('[data-item-id="ab-1"]') !== null,
+      "wireframe stage must render unchanged on fallback",
+    );
+  } finally {
+    await act(async () => {
+      root.unmount();
+    });
+    happyWindow.setTimeout = origSetTimeout;
+    happyWindow.clearTimeout = origClearTimeout;
+    for (const [key, desc] of prevGlobals.entries()) {
+      if (desc) {
+        Object.defineProperty(globalThis, key, desc);
+      } else {
+        delete (globalThis as Record<string, unknown>)[key];
+      }
+    }
+  }
+
+  console.log("  ✓ CanvasStage live iframe handshake, exact-origin ticket postMessage, option-picked bridge, and 5s wireframe fallback verified");
+}
+
 async function main() {
   console.log("Running mcp-apps-canvas proof...");
   await testStreamableHttpResourcesAndToolMetadata();
   await testMockServerCompatAndToolDispatch();
   await testOpenCanvasZeroArgDiscoveryAndEmptyProjects();
+  await testCanvasStageLiveFrameHandshakeAndFallback();
   console.log("mcp-apps-canvas proof passed");
 }
 

@@ -154,7 +154,9 @@ async function main() {
         "https://*.cursor.sh",
         "https://*.antigravity.google",
         "https://claude.ai",
+        "https://*.claudemcpcontent.com",
         "https://chatgpt.com",
+        "https://*.web-sandbox.oaiusercontent.com",
       ]) {
         assert.ok(embedCspProd.includes(ancestor), `prod CSP missing ${ancestor}`);
       }
@@ -193,7 +195,9 @@ async function main() {
       "https://app.cursor.sh",
       "https://ide.antigravity.google",
       "https://claude.ai",
+      "https://abc123.claudemcpcontent.com",
       "https://chatgpt.com",
+      "https://abc123.web-sandbox.oaiusercontent.com",
     ]) {
       assert.equal(bridge.isAllowedEmbedParentOrigin(origin, false), true, `prod allow ${origin}`);
       assert.equal(bridge.isAllowedEmbedParentOrigin(origin, true), true, `dev allow ${origin}`);

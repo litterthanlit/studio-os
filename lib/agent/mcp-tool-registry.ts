@@ -52,9 +52,9 @@ export const STUDIO_OS_MCP_INSTRUCTIONS = [
 ].join("\n");
 
 export const MCP_TOOL_COUNTS = {
-  total: 37,
+  total: 38,
   modelFacing: 35,
-  appOnly: 2,
+  appOnly: 3,
 } as const;
 
 type JsonRecord = Record<string, unknown>;
@@ -177,6 +177,7 @@ async function fetchOpenCanvasProjectsBestEffort(
 export function registerStudioOsMcpTools(
   server: McpServer,
   resolveContext: (extra: McpToolExtra) => StudioOsMcpContext,
+  options?: { resourceOrigin?: string },
 ) {
   const withContext = async <T>(
     extra: McpToolExtra,
@@ -1482,9 +1483,19 @@ export function registerStudioOsMcpTools(
     },
   );
 
+  let resolvedResourceOrigin = options?.resourceOrigin;
+  if (!resolvedResourceOrigin) {
+    try {
+      resolvedResourceOrigin = resolveContext({}).apiBase;
+    } catch {
+      resolvedResourceOrigin = undefined;
+    }
+  }
+
   registerStudioOsMcpAppTools(server, {
     callStudioApi,
     resolveProjectId,
+    resourceOrigin: resolvedResourceOrigin,
     withContext,
   });
 }
